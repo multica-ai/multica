@@ -248,10 +248,8 @@ func TestInboundControlCommandWithPhotoKeepsMediaTurn(t *testing.T) {
 // A reply to a message that carries a file selects that file, in a private
 // chat and whoever sent it — here the bot's own photo, one of several the
 // agent sent — so the quote is rendered and the file fetched the way a group
-// member's quoted photo is. A quoted text in a private chat is already part
-// of the one continuous session and stays unrendered, as before; and a reply
-// that addresses nobody in a group is neither rendered nor fetched, since the
-// Router drops it.
+// member's quoted photo is. A reply that addresses nobody in a group is neither
+// rendered nor fetched, since the Router drops it.
 func TestInboundReplyToFileQuotesAndFetchesIt(t *testing.T) {
 	ada := &User{ID: 111, FirstName: "Ada"}
 	botPhoto := &Message{
@@ -272,17 +270,6 @@ func TestInboundReplyToFileQuotesAndFetchesIt(t *testing.T) {
 	raw, _ := decodeTelegramRaw(msg)
 	if len(raw.Media) != 1 || raw.Media[0].FileID != "bot-photo" || raw.Media[0].Placeholder != "[Image]" || raw.Media[0].PlaceholderIndex != 0 {
 		t.Fatalf("media = %+v, want the quoted photo at occurrence 0", raw.Media)
-	}
-
-	msg, ok = inboundFromUpdate(Update{UpdateID: 2, Message: &Message{
-		MessageID: 8, From: ada, Chat: Chat{ID: 555, Type: "private"},
-		Text: "expand on that", ReplyToMessage: &Message{MessageID: 4, From: &User{ID: 999, IsBot: true}, Text: "earlier answer"},
-	}}, 999, "my_bot")
-	if !ok || msg.HasSelectedContext || msg.Text != "expand on that" {
-		t.Fatalf("message = %+v", msg)
-	}
-	if raw, _ := decodeTelegramRaw(msg); len(raw.Media) != 0 {
-		t.Fatalf("media = %+v, want none", raw.Media)
 	}
 
 	msg, ok = inboundFromUpdate(groupUpdate(9, ada, "which one is this?", &Message{
@@ -651,8 +638,44 @@ func TestMediaResolverKeepsTheFilesThatFetchedAndNotifiesOnce(t *testing.T) {
 	if len(got.MediaRefs) != 1 || got.MediaRefs[0].InlinePlaceholder != "[Image]" || got.MediaRefs[0].InlineIndex != 0 {
 		t.Fatalf("media refs = %+v, want only the photo", got.MediaRefs)
 	}
-	if len(bot.notices) != 1 || bot.notices[0].Text != msgMediaUnavailable {
+	if len(bot.notices) != 1 || bot.notices[0].Text != fmt.Sprintf(msgSomeMediaUnavailable, 1, 2) {
 		t.Fatalf("notices = %+v, want exactly one", bot.notices)
+	}
+}
+
+// A message with several files stops fetching short of the Router's media
+// deadline, so a slow last file does not cost the ones already stored: the
+// Router keeps refs only when the resolver returns in time.
+func TestMediaResolverStopsBeforeTheDeadlineAndKeepsWhatFetched(t *testing.T) {
+	bot := &fakeBotFiles{files: map[string]fakeBotFile{
+		"fast": {path: "photos/fast.jpg", data: []byte("x")},
+		"slow": {path: "photos/slow.jpg", data: []byte("y")},
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/photos/slow.jpg") {
+			<-r.Context().Done()
+			return
+		}
+		bot.serve(w, r)
+	}))
+	defer srv.Close()
+	r := NewMediaResolver(nil, newFakeObjectStore(nil), &fakeMediaLedger{}, srv.URL, srv.Client(), testLogger())
+	inst, chatMessageID, msg := mediaResolverFixture(t,
+		inboundMedia{Kind: channel.MsgTypeImage, FileID: "fast", Placeholder: "[Image]", PlaceholderIndex: 0},
+		inboundMedia{Kind: channel.MsgTypeImage, FileID: "slow", Placeholder: "[Image]", PlaceholderIndex: 1},
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+
+	got := r.ResolveMedia(ctx, inst, engine.ResolvedIdentity{}, pgtype.UUID{}, chatMessageID, msg)
+	if ctx.Err() != nil {
+		t.Fatal("resolver ran past the media deadline")
+	}
+	if len(got.MediaRefs) != 1 || got.MediaRefs[0].InlineIndex != 0 {
+		t.Fatalf("media refs = %+v, want the fast photo", got.MediaRefs)
+	}
+	if len(bot.notices) != 1 || bot.notices[0].Text != fmt.Sprintf(msgSomeMediaUnavailable, 1, 2) {
+		t.Fatalf("notices = %+v, want one naming the missing file", bot.notices)
 	}
 }
 
@@ -707,6 +730,31 @@ func TestSendMediaPostsMultipart(t *testing.T) {
 	}
 	if got.part != "photo" || got.filename != "shot.png" || got.partType != "image/png" || string(got.data) != "png-bytes" {
 		t.Fatalf("part = %+v", got)
+	}
+}
+
+// Telegram drops the backslash of an escape it does not know, so a space
+// written as \u3000 reaches the recipient as "u3000" in the middle of the name.
+func TestSendMediaKeepsTheFilename(t *testing.T) {
+	var got multipartRecord
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = recordMultipart(t, r)
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":8,"chat":{"id":42,"type":"private"}}}`))
+	}))
+	defer srv.Close()
+	for _, name := range []string{
+		"report.pdf",
+		"報告書\u3000最終版.pdf",               // ideographic space
+		"Screenshot 3.04.05\u202fPM.png", // what macOS puts before AM and PM
+		"👩\u200d💻 notes.md",              // joined emoji
+		`the "final" one.pdf`,
+	} {
+		_, err := newBotAPI(srv.URL, "123:secret", srv.Client()).SendMedia(context.Background(), sendMediaParams{
+			ChatID: 42, Field: "document", Filename: name, ContentType: "application/pdf", Data: []byte("pdf"),
+		})
+		if err != nil || got.part != "document" || got.filename != name {
+			t.Errorf("part = %q, filename = %q, want %q (err %v)", got.part, got.filename, name, err)
+		}
 	}
 }
 
@@ -836,8 +884,10 @@ func TestSendAttachmentsPicksMethodByContentType(t *testing.T) {
 		attachmentRow(2, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
 		attachmentRow(3, "https://cdn.example/k/clip.mp4", "clip.mp4", "video/mp4", 3),
 		attachmentRow(4, "https://cdn.example/k/notes", "notes", "text/plain", 3),
+		attachmentRow(5, "https://cdn.example/k/demo.gif", "demo.gif", "image/gif", 3),
 	}}, map[string][]byte{
 		"k/shot": []byte("png"), "k/report.pdf": []byte("pdf"), "k/clip.mp4": []byte("mp4"), "k/notes": []byte("txt"),
+		"k/demo.gif": []byte("gif"),
 	})
 
 	o.deliverAttachments(context.Background(), attachmentReply(target))
@@ -847,6 +897,7 @@ func TestSendAttachmentsPicksMethodByContentType(t *testing.T) {
 		{"sendDocument", "document", "report.pdf"},
 		{"sendVideo", "video", "clip.mp4"},
 		{"sendDocument", "document", "notes.txt"},
+		{"sendAnimation", "animation", "demo.gif"},
 	}
 	if len(bot.sends) != len(want) {
 		t.Fatalf("sends = %+v", bot.sends)
@@ -1117,6 +1168,9 @@ func TestOutboundMediaHelpers(t *testing.T) {
 		{"image/png; charset=binary", 10, "photo"},
 		{"image/svg+xml", 10, "document"},
 		{"image/png", maxOutboundPhotoBytes + 1, "document"},
+		// Telegram keeps one still frame of a GIF sent as a photo.
+		{"image/gif", 10, "animation"},
+		{"image/gif", maxOutboundPhotoBytes + 1, "animation"},
 		{"video/mp4", 10, "video"},
 		{"video/quicktime", 10, "document"},
 		{"audio/mpeg", 10, "audio"},
@@ -1300,5 +1354,20 @@ func TestReview8545PostgresSupersededAttemptDoesNotSendFiles(t *testing.T) {
 	}
 	if bot.messages[1] != "retry complete answer" {
 		t.Fatalf("retry's answer not delivered: %q methods=%v", bot.messages[1], bot.methods)
+	}
+}
+
+// One file keeps the whole budget, however little is left: stopping early
+// would keep nothing.
+func TestMediaResolverGivesASingleFileTheWholeBudget(t *testing.T) {
+	bot := &fakeBotFiles{files: map[string]fakeBotFile{"fast": {path: "photos/fast.jpg", data: []byte("x")}}}
+	srv := httptest.NewServer(http.HandlerFunc(bot.serve))
+	defer srv.Close()
+	r := NewMediaResolver(nil, newFakeObjectStore(nil), &fakeMediaLedger{}, srv.URL, srv.Client(), testLogger())
+	inst, chatMessageID, msg := mediaResolverFixture(t, inboundMedia{Kind: channel.MsgTypeImage, FileID: "fast", Placeholder: "[Image]"})
+	ctx, cancel := context.WithTimeout(context.Background(), mediaStopEarly-time.Second)
+	defer cancel()
+	if got := r.ResolveMedia(ctx, inst, engine.ResolvedIdentity{}, pgtype.UUID{}, chatMessageID, msg); len(got.MediaRefs) != 1 || len(bot.notices) != 0 {
+		t.Fatalf("refs = %+v notices = %+v", got.MediaRefs, bot.notices)
 	}
 }

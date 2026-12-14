@@ -27,100 +27,130 @@ import { useT } from "../../i18n";
 import { useInboxShortcut } from "./use-inbox-shortcut";
 
 /**
- * The open notification's less frequent actions, behind `…` in its floating
- * group: marking it read or unread (U, handled by the Inbox page), and
- * "Unsubscribe & archive" (⇧E).
- *
- * Unsubscribing is offered only where it is a bystander's way out: the viewer
- * is subscribed, and the issue is not assigned to them or to an agent they
- * own. It stays out of the menu until all of that is known, so it never
- * flashes on an issue where it does not belong.
- *
- * With sub-issues it asks for the scope, reusing the issue-only and subtree
- * opt-outs the Activity section offers, and ⇧E opens the menu on that choice.
- * While the child count is still loading it asks too, rather than picking a
- * scope for the user.
+ * Registers `⇧E` ("Unsubscribe & archive") outside the dropdown content so the
+ * shortcut works while the menu is closed. When the issue has sub-issues (or
+ * the child count is still loading), calls `onAskScope` to open the menu on
+ * the scope choice instead of guessing.
  */
-export function InboxMoreMenu({
+export function useInboxUnsubscribeShortcut({
+  issueId,
+  userId,
+  enabled = true,
+  onUnsubscribe,
+  onAskScope,
+}: {
+  issueId: string;
+  userId: string | undefined;
+  enabled?: boolean;
+  onUnsubscribe: (scope: InboxUnsubscribeScope) => void;
+  onAskScope: () => void;
+}) {
+  const { offered, asksScope } = useUnsubscribeOffer(issueId, userId, enabled);
+  useInboxShortcut(
+    "unsubscribeArchiveInboxItem",
+    enabled && offered ? (asksScope ? onAskScope : () => onUnsubscribe("issue")) : null,
+  );
+}
+
+/**
+ * Notification items for an open Inbox item: Mark as read/unread (`U`) and
+ * "Unsubscribe & archive" (`⇧E`). Rendered either at the top of the header's
+ * unified issue `⋯` menu (`sectionHeaders` on) or inside the standalone guest
+ * `⋯` menu (`sectionHeaders` off).
+ */
+export function InboxNotificationMenuItems({
   issueId,
   userId,
   read,
   onToggleRead,
   onUnsubscribe,
+  sectionHeaders = false,
 }: {
   issueId: string;
-  /** The viewer. */
   userId: string | undefined;
   read: boolean;
   onToggleRead: () => void;
   onUnsubscribe: (scope: InboxUnsubscribeScope) => void;
+  /** Prepended to the issue's own `⋯` menu: label Notification & Issue groups. */
+  sectionHeaders?: boolean;
 }) {
   const { t } = useT("inbox");
   const { offered, asksScope, childCountKnown, childCount } = useUnsubscribeOffer(issueId, userId);
-  const [open, setOpen] = useState(false);
 
-  useInboxShortcut(
-    "unsubscribeArchiveInboxItem",
-    offered ? (asksScope ? () => setOpen(true) : () => onUnsubscribe("issue")) : null,
-  );
-
-  const label = t(($) => $.detail.more_actions);
-
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger
-        render={<IconButton label={label} tooltipSide="top" className="text-muted-foreground" />}
-      >
-        <MoreHorizontal />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="w-auto min-w-56 max-w-80">
-        {/* onClick, not onSelect: Base UI's Menu.Item has no onSelect. */}
-        <DropdownMenuItem onClick={onToggleRead}>
-          {read ? <CircleDot /> : <Check />}
-          {read ? t(($) => $.context_menu.mark_unread) : t(($) => $.context_menu.mark_read)}
+  const primaryItems = (
+    <>
+      {/* onClick, not onSelect: Base UI's Menu.Item has no onSelect. */}
+      <DropdownMenuItem onClick={onToggleRead}>
+        {read ? <CircleDot /> : <Check />}
+        {read ? t(($) => $.context_menu.mark_unread) : t(($) => $.context_menu.mark_read)}
+        <DropdownMenuShortcut>
+          <ActionShortcutKeycaps action="markInboxUnread" />
+        </DropdownMenuShortcut>
+      </DropdownMenuItem>
+      {offered && !asksScope && (
+        <DropdownMenuItem onClick={() => onUnsubscribe("issue")}>
+          <BellOff />
+          {t(($) => $.context_menu.unsubscribe_archive)}
           <DropdownMenuShortcut>
-            <ActionShortcutKeycaps action="markInboxUnread" />
+            <ActionShortcutKeycaps action="unsubscribeArchiveInboxItem" />
           </DropdownMenuShortcut>
         </DropdownMenuItem>
-        {offered && !asksScope && (
-          <DropdownMenuItem onClick={() => onUnsubscribe("issue")}>
-            <BellOff />
-            {t(($) => $.context_menu.unsubscribe_archive)}
-            <DropdownMenuShortcut>
-              <ActionShortcutKeycaps action="unsubscribeArchiveInboxItem" />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
-        {offered && asksScope && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>{t(($) => $.unsubscribe.title)}</DropdownMenuLabel>
-              <DropdownMenuItem onClick={() => onUnsubscribe("issue")}>
-                <BellOff />
-                {t(($) => $.unsubscribe.this_issue)}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onUnsubscribe("subtree")}>
-                <ListTree />
-                {childCountKnown
-                  ? t(($) => $.unsubscribe.subtree, { count: childCount })
-                  : t(($) => $.unsubscribe.subtree_unknown)}
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      )}
+    </>
+  );
+
+  const scopeGroup = offered && asksScope ? (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        <DropdownMenuLabel>{t(($) => $.unsubscribe.title)}</DropdownMenuLabel>
+        <DropdownMenuItem onClick={() => onUnsubscribe("issue")}>
+          <BellOff />
+          {t(($) => $.unsubscribe.this_issue)}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onUnsubscribe("subtree")}>
+          <ListTree />
+          {childCountKnown
+            ? t(($) => $.unsubscribe.subtree, { count: childCount })
+            : t(($) => $.unsubscribe.subtree_unknown)}
+        </DropdownMenuItem>
+      </DropdownMenuGroup>
+    </>
+  ) : null;
+
+  if (!sectionHeaders) {
+    return (
+      <>
+        {primaryItems}
+        {scopeGroup}
+      </>
+    );
+  }
+  return (
+    <>
+      <DropdownMenuGroup>
+        <DropdownMenuLabel>{t(($) => $.filters.section_notification)}</DropdownMenuLabel>
+        {primaryItems}
+      </DropdownMenuGroup>
+      {scopeGroup}
+      <DropdownMenuSeparator />
+    </>
   );
 }
 
 /**
- * `…` once the open notification has settled (archived, snoozed) and stays on
- * screen: following its issue is all that is left to change there, so it
- * offers only the way out. Unlike "Unsubscribe & archive" it leaves the
- * notification as it is. Renders nothing where unsubscribing is not offered.
+ * Unsubscribe items once the open notification has settled (archived, snoozed).
+ * Unlike "Unsubscribe & archive" it leaves the notification as it is. Renders
+ * nothing where unsubscribing is not offered, so the unified `⋯` menu stays
+ * untouched with no empty group or extra separator.
  */
-export function InboxSettledMoreMenu({ issueId }: { issueId: string }) {
+export function InboxSettledMenuItems({
+  issueId,
+  sectionHeaders = false,
+}: {
+  issueId: string;
+  sectionHeaders?: boolean;
+}) {
   const { t } = useT("inbox");
   const { t: tIssues } = useT("issues");
   const userId = useAuthStore((s) => s.user?.id);
@@ -142,26 +172,105 @@ export function InboxSettledMoreMenu({ issueId }: { issueId: string }) {
       () => toast.error(tIssues(($) => $.detail.unsubscribe_subtree_failed)),
     );
 
+  const settledItems = (
+    <>
+      <DropdownMenuItem disabled={leave.isPending} onClick={unsubscribe}>
+        <BellOff />
+        {tIssues(($) => $.detail.unsubscribe_this)}
+      </DropdownMenuItem>
+      {asksScope && (
+        <DropdownMenuItem disabled={leaveSubtree.isPending} onClick={unsubscribeSubtree}>
+          <ListTree />
+          {tIssues(($) => $.detail.unsubscribe_subtree)}
+        </DropdownMenuItem>
+      )}
+    </>
+  );
+
+  if (!sectionHeaders) return settledItems;
+  return (
+    <>
+      <DropdownMenuGroup>
+        <DropdownMenuLabel>{t(($) => $.filters.section_notification)}</DropdownMenuLabel>
+        {settledItems}
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+    </>
+  );
+}
+
+/**
+ * Standalone notification `⋯` menu (used for guests who have no issue-mutation
+ * `⋯` menu in the header). Registers `⇧E` and opens on the scope choice when
+ * the issue has sub-issues.
+ */
+export function InboxMoreMenu({
+  issueId,
+  userId,
+  read,
+  onToggleRead,
+  onUnsubscribe,
+}: {
+  issueId: string;
+  /** The viewer. */
+  userId: string | undefined;
+  read: boolean;
+  onToggleRead: () => void;
+  onUnsubscribe: (scope: InboxUnsubscribeScope) => void;
+}) {
+  const { t } = useT("inbox");
+  const [open, setOpen] = useState(false);
+
+  useInboxUnsubscribeShortcut({
+    issueId,
+    userId,
+    onUnsubscribe,
+    onAskScope: () => setOpen(true),
+  });
+
+  const label = t(($) => $.detail.more_actions);
+
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger
+        render={<IconButton label={label} tooltipSide="bottom" className="text-muted-foreground" />}
+      >
+        <MoreHorizontal />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="bottom" align="end" className="w-auto min-w-56 max-w-80">
+        <InboxNotificationMenuItems
+          issueId={issueId}
+          userId={userId}
+          read={read}
+          onToggleRead={onToggleRead}
+          onUnsubscribe={onUnsubscribe}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * Standalone settled notification `⋯` menu (used for guests). Renders nothing
+ * where unsubscribing is not offered.
+ */
+export function InboxSettledMoreMenu({ issueId }: { issueId: string }) {
+  const { t } = useT("inbox");
+  const userId = useAuthStore((s) => s.user?.id);
+  const { offered } = useUnsubscribeOffer(issueId, userId);
+  if (!offered || !userId) return null;
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <IconButton label={t(($) => $.detail.more_actions)} tooltipSide="top" className="text-muted-foreground" />
+          <IconButton label={t(($) => $.detail.more_actions)} tooltipSide="bottom" className="text-muted-foreground" />
         }
       >
         <MoreHorizontal />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="w-auto min-w-56 max-w-80">
-        <DropdownMenuItem disabled={leave.isPending} onClick={unsubscribe}>
-          <BellOff />
-          {tIssues(($) => $.detail.unsubscribe_this)}
-        </DropdownMenuItem>
-        {asksScope && (
-          <DropdownMenuItem disabled={leaveSubtree.isPending} onClick={unsubscribeSubtree}>
-            <ListTree />
-            {tIssues(($) => $.detail.unsubscribe_subtree)}
-          </DropdownMenuItem>
-        )}
+      <DropdownMenuContent side="bottom" align="end" className="w-auto min-w-56 max-w-80">
+        <InboxSettledMenuItems issueId={issueId} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -172,14 +281,17 @@ export function InboxSettledMoreMenu({ issueId }: { issueId: string }) {
  * it is not theirs or their agent's. Unknown until every query behind that
  * has answered, so the offer never flashes where it does not belong.
  */
-function useUnsubscribeOffer(issueId: string, userId: string | undefined) {
+function useUnsubscribeOffer(issueId: string, userId: string | undefined, enabled = true) {
   const wsId = useWorkspaceId();
-  const { data: issue } = useQuery(issueDetailOptions(wsId, issueId));
-  const { data: agents, isSuccess: agentsKnown } = useQuery(agentListOptions(wsId));
-  const { data: subscribers, isSuccess: subscribersKnown } = useQuery(issueSubscribersOptions(issueId));
+  const { data: issue } = useQuery({ ...issueDetailOptions(wsId, issueId), enabled });
+  const { data: agents, isSuccess: agentsKnown } = useQuery({ ...agentListOptions(wsId), enabled });
+  const { data: subscribers, isSuccess: subscribersKnown } = useQuery({
+    ...issueSubscribersOptions(issueId),
+    enabled,
+  });
   const { data: children = [], isSuccess: childrenLoaded, isFetching: childrenFetching } = useQuery({
     ...childIssuesOptions(wsId, issueId),
-    enabled: !!issue,
+    enabled: enabled && !!issue,
   });
   const subscribed = !!subscribers?.some((s) => s.user_type === "member" && s.user_id === userId);
   const offered =

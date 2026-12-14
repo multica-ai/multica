@@ -78,8 +78,6 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
@@ -1254,6 +1252,36 @@ export function DocTree() {
     );
   };
 
+  const sectionAddMenu = (scope: DocVisibility, sectionLabel: string) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <IconButton
+            size="icon-xs"
+            label={t(($) => $.tree.new_in_section, { section: sectionLabel })}
+            tooltipSide="right"
+            className="text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground"
+          >
+            <Plus />
+          </IconButton>
+        }
+      />
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem
+          disabled={creatingDoc}
+          onClick={() => handleNewDocInFolder(null, scope)}
+        >
+          <Plus />
+          {t(($) => $.actions.new_doc)}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => startNewFolder(null, scope)}>
+          <FolderPlus />
+          {t(($) => $.actions.new_folder)}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   return (
     <>
       <PanelHeader
@@ -1270,56 +1298,6 @@ export function DocTree() {
           folderIds={allFolderIds}
           expandedCount={expandedExistingCount}
         />
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <IconButton
-                label={t(($) => $.actions.new)}
-                tooltipSide="bottom"
-                className="text-muted-foreground"
-              >
-                <Plus />
-              </IconButton>
-            }
-          />
-          <DropdownMenuContent align="end">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>
-                {t(($) => $.tree.section_workspace)}
-              </DropdownMenuLabel>
-              <DropdownMenuItem
-                onClick={() => handleNewDocInFolder(null, "workspace")}
-              >
-                <Plus />
-                {t(($) => $.actions.new_doc)}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => startNewFolder(null, "workspace")}
-              >
-                <FolderPlus />
-                {t(($) => $.actions.new_folder)}
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>
-                {t(($) => $.tree.section_private)}
-              </DropdownMenuLabel>
-              <DropdownMenuItem
-                onClick={() => handleNewDocInFolder(null, "private")}
-              >
-                <Lock />
-                {t(($) => $.actions.new_private_doc)}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => startNewFolder(null, "private")}
-              >
-                <FolderPlus />
-                {t(($) => $.actions.new_private_folder)}
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
       </PanelHeader>
       <PanelBody>
         <DndContext
@@ -1345,18 +1323,10 @@ export function DocTree() {
                 label={t(($) => $.tree.section_workspace)}
                 collapsed={workspaceCollapsed}
                 onCollapsedChange={setWorkspaceCollapsed}
-                action={
-                  <IconButton
-                    size="icon-xs"
-                    label={t(($) => $.tree.new_workspace_doc)}
-                    tooltipSide="right"
-                    disabled={creatingDoc}
-                    className="text-muted-foreground"
-                    onClick={() => handleNewDocInFolder(null, "workspace")}
-                  >
-                    <Plus />
-                  </IconButton>
-                }
+                action={sectionAddMenu(
+                  "workspace",
+                  t(($) => $.tree.section_workspace),
+                )}
               >
                 <ScopeDropZone
                   id={DOC_WORKSPACE_ROOT_DROP_ID}
@@ -1385,18 +1355,10 @@ export function DocTree() {
                 icon={<Lock className="size-3 shrink-0 text-faint-foreground" />}
                 collapsed={privateCollapsed}
                 onCollapsedChange={setPrivateCollapsed}
-                action={
-                  <IconButton
-                    size="icon-xs"
-                    label={t(($) => $.tree.new_private_doc)}
-                    tooltipSide="right"
-                    disabled={creatingDoc}
-                    className="text-muted-foreground"
-                    onClick={() => handleNewDocInFolder(null, "private")}
-                  >
-                    <Plus />
-                  </IconButton>
-                }
+                action={sectionAddMenu(
+                  "private",
+                  t(($) => $.tree.section_private),
+                )}
               >
                 <ScopeDropZone
                   id={DOC_PRIVATE_ROOT_DROP_ID}

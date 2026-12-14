@@ -56,7 +56,6 @@ import {
   RuntimeModelListRequestSchema,
   SearchProjectsResponseSchema,
   RuntimeUsageByAgentListSchema,
-  RuntimeUsageByHourListSchema,
   RuntimeUsageListSchema,
   SendChatMessageResponseSchema,
   SquadBriefsResponseSchema,
@@ -1403,7 +1402,6 @@ describe("dashboard + runtime usage schema drift", () => {
   it("coerces missing fields on every runtime usage schema", () => {
     expect(RuntimeUsageListSchema.parse([{ date: "2026-05-19" }])[0]?.input_tokens).toBe(0);
     expect(RuntimeUsageByAgentListSchema.parse([{ model: "x" }])[0]?.agent_id).toBe("");
-    expect(RuntimeUsageByHourListSchema.parse([{ hour: 9 }])[0]?.model).toBe("");
   });
 
   it("defaults a missing provider to \"\" so an older server's rows still price by bare model", () => {
@@ -2715,6 +2713,13 @@ describe("task usage credits", () => {
     });
     expect(parsed.usage).toHaveLength(1);
     expect(parsed.usage?.[0]?.credits_micros).toBeUndefined();
+  });
+
+  it("keeps string comment_thread_id and degrades malformed values to undefined", () => {
+    const valid = AgentTaskSchema.parse({ id: "run", comment_thread_id: "thread-1" });
+    expect(valid.comment_thread_id).toBe("thread-1");
+    const malformed = AgentTaskSchema.parse({ id: "run", comment_thread_id: 12345 });
+    expect(malformed.comment_thread_id).toBeUndefined();
   });
 });
 

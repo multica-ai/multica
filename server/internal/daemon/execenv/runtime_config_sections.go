@@ -202,6 +202,8 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	var lines strings.Builder
 	gateway := ""
 	remote := false
+	hasCLI := false
+	hasMissingCLIBinary := false
 	for _, app := range apps {
 		serverName := sanitizeBriefCodeToken(app.ServerName)
 		toolkitSlug := sanitizeBriefCodeToken(app.ToolkitSlug)
@@ -227,6 +229,14 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
 			continue
 		}
+		if app.Provider == "multica_cli" {
+			hasCLI = true
+			if app.CLIBinaryMissing {
+				hasMissingCLIBinary = true
+			}
+			fmt.Fprintf(&lines, "- %s (`%s`) via CLI `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
+			continue
+		}
 		fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`\n", name, toolkitSlug, serverName)
 	}
 	if lines.Len() == 0 {
@@ -234,7 +244,11 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	}
 	b.WriteString("## Connected Apps\n\n")
 	b.WriteString(lines.String())
-	b.WriteString("\nUse the listed MCP server when the task asks to read or act in one of these apps.\n")
+	if gateway != "" || remote || !hasCLI {
+		b.WriteString("\nUse the listed MCP server when the task asks to read or act in one of these apps.\n")
+	} else {
+		b.WriteString("\n")
+	}
 	if gateway != "" {
 		fmt.Fprintf(&b, "On `%s`, find tools with `apps_search_tools`, read the schema with `apps_get_tool`, then call `apps_run_tool`. "+
 			"Allowed calls run immediately and return their result. Never work around a blocked call. "+
@@ -243,6 +257,14 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	if remote {
 		b.WriteString("Call the tools of an app on its own MCP server directly. " +
 			"For a `not connected` account, call `apps_request_connection` on `multica_apps` and end your turn.\n")
+	}
+	if hasCLI {
+		b.WriteString("For CLI apps (`lark-cli`), run the CLI directly in your shell — Multica pre-configures sidecar authentication and enforces workspace policies automatically (inspect built-in usage guides with `lark-cli skills list` / `lark-cli skills read <skill>`). " +
+			"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`. " +
+			"If the account shows `not connected`, sign-in expired, or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
+		if hasMissingCLIBinary {
+			b.WriteString("Note: `lark-cli` was not detected on this runtime host. If `lark-cli` is unavailable or exits because it was not built with `-tags authsidecar`, inform the user to install a `-tags authsidecar` build of `lark-cli` (or set `MULTICA_LARK_CLI_PATH`).\n")
+		}
 	}
 	b.WriteString("\n")
 	return b.String()

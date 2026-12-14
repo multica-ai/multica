@@ -33,12 +33,15 @@ import { useT } from "@multica/views/i18n";
 import {
   formatStorageBytes,
   type StorageCleanResponse,
+  type StorageErrorCode,
   type StorageGitState,
   type StorageReport,
   type StorageTaskItem,
 } from "../../../shared/daemon-types";
 
 type ListFilter = "all" | "cleanable";
+
+type StorageError = { error: string; code?: StorageErrorCode };
 
 function formatAge(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 60) return "<1m";
@@ -70,7 +73,7 @@ export function StorageSettingsTab() {
   const [source, setSource] = useState<"daemon" | "cli" | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<StorageError | null>(null);
 
   const [filter, setFilter] = useState<ListFilter>("all");
   const [cleaning, setCleaning] = useState(false);
@@ -108,10 +111,10 @@ export function StorageSettingsTab() {
         setReport(fullRes.report);
         setSource(fullRes.source);
       } else {
-        setError(fullRes.error);
+        setError(fullRes);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError({ error: err instanceof Error ? err.message : String(err) });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -144,6 +147,24 @@ export function StorageSettingsTab() {
     }
     return sortedTasks;
   }, [sortedTasks, filter]);
+
+  // Expected failures arrive with a code and get localized copy; anything else
+  // (daemon, CLI, OS errors) keeps its raw detail under a translated title.
+  const describeError = useCallback(
+    (err: StorageError): string => {
+      switch (err.code) {
+        case "daemon_unavailable":
+          return t(($) => $.desktop.storage.error_daemon_unavailable);
+        case "daemon_stopped":
+          return t(($) => $.desktop.storage.offline_notice);
+        case "reveal_rejected":
+          return t(($) => $.desktop.storage.error_reveal_failed);
+        default:
+          return err.error;
+      }
+    },
+    [t],
+  );
 
   const reportCleanOutcome = useCallback(
     (result: StorageCleanResponse) => {
@@ -183,9 +204,9 @@ export function StorageSettingsTab() {
       setCleanupPreview(res.result);
     } else {
       setCleanupDialogOpen(false);
-      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
+      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: describeError(res) }));
     }
-  }, [t]);
+  }, [describeError, t]);
 
   const handleConfirmCleanup = useCallback(async () => {
     setCleaning(true);
@@ -196,9 +217,9 @@ export function StorageSettingsTab() {
       reportCleanOutcome(res.result);
       void loadStorage({ refresh: true });
     } else {
-      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
+      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: describeError(res) }));
     }
-  }, [loadStorage, reportCleanOutcome, t]);
+  }, [describeError, loadStorage, reportCleanOutcome, t]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -214,16 +235,16 @@ export function StorageSettingsTab() {
       reportCleanOutcome(res.result);
       void loadStorage({ refresh: true });
     } else {
-      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
+      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: describeError(res) }));
     }
-  }, [deleteTarget, loadStorage, reportCleanOutcome, t]);
+  }, [deleteTarget, describeError, loadStorage, reportCleanOutcome, t]);
 
   const handleRevealPath = useCallback(async (targetPath: string) => {
     const res = await window.daemonAPI.revealStoragePath(targetPath);
-    if (!res.ok && res.error) {
-      toast.error(res.error);
+    if (!res.ok) {
+      toast.error(describeError(res));
     }
-  }, []);
+  }, [describeError]);
 
   const taskBytes = report?.total_reclaimable_bytes ?? 0;
   const repoBytes = report?.repo_cache_physical_bytes ?? report?.repo_cache_size_bytes ?? 0;
@@ -282,7 +303,9 @@ export function StorageSettingsTab() {
             <p className="text-body font-medium text-destructive">
               {t(($) => $.desktop.storage.load_failed)}
             </p>
-            <p className="mt-0.5 text-caption text-muted-foreground">{error}</p>
+            <p className="mt-0.5 text-caption text-muted-foreground">
+              {describeError(error)}
+            </p>
           </div>
           <Button size="sm" variant="outline" onClick={() => void loadStorage({ refresh: true })}>
             {t(($) => $.desktop.storage.retry)}

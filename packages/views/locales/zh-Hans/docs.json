@@ -13,11 +13,7 @@
     "history": "历史",
     "more": "更多",
     "copy_link": "复制链接",
-    "open_folder": "打开文件夹页",
-    "new_workspace_doc": "新建工作区文档",
-    "new_workspace_folder": "新建工作区文件夹",
-    "new_private_doc": "新建个人文档",
-    "new_private_folder": "新建个人文件夹"
+    "open_folder": "打开文件夹页"
   },
   "errors": {
     "move": "移动失败",
@@ -62,8 +58,7 @@
     "section_workspace": "工作区",
     "section_private": "仅自己",
     "private_empty": "仅自己可见的私密文档",
-    "new_workspace_doc": "新建工作区文档",
-    "new_private_doc": "新建个人文档"
+    "new_in_section": "在\"{{section}}\"中新建"
   },
   "editor": {
     "placeholder": "开始写，或输入 / 调出命令...",

@@ -68,6 +68,10 @@
     "original_input": "原始輸入",
     "retry_with_context": "保留上下文重試",
     "edit_advanced": "開啟完整表單",
+    "quick_create_failed_title": "建立任務失敗",
+    "quick_create_failed_body": "AI 代理這次沒把任務建出來，內容沒丟，可以重新提交。",
+    "technical_details": "技術詳情",
+    "resubmit": "重新提交",
     "autopilot_quota_exceeded_body": "目前週期的 {{limit}} 次自動化執行額度已用完。在 {{resetAt}} 重置、升級方案或加購之前，後續自動化執行將不會啟動。",
     "app_tool_calls_quota_exceeded_body": "本工作區本月的 {{limit}} 次應用呼叫已用完。在 {{resetAt}} 重置、升級方案或增加席位之前，AI 代理無法呼叫應用工具。",
     "app_tool_calls_quota_action": "管理帳單",
@@ -131,7 +135,6 @@
     "reacted_to_comment": "用 {{emoji}} 回應了你的評論",
     "commented": "評論了",
     "created_with_agent": "透過 AI 代理建立：{{identifier}}",
-    "failed_with_detail": "失敗：{{detail}}",
     "autopilot_quota_blocked": "執行已被阻止：額度已用完",
     "app_tool_calls_quota_blocked": "本月 AI 代理無法再呼叫應用工具",
     "children_done_stage": "第 {{stage}} 階段的子任務已全部結束"

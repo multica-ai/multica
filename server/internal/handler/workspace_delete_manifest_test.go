@@ -123,6 +123,11 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"member_search_access":               workspaceDelete,
 	"member_delegation_day":              workspaceDeleteKeep, // user-scoped telemetry ledger, no workspace_id
 	"agent_mcp_server":                   workspaceDelete,
+	"mcp_oauth_auth_code":                workspaceDelete,
+	"mcp_oauth_client":                   workspaceDeleteKeep, // Global OAuth DCR client registrations, not workspace-owned.
+	"mcp_oauth_grant":                    workspaceDelete,
+	"mcp_oauth_token":                    workspaceDelete,
+	"mcp_call_log":                       workspaceDelete,
 	"workspace_mcp_server":               workspaceDelete,
 	"workspace_object_purge":             workspaceDeleteSettle, // Durable purge intent for the deleted workspace's stored objects.
 	"notification_preference":            workspaceDelete,
@@ -182,6 +187,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"weixin_account_state":               workspaceDelete,
 	"workspace_composio_connection":      workspaceDelete,
 	"remote_app_connection":              workspaceDelete, // team rows (owner_id = workspace) and personal rows made in the workspace
+	"lark_app_connection":                workspaceDelete, // team rows (owner_id = workspace) and personal rows made in the workspace
 	"remote_app_oauth_client":            workspaceDeleteKeep,
 	"agent_app":                          workspaceDelete,
 	"app_action_rule":                    workspaceDelete,

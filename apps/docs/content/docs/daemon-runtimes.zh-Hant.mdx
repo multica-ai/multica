@@ -142,18 +142,17 @@ AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行�
 
 1. AI 代理 **MCP** 標籤頁中由 Multica 管理或從工作區 MCP 庫分配的伺服器；
 2. 工具的使用者級配置檔案；
-3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json` 的 `enabledPlugins`，讀取外掛目錄下的 `.mcp.json` 和外掛清單裡宣告的 MCP 檔案。
+3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，讀取外掛目錄下的 `.mcp.json` 和外掛清單裡宣告的 MCP 檔案。
 
 | 工具 | 讀取的使用者級配置 |
 |---|---|
-| Claude Code | `~/.claude.json` 的 `mcpServers`，以及已啟用外掛的 MCP 伺服器 |
+| Claude Code | `~/.claude.json`（守護程序環境或代理的 `custom_env` 設定了 `CLAUDE_CONFIG_DIR` 時為 `$CLAUDE_CONFIG_DIR/.claude.json`；相對路徑的 `CLAUDE_CONFIG_DIR` 不讀取）的 `mcpServers`，以及已啟用外掛的 MCP 伺服器 |
 | Codex | `$CODEX_HOME/config.toml`（預設 `~/.codex/config.toml`）的 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` 的 `mcpServers` |
-| OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` 和同目錄下 `opencode.jsonc` 的 `mcp`（預設目錄為 `~/.config/opencode/`）。JSONC 檔案優先。 |
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`，或 `$OPENCLAW_STATE_DIR/openclaw.json`（預設 `~/.openclaw/openclaw.json`）的 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 或 `codearts_cli.jsonc` 的 `mcp` |
 
-CodeBuddy、Kimi CLI 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。表外的其他工具只收到 AI 代理的配置。
+CodeBuddy、Kimi CLI、OpenCode 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。表外的其他工具只收到 AI 代理的配置。
 
 合併在執行時所在的電腦上完成，本機伺服器的命令、URL、請求頭和環境變數不會上傳。AI 代理 **MCP** 標籤頁的"從執行時繼承"一欄只顯示伺服器名稱、傳輸方式、來源和是否啟用；被 AI 代理同名伺服器覆蓋的會標為"已由 Multica 覆蓋"。本機配置檔案無法解析時，守護程序記一條警告日誌，這次執行只使用 AI 代理的配置。
 
@@ -189,7 +188,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 ### 執行目錄
 
-每次執行在工作目錄根目錄（預設 `~/multica_workspaces`）下有一個目錄，放檢出的程式碼、輸出和日誌；同一任務的後續執行會續用它。
+每次執行在工作目錄根目錄（預設 `~/multica_workspaces`）下有一個目錄，放檢出的程式碼、輸出和日誌；同一評論討論串（或指派主線）內的後續執行會續用它，同一任務下的不同討論串則各自使用獨立目錄以支援並行執行。
 
 下表說明 Multica 管理的目錄何時會被完整刪除。在專案本地目錄中直接執行的工作會保留獨立的執行記錄目錄，詳見下文。
 
@@ -224,7 +223,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 | 資料 | 位置 | 保留 |
 |---|---|---|
-| Codex 會話記錄（每個 AI 代理、每個任務一份） | Codex 目錄（預設 `~/.codex`）下的 `multica-sessions/` | 14 天未使用後刪除；之後這個任務的執行無法續接原來的 Codex 會話 |
+| Codex 會話記錄（每個 AI 代理的每個評論討論串、任務指派通道、聊天或文件各一份） | Codex 目錄（預設 `~/.codex`）下的 `multica-sessions/` | 14 天未使用後刪除；之後該對話的執行無法續接原來的 Codex 會話 |
 | Claude Code 孤立專案記錄 | Claude 設定目錄（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`）下的 `projects/` | 僅比對目前守護程序工作區根目錄且對應任務目錄已不存在的記錄，14 天未使用後刪除（`MULTICA_GC_CLAUDE_SESSION_TTL`；`0` 表示保留） |
 | Hermes 會話記錄 | Multica 配置目錄（預設 `~/.multica`，命名 profile 為 `~/.multica/profiles/<name>`）下的 `hermes-sessions/` | 14 天未使用後刪除 |
 | Hermes 記憶（每個 AI 代理一份） | 同一目錄下的 `hermes-state/` | 90 天未使用後刪除 |

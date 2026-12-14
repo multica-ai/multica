@@ -163,12 +163,12 @@ func TestBuildSearchQuery_LowersIssueTextOnceAndSkipsDescriptionForTitleMatches(
 	// Conditional description skipping is equivalent only while every complete
 	// title match outranks and takes match-source precedence over description.
 	assertSQLBefore(t, query,
-		"WHEN im.title_phrase THEN 3",
-		"WHEN im.description_phrase THEN 5",
+		"WHEN im.title_phrase THEN 55.0",
+		"WHEN im.description_phrase THEN 32.0",
 	)
 	assertSQLBefore(t, query,
-		"WHEN (im.title_term_0 AND im.title_term_1 AND im.title_term_2) THEN 4",
-		"WHEN im.description_phrase THEN 5",
+		"WHEN (im.title_term_0 AND im.title_term_1 AND im.title_term_2) THEN 48.0",
+		"WHEN im.description_phrase THEN 32.0",
 	)
 	assertSQLBefore(t, query,
 		"WHEN im.title_phrase THEN 'title'",
@@ -336,53 +336,51 @@ func TestExtractSnippet_CJKContent(t *testing.T) {
 func TestBuildSearchQuery_CommentRankTiers(t *testing.T) {
 	query, _ := buildSearchQuery("test phrase", []string{"test", "phrase"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
-	// Comment phrase match should be tier 7
-	if !strings.Contains(query, "THEN 7") {
-		t.Error("query should contain tier 7 for comment phrase match")
+	// Comment phrase match should score 22.0
+	if !strings.Contains(query, "WHEN COALESCE(cm.comment_phrase, FALSE) THEN 22.0") {
+		t.Error("query should contain 22.0 score for comment phrase match")
 	}
-	// Comment all-term match should be tier 8
-	if !strings.Contains(query, "THEN 8") {
-		t.Error("query should contain tier 8 for comment all-term match")
+	// Comment all-term match should score 18.0
+	if !strings.Contains(query, "WHEN COALESCE(cm.comment_all_terms, FALSE) THEN 18.0") {
+		t.Error("query should contain 18.0 score for comment all-term match")
 	}
-	// Fallback should be 9, not 7
-	if !strings.Contains(query, "ELSE 9") {
-		t.Error("query fallback should be ELSE 9")
+	// Cross-field fallback should score 14.0
+	if !strings.Contains(query, "ELSE 14.0 END") {
+		t.Error("query fallback should be ELSE 14.0 END")
 	}
 }
 
 func TestBuildSearchQuery_DescriptionRankTiers(t *testing.T) {
 	query, _ := buildSearchQuery("foo bar", []string{"foo", "bar"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
-	// Description phrase match should be tier 5
-	if !strings.Contains(query, "THEN 5") {
-		t.Error("query should contain tier 5 for description phrase match")
+	// Description phrase match should score 32.0
+	if !strings.Contains(query, "WHEN im.description_phrase THEN 32.0") {
+		t.Error("query should contain 32.0 score for description phrase match")
 	}
-	// Description all-term match should be tier 6
-	if !strings.Contains(query, "THEN 6") {
-		t.Error("query should contain tier 6 for description all-term match")
+	// Description all-term match should score 28.0
+	if !strings.Contains(query, "THEN 28.0") {
+		t.Error("query should contain 28.0 score for description all-term match")
 	}
 }
 
 func TestBuildSearchQuery_SingleTermNoAllTermTiers(t *testing.T) {
 	query, _ := buildSearchQuery("html", []string{"html"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
-	// Extract the rank CASE expression (ends with "ELSE 9 END") to avoid
-	// false matches against statusRank which also contains THEN 4/6.
-	rankEnd := strings.Index(query, "ELSE 9 END")
-	if rankEnd == -1 {
-		t.Fatal("query should contain rank expression with ELSE 9 END")
+	scoreEnd := strings.Index(query, "ELSE 14.0 END")
+	if scoreEnd == -1 {
+		t.Fatal("query should contain match score expression with ELSE 14.0 END")
 	}
-	rankExpr := query[:rankEnd]
+	matchScoreExpr := query[:scoreEnd]
 
-	// Single-term queries should NOT have tier 4 (title all-terms), 6 (desc all-terms), or 8 (comment all-terms)
-	if strings.Contains(rankExpr, "THEN 4") {
-		t.Error("single-term query should not have tier 4 (title all-terms)")
+	// Single-term queries should NOT have all-term branches (48.0 / 28.0 / 18.0)
+	if strings.Contains(matchScoreExpr, "THEN 48.0") {
+		t.Error("single-term query should not have title all-terms score")
 	}
-	if strings.Contains(rankExpr, "THEN 6") {
-		t.Error("single-term query should not have tier 6 (description all-terms)")
+	if strings.Contains(matchScoreExpr, "THEN 28.0") {
+		t.Error("single-term query should not have description all-terms score")
 	}
-	if strings.Contains(rankExpr, "THEN 8") {
-		t.Error("single-term query should not have tier 8 (comment all-terms)")
+	if strings.Contains(matchScoreExpr, "THEN 18.0") {
+		t.Error("single-term query should not have comment all-terms score")
 	}
 }
 
@@ -462,27 +460,31 @@ func orderByClause(t *testing.T, query string) string {
 	return query[i+len("ORDER BY "):]
 }
 
-// The cancelled demotion must sort BEFORE the relevance tiers, not after.
-// As a tie-breaker it would be inert: statusRank only orders issues that
-// already landed in the same tier, so an exactly-titled cancelled issue
-// (tier 1) would still beat an in_progress title-contains match (tier 3).
+// The cancelled demotion must sort BEFORE direct hits and blended score,
+// so cancelled work never outranks live work unless directly targeted.
 func TestBuildSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) {
 	query := buildSearchQueryForTest(t, "login bug", []string{"login", "bug"}, 0, false, true)
-	if !strings.Contains(query, "CASE WHEN (im.status = 'cancelled' OR im.status IN (SELECT s.key FROM issue_status s WHERE s.workspace_id = $4 AND s.category = 'closed')) AND NOT (im.title_exact) THEN 1 ELSE 0 END AS cancelled_rank") {
+	if !strings.Contains(query, "CASE WHEN (im.status = 'cancelled' OR st.category = 'closed') AND NOT (im.title_exact) THEN 1 ELSE 0 END AS cancelled_rank") {
 		t.Fatalf("ranked candidates have no cancelled demotion:\n%s", query)
+	}
+	if !strings.Contains(query, "LEFT JOIN issue_status st ON st.workspace_id = $4 AND st.key = im.status") {
+		t.Fatalf("ranked candidates do not join issue_status for category resolution:\n%s", query)
 	}
 
 	orderBy := orderByClause(t, query)
-	if !strings.HasPrefix(orderBy, "pc.cancelled_rank, pc.relevance_rank, pc.status_rank") {
-		t.Errorf("cancelled demotion does not sort before relevance and status:\n%s", orderBy)
+	if !strings.HasPrefix(orderBy, "pc.cancelled_rank, pc.direct_rank, pc.search_score DESC") {
+		t.Errorf("cancelled demotion / direct hit / blended score order mismatch:\n%s", orderBy)
 	}
 
-	// The demotion must not replace the existing status ordering.
-	if !strings.Contains(query, "WHEN 'in_progress' THEN 0") {
-		t.Errorf("statusRank was dropped from ranked candidates:\n%s", query)
+	// Category-based status bonus and 14-day recency decay must be present.
+	if !strings.Contains(query, "WHEN 'started' THEN 4.0") {
+		t.Errorf("started category status bonus missing from ranked candidates:\n%s", query)
 	}
-	if !strings.Contains(orderBy, "pc.updated_at DESC") {
-		t.Errorf("recency tie-breaker was dropped from ORDER BY:\n%s", orderBy)
+	if !strings.Contains(query, "1209600.0") {
+		t.Errorf("14-day recency decay missing from ranked candidates:\n%s", query)
+	}
+	if !strings.Contains(orderBy, "pc.activity_at DESC") {
+		t.Errorf("activity_at tie-breaker was dropped from ORDER BY:\n%s", orderBy)
 	}
 	if !strings.Contains(orderBy, "pc.issue_id ASC") {
 		t.Errorf("stable issue ID tie-breaker was dropped from ORDER BY:\n%s", orderBy)
@@ -494,7 +496,7 @@ func TestBuildSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) {
 // hide the row they asked for.
 func TestBuildSearchQuery_CancelledDirectHitExempt(t *testing.T) {
 	textOnly := buildSearchQueryForTest(t, "ship it", []string{"ship", "it"}, 0, false, true)
-	if !strings.Contains(textOnly, "s.category = 'closed')) AND NOT (im.title_exact)") {
+	if !strings.Contains(textOnly, "st.category = 'closed') AND NOT (im.title_exact)") {
 		t.Errorf("exact-title hit is not exempt from the cancelled demotion:\n%s", textOnly)
 	}
 	if strings.Contains(textOnly, "number_exact") {
@@ -513,8 +515,8 @@ func TestBuildSearchQuery_DoneNotDemotedAheadOfRelevance(t *testing.T) {
 	if strings.Contains(query, "CASE WHEN im.status = 'done'") {
 		t.Errorf("done issues were demoted ahead of relevance; only cancelled should be:\n%s", query)
 	}
-	if !strings.Contains(query, "WHEN 'done' THEN 5") {
-		t.Errorf("done status tie-breaker was dropped:\n%s", query)
+	if !strings.Contains(query, "WHEN 'done' THEN 'done'") {
+		t.Errorf("done fallback category mapping missing:\n%s", query)
 	}
 }
 

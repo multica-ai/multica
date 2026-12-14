@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Quote, Server, Sparkles, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,142 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.15.0",
+    date: "2026-12-11",
+    highlights: [
+      {
+        id: "multica-mcp",
+        icon: Plug,
+        hero: MULTICA_MCP_HERO,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=multica-mcp` },
+        copy: {
+          en: {
+            title: "Connect your AI tools to Multica",
+            body: "Open Settings → Multica MCP, copy the URL into Claude Code, Codex, Cursor, or another MCP client, and approve it in your browser. The client can then read and update your issues and docs.",
+          },
+          "zh-Hans": {
+            title: "把你的 AI 工具连接到 Multica",
+            body: "打开「设置 → Multica MCP」，把 URL 复制到 Claude Code、Codex、Cursor 或其他 MCP 客户端，再在浏览器里授权。之后客户端就能读取和更新你的任务与文档。",
+          },
+          "zh-Hant": {
+            title: "把你的 AI 工具連接到 Multica",
+            body: "打開「設定 → Multica MCP」，把 URL 複製到 Claude Code、Codex、Cursor 或其他 MCP 用戶端，再在瀏覽器中授權。之後用戶端就能讀取和更新你的任務與文件。",
+          },
+          ja: {
+            title: "AI ツールを Multica に接続",
+            body: "「設定 → Multica MCP」で URL をコピーして Claude Code、Codex、Cursor などの MCP クライアントに貼り付け、ブラウザーで承認します。以降はクライアントからタスクやドキュメントを読んだり更新したりできます。",
+          },
+          ko: {
+            title: "AI 도구를 Multica에 연결하기",
+            body: "'설정 → Multica MCP'에서 URL을 복사해 Claude Code, Codex, Cursor 등 MCP 클라이언트에 붙여 넣고 브라우저에서 승인하세요. 이후 클라이언트에서 태스크와 문서를 읽고 수정할 수 있습니다.",
+          },
+          fr: {
+            title: "Connectez vos outils d'IA à Multica",
+            body: "Ouvrez Paramètres → Multica MCP, copiez l'URL dans Claude Code, Codex, Cursor ou un autre client MCP, puis autorisez-le dans votre navigateur. Le client peut ensuite lire et modifier vos tâches et vos documents.",
+          },
+          es: {
+            title: "Conecta tus herramientas de IA a Multica",
+            body: "Abre Configuración → Multica MCP, copia la URL en Claude Code, Codex, Cursor u otro cliente MCP y autorízalo en tu navegador. Después, el cliente podrá leer y actualizar tus tareas y documentos.",
+          },
+          ru: {
+            title: "Подключите свои ИИ-инструменты к Multica",
+            body: "Откройте «Настройки → Multica MCP», скопируйте URL в Claude Code, Codex, Cursor или другой MCP-клиент и подтвердите доступ в браузере. После этого клиент сможет читать и обновлять ваши задачи и документы.",
+          },
+          "pt-BR": {
+            title: "Conecte suas ferramentas de IA ao Multica",
+            body: "Abra Configurações → Multica MCP, copie a URL para o Claude Code, o Codex, o Cursor ou outro cliente MCP e autorize no navegador. Depois, o cliente pode ler e atualizar suas tarefas e documentos.",
+          },
+        },
+      },
+      {
+        id: "personal-docs",
+        icon: Lock,
+        action: { kind: "route", to: (p) => p.docs() },
+        copy: {
+          en: {
+            title: "Keep docs to yourself",
+            body: "In Docs, choose New personal doc to write under Only me, where only you and agents you run can see it. When it's ready, choose Publish to workspace; its link and history stay the same.",
+          },
+          "zh-Hans": {
+            title: "只给自己看的文档",
+            body: "在「知识库」里选择「新建个人文档」，它会放在「仅自己」下，只有你和你运行的智能体能看到。写好后选择「发布到工作区」，链接和历史版本都不变。",
+          },
+          "zh-Hant": {
+            title: "只給自己看的文件",
+            body: "在「知識庫」中選擇「新增個人文件」，它會放在「僅自己」下，只有你和你執行的 AI 代理看得到。寫好後選擇「發布到工作區」，連結和歷史版本都不變。",
+          },
+          ja: {
+            title: "自分だけのドキュメント",
+            body: "「ドキュメント」で「個人ドキュメントを作成」を選ぶと「自分のみ」に作成され、自分と自分が実行するエージェントだけが見られます。準備ができたら「ワークスペースに公開」を選びます。リンクと履歴はそのまま残ります。",
+          },
+          ko: {
+            title: "나만 보는 문서",
+            body: "'문서'에서 '개인 문서 만들기'를 고르면 '나만 보기'에 만들어지며, 나와 내가 실행한 에이전트만 볼 수 있습니다. 준비되면 '워크스페이스에 공개'를 고르세요. 링크와 기록은 그대로 유지됩니다.",
+          },
+          fr: {
+            title: "Gardez des documents pour vous",
+            body: "Dans Documents, choisissez Nouveau document personnel pour écrire dans Moi uniquement, visible seulement par vous et les agents que vous lancez. Quand il est prêt, choisissez Publier dans l'espace ; son lien et son historique ne changent pas.",
+          },
+          es: {
+            title: "Documentos solo para ti",
+            body: "En Documentos, elige Nuevo documento personal para escribir en Solo yo, donde solo tú y los agentes que ejecutas pueden verlo. Cuando esté listo, elige Publicar en el espacio; su enlace y su historial no cambian.",
+          },
+          ru: {
+            title: "Документы только для себя",
+            body: "В разделе «Документы» выберите «Новый личный документ», чтобы писать в разделе «Только я»: его видите только вы и агенты, которых вы запускаете. Когда документ готов, выберите «Опубликовать в пространстве» — ссылка и история сохранятся.",
+          },
+          "pt-BR": {
+            title: "Documentos só para você",
+            body: "Em Documentos, escolha Novo documento pessoal para escrever em Somente eu, onde só você e os agentes que você executa podem ver. Quando estiver pronto, escolha Publicar no espaço; o link e o histórico continuam os mesmos.",
+          },
+        },
+      },
+      {
+        id: "doc-create-issue",
+        icon: SquarePlus,
+        action: { kind: "route", to: (p) => p.docs() },
+        copy: {
+          en: {
+            title: "Turn doc text into issues",
+            body: "In a doc, select some text or hover an unchecked to-do, then click Create issue. The new issue is linked right where you made it.",
+          },
+          "zh-Hans": {
+            title: "从文档文字直接创建任务",
+            body: "在文档里选中一段文字，或把鼠标移到未勾选的待办项上，再点「创建任务」。新任务的链接会出现在原处。",
+          },
+          "zh-Hant": {
+            title: "從文件文字直接建立任務",
+            body: "在文件中選取一段文字，或把滑鼠移到未勾選的待辦項目上，再點「建立任務」。新任務的連結會出現在原處。",
+          },
+          ja: {
+            title: "ドキュメントの文章からタスクを作成",
+            body: "ドキュメントでテキストを選択するか、未完了の ToDo にカーソルを合わせて「タスクを作成」を押します。新しいタスクへのリンクがその場所に入ります。",
+          },
+          ko: {
+            title: "문서 내용으로 태스크 만들기",
+            body: "문서에서 텍스트를 선택하거나 체크하지 않은 할 일에 마우스를 올린 뒤, 나타나는 만들기 버튼을 누르세요. 새 태스크의 링크가 그 자리에 들어갑니다.",
+          },
+          fr: {
+            title: "Transformez le texte d'un document en tâches",
+            body: "Dans un document, sélectionnez du texte ou survolez une case à cocher non cochée, puis cliquez sur le bouton de création qui apparaît. Le lien vers la nouvelle tâche s'insère à cet endroit.",
+          },
+          es: {
+            title: "Convierte texto de un documento en tareas",
+            body: "En un documento, selecciona texto o pasa el cursor sobre una casilla sin marcar y haz clic en el botón de crear que aparece. El enlace a la nueva tarea queda en ese mismo lugar.",
+          },
+          ru: {
+            title: "Создавайте задачи из текста документа",
+            body: "Выделите текст в документе или наведите курсор на невыполненный пункт списка дел и нажмите «Создать задачу». Ссылка на новую задачу появится прямо на этом месте.",
+          },
+          "pt-BR": {
+            title: "Transforme texto de documentos em tarefas",
+            body: "Em um documento, selecione um trecho ou passe o mouse sobre um item de lista não marcado e clique em Criar tarefa. O link da nova tarefa aparece no mesmo lugar.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.14.3",
     date: "2026-12-09",

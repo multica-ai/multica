@@ -319,6 +319,35 @@ func (q *Queries) DeleteDrainedCloudAgentConnectionsByOwner(ctx context.Context,
 	return result.RowsAffected(), nil
 }
 
+const deleteMCPCallLogsByUser = `-- name: DeleteMCPCallLogsByUser :exec
+DELETE FROM mcp_call_log
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteMCPCallLogsByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMCPCallLogsByUser, userID)
+	return err
+}
+
+const deleteMCPOAuthDataByUser = `-- name: DeleteMCPOAuthDataByUser :exec
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.user_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.user_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.user_id = $1
+`
+
+func (q *Queries) DeleteMCPOAuthDataByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMCPOAuthDataByUser, userID)
+	return err
+}
+
 const deletePersonalAccessTokensByUser = `-- name: DeletePersonalAccessTokensByUser :many
 DELETE FROM personal_access_token
 WHERE user_id = $1
@@ -369,6 +398,9 @@ pinned_agents AS (
 ),
 remote_apps AS (
     DELETE FROM remote_app_connection WHERE scope = 'personal' AND owner_id = $1
+),
+lark_apps AS (
+    DELETE FROM lark_app_connection WHERE scope = 'personal' AND owner_id = $1
 ),
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1

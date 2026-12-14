@@ -355,6 +355,8 @@ multica autopilot create --title "每週銷售週報" --agent "運營助手" \
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Shanghai
 ```
 
+`project create --workflow <id|name|default>` 在建立時選擇工作流，支援 ID 前綴或完整名稱。省略此選項或傳入 `default` 時使用工作區預設工作流。參照無效或有歧義時，不會建立專案。
+
 - `--lead` 接受成員或 AI 代理的名稱。`--default-branch-hint` 只告訴 AI 代理倉庫的預設分支，不會切換分支。
 - 工作區的 `--context` 會提供給工作區裡的每個 AI 代理。`--slug` 建立後不能修改；`--issue-prefix` 會轉成大寫，修改它會給所有現有任務重新編號，外部引用裡的舊編號隨之失效。
 - `--issue-title-template` 只替換 `{{date}}`（UTC，`YYYY-MM-DD`），其他 `{{...}}` 會被拒絕。定時觸發器的 `--timezone` 預設 UTC。
@@ -422,6 +424,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `repo` | 管理工作區倉庫，並把倉庫檢出到本機 |
 | `daemon`、`runtime` | 啟停本機守護程序，檢視和管理執行時 |
 | `env` | 啟動、停止和列出倉庫宣告的環境（只能在 AI 代理的執行中使用） |
+| `mcp` | 執行指向 Multica 工作區的本機 stdio MCP 橋接服務 |
 | `attachment` | 上傳或下載附件 |
 | `user profile` | 檢視或更新當前使用者資料 |
 | `auth`、`login`、`setup` | 登入、檢視認證狀態和初始化連線 |
@@ -509,7 +512,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `usage <issue-id>` | 檢視聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原 AI 代理和觸發上下文，重跑指定執行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消進行中或排隊中的執行 | `--issue` |
-| `project` | `get/create/update/delete` | 管理專案 | `create`：`--title`（必填）、`--lead`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重複）、`--visibility`（`workspace` 或 `private`）、`--member`（可重複，搭配 `--visibility private`）；`update`：`--visibility`、`--member`（專案正在改為私有或已經是私有時都會加入名單） |
+| `project` | `get/create/update/delete` | 管理專案 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重複）、`--visibility`（`workspace` 或 `private`）、`--member`（可重複，搭配 `--visibility private`）；`update`：`--visibility`、`--member`（專案正在改為私有或已經是私有時都會加入名單） |
 | | `list` | 列出和篩選專案 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次讀取專案詳情、進度、資源、執行中 AI 代理和近期活動 | `--output`（預設 `json`，可選 `table`） |
 | | `progress <id>` | 檢視專案進度、每週趨勢、完成預測與分組分佈 | `--history`、`--by`（`assignee` 或 `label`）、`--output`（`table` 或 `json`） |
@@ -581,6 +584,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `profile list/create/update/delete` | 管理自定義執行時 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或舊的 `--protocol-family`）、`--description`、`--fixed-args`（JSON 陣列）；`update`：`--enabled`、`--fixed-args`（`'[]'` 清空） |
 | | `profile set-path/unset-path <profile-id>` | 固定本機可執行檔案路徑（僅本地生效，不上傳伺服器） | |
 | `env` | `start <name>` / `stop <name>` / `list` | 啟動、停止或列出這條任務的宣告式環境；只能在 AI 代理的執行中使用。見[環境](/environments) | `start`：`--wait`（預設 `true`）；全部：`--output`（`table` 或 `json`） |
+| `mcp` | — | 執行本機 stdio MCP 橋接服務，將 JSON-RPC 2.0 訊息轉發到 Multica 的 `/mcp` 或 `/w/<slug>/mcp` 端點。見 [Multica MCP](/multica-mcp) | `--workspace`（工作區 slug 或 UUID）、`--token`（`mul_...`；預設讀取 `MULTICA_TOKEN` 或已登入 profile） |
 
 ### Additional
 
@@ -603,6 +607,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 
 ## 接下來
 
+- [Multica MCP](/multica-mcp) — 透過 OAuth 2.1、靜態金鑰或 `multica mcp` 連接外部 MCP 用戶端。
 - [Multica CLI skill](https://github.com/multica-ai/multica-cli) — 在 Codex、Claude Code 或 Cursor 裡操作 Multica。
 - [認證與令牌](/auth-tokens) — PAT 的建立、續期和吊銷。
 - [故障排查](/troubleshooting) — 命令報錯和執行不開始的排查路徑。

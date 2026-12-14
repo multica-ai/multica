@@ -276,13 +276,24 @@ export interface StorageCleanResponse {
   errors?: string[];
 }
 
+/**
+ * Expected Storage failures the main process detects itself. The renderer maps
+ * these to localized copy; `error` stays as the English detail for logs and
+ * for unexpected daemon / CLI / OS failures, which carry no code.
+ */
+export type StorageErrorCode = "daemon_unavailable" | "daemon_stopped" | "reveal_rejected";
+
 export type StorageFetchResult =
   | { ok: true; report: StorageReport; source: "daemon" | "cli" }
-  | { ok: false; error: string };
+  | { ok: false; error: string; code?: StorageErrorCode };
 
 export type StorageCleanResult =
   | { ok: true; result: StorageCleanResponse }
-  | { ok: false; error: string };
+  | { ok: false; error: string; code?: StorageErrorCode };
+
+export type StorageRevealResult =
+  | { ok: true }
+  | { ok: false; error: string; code?: StorageErrorCode };
 
 export function formatStorageBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";

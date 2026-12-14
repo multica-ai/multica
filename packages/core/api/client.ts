@@ -114,10 +114,14 @@ import type {
   PersonalAccessToken,
   CreatePersonalAccessTokenRequest,
   CreatePersonalAccessTokenResponse,
+  McpOAuthClientInfo,
+  AuthorizeMcpOAuthRequest,
+  AuthorizeMcpOAuthResponse,
+  ListMcpCallLogsParams,
+  ListMcpCallLogsResponse,
+  McpOAuthGrant,
   RuntimeUsage,
-  IssueUsageSummary,
   RuntimeUsageByAgent,
-  RuntimeUsageByHour,
   DashboardUsageDaily,
   DashboardUsageByAgent,
   DashboardUsageBySquad,
@@ -135,6 +139,7 @@ import type {
   TimelineEntry,
   TaskMessagePayload,
   TaskContextReceiptResponse,
+  TaskUsage,
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
   Attachment,
@@ -232,7 +237,6 @@ import type {
   PluginInvocation,
   PluginMCPTool,
   PluginPreview,
-  PluginTokenIssue,
   PluginPreviewRequest,
   PluginInstallRequest,
   PluginConfigRequest,
@@ -253,9 +257,13 @@ import type {
   LarkInstallStatusResponse,
   RedeemLarkBindingTokenResponse,
   ComposioToolkit,
-  ComposioConnection,
   ComposioConnectInitResponse,
   AppsOverview,
+  LarkDomainsResponse,
+  LarkRegisterBeginResponse,
+  LarkRegisterPollResponse,
+  LarkAuthBeginResponse,
+  LarkAuthPollResponse,
   AppCatalogResponse,
   AppRule,
   AppToolCall,
@@ -357,7 +365,6 @@ import {
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
   ChatSessionListSchema,
-  ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   SendChatMessageResponseSchema,
   StartMikaOnboardingResponseSchema,
@@ -385,7 +392,6 @@ import {
   EMPTY_ATTACHMENT,
   EMPTY_CHAT_MESSAGE_LIST,
   EMPTY_CHAT_PENDING_TASK,
-  EMPTY_CHAT_SESSION,
   EMPTY_CHAT_SESSION_LIST,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
   EMPTY_AGENT_BUILDER_SESSION,
@@ -432,7 +438,6 @@ import {
   CommentSubIssueTaskResponseSchema,
   ListWebhookDeliveriesResponseSchema,
   RuntimeUsageByAgentListSchema,
-  RuntimeUsageByHourListSchema,
   RuntimeUsageListSchema,
   RuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
@@ -462,6 +467,7 @@ import {
   SubscribersListSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
+  TaskUsageResponseSchema,
   TaskTranscriptPurgeSchema,
   EMPTY_TASK_TRANSCRIPT_PURGE,
   TimelineEntriesSchema,
@@ -541,6 +547,13 @@ import {
   AppActivityResponseSchema,
   AppCatalogResponseSchema,
   AppConnectInitSchema,
+  EMPTY_LARK_DOMAINS_RESPONSE,
+  LarkAuthBeginResponseSchema,
+  LarkAuthPollResponseSchema,
+  LarkDomainsResponseSchema,
+  LarkManualAppResponseSchema,
+  LarkRegisterBeginResponseSchema,
+  LarkRegisterPollResponseSchema,
   AppRequestListSchema,
   AppRequestSchema,
   AppRulesResponseSchema,
@@ -639,7 +652,6 @@ import {
   PluginSurfaceLaunchSchema,
   PluginInvocationListSchema,
   PluginMCPToolListSchema,
-  PluginTokenIssueSchema,
   PluginInstallationSchema,
   PluginPreviewSchema,
   WorkspaceMcpServerListSchema,
@@ -659,6 +671,8 @@ import {
   EMPTY_INSTANCE_SSO_SETTINGS,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  ListMcpCallLogsResponseSchema,
+  McpOAuthGrantListSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -3334,24 +3348,6 @@ export class ApiClient {
     );
   }
 
-  async getRuntimeUsageByHour(
-    runtimeId: string,
-    params?: { days?: number; tz?: string },
-  ): Promise<RuntimeUsageByHour[]> {
-    const search = new URLSearchParams();
-    if (params?.days) search.set("days", String(params.days));
-    if (params?.tz) search.set("tz", params.tz);
-    const raw = await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/usage/by-hour?${search}`,
-    );
-    return parseWithFallback<RuntimeUsageByHour[]>(
-      raw,
-      RuntimeUsageByHourListSchema,
-      [],
-      { endpoint: "GET /api/runtimes/:id/usage/by-hour" },
-    );
-  }
-
   // Workspace dashboard — six rollups for `/{slug}/usage`. Each accepts an
   // optional `project_id` to narrow the scope to one project and `tz` to cut
   // its day boundary in the viewer's calendar. Cost is computed client-side
@@ -3582,7 +3578,7 @@ export class ApiClient {
     agentId: string,
     options: { limit?: number; before?: string; signal?: AbortSignal } = {},
   ): Promise<{ tasks: AgentTask[]; nextCursor: string | null }> {
-    const search = new URLSearchParams({ limit: String(options.limit ?? 200) });
+    const search = new URLSearchParams({ limit: String(options.limit ?? 50) });
     if (options.before) search.set("before", options.before);
     const response = await this.fetchRaw(`/api/agents/${agentId}/tasks?${search}`, {
       signal: options.signal,
@@ -3671,6 +3667,16 @@ export class ApiClient {
     );
   }
 
+  async getTaskUsage(taskId: string): Promise<TaskUsage[]> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/usage`);
+    return parseWithFallback<{ usage: TaskUsage[] }>(
+      raw,
+      TaskUsageResponseSchema,
+      { usage: [] },
+      { endpoint: "GET /api/tasks/:id/usage" },
+    ).usage;
+  }
+
   async listTasksByIssue(issueId: string, includeDescendants = false, options?: { view: "timeline" }): Promise<AgentTask[]> {
     const search = new URLSearchParams();
     if (includeDescendants) search.set("scope", "subtree");
@@ -3686,10 +3692,6 @@ export class ApiClient {
     await this.fetch(`/api/issues/${issueId}/tasks/${taskId}/supplements/${commentId}/retry`, {
       method: "POST",
     });
-  }
-
-  async getIssueUsage(issueId: string): Promise<IssueUsageSummary> {
-    return this.fetch(`/api/issues/${issueId}/usage`);
   }
 
   async cancelTask(issueId: string, taskId: string): Promise<AgentTask> {
@@ -4161,21 +4163,6 @@ export class ApiClient {
     });
   }
 
-  /**
-   * Publishes from a directory the operator hosts (MULTICA_PLUGIN_DIR) — the
-   * development channel, so iterating on a surface does not mean zipping and
-   * uploading after every edit. It still produces an immutable version.
-   */
-  async publishLocalPluginPackage(workspaceId: string, name: string): Promise<PluginPackage> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/plugins/packages/local`, {
-      method: "POST",
-      body: JSON.stringify({ name }),
-    });
-    return parseWithFallback(raw, PluginPackageSchema, EMPTY_PLUGIN_PACKAGE, {
-      endpoint: "POST /api/workspaces/{id}/plugins/packages/local",
-    });
-  }
-
   async deletePluginPackage(workspaceId: string, packageId: string): Promise<void> {
     await this.fetch<void>(`/api/workspaces/${workspaceId}/plugins/packages/${packageId}`, { method: "DELETE" });
   }
@@ -4290,19 +4277,6 @@ export class ApiClient {
     return parseWithFallback(raw, PluginInvocationListSchema, { invocations: [] }, {
       endpoint: "GET /api/workspaces/{id}/plugins/{installationId}/invocations",
     }).invocations;
-  }
-
-  async rotatePluginToken(workspaceId: string, installationId: string): Promise<PluginTokenIssue> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/plugins/${installationId}/token`, {
-      method: "POST",
-    });
-    return parseWithFallback(raw, PluginTokenIssueSchema, { token: "", signing_secret: "" }, {
-      endpoint: "POST /api/workspaces/{id}/plugins/{installationId}/token",
-    });
-  }
-
-  async revokePluginToken(workspaceId: string, installationId: string): Promise<void> {
-    await this.fetch(`/api/workspaces/${workspaceId}/plugins/${installationId}/token`, { method: "DELETE" });
   }
 
   /**
@@ -4702,6 +4676,64 @@ export class ApiClient {
     await this.fetch(`/api/tokens/${id}`, { method: "DELETE" });
   }
 
+  // Public MCP OAuth 2.1
+  async getMcpOAuthClientInfo(params: {
+    client_id: string;
+    redirect_uri: string;
+    resource?: string;
+    scope?: string;
+  }): Promise<McpOAuthClientInfo> {
+    const query = new URLSearchParams({
+      client_id: params.client_id,
+      redirect_uri: params.redirect_uri,
+    });
+    if (params.resource) query.set("resource", params.resource);
+    if (params.scope) query.set("scope", params.scope);
+    return this.fetch(`/api/oauth/mcp/client?${query.toString()}`);
+  }
+
+  async authorizeMcpOAuth(
+    data: AuthorizeMcpOAuthRequest,
+  ): Promise<AuthorizeMcpOAuthResponse> {
+    return this.fetch("/api/oauth/mcp/authorize", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async listMcpOAuthGrants(): Promise<McpOAuthGrant[]> {
+    const raw = await this.fetch<unknown>("/api/oauth/mcp/grants");
+    return parseWithFallback(raw, McpOAuthGrantListSchema, [], {
+      endpoint: "GET /api/oauth/mcp/grants",
+    }) as McpOAuthGrant[];
+  }
+
+  async revokeMcpOAuthGrant(id: string): Promise<void> {
+    await this.fetch(`/api/oauth/mcp/grants/${id}`, { method: "DELETE" });
+  }
+
+  async listMcpCallLogs(
+    params?: ListMcpCallLogsParams,
+  ): Promise<ListMcpCallLogsResponse> {
+    const query = new URLSearchParams();
+    if (params?.scope) query.set("scope", params.scope);
+    if (params?.action && params.action !== "all") query.set("action", params.action);
+    if (params?.status && params.status !== "all") query.set("status", params.status);
+    if (params?.client) query.set("client", params.client);
+    if (params?.comment_id) query.set("comment_id", params.comment_id);
+    if (params?.before) query.set("before", params.before);
+    if (params?.limit) query.set("limit", String(params.limit));
+    const qs = query.toString();
+    const path = qs ? `/api/mcp/logs?${qs}` : "/api/mcp/logs";
+    const raw = await this.fetch<unknown>(path);
+    return parseWithFallback(
+      raw,
+      ListMcpCallLogsResponseSchema,
+      { logs: [], clients: [], has_more: false },
+      { endpoint: "GET /api/mcp/logs" },
+    ) as ListMcpCallLogsResponse;
+  }
+
   // File Upload & Attachments
   async uploadFile(
     file: File,
@@ -4758,13 +4790,6 @@ export class ApiClient {
     });
     return parseWithFallback(raw, ChatSessionListSchema, EMPTY_CHAT_SESSION_LIST, {
       endpoint: "GET /api/chat/sessions",
-    });
-  }
-
-  async getChatSession(id: string): Promise<ChatSession> {
-    const raw: unknown = await this.fetch(`/api/chat/sessions/${id}`);
-    return parseWithFallback(raw, ChatSessionSchema, EMPTY_CHAT_SESSION, {
-      endpoint: "GET /api/chat/sessions/:id",
     });
   }
 
@@ -6417,11 +6442,6 @@ export class ApiClient {
     return this.fetch(`/api/integrations/composio/toolkits`);
   }
 
-  /** The caller's active Composio connections. */
-  async listComposioConnections(): Promise<ComposioConnection[]> {
-    return this.fetch(`/api/integrations/composio/connections`);
-  }
-
   /** Disconnects a Composio connection the caller owns. */
   async deleteComposioConnection(connectionId: string): Promise<void> {
     await this.fetch(`/api/integrations/composio/connections/${connectionId}`, {
@@ -6469,6 +6489,91 @@ export class ApiClient {
 
   async disconnectTeamApp(connectionId: string): Promise<void> {
     await this.fetch(`/api/apps/team/connections/${connectionId}`, { method: "DELETE" });
+  }
+
+  // Native Lark / Feishu CLI app connect flow (MUL-11014).
+  async getLarkAppDomains(): Promise<LarkDomainsResponse> {
+    const raw = await this.fetch<unknown>("/api/apps/lark/domains");
+    return parseWithFallback<LarkDomainsResponse>(raw, LarkDomainsResponseSchema, EMPTY_LARK_DOMAINS_RESPONSE, {
+      endpoint: "GET /api/apps/lark/domains",
+    });
+  }
+
+  async beginLarkAppRegister(
+    scope: AppAccountScope,
+    brand: "feishu" | "lark",
+  ): Promise<LarkRegisterBeginResponse> {
+    const raw = await this.fetch<unknown>("/api/apps/lark/register/begin", {
+      method: "POST",
+      body: JSON.stringify({ scope, brand }),
+    });
+    const endpoint = "POST /api/apps/lark/register/begin";
+    const parsed = parseWithFallback<LarkRegisterBeginResponse | null>(raw, LarkRegisterBeginResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
+  }
+
+  async pollLarkAppRegister(
+    scope: AppAccountScope,
+    sessionToken: string,
+  ): Promise<LarkRegisterPollResponse> {
+    const raw = await this.fetch<unknown>("/api/apps/lark/register/poll", {
+      method: "POST",
+      body: JSON.stringify({ scope, session_token: sessionToken }),
+    });
+    const endpoint = "POST /api/apps/lark/register/poll";
+    const parsed = parseWithFallback<LarkRegisterPollResponse | null>(raw, LarkRegisterPollResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
+  }
+
+  async saveLarkManualApp(
+    scope: AppAccountScope,
+    brand: "feishu" | "lark",
+    appId: string,
+    appSecret: string,
+  ): Promise<{ status: string; app_id: string; brand: string }> {
+    const raw = await this.fetch<unknown>("/api/apps/lark/manual-app", {
+      method: "POST",
+      body: JSON.stringify({ scope, brand, app_id: appId, app_secret: appSecret }),
+    });
+    const endpoint = "POST /api/apps/lark/manual-app";
+    const parsed = parseWithFallback<{ status: string; app_id: string; brand: string } | null>(raw, LarkManualAppResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
+  }
+
+  async beginLarkAppAuth(
+    scope: AppAccountScope,
+    options?: { domains?: string[]; scopes?: string[]; replaceScopes?: boolean },
+  ): Promise<LarkAuthBeginResponse> {
+    const raw = await this.fetch<unknown>("/api/apps/lark/auth/begin", {
+      method: "POST",
+      body: JSON.stringify({
+        scope,
+        ...(options?.domains ? { domains: options.domains } : {}),
+        ...(options?.scopes ? { scopes: options.scopes } : {}),
+        ...(options?.replaceScopes ? { replace_scopes: true } : {}),
+      }),
+    });
+    const endpoint = "POST /api/apps/lark/auth/begin";
+    const parsed = parseWithFallback<LarkAuthBeginResponse | null>(raw, LarkAuthBeginResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
+  }
+
+  async pollLarkAppAuth(
+    scope: AppAccountScope,
+    sessionToken: string,
+  ): Promise<LarkAuthPollResponse> {
+    const raw = await this.fetch<unknown>("/api/apps/lark/auth/poll", {
+      method: "POST",
+      body: JSON.stringify({ scope, session_token: sessionToken }),
+    });
+    const endpoint = "POST /api/apps/lark/auth/poll";
+    const parsed = parseWithFallback<LarkAuthPollResponse | null>(raw, LarkAuthPollResponseSchema, null, { endpoint });
+    if (!parsed) throw new Error(`Malformed response from ${endpoint}`);
+    return parsed;
   }
 
   async getTeamAppImpact(toolkitSlug: string): Promise<TeamAppImpact> {

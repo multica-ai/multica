@@ -442,8 +442,15 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
     () => ({ docId: doc.id, docTitle: headerTitle }),
     [doc.id, headerTitle],
   );
+  const settledMode = live
+    ? live.connected && live.synced
+      ? "live"
+      : undefined
+    : solo && status === "saved" && !dirty
+      ? "solo"
+      : undefined;
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col" data-doc-mode={settledMode}>
       <BreadcrumbHeader
         segments={[
           {
@@ -822,6 +829,16 @@ function LiveStatus({
   onRetryTitle: () => void;
 }) {
   const { t } = useT("docs");
+  const notice = titleFailed ? (
+    <Button size="xs" variant="ghost" onClick={onRetryTitle}>
+      {t(($) => $.editor.title_save_failed)}
+    </Button>
+  ) : !connected && synced ? (
+    t(($) => $.editor.reconnecting)
+  ) : !synced && slow ? (
+    t(($) => $.editor.connecting)
+  ) : null;
+  if (collaborators.length === 0 && !notice) return null;
   return (
     <span role="status" className="flex items-center gap-2 px-1 text-caption text-muted-foreground">
       {collaborators.length > 0 && (
@@ -864,20 +881,7 @@ function LiveStatus({
           )}
         </span>
       )}
-      {titleFailed ? (
-        <Button size="xs" variant="ghost" onClick={onRetryTitle}>
-          {t(($) => $.editor.title_save_failed)}
-        </Button>
-      ) : connected && synced ? (
-        <span className="flex items-center gap-1">
-          <span aria-hidden className="size-1.5 rounded-full bg-success" />
-          {t(($) => $.editor.live)}
-        </span>
-      ) : synced ? (
-        t(($) => $.editor.reconnecting)
-      ) : slow ? (
-        t(($) => $.editor.connecting)
-      ) : null}
+      {notice}
     </span>
   );
 }

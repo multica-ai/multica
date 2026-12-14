@@ -141,18 +141,17 @@ Claude Code と Codex のランタイムのページには**利用上限**も表
 
 1. エージェントの **MCP** タブで Multica が管理しているサーバー、またはワークスペースの MCP ライブラリから割り当てたサーバー
 2. ツールのユーザーレベルの設定ファイル
-3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json` の `enabledPlugins` から決まり、各プラグインの `.mcp.json` とマニフェストで宣言された MCP ファイルを読みます。
+3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json`（または `$CLAUDE_CONFIG_DIR/settings.json`）の `enabledPlugins` から決まり、各プラグインの `.mcp.json` とマニフェストで宣言された MCP ファイルを読みます。
 
 | ツール | 読み込むユーザーレベルの設定 |
 |---|---|
-| Claude Code | `~/.claude.json` の `mcpServers` と、有効なプラグインの MCP サーバー |
+| Claude Code | `~/.claude.json`（デーモンの環境またはエージェントの `custom_env` で `CLAUDE_CONFIG_DIR` が設定されている場合は `$CLAUDE_CONFIG_DIR/.claude.json`。相対パスの `CLAUDE_CONFIG_DIR` は読み込みません）の `mcpServers` と、有効なプラグインの MCP サーバー |
 | Codex | `$CODEX_HOME/config.toml`（既定は `~/.codex/config.toml`）の `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` の `mcpServers` |
-| OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` と、同じディレクトリの `opencode.jsonc` の `mcp`（既定は `~/.config/opencode/`）。JSONC ファイルが優先されます。 |
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`、または `$OPENCLAW_STATE_DIR/openclaw.json`（既定は `~/.openclaw/openclaw.json`）の `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` または `codearts_cli.jsonc` の `mcp` |
 
-CodeBuddy、Kimi CLI、Pi は起動時に自分でユーザーレベルの設定を読み込み、Multica が渡す設定と組み合わせます。デーモンが先に統合すると同じサーバーが 2 回起動するため、これらのツールでは統合しません。CodeBuddy は名前が重なった場合 Multica が渡した方を使います。表にないほかのツールは、エージェントの設定だけを受け取ります。
+CodeBuddy、Kimi CLI、OpenCode、Pi は起動時に自分でユーザーレベルの設定を読み込み、Multica が渡す設定と組み合わせます。デーモンが先に統合すると同じサーバーが 2 回起動するため、これらのツールでは統合しません。CodeBuddy は名前が重なった場合 Multica が渡した方を使います。表にないほかのツールは、エージェントの設定だけを受け取ります。
 
 統合はランタイムのコンピューター上で行われ、ローカルのサーバーのコマンド、URL、ヘッダー、環境変数はアップロードされません。エージェントの **MCP** タブの「ランタイムから継承」には、サーバー名、トランスポート、取得元、有効かどうかだけが表示されます。エージェント側の同名サーバーに上書きされたものには「Multica で上書き」と表示されます。ローカルの設定ファイルを解析できない場合、デーモンは警告をログに残し、その実行はエージェントの設定だけを使います。
 
@@ -188,7 +187,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 ### 実行ディレクトリ
 
-実行ごとに作業ディレクトリのルート（既定は `~/multica_workspaces`）の下にディレクトリが作られ、チェックアウトしたコード、出力、ログが入ります。同じタスクの後続の実行はこれを引き続き使います。
+実行ごとに作業ディレクトリのルート（既定は `~/multica_workspaces`）の下にディレクトリが作られ、チェックアウトしたコード、出力、ログが入ります。同じコメントスレッド（または割り当てライン）の後続の実行はこれを引き続き使い、同じタスク内の別スレッドは並列実行できるよう独立したディレクトリを使用します。
 
 この表は Multica が管理するディレクトリ全体の削除条件を示します。プロジェクトのローカルディレクトリを直接使って実行した場合は、以下で説明する別個の記録ディレクトリが残ります。
 
@@ -223,7 +222,7 @@ Multica が管理する作業ディレクトリを使う未アーカイブのチ
 
 | データ | 場所 | 保持 |
 |---|---|---|
-| Codex のセッション記録（エージェントとタスクごとに 1 つ） | Codex のホーム（既定は `~/.codex`）の `multica-sessions/` | 14 日間使われないと削除。以後、そのタスクの実行は以前の Codex セッションを再開できません |
+| Codex のセッション記録（エージェントのスレッド・割り当てレーン・チャット・ドキュメントごとに 1 つ） | Codex のホーム（既定は `~/.codex`）の `multica-sessions/` | 14 日間使われないと削除。以後、その会話の実行は以前の Codex セッションを再開できません |
 | Claude Code の孤立プロジェクト記録 | Claude 設定ディレクトリ（`$CLAUDE_CONFIG_DIR` または `~/.claude`）の `projects/` | このデーモンのワークスペースルート配下に厳密一致し、対応するタスクディレクトリが既に存在しない記録を 14 日間未使用で削除（`MULTICA_GC_CLAUDE_SESSION_TTL`、`0` で保持） |
 | Hermes のセッション記録 | Multica の設定ディレクトリ（既定は `~/.multica`、名前付きプロファイルは `~/.multica/profiles/<name>`）の `hermes-sessions/` | 14 日間使われないと削除 |
 | Hermes のメモリ（エージェントごとに 1 つ） | 同じディレクトリの `hermes-state/` | 90 日間使われないと削除 |

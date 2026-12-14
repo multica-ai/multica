@@ -6,90 +6,48 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { Archive, ArchiveRestore } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
-import { UI_EASE_OUT, UI_MOTION_DURATION, UI_SPRING_GENTLE } from "@multica/ui/lib/motion";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import type { ShortcutActionId } from "@multica/core/shortcuts";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 
 /**
- * The floating group over an issue the Inbox page has open: the one place its
- * notification lives, whatever state that is in. Open, it offers what resolves
- * it, the issue's own actions first, then the notification's. Settled
- * (archived, snoozed), it says so, with the way back and the way on, in the
- * same place.
+ * The notification actions in the header of an issue (or plain notification)
+ * the Inbox page has open: the one place its notification lives, whatever
+ * state that is in. Open, it offers Snooze and Archive. Settled (archived,
+ * snoozed), it says so, with the way back and the way on, in the same slot.
  *
- * It floats centred above the composer and takes no layout, so the reading
- * column never shifts when it appears, settles or goes. Its host is the
- * `@container/inbox-bar` (the reading column's width, not the window), so
- * labels give way by the room the group actually has: the issue's values and
- * the notification's keycaps first, then the notification's names. The
- * tooltips keep both.
+ * It sits inline in the page header (`@container/issue-header`) rather than
+ * floating over the timeline, so it never covers content or crowds the
+ * composer. Shortcuts live in tooltips rather than on button faces, matching
+ * the rest of the header.
  */
 export function InboxBar({ settled = false, children }: { settled?: boolean; children: ReactNode }) {
   const reduceMotion = useReducedMotion();
   return (
     <motion.div
+      key={settled ? "settled" : "open"}
       role={settled ? "status" : "toolbar"}
       data-inbox-bar={settled ? "settled" : "open"}
-      layoutId={reduceMotion ? undefined : "inbox-bar-pill"}
-      layout={reduceMotion ? false : "size"}
-      initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{
-        duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
-        ease: UI_EASE_OUT,
-        layout: reduceMotion ? { duration: 0 } : UI_SPRING_GENTLE,
-      }}
-      className="pointer-events-auto flex min-w-0 max-w-full items-center rounded-lg border bg-background px-2 py-1.5 shadow-floating"
+      initial={reduceMotion ? false : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+      className="flex min-w-0 items-center gap-1"
     >
-      <motion.div
-        key={settled ? "settled" : "open"}
-        layout={reduceMotion ? false : "position"}
-        initial={reduceMotion ? false : { opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
-        className="flex min-w-0 items-center gap-1"
-      >
-        {children}
-      </motion.div>
+      {children}
     </motion.div>
   );
 }
 
-/**
- * A group turned off in Settings stays mounted but unseen and unreachable by
- * pointer or screen reader: its shortcuts (E, H, ⇧E, Z) still answer, and the
- * menus they open still rise from where it would be.
- */
-export function InboxBarVisibility({ hidden, children }: { hidden: boolean; children: ReactNode }) {
-  return hidden ? <div className="invisible">{children}</div> : children;
-}
-
-/**
- * The open notification's group: the issue's actions, then the notification's
- * own (`children`), its filled action followed only by `…`.
- */
-export function InboxOpenBar({
-  issueActions,
-  children,
-}: {
-  /** Left out where the viewer cannot change the issue. */
-  issueActions?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <InboxBar>
-      {issueActions}
-      {issueActions && <InboxBarSeparator />}
-      {children}
-    </InboxBar>
-  );
+/** The open notification's header actions (Snooze, Archive). */
+export function InboxOpenBar({ children }: { children: ReactNode }) {
+  return <InboxBar>{children}</InboxBar>;
 }
 
 /**
  * What happened to a settled notification, in a word; `hint` says the rest on
- * hover, and to a screen reader with the word. A narrow group keeps only the
+ * hover, and to a screen reader with the word. A narrow header keeps only the
  * icon, so without a hint the tooltip carries the word itself.
  */
 export function InboxBarStatus({ icon, label, hint }: { icon: ReactNode; label: ReactNode; hint?: ReactNode }) {
@@ -98,24 +56,21 @@ export function InboxBarStatus({ icon, label, hint }: { icon: ReactNode; label: 
       <span aria-hidden className="flex shrink-0 [&_svg]:size-3.5">
         {icon}
       </span>
-      <span className="min-w-0 truncate @max-[32rem]/inbox-bar:sr-only">{label}</span>
+      <span className="min-w-0 truncate @max-[46rem]/issue-header:sr-only">{label}</span>
       {hint && <span className="sr-only">{hint}</span>}
     </span>
   );
   return (
-    <TooltipHint label={hint ?? label} side="top">
+    <TooltipHint label={hint ?? label} side="bottom">
       {status}
     </TooltipHint>
   );
 }
 
-export function InboxBarSeparator() {
-  return <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />;
-}
-
 /**
- * A notification action in the group, named, with its shortcut beside it. A
- * narrow group drops the shortcut, then the name; the tooltip keeps both.
+ * A notification action in the header, with its shortcut in the tooltip.
+ * Secondary actions drop their label as the header narrows; the primary filled
+ * action keeps its label down to compact phone widths.
  */
 export function InboxBarButton({
   icon,
@@ -129,8 +84,10 @@ export function InboxBarButton({
   label: string;
   shortcut?: ShortcutActionId;
 }) {
+  const collapseLabelClass =
+    variant === "default" ? "@max-[28rem]/issue-header:hidden" : "@max-[46rem]/issue-header:hidden";
   return (
-    <TooltipHint label={label} shortcut={shortcut && <ActionShortcutKeycaps action={shortcut} />} side="top">
+    <TooltipHint label={label} shortcut={shortcut && <ActionShortcutKeycaps action={shortcut} />} side="bottom">
       <Button
         variant={variant}
         size="sm"
@@ -139,19 +96,9 @@ export function InboxBarButton({
         {...props}
       >
         {icon}
-        <span className="@max-[32rem]/inbox-bar:hidden">{label}</span>
-        {shortcut && <InboxBarKeycaps action={shortcut} />}
+        <span className={collapseLabelClass}>{label}</span>
       </Button>
     </TooltipHint>
-  );
-}
-
-/** A shortcut beside its action's name, the first thing a narrow group drops. */
-export function InboxBarKeycaps({ action }: { action: ShortcutActionId }) {
-  return (
-    <span className="flex @max-[40rem]/inbox-bar:hidden">
-      <ActionShortcutKeycaps action={action} />
-    </span>
   );
 }
 
@@ -169,11 +116,8 @@ export function InboxArchiveButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-/**
- * An archived notification's group: the way back into the Inbox, which says
- * where it is on its own, then `more` last, as in every state of the group.
- */
-export function InboxArchivedBar({ onRestore, more }: { onRestore: () => void; more?: ReactNode }) {
+/** An archived notification's header action: the way back into the Inbox. */
+export function InboxArchivedBar({ onRestore }: { onRestore: () => void }) {
   const { t } = useT("inbox");
   return (
     <InboxBar settled>
@@ -185,7 +129,6 @@ export function InboxArchivedBar({ onRestore, more }: { onRestore: () => void; m
         variant="default"
         onClick={onRestore}
       />
-      {more}
     </InboxBar>
   );
 }

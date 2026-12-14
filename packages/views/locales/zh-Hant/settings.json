@@ -180,11 +180,6 @@
       "hint": "折疊較早的超長留言以維持時間軸精簡；最新、置頂和連結直達的留言會保持展開。"
     },
     "comments_title": "評論與聊天",
-    "inbox_title": "收件箱",
-    "inbox_bar": {
-      "title": "快捷操作欄",
-      "hint": "在收件箱打開的任務底部顯示狀態、負責人、延後和歸檔。關閉後，狀態和負責人回到頁頭，快捷鍵照常可用。"
-    },
     "region_title": "語言與地區",
     "issue_fields_title": "建立任務時顯示的欄位",
     "issue_fields": {
@@ -1581,6 +1576,7 @@
       "banner_title": "更新已就緒",
       "banner_body": "v{{version}} 將在下次啟動時套用。",
       "banner_changelog": "查看更新日誌",
+      "banner_later": "稍後",
       "banner_restart": "立即重新啟動"
     },
     "daemon": {
@@ -1699,6 +1695,8 @@
       "offline_notice": "本地守护进程未运行，启动后可执行清理。",
       "loading": "正在计算存储占用...",
       "load_failed": "无法读取存储信息",
+      "error_daemon_unavailable": "本地守護程序未執行，啟動後可查看儲存空間占用。",
+      "error_reveal_failed": "無法開啟此資料夾。",
       "retry": "重试",
       "cleanup_title": "清理本地存储空间？",
       "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",
@@ -2326,6 +2324,57 @@
       "resumes": "連線一次即可回應這裡的所有請求，等待中的執行會從中斷處繼續。",
       "decline_all": "全部拒絕",
       "open_app": "開啟應用程式"
+    },
+    "lark_connect": {
+      "region_label": "服務區域",
+      "region_feishu": "飛書（中國大陸）",
+      "region_lark": "Lark（國際版）",
+      "manual_toggle": "已有企業自建應用？展開手動填寫 App ID / Secret",
+      "manual_required": "請同時填寫 App ID 與 App Secret。",
+      "register_title_feishu": "連接 飛書（中國大陸）",
+      "register_title_lark": "連接 Lark（國際版）",
+      "register_description": "首次連接需在你的租戶下建立一個個人助手應用（無需 IT 審批）。",
+      "step_create_app": "建立應用",
+      "step_authorize": "授權權限",
+      "scan_create_hint": "使用手機飛書 / Lark 掃描建立應用",
+      "cross_brand_hint": "若你使用另一區域帳號掃描，系統會自動切換至對應區域。",
+      "open_in_browser": "在瀏覽器中開啟確認頁",
+      "waiting_scan": "等待掃描確認中…",
+      "qr_expired": "QR 碼已過期或已取消授權，請重新整理重試。",
+      "back": "上一步",
+      "refresh_qr": "重新整理 QR 碼",
+      "auth_title": "授權飛書 / Lark 存取權限",
+      "auth_description": "應用已就緒（{{appId}}）。請選擇授權域並掃描完成個人登入。",
+      "selected_domains": "已選業務域（{{count}} 項）",
+      "incremental_scopes_badge": "增量權限",
+      "scan_auth_hint": "掃描同意授權",
+      "token_managed_note": "授權後憑證加密託管於 Multica 伺服器並自動續期；後續可隨時增補權限。",
+      "auto_resume_note": "完成後自動恢復等待中的智慧體。",
+      "manage_scopes": "管理授權域",
+      "granted_domains_summary": "已授權 {{count}} 個業務域",
+      "team_coming_soon_badge": "即將推出",
+      "team_coming_soon_hint": "飛書 / Lark 目前僅支援個人帳號。",
+      "capabilities_note": "同時受飛書 / Lark 授權域與 Multica 代理規則約束。支援直接讀寫工作區本地檔案；預設停用事件長連線與本地設定指令。",
+      "grant_scopes_cta": "補充授權",
+      "domains": {
+        "docs": "雲端文件 Docs",
+        "drive": "雲端硬碟 Drive",
+        "calendar": "日曆 Calendar",
+        "im": "訊息 IM",
+        "base": "多維表格 Base",
+        "sheets": "試算表 Sheets",
+        "task": "任務 Tasks",
+        "wiki": "知識庫 Wiki",
+        "contact": "通訊錄",
+        "mail": "郵件 Mail",
+        "approval": "審批 Approval",
+        "minutes": "會議紀要 Minutes",
+        "okr": "OKR"
+      },
+      "manual_app_id_label": "App ID",
+      "manual_app_id_placeholder": "App ID (cli_xxx)",
+      "manual_app_secret_label": "App Secret",
+      "manual_app_secret_placeholder": "App Secret"
     }
   },
   "voice_input": {
@@ -2449,15 +2498,17 @@
     "toast_failed": "加入專案失敗。"
   },
   "multica_mcp": {
-    "description": "將 Claude Code、Codex、Cursor 或其他 MCP 用戶端連線至目前工作區。",
+    "description": "將任意 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai 或自建 harness）連接到目前工作區。",
     "connect_title": "連線用戶端",
     "connected_title": "已連線的用戶端",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
-      "http": "HTTP"
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "通用 JSON"
     },
     "access_label": "權限",
     "access": {
@@ -2486,6 +2537,91 @@
     "toast_load_failed": "載入已連線的用戶端失敗",
     "toast_connect_failed": "產生連線設定失敗",
     "toast_disconnected": "已中斷連線",
-    "toast_disconnect_failed": "中斷連線失敗"
+    "toast_disconnect_failed": "中斷連線失敗",
+    "connect_description": "支援標準 MCP OAuth 2.1，複製端點後在用戶端登入即可自動授權，無需管理靜態金鑰。",
+    "oauth_badge": "OAuth 2.1 免金鑰",
+    "oauth_hint": {
+      "claude": "在終端機執行後輸入 /mcp，瀏覽器將自動開啟 Multica 授權確認頁。",
+      "codex": "貼上至 ~/.codex/config.toml，首次連線時於瀏覽器完成授權。",
+      "cursor": "點擊「加入 Cursor」或寫入 mcp.json，連線時透過瀏覽器授權。",
+      "claude_ai": "於 Claude.ai → Settings → Connectors → Add custom connector 貼上此 URL。",
+      "http": "適用於任何支援標準 MCP OAuth 2.1 自動探索的用戶端。",
+      "json": "適用於 OpenCode、Windsurf、Cline、Cursor、Claude Desktop 及任何支援標準 mcpServers JSON 的用戶端。"
+    },
+    "static_fallback_toggle": "無瀏覽器環境？改用靜態金鑰",
+    "static_fallback_note": "為腳本或無瀏覽器用戶端產生單工作區靜態 Bearer 金鑰。",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "靜態金鑰"
+    },
+    "views": {
+      "connect": "連線",
+      "logs": "呼叫日誌"
+    },
+    "logs": {
+      "filter_label": "篩選 MCP 日誌",
+      "filters": {
+        "all": "全部",
+        "write": "僅寫入",
+        "failed": "僅失敗"
+      },
+      "client_filter_label": "依用戶端篩選",
+      "all_clients": "全部用戶端",
+      "refresh": "重新整理",
+      "retry": "重試",
+      "load_more": "載入更多",
+      "empty": "目前工作區尚未記錄外部 MCP 呼叫。",
+      "load_failed": "無法載入 MCP 呼叫日誌，請重試。",
+      "unknown_client": "外部 MCP",
+      "focused_comment_notice": "正在檢視評論 #{{id}} 對應的 MCP 呼叫日誌",
+      "show_all": "顯示全部",
+      "target_comment": "評論",
+      "target_comment_suffix": "· 評論",
+      "kind": {
+        "read": "唯讀",
+        "write": "寫入"
+      },
+      "status": {
+        "ok": "成功",
+        "error": "失敗",
+        "denied": "權限拒絕"
+      },
+      "detail": {
+        "client": "呼叫用戶端與憑證",
+        "status": "執行狀態與耗時",
+        "target": "目標物件",
+        "idempotency_key": "冪等鍵",
+        "error": "錯誤訊息",
+        "summary": "呼叫摘要",
+        "comment_summary": "評論內容摘要",
+        "caller": "呼叫成員"
+      },
+      "tools": {
+        "list_workspaces": "列出工作區",
+        "search": "搜尋",
+        "get_project_context": "讀取專案內容",
+        "list_issues": "列出任務",
+        "get_issue": "讀取任務",
+        "list_docs": "列出文件",
+        "get_doc": "讀取文件",
+        "list_agents_and_squads": "列出智能體與小隊",
+        "create_issue": "建立任務",
+        "update_issue": "更新任務",
+        "add_comment": "寫入評論",
+        "create_doc": "建立文件",
+        "edit_doc": "編輯文件",
+        "resources_read": "讀取資源",
+        "resources_list": "列出資源"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "檢視範圍",
+      "scope_me": "我的",
+      "scope_workspace": "全工作區"
+    },
+    "endpoint_title": "通用 MCP 端點",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 免金鑰",
+    "endpoint_hint": "支援任意標準 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在瀏覽器完成免金鑰授權。",
+    "quick_setup_title": "用戶端快速設定"
   }
 }

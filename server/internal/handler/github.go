@@ -1029,19 +1029,45 @@ var errGitHubRepositoryNotCovered = errors.New("github app installation does not
 // operator-actionable configuration gap, not a missing repository.
 var errGitHubAppPermissionsNotGranted = errors.New("github app installation has not granted the requested permissions")
 
+// Repository tokens carry what agent work needs: clone, push branches, open
+// pull requests, and comment on or close issues. Issues write is optional —
+// an installation that never granted it gets the core set instead of losing
+// managed credentials altogether.
+var (
+	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+	repositoryTokenPermissionsWithIssues = map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}
+)
+
+// mintWithOptionalIssuesWrite requests a token with issues write first and,
+// when GitHub refuses that set as ungranted, retries with the core set. A
+// refusal of the core set still surfaces errGitHubAppPermissionsNotGranted.
+func mintWithOptionalIssuesWrite(mint func(permissions map[string]string) (string, error)) (string, error) {
+	token, err := mint(repositoryTokenPermissionsWithIssues)
+	if errors.Is(err, errGitHubAppPermissionsNotGranted) {
+		return mint(repositoryTokenPermissions)
+	}
+	return token, err
+}
+
 // createRepositoryInstallationToken creates a 1-hour installation access
-// token locked to a single repository with the minimum permissions remote
-// work needs (clone, push branches, open pull requests). The request names
-// the repository explicitly, and the response must confirm exactly that
+// token locked to a single repository with repositoryTokenPermissions, plus
+// issues write when the installation grants it. The request names the
+// repository explicitly, and the response must confirm exactly that
 // repository; anything wider is discarded.
 func createRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string) (string, error) {
+	return mintWithOptionalIssuesWrite(func(permissions map[string]string) (string, error) {
+		return requestRepositoryInstallationToken(ctx, appJWT, installationID, owner, repo, permissions)
+	})
+}
+
+func requestRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string, permissions map[string]string) (string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
 	// The repository list is explicit and singular: GitHub refuses a name the
 	// installation cannot access, so the grant can never widen past one repo.
 	body, err := json.Marshal(map[string]any{
 		"repositories": []string{repo},
-		"permissions":  map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
+		"permissions":  permissions,
 	})
 	if err != nil {
 		return "", err
@@ -1543,10 +1569,12 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
-	// authoritative CI + mergeability snapshot for that head. The webhook is
-	// only the doorbell — its own mergeable/checks payload is not used for
-	// display anymore (MUL-5265).
-	h.PRRefresh.Enqueue(p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	// authoritative CI + mergeability snapshot for that head, gated on the PR
+	// having a consumer (an issue link or an active chat checks wakeup) — no
+	// one reads an unconsumed PR's snapshot, so refreshing it is pure
+	// installation quota spend. The webhook is only the doorbell — its own
+	// mergeable/checks payload is not used for display anymore (MUL-5265).
+	h.PRRefresh.EnqueueIfConsumed(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	if p.Action == "closed" && p.PullRequest.Merged {
 		h.PRRefresh.RefreshConflictWatchers(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	}
@@ -1760,7 +1788,7 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 	}
 	if len(numbers) > 0 {
 		for _, number := range numbers {
-			h.PRRefresh.Enqueue(installationID, owner, repo, number)
+			h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 		}
 		return
 	}
@@ -1779,7 +1807,7 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 		return
 	}
 	for _, number := range resolved {
-		h.PRRefresh.Enqueue(installationID, owner, repo, number)
+		h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 	}
 }
 
@@ -2159,20 +2187,15 @@ func githubFeaturesEnabled(ws db.Workspace) bool {
 // identifier, and false when the identifier is malformed or carries a prefix
 // that is not the workspace's. Case-insensitive: branch names are
 // conventionally lowercase while issue prefixes are uppercase.
+//
+// Parsing goes through splitIdentifier, which rejects numbers outside the
+// positive int32 range instead of wrapping them onto a different, real issue.
 func issueNumberForPrefix(identifier, prefix string) (int32, bool) {
-	idx := strings.LastIndex(identifier, "-")
-	if idx < 0 {
+	parts := splitIdentifier(identifier)
+	if parts == nil || !strings.EqualFold(parts.prefix, prefix) {
 		return 0, false
 	}
-	gotPrefix, numStr := identifier[:idx], identifier[idx+1:]
-	if !strings.EqualFold(gotPrefix, prefix) {
-		return 0, false
-	}
-	n, err := strconv.Atoi(numStr)
-	if err != nil {
-		return 0, false
-	}
-	return int32(n), true
+	return parts.number, true
 }
 
 // lookupIssueByIdentifier looks up an issue in the given workspace by its

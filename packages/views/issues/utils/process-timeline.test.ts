@@ -3,12 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isQuietRun, type CommentRun } from "../components/comment-runs";
 import {
-  ACTIVITY_FILTER_VISIBLE_LIMIT,
   buildActivityOnlyStream,
   groupTimelineWithProcess,
   PROCESS_GROUP_FOLD_MIN,
   resolveProcessGroupDisplay,
-  sliceActivityStream,
   summarizeProcessGroup,
   TRAILING_PROCESS_VISIBLE_LIMIT,
   trailingProcessGroupId,
@@ -379,33 +377,5 @@ describe("buildActivityOnlyStream", () => {
       { kind: "comment", id: "c2" },
       { kind: "quiet-stretch", id: "run-fold:r2" },
     ]);
-  });
-});
-
-describe("sliceActivityStream", () => {
-  it("shows all rows with no cap when total rows <= ACTIVITY_FILTER_VISIBLE_LIMIT", () => {
-    const rows = buildActivityOnlyStream(
-      Array.from({ length: ACTIVITY_FILTER_VISIBLE_LIMIT }, (_, i) => actEvent(`a${i}`)),
-    );
-    const result = sliceActivityStream(rows, false);
-    expect(result.hiddenOlderCount).toBe(0);
-    expect(result.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT);
-  });
-
-  it("caps long streams to the most recent ACTIVITY_FILTER_VISIBLE_LIMIT rows until showOlder is true", () => {
-    const rows = buildActivityOnlyStream(
-      Array.from({ length: ACTIVITY_FILTER_VISIBLE_LIMIT + 5 }, (_, i) => actEvent(`a${i}`)),
-    );
-    const capped = sliceActivityStream(rows, false);
-    expect(capped.hiddenOlderCount).toBe(5);
-    expect(capped.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT);
-    expect(capped.visibleRows[0]?.id).toBe("a5");
-    expect(capped.visibleRows[capped.visibleRows.length - 1]?.id).toBe(
-      `a${ACTIVITY_FILTER_VISIBLE_LIMIT + 4}`,
-    );
-
-    const expanded = sliceActivityStream(rows, true);
-    expect(expanded.hiddenOlderCount).toBe(0);
-    expect(expanded.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT + 5);
   });
 });

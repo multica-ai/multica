@@ -235,6 +235,44 @@ func TestCreateRepositoriesInstallationToken_MultiRepo(t *testing.T) {
 	}
 }
 
+func TestCreateRepositoriesInstallationToken_FallsBackWithoutIssuesWrite(t *testing.T) {
+	var requested []map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Permissions map[string]string `json:"permissions"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		requested = append(requested, req.Permissions)
+		w.Header().Set("Content-Type", "application/json")
+		if req.Permissions["issues"] != "" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{"message": "The permissions requested are not granted to this installation."})
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"token": "ghs_core_only",
+			"repositories": []map[string]any{
+				{"name": "multica", "owner": map[string]any{"login": "multica-ai"}},
+				{"name": "multica-cloud", "owner": map[string]any{"login": "multica-ai"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	prevBase := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = prevBase })
+
+	tok, err := createRepositoriesInstallationToken(context.Background(), "jwt", 101, "multica-ai", []string{"multica", "multica-cloud"})
+	if err != nil || tok != "ghs_core_only" {
+		t.Fatalf("createRepositoriesInstallationToken = (%q, %v)", tok, err)
+	}
+	if len(requested) != 2 || requested[0]["issues"] != "write" || requested[1]["issues"] != "" {
+		t.Fatalf("expected issues-write attempt then core retry, got %v", requested)
+	}
+}
+
 func TestGitHubSetupCallback_UserIdentityLink(t *testing.T) {
 	if testHandler == nil {
 		t.Fatal("handler fixture requires an isolated database")

@@ -60,8 +60,8 @@ func TestPriceForModelAliasAnthropicCurrentGeneration(t *testing.T) {
 
 func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 	// OpenAI's standard short-context rates: cache read = 0.1x input (90%
-	// cached-input discount; 0.05x on GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1
-	// Terra), cache write = 1.25x input.
+	// cached-input discount; 0.05x on GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2
+	// Sol, GPT-6.1 Sol, and GPT-6.1 Terra), cache write = 1.25x input.
 	cases := []struct {
 		model string
 		want  ModelPrice
@@ -69,6 +69,22 @@ func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 		{
 			model: "gpt-6-astra",
 			want:  ModelPrice{Provider: "openai", Model: "gpt-6-astra", InputPerM: 10, CacheReadPerM: 1, CacheWritePerM: 12.5, OutputPerM: 50},
+		},
+		{
+			model: "gpt-6.3-astra",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.3-astra", InputPerM: 8, CacheReadPerM: 0.4, CacheWritePerM: 10, OutputPerM: 40},
+		},
+		{
+			model: "openai/gpt-6.3-astra[1m]",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.3-astra", InputPerM: 8, CacheReadPerM: 0.4, CacheWritePerM: 10, OutputPerM: 40},
+		},
+		{
+			model: "gpt-6.2-astra",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.2-astra", InputPerM: 8, CacheReadPerM: 0.4, CacheWritePerM: 10, OutputPerM: 40},
+		},
+		{
+			model: "codex/gpt-6.2-astra",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.2-astra", InputPerM: 8, CacheReadPerM: 0.4, CacheWritePerM: 10, OutputPerM: 40},
 		},
 		{
 			model: "gpt-5.6-sol",
@@ -147,6 +163,10 @@ func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 	// sides surface these as unmapped instead of silently pricing them.
 	for _, model := range []string{
 		"gpt-6-astra-pro",
+		"gpt-6.3-astra-pro",
+		"gpt-6-3-astra",
+		"gpt-6.2-astra-pro",
+		"gpt-6-2-astra",
 		"gpt-6.2-sol-pro",
 		"gpt-6-2-sol",
 		"gpt-6.1-sol-pro",

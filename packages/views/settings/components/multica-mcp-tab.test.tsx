@@ -6,6 +6,9 @@ import { renderWithI18n } from "../../test/i18n";
 
 const apiMocks = vi.hoisted(() => ({
   getBaseUrl: vi.fn(() => "https://api.multica.ai"),
+  listMcpOAuthGrants: vi.fn(),
+  revokeMcpOAuthGrant: vi.fn(),
+  listMcpCallLogs: vi.fn(),
   listPersonalAccessTokens: vi.fn(),
   createPersonalAccessToken: vi.fn(),
   revokePersonalAccessToken: vi.fn(),
@@ -15,8 +18,21 @@ vi.mock("@multica/core/api", () => ({
   api: apiMocks,
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return {
+    ...actual,
+    useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
+  };
+});
+
+vi.mock("../../navigation", () => ({
+  AppLink: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+  useOptionalNavigation: () => null,
 }));
 
 vi.mock("@multica/core/workspace/queries", () => ({
@@ -54,6 +70,24 @@ describe("MulticaMcpTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMocks.getBaseUrl.mockReturnValue("https://api.multica.ai");
+    apiMocks.listMcpCallLogs.mockResolvedValue({
+      logs: [],
+      clients: [],
+      has_more: false,
+    });
+    apiMocks.listMcpOAuthGrants.mockResolvedValue([
+      {
+        id: "grant-cursor",
+        client_id: "moc_cursor",
+        client_name: "Cursor",
+        workspace_id: "ws-1",
+        workspace_name: "Acme",
+        workspace_slug: "acme",
+        scopes: ["mcp:read", "mcp:write"],
+        last_used_at: "2026-04-10T00:00:00Z",
+        created_at: "2026-04-09T00:00:00Z",
+      },
+    ]);
     apiMocks.listPersonalAccessTokens.mockResolvedValue([
       {
         id: "tok-full",
@@ -77,15 +111,42 @@ describe("MulticaMcpTab", () => {
     ]);
   });
 
-  it("displays only MCP connections and hides full-access API tokens", async () => {
+  it("pins the universal MCP endpoint URL, defaults quick setup to Generic JSON, and merges OAuth + MCP PAT connections", async () => {
     renderTab();
 
-    expect(await screen.findByText("Codex · Acme")).toBeInTheDocument();
+    expect(
+      screen.getByText("https://api.multica.ai/w/acme/mcp"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/"mcpServers"/)).toBeInTheDocument();
+    expect(await screen.findByText("Cursor")).toBeInTheDocument();
+    expect(screen.getByText("Codex · Acme")).toBeInTheDocument();
     expect(screen.queryByText("Regular CLI PAT")).not.toBeInTheDocument();
-    expect(screen.getByText("https://api.multica.ai/w/acme/mcp")).toBeInTheDocument();
+    expect(screen.getByText("OAuth 2.1")).toBeInTheDocument();
+    expect(screen.getByText("Static token")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
+    expect(
+      screen.getByText(
+        "claude mcp add --transport http multica https://api.multica.ai/w/acme/mcp",
+      ),
+    ).toBeInTheDocument();
   });
 
-  it("connects Claude Code in place without a token form or modal", async () => {
+  it("shows zero-secret Cursor JSON snippet and deep-link without generating a PAT", async () => {
+    renderTab();
+    await screen.findByText("Cursor");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Cursor" }));
+
+    const link = screen.getByRole("link", { name: "Add to Cursor" });
+    expect(link).toHaveAttribute(
+      "href",
+      buildCursorDeepLink("https://api.multica.ai/w/acme/mcp"),
+    );
+    expect(apiMocks.createPersonalAccessToken).not.toHaveBeenCalled();
+  });
+
+  it("provisions a static PAT when the headless fallback is expanded", async () => {
     apiMocks.createPersonalAccessToken.mockResolvedValueOnce({
       id: "tok-claude",
       name: "Claude Code · Acme",
@@ -97,24 +158,16 @@ describe("MulticaMcpTab", () => {
       last_used_at: null,
       created_at: "2026-04-10T00:00:00Z",
     });
-    apiMocks.listPersonalAccessTokens
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([
-        {
-          id: "tok-claude",
-          name: "Claude Code · Acme",
-          token_prefix: "mul_secr",
-          scopes: ["mcp:read", "mcp:write"],
-          workspace_id: "ws-1",
-          expires_at: null,
-          last_used_at: null,
-          created_at: "2026-04-10T00:00:00Z",
-        },
-      ]);
 
     renderTab();
-    await screen.findByText("No external clients connected yet.");
+    await screen.findByText("Cursor");
 
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Headless or script environment\? Use a static token/i,
+      }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => {
@@ -125,65 +178,196 @@ describe("MulticaMcpTab", () => {
       });
     });
 
-    const snippet = await screen.findByText(
-      /claude mcp add --transport http multica https:\/\/api\.multica\.ai\/w\/acme\/mcp --header "Authorization: Bearer mul_secret_claude_token"/,
-    );
-    expect(snippet).toBeInTheDocument();
-    expect(screen.getByText("Claude Code · Acme")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        /claude mcp add --transport http multica https:\/\/api\.multica\.ai\/w\/acme\/mcp --header "Authorization: Bearer mul_secret_claude_token"/,
+      ),
+    ).toBeInTheDocument();
   });
 
-  it("shows Cursor JSON snippet and deep-link after connecting Cursor", async () => {
-    apiMocks.createPersonalAccessToken.mockResolvedValueOnce({
-      id: "tok-cursor",
-      name: "Cursor · Acme",
-      token: "mul_cursor_secret",
-      token_prefix: "mul_curs",
-      scopes: ["mcp:read", "mcp:write"],
-      workspace_id: "ws-1",
-      expires_at: null,
-      last_used_at: null,
-      created_at: "2026-04-10T00:00:00Z",
-    });
-
+  it("shows keyless CLI command directly on the CLI (stdio) tab", async () => {
     renderTab();
-    await screen.findByText("Codex · Acme");
+    await screen.findByText("Cursor");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Cursor" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-
-    const link = await screen.findByRole("link", { name: "Add to Cursor" });
-    expect(link).toHaveAttribute(
-      "href",
-      buildCursorDeepLink("https://api.multica.ai/w/acme/mcp", "mul_cursor_secret"),
-    );
-    expect(screen.getByText(/Bearer mul_cursor_secret/)).toBeInTheDocument();
-  });
-
-  it("shows keyless CLI command directly on the CLI tab", async () => {
-    renderTab();
-    await screen.findByText("Codex · Acme");
-
-    fireEvent.click(screen.getByRole("tab", { name: "CLI" }));
+    fireEvent.click(screen.getByRole("tab", { name: "CLI (stdio)" }));
 
     expect(screen.getByText("multica mcp --workspace acme")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Connect" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Use a static token/i }),
+    ).not.toBeInTheDocument();
   });
 
-  it("disconnects a client via confirmation dialog", async () => {
+  it("disconnects an OAuth grant via revokeMcpOAuthGrant", async () => {
+    apiMocks.revokeMcpOAuthGrant.mockResolvedValueOnce(undefined);
+    apiMocks.listPersonalAccessTokens.mockResolvedValueOnce([]);
+
+    renderTab();
+    await screen.findByText("Cursor");
+
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    const confirmButtons = await screen.findAllByRole("button", {
+      name: "Disconnect",
+    });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]!);
+
+    await waitFor(() => {
+      expect(apiMocks.revokeMcpOAuthGrant).toHaveBeenCalledWith("grant-cursor");
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByText("No external clients connected yet."),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("disconnects a static PAT via revokePersonalAccessToken", async () => {
     apiMocks.revokePersonalAccessToken.mockResolvedValueOnce(undefined);
+    apiMocks.listMcpOAuthGrants.mockResolvedValueOnce([]);
 
     renderTab();
     await screen.findByText("Codex · Acme");
 
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    const confirmButtons = await screen.findAllByRole("button", { name: "Disconnect" });
+    const confirmButtons = await screen.findAllByRole("button", {
+      name: "Disconnect",
+    });
     fireEvent.click(confirmButtons[confirmButtons.length - 1]!);
 
     await waitFor(() => {
-      expect(apiMocks.revokePersonalAccessToken).toHaveBeenCalledWith("tok-existing-mcp");
+      expect(apiMocks.revokePersonalAccessToken).toHaveBeenCalledWith(
+        "tok-existing-mcp",
+      );
     });
+  });
+
+  it("switches to the Logs view, filters writes/failures, and expands comment log details", async () => {
+    apiMocks.listMcpCallLogs.mockResolvedValue({
+      logs: [
+        {
+          id: "log-1",
+          workspace_id: "ws-1",
+          user_id: "u-1",
+          auth_type: "pat",
+          token_name: "Claude Code · Acme",
+          token_prefix: "mul_9f2a",
+          client_name: "Claude Code",
+          tool_name: "add_comment",
+          action_kind: "write",
+          status: "ok",
+          duration_ms: 42,
+          target_type: "comment",
+          target_id: "comment-uuid-1",
+          issue_id: "issue-uuid-1",
+          issue_identifier: "ACM-42",
+          summary: "Posted from Claude Code via MCP",
+          idempotency_key: "idem-1",
+          created_at: "2026-04-10T10:00:00Z",
+        },
+        {
+          id: "log-2",
+          workspace_id: "ws-1",
+          user_id: "u-1",
+          auth_type: "pat",
+          token_name: "Cursor · Acme",
+          token_prefix: "mul_ro01",
+          client_name: "Cursor",
+          tool_name: "add_comment",
+          action_kind: "write",
+          status: "denied",
+          error_message: 'tool "add_comment" requires mcp:write scope; this token is read-only',
+          duration_ms: 3,
+          target_type: "comment",
+          issue_identifier: "ACM-42",
+          created_at: "2026-04-10T09:50:00Z",
+        },
+      ],
+      clients: ["Claude Code · Acme", "Cursor · Acme"],
+      has_more: false,
+    });
+
+    renderTab();
+    await screen.findByText("Cursor");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Logs" }));
+
+    expect(await screen.findByText("Posted from Claude Code via MCP")).toBeInTheDocument();
+    expect(
+      screen.getByText(/requires mcp:write scope; this token is read-only/),
+    ).toBeInTheDocument();
+
+    const targetLinks = screen.getAllByRole("link", { name: /ACM-42/ });
+    expect(targetLinks[0]).toHaveAttribute("href", "/acme/issues/ACM-42#comment-comment-uuid-1");
+
+    // Expand the first log row and verify idempotency key & token prefix details appear.
+    fireEvent.click(screen.getByText("Posted from Claude Code via MCP"));
+    expect(screen.getByText("idem-1")).toBeInTheDocument();
+    expect(screen.getByText("mul_9f2a…")).toBeInTheDocument();
+
+    // Filter by Writes and verify API receives action="write".
+    fireEvent.click(screen.getByRole("button", { name: "Writes" }));
     await waitFor(() => {
-      expect(screen.queryByText("Codex · Acme")).not.toBeInTheDocument();
+      expect(apiMocks.listMcpCallLogs).toHaveBeenCalledWith({
+        limit: 50,
+        action: "write",
+      });
     });
+
+    // Filter by Failed and verify API receives status="failed".
+    fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+    await waitFor(() => {
+      expect(apiMocks.listMcpCallLogs).toHaveBeenCalledWith({
+        limit: 50,
+        status: "failed",
+      });
+    });
+
+    // Regular member does not see the workspace scope toggle.
+    expect(screen.queryByRole("button", { name: "Workspace" })).not.toBeInTheDocument();
+  });
+
+  it("shows workspace scope toggle for owners/admins and renders resource reads with caller names", async () => {
+    apiMocks.listMcpCallLogs.mockResolvedValue({
+      logs: [
+        {
+          id: "log-res-1",
+          workspace_id: "ws-1",
+          user_id: "u-2",
+          user_name: "Alice",
+          auth_type: "oauth",
+          token_name: "",
+          token_prefix: "moa_1234",
+          client_name: "Claude Code",
+          tool_name: "resources/read",
+          action_kind: "read",
+          status: "ok",
+          duration_ms: 12,
+          target_type: "resource",
+          target_id: "multica://issues/ACM-42",
+          created_at: "2026-04-10T10:05:00Z",
+        },
+      ],
+      clients: ["Claude Code"],
+      has_more: false,
+      can_view_workspace: true,
+    });
+
+    renderTab();
+    await screen.findByText("Cursor");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Logs" }));
+
+    expect(await screen.findByText("Read resource")).toBeInTheDocument();
+    expect(screen.getByText("multica://issues/ACM-42")).toBeInTheDocument();
+
+    const workspaceBtn = screen.getByRole("button", { name: "Workspace" });
+    fireEvent.click(workspaceBtn);
+
+    await waitFor(() => {
+      expect(apiMocks.listMcpCallLogs).toHaveBeenCalledWith({
+        limit: 50,
+        scope: "workspace",
+      });
+    });
+    expect(screen.getByText("Alice")).toBeInTheDocument();
   });
 });

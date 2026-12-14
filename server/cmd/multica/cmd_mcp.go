@@ -103,6 +103,7 @@ func buildMCPBridgeConfig(serverURL, token, workspaceSelector, clientVersion str
 func serveMCPStdio(ctx context.Context, in io.Reader, out io.Writer, errOut io.Writer, cfg mcpBridgeConfig) error {
 	reader := bufio.NewReaderSize(in, 64*1024)
 	writer := bufio.NewWriter(out)
+	detectedClient := ""
 
 	for {
 		if ctx.Err() != nil {
@@ -123,7 +124,10 @@ func serveMCPStdio(ctx context.Context, in io.Reader, out io.Writer, errOut io.W
 
 		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) > 0 {
-			if fwdErr := forwardMCPMessage(ctx, cfg, trimmed, writer); fwdErr != nil {
+			if name := extractInitializeClientName(trimmed); name != "" {
+				detectedClient = name
+			}
+			if fwdErr := forwardMCPMessage(ctx, cfg, trimmed, writer, detectedClient); fwdErr != nil {
 				fmt.Fprintf(errOut, "multica mcp: %v\n", fwdErr)
 			}
 		}
@@ -137,7 +141,25 @@ func serveMCPStdio(ctx context.Context, in io.Reader, out io.Writer, errOut io.W
 	}
 }
 
-func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte, writer *bufio.Writer) error {
+func extractInitializeClientName(payload []byte) string {
+	var msg struct {
+		Method string `json:"method"`
+		Params struct {
+			ClientInfo struct {
+				Name string `json:"name"`
+			} `json:"clientInfo"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		return ""
+	}
+	if msg.Method != "initialize" {
+		return ""
+	}
+	return strings.TrimSpace(msg.Params.ClientInfo.Name)
+}
+
+func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte, writer *bufio.Writer, clientName string) error {
 	reqID, hasID := extractJSONRPCID(payload)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.EndpointURL, bytes.NewReader(payload))
@@ -150,7 +172,11 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-MCP-Client", "multica-cli-mcp")
+	mcpClient := strings.TrimSpace(clientName)
+	if mcpClient == "" {
+		mcpClient = "multica-cli-mcp"
+	}
+	req.Header.Set("X-MCP-Client", mcpClient)
 	if cfg.ClientVersion != "" {
 		req.Header.Set("User-Agent", "multica-cli-mcp/"+cfg.ClientVersion)
 	}

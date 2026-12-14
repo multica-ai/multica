@@ -488,10 +488,24 @@ make check-worktree   # verify
 
 ### Git Identity in Managed Task Checkouts
 
-`multica repo checkout` uses the user's system/global Git identity, including
-conditional includes evaluated in the checkout. Agent names determine branch
-names, not commit authors. The optional `Co-authored-by` trailer is independent
-of author and committer identity.
+The workspace's **Agent Git identity** setting under **Settings → Code**
+determines how `multica repo checkout` configures commits.
+
+#### Managed Bot identity
+
+For repositories covered by the workspace's GitHub App, the daemon sets
+`<agent name> (Multica)` as the author and the GitHub App bot as the committer.
+The checkout's credential helper obtains a short-lived repository token for
+pushes. Leave the checkout's identity settings in place. With **Co-authored-by**
+enabled, Multica credits the person who triggered the run when their Git
+identity is configured under **Settings → Profile**.
+
+#### Runtime host Git identity
+
+In this mode, `multica repo checkout` uses the runtime user's system or global
+Git identity, including conditional includes evaluated in the checkout.
+The optional `Co-authored-by` trailer is independent of author and committer
+identity.
 
 Linked worktrees mask the shared cache's `user`, `author`, and `committer`
 name/email settings with private defaults in `multica-identity.config`, included

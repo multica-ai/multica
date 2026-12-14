@@ -15,6 +15,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 const (
@@ -40,19 +41,27 @@ type Config struct {
 	// AppURL is the user-facing web app origin (e.g. https://multica.ai) used
 	// to attach clickable deep links to returned entities. Optional.
 	AppURL string
+	// Queries persists external MCP tool call audit logs to mcp_call_log. Optional.
+	Queries *db.Queries
+	// OnCallLogged is an optional test/observer hook invoked for every recorded tool call.
+	OnCallLogged func(db.InsertMCPCallLogParams)
 }
 
 // Service implements Multica's public Streamable HTTP MCP endpoint.
 type Service struct {
-	backend http.Handler
-	appURL  string
+	backend      http.Handler
+	appURL       string
+	queries      *db.Queries
+	onCallLogged func(db.InsertMCPCallLogParams)
 }
 
 // New constructs a public MCP Service.
 func New(cfg Config) *Service {
 	return &Service{
-		backend: cfg.Backend,
-		appURL:  strings.TrimRight(strings.TrimSpace(cfg.AppURL), "/"),
+		backend:      cfg.Backend,
+		appURL:       strings.TrimRight(strings.TrimSpace(cfg.AppURL), "/"),
+		queries:      cfg.Queries,
+		onCallLogged: cfg.OnCallLogged,
 	}
 }
 
@@ -147,7 +156,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if headerWS == "" {
 		headerWS = strings.TrimSpace(r.Header.Get("X-Workspace-ID"))
 	}
-	clientName := strings.TrimSpace(r.Header.Get("X-MCP-Client"))
+	clientName := strings.TrimSpace(pat.ClientName)
+	if clientName == "" {
+		clientName = strings.TrimSpace(r.Header.Get("X-MCP-Client"))
+	}
 	if clientName == "" {
 		clientName = strings.TrimSpace(r.UserAgent())
 	}
@@ -209,6 +221,10 @@ func (s *Service) dispatch(ctx context.Context, cc *callContext, req rpcRequest)
 			"protocolVersion": version,
 			"capabilities": map[string]any{
 				"tools": map[string]any{},
+				"resources": map[string]any{
+					"subscribe":   false,
+					"listChanged": false,
+				},
 			},
 			"serverInfo": map[string]any{
 				"name":    serverName,
@@ -239,6 +255,34 @@ func (s *Service) dispatch(ctx context.Context, cc *callContext, req rpcRequest)
 		}
 		resp.Result = s.executeTool(ctx, cc, p.Name, p.Arguments)
 
+	case "resources/templates/list":
+		resp.Result = map[string]any{
+			"resourceTemplates": resourceTemplates(),
+		}
+
+	case "resources/list":
+		res, rpcErr := s.handleListResources(ctx, cc)
+		if rpcErr != nil {
+			resp.Error = rpcErr
+		} else {
+			resp.Result = res
+		}
+
+	case "resources/read":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil || strings.TrimSpace(p.URI) == "" {
+			resp.Error = &rpcError{Code: -32602, Message: "invalid params: uri is required"}
+			break
+		}
+		res, rpcErr := s.handleReadResource(ctx, cc, p.URI)
+		if rpcErr != nil {
+			resp.Error = rpcErr
+		} else {
+			resp.Result = res
+		}
+
 	default:
 		if strings.HasPrefix(req.Method, "notifications/") {
 			return resp, true
@@ -262,47 +306,87 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 	start := time.Now()
 	spec, ok := lookupTool(name)
 	if !ok {
+		durationMS := time.Since(start).Milliseconds()
+		errMsg := fmt.Sprintf("unknown tool: %s", name)
 		slog.WarnContext(ctx, "publicmcp: unknown tool",
 			"user_id", cc.pat.UserID,
+			"token_id", cc.pat.TokenID,
+			"token_name", resolveLogTokenName(cc),
 			"token_prefix", cc.pat.TokenPrefix,
+			"client", resolveMCPClientLabel(cc),
 			"tool", name,
 		)
-		return toolError(fmt.Sprintf("unknown tool: %s", name))
+		ws := s.resolveDeniedWorkspace(ctx, cc, stringArg(args, "workspace"))
+		s.recordToolCall(ctx, cc, ws, name, "read", "error", errMsg, durationMS, callLogMeta{})
+		return toolError(errMsg)
+	}
+
+	actionKind := "read"
+	if spec.write {
+		actionKind = "write"
 	}
 
 	if spec.write && !auth.PATAllowsMCPWrite(cc.pat.Scopes) {
+		durationMS := time.Since(start).Milliseconds()
+		errMsg := fmt.Sprintf("tool %q requires mcp:write scope; this token is read-only", name)
+		meta := extractCallMetadata(name, args, nil)
+		ws := s.resolveDeniedWorkspace(ctx, cc, stringArg(args, "workspace"))
 		slog.WarnContext(ctx, "publicmcp: write tool denied by scope",
 			"user_id", cc.pat.UserID,
+			"token_id", cc.pat.TokenID,
+			"token_name", resolveLogTokenName(cc),
 			"token_prefix", cc.pat.TokenPrefix,
+			"workspace", ws.Slug,
+			"client", resolveMCPClientLabel(cc),
 			"tool", name,
 			"scopes", cc.pat.Scopes,
+			"target_type", meta.TargetType,
+			"issue_identifier", meta.IssueIdentifier,
 		)
-		return toolError(fmt.Sprintf("tool %q requires mcp:write scope; this token is read-only", name))
+		s.recordToolCall(ctx, cc, ws, name, actionKind, "denied", errMsg, durationMS, meta)
+		return toolError(errMsg)
 	}
 
-	payload, wsSlug, err := s.runTool(ctx, cc, name, args)
+	payload, ws, err := s.runTool(ctx, cc, name, args)
 	durationMS := time.Since(start).Milliseconds()
+	meta := extractCallMetadata(name, args, payload)
 	if err != nil {
 		slog.InfoContext(ctx, "publicmcp: tool call failed",
 			"user_id", cc.pat.UserID,
+			"token_id", cc.pat.TokenID,
+			"grant_id", cc.pat.GrantID,
+			"token_name", resolveLogTokenName(cc),
 			"token_prefix", cc.pat.TokenPrefix,
-			"workspace", wsSlug,
+			"workspace", ws.Slug,
 			"tool", name,
-			"client", cc.clientName,
+			"action_kind", actionKind,
+			"client", resolveMCPClientLabel(cc),
+			"target_type", meta.TargetType,
+			"target_id", meta.TargetID,
+			"issue_identifier", meta.IssueIdentifier,
 			"duration_ms", durationMS,
 			"error", err.Error(),
 		)
+		s.recordToolCall(ctx, cc, ws, name, actionKind, "error", err.Error(), durationMS, meta)
 		return toolError(err.Error())
 	}
 
 	slog.InfoContext(ctx, "publicmcp: tool call ok",
 		"user_id", cc.pat.UserID,
+		"token_id", cc.pat.TokenID,
+		"grant_id", cc.pat.GrantID,
+		"token_name", resolveLogTokenName(cc),
 		"token_prefix", cc.pat.TokenPrefix,
-		"workspace", wsSlug,
+		"workspace", ws.Slug,
 		"tool", name,
-		"client", cc.clientName,
+		"action_kind", actionKind,
+		"client", resolveMCPClientLabel(cc),
+		"target_type", meta.TargetType,
+		"target_id", meta.TargetID,
+		"issue_identifier", meta.IssueIdentifier,
 		"duration_ms", durationMS,
 	)
+	s.recordToolCall(ctx, cc, ws, name, actionKind, "ok", "", durationMS, meta)
 	return toolJSONResult(payload)
 }
 

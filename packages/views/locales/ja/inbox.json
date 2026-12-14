@@ -68,6 +68,10 @@
     "original_input": "元の入力",
     "retry_with_context": "コンテキストを保持して再試行",
     "edit_advanced": "詳細フォームを開く",
+    "quick_create_failed_title": "タスクを作成できませんでした",
+    "quick_create_failed_body": "今回はエージェントがタスクを作成できませんでした。入力内容は下に残っているので、もう一度送信できます。",
+    "technical_details": "技術的な詳細",
+    "resubmit": "もう一度送信",
     "autopilot_quota_exceeded_body": "このワークスペースは現在の期間の自動化実行上限 {{limit}} 回に達しました。実行枠が {{resetAt}} にリセットされるか、アップグレードまたは実行回数の追加購入を行うまで、以降の自動化は開始されません。",
     "app_tool_calls_quota_exceeded_body": "このワークスペースは今月のアプリ呼び出し {{limit}} 回を使い切りました。{{resetAt}} にリセットされるか、アップグレードまたはシートを追加するまで、エージェントはアプリのツールを実行できません。",
     "app_tool_calls_quota_action": "請求を管理",
@@ -131,7 +135,6 @@
     "reacted_to_comment": "あなたのコメントに {{emoji}} のリアクションをしました",
     "commented": "コメントしました",
     "created_with_agent": "エージェントで作成: {{identifier}}",
-    "failed_with_detail": "失敗: {{detail}}",
     "autopilot_quota_blocked": "上限に達したため実行をブロックしました",
     "app_tool_calls_quota_blocked": "今月はエージェントがアプリのツールを実行できません",
     "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました"

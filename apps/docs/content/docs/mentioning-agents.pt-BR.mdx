@@ -73,7 +73,7 @@ Abra o registro completo para ver cada mensagem entregue junto às etapas da exe
 
 ## Mesclagem de comentários consecutivos
 
-Quando o mesmo agente já tem uma execução aguardando na tarefa, novos comentários são mesclados nessa execução pendente e tratados juntos quando ela começar. Se o agente já estiver em execução, cada comentário é tratado conforme a opção escolhida na caixa de comentários; veja a seção anterior. Você pode continuar adicionando informações sem esperar o agente responder.
+Quando o mesmo agente já tem uma execução aguardando no mesmo tópico, novos comentários nesse tópico são mesclados nessa execução pendente e tratados juntos quando ela começar. Se o agente já estiver em execução nesse tópico, cada comentário é tratado conforme a opção escolhida na caixa de comentários; veja a seção anterior. Comentários em tópicos diferentes da mesma tarefa são executados em paralelo em sessões separadas (dentro do limite de concorrência do agente), e cada nova execução recebe contexto sobre as outras execuções ativas na tarefa. Você pode continuar adicionando informações sem esperar o agente responder.
 
 Quando um comentário menciona vários agentes diferentes com `@`, cada agente recebe sua própria execução; múltiplas menções que apontam para o mesmo agente mantêm apenas uma.
 

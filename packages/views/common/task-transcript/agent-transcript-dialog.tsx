@@ -49,7 +49,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { chatKeys } from "@multica/core/chat/queries";
 import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
 import { deliveredSteersForTask, type DeliveredSteer } from "@multica/core/issues/run-steering";
-import { agentTasksKeys } from "@multica/core/agents/queries";
+import { agentTasksKeys, taskUsageOptions } from "@multica/core/agents/queries";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -986,15 +986,21 @@ export function AgentTranscriptDialog({
   const startedLabel = task.started_at ? formatRunTime(task.started_at, locale) : null;
   const completedLabel = task.completed_at ? formatRunTime(task.completed_at, locale) : null;
   const hasTriggeredBy = !!task.attribution?.initiator;
-  // This run's own spend. Present on transcripts opened from the issue
-  // execution log (the endpoint that hydrates usage); absent elsewhere, where
-  // the chip and the usage rows below simply don't render.
+  // This run's own spend. The issue execution log hydrates it on the task it
+  // passes in; every other entry point (Recent work, Now, Autopilot, Wakeups)
+  // lists tasks without usage, so the dialog fetches this one run's while
+  // open. A fetch that fails or finds no rows leaves the chip and the usage
+  // rows below unrendered, like a run that never reported usage.
   //
   // `summarizeTaskUsage` prices through the custom-rate store, which it reads
   // imperatively — subscribing here is what makes a saved rate change reach
   // this figure, same as on the other usage surfaces.
   useCustomPricingStore((s) => s.pricings);
-  const usage = summarizeTaskUsage(task.usage);
+  const { data: fetchedUsage } = useQuery({
+    ...taskUsageOptions(wsId, task.id),
+    enabled: open && !!wsId && !!task.id && task.usage === undefined,
+  });
+  const usage = summarizeTaskUsage(task.usage ?? fetchedUsage);
   // Two separate things, deliberately not one string (#7411):
   //   • `reasonLabel` — the localized reason, derived from the stable
   //     `failure_reason` enum. This is the user-facing explanation.

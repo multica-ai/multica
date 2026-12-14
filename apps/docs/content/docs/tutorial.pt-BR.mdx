@@ -323,6 +323,29 @@ Monte o **Website Team** aproveitando a divisão de trabalho que você já tem, 
 - **Reviewer** (existente): audita todo PR antes da entrega (somente leitura).
 - **Maya Lin (Você)**: aprovação final do produto.
 
+Um workspace novo ainda não tem nenhuma das duas skills, então adicione as duas antes de falar com o Multica helper. Abra **Equipe → Skills** em **Recursos**, clique em **+** no canto superior direito e escolha **Criar manualmente**. Preencha o nome e a descrição abaixo e clique em **Criar skill**; na página da skill que se abre, clique em **Editar** no canto superior direito da seção `SKILL.md`, cole o conteúdo e clique em **Salvar alterações**. Volte para **Skills** e repita para a segunda skill. (A próxima seção mostra as outras formas de adicionar uma skill.)
+
+**`tdd`** — Descrição: `Write a failing test first, make it pass with minimal changes, then refactor.`
+
+```markdown
+# Test-Driven Development
+
+1. Add a focused failing test that reproduces the behavior.
+2. Implement the smallest change that makes the suite pass.
+3. Refactor while keeping every check green.
+```
+
+**`delivery-brief`** — Descrição: `Open every sign-off report with the decision, PR summary, and points that need human judgment.`
+
+```markdown
+# Delivery Brief
+
+1. Open with the outcome in one line.
+2. Summarize the PR: link, what changed, and verification results.
+3. List, numbered, every point that needs human judgment.
+4. Never merge without explicit human approval.
+```
+
 Descreva essa estrutura para o **Multica helper** no Chat — incluindo duas skills reutilizáveis (`tdd` para o Engineer e `delivery-brief` para o Lead, abordadas a seguir) e o fluxo de entrega do squad. O Multica helper configura líder, squad, papéis, instruções e vínculos de skills em uma única passagem:
 
 ![Multica helper configurando o squad Website Team, Lead e skills de uma só vez](/images/docs/tutorial-helper-create-squad.webp)

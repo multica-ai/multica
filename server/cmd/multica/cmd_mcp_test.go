@@ -115,3 +115,28 @@ func TestServeMCPStdio_SynthesizesJSONRPCErrorOnHTTPFailure(t *testing.T) {
 		t.Fatal("raw token leaked into stdout/stderr")
 	}
 }
+
+func TestServeMCPStdio_ForwardsInitializeClientName(t *testing.T) {
+	var seenClients []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenClients = append(seenClients, r.Header.Get("X-MCP-Client"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+	}))
+	defer srv.Close()
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"codex-cli","version":"0.1.0"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}`,
+		"",
+	}, "\n")
+
+	var out, errOut bytes.Buffer
+	cfg := buildMCPBridgeConfig(srv.URL, "mul_tok", "acme", "0.9.0", srv.Client())
+	if err := serveMCPStdio(context.Background(), strings.NewReader(input), &out, &errOut, cfg); err != nil {
+		t.Fatalf("serveMCPStdio: %v", err)
+	}
+	if len(seenClients) != 2 || seenClients[0] != "codex-cli" || seenClients[1] != "codex-cli" {
+		t.Fatalf("seen X-MCP-Client headers = %v, want [codex-cli codex-cli]", seenClients)
+	}
+}

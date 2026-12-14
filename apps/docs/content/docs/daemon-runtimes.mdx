@@ -141,18 +141,17 @@ Once an agent has an MCP configuration (even an empty one), Multica generates a 
 
 1. Servers managed by Multica or assigned from the workspace MCP library on the agent's **MCP** tab;
 2. The tool's user-level configuration file;
-3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json`; the daemon reads each plugin's `.mcp.json` and any MCP files its manifest declares.
+3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); the daemon reads each plugin's `.mcp.json` and any MCP files its manifest declares.
 
 | Tool | User-level configuration read |
 |---|---|
-| Claude Code | `mcpServers` in `~/.claude.json`, plus MCP servers from enabled plugins |
+| Claude Code | `mcpServers` in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json` when the daemon environment or the agent's `custom_env` sets `CLAUDE_CONFIG_DIR`; a relative `CLAUDE_CONFIG_DIR` is not read), plus MCP servers from enabled plugins |
 | Codex | `mcp_servers` in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) |
 | Cursor Agent | `mcpServers` in `~/.cursor/mcp.json` |
-| OpenCode | `mcp` in `$XDG_CONFIG_HOME/opencode/opencode.json` and `opencode.jsonc` in the same directory (default `~/.config/opencode/`). The JSONC file takes precedence. |
 | OpenClaw | `mcp.servers` in `$CLAWDBOT_CONFIG_PATH`, or in `$OPENCLAW_STATE_DIR/openclaw.json` (default `~/.openclaw/openclaw.json`) |
 | CodeArts | `mcp` in `~/.codeartsdoer/codearts_cli.json` or `codearts_cli.jsonc` |
 
-CodeBuddy, Kimi CLI, and Pi load their user-level configuration themselves at startup and combine it with what Multica sends, so the daemon does not pre-merge for them; doing so would start the same server twice. CodeBuddy keeps the Multica entry when names collide. Other tools not in the table receive only the agent's configuration.
+CodeBuddy, Kimi CLI, OpenCode, and Pi load their user-level configuration themselves at startup and combine it with what Multica sends, so the daemon does not pre-merge for them; doing so would start the same server twice. CodeBuddy keeps the Multica entry when names collide. Other tools not in the table receive only the agent's configuration.
 
 The merge happens on the runtime's computer; the commands, URLs, headers, and environment values of local servers are never uploaded. The "Inherited from runtime" list on the agent's **MCP** tab shows only each server's name, transport, source, and whether it is enabled; one shadowed by a same-named agent server is marked "Overridden by Multica". If a local configuration file cannot be parsed, the daemon logs a warning and that run uses only the agent's configuration.
 
@@ -188,7 +187,7 @@ The per-run `MODE` column marks in-place runs with `in place`. JSON reports thes
 
 ### Run directories
 
-Each run gets a directory under the workspaces root (default `~/multica_workspaces`) holding the checked-out code, output, and logs; later runs on the same issue reuse it.
+Each run gets a directory under the workspaces root (default `~/multica_workspaces`) holding the checked-out code, output, and logs; later runs in the same comment thread (or the assignment lane) reuse it, while separate threads on the same issue get their own directories so they can run concurrently.
 
 The table covers whole-directory cleanup for directories managed by Multica. Runs that work in place in a project's local directory retain their separate record directory, as described below.
 
@@ -223,7 +222,7 @@ Repositories can also declare gitignored dependency directories in `.multica/wor
 
 | Data | Location | Retention |
 |---|---|---|
-| Codex session records (one per agent per issue) | `multica-sessions/` in the Codex home (default `~/.codex`) | Removed after 14 days unused; later runs on that issue can no longer resume the earlier Codex session |
+| Codex session records (one per agent per thread, assignment lane, chat, or doc) | `multica-sessions/` in the Codex home (default `~/.codex`) | Removed after 14 days unused; later runs in that conversation can no longer resume the earlier Codex session |
 | Claude Code orphan project transcripts | `projects/` in the Claude config directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`) | Entries strictly matching this daemon's workspaces root whose task directory no longer exists are removed after 14 days unused (`MULTICA_GC_CLAUDE_SESSION_TTL`; `0` keeps them) |
 | Hermes session records | `hermes-sessions/` in the Multica config directory (default `~/.multica`; `~/.multica/profiles/<name>` for a named profile) | Removed after 14 days unused |
 | Hermes memory (one per agent) | `hermes-state/` in the same directory | Removed after 90 days unused |

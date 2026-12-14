@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 Une fois GitHub connecté, Multica associe automatiquement les pull requests à partir des identifiants de tâche. Le détail de la tâche affiche directement l'état de la PR, l'ampleur des modifications, les résultats de la CI et les conflits de fusion.
 
-En mode **Identité Git de la machine hôte** (compatibilité), l'intégration GitHub se limite à la lecture des dépôts autorisés lors de l'installation. Lorsque **Identité Bot gérée** est activée, la GitHub App émet également des jetons éphémères par dépôt pour pousser des branches et ouvrir des pull requests en tant que bot Multica.
+En mode **Identité Git de la machine hôte** (compatibilité), l'intégration GitHub se limite à la lecture des dépôts autorisés lors de l'installation. Lorsque **Identité Bot gérée** est activée, la GitHub App émet également des jetons éphémères limités aux dépôts pour pousser des branches, ouvrir des pull requests et — lorsque l'installation accorde **Issues : Read and write** — commenter ou fermer des issues GitHub en tant que bot Multica.
 
 Multica auto-hébergé peut aussi connecter en parallèle des instances Forgejo, Gitea ou GitLab auto-hébergées, avec la même association automatique des PR, le même changement de statut à la fusion et le même affichage de la CI. Le point d'entrée est **Paramètres → Code** ; voir [Fournisseurs Git auto-hébergés](/vcs-integration). Multica Cloud ne propose pas ce point d'entrée.
 
@@ -97,7 +97,7 @@ Une fois associées, les PR apparaissent dans le bloc **Pull requests** du déta
 - le statut CI : toutes les vérifications ont réussi (avec leur nombre), certaines sont en échec (avec le nom des vérifications concernées) ou certaines sont en cours ; les PR sans vérification configurée n'affichent pas cet élément, et « aucune vérification » n'est jamais considéré comme une réussite ;
 - la possibilité de fusion : « Prête à fusionner » (uniquement lorsque GitHub signale un état de fusion propre), « Conflits de fusion », « Bloquée » ou « En retard sur la base ».
 
-Le statut CI et la possibilité de fusion proviennent d'instantanés que Multica récupère depuis l'API GitHub, et les deux sont indépendants ; les PR fusionnées ou fermées n'affichent plus ni l'un ni l'autre. Lorsque GitHub est momentanément indisponible, la carte conserve le dernier instantané et le signale comme périmé.
+Le statut CI et la possibilité de fusion proviennent d'instantanés que Multica récupère depuis l'API GitHub, et les deux sont indépendants ; les PR fusionnées ou fermées n'affichent plus ni l'un ni l'autre. Lorsque GitHub est momentanément indisponible, la carte conserve le dernier instantané et le signale comme périmé. Multica actualise les instantanés uniquement pour les PR associées à une tâche Multica ou surveillées par un réveil de conversation qui attend la fin de leurs vérifications : les webhooks, les événements CI et l'actualisation périodique ignorent les autres PR, de sorte que le quota de l'API GitHub de l'installation n'est dépensé que pour les PR utilisées par Multica.
 
 Sous la liste, une ligne indique ce qui va se passer : par exemple *Passe à Terminé quand #19 est fusionnée*, ou quelle PR a été fermée sans fusion. Quand une seule PR attend sa fusion, sa ligne l'indique directement : *À la fusion → Terminé*. Cette ligne n'apparaît pas lorsque l'espace de travail ne change pas le statut ou que la tâche a déjà le statut cible.
 
@@ -158,7 +158,9 @@ Permissions de dépôt (Repository permissions) :
 | Permission | Niveau |
 |---|---|
 | Metadata | Read-only |
-| Pull requests | Read-only |
+| Contents | Read and write (requis pour **Identité Bot gérée** ; non requis pour la simple association de PR et les instantanés CI) |
+| Pull requests | Read and write (requis pour **Identité Bot gérée** ; Read-only suffit pour l'association de PR et les instantanés CI) |
+| Issues | Facultatif. Le niveau Read and write permet aux agents en mode **Identité Bot gérée** de commenter et de fermer des issues GitHub. Si cette permission manque, Multica redemande un jeton sans solliciter l’accès en écriture aux issues. |
 | Checks | Read-only ; sert à afficher le statut CI |
 | Commit statuses | Read-only ; sert à agréger la CI basée sur les statuts hérités (legacy statuses) |
 | Actions | Facultatif, Read-only ; permet au statut CI d'ignorer une exécution annulée remplacée par une exécution plus récente du même workflow sur le même commit |
@@ -168,7 +170,7 @@ Abonnez-vous à ces événements :
 - **Pull request** ;
 - **Check suite**, **Check run** et **Status**, qui déclenchent l'actualisation de la CI et de la possibilité de fusion.
 
-Les instantanés de PR utilisent les API REST Pull requests, Checks et Commit statuses. La permission Contents n'est pas nécessaire. Avec la permission facultative Actions, Multica lit aussi les exécutions de workflow du commit. Sans elle, une exécution annulée compte toujours comme un échec, même après la réussite d'une exécution plus récente du même workflow.
+Les instantanés de PR seuls utilisent les API REST Pull requests, Checks et Commit statuses et ne nécessitent pas la permission Contents ; **Identité Bot gérée** exige l'écriture sur Contents et Pull requests (avec l'écriture sur Issues en option). Avec la permission facultative Actions, Multica lit aussi les exécutions de workflow du commit. Sans elle, une exécution annulée compte toujours comme un échec, même après la réussite d'une exécution plus récente du même workflow. Les actualisations déclenchées par les webhooks, les événements CI et le balayage périodique ne lisent que les PR associées à une tâche Multica ou surveillées par un réveil de conversation qui attend la fin de leurs vérifications, de sorte qu'une installation avec de nombreuses autres PR consomme proportionnellement moins de son quota d'API.
 
 <Callout type="warning">
 Il s'agit du **Webhook secret**, et non du Client secret OAuth. Si les deux côtés n'ont pas le même secret de webhook, les livraisons GitHub renvoient `401 invalid signature`.

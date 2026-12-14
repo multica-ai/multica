@@ -53,6 +53,7 @@
     "weixin-bot-integration",
     "github-integration",
     "vcs-integration",
+    "multica-mcp",
     "---앱---",
     "desktop-app",
     "mobile-app",

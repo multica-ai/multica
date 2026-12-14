@@ -181,11 +181,6 @@
       "hint": "Replie les anciens longs commentaires pour garder la chronologie lisible. Le dernier commentaire, les commentaires épinglés et le commentaire ciblé par lien restent dépliés."
     },
     "comments_title": "Commentaires et discussion",
-    "inbox_title": "Boîte de réception",
-    "inbox_bar": {
-      "title": "Barre d'actions",
-      "hint": "Affiche le statut, l'assigné, Reporter et Archiver sous une tâche ouverte depuis la boîte de réception. Désactivée, le statut et l'assigné passent dans l'en-tête et les raccourcis restent actifs."
-    },
     "region_title": "Langue et région",
     "issue_fields_title": "Champs affichés à la création de tâches",
     "issue_fields": {
@@ -1593,6 +1588,7 @@
       "banner_title": "Mise à jour prête",
       "banner_body": "La version v{{version}} sera appliquée au prochain lancement.",
       "banner_changelog": "Voir le journal des modifications",
+      "banner_later": "Plus tard",
       "banner_restart": "Redémarrer maintenant"
     },
     "daemon": {
@@ -1715,6 +1711,8 @@
       "offline_notice": "Start the local daemon to clean up storage.",
       "loading": "Checking local storage...",
       "load_failed": "Unable to check storage",
+      "error_daemon_unavailable": "Démarrez le daemon local pour vérifier le stockage.",
+      "error_reveal_failed": "Impossible d'ouvrir ce dossier.",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -2348,6 +2346,57 @@
       "resumes": "Le connecter une fois répond à toutes ces demandes, et les exécutions en attente reprennent là où elles se sont arrêtées.",
       "decline_all": "Tout refuser",
       "open_app": "Ouvrir l'app"
+    },
+    "lark_connect": {
+      "region_label": "Région",
+      "region_feishu": "Feishu (Chine)",
+      "region_lark": "Lark (Global)",
+      "manual_toggle": "Vous avez déjà une app dédiée ? Saisir App ID / Secret",
+      "manual_required": "Veuillez saisir l’App ID et l’App Secret.",
+      "register_title_feishu": "Connecter Feishu (Chine)",
+      "register_title_lark": "Connecter Lark (Global)",
+      "register_description": "La première connexion crée une app personnelle dans votre espace (sans validation IT).",
+      "step_create_app": "Créer l’app",
+      "step_authorize": "Autoriser",
+      "scan_create_hint": "Scannez avec Feishu / Lark pour créer l’app",
+      "cross_brand_hint": "Scanner avec un compte d’une autre région bascule automatiquement sur la bonne région.",
+      "open_in_browser": "Ouvrir la page de confirmation dans le navigateur",
+      "waiting_scan": "En attente de confirmation du scan…",
+      "qr_expired": "Le QR code a expiré ou l’autorisation a été annulée. Actualisez pour réessayer.",
+      "back": "Retour",
+      "refresh_qr": "Actualiser le QR",
+      "auth_title": "Autoriser les accès Feishu / Lark",
+      "auth_description": "Application prête ({{appId}}). Choisissez les domaines à autoriser et scannez pour vous connecter.",
+      "selected_domains": "Domaines sélectionnés ({{count}})",
+      "incremental_scopes_badge": "droits supplémentaires",
+      "scan_auth_hint": "Scannez pour approuver l’accès",
+      "token_managed_note": "Les jetons sont chiffrés sur le serveur Multica et renouvelés automatiquement.",
+      "auto_resume_note": "Les agents en attente reprennent automatiquement une fois connecté.",
+      "manage_scopes": "Gérer les domaines",
+      "granted_domains_summary": "{{count}} domaines autorisés",
+      "team_coming_soon_badge": "Bientôt",
+      "team_coming_soon_hint": "Feishu / Lark accepte uniquement les comptes personnels pour le moment.",
+      "capabilities_note": "Encadré par les droits Feishu / Lark et les règles du proxy Multica. Les fichiers locaux fonctionnent directement ; les abonnements permanents et commandes locales de configuration sont désactivés.",
+      "grant_scopes_cta": "Accorder les permissions",
+      "domains": {
+        "docs": "Docs",
+        "drive": "Drive",
+        "calendar": "Calendrier",
+        "im": "Messagerie",
+        "base": "Base",
+        "sheets": "Feuilles",
+        "task": "Tâches",
+        "wiki": "Wiki",
+        "contact": "Contacts",
+        "mail": "E-mail",
+        "approval": "Approbations",
+        "minutes": "Comptes rendus",
+        "okr": "OKR"
+      },
+      "manual_app_id_label": "App ID",
+      "manual_app_id_placeholder": "App ID (cli_xxx)",
+      "manual_app_secret_label": "App Secret",
+      "manual_app_secret_placeholder": "App Secret"
     }
   },
   "voice_input": {
@@ -2471,15 +2520,17 @@
     "toast_failed": "Impossible de rejoindre le projet."
   },
   "multica_mcp": {
-    "description": "Connectez Claude Code, Codex, Cursor ou tout client MCP à cet espace de travail.",
+    "description": "Connectez n'importe quel client MCP (OpenCode, Claude Code, Codex, Cursor, Claude.ai ou harness personnalisé) à cet espace de travail.",
     "connect_title": "Connecter",
     "connected_title": "Clients connectés",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
-      "http": "HTTP"
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "JSON générique"
     },
     "access_label": "Permission",
     "access": {
@@ -2508,6 +2559,91 @@
     "toast_load_failed": "Impossible de charger les clients connectés",
     "toast_connect_failed": "Impossible de connecter le client",
     "toast_disconnected": "Client déconnecté",
-    "toast_disconnect_failed": "Impossible de déconnecter le client"
+    "toast_disconnect_failed": "Impossible de déconnecter le client",
+    "connect_description": "Connexion via MCP OAuth 2.1 standard : autorisez dans votre navigateur, sans clé statique à copier.",
+    "oauth_badge": "OAuth 2.1 · Sans clé",
+    "oauth_hint": {
+      "claude": "Lancez /mcp après l’ajout : votre navigateur ouvrira la page d’autorisation Multica.",
+      "codex": "Collez dans ~/.codex/config.toml puis connectez-vous dans le navigateur.",
+      "cursor": "Cliquez sur Ajouter à Cursor ou ajoutez-le à mcp.json, puis autorisez dans le navigateur.",
+      "claude_ai": "Collez cette URL dans Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Utilisez cette URL dans tout client MCP compatible OAuth 2.1.",
+      "json": "Fonctionne avec OpenCode, Windsurf, Cline, Cursor, Claude Desktop et tout client acceptant le format JSON mcpServers."
+    },
+    "static_fallback_toggle": "Environnement sans navigateur ? Utiliser un jeton statique",
+    "static_fallback_note": "Génère un jeton Bearer statique limité à cet espace pour les scripts.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Jeton statique"
+    },
+    "views": {
+      "connect": "Connexions",
+      "logs": "Journaux"
+    },
+    "logs": {
+      "filter_label": "Filtrer les journaux MCP",
+      "filters": {
+        "all": "Tous",
+        "write": "Écritures",
+        "failed": "Échecs"
+      },
+      "client_filter_label": "Filtrer par client",
+      "all_clients": "Tous les clients",
+      "refresh": "Actualiser",
+      "retry": "Réessayer",
+      "load_more": "Charger plus",
+      "empty": "Aucun appel MCP externe n'a encore été enregistré dans cet espace.",
+      "load_failed": "Impossible de charger les journaux MCP. Veuillez réessayer.",
+      "unknown_client": "MCP externe",
+      "focused_comment_notice": "Affichage du journal MCP pour le commentaire #{{id}}",
+      "show_all": "Tout afficher",
+      "target_comment": "Commentaire",
+      "target_comment_suffix": "· Commentaire",
+      "kind": {
+        "read": "Lecture",
+        "write": "Écriture"
+      },
+      "status": {
+        "ok": "Réussi",
+        "error": "Échoué",
+        "denied": "Refusé"
+      },
+      "detail": {
+        "client": "Client et identifiant",
+        "status": "Statut et durée",
+        "target": "Cible",
+        "idempotency_key": "Clé d'idempotence",
+        "error": "Erreur",
+        "summary": "Résumé",
+        "comment_summary": "Extrait du commentaire",
+        "caller": "Membre"
+      },
+      "tools": {
+        "list_workspaces": "Lister les espaces",
+        "search": "Rechercher",
+        "get_project_context": "Lire le contexte du projet",
+        "list_issues": "Lister les tickets",
+        "get_issue": "Lire le ticket",
+        "list_docs": "Lister les documents",
+        "get_doc": "Lire le document",
+        "list_agents_and_squads": "Lister agents et équipes",
+        "create_issue": "Créer un ticket",
+        "update_issue": "Mettre à jour le ticket",
+        "add_comment": "Ajouter un commentaire",
+        "create_doc": "Créer un document",
+        "edit_doc": "Modifier le document",
+        "resources_read": "Lire la ressource",
+        "resources_list": "Lister les ressources"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Portée du journal",
+      "scope_me": "Mes appels",
+      "scope_workspace": "Espace de travail"
+    },
+    "endpoint_title": "Point de terminaison MCP",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sans clé",
+    "endpoint_hint": "Collez cette URL dans tout client MCP standard (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, etc.) pour autoriser l'accès via votre navigateur.",
+    "quick_setup_title": "Configuration rapide par client"
   }
 }

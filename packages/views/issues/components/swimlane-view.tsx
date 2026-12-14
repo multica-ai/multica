@@ -665,6 +665,7 @@ function SwimLaneViewImpl({
 
   const activeFilters = useMemo(() => ({
     // Status is enforced by visible-column rendering, not by filterIssues
+    assigneeTypeFilter: activeFiltersProp?.assigneeTypeFilter,
     statusFilters: [],
     priorityFilters: activeFiltersProp?.priorityFilters ?? [],
     assigneeFilters: activeFiltersProp?.assigneeFilters ?? [],

@@ -30,6 +30,7 @@ vi.mock("@multica/core/api", () => ({
     listRuntimes: vi.fn().mockResolvedValue([]),
     purgeTaskTranscript: vi.fn(),
     listTimeline: vi.fn().mockResolvedValue([]),
+    getTaskUsage: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -272,6 +273,7 @@ beforeEach(() => {
   memberRole.current = "member";
   vi.mocked(api.listRuntimes).mockResolvedValue([]);
   vi.mocked(api.listTimeline).mockResolvedValue([]);
+  vi.mocked(api.getTaskUsage).mockReset().mockResolvedValue([]);
   vi.mocked(api.purgeTaskTranscript).mockReset();
   useTranscriptViewStore.setState({
     sortDirection: "chronological",
@@ -775,7 +777,8 @@ describe("AgentTranscriptDialog", () => {
   it("cancels copy feedback timers when the dialog unmounts", async () => {
     vi.useFakeTimers();
     try {
-      const { unmount } = renderDialog();
+      // Usage passed in keeps React Query's own fetch scheduling out of the count.
+      const { unmount } = renderDialog(items, { task: { ...baseTask, usage: [] } });
 
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Copy all" }));
@@ -948,6 +951,45 @@ describe("AgentTranscriptDialog", () => {
 
     await user.click(await screen.findByRole("button", { name: "Run details" }));
     expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+});
+
+// Only the issue execution log hydrates usage onto the task it passes in;
+// every other entry point relies on the dialog fetching it.
+describe("AgentTranscriptDialog — run usage", () => {
+  const usageRow = {
+    provider: "anthropic",
+    model: "claude-opus-5",
+    input_tokens: 1200,
+    output_tokens: 300,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    cost_usd_ticks: 1_000_000_000,
+  };
+  const usageChip = () => screen.queryByTitle("Tokens and estimated cost for this run");
+
+  it("fetches usage the opening surface did not carry", async () => {
+    vi.mocked(api.getTaskUsage).mockResolvedValue([usageRow]);
+    renderDialog();
+    await waitFor(() => expect(usageChip()?.textContent).toContain("1.5K"));
+    expect(api.getTaskUsage).toHaveBeenCalledWith("task-1");
+  });
+
+  it.each([
+    { label: "recorded usage", usage: [usageRow] },
+    { label: "an empty list", usage: [] },
+  ])("uses $label passed in by the list without fetching", ({ usage }) => {
+    renderDialog(items, { task: { ...baseTask, usage } });
+    expect(api.getTaskUsage).not.toHaveBeenCalled();
+    expect(!!usageChip()).toBe(usage.length > 0);
+  });
+
+  it("still renders the transcript when the usage fetch fails", async () => {
+    vi.mocked(api.getTaskUsage).mockRejectedValue(new Error("boom"));
+    renderDialog();
+    await waitFor(() => expect(api.getTaskUsage).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Copy all" })).toBeTruthy();
+    expect(usageChip()).toBeNull();
   });
 });
 
