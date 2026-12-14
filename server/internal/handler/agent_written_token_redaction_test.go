@@ -79,6 +79,16 @@ func TestAgentCommentWritesRedactMulticaTokens(t *testing.T) {
 		t.Fatalf("agent comment: author=%s content=%q", created.AuthorType, created.Content)
 	}
 
+	// Code in an agent comment is not a credential and stays as written.
+	code := "`token := r.Header.Get(\"X-Token\")` and `password: string`"
+	createCode := asAgent(withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments",
+		map[string]any{"content": code + " " + token}), "id", issueID))
+	var withCode CommentResponse
+	testutil.Call(t, testHandler.CreateComment, createCode).Want(http.StatusCreated).JSON(&withCode)
+	if withCode.Content != code+" "+redactedTokenMarker {
+		t.Fatalf("agent comment with code: content=%q", withCode.Content)
+	}
+
 	edited := syntheticMulticaToken("mul_", "b2")
 	edit := asAgent(withURLParam(newRequest(http.MethodPatch, "/api/comments/"+created.ID, map[string]any{
 		"content": "edited " + edited, "content_base": created.Content, "expected_revision": created.Revision,

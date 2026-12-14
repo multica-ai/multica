@@ -1959,10 +1959,11 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only an agent run can ask a question")
 		return
 	}
-	// Agent-written comments get the same secret filter as run transcripts:
-	// an agent can paste its own task token into a comment it posts directly.
+	// Agent-written comments mask pasted credentials: an agent can paste its
+	// own task token into a comment it posts directly. Only credential shapes
+	// are masked, so code in the comment stays as written.
 	if authorType == "agent" {
-		req.Content = redact.Text(req.Content)
+		req.Content = redact.Comment(req.Content)
 	}
 	if h.refuseGuestMention(w, r, uuidToString(issue.WorkspaceID), userID, authorType, req.Content) {
 		return
@@ -3926,7 +3927,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	// Filter only the new text an agent writes. ContentBase stays as sent so the
 	// three-way merge still compares against what is stored.
 	if actorType == "agent" {
-		req.Content = redact.Text(req.Content)
+		req.Content = redact.Comment(req.Content)
 	}
 	if req.ContentBase != nil {
 		sanitized := sanitizeNullBytes(*req.ContentBase)
