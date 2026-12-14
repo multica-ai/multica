@@ -581,6 +581,33 @@ jobs:
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: server/java/pom.xml
+
+      - name: Verify Spring Boot with PostgreSQL and Redis
+        env:
+          MULTICA_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+          MULTICA_TEST_REDIS_URL: redis://localhost:6379/2
+        run: mvn -B -ntp -f server/java/pom.xml clean verify
+
+      - name: Compare Go and Java handlers behind the API router
+        env:
+          MULTICA_TEST_JAVA_PORT: "18081"
+          MULTICA_JAVA_PREFERENCE_WRITES: "true"
+        run: |
+          export MULTICA_JAVA_SECRET="$(openssl rand -hex 32)"
+          PORT="$MULTICA_TEST_JAVA_PORT" java -jar server/bin/java/multica-server.jar &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-all-errors --retry-delay 1 -fsS "http://127.0.0.1:$MULTICA_TEST_JAVA_PORT/readyz"
+          cd server
+          go test -race -count=1 ./cmd/server -run '^TestJavaBackend'
+
       - name: Verify Go test wrapper
         run: bash scripts/test-go.test.sh
 

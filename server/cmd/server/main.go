@@ -707,7 +707,13 @@ func main() {
 	// before the router starts serving, like the access allowlist above.
 	auth.SetAccountStates(auth.NewAccountStates(storeRedis, accountDeletedLookup(queries)))
 
+	javaBackend, err := handler.NewJavaBackend(os.Getenv("MULTICA_JAVA_PORT"), os.Getenv("MULTICA_JAVA_SECRET"), os.Getenv("MULTICA_JAVA_PREFERENCE_WRITES") == "true")
+	if err != nil {
+		slog.Error("invalid Java backend configuration", "error", err)
+		os.Exit(1)
+	}
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
+		JavaBackend:         javaBackend,
 		AgentSecrets:        agentSecrets,
 		InboxReadMetrics:    inboxReadMetrics,
 		HTTPMetrics:         httpMetrics,

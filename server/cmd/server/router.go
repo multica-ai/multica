@@ -260,6 +260,7 @@ func NewRouter(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analytics
 }
 
 type RouterOptions struct {
+	JavaBackend *handler.JavaBackend
 	// AgentSecrets seals agent env / args / MCP config at rest. Nil keeps
 	// plaintext storage; main loads it with loadAgentSecrets.
 	AgentSecrets        *agentsecret.Codec
@@ -2043,15 +2044,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/attachments/{id}/download-metadata", h.GetAttachmentForDownload)
 
 		r.Route("/api/workspaces", func(r chi.Router) {
-			r.Get("/", h.ListWorkspaces)
+			r.Get("/", h.JavaRoute(opts.JavaBackend, "workspaces", h.ListWorkspaces))
 			r.With(h.RequireSelf).Post("/", h.CreateWorkspace)
 			r.Route("/{id}", func(r chi.Router) {
 				// Member-level access
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
-					r.Get("/", h.GetWorkspace)
+					r.Get("/", h.JavaRoute(opts.JavaBackend, "workspace", h.GetWorkspace))
 					r.With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
-					r.Get("/members", h.ListMembersWithUser)
+					r.Get("/members", h.JavaRoute(opts.JavaBackend, "workspace-members", h.ListMembersWithUser))
 					// Paid-feature states for read-only and upgrade UI; the
 					// server enforces on every write regardless.
 					r.Get("/features", h.GetWorkspaceFeatures)
@@ -2062,7 +2063,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/storage-usage", h.GetStorageUsage)
 					r.Get("/app-call-usage", h.GetAppCallUsage)
 					r.With(handler.RequireHumanActor).Post("/leave", h.LeaveWorkspace)
-					r.Get("/invitations", h.ListWorkspaceInvitations)
+					r.Get("/invitations", h.JavaRoute(opts.JavaBackend, "workspace-invitations", h.ListWorkspaceInvitations))
 					// Listing GitHub installations is member-visible so the
 					// integrations tab no longer renders blank for non-admins;
 					// the handler strips the management handle and adds a
@@ -2121,7 +2122,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Delete("/mcp-servers/{serverId}", h.DeleteWorkspaceMcpServer)
 					r.With(handler.RequireHumanActor).Post("/share-links", h.CreateShareLink)
 					r.With(handler.RequireHumanActor).Delete("/share-links/{linkId}", h.RevokeShareLink)
-					r.With(handler.RequireHumanActor).Get("/share-links", h.ListShareLinks)
+					r.With(handler.RequireHumanActor).Get("/share-links", h.JavaRoute(opts.JavaBackend, "share-links", h.ListShareLinks))
 					// Custom runtime profile mutations (admin-only).
 					r.With(handler.RequireHumanActor).Post("/runtime-profiles", h.CreateRuntimeProfile)
 					r.With(handler.RequireHumanActor).Patch("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
@@ -2322,8 +2323,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// run's: a task token is not bound to the workspace it would join.
 		r.Group(func(r chi.Router) {
 			r.Use(handler.RequireHumanActor)
-			r.Get("/api/invitations", h.ListMyInvitations)
-			r.Get("/api/invitations/{id}", h.GetMyInvitation)
+			r.Get("/api/invitations", h.JavaRoute(opts.JavaBackend, "invitations", h.ListMyInvitations))
+			r.Get("/api/invitations/{id}", h.JavaRoute(opts.JavaBackend, "invitation", h.GetMyInvitation))
 			r.Post("/api/invitations/{id}/accept", h.AcceptInvitation)
 			r.Post("/api/invitations/{id}/decline", h.DeclineInvitation)
 			r.Post("/api/share-links/join", h.JoinByShareLink)
@@ -2449,10 +2450,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/grouped", h.ListGroupedIssues)
 				// The caller's issues with an agent result they have not seen
 				// yet; backs the sidebar's unread dot.
-				r.Get("/unread", h.ListIssueUnread)
+				r.Get("/unread", h.JavaRoute(opts.JavaBackend, "issue-unread", h.ListIssueUnread))
 				// The caller's subscribed issue ids; backs the "subscribed"
 				// relation filter on client-filtered surfaces.
-				r.Get("/subscribed", h.ListSubscribedIssueIDs)
+				r.Get("/subscribed", h.JavaRoute(opts.JavaBackend, "issue-subscriptions", h.ListSubscribedIssueIDs))
 				r.Get("/", h.ListIssues)
 				// POST twin of GET /api/issues for oversized filter sets
 				// (agents-working ids facet) — see QueryIssues.
@@ -2560,10 +2561,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Labels
 			r.Route("/api/labels", func(r chi.Router) {
-				r.Get("/", h.ListLabels)
+				r.Get("/", h.JavaRoute(opts.JavaBackend, "labels", h.ListLabels))
 				r.Post("/", h.CreateLabel)
 				r.Route("/{id}", func(r chi.Router) {
-					r.Get("/", h.GetLabel)
+					r.Get("/", h.JavaRoute(opts.JavaBackend, "label", h.GetLabel))
 					r.Put("/", h.UpdateLabel)
 					r.Delete("/", h.DeleteLabel)
 				})
@@ -2573,7 +2574,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// every client needs the catalog to render a status. Writes are
 			// gated to workspace owner/admin inside the handlers.
 			r.Route("/api/issue-statuses", func(r chi.Router) {
-				r.Get("/", h.ListIssueStatuses)
+				r.Get("/", h.JavaRoute(opts.JavaBackend, "issue-statuses", h.ListIssueStatuses))
 				r.Post("/", h.CreateIssueStatus)
 				r.Patch("/reorder", h.ReorderIssueStatuses)
 				r.Route("/{id}", func(r chi.Router) {
@@ -2587,10 +2588,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// workflow's owner and workspace owners/admins (MUL-8120), and
 			// switching a project's workflow to admins and the project's lead.
 			r.Route("/api/issue-workflows", func(r chi.Router) {
-				r.Get("/", h.ListIssueWorkflows)
+				r.Get("/", h.JavaRoute(opts.JavaBackend, "issue-workflows", h.ListIssueWorkflows))
 				r.Post("/", h.CreateIssueWorkflow)
 				r.Route("/{id}", func(r chi.Router) {
-					r.Get("/", h.GetIssueWorkflow)
+					r.Get("/", h.JavaRoute(opts.JavaBackend, "issue-workflow", h.GetIssueWorkflow))
 					r.Patch("/", h.UpdateIssueWorkflow)
 					r.Delete("/", h.DeleteIssueWorkflow)
 					r.Put("/handoffs/{status}", h.SetIssueWorkflowHandoff)
@@ -2605,12 +2606,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// person's private docs when requested; other runs see workspace docs only).
 			r.Route("/api/docs", func(r chi.Router) {
 				r.Use(h.PreferTrigger)
-				r.Get("/", h.ListDocTree)
+				r.Get("/", h.JavaRoute(opts.JavaBackend, "docs", h.ListDocTree))
 				r.Post("/", h.CreateDoc)
 				r.Get("/search", h.SearchDocs)
 				r.Post("/reorder", h.ReorderDocTree)
 				r.Route("/{id}", func(r chi.Router) {
-					r.Get("/", h.GetDoc)
+					r.Get("/", h.JavaRoute(opts.JavaBackend, "doc", h.GetDoc))
 					r.Patch("/", h.UpdateDoc)
 					r.Post("/edits", h.EditDoc)
 					r.Post("/collab-ticket", h.CreateDocCollabTicket)
@@ -2649,11 +2650,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// Human-only: a machine credential carries its owner's user
 				// id and must not use the owner's way into private projects.
 				r.With(handler.RequireHumanActor).Get("/private", h.ListPrivateProjectsForOwner)
-				r.Get("/", h.ListProjects)
+				r.Get("/", h.JavaRoute(opts.JavaBackend, "projects", h.ListProjects))
 				r.Post("/", h.CreateProject)
 				r.Route("/{id}", func(r chi.Router) {
-					r.Get("/", h.GetProject)
-					r.Get("/progress", h.GetProjectProgress)
+					r.Get("/", h.JavaRoute(opts.JavaBackend, "project", h.GetProject))
+					r.Get("/progress", h.JavaRoute(opts.JavaBackend, "project-progress", h.GetProjectProgress))
 					r.Get("/activity", h.ListProjectActivity)
 					r.Put("/", h.UpdateProject)
 					r.Delete("/", h.DeleteProject)
@@ -2661,7 +2662,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/archive", h.ArchiveProject)
 					r.Post("/restore", h.RestoreProject)
 					r.Post("/workflow", h.SetProjectWorkflow)
-					r.Get("/members", h.ListProjectMembers)
+					r.Get("/members", h.JavaRoute(opts.JavaBackend, "project-members", h.ListProjectMembers))
 					r.Post("/members", h.AddProjectMembers)
 					r.Delete("/members/{userId}", h.RemoveProjectMember)
 					r.Get("/subscription", h.GetProjectSubscription)
@@ -2741,10 +2742,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.With(h.RequireTrigger).Put("/api/issue-view-preferences", h.PutIssueViewPreference)
 			r.Route("/api/issue-views", func(r chi.Router) {
 				r.Use(h.PreferTrigger)
-				r.Get("/", h.ListIssueViews)
+				r.Get("/", h.JavaRoute(opts.JavaBackend, "issue-views", h.ListIssueViews))
 				r.With(h.RequireTrigger).Post("/", h.CreateIssueView)
 				r.Route("/{id}", func(r chi.Router) {
-					r.Get("/", h.GetIssueViewByID)
+					r.Get("/", h.JavaRoute(opts.JavaBackend, "issue-view", h.GetIssueViewByID))
 					r.Get("/issues", h.ListIssueViewIssues)
 					r.Patch("/", h.UpdateIssueView)
 					r.Delete("/", h.DeleteIssueView)
@@ -3077,9 +3078,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Notification preferences
 			r.Route("/api/notification-preferences", func(r chi.Router) {
 				r.Use(h.RequireTrigger)
-				r.Get("/", h.GetNotificationPreferences)
-				r.Patch("/", h.PatchNotificationPreferences)
-				r.Put("/", h.UpdateNotificationPreferences)
+				r.Get("/", h.JavaRoute(opts.JavaBackend, "preferences", h.GetNotificationPreferences))
+				r.Patch("/", h.JavaRoute(opts.JavaBackend, "patch-preferences", h.PatchNotificationPreferences))
+				r.Put("/", h.JavaRoute(opts.JavaBackend, "put-preferences", h.UpdateNotificationPreferences))
 				r.Post("/auto-archive-prompt", h.ResolveAutoArchivePrompt)
 			})
 		})
