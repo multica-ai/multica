@@ -197,10 +197,14 @@ func (c *telegramChannel) handOffAlbum(ctx context.Context, ledger AlbumLedger, 
 	if len(fresh) == 0 {
 		return nil
 	}
-	if kind == albumUnseen && len(fresh) < len(a.items) {
+	markerMissing := kind == albumUnseen
+	if markerMissing && len(fresh) < len(a.items) {
 		// Part of the album reached the engine and the record of what it
-		// became did not: follow it as a turn rather than drop the rest.
+		// became did not: read that off the whole album again.
 		kind = albumTurn
+		if msg, ok := inboundFromUpdates(a.items, c.botID, c.botUsername, nil, false); ok {
+			kind = albumKindOf(msg)
+		}
 	}
 	switch kind {
 	case albumIssue:
@@ -212,15 +216,22 @@ func (c *telegramChannel) handOffAlbum(ctx context.Context, ledger AlbumLedger, 
 			return err
 		}
 		if kind == albumUnseen {
-			freshKeys = append(freshKeys, a.key.marker(albumKindOf(msg)))
+			kind = albumKindOf(msg)
 		}
+	}
+	if markerMissing {
+		freshKeys = append(freshKeys, a.key.marker(kind))
 	}
 	return ledger.Record(ctx, c.installationID, freshKeys)
 }
 
 // albumKindOf is what an album's message became in the engine.
 func albumKindOf(msg channel.InboundMessage) albumKind {
-	if _, ok := engine.ParseIssueCommand(msg.CommandText); ok {
+	if cmd, ok := engine.ParseIssueCommand(msg.CommandText); ok {
+		if cmd.Title == "" {
+			// A bare /issue only gets the usage reply; no issue to miss files.
+			return albumHelp
+		}
 		return albumIssue
 	}
 	if engine.IsHelpCommand(msg.CommandText) {

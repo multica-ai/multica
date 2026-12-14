@@ -2223,6 +2223,7 @@ const listChannelInboundDedupMessageIDs = `-- name: ListChannelInboundDedupMessa
 SELECT message_id FROM channel_inbound_message_dedup
 WHERE installation_id = $1
   AND message_id = ANY($2::text[])
+  AND (processed_at IS NOT NULL OR received_at >= now() - INTERVAL '60 seconds')
 `
 
 type ListChannelInboundDedupMessageIDsParams struct {
@@ -2230,9 +2231,11 @@ type ListChannelInboundDedupMessageIDsParams struct {
 	MessageIds     []string    `json:"message_ids"`
 }
 
-// Which of the given message ids already hold a dedup row, claimed or
-// processed. Telegram reads it before handing an album on, so a replayed
-// album only passes on the items not handed on before.
+// Which of the given message ids already hold a dedup row: processed, or
+// claimed within the 60 seconds before ClaimChannelInboundDedup may reclaim
+// it. Telegram reads it before handing an album on, so a replayed album only
+// passes on the items not handed on before; a stale claim left by a crash
+// before its commit is not counted, so that item is handed on again.
 func (q *Queries) ListChannelInboundDedupMessageIDs(ctx context.Context, arg ListChannelInboundDedupMessageIDsParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listChannelInboundDedupMessageIDs, arg.InstallationID, arg.MessageIds)
 	if err != nil {

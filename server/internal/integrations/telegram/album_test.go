@@ -451,3 +451,41 @@ func TestMemoryAlbumLedgerIsBounded(t *testing.T) {
 		t.Fatalf("kept %d keys, handed = %v", len(l.keys), handed)
 	}
 }
+
+// The engine took the album's message, and the crash came before the ledger
+// recorded what it became: a replay reads that off the album again, so the
+// rest of an /issue album gets the notice rather than a chat turn, and the
+// marker is written for the items after it.
+func TestReplayAfterALostRecordFollowsWhatTheAlbumBecame(t *testing.T) {
+	t.Parallel()
+	f := &fakePoller{
+		ledger: newMemoryAlbumLedger(),
+		batches: []pollBatch{
+			{updates: []Update{albumPhoto(1, ada, albumGroup, "a", "/issue@my_bot broken page"), albumPhoto(2, ada, albumGroup, "a", "")}},
+			{minOffset: 3, updates: []Update{albumPhoto(3, ada, albumGroup, "a", "")}},
+		},
+	}
+	_ = f.ledger.Record(t.Context(), pgtype.UUID{}, []string{"-42:1"})
+	if handled := f.connect(t, 0); len(handled) != 0 {
+		t.Fatalf("handled = %+v, want no turn", handled)
+	}
+	if len(f.notices) != 2 || f.notices[0].ReplyParameters.MessageID != 2 || f.notices[1].ReplyParameters.MessageID != 3 {
+		t.Fatalf("notices = %+v, want one for each item after the issue", f.notices)
+	}
+}
+
+// A bare /issue only gets the usage reply, so a late item has no issue to
+// miss and is dropped quietly.
+func TestLateItemOfABareIssueAlbumIsDropped(t *testing.T) {
+	t.Parallel()
+	f := &fakePoller{batches: []pollBatch{
+		{updates: []Update{albumPhoto(1, ada, albumGroup, "a", "/issue@my_bot")}},
+		{minOffset: 2, updates: []Update{albumPhoto(2, ada, albumGroup, "a", "")}},
+	}}
+	if handled := f.connect(t, 0); len(handled) != 1 || handled[0].MessageID != "-42:1" {
+		t.Fatalf("handled = %+v, want the bare /issue alone", handled)
+	}
+	if len(f.notices) != 0 {
+		t.Fatalf("notices = %+v, want none", f.notices)
+	}
+}

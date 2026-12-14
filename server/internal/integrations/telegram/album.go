@@ -153,7 +153,8 @@ const (
 	albumTurn albumKind = "turn"
 	// albumIssue: the album created an issue, which takes no later files.
 	albumIssue albumKind = "issue"
-	// albumHelp: the album asked for /help; later items are dropped.
+	// albumHelp: the album asked for /help, or for /issue without a title,
+	// and got the usage reply; later items are dropped.
 	albumHelp albumKind = "help"
 )
 

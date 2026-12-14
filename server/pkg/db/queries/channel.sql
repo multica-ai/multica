@@ -1031,12 +1031,15 @@ WHERE installation_id = $1
   AND processed_at IS NULL;
 
 -- name: ListChannelInboundDedupMessageIDs :many
--- Which of the given message ids already hold a dedup row, claimed or
--- processed. Telegram reads it before handing an album on, so a replayed
--- album only passes on the items not handed on before.
+-- Which of the given message ids already hold a dedup row: processed, or
+-- claimed within the 60 seconds before ClaimChannelInboundDedup may reclaim
+-- it. Telegram reads it before handing an album on, so a replayed album only
+-- passes on the items not handed on before; a stale claim left by a crash
+-- before its commit is not counted, so that item is handed on again.
 SELECT message_id FROM channel_inbound_message_dedup
 WHERE installation_id = @installation_id
-  AND message_id = ANY(@message_ids::text[]);
+  AND message_id = ANY(@message_ids::text[])
+  AND (processed_at IS NOT NULL OR received_at >= now() - INTERVAL '60 seconds');
 
 -- name: RecordChannelInboundDedupProcessed :exec
 -- Records message ids as processed without a claim: the items of a Telegram
