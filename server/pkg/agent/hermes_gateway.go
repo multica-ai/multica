@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,9 +160,15 @@ func ensureHermesDependencyEnvironment(ctx context.Context, cfg Config, home str
 
 // hermesDependencyEnvironmentCommitted reports whether home already has a
 // Hermes package-manager environment that gateway run can activate with
-// HERMES_DISABLE_LAZY_INSTALLS=1. prepareHermesInstalls links a source
-// profile's installs/ when one exists, including as a directory symlink, so
-// the root of the walk is resolved first.
+// HERMES_DISABLE_LAZY_INSTALLS=1. Hermes records that environment in
+// installs/<install_key>/facts.json, written last once the environment is
+// complete; without it the store interpreter refuses to start with "no
+// dependency environment is committed for this install". Other files under
+// installs/, such as pm-runtime/selected.json, belong to the package
+// manager's own runtime and can exist after a repair that failed before
+// committing the environment, so they do not count. prepareHermesInstalls
+// links a source profile's installs/ when one exists, including as a
+// directory symlink, so the root of the walk is resolved first.
 func hermesDependencyEnvironmentCommitted(home string) bool {
 	root := filepath.Join(home, "installs")
 	info, err := os.Stat(root)
@@ -174,22 +179,17 @@ func hermesDependencyEnvironmentCommitted(home string) bool {
 	if err != nil {
 		resolved = root
 	}
-	found := false
-	_ = filepath.WalkDir(resolved, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	entries, err := os.ReadDir(resolved)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		facts := filepath.Join(resolved, entry.Name(), "facts.json")
+		if info, err := os.Stat(facts); err == nil && info.Mode().IsRegular() {
+			return true
 		}
-		if d.IsDir() {
-			return nil
-		}
-		switch d.Name() {
-		case "committed", "current.json", "selected.json":
-			found = true
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return found
+	}
+	return false
 }
 
 func repairHermesDependencyEnvironment(ctx context.Context, cfg Config, home string) error {

@@ -77,7 +77,8 @@ func TestStartHermesTaskGatewayRepairsColdHome(t *testing.T) {
 		"		exit 1",
 		"	fi",
 		"	mkdir -p \"$HERMES_HOME/installs/id/pm-runtime\"",
-		"	printf '%s\n' '{\"generation\":\"repaired\"}' > \"$HERMES_HOME/installs/id/pm-runtime/selected.json\"",
+		"	printf '%s\n' '{\"generation\":\"pm-runtime\"}' > \"$HERMES_HOME/installs/id/pm-runtime/selected.json\"",
+		"	printf '%s\\n' '{\"schema\":1}' > \"$HERMES_HOME/installs/id/facts.json\"",
 		"	exit 0",
 		"fi",
 		"printf 'gateway HERMES_DISABLE_LAZY_INSTALLS=%s\\n' \"${HERMES_DISABLE_LAZY_INSTALLS-}\" >> \"$RECORD\"",
@@ -89,7 +90,7 @@ func TestStartHermesTaskGatewayRepairsColdHome(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	stop, err := startHermesTaskGateway(ctx, cfg, home, func(string) (bool, error) {
-		if _, err := os.Stat(filepath.Join(home, "installs", "id", "pm-runtime", "selected.json")); err != nil {
+		if _, err := os.Stat(filepath.Join(home, "installs", "id", "facts.json")); err != nil {
 			return false, nil
 		}
 		data, err := os.ReadFile(record)
