@@ -1,7 +1,6 @@
 "use client";
 
 import { ChevronRight } from "@multica/ui/icons";
-import { useModalStore } from "@multica/core/modals";
 import type { InboxItem } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -10,6 +9,7 @@ import {
   CollapsibleTrigger,
 } from "@multica/ui/components/ui/collapsible";
 import { useT } from "../../i18n";
+import { resubmitQuickCreate } from "./quick-create-recovery";
 import {
   getQuickCreateFailureReason,
   getQuickCreateFailureTechnicalDetail,
@@ -62,11 +62,62 @@ export function QuickCreateFailedNotice({ item }: { item: InboxItem }) {
   );
 }
 
+type InboxDetails = Record<string, unknown>;
+
+function detailString(details: InboxDetails, key: string): string | undefined {
+  const value = details[key];
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function detailStringArray(details: InboxDetails, key: string): string[] {
+  const value = details[key];
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string" && v !== "")
+    : [];
+}
+
+/**
+ * The fields of the original Quick Create request that the failure notice
+ * carries besides the prompt and agent (#12639). Notices written before the
+ * server stored them simply have none, and recover as before.
+ */
+export function quickCreateRecoveryFields(details: InboxDetails): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  for (const key of ["project_id", "parent_issue_id", "priority", "due_date"]) {
+    const value = detailString(details, key);
+    if (value !== undefined) fields[key] = value;
+  }
+  return fields;
+}
+
+/** The attachment ids of the original request, if the notice carries them. */
+export function quickCreateRecoveryAttachmentIds(details: InboxDetails): string[] {
+  return detailStringArray(details, "attachment_ids");
+}
+
+/**
+ * The actor the original request was handed to. A squad request is enqueued
+ * against the squad's leader agent, so `agent_id` is that leader; restoring
+ * the squad keeps the request a squad request.
+ */
+export function quickCreateRecoveryActor(details: InboxDetails):
+  | { kind: "squad"; id: string }
+  | { kind: "agent"; id: string }
+  | null {
+  const squad = detailString(details, "squad_id");
+  if (squad) return { kind: "squad", id: squad };
+  const agent = detailString(details, "agent_id");
+  return agent ? { kind: "agent", id: agent } : null;
+}
+
 /**
  * Opens the agent create dialog with the failed prompt (and the agent it was
  * handed to) filled back in. Nothing is sent until the user submits the
  * dialog themselves. The draft is isolated so the resubmit neither overwrites
  * an unsent draft nor inherits its project, priority or due date.
+ *
+ * The original project, parent issue, squad, priority and due date are filled
+ * back in too when the notice carries them (#12639).
  */
 export function QuickCreateResubmitButton({ item }: { item: InboxItem }) {
   const { t } = useT("inbox");
@@ -75,12 +126,7 @@ export function QuickCreateResubmitButton({ item }: { item: InboxItem }) {
       size="sm"
       data-testid="quick-create-resubmit"
       onClick={() => {
-        const details = item.details ?? {};
-        useModalStore.getState().open("quick-create-issue", {
-          isolated_draft: true,
-          prompt: details.original_prompt ?? "",
-          ...(details.agent_id ? { agent_id: details.agent_id } : {}),
-        });
+        void resubmitQuickCreate(item);
       }}
     >
       {t(($) => $.detail.resubmit)}
