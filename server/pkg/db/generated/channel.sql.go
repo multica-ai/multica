@@ -533,6 +533,65 @@ func (q *Queries) ClearChannelInstallationBotScopedRows(ctx context.Context, ins
 	return i, err
 }
 
+const clearPreviousBotMessageState = `-- name: ClearPreviousBotMessageState :exec
+WITH previous AS (
+    SELECT installation.id
+    FROM channel_installation AS installation
+    WHERE installation.workspace_id = $1
+      AND installation.agent_id = $2
+      AND installation.channel_type = $3
+      AND installation.config ->> 'app_id' IS DISTINCT FROM $4::text
+),
+cleared_inbound_dedup AS (
+    DELETE FROM channel_inbound_message_dedup AS dedup
+    WHERE dedup.installation_id IN (SELECT id FROM previous)
+),
+cleared_task_deliveries AS (
+    DELETE FROM channel_task_delivery AS delivery
+    WHERE delivery.installation_id IN (SELECT id FROM previous)
+)
+UPDATE channel_reply_delivery AS reply
+SET phase = 'settled',
+    settled_reason = 'bot_swapped',
+    owner_token = NULL,
+    owner_expires_at = NULL,
+    updated_at = now()
+WHERE reply.installation_id IN (SELECT id FROM previous)
+  AND reply.phase <> 'settled'
+`
+
+type ClearPreviousBotMessageStateParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	ChannelType string      `json:"channel_type"`
+	NewAppID    string      `json:"new_app_id"`
+}
+
+// Bot-swap cleanup for a platform whose message ids are numbered per bot
+// (Telegram private chats and basic groups). Connecting a different bot to an
+// agent keeps the installation row, so every row holding one of the previous
+// bot's message ids would be read as if the new bot had sent or received it:
+// processed messages would make the new bot's look like duplicates, and an
+// unfinished reply would edit or reply to a message number that means
+// something else, or nothing, to the new bot. Run it before the upsert: it
+// compares the stored app_id with the new one, and does nothing when the same
+// bot is connected again.
+//
+// An unfinished reply is settled rather than deleted, so a process still
+// holding its lease sees the turn is over and stops; the answer stays in the
+// Multica chat. A queued task delivery is deleted, as on the other channels'
+// bot swap. User and chat bindings stay, because Telegram user and chat ids are
+// the same for every bot.
+func (q *Queries) ClearPreviousBotMessageState(ctx context.Context, arg ClearPreviousBotMessageStateParams) error {
+	_, err := q.db.Exec(ctx, clearPreviousBotMessageState,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.ChannelType,
+		arg.NewAppID,
+	)
+	return err
+}
+
 const closeChannelReplyDeliveryTurn = `-- name: CloseChannelReplyDeliveryTurn :one
 INSERT INTO channel_reply_delivery (
     turn_id, task_id, attempt_depth, binding_id, installation_id, channel_type, chat_id,

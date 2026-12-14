@@ -308,6 +308,47 @@ SELECT
     (SELECT count(*) FROM cleared_task_deliveries)::bigint AS task_deliveries,
     (SELECT count(*) FROM cleared_outbound_messages)::bigint AS outbound_messages;
 
+-- name: ClearPreviousBotMessageState :exec
+-- Bot-swap cleanup for a platform whose message ids are numbered per bot
+-- (Telegram private chats and basic groups). Connecting a different bot to an
+-- agent keeps the installation row, so every row holding one of the previous
+-- bot's message ids would be read as if the new bot had sent or received it:
+-- processed messages would make the new bot's look like duplicates, and an
+-- unfinished reply would edit or reply to a message number that means
+-- something else, or nothing, to the new bot. Run it before the upsert: it
+-- compares the stored app_id with the new one, and does nothing when the same
+-- bot is connected again.
+--
+-- An unfinished reply is settled rather than deleted, so a process still
+-- holding its lease sees the turn is over and stops; the answer stays in the
+-- Multica chat. A queued task delivery is deleted, as on the other channels'
+-- bot swap. User and chat bindings stay, because Telegram user and chat ids are
+-- the same for every bot.
+WITH previous AS (
+    SELECT installation.id
+    FROM channel_installation AS installation
+    WHERE installation.workspace_id = @workspace_id
+      AND installation.agent_id = @agent_id
+      AND installation.channel_type = @channel_type
+      AND installation.config ->> 'app_id' IS DISTINCT FROM @new_app_id::text
+),
+cleared_inbound_dedup AS (
+    DELETE FROM channel_inbound_message_dedup AS dedup
+    WHERE dedup.installation_id IN (SELECT id FROM previous)
+),
+cleared_task_deliveries AS (
+    DELETE FROM channel_task_delivery AS delivery
+    WHERE delivery.installation_id IN (SELECT id FROM previous)
+)
+UPDATE channel_reply_delivery AS reply
+SET phase = 'settled',
+    settled_reason = 'bot_swapped',
+    owner_token = NULL,
+    owner_expires_at = NULL,
+    updated_at = now()
+WHERE reply.installation_id IN (SELECT id FROM previous)
+  AND reply.phase <> 'settled';
+
 -- name: DeleteChannelInstallationsBySystemRuntimeAgents :exec
 -- Application-layer replacement for the (deliberately absent, MUL-3515 §4)
 -- workspace/agent ON DELETE CASCADE: on runtime teardown, before the system
