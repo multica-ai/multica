@@ -7626,3 +7626,152 @@ func (h *Handler) GetTaskGCCheck(w http.ResponseWriter, r *http.Request) {
 		"completed_at": task.CompletedAt.Time,
 	})
 }
+
+const (
+	maxWorkspaceGCBatchSize      = 500 // per ID list
+	maxWorkspaceGCBatchBodyBytes = 3 * maxIssueGCBatchBodyBytes
+)
+
+type batchWorkspaceGCCheckRequest struct {
+	ChatSessionIDs  []string `json:"chat_session_ids"`
+	AutopilotRunIDs []string `json:"autopilot_run_ids"`
+	TaskIDs         []string `json:"task_ids"`
+}
+
+// batchGCCheckItem is one explicit BatchWorkspaceGCCheck result. Chat sessions
+// carry updated_at; autopilot runs and tasks carry completed_at once terminal.
+type batchGCCheckItem struct {
+	ID          string  `json:"id"`
+	Found       bool    `json:"found"`
+	Status      string  `json:"status,omitempty"`
+	UpdatedAt   *string `json:"updated_at,omitempty"`
+	CompletedAt *string `json:"completed_at,omitempty"`
+}
+
+// BatchWorkspaceGCCheck answers the chat session, autopilot run, and task
+// gc-check endpoints for many IDs of one workspace in a single request, so a
+// daemon GC cycle costs one request per workspace instead of one per task
+// directory (MUL-11125). Like BatchIssueGCCheck, every lookup is
+// workspace-scoped in SQL and a row that is missing, owned by another
+// workspace, or not visible to the caller is reported as found=false, so the
+// endpoint is not an enumeration oracle. Each ID list is capped because
+// installed daemons call this on a timer.
+func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) {
+	workspaceID := chi.URLParam(r, "workspaceId")
+	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxWorkspaceGCBatchBodyBytes)
+	var req batchWorkspaceGCCheckRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	sessionIDs, ok := parseGCBatchIDs(w, req.ChatSessionIDs, "chat_session_ids")
+	if !ok {
+		return
+	}
+	runIDs, ok := parseGCBatchIDs(w, req.AutopilotRunIDs, "autopilot_run_ids")
+	if !ok {
+		return
+	}
+	taskIDs, ok := parseGCBatchIDs(w, req.TaskIDs, "task_ids")
+	if !ok {
+		return
+	}
+
+	ctx := r.Context()
+	sessions := make(map[string]batchGCCheckItem, len(sessionIDs))
+	if len(sessionIDs) > 0 {
+		rows, err := h.Queries.ListChatSessionGCStatuses(ctx, db.ListChatSessionGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			SessionIds:  sessionIDs,
+		})
+		if err != nil {
+			slog.Warn("list chat session GC statuses failed", "workspace_id", workspaceID, "count", len(sessionIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check chat sessions")
+			return
+		}
+		for _, row := range rows {
+			sessions[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, UpdatedAt: timestampToPtr(row.UpdatedAt)}
+		}
+	}
+	runs := make(map[string]batchGCCheckItem, len(runIDs))
+	if len(runIDs) > 0 {
+		rows, err := h.Queries.ListAutopilotRunGCStatuses(ctx, db.ListAutopilotRunGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			RunIds:      runIDs,
+		})
+		if err != nil {
+			slog.Warn("list autopilot run GC statuses failed", "workspace_id", workspaceID, "count", len(runIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check autopilot runs")
+			return
+		}
+		for _, row := range rows {
+			runs[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: timestampToPtr(row.CompletedAt)}
+		}
+	}
+	tasks := make(map[string]batchGCCheckItem, len(taskIDs))
+	if len(taskIDs) > 0 {
+		rows, err := h.Queries.ListTaskGCStatuses(ctx, db.ListTaskGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			TaskIds:     taskIDs,
+		})
+		if err != nil {
+			slog.Warn("list task GC statuses failed", "workspace_id", workspaceID, "count", len(taskIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check tasks")
+			return
+		}
+		for _, row := range rows {
+			// Same runtime binding rule as requireDaemonTaskAccess: a task
+			// that ran on another member's runtime is not this caller's.
+			if !daemonRuntimeBindingAllowed(r, row.DaemonID, row.OwnerID) {
+				continue
+			}
+			tasks[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: timestampToPtr(row.CompletedAt)}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"chat_sessions":  gcBatchItems(req.ChatSessionIDs, sessionIDs, sessions),
+		"autopilot_runs": gcBatchItems(req.AutopilotRunIDs, runIDs, runs),
+		"tasks":          gcBatchItems(req.TaskIDs, taskIDs, tasks),
+	})
+}
+
+// parseGCBatchIDs validates one ID list of a GC batch request, writing a 400
+// for an oversized list or a malformed ID.
+func parseGCBatchIDs(w http.ResponseWriter, ids []string, field string) ([]pgtype.UUID, bool) {
+	if len(ids) > maxWorkspaceGCBatchSize {
+		writeError(w, http.StatusBadRequest, "too many "+field)
+		return nil, false
+	}
+	parsed := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		u, err := util.ParseUUID(id)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid "+field)
+			return nil, false
+		}
+		parsed = append(parsed, u)
+	}
+	return parsed, true
+}
+
+// gcBatchItems returns one result per requested ID, in request order, echoing
+// the ID exactly as the caller sent it.
+func gcBatchItems(requested []string, parsed []pgtype.UUID, found map[string]batchGCCheckItem) []batchGCCheckItem {
+	items := make([]batchGCCheckItem, 0, len(requested))
+	for i, id := range requested {
+		item, ok := found[uuidToString(parsed[i])]
+		item.ID = id
+		item.Found = ok
+		items = append(items, item)
+	}
+	return items
+}

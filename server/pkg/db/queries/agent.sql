@@ -792,6 +792,17 @@ RETURNING *;
 SELECT * FROM agent_task_queue
 WHERE id = $1;
 
+-- name: ListTaskGCStatuses :many
+-- Daemon GC batch lookup. Tasks are authorized through the runtime they ran
+-- on (MUL-8154), so the runtime must belong to the workspace and the caller
+-- checks its binding. A task with no runtime has no provable executor and
+-- reads as not found, matching the single-task gc-check endpoint.
+SELECT t.id, t.status, t.completed_at, rt.daemon_id, rt.owner_id
+FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+WHERE rt.workspace_id = sqlc.arg('workspace_id')
+  AND t.id = ANY(sqlc.arg('task_ids')::uuid[]);
+
 -- name: GetAgentTaskStatus :one
 -- Hot-path status polling needs only the task status and the owning agent's
 -- workspace for authorization. Keep this independent of optional source links
