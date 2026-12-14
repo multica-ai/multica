@@ -41,7 +41,7 @@ func (s *TaskService) createWorkflowSquadHandoffTask(ctx context.Context, issue 
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		task, err = q.CreateAgentTask(ctx, params)
+		task, err = createIssueAgentTask(ctx, q, issue, params)
 		if err != nil {
 			return err
 		}

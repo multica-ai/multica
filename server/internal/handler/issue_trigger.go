@@ -215,15 +215,22 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		// The member who performed this assign/promote is the accountable human
 		// for the run (MUL-4302 §4). An agent actor is not a human, so only a
 		// member actor is threaded; otherwise attribution falls back to the chain.
-		_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+		task, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
 		if err == nil {
-			return DispatchQueued, ReasonQueued
+			return issueTaskOutcome(task)
 		}
 		return issueEnqueueFailure(issue, issue.AssigneeID, err)
 	case "squad":
 		return h.enqueueSquadLeaderTask(ctx, issue, actorType, actorID, handoffNote, trigger.WorkflowHandoff)
 	}
 	return DispatchBlocked, ReasonTargetUnavailable
+}
+
+func issueTaskOutcome(task db.AgentTaskQueue) (DispatchStatus, DispatchReasonCode) {
+	if task.Status == "deferred" && !task.FireAt.Valid {
+		return DispatchDeferred, ReasonDeferred
+	}
+	return DispatchQueued, ReasonQueued
 }
 
 // issueEnqueueFailure types an enqueue error on the issue write path. A

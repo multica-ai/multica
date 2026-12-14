@@ -461,15 +461,20 @@ func receiptIDs(receipts []db.IssueWakeupReceipt) []pgtype.UUID {
 func JoinedWakeupNotes(context []byte) string {
 	var stored struct {
 		Joined []joinedWakeup `json:"wakeup_joined"`
+		Family []joinedWakeup `json:"family_joined"`
+		familyWait
 	}
 	if json.Unmarshal(context, &stored) != nil {
 		return ""
 	}
-	notes := make([]string, 0, len(stored.Joined))
-	for _, j := range stored.Joined {
+	notes := make([]string, 0, len(stored.Joined)+len(stored.Family))
+	for _, j := range append(stored.Joined, stored.Family...) {
 		if strings.TrimSpace(j.Note) != "" {
 			notes = append(notes, strings.TrimSpace(j.Note))
 		}
+	}
+	if stored.Steer == "joined" {
+		notes = append(notes, "This trigger joined orchestration run "+util.UUIDToString(stored.TaskID)+".")
 	}
 	return strings.Join(notes, "\n\n")
 }
