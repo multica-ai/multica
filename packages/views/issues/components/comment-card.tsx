@@ -1116,7 +1116,10 @@ function CommentRow({
           <DeleteCommentDialog
             open={confirmDelete}
             onOpenChange={setConfirmDelete}
-            onConfirm={() => onDelete(entry.id)}
+            onConfirm={() => {
+              setConfirmDelete(false);
+              onDelete(entry.id);
+            }}
             hasReplies={hasReplies}
           />
         </div>}
@@ -1846,7 +1849,10 @@ function CommentCardImpl({
                   <DeleteCommentDialog
                     open={confirmDelete}
                     onOpenChange={setConfirmDelete}
-                    onConfirm={() => onDelete(entry.id)}
+                    onConfirm={() => {
+                      setConfirmDelete(false);
+                      onDelete(entry.id);
+                    }}
                     hasReplies={replyCount > 0}
                   />
                 </>}
