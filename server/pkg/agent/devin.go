@@ -206,6 +206,9 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		startTime := time.Now()
 		finalStatus := "completed"
 		var finalError string
+		// promptStopReason is the session/prompt stopReason, judged by
+		// failACPRunOnStopReason once every more specific outcome check ran.
+		var promptStopReason string
 		var sessionID string
 		var resumeRejected bool
 		var sessionResult json.RawMessage
@@ -343,6 +346,7 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		} else {
 			select {
 			case pr := <-promptDone:
+				promptStopReason = pr.stopReason
 				if pr.stopReason == "cancelled" {
 					finalStatus = "aborted"
 					finalError = "devin cancelled the prompt"
@@ -372,6 +376,9 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// terminal upstream-LLM failure (HTTP 4xx / rate-limit / expired
 		// token). Mirrors hermes/kimi/kiro/qoder/traecli.
 		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, fullOutput, providerErr)
+		// session/prompt also answers successfully for a refused or capped turn;
+		// fail it here unless a more specific check above already explained it.
+		finalStatus, finalError = failACPRunOnStopReason("devin", finalStatus, finalError, promptStopReason)
 
 		u := c.accumulatedUsage()
 

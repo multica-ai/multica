@@ -727,3 +727,172 @@ func TestInboundBareControlKeepsSelectedXMLContext(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchForwardsBareControlCommands(t *testing.T) {
+	ada := &User{ID: 111, FirstName: "Ada"}
+	bob := &User{ID: 222, FirstName: "Bob"}
+
+	cases := []struct {
+		name           string
+		chat           Chat
+		seedRecent     bool
+		text           string
+		entities       []MessageEntity
+		wantHandled    bool
+		wantCommand    string
+		wantText       string
+		wantForceFresh bool
+		wantRecent     bool
+	}{
+		{
+			name:        "private bare /new",
+			chat:        Chat{ID: 555, Type: "private"},
+			text:        "/new",
+			wantHandled: true,
+			wantCommand: "/new",
+			wantText:    "",
+		},
+		{
+			name:        "private /new with bot suffix",
+			chat:        Chat{ID: 555, Type: "private"},
+			text:        "/new@my_bot",
+			wantHandled: true,
+			wantCommand: "/new",
+			wantText:    "",
+		},
+		{
+			name:           "private bare /clear",
+			chat:           Chat{ID: 555, Type: "private"},
+			text:           "/clear",
+			wantHandled:    true,
+			wantCommand:    "/clear",
+			wantText:       "",
+			wantForceFresh: true,
+		},
+		{
+			name:           "private /clear with bot suffix",
+			chat:           Chat{ID: 555, Type: "private"},
+			text:           "/clear@my_bot",
+			wantHandled:    true,
+			wantCommand:    "/clear",
+			wantText:       "",
+			wantForceFresh: true,
+		},
+		{
+			name:        "group /new with bot suffix and recent context",
+			chat:        Chat{ID: -100200, Type: "supergroup"},
+			seedRecent:  true,
+			text:        "/new@my_bot",
+			entities:    []MessageEntity{{Type: "bot_command", Offset: 0, Length: len("/new@my_bot")}},
+			wantHandled: true,
+			wantCommand: "/new",
+			wantText:    "",
+		},
+		{
+			name:        "group @mention bare /new",
+			chat:        Chat{ID: -100200, Type: "supergroup"},
+			seedRecent:  true,
+			text:        "@my_bot /new",
+			entities:    []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
+			wantHandled: true,
+			wantCommand: "/new",
+			wantText:    "",
+		},
+		{
+			name:           "group bare /clear without recent context",
+			chat:           Chat{ID: -100200, Type: "supergroup"},
+			text:           "/clear@my_bot",
+			entities:       []MessageEntity{{Type: "bot_command", Offset: 0, Length: len("/clear@my_bot")}},
+			wantHandled:    true,
+			wantCommand:    "/clear",
+			wantText:       "",
+			wantForceFresh: true,
+		},
+		{
+			name:           "group bare /clear does not attach ambient recent context",
+			chat:           Chat{ID: -100200, Type: "supergroup"},
+			seedRecent:     true,
+			text:           "@my_bot /clear",
+			entities:       []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
+			wantHandled:    true,
+			wantCommand:    "/clear",
+			wantText:       "",
+			wantForceFresh: true,
+		},
+		{
+			name:           "group /clear with body still attaches ambient recent context",
+			chat:           Chat{ID: -100200, Type: "supergroup"},
+			seedRecent:     true,
+			text:           "@my_bot /clear check staging",
+			entities:       []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
+			wantHandled:    true,
+			wantCommand:    "/clear check staging",
+			wantForceFresh: true,
+			wantRecent:     true,
+		},
+		{
+			name:        "group bare @mention without command or text is still dropped",
+			chat:        Chat{ID: -100200, Type: "supergroup"},
+			text:        "@my_bot",
+			entities:    []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
+			wantHandled: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen []channel.InboundMessage
+			c := &telegramChannel{
+				botID:       999,
+				botUsername: "my_bot",
+				handler: func(_ context.Context, msg channel.InboundMessage) error {
+					seen = append(seen, msg)
+					return nil
+				},
+				logger: testLogger(),
+				recent: newRecentContextBuffer(DefaultRecentContextSize),
+			}
+			ctx := context.Background()
+			if tc.seedRecent {
+				if err := c.dispatch(ctx, Update{UpdateID: 1, Message: &Message{
+					MessageID: 1, From: bob, Chat: tc.chat, Text: "earlier group chatter",
+				}}); err != nil {
+					t.Fatal(err)
+				}
+				seen = nil
+			}
+			u := Update{UpdateID: 2, Message: &Message{
+				MessageID: 2, From: ada, Chat: tc.chat, Text: tc.text, Entities: tc.entities,
+			}}
+			if err := c.dispatch(ctx, u); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.wantHandled {
+				if len(seen) != 0 {
+					t.Fatalf("expected drop, got %+v", seen)
+				}
+				return
+			}
+			if len(seen) != 1 {
+				t.Fatalf("handler calls = %d, want 1", len(seen))
+			}
+			got := seen[0]
+			if !got.AddressedToBot {
+				t.Fatalf("AddressedToBot = false, want true")
+			}
+			if got.CommandText != tc.wantCommand {
+				t.Fatalf("CommandText = %q, want %q", got.CommandText, tc.wantCommand)
+			}
+			if got.ForceFresh != tc.wantForceFresh {
+				t.Fatalf("ForceFresh = %v, want %v", got.ForceFresh, tc.wantForceFresh)
+			}
+			if tc.wantRecent {
+				if !strings.Contains(got.Text, "<recent_context") || !strings.Contains(got.Text, "check staging") {
+					t.Fatalf("Text = %q, want recent context and instruction body", got.Text)
+				}
+			} else if got.Text != tc.wantText {
+				t.Fatalf("Text = %q, want %q", got.Text, tc.wantText)
+			}
+		})
+	}
+}

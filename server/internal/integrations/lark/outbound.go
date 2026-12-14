@@ -388,6 +388,10 @@ func (p *Patcher) processEvent(ctx context.Context, e events.Event) error {
 	case protocol.EventChatDone:
 		return p.sendChatReply(ctx, creds, binding, mentionOpenID(binding), inst.WorkspaceID, e.Payload)
 	case protocol.EventTaskFailed:
+		fields, _ := e.Payload.(map[string]any)
+		if retryPending, _ := fields["retry_pending"].(bool); retryPending {
+			return nil
+		}
 		return p.fail(ctx, creds, binding, taskID, agentName, e.Payload)
 	}
 	return nil

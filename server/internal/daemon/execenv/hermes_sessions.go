@@ -60,6 +60,11 @@ func HermesSessionStorePath(daemonProfile, agentID, sourceHome string, task Task
 // resume.
 func hermesConversationSegment(task TaskContextForEnv) string {
 	if issue := sanitizePathSegment(task.IssueID); issue != "" {
+		// Separate threads on the same issue get separate SQLite shards
+		// (MUL-11008); assignment runs keep the issue-only shard.
+		if thread := sanitizePathSegment(task.CommentThreadID); thread != "" {
+			return issue + "_t_" + thread
+		}
 		return issue
 	}
 	if chat := sanitizePathSegment(task.ChatSessionID); chat != "" {

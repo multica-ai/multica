@@ -137,7 +137,7 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	isCreator := skill.CreatedBy.Valid && uuidToString(skill.CreatedBy) == userID
+	isCreator := h.requestIsUser(r, skill.CreatedBy)
 	if !isAdmin && !isCreator {
 		writeError(w, http.StatusForbidden, "only the skill creator or a workspace admin can update this skill from its source")
 		return
@@ -177,7 +177,7 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 		UserID:        userID,
 		NewName:       newName,
 		AllowOverwrite: func(uid string, s db.Skill) bool {
-			return isAdmin || (s.CreatedBy.Valid && uuidToString(s.CreatedBy) == uid)
+			return isAdmin || (s.CreatedBy.Valid && uuidToString(s.CreatedBy) == uid && isCreator)
 		},
 		Description: imported.description,
 		Content:     imported.content,

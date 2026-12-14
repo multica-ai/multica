@@ -15,9 +15,9 @@ import (
 // Most provider boots land in 5–60s; the long tail catches stuck pulls.
 var runtimeReadyBuckets = []float64{1, 2.5, 5, 10, 30, 60, 120, 300, 600}
 
-// cloudRuntimeRequestBuckets covers outbound Fleet/Gateway calls from sub-100ms
-// (status pings) to ~30s (provision). Aligns with cloudruntime.defaultTimeout.
-var cloudRuntimeRequestBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30}
+// cloudRequestBuckets covers outbound Multica Cloud calls from sub-100ms
+// (status pings) to ~30s (provision). Aligns with cloudclient.defaultTimeout.
+var cloudRequestBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30}
 
 // prMergeSecondsBuckets covers PR-open → PR-merged latency from minutes to weeks.
 var prMergeSecondsBuckets = []float64{
@@ -30,41 +30,41 @@ var prMergeSecondsBuckets = []float64{
 // so business.go (PR2 task lifecycle / LLM) stays focused; both are exposed
 // through the same BusinessMetrics receiver and the same Collectors() slice.
 type businessEventMetrics struct {
-	signup                          *prometheus.CounterVec
-	workspaceCreated                *prometheus.CounterVec
-	teamInviteSent                  *prometheus.CounterVec
-	teamInviteAccepted              *prometheus.CounterVec
-	onboardingStarted               *prometheus.CounterVec
-	onboardingQuestionnaireSubmit   *prometheus.CounterVec
-	onboardingSourceSubmit          *prometheus.CounterVec
-	onboardingCompleted             *prometheus.CounterVec
-	cloudWaitlistJoined             *prometheus.CounterVec
-	issueCreated                    *prometheus.CounterVec
-	chatMessageSent                 *prometheus.CounterVec
-	agentCreated                    *prometheus.CounterVec
-	squadCreated                    *prometheus.CounterVec
-	autopilotCreated                *prometheus.CounterVec
-	issueExecuted                   *prometheus.CounterVec
-	runtimeRegistered               *prometheus.CounterVec
-	runtimeReady                    *prometheus.CounterVec
-	runtimeReadySeconds             *prometheus.HistogramVec
-	runtimeFailed                   *prometheus.CounterVec
-	runtimeOffline                  *prometheus.CounterVec
-	daemonWSMessageReceived         *prometheus.CounterVec
-	autopilotRunStarted             *prometheus.CounterVec
-	autopilotRunTerminal            *prometheus.CounterVec
-	autopilotRunSkipped             *prometheus.CounterVec
-	webhookDelivery                 *prometheus.CounterVec
-	webhookRateLimited              *prometheus.CounterVec
-	emailRateLimited                *prometheus.CounterVec
-	githubEventReceived             *prometheus.CounterVec
-	githubPRReview                  *prometheus.CounterVec
-	githubPRMergeSeconds            prometheus.Histogram
-	cloudRuntimeRequest             *prometheus.CounterVec
-	cloudRuntimeRequestDurationSecs *prometheus.HistogramVec
-	feedbackSubmitted               *prometheus.CounterVec
-	contactSalesSubmitted           *prometheus.CounterVec
-	chatOutputLocalPath             *prometheus.CounterVec
+	signup                        *prometheus.CounterVec
+	workspaceCreated              *prometheus.CounterVec
+	teamInviteSent                *prometheus.CounterVec
+	teamInviteAccepted            *prometheus.CounterVec
+	onboardingStarted             *prometheus.CounterVec
+	onboardingQuestionnaireSubmit *prometheus.CounterVec
+	onboardingSourceSubmit        *prometheus.CounterVec
+	onboardingCompleted           *prometheus.CounterVec
+	cloudWaitlistJoined           *prometheus.CounterVec
+	issueCreated                  *prometheus.CounterVec
+	chatMessageSent               *prometheus.CounterVec
+	agentCreated                  *prometheus.CounterVec
+	squadCreated                  *prometheus.CounterVec
+	autopilotCreated              *prometheus.CounterVec
+	issueExecuted                 *prometheus.CounterVec
+	runtimeRegistered             *prometheus.CounterVec
+	runtimeReady                  *prometheus.CounterVec
+	runtimeReadySeconds           *prometheus.HistogramVec
+	runtimeFailed                 *prometheus.CounterVec
+	runtimeOffline                *prometheus.CounterVec
+	daemonWSMessageReceived       *prometheus.CounterVec
+	autopilotRunStarted           *prometheus.CounterVec
+	autopilotRunTerminal          *prometheus.CounterVec
+	autopilotRunSkipped           *prometheus.CounterVec
+	webhookDelivery               *prometheus.CounterVec
+	webhookRateLimited            *prometheus.CounterVec
+	emailRateLimited              *prometheus.CounterVec
+	githubEventReceived           *prometheus.CounterVec
+	githubPRReview                *prometheus.CounterVec
+	githubPRMergeSeconds          prometheus.Histogram
+	cloudRequest                  *prometheus.CounterVec
+	cloudRequestDurationSecs      *prometheus.HistogramVec
+	feedbackSubmitted             *prometheus.CounterVec
+	contactSalesSubmitted         *prometheus.CounterVec
+	chatOutputLocalPath           *prometheus.CounterVec
 }
 
 func newBusinessEventMetrics() *businessEventMetrics {
@@ -191,14 +191,14 @@ func newBusinessEventMetrics() *businessEventMetrics {
 			Help:    "Time from PR opened to merged (seconds).",
 			Buckets: prMergeSecondsBuckets,
 		}),
-		cloudRuntimeRequest: prometheus.NewCounterVec(prometheus.CounterOpts{
+		cloudRequest: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "multica_cloudruntime_request_total",
-			Help: "Total outbound cloud runtime requests by op and status bucket.",
+			Help: "Total outbound Multica Cloud requests by op and status bucket.",
 		}, metricLabels("multica_cloudruntime_request_total")),
-		cloudRuntimeRequestDurationSecs: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		cloudRequestDurationSecs: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "multica_cloudruntime_request_duration_seconds",
-			Help:    "Outbound cloud runtime request duration (seconds).",
-			Buckets: cloudRuntimeRequestBuckets,
+			Help:    "Outbound Multica Cloud request duration (seconds).",
+			Buckets: cloudRequestBuckets,
 		}, metricLabels("multica_cloudruntime_request_duration_seconds")),
 		feedbackSubmitted: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "multica_feedback_submitted_total",
@@ -250,8 +250,8 @@ func (e *businessEventMetrics) collectors() []prometheus.Collector {
 		e.githubEventReceived,
 		e.githubPRReview,
 		e.githubPRMergeSeconds,
-		e.cloudRuntimeRequest,
-		e.cloudRuntimeRequestDurationSecs,
+		e.cloudRequest,
+		e.cloudRequestDurationSecs,
 		e.feedbackSubmitted,
 		e.contactSalesSubmitted,
 		e.chatOutputLocalPath,
@@ -452,17 +452,17 @@ func (m *BusinessMetrics) ObserveGithubPRMergeSeconds(seconds float64) {
 	m.events.githubPRMergeSeconds.Observe(seconds)
 }
 
-// RecordCloudRuntimeRequest counts an outbound Fleet/Gateway call by op +
+// RecordCloudRequest counts an outbound Multica Cloud call by op +
 // status bucket and observes its duration.
-func (m *BusinessMetrics) RecordCloudRuntimeRequest(op, status string, durationSeconds float64) {
+func (m *BusinessMetrics) RecordCloudRequest(op, status string, durationSeconds float64) {
 	if m == nil || m.events == nil {
 		return
 	}
-	op = NormalizeCloudRuntimeOp(op)
-	status = NormalizeCloudRuntimeStatus(status)
-	m.events.cloudRuntimeRequest.WithLabelValues(op, status).Inc()
+	op = NormalizeCloudOp(op)
+	status = NormalizeCloudStatus(status)
+	m.events.cloudRequest.WithLabelValues(op, status).Inc()
 	if durationSeconds >= 0 {
-		m.events.cloudRuntimeRequestDurationSecs.WithLabelValues(op).Observe(durationSeconds)
+		m.events.cloudRequestDurationSecs.WithLabelValues(op).Observe(durationSeconds)
 	}
 }
 

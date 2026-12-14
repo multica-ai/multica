@@ -80,6 +80,9 @@ type ExecOptions struct {
 	// HandshakeTimeout; when both are zero Codex uses separate built-in defaults.
 	ThreadHandshakeTimeout time.Duration
 	ResumeSessionID        string // if non-empty, resume a previous agent session
+	// RelocatePiSessionCwd retargets a managed native Pi transcript to the
+	// prepared local worktree before resuming. Other runtimes ignore it.
+	RelocatePiSessionCwd bool
 	// ResumeExpected records that this task intended to continue a prior
 	// conversation, independent of ResumeSessionID (which a fallback retry may
 	// clear). When it is true but the backend ends up on a fresh thread — the
@@ -498,6 +501,8 @@ func IsSupportedType(agentType string) bool {
 // no fallback — rather than silently inheriting a guess-based retry. Remove an
 // entry as soon as its backend learns to report rejections.
 var resumeRejectionUndetectable = map[string]bool{
+	// antigravity sets ResumeRejected when the resumed conversation is gone.
+	// Every other startup failure still has no rejection signal.
 	"antigravity": true,
 	"copilot":     true,
 	"cursor":      true,

@@ -24,8 +24,7 @@
       "title": "Sin resultados",
       "with_query": "Ninguna skill coincide con \"{{query}}\"{{filterSuffix}}.",
       "with_query_filter_suffix": " en este filtro",
-      "filter_only": "Ninguna skill coincide con este filtro.",
-      "try_different": " Prueba con otra búsqueda."
+      "filter_only": "Ninguna skill coincide con este filtro."
     },
     "list_error": {
       "title": "No se han podido cargar las skills",
@@ -44,7 +43,6 @@
     "created": "Creada",
     "lock_tooltip": "Solo lectura: solo el creador o un administrador pueden editarla",
     "unused": "- sin uso",
-    "by_creator": "por {{name}}",
     "source_manual": "Creada manualmente",
     "source_runtime_named": "De {{name}}",
     "source_runtime_provider": "Del runtime {{provider}}",
@@ -289,8 +287,6 @@
     "local": {
       "choose_folder": "Elegir carpeta",
       "choose_archive": "Elegir .skill / .zip",
-      "folder_label": "Carpeta",
-      "archive_label": "Archivo",
       "files_one": "{{count}} archivo",
       "files_other": "{{count}} archivos",
       "missing_skill_md": "Esta carpeta no es una skill: no tiene SKILL.md.",

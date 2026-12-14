@@ -306,18 +306,6 @@ WHERE id = $1
   AND kind = 'webhook'
 RETURNING *;
 
--- name: SetAutopilotTriggerWebhookToken :one
--- Sets the webhook token at creation time. CreateAutopilotTrigger inserts the
--- row first (using its full 8-arg signature), then this query attaches the
--- token. Splitting the create + token-set keeps the existing CreateAutopilotTrigger
--- query usable by the schedule path without forcing every caller to think
--- about webhook_token.
-UPDATE autopilot_trigger
-SET webhook_token = $2,
-    updated_at = now()
-WHERE id = $1
-RETURNING *;
-
 -- name: SetAutopilotTriggerSigningSecret :one
 -- Writes the signing secret for a webhook trigger. Kept as a dedicated query
 -- (not a field on UpdateAutopilotTrigger) so the request body for the
@@ -862,11 +850,6 @@ RETURNING *;
 -- name: DeleteAutopilotCollaborator :exec
 DELETE FROM autopilot_collaborator
 WHERE autopilot_id = $1 AND user_type = $2 AND user_id = $3;
-
--- name: DeleteAutopilotCollaboratorsForAutopilot :exec
--- Application-layer cleanup run inside the autopilot delete transaction.
-DELETE FROM autopilot_collaborator
-WHERE autopilot_id = $1;
 
 -- name: DeleteAutopilotCollaboratorsByMember :exec
 -- Collaborator grants carry no FK, so member removal must prune them in the

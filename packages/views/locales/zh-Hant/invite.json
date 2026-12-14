@@ -31,7 +31,8 @@
   "errors": {
     "accept_failed": "接受邀請失敗",
     "decline_failed": "拒絕邀請失敗",
-    "member_limit_reached": "{{workspace}} 的成員已滿。請聯絡邀請你的人，工作區升級後就能加入。"
+    "member_limit_reached": "{{workspace}} 的成員已滿。請聯絡邀請你的人，工作區升級後就能加入。",
+    "guest_limit_reached": "{{workspace}} 的訪客數量已達上限，請聯絡管理員增加席位。"
   },
   "join": {
     "no_code": "找不到邀請碼，請使用有效的分享連結。",
@@ -55,6 +56,7 @@
     "seats_unavailable": "暫時無法核驗成員席位，請稍後重試。",
     "full_title": "{{workspace}} 的成員已滿",
     "full_description": "請聯絡邀請你的人。工作區升級後，這個連結會恢復可用。",
-    "retry": "重試"
+    "retry": "重試",
+    "guest_limit_reached": "此工作區的訪客數量已達上限，請聯絡管理員增加席位。"
   }
 }

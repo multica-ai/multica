@@ -28,6 +28,8 @@ export type ShortcutActionId =
   | "moveIssueToProject"
   | "runIssueQuickAction"
   | "replyToIssue"
+  | "copyIssueLink"
+  | "copyIssueId"
   | "showShortcuts"
   | "send"
   | "voiceInput"
@@ -199,6 +201,20 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   },
   { id: "runIssueQuickAction", category: "issue", defaultShortcut: createShortcutChord("Q"), allowInEditable: false },
   { id: "replyToIssue", category: "issue", defaultShortcut: createShortcutChord("R"), allowInEditable: false },
+  // ⇧L pairs with L (labels) just like ⇧P pairs with P (priority); ⌘. follows
+  // Linear's Copy Issue ID binding and stays free across browsers and desktop.
+  {
+    id: "copyIssueLink",
+    category: "issue",
+    defaultShortcut: createShortcutChord("L", { shift: true }),
+    allowInEditable: false,
+  },
+  {
+    id: "copyIssueId",
+    category: "issue",
+    defaultShortcut: createShortcutChord(".", { primary: true }),
+    allowInEditable: false,
+  },
   // `?` is Shift+/ on most layouts, and arrives as "?" with Shift held.
   {
     id: "showShortcuts",
@@ -242,6 +258,40 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
 export const SHORTCUT_ACTION_BY_ID = Object.fromEntries(
   SHORTCUT_ACTIONS.map((action) => [action.id, action]),
 ) as Record<ShortcutActionId, ShortcutActionDefinition>;
+
+export type FixedShortcutConflictId =
+  | "listMoveDown"
+  | "listMoveUp"
+  | "listSelect"
+  | "listPeek"
+  | "collectionSearch";
+
+export type ShortcutConflictId = ShortcutActionId | FixedShortcutConflictId;
+
+export interface FixedShortcutDefinition {
+  id: FixedShortcutConflictId;
+  shortcut: ShortcutChord;
+  /** Actions that share this key on a non-overlapping surface (Inbox J/K). */
+  exemptActions?: readonly ShortcutActionId[];
+}
+
+/**
+ * Fixed list/cursor and collection-search shortcuts that cannot be shadowed by
+ * a user-rebound action in Settings › Shortcuts.
+ */
+export const FIXED_CONFLICT_SHORTCUTS: readonly FixedShortcutDefinition[] = [
+  { id: "listMoveDown", shortcut: createShortcutChord("J"), exemptActions: ["nextInboxItem"] },
+  { id: "listMoveUp", shortcut: createShortcutChord("K"), exemptActions: ["prevInboxItem"] },
+  { id: "listSelect", shortcut: createShortcutChord("X") },
+  { id: "listPeek", shortcut: createShortcutChord("Space") },
+  { id: "collectionSearch", shortcut: createShortcutChord("/") },
+] as const;
+
+const FIXED_CONFLICT_IDS = new Set<string>(FIXED_CONFLICT_SHORTCUTS.map((entry) => entry.id));
+
+export function isFixedShortcutConflictId(id: ShortcutConflictId): id is FixedShortcutConflictId {
+  return FIXED_CONFLICT_IDS.has(id);
+}
 
 const MODIFIER_KEYS = new Set([
   "Alt", "AltGraph", "CapsLock", "Control", "Fn", "FnLock", "Hyper",
@@ -497,10 +547,10 @@ export function isPortalLayerShortcutTarget(target: EventTarget | null): boolean
 type ReservedVariants = "any" | readonly string[];
 
 const PRIMARY_RESERVED_VARIANTS: Record<string, ReservedVariants> = {
-  // Window operations the app itself owns on every runtime: W closes the tab
-  // (Shift+W the window), R/F5 is the reload guard, Q quits (Shift+Q logs out
-  // on macOS).
-  W: "any", R: "any", Q: "any",
+  // Window operations the app itself owns on every runtime: T opens a new tab
+  // (Shift+T reopens the last closed tab), W closes the tab (Shift+W the
+  // window), R/F5 is the reload guard, Q quits (Shift+Q logs out on macOS).
+  T: "any", W: "any", R: "any", Q: "any",
   // Preferences: the desktop app opens Settings from the main process, and on
   // web the browser opens its own settings — neither leaves the chord free for
   // a product action.
@@ -560,16 +610,15 @@ function isReservedIn(
 }
 
 // Accelerators owned by the browser UI around a tab: print, address bar,
-// new tab/window, bookmark, view source. A web page cannot reliably own
-// them, but the Electron renderer receives the bare primary chords as plain
-// keydowns — neither Electron's default menu nor the desktop shell binds
-// any of them — so exactly those are recordable on desktop (MUL-4457).
+// new window, bookmark, view source. A web page cannot reliably own them,
+// but the Electron renderer receives the bare primary chords as plain
+// keydowns — neither the desktop menu nor the desktop shell binds any of
+// them — so exactly those are recordable on desktop (MUL-4457).
 // Variants with extra modifiers stay reserved on both runtimes: several
-// belong to the OS or window manager (Option+Cmd+D toggles the macOS Dock,
-// Ctrl+Alt+T opens a terminal on common Linux desktops), which even the
-// desktop app cannot own.
+// belong to the OS or window manager (Option+Cmd+D toggles the macOS Dock),
+// which even the desktop app cannot own.
 const BROWSER_ONLY_PRIMARY_RESERVED_KEYS = new Set([
-  "P", "L", "T", "N", "D", "U",
+  "P", "L", "N", "D", "U",
 ]);
 
 /** Browser/window/OS accelerators the app cannot reliably own in `runtime`. */

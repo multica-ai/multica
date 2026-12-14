@@ -70,7 +70,7 @@ function AccessFields({ visibility, onVisibilityChange, members, selected, leadI
           {canAdd ? (
             <Popover open={adding} onOpenChange={setAdding}>
               <PopoverTrigger render={<Button type="button" variant="outline" disabled={disabled} className="w-full justify-start text-muted-foreground"><UserPlus />{t(($) => $.access.add)}</Button>} />
-              <PopoverContent align="start" className="w-80 p-0">
+              <PopoverContent align="start" className="w-80 overflow-hidden rounded-menu p-0">
                 <Command>
                   <CommandInput placeholder={t(($) => $.access.search)} aria-label={t(($) => $.access.search)} />
                   <CommandList>

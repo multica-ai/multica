@@ -16,6 +16,8 @@ import { IssueViewHeader } from "./view-header";
 const copyLink = vi.hoisted(() => vi.fn());
 const rename = vi.hoisted(() => vi.fn());
 const setVisibility = vi.hoisted(() => vi.fn());
+const save = vi.hoisted(() => vi.fn());
+const create = vi.hoisted(() => vi.fn());
 const active = vi.hoisted(() => ({ view: null as IssueView | null }));
 const viewer = vi.hoisted(() => ({ guest: false }));
 
@@ -35,9 +37,9 @@ vi.mock("./use-view-actions", () => ({
     copyLink,
     rename,
     setVisibility,
-    save: vi.fn(),
+    save,
     remove: vi.fn(),
-    create: vi.fn(),
+    create,
   }),
 }));
 vi.mock("../issues/components/filter-chips-bar", () => ({
@@ -105,6 +107,8 @@ beforeEach(() => {
   copyLink.mockClear();
   rename.mockClear();
   setVisibility.mockClear();
+  save.mockClear();
+  create.mockClear();
   active.view = null;
   viewer.guest = false;
   useIssueViewRenameStore.setState({ target: null });
@@ -241,5 +245,49 @@ describe("IssueViewHeader edit from elsewhere", () => {
 
     expect(screen.queryByRole("menu", { name: "Filter menu" })).toBeNull();
     expect(useIssueViewEditStore.getState().viewId).toBe("view-2");
+  });
+});
+
+describe("IssueViewHeader assignee type save and reset", () => {
+  it("saves scope_variant when creating a view from workspace with assigneeTypeFilter", async () => {
+    const store = getIssueSurfaceViewStore("header-assignee-type-create");
+    store.setState({ assigneeTypeFilter: "agents" });
+    const dirtyController = { ...controller, hasActiveFilters: true } as IssueSurfaceController;
+
+    renderWithI18n(
+      <NavigationProvider value={adapterFor("/acme/issues")}>
+        <ViewStoreProvider store={store}>
+          <IssueViewHeader controller={dirtyController} base={{ kind: "workspace" }} />
+        </ViewStoreProvider>
+      </NavigationProvider>,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Save as view" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: { scope_type: "workspace" },
+        scopeVariant: "agents",
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(store.getState().assigneeTypeFilter).toBe("all");
+  });
+
+  it("resets and updates scope_variant when editing assigneeTypeFilter on a saved view", async () => {
+    const view = { ...savedView(), scope_variant: "agents" } as IssueView;
+    active.view = view;
+    const store = getIssueSurfaceViewStore("header-assignee-type-saved");
+    store.setState({ assigneeTypeFilter: "members" });
+
+    renderHeader("workspace", "header-assignee-type-saved");
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(save).toHaveBeenCalledWith(view, expect.any(Object), "members");
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(store.getState().assigneeTypeFilter).toBe("agents");
   });
 });

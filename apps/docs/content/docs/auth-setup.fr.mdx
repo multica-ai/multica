@@ -1,16 +1,16 @@
 ---
 title: Connexion et inscription
-description: Configurez les codes de vérification par e-mail, la connexion avec Google et les personnes autorisées à s'inscrire.
+description: Configurez les codes de vérification par e-mail, la connexion avec Google, le périmètre d'inscription et la liste d'autorisation d'accès à l'instance.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Par défaut, Multica connecte les utilisateurs au moyen de codes de vérification envoyés par e-mail ; Google OAuth peut être ajouté en complément. Les utilisateurs existants peuvent toujours se reconnecter — les restrictions d'inscription décident uniquement si de nouveaux comptes peuvent être créés.
+Par défaut, Multica connecte les utilisateurs au moyen de codes de vérification envoyés par e-mail ; Google OAuth peut être ajouté en complément. Les restrictions d'inscription décident uniquement si de nouveaux comptes peuvent être créés — les utilisateurs existants peuvent toujours se reconnecter, sauf si vous configurez aussi une liste d'autorisation d'accès à l'échelle de l'instance avec `ACCESS_ALLOWED_EMAILS`.
 
 ## Codes de vérification par e-mail
 
-Une fois que l'utilisateur a saisi une adresse e-mail, Multica envoie un code de vérification à 6 chiffres. Le code est valable 10 minutes ; une fois vérifié, le navigateur reçoit un cookie de connexion.
+Une fois que l'utilisateur a saisi une adresse e-mail, Multica envoie un code de vérification à 6 chiffres (au plus un code toutes les 60 secondes par adresse ; toute nouvelle demande invalide les codes précédents non utilisés). Le code est valable 10 minutes et autorise jusqu'à 5 tentatives ; 10 échecs consécutifs sur un ou plusieurs codes verrouillent la vérification pour cette adresse pendant 15 minutes. Les codes sont stockés sous forme de condensats HMAC-SHA256 liés à l'adresse (`MULTICA_VERIFICATION_CODE_SECRET`, ou dérivés de `JWT_SECRET` s'il est vide). Une fois le code vérifié, le navigateur reçoit un cookie de connexion.
 
 Les e-mails peuvent être envoyés via Resend ou SMTP. Lorsque les deux sont configurés, `SMTP_HOST` est prioritaire.
 
@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-Le code doit comporter 6 chiffres. Le code fixe est ignoré lorsque `APP_ENV=production`.
+Le code doit comporter 6 chiffres. Le code fixe ne prend effet que lorsque `APP_ENV` est explicitement défini sur `development`, `dev`, `local` ou `test` ; il est ignoré si `APP_ENV` est vide, vaut `production`, `prod`, `staging` ou toute autre valeur.
 
 <Callout type="warning">
 N'activez pas de code fixe sur une instance accessible publiquement. La combinaison de production est `APP_ENV=production` avec un `MULTICA_DEV_VERIFICATION_CODE` vide.
@@ -169,6 +169,24 @@ Les utilisateurs existants peuvent continuer à se connecter. Les nouveaux utili
 Vous n'avez pas besoin d'ajouter les invités ordinaires à `ALLOWED_EMAILS` ni de redémarrer le serveur. L'invitation doit toujours être acceptée via le flux d'invitation habituel pour rejoindre l'espace de travail.
 
 La révocation d'une invitation ne supprime pas un compte déjà créé grâce à elle et n'empêche pas ce compte existant de se connecter.
+
+<Callout type="info">
+Les invitations ne contournent que les restrictions d'inscription (`ALLOW_SIGNUP`, `ALLOWED_EMAILS` et `ALLOWED_EMAIL_DOMAINS`). Elles ne contournent pas `ACCESS_ALLOWED_EMAILS` lorsqu'une liste d'autorisation d'accès à l'instance est configurée.
+</Callout>
+
+## Liste d'autorisation d'accès à l'instance
+
+Pour limiter les personnes autorisées à se connecter et à utiliser l'instance — y compris les comptes existants et les utilisateurs invités — définissez `ACCESS_ALLOWED_EMAILS`. Chaque entrée, séparée par une virgule et insensible à la casse, est soit une adresse exacte, soit `*@domaine` pour toutes les adresses de ce domaine :
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- **Vide par défaut :** aucune restriction à l'échelle de l'instance ; seules les règles d'inscription ci-dessus s'appliquent.
+- **Application à la connexion et à l'API :** évaluée avant les restrictions d'inscription. La connexion par code de vérification et par Google refuse toute adresse absente de la liste, et toute requête API authentifiée d'un compte exclu reçoit une réponse `403` avec `code: "access_not_allowed"`. Cela couvre les sessions navigateur, les jetons d'accès personnels, les jetons de daemon et les jetons de tâche d'agent. Les connexions WebSocket sont également refusées : une poignée de main authentifiée par le cookie de session reçoit `403`, et un client qui s'authentifie dans son premier message reçoit la même erreur puis est déconnecté. Les sessions Web et Desktop déjà connectées sont fermées et redirigées vers l'avis de refus sur la page de connexion.
+- **Canaux de messagerie et exécutions en attente :** les messages des canaux de messagerie liés et les commandes slash Slack provenant de comptes exclus sont refusés avant de créer des discussions, des tickets ou des exécutions. Les exécutions en file d'attente déclenchées par un compte exclu sont marquées en échec lorsqu'un daemon les récupère, avant leur démarrage.
+- **Correspondance des domaines et validation :** `*@example.com` correspond uniquement à `example.com`, et non aux sous-domaines comme `dev.example.com` (listez-les séparément). Les domaines internationalisés doivent être écrits sous leur forme ASCII (`xn--...`). Toute entrée mal formée (comme `example.com` sans `*@`) empêche le backend de démarrer.
+- **Prise en compte :** redémarrez le service API après avoir modifié `ACCESS_ALLOWED_EMAILS`.
 
 ## Durée de vie des sessions
 

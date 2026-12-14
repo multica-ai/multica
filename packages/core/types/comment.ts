@@ -34,12 +34,19 @@ export interface Comment {
   resolved_at: string | null;
   resolved_by_type: CommentAuthorType | null;
   resolved_by_id: string | null;
+  /** Pinned to the top of the issue (MUL-10636). Older servers omit these. */
+  pinned_at?: string | null;
+  pinned_by_type?: CommentAuthorType | null;
+  pinned_by_id?: string | null;
   source_task_id?: string | null;
   // The quick action that produced this comment (MUL-5465). A quick action
   // posts an ORDINARY comment and marks it with this id; the collapsed card
   // keys off the id rather than a dedicated `type`, because `type` is
   // client-supplied on the generic comment endpoint and would be forgeable.
   quick_action_id?: string | null;
+  /** Server-stamped external write source (e.g. "mcp") and client name snapshot (MUL-10961). */
+  actor_source?: string | null;
+  actor_source_label?: string | null;
   // Set only on a comment deleted while it still had replies (#8296): the
   // server keeps an empty tombstone so the replies keep their parent. Older
   // servers omit it.

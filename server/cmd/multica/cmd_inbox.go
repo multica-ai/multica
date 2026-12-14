@@ -18,7 +18,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 )
 
-const inboxAccessNote = "Agent tasks may read and change the runtime owner's inbox only when that owner is the task's verified upstream human originator; cloud-node credentials are refused."
+const inboxAccessNote = "Agent tasks may read and change the runtime owner's inbox only when that owner is the task's verified upstream human originator."
 
 var inboxCmd = &cobra.Command{
 	Use:   "inbox",
@@ -289,6 +289,9 @@ func runInboxList(cmd *cobra.Command, _ []string) error {
 		if row.Body != nil {
 			row.Summary = strings.Join(strings.Fields(*row.Body), " ")
 		}
+		if row.IssueTitle != nil && *row.IssueTitle != "" {
+			row.Title = *row.IssueTitle
+		}
 		items = append(items, row.inboxListItem)
 	}
 
@@ -332,8 +335,11 @@ func runInboxList(cmd *cobra.Command, _ []string) error {
 
 type inboxListRow struct {
 	inboxListItem
-	Body    *string         `json:"body"`
-	Details json.RawMessage `json:"details"`
+	// IssueTitle is the linked issue's current title; Title is the snapshot
+	// written with the notification and goes stale once the issue is renamed.
+	IssueTitle *string         `json:"issue_title"`
+	Body       *string         `json:"body"`
+	Details    json.RawMessage `json:"details"`
 }
 
 // listArchivedInbox reads every page of the archive with the given filters,

@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Ouvrir non lu", "Archiver depuis la barre flottante", "Onglet Archivées"],
     caption: "Les actions flottent au-dessus de la zone de commentaire ; archiver passe à la notification suivante sans modifier le statut de la tâche.",
   },
+  "pt-BR": {
+    title: "Organizar notificações na Caixa de entrada do painel de trabalho",
+    chapters: ["Abrir não lida", "Arquivar na barra flutuante", "Aba Arquivadas"],
+    caption: "Abrir uma notificação leva direto ao comentário com a barra de ações flutuante acima do campo de texto; arquivar avança para o próximo item sem alterar o status da tarefa.",
+  },
 };
 
 export function InboxDemo() {

@@ -93,9 +93,8 @@ export function SystemWakeupDefaults({ onShowCustomized }: { onShowCustomized: (
             checked={rule.enabled}
             disabled={!canManage || update.isPending}
             onCheckedChange={(enabled) =>
-              update.mutate(
-                { rule: rule.rule, enabled },
-                { onError: () => toast.error(t(($) => $.wakeups.defaults.save_error)) },
+              void update.mutateAsync({ rule: rule.rule, enabled }).catch(() =>
+                toast.error(t(($) => $.wakeups.defaults.save_error)),
               )
             }
           />

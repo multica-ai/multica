@@ -18,9 +18,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
@@ -126,7 +127,10 @@ type Config struct {
 	// CloudURL enables the SaaS-only multica-cloud connection when set. Empty
 	// keeps self-hosted deployments explicit: Cloud endpoints return 403 instead
 	// of attempting to dial a hard-coded private service.
-	CloudURL                 string
+	CloudURL string
+	// CloudServiceToken is the shared secret Cloud requires on every request
+	// from Multica. Every Cloud client sends it as a Bearer token.
+	CloudServiceToken        string
 	CloudTimeout             time.Duration
 	AttachmentDownloadMode   string
 	AttachmentDownloadURLTTL time.Duration
@@ -179,9 +183,9 @@ type Config struct {
 	GitExtraCACerts []byte
 }
 
-type cloudRuntimeProxy interface {
+type cloudProxy interface {
 	Enabled() bool
-	Do(ctx context.Context, req cloudruntime.Request) (*cloudruntime.Response, error)
+	Do(ctx context.Context, req cloudclient.Request) (*cloudclient.Response, error)
 }
 
 type RuntimeProfileRefreshNotifier interface {
@@ -280,6 +284,10 @@ type Handler struct {
 	// correct delivery scope for a single-node deployment.
 	DaemonPendingWork    DaemonPendingWorkNotifier
 	DaemonTaskSupplement DaemonTaskSupplementNotifier
+	// TaskSupplementClaimGate answers idle supplement polls without a
+	// database read (MUL-10995). Nil (no Redis) sends every poll to the
+	// database.
+	TaskSupplementClaimGate TaskSupplementClaimGate
 	// ModelCatalogCache serves the last known good model list for a runtime so
 	// the picker can render without waiting for a daemon round trip
 	// (stale-while-revalidate, MUL-5444). Nil-safe: every call site treats a nil
@@ -299,9 +307,13 @@ type Handler struct {
 	WebhookAbsoluteIPRateLimiter WebhookRateLimiter
 	InvitationRateLimiters       InvitationRateLimiters
 	WebhookDeliveryWorker        *WebhookDeliveryWorker
-	CloudRuntime                 cloudRuntimeProxy
+	CloudClient                  cloudProxy
 	// Test-only HTTP override; nil uses the default client in production.
 	googleOAuthHTTPClient *http.Client
+	// Optional overrides for per-email verification code lockout policy. Zero
+	// values select the production defaults (10 consecutive failures → 15m).
+	VerificationLockoutThreshold int
+	VerificationLockoutDuration  time.Duration
 	// Lark integration. All three are nil when the Lark master key
 	// (MULTICA_LARK_SECRET_KEY) is unset; the corresponding HTTP
 	// handlers return 403 in that case so a misconfigured self-host
@@ -356,6 +368,11 @@ type Handler struct {
 	// where the storage backend exists; main.go starts it as an independent
 	// worker goroutine. Nil when no storage backend is configured.
 	ChannelMediaReconciler *service.ChannelMediaReconciler
+	// WorkspaceObjectPurger deletes a deleted workspace's stored objects.
+	// DeleteWorkspace runs its first pass right after the delete commits;
+	// main.go starts it as a worker that retries the rest. Nil when the
+	// storage backend cannot delete by prefix.
+	WorkspaceObjectPurger *service.WorkspaceObjectPurger
 	// LarkTyping owns the durable reaction cleanup worker, started under sweepCtx.
 	LarkTyping *lark.TypingIndicatorManager
 	// SlackInstall owns the bring-your-own-app Slack install lifecycle (register
@@ -455,6 +472,11 @@ type Handler struct {
 	// error rather than silently storing plaintext. Wired in
 	// cmd/server/router.go after New.
 	VCSSecretBox *secretbox.Box
+	// AgentSecrets seals agent custom_env / custom_args / mcp_config and
+	// workspace MCP server configs at rest. Nil when no key is configured,
+	// which keeps plaintext storage (see internal/agentsecret). Wired in
+	// cmd/server/router.go after New.
+	AgentSecrets *agentsecret.Codec
 	// PluginSurfaceTokens seal short-lived launch claims. Nil disables surface
 	// launches; wired from a domain-separated MULTICA_PLUGIN_SECRET_KEY at boot.
 	PluginSurfaceTokens *secretbox.Box
@@ -525,6 +547,9 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	)
 
 	taskSvc := service.NewTaskService(queries, txStarter, hub, bus, daemonHub)
+	if daemonHub != nil {
+		taskSvc.TerminalWakeup = daemonHub
+	}
 	taskSvc.Analytics = analyticsClient
 	taskSvc.SourceContextStorage = store
 	// Chat follow-up suggestions run through the same internal LLM layer that
@@ -563,9 +588,10 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		WebhookIPRateLimiter:         NewMemoryWebhookIPRateLimiter(DefaultWebhookIPRateLimit()),
 		WebhookAbsoluteIPRateLimiter: NewMemoryWebhookAbsoluteIPRateLimiter(DefaultWebhookAbsoluteIPRateLimit()),
 		InvitationRateLimiters:       NewMemoryInvitationRateLimiters(DefaultInvitationRateLimits()),
-		CloudRuntime: cloudruntime.NewClient(cloudruntime.Config{
-			BaseURL: cfg.CloudURL,
-			Timeout: cfg.CloudTimeout,
+		CloudClient: cloudclient.NewClient(cloudclient.Config{
+			BaseURL:      cfg.CloudURL,
+			ServiceToken: cfg.CloudServiceToken,
+			Timeout:      cfg.CloudTimeout,
 		}),
 		LLM: llmClient,
 		cfg: cfg,
@@ -876,6 +902,13 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
+// isForeignKeyViolation reports whether err is a PostgreSQL foreign key
+// violation (SQLSTATE 23503): the row a write referenced is gone.
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+}
+
 // isCheckViolation reports whether err is a PostgreSQL CHECK constraint
 // violation (SQLSTATE 23514). Used to translate column-level CHECK failures
 // into a 4xx instead of a generic 500.
@@ -1040,16 +1073,55 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	if err != nil {
 		return db.Member{}, err
 	}
-	return h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      userUUID,
 		WorkspaceID: wsUUID,
 	})
+	if err != nil {
+		return member, err
+	}
+	// A machine credential authenticates as its owner; its role is capped at
+	// what the people behind it could do.
+	return middleware.CapMachineRole(ctx, h.Queries, member)
+}
+
+// patBoundToOtherWorkspace reports whether r was authenticated by a
+// workspace-bound personal access token whose workspace is not workspaceID
+// (MUL-10994). Such a token acts only in its own workspace, whatever other
+// workspaces its user belongs to. WorkspaceMiddleware enforces this for
+// workspace-scoped routes; handlers that resolve the workspace themselves
+// (daemon, attachment, upload, and plugin routes) must check it here. An
+// unparseable workspaceID counts as a different workspace.
+func patBoundToOtherWorkspace(r *http.Request, workspaceID string) bool {
+	pat, ok := middleware.PersonalAccessTokenFromContext(r.Context())
+	if !ok || pat.WorkspaceID == "" {
+		return false
+	}
+	boundUUID, boundErr := util.ParseUUID(pat.WorkspaceID)
+	wsUUID, wsErr := util.ParseUUID(workspaceID)
+	return boundErr != nil || wsErr != nil || boundUUID != wsUUID
 }
 
 func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request, workspaceID, notFoundMsg string) (db.Member, bool) {
 	if workspaceID == "" {
 		writeError(w, http.StatusBadRequest, "workspace_id is required")
 		return db.Member{}, false
+	}
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		writeError(w, http.StatusNotFound, notFoundMsg)
+		return db.Member{}, false
+	}
+
+	// A task token is bound to one workspace (stamped into X-Workspace-ID by
+	// Auth). Membership in another workspace does not authorize the token to
+	// access resources outside its bound workspace.
+	if isTaskTokenRequest(r) {
+		boundUUID, boundErr := util.ParseUUID(r.Header.Get("X-Workspace-ID"))
+		wsUUID, wsErr := util.ParseUUID(workspaceID)
+		if boundErr != nil || wsErr != nil || boundUUID != wsUUID {
+			writeError(w, http.StatusNotFound, notFoundMsg)
+			return db.Member{}, false
+		}
 	}
 
 	userID, ok := requireUserID(w, r)

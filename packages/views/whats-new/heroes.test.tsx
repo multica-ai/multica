@@ -33,6 +33,10 @@ describe("What's new hero art", () => {
     ["inbox-triage", ["Inbox", "Mark as unread", "Archive", "Delete", "J", "K", "U"]],
     ["quick-switch-agents", ["Create with agent", "Created by", "Builder", "Scout", "Atlas", "2"]],
     ["issue-relations", ["Relations", "Blocked by", "1/2 ended", "MUL-12", "MUL-15", "Builder starts automatically once these end."]],
+    ["workspace-docs", ["Docs", "Runbooks", "Deploy", "Live", "Comment"]],
+    ["pinned-comments", ["Activity", "Builder", "Multica", "Pin to top"]],
+    ["block-editing", ["Callout", "Toggle"]],
+    ["multica-mcp", ["Remote MCP Server URL", "OAuth 2.1 · No key", "Copy URL", "via MCP · Claude Code"]],
   ])("draws %s from the product's own strings", (id, texts) => {
     const { container } = renderHero(id, "en");
     for (const text of texts) expect(container).toHaveTextContent(text);
