@@ -118,6 +118,7 @@ func TestLarkCLIInstaller_FallbackMirrorAndSingleflight(t *testing.T) {
 	}
 
 	var mu sync.Mutex
+	perCallerTerminal := make([]string, 4)
 	var statuses []string
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
@@ -129,6 +130,9 @@ func TestLarkCLIInstaller_FallbackMirrorAndSingleflight(t *testing.T) {
 			res, err := ins.Ensure(context.Background(), func(st protocol.CLIToolStatus) {
 				mu.Lock()
 				statuses = append(statuses, st.Status+":"+st.Step)
+				if st.Status == protocol.CLIToolStatusReady || st.Status == protocol.CLIToolStatusFailed {
+					perCallerTerminal[idx] = st.Status
+				}
 				mu.Unlock()
 			}, nil)
 			errs[idx] = err
@@ -144,6 +148,9 @@ func TestLarkCLIInstaller_FallbackMirrorAndSingleflight(t *testing.T) {
 		}
 		if paths[i] != wantPath {
 			t.Fatalf("caller %d path = %q, want %q", i, paths[i], wantPath)
+		}
+		if perCallerTerminal[i] != protocol.CLIToolStatusReady {
+			t.Fatalf("caller %d did not receive terminal ready progress, got %q", i, perCallerTerminal[i])
 		}
 	}
 	if got := mirrorHits.Load(); got != 1 {
@@ -205,28 +212,28 @@ func TestLarkCLIInstaller_SkipsOutdatedHostAndReusesCompatibleHost(t *testing.T)
 		t.Fatal(err)
 	}
 
-	// Outdated host binary (0.9.5 < 1.0.0) must be skipped.
+	// Outdated host binary (1.0.45 < 1.0.46, pre-Proxy-Plugin) must be skipped.
 	outdatedIns := &larkCLIInstaller{
 		goos:        "darwin",
 		goarch:      "arm64",
-		manifest:    larkCLIManifest{Version: "1.0.101", MinVersion: "1.0.0"},
+		manifest:    larkCLIManifest{Version: "1.0.101", MinVersion: "1.0.46"},
 		cacheDir:    func() (string, error) { return t.TempDir(), nil },
-		probeBinary: func(context.Context, string) (string, error) { return "v0.9.5", nil },
+		probeBinary: func(context.Context, string) (string, error) { return "v1.0.45", nil },
 		lookPath:    func(string) (string, error) { return hostBin, nil },
 		getenv:      func(string) string { return "" },
 		now:         time.Now,
 	}
 	if _, ok := outdatedIns.ResolveExisting(context.Background()); ok {
-		t.Fatal("expected outdated host lark-cli (< min_version) to be skipped")
+		t.Fatal("expected outdated host lark-cli (< 1.0.46) to be skipped")
 	}
 
-	// Compatible official host binary (1.0.101 >= 1.0.0) is reused directly.
+	// Minimum compatible official host binary (1.0.46 >= 1.0.46) is reused directly.
 	okIns := &larkCLIInstaller{
 		goos:        "darwin",
 		goarch:      "arm64",
-		manifest:    larkCLIManifest{Version: "1.0.101", MinVersion: "1.0.0"},
+		manifest:    larkCLIManifest{Version: "1.0.101", MinVersion: "1.0.46"},
 		cacheDir:    func() (string, error) { return t.TempDir(), nil },
-		probeBinary: func(context.Context, string) (string, error) { return "v1.0.101", nil },
+		probeBinary: func(context.Context, string) (string, error) { return "v1.0.46", nil },
 		lookPath:    func(string) (string, error) { return hostBin, nil },
 		getenv:      func(string) string { return "" },
 		now:         time.Now,
@@ -234,6 +241,109 @@ func TestLarkCLIInstaller_SkipsOutdatedHostAndReusesCompatibleHost(t *testing.T)
 	res, ok := okIns.ResolveExisting(context.Background())
 	if !ok || res.Path != hostBin || res.Source != protocol.CLIToolSourceHostPath {
 		t.Fatalf("expected host binary reuse, got ok=%v res=%+v", ok, res)
+	}
+}
+
+func TestLarkCLIInstaller_ExplicitEnvValidatedAndNeverFalselyReady(t *testing.T) {
+	badBin := filepath.Join(t.TempDir(), "not-exec-lark-cli")
+	if err := os.WriteFile(badBin, []byte("not executable"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hostFallback := filepath.Join(t.TempDir(), "host-lark-cli")
+	if err := os.WriteFile(hostFallback, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Non-executable / failing probe on MULTICA_LARK_CLI_PATH must report failed, never ready.
+	failProbeIns := &larkCLIInstaller{
+		goos:        "darwin",
+		goarch:      "arm64",
+		manifest:    larkCLIManifest{Version: "1.0.101", MinVersion: "1.0.46"},
+		cacheDir:    func() (string, error) { return t.TempDir(), nil },
+		probeBinary: func(context.Context, string) (string, error) { return "", errors.New("permission denied") },
+		lookPath:    func(string) (string, error) { return hostFallback, nil },
+		getenv: func(k string) string {
+			if k == "MULTICA_LARK_CLI_PATH" {
+				return badBin
+			}
+			return ""
+		},
+		now: time.Now,
+	}
+	st := failProbeIns.InspectStatus(context.Background())
+	if st.Status != protocol.CLIToolStatusFailed {
+		t.Fatalf("InspectStatus on unexecutable explicit path = %+v, want failed", st)
+	}
+	if strings.Contains(st.Error, badBin) {
+		t.Fatalf("status error must not leak local path %q: %q", badBin, st.Error)
+	}
+	if _, err := failProbeIns.Ensure(context.Background(), nil, nil); err == nil {
+		t.Fatal("Ensure must fail when explicit MULTICA_LARK_CLI_PATH fails probe")
+	}
+
+	// 2. Explicit MULTICA_LARK_CLI_PATH with version < 1.0.46 must report failed, never ready.
+	oldExplicitIns := &larkCLIInstaller{
+		goos:        "darwin",
+		goarch:      "arm64",
+		manifest:    larkCLIManifest{Version: "1.0.101", MinVersion: "1.0.46"},
+		cacheDir:    func() (string, error) { return t.TempDir(), nil },
+		probeBinary: func(context.Context, string) (string, error) { return "v1.0.45", nil },
+		lookPath:    func(string) (string, error) { return hostFallback, nil },
+		getenv: func(k string) string {
+			if k == "MULTICA_LARK_CLI_PATH" {
+				return badBin
+			}
+			return ""
+		},
+		now: time.Now,
+	}
+	stOld := oldExplicitIns.InspectStatus(context.Background())
+	if stOld.Status != protocol.CLIToolStatusFailed || !strings.Contains(stOld.Error, "1.0.46") {
+		t.Fatalf("InspectStatus on outdated explicit path = %+v, want failed citing 1.0.46", stOld)
+	}
+}
+
+func TestLarkCLIInstaller_SanitizesReportedMirrorAndPathErrors(t *testing.T) {
+	var reported []protocol.CLIToolStatus
+	ins := &larkCLIInstaller{
+		goos:   "linux",
+		goarch: "amd64",
+		manifest: larkCLIManifest{
+			Version:    "1.0.101",
+			MinVersion: "1.0.46",
+			Artifacts: map[string]larkCLIManifestArtifact{
+				"linux/amd64": {
+					Archive: "lark-cli-1.0.101-linux-amd64.tar.gz",
+					SHA256:  strings.Repeat("b", 64),
+				},
+			},
+		},
+		cacheDir:    func() (string, error) { return t.TempDir(), nil },
+		httpClient:  &http.Client{Timeout: 500 * time.Millisecond},
+		probeBinary: func(context.Context, string) (string, error) { return "", errors.New("nope") },
+		lookPath:    func(string) (string, error) { return "", errors.New("not found") },
+		getenv: func(k string) string {
+			if k == larkCLIDownloadBaseURLEnv {
+				return "https://secret-user:secret-pass@internal-mirror.corp.invalid:9443/private"
+			}
+			return ""
+		},
+		now: time.Now,
+	}
+	_, err := ins.Ensure(context.Background(), func(st protocol.CLIToolStatus) {
+		reported = append(reported, st)
+	}, nil)
+	if err == nil {
+		t.Fatal("expected download failure")
+	}
+	if len(reported) == 0 || reported[len(reported)-1].Status != protocol.CLIToolStatusFailed {
+		t.Fatalf("expected final failed status, got %+v", reported)
+	}
+	errText := reported[len(reported)-1].Error
+	for _, forbidden := range []string{"secret-user", "secret-pass", "internal-mirror.corp.invalid", "https://", "/private"} {
+		if strings.Contains(errText, forbidden) {
+			t.Fatalf("reported error leaked %q: %q", forbidden, errText)
+		}
 	}
 }
 
@@ -256,6 +366,9 @@ func TestEmbeddedLarkCLIManifestIsComplete(t *testing.T) {
 	m, err := loadLarkCLIManifest()
 	if err != nil {
 		t.Fatalf("loadLarkCLIManifest failed: %v", err)
+	}
+	if m.MinVersion != "1.0.46" {
+		t.Fatalf("manifest min_version = %q, want 1.0.46", m.MinVersion)
 	}
 	for _, plat := range []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"} {
 		art, ok := m.Artifacts[plat]

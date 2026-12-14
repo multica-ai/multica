@@ -1,6 +1,6 @@
 {
   "version": "1.0.101",
-  "min_version": "1.0.0",
+  "min_version": "1.0.46",
   "repo": "larksuite/cli",
   "npmmirror_base": "https://registry.npmmirror.com/-/binary/lark-cli",
   "artifacts": {

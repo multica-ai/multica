@@ -109,6 +109,10 @@ const (
 	// CLI has `doc comment add`. An older daemon would treat such a task as an
 	// issue run with no issue, so the claim fails it before launch instead.
 	DaemonCapabilityDocCommentV1 = "doc-comment-v1"
+	// DaemonCapabilityLarkCLIAutoInstallV1 advertises that the daemon handles
+	// PendingWorkKindLarkCLIEnsure notifications and reports companion lark-cli
+	// installation progress via POST /api/daemon/runtimes/{id}/cli-tools.
+	DaemonCapabilityLarkCLIAutoInstallV1 = "lark-cli-auto-install-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"

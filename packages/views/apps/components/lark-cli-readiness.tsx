@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -27,8 +27,8 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
 import {
   CLI_TOOL_LARK_CLI,
-  getRuntimeCLIToolStatus,
   LARK_CLI_MANUAL_COMMAND,
+  resolveRuntimeCLIToolStatus,
   runtimeDisplayName,
   runtimeKeys,
   runtimeListOptions,
@@ -59,24 +59,26 @@ function runtimeMachineTitle(runtime: AgentRuntime): string {
   return runtimeDisplayName(runtime);
 }
 
-function copyManualCommand(
-  onCopied: () => void,
-  toastText: string,
-) {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(LARK_CLI_MANUAL_COMMAND).then(
-      () => {
-        onCopied();
-        toast.success(toastText);
-      },
-      () => {
-        onCopied();
-        toast.success(toastText);
-      },
-    );
-  } else {
-    onCopied();
-    toast.success(toastText);
+function useStaleProgressTick(active: boolean, intervalMs = 5_000): number {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), intervalMs);
+    return () => window.clearInterval(id);
+  }, [active, intervalMs]);
+  return nowMs;
+}
+
+async function copyManualCommand(): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(LARK_CLI_MANUAL_COMMAND);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -112,8 +114,15 @@ export function LarkAgentRuntimeStatus({
   const qc = useQueryClient();
   const [retrying, setRetrying] = useState(false);
 
+  const rawTool = runtime && runtime.runtime_mode === "local"
+    ? resolveRuntimeCLIToolStatus(runtime.metadata, CLI_TOOL_LARK_CLI)
+    : null;
+  const nowMs = useStaleProgressTick(
+    !!rawTool && (rawTool.status === "downloading" || rawTool.status === "verifying"),
+  );
+
   if (!runtime || runtime.runtime_mode !== "local") return null;
-  const tool = getRuntimeCLIToolStatus(runtime.metadata, CLI_TOOL_LARK_CLI);
+  const tool = resolveRuntimeCLIToolStatus(runtime.metadata, CLI_TOOL_LARK_CLI, nowMs);
 
   if (runtime.status !== "online") {
     if (tool && tool.status !== "ready") {
@@ -213,6 +222,13 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
   const [open, setOpen] = useState(true);
   const [retryingKeys, setRetryingKeys] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [fallbackCommandKeys, setFallbackCommandKeys] = useState<Record<string, boolean>>({});
+
+  const hasInProgress = runtimes.some((rt) => {
+    const st = resolveRuntimeCLIToolStatus(rt.metadata, CLI_TOOL_LARK_CLI);
+    return st !== null && (st.status === "downloading" || st.status === "verifying");
+  });
+  const nowMs = useStaleProgressTick(hasInProgress);
 
   const feishuAgentIds = new Set(
     overview.agent_apps
@@ -228,7 +244,7 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
     if (agent.archived_at || !agent.runtime_id || !feishuAgentIds.has(agent.id)) continue;
     const rt = runtimeById.get(agent.runtime_id);
     if (!rt || rt.runtime_mode !== "local" || rt.status !== "online") continue;
-    const tool = getRuntimeCLIToolStatus(rt.metadata, CLI_TOOL_LARK_CLI);
+    const tool = resolveRuntimeCLIToolStatus(rt.metadata, CLI_TOOL_LARK_CLI, nowMs);
     if (!tool || tool.status !== "failed") continue;
 
     const groupKey = rt.daemon_id || rt.id;
@@ -330,64 +346,81 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
             {failedGroups.map((group) => {
               const busy = !!retryingKeys[group.key];
               const copied = copiedKey === group.key;
+              const showManualFallback = !!fallbackCommandKeys[group.key];
               return (
                 <div
                   key={group.key}
-                  className="flex flex-wrap items-center gap-2.5 px-3 py-2"
+                  className="space-y-1.5 px-3 py-2"
                 >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <AppLink
-                        href={paths.runtimeDetail(group.runtime.daemon_id || group.runtime.id)}
-                        className="font-medium text-foreground hover:underline"
-                      >
-                        {group.machineName}
-                      </AppLink>
-                      <span className="text-micro text-muted-foreground">
-                        ({group.agentNames.join(", ")})
-                      </span>
-                      <Badge variant="destructive" className="text-micro">
-                        {t(($) => $.connected_apps.lark_cli.download_restricted)}
-                      </Badge>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <AppLink
+                          href={paths.runtimeDetail(group.runtime.id)}
+                          className="font-medium text-foreground hover:underline"
+                        >
+                          {group.machineName}
+                        </AppLink>
+                        <span className="text-micro text-muted-foreground">
+                          ({group.agentNames.join(", ")})
+                        </span>
+                        <Badge variant="destructive" className="text-micro">
+                          {t(($) => $.connected_apps.lark_cli.download_restricted)}
+                        </Badge>
+                      </div>
+                      {group.tool.error && (
+                        <p className="text-micro text-muted-foreground wrap-anywhere">
+                          {group.tool.error}
+                        </p>
+                      )}
                     </div>
-                    {group.tool.error && (
-                      <p className="text-micro text-muted-foreground wrap-anywhere">
-                        {group.tool.error}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {group.canRetry && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      {group.canRetry && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void retryOne(group)}
+                        >
+                          {busy ? (
+                            <Loader2 className="size-3 animate-spin motion-reduce:animate-none" />
+                          ) : (
+                            <RefreshCw className="size-3" />
+                          )}
+                          {t(($) => $.connected_apps.lark_cli.retry)}
+                        </Button>
+                      )}
                       <Button
                         size="xs"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => void retryOne(group)}
+                        variant="ghost"
+                        onClick={() => {
+                          void copyManualCommand().then((ok) => {
+                            if (ok) {
+                              setCopiedKey(group.key);
+                              toast.success(t(($) => $.connected_apps.lark_cli.toast_copied));
+                              window.setTimeout(() => setCopiedKey((c) => (c === group.key ? null : c)), 1800);
+                            } else {
+                              setFallbackCommandKeys((prev) => ({ ...prev, [group.key]: true }));
+                              toast.error(t(($) => $.connected_apps.lark_cli.toast_copy_failed));
+                            }
+                          });
+                        }}
                       >
-                        {busy ? (
-                          <Loader2 className="size-3 animate-spin motion-reduce:animate-none" />
-                        ) : (
-                          <RefreshCw className="size-3" />
-                        )}
-                        {t(($) => $.connected_apps.lark_cli.retry)}
+                        {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+                        {copied
+                          ? t(($) => $.connected_apps.lark_cli.copied)
+                          : t(($) => $.connected_apps.lark_cli.manual_command)}
                       </Button>
-                    )}
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={() =>
-                        copyManualCommand(() => {
-                          setCopiedKey(group.key);
-                          window.setTimeout(() => setCopiedKey((c) => (c === group.key ? null : c)), 1800);
-                        }, t(($) => $.connected_apps.lark_cli.toast_copied))
-                      }
-                    >
-                      {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-                      {copied
-                        ? t(($) => $.connected_apps.lark_cli.copied)
-                        : t(($) => $.connected_apps.lark_cli.manual_command)}
-                    </Button>
+                    </div>
                   </div>
+                  {showManualFallback && (
+                    <code
+                      data-testid="lark-cli-manual-command-fallback"
+                      className="block select-all overflow-x-auto rounded-sm border bg-muted/50 px-2 py-1 font-mono text-micro text-foreground"
+                    >
+                      {LARK_CLI_MANUAL_COMMAND}
+                    </code>
+                  )}
                 </div>
               );
             })}
@@ -417,11 +450,19 @@ export function AgentLarkFailureNotice({
   const isAdmin = viewer?.role === "owner" || viewer?.role === "admin";
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [showFallbackCommand, setShowFallbackCommand] = useState(false);
+
+  const initialTool = runtime && runtime.runtime_mode === "local"
+    ? resolveRuntimeCLIToolStatus(runtime.metadata, CLI_TOOL_LARK_CLI)
+    : null;
+  const nowMs = useStaleProgressTick(
+    !!initialTool && (initialTool.status === "downloading" || initialTool.status === "verifying"),
+  );
 
   if (!agent.runtime_id || !runtime || runtime.runtime_mode !== "local" || runtime.status !== "online") {
     return null;
   }
-  const tool = getRuntimeCLIToolStatus(runtime.metadata, CLI_TOOL_LARK_CLI);
+  const tool = resolveRuntimeCLIToolStatus(runtime.metadata, CLI_TOOL_LARK_CLI, nowMs);
   if (!tool || tool.status !== "failed") return null;
 
   const machineName = runtimeMachineTitle(runtime);
@@ -443,32 +484,48 @@ export function AgentLarkFailureNotice({
   };
 
   return (
-    <div className="mx-3 mb-2.5 flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption">
-      <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-      <span className="min-w-0 flex-1 text-foreground">
-        {t(($) => $.connected_apps.lark_cli.agent_failed_hint, { machine: machineName })}
-      </span>
-      {canRetry && (
-        <Button size="xs" variant="outline" disabled={busy} onClick={() => void handleRetry()}>
-          {busy ? <Loader2 className="size-3 animate-spin motion-reduce:animate-none" /> : <RefreshCw className="size-3" />}
-          {t(($) => $.connected_apps.lark_cli.retry)}
+    <div className="mx-3 mb-2.5 space-y-1.5 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption">
+      <div className="flex flex-wrap items-center gap-2">
+        <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+        <span className="min-w-0 flex-1 text-foreground">
+          {t(($) => $.connected_apps.lark_cli.agent_failed_hint, { machine: machineName })}
+        </span>
+        {canRetry && (
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => void handleRetry()}>
+            {busy ? <Loader2 className="size-3 animate-spin motion-reduce:animate-none" /> : <RefreshCw className="size-3" />}
+            {t(($) => $.connected_apps.lark_cli.retry)}
+          </Button>
+        )}
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            void copyManualCommand().then((ok) => {
+              if (ok) {
+                setCopied(true);
+                toast.success(t(($) => $.connected_apps.lark_cli.toast_copied));
+                window.setTimeout(() => setCopied(false), 1800);
+              } else {
+                setShowFallbackCommand(true);
+                toast.error(t(($) => $.connected_apps.lark_cli.toast_copy_failed));
+              }
+            });
+          }}
+        >
+          {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+          {copied
+            ? t(($) => $.connected_apps.lark_cli.copied)
+            : t(($) => $.connected_apps.lark_cli.manual_command)}
         </Button>
+      </div>
+      {showFallbackCommand && (
+        <code
+          data-testid="lark-cli-manual-command-fallback"
+          className="block select-all overflow-x-auto rounded-sm border bg-card px-2 py-1 font-mono text-micro text-foreground"
+        >
+          {LARK_CLI_MANUAL_COMMAND}
+        </code>
       )}
-      <Button
-        size="xs"
-        variant="ghost"
-        onClick={() =>
-          copyManualCommand(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1800);
-          }, t(($) => $.connected_apps.lark_cli.toast_copied))
-        }
-      >
-        {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-        {copied
-          ? t(($) => $.connected_apps.lark_cli.copied)
-          : t(($) => $.connected_apps.lark_cli.manual_command)}
-      </Button>
     </div>
   );
 }
@@ -499,13 +556,19 @@ export function MachineLarkCLIRow({
 
   const isInProgress = busy || tool.status === "downloading" || tool.status === "verifying";
 
+  const verifiedManaged =
+    tool.source === "managed" &&
+    (tool.step === "github" || tool.step === "npmmirror" || tool.step === "mirror");
+
   const sourceDetail =
     tool.status === "ready"
       ? tool.source === "host_path"
         ? t(($) => $.connected_apps.lark_cli.source_host)
         : tool.source === "explicit_env"
           ? t(($) => $.connected_apps.lark_cli.source_explicit)
-          : t(($) => $.connected_apps.lark_cli.source_managed)
+          : verifiedManaged
+            ? t(($) => $.connected_apps.lark_cli.source_managed_verified)
+            : t(($) => $.connected_apps.lark_cli.source_managed)
       : tool.error;
 
   const handleInstall = async () => {
@@ -575,12 +638,17 @@ export function MachineLarkCLIRow({
             <Button
               size="xs"
               variant="ghost"
-              onClick={() =>
-                copyManualCommand(() => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1800);
-                }, t(($) => $.connected_apps.lark_cli.toast_copied))
-              }
+              onClick={() => {
+                void copyManualCommand().then((ok) => {
+                  if (ok) {
+                    setCopied(true);
+                    toast.success(t(($) => $.connected_apps.lark_cli.toast_copied));
+                    window.setTimeout(() => setCopied(false), 1800);
+                  } else {
+                    toast.error(t(($) => $.connected_apps.lark_cli.toast_copy_failed));
+                  }
+                });
+              }}
             >
               {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
               {copied
@@ -601,7 +669,7 @@ export function MachineLarkCLIRow({
             <WifiOff aria-hidden="true" className="size-3 shrink-0" />
             <span>{t(($) => $.connected_apps.lark_cli.mirror_hint)}</span>
           </div>
-          <code className="block overflow-x-auto rounded-sm bg-background px-2 py-1 font-mono text-micro text-foreground">
+          <code className="block select-all overflow-x-auto rounded-sm bg-background px-2 py-1 font-mono text-micro text-foreground">
             {LARK_CLI_MANUAL_COMMAND}
           </code>
         </div>

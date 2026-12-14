@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -193,6 +194,91 @@ func TestLarkSidecar_ProxyPluginConnectAndForward(t *testing.T) {
 	broker.Close()
 	if _, err := os.Stat(caPath); !os.IsNotExist(err) {
 		t.Fatalf("expected CA cert %q to be removed on Close, stat err=%v", caPath, err)
+	}
+}
+
+func TestLarkSidecar_CloseTerminatesHijackedKeepAliveTunnel(t *testing.T) {
+	var upstreamHits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"code":0}`))
+	}))
+	defer upstream.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	fakeBin := t.TempDir() + "/lark-cli"
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	apps := []runtimeapps.ConnectedApp{{
+		Provider:      connectedapps.CLIProvider,
+		ServerName:    "lark-cli",
+		ToolkitSlug:   connectedapps.LarkAppSlug,
+		AccountScope:  connectedapps.ScopePersonal,
+		AccountStatus: "connected",
+		CLIBrand:      connectedapps.LarkBrandFeishu,
+		CLIAppID:      "cli_test123",
+		CLIProxyURL:   upstream.URL,
+	}}
+	broker, err := startTaskLarkSidecar(ctx, "task-close", apps, "run-tok-xyz", "", upstream.Client(), nil, larkSidecarOptions{
+		TaskTempDir: t.TempDir(),
+		Installer:   offlineStubLarkInstaller(fakeBin),
+	})
+	if err != nil || broker == nil {
+		t.Fatalf("startTaskLarkSidecar failed: %v", err)
+	}
+	defer broker.Close()
+
+	env := broker.EnvVars()
+	caBytes, err := os.ReadFile(env["LARKSUITE_CLI_CA_PATH"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(caBytes)
+	proxyURL, _ := url.Parse(env["LARKSUITE_CLI_PROXY_ADDRESS"])
+	cliClient := &http.Client{
+		Transport: &http.Transport{
+			Proxy: http.ProxyURL(proxyURL),
+			TLSClientConfig: &tls.Config{
+				RootCAs:    pool,
+				MinVersion: tls.VersionTLS12,
+			},
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     30 * time.Second,
+		},
+	}
+
+	// First request establishes a hijacked TLS keep-alive tunnel and succeeds.
+	req1, _ := http.NewRequest(http.MethodGet, "https://open.feishu.cn/open-apis/calendar/v4/calendars", nil)
+	req1.Header.Set("Authorization", "Bearer "+env["LARKSUITE_CLI_USER_ACCESS_TOKEN"])
+	resp1, err := cliClient.Do(req1)
+	if err != nil {
+		t.Fatalf("first request failed: %v", err)
+	}
+	_, _ = io.ReadAll(resp1.Body)
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusOK || upstreamHits.Load() != 1 {
+		t.Fatalf("first request got status=%d hits=%d", resp1.StatusCode, upstreamHits.Load())
+	}
+
+	// Cancel task lifetime and close broker; existing keep-alive tunnel must be terminated immediately.
+	cancel()
+	broker.Close()
+
+	req2, _ := http.NewRequest(http.MethodGet, "https://open.feishu.cn/open-apis/calendar/v4/calendars", nil)
+	req2.Header.Set("Authorization", "Bearer "+env["LARKSUITE_CLI_USER_ACCESS_TOKEN"])
+	resp2, err := cliClient.Do(req2)
+	if err == nil {
+		_ = resp2.Body.Close()
+		t.Fatalf("expected second request over closed keep-alive tunnel to fail, got status %d", resp2.StatusCode)
+	}
+	if got := upstreamHits.Load(); got != 1 {
+		t.Fatalf("closed sidecar forwarded post-close request to upstream (hits=%d, want 1)", got)
 	}
 }
 

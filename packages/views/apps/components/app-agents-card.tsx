@@ -16,7 +16,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { canEditAgent, useCurrentMember } from "@multica/core/permissions";
 import { useUpdateAgentApps } from "@multica/core/connected-apps";
 import { refreshFeaturesOnLockedError } from "@multica/core/billing";
-import { CLI_TOOL_LARK_CLI, getRuntimeCLIToolStatus, runtimeListOptions } from "@multica/core/runtimes";
+import { CLI_TOOL_LARK_CLI, resolveRuntimeCLIToolStatus, runtimeListOptions } from "@multica/core/runtimes";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import type { Agent, AgentRuntime, AppAccountScope, AppCatalogEntry, AppsOverview } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -189,7 +189,7 @@ function AgentAppRow({
       {status && readiness && (
         (() => {
           const tool = isCLI && runtime?.runtime_mode === "local"
-            ? getRuntimeCLIToolStatus(runtime.metadata, CLI_TOOL_LARK_CLI)
+            ? resolveRuntimeCLIToolStatus(runtime.metadata, CLI_TOOL_LARK_CLI)
             : null;
           const showLarkRuntimeState =
             isCLI &&

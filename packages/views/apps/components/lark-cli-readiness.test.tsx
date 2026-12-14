@@ -120,13 +120,31 @@ describe("LarkAgentRuntimeStatus", () => {
     expect(screen.getByText(/Downloading lark-cli \(npmmirror\)/i)).toBeTruthy();
   });
 
-  it("shows offline queued state when machine is offline", () => {
+  it("shows offline first-run install state when machine is offline", () => {
     const rt = makeRuntime({
       status: "offline",
       metadata: { cli_tools: { "lark-cli": { status: "not_installed" } } },
     });
     wrap(<LarkAgentRuntimeStatus runtime={rt} canRetry />);
-    expect(screen.getByText(/Offline/i)).toBeTruthy();
+    expect(screen.getByText(/Offline · installs on first run/i)).toBeTruthy();
+  });
+
+  it("turns stale unconfirmed queued warmup into retryable failed state", async () => {
+    const user = userEvent.setup();
+    const rt = makeRuntime({
+      metadata: {
+        cli_tools: {
+          "lark-cli": {
+            status: "downloading",
+            step: "queued",
+            updated_at: "2020-01-01T00:00:00Z",
+          },
+        },
+      },
+    });
+    wrap(<LarkAgentRuntimeStatus runtime={rt} canRetry />);
+    await user.click(screen.getByRole("button", { name: /retry/i }));
+    expect(api.ensureRuntimeCLITool).toHaveBeenCalledWith("rt-1", "lark-cli");
   });
 
   it("triggers ensureRuntimeCLITool on retry click when failed", async () => {
@@ -151,7 +169,7 @@ describe("LarkAppFailureBanner", () => {
     expect(screen.queryByTestId("lark-cli-failure-banner")).toBeNull();
   });
 
-  it("surfaces failure details and retries failed runtimes", async () => {
+  it("surfaces failure details, links by runtime.id, and handles clipboard denial", async () => {
     const user = userEvent.setup();
     vi.mocked(api.listAgents).mockResolvedValue([makeAgent()]);
     vi.mocked(api.listRuntimes).mockResolvedValue([
@@ -163,8 +181,42 @@ describe("LarkAppFailureBanner", () => {
     expect(await screen.findByTestId("lark-cli-failure-banner")).toBeTruthy();
     expect(screen.getByText("network timeout")).toBeTruthy();
 
+    // Link must target runtime.id (/acme/runtimes/rt-1), not bare daemon_id.
+    const link = screen.getByRole("link", { name: "prod-sh-01" });
+    expect(link.getAttribute("href")).toBe("/acme/runtimes/rt-1");
+
+    // Clipboard rejection must not claim "Copied" and must reveal selectable fallback command.
+    const writeText = vi.fn().mockRejectedValue(new Error("clipboard denied"));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    await user.click(screen.getByRole("button", { name: /manual command/i }));
+    expect(await screen.findByTestId("lark-cli-manual-command-fallback")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^copied$/i })).toBeNull();
+
     await user.click(screen.getByRole("button", { name: /retry all/i }));
     expect(api.ensureRuntimeCLITool).toHaveBeenCalledWith("rt-1", "lark-cli");
+  });
+
+  it("confirms copy only when clipboard write succeeds", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listAgents).mockResolvedValue([makeAgent()]);
+    vi.mocked(api.listRuntimes).mockResolvedValue([
+      makeRuntime({
+        metadata: { cli_tools: { "lark-cli": { status: "failed", error: "timeout" } } },
+      }),
+    ]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    wrap(<LarkAppFailureBanner overview={baseOverview} />);
+    await screen.findByTestId("lark-cli-failure-banner");
+    await user.click(screen.getByRole("button", { name: /manual command/i }));
+    expect(await screen.findByRole("button", { name: /^copied$/i })).toBeTruthy();
+    expect(screen.queryByTestId("lark-cli-manual-command-fallback")).toBeNull();
   });
 });
 
@@ -193,5 +245,32 @@ describe("MachineLarkCLIRow", () => {
     expect(screen.getByText(/ensure-lark-cli/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /retry auto-install/i }));
     expect(api.ensureRuntimeCLITool).toHaveBeenCalledWith("rt-1", "lark-cli");
+  });
+
+  it("only claims SHA256 verification when freshly downloaded from a release source", () => {
+    const { rerender } = wrap(
+      <MachineLarkCLIRow
+        runtimeId="rt-1"
+        machineName="prod-sh-01"
+        isOnline
+        tool={{ status: "ready", version: "v1.0.101", source: "managed" }}
+      />,
+    );
+    expect(screen.getByText("Managed in ~/.multica/bin")).toBeTruthy();
+    expect(screen.queryByText(/SHA256 verified/i)).toBeNull();
+
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <NavigationProvider value={nav}>
+          <MachineLarkCLIRow
+            runtimeId="rt-1"
+            machineName="prod-sh-01"
+            isOnline
+            tool={{ status: "ready", version: "v1.0.101", source: "managed", step: "npmmirror" }}
+          />
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(/SHA256 verified/i)).toBeTruthy();
   });
 });

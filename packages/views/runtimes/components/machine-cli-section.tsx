@@ -1,4 +1,4 @@
-import { CLI_TOOL_LARK_CLI, getRuntimeCLIToolStatus } from "@multica/core/runtimes";
+import { CLI_TOOL_LARK_CLI, resolveRuntimeCLIToolStatus } from "@multica/core/runtimes";
 import type { AgentRuntime } from "@multica/core/types";
 import { MachineLarkCLIRow } from "../../apps/components/lark-cli-readiness";
 import type { RuntimeMachine } from "./runtime-machines";
@@ -73,7 +73,7 @@ export function MachineCliSection({
 
   const larkCLITool =
     machine.runtimes
-      .map((rt) => getRuntimeCLIToolStatus(rt.metadata, CLI_TOOL_LARK_CLI))
+      .map((rt) => resolveRuntimeCLIToolStatus(rt.metadata, CLI_TOOL_LARK_CLI))
       .find((st) => st !== null && st.status !== "not_installed") ?? null;
 
   return (

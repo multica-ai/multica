@@ -530,8 +530,9 @@ type Daemon struct {
 	client     *Client
 	repoCache  repoCacheBackend
 	skillCache *SkillBundleCache
-	warmPool   *agent.WarmSessionPool
-	logger     *slog.Logger
+	warmPool         *agent.WarmSessionPool
+	larkCLIInstaller *larkCLIInstaller
+	logger           *slog.Logger
 
 	// gitCALastErr is the last applyGitCACerts failure, so a persistent one
 	// (e.g. on Windows) is logged once rather than on every repo refresh.
@@ -9136,6 +9137,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	larkSidecar, larkSidecarErr := startTaskLarkSidecar(
 		ctx, task.ID, task.ConnectedApps, task.AppsGatewayToken, d.cfg.ServerBaseURL, nil, taskLog,
 		larkSidecarOptions{
+			Installer: d.larkInstaller(),
 			OnProgress: func(st protocol.CLIToolStatus) {
 				d.reportLarkCLIStatus(ctx, task.RuntimeID, st)
 			},

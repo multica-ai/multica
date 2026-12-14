@@ -2360,7 +2360,7 @@
       "preparing": "Preparando lark-cli...",
       "downloading_mirror": "Baixando lark-cli ({{mirror}})...",
       "verifying": "Verificando SHA256...",
-      "offline_queued": "Offline · instala ao ficar online",
+      "offline_queued": "Offline · instala na primeira execução",
       "install_failed": "Falha ao instalar lark-cli",
       "retry": "Tentar novamente",
       "retry_all": "Tentar todos",
@@ -2375,13 +2375,15 @@
       "agent_failed_hint": "{{machine}} não conseguiu instalar o lark-cli automaticamente. Tente novamente ou instale manualmente.",
       "ready": "Pronto",
       "download_restricted": "Falha no download",
-      "source_managed": "Gerenciado em ~/.multica/bin · SHA256 verificado",
+      "source_managed": "Gerenciado em ~/.multica/bin",
+      "source_managed_verified": "Gerenciado em ~/.multica/bin · SHA256 verificado",
       "source_host": "Usando lark-cli oficial no PATH",
       "source_explicit": "Usando MULTICA_LARK_CLI_PATH",
       "mirror_hint": "Defina MULTICA_LARK_CLI_DOWNLOAD_BASE_URL ou execute no host:",
       "toast_retry_sent": "Instalação do lark-cli solicitada em {{machine}}",
       "toast_retry_failed": "Não foi possível iniciar a instalação do lark-cli.",
-      "toast_copied": "Comando manual copiado."
+      "toast_copied": "Comando manual copiado.",
+      "toast_copy_failed": "Área de transferência indisponível. Copie o comando abaixo manualmente."
     }
   },
   "voice_input": {

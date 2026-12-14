@@ -74,7 +74,9 @@ type larkSidecarOptions struct {
 
 type larkSidecarBroker struct {
 	server           *http.Server
+	handler          *larkSidecarHandler
 	listener         net.Listener
+	cancel           context.CancelFunc
 	proxyKey         string
 	placeholderToken string
 	caCertPath       string
@@ -90,9 +92,13 @@ func (b *larkSidecarBroker) Close() {
 		return
 	}
 	b.once.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = b.server.Shutdown(ctx)
+		if b.cancel != nil {
+			b.cancel()
+		}
+		if b.handler != nil {
+			b.handler.closeActiveTunnels()
+		}
+		_ = b.server.Close()
 		_ = b.listener.Close()
 		if b.caCertPath != "" {
 			_ = os.Remove(b.caCertPath)
@@ -245,8 +251,10 @@ func startTaskLarkSidecar(
 		logger.Warn("lark-cli unavailable after on-demand ensure; agent will surface diagnostic hint", "task_id", taskID, "error", ensureErr)
 	}
 
+	brokerCtx, brokerCancel := context.WithCancel(lifetimeCtx)
 	brand := connectedapps.NormalizeLarkBrand(larkApp.CLIBrand)
 	handler := &larkSidecarHandler{
+		ctx:              brokerCtx,
 		taskID:           taskID,
 		key:              []byte(proxyKey),
 		placeholderToken: placeholderToken,
@@ -256,11 +264,19 @@ func startTaskLarkSidecar(
 		client:           httpClient,
 		logger:           logger,
 		now:              time.Now,
+		activeConns:      make(map[net.Conn]struct{}),
+		activeInner:      make(map[*http.Server]struct{}),
 	}
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return brokerCtx },
+	}
 	broker := &larkSidecarBroker{
 		server:           server,
+		handler:          handler,
 		listener:         listener,
+		cancel:           brokerCancel,
 		proxyKey:         proxyKey,
 		placeholderToken: placeholderToken,
 		caCertPath:       caCertPath,
@@ -350,6 +366,7 @@ func randomCertSerial() (*big.Int, error) {
 }
 
 type larkSidecarHandler struct {
+	ctx              context.Context
 	taskID           string
 	key              []byte
 	placeholderToken string
@@ -359,9 +376,84 @@ type larkSidecarHandler struct {
 	client           *http.Client
 	logger           *slog.Logger
 	now              func() time.Time
+
+	activeMu    sync.Mutex
+	closed      bool
+	activeConns map[net.Conn]struct{}
+	activeInner map[*http.Server]struct{}
+}
+
+func (h *larkSidecarHandler) lifetimeContext() context.Context {
+	if h.ctx != nil {
+		return h.ctx
+	}
+	return context.Background()
+}
+
+func (h *larkSidecarHandler) trackConn(c net.Conn) bool {
+	h.activeMu.Lock()
+	defer h.activeMu.Unlock()
+	if h.closed || h.lifetimeContext().Err() != nil {
+		return false
+	}
+	if h.activeConns == nil {
+		h.activeConns = make(map[net.Conn]struct{})
+	}
+	h.activeConns[c] = struct{}{}
+	return true
+}
+
+func (h *larkSidecarHandler) untrackConn(c net.Conn) {
+	h.activeMu.Lock()
+	delete(h.activeConns, c)
+	h.activeMu.Unlock()
+}
+
+func (h *larkSidecarHandler) trackInnerServer(s *http.Server) bool {
+	h.activeMu.Lock()
+	defer h.activeMu.Unlock()
+	if h.closed || h.lifetimeContext().Err() != nil {
+		return false
+	}
+	if h.activeInner == nil {
+		h.activeInner = make(map[*http.Server]struct{})
+	}
+	h.activeInner[s] = struct{}{}
+	return true
+}
+
+func (h *larkSidecarHandler) untrackInnerServer(s *http.Server) {
+	h.activeMu.Lock()
+	delete(h.activeInner, s)
+	h.activeMu.Unlock()
+}
+
+func (h *larkSidecarHandler) closeActiveTunnels() {
+	h.activeMu.Lock()
+	h.closed = true
+	conns := make([]net.Conn, 0, len(h.activeConns))
+	for c := range h.activeConns {
+		conns = append(conns, c)
+	}
+	servers := make([]*http.Server, 0, len(h.activeInner))
+	for s := range h.activeInner {
+		servers = append(servers, s)
+	}
+	h.activeMu.Unlock()
+
+	for _, s := range servers {
+		_ = s.Close()
+	}
+	for _, c := range conns {
+		_ = c.Close()
+	}
 }
 
 func (h *larkSidecarHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.lifetimeContext().Err() != nil {
+		http.Error(w, "sidecar closed", http.StatusServiceUnavailable)
+		return
+	}
 	if r.Method == http.MethodConnect {
 		h.serveConnect(w, r)
 		return
@@ -389,12 +481,19 @@ func (h *larkSidecarHandler) serveConnect(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return
 	}
-	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+	if !h.trackConn(rawConn) {
 		_ = rawConn.Close()
 		return
 	}
-	if err := rw.Flush(); err != nil {
+	defer func() {
+		h.untrackConn(rawConn)
 		_ = rawConn.Close()
+	}()
+
+	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		return
+	}
+	if err := rw.Flush(); err != nil {
 		return
 	}
 
@@ -402,22 +501,37 @@ func (h *larkSidecarHandler) serveConnect(w http.ResponseWriter, r *http.Request
 		Certificates: []tls.Certificate{h.leafCert},
 		MinVersion:   tls.VersionTLS12,
 	})
-	if err := tlsConn.HandshakeContext(r.Context()); err != nil {
+	handshakeCtx, handshakeCancel := context.WithTimeout(h.lifetimeContext(), 10*time.Second)
+	err = tlsConn.HandshakeContext(handshakeCtx)
+	handshakeCancel()
+	if err != nil {
 		_ = tlsConn.Close()
 		return
 	}
+	defer func() { _ = tlsConn.Close() }()
 
 	innerSrv := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return h.lifetimeContext() },
 		Handler: http.HandlerFunc(func(iw http.ResponseWriter, ir *http.Request) {
 			h.serveDecryptedProxyRequest(iw, ir, targetHost)
 		}),
 	}
+	if !h.trackInnerServer(innerSrv) {
+		return
+	}
+	defer func() {
+		h.untrackInnerServer(innerSrv)
+		_ = innerSrv.Close()
+	}()
 	_ = innerSrv.Serve(newSingleConnListener(tlsConn))
-	_ = tlsConn.Close()
 }
 
 func (h *larkSidecarHandler) serveDecryptedProxyRequest(w http.ResponseWriter, r *http.Request, targetHost string) {
+	if h.lifetimeContext().Err() != nil {
+		http.Error(w, "sidecar closed", http.StatusServiceUnavailable)
+		return
+	}
 	identity, authHeader, ok := h.verifyPlaceholderAuth(r)
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -501,7 +615,16 @@ func (h *larkSidecarHandler) forwardToMulticaProxy(
 	targetHost, identity, authHeader string,
 	body []byte,
 ) {
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, h.proxyURL, bytes.NewReader(body))
+	if h.lifetimeContext().Err() != nil {
+		http.Error(w, "sidecar closed", http.StatusServiceUnavailable)
+		return
+	}
+	fwdCtx, fwdCancel := context.WithCancel(r.Context())
+	defer fwdCancel()
+	stopWatch := context.AfterFunc(h.lifetimeContext(), fwdCancel)
+	defer stopWatch()
+
+	req, err := http.NewRequestWithContext(fwdCtx, http.MethodPost, h.proxyURL, bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, "failed to construct proxy request", http.StatusInternalServerError)
 		return

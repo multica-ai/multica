@@ -2360,7 +2360,7 @@
       "preparing": "Préparation de lark-cli...",
       "downloading_mirror": "Téléchargement de lark-cli ({{mirror}})...",
       "verifying": "Vérification SHA256...",
-      "offline_queued": "Hors ligne · installation dès la reconnexion",
+      "offline_queued": "Hors ligne · installé lors de la première exécution",
       "install_failed": "Échec d'installation de lark-cli",
       "retry": "Réessayer",
       "retry_all": "Tout réessayer",
@@ -2375,13 +2375,15 @@
       "agent_failed_hint": "{{machine}} n'a pas pu installer lark-cli automatiquement. Réessayez ou installez-le manuellement.",
       "ready": "Prêt",
       "download_restricted": "Échec du téléchargement",
-      "source_managed": "Géré dans ~/.multica/bin · SHA256 vérifié",
+      "source_managed": "Géré dans ~/.multica/bin",
+      "source_managed_verified": "Géré dans ~/.multica/bin · SHA256 vérifié",
       "source_host": "Utilise lark-cli officiel présent dans PATH",
       "source_explicit": "Utilise MULTICA_LARK_CLI_PATH",
       "mirror_hint": "Définissez MULTICA_LARK_CLI_DOWNLOAD_BASE_URL ou exécutez sur l'hôte :",
       "toast_retry_sent": "Installation de lark-cli demandée sur {{machine}}",
       "toast_retry_failed": "Impossible de lancer l'installation de lark-cli.",
-      "toast_copied": "Commande d'installation copiée."
+      "toast_copied": "Commande d'installation copiée.",
+      "toast_copy_failed": "Presse-papiers indisponible. Copiez la commande ci-dessous manuellement."
     }
   },
   "voice_input": {

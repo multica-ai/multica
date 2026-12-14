@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -137,8 +139,97 @@ type larkCLIInstaller struct {
 
 type larkCLIInflight struct {
 	done chan struct{}
-	res  larkCLIResolution
-	err  error
+
+	mu               sync.Mutex
+	waiters          []*larkCLIWaiter
+	lastStatus       *protocol.CLIToolStatus
+	finalStatus      *protocol.CLIToolStatus
+	res              larkCLIResolution
+	err              error
+	canceledByLeader bool
+}
+
+type larkCLIWaiter struct {
+	cb func(protocol.CLIToolStatus)
+}
+
+func (c *larkCLIInflight) addWaiter(cb func(protocol.CLIToolStatus)) {
+	if cb == nil {
+		return
+	}
+	c.mu.Lock()
+	var replay *protocol.CLIToolStatus
+	if c.finalStatus != nil {
+		cp := *c.finalStatus
+		replay = &cp
+	} else {
+		c.waiters = append(c.waiters, &larkCLIWaiter{cb: cb})
+		if c.lastStatus != nil {
+			cp := *c.lastStatus
+			replay = &cp
+		}
+	}
+	c.mu.Unlock()
+	if replay != nil {
+		cb(*replay)
+	}
+}
+
+func (c *larkCLIInflight) emit(st protocol.CLIToolStatus) {
+	c.mu.Lock()
+	cp := st
+	c.lastStatus = &cp
+	isTerminal := st.Status == protocol.CLIToolStatusReady || st.Status == protocol.CLIToolStatusFailed
+	if isTerminal {
+		term := st
+		c.finalStatus = &term
+	}
+	targets := make([]func(protocol.CLIToolStatus), 0, len(c.waiters))
+	for _, w := range c.waiters {
+		targets = append(targets, w.cb)
+	}
+	c.mu.Unlock()
+	for _, cb := range targets {
+		cb(st)
+	}
+}
+
+type larkHTTPStatusError struct {
+	StatusCode int
+}
+
+func (e *larkHTTPStatusError) Error() string {
+	return fmt.Sprintf("HTTP %d", e.StatusCode)
+}
+
+func classifyLarkCLIDownloadError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var statusErr *larkHTTPStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.Error()
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "request timed out"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "request timed out"
+	}
+	var unknownAuthErr x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var certInvalidErr x509.CertificateInvalidError
+	if errors.As(err, &unknownAuthErr) || errors.As(err, &hostErr) || errors.As(err, &certInvalidErr) {
+		return "TLS verification failed"
+	}
+	if strings.Contains(err.Error(), "exceeds") && strings.Contains(err.Error(), "limit") {
+		return "archive exceeds size limit"
+	}
+	return "connection failed"
 }
 
 var defaultLarkCLIInstaller = newDefaultLarkCLIInstaller()
@@ -187,23 +278,34 @@ func probeLarkCLIVersion(ctx context.Context, path string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// ResolveExisting inspects already-present lark-cli candidates without
-// performing any network I/O. Outdated host binaries (< min_version) are
-// skipped so on-demand install can place a compatible official build into
-// ~/.multica/bin/lark-cli.
-func (ins *larkCLIInstaller) ResolveExisting(ctx context.Context) (larkCLIResolution, bool) {
+// resolveExistingChecked inspects already-present lark-cli candidates without
+// performing any network I/O. Every candidate — including explicit
+// MULTICA_LARK_CLI_PATH — is probed with `--version` and checked against
+// manifest.MinVersion (v1.0.46+, where upstream introduced Proxy-Plugin mode).
+// If MULTICA_LARK_CLI_PATH is set but invalid or incompatible, a non-nil error
+// is returned so callers report an explicit failure instead of falsely marking
+// ready or silently falling back to an incompatible PATH binary.
+func (ins *larkCLIInstaller) resolveExistingChecked(ctx context.Context) (larkCLIResolution, bool, error) {
 	binName := larkCLIBinaryNameForOS(ins.goos)
 	minVer := ins.manifest.MinVersion
 
 	if explicit := strings.TrimSpace(ins.getenv("MULTICA_LARK_CLI_PATH")); explicit != "" {
-		if info, err := os.Stat(explicit); err == nil && !info.IsDir() {
-			ver, _ := ins.probeBinary(ctx, explicit)
-			return larkCLIResolution{
-				Path:    explicit,
-				Version: ver,
-				Source:  protocol.CLIToolSourceExplicitEnv,
-			}, true
+		info, err := os.Stat(explicit)
+		if err != nil || info.IsDir() {
+			return larkCLIResolution{}, false, errors.New("MULTICA_LARK_CLI_PATH does not point to an executable file")
 		}
+		ver, perr := ins.probeBinary(ctx, explicit)
+		if perr != nil {
+			return larkCLIResolution{}, false, errors.New("MULTICA_LARK_CLI_PATH could not be executed (--version probe failed)")
+		}
+		if minVer != "" && !larkSemverAtLeast(ver, minVer) {
+			return larkCLIResolution{}, false, fmt.Errorf("MULTICA_LARK_CLI_PATH version %s is incompatible (requires >= v%s)", ver, strings.TrimPrefix(minVer, "v"))
+		}
+		return larkCLIResolution{
+			Path:    explicit,
+			Version: ver,
+			Source:  protocol.CLIToolSourceExplicitEnv,
+		}, true, nil
 	}
 
 	if dir, err := ins.cacheDir(); err == nil && dir != "" {
@@ -214,7 +316,7 @@ func (ins *larkCLIInstaller) ResolveExisting(ctx context.Context) (larkCLIResolu
 					Path:    cached,
 					Version: ver,
 					Source:  protocol.CLIToolSourceManaged,
-				}, true
+				}, true, nil
 			}
 		}
 	}
@@ -227,7 +329,7 @@ func (ins *larkCLIInstaller) ResolveExisting(ctx context.Context) (larkCLIResolu
 					Path:    sibling,
 					Version: ver,
 					Source:  protocol.CLIToolSourceManaged,
-				}, true
+				}, true, nil
 			}
 		}
 	}
@@ -239,18 +341,35 @@ func (ins *larkCLIInstaller) ResolveExisting(ctx context.Context) (larkCLIResolu
 					Path:    p,
 					Version: ver,
 					Source:  protocol.CLIToolSourceHostPath,
-				}, true
+				}, true, nil
 			}
 		}
 	}
 
-	return larkCLIResolution{}, false
+	return larkCLIResolution{}, false, nil
+}
+
+// ResolveExisting inspects already-present lark-cli candidates without
+// performing any network I/O. Outdated or non-executable candidates are skipped
+// so on-demand install can place a compatible official build into
+// ~/.multica/bin/lark-cli.
+func (ins *larkCLIInstaller) ResolveExisting(ctx context.Context) (larkCLIResolution, bool) {
+	res, ok, _ := ins.resolveExistingChecked(ctx)
+	return res, ok
 }
 
 // InspectStatus returns a point-in-time CLIToolStatus without triggering a download.
 func (ins *larkCLIInstaller) InspectStatus(ctx context.Context) protocol.CLIToolStatus {
 	ts := ins.now().UTC().Format(time.RFC3339)
-	if res, ok := ins.ResolveExisting(ctx); ok {
+	res, ok, explicitErr := ins.resolveExistingChecked(ctx)
+	if explicitErr != nil {
+		return protocol.CLIToolStatus{
+			Status:    protocol.CLIToolStatusFailed,
+			Error:     explicitErr.Error(),
+			UpdatedAt: ts,
+		}
+	}
+	if ok {
 		return protocol.CLIToolStatus{
 			Status:    protocol.CLIToolStatusReady,
 			Version:   res.Version,
@@ -266,52 +385,72 @@ func (ins *larkCLIInstaller) InspectStatus(ctx context.Context) protocol.CLITool
 
 // Ensure resolves an existing compatible lark-cli or downloads and verifies the
 // pinned official release into ~/.multica/bin/lark-cli. Concurrent callers share
-// one in-flight download.
+// one in-flight download and each waiter receives live progress and the final
+// terminal status so multi-workspace runtimes never stall.
 func (ins *larkCLIInstaller) Ensure(
 	ctx context.Context,
 	onProgress func(protocol.CLIToolStatus),
 	logger *slog.Logger,
 ) (larkCLIResolution, error) {
-	if res, ok := ins.ResolveExisting(ctx); ok {
-		if onProgress != nil {
-			onProgress(protocol.CLIToolStatus{
-				Status:    protocol.CLIToolStatusReady,
-				Version:   res.Version,
-				Source:    res.Source,
-				UpdatedAt: ins.now().UTC().Format(time.RFC3339),
-			})
+	for {
+		res, ok, explicitErr := ins.resolveExistingChecked(ctx)
+		if explicitErr != nil {
+			if onProgress != nil {
+				onProgress(protocol.CLIToolStatus{
+					Status:    protocol.CLIToolStatusFailed,
+					Error:     explicitErr.Error(),
+					UpdatedAt: ins.now().UTC().Format(time.RFC3339),
+				})
+			}
+			return larkCLIResolution{}, explicitErr
 		}
-		return res, nil
-	}
+		if ok {
+			if onProgress != nil {
+				onProgress(protocol.CLIToolStatus{
+					Status:    protocol.CLIToolStatusReady,
+					Version:   res.Version,
+					Source:    res.Source,
+					UpdatedAt: ins.now().UTC().Format(time.RFC3339),
+				})
+			}
+			return res, nil
+		}
 
-	ins.mu.Lock()
-	if ins.inflight != nil {
-		call := ins.inflight
+		ins.mu.Lock()
+		if ins.inflight != nil {
+			call := ins.inflight
+			ins.mu.Unlock()
+			call.addWaiter(onProgress)
+			select {
+			case <-call.done:
+				if call.canceledByLeader && ctx.Err() == nil {
+					continue
+				}
+				return call.res, call.err
+			case <-ctx.Done():
+				return larkCLIResolution{}, ctx.Err()
+			}
+		}
+		call := &larkCLIInflight{done: make(chan struct{})}
+		call.addWaiter(onProgress)
+		ins.inflight = call
 		ins.mu.Unlock()
-		select {
-		case <-call.done:
-			return call.res, call.err
-		case <-ctx.Done():
-			return larkCLIResolution{}, ctx.Err()
-		}
-	}
-	call := &larkCLIInflight{done: make(chan struct{})}
-	ins.inflight = call
-	ins.mu.Unlock()
 
-	defer func() {
+		res, err := ins.downloadAndInstall(ctx, call.emit, logger)
+		call.res = res
+		call.err = err
+		if err != nil && ctx.Err() != nil {
+			call.canceledByLeader = true
+		}
+
 		ins.mu.Lock()
 		if ins.inflight == call {
 			ins.inflight = nil
 		}
 		ins.mu.Unlock()
 		close(call.done)
-	}()
-
-	res, err := ins.downloadAndInstall(ctx, onProgress, logger)
-	call.res = res
-	call.err = err
-	return res, err
+		return res, err
+	}
 }
 
 type larkDownloadCandidate struct {
@@ -370,11 +509,11 @@ func (ins *larkCLIInstaller) downloadAndInstall(
 
 	destDir, err := ins.cacheDir()
 	if err != nil {
-		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: err.Error()})
+		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: "failed to resolve local cache directory (~/.multica/bin)"})
 		return larkCLIResolution{}, err
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: err.Error()})
+		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: "failed to prepare local cache directory (~/.multica/bin); check permissions"})
 		return larkCLIResolution{}, fmt.Errorf("create lark-cli cache dir: %w", err)
 	}
 
@@ -399,7 +538,7 @@ func (ins *larkCLIInstaller) downloadAndInstall(
 			if logger != nil {
 				logger.Warn("lark-cli download source failed; trying next source", "source", cand.step, "url", cand.url, "error", dlErr)
 			}
-			attemptErrors = append(attemptErrors, fmt.Sprintf("%s: %v", cand.step, dlErr))
+			attemptErrors = append(attemptErrors, fmt.Sprintf("%s: %s", cand.step, classifyLarkCLIDownloadError(dlErr)))
 			if ctx.Err() != nil {
 				break
 			}
@@ -417,7 +556,7 @@ func (ins *larkCLIInstaller) downloadAndInstall(
 			if logger != nil {
 				logger.Warn("lark-cli checksum verification failed", "source", cand.step, "error", mismatchErr)
 			}
-			attemptErrors = append(attemptErrors, mismatchErr.Error())
+			attemptErrors = append(attemptErrors, fmt.Sprintf("%s: sha256 mismatch", cand.step))
 			continue
 		}
 		archiveBytes = data
@@ -433,13 +572,16 @@ func (ins *larkCLIInstaller) downloadAndInstall(
 	binName := larkCLIBinaryNameForOS(ins.goos)
 	binBytes, err := extractLarkCLIBinary(art.Archive, archiveBytes, binName)
 	if err != nil {
-		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: err.Error()})
+		if logger != nil {
+			logger.Warn("lark-cli archive extraction failed", "archive", art.Archive, "error", err)
+		}
+		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: "failed to extract official lark-cli archive"})
 		return larkCLIResolution{}, err
 	}
 
 	tmpFile, err := os.CreateTemp(destDir, ".lark-cli-*.tmp")
 	if err != nil {
-		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: err.Error()})
+		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: "failed to write lark-cli into ~/.multica/bin; check permissions"})
 		return larkCLIResolution{}, fmt.Errorf("create temp lark-cli binary: %w", err)
 	}
 	tmpPath := tmpFile.Name()
@@ -451,31 +593,37 @@ func (ins *larkCLIInstaller) downloadAndInstall(
 	}()
 	if _, err := tmpFile.Write(binBytes); err != nil {
 		_ = tmpFile.Close()
-		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: err.Error()})
+		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: "failed to write lark-cli into ~/.multica/bin; check permissions"})
 		return larkCLIResolution{}, fmt.Errorf("write temp lark-cli binary: %w", err)
 	}
 	if err := tmpFile.Close(); err != nil {
-		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: err.Error()})
+		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: "failed to write lark-cli into ~/.multica/bin; check permissions"})
 		return larkCLIResolution{}, fmt.Errorf("close temp lark-cli binary: %w", err)
 	}
 	if ins.goos != "windows" {
 		if err := os.Chmod(tmpPath, 0o755); err != nil {
-			emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: err.Error()})
+			emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: "failed to mark lark-cli executable in ~/.multica/bin"})
 			return larkCLIResolution{}, fmt.Errorf("chmod lark-cli binary: %w", err)
 		}
 	}
 
 	// Verify the extracted executable before promoting it into ~/.multica/bin.
 	probedVer, probeErr := ins.probeBinary(ctx, tmpPath)
-	if probeErr != nil {
-		err := fmt.Errorf("verify downloaded lark-cli binary: %w", probeErr)
-		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: err.Error()})
-		return larkCLIResolution{}, err
+	if probeErr != nil || (ins.manifest.MinVersion != "" && !larkSemverAtLeast(probedVer, ins.manifest.MinVersion)) {
+		if logger != nil {
+			logger.Warn("downloaded lark-cli failed compatibility probe", "version", probedVer, "error", probeErr)
+		}
+		safeMsg := fmt.Sprintf("downloaded lark-cli binary failed compatibility check (requires >= v%s)", strings.TrimPrefix(ins.manifest.MinVersion, "v"))
+		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: safeMsg})
+		if probeErr != nil {
+			return larkCLIResolution{}, fmt.Errorf("verify downloaded lark-cli binary: %w", probeErr)
+		}
+		return larkCLIResolution{}, errors.New(safeMsg)
 	}
 
 	destPath := filepath.Join(destDir, binName)
 	if err := replaceFileAtomic(tmpPath, destPath); err != nil {
-		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: err.Error()})
+		emit(protocol.CLIToolStatus{Status: protocol.CLIToolStatusFailed, Error: "failed to install lark-cli into ~/.multica/bin; check permissions"})
 		return larkCLIResolution{}, fmt.Errorf("install lark-cli binary: %w", err)
 	}
 	cleanupTmp = false
@@ -517,7 +665,7 @@ func (ins *larkCLIInstaller) fetchArchive(ctx context.Context, rawURL string) ([
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &larkHTTPStatusError{StatusCode: resp.StatusCode}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, larkCLIMaxArchiveBytes+1))
 	if err != nil {
@@ -634,9 +782,16 @@ func EnsureLarkCLI(ctx context.Context, onProgress func(protocol.CLIToolStatus),
 	return res.Path, res.Version, nil
 }
 
+func (d *Daemon) larkInstaller() *larkCLIInstaller {
+	if d != nil && d.larkCLIInstaller != nil {
+		return d.larkCLIInstaller
+	}
+	return defaultLarkCLIInstaller
+}
+
 func (d *Daemon) snapshotCLITools(ctx context.Context) map[string]protocol.CLIToolStatus {
 	return map[string]protocol.CLIToolStatus{
-		protocol.CLIToolLarkCLI: defaultLarkCLIInstaller.InspectStatus(ctx),
+		protocol.CLIToolLarkCLI: d.larkInstaller().InspectStatus(ctx),
 	}
 }
 
@@ -666,7 +821,7 @@ func (d *Daemon) ensureLarkCLIAndReport(ctx context.Context, runtimeID string) {
 		lastKey = key
 		d.reportLarkCLIStatus(ctx, runtimeID, st)
 	}
-	if _, err := defaultLarkCLIInstaller.Ensure(ctx, onProgress, d.logger); err != nil && d.logger != nil {
+	if _, err := d.larkInstaller().Ensure(ctx, onProgress, d.logger); err != nil && d.logger != nil {
 		d.logger.Warn("on-demand lark-cli ensure failed", "runtime_id", runtimeID, "error", err)
 	}
 }

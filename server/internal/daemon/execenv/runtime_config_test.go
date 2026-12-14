@@ -916,13 +916,16 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 	}})
 	for _, want := range []string{
 		"- Feishu / Lark (`feishu`) via CLI `lark-cli` — account of the person who triggered this run, can write",
-		"\"${LARK_CLI_PATH:-lark-cli}\" skills list",
+		"\"$LARK_CLI_PATH\" skills list",
 		"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.",
 		"apps_request_connection",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("missing %q in\n%s", want, block)
 		}
+	}
+	if strings.Contains(block, "${LARK_CLI_PATH:-lark-cli}") {
+		t.Errorf("must not fall back to unverified PATH lark-cli:\n%s", block)
 	}
 	if strings.Contains(block, "was not detected and could not be downloaded") {
 		t.Errorf("unexpected missing-binary note when binary is present:\n%s", block)
@@ -938,6 +941,12 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 	}})
 	if !strings.Contains(missingBlock, "multica daemon ensure-lark-cli") || !strings.Contains(missingBlock, "MULTICA_LARK_CLI_PATH") {
 		t.Errorf("missing binary guidance absent:\n%s", missingBlock)
+	}
+	if !strings.Contains(missingBlock, "Do NOT invoke an unverified `lark-cli` from `PATH`") {
+		t.Errorf("missing binary guidance must forbid unverified PATH fallback:\n%s", missingBlock)
+	}
+	if strings.Contains(missingBlock, "\"$LARK_CLI_PATH\" skills list") {
+		t.Errorf("missing binary block must not instruct invoking $LARK_CLI_PATH:\n%s", missingBlock)
 	}
 }
 

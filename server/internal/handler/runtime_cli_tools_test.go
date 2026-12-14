@@ -8,7 +8,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -56,6 +58,52 @@ func TestSanitizeCLIToolsMap(t *testing.T) {
 	if st.UpdatedAt == "" {
 		t.Fatal("expected UpdatedAt to be populated")
 	}
+
+	// Defense-in-depth redaction of URLs and local filesystem paths.
+	redacted := sanitizeCLIToolsMap(map[string]protocol.CLIToolStatus{
+		protocol.CLIToolLarkCLI: {
+			Status: protocol.CLIToolStatusFailed,
+			Error:  `Get "https://user:pass@mirror.internal:8443/lark-cli": open /Users/alice/.multica/bin/lark-cli failed`,
+		},
+	})
+	errStr := redacted[protocol.CLIToolLarkCLI].Error
+	for _, forbidden := range []string{"user:pass", "mirror.internal", "/Users/alice"} {
+		if strings.Contains(errStr, forbidden) {
+			t.Fatalf("sanitized error leaked %q: %q", forbidden, errStr)
+		}
+	}
+}
+
+func TestNormalizeRuntimeCLIToolsMetadata(t *testing.T) {
+	now := time.Now().UTC()
+	freshQueued := map[string]any{
+		"cli_tools": map[string]any{
+			protocol.CLIToolLarkCLI: map[string]any{
+				"status":     protocol.CLIToolStatusDownloading,
+				"step":       cliToolStepQueued,
+				"updated_at": now.Add(-10 * time.Second).Format(time.RFC3339),
+			},
+		},
+	}
+	normalizeRuntimeCLIToolsMetadata(freshQueued, now)
+	if got := freshQueued["cli_tools"].(map[string]any)[protocol.CLIToolLarkCLI].(map[string]any)["status"]; got != protocol.CLIToolStatusDownloading {
+		t.Fatalf("fresh queued status = %v, want downloading", got)
+	}
+
+	staleQueued := map[string]any{
+		"cli_tools": map[string]any{
+			protocol.CLIToolLarkCLI: map[string]any{
+				"status":     protocol.CLIToolStatusDownloading,
+				"step":       cliToolStepQueued,
+				"updated_at": now.Add(-45 * time.Second).Format(time.RFC3339),
+			},
+		},
+	}
+	normalizeRuntimeCLIToolsMetadata(staleQueued, now)
+	entry := staleQueued["cli_tools"].(map[string]any)[protocol.CLIToolLarkCLI].(map[string]any)
+	if entry["status"] != protocol.CLIToolStatusFailed || entry["error"] != cliToolTimedOutError {
+		t.Fatalf("stale queued entry = %+v, want failed timeout", entry)
+	}
 }
 
 func TestRuntimeCLIToolReady(t *testing.T) {
@@ -90,27 +138,40 @@ func TestEnsureRuntimeCLIToolRequiresRuntimeManager(t *testing.T) {
 	}
 
 	tests := []struct {
-		name       string
-		actor      string
-		publicRT   bool
-		wantStatus int
-		wantNudge  bool
+		name           string
+		actor          string
+		publicRT       bool
+		sharedWith     bool
+		withCapability bool
+		wantStatus     int
+		wantNudge      bool
 	}{
-		{name: "runtime owner", actor: "runtime_owner", wantStatus: http.StatusAccepted, wantNudge: true},
-		{name: "workspace admin on another private runtime", actor: "workspace_admin", wantStatus: http.StatusNotFound, wantNudge: false},
-		{name: "plain member on public runtime", actor: "plain_member", publicRT: true, wantStatus: http.StatusForbidden, wantNudge: false},
-		{name: "workspace admin on public runtime", actor: "workspace_admin", publicRT: true, wantStatus: http.StatusAccepted, wantNudge: true},
+		{name: "runtime owner with capability", actor: "runtime_owner", withCapability: true, wantStatus: http.StatusAccepted, wantNudge: true},
+		{name: "legacy daemon without auto-install capability", actor: "runtime_owner", withCapability: false, wantStatus: http.StatusConflict, wantNudge: false},
+		{name: "workspace admin on another private runtime", actor: "workspace_admin", withCapability: true, wantStatus: http.StatusNotFound, wantNudge: false},
+		{name: "workspace admin on shared private runtime", actor: "workspace_admin", sharedWith: true, withCapability: true, wantStatus: http.StatusForbidden, wantNudge: false},
+		{name: "plain member on public runtime", actor: "plain_member", publicRT: true, withCapability: true, wantStatus: http.StatusForbidden, wantNudge: false},
+		{name: "workspace admin on public runtime", actor: "workspace_admin", publicRT: true, withCapability: true, wantStatus: http.StatusAccepted, wantNudge: true},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			runtimeID, runtimeOwnerID, plainMemberID := runtimeVisibilityFixture(t)
-			if _, err := testPool.Exec(context.Background(), `UPDATE agent_runtime SET runtime_mode = 'local', status = 'online' WHERE id = $1`, runtimeID); err != nil {
+			metaJSON := `{}`
+			if tc.withCapability {
+				metaJSON = `{"capabilities":["` + protocol.DaemonCapabilityLarkCLIAutoInstallV1 + `"]}`
+			}
+			if _, err := testPool.Exec(context.Background(), `UPDATE agent_runtime SET runtime_mode = 'local', status = 'online', metadata = $2::jsonb WHERE id = $1`, runtimeID, metaJSON); err != nil {
 				t.Fatalf("set runtime local online: %v", err)
 			}
 			if tc.publicRT {
 				if _, err := testPool.Exec(context.Background(), `UPDATE agent_runtime SET visibility = 'public' WHERE id = $1`, runtimeID); err != nil {
 					t.Fatalf("set runtime public: %v", err)
+				}
+			}
+			if tc.sharedWith {
+				if _, err := testPool.Exec(context.Background(), `UPDATE agent_runtime SET shared_with = ARRAY[$2::uuid] WHERE id = $1`, runtimeID, plainMemberID); err != nil {
+					t.Fatalf("share private runtime with admin: %v", err)
 				}
 			}
 			actorID := runtimeOwnerID
@@ -163,6 +224,14 @@ func TestReportDaemonCLIToolsPersistsMetadata(t *testing.T) {
 	}
 	runtimeID, runtimeOwnerID, _ := runtimeVisibilityFixture(t)
 
+	var evMu sync.Mutex
+	var published []events.Event
+	testHandler.Bus.Subscribe(protocol.EventDaemonRegister, func(ev events.Event) {
+		evMu.Lock()
+		published = append(published, ev)
+		evMu.Unlock()
+	})
+
 	w := httptest.NewRecorder()
 	req := withURLParam(
 		newRequestAs(runtimeOwnerID, http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/cli-tools", map[string]any{
@@ -180,6 +249,17 @@ func TestReportDaemonCLIToolsPersistsMetadata(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body=%s)", w.Code, w.Body.String())
 	}
+
+	evMu.Lock()
+	for _, ev := range published {
+		if m, ok := ev.Payload.(map[string]any); ok {
+			if _, leaked := m["runtime_id"]; leaked {
+				evMu.Unlock()
+				t.Fatalf("workspace-wide EventDaemonRegister must not leak private runtime_id: %+v", m)
+			}
+		}
+	}
+	evMu.Unlock()
 
 	var rawMeta []byte
 	if err := testPool.QueryRow(context.Background(), `SELECT metadata FROM agent_runtime WHERE id = $1`, runtimeID).Scan(&rawMeta); err != nil {

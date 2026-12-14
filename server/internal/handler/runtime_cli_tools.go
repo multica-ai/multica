@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +20,33 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-const maxCLIToolErrorLen = 300
+const (
+	maxCLIToolErrorLen          = 300
+	cliToolStepQueued           = "queued"
+	cliToolQueuedAckTimeout     = 30 * time.Second
+	cliToolActiveInstallTimeout = 3 * time.Minute
+	cliToolTimedOutError        = "install request timed out waiting for daemon; retry or run the manual command"
+)
+
+var (
+	cliToolURLRe         = regexp.MustCompile(`https?://[^\s)"',;]+`)
+	cliToolUnixPathRe    = regexp.MustCompile(`(?m)(^|[\s("':=])/(?:Users|home|root|var|tmp|opt|etc|usr|private|Library|Applications|mnt|srv)[^\s)"',;]*`)
+	cliToolWindowsPathRe = regexp.MustCompile(`(?i)\b[A-Z]:\\[^\s)"',;]+`)
+)
+
+func sanitizeCLIToolErrorText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = cliToolURLRe.ReplaceAllString(s, "[redacted-url]")
+	s = cliToolUnixPathRe.ReplaceAllString(s, "${1}[redacted-path]")
+	s = cliToolWindowsPathRe.ReplaceAllString(s, "[redacted-path]")
+	if len(s) > maxCLIToolErrorLen {
+		s = s[:maxCLIToolErrorLen]
+	}
+	return s
+}
 
 func isAllowedCLIToolName(name string) bool {
 	return name == protocol.CLIToolLarkCLI
@@ -53,7 +81,7 @@ func sanitizeCLIToolsMap(in map[string]protocol.CLIToolStatus) map[string]protoc
 			Version:   strings.TrimSpace(st.Version),
 			Source:    strings.TrimSpace(st.Source),
 			Step:      strings.TrimSpace(st.Step),
-			Error:     strings.TrimSpace(st.Error),
+			Error:     sanitizeCLIToolErrorText(st.Error),
 			UpdatedAt: strings.TrimSpace(st.UpdatedAt),
 		}
 		if len(clean.Version) > 64 {
@@ -64,9 +92,6 @@ func sanitizeCLIToolsMap(in map[string]protocol.CLIToolStatus) map[string]protoc
 		}
 		if len(clean.Step) > 32 {
 			clean.Step = clean.Step[:32]
-		}
-		if len(clean.Error) > maxCLIToolErrorLen {
-			clean.Error = clean.Error[:maxCLIToolErrorLen]
 		}
 		if clean.UpdatedAt == "" {
 			clean.UpdatedAt = now
@@ -91,6 +116,75 @@ func runtimeCLIToolReady(metadata []byte, tool string) bool {
 	}
 	st, ok := m.CLITools[tool]
 	return ok && st.Status == protocol.CLIToolStatusReady
+}
+
+func runtimeSupportsLarkCLIAutoInstall(metadata []byte) bool {
+	if len(metadata) == 0 {
+		return false
+	}
+	var m struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if err := json.Unmarshal(metadata, &m); err != nil {
+		return false
+	}
+	return slices.Contains(m.Capabilities, protocol.DaemonCapabilityLarkCLIAutoInstallV1)
+}
+
+func cliToolProgressTimedOut(status, step, updatedAt string, now time.Time) bool {
+	if status != protocol.CLIToolStatusDownloading && status != protocol.CLIToolStatusVerifying {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339, strings.TrimSpace(updatedAt))
+	if err != nil {
+		return true
+	}
+	timeout := cliToolActiveInstallTimeout
+	if status == protocol.CLIToolStatusDownloading && step == cliToolStepQueued {
+		timeout = cliToolQueuedAckTimeout
+	}
+	return now.Sub(ts) > timeout
+}
+
+// normalizeRuntimeCLIToolsMetadata transitions stale unconfirmed or stalled
+// downloading/verifying states into a retryable failed state when serving
+// runtime metadata to clients, so dropped notifications never trap the UI in an
+// endless spinner.
+func normalizeRuntimeCLIToolsMetadata(metadata any, now time.Time) {
+	metaMap, ok := metadata.(map[string]any)
+	if !ok {
+		return
+	}
+	toolsMap, ok := metaMap["cli_tools"].(map[string]any)
+	if !ok {
+		return
+	}
+	for name, raw := range toolsMap {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		status, _ := entry["status"].(string)
+		step, _ := entry["step"].(string)
+		updatedAt, _ := entry["updated_at"].(string)
+		if cliToolProgressTimedOut(status, step, updatedAt, now) {
+			entry["status"] = protocol.CLIToolStatusFailed
+			entry["error"] = cliToolTimedOutError
+			delete(entry, "step")
+			toolsMap[name] = entry
+		}
+	}
+}
+
+// canManageRuntimeCLITool mirrors the frontend machine management rule:
+// the runtime owner may always manage their own machine, while workspace
+// owners/admins may only manage public runtimes (never another member's
+// private runtime, even if shared with the admin).
+func (h *Handler) canManageRuntimeCLITool(r *http.Request, member db.Member, rt db.AgentRuntime) bool {
+	if rt.OwnerID.Valid && rt.OwnerID == member.UserID && h.requestIsUser(r, rt.OwnerID) {
+		return true
+	}
+	return roleAllowed(member.Role, "owner", "admin") && rt.Visibility == "public"
 }
 
 // ReportDaemonCLITools handles POST /api/daemon/runtimes/{runtimeId}/cli-tools.
@@ -141,10 +235,7 @@ func (h *Handler) ReportDaemonCLITools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.publish(protocol.EventDaemonRegister, uuidToString(rt.WorkspaceID), "system", "", map[string]any{
-		"action":     "cli_tools_updated",
-		"runtime_id": runtimeID,
-	})
+	h.PublishRuntimeRefresh(uuidToString(rt.WorkspaceID), "system", "", "cli_tools_updated")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":    "ok",
 		"cli_tools": clean,
@@ -166,8 +257,8 @@ func (h *Handler) EnsureRuntimeCLITool(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.canEditRuntime(r, member, rt) {
-		writeError(w, http.StatusForbidden, "only runtime owners and workspace admins can install runtime tools")
+	if !h.canManageRuntimeCLITool(r, member, rt) {
+		writeError(w, http.StatusForbidden, "only the runtime owner or a workspace admin on a public runtime can install runtime tools")
 		return
 	}
 	if rt.RuntimeMode != "local" {
@@ -182,9 +273,14 @@ func (h *Handler) EnsureRuntimeCLITool(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": protocol.CLIToolStatusReady})
 		return
 	}
+	if !runtimeSupportsLarkCLIAutoInstall(rt.Metadata) {
+		writeError(w, http.StatusConflict, "daemon version does not support automatic lark-cli installation; upgrade multica daemon or install lark-cli manually")
+		return
+	}
 
-	// Mark downloading immediately so the UI shows responsive feedback even
-	// before the daemon's first progress report arrives.
+	// Mark downloading (step=queued) so the UI reflects the pending request;
+	// if the daemon never acknowledges within cliToolQueuedAckTimeout, read
+	// normalization and the UI automatically surface a retryable timeout.
 	h.markRuntimeCLIToolPending(r.Context(), rt, tool)
 	h.requestDaemonPendingWork(uuidToString(rt.ID), protocol.PendingWorkKindLarkCLIEnsure)
 	writeJSON(w, http.StatusAccepted, map[string]any{"status": "requested"})
@@ -197,6 +293,7 @@ func (h *Handler) markRuntimeCLIToolPending(ctx context.Context, rt db.AgentRunt
 	payload, err := json.Marshal(map[string]protocol.CLIToolStatus{
 		tool: {
 			Status:    protocol.CLIToolStatusDownloading,
+			Step:      cliToolStepQueued,
 			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
 		},
 	})
@@ -216,14 +313,12 @@ func (h *Handler) markRuntimeCLIToolPending(ctx context.Context, rt db.AgentRunt
 			CliTools:    payload,
 		})
 	}
-	h.publish(protocol.EventDaemonRegister, uuidToString(rt.WorkspaceID), "system", "", map[string]any{
-		"action":     "cli_tools_updated",
-		"runtime_id": uuidToString(rt.ID),
-	})
+	h.PublishRuntimeRefresh(uuidToString(rt.WorkspaceID), "system", "", "cli_tools_updated")
 }
 
-// nudgeLarkCLIWarmupForRuntime best-effort nudges an online local runtime to
-// pre-install official lark-cli right when an agent enables Feishu.
+// nudgeLarkCLIWarmupForRuntime best-effort nudges an online local runtime that
+// advertises lark-cli-auto-install-v1 to pre-install official lark-cli right
+// when an agent enables Feishu.
 func (h *Handler) nudgeLarkCLIWarmupForRuntime(ctx context.Context, workspaceID, runtimeID pgtype.UUID) {
 	if h.Queries == nil || !runtimeID.Valid {
 		return
@@ -235,7 +330,7 @@ func (h *Handler) nudgeLarkCLIWarmupForRuntime(ctx context.Context, workspaceID,
 	if err != nil || rt.RuntimeMode != "local" || rt.Status != "online" {
 		return
 	}
-	if runtimeCLIToolReady(rt.Metadata, protocol.CLIToolLarkCLI) {
+	if runtimeCLIToolReady(rt.Metadata, protocol.CLIToolLarkCLI) || !runtimeSupportsLarkCLIAutoInstall(rt.Metadata) {
 		return
 	}
 	h.markRuntimeCLIToolPending(ctx, rt, protocol.CLIToolLarkCLI)
@@ -290,7 +385,7 @@ func (h *Handler) nudgeLarkCLIWarmupForUser(ctx context.Context, workspaceID, us
 		if _, ok := targetRuntimes[rt.ID]; !ok {
 			continue
 		}
-		if rt.RuntimeMode != "local" || rt.Status != "online" || runtimeCLIToolReady(rt.Metadata, protocol.CLIToolLarkCLI) {
+		if rt.RuntimeMode != "local" || rt.Status != "online" || runtimeCLIToolReady(rt.Metadata, protocol.CLIToolLarkCLI) || !runtimeSupportsLarkCLIAutoInstall(rt.Metadata) {
 			continue
 		}
 		if rt.DaemonID.Valid && rt.DaemonID.String != "" {
