@@ -36,6 +36,24 @@ export const repoRoot = resolve(import.meta.dirname, "../..");
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 const LEADING_DOCTYPE_RE = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i;
 
+export const INTERACTIVE_CONTROL_SELECTOR =
+  'button, [role="button"], [role="tab"], [role="menuitem"], input, select, textarea, a[href]';
+
+/**
+ * Counts interactive controls belonging to the prototype stage itself,
+ * excluding MockShell's own top control bar (`[data-mock-bar]`).
+ */
+export async function countStageInteractiveControls(frame) {
+  const stage = frame.locator("[data-mock-stage]");
+  if ((await stage.count()) > 0) {
+    return stage.locator(INTERACTIVE_CONTROL_SELECTOR).count();
+  }
+  const root = frame.locator("#mock-root");
+  const total = await root.locator(INTERACTIVE_CONTROL_SELECTOR).count();
+  const bar = await root.locator("[data-mock-bar]").locator(INTERACTIVE_CONTROL_SELECTOR).count();
+  return Math.max(0, total - bar);
+}
+
 export function parseViewport(raw) {
   if (!raw) return DEFAULT_VIEWPORT;
   const match = /^(\d+)x(\d+)$/i.exec(raw.trim());
@@ -148,9 +166,7 @@ async function mountSandboxedPage(browser, rawHtml, { query, viewport, scale }) 
     errors,
     blockedUrls,
     async countInteractive() {
-      return frameLocator
-        .locator('button, [role="button"], [role="tab"], [role="menuitem"], input, select, textarea, a[href]')
-        .count();
+      return countStageInteractiveControls(frameLocator);
     },
   };
 }
@@ -186,7 +202,9 @@ export async function verifyAndCaptureMock({
     try {
       interactiveCount = await verifyRun.countInteractive();
       if (requireInteractive && interactiveCount === 0) {
-        throw new Error("Interactive check failed: 0 interactive controls found inside sandboxed mockup.");
+        throw new Error(
+          "Interactive check failed: 0 interactive controls found in prototype stage (MockShell control bar excluded).",
+        );
       }
       if (typeof smoke === "function") {
         await smoke(verifyRun.frame, verifyRun.page);

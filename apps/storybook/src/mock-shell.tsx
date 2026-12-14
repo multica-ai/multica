@@ -229,12 +229,12 @@ export function MockShell({
           {!shotMode && (
             <nav
               aria-label={title ?? (isZh ? "原型控制栏" : "Prototype controls")}
-              className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border bg-surface px-3 py-1.5 text-caption"
+              className="flex shrink-0 items-center justify-between gap-3 overflow-x-auto border-b border-border bg-surface px-3 py-1.5 text-caption"
               data-mock-bar=""
             >
-              <div className="flex min-w-0 shrink items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2" data-mock-bar-left="">
                 {title && (
-                  <span className="truncate font-medium text-foreground">
+                  <span className="hidden max-w-48 shrink-0 truncate font-medium text-foreground sm:inline">
                     {title}
                   </span>
                 )}
@@ -281,7 +281,7 @@ export function MockShell({
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5" data-mock-bar-right="">
                 {hint && (
                   <span className="hidden whitespace-nowrap text-caption text-muted-foreground 2xl:inline">
                     {hint}
