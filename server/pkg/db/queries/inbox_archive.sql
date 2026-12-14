@@ -10,8 +10,23 @@
 -- Select narrow group representatives before loading bodies or comment anchors.
 -- notification_types matches exact types, for callers such as the CLI that
 -- filter by one type rather than a type group.
-WITH base AS MATERIALIZED (
+WITH active_issue AS MATERIALIZED (
+    -- Issues that still have an active row, read once and probed as a hash
+    -- below. A correlated NOT EXISTS ran once per archived row, and the planner
+    -- served it from idx_inbox_active_shown, which has no issue_id, so every
+    -- probe walked the recipient's whole active inbox (MUL-11206). DISTINCT
+    -- keeps this on idx_inbox_active_by_issue; dropping NULLs keeps NOT IN
+    -- from ever comparing against one.
+    SELECT DISTINCT active.issue_id
+    FROM inbox_item active
+    WHERE active.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND active.recipient_type = 'member'
+      AND active.recipient_id = sqlc.arg(recipient_id)::uuid
+      AND active.archived = false
+      AND active.issue_id IS NOT NULL
+), base AS MATERIALIZED (
     SELECT i.id, i.issue_id, COALESCE(i.issue_id, i.id) AS group_id, i.created_at, i.read, i.type,
+           NULLIF(i.details->>'comment_id', '') AS comment_id,
            CASE
                WHEN i.type = 'mentioned' THEN 'mention'
                WHEN i.type IN ('new_comment', 'reaction_added') THEN 'comment'
@@ -36,13 +51,15 @@ WITH base AS MATERIALIZED (
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
       AND (sqlc.narg(group_id)::uuid IS NULL OR i.issue_id = sqlc.narg(group_id)::uuid
            OR (i.issue_id IS NULL AND i.id = sqlc.narg(group_id)::uuid))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1 FROM inbox_item active
-          WHERE active.workspace_id = i.workspace_id
-            AND active.recipient_type = i.recipient_type
-            AND active.recipient_id = i.recipient_id
-            AND active.issue_id = i.issue_id AND active.archived = false
-      ))
+      AND (i.issue_id IS NULL OR i.issue_id NOT IN (SELECT issue_id FROM active_issue))
+), anchor AS (
+    -- Each group's newest notification with a comment. base already holds
+    -- every archived row of the selected groups, so this replaces a probe per
+    -- returned row that walked the recipient's archive in created_at order.
+    SELECT DISTINCT ON (group_id) group_id, comment_id
+    FROM base
+    WHERE issue_id IS NOT NULL AND comment_id IS NOT NULL
+    ORDER BY group_id, created_at DESC, id DESC
 ), newest AS (
     SELECT DISTINCT ON (group_id) base.*
     FROM base
@@ -111,22 +128,23 @@ SELECT sqlc.embed(i), selected.issue_status, selected.issue_priority,
 FROM selected
 JOIN inbox_item i ON i.id = selected.id
 LEFT JOIN issue iss ON iss.id = i.issue_id AND iss.workspace_id = i.workspace_id
-LEFT JOIN LATERAL (
-    SELECT a.details->>'comment_id' AS comment_id
-    FROM inbox_item a
-    WHERE i.issue_id IS NOT NULL AND a.issue_id = i.issue_id
-      AND a.workspace_id = i.workspace_id AND a.recipient_type = i.recipient_type
-      AND a.recipient_id = i.recipient_id AND a.archived = true
-      AND NULLIF(a.details->>'comment_id', '') IS NOT NULL
-    ORDER BY a.created_at DESC, a.id DESC LIMIT 1
-) anchor ON true
+LEFT JOIN anchor ON anchor.group_id = i.issue_id
 ORDER BY i.created_at DESC, i.id DESC;
 
 -- name: ArchivedInboxFacets :many
 -- Every count ignores its own dimension, so it says how many rows selecting
 -- that value alone would show. Type and sender counts pick the newest
 -- notification of that value in each group, the row selecting it renders.
-WITH base AS MATERIALIZED (
+WITH active_issue AS MATERIALIZED (
+    -- See ListArchivedInboxPage.
+    SELECT DISTINCT active.issue_id
+    FROM inbox_item active
+    WHERE active.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND active.recipient_type = 'member'
+      AND active.recipient_id = sqlc.arg(recipient_id)::uuid
+      AND active.archived = false
+      AND active.issue_id IS NOT NULL
+), base AS MATERIALIZED (
     SELECT i.id, i.issue_id, COALESCE(i.issue_id, i.id) AS group_id, i.created_at, i.read,
            CASE
                WHEN i.type = 'mentioned' THEN 'mention'
@@ -150,13 +168,7 @@ WITH base AS MATERIALIZED (
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1 FROM inbox_item active
-          WHERE active.workspace_id = i.workspace_id
-            AND active.recipient_type = i.recipient_type
-            AND active.recipient_id = i.recipient_id
-            AND active.issue_id = i.issue_id AND active.archived = false
-      ))
+      AND (i.issue_id IS NULL OR i.issue_id NOT IN (SELECT issue_id FROM active_issue))
 ), notification_match AS MATERIALIZED (
     SELECT base.*,
            (cardinality(sqlc.arg(types)::text[]) = 0
