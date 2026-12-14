@@ -7641,11 +7641,11 @@ type batchWorkspaceGCCheckRequest struct {
 // batchGCCheckItem is one explicit BatchWorkspaceGCCheck result. Chat sessions
 // carry updated_at; autopilot runs and tasks carry completed_at once terminal.
 type batchGCCheckItem struct {
-	ID          string  `json:"id"`
-	Found       bool    `json:"found"`
-	Status      string  `json:"status,omitempty"`
-	UpdatedAt   *string `json:"updated_at,omitempty"`
-	CompletedAt *string `json:"completed_at,omitempty"`
+	ID          string     `json:"id"`
+	Found       bool       `json:"found"`
+	Status      string     `json:"status,omitempty"`
+	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
 // BatchWorkspaceGCCheck answers the chat session, autopilot run, and task
@@ -7698,7 +7698,7 @@ func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		for _, row := range rows {
-			sessions[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, UpdatedAt: timestampToPtr(row.UpdatedAt)}
+			sessions[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, UpdatedAt: gcTimePtr(row.UpdatedAt)}
 		}
 	}
 	runs := make(map[string]batchGCCheckItem, len(runIDs))
@@ -7713,7 +7713,7 @@ func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		for _, row := range rows {
-			runs[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: timestampToPtr(row.CompletedAt)}
+			runs[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: gcTimePtr(row.CompletedAt)}
 		}
 	}
 	tasks := make(map[string]batchGCCheckItem, len(taskIDs))
@@ -7733,7 +7733,7 @@ func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) 
 			if !daemonRuntimeBindingAllowed(r, row.DaemonID, row.OwnerID) {
 				continue
 			}
-			tasks[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: timestampToPtr(row.CompletedAt)}
+			tasks[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: gcTimePtr(row.CompletedAt)}
 		}
 	}
 
@@ -7774,4 +7774,14 @@ func gcBatchItems(requested []string, parsed []pgtype.UUID, found map[string]bat
 		items = append(items, item)
 	}
 	return items
+}
+
+// gcTimePtr keeps the full timestamp precision the single-ID gc-check
+// endpoints and BatchIssueGCCheck return, and omits a NULL timestamp.
+func gcTimePtr(ts pgtype.Timestamptz) *time.Time {
+	if !ts.Valid {
+		return nil
+	}
+	t := ts.Time
+	return &t
 }
