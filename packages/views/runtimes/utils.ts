@@ -876,8 +876,8 @@ export function collectUnmappedModels(rows: readonly Priceable[]): string[] {
   return Array.from(set).toSorted();
 }
 
-// Anything carrying per-model token totals can be priced — RuntimeUsage,
-// RuntimeUsageByAgent, RuntimeUsageByHour all share this shape on purpose
+// Anything carrying per-model token totals can be priced — RuntimeUsage and
+// RuntimeUsageByAgent share this shape on purpose
 // (the back-end keeps the model dimension specifically so the client can
 // run this calculation for any aggregation axis).
 // `provider` is optional so callers with provider-less rows (and existing
