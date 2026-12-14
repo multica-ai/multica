@@ -341,4 +341,15 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
     expect(modalOpen).toHaveBeenCalledTimes(change === "workspace switch" ? 0 : 1);
   });
 
+
+  it.each(["", "different-upload"])("does not silently omit an unreadable attachment response (%s)", async (id) => {
+    const onError = vi.fn();
+    getAttachment.mockResolvedValue({ id, filename: "spec.txt", url: "/uploads/spec", size_bytes: 12 });
+    await act(async () => {
+      openQuickCreateFullForm(item({ details: { ...fullDetails, attachment_ids: ["att-1"] } as unknown as InboxItem["details"] }), onError);
+    });
+    expect(modalOpen).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
 });

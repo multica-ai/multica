@@ -27,10 +27,18 @@ function promptOf(details: InboxDetails): string {
  * A transient failure must not open a draft that silently omits an upload.
  */
 async function loadRecoveryAttachments(ids: string[]): Promise<DraftUpload[]> {
-  const loaded = await Promise.all(ids.map((id) => api.getAttachment(id).catch((error: unknown) => {
-    if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return null;
-    throw error;
-  })));
+  const loaded = await Promise.all(ids.map(async (id) => {
+    try {
+      const attachment = await api.getAttachment(id);
+      // Lenient API parsing can return an empty fallback for malformed data.
+      // That is not proof that the original upload was deleted or hidden.
+      if (attachment.id !== id) throw new Error("Original attachment metadata is unavailable");
+      return attachment;
+    } catch (error: unknown) {
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return null;
+      throw error;
+    }
+  }));
   return loaded
     .filter((a): a is NonNullable<typeof a> => !!a && !!a.id)
     .map(attachmentToDraftUpload);
