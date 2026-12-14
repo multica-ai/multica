@@ -158,7 +158,7 @@ Repository permissions:
 | Metadata | Read-only |
 | Contents | Read and write(**관리형 Bot 신원**에 필수. 읽기 전용 PR 연결과 CI snapshot만 사용할 때는 필요하지 않음) |
 | Pull requests | Read and write(**관리형 Bot 신원**에 필수. PR 연결과 CI snapshot만 사용할 때는 Read-only로 충분) |
-| Issues | 선택 사항. Read and write. **관리형 Bot 신원** 에이전트가 GitHub 이슈에 댓글을 달거나 닫을 수 있게 합니다(부여되지 않은 경우 Multica가 Contents와 Pull requests 권한만으로 자동 폴백합니다) |
+| Issues | 선택 사항. Read and write를 허용하면 **관리형 Bot 신원**을 사용하는 에이전트가 GitHub 이슈에 댓글을 달거나 이슈를 닫을 수 있습니다. 이 권한이 없으면 Multica가 Issues 쓰기 권한을 제외하고 토큰을 다시 요청합니다. |
 | Checks | Read-only. CI 상태 표시에 사용 |
 | Commit statuses | Read-only. legacy status 형식의 CI 집계에 사용 |
 | Actions | 선택 사항. Read-only. 같은 커밋에서 같은 워크플로의 새 실행으로 대체된, 취소된 실행을 CI 상태에서 제외하는 데 사용 |

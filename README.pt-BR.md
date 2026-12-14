@@ -318,9 +318,10 @@ Contribuidores: comece pelo [Guia de Contribuição](https://multica.ai/docs/pt-
 make dev
 ```
 
-O `make dev` detecta automaticamente seu ambiente (checkout principal ou worktree), cria o arquivo
-de variáveis de ambiente, instala as dependências, configura o banco de dados, executa as migrações
-e inicia todos os serviços.
+O `make dev` identifica o checkout principal ou a worktree, cria o arquivo de ambiente e instala
+as dependências quando necessário, prepara o banco de dados, executa as migrações e inicia a API
+e o aplicativo web. Para editar documentos em conjunto em tempo real, use [`make up`](CONTRIBUTING.md#environments),
+que também inicia o serviço de colaboração.
 
 Consulte [CONTRIBUTING.md](CONTRIBUTING.md) para ver o fluxo completo, suporte a worktrees, testes e
 solução de problemas. O cliente iOS fica em [`apps/mobile/`](apps/mobile/) — o

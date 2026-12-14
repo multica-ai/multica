@@ -55,7 +55,7 @@ La première fois qu'un membre écrit au bot, celui-ci lui envoie un lien d'asso
 
 Dans un groupe, le bot ne publie jamais publiquement ce lien, qui donne accès à quiconque le détient. Il demande d'abord à l'expéditeur de démarrer une conversation privée.
 
-Seuls les membres actuels de l'espace de travail peuvent utiliser le bot. L'appartenance est revérifiée à chaque message.
+Seuls les membres actuels de l'espace de travail peuvent utiliser le bot. L'appartenance est revérifiée à chaque message. Si vous n'avez pas l'autorisation d'exécuter l'agent, le bot vous envoie un message privé pour vous inviter à contacter le propriétaire de l'agent, même si vous avez sollicité le bot dans un groupe.
 
 ## Confier du travail à l'agent dans Telegram [#utiliser-le-bot]
 
@@ -119,6 +119,8 @@ Répondre à un message contenant une photo, un fichier, une vidéo, un message 
 Telegram ne permet à un bot de télécharger que des fichiers de 20 Mo au maximum. Lorsqu'un fichier ne peut pas être récupéré (trop volumineux, ou échec du téléchargement), le bot vous le signale et l'agent ne voit qu'un espace réservé.
 
 Les fichiers produits par l'agent sont renvoyés sous forme de messages distincts : les photos jusqu'à 10 Mo s'affichent directement, tout le reste arrive sous forme de fichier, jusqu'à 50 Mo. Si la livraison d'un fichier ne peut pas être confirmée, le bot le signale et le fichier reste joint à la réponse dans Multica.
+
+Dans le texte de la réponse, les images (`![name](url)`) et les fiches de fichiers (`!file[name](url)`) apparaissent sous forme de liens portant le nom de l'image ou du fichier.
 
 Sans stockage objet, le bot répond aux médias en indiquant qu'ils ne sont pas pris en charge, et l'agent est informé qu'il ne peut pas envoyer de fichiers. Les stickers, positions, sondages et autres messages qui ne sont pas des fichiers reçoivent la même réponse dans les conversations privées et lorsqu'ils sont adressés au bot dans un groupe ; dans un groupe, ceux qui ne lui sont pas adressés restent sans réponse.
 
