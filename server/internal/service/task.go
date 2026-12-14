@@ -9133,13 +9133,32 @@ func (s *TaskService) writeQuickCreateOutcomeInbox(ctx context.Context, task db.
 	// from cancellation, but keep a bound so a wedged DB cannot pin us.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), quickCreateNotifyTimeout)
 	defer cancel()
-	details, _ := json.Marshal(map[string]any{
+	detailFields := map[string]any{
 		"task_id":           util.UUIDToString(task.ID),
 		"agent_id":          util.UUIDToString(task.AgentID),
 		"original_prompt":   qc.Prompt,
 		"error":             redact.Text(errMsg),
 		"source_context_id": qc.SourceContextID,
-	})
+	}
+	// Keep the rest of the original request so the inbox recovery actions
+	// ("Submit again", "Open full form") can refill every field instead of
+	// only the prompt and agent (#12639). Absent fields stay absent, so rows
+	// written before this keep their shape.
+	for key, value := range map[string]string{
+		"project_id":      qc.ProjectID,
+		"parent_issue_id": qc.ParentIssueID,
+		"squad_id":        qc.SquadID,
+		"priority":        qc.Priority,
+		"due_date":        qc.DueDate,
+	} {
+		if value != "" {
+			detailFields[key] = value
+		}
+	}
+	if len(qc.AttachmentIDs) > 0 {
+		detailFields["attachment_ids"] = qc.AttachmentIDs
+	}
+	details, _ := json.Marshal(detailFields)
 	noIssueStatus := ""
 	if _, _, err := inbox.Deliver(ctx, s.Queries, s.Bus, inbox.Notification{
 		Params: db.CreateInboxItemParams{
