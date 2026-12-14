@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
@@ -61,10 +62,9 @@ describe("WorkflowEditorPage", () => {
 
     // The new step is selected, and its handoff can be edited right away.
     expect(screen.getByRole("heading", { name: "Deploy" })).toBeTruthy();
-    const agent = screen.getByRole("radio", { name: /Hand to an agent/ });
-    expect((agent as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(agent);
-    fireEvent.click(screen.getByRole("button", { name: "Choose an agent" }));
+    const picker = screen.getByRole("button", { name: "Choose who to hand to" });
+    expect((picker as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(picker);
     fireEvent.click(await screen.findByText("Builder"));
 
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Release" } });
@@ -76,6 +76,8 @@ describe("WorkflowEditorPage", () => {
       new_status: { name: "Deploy" },
       handler: { type: "agent", id: "agent-1" },
       instructions: "",
+      // A new agent step routes by its instructions.
+      route_by_instructions: true,
     });
   });
 
@@ -87,9 +89,11 @@ describe("WorkflowEditorPage", () => {
     // QA is followed by Deploy on the board, so that is where its agent goes
     // next — not Done, the next status that exists before the save.
     fireEvent.click(stepCard("QA"));
-    fireEvent.click(screen.getByRole("radio", { name: /Hand to an agent/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Choose an agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose who to hand to" }));
     fireEvent.click(await screen.findByText("Builder"));
+    expect(stepCard("QA").textContent).toContain("by instructions");
+    await userEvent.click(screen.getByRole("combobox", { name: "Next step" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Set routes" }));
 
     expect(screen.getByRole("combobox", { name: "When done, move to" }).textContent).toContain("Next column (Deploy)");
     expect(stepCard("QA").textContent).toContain("then → Deploy");
@@ -119,6 +123,37 @@ describe("WorkflowEditorPage", () => {
     });
     fireEvent.click(stepCard("In Review"));
     expect(screen.getByRole("combobox", { name: "When done, move to" }).textContent).toContain("Next column (Done)");
+  });
+});
+
+describe("WorkflowEditorPage step references (MUL-11131)", () => {
+  it("marks a reference to a step the draft removes", async () => {
+    const step = (status_key: string) => ({ status_key, handler: { type: "none" as const }, instructions: "" });
+    renderEditor({
+      seed: {
+        id: "wf-1", workspace_id: "ws-1", name: "Delivery", description: "", is_default: false, owner_id: null,
+        project_ids: [], created_at: "", updated_at: "",
+        steps: [
+          step("todo"),
+          step("in_progress"),
+          {
+            status_key: "in_review", handler: { type: "agent", id: "agent-1" }, route_by_instructions: true,
+            instructions: "Send blocking issues back to {{status:in_progress}}.",
+          },
+          step("done"),
+          step("cancelled"),
+        ],
+      },
+    });
+    expect(stepCard("In Review").textContent).toContain("by instructions");
+
+    fireEvent.click(stepCard("In Progress"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove column" }));
+    fireEvent.click(stepCard("In Review"));
+
+    await waitFor(() =>
+      expect(document.querySelector('[data-step-ref="in_progress"]')?.hasAttribute("data-missing")).toBe(true),
+    );
   });
 });
 

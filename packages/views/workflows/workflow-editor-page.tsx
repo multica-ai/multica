@@ -39,6 +39,7 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { statusColumnKeys } from "@multica/core/issues";
 import {
   isFixedWorkflowStatus,
+  routesByInstructions,
   statusAcceptsHandoff,
   useCreateIssueWorkflow,
   useDeleteIssueWorkflow,
@@ -75,6 +76,7 @@ import { useStatusLabel } from "../issues/utils/status-label";
 import { ActorAvatar } from "../common/actor-avatar";
 import { useT } from "../i18n";
 import { BriefPreviewDialog, HandoffFields, savedHandoff } from "./handoff-form";
+import { stepRefKeys } from "./step-instructions-editor";
 import { stepHandlerActor, useStepHandlerLabel } from "./step-handler";
 import { WORKFLOW_TEMPLATES, type WorkflowTemplateId } from "./templates";
 import { WorkflowMappingDialog } from "./workflow-mapping-dialog";
@@ -93,7 +95,10 @@ const NEW_WORKFLOW_MIDDLE = ["in_progress", "in_review"];
 type DraftColumn = { id: string; status_key: string } | { id: string; new_name: string; category?: "unstarted" | "started" };
 
 /** What entering a column does, keyed in the draft by column id. */
-type Handoff = Pick<IssueWorkflowStep, "handler" | "instructions" | "next_status_key" | "back_status_key">;
+type Handoff = Pick<
+  IssueWorkflowStep,
+  "handler" | "instructions" | "next_status_key" | "back_status_key" | "route_by_instructions"
+>;
 
 const NO_HANDOFF: Handoff = { handler: { type: "none" }, instructions: "" };
 
@@ -122,7 +127,13 @@ function draftFrom(workflow: Pick<IssueWorkflow, "name" | "description" | "steps
   const keys = workflow.steps.map((s) => s.status_key);
   const handoffs: Record<string, Handoff> = {};
   for (const s of workflow.steps) {
-    const h = { handler: s.handler, instructions: s.instructions, next_status_key: s.next_status_key, back_status_key: s.back_status_key };
+    const h = {
+      handler: s.handler,
+      instructions: s.instructions,
+      next_status_key: s.next_status_key,
+      back_status_key: s.back_status_key,
+      ...(s.route_by_instructions ? { route_by_instructions: true } : {}),
+    };
     if (hasHandoff(h)) handoffs[s.status_key] = h;
   }
   return {
@@ -283,8 +294,9 @@ export function WorkflowEditorPage({
   const addable = statusColumnKeys(catalog).filter((key) => !isFixedWorkflowStatus(key) && !middleKeys.includes(key));
   const ids = draft.middle.map((c) => c.id);
   const targetKeys = columns.flatMap((c) => ("status_key" in c ? [c.status_key] : []));
-  // Next and back can only name statuses that exist before the save.
-  const flow = { steps: targetKeys.map((status_key) => ({ status_key, ...NO_HANDOFF })) };
+  // Next, back and step references can only name statuses that exist before
+  // the save; references show what entering each step does in the draft.
+  const flow = { steps: targetKeys.map((status_key) => ({ status_key, ...(draft.handoffs[status_key] ?? NO_HANDOFF) })) };
   // The default next follows the whole draft, unsaved columns included —
   // the order the server resolves it in once the draft is saved.
   const draftFlow = { steps: columns.map((c) => ({ status_key: columnKey(c), ...NO_HANDOFF })) };
@@ -328,6 +340,7 @@ export function WorkflowEditorPage({
       const handoff = hasHandoff(h)
         ? {
             ...(h.handler.type !== "none" ? { handler: h.handler, instructions: h.instructions } : {}),
+            ...(h.route_by_instructions ? { route_by_instructions: true } : {}),
             ...(h.next_status_key && listed.has(h.next_status_key) ? { next_status_key: h.next_status_key } : {}),
             ...(h.back_status_key && listed.has(h.back_status_key) ? { back_status_key: h.back_status_key } : {}),
           }
@@ -398,6 +411,12 @@ export function WorkflowEditorPage({
   const current = listed.find((c) => c.id === selectedId) ?? listed[1]!;
   const nextOf = (column: DraftColumn, h: Handoff | undefined) =>
     h?.next_status_key ?? workflowNextStatus(draftFlow, columnKey(column), catalog.categoryOf);
+  const routeOf = (column: DraftColumn, h: Handoff | undefined) =>
+    h && routesByInstructions(h)
+      ? t(($) => $.workflows.editor.card_by_instructions)
+      : columnLabel(nextOf(column, h))
+        ? t(($) => $.workflows.editor.card_then, { status: columnLabel(nextOf(column, h)) })
+        : undefined;
   const card = (column: DraftColumn) => {
     const key = "status_key" in column ? column.status_key : null;
     const optional = key === "backlog" || key === "blocked";
@@ -407,7 +426,7 @@ export function WorkflowEditorPage({
       off,
       start: key === "todo",
       handoff: off ? undefined : draft.handoffs[column.id],
-      nextLabel: off ? undefined : columnLabel(nextOf(column, draft.handoffs[column.id])) || undefined,
+      route: off ? undefined : routeOf(column, draft.handoffs[column.id]),
       selected: current.id === column.id,
       onSelect: () => setSelected(column.id),
       toggle: optional
@@ -434,6 +453,19 @@ export function WorkflowEditorPage({
   const removeColumn = (column: DraftColumn) => {
     setDraft((d) => ({ ...d, middle: d.middle.filter((c) => c.id !== column.id) }));
     setSelected("todo");
+    // The steps whose instructions still route to it get a marked reference.
+    const key = columnKey(column);
+    const referencing = Object.entries(draft.handoffs).filter(
+      ([id, h]) => id !== column.id && stepRefKeys(savedHandoff(h).instructions).includes(key),
+    );
+    if (referencing.length > 0) {
+      toast.warning(
+        t(($) => $.workflows.editor.removed_referenced, {
+          status: columnLabel(key),
+          steps: referencing.map(([id]) => columnLabel(id)).join(t(($) => $.workflows.list_separator)),
+        }),
+      );
+    }
   };
 
   return (
@@ -673,8 +705,8 @@ interface StepCardProps {
   /** The step new issues start on. */
   start: boolean;
   handoff: Handoff | undefined;
-  /** Where the handler is told to move the issue next, by label. */
-  nextLabel: string | undefined;
+  /** Where the handler moves the issue next: a status, or by instructions. */
+  route: string | undefined;
   selected: boolean;
   onSelect: () => void;
   toggle?: { checked: boolean; disabled: boolean; onChange: (on: boolean) => void };
@@ -707,7 +739,7 @@ function StepCard({
   off,
   start,
   handoff,
-  nextLabel,
+  route,
   selected,
   onSelect,
   toggle,
@@ -787,8 +819,8 @@ function StepCard({
               <span className="shrink-0">{t(($) => $.workflows.editor.card_hand_to)}</span>
               {actor && <ActorAvatar actorType={actor.type} actorId={actor.id} size="xs" profileLink={false} />}
               <span className="min-w-0 truncate text-foreground">{actor ? getActorName(actor.type, actor.id) : who}</span>
-              {(handoff?.handler.type === "agent" || handoff?.handler.type === "squad") && nextLabel && (
-                <span className="shrink-0 truncate">· {t(($) => $.workflows.editor.card_then, { status: nextLabel })}</span>
+              {(handoff?.handler.type === "agent" || handoff?.handler.type === "squad") && route && (
+                <span className="shrink-0 truncate">· {route}</span>
               )}
             </>
           ) : (
@@ -862,18 +894,47 @@ function StepDetail({
       className={className}
     />
   );
-  const statusField = (
-    <span className="flex min-w-0 items-center gap-2">
-      {key ? icon(key) : <Plus aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
-      <span className="truncate">{label}</span>
-    </span>
+  const title = (
+    <>
+      {key ? icon(key, "h-4 w-4 shrink-0") : <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
+      <h3 className="min-w-0 truncate text-body font-semibold">{label}</h3>
+    </>
   );
 
   return (
     <section className="min-w-0 rounded-xl border border-surface-border bg-card lg:sticky lg:top-4">
       <header className="flex items-center gap-2 border-b border-surface-border px-5 py-3.5">
-        {key ? icon(key, "h-4 w-4 shrink-0") : <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
-        <h3 className="min-w-0 truncate text-body font-semibold">{label}</h3>
+        {statusOptions && canEdit ? (
+          // A middle step can switch to another status of the library.
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={t(($) => $.workflows.editor.change_status, { status: label })}
+                  className="-mx-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 transition-colors hover:bg-accent/60"
+                />
+              }
+            >
+              {title}
+              <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
+              {statusOptions.length === 0 ? (
+                <p className="px-2 py-1.5 text-caption text-muted-foreground">{t(($) => $.workflows.editor.no_other_status)}</p>
+              ) : (
+                statusOptions.map((option) => (
+                  <DropdownMenuItem key={option} onClick={() => onReplaceStatus(option)}>
+                    {icon(option)}
+                    <span className="truncate">{labelOf(option)}</span>
+                  </DropdownMenuItem>
+                ))
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          title
+        )}
         {key ? (
           <code className="truncate font-mono text-caption text-muted-foreground">{key}</code>
         ) : (
@@ -891,69 +952,25 @@ function StepDetail({
           </IconButton>
         )}
       </header>
-      <div className="space-y-6 p-5">
-        <DetailField label={t(($) => $.workflows.editor.status)} hint={key ? t(($) => $.workflows.editor.status_hint) : t(($) => $.workflows.editor.status_new_hint)}>
-          {statusOptions && canEdit ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    className="flex h-8 w-full max-w-sm items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-body transition-colors hover:bg-accent/50"
-                  />
-                }
-              >
-                {statusField}
-                <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="max-h-80 w-(--anchor-width) overflow-y-auto">
-                {statusOptions.length === 0 ? (
-                  <p className="px-2 py-1.5 text-caption text-muted-foreground">{t(($) => $.workflows.editor.no_other_status)}</p>
-                ) : (
-                  statusOptions.map((option) => (
-                    <DropdownMenuItem key={option} onClick={() => onReplaceStatus(option)}>
-                      {icon(option)}
-                      <span className="truncate">{labelOf(option)}</span>
-                    </DropdownMenuItem>
-                  ))
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <div className="flex h-8 w-full max-w-sm items-center rounded-md border border-input bg-muted/40 px-2.5 text-body">
-              {statusField}
-            </div>
-          )}
-        </DetailField>
-        <DetailField label={t(($) => $.workflows.editor.on_enter)}>
-          {off ? (
-            <p className="text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.step_off)}</p>
-          ) : !key || statusAcceptsHandoff(key) ? (
-            // A new status is a middle column, so it always takes a handoff;
-            // the save creates the status and keeps the handoff on it.
-            <HandoffFields
-              step={{ status_key: columnKey(column), ...(handoff ?? NO_HANDOFF) }}
-              workflow={flow}
-              canEdit={canEdit}
-              onPatch={onPatch}
-              onPreview={onPreview}
-              defaultNextLabel={defaultNextLabel}
-            />
-          ) : (
-            <p className="text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.no_handoff_step)}</p>
-          )}
-        </DetailField>
+      <div className="p-5">
+        {!key && <p className="mb-4 text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.status_new_hint)}</p>}
+        {off ? (
+          <p className="text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.step_off)}</p>
+        ) : !key || statusAcceptsHandoff(key) ? (
+          // A new status is a middle column, so it always takes a handoff;
+          // the save creates the status and keeps the handoff on it.
+          <HandoffFields
+            step={{ status_key: columnKey(column), ...(handoff ?? NO_HANDOFF) }}
+            workflow={flow}
+            canEdit={canEdit}
+            onPatch={onPatch}
+            onPreview={onPreview}
+            defaultNextLabel={defaultNextLabel}
+          />
+        ) : (
+          <p className="text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.no_handoff_step)}</p>
+        )}
       </div>
     </section>
-  );
-}
-
-function DetailField({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="space-y-2">
-      <p className="text-caption font-medium">{label}</p>
-      {children}
-      {hint && <p className="text-caption leading-5 text-muted-foreground">{hint}</p>}
-    </div>
   );
 }
