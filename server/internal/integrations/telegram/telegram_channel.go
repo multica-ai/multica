@@ -68,13 +68,24 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 	if c.handler == nil {
 		return errors.New("telegram: inbound handler not configured")
 	}
-	// offset starts at 0: Telegram then delivers all pending updates, and the
-	// engine's (installation, message_id) dedup absorbs any the previous run
-	// already processed — the same replay tolerance the Feishu WS reconnect
-	// relies on.
-	var offset int64
+	// Polling starts at offset 0: Telegram then delivers all pending updates,
+	// and the engine's (installation, message_id) dedup absorbs any the
+	// previous run already processed — the same replay tolerance the Feishu WS
+	// reconnect relies on. next is the update after the newest one read.
+	var next int64
+	albums := newAlbumBuffer()
 	for {
-		updates, err := c.api.GetUpdates(ctx, offset)
+		offset, timeout := next, longPollTimeoutSecs
+		if oldest, ok := albums.oldestUpdateID(); ok {
+			// Telegram confirms an update once getUpdates asks past it. Asking
+			// from the oldest album item still collecting keeps it unconfirmed
+			// (see album.go); the answer comes at once, so space the calls.
+			offset, timeout = oldest, 0
+			if !sleepCtx(ctx, min(albumPollInterval, time.Until(albums.nextDue()))) {
+				return nil
+			}
+		}
+		updates, err := c.api.GetUpdates(ctx, offset, timeout)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -101,27 +112,53 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 			return fmt.Errorf("telegram: getUpdates: %w", err)
 		}
 		for _, u := range updates {
-			if u.UpdateID >= offset {
-				offset = u.UpdateID + 1
+			if u.UpdateID < next {
+				// An album item still collecting, delivered again because it
+				// is kept unconfirmed.
+				continue
 			}
-			if err := c.dispatch(ctx, u); err != nil {
+			next = u.UpdateID + 1
+			if err := c.receive(ctx, albums, u); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
 				return err
 			}
 		}
+		if err := c.dispatchAlbums(ctx, albums, albums.due(time.Now())); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
 	}
 }
 
-// dispatch translates one update and hands it to the engine. A non-nil
-// handler error is an infrastructure failure and propagates (Supervisor
-// reconnects; the un-advanced updates re-deliver and dedup absorbs
-// duplicates). Product drops return nil. Photos, files, video and audio go
-// through with a placeholder body the media resolver fills in — where there
-// is storage to fill it from; otherwise, like an unsupported kind (sticker,
-// location, …), they get a courteous notice in a private chat or when
-// explicitly addressed to the bot in a group.
+// receive takes one update off the poll: an album item is collected, anything
+// else dispatched, after the albums it ends.
+func (c *telegramChannel) receive(ctx context.Context, albums *albumBuffer, u Update) error {
+	if err := c.dispatchAlbums(ctx, albums, albums.endedBy(u)); err != nil {
+		return err
+	}
+	if albums.add(u, time.Now()) {
+		return nil
+	}
+	return c.dispatch(ctx, u)
+}
+
+// dispatchAlbums hands each collected album to the engine as one message.
+func (c *telegramChannel) dispatchAlbums(ctx context.Context, albums *albumBuffer, done []*pendingAlbum) error {
+	for _, a := range done {
+		addressed, err := c.deliver(ctx, a.items, albums.addressedBefore(a.key))
+		if err != nil {
+			return err
+		}
+		albums.handOff(a.key, addressed)
+	}
+	return nil
+}
+
+// dispatch translates one update and hands it to the engine. See deliver.
 func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 	if from, to, ok := chatMigration(u.Message); ok {
 		if c.moveChat == nil {
@@ -129,33 +166,49 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 		}
 		return c.moveChat(ctx, strconv.FormatInt(c.botID, 10), from, to)
 	}
-	msg, ok := inboundFromUpdateWithContext(u, c.botID, c.botUsername, c.recent)
+	_, err := c.deliver(ctx, []Update{u}, false)
+	return err
+}
+
+// deliver translates one message, or the items of one album, and hands it to
+// the engine; addressed reports whether it addressed the bot. A non-nil
+// handler error is an infrastructure failure and propagates (Supervisor
+// reconnects; the unconfirmed updates re-deliver and dedup absorbs
+// duplicates). Product drops return nil. Photos, files, video and audio go
+// through with a placeholder body the media resolver fills in — where there
+// is storage to fill it from; otherwise, like an unsupported kind (sticker,
+// location, …), they get a courteous notice in a private chat or when
+// explicitly addressed to the bot in a group.
+func (c *telegramChannel) deliver(ctx context.Context, items []Update, followUp bool) (addressed bool, err error) {
+	msg, ok := inboundFromUpdates(items, c.botID, c.botUsername, c.recent, followUp)
 	if !ok {
-		return nil
+		return false, nil
 	}
-	c.recordRecent(u.Message, msg)
+	for _, u := range items {
+		c.recordRecent(u.Message, msg)
+	}
 	if msg.Type != channel.MsgTypeText {
 		if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
 			// Unaddressed group media is buffered above and never a turn — the
 			// same silence unaddressed text gets from the Router, decided here
 			// so a photo nobody asked about costs no pipeline run.
-			return nil
+			return false, nil
 		}
 		if msg.Type == channel.MsgTypeUnknown || !c.acceptsMedia {
-			c.notifyUnsupported(ctx, u)
-			return nil
+			c.notifyUnsupported(ctx, items[albumLead(items, c.botID, c.botUsername)])
+			return msg.AddressedToBot, nil
 		}
 	}
 	// Bare control commands (/new, /clear) strip their directive into
 	// CommandText and leave Text empty for Router to handle.
 	if msg.Text == "" && msg.CommandText == "" {
-		return nil
+		return msg.AddressedToBot, nil
 	}
 	if err := c.handler(ctx, msg); err != nil {
 		c.notifyIssueDispatchError(msg)
-		return err
+		return false, err
 	}
-	return nil
+	return msg.AddressedToBot, nil
 }
 
 // chatMigration reads the service message Telegram sends when a group becomes a

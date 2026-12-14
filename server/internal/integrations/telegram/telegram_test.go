@@ -412,7 +412,7 @@ func TestGetUpdates409IsErrConflict(t *testing.T) {
 	}))
 	defer srv.Close()
 	api := newBotAPI(srv.URL, "123:abc", srv.Client())
-	if _, err := api.GetUpdates(context.Background(), 0); err != ErrConflict {
+	if _, err := api.GetUpdates(context.Background(), 0, longPollTimeoutSecs); err != ErrConflict {
 		t.Fatalf("expected ErrConflict, got %v", err)
 	}
 }

@@ -651,8 +651,44 @@ func TestMediaResolverKeepsTheFilesThatFetchedAndNotifiesOnce(t *testing.T) {
 	if len(got.MediaRefs) != 1 || got.MediaRefs[0].InlinePlaceholder != "[Image]" || got.MediaRefs[0].InlineIndex != 0 {
 		t.Fatalf("media refs = %+v, want only the photo", got.MediaRefs)
 	}
-	if len(bot.notices) != 1 || bot.notices[0].Text != msgMediaUnavailable {
+	if len(bot.notices) != 1 || bot.notices[0].Text != fmt.Sprintf(msgSomeMediaUnavailable, 1, 2) {
 		t.Fatalf("notices = %+v, want exactly one", bot.notices)
+	}
+}
+
+// Fetching stops short of the Router's media deadline, so a slow last file
+// does not cost the ones already stored: the Router keeps refs only when the
+// resolver returns in time.
+func TestMediaResolverStopsBeforeTheDeadlineAndKeepsWhatFetched(t *testing.T) {
+	bot := &fakeBotFiles{files: map[string]fakeBotFile{
+		"fast": {path: "photos/fast.jpg", data: []byte("x")},
+		"slow": {path: "photos/slow.jpg", data: []byte("y")},
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/photos/slow.jpg") {
+			<-r.Context().Done()
+			return
+		}
+		bot.serve(w, r)
+	}))
+	defer srv.Close()
+	r := NewMediaResolver(nil, newFakeObjectStore(nil), &fakeMediaLedger{}, srv.URL, srv.Client(), testLogger())
+	inst, chatMessageID, msg := mediaResolverFixture(t,
+		inboundMedia{Kind: channel.MsgTypeImage, FileID: "fast", Placeholder: "[Image]", PlaceholderIndex: 0},
+		inboundMedia{Kind: channel.MsgTypeImage, FileID: "slow", Placeholder: "[Image]", PlaceholderIndex: 1},
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), mediaStopEarly+300*time.Millisecond)
+	defer cancel()
+
+	got := r.ResolveMedia(ctx, inst, engine.ResolvedIdentity{}, pgtype.UUID{}, chatMessageID, msg)
+	if ctx.Err() != nil {
+		t.Fatal("resolver ran past the media deadline")
+	}
+	if len(got.MediaRefs) != 1 || got.MediaRefs[0].InlineIndex != 0 {
+		t.Fatalf("media refs = %+v, want the fast photo", got.MediaRefs)
+	}
+	if len(bot.notices) != 1 || bot.notices[0].Text != fmt.Sprintf(msgSomeMediaUnavailable, 1, 2) {
+		t.Fatalf("notices = %+v, want one naming the missing file", bot.notices)
 	}
 }
 
