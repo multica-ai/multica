@@ -420,13 +420,14 @@ func markdownCardContent(markdown, summary string) (string, error) {
 }
 
 // Only callers holding uploaded image keys may bypass URL-image degradation.
+// Every card body, first send and image patch alike, passes the table limit.
 func markdownCardJSON(markdown, summary string) (string, error) {
 	card := map[string]any{
 		"schema": "2.0",
 		"config": map[string]any{"update_multi": true},
 		"body": map[string]any{
 			"elements": []any{
-				map[string]any{"tag": "markdown", "content": markdown},
+				map[string]any{"tag": "markdown", "content": downgradeExcessMarkdownTables(markdown)},
 			},
 		},
 	}
