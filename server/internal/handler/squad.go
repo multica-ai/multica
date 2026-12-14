@@ -572,6 +572,32 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// Lock order: status catalog, then the squad row, then the rows the
+	// transfers touch. Workflow edits hold the catalog exclusively while they
+	// rewrite a workflow and then migrate its issues; taking the shared side
+	// before any issue row keeps this archive from holding an issue that edit
+	// waits on while it waits on the workflow row.
+	if err := qtx.LockIssueStatusCatalogShared(r.Context(), squad.WorkspaceID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
+	// Autopilot saves take FOR SHARE on the squad before the autopilot row,
+	// and leader changes lock the squad first too. Locking the squad before
+	// the autopilot transfer keeps that order and makes the transfers and the
+	// event use the leader that is current at commit.
+	squad, err = qtx.LockSquadForUpdate(r.Context(), db.LockSquadForUpdateParams{
+		ID:          squad.ID,
+		WorkspaceID: squad.WorkspaceID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
+	if squad.ArchivedAt.Valid {
+		writeError(w, http.StatusBadRequest, "squad is already archived")
+		return
+	}
+
 	// Transfer issues assigned to this squad to the leader agent.
 	if err := qtx.TransferSquadAssignees(r.Context(), db.TransferSquadAssigneesParams{
 		AssigneeID:   squad.ID,
