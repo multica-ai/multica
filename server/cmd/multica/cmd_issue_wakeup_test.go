@@ -177,6 +177,9 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 		{[]string{"--until-property", "p1=approved"}, `{"field":"property","property_id":"p1","type":"issue_field","value":"approved"}`},
 		{[]string{"--until-children-done", "--stage", "2"}, `{"stage":2,"type":"children_done"}`},
 		{[]string{"--until-pr", "checks", "--mode", "continuous", "--max-fires", "5"}, `{"event":"checks_finished","type":"pull_request"}`},
+		{[]string{"--until-pr", "checks_passed", "--mode", "continuous", "--max-fires", "5"}, `{"event":"checks_passed","type":"pull_request"}`},
+		{[]string{"--until-pr", "checks_failed", "--mode", "continuous", "--max-fires", "5"}, `{"event":"checks_failed","type":"pull_request"}`},
+		{[]string{"--until-pr", "merged", "--mode", "continuous", "--max-fires", "5"}, `{"event":"merged","type":"pull_request"}`},
 		{[]string{"--until-pr", "conflicts", "--mode", "continuous", "--max-fires", "5"}, `{"event":"conflicts","type":"pull_request"}`},
 		{[]string{"--until-assignee", "agent:a1"}, `{"assignee_id":"a1","assignee_type":"agent","field":"assignee","type":"issue_field"}`},
 	} {
@@ -196,6 +199,8 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 		{"--until-status", "done", "--until-label", "l1"},
 		{"--stage", "2"},
 		{"--until-pr", "reviews"},
+		{"--until-pr", "checks_pending"},
+		{"--until-pr", "checks:passed"},
 		{"--until-assignee", "a1"},
 	} {
 		if err := run(append([]string{"create", issue, "--instruction", "go"}, bad...)...); err == nil {

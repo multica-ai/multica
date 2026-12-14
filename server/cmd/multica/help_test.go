@@ -43,3 +43,24 @@ func TestRootHelpListsEveryCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueWakeupPRChecksHelp(t *testing.T) {
+	for _, action := range []string{"create", "update"} {
+		cmd, _, err := rootCmd.Find([]string{"issue", "wakeup", action})
+		if err != nil {
+			t.Fatal(err)
+		}
+		help := renderHelp(t, cmd)
+		for _, want := range []string{"--until-pr", "checks_passed", "checks_failed", "after registration"} {
+			if !strings.Contains(help, want) {
+				t.Errorf("%s --help missing %q", cmd.CommandPath(), want)
+			}
+		}
+	}
+	cmd := newIssueWakeupCommand()
+	cmd.SetArgs([]string{"events"})
+	out, err := captureStdout(t, cmd.Execute)
+	if err != nil || !strings.Contains(out, "--until-pr checks|checks_passed|checks_failed|merged|conflicts") {
+		t.Fatalf("wakeup events missing PR conditions: %s, err=%v", out, err)
+	}
+}

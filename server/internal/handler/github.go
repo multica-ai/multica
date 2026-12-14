@@ -26,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
@@ -336,15 +337,8 @@ func rollupToConclusion(rollup pgtype.Text, failed, running, passed int64) *stri
 	if !rollup.Valid || rollup.String == "" {
 		return nil
 	}
-	var v string
-	switch strings.ToUpper(rollup.String) {
-	case "FAILURE", "ERROR":
-		v = "failed"
-	case "PENDING", "EXPECTED":
-		v = "pending"
-	case "SUCCESS":
-		v = "passed"
-	default:
+	v := ghsnapshot.ChecksConclusion(strings.ToUpper(rollup.String))
+	if v == "" {
 		switch {
 		case failed > 0:
 			v = "failed"

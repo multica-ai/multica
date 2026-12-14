@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,9 @@ type prConditionTx struct {
 	pgx.Tx
 	issue     pgtype.UUID
 	prs       [][]any
+	vcsPRs    [][]any
+	state     string
+	receipts  []pgtype.UUID
 	workspace pgtype.UUID
 	hasVCS    bool
 	vcsErr    error
@@ -35,11 +39,8 @@ func (tx *prConditionTx) Query(_ context.Context, sql string, args ...any) (pgx.
 	if strings.Contains(sql, "UPDATE issue_wakeup_receipt") {
 		return &sliceRows{}, nil
 	}
-	// The canned GitHub rows below describe an issue with no self-hosted VCS
-	// pull requests; the VCS aggregation finds nothing to add. The VCS path
-	// itself is covered against PostgreSQL by the condition test suite.
 	if strings.Contains(sql, "FROM vcs_pull_request") {
-		return &sliceRows{}, nil
+		return &sliceRows{rows: tx.vcsPRs}, nil
 	}
 	if !strings.Contains(sql, "WHERE ipr.issue_id=$1") || len(args) != 1 || args[0] != tx.issue {
 		return nil, fmt.Errorf("unexpected PR scope: %s %v", sql, args)
@@ -47,8 +48,11 @@ func (tx *prConditionTx) Query(_ context.Context, sql string, args ...any) (pgx.
 	return &sliceRows{rows: tx.prs}, tx.queryErr
 }
 
-// QueryRow answers whether the workspace has a self-hosted VCS connection.
 func (tx *prConditionTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "RecordWakeupReceipt") {
+		tx.receipts = append(tx.receipts, args[1].(pgtype.UUID))
+		return errRow{}
+	}
 	if !strings.Contains(sql, "FROM vcs_connection") || len(args) != 1 || args[0] != tx.workspace {
 		return prConditionRow{err: fmt.Errorf("unexpected VCS connection scope: %s %v", sql, args)}
 	}
@@ -75,6 +79,7 @@ func (tx *prConditionTx) Exec(_ context.Context, sql string, args ...any) (pgcon
 		tx.lastError = args[0].(pgtype.Text)
 		tx.writes++
 	case strings.Contains(sql, "SetWakeupConditionState"):
+		tx.state = args[0].(string)
 		tx.next = args[1].(pgtype.Timestamptz)
 	default:
 		return pgconn.CommandTag{}, fmt.Errorf("unexpected write: %s", sql)
@@ -110,6 +115,18 @@ func TestWakeupConditionPREvaluation(t *testing.T) {
 		{"failure", "checks_finished", true, [][]any{row("open", "head", "FAILURE")}, nil, true},
 		{"error", "checks_finished", true, [][]any{row("open", "head", "ERROR")}, nil, true},
 		{"one matching PR", "checks_finished", true, [][]any{row("open", "", ""), row("open", "head", "SUCCESS")}, nil, true},
+		{"passed", "checks_passed", true, [][]any{row("open", "head", "SUCCESS")}, nil, true},
+		{"passed ignores failure", "checks_passed", true, [][]any{row("open", "head", "FAILURE")}, nil, false},
+		{"passed ignores pending", "checks_passed", true, [][]any{row("open", "head", "PENDING")}, nil, false},
+		{"passed ignores old head", "checks_passed", true, [][]any{{int32(1), "open", "old", "SUCCESS", "head", "", "p1", int64(1)}}, errPRSnapshotPending, false},
+		{"passed ignores no checks", "checks_passed", true, [][]any{row("open", "head", "")}, nil, false},
+		{"failed", "checks_failed", true, [][]any{row("open", "head", "FAILURE")}, nil, true},
+		{"failed on error", "checks_failed", true, [][]any{row("open", "head", "ERROR")}, nil, true},
+		{"failed ignores success", "checks_failed", true, [][]any{row("open", "head", "SUCCESS")}, nil, false},
+		{"failed ignores pending", "checks_failed", true, [][]any{row("open", "head", "PENDING")}, nil, false},
+		{"failed ignores expected", "checks_failed", true, [][]any{row("open", "head", "EXPECTED")}, nil, false},
+		{"failed ignores no checks", "checks_failed", true, [][]any{row("open", "head", "")}, nil, false},
+		{"failed ignores unknown", "checks_failed", true, [][]any{row("open", "head", "UNKNOWN")}, nil, false},
 		{"merge without snapshots", "merged", false, [][]any{row("merged", "", "")}, nil, true},
 		{"open without snapshots", "merged", false, [][]any{row("open", "", "")}, nil, false},
 		{"conflicts unconfigured", "conflicts", false, [][]any{conflictRow("open", "head", "CONFLICTING")}, errPRSnapshotsUnavailable, false},
@@ -136,6 +153,102 @@ func TestWakeupConditionPREvaluation(t *testing.T) {
 				t.Fatalf("missing terminal PR evidence: fingerprint=%q observed=%v", fingerprint, observed)
 			}
 		})
+	}
+}
+
+func TestWakeupConditionPRCheckOutcomes(t *testing.T) {
+	ctx := context.Background()
+	s := &IssueWakeupService{Tasks: &TaskService{PRSnapshotsEnabled: true}}
+	tx := &prConditionTx{issue: dbid.NewV7()}
+	q := db.New(tx)
+	now := time.Now()
+	// Both outcomes are already present on different PRs at registration.
+	tx.prs = [][]any{
+		{int32(1), "open", "a", "SUCCESS", "a", "", "p1", int64(1)},
+		{int32(2), "open", "b", "FAILURE", "b", "", "p2", int64(1)},
+	}
+	rule := func(event string) *db.IssueWakeup {
+		t.Helper()
+		raw := condition(t, map[string]any{"type": "pull_request", "event": event})
+		normalized, _, err := validateCondition(ctx, tx, db.Issue{}, raw)
+		if err != nil || !conditionFiresOnChange(normalized) {
+			t.Fatalf("%s must validate and baseline: %s, err=%v", event, normalized, err)
+		}
+		w := &db.IssueWakeup{ID: dbid.NewV7(), IssueID: tx.issue, Mode: "once", Condition: normalized}
+		if err := s.baselineCondition(ctx, tx, q, *w, now); err != nil {
+			t.Fatal(err)
+		}
+		w.ConditionState = tx.state
+		return w
+	}
+	poll := func(w *db.IssueWakeup, want bool) {
+		t.Helper()
+		now = now.Add(conditionPollInterval)
+		tx.receipts = nil
+		if _, err := s.pollCondition(ctx, tx, q, *w, now); err != nil {
+			t.Fatal(err)
+		}
+		w.ConditionState = tx.state
+		var expected []pgtype.UUID
+		if want {
+			expected = []pgtype.UUID{w.ID}
+		}
+		if !slices.Equal(tx.receipts, expected) {
+			t.Fatalf("%s: receipts=%v, want %v", w.Condition, tx.receipts, expected)
+		}
+	}
+	passed, failed, either := rule("checks_passed"), rule("checks_failed"), rule("checks_finished")
+	poll(passed, false)
+	poll(failed, false)
+	poll(either, false)
+
+	// A new failure must not wake the reviewer for PR 1's old success.
+	tx.prs[1] = []any{int32(2), "open", "c", "FAILURE", "c", "", "p2", int64(1)}
+	poll(failed, true)
+	poll(either, true)
+	poll(passed, false)
+	either = rule("checks_finished")
+	tx.prs[1] = []any{int32(2), "open", "fix", "PENDING", "fix", "", "p2", int64(1)}
+	poll(passed, false)
+	poll(either, false)
+	tx.prs[1][3] = "SUCCESS"
+	poll(passed, true)
+	poll(either, true)
+
+	// A rerun on the same head can change the verdict without a push.
+	failed = rule("checks_failed")
+	tx.prs[1][3] = "PENDING"
+	poll(failed, false)
+	tx.prs[1][3] = "ERROR"
+	poll(failed, true)
+
+	bad := condition(t, map[string]any{"type": "pull_request", "event": "checks_pending"})
+	if _, _, err := validateCondition(ctx, tx, db.Issue{}, bad); !errors.Is(err, ErrWakeupInput) {
+		t.Fatalf("invalid check event: %v", err)
+	}
+}
+
+func TestWakeupConditionPRCheckOutcomesVCS(t *testing.T) {
+	s := &IssueWakeupService{}
+	tx := &prConditionTx{issue: dbid.NewV7()}
+	id := dbid.NewV7()
+	for _, tc := range []struct {
+		failed, pending, total int64
+		want                   string
+	}{
+		{0, 0, 0, ""},
+		{0, 1, 2, ""},
+		{1, 1, 2, "checks_failed"},
+		{0, 0, 2, "checks_passed"},
+	} {
+		tx.vcsPRs = [][]any{{id, int32(1), "gitlab", "open", "head", tc.failed, tc.pending, tc.total}}
+		for _, event := range []string{"checks_passed", "checks_failed"} {
+			w := db.IssueWakeup{IssueID: tx.issue, Condition: condition(t, map[string]any{"type": "pull_request", "event": event})}
+			met, _, _, err := s.evaluateCondition(context.Background(), tx, db.New(tx), w)
+			if err != nil || met != (event == tc.want) {
+				t.Errorf("%s for %+v: met=%t, err=%v", event, tc, met, err)
+			}
+		}
 	}
 }
 

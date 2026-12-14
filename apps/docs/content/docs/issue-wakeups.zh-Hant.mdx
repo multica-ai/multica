@@ -56,7 +56,7 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 | 協作 | 欄位變為某個值 | 任務的狀態、負責人、標籤或自定義屬性變成指定的值。 |
 | 執行與子任務 | AI 代理的執行結束 | 這條任務上某個 AI 代理（或任意 AI 代理）的執行成功、失敗或被取消。 |
 | 執行與子任務 | 子任務完成 | 全部子任務結束（`done` 或 `cancelled`），或某個階段及之前的階段全部結束。沒有子任務時不會觸發。 |
-| 關聯 | 關聯 PR 的 CI 結束 | 也可以選 PR 合併、出現合併衝突。只看直接關聯到這條任務的 PR，有多個時任意一個滿足即可。CI 結束和合並衝突只支援 GitHub 上的 PR。 |
+| 關聯 | 關聯 PR 的 CI 結束 | 也可以選 PR 合併、出現合併衝突。只看直接關聯到這條任務的 PR，有多個時任意一個滿足即可。CI 也支援 Forgejo、Gitea 和 GitLab 的提交狀態。合併衝突僅支援 GitHub。 |
 | 關聯 | 其他任務的狀態變化 | 另一條任務完成、完成或取消，或進入審查中。 |
 | | 自定義事件 | 從 25 種原始事件裡勾選，例如表態、附件、評論被編輯或討論被解決。 |
 
@@ -156,7 +156,8 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "檢�
 
 - **時間**：`--kind at` 配 `--after 10m` 或 `--at <RFC3339 時間>`；`--kind every --every 1h` 按固定間隔，最短 1 分鐘；`--kind cron --cron "<5 段表示式>"` 配 `--timezone`，時區預設 UTC。
 - **事件**：`--event` 後面寫事件名，多個用逗號分隔，`multica issue wakeup events` 列出全部事件和過濾引數。`--mode continuous` 改成重複喚醒。
-- **條件**：`--until-status`、`--until-assignee`、`--until-label`、`--until-property`、`--until-children-done [--stage N]`、`--until-pr checks|merged|conflicts`、`--until-issue <任務> --until-issue-state done|ended|in_review|blocked`。一條喚醒只能用一個 `--until-*`，不能和 `--event` 同時用。
+- **條件**：`--until-status`、`--until-assignee`、`--until-label`、`--until-property`、`--until-children-done [--stage N]`、`--until-pr checks|checks_passed|checks_failed|merged|conflicts`、`--until-issue <任務> --until-issue-state done|ended|in_review|blocked`。一條喚醒只能用一個 `--until-*`，不能和 `--event` 同時用。
+  - `--until-pr checks` 在 CI 通過或失敗時都會喚醒 AI 代理。可以分別設定兩條規則，用 `checks_passed` 在 CI 通過時喚醒審查程式碼的 AI 代理，用 `checks_failed` 在 CI 失敗時喚醒撰寫程式碼的 AI 代理。每條規則獨立等待，任一直接關聯的 PR 有了符合條件的新結果就會觸發。
 - **結束方式**：CLI 不會自動給等待加期限，用 `--expires-in 72h` 或 `--expires-at <RFC3339 時間>` 設結束時間；`--on-timeout wake` 讓事件規則在超時時再喚醒一次。`--max-fires N`（1–1000）限制重複規則最多執行幾次。
 - **結果放在哪**：`--parent <評論 ID>` 讓喚醒後的回覆留在原來的評論串裡。
 

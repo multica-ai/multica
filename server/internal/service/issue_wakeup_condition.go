@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -47,13 +48,23 @@ type WakeupCondition struct {
 	// every stage closing while a later one waits, then every sub-issue
 	// closing. Only the platform sets it.
 	EachStage bool `json:"each_stage,omitempty"`
-	// pull_request: checks_finished | merged | conflicts
+	// pull_request: checks_finished | checks_passed | checks_failed | merged | conflicts
 	Event string `json:"event,omitempty"`
 	// other_issue: the watched issue and done | ended | in_review | blocked. The
 	// identifier is recorded for display; clients never set it.
 	IssueID    string `json:"issue_id,omitempty"`
 	State      string `json:"state,omitempty"`
 	Identifier string `json:"identifier,omitempty"`
+}
+
+// WatchesPRChecks reports whether the rule waits for a new check result.
+func (c WakeupCondition) WatchesPRChecks() bool {
+	return c.Type == "pull_request" && (c.Event == "checks_finished" || c.Event == "checks_passed" || c.Event == "checks_failed")
+}
+
+func (c WakeupCondition) matchesChecks(rollup string) bool {
+	conclusion := ghsnapshot.ChecksConclusion(rollup)
+	return (conclusion == "passed" || conclusion == "failed") && (c.Event == "checks_finished" || c.Event == "checks_"+conclusion)
 }
 
 var errBadCondition = errors.New("invalid condition")
@@ -187,8 +198,8 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 		}
 		out = WakeupCondition{Type: c.Type, Stage: c.Stage}
 	case "pull_request":
-		if c.Event != "checks_finished" && c.Event != "merged" && c.Event != "conflicts" {
-			return nil, nil, badCondition("event must be checks_finished, merged or conflicts")
+		if !c.WatchesPRChecks() && c.Event != "merged" && c.Event != "conflicts" {
+			return nil, nil, badCondition("event must be checks_finished, checks_passed, checks_failed, merged or conflicts")
 		}
 		out = WakeupCondition{Type: c.Type, Event: c.Event}
 	case "other_issue":
@@ -266,6 +277,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		// checks and mergeability neither satisfy nor stall the rule. Self-hosted VCS rows carry
 		// their own commit statuses and are evaluated regardless (#9034).
 		githubChecks := c.Event == "merged" || (s.Tasks != nil && s.Tasks.PRSnapshotsEnabled)
+		checksEvent := c.WatchesPRChecks()
 		// GitHub reports UNKNOWN while it recomputes mergeability (after any
 		// base-branch move). On the same head that keeps the previous verdict,
 		// so a recompute does not read as resolved-then-conflicting again.
@@ -288,13 +300,13 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 				return false, "", nil, err
 			}
 			linked++
-			switch c.Event {
-			case "merged":
+			switch {
+			case c.Event == "merged":
 				if state == "merged" {
 					keys = append(keys, fmt.Sprintf("%d", number))
 					prs = append(prs, map[string]any{"number": number, "state": state})
 				}
-			case "checks_finished":
+			case checksEvent:
 				if !githubChecks {
 					continue
 				}
@@ -303,11 +315,11 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					missingSnapshot = true
 					continue
 				}
-				if slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
+				if c.matchesChecks(checks) {
 					keys = append(keys, fmt.Sprintf("%d@%s:%s", number, head, finishedChecksKey(checks, checkCount)))
 					prs = append(prs, map[string]any{"number": number, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
-			case "conflicts":
+			case c.Event == "conflicts":
 				if !githubChecks || (state != "open" && state != "draft") {
 					continue
 				}
@@ -357,13 +369,13 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 				return false, "", nil, err
 			}
 			vcsLinked++
-			switch c.Event {
-			case "merged":
+			switch {
+			case c.Event == "merged":
 				if state == "merged" {
 					keys = append(keys, "vcs:"+util.UUIDToString(id))
 					prs = append(prs, map[string]any{"number": number, "provider": provider, "state": state})
 				}
-			case "checks_finished":
+			case checksEvent:
 				checks := ""
 				switch {
 				case failed > 0:
@@ -371,7 +383,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 				case total > 0 && pending == 0:
 					checks = "SUCCESS"
 				}
-				if head != "" && checks != "" {
+				if head != "" && c.matchesChecks(checks) {
 					keys = append(keys, fmt.Sprintf("vcs:%s@%s:%s", util.UUIDToString(id), head, finishedChecksKey(checks, total)))
 					prs = append(prs, map[string]any{"number": number, "provider": provider, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
@@ -390,7 +402,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 				// Conflicts need snapshots whichever PR is linked.
 				if !githubChecks {
 					var hasVCS bool
-					if c.Event == "checks_finished" {
+					if checksEvent {
 						if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM vcs_connection WHERE workspace_id=$1)", w.WorkspaceID).Scan(&hasVCS); err != nil {
 							return false, "", nil, err
 						}
@@ -587,7 +599,7 @@ func conditionNewlyMet(previous, current string) bool {
 func conditionFiresOnChange(raw []byte) bool {
 	var c WakeupCondition
 	_ = json.Unmarshal(raw, &c)
-	return c.Type == "pull_request" && c.Event == "checks_finished"
+	return c.WatchesPRChecks()
 }
 
 // baselineCondition records which facts already satisfy a new or re-enabled

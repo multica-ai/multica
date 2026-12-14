@@ -56,7 +56,7 @@ O vídeo abaixo adiciona um despertar de uma hora para o Engineer pela barra lat
 | Colaboração | Um campo mudar para um valor | O status, o responsável, uma etiqueta ou uma propriedade personalizada da tarefa assumir o valor escolhido. |
 | Execuções e subtarefas | A execução de um agente terminar | Uma execução nesta tarefa de um agente específico (ou de qualquer agente) for concluída com sucesso, falhar ou for cancelada. |
 | Execuções e subtarefas | Subtarefas terminarem | Todas as subtarefas estiverem fechadas (`done` ou `cancelled`), ou todas as etapas até a selecionada terminarem. Uma tarefa sem subtarefas nunca dispara. |
-| Vinculados | O CI de um PR vinculado terminar | Ou quando o PR for mesclado, ou tiver conflitos de merge. Apenas PRs vinculados diretamente a esta tarefa contam; havendo vários, qualquer um basta. CI e conflitos funcionam apenas para pull requests do GitHub. |
+| Vinculados | O CI de um PR vinculado terminar | Ou quando o PR for mesclado, ou tiver conflitos de merge. Apenas PRs vinculados diretamente a esta tarefa contam; havendo vários, qualquer um basta. O CI também aceita status de commits do Forgejo, Gitea e GitLab. A detecção de conflitos de merge exige o GitHub. |
 | Vinculados | Status de outra tarefa | Outra tarefa chegar a Concluído (`done`), Concluído ou Cancelado (`done` ou `cancelled`), ou passar para Em revisão (`in_review`). |
 | | Eventos personalizados | Escolha entre 25 eventos brutos, como reações, anexos, comentários editados ou tópicos resolvidos. |
 
@@ -156,7 +156,8 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "Check
 
 - **Tempo**: `--kind at` com `--after 10m` ou `--at <horário RFC3339>`; `--kind every --every 1h` para um intervalo fixo de pelo menos 1 minuto; `--kind cron --cron "<expressão de 5 campos>"` com `--timezone` (UTC por padrão).
 - **Eventos**: liste os nomes dos eventos após `--event`, separados por vírgulas. `multica issue wakeup events` lista todos os eventos e filtros. `--mode continuous` faz a regra repetir.
-- **Condições**: `--until-status`, `--until-assignee`, `--until-label`, `--until-property`, `--until-children-done [--stage N]`, `--until-pr checks|merged|conflicts` e `--until-issue <issue> --until-issue-state done|ended|in_review|blocked`. Use apenas um `--until-*` por despertar, e nunca em conjunto com `--event`.
+- **Condições**: `--until-status`, `--until-assignee`, `--until-label`, `--until-property`, `--until-children-done [--stage N]`, `--until-pr checks|checks_passed|checks_failed|merged|conflicts` e `--until-issue <issue> --until-issue-state done|ended|in_review|blocked`. Use apenas um `--until-*` por despertar, e nunca em conjunto com `--event`.
+  - `--until-pr checks` aceita tanto o sucesso quanto a falha do CI. Use `checks_passed` para despertar o agente de revisão em caso de sucesso e `checks_failed` para despertar o agente de desenvolvimento em caso de falha. Cada regra aguarda de forma independente um novo resultado correspondente em qualquer PR vinculado diretamente à tarefa.
 - **Encerramentos**: a CLI não adiciona prazo final automaticamente. Use `--expires-in 72h` ou `--expires-at <horário RFC3339>`; `--on-timeout wake` faz uma regra de evento despertar o agente mais uma vez no prazo final. `--max-fires N` (1–1000) limita quantas execuções uma regra repetitiva pode iniciar.
 - **Onde os resultados aparecem**: `--parent <comment-id>` mantém a resposta da execução despertada no tópico original.
 
