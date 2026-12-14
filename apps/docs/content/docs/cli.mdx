@@ -71,7 +71,17 @@ multica auth status
 multica daemon status
 ```
 
-If you only need to sign in again without overwriting other configuration, run `multica login`. On a machine without a browser, create a personal access token in the web settings first, then enter it with:
+If you only need to sign in again without overwriting other configuration, run `multica login`.
+
+On a machine without a browser, such as an SSH session, a container, or a cloud VM, add `--remote` (`multica setup` accepts it too):
+
+```bash
+multica login --remote
+```
+
+The CLI prints a URL. Open it in a browser on any device, sign in, and approve; the page then shows a one-time code. Paste that code into the terminal to finish. The code works once, expires after 5 minutes, and only completes the sign-in for the CLI that printed the URL.
+
+You can also create a personal access token in the web settings first, then enter it with:
 
 ```bash
 multica login --token
@@ -620,8 +630,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Check auth status; `logout` only deletes the locally saved token and does not revoke it on the server | |
 | `user` | `profile get/update` | View or update the current user's profile | |
-| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value) |
-| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value); `--remote` (sign in by pasting a code from a browser on another device) |
+| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Download or upload attachments | `download`: `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | View or edit the current profile's local configuration | Precedence: command-line flags > environment variables > `config.json` > built-in defaults; set an empty string to clear a value |
 | `update` | — | Update the CLI to the latest version | |

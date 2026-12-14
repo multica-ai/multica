@@ -1,4 +1,4 @@
--- Validate the check migration 819 left behind.
+-- Validate the check migration 820 left behind.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -21,8 +21,9 @@
 -- 795_issue_origin_sharecrm_chat,
 -- 807_issue_origin_sharecrm_chat,
 -- 808_issue_origin_sharecrm_chat,
--- 814_issue_origin_sharecrm_chat, or
--- 816_issue_origin_sharecrm_chat)
+-- 814_issue_origin_sharecrm_chat,
+-- 816_issue_origin_sharecrm_chat, or
+-- 819_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -42,13 +43,14 @@
 -- 796_issue_origin_sharecrm_chat_validate,
 -- 808_issue_origin_sharecrm_chat_validate,
 -- 809_issue_origin_sharecrm_chat_validate,
--- 815_issue_origin_sharecrm_chat_validate, or
--- 817_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 819 did not invalidate it and this statement
+-- 815_issue_origin_sharecrm_chat_validate,
+-- 817_issue_origin_sharecrm_chat_validate, or
+-- 820_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 820 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 819 still NOT VALID (upstream 667/668 never
+-- A database that reaches 820 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 819's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 820's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -87,8 +89,9 @@
 -- 813_mcp_call_log_user_idx, 814_lark_app_connection,
 -- 815_lark_app_connection_owner_ws_idx,
 -- 816_channel_chat_session_binding_chat_idx,
--- 817_lark_app_connection_workspace_idx, and
--- 818_lark_app_connection_auth_version are unrelated upstream files.
+-- 817_lark_app_connection_workspace_idx,
+-- 818_lark_app_connection_auth_version, and
+-- 819_cli_login_code are unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
 -- ShareCRM filenames.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;

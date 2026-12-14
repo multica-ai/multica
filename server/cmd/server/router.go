@@ -1813,6 +1813,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.With(authRL).Post("/auth/send-code", h.SendCode)
 	r.With(authVerifyRL).Post("/auth/verify-code", h.VerifyCode)
 	r.With(authRL).Post("/auth/google", h.GoogleLogin)
+	// `multica login --remote` redeems its one-time code here (MUL-11130).
+	// Public because the CLI has no credential yet; redeeming also needs the
+	// PKCE verifier only that CLI holds.
+	r.With(authVerifyRL).Post("/auth/cli-login", h.ExchangeCLILoginCode)
 	r.Post("/auth/logout", h.Logout)
 
 	// Public API
@@ -2052,6 +2056,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// without this guard a prompt-injected agent could trade its scoped,
 		// short-lived credential for a 30-day session JWT.
 		r.With(handler.RequireHumanActor).Post("/api/cli-token", h.IssueCliToken)
+		// The browser half of `multica login --remote`: mints the one-time
+		// code the user pastes into the CLI (MUL-11130). Same human-only rule.
+		r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/cli-login-code", h.CreateCLILoginCode)
 		// Sliding session renewal for clients that hold the session as a
 		// string (Desktop, mobile). Browsers get theirs re-issued inline by
 		// middleware.Auth and never call this (MUL-7436).
