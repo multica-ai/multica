@@ -73,6 +73,18 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 		b.WriteString(sessionContinuityNoticeFor(task))
 	}
 	b.WriteString(execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail))
+	agentName := ""
+	if task.Agent != nil {
+		agentName = task.Agent.Name
+	}
+	b.WriteString(execenv.BuildGitIdentityBlock(
+		task.AgentGitIdentityMode,
+		agentName,
+		task.InitiatorName,
+		task.InitiatorGitHubLogin,
+		task.IssueIdentifier,
+		task.AutopilotTitle,
+	))
 	b.WriteString(execenv.BuildConnectedAppsBlock(task.ConnectedApps))
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))

@@ -40,6 +40,7 @@ import { filterIssues, type IssueFilters } from "../utils/filter";
 import { getMoveAnchors, insertIdByPosition, IssueCardPointerSensor } from "../utils/drag-utils";
 import type { SwimlaneGrouping } from "@multica/core/issues/stores/view-store";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { IssueStatusCatalog } from "@multica/core/issue-statuses";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -61,6 +62,7 @@ import { StatusHeading } from "./status-heading";
 import { InfiniteScrollSentinel } from "./infinite-scroll-sentinel";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
 import { AppLink } from "../../navigation";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { VirtuosoSeed } from "../../common/virtuoso-seed";
@@ -663,6 +665,7 @@ function SwimLaneViewImpl({
 
   const activeFilters = useMemo(() => ({
     // Status is enforced by visible-column rendering, not by filterIssues
+    assigneeTypeFilter: activeFiltersProp?.assigneeTypeFilter,
     statusFilters: [],
     priorityFilters: activeFiltersProp?.priorityFilters ?? [],
     assigneeFilters: activeFiltersProp?.assigneeFilters ?? [],
@@ -1732,7 +1735,10 @@ function DraggableSwimLane({
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left transition-colors hover:bg-accent/70"
         >
           <ChevronRight
-            className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${isCollapsed ? "" : "rotate-90"}`}
+            className={cn(
+              "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
+              !isCollapsed && "rotate-90",
+            )}
           />
           {lane.parentIssue && (
             <StatusIcon
@@ -1757,9 +1763,11 @@ function DraggableSwimLane({
               {lane.identifier}
             </span>
           )}
-          <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-            {laneTotal}
-          </span>
+          <NumberFlow
+            value={laneTotal}
+            format={{ maximumFractionDigits: 0 }}
+            className="shrink-0 text-caption text-muted-foreground"
+          />
         </button>
         {lane.parentIssue && (
           <DeferredTooltip
@@ -1777,7 +1785,7 @@ function DraggableSwimLane({
         )}
       </div>
       {/* Cells row — each cell mirrors a BoardColumn body */}
-      {!isCollapsed && (
+      <PanelDisclosure open={!isCollapsed}>
         <div style={gridStyle}>
           {sortedStatuses.map((status) => {
             const cId = cellId(lane.key, status);
@@ -1805,7 +1813,7 @@ function DraggableSwimLane({
             );
           })}
         </div>
-      )}
+      </PanelDisclosure>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { issueRouteRef, paths } from "@multica/core/paths";
 import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
+import type { DaemonTaskKind, DaemonTaskPhase } from "../../../shared/daemon-types";
 import type { TrayActiveTaskSummary } from "../../../shared/daemon-tray";
 
 /**
@@ -19,36 +20,58 @@ export type TrayTaskSnapshotItem = Pick<
   | "issue_title"
   | "chat_session_id"
   | "status"
->;
+> &
+  Partial<
+    Pick<
+      AgentTask,
+      "doc_id" | "autopilot_run_id" | "kind" | "started_at" | "dispatched_at"
+    >
+  >;
 
 export function selectLocalDaemonTrayTasks(options: {
   slug: string;
   localDaemonId: string | null;
   snapshot: readonly TrayTaskSnapshotItem[];
   agents: readonly Pick<Agent, "id" | "name">[];
-  runtimes: readonly Pick<AgentRuntime, "id" | "daemon_id">[];
+  runtimes: readonly (Pick<AgentRuntime, "id" | "daemon_id"> &
+    Partial<Pick<AgentRuntime, "provider">>)[];
 }): TrayActiveTaskSummary[] {
   const { slug, localDaemonId, snapshot, agents, runtimes } = options;
   if (!slug || !localDaemonId) return [];
 
-  const localRuntimeIds = new Set<string>();
+  const localRuntimeProviders = new Map<string, string | undefined>();
   for (const runtime of runtimes) {
     if (runtime.daemon_id === localDaemonId) {
-      localRuntimeIds.add(runtime.id);
+      localRuntimeProviders.set(runtime.id, runtime.provider);
     }
   }
-  if (localRuntimeIds.size === 0) return [];
+  if (localRuntimeProviders.size === 0) return [];
 
   const agentNames = new Map(agents.map((a) => [a.id, a.name]));
   const wsPaths = paths.workspace(slug);
   const out: TrayActiveTaskSummary[] = [];
 
   for (const task of snapshot) {
-    if (task.status !== "running" && task.status !== "dispatched") continue;
-    if (!localRuntimeIds.has(task.runtime_id)) continue;
+    if (
+      task.status !== "running" &&
+      task.status !== "dispatched" &&
+      task.status !== "waiting_local_directory"
+    ) {
+      continue;
+    }
+    if (!localRuntimeProviders.has(task.runtime_id)) continue;
 
     const agentName = agentNames.get(task.agent_id) ?? "Agent";
+    const provider = localRuntimeProviders.get(task.runtime_id);
     const identifier = task.issue_identifier || undefined;
+
+    let kind: DaemonTaskKind = "agent";
+    if (task.issue_id) kind = "issue";
+    else if (task.chat_session_id) kind = "chat";
+    else if (task.doc_id) kind = "doc";
+    else if (task.autopilot_run_id) kind = "autopilot";
+    else if (task.kind === "quick_create") kind = "quick_create";
+
     const title =
       task.issue_title ||
       identifier ||
@@ -59,7 +82,15 @@ export function selectLocalDaemonTrayTasks(options: {
         )
       : task.chat_session_id
         ? wsPaths.chat()
-        : wsPaths.agents();
+        : task.doc_id
+          ? wsPaths.docDetail(task.doc_id)
+          : wsPaths.agents();
+
+    const phase: DaemonTaskPhase =
+      task.status === "waiting_local_directory"
+        ? "waiting_local_directory"
+        : "running";
+    const startedAt = task.started_at || task.dispatched_at || undefined;
 
     out.push({
       taskId: task.id,
@@ -68,6 +99,10 @@ export function selectLocalDaemonTrayTasks(options: {
       ...(identifier ? { identifier } : {}),
       workspaceSlug: slug,
       path,
+      kind,
+      ...(provider ? { provider } : {}),
+      phase,
+      ...(startedAt ? { startedAt } : {}),
     });
   }
 

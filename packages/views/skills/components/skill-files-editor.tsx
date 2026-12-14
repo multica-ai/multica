@@ -1,6 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
 import { Plus, Trash2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -230,32 +233,7 @@ export function SkillFilesEditor({
               // when the same pane is read-only. Same mode either way — only
               // the promise differs, and offering an edit the page would
               // refuse is the thing this rail is careful not to do.
-              <div
-                role="group"
-                aria-label={t(($) => $.detail.files.mode_aria)}
-                className="flex items-center gap-0.5 rounded-md bg-muted p-0.5"
-              >
-                {(["preview", "raw"] as const).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={mode === value}
-                    onClick={() => onModeChange(value)}
-                    className={cn(
-                      "h-6 rounded-xs px-2 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      mode === value
-                        ? "bg-surface text-foreground shadow-surface"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {value === "preview"
-                      ? t(($) => $.detail.files.mode_preview)
-                      : canEdit
-                        ? t(($) => $.detail.files.mode_edit)
-                        : t(($) => $.detail.files.mode_raw)}
-                  </button>
-                ))}
-              </div>
+              <SkillModeToggle mode={mode} canEdit={canEdit} onModeChange={onModeChange} />
             )}
             {selectedPath !== SKILL_MD && canEdit && (
               <Tooltip>
@@ -292,6 +270,60 @@ export function SkillFilesEditor({
           />
         </div>
       </section>
+    </div>
+  );
+}
+
+function SkillModeToggle({
+  mode,
+  canEdit,
+  onModeChange,
+}: {
+  mode: FileMode;
+  canEdit: boolean;
+  onModeChange: (mode: FileMode) => void;
+}) {
+  const { t } = useT("skills");
+  const indicatorId = useId();
+  const reduceMotion = useReducedMotion();
+  return (
+    <div
+      role="group"
+      aria-label={t(($) => $.detail.files.mode_aria)}
+      className="flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+    >
+      {(["preview", "raw"] as const).map((value) => {
+        const active = mode === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onModeChange(value)}
+            className={cn(
+              "relative h-6 rounded-xs px-2 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {active && (
+              <motion.span
+                layoutId={indicatorId}
+                transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
+                aria-hidden="true"
+                data-slot="skill-mode-indicator"
+                className="pointer-events-none absolute inset-0 rounded-xs bg-surface shadow-surface"
+              />
+            )}
+            <span className="relative z-10">
+              {value === "preview"
+                ? t(($) => $.detail.files.mode_preview)
+                : canEdit
+                  ? t(($) => $.detail.files.mode_edit)
+                  : t(($) => $.detail.files.mode_raw)}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }

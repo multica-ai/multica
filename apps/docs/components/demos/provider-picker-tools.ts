@@ -19,7 +19,7 @@ export const TOOLS: { name: string; resume: boolean; mcp: boolean; model: boolea
   { name: "Hermes", resume: true, mcp: true, model: true },
   { name: "Kimi CLI", resume: true, mcp: true, model: true },
   { name: "Kiro CLI", resume: true, mcp: true, model: true },
-  { name: "MiniMax Code", resume: false, mcp: true, model: true },
+  { name: "MiniMax Code", resume: true, mcp: true, model: true },
   { name: "Muse Code", resume: true, mcp: false, model: true },
   { name: "Devin CLI", resume: true, mcp: true, model: true },
   { name: "OpenClaw", resume: true, mcp: true, model: true },

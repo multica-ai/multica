@@ -108,7 +108,7 @@ multica --debug login
 </Tab>
 </Tabs>
 
-これで成功する場合は、CLI とデーモンを実行するユーザーに対して `GODEBUG=tlsmlkem=0` を恒久的に設定し（Windows では `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` を実行して新しいターミナルを開く）、デーモンまたはデスクトップアプリを再起動してください。`MULTICA_HTTP_TIMEOUT` を大きくしても効果はありません。ハンドシェイクはこの設定の対象外です。根本的な解決はネットワーク側で行います。分割された TLS ハンドシェイクを破棄する機器やソフトウェアを更新または再設定してください。
+これで成功する場合は、`multica config set disable_tls_mlkem true` を実行し、デーモンまたはデスクトップアプリを再起動してください。以降、すべての CLI コマンドとデーモン（ログイン時に自動起動するデーモンを含む）はポスト量子鍵共有を送らなくなり、デーモンが開始する実行も `GODEBUG=tlsmlkem=0` を引き継ぎます。この設定はプロファイルごとです。名前付きプロファイルには `--profile <name>` を、デスクトップアプリ内蔵のデーモンには `~/.multica/profiles/` 配下のフォルダー名に合わせて `--profile desktop-<host>` を付けてください。以降、これらのプロセスが行うすべての TLS 接続（Multica サーバーへの接続に限りません）は従来の鍵交換のみを使います。`GODEBUG` ですでに `tlsmlkem` を設定している場合はそちらが優先されます。`MULTICA_HTTP_TIMEOUT` を大きくしても効果はありません。ハンドシェイクはこの設定の対象外です。根本的な解決はネットワーク側で行います。分割された TLS ハンドシェイクを破棄する機器やソフトウェアを更新または再設定してください。
 
 </Accordion>
 <Accordion title={<>CLI が <code>x509: certificate signed by unknown authority</code> で失敗する</>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">

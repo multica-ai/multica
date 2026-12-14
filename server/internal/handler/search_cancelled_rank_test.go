@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // MUL-5824: cancelled work is abandoned work. It stays reachable, but it must
@@ -191,4 +193,60 @@ func TestSearchIssues_DoneStillRanksOnRelevance(t *testing.T) {
 	live := seedRankIssue(t, "trailing "+token+" match", "in_progress")
 
 	assertOrder(t, token, searchTitles(t, token), []string{done, live})
+}
+
+// Blended recency + category ranking (MUL-11002): a recently completed issue
+// containing the keyword beats a months-old in_progress issue that merely
+// starts with the keyword.
+func TestSearchIssues_RecentDoneOutranksStaleStartsWith(t *testing.T) {
+	token := fmt.Sprintf("mulrank%d", time.Now().UnixNano())
+	staleTime := time.Now().Add(-90 * 24 * time.Hour).UTC()
+	recentTime := time.Now().Add(-5 * time.Minute).UTC()
+
+	stale := token + " old spike"
+	dbfx.Issue(t, stale, testutil.Cols{
+		"status":           "in_progress",
+		"updated_at":       staleTime,
+		"last_activity_at": staleTime,
+	})
+	recent := "fix " + token + " ranking"
+	dbfx.Issue(t, recent, testutil.Cols{
+		"status":           "done",
+		"updated_at":       recentTime,
+		"last_activity_at": recentTime,
+	})
+
+	assertOrder(t, token, searchTitles(t, token), []string{recent, stale})
+}
+
+// Custom started statuses (e.g. awaiting_decision) must get the started bonus
+// instead of falling into an unknown/lowest bucket.
+func TestSearchIssues_CustomStartedStatusMatchesBuiltInStarted(t *testing.T) {
+	token := fmt.Sprintf("mulrank%d", time.Now().UnixNano())
+	customKey := fmt.Sprintf("awaiting_%d", time.Now().UnixNano())
+	if _, err := testPool.Exec(context.Background(), `
+		INSERT INTO issue_status (workspace_id, key, name, description, category, color, position)
+		VALUES ($1, $2, 'Awaiting Decision', '', 'started', '#f59e0b', 1)
+	`, testWorkspaceID, customKey); err != nil {
+		t.Fatalf("create custom started status: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_status WHERE workspace_id = $1 AND key = $2`, testWorkspaceID, customKey)
+	})
+
+	now := time.Now().UTC()
+	customStarted := "review " + token + " decision"
+	dbfx.Issue(t, customStarted, testutil.Cols{
+		"status":           customKey,
+		"updated_at":       now,
+		"last_activity_at": now,
+	})
+	backlog := "review " + token + " backlog"
+	dbfx.Issue(t, backlog, testutil.Cols{
+		"status":           "backlog",
+		"updated_at":       now,
+		"last_activity_at": now,
+	})
+
+	assertOrder(t, token, searchTitles(t, token), []string{customStarted, backlog})
 }

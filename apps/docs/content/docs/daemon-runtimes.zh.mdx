@@ -142,18 +142,17 @@ Claude Code 和 Codex 运行时的页面上还有**额度**：CLI 账号在套�
 
 1. 智能体 **MCP** 标签页中由 Multica 管理或从工作区 MCP 库分配的服务器；
 2. 工具的用户级配置文件；
-3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json` 的 `enabledPlugins`，读取插件目录下的 `.mcp.json` 和插件清单里声明的 MCP 文件。
+3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，读取插件目录下的 `.mcp.json` 和插件清单里声明的 MCP 文件。
 
 | 工具 | 读取的用户级配置 |
 |---|---|
-| Claude Code | `~/.claude.json` 的 `mcpServers`，以及已启用插件的 MCP 服务器 |
+| Claude Code | `~/.claude.json`（守护进程环境或智能体的 `custom_env` 设置了 `CLAUDE_CONFIG_DIR` 时为 `$CLAUDE_CONFIG_DIR/.claude.json`；相对路径的 `CLAUDE_CONFIG_DIR` 不读取）的 `mcpServers`，以及已启用插件的 MCP 服务器 |
 | Codex | `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）的 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` 的 `mcpServers` |
-| OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` 和同目录下 `opencode.jsonc` 的 `mcp`（默认目录为 `~/.config/opencode/`）。JSONC 文件优先。 |
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`，或 `$OPENCLAW_STATE_DIR/openclaw.json`（默认 `~/.openclaw/openclaw.json`）的 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 或 `codearts_cli.jsonc` 的 `mcp` |
 
-CodeBuddy、Kimi CLI 和 Pi 启动时会自己加载用户级配置，并与 Multica 下发的配置合并，守护进程不再预先合并，否则同一个服务器会启动两次。CodeBuddy 遇到同名服务器时以 Multica 下发的为准。表外的其他工具只收到智能体的配置。
+CodeBuddy、Kimi CLI、OpenCode 和 Pi 启动时会自己加载用户级配置，并与 Multica 下发的配置合并，守护进程不再预先合并，否则同一个服务器会启动两次。CodeBuddy 遇到同名服务器时以 Multica 下发的为准。表外的其他工具只收到智能体的配置。
 
 合并在运行时所在的电脑上完成，本机服务器的命令、URL、请求头和环境变量不会上传。智能体 **MCP** 标签页的"从运行时继承"一栏只显示服务器名称、传输方式、来源和是否启用；被智能体同名服务器覆盖的会标为"已由 Multica 覆盖"。本机配置文件无法解析时，守护进程记一条警告日志，这次运行只使用智能体的配置。
 
@@ -218,11 +217,14 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 缓存在三个条件同时满足时删除：已经没有工作区或项目引用这个仓库，没有剩余 worktree，并且 30 天内没有运行从它检出。之后需要时会重新克隆。新建缓存默认使用 `--filter=blob:none` 部分克隆（`MULTICA_REPO_PARTIAL_CLONE`，远端不支持时自动回退完整克隆），拉取时执行 `git fetch --prune origin` 及时清理远端已删除分支。清理删掉过期的智能体分支后，守护进程会在该仓库没有活跃 worktree 或本地环境时按单仓粒度执行 `git reflog expire --expire=7.days --all` 和 `git gc --prune=7.days`（可通过 `MULTICA_GC_REPO_PRUNE_AGE` 调整），前台操作到达时自动抢占中止。
 
+仓库还可以在 `.multica/worktree.toml`（支持 `cow`、`shared` 与可选 `copy_budget`）或 `.worktreeinclude` 中声明已被 `.gitignore` 忽略的依赖目录，使新建 worktree 复用大型依赖而无需每次重装：`cow` 项优先通过写时复制克隆（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不可用时回退为有上限的复制（默认 `2 GiB` / `50,000` 项）；`shared` 项创建符号链接（Windows 为目录联接），清理 worktree 前会安全解除链接。仅允许仓库内相对路径且已被忽略的未跟踪路径。
+
 ### 会话、记忆与临时目录
 
 | 数据 | 位置 | 保留 |
 |---|---|---|
-| Codex 会话记录（每个智能体、每个任务一份） | Codex 目录（默认 `~/.codex`）下的 `multica-sessions/` | 14 天未使用后删除；之后这个任务的运行无法续接原来的 Codex 会话 |
+| Codex 会话记录（每个智能体的每个评论线程、任务指派通道、聊天或文档各一份） | Codex 目录（默认 `~/.codex`）下的 `multica-sessions/` | 14 天未使用后删除；之后该会话的运行无法续接原来的 Codex 会话 |
+| Claude Code 孤立项目记录 | Claude 配置目录（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`）下的 `projects/` | 仅匹配当前守护进程工作区根目录且对应任务目录已不存在的记录，14 天未使用后删除（`MULTICA_GC_CLAUDE_SESSION_TTL`；`0` 表示保留） |
 | Hermes 会话记录 | Multica 配置目录（默认 `~/.multica`，命名 profile 为 `~/.multica/profiles/<name>`）下的 `hermes-sessions/` | 14 天未使用后删除 |
 | Hermes 记忆（每个智能体一份） | 同一目录下的 `hermes-state/` | 90 天未使用后删除 |
 | Cursor 的 MCP 登录（每个智能体一份） | 同一目录下的 `cursor-mcp-auth/` | 保留 |

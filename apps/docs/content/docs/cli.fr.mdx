@@ -71,7 +71,17 @@ multica auth status
 multica daemon status
 ```
 
-Si vous devez seulement vous reconnecter sans écraser le reste de la configuration, exécutez `multica login`. Sur une machine sans navigateur, créez d'abord un jeton d'accès personnel dans les paramètres web, puis saisissez-le avec :
+Si vous devez seulement vous reconnecter sans écraser le reste de la configuration, exécutez `multica login`.
+
+Sur une machine sans navigateur, comme une session SSH, un conteneur ou une VM cloud, ajoutez `--remote` (`multica setup` l'accepte aussi) :
+
+```bash
+multica login --remote
+```
+
+Le CLI affiche une URL. Ouvrez-la dans un navigateur sur n'importe quel appareil, connectez-vous et autorisez ; la page affiche alors un code à usage unique. Collez ce code dans le terminal pour terminer. Le code ne fonctionne qu'une fois, expire après 5 minutes et ne finalise la connexion que pour le CLI qui a affiché l'URL.
+
+Vous pouvez aussi créer d'abord un jeton d'accès personnel dans les paramètres web, puis le saisir avec :
 
 ```bash
 multica login --token
@@ -147,6 +157,8 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 Un `@Nom` isolé dans le texte d’un commentaire reste du texte brut. La CLI affiche un avertissement sur stderr sans résoudre les noms, modifier le commentaire ni faire échouer la commande. Pour mentionner un agent, un membre ou une équipe, utilisez le lien canonique avec son type et son ID, par exemple `[@Nom](mention://agent/<id>)`. Le code, les liens, les adresses e-mail et les noms de paquets ou chemins sont exclus de ce diagnostic.
 
+Sur une tâche déléguée par un autre agent, `issue comment add` peut renvoyer `no_agent_route: true`. La CLI indique aussi sur la sortie d’erreur qu’aucune mention ou règle d’équipe n’a déclenché d’agent. Vérifiez le lien de mention et les réveils existants uniquement si un autre agent doit prendre le relais. Les réponses directes à une demande humaine et les réveils programmés par l’agent pour lui-même ne produisent pas cet avis. Les anciennes versions du serveur omettent ce champ.
+
 Si `issue comment add` expire ou perd sa connexion, le commentaire est peut-être déjà enregistré. Dans une exécution d'agent, relancer la même commande est sans risque : la CLI envoie une clé d'idempotence dérivée de l'exécution, du ticket, du commentaire parent, du contenu et des pièces jointes, et le serveur renvoie le commentaire enregistré au lieu de le publier une seconde fois. Ailleurs, passez la même `--idempotency-key <key>` à chaque tentative pour obtenir la même protection. Les serveurs plus anciens ignorent la clé.
 
 Si une tâche ouverte portant le même titre (sans tenir compte de la casse ni des espaces en trop) existe déjà sous le même projet et le même parent, `issue create` refuse et indique cette tâche. Pour en créer une autre malgré tout, ajoutez `--allow-duplicate`. Pour marquer une tâche comme doublon d'une autre, utilisez `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
@@ -188,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### Chronologie
 
-`issue get` montre la tâche telle qu'elle est maintenant. `issue timeline` liste dans l'ordre les changements de statut, de priorité, d'assigné, de titre et de dates ainsi que les résultats des exécutions, entremêlés avec les commentaires. C'est la commande pour savoir « quand est-elle passée en in_review » ou « depuis combien de temps est-elle bloquée dans ce statut » :
+`issue get` montre la tâche telle qu'elle est maintenant. `issue timeline` liste dans l'ordre les changements de statut, de priorité, d'assigné, de titre, de dates et de relations, les événements de réveil et les interventions manuelles sur les exécutions, entremêlés avec les commentaires. C'est la commande pour savoir « quand est-elle passée en in_review » ou « depuis combien de temps est-elle bloquée dans ce statut » (utilisez `issue runs` pour consulter l'historique et les résultats des exécutions) :
 
 ```bash
 multica issue timeline MUL-123 --action status_changed
@@ -364,6 +376,8 @@ multica autopilot create --title "Rapport de ventes hebdomadaire" --agent "Assis
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europe/Paris
 ```
 
+`project create --workflow <id|name|default>` choisit le workflow dès la création. Un préfixe d’ID ou un nom exact est accepté ; sans ce paramètre, ou avec `default`, le projet utilise le workflow par défaut de l’espace de travail. Une référence invalide ou ambiguë est refusée avant la création du projet.
+
 - `--lead` prend le nom d'un membre ou d'un agent. `--default-branch-hint` indique seulement à l'agent la branche par défaut du dépôt ; il ne change pas de branche.
 - Le `--context` d'un espace de travail est fourni à tous ses agents. `--slug` ne peut plus être modifié après la création. `--issue-prefix` est mis en majuscules ; le changer renumérote toutes les tâches existantes, et les anciens identifiants cités ailleurs ne mènent plus nulle part.
 - `--issue-title-template` ne remplace que `{{date}}` (UTC, `YYYY-MM-DD`) et refuse tout autre `{{...}}`. Le `--timezone` d'un déclencheur planifié vaut UTC par défaut.
@@ -431,6 +445,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `repo` | Gérer les dépôts de l'espace de travail et les extraire localement |
 | `daemon`, `runtime` | Démarrer et arrêter le daemon local ; consulter et gérer les runtimes |
 | `env` | Démarrer, arrêter et lister les environnements déclarés par un dépôt (pendant l'exécution d'un agent uniquement) |
+| `mcp` | Exécuter un pont MCP stdio local vers votre espace de travail Multica |
 | `attachment` | Envoyer ou télécharger des pièces jointes |
 | `user profile` | Consulter ou mettre à jour le profil de l'utilisateur actuel |
 | `auth`, `login`, `setup` | Se connecter, vérifier l'état de l'authentification et initialiser une connexion |
@@ -526,29 +541,29 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `usage <issue-id>` | Afficher la consommation de tokens agrégée | |
 | | `rerun-task <run-id>` | Relancer une exécution précise avec son agent et son contexte de déclenchement d’origine | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Annuler une exécution en cours ou en file d'attente | `--issue` |
-| `project` | `get/create/update/delete` | Gérer les projets | `create` : `--title` (obligatoire), `--lead`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (répétable), `--visibility` (`workspace` ou `private`), `--member` (répétable, avec `--visibility private`) ; `update` : `--visibility`, `--member` (ajoute les membres, que le projet devienne privé ou le soit déjà) |
+| `project` | `get/create/update/delete` | Gérer les projets | `create` : `--title` (obligatoire), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (répétable), `--visibility` (`workspace` ou `private`), `--member` (répétable, avec `--visibility private`) ; `update` : `--visibility`, `--member` (ajoute les membres, que le projet devienne privé ou le soit déjà) |
 | | `list` | Lister et filtrer les projets | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Renvoyer en une lecture le projet, son avancement, ses ressources, les agents actifs et l'activité récente | `--output` (`json` par défaut, ou `table`) |
 | | `progress <id>` | Afficher l'avancement du projet, l'historique hebdomadaire, la prévision et la répartition | `--history`, `--by` (`assignee` ou `label`), `--output` (`table` ou `json`) |
 | | `activity <id>` | Lister les changements récents sur les tâches du projet, du plus récent au plus ancien | `--limit`, `--before` (`next_cursor` de la sortie JSON), `--output` (`table` ou `json`) |
 | | `status <id> <status>` | Changer le statut d'un projet | |
 | | `archive/restore <id>` | Archiver ou restaurer un projet. Un projet archivé est masqué de `list`, n'accepte plus de nouvelles tâches et met en pause les automatisations qui y créent des tâches | `list --archived` liste uniquement les projets archivés |
-| | `resource list/add/update/remove` | Gérer les ressources d'un projet | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--local-path`, `--daemon-id`, `--execution-mode` (`in_place` / `worktree` pour un répertoire local) |
+| | `resource list/add/update/remove` | Gérer les ressources d'un projet | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--sparse-paths` (`github_repo`), `--clear-sparse-paths` (`update`, `github_repo`), `--local-path`, `--daemon-id`, `--execution-mode` (`in_place` / `worktree` pour un répertoire local) |
 | | `member list/add/remove` | Lister, ajouter ou retirer les membres d'un projet privé. Seuls les `owner`/`admin` présents sur la liste et le gestionnaire de l'accès du projet peuvent ajouter ou retirer ; les agents ne peuvent pas modifier l'accès | `add <project-id> <member>...`, `remove <project-id> <member>` ; un membre est un nom, un e-mail ou un ID utilisateur |
 | | `workflow get/set <project-id>` | Afficher le workflow actif du projet ou en changer | `set <project-id> <workflow\|default>` : `--map old=new` (répétable), `--dry-run` affiche le plan de migration des statuts ; le changement ne réassigne pas les tâches et ne lance pas d'exécution. Réservé aux administrateurs et au responsable du projet |
 | `workflow` | `list/get/create/update/delete` | Gérer les workflows ; `get` et les autres commandes acceptent un ID, un préfixe d'ID, le nom exact ou `default`. Les statuts déclarés par un workflow viennent du catalogue de l'espace de travail, modifié avec `issue-status` | `create` / `update` : `--name`, `--description`, `--steps-file` (tableau JSON d'étapes ; remplace tout) ; `update` : `--map old=new` (répétable), `--dry-run`. Modifications et suppressions réservées au propriétaire du workflow et aux administrateurs ; un workflow utilisé par un projet ne peut pas être supprimé |
-| | `handoff set <workflow> <status-key>` | Définir le responsable, les instructions et le statut suivant/précédent d'une étape ; les champs non précisés sont conservés | `--handler` (`none`, `project_lead`, `creator`, ou nom/UUID d'un membre, agent ou squad), `--instructions` / `--instructions-file`, `--next`, `--back`, `--copy-for-project` |
+| | `handoff set <workflow> <status-key>` | Définir le responsable, les instructions et le statut suivant/précédent d'une étape ; les champs non précisés sont conservés | `--handler` (`none`, `project_lead`, `creator`, ou nom/UUID d'un membre, agent ou squad), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions` (l'agent choisit le statut suivant d'après les instructions ; efface next/back), `--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | Gérer le catalogue des statuts de l'espace de travail utilisés par tous les workflows. Pour changer le statut d'une tâche, utilisez `issue status` | `create` : `--name`, `--category`, `--color`, `--key`, `--icon` ; `update` : `--name`, `--description`, `--color`, `--icon` (vide rétablit l'icône par défaut de la catégorie), `--position` ; `list` : `--include-archived`. Modifications réservées aux propriétaires et administrateurs |
 | `label` | `list/get/create/update/delete` | Gérer les étiquettes de l'espace de travail | `list` : `--resource-type` (`issue` ou `skill`), `--full-id` ; `create` : `--name`, `--color`, `--resource-type` (`issue` ou `skill`), `--description` |
 | `property` | `list/get/create/update/archive/unarchive` | Gérer les propriétés personnalisées de l'espace de travail | `create` : `--name`, `--type` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox`, `url`, `actor`, `multi_actor`, `multi_text`, `multi_url`), `--option` (répétable, types select uniquement) ; `list` : `--include-archived` ; le type ne peut plus être modifié après la création |
 | `quick-action` | `list/get/create/update/archive/restore/delete/run` | Gérer et exécuter les [actions rapides](/quick-actions). Accepte un UUID, un préfixe d'UUID ou un nom exact ; les écritures de gestion sont réservées aux membres humains (`public` réservé aux propriétaires et administrateurs) | `list` : `--include-archived`, `--full-id` ; `create` / `update` : `--name`, `--description`, `--prompt` / `--prompt-file` / `--prompt-stdin`, `--agent` / `--squad` (`--clear-target` dans `update`), `--visibility` (`private` ou `public` ; `private` par défaut dans `create`), `--status` (`update`) ; `run <action> <issue>` : `--dry-run` affiche un aperçu sans publier |
 | `view` | `list/get/issues/create/update/duplicate/delete` | Lire les vues que vous pouvez ouvrir (les vôtres et celles partagées avec l'espace de travail) ; `issues` liste les tâches qu'une vue affiche, dans son ordre enregistré, avec tous ses filtres appliqués par le serveur. `create`, `update`, `duplicate` et `delete` enregistrent les vues au même format que l'application : elles apparaissent dans la barre latérale et restent modifiables dans l'application ; `update` ne change que ce que ses options nomment et refuse d'écraser une vue modifiée depuis sa lecture. Seul le propriétaire (et, pour une vue partagée, les propriétaires et administrateurs de l'espace de travail) peut modifier ou supprimer une vue. Pendant l'exécution de votre propre agent, les vues et les conditions « moi » sont les vôtres, quel que soit le propriétaire du runtime ; dans les autres exécutions, les conditions « moi » sont celles du propriétaire du runtime et seules les vues partagées sont visibles | `<view>` accepte un ID, un préfixe d'ID ou le nom exact ; `list` : `--scope` (`workspace`, `my`, `project`), `--project`, `--full-id` ; `issues` : `--limit` (100 au maximum), `--cursor` (le `next_cursor` de la page précédente), `--today` (le jour de référence des filtres de date relatifs ; aujourd'hui par défaut), `--timezone` (le fuseau dont les jours servent aux filtres de création et de mise à jour ; celui de cette machine par défaut), `--fields` (JSON uniquement), `--full-id` ; `create` : `--name`, `--scope`, `--project`, `--scope-variant`, `--visibility` ; filtres de `create/update/duplicate` : `--status`, `--priority`, `--assignee`, `--creator`, `--label`, `--project-filter`, `--property "Name=Value"`, `--negate <filter>`, `--created` / `--updated` (`today`, `last_3_days`, `last_7_days`, un jour ou `FROM..TO`), etc. ; affichage : `--view-mode`, `--grouping`, `--sort`, `--direction`, `--show-sub-issues`, etc. ; `--definition-file`, `--clear-filters`, `--dry-run` |
-| `doc` | `list/search/get` | Lister les documents et dossiers, chercher dans les titres et le contenu, ou lire un document avec sa révision actuelle. Voir [Documents de l'espace de travail](/workspace-docs) | `search` : `--limit` ; `get` : `--output content` (Markdown seul) |
-| | `create/update/edit` | Créer un document, remplacer son titre ou tout son contenu, ou remplacer un texte cité. `edit` ne demande pas de révision et reste sûr pendant que d'autres modifient le document | `create` : `--title`, `--folder`, `--content` / `--content-file` / `--content-stdin`, `--message` ; `update` : `--base-revision` (obligatoire, issu de `doc get`) ; `edit` : `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
-| | `move <doc-id>` | Déplacer un document dans un dossier ou au niveau racine | `--folder` (ID de dossier ou `root`) |
+| `doc` | `list/search/get` | Lister les documents et dossiers, chercher dans les titres et le contenu, ou lire un document avec sa révision actuelle. Voir [Documents de l'espace de travail](/workspace-docs) | `list` / `search` : `--scope` (`workspace`, `private`, `all` ; `workspace` par défaut dans les exécutions d'agent) ; `search` : `--limit` ; `get` : `--output content` (Markdown seul) |
+| | `create/update/edit` | Créer un document, remplacer son titre ou tout son contenu, ou remplacer un texte cité. `edit` ne demande pas de révision et reste sûr pendant que d'autres modifient le document | `create` : `--title`, `--folder`, `--visibility` (`workspace` ou `private`), `--content` / `--content-file` / `--content-stdin`, `--message` ; `update` : `--base-revision` (obligatoire, issu de `doc get`) ; `edit` : `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
+| | `move <doc-id>` | Déplacer un document dans un dossier, au niveau racine ou entre portées de visibilité | `--folder` (ID de dossier ou `root`), `--visibility` (`workspace` ou `private`, humains uniquement) |
 | | `history/restore <doc-id>` | Lister les versions ou en afficher une ; restaurer une version antérieure comme nouvelle version | `history` : `--version` ; `restore` : `--version`, `--base-revision` (tous deux obligatoires) |
 | | `comment list/add <doc-id>` | Lire les discussions d'un document et y répondre. Ouvrir, résoudre et supprimer une discussion reste réservé aux personnes | `list` : `--thread`, `--include-resolved` ; `add` : `--parent` (obligatoire), `--content` / `--content-file` / `--content-stdin` |
-| | `folder list/create/update/move` | Gérer les dossiers de documents ; `update` renomme | `create` : `--title`, `--parent` ; `update` : `--title` ; `move` : `--parent` (ID de dossier ou `root`) |
+| | `folder list/create/update/move` | Gérer les dossiers de documents ; `update` renomme | `list` : `--scope` (`workspace`, `private`, `all`) ; `create` : `--title`, `--parent`, `--visibility` (`workspace` ou `private`) ; `update` : `--title` ; `move` : `--parent` (ID de dossier ou `root`), `--visibility` (`workspace` ou `private`, humains uniquement) |
 | `agent` | `list/get/create/update/archive/restore` | Gérer les agents | `--name`, `--runtime-id` (obligatoire pour `create`), `--instructions`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` uniquement), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (ancienne forme), `--max-concurrent-tasks` |
 | | `copy <agent-id>` | Copier dans un nouvel agent ; l'original reste intact | `--name` (par défaut, le nom d'origine suivi de ` (copy)`), `--runtime-id` (copier vers un autre runtime exige aussi `--model`), `--no-skills` ; la configuration secrète comme `custom_env`, `mcp_config` et `runtime_config` n'est pas copiée — fournissez-la à nouveau avec les mêmes options que pour `create` |
 | | `tasks <id>` | Afficher les exécutions d'un agent | |
@@ -563,7 +578,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | `workspace` | `list/get/create/update/switch` | Gérer les espaces de travail ; `switch` définit l'espace de travail par défaut du profil actuel ; une exécution d'agent ne voit que son propre espace dans `list` | `create` : `--name`, `--slug` (tous deux obligatoires), `--issue-prefix`, `--description`, `--context` / `--context-stdin` ; `update` modifie les mêmes champs, sauf le slug |
 | | `mcp list/add/update/remove` | Gérer la bibliothèque de serveurs MCP de l'espace de travail | Les écritures sont réservées aux propriétaires et administrateurs. Un serveur ajouté ici n'est assigné à aucun agent — attribuez-le à un agent avec `multica agent mcp add`. `list` n'affiche que les noms et les transports ; l'entrée enregistrée est en écriture seule et n'est jamais renvoyée. `--server-config-file` / `--server-config-stdin` gardent les jetons hors de l'historique du shell |
 | | `member list/invite <email>` | Consulter les membres, envoyer des invitations | `invite` : `--role` (member ou admin, member par défaut) |
-| `repo` | `list/add/remove/checkout` | Gérer les dépôts de l'espace de travail et les extraire localement | `--url` (répétable) ; `checkout` : `--ref` |
+| `repo` | `list/add/remove/checkout` | Gérer les dépôts de l'espace de travail et les extraire localement | `--url` (répétable) ; `add` : `--sparse-paths`, `--clear-sparse-paths` ; `checkout` : `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
 | `skill` | `list/get/create/update/delete` | Gérer les skills | `get` : `--with-content` (renvoie métadonnées et `revision` par défaut) ; `update` : `--base-revision` (issu de `skill get` ; refuse d'écraser une modification concurrente avec HTTP 409) |
 | | `import` | Importer un skill depuis une URL ou un fichier local | `--url` / `--file`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip` ; `fail` par défaut) |
 | | `search <query>` | Rechercher des skills | |
@@ -581,8 +596,8 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `unread <id>...` | Marquer des notifications comme non lues | |
 | | `archive [<id>...]` | Archiver des notifications, toute la tâche pour chacune ; ou en lot | `--all`, `--read`, `--completed` (chacun exige `--yes`) |
 | | `unarchive <id>...` | Restaurer des notifications archivées | |
-| | `snooze <id>...` | Retirer la tâche de chaque notification de la boîte de réception jusqu'à une date | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`) |
-| | `unsnooze <id>...` | Faire revenir maintenant des tâches reportées | |
+| | `snooze [<id>...]` | Reporter la tâche d'une notification ou n'importe quelle tâche visible via `--issue` jusqu'à une date | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `unsnooze [<id>...]` | Faire revenir maintenant des tâches reportées, ou annuler un report autonome avec `--discard` | `--issue`, `--discard` |
 
 ### Runtime
 
@@ -598,6 +613,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `profile list/create/update/delete` | Gérer les profils de runtime personnalisés | `create` : `--display-name`, `--command-name` (tous deux obligatoires), `--runtime-type` (ou l'ancien `--protocol-family`), `--description`, `--fixed-args` (tableau JSON) ; `update` : `--enabled`, `--fixed-args` (`'[]'` les efface) |
 | | `profile set-path/unset-path <profile-id>` | Fixer le chemin d'un exécutable local (local uniquement, jamais envoyé au serveur) | |
 | `env` | `start <name>` / `stop <name>` / `list` | Démarrer, arrêter ou lister les environnements déclarés de cette tâche ; uniquement pendant l'exécution d'un agent. Voir [Environnements](/environments) | `start` : `--wait` (`true` par défaut) ; toutes : `--output` (`table` ou `json`) |
+| `mcp` | — | Exécuter un pont MCP stdio local transférant les messages JSON-RPC 2.0 vers `/mcp` ou `/w/<slug>/mcp`. Voir [Multica MCP](/multica-mcp) | `--workspace` (slug ou UUID d'espace de travail), `--token` (`mul_...` ; par défaut `MULTICA_TOKEN` ou votre profil connecté) |
 
 ### Additional
 
@@ -605,8 +621,8 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Vérifier l'état de l'authentification ; `logout` supprime seulement le jeton enregistré localement et ne le révoque pas côté serveur | |
 | `user` | `profile get/update` | Consulter ou mettre à jour le profil de l'utilisateur actuel | |
-| `login` | — | Se connecter via le navigateur et configurer automatiquement tous les espaces de travail | `--token` (demande la saisie de façon interactive dans le terminal lorsque l'option est passée sans valeur) |
-| `setup` | `cloud` (par défaut), `self-host` | Enregistrer l'adresse du serveur, finaliser la connexion et démarrer le daemon | `self-host` : `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | Se connecter via le navigateur et configurer automatiquement tous les espaces de travail | `--token` (demande la saisie de façon interactive dans le terminal lorsque l'option est passée sans valeur) ; `--remote` (se connecter en collant un code obtenu dans le navigateur d'un autre appareil) |
+| `setup` | `cloud` (par défaut), `self-host` | Enregistrer l'adresse du serveur, finaliser la connexion et démarrer le daemon | `--remote` ; `self-host` : `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Télécharger ou envoyer des pièces jointes | `download` : `--output-dir` ; `upload` : `--task` |
 | `config` | `show`, `set <key> <value>` | Consulter ou modifier la configuration locale du profil actuel | Priorité : options de ligne de commande > variables d'environnement > `config.json` > valeurs par défaut intégrées ; définissez une chaîne vide pour effacer une valeur |
 | `update` | — | Mettre à jour le CLI vers la dernière version | |
@@ -620,6 +636,7 @@ Il passe entièrement par votre CLI authentifié et n'accorde aucun accès qui l
 
 ## Étapes suivantes
 
+- [Multica MCP](/multica-mcp) — connecter des clients MCP externes via OAuth 2.1, jetons statiques ou `multica mcp`.
 - [Skill Multica CLI](https://github.com/multica-ai/multica-cli) — piloter Multica depuis Codex, Claude Code ou Cursor.
 - [Authentification et jetons](/auth-tokens) — créer, renouveler et révoquer des PAT.
 - [Dépannage](/troubleshooting) — diagnostiquer les erreurs de commande et les exécutions qui ne démarrent jamais.

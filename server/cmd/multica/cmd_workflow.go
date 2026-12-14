@@ -90,7 +90,11 @@ var workflowHandoffSetCmd = &cobra.Command{
 the step is kept.
 
 --handler accepts none, project_lead, creator, or a member, agent, or squad
-name or UUID.`,
+name or UUID.
+
+--route-by-instructions leaves where the issue goes next to the handler's
+reading of --instructions, which may reference a status as {{status:<key>}};
+it clears --next and --back.`,
 	Args: exactArgs(2),
 	RunE: runWorkflowHandoffSet,
 }
@@ -156,6 +160,7 @@ func init() {
 	workflowHandoffSetCmd.Flags().String("instructions-file", "", "Read instructions from a file")
 	workflowHandoffSetCmd.Flags().String("next", "", "Status the handler moves the issue to when done (empty to clear)")
 	workflowHandoffSetCmd.Flags().String("back", "", "Status the handler sends the issue back to (empty to clear)")
+	workflowHandoffSetCmd.Flags().Bool("route-by-instructions", false, "Let the handler pick the next status from the instructions instead of --next/--back")
 	workflowHandoffSetCmd.Flags().String("copy-for-project", "", "Save on a copy of the workflow used only by this project")
 	workflowHandoffSetCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -302,10 +307,14 @@ func printWorkflowTable(wf map[string]any) {
 	steps := workflowSteps(wf)
 	rows := make([][]string, 0, len(steps))
 	for _, s := range steps {
+		next := strVal(s, "next_status_key")
+		if v, _ := s["route_by_instructions"].(bool); v {
+			next = "(by instructions)"
+		}
 		rows = append(rows, []string{
 			strVal(s, "status_key"),
 			formatStepHandler(s),
-			strVal(s, "next_status_key"),
+			next,
 			strVal(s, "back_status_key"),
 		})
 	}
@@ -594,6 +603,9 @@ func runWorkflowHandoffSet(cmd *cobra.Command, args []string) error {
 		"next_status_key": strVal(current, "next_status_key"),
 		"back_status_key": strVal(current, "back_status_key"),
 	}
+	if v, _ := current["route_by_instructions"].(bool); v {
+		body["route_by_instructions"] = true
+	}
 	if cmd.Flags().Changed("handler") {
 		v, _ := cmd.Flags().GetString("handler")
 		handler, err := resolveHandoffHandler(ctx, client, v)
@@ -620,6 +632,13 @@ func runWorkflowHandoffSet(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("back") {
 		v, _ := cmd.Flags().GetString("back")
 		body["back_status_key"] = v
+	}
+	if cmd.Flags().Changed("route-by-instructions") {
+		v, _ := cmd.Flags().GetBool("route-by-instructions")
+		body["route_by_instructions"] = v
+	} else if cmd.Flags().Changed("next") || cmd.Flags().Changed("back") {
+		// Naming a next or send-back status asks for fixed routes.
+		body["route_by_instructions"] = false
 	}
 	if v, _ := cmd.Flags().GetString("copy-for-project"); v != "" {
 		projectRef, err := resolveProjectID(ctx, client, v)

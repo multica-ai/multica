@@ -55,7 +55,7 @@ func (p *Patcher) patchMediaReplyCard(ctx context.Context, creds InstallationCre
 		return errors.New("invalid uploaded image key")
 	}
 	images := append(append([]uploadedCardImage(nil), card.images...), uploadedCardImage{uuidString(row.ID), row.Url, row.Filename, key})
-	body, err := markdownCardJSON(mixedMediaMarkdown(card.markdown, images), "")
+	body, err := markdownCardContent(card.markdown, "", images)
 	if err != nil {
 		return err
 	}

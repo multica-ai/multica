@@ -16,6 +16,7 @@ import { AgentCreatePanel } from "./quick-create-issue";
 import { ManualCreatePanel, manualDialogContentClass } from "./create-issue";
 import { sourceContextPreviewOptions } from "@multica/core/issues/queries";
 import { useIssueDraftStore } from "@multica/core/issues/stores/draft-store";
+import type { DraftUpload } from "@multica/core/drafts";
 import { useWorkspaceId } from "@multica/core/hooks";
 
 /**
@@ -116,6 +117,11 @@ function IsolatedDraftCreateIssueDialog({
         ...(initialTitle !== undefined ? { title: initialTitle } : {}),
         ...(initialDescription !== undefined ? { description: initialDescription } : {}),
       });
+    }
+    // Uploads the opener wants back in this session's draft, e.g. the
+    // attachments of a failed Quick Create being recovered from the inbox.
+    if (Array.isArray(data?.initial_attachments) && data.initial_attachments.length > 0) {
+      store.setShared({ attachments: data.initial_attachments as DraftUpload[] });
     }
     setDraftReady(true);
     return () => useIssueDraftStore.getState().endIsolatedDraft();

@@ -338,6 +338,10 @@ func (h *Handler) updateDocViaCollab(w http.ResponseWriter, r *http.Request, wsU
 		}
 		return true
 	}
+	if !canAccessDoc(doc.Visibility, doc.OwnerID, h.docViewerID(r)) {
+		writeError(w, http.StatusNotFound, "doc not found")
+		return true
+	}
 	if fieldlimit.DocContentOverLimit(doc.Content) {
 		return false
 	}
@@ -512,6 +516,10 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		if !canAccessDoc(doc.Visibility, doc.OwnerID, h.docViewerID(r)) {
+			writeError(w, http.StatusNotFound, "doc not found")
+			return
+		}
 		// A doc over the limit stays out of the service: edited directly.
 		if !fieldlimit.DocContentOverLimit(doc.Content) {
 			edit := collab.EditRequest{Actor: h.collabActor(ctx, actorType, actorID), Edits: req.Edits, Message: req.Message}
@@ -547,6 +555,10 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if !canAccessDoc(doc.Visibility, doc.OwnerID, h.docViewerID(r)) {
+		writeError(w, http.StatusNotFound, "doc not found")
+		return
+	}
 	content, failure, err := applyDocEdits(doc.Content, req.Edits)
 	if failure != nil {
 		writeDocEditFailed(w, failure, doc.Revision, doc.Content)
@@ -571,7 +583,7 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to edit doc")
 		return
 	}
-	h.publish(protocol.EventDocUpdated, workspaceID, actorType, actorID, map[string]any{
+	h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, updated.Visibility, updated.OwnerID, map[string]any{
 		"doc": docToSummary(updated), "version": number,
 	})
 	writeJSON(w, http.StatusOK, DocWriteResponse{DocResponse: DocResponse{DocSummaryResponse: docToSummary(updated), Content: updated.Content}})
@@ -771,7 +783,7 @@ func (h *Handler) StoreCollabDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed {
-		h.publish(protocol.EventDocUpdated, uuidToString(updated.WorkspaceID), actorType, actorID, map[string]any{
+		h.publishDocEvent(protocol.EventDocUpdated, uuidToString(updated.WorkspaceID), actorType, actorID, updated.Visibility, updated.OwnerID, map[string]any{
 			"doc": docToSummary(updated), "version": number,
 		})
 	}

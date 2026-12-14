@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
@@ -280,55 +281,146 @@ func registerActivityListeners(bus *events.Bus, queries *db.Queries) {
 				publishActivityEvent(bus, e, activity)
 			}
 		}
+
+		if projectChanged, _ := payload["project_changed"].(bool); projectChanged {
+			prevProjectID := derefPayloadString(payload["prev_project_id"])
+			newProjectID := ""
+			if issue.ProjectID != nil {
+				newProjectID = *issue.ProjectID
+			}
+			detailsMap := map[string]string{}
+			if prevProjectID != "" {
+				detailsMap["from_id"] = prevProjectID
+				if name, ok := lookupProjectName(ctx, queries, issue.WorkspaceID, prevProjectID); ok {
+					detailsMap["from_name"] = name
+				}
+			}
+			if newProjectID != "" {
+				detailsMap["to_id"] = newProjectID
+				if name, ok := lookupProjectName(ctx, queries, issue.WorkspaceID, newProjectID); ok {
+					detailsMap["to_name"] = name
+				}
+			}
+			details, _ := json.Marshal(detailsMap)
+			activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
+				ID:          dbid.NewV7(),
+				WorkspaceID: parseUUID(issue.WorkspaceID),
+				IssueID:     parseUUID(issue.ID),
+				ActorType:   util.StrToText(e.ActorType),
+				ActorID:     optionalUUID(e.ActorID),
+				Action:      "project_changed",
+				Details:     details,
+			})
+			if err != nil {
+				slog.Error("activity: failed to record project change",
+					"issue_id", issue.ID, "error", err)
+			} else {
+				publishActivityEvent(bus, e, activity)
+			}
+		}
+
+		if parentChanged, _ := payload["parent_changed"].(bool); parentChanged {
+			prevParentID := derefPayloadString(payload["prev_parent_issue_id"])
+			newParentID := ""
+			if issue.ParentIssueID != nil {
+				newParentID = *issue.ParentIssueID
+			}
+			detailsMap := map[string]string{}
+			if prevParentID != "" {
+				detailsMap["from_id"] = prevParentID
+				if identifier, ok := lookupIssueIdentifier(ctx, queries, issue.WorkspaceID, prevParentID); ok {
+					detailsMap["from_identifier"] = identifier
+				}
+			}
+			if newParentID != "" {
+				detailsMap["to_id"] = newParentID
+				if identifier, ok := lookupIssueIdentifier(ctx, queries, issue.WorkspaceID, newParentID); ok {
+					detailsMap["to_identifier"] = identifier
+				}
+			}
+			details, _ := json.Marshal(detailsMap)
+			activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
+				ID:          dbid.NewV7(),
+				WorkspaceID: parseUUID(issue.WorkspaceID),
+				IssueID:     parseUUID(issue.ID),
+				ActorType:   util.StrToText(e.ActorType),
+				ActorID:     optionalUUID(e.ActorID),
+				Action:      "parent_changed",
+				Details:     details,
+			})
+			if err != nil {
+				slog.Error("activity: failed to record parent change",
+					"issue_id", issue.ID, "error", err)
+			} else {
+				publishActivityEvent(bus, e, activity)
+			}
+		}
+
+		if stageChanged, _ := payload["stage_changed"].(bool); stageChanged {
+			prevStage := ""
+			if v, ok := payload["prev_stage"].(*int32); ok && v != nil {
+				prevStage = strconv.Itoa(int(*v))
+			}
+			newStage := ""
+			if issue.Stage != nil {
+				newStage = strconv.Itoa(int(*issue.Stage))
+			}
+			details, _ := json.Marshal(map[string]string{
+				"from": prevStage,
+				"to":   newStage,
+			})
+			activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
+				ID:          dbid.NewV7(),
+				WorkspaceID: parseUUID(issue.WorkspaceID),
+				IssueID:     parseUUID(issue.ID),
+				ActorType:   util.StrToText(e.ActorType),
+				ActorID:     optionalUUID(e.ActorID),
+				Action:      "stage_changed",
+				Details:     details,
+			})
+			if err != nil {
+				slog.Error("activity: failed to record stage change",
+					"issue_id", issue.ID, "error", err)
+			} else {
+				publishActivityEvent(bus, e, activity)
+			}
+		}
+
+		for _, blockerAction := range []struct {
+			key    string
+			action string
+		}{
+			{key: "blockers_added", action: "blocker_added"},
+			{key: "blockers_removed", action: "blocker_removed"},
+		} {
+			ids, _ := payload[blockerAction.key].([]string)
+			for _, blockerID := range ids {
+				if blockerID == "" {
+					continue
+				}
+				detailsMap := map[string]string{"blocker_id": blockerID}
+				if identifier, ok := lookupIssueIdentifier(ctx, queries, issue.WorkspaceID, blockerID); ok {
+					detailsMap["blocker_identifier"] = identifier
+				}
+				details, _ := json.Marshal(detailsMap)
+				activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
+					ID:          dbid.NewV7(),
+					WorkspaceID: parseUUID(issue.WorkspaceID),
+					IssueID:     parseUUID(issue.ID),
+					ActorType:   util.StrToText(e.ActorType),
+					ActorID:     optionalUUID(e.ActorID),
+					Action:      blockerAction.action,
+					Details:     details,
+				})
+				if err != nil {
+					slog.Error("activity: failed to record blocker change",
+						"issue_id", issue.ID, "action", blockerAction.action, "error", err)
+				} else {
+					publishActivityEvent(bus, e, activity)
+				}
+			}
+		}
 	})
-
-	// task:completed — record "task_completed" activity
-	bus.Subscribe(protocol.EventTaskCompleted, func(e events.Event) {
-		handleTaskActivity(ctx, bus, queries, e, "task_completed")
-	})
-
-	// task:failed — record "task_failed" activity
-	bus.Subscribe(protocol.EventTaskFailed, func(e events.Event) {
-		handleTaskActivity(ctx, bus, queries, e, "task_failed")
-	})
-}
-
-// handleTaskActivity records an activity for task:completed or task:failed events.
-func handleTaskActivity(ctx context.Context, bus *events.Bus, queries *db.Queries, e events.Event, action string) {
-	payload, ok := e.Payload.(map[string]any)
-	if !ok {
-		return
-	}
-	agentID, _ := payload["agent_id"].(string)
-	issueID, _ := payload["issue_id"].(string)
-	if issueID == "" {
-		return
-	}
-
-	// Look up issue to get workspace_id
-	issue, err := queries.GetIssue(ctx, parseUUID(issueID))
-	if err != nil {
-		slog.Error("activity: failed to get issue for task event",
-			"issue_id", issueID, "action", action, "error", err)
-		return
-	}
-
-	activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
-		ID:          dbid.NewV7(),
-		WorkspaceID: issue.WorkspaceID,
-		IssueID:     parseUUID(issueID),
-		ActorType:   util.StrToText("agent"),
-		ActorID:     parseUUID(agentID),
-		Action:      action,
-		Details:     []byte("{}"),
-	})
-	if err != nil {
-		slog.Error("activity: failed to record task activity",
-			"issue_id", issueID, "action", action, "error", err)
-		return
-	}
-
-	publishActivityEvent(bus, e, activity)
 }
 
 // publishActivityEvent sends an activity:created event for WS broadcasting.
@@ -487,4 +579,15 @@ func lookupIssueIdentifier(ctx context.Context, queries *db.Queries, workspaceID
 		return "", false
 	}
 	return service.IssueIdentifier(ws.IssuePrefix, row.Number), true
+}
+
+func lookupProjectName(ctx context.Context, queries *db.Queries, workspaceID, projectID string) (string, bool) {
+	row, err := queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+		ID:          parseUUID(projectID),
+		WorkspaceID: parseUUID(workspaceID),
+	})
+	if err != nil {
+		return "", false
+	}
+	return row.Title, true
 }

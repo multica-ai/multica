@@ -14,8 +14,9 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { computePosition, offset, flip, shift } from "@floating-ui/dom";
 import { useReducedMotion } from "@multica/core/appearance";
-import { ExternalLink, Copy } from "@multica/ui/icons";
+import { ExternalLink } from "@multica/ui/icons";
 import { toast } from "sonner";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -180,10 +181,20 @@ function LinkHoverCard({
     if (!visible) setPositioned(false);
   }, [visible]);
 
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
+  useEffect(() => {
+    if (!visible) setCopied(false);
+  }, [visible]);
+
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
     if (await copyText(href)) {
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
       toast.success(t(($) => $.link_hover.link_copied));
     } else {
       toast.error(t(($) => $.link_hover.copy_failed));
@@ -256,7 +267,7 @@ function LinkHoverCard({
                   onClick={handleCopy}
                   label={t(($) => $.link_hover.copy_link)}
                 >
-                  <Copy className="size-3.5" />
+                  <CopyCheckIcon copied={copied} className="size-3.5" />
                 </IconButton>
                 <IconButton
                   size="icon-xs"

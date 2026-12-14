@@ -135,7 +135,7 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
 
       {canManageTeam && (teamAccess.state === "read_only" || teamAccess.state === "unavailable") &&
         (overview.data?.team ?? []).some((c) => c.status === "active") ? (
-        <PaidFeatureNotice state={teamAccess.state} />
+        <PaidFeatureNotice state={teamAccess.state} feature="team_app_accounts" workspaceId={wsId} />
       ) : null}
 
       {visibleSlugs.length === 0 ? (
@@ -146,11 +146,12 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
             const app = apps.find((item) => item.toolkit_slug === slug);
             const entry = appBySlug.get(slug);
             const name = entry?.name || slug;
-            const hasTeam = connected.has(`team:${slug}`);
+            const isCLI = entry?.provider === "multica_cli" || slug === "feishu";
+            const hasTeam = !isCLI && connected.has(`team:${slug}`);
             const hasPersonal = connected.has(`personal:${slug}`);
-            const availableScopes = SCOPES.filter((scope) => connected.has(`${scope}:${slug}`));
-            const canUseTeam = canManageTeam && (canAddTeam || app?.account_scope === "team");
-            const defaultScope = scopeForNewApp(overview.data, slug, entry?.recommended_scope, canAddTeam);
+            const availableScopes = SCOPES.filter((scope) => (scope !== "team" || !isCLI) && connected.has(`${scope}:${slug}`));
+            const canUseTeam = !isCLI && canManageTeam && (canAddTeam || app?.account_scope === "team");
+            const defaultScope = scopeForNewApp(overview.data, slug, entry?.recommended_scope, canAddTeam && !isCLI);
             const scope = app?.account_scope ?? defaultScope;
             const accountStatus = appAccountStatus(overview.data, scope, slug);
             const isConnected = accountStatus === "connected";
@@ -241,7 +242,7 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
                   <div className="w-full">
                     <SavedAppRestriction
                       kind="agent"
-                      restoreUnavailable={!lockedTeam && !canRaiseLevel ? <PaidFeatureNotice state="read_only" /> : undefined}
+                      restoreUnavailable={!lockedTeam && !canRaiseLevel ? <PaidFeatureNotice state="read_only" feature="team_app_accounts" workspaceId={wsId} /> : undefined}
                       onRestore={lockedTeam || !canRaiseLevel ? undefined : () => update.mutateAsync({
                         apps: apps.map((a) => ({
                           toolkit_slug: a.toolkit_slug,

@@ -1128,6 +1128,9 @@ importers:
       mdast-util-from-markdown:
         specifier: 'catalog:'
         version: 2.0.3
+      motion:
+        specifier: 'catalog:'
+        version: 12.38.0(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       next-themes:
         specifier: 'catalog:'
         version: 0.4.6(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
