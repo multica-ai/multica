@@ -88,19 +88,18 @@ WHERE w.id IN (SELECT r.wakeup_id FROM issue_wakeup_receipt r WHERE r.processed_
   AND NOT (w.id = ANY(@skip_ids::uuid[]))
 ORDER BY w.updated_at,w.id LIMIT @row_limit;
 -- name: ListDueWakeups :many
--- Scheduler lane 2: schedules, deadlines and condition checks that are due.
--- Rules already visited in this pass are skipped.
-WITH candidates AS (
- SELECT id FROM issue_wakeup WHERE enabled AND kind<>'event' AND next_fire_at<=now()
- UNION
- SELECT id FROM issue_wakeup WHERE enabled AND expires_at<=now()
- UNION
- SELECT id FROM issue_wakeup WHERE enabled AND condition IS NOT NULL AND next_fire_at<=now()
+-- Scheduler lane 2: schedules, deadlines and condition checks that are due,
+-- oldest updated_at first (dispatch moves a rule to the back). A pass reads
+-- this once (MUL-11136). The order is picked from (updated_at, id) alone,
+-- through the due and expiry indexes, and only the picked rules are read in
+-- full, so the sort stays small and the scan never walks the whole table.
+WITH due AS (
+ SELECT id, updated_at FROM issue_wakeup
+ WHERE enabled AND ((next_fire_at<=now() AND (kind<>'event' OR condition IS NOT NULL)) OR expires_at<=now())
+   AND (sqlc.narg('workspace_ids')::uuid[] IS NULL OR workspace_id = ANY(sqlc.narg('workspace_ids')::uuid[]))
+ ORDER BY updated_at,id LIMIT @row_limit
 )
-SELECT w.* FROM candidates c JOIN issue_wakeup w ON w.id=c.id
-WHERE (sqlc.narg('workspace_ids')::uuid[] IS NULL OR w.workspace_id = ANY(sqlc.narg('workspace_ids')::uuid[]))
-  AND NOT (w.id = ANY(@skip_ids::uuid[]))
-ORDER BY w.updated_at,w.id LIMIT @row_limit;
+SELECT w.* FROM due JOIN issue_wakeup w ON w.id=due.id ORDER BY due.updated_at,due.id;
 -- name: ListPendingWakeupInputGroups :many
 -- Scheduler observability over unprocessed inputs, grouped per rule and by
 -- whether a run still reserves them. Dispatch deliberately keeps some inputs
