@@ -15,8 +15,7 @@
     "inbox_actions": "收件箱操作"
   },
   "filters": {
-    "all": "全部",
-    "unread": "未读"
+    "all": "全部"
   },
   "archive": {
     "confirm_title": "全部归档？",

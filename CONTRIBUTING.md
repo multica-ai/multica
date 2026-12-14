@@ -27,6 +27,10 @@ other work — you agree to condition 2 of the [Multica License](LICENSE):
 - the producer can adjust the Multica License to be more strict or relaxed
   as deemed necessary.
 
+Contributions to `server/ee/` and `packages/ee/` are not covered by the
+Multica License. They are submitted under the contribution terms in the
+LICENSE file of that directory.
+
 See the [LICENSE](LICENSE) file for the full terms.
 
 ## Opening an Issue

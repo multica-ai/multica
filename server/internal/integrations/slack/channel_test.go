@@ -91,6 +91,39 @@ func TestSend(t *testing.T) {
 	}
 }
 
+func TestSendEphemeral_PostsOnlyToUserInThread(t *testing.T) {
+	var gotPath string
+	var gotForm url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		gotPath = r.URL.Path
+		gotForm = r.PostForm
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"message_ts":"1700000000.222222"}`))
+	}))
+	defer srv.Close()
+	c := newSlackSender(credentials{TeamID: "T1"}, slack.New("xoxb-test", slack.OptionAPIURL(srv.URL+"/")), nil)
+
+	err := c.SendEphemeral(context.Background(), channel.OutboundMessage{
+		ChatID: "C123", Text: "link: <https://x.example/bind?token=a_b_c|link your account>", ThreadID: "1700000000.000400",
+	}, "UALICE")
+	if err != nil {
+		t.Fatalf("SendEphemeral: %v", err)
+	}
+	if gotPath != "/chat.postEphemeral" {
+		t.Fatalf("path = %q, want /chat.postEphemeral", gotPath)
+	}
+	if gotForm.Get("channel") != "C123" || gotForm.Get("user") != "UALICE" {
+		t.Errorf("channel/user = %q / %q", gotForm.Get("channel"), gotForm.Get("user"))
+	}
+	if gotForm.Get("thread_ts") != "1700000000.000400" {
+		t.Errorf("thread_ts = %q, want the inbound thread", gotForm.Get("thread_ts"))
+	}
+	if !strings.Contains(gotForm.Get("text"), "<https://x.example/bind?token=a_b_c|link your account>") {
+		t.Errorf("text = %q, want the Slack link intact", gotForm.Get("text"))
+	}
+}
+
 // TestSend_AppliesMrkdwn guards the wiring: Send must run the agent's Markdown
 // through formatMrkdwn before posting, so Slack renders it instead of showing
 // literal markup. (The converter itself is covered in mrkdwn_test.go.)
@@ -411,4 +444,124 @@ func TestChunkMarkdown(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestSendMarkdownWithMetadata_NormalizesBareURLsAdjacentToCJK(t *testing.T) {
+	var gotForm url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		gotForm = r.PostForm
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"channel":"C123","ts":"1700000000.333333"}`))
+	}))
+	defer srv.Close()
+
+	c := newSlackSender(credentials{TeamID: "T1"}, slack.New("xoxb-test", slack.OptionAPIURL(srv.URL+"/")), nil)
+	md := strings.Join([]string{
+		"- 局域网（可评论）：http://192.168.0.236:28490/s/abc?path=%2Fdocument%2F123",
+		"- 给 AI 只读：https://foo.trycloudflare.com/s/xyz/ai?path=%2Fdoc%2F1",
+		"- 已格式化：[查看](https://example.com/ok)",
+		"- 行内代码：`http://127.0.0.1:27319/api/health`",
+	}, "\n")
+
+	if _, err := c.SendMarkdownWithMetadata(context.Background(), channel.OutboundMessage{
+		ChatID:   "C123",
+		Text:     md,
+		ThreadID: "1700000000.000400",
+	}, slack.SlackMetadata{}); err != nil {
+		t.Fatalf("SendMarkdownWithMetadata: %v", err)
+	}
+
+	wantBlock := strings.Join([]string{
+		"- 局域网（可评论）：<http://192.168.0.236:28490/s/abc?path=%2Fdocument%2F123>",
+		"- 给 AI 只读：<https://foo.trycloudflare.com/s/xyz/ai?path=%2Fdoc%2F1>",
+		"- 已格式化：[查看](https://example.com/ok)",
+		"- 行内代码：`http://127.0.0.1:27319/api/health`",
+	}, "\n")
+
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(gotForm.Get("blocks")), &blocks); err != nil {
+		t.Fatalf("decode blocks: %v", err)
+	}
+	if len(blocks) != 1 || blocks[0].Type != "markdown" || blocks[0].Text != wantBlock {
+		t.Fatalf("blocks = %+v, want markdown text %q", blocks, wantBlock)
+	}
+
+	wantFallback := strings.Join([]string{
+		"- 局域网（可评论）：<http://192.168.0.236:28490/s/abc?path=%2Fdocument%2F123>",
+		"- 给 AI 只读：<https://foo.trycloudflare.com/s/xyz/ai?path=%2Fdoc%2F1>",
+		"- 已格式化：<https://example.com/ok|查看>",
+		"- 行内代码：`http://127.0.0.1:27319/api/health`",
+	}, "\n")
+	if got := gotForm.Get("text"); got != wantFallback {
+		t.Fatalf("fallback text = %q, want %q", got, wantFallback)
+	}
+}
+
+func TestSendMarkdownWithMetadata_NormalizedBareURLsStayWithinBlockRuneLimit(t *testing.T) {
+	var postedBlocks []string
+	call := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		call++
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal([]byte(r.PostForm.Get("blocks")), &blocks); err != nil {
+			t.Fatalf("decode blocks: %v", err)
+		}
+		postedBlocks = append(postedBlocks, blocks[0].Text)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"ok":true,"channel":"C1","ts":"2.%d"}`, call)
+	}))
+	defer srv.Close()
+
+	// Exactly maxMarkdownBlockRunes before normalization; wrapping the bare URL
+	// adds 2 runes (< and >), so normalization before chunkMarkdown must split
+	// into 2 chunks instead of overflowing a single block.
+	prefix := "链接："
+	bareURL := "https://example.com/a"
+	pad := strings.Repeat("字", maxMarkdownBlockRunes-utf8.RuneCountInString(prefix)-utf8.RuneCountInString(bareURL)-2)
+	body := pad + "\n\n" + prefix + bareURL
+
+	c := newSlackSender(credentials{TeamID: "T1"}, slack.New("xoxb-test", slack.OptionAPIURL(srv.URL+"/")), nil)
+	if _, err := c.SendMarkdownWithMetadata(context.Background(), channel.OutboundMessage{
+		ChatID: "C1",
+		Text:   body,
+	}, slack.SlackMetadata{}); err != nil {
+		t.Fatalf("SendMarkdownWithMetadata: %v", err)
+	}
+	if len(postedBlocks) != 2 {
+		t.Fatalf("expected 2 chunks after normalization, got %d", len(postedBlocks))
+	}
+	for i, b := range postedBlocks {
+		if n := utf8.RuneCountInString(b); n > maxMarkdownBlockRunes {
+			t.Errorf("chunk %d has %d runes > %d", i, n, maxMarkdownBlockRunes)
+		}
+	}
+	if postedBlocks[1] != "链接：<https://example.com/a>" {
+		t.Fatalf("second chunk = %q, want normalized bare URL", postedBlocks[1])
+	}
+
+	// Single oversized bare URL (> maxMarkdownBlockRunes) must also be chunked safely.
+	postedBlocks = nil
+	oversizedURL := "https://example.com/" + strings.Repeat("x", maxMarkdownBlockRunes+100)
+	if _, err := c.SendMarkdownWithMetadata(context.Background(), channel.OutboundMessage{
+		ChatID: "C1",
+		Text:   "详见：" + oversizedURL,
+	}, slack.SlackMetadata{}); err != nil {
+		t.Fatalf("SendMarkdownWithMetadata oversized URL: %v", err)
+	}
+	if len(postedBlocks) < 2 {
+		t.Fatalf("expected >=2 chunks for oversized URL, got %d", len(postedBlocks))
+	}
+	for i, b := range postedBlocks {
+		if n := utf8.RuneCountInString(b); n > maxMarkdownBlockRunes {
+			t.Errorf("oversized URL chunk %d has %d runes > %d", i, n, maxMarkdownBlockRunes)
+		}
+	}
 }

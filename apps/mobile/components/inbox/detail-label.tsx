@@ -161,6 +161,8 @@ export function InboxDetailLabel({
         return details.identifier
           ? t("type.created_with_agent", { identifier: details.identifier })
           : t(TYPE_KEY[item.type]);
+      // Unlike the web row, mobile keeps the reason here: it has no detail
+      // page for this type, so the row is the only place to see why it failed.
       case "quick_create_failed": {
         const detail = singleLine(details.error) || singleLine(item.body);
         return detail ? t("type.failed_with_detail", { detail }) : t(TYPE_KEY[item.type]);

@@ -8,7 +8,7 @@ import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protoc
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { COLLAB_FIELD, createDocumentCodec } from "@multica/views/editor/schema/codec";
 import { loadConfig, type CollabConfig } from "./config";
-import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_BYTES } from "./documents";
+import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_CHARS, tooLarge } from "./documents";
 import { applyTextEdits } from "./edits";
 import { BUSY_REASON, createCollabServer, REAUTHENTICATE_REASON, TOO_LARGE_REASON } from "./server";
 import { signTicket, verifyTicket, type Actor } from "./ticket";
@@ -27,6 +27,10 @@ interface FakeDoc {
   ystate: string | null;
   ystateRevision: number | null;
   stores: { contributors: string[]; content: string; message?: string; live?: boolean; seen?: string[] }[];
+  /** Answer content stores with 413, as the API does for content over its limit. */
+  refuseStores?: boolean;
+  /** Answer loads with 413, as the API does for a doc over the length limit. */
+  refuseLoads?: boolean;
 }
 let fake: FakeDoc;
 const ISSUE_ID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
@@ -67,6 +71,7 @@ beforeAll(async () => {
     const stored = () =>
       issue ? { revision: target.revision, mentions: mentionsIn(target.content) } : { revision: target.revision, title: "T" };
     if (req.method === "GET" && !route[3]) {
+      if (target.refuseLoads) return send(413, { error: "content is too long", code: "field_too_long" });
       if (loadGate) {
         loadGate.requested += 1;
         await loadGate.release;
@@ -94,6 +99,7 @@ beforeAll(async () => {
         target.ystateRevision = target.revision;
         return send(200, stored());
       }
+      if (target.refuseStores) return send(413, { error: "description is too long", code: "field_too_long" });
       target.revision += 1;
       target.content = body.content;
       target.ystate = body.ystate;
@@ -264,9 +270,26 @@ describe("collaboration server", () => {
     expect(fake.stores).toEqual([]);
   });
 
+  it("measures content in characters", () => {
+    const max = MAX_CONTENT_CHARS;
+    const fresh = { persisted: "" };
+    expect(tooLarge(fresh, "x".repeat(max))).toBe(false);
+    expect(tooLarge(fresh, "x".repeat(max + 1))).toBe(true);
+    // CJK text at the limit is three times the bytes and still fits.
+    expect(tooLarge(fresh, "界".repeat(max))).toBe(false);
+    expect(tooLarge(fresh, "界".repeat(max + 1))).toBe(true);
+    // An emoji is one character, two UTF-16 units.
+    expect(tooLarge(fresh, "🙂".repeat(max))).toBe(false);
+    expect(tooLarge(fresh, "🙂".repeat(max + 1))).toBe(true);
+    // A description stored before the limit may shrink or stay, not grow.
+    const stored = { persisted: "x".repeat(max + 10) };
+    expect(tooLarge(stored, "y".repeat(max + 10))).toBe(false);
+    expect(tooLarge(stored, "y".repeat(max + 11))).toBe(true);
+  });
+
   it("stops a replace-all that would grow past the limit before building the text", () => {
     const huge = { old_text: "a", new_text: "b".repeat(1 << 20), replace_all: true };
-    expect(applyTextEdits("a".repeat(1000), [huge], MAX_CONTENT_BYTES)).toEqual({ ok: false, reason: "too_large", index: 0 });
+    expect(applyTextEdits("a".repeat(1000), [huge], 4 * MAX_CONTENT_CHARS)).toEqual({ ok: false, reason: "too_large", index: 0 });
     expect(applyTextEdits("aaaaaaaaaaaa", [{ old_text: "aaaaaaaaaaaa", new_text: "b" }], 10)).toEqual({ ok: true, text: "b" });
   });
 
@@ -284,7 +307,7 @@ describe("collaboration server", () => {
     });
     providers.push(provider);
     await waitFor(() => provider.isSynced);
-    typeInto(document, 0, 5, "x".repeat(MAX_CONTENT_BYTES));
+    typeInto(document, 0, 5, "x".repeat(MAX_CONTENT_CHARS));
     await waitFor(() => closed.includes(REAUTHENTICATE_REASON), 5000);
     expect(fake.stores).toEqual([]);
 
@@ -310,6 +333,31 @@ describe("collaboration server", () => {
     expect(collab.store.isOversized(NAME)).toBe(true);
     // Let later tests join the doc again.
     expect(collab.store.isOversized(NAME, Date.now() + 60 * 60_000)).toBe(false);
+  });
+
+  // A doc saved over the length limit before it existed: the API writes it
+  // directly and answers its load with 413.
+  it("keeps a doc the API will not load for its length out of live editing", async () => {
+    resetDoc("Long");
+    fake.refuseLoads = true;
+    const denied: string[] = [];
+    const provider = new HocuspocusProvider({
+      url: collabUrl,
+      name: NAME,
+      document: new Y.Doc(),
+      token: () => ticket(ada),
+      onAuthenticationFailed: ({ reason }) => denied.push(reason),
+    });
+    providers.push(provider);
+    await waitFor(() => denied.includes(TOO_LARGE_REASON));
+    expect(provider.isSynced).toBe(false);
+    expect(collab.store.holds(NAME)).toBe(false);
+
+    // A failure, not a refusal: an API instance that predates the limit
+    // writes the doc directly instead.
+    const write = await internal("write", { actor: agent, content: "Shorter" });
+    expect(write.status).toBe(500);
+    expect(fake.stores).toEqual([]);
   });
 
   it("shows editors as their tickets name them and keeps each one's presence their own", async () => {
@@ -724,6 +772,61 @@ describe("issue descriptions", () => {
     expect(fakeIssue.content).toBe("First (agent)\n\nSecond");
   });
 
+  it("refuses a write or edit that takes a description past its character limit", async () => {
+    resetIssue("Short");
+    const a = await connect(ada, { name: ISSUE_NAME });
+    // CJK text: well under the doc byte limit, over the description's characters.
+    const write = await internal(
+      "write",
+      { actor: agent, content: "界".repeat(MAX_CONTENT_CHARS + 1) },
+      ISSUE_NAME,
+    );
+    expect(write.status).toBe(413);
+    expect(write.body.status).toBe("too_large");
+    const edit = await internal(
+      "edit",
+      { actor: agent, edits: [{ old_text: "Short", new_text: "x".repeat(MAX_CONTENT_CHARS + 1) }] },
+      ISSUE_NAME,
+    );
+    expect(edit.status).toBe(413);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(markdown(a.document)).toBe("Short");
+    expect(fakeIssue.stores).toEqual([]);
+
+    const fits = await internal("write", { actor: agent, content: "界".repeat(MAX_CONTENT_CHARS) }, ISSUE_NAME);
+    expect(fits.status).toBe(200);
+  });
+
+  // The API can refuse what passed the service's own check: it puts back
+  // channel media markers the editor drops, which can take the description
+  // past its limit. The writer must hear that nothing was saved.
+  it("reports a write the API refused to store as too large", async () => {
+    resetIssue("Status: draft");
+    fakeIssue.refuseStores = true;
+    await connect(ada, { name: ISSUE_NAME });
+    const write = await internal("write", { actor: agent, content: "Status: ready" }, ISSUE_NAME);
+    expect(write.status).toBe(413);
+    expect(write.body).toMatchObject({ status: "too_large", revision: 7 });
+    expect(fakeIssue.content).toBe("Status: draft");
+
+    // Refused for a while after, like a live session typed past the limit.
+    const edit = await internal("edit", { actor: agent, edits: [{ old_text: "draft", new_text: "ready" }] }, ISSUE_NAME);
+    expect(edit.status).toBe(413);
+  });
+
+  // A description from before the limit may be rewritten at the same length
+  // in characters that take more bytes.
+  it("edits a description from before the limit at its length in wider characters", async () => {
+    resetIssue("a".repeat(100_000));
+    const edit = await internal(
+      "edit",
+      { actor: agent, edits: [{ old_text: "a", new_text: "🙂", replace_all: true }] },
+      ISSUE_NAME,
+    );
+    expect(edit.status).toBe(200);
+    expect(fakeIssue.content).toBe("🙂".repeat(100_000));
+  });
+
   it("reports an issue that no longer exists as gone", async () => {
     resetIssue("Anything");
     const result = await internal(
@@ -839,6 +942,63 @@ describe("access after joining", () => {
     expect((await revalidate({ workspace_id: "other" })).status).toBe(200);
     expect((await revalidate({})).status).toBe(400);
     expect((await revalidate({ workspace_id: "ws", not_before: "soon" })).status).toBe(400);
+  });
+
+  it("closes the connections a revocation for good names at once, without a grace period", async () => {
+    resetDoc("Hello");
+    const a = await join(ada, 60, () => ticket(ada));
+    const b = await join(bob, 60, () => ticket(bob));
+    const res = await fetch(`http://127.0.0.1:${access.server.address.port}/internal/revalidate`, {
+      method: "POST",
+      headers: { "X-Collab-Secret": SECRET, "Content-Type": "application/json" },
+      body: JSON.stringify({ workspace_id: "ws", actor: { type: "member", id: ada.id }, close: true }),
+    });
+    expect(await res.json()).toEqual({ asked: 1 });
+    // Closed without being asked for a ticket, well inside the grace period.
+    await waitFor(() => a.reasons.includes(REAUTHENTICATE_REASON), 200);
+    expect(a.calls()).toBe(1);
+    expect(b.reasons).toEqual([]);
+    expect(connections()).toBe(1);
+
+    const bad = await fetch(`http://127.0.0.1:${access.server.address.port}/internal/revalidate`, {
+      method: "POST",
+      headers: { "X-Collab-Secret": SECRET, "Content-Type": "application/json" },
+      body: JSON.stringify({ workspace_id: "ws", close: "yes" }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it("closes a connection revoked for good while its document was still loading", async () => {
+    resetDoc("Hello");
+    let release!: () => void;
+    loadGate = { requested: 0, release: new Promise<void>((resolve) => (release = resolve)) };
+    const gate = loadGate;
+    try {
+      const reasons: string[] = [];
+      const doc = new Y.Doc();
+      const provider = new HocuspocusProvider({
+        url: accessUrl,
+        name: NAME,
+        document: doc,
+        token: () => ticket(ada),
+        onClose: ({ event }) => reasons.push(event.reason),
+      });
+      providers.push(provider);
+      // The ticket is accepted and the join waits on the document.
+      await waitFor(() => gate.requested === 1);
+      const res = await fetch(`http://127.0.0.1:${access.server.address.port}/internal/revalidate`, {
+        method: "POST",
+        headers: { "X-Collab-Secret": SECRET, "Content-Type": "application/json" },
+        body: JSON.stringify({ workspace_id: "ws", actor: { type: "member", id: ada.id }, close: true }),
+      });
+      // Not open yet, so nothing to close now.
+      expect(await res.json()).toEqual({ asked: 0 });
+      release();
+      await waitFor(() => reasons.includes(REAUTHENTICATE_REASON));
+      expect(connections()).toBe(0);
+    } finally {
+      loadGate = null;
+    }
   });
 
   it("turns away a ticket minted before a revocation, and lets a fresh one in", async () => {

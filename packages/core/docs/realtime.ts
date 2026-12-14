@@ -69,3 +69,23 @@ export function applyDocUpdated(qc: QueryClient, wsId: string, payload: unknown)
     void qc.invalidateQueries({ queryKey: docKeys.version(wsId, summary.id, event.version) });
   }
 }
+
+/**
+ * Applies a `doc_folder:updated` event to the cache. Ordinary renames/reorders
+ * only affect the tree; a folder-level visibility transition (publish or
+ * reclaim) cascades to every doc inside the folder, so invalidate all doc
+ * queries in the workspace so open tabs drop revoked content or pick up the
+ * new visibility immediately.
+ */
+export function applyDocFolderUpdated(
+  qc: QueryClient,
+  wsId: string,
+  payload: unknown,
+) {
+  const event = payload as { visibility_changed?: unknown } | undefined;
+  if (event?.visibility_changed === true) {
+    void qc.invalidateQueries({ queryKey: docKeys.all(wsId) });
+    return;
+  }
+  void qc.invalidateQueries({ queryKey: docKeys.tree(wsId) });
+}

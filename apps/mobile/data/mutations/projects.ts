@@ -9,8 +9,7 @@
  *   - projectKeys.detail(wsId,id) → `Project`       (replace fully)
  *   - projectKeys.resources(...)  → `ProjectResource[]` (append / filter)
  *
- * No realtime-driven `project:*` updaters exist on web yet (see
- * apps/mobile/CLAUDE.md realtime section) so mobile mirrors the design
+ * No realtime-driven `project:*` updaters exist on web yet, so mobile owns its
  * — mobile-owned ws-updaters live in `data/realtime/project-ws-updaters.ts`
  * and are invoked by `use-projects-realtime.ts` + `use-project-realtime.ts`.
  */

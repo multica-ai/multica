@@ -145,7 +145,7 @@ Devin 透過 `devin acp` 在本機執行，不是雲端的 Devin VM。先執行 
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
-安裝受支援的 Node.js 版本（`>=22.19 <23` 或 `>=24 <27`），並執行 `npm install --global @minimax-ai/code@latest`。全域性 npm 安裝會把 `mcode` 放進 npm 的全域性可執行目錄；`command -v mcode` 或 `Get-Command mcode` 找不到它時，把該目錄加入 `PATH`。然後執行 `mcode login`。模型由 MiniMax Code 管理，Multica 無法透過 ACP 覆蓋。
+安裝受支援的 Node.js 版本（`>=22.19 <23` 或 `>=24 <27`），並執行 `npm install --global @minimax-ai/code@latest`。全域性 npm 安裝會把 `mcode` 放進 npm 的全域性可執行目錄；`command -v mcode` 或 `Get-Command mcode` 找不到它時，把該目錄加入 `PATH`。然後執行 `mcode login`。模型選擇器列出本機 MCode CLI 回報的模型與思考強度（thinking effort）級別，Multica 會把選擇套用到工作階段。該選擇器已在 0.7.4 驗證；不回報這些選項的 CLI 會讓列表保持空白，而註冊該執行環境仍然只需要 0.1.2。
 
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">

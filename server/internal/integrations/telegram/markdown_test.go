@@ -211,6 +211,61 @@ func TestFormatHTMLStrictNestingAndEdgeCases(t *testing.T) {
 	}
 }
 
+// Telegram cannot place an image or a file card inside a text message, so both
+// snippets become a link named after the image or file.
+func TestFormatHTMLImageAndFileSnippets(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "image becomes a link without the mark",
+			in:   "See ![login page](https://x.com/a.png) first",
+			want: `See <a href="https://x.com/a.png">login page</a> first`,
+		},
+		{
+			name: "file card becomes a link without the mark",
+			in:   "!file[report.pdf](https://x.com/r.pdf)",
+			want: `<a href="https://x.com/r.pdf">report.pdf</a>`,
+		},
+		{
+			name: "escaped file name is shown as the file is called",
+			in:   `![shot \(1\) \[v2\] a\\b.png](https://x.com/a.png)`,
+			want: `<a href="https://x.com/a.png">shot (1) [v2] a\b.png</a>`,
+		},
+		{
+			name: "file name is plain text, not formatting",
+			in:   "![a *b* <c>.png](https://x.com/a.png)",
+			want: `<a href="https://x.com/a.png">a *b* &lt;c&gt;.png</a>`,
+		},
+		{
+			name: "image inside bold",
+			in:   "**![a](https://x.com/a.png)**",
+			want: `<b><a href="https://x.com/a.png">a</a></b>`,
+		},
+		{
+			name: "exclamation mark before other text stays",
+			in:   "Done! [docs](https://x.com) !important ![not a link]",
+			want: `Done! <a href="https://x.com">docs</a> !important ![not a link]`,
+		},
+		{
+			name: "snippet inside code stays as written",
+			in:   "`![a](https://x.com/a.png)`",
+			want: "<code>![a](https://x.com/a.png)</code>",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatHTML(tc.in)
+			if got != tc.want {
+				t.Fatalf("formatHTML(%q)\n got: %s\nwant: %s", tc.in, got, tc.want)
+			}
+			assertValidTelegramHTML(t, got)
+		})
+	}
+}
+
 func unfinishedMarkdownLine(targetLen int) string {
 	const pattern = "***a [b ~~c `d "
 	n := (targetLen + len(pattern) - 1) / len(pattern)

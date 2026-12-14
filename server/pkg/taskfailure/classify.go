@@ -55,6 +55,19 @@ const concurrentRequestLimitWitness = "concurrent request limit"
 
 var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 
+// providerContentFilterRe requires a provider reason/code field rather than a
+// bare token, which could name a source file, a config key, or a different
+// filtering outcome. Codex reports a filtered Responses API stream as
+// "stream disconnected before completion: Incomplete response returned,
+// reason: content_filter" (GH #11978).
+var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
+
+// isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
+// new and old daemons land on the same reason.
+func isProviderContentFilter(lower string) bool {
+	return providerContentFilterRe.MatchString(lower)
+}
+
 // isUsageLimit403 is shared by Classify and NormalizeDaemonReason so new and
 // old daemons land on the same reason.
 func isUsageLimit403(lower string) bool {
@@ -98,7 +111,7 @@ func explicitContextOverflow(lower string) bool {
 }
 
 // Classify maps a free-form error string from the agent runtime / CLI
-// to one of the 14 agent_error.* sub-reasons. Always returns a valid
+// to an agent_error.* sub-reason. Always returns a valid
 // Reason; falls back to ReasonAgentUnknown when no rule matches and for
 // empty input.
 //
@@ -170,6 +183,12 @@ func classifyAgentErrorText(lower string) Reason {
 	// the bare 403 auth rule, or valid credentials get blamed.
 	case isUsageLimit403(lower):
 		return ReasonAgentProviderQuotaLimit
+
+	// An explicit content-policy verdict is terminal even when the CLI wraps
+	// it in a stream-disconnection or process-exit error, so it must beat
+	// rule 7 (provider_network) and rule 13 (process_failure).
+	case isProviderContentFilter(lower):
+		return ReasonAgentProviderContentFilter
 
 	// 1a. Per-minute token or request quota (TPM / RPM). Rule 1's token +
 	//     limit clause matches this wording too, so the quota guard must come
@@ -736,6 +755,17 @@ var legacyUsageLimit403Reasons = map[string]bool{
 	"agent_error":                           true,
 }
 
+// legacyContentFilterReasons are the buckets an older daemon lands a filtered
+// response in: provider_network from the stream-disconnection wrapper (which is
+// retryable, so the stale label replays the same blocked request),
+// process_failure from the exit-status wrapper, or the catchalls.
+var legacyContentFilterReasons = map[string]bool{
+	string(ReasonAgentProviderNetwork): true,
+	string(ReasonAgentProcessFailure):  true,
+	string(ReasonAgentUnknown):         true,
+	"agent_error":                      true,
+}
+
 // legacyTokenRateLimitReasons are the buckets an older daemon lands a
 // per-minute token quota rejection in: context_overflow, from the token + limit
 // clause of its rule 1 before isTokenQuotaRejection existed.
@@ -773,6 +803,12 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	}
 	if legacyUsageLimit403Reasons[reason] && isUsageLimit403(strings.ToLower(rawError)) {
 		return ReasonAgentProviderQuotaLimit
+	}
+	if reason == ReasonAPIInvalidRequest.String() && InvalidRequestReason(rawError) == ReasonAgentProviderContentFilter {
+		return ReasonAgentProviderContentFilter
+	}
+	if legacyContentFilterReasons[reason] && isProviderContentFilter(strings.ToLower(rawError)) {
+		return ReasonAgentProviderContentFilter
 	}
 	// An older daemon whose rule 1 predates the quota guard reports a TPM or RPM
 	// rejection as context_overflow. Relabel it unless the text also names the

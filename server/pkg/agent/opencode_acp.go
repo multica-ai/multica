@@ -599,6 +599,9 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 
 		finalStatus := "completed"
 		var finalError string
+		// promptStopReason is the session/prompt stopReason, judged by
+		// failACPRunOnStopReason once every more specific outcome check ran.
+		var promptStopReason string
 		var promptErr error
 		answered := false
 		select {
@@ -643,16 +646,9 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		case promptErr != nil:
 			finalStatus, finalError = "failed", fmt.Sprintf("opencode session/prompt failed: %v", promptErr)
 		case havePrompt:
-			switch pr.stopReason {
-			case "", "end_turn":
-			case "cancelled":
+			promptStopReason = pr.stopReason
+			if pr.stopReason == "cancelled" {
 				finalStatus, finalError = "aborted", "opencode cancelled the turn"
-			case "max_tokens":
-				finalStatus, finalError = "failed", "opencode stopped: the model hit its output length limit"
-			case "refusal":
-				finalStatus, finalError = "failed", "opencode stopped: the provider refused the request"
-			default:
-				finalStatus, finalError = "failed", "opencode stopped: "+pr.stopReason
 			}
 		}
 		if answered && runCtx.Err() == nil {
@@ -668,6 +664,9 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		finalOutput := output.String()
 		outputMu.Unlock()
 		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, finalOutput, providerErr)
+		// session/prompt also answers successfully for a refused or capped turn;
+		// fail it here unless a more specific check above already explained it.
+		finalStatus, finalError = failACPRunOnStopReason("opencode", finalStatus, finalError, promptStopReason)
 
 		usage, usageErr := opencodeACPTurnUsage(b.cfg, execPath, env, cwd, sessionID, turnStart, usesV2)
 		if usageErr != nil {

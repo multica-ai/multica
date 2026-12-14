@@ -19,7 +19,10 @@ const { apiMock, providers, sockets } = vi.hoisted(() => ({
   sockets: [] as Array<{ destroyed: boolean }>,
 }));
 
-vi.mock("@multica/core/api", () => ({ api: apiMock }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: apiMock,
+}));
 vi.mock("@hocuspocus/provider", () => {
   class HocuspocusProviderWebsocket {
     status = "disconnected";
@@ -199,6 +202,20 @@ describe("prefetchDocLive", () => {
     expect(peekDocLive(url, docId, "u1")).toBeUndefined();
     await prefetchDocLive(url, docId, "u1");
     expect(apiMock.createDocCollabTicket).toHaveBeenCalledTimes(2);
+  });
+
+  it("edits a doc too long for live editing solo, without turning other docs solo", async () => {
+    const { ApiError } = await import("@multica/core/api");
+    const { url, docId } = ids();
+    apiMock.createDocCollabTicket.mockRejectedValueOnce(
+      new ApiError("too long", 409, "Conflict", { code: "doc_too_large_for_live" }),
+    );
+    await expect(prefetchDocLive(url, docId, "u1")).resolves.toEqual({ enabled: false });
+    expect(peekDocLive(url, docId, "u1")).toEqual({ enabled: false });
+    expect(liveEditingOff.has(url)).toBe(false);
+    // The answer is kept like any other: opening the doc does not ask again.
+    await prefetchDocLive(url, docId, "u1");
+    expect(apiMock.createDocCollabTicket).toHaveBeenCalledTimes(1);
   });
 
   it("forgets a failed request so the next one retries", async () => {

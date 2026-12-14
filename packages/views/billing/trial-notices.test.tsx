@@ -35,6 +35,8 @@ const h = vi.hoisted(() => {
     /** The summary's start-trial action. */
     startTrial: false,
     launchDiscount: null as WorkspaceLaunchDiscount | null,
+    /** The member and storage limit actions; undefined means not answered. */
+    limitAction: "observe" as "off" | "observe" | "enforce" | undefined,
     startWorkspaceTrial: vi.fn(),
     push: vi.fn(),
     toast: vi.fn(),
@@ -75,6 +77,11 @@ vi.mock("@tanstack/react-query", async () => {
           return { data: undefined, isPending: false, isError: true, isFetching: h.featuresRetrying, dataUpdatedAt: 0 };
         }
         return { data: { features: h.features }, isPending: false, dataUpdatedAt: h.dataUpdatedAt };
+      }
+      if (key[0] === "workspace-storage-usage" || key[key.length - 1] === "limit") {
+        return h.limitAction
+          ? { data: { action: h.limitAction }, isPending: false }
+          : { data: undefined, isPending: true };
       }
       if (key[key.length - 1] === "usage") {
         return { data: h.usage, isPending: false, dataUpdatedAt: h.dataUpdatedAt };
@@ -136,6 +143,7 @@ beforeEach(() => {
   h.flag = true;
   h.startTrial = false;
   h.launchDiscount = null;
+  h.limitAction = "observe";
   h.startWorkspaceTrial.mockReset();
   h.push.mockReset();
   h.toast.mockReset();
@@ -393,8 +401,22 @@ describe("LaunchOfferDialog", () => {
     endsAt: new Date(Date.now() + 60 * DAY).toISOString(),
   };
 
+  const observedUsage: AutopilotQuotaUsage = {
+    action: "observe",
+    used: 0,
+    reserved: 0,
+    total: 0,
+    limit: 200,
+    reached: false,
+    period_start: null,
+    period_end: null,
+    reset_at: null,
+    blocked_counts: null,
+  };
+
   beforeEach(() => {
     h.startTrial = true;
+    h.usage = observedUsage;
   });
 
   it("offers an owner the trial, the unchanged limits and the launch discount once", () => {
@@ -402,10 +424,15 @@ describe("LaunchOfferDialog", () => {
     const { unmount } = renderWithI18n(<WorkspaceTrialNotices />);
 
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent("Pay per member. Unlimited agents and runtimes.");
-    expect(dialog).toHaveTextContent("Acme Labs can try Business free for 14 days");
-    expect(dialog).toHaveTextContent("Nothing changes today");
-    expect(dialog).toHaveTextContent("Launch offer: 20% off the first year");
+    expect(dialog).toHaveTextContent("Introducing Multica plans");
+    expect(dialog).toHaveTextContent("Your workspace is on Free — agents and runtimes stay unlimited.");
+    expect(dialog).toHaveTextContent("Free · Pro · Business");
+    expect(dialog).toHaveTextContent("Try Business free for 14 days");
+    expect(dialog).toHaveAccessibleDescription(
+      "No card needed. Includes private projects and member-level access.",
+    );
+    expect(dialog).toHaveTextContent("No limits enforced yet");
+    expect(dialog).toHaveTextContent("20% off the first year");
     // It spends the session's one interruption.
     expect(useSessionPromptStore.getState().prompted).toBe(true);
 
@@ -418,10 +445,28 @@ describe("LaunchOfferDialog", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("says Free's limits apply once one of them blocks", () => {
+    h.usage = { ...observedUsage, action: "enforce" };
+    renderWithI18n(<WorkspaceTrialNotices />);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Free limits apply");
+    expect(dialog).not.toHaveTextContent("No limits enforced yet");
+  });
+
+  it("promises nothing about the limits until every one has answered", () => {
+    h.limitAction = undefined;
+    renderWithI18n(<WorkspaceTrialNotices />);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).not.toHaveTextContent("No limits enforced yet");
+    expect(dialog).not.toHaveTextContent("Free limits apply");
+  });
+
   it("leaves the discount out when there is none or it has ended", () => {
     h.launchDiscount = { ...discount, endsAt: new Date(Date.now() - DAY).toISOString() };
     renderWithI18n(<WorkspaceTrialNotices />);
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("Launch offer");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("off the first year");
   });
 
   it("is for owners and admins of a workspace Cloud lets start a trial", () => {

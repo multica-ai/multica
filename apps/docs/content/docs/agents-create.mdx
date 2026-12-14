@@ -26,7 +26,7 @@ On the workspace **Agents** page, click **New agent**, then go through three ste
 </Step>
 <Step>
 
-**Click Create agent.** The done page shows which runtime the agent runs on and links to what comes next: assign its first task, mention it in an issue, or add it to a squad.
+**Click Create agent.** The done page shows which runtime the agent runs on and links to what comes next: assign its first task, chat with it, mention it in an issue, or add it to a squad.
 
 </Step>
 </Steps>
@@ -137,6 +137,8 @@ Environment variables suit limited-privilege credentials the agent needs at run 
 Do not use production database admin passwords or other high-value long-lived credentials.
 
 Critical runtime variables such as `PATH`, `HOME`, and `MULTICA_*` cannot be overridden here.
+
+To change several agents at once, such as rotating an API key they share, select them in the agent list and choose **Environment variables**. You can set or remove the same variables on all of them; variables you don't list stay as they are. Before you apply, a preview shows for each agent which variables will be added, overwritten, or removed, and which agents will be skipped because you can't edit them. Values are never displayed, and each agent's change is audited like a single edit. Runs already in progress keep the old values.
 
 ## Custom arguments and MCP
 

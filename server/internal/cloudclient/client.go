@@ -30,9 +30,12 @@ type RequestRecorder interface {
 }
 
 type Config struct {
-	BaseURL    string
-	Timeout    time.Duration
-	HTTPClient *http.Client
+	BaseURL string
+	// ServiceToken is the shared secret Cloud requires on every request it
+	// accepts from Multica, sent as "Authorization: Bearer <token>".
+	ServiceToken string
+	Timeout      time.Duration
+	HTTPClient   *http.Client
 	// Recorder, when non-nil, receives one observation per Do() call with
 	// the inferred op, status bucket, and elapsed time. Production wires
 	// this to the BusinessMetrics collector; tests leave it nil.
@@ -73,9 +76,10 @@ type Response struct {
 }
 
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
-	recorder   RequestRecorder
+	baseURL      string
+	serviceToken string
+	httpClient   *http.Client
+	recorder     RequestRecorder
 }
 
 func NewClient(cfg Config) *Client {
@@ -83,14 +87,19 @@ func NewClient(cfg Config) *Client {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: timeout}
+	httpClient := &http.Client{Timeout: timeout}
+	if cfg.HTTPClient != nil {
+		clone := *cfg.HTTPClient
+		httpClient = &clone
 	}
+	// Requests carry the service token, so they must not follow a redirect
+	// to another URL.
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
-		baseURL:    strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"),
-		httpClient: httpClient,
-		recorder:   cfg.Recorder,
+		baseURL:      strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"),
+		serviceToken: strings.TrimSpace(cfg.ServiceToken),
+		httpClient:   httpClient,
+		recorder:     cfg.Recorder,
 	}
 }
 
@@ -148,9 +157,9 @@ func (c *Client) doInner(ctx context.Context, req Request) (*Response, error) {
 	if len(req.Body) > 0 {
 		httpReq.Header.Set("Content-Type", "application/json")
 	}
-	// Caller-supplied headers go before the X-User-ID / X-Request-ID
-	// stamps, since those are derived from authenticated context and
-	// must not be overridable by the caller. Defaults (Accept,
+	// Caller-supplied headers go before the Authorization / X-User-ID /
+	// X-Request-ID stamps, since those are derived from configuration or
+	// authenticated context and must not be overridable by the caller. Defaults (Accept,
 	// Content-Type) ARE overridable — a webhook passthrough may need
 	// to preserve a non-JSON Content-Type.
 	for k, vs := range req.Headers {
@@ -159,7 +168,7 @@ func (c *Client) doInner(ctx context.Context, req Request) (*Response, error) {
 		// fast path so calling it twice per iteration would double
 		// the per-request header overhead for no reason.
 		canon := http.CanonicalHeaderKey(k)
-		if canon == "X-User-Id" || canon == "X-Request-Id" {
+		if canon == "Authorization" || canon == "X-User-Id" || canon == "X-Request-Id" {
 			continue
 		}
 		httpReq.Header.Del(k)
@@ -167,6 +176,7 @@ func (c *Client) doInner(ctx context.Context, req Request) (*Response, error) {
 			httpReq.Header.Add(k, v)
 		}
 	}
+	SetServiceAuth(httpReq.Header, c.serviceToken)
 	if req.UserID != "" {
 		httpReq.Header.Set("X-User-ID", req.UserID)
 	}
@@ -192,6 +202,15 @@ func (c *Client) doInner(ctx context.Context, req Request) (*Response, error) {
 		Header:     resp.Header.Clone(),
 		Body:       data,
 	}, nil
+}
+
+// SetServiceAuth stamps the Cloud service token onto an outbound request.
+// Every Multica client that calls Cloud shares it, so they all authenticate
+// the same way. An empty token leaves the header unset.
+func SetServiceAuth(h http.Header, token string) {
+	if token != "" {
+		h.Set("Authorization", "Bearer "+token)
+	}
 }
 
 // inferCloudOp returns the symbolic op label for the request metric.

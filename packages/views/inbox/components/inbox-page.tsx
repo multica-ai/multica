@@ -49,7 +49,11 @@ import {
 } from "@multica/core/inbox/filter-store";
 
 import { IssueDetail, issueHighlightMementoKey, type IssueDetailInboxHost } from "../../issues/components/issue-detail";
-import { IssueInboxBar } from "../../issues/actions/issue-inbox-actions";
+import {
+  IssueInboxBar,
+  IssueInboxGuestMoreMenu,
+  IssueInboxMoreMenuItems,
+} from "../../issues/actions/issue-inbox-actions";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { IssuePeekHost } from "../../issues/components/issue-peek";
@@ -113,9 +117,9 @@ import {
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
+import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 import { InboxEmptyState } from "./inbox-empty-state";
 import { InboxKeptActions, useKeptInboxRowText } from "./inbox-kept-actions";
-import { InboxSettledMoreMenu } from "./inbox-more-menu";
 import { inboxListLoad, useFilteredInboxRows } from "./use-filtered-inbox-rows";
 import { useKeptOpenInboxRow } from "./use-kept-open-inbox-row";
 import { useAutoArchiveCause } from "./use-auto-archive-cause";
@@ -797,7 +801,8 @@ export function InboxPage() {
       writeViewState(issueHighlightMementoKey(target.issueId), undefined);
       useInboxSelectionStore.getState().requestLanding(target.issueId);
     }
-    recordTransition(wsId, target.key, direction);
+    // J/K rapid keyboard stepping stays instant (motion.md); reserve directional
+    // enter transitions for auto-advance after archive/snooze and undo.
     setSelectedKey(target.key);
   };
 
@@ -1062,6 +1067,22 @@ export function InboxPage() {
     </>
   );
 
+  // A notification without an issue that left the Inbox on its own: say so
+  // in the header, with the way back and the way on. An issue's header group
+  // does this for an issue's notification.
+  const keptStatus = settledNotice ? keptText.status(settledNotice, settledCause) : null;
+  const keptNotice =
+    settledNotice && keptStatus && detailItem && inboxRowKey(detailItem) === settledNotice.key ? (
+      <InboxKeptActions
+        label={keptStatus.label}
+        hint={keptStatus.hint}
+        undoLabel={keptStatus.undo}
+        onUndo={() => void restoreInbox(settledNotice.item.id, { quiet: true })}
+        next={nextInboxRow(listedItems, settledNotice.key)}
+        onNext={() => advanceSelectionPast(settledNotice.item.id, listedItems)}
+      />
+    ) : null;
+
   // Compact widths only: the detail fills the screen there, and its leading
   // slot is the nav trigger, as on every other page. The nav sheet holds the
   // Work panel's Inbox section with the open row lit, so that is the way to
@@ -1070,43 +1091,43 @@ export function InboxPage() {
   // own header; the states drawn here (a notification with no issue, and a
   // crashed detail) need this one or they strand the reader with no nav.
   const compactHeader = isCompact ? (
-    <PageHeader>
-      <h1 className="truncate text-body font-semibold">{tabLabel}</h1>
+    <PageHeader className="@container/issue-header">
+      <h1 className="min-w-0 flex-1 truncate text-body font-semibold">{tabLabel}</h1>
+      {keptNotice}
     </PageHeader>
   ) : null;
-
-  // A notification without an issue that left the Inbox on its own: say so
-  // in a group floating over it, with the way back and the way on. An issue's
-  // group does this for an issue's notification.
-  const keptStatus = settledNotice ? keptText.status(settledNotice, settledCause) : null;
-  const keptNotice =
-    settledNotice && keptStatus && detailItem && inboxRowKey(detailItem) === settledNotice.key ? (
-      <div className="@container/inbox-bar pointer-events-none absolute inset-x-0 bottom-6 z-10 flex justify-center px-6 max-md:above-chat-launcher">
-        <InboxKeptActions
-          label={keptStatus.label}
-          hint={keptStatus.hint}
-          undoLabel={keptStatus.undo}
-          onUndo={() => void restoreInbox(settledNotice.item.id, { quiet: true })}
-          next={nextInboxRow(listedItems, settledNotice.key)}
-          onNext={() => advanceSelectionPast(settledNotice.item.id, listedItems)}
-        />
-      </div>
-    ) : null;
 
   // The issue the detail shows: the open notification's, or on the Snoozed
   // tab the snoozed issue itself.
   const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: tab === "inbox" ? (detailItem ?? undefined) : undefined,
-    bar: (issueActions) =>
+    bar: (controls) =>
       isArchivedView && detailItem ? (
-        <InboxArchivedBar
-          onRestore={() => handleUnarchive(detailItem.id)}
-          more={<InboxSettledMoreMenu issueId={issueId} />}
-        />
+        <InboxArchivedBar onRestore={() => handleUnarchive(detailItem.id)} />
       ) : (
-        <IssueInboxBar issueId={issueId} issueActions={issueActions} movingOn={detailSwapping} isSnoozedView={isSnoozedView} />
+        <IssueInboxBar
+          issueId={issueId}
+          movingOn={detailSwapping}
+          isSnoozedView={isSnoozedView}
+          onOpenMoreMenu={controls?.openMoreMenu}
+          registerUnsubscribeShortcut={!controls?.guest}
+        />
       ),
+    menuItems: () => (
+      <IssueInboxMoreMenuItems
+        issueId={issueId}
+        isSnoozedView={isSnoozedView}
+        isArchivedView={isArchivedView}
+      />
+    ),
+    guestMoreMenu: () => (
+      <IssueInboxGuestMoreMenu
+        issueId={issueId}
+        isSnoozedView={isSnoozedView}
+        isArchivedView={isArchivedView}
+      />
+    ),
   });
 
   const detailContent = detailIssueId ? (
@@ -1167,12 +1188,21 @@ export function InboxPage() {
     </ErrorBoundary>
   ) : detailItem ? (
     <>
-    {keptNotice}
-    <div key={detailItem.id} className="animate-inbox-enter-fade p-6">
+    {!isCompact && (
+      <PageHeader className="@container/issue-header">
+        <h1 className="min-w-0 flex-1 truncate text-body font-semibold">
+          {typeLabels[detailItem.type]}
+        </h1>
+        {keptNotice}
+      </PageHeader>
+    )}
+    <div key={detailItem.id} className="animate-inbox-enter-fade min-h-0 flex-1 overflow-y-auto p-6">
       <h2 className="text-title font-semibold">
         {isQuotaNotice(detailItem.type)
           ? typeLabels[detailItem.type]
-          : getInboxDisplayTitle(detailItem)}
+          : detailItem.type === "quick_create_failed"
+            ? t(($) => $.detail.quick_create_failed_title)
+            : getInboxDisplayTitle(detailItem)}
       </h2>
       <p className="mt-1 text-body text-muted-foreground">
         {typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
@@ -1184,6 +1214,8 @@ export function InboxPage() {
         />
       ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
         <AppCallQuotaNotice item={detailItem} />
+      ) : detailItem.type === "quick_create_failed" ? (
+        <QuickCreateFailedNotice item={detailItem} />
       ) : detailItem.type === "project_owner_joined" && detailItem.details?.joined_by ? (
         <div className="mt-4 text-body leading-relaxed text-foreground">
           {t(($) => $.detail.project_owner_joined_body, { name: detailItem.details.joined_by })}
@@ -1261,9 +1293,16 @@ export function InboxPage() {
               {t(($) => $.detail.retry_with_context)}
             </Button>
           )}
+        {/* A failure carrying a source context retries in
+            place above; every other failure is resubmitted through the dialog. */}
+        {detailItem.type === "quick_create_failed" &&
+          !(detailItem.details?.source_context_id && detailItem.details?.task_id) && (
+          <QuickCreateResubmitButton item={detailItem} />
+        )}
         {isQuickCreateOutcome(detailItem.type) && (
           <Button
             size="sm"
+            variant={detailItem.type === "quick_create_failed" ? "outline" : undefined}
             onClick={() => {
               // Seed the legacy advanced form with the original prompt so the
               // user can recover their input in the full editor instead of
@@ -1450,9 +1489,17 @@ export function InboxPage() {
 
   if (viewLoading) {
     return (
-      <div className="min-w-0 flex-1 p-6">
-        <Skeleton className="h-6 w-48" />
-        <Skeleton className="mt-4 h-4 w-32" />
+      <div
+        data-slot="inbox-detail-skeleton"
+        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
+      >
+        <PageHeader>
+          <Skeleton className="h-4 w-24" />
+        </PageHeader>
+        <div className="min-w-0 flex-1 p-6">
+          <Skeleton className="h-6 w-48" />
+          <Skeleton className="mt-4 h-4 w-32" />
+        </div>
       </div>
     );
   }

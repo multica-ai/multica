@@ -35,6 +35,7 @@ const data = vi.hoisted(() => ({
   summary: null as Record<string, unknown> | null,
   memberLimit: null as Record<string, unknown> | null,
   guestLimit: null as Record<string, unknown> | null,
+  features: null as Record<string, unknown> | null,
   projects: [] as Array<Record<string, unknown>>,
   invitationsLoaded: true,
 }));
@@ -45,6 +46,7 @@ vi.mock("@tanstack/react-query", () => ({
   useQuery: (opts: { queryKey: unknown[] }) => {
     const key = JSON.stringify(opts.queryKey);
     if (key.includes('"guest-limit"')) return { data: data.guestLimit };
+    if (key.includes("workspace-features")) return { data: data.features ?? data.summary };
     if (key.includes('"limit"')) return { data: data.memberLimit };
     if (key.includes("invitations")) {
       return data.invitationsLoaded
@@ -156,6 +158,7 @@ beforeEach(() => {
   data.summary = null;
   data.memberLimit = null;
   data.guestLimit = null;
+  data.features = null;
   data.projects = [];
   data.invitationsLoaded = true;
   localStorage.clear();
@@ -275,6 +278,25 @@ describe("MembersTab", () => {
     expect(screen.getByRole("link", { name: "Manage seats" })).toHaveAttribute(
       "href",
       "/acme/settings?tab=billing",
+    );
+  });
+
+  it("tells a manager a removed member's paid seat stops being billed at the renewal", async () => {
+    configStore
+      .getState()
+      .setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+    data.summary = {
+      entitlement: { currentPeriodEnd: "2027-01-04T00:00:00Z" },
+      seatCapacity: { used: 3, reserved: 1, purchased: 5 },
+    };
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+
+    await user.click(screen.getByRole("button", { name: "Actions for Alan Turing" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Remove from workspace/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Their paid seat stays available to someone else until Jan 4, 2027 and is no longer billed after that.",
     );
   });
 
@@ -504,6 +526,19 @@ describe("MembersTab", () => {
 
     beforeEach(() => {
       data.projects = [{ id: "p-1", title: "Launch", icon: null, archived_at: null }];
+    });
+
+    it("marks guests as a paid option instead of a free one when the plan has none", async () => {
+      enableGuests();
+      data.features = { features: { guests: "locked" }, limits: { dashboardHistoryDays: null } };
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      await user.click(screen.getByRole("button", { name: "Invite member" }));
+      const dialog = await screen.findByRole("dialog", { name: "Invite member" });
+      const guest = within(dialog).getByRole("radio", { name: /^Guest/ });
+      expect(guest).toHaveAccessibleName(expect.stringContaining("Pro and Business"));
+      expect(within(dialog).queryByText("Free · no seat")).toBeNull();
     });
 
     it("refuses a guest invitation once an enforced limit is full and points to Billing", async () => {

@@ -106,6 +106,8 @@ Redémarrez le serveur API, puis connectez le bot depuis la page **Messagerie** 
 
 `MULTICA_LARK_HTTP_BASE_URL` et `MULTICA_LARK_CALLBACK_BASE_URL` n'existent que pour des déploiements particuliers, comme les proxys et les tests ; laissez-les non définies en fonctionnement normal.
 
+Si la poignée de main WebSocket de la connexion longue du bot doit passer par un proxy HTTP précis, définissez `MULTICA_LARK_WS_PROXY_URL` avec l'URL de ce proxy. Cette variable ne s'applique qu'à la poignée de main WebSocket ; si elle n'est pas définie, celle-ci suit les variables standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`. La récupération de l'adresse de la connexion longue, l'association par QR code et toutes les autres requêtes HTTP vers la plateforme ouverte Feishu/Lark utilisent toujours ces variables standard : un serveur sans accès direct à Internet doit donc aussi les définir ; voir [Variables d'environnement](/environment-variables#external-integrations).
+
 ## Dépannage
 
 - **Aucun bouton d'association** : vérifiez que le compte actuel est le propriétaire de l'agent ou un propriétaire ou administrateur de l'espace de travail, et que la clé d'auto-hébergement est configurée.

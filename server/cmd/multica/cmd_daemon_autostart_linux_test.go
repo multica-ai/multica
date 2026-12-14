@@ -11,6 +11,18 @@ import (
 	"testing"
 )
 
+// init keeps every test in this package away from the real user manager.
+// Over the session bus `systemctl --user` acts on the manager's own unit
+// paths, not on a test's XDG_CONFIG_HOME, so on a developer machine the real
+// command would disable (or enable) the developer's actual multica-daemon
+// unit while the fixture under test stayed untouched. The default stand-in
+// behaves like a machine without a user bus, which is also what CI sees.
+func init() {
+	systemctlUser = func(args ...string) ([]byte, error) {
+		return []byte("Failed to connect to bus: No medium found\n"), errors.New("exit status 1")
+	}
+}
+
 // writeCgroupFixture points procSelfCgroupPath at a fixture containing the
 // given cgroup table for the duration of the test.
 func writeCgroupFixture(t *testing.T, content string) {

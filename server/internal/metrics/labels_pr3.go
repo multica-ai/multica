@@ -15,6 +15,7 @@ var (
 		"web":     "web",
 		"desktop": "desktop",
 		"cli":     "cli",
+		"daemon":  "daemon",
 		"mobile":  "mobile",
 		"ios":     "ios",
 		"unknown": "unknown",

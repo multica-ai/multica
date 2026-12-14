@@ -35,9 +35,9 @@ const copy = {
     caption: "Résoudre un fil replie l'échange en une ligne tout en gardant l'historique consultable à tout moment.",
   },
   "pt-BR": {
-    title: "Resolva um tópico de comentários concluído",
-    chapters: ["Tópico aberto", "Ação de resolver", "Resumo recolhido"],
-    caption: "Resolver um tópico recolhe discussões já definidas em uma única barra de resumo discreta, mantendo o histórico completo expansível.",
+    title: "Resolver uma thread de comentários",
+    chapters: ["Thread aberta", "Resolver thread", "Resumo recolhido"],
+    caption: "Ao resolver uma thread, os comentários são recolhidos em uma única linha. Clique nela para expandir o histórico completo.",
   },
 };
 

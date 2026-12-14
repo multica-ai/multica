@@ -1,0 +1,22 @@
+{
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "content": {
+    "chatRecord": "[{\"senderId\":\"<senderId-1>\",\"msgType\":\"richText\",\"conversationId\":\"<conversationId-2>\",\"msgId\":\"<msgId-6>\",\"richText\":[{\"msgType\":\"text\",\"content\":\"@MulticaBot富文本测试\"},{\"msgType\":\"picture\",\"downloadCode\":\"<downloadCode-4>\"}],\"createAt\":1796146768808},{\"senderId\":\"<senderId-1>\",\"msgType\":\"richText\",\"conversationId\":\"<conversationId-2>\",\"msgId\":\"<msgId-7>\",\"richText\":[{\"msgType\":\"text\",\"content\":\"@MulticaBot\"},{\"msgType\":\"picture\",\"downloadCode\":\"<downloadCode-5>\"}],\"createAt\":1796146771120},{\"msgType\":\"unknownMsgType\"},{\"msgType\":\"unknownMsgType\"}]",
+    "summary": "[]"
+  },
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147694892,
+  "isAdmin": true,
+  "isForwardMsg": "1",
+  "msgId": "<msgId-8>",
+  "msgtype": "chatRecord",
+  "openThreadId": "<conversationId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>"
+}

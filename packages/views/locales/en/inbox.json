@@ -70,6 +70,10 @@
     "original_input": "Original input",
     "retry_with_context": "Retry with context",
     "edit_advanced": "Open full form",
+    "quick_create_failed_title": "Couldn't create the issue",
+    "quick_create_failed_body": "The agent didn't create the issue this time. Your text is saved below, so you can submit it again.",
+    "technical_details": "Technical details",
+    "resubmit": "Submit again",
     "autopilot_quota_exceeded_body": "This workspace has reached its limit of {{limit}} autopilot runs for the current period. Further autopilot runs will not start until the allowance resets {{resetAt}}, or until the workspace upgrades or buys more runs.",
     "app_tool_calls_quota_exceeded_body": "This workspace has used its {{limit}} app calls for this month. Agents can't run app tools until the allowance resets {{resetAt}}, or until the workspace upgrades or adds seats.",
     "app_tool_calls_quota_action": "Manage billing",
@@ -133,7 +137,6 @@
     "reacted_to_comment": "Reacted {{emoji}} to your comment",
     "commented": "Commented",
     "created_with_agent": "Created with agent: {{identifier}}",
-    "failed_with_detail": "Failed: {{detail}}",
     "autopilot_quota_blocked": "Run blocked because the limit was reached",
     "app_tool_calls_quota_blocked": "Agents can no longer run app tools this month",
     "children_done_stage": "Stage {{stage}}'s sub-issues finished"
