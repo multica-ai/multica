@@ -24,8 +24,18 @@ vi.mock("../../navigation", () => ({
   useNavigation: () => ({ getShareableUrl: (path: string) => `https://app.example${path}` }),
 }));
 
-function issue(id: string, notes?: string): Issue {
-  return { id, identifier: id, properties: notes === undefined ? {} : { notes } } as Issue;
+function issue(
+  id: string,
+  notes?: string,
+  extra: Partial<Pick<Issue, "parent_issue_id" | "stage">> = {},
+): Issue {
+  return {
+    id,
+    identifier: id,
+    properties: notes === undefined ? {} : { notes },
+    parent_issue_id: extra.parent_issue_id ?? null,
+    stage: extra.stage ?? null,
+  } as Issue;
 }
 
 function renderMenu(
@@ -34,10 +44,19 @@ function renderMenu(
     offersDelete = true,
     editable = true,
     variant = "more",
-  }: { offersDelete?: boolean; editable?: boolean; variant?: "more" | "context" } = {},
+    maxStage,
+    openSubmenu = editable ? "Custom properties" : null,
+  }: {
+    offersDelete?: boolean;
+    editable?: boolean;
+    variant?: "more" | "context";
+    maxStage?: number;
+    openSubmenu?: string | null;
+  } = {},
 ) {
   const onProperties = vi.fn();
   const onEditor = vi.fn();
+  const onUpdate = vi.fn();
   renderWithI18n(
     <DropdownMenu open>
       <DropdownMenuContent>
@@ -52,9 +71,10 @@ function renderMenu(
           editable={editable}
           offersDelete={offersDelete}
           canDelete
+          maxStage={maxStage}
           onStatus={vi.fn()}
           onAssignee={vi.fn()}
-          onUpdate={vi.fn()}
+          onUpdate={onUpdate}
           onLabels={vi.fn().mockResolvedValue(true)}
           onProperties={onProperties}
           onEditor={onEditor}
@@ -66,8 +86,8 @@ function renderMenu(
       </DropdownMenuContent>
     </DropdownMenu>,
   );
-  if (editable) fireEvent.click(screen.getByRole("menuitem", { name: "Custom properties" }));
-  return { onProperties, onEditor };
+  if (editable && openSubmenu) fireEvent.click(screen.getByRole("menuitem", { name: openSubmenu }));
+  return { onProperties, onEditor, onUpdate };
 }
 
 describe("BatchMenuItems custom properties", () => {
@@ -113,5 +133,43 @@ describe("BatchMenuItems for a guest (MUL-9883)", () => {
       "Copy links",
       "Clear selection",
     ]);
+  });
+});
+
+describe("BatchMenuItems stage", () => {
+  it("extends stage options past maxStage and applies the chosen stage", async () => {
+    const { onUpdate } = renderMenu(
+      [issue("a", undefined, { parent_issue_id: "p-1", stage: null })],
+      { maxStage: 5, openSubmenu: "Stage" },
+    );
+
+    expect(await screen.findByRole("menuitem", { name: "No stage" })).toBeInTheDocument();
+    for (let n = 1; n <= 6; n++) {
+      expect(screen.getByRole("menuitem", { name: `Stage ${n}` })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("menuitem", { name: "Stage 7" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Stage 6" }));
+    expect(onUpdate).toHaveBeenCalledWith({ stage: 6 });
+  });
+
+  it("falls back to selected issues' stages when maxStage is omitted", async () => {
+    renderMenu(
+      [issue("a", undefined, { parent_issue_id: "p-1", stage: 4 })],
+      { openSubmenu: "Stage" },
+    );
+
+    expect(await screen.findByRole("menuitem", { name: "Stage 5" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Stage 6" })).not.toBeInTheDocument();
+  });
+
+  it("floors at Stage 1-3 when no sibling or selected stage is higher", async () => {
+    renderMenu(
+      [issue("a", undefined, { parent_issue_id: "p-1", stage: null })],
+      { openSubmenu: "Stage" },
+    );
+
+    expect(await screen.findByRole("menuitem", { name: "Stage 3" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Stage 4" })).not.toBeInTheDocument();
   });
 });

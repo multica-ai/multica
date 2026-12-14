@@ -42,7 +42,7 @@ import { SubmenuPanel } from "../actions/issue-actions-menu-items";
 import { useIssueStatusOptions } from "../utils/status-options";
 import { AssigneePickerPanel } from "./pickers";
 import { BatchLabelPanel, type BatchLabelApply } from "./pickers/batch-label-picker";
-import { stageOptions } from "./pickers/stage-picker";
+import { maxSiblingStage, stageOptions } from "./pickers/stage-picker";
 import { StatusIcon } from "./status-icon";
 import { PriorityIcon } from "./priority-icon";
 import { useT } from "../../i18n";
@@ -105,6 +105,8 @@ interface BatchMenuItemsProps {
   onClearSelection?: () => void;
   onDelete: () => void;
   onClose: () => void;
+  /** Highest stage across all siblings of the selected sub-issues (not only the selected subset). */
+  maxStage?: number;
 }
 
 export function BatchMenuItems({
@@ -128,6 +130,7 @@ export function BatchMenuItems({
   onClearSelection,
   onDelete,
   onClose,
+  maxStage = 0,
 }: BatchMenuItemsProps) {
   const { t } = useT("issues");
   const { t: tLayout } = useT("layout");
@@ -136,8 +139,10 @@ export function BatchMenuItems({
   const count = issues.length;
   const anyParent = issues.some((issue) => !!issue.parent_issue_id);
   const allChildren = count > 0 && issues.every((issue) => !!issue.parent_issue_id);
-  const sharedStage = issues.every((issue) => issue.stage === issues[0]?.stage) ? (issues[0]?.stage ?? null) : null;
-  const maxStage = issues.reduce((max, issue) => Math.max(max, issue.stage ?? 0), 0);
+  const sharedStage = issues.every((issue) => (issue.stage ?? null) === (issues[0]?.stage ?? null))
+    ? (issues[0]?.stage ?? null)
+    : null;
+  const effectiveMaxStage = Math.max(maxStage, maxSiblingStage(issues));
 
   const copyLinks = useCopyIssueLinks(issues);
 
@@ -294,12 +299,12 @@ export function BatchMenuItems({
             <Milestone className="h-3.5 w-3.5" />
             {t(($) => $.batch.stage)}
           </P.SubTrigger>
-          <P.SubContent>
+          <P.SubContent className="max-h-80 overflow-y-auto">
             <P.Item onClick={() => onUpdate({ stage: null })}>
               {t(($) => $.stage.none)}
               {issues.every((issue) => issue.stage == null) && <Check className="ml-auto size-3.5 text-muted-foreground" />}
             </P.Item>
-            {stageOptions(sharedStage, maxStage).map((n) => (
+            {stageOptions(sharedStage, effectiveMaxStage).map((n) => (
               <P.Item key={n} onClick={() => onUpdate({ stage: n })}>
                 {t(($) => $.stage.value, { n })}
                 {sharedStage === n && <Check className="ml-auto size-3.5 text-muted-foreground" />}
