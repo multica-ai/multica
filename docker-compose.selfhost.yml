@@ -260,6 +260,8 @@ services:
       # installation's AppSecret at rest; inbound events use an outbound
       # WebSocket, so no public callback URL is needed.
       MULTICA_QQ_SECRET_KEY: ${MULTICA_QQ_SECRET_KEY:-}
+      MULTICA_QQ_API_BASE_URL: ${MULTICA_QQ_API_BASE_URL:-}
+      MULTICA_QQ_TOKEN_URL: ${MULTICA_QQ_TOKEN_URL:-}
       MULTICA_QQ_PORTAL_BASE_URL: ${MULTICA_QQ_PORTAL_BASE_URL:-}
       MULTICA_WEIXIN_SECRET_KEY: ${MULTICA_WEIXIN_SECRET_KEY:-}
       # Tool steps shown in the streamed reply: auto (default; details in
