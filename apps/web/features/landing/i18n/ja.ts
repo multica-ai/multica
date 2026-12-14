@@ -63,7 +63,7 @@ export function createJaDict(): LandingDict {
         {
           version: "0.15.1",
           date: "2026-12-14",
-          title: "説明に従って進むワークフローのステップ、1 つのエージェントによる複数スレッドの同時実行、Telegram の修正",
+          title: "検索の高速化、説明に従って進むワークフローのステップ、1 つのエージェントによる複数スレッドの同時実行",
           changes: [],
           features: [
             "ワークフローのステップを「説明に従って判断」にすると、エージェントがステップの説明をもとに Issue の次の行き先を決めます。",
@@ -74,6 +74,7 @@ export function createJaDict(): LandingDict {
             "CLI に project create --workflow と workflow handoff set --route-by-instructions が加わりました。",
           ],
           improvements: [
+            "⌘K、@ と # のメンション、Issue の選択画面で、検索が大幅に速くなりました。",
             "受信トレイのスヌーズ、アーカイブ、次へが返信欄の上に浮かばず、Issue のヘッダーに並びます。",
             "ワークフローのステップを担当する相手は「このステップに入ったら引き継ぐ相手」1 つで選べ、すぐに実行が始まるかもわかります。",
             "@ メンションでドキュメントが上位に表示され、検索では最近動きのある Issue が古い Issue より上に並びます。",

@@ -294,7 +294,7 @@ export function createZhDict(): LandingDict {
       {
         version: "0.15.1",
         date: "2026-12-14",
-        title: "工作流步骤按说明流转、同一智能体多讨论串并行，以及一批 Telegram 修复",
+        title: "搜索全面提速、工作流步骤按说明流转、同一智能体多讨论串并行",
         changes: [],
         features: [
           "工作流步骤可选「按说明判断」，由智能体按步骤说明决定 Issue 的下一步。",
@@ -305,6 +305,7 @@ export function createZhDict(): LandingDict {
           "CLI 新增 project create --workflow 和 workflow handoff set --route-by-instructions。",
         ],
         improvements: [
+          "搜索全面提速，⌘K、@ 与 # 提及和 Issue 选择器都能更快给出结果。",
           "收件箱的延后、归档和下一条操作移到 Issue 顶栏，不再浮在回复框上方。",
           "在「进入时交给」里统一选择工作流步骤的接手人，并能看到是否会立即运行。",
           "@ 提及中文档排得更靠前，搜索也会把近期活跃的 Issue 排在旧 Issue 之前。",

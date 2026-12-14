@@ -309,7 +309,7 @@ export function createEnDict(): LandingDict {
       {
         version: "0.15.1",
         date: "2026-12-14",
-        title: "Workflow steps routed by their instructions, one agent on several threads at once, and a round of Telegram fixes",
+        title: "Faster search everywhere, workflow steps routed by their instructions, and one agent on several threads at once",
         changes: [],
         features: [
           "Workflow steps can route By instructions: the agent decides where the Issue goes next, guided by the step's instructions.",
@@ -320,6 +320,7 @@ export function createEnDict(): LandingDict {
           "New in the CLI: project create --workflow and workflow handoff set --route-by-instructions.",
         ],
         improvements: [
+          "Search is much faster across ⌘K, @ and # mentions, and Issue pickers.",
           "In the Inbox, Snooze, Archive, and Next sit in the Issue header instead of floating over the reply box.",
           "Choose who takes a workflow step from one On entering, hand to picker, which shows whether a run starts.",
           "In @ mentions, docs rank higher, and search puts recently active Issues above stale ones.",

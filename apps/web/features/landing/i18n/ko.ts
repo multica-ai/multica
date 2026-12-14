@@ -63,7 +63,7 @@ export function createKoDict(): LandingDict {
         {
           version: "0.15.1",
           date: "2026-12-14",
-          title: "설명에 따라 흐르는 워크플로 단계, 한 에이전트의 여러 스레드 동시 작업, Telegram 수정",
+          title: "검색 속도 향상, 설명에 따라 흐르는 워크플로 단계, 한 에이전트의 여러 스레드 동시 작업",
           changes: [],
           features: [
             "워크플로 단계를 '설명에 따라 판단'으로 두면 에이전트가 단계 설명을 보고 Issue의 다음 행선지를 정합니다.",
@@ -74,6 +74,7 @@ export function createKoDict(): LandingDict {
             "CLI에 project create --workflow와 workflow handoff set --route-by-instructions가 추가되었습니다.",
           ],
           improvements: [
+            "⌘K, @와 # 멘션, Issue 선택 창에서 검색이 훨씬 빨라졌습니다.",
             "받은 항목의 다시 알림, 보관, 다음 버튼이 답글 입력창 위에 떠 있지 않고 Issue 헤더에 놓입니다.",
             "워크플로 단계를 맡을 대상은 '진입 시 인계 대상' 하나에서 고르며, 바로 실행이 시작되는지도 보입니다.",
             "@ 멘션에서 문서가 더 위에 나오고, 검색은 최근 활동한 Issue를 오래된 Issue보다 위에 둡니다.",
