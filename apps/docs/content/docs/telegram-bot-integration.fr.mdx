@@ -120,7 +120,9 @@ Les réponses finales sont livrées de façon asynchrone par une file d'attente 
 
 Répondre à un message contenant une photo, un fichier, une vidéo, un message vocal ou un audio (dans une conversation privée ou, en s'adressant au bot, dans un groupe, quel qu'en soit l'expéditeur) cite ce message avant votre instruction et joint son fichier, ce qui permet de désigner à l'agent une photo ou une vidéo antérieure.
 
-Telegram ne permet à un bot de télécharger que des fichiers de 20 Mo au maximum. Lorsqu'un fichier ne peut pas être récupéré (trop volumineux, ou échec du téléchargement), le bot vous le signale et l'agent ne voit qu'un espace réservé.
+Un album (plusieurs photos ou fichiers envoyés ensemble) parvient à l'agent sous la forme d'un seul message contenant tous les fichiers, avec la légende comme texte du message. Le bot attend environ une seconde après l'arrivée du dernier élément de l'album avant de le transmettre. Dans un groupe, l'album s'adresse au bot lorsque sa légende mentionne le bot avec @ ou qu'il répond à l'un des messages du bot, et `/issue` envoyé avec un album joint tous les fichiers à la tâche ; un élément que Telegram ne remet qu'après la création de la tâche n'y est pas joint, et le bot vous le signale. Lorsque Group Privacy est activé, Telegram peut ne remettre que l'élément qui porte la légende ; l'agent ne voit alors que ce fichier.
+
+Telegram ne permet à un bot de télécharger que des fichiers de 20 Mo au maximum. Lorsqu'un fichier ne peut pas être récupéré (trop volumineux, échec du téléchargement ou téléchargement trop long), le bot vous le signale et l'agent ne voit qu'un espace réservé à sa place ; les fichiers du même message qui ont pu être récupérés parviennent quand même à l'agent.
 
 Les fichiers produits par l'agent sont renvoyés sous forme de messages distincts : les photos jusqu'à 10 Mo s'affichent directement, tout le reste arrive sous forme de fichier, jusqu'à 50 Mo. Si la livraison d'un fichier ne peut pas être confirmée, le bot le signale et le fichier reste joint à la réponse dans Multica.
 

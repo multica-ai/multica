@@ -188,6 +188,8 @@ type Message struct {
 	Quote           *TextQuote      `json:"quote,omitempty"`
 	MessageThreadID int64           `json:"message_thread_id,omitempty"`
 	IsTopicMessage  bool            `json:"is_topic_message,omitempty"`
+	// MediaGroupID is shared by the messages of one album.
+	MediaGroupID string `json:"media_group_id,omitempty"`
 	// A message carries at most one of the media below (an album arrives as
 	// one message per item). Photo lists the available sizes, smallest first.
 	Photo     []PhotoSize `json:"photo,omitempty"`
@@ -406,12 +408,13 @@ type getUpdatesParams struct {
 	AllowedUpdates []string `json:"allowed_updates"`
 }
 
-// GetUpdates long-polls for new updates. A 409 is translated to ErrConflict.
-func (a *botAPI) GetUpdates(ctx context.Context, offset int64) ([]Update, error) {
+// GetUpdates polls for new updates, holding the request open for up to
+// timeoutSecs while none are pending. A 409 is translated to ErrConflict.
+func (a *botAPI) GetUpdates(ctx context.Context, offset int64, timeoutSecs int) ([]Update, error) {
 	var updates []Update
 	err := a.call(ctx, "getUpdates", getUpdatesParams{
 		Offset:  offset,
-		Timeout: longPollTimeoutSecs,
+		Timeout: timeoutSecs,
 		// Restrict the stream to plain messages: fewer wakeups, and edits /
 		// reactions / channel posts never enter the pipeline.
 		AllowedUpdates: []string{"message"},
