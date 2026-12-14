@@ -1,6 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   ArrowUp,
@@ -24,6 +25,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { PRIORITY_CONFIG, PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
 import { addDaysDateOnly, todayDateOnly } from "@multica/core/issues/date";
 import type { CommonIssueFields } from "@multica/core/issues/batch";
+import { childIssuesOptions, childrenByParentsOptions } from "@multica/core/issues/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { propertyListOptions } from "@multica/core/properties";
 import { paletteColor } from "@multica/core/appearance";
@@ -139,10 +141,6 @@ export function BatchMenuItems({
   const count = issues.length;
   const anyParent = issues.some((issue) => !!issue.parent_issue_id);
   const allChildren = count > 0 && issues.every((issue) => !!issue.parent_issue_id);
-  const sharedStage = issues.every((issue) => (issue.stage ?? null) === (issues[0]?.stage ?? null))
-    ? (issues[0]?.stage ?? null)
-    : null;
-  const effectiveMaxStage = Math.max(maxStage, maxSiblingStage(issues));
 
   const copyLinks = useCopyIssueLinks(issues);
 
@@ -300,16 +298,7 @@ export function BatchMenuItems({
             {t(($) => $.batch.stage)}
           </P.SubTrigger>
           <P.SubContent className="max-h-80 overflow-y-auto">
-            <P.Item onClick={() => onUpdate({ stage: null })}>
-              {t(($) => $.stage.none)}
-              {issues.every((issue) => issue.stage == null) && <Check className="ml-auto size-3.5 text-muted-foreground" />}
-            </P.Item>
-            {stageOptions(sharedStage, effectiveMaxStage).map((n) => (
-              <P.Item key={n} onClick={() => onUpdate({ stage: n })}>
-                {t(($) => $.stage.value, { n })}
-                {sharedStage === n && <Check className="ml-auto size-3.5 text-muted-foreground" />}
-              </P.Item>
-            ))}
+            <BatchStageItems P={P} issues={issues} maxStage={maxStage} onUpdate={onUpdate} />
           </P.SubContent>
         </P.Sub>
       )}
@@ -531,5 +520,71 @@ function PropertyEntry({
         {clearItem}
       </P.SubContent>
     </P.Sub>
+  );
+}
+
+/**
+ * Rows of the batch Stage submenu. The menus unmount closed submenus, so this
+ * reads the selected sub-issues' full sibling lists only while the submenu is
+ * open, refetching on open like every other sibling-stage reader: siblings
+ * hidden by filters or pagination, or added while this workspace missed
+ * realtime events, still extend the options to one beyond the highest stage.
+ */
+function BatchStageItems({
+  P,
+  issues,
+  maxStage,
+  onUpdate,
+}: {
+  P: MenuPrimitives;
+  issues: Issue[];
+  /** Highest stage among siblings the caller already has (e.g. visible rows). */
+  maxStage: number;
+  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
+}) {
+  const { t } = useT("issues");
+  const wsId = useWorkspaceId();
+  const qc = useQueryClient();
+  const parentIds = useMemo(
+    () => [...new Set(issues.flatMap((issue) => (issue.parent_issue_id ? [issue.parent_issue_id] : [])))].sort(),
+    [issues],
+  );
+  const singleParentId = parentIds.length === 1 ? parentIds[0]! : null;
+  const { data: singleParentChildren } = useQuery({
+    ...childIssuesOptions(wsId, singleParentId ?? ""),
+    enabled: singleParentId != null,
+  });
+  const { data: childrenByParent } = useQuery({
+    ...childrenByParentsOptions(wsId, parentIds, qc),
+    refetchOnMount: "always",
+    enabled: parentIds.length > 1,
+  });
+
+  let siblingMax = Math.max(maxStage, maxSiblingStage(issues));
+  if (singleParentId != null && singleParentChildren) {
+    siblingMax = Math.max(siblingMax, maxSiblingStage(singleParentChildren));
+  }
+  if (parentIds.length > 1 && childrenByParent) {
+    for (const children of childrenByParent.values()) {
+      siblingMax = Math.max(siblingMax, maxSiblingStage(children));
+    }
+  }
+  const sharedStage = issues.every((issue) => (issue.stage ?? null) === (issues[0]?.stage ?? null))
+    ? (issues[0]?.stage ?? null)
+    : null;
+
+  return (
+    <>
+      <P.Item onClick={() => onUpdate({ stage: null })}>
+        {t(($) => $.stage.none)}
+        {issues.every((issue) => issue.stage == null) && <Check className="ml-auto size-3.5 text-muted-foreground" />}
+      </P.Item>
+      {stageOptions(sharedStage, siblingMax).map((n) => (
+        <P.Item key={n} onClick={() => onUpdate({ stage: n })}>
+          {t(($) => $.stage.value, { n })}
+          {sharedStage === n && <Check className="ml-auto size-3.5 text-muted-foreground" />}
+        </P.Item>
+      ))}
+    </>
   );
 }

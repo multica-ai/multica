@@ -34,7 +34,6 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { commonIssueFields } from "@multica/core/issues/batch";
 import { sharedWorkflowStatusKeys, useIssueWorkflows } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { childIssuesOptions, issueKeys } from "@multica/core/issues/queries";
 import { useBatchUpdateIssues, useBatchDeleteIssues } from "@multica/core/issues/mutations";
 import { useModalStore } from "@multica/core/modals";
 import { StatusPicker, PriorityPicker, AssigneePicker, DueDatePicker, StartDatePicker } from "./pickers";
@@ -139,53 +138,14 @@ export function BatchActionToolbar({
     [sharedProjectId, workflows, projects, selectedIssues],
   );
 
-  const selectedParentIds = useMemo(() => {
-    if (count === 0 || !selectedIssues.every((issue) => !!issue.parent_issue_id)) {
-      return null;
-    }
-    return new Set(selectedIssues.map((issue) => issue.parent_issue_id!));
-  }, [count, selectedIssues]);
-
-  const sharedParentId =
-    selectedParentIds && selectedParentIds.size === 1
-      ? [...selectedParentIds][0]!
-      : null;
-
-  // When every selected sub-issue shares a parent, read that parent's full
-  // child list so siblings outside the current view (filters/pagination) still
-  // extend the Stage submenu. Using `refetchOnMount: true` instead of
-  // `childIssuesOptions`'s `"always"` reuses IssueDetail's fresh cache without
-  // triggering an extra request.
-  const { data: sharedParentChildren = [] } = useQuery({
-    ...childIssuesOptions(wsId, sharedParentId ?? ""),
-    refetchOnMount: true,
-    enabled: !guest && count > 0 && Boolean(sharedParentId),
-  });
-
+  // Highest stage among visible siblings of the selected sub-issues, so the
+  // Stage submenu opens with them already covered; the submenu itself reads
+  // each parent's full child list for siblings outside the current view.
   const batchMaxStage = useMemo(() => {
-    if (!selectedParentIds) return 0;
-    let max = 0;
-    for (const issue of issues) {
-      if (
-        issue.parent_issue_id != null &&
-        selectedParentIds.has(issue.parent_issue_id) &&
-        issue.stage != null &&
-        issue.stage > max
-      ) {
-        max = issue.stage;
-      }
-    }
-    if (sharedParentId && Array.isArray(sharedParentChildren)) {
-      max = Math.max(max, maxSiblingStage(sharedParentChildren));
-    }
-    if (qc && selectedParentIds.size > 1) {
-      for (const parentId of selectedParentIds) {
-        const cached = qc.getQueryData<Issue[]>(issueKeys.children(wsId, parentId));
-        if (cached) max = Math.max(max, maxSiblingStage(cached));
-      }
-    }
-    return max;
-  }, [selectedParentIds, issues, sharedParentId, sharedParentChildren, qc, wsId]);
+    if (count === 0 || !selectedIssues.every((issue) => !!issue.parent_issue_id)) return 0;
+    const parentIds = new Set(selectedIssues.map((issue) => issue.parent_issue_id));
+    return maxSiblingStage(issues.filter((issue) => issue.parent_issue_id != null && parentIds.has(issue.parent_issue_id)));
+  }, [count, selectedIssues, issues]);
 
   const [statusOpen, setStatusOpen] = useState(false);
   const [priorityOpen, setPriorityOpen] = useState(false);

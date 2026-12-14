@@ -47,6 +47,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
     }
     return { data: [] };
   },
+  useQueryClient: () => ({}),
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
