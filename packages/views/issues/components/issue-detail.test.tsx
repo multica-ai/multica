@@ -4725,8 +4725,8 @@ describe("IssueDetail (shared)", () => {
       expect(screen.queryByRole("menu")).toBeNull();
     });
 
-    // Another client adds the first sub-issue. The children refetch waits for
-    // the coalesced window (#12686), but the loaded empty list must not keep
+    // Another client adds the first sub-issue. Most refetches wait for the
+    // coalesced window (#12686), but the loaded empty list must not keep
     // answering "no sub-issues" meanwhile: the direct button would leave just
     // this issue without offering the sub-tree.
     it("offers the scope menu as soon as another client adds the first sub-issue", async () => {
@@ -4742,7 +4742,6 @@ describe("IssueDetail (shared)", () => {
       await waitFor(() =>
         expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBe("menu"),
       );
-      expect(mockApiObj.listChildIssues).toHaveBeenCalledTimes(1);
     });
 
     // The scope choice, pinned. RemoveIssueSubscriber writes
