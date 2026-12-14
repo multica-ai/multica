@@ -117,4 +117,20 @@ describe("preprocessFileCards (integration)", () => {
     const out = preprocessFileCards("!file[name](/api/internal/x)", cdn);
     expect(out).not.toContain('data-type="fileCard"');
   });
+
+  it("terminates the HTML block only before a non-blank line", () => {
+    const div = '<div data-type="fileCard" data-href="/uploads/a.md" data-filename="a.md"></div>';
+    expect(preprocessFileCards("!file[a.md](/uploads/a.md)\n**bold**", cdn)).toBe(`${div}\n\n**bold**`);
+    expect(preprocessFileCards("!file[a.md](/uploads/a.md)\n\nnext", cdn)).toBe(`${div}\n\nnext`);
+    expect(preprocessFileCards("!file[a.md](/uploads/a.md)", cdn)).toBe(div);
+  });
+
+  it("preserves 1-3 spaces of list indent, flushes 4+ spaces, and keeps direct-S3 fallback", () => {
+    const div = '<div data-type="fileCard" data-href="/uploads/a.md" data-filename="a.md"></div>';
+    expect(preprocessFileCards("- item\n  !file[a.md](/uploads/a.md)\n  - child", cdn)).toBe(`- item\n\n  ${div}\n\n  - child`);
+    expect(preprocessFileCards("    !file[a.md](/uploads/a.md)", cdn)).toBe(div);
+    expect(preprocessFileCards("~~~\n!file[in.pdf](/uploads/in.pdf)\n~~~", cdn)).toContain("!file[in.pdf]");
+    expect(preprocessFileCards("[doc.pdf](https://bucket.s3.amazonaws.com/doc.pdf)", "")).toContain('data-filename="doc.pdf"');
+    expect(preprocessFileCards("[doc.pdf](https://example.com/doc.pdf)", "")).toBe("[doc.pdf](https://example.com/doc.pdf)");
+  });
 });

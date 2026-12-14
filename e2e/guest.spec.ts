@@ -162,6 +162,7 @@ const GUEST_ISSUE_MENU = [
   "Open in new tab",
   "Open in Desktop",
   "Pin to sidebar",
+  "Snooze",
   "Copy link",
   "Copy link with title",
   "Copy issue ID",
@@ -172,6 +173,7 @@ const GUEST_ISSUE_COMMANDS = [
   "issue-copy-link",
   "issue-copy-identifier",
   "issue-pin",
+  "issue-snooze",
   "issue-subscribe",
   "issue-fold-comments",
   "issue-unfold-comments",
@@ -323,6 +325,35 @@ test.describe("as a guest", () => {
     await expect(page.getByRole("option", { name: new RegExp(issue.title) }).first()).toBeVisible();
     // The doc search fires DOC_SEARCH_DEBOUNCE_MS (300 ms) after the last keystroke.
     await page.waitForTimeout(500);
+    await expectClean(seen);
+  });
+
+  test("a guest can annotate a read-only description without editing it", async ({ page }) => {
+    const seen = await openAsGuest(page, `/${slug}/issues/${fixture.issues.export.identifier}`);
+    const description = page.locator('[data-comment-content^="description:"]');
+    await expect(description).toBeVisible({ timeout: 30_000 });
+    await expect(description.locator("[contenteditable=true]")).toHaveCount(0);
+    await expectClean(seen);
+
+    await description.locator("p").last().click({ clickCount: 3 });
+    const overlay = page.locator("[data-reply-annotation-overlay]");
+    const add = overlay.getByRole("button", { name: "Add to comment" });
+    await expect(add).toBeVisible();
+    await add.click();
+    await expect(overlay.locator("[contenteditable=true]")).toBeVisible();
+    await expectClean(seen);
+  });
+
+  test("a guest can annotate the last paragraph of a reply", async ({ page }) => {
+    const seen = await openAsGuest(page, `/${slug}/issues/${fixture.issues.form.identifier}`);
+    const paragraph = page.getByText("Not on purpose. The second field goes away in the next build.", { exact: true });
+    await expect(paragraph).toBeVisible({ timeout: 30_000 });
+    await expectClean(seen);
+
+    // Chromium includes the paragraph break when triple-clicking the last line.
+    await paragraph.click({ clickCount: 3 });
+    await page.getByRole("button", { name: "Add to reply" }).click();
+    await expect(page.locator("[data-reply-annotation-overlay] [contenteditable=true]")).toBeVisible();
     await expectClean(seen);
   });
 

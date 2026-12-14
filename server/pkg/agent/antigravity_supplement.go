@@ -25,6 +25,9 @@ import (
 // expects.
 const AntigravityHookHelperArg = "__multica_antigravity_hook"
 
+// AntigravityHooksFile is the managed hooks file, relative to the run's cwd.
+const AntigravityHooksFile = ".agents/hooks.json"
+
 const (
 	antigravityHookURLEnv   = "MULTICA_ANTIGRAVITY_HOOK_URL"
 	antigravityHookTokenEnv = "MULTICA_ANTIGRAVITY_HOOK_TOKEN"
@@ -34,10 +37,10 @@ const (
 	antigravityHookRequestLimit   = 64 << 10
 	antigravityHookStdinLimit     = 64 << 20
 	// antigravityHookGuidanceLimit bounds one message. It admits the API's
-	// 64 KiB comment plus the daemon's framing, and JSON escaping grows a byte
-	// to at most six (\u003c), so the hook reply stays inside the relay's
-	// response limit.
-	antigravityHookGuidanceLimit = 72 << 10
+	// largest comment, 65,536 characters of up to four bytes each, plus the
+	// daemon's framing, and JSON escaping grows a byte to at most six
+	// (\u003c), so the hook reply stays inside the relay's response limit.
+	antigravityHookGuidanceLimit = 264 << 10
 	antigravityHookEmptyReply    = "{}"
 )
 
@@ -112,7 +115,7 @@ func startAntigravitySupplementSession(ctx context.Context, cwd string, hookComm
 		ctx:       ctx,
 		logger:    logger,
 		token:     token,
-		hooksPath: filepath.Join(cwd, ".agents", "hooks.json"),
+		hooksPath: filepath.Join(cwd, filepath.FromSlash(AntigravityHooksFile)),
 		hooksData: hooksData,
 	}
 	if err := s.writeHooksFile(); err != nil {

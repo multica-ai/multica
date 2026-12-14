@@ -25,6 +25,15 @@ export function trialNoticeKey(wsId: string, endsAt: number, notice: TrialNotice
   return `${wsId}:${endsAt}:${notice}`;
 }
 
+/**
+ * The launch offer of a workspace that predates automatic trials. It is about
+ * starting a trial, so there is no trial end to key it on; once is per
+ * workspace.
+ */
+export function launchOfferNoticeKey(wsId: string): string {
+  return `${wsId}:launch-offer`;
+}
+
 interface TrialNoticeState {
   /** Seen notice keys, oldest first. */
   seen: string[];

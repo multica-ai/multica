@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Paperclip, X } from "@multica/ui/icons";
@@ -10,6 +10,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { memberListOptions, workspaceListOptions } from "@multica/core/workspace/queries";
 import { paths, useCurrentWorkspace, useWorkspaceSlug } from "@multica/core/paths";
 import {
+  capturePaywallSeen,
   formatStorageBytes,
   storageLimitReachedFromError,
   workspaceSubscriptionSummaryOptions,
@@ -118,10 +119,24 @@ export function StorageLimitNotice({
   className?: string;
 }) {
   const { t } = useT("billing");
+  const workspace = useCurrentWorkspace();
   const navigation = useOptionalNavigation();
   const describe = useStorageLimitCopy();
   const action = useStorageLimitAction();
   const { title, body, label } = describe(refusal, action);
+  const trackedRef = useRef<StorageLimitRefusal | null>(null);
+
+  useEffect(() => {
+    if (trackedRef.current === refusal) return;
+    trackedRef.current = refusal;
+    capturePaywallSeen({
+      workspaceId: workspace?.id,
+      gate: "storage_bytes",
+      mode: "enforce",
+      state: "reached",
+      triggerSource: "storage_limit",
+    });
+  }, [refusal, workspace?.id]);
   return (
     <div
       role="alert"
@@ -172,6 +187,12 @@ export function useStorageLimitToast() {
     (error: unknown, filename: string): boolean => {
       const refusal = storageLimitRefusal(error, filename);
       if (!refusal) return false;
+      capturePaywallSeen({
+        gate: "storage_bytes",
+        mode: "enforce",
+        state: "reached",
+        triggerSource: "storage_limit",
+      });
       void resolveAction(client, slug).then((action) => {
         const { title, body, label } = describe(refusal, action);
         toast.error(title, {

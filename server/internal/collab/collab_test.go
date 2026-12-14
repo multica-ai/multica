@@ -12,11 +12,12 @@ import (
 
 func TestSignTicketMatchesCollabService(t *testing.T) {
 	// Signed by apps/collab/src/ticket.ts signTicket with the same inputs.
-	const want = "eyJkIjoiZG9jOjAxOTNhMWIyLWMzZDQtN2U1Zi04YTliLTBjMWQyZTNmNGE1YiIsInciOiJ3cy0xIiwidCI6Im1lbWJlciIsImkiOiIxMTExMTExMS0xMTExLTExMTEtMTExMS0xMTExMTExMTExMTEiLCJuIjoiQWRhIiwicm8iOmZhbHNlLCJleHAiOjQxMDI0NDQ4MDB9.4GoYej7TRhHnGZD6EdDcUlZ64JITKjEe94E_7h_okKY"
+	const want = "eyJkIjoiZG9jOjAxOTNhMWIyLWMzZDQtN2U1Zi04YTliLTBjMWQyZTNmNGE1YiIsInciOiJ3cy0xIiwidCI6Im1lbWJlciIsImkiOiIxMTExMTExMS0xMTExLTExMTEtMTExMS0xMTExMTExMTExMTEiLCJuIjoiQWRhIiwicm8iOmZhbHNlLCJleHAiOjQxMDI0NDQ4MDAsImlhdCI6NDEwMjQ0NDUwMDEyM30.sHwYT0Gn_m1spKKqMtcFqM2bexo9KbGuEZ9TA6e5u6U"
 	got := SignTicket("s3cret", Ticket{
 		Document:    DocumentName("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"),
 		WorkspaceID: "ws-1",
 		Actor:       Actor{Type: "member", ID: "11111111-1111-1111-1111-111111111111", Name: "Ada"},
+		IssuedAt:    time.UnixMilli(4102444500123),
 		ExpiresAt:   time.Unix(4102444800, 0),
 	})
 	if got != want {
@@ -41,7 +42,33 @@ func TestApplyTextEdits(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, failure := ApplyTextEdits(tc.text, tc.edits)
+			got, failure := ApplyTextEdits(tc.text, tc.edits, 1<<20)
+			if (failure == nil) != (tc.failure == nil) || (failure != nil && *failure != *tc.failure) {
+				t.Fatalf("failure = %+v, want %+v", failure, tc.failure)
+			}
+			if got != tc.want {
+				t.Fatalf("text = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestApplyTextEditsStopsAtTheLimit(t *testing.T) {
+	cases := []struct {
+		name    string
+		text    string
+		edits   []TextEdit
+		want    string
+		failure *EditFailure
+	}{
+		{"up to the limit", "ab", []TextEdit{{OldText: "a", NewText: "aaaaaaaaa"}}, "aaaaaaaaab", nil},
+		{"over the limit", "ab", []TextEdit{{OldText: "b", NewText: "bb"}, {OldText: "a", NewText: "aaaaaaaaaa"}}, "", &EditFailure{Reason: "too_large", Index: 1}},
+		{"replace all over the limit", "xxxx", []TextEdit{{OldText: "x", NewText: "xxx", ReplaceAll: true}}, "", &EditFailure{Reason: "too_large"}},
+		{"shrinking from over the limit", "aaaaaaaaaaaa", []TextEdit{{OldText: "aaaaaaaaaaaa", NewText: "b"}}, "b", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, failure := ApplyTextEdits(tc.text, tc.edits, 10)
 			if (failure == nil) != (tc.failure == nil) || (failure != nil && *failure != *tc.failure) {
 				t.Fatalf("failure = %+v, want %+v", failure, tc.failure)
 			}
@@ -139,11 +166,11 @@ func TestRevalidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	req := RevalidateRequest{WorkspaceID: "ws-1", Actor: &Actor{Type: "member", ID: "u-1"}}
+	req := RevalidateRequest{WorkspaceID: "ws-1", Actor: &Actor{Type: "member", ID: "u-1"}, NotBefore: 42}
 	if err := client.Revalidate(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/internal/revalidate" || gotSecret != "s3cret" || got.WorkspaceID != "ws-1" || got.Actor == nil || got.Actor.ID != "u-1" {
+	if gotPath != "/internal/revalidate" || gotSecret != "s3cret" || got.WorkspaceID != "ws-1" || got.Actor == nil || got.Actor.ID != "u-1" || got.NotBefore != 42 {
 		t.Fatalf("request = %s %q %+v", gotPath, gotSecret, got)
 	}
 
@@ -154,5 +181,49 @@ func TestRevalidate(t *testing.T) {
 	srv.Close()
 	if err := client.Revalidate(ctx, req); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("unreachable err = %v, want ErrUnavailable", err)
+	}
+}
+
+func TestProxyCapsSocketsPerClient(t *testing.T) {
+	arrived := make(chan struct{}, 8)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer srv.Close()
+	client, err := NewClient(srv.URL, "s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := client.Proxy(2, func(r *http.Request) string { return r.Header.Get("X-Test-Client") })
+	open := func(clientKey string) int {
+		req := httptest.NewRequest(http.MethodGet, "/collab", nil)
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("X-Test-Client", clientKey)
+		rec := httptest.NewRecorder()
+		proxy.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	held := make(chan int, 2)
+	for range 2 {
+		go func() { held <- open("a") }()
+		<-arrived
+	}
+	if code := open("a"); code != http.StatusTooManyRequests {
+		t.Fatalf("third socket from one client = %d, want 429", code)
+	}
+	go func() { held <- open("b") }()
+	<-arrived
+
+	close(release)
+	for range 2 {
+		<-held
+	}
+	if code := open("a"); code != http.StatusTeapot {
+		t.Fatalf("a closed socket must free its slot: got %d", code)
 	}
 }

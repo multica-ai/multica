@@ -4,13 +4,13 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ExternalLink,
-  Loader2,
   Pencil,
   Trash2,
 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { CurrencyNumberFlow } from "@multica/ui/components/ui/number-flow";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import type {
   Agent,
   AgentRuntime,
@@ -65,6 +65,7 @@ import {
   isPendingCustomRuntimeWarning,
   pendingRuntimeCommandName,
 } from "./pending-runtime";
+import { canDeleteRuntime } from "./runtime-permissions";
 import { useT, useTimeAgo } from "../../i18n";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
@@ -241,7 +242,7 @@ function HealthCell({
         {warning ? (
           <AlertTriangle className="size-3.5 shrink-0 text-warning" />
         ) : (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-info" />
+          <Spinner aria-hidden className="size-3.5 text-info" />
         )}
         <span className="min-w-0 truncate text-foreground">
           {warning
@@ -581,7 +582,6 @@ export function RuntimeList({
       const profile = runtime.profile_id
         ? profileById.get(runtime.profile_id) ?? null
         : null;
-      const isCustomRuntime = !!runtime.profile_id;
       return {
         runtime,
         profile,
@@ -589,10 +589,12 @@ export function RuntimeList({
           ? memberById.get(runtime.owner_id) ?? null
           : null,
         workload: workloadIndex.get(runtime.id) ?? EMPTY_WORKLOAD,
-        canDelete: isCustomRuntime
-          ? isAdmin && !!profile
-          : !isPendingCustomRuntime(runtime) &&
-            (isAdmin || (!!user && runtime.owner_id === user.id)),
+        canDelete: canDeleteRuntime({
+          runtime,
+          profile,
+          isAdmin,
+          userId: user?.id,
+        }),
       };
     });
   }, [runtimes, profileById, memberById, workloadIndex, isAdmin, user]);

@@ -20,21 +20,29 @@ import (
 var (
 	reHeading = regexp.MustCompile(`^#{1,6}\s+(.*)$`)
 	reBullet  = regexp.MustCompile(`^(\s*)[-*]\s+`)
+	// The marker needs a space after it, so "> 3" quotes but ">= 3" does not.
+	reQuote = regexp.MustCompile(`^ {0,3}>(?:[ \t]|$)`)
 )
 
 // formatHTML renders markdown text as Telegram HTML. Code blocks are handled
-// first (their content must stay verbatim, only entity-escaped); the rest is
-// converted line by line.
+// first (their content must stay verbatim, only entity-escaped), then block
+// quotes; the rest is converted line by line.
 func formatHTML(md string) string {
 	md = strings.ReplaceAll(md, "\r\n", "\n")
+	return formatLines(strings.Split(md, "\n"), true)
+}
+
+// formatLines renders lines. allowQuote is false inside a quote: Telegram does
+// not nest them, so an inner marker stays as text.
+func formatLines(lines []string, allowQuote bool) string {
 	var out strings.Builder
-	lines := strings.Split(md, "\n")
 	inCode := false
 	var fenceChar byte
 	var fenceLen int
 	var codeLang string
 	var codeBuf []string
-	for _, line := range lines {
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
 		trimmed := strings.TrimSpace(line)
 		if inCode {
 			if isFenceClose(trimmed, fenceChar, fenceLen) {
@@ -53,6 +61,17 @@ func formatHTML(md string) string {
 			codeLang = lang
 			continue
 		}
+		if allowQuote {
+			if quoted := quotedLines(lines[i:]); len(quoted) > 0 {
+				if inner := formatLines(quoted, false); hasVisibleText(inner) {
+					out.WriteString("<blockquote>" + inner + "</blockquote>\n")
+				} else {
+					out.WriteString(html.EscapeString(strings.Join(lines[i:i+len(quoted)], "\n")) + "\n")
+				}
+				i += len(quoted) - 1
+				continue
+			}
+		}
 		out.WriteString(formatLine(line))
 		out.WriteString("\n")
 	}
@@ -63,6 +82,39 @@ func formatHTML(md string) string {
 		out.WriteString("\n")
 	}
 	return strings.TrimRight(out.String(), "\n")
+}
+
+// quotedLines returns the block quote lines starts with, without the markers.
+func quotedLines(lines []string) []string {
+	var quoted []string
+	for _, line := range lines {
+		marker := reQuote.FindString(line)
+		if marker == "" {
+			break
+		}
+		quoted = append(quoted, line[len(marker):])
+	}
+	return quoted
+}
+
+// hasVisibleText reports whether rendered HTML shows any text outside its
+// tags. A quote that renders to nothing visible (blank lines, an empty code
+// block, an empty heading) would leave Telegram an empty message, which it
+// refuses with an error the plain text fallback does not cover. Text "<" and
+// ">" are already escaped, so every "<" opens a tag.
+func hasVisibleText(rendered string) bool {
+	inTag := false
+	for _, r := range rendered {
+		switch {
+		case r == '<':
+			inTag = true
+		case r == '>':
+			inTag = false
+		case !inTag && !unicode.IsSpace(r):
+			return true
+		}
+	}
+	return false
 }
 
 func parseFenceOpen(trimmed string) (byte, int, string, bool) {
@@ -338,6 +390,10 @@ func (sl *starLookup) query(stars []starRun, startIdx, endIdx, from, end, initSt
 	return 0, 0, 0, false
 }
 
+// snippetNameUnescaper undoes the escaping `multica attachment upload` applies
+// to the file name in the snippet it prints.
+var snippetNameUnescaper = strings.NewReplacer(`\\`, `\`, `\[`, `[`, `\]`, `]`, `\(`, `(`, `\)`, `)`)
+
 // inlineIndex precomputes delimiter matches for a single line in O(N) time so
 // unclosed markers never trigger repeated scans across the rest of the line.
 type inlineIndex struct {
@@ -513,6 +569,22 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 			}
 			i = next
 			continue
+		case '!':
+			// Telegram cannot show an image or a file card inside text, so
+			// `![name](url)` and `!file[name](url)` become a link to it.
+			open := i + 1
+			if strings.HasPrefix(s[open:end], "file[") {
+				open += len("file")
+			}
+			if name, dest, next, ok := idx.parseLink(open, end); ok {
+				out.WriteString(`<a href="`)
+				out.WriteString(html.EscapeString(dest))
+				out.WriteString(`">`)
+				out.WriteString(html.EscapeString(snippetNameUnescaper.Replace(name)))
+				out.WriteString("</a>")
+				i = next
+				continue
+			}
 		case '[':
 			if idx.allowLink {
 				if label, dest, next, ok := idx.parseLink(i, end); ok {
@@ -617,7 +689,7 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 		needsEscape := false
 		for i < end {
 			c := s[i]
-			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~') {
+			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~' || c == '!') {
 				break
 			}
 			if c == '&' || c == '<' || c == '>' || c == '"' || c == '\'' {

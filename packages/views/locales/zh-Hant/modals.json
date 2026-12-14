@@ -104,7 +104,6 @@
     "members_optional": "（可選）",
     "members_hint": "隊長可向這些成員委派子任務。",
     "members_placeholder": "新增 AI 代理或工作區成員",
-    "members_selected_count_other": "已選 {{count}} 人",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "移除 {{name}}",
     "picker_search_placeholder": "搜尋 AI 代理或成員...",
@@ -203,7 +202,6 @@
     "toast_link_subissues_all_failed": "關聯子任務失敗",
     "toast_link_subissues_partial": "{{total}} 個子任務中有 {{failed}} 個關聯失敗",
     "toast_link_labels_failed": "關聯標籤失敗",
-    "toast_set_properties_failed": "有 {{count}} 個自定義屬性設定失敗",
     "unavailable_property_removed": "一個已不可用的自定義屬性已從草稿移除，請確認後重新提交。",
     "switch_to_agent": "切換到 AI 代理",
     "switch_to_agent_tooltip": "切換到透過 AI 代理建立——一句話描述，讓它替你建",
@@ -237,7 +235,6 @@
     },
     "agent": {
       "created_by": "建立者",
-      "select_agent_aria": "選擇 AI 代理",
       "pick_an_agent": "選一個 AI 代理...",
       "all_actors": "全部 AI 代理和小隊",
       "frequent_actors_aria": "常用",

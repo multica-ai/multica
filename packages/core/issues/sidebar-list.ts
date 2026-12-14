@@ -13,6 +13,7 @@ import type {
 import { projectLastActivityAt } from "../projects/activity";
 import { assigneeTypesForActorKind } from "./surface/scope";
 import { effectiveNegatedFilters } from "./stores/view-store";
+import { issueDateFilterRange } from "./stores/date-filter";
 import { FILTER_DIMENSION_TABLE_FIELD, advancedFilterToTableQuery, advancedFilterUsesField } from "./stores/filter-tree";
 import type { SidebarIssueAssignee, SidebarIssueSettings, SidebarProjectSettings } from "./stores/sidebar-tree-store";
 
@@ -213,6 +214,7 @@ export function viewSidebarRequest(
   const negate = effectiveNegatedFilters(fields).map((dimension) => FILTER_DIMENSION_TABLE_FIELD[dimension]);
   const advanced = advancedFilterToTableQuery(fields.advancedFilter);
   const usesDueDates = fields.dueDateFilters.length > 0 || advancedFilterUsesField(fields.advancedFilter, "dueDate");
+  const date = fields.dateFilter ? issueDateFilterRange(fields.dateFilter, today) : null;
   const display = view.display ?? {};
 
   return {
@@ -237,6 +239,7 @@ export function viewSidebarRequest(
         ...(fields.agentRunningFilter ? { working_only: true } : {}),
         ...(fields.agentIdleFilter ? { idle_only: true } : {}),
         ...(fields.unreadFilter ? { unread_issue_ids: [...unreadIssueIds].sort() } : {}),
+        ...(date ? { date } : {}),
         include_sub_issues: display.showSubIssues !== false,
       },
       sort: viewTableSort(display),

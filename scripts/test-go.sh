@@ -9,10 +9,9 @@ usage() {
   echo "usage: $0 [--race] [--only regular|agent]" >&2
 }
 
-# The suite is two `go test` invocations: every package outside pkg/agent at
-# the default parallelism, then pkg/agent throttled (see below). `--only`
-# selects one half so CI can give each its own runner; the default still runs
-# both for `make test`, check.sh, and the release workflow.
+# The regular group runs ordinary packages, then migration tests with bounded
+# parallelism. The agent group runs separately with its own limits. `--only`
+# selects a group for CI; the default runs both for local and release checks.
 go_test_args=(test)
 only=all
 while [ "$#" -gt 0 ]; do
@@ -45,11 +44,15 @@ if [ "$only" != agent ]; then
   regular_packages=()
   for package in $packages; do
     case "$package" in
-      */pkg/agent|*/pkg/agent/*) ;;
+      */cmd/migrate|*/pkg/agent|*/pkg/agent/*) ;;
       *) regular_packages+=("$package") ;;
     esac
   done
   "$GUARD_SCRIPT" -- go "${go_test_args[@]}" "${regular_packages[@]}"
+  # Parallel migration fixtures each hold admin and schema pools, and index
+  # cleanup hooks open additional connections. Keep them within the shared
+  # Postgres budget without reducing the explicit concurrent-runner tests.
+  "$GUARD_SCRIPT" -- go "${go_test_args[@]}" -parallel 2 ./cmd/migrate
 fi
 
 if [ "$only" != regular ]; then

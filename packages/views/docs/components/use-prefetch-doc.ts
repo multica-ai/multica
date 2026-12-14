@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { docCommentsOptions, docDetailOptions } from "@multica/core/docs";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -11,6 +11,25 @@ import { findDocSession, liveEditingOff, prefetchDocLive } from "./doc-live-sess
 
 /** A pointer passing over a list is not heading for every row in it. */
 const HOVER_INTENT_MS = 80;
+
+/**
+ * Prefetches what the doc page opens with: detail, discussions, and (when live
+ * editing is available) its collab ticket and saved state.
+ */
+export function prefetchDocData(
+  qc: QueryClient,
+  wsId: string,
+  docId: string,
+  options?: { collabUrl?: string | null; userId?: string },
+): void {
+  if (!wsId || !docId) return;
+  void qc.prefetchQuery(docDetailOptions(wsId, docId));
+  void qc.prefetchQuery(docCommentsOptions(wsId, docId));
+  const collabUrl = options?.collabUrl ?? "";
+  const userId = options?.userId ?? "";
+  if (!collabUrl || liveEditingOff.has(collabUrl) || findDocSession(collabUrl, docId, userId)) return;
+  prefetchDocLive(collabUrl, docId, userId).catch(() => undefined);
+}
 
 /** Loads the doc page's code before the first doc is opened (see `useWarmRoute`). */
 export function useWarmDocPage(docId: string | undefined) {
@@ -35,11 +54,7 @@ export function usePrefetchDoc() {
 
   const prefetch = useCallback(
     (docId: string) => {
-      void qc.prefetchQuery(docDetailOptions(wsId, docId));
-      void qc.prefetchQuery(docCommentsOptions(wsId, docId));
-      // An open or kept session already holds the doc and is kept current.
-      if (liveEditingOff.has(collabUrl) || findDocSession(collabUrl, docId, userId)) return;
-      prefetchDocLive(collabUrl, docId, userId).catch(() => undefined);
+      prefetchDocData(qc, wsId, docId, { collabUrl, userId });
     },
     [qc, wsId, collabUrl, userId],
   );

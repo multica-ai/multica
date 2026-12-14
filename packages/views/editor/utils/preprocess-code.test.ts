@@ -4,7 +4,7 @@ import { createEditorExtensions } from "../extensions";
 import { preprocessMarkdown } from "./preprocess";
 import { highlightToHtml } from "./highlight-markdown";
 import { preprocessLinks } from "@multica/ui/markdown/linkify";
-import { preprocessIssueIdentifiers } from "@multica/ui/markdown";
+import { preprocessFileCards, preprocessIssueIdentifiers } from "@multica/ui/markdown";
 
 describe("code boundaries in editor and read-only preprocessing", () => {
   it("keeps tab-indented list code literal through editor preprocessing", () => {
@@ -27,6 +27,10 @@ describe("code boundaries in editor and read-only preprocessing", () => {
         .not.toContain("[https://example.com](https://example.com)");
       expect.soft(highlightToHtml(source)).toBe(source);
       expect.soft(preprocessLinks(source)).toBe(source);
+      const cardInFence = "Intro\n\n- ```\n\t!file[doc.md](/uploads/doc.md)\n\t```\n\nOutro";
+      expect.soft(preprocessFileCards(cardInFence, "")).toBe(cardInFence);
+      const indentedFence = "  ```md\n  !file[a.md](/uploads/a.md)\n  ```\n\n- item\n\n   ```md\n   !file[b.md](/uploads/b.md)\n   ```";
+      expect.soft(preprocessFileCards(indentedFence, "")).toBe(indentedFence);
     } finally {
       editor.destroy();
     }
@@ -39,5 +43,9 @@ describe("code boundaries in editor and read-only preprocessing", () => {
     expect
       .soft(preprocessIssueIdentifiers(source))
       .toContain("[MUL-123](mention://issue/MUL-123)");
+    const cardFence = "- item\n\n  ```\n  !file[in.md](/uploads/in.md)\n\n!file[out.md](/uploads/out.md)";
+    const processedCards = preprocessFileCards(cardFence, "");
+    expect.soft(processedCards).toContain("!file[in.md](/uploads/in.md)");
+    expect.soft(processedCards).toContain('data-filename="out.md"');
   });
 });

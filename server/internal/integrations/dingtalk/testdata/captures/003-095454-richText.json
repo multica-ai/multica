@@ -1,0 +1,41 @@
+{
+  "atUsers": [
+    {
+      "dingtalkId": "<dingtalkId-1>"
+    }
+  ],
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "content": {
+    "richText": [
+      {
+        "text": "@MulticaBot"
+      },
+      {
+        "text": "富文本测试"
+      },
+      {
+        "text": "\n"
+      },
+      {
+        "downloadCode": "<downloadCode-2>",
+        "pictureDownloadCode": "<pictureDownloadCode-1>",
+        "type": "picture"
+      }
+    ]
+  },
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147694725,
+  "isAdmin": true,
+  "isForwardMsg": "1",
+  "msgId": "<msgId-3>",
+  "msgtype": "richText",
+  "openThreadId": "<conversationId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>"
+}
