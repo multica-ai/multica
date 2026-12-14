@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type workspaceSummary struct {
@@ -52,6 +53,8 @@ func (s *Service) runTool(ctx context.Context, cc *callContext, name string, arg
 		res, err = s.handleGetDoc(ctx, cc, ws, args)
 	case toolListAgentsAndSquads:
 		res, err = s.handleListAgentsAndSquads(ctx, cc, ws)
+	case toolListMembers:
+		res, err = s.handleListMembers(ctx, cc, ws, args)
 	case toolCreateIssue:
 		res, err = s.handleCreateIssue(ctx, cc, ws, args)
 	case toolUpdateIssue:
@@ -718,6 +721,23 @@ func (s *Service) handleListAgentsAndSquads(ctx context.Context, cc *callContext
 		"agents":    nonNilSlice(agents),
 		"squads":    nonNilSlice(squads),
 	}, nil
+}
+
+func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
+	var raw []map[string]any
+	headers := map[string]string{"X-Client-Capabilities": protocol.AppCapabilityWorkspaceGuestsV1}
+	if err := s.invokeJSON(ctx, cc, http.MethodGet, "/api/workspaces/"+url.PathEscape(ws.ID)+"/members", ws.ID, nil, headers, &raw); err != nil {
+		return nil, err
+	}
+	query := strings.ToLower(strings.TrimSpace(stringArg(args, "query")))
+	members := make([]map[string]any, 0, len(raw))
+	for _, member := range raw {
+		if query != "" && !strings.Contains(strings.ToLower(stringVal(member["name"])), query) && !strings.Contains(strings.ToLower(stringVal(member["email"])), query) {
+			continue
+		}
+		members = append(members, pickFields(member, "user_id", "name", "email", "role"))
+	}
+	return map[string]any{"workspace": ws.Slug, "members": members}, nil
 }
 
 func (s *Service) handleCreateIssue(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
