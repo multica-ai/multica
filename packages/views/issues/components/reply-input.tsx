@@ -81,9 +81,6 @@ interface ReplyInputProps {
   /** Whether a running turn takes this reply by default: true for the turn
    *  that belongs to this thread. Other recipients' turns can still be chosen. */
   steerByDefault?: (task: AgentTask) => boolean;
-  /** Restricts recipient run state to tasks in this reply's thread lane so
-   *  parallel threads for the same agent do not cross-steer each other. */
-  taskFilter?: (task: AgentTask) => boolean;
 }
 
 const NEVER_STEER_BY_DEFAULT = () => false;
@@ -107,7 +104,6 @@ function ReplyInput({
   annotationComposer,
   targetMissing = false,
   steerByDefault = NEVER_STEER_BY_DEFAULT,
-  taskFilter,
 }: ReplyInputProps) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
@@ -149,7 +145,6 @@ function ReplyInput({
     agents: triggerPreview.agents,
     allowSteer: true,
     steerByDefault,
-    taskFilter,
     resetKey: `${issueId}:${previewParentId}`,
   });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);

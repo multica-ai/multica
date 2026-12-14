@@ -121,9 +121,7 @@ import type {
   ListMcpCallLogsResponse,
   McpOAuthGrant,
   RuntimeUsage,
-  IssueUsageSummary,
   RuntimeUsageByAgent,
-  RuntimeUsageByHour,
   DashboardUsageDaily,
   DashboardUsageByAgent,
   DashboardUsageBySquad,
@@ -234,7 +232,6 @@ import type {
   PluginInvocation,
   PluginMCPTool,
   PluginPreview,
-  PluginTokenIssue,
   PluginPreviewRequest,
   PluginInstallRequest,
   PluginConfigRequest,
@@ -255,7 +252,6 @@ import type {
   LarkInstallStatusResponse,
   RedeemLarkBindingTokenResponse,
   ComposioToolkit,
-  ComposioConnection,
   ComposioConnectInitResponse,
   AppsOverview,
   LarkDomainsResponse,
@@ -368,7 +364,6 @@ import {
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
   ChatSessionListSchema,
-  ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   SendChatMessageResponseSchema,
   StartMikaOnboardingResponseSchema,
@@ -381,6 +376,7 @@ import {
   AgentBuilderRuntimeSwitchSchema,
   AgentBuilderSessionSchema,
   AgentBuilderSessionListSchema,
+  AgentAvatarSuggestionSchema,
   EMPTY_AGENT_BUILDER_SESSION_LIST,
   agentBuilderRuntimeSwitchFallback,
   DashboardAgentRunTimeListSchema,
@@ -396,7 +392,6 @@ import {
   EMPTY_ATTACHMENT,
   EMPTY_CHAT_MESSAGE_LIST,
   EMPTY_CHAT_PENDING_TASK,
-  EMPTY_CHAT_SESSION,
   EMPTY_CHAT_SESSION_LIST,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
   EMPTY_AGENT_BUILDER_SESSION,
@@ -443,7 +438,6 @@ import {
   CommentSubIssueTaskResponseSchema,
   ListWebhookDeliveriesResponseSchema,
   RuntimeUsageByAgentListSchema,
-  RuntimeUsageByHourListSchema,
   RuntimeUsageListSchema,
   RuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
@@ -584,6 +578,9 @@ import {
   InboxDeleteSchema,
   InboxItemListSchema,
   SnoozedInboxListSchema,
+  SnoozeInboxIssueSchema,
+  UnsnoozeInboxItemSchema,
+  UnsnoozeInboxIssueSchema,
   ArchivedInboxPageSchema,
   ArchivedInboxFacetsSchema,
   EMPTY_INBOX_ITEMS,
@@ -664,7 +661,6 @@ import {
   PluginSurfaceLaunchSchema,
   PluginInvocationListSchema,
   PluginMCPToolListSchema,
-  PluginTokenIssueSchema,
   PluginInstallationSchema,
   PluginPreviewSchema,
   WorkspaceMcpServerListSchema,
@@ -2514,6 +2510,23 @@ export class ApiClient {
     return this.fetch(`/api/agents/${id}`);
   }
 
+  async suggestAgentAvatar(): Promise<string | null> {
+    const path = "/api/agent-avatars/suggestion";
+    try {
+      const raw = await this.fetch<unknown>(path);
+      return parseWithFallback<{ avatar_url: string } | null>(
+        raw,
+        AgentAvatarSuggestionSchema,
+        null,
+        { endpoint: path },
+      )?.avatar_url ?? null;
+    } catch (err) {
+      // Older servers still assign their own default on create.
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
   async createAgent(data: CreateAgentRequest): Promise<Agent> {
     assertAgentConversationStartersWriteSupported(data);
     return this.fetch("/api/agents", {
@@ -2970,6 +2983,9 @@ export class ApiClient {
           ...(data.additionalSeats
             ? { additional_seats: data.additionalSeats }
             : {}),
+          ...(data.triggerSource
+            ? { trigger_source: data.triggerSource }
+            : {}),
         }),
         extraHeaders: {
           "Content-Type": "application/json",
@@ -3144,6 +3160,9 @@ export class ApiClient {
           expected_unit_amount: data.expectedUnitAmount,
           currency: data.currency,
           idempotency_key: data.idempotencyKey,
+          ...(data.triggerSource
+            ? { trigger_source: data.triggerSource }
+            : {}),
         }),
         extraHeaders: {
           "Content-Type": "application/json",
@@ -3352,24 +3371,6 @@ export class ApiClient {
       RuntimeUsageByAgentListSchema,
       [],
       { endpoint: "GET /api/runtimes/:id/usage/by-agent" },
-    );
-  }
-
-  async getRuntimeUsageByHour(
-    runtimeId: string,
-    params?: { days?: number; tz?: string },
-  ): Promise<RuntimeUsageByHour[]> {
-    const search = new URLSearchParams();
-    if (params?.days) search.set("days", String(params.days));
-    if (params?.tz) search.set("tz", params.tz);
-    const raw = await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/usage/by-hour?${search}`,
-    );
-    return parseWithFallback<RuntimeUsageByHour[]>(
-      raw,
-      RuntimeUsageByHourListSchema,
-      [],
-      { endpoint: "GET /api/runtimes/:id/usage/by-hour" },
     );
   }
 
@@ -3603,7 +3604,7 @@ export class ApiClient {
     agentId: string,
     options: { limit?: number; before?: string; signal?: AbortSignal } = {},
   ): Promise<{ tasks: AgentTask[]; nextCursor: string | null }> {
-    const search = new URLSearchParams({ limit: String(options.limit ?? 200) });
+    const search = new URLSearchParams({ limit: String(options.limit ?? 50) });
     if (options.before) search.set("before", options.before);
     const response = await this.fetchRaw(`/api/agents/${agentId}/tasks?${search}`, {
       signal: options.signal,
@@ -3717,10 +3718,6 @@ export class ApiClient {
     await this.fetch(`/api/issues/${issueId}/tasks/${taskId}/supplements/${commentId}/retry`, {
       method: "POST",
     });
-  }
-
-  async getIssueUsage(issueId: string): Promise<IssueUsageSummary> {
-    return this.fetch(`/api/issues/${issueId}/usage`);
   }
 
   async cancelTask(issueId: string, taskId: string): Promise<AgentTask> {
@@ -3870,10 +3867,63 @@ export class ApiClient {
     return this.fetch(`/api/inbox/${id}/snooze`, { method: "POST", body: JSON.stringify({ until }) });
   }
 
-  // End the snooze on the item's issue. `read` restores it as read: undoing a
-  // snooze puts back the state it had.
-  async unsnoozeInbox(id: string, options: { read?: boolean } = {}): Promise<{ issue_id: string }> {
-    return this.fetch(`/api/inbox/${id}/unsnooze`, { method: "POST", body: JSON.stringify({ read: options.read ?? false }) });
+  // End the snooze on the item's issue. `read` restores it as read; `discard`
+  // removes a standalone snooze reminder without moving it into the inbox.
+  async unsnoozeInbox(
+    id: string,
+    options: { read?: boolean; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count?: number; discarded?: number }> {
+    const body: { read: boolean; discard?: boolean } = { read: options.read ?? false };
+    if (options.discard) body.discard = true;
+    const raw = await this.fetch<unknown>(`/api/inbox/${id}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback(
+      raw,
+      UnsnoozeInboxItemSchema,
+      { issue_id: "", count: 0, discarded: 0 },
+      { endpoint: "POST /api/inbox/{id}/unsnooze" },
+    );
+  }
+
+  // Snooze any visible issue until `until` (an ISO time), even when the caller
+  // has no active inbox notification on it (MUL-11141).
+  async snoozeInboxIssue(
+    issueId: string,
+    until: string,
+  ): Promise<{ issue_id: string; item_id: string; snoozed_until: string; count: number; created: boolean }> {
+    const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/snooze`, {
+      method: "POST",
+      body: JSON.stringify({ until }),
+    });
+    return parseWithFallback(
+      raw,
+      SnoozeInboxIssueSchema,
+      { issue_id: issueId, item_id: "", snoozed_until: until, count: 0, created: false },
+      { endpoint: "POST /api/inbox/issues/{issueId}/snooze" },
+    );
+  }
+
+  // End or discard the caller's snooze on an issue by issue ID (MUL-11141).
+  async unsnoozeInboxIssue(
+    issueId: string,
+    options: { read?: boolean; readItemId?: string; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count: number; discarded: number }> {
+    const body: { read?: boolean; read_item_id?: string; discard?: boolean } = {};
+    if (options.read) body.read = true;
+    if (options.readItemId) body.read_item_id = options.readItemId;
+    if (options.discard) body.discard = true;
+    const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback(
+      raw,
+      UnsnoozeInboxIssueSchema,
+      { issue_id: issueId, count: 0, discarded: 0 },
+      { endpoint: "POST /api/inbox/issues/{issueId}/unsnooze" },
+    );
   }
 
   // Cross-workspace unread summary: one entry per workspace the user belongs
@@ -4192,21 +4242,6 @@ export class ApiClient {
     });
   }
 
-  /**
-   * Publishes from a directory the operator hosts (MULTICA_PLUGIN_DIR) — the
-   * development channel, so iterating on a surface does not mean zipping and
-   * uploading after every edit. It still produces an immutable version.
-   */
-  async publishLocalPluginPackage(workspaceId: string, name: string): Promise<PluginPackage> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/plugins/packages/local`, {
-      method: "POST",
-      body: JSON.stringify({ name }),
-    });
-    return parseWithFallback(raw, PluginPackageSchema, EMPTY_PLUGIN_PACKAGE, {
-      endpoint: "POST /api/workspaces/{id}/plugins/packages/local",
-    });
-  }
-
   async deletePluginPackage(workspaceId: string, packageId: string): Promise<void> {
     await this.fetch<void>(`/api/workspaces/${workspaceId}/plugins/packages/${packageId}`, { method: "DELETE" });
   }
@@ -4321,19 +4356,6 @@ export class ApiClient {
     return parseWithFallback(raw, PluginInvocationListSchema, { invocations: [] }, {
       endpoint: "GET /api/workspaces/{id}/plugins/{installationId}/invocations",
     }).invocations;
-  }
-
-  async rotatePluginToken(workspaceId: string, installationId: string): Promise<PluginTokenIssue> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/plugins/${installationId}/token`, {
-      method: "POST",
-    });
-    return parseWithFallback(raw, PluginTokenIssueSchema, { token: "", signing_secret: "" }, {
-      endpoint: "POST /api/workspaces/{id}/plugins/{installationId}/token",
-    });
-  }
-
-  async revokePluginToken(workspaceId: string, installationId: string): Promise<void> {
-    await this.fetch(`/api/workspaces/${workspaceId}/plugins/${installationId}/token`, { method: "DELETE" });
   }
 
   /**
@@ -4796,13 +4818,6 @@ export class ApiClient {
     });
     return parseWithFallback(raw, ChatSessionListSchema, EMPTY_CHAT_SESSION_LIST, {
       endpoint: "GET /api/chat/sessions",
-    });
-  }
-
-  async getChatSession(id: string): Promise<ChatSession> {
-    const raw: unknown = await this.fetch(`/api/chat/sessions/${id}`);
-    return parseWithFallback(raw, ChatSessionSchema, EMPTY_CHAT_SESSION, {
-      endpoint: "GET /api/chat/sessions/:id",
     });
   }
 
@@ -5472,7 +5487,12 @@ export class ApiClient {
    */
   async previewWorkflowBrief(
     workflowId: string,
-    data: SetWorkflowHandoffRequest & { status_key: string; project_id?: string },
+    data: SetWorkflowHandoffRequest & {
+      status_key: string;
+      project_id?: string;
+      /** The editor's unsaved steps, so the preview's map matches the draft. */
+      steps?: (SetWorkflowHandoffRequest & { status_key: string })[];
+    },
   ): Promise<string> {
     const raw = await this.fetch<unknown>(`/api/issue-workflows/${workflowId}/brief`, {
       method: "POST",
@@ -6453,11 +6473,6 @@ export class ApiClient {
    * 502 rather than an empty list. */
   async listComposioToolkits(): Promise<ComposioToolkit[]> {
     return this.fetch(`/api/integrations/composio/toolkits`);
-  }
-
-  /** The caller's active Composio connections. */
-  async listComposioConnections(): Promise<ComposioConnection[]> {
-    return this.fetch(`/api/integrations/composio/connections`);
   }
 
   /** Disconnects a Composio connection the caller owns. */

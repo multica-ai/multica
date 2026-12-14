@@ -4652,6 +4652,15 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// run gets that brief from its claim; its handoff note stays the
 	// caller's own.
 	handoffNote := req.HandoffNote
+	// The owner's runs that no daemon has claimed yet follow the write before
+	// its own run is decided. A handoff into the owner's step moves them in
+	// its own admission instead, so one can cover it.
+	if assigneeChanged || statusChanged {
+		h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
+	}
+	if afterUnclaimedRunsReconciledHook != nil {
+		afterUnclaimedRunsReconciledHook(r.Context())
+	}
 	trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 		service.IssueTriggerInput{
 			Issue:              issue,
@@ -4744,6 +4753,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 	}
 	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
+	if handoff != nil {
+		h.followHandoffStep(r.Context(), prevIssue, issue)
+	}
 	if issueRunTriggeredAgent(resp.RunOutcome) {
 		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
 	}
@@ -5590,6 +5602,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				(prevDueDate != nil && resp.DueDate != nil && *prevDueDate != *resp.DueDate)
 
 			batchHandoffNote := req.Updates.HandoffNote
+			// Mirrors UpdateIssue: unclaimed runs follow the write first.
+			if assigneeChanged || statusChanged {
+				h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
+			}
 			trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 				service.IssueTriggerInput{
 					Issue:              issue,
@@ -5651,6 +5667,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 			}
 			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)
+			if handoff != nil {
+				h.followHandoffStep(r.Context(), prevIssue, issue)
+			}
 			if issueRunTriggeredAgent(runOutcome) {
 				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID)
 			}

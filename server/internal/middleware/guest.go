@@ -94,6 +94,8 @@ var guestRoutes = compileGuestRoutes([]string{
 	"POST /api/inbox/*",
 	"POST /api/inbox/*/*",
 	"POST /api/inbox/issues/*/read",
+	"POST /api/inbox/issues/*/snooze",
+	"POST /api/inbox/issues/*/unsnooze",
 	"DELETE /api/inbox/*",
 	"GET /api/notification-preferences",
 	"PATCH /api/notification-preferences",

@@ -121,7 +121,8 @@
     "app_action_result": "應用操作結果",
     "doc_comment": "文件有新評論",
     "doc_mentioned": "在文件中提到了你",
-    "blockers_done": "等待的任務已結束"
+    "blockers_done": "等待的任務已結束",
+    "issue_snoozed": "延後提醒"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -232,7 +233,9 @@
     "failed": "延後失敗",
     "unsnooze_failed": "恢復失敗",
     "view_empty": "沒有延後的項目",
-    "view_empty_description": "在收件箱裡延後一個任務，它會在這裡等到時間再回來。"
+    "view_empty_description": "在收件箱裡延後一個任務，它會在這裡等到時間再回來。",
+    "cancel": "取消延後",
+    "toast_cancelled": "已取消延後"
   },
   "auto_archive_prompt": {
     "title": "處理完的通知，可以自動歸檔",

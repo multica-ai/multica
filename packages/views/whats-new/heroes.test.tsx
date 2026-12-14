@@ -37,6 +37,7 @@ describe("What's new hero art", () => {
     ["pinned-comments", ["Activity", "Builder", "Multica", "Pin to top"]],
     ["block-editing", ["Callout", "Toggle"]],
     ["multica-mcp", ["Remote MCP Server URL", "OAuth 2.1 · No key", "Copy URL", "via MCP · Claude Code"]],
+    ["workflow-routing", ["What this step does", "In Review", "# Reference a step", "or type #", "Next step", "By instructions"]],
   ])("draws %s from the product's own strings", (id, texts) => {
     const { container } = renderHero(id, "en");
     for (const text of texts) expect(container).toHaveTextContent(text);

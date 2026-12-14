@@ -80,7 +80,8 @@ Trate as notificações pelos IDs exibidos na lista:
 multica inbox read <id>...                      # unread <id>... desfaz
 multica inbox read --issue MUL-123              # todas as notificações de uma tarefa
 multica inbox archive <id>...                   # unarchive <id>... restaura
-multica inbox snooze <id>... --until tomorrow   # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... encerra
+multica inbox snooze <id>... --until tomorrow           # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... encerra
+multica inbox snooze --issue MUL-123 --until tomorrow   # adia qualquer tarefa visível; unsnooze --issue MUL-123 --discard cancela um lembrete avulso
 ```
 
 Assim como no app, marcar como lida, arquivar ou adiar uma notificação de uma tarefa se aplica à tarefa inteira, enquanto marcar como não lida altera apenas aquela notificação. Uma falha em um ID não interrompe os demais; o comando informa quais falharam e sai com código diferente de zero.
@@ -121,14 +122,14 @@ A aba **Arquivadas** lista as notificações arquivadas. Mais registros são car
 
 ## Adiar uma tarefa [#snooze-an-issue]
 
-Adiar remove uma tarefa da sua caixa de entrada até um horário escolhido por você e a traz de volta ao topo, como não lida. Adie pelo botão **Adiar** no cabeçalho da tarefa (ou pressione `H`), pelo botão ao lado de Arquivar ao passar o mouse sobre uma linha ou pelo cartão de pré-visualização da linha. Escolha **1 hora**, **3 horas**, **1 dia**, **3 dias** ou **1 semana**, ou **Escolher data e hora…** para qualquer momento em até um ano. Períodos de um dia ou mais mantêm o horário atual, exceto quando escolhidos entre 22:00 e 6:00, caso em que retornam às 9:00. A confirmação permite desfazer (`Z`); desfazer uma mudança de horário restaura o anterior.
+Você pode adiar qualquer tarefa visível, mesmo sem uma notificação ativa na caixa de entrada. No horário escolhido, a tarefa aparece no topo da caixa de entrada como não lida. Use **Adiar** no cabeçalho da tarefa aberta na caixa de entrada ou pressione `H`. Você também pode adiar pelo menu **⋯** da página da tarefa, pelo menu de contexto em listas, quadros ou na barra lateral, ou pelo menu de comandos (`⌘K`). Na caixa de entrada, passe o mouse sobre uma linha para usar o botão ao lado de **Arquivar** ou a ação no cartão de pré-visualização. Escolha **1 hora**, **3 horas**, **1 dia**, **3 dias** ou **1 semana**, ou **Escolher data e hora…** para qualquer momento em até um ano. Períodos de um dia ou mais mantêm o horário atual, exceto quando escolhidos entre 22:00 e 6:00, caso em que retornam às 9:00. Na confirmação, use **Desfazer** (`Z`) para restaurar o horário anterior ou remover um lembrete avulso recém-criado sem deixá-lo na caixa de entrada.
 
 Enquanto uma tarefa estiver adiada:
 
 - novas notificações sobre ela aguardam junto com ela e não entram na contagem de não lidas. Quando ela volta, a linha mostra **Adiamento encerrado** e quantas atualizações chegaram nesse intervalo;
 - ela volta antes do prazo se alguém mencionar você pelo nome, se a tarefa for atribuída a você, se uma execução falhar, se todas as subtarefas terminarem ou se todos os bloqueios terminarem. Menções `@all` não a despertam;
 - **Marcar tudo como lido** e as ações de arquivar tudo a deixam intacta. Arquivá-la encerra o adiamento, assim como concluir a tarefa por conta própria enquanto **Arquivar tarefas que você tratar** considerar conclusão (o que é o padrão);
-- abrir a página própria da tarefa não a marca como lida nem encerra o adiamento. Abra-a pela aba **Adiadas** e o cabeçalho mostra quando ela volta. Clique nesse horário para trazê-la de volta agora (`H`) ou escolher outro horário.
+- abrir a página da tarefa mantém o estado de leitura e o adiamento. O cabeçalho mostra quando a tarefa volta. Clique no horário para escolher outra data e hora ou **Trazer de volta agora** (`H`). Quando houver apenas um lembrete avulso, use **Cancelar adiamento** para removê-lo sem movê-lo para a caixa de entrada.
 
 O adiamento é pessoal: ele afeta apenas a sua própria caixa de entrada. Tudo o que você adiou fica na aba **Adiadas**, onde o botão de cada linha permite trazê-la de volta imediatamente.
 

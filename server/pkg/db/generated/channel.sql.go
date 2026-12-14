@@ -533,6 +533,65 @@ func (q *Queries) ClearChannelInstallationBotScopedRows(ctx context.Context, ins
 	return i, err
 }
 
+const clearPreviousBotMessageState = `-- name: ClearPreviousBotMessageState :exec
+WITH previous AS (
+    SELECT installation.id
+    FROM channel_installation AS installation
+    WHERE installation.workspace_id = $1
+      AND installation.agent_id = $2
+      AND installation.channel_type = $3
+      AND installation.config ->> 'app_id' IS DISTINCT FROM $4::text
+),
+cleared_inbound_dedup AS (
+    DELETE FROM channel_inbound_message_dedup AS dedup
+    WHERE dedup.installation_id IN (SELECT id FROM previous)
+),
+cleared_task_deliveries AS (
+    DELETE FROM channel_task_delivery AS delivery
+    WHERE delivery.installation_id IN (SELECT id FROM previous)
+)
+UPDATE channel_reply_delivery AS reply
+SET phase = 'settled',
+    settled_reason = 'bot_swapped',
+    owner_token = NULL,
+    owner_expires_at = NULL,
+    updated_at = now()
+WHERE reply.installation_id IN (SELECT id FROM previous)
+  AND reply.phase <> 'settled'
+`
+
+type ClearPreviousBotMessageStateParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	ChannelType string      `json:"channel_type"`
+	NewAppID    string      `json:"new_app_id"`
+}
+
+// Bot-swap cleanup for a platform whose message ids are numbered per bot
+// (Telegram private chats and basic groups). Connecting a different bot to an
+// agent keeps the installation row, so every row holding one of the previous
+// bot's message ids would be read as if the new bot had sent or received it:
+// processed messages would make the new bot's look like duplicates, and an
+// unfinished reply would edit or reply to a message number that means
+// something else, or nothing, to the new bot. Run it before the upsert: it
+// compares the stored app_id with the new one, and does nothing when the same
+// bot is connected again.
+//
+// An unfinished reply is settled rather than deleted, so a process still
+// holding its lease sees the turn is over and stops; the answer stays in the
+// Multica chat. A queued task delivery is deleted, as on the other channels'
+// bot swap. User and chat bindings stay, because Telegram user and chat ids are
+// the same for every bot.
+func (q *Queries) ClearPreviousBotMessageState(ctx context.Context, arg ClearPreviousBotMessageStateParams) error {
+	_, err := q.db.Exec(ctx, clearPreviousBotMessageState,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.ChannelType,
+		arg.NewAppID,
+	)
+	return err
+}
+
 const closeChannelReplyDeliveryTurn = `-- name: CloseChannelReplyDeliveryTurn :one
 INSERT INTO channel_reply_delivery (
     turn_id, task_id, attempt_depth, binding_id, installation_id, channel_type, chat_id,
@@ -2160,6 +2219,43 @@ func (q *Queries) ListChannelChatSessionBindingsBySessions(ctx context.Context, 
 	return items, nil
 }
 
+const listChannelInboundDedupMessageIDs = `-- name: ListChannelInboundDedupMessageIDs :many
+SELECT message_id FROM channel_inbound_message_dedup
+WHERE installation_id = $1
+  AND message_id = ANY($2::text[])
+  AND (processed_at IS NOT NULL OR received_at >= now() - INTERVAL '60 seconds')
+`
+
+type ListChannelInboundDedupMessageIDsParams struct {
+	InstallationID pgtype.UUID `json:"installation_id"`
+	MessageIds     []string    `json:"message_ids"`
+}
+
+// Which of the given message ids already hold a dedup row: processed, or
+// claimed within the 60 seconds before ClaimChannelInboundDedup may reclaim
+// it. Telegram reads it before handing an album on, so a replayed album only
+// passes on the items not handed on before; a stale claim left by a crash
+// before its commit is not counted, so that item is handed on again.
+func (q *Queries) ListChannelInboundDedupMessageIDs(ctx context.Context, arg ListChannelInboundDedupMessageIDsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listChannelInboundDedupMessageIDs, arg.InstallationID, arg.MessageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var message_id string
+		if err := rows.Scan(&message_id); err != nil {
+			return nil, err
+		}
+		items = append(items, message_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelInstallationsByWorkspace = `-- name: ListChannelInstallationsByWorkspace :many
 SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at FROM channel_installation
 WHERE workspace_id = $1
@@ -2667,6 +2763,25 @@ func (q *Queries) ReclaimDeadChannelInstallationByAppID(ctx context.Context, arg
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const recordChannelInboundDedupProcessed = `-- name: RecordChannelInboundDedupProcessed :exec
+INSERT INTO channel_inbound_message_dedup (installation_id, message_id, processed_at)
+SELECT $1, unnest($2::text[]), now()
+ON CONFLICT (installation_id, message_id) DO NOTHING
+`
+
+type RecordChannelInboundDedupProcessedParams struct {
+	InstallationID pgtype.UUID `json:"installation_id"`
+	MessageIds     []string    `json:"message_ids"`
+}
+
+// Records message ids as processed without a claim: the items of a Telegram
+// album that reached the engine as part of one message. Existing rows are
+// left as they are.
+func (q *Queries) RecordChannelInboundDedupProcessed(ctx context.Context, arg RecordChannelInboundDedupProcessedParams) error {
+	_, err := q.db.Exec(ctx, recordChannelInboundDedupProcessed, arg.InstallationID, arg.MessageIds)
+	return err
 }
 
 const recordChannelInboundDrop = `-- name: RecordChannelInboundDrop :exec

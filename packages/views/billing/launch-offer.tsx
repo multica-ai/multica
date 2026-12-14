@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ApiError, errorCode } from "@multica/core/api";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
+  captureLaunchOfferAction,
   launchOfferNoticeKey,
   memberLimitOptions,
   storageUsageOptions,
@@ -36,6 +37,30 @@ export function isFirstYearDiscount(discount: WorkspaceLaunchDiscount): boolean 
     discount.duration === "once" ||
     (discount.duration === "repeating" && discount.durationInMonths === 12)
   );
+}
+
+/**
+ * Formats a percent-off launch discount in the locale's natural notation:
+ * Chinese expresses 30% off as "7 折" (10 - percent/10) when clean to one
+ * decimal place; other locales use their translated badge template.
+ */
+export function formatLaunchDiscountLabel(
+  percentOff: number,
+  locale: string,
+  fallback: string,
+): string {
+  if (
+    locale.toLowerCase().startsWith("zh") &&
+    Number.isFinite(percentOff) &&
+    percentOff > 0 &&
+    percentOff < 100
+  ) {
+    const zheTenths = Math.round((100 - percentOff) * 10);
+    if (Math.abs((100 - percentOff) * 10 - zheTenths) < 1e-6 && zheTenths % 10 === 0) {
+      return `${zheTenths / 100} 折`;
+    }
+  }
+  return fallback;
 }
 
 /**
@@ -108,6 +133,7 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
   const { data: summary } = useQuery(workspaceSubscriptionSummaryOptions(wsId));
   const eligible = summary?.availableActions.startTrial === true;
   const [open, setOpen] = useState(false);
+  const shownTrackedRef = useRef<string | null>(null);
   const { start, isPending } = useStartTrialAction(wsId);
 
   useEffect(() => {
@@ -128,11 +154,24 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
     useQuery({ ...storageUsageOptions(wsId), enabled: readLimits }),
     useQuery({ ...autopilotQuotaUsageOptions(wsId), enabled: readLimits }),
   ];
-  if (!open || seen) return null;
   const limitsMode = resolveLimitsMode(limitReads.map((read) => read.data?.action));
-
   const discount = prices?.launchDiscount ?? null;
   const showDiscount = discount !== null && Date.parse(discount.endsAt) > Date.now();
+  const humanMembers = summary?.humanMembers ?? null;
+
+  useEffect(() => {
+    if (!open || seen || shownTrackedRef.current === wsId) return;
+    shownTrackedRef.current = wsId;
+    captureLaunchOfferAction({
+      workspaceId: wsId,
+      action: "shown",
+      limitsMode,
+      hasLaunchDiscount: showDiscount,
+      humanMembers,
+    });
+  }, [humanMembers, limitsMode, open, seen, showDiscount, wsId]);
+
+  if (!open || seen) return null;
   const rows: { icon: IconComponent; title: string; body: string }[] = [
     {
       icon: Sparkles,
@@ -154,17 +193,35 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
     });
   }
   if (showDiscount && discount) {
+    const discountLabel = formatLaunchDiscountLabel(
+      discount.percentOff,
+      locale,
+      t(($) => $.workspace.upgrade.launch_discount_badge, {
+        percent: discount.percentOff,
+      }),
+    );
     rows.push({
       icon: Gift,
       title: isFirstYearDiscount(discount)
-        ? t(($) => $.launch.discount_title_first_year, { percent: discount.percentOff })
-        : t(($) => $.launch.discount_title_yearly, { percent: discount.percentOff }),
+        ? t(($) => $.launch.discount_title_first_year, { discount: discountLabel })
+        : t(($) => $.launch.discount_title_yearly, { discount: discountLabel }),
       body: t(($) => $.launch.discount_body, { date: formatDiscountEnd(discount, locale) }),
     });
   }
 
+  const dismiss = () => {
+    captureLaunchOfferAction({
+      workspaceId: wsId,
+      action: "dismiss",
+      limitsMode,
+      hasLaunchDiscount: showDiscount,
+      humanMembers,
+    });
+    markSeen();
+  };
+
   return (
-    <Dialog open onOpenChange={(next) => (next || isPending ? undefined : markSeen())}>
+    <Dialog open onOpenChange={(next) => (next || isPending ? undefined : dismiss())}>
       <DialogContent
         data-slot="launch-offer"
         showCloseButton={false}
@@ -214,19 +271,33 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
             variant="ghost"
             disabled={isPending}
             onClick={() => {
+              captureLaunchOfferAction({
+                workspaceId: wsId,
+                action: "view_plans",
+                limitsMode,
+                hasLaunchDiscount: showDiscount,
+                humanMembers,
+              });
               markSeen();
-              navigation.push(`${paths.settings()}?tab=billing`);
+              navigation.push(`${paths.settings()}?tab=billing&from=launch_offer`);
             }}
           >
             {t(($) => $.launch.view_plans)}
           </Button>
           <div className="flex items-center gap-2">
-            <Button variant="outline" disabled={isPending} onClick={markSeen}>
+            <Button variant="outline" disabled={isPending} onClick={dismiss}>
               {t(($) => $.launch.later)}
             </Button>
             <Button
               disabled={isPending}
               onClick={async () => {
+                captureLaunchOfferAction({
+                  workspaceId: wsId,
+                  action: "start_trial",
+                  limitsMode,
+                  hasLaunchDiscount: showDiscount,
+                  humanMembers,
+                });
                 if (await start()) markSeen();
               }}
             >

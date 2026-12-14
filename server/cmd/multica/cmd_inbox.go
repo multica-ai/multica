@@ -81,20 +81,18 @@ var inboxUnarchiveCmd = &cobra.Command{
 }
 
 var inboxSnoozeCmd = &cobra.Command{
-	Use:   "snooze <id>... --until <time>",
-	Short: "Snooze the issues of notifications until a time",
-	Long: "Take the issue each notification is on out of the inbox until a time, as Snooze does in the app. Snoozing a snoozed issue changes its time.\n\n" +
+	Use:   "snooze [<id>... | --issue <issue>] --until <time>",
+	Short: "Snooze issues until a time",
+	Long: "Snooze the issue of each notification — or any visible issue passed via --issue, even when it is not in your inbox — until a time, as Snooze does in the app. Snoozing a snoozed issue changes its time.\n\n" +
 		"--until takes an RFC 3339 time, a duration from now (30m, 3h, 1d, 1w), or \"tomorrow\" (9:00 local time). Like the app, a snooze of a day or more made between 22:00 and 6:00 comes back at 9:00. The time must be within a year.\n\n" +
 		inboxAccessNote,
-	Args: minimumArgs(1),
 	RunE: runInboxSnooze,
 }
 
 var inboxUnsnoozeCmd = &cobra.Command{
-	Use:   "unsnooze <id>...",
-	Short: "End the snooze on the issues of notifications",
-	Long:  "Bring the issue each notification is on back into the inbox now, unread.\n\n" + inboxAccessNote,
-	Args:  minimumArgs(1),
+	Use:   "unsnooze [<id>... | --issue <issue>]",
+	Short: "End the snooze on issues",
+	Long:  "Bring snoozed issues back into the inbox now, unread — or pass --discard to cancel a standalone snooze reminder without adding it to the inbox.\n\n" + inboxAccessNote,
 	RunE:  runInboxUnsnooze,
 }
 
@@ -104,7 +102,8 @@ func init() {
 	registerInboxReadFlags(inboxReadCmd)
 	registerInboxArchiveFlags(inboxArchiveCmd)
 	registerInboxSnoozeFlags(inboxSnoozeCmd)
-	for _, cmd := range []*cobra.Command{inboxCountCmd, inboxUnreadCmd, inboxUnarchiveCmd, inboxUnsnoozeCmd} {
+	registerInboxUnsnoozeFlags(inboxUnsnoozeCmd)
+	for _, cmd := range []*cobra.Command{inboxCountCmd, inboxUnreadCmd, inboxUnarchiveCmd} {
 		registerInboxOutputFlag(cmd)
 	}
 }
@@ -125,7 +124,14 @@ func registerInboxArchiveFlags(cmd *cobra.Command) {
 }
 
 func registerInboxSnoozeFlags(cmd *cobra.Command) {
+	cmd.Flags().String("issue", "", "Snooze this issue even if it is not in your inbox (issue key or UUID)")
 	cmd.Flags().String("until", "", "When the issue comes back: RFC 3339 time, 30m, 3h, 1d, 1w, or tomorrow")
+	registerInboxOutputFlag(cmd)
+}
+
+func registerInboxUnsnoozeFlags(cmd *cobra.Command) {
+	cmd.Flags().String("issue", "", "End the snooze on this issue (issue key or UUID)")
+	cmd.Flags().Bool("discard", false, "Cancel a standalone snooze reminder without moving it into the inbox")
 	registerInboxOutputFlag(cmd)
 }
 
@@ -625,8 +631,9 @@ func capitalize(s string) string {
 func postInboxItem(action string, body any) inboxItemCall {
 	return func(ctx context.Context, client *cli.APIClient, id string) (inboxWriteItem, error) {
 		var resp struct {
-			IssueID *string `json:"issue_id"`
-			Count   *int64  `json:"count"`
+			IssueID   *string `json:"issue_id"`
+			Count     *int64  `json:"count"`
+			Discarded *int64  `json:"discarded"`
 		}
 		if err := client.PostJSON(ctx, "/api/inbox/"+url.PathEscape(id)+"/"+action, body, &resp); err != nil {
 			return inboxWriteItem{}, err
@@ -634,8 +641,14 @@ func postInboxItem(action string, body any) inboxItemCall {
 		// Older servers leave count out of read, unread, archive and unarchive;
 		// the notification itself is the one change their answer confirms.
 		count := int64(1)
-		if resp.Count != nil {
-			count = *resp.Count
+		if resp.Count != nil || resp.Discarded != nil {
+			count = 0
+			if resp.Count != nil {
+				count += *resp.Count
+			}
+			if resp.Discarded != nil {
+				count += *resp.Discarded
+			}
 		}
 		return inboxWriteItem{IssueID: resp.IssueID, Count: count}, nil
 	}
@@ -792,6 +805,10 @@ func runInboxUnarchive(cmd *cobra.Command, args []string) error {
 }
 
 func runInboxSnooze(cmd *cobra.Command, args []string) error {
+	mode, err := inboxMode(cmd, args, "issue")
+	if err != nil {
+		return err
+	}
 	value, _ := cmd.Flags().GetString("until")
 	if value == "" {
 		return fmt.Errorf("--until is required")
@@ -804,6 +821,30 @@ func runInboxSnooze(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--until must be in the future")
 	}
 	formatted := until.UTC().Format(time.RFC3339)
+	if mode == "issue" {
+		output, err := inboxOutput(cmd)
+		if err != nil {
+			return err
+		}
+		client, err := newAPIClient(cmd)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := cli.APIContext(cmd.Context())
+		defer cancel()
+		ref, _ := cmd.Flags().GetString("issue")
+		issue, err := resolveIssueRef(ctx, client, ref)
+		if err != nil {
+			return err
+		}
+		var resp struct {
+			Count int64 `json:"count"`
+		}
+		if err := client.PostJSON(ctx, "/api/inbox/issues/"+url.PathEscape(issue.ID)+"/snooze", map[string]string{"until": formatted}, &resp); err != nil {
+			return fmt.Errorf("snooze issue %s: %w", issue.Display, err)
+		}
+		return printInboxCount(output, inboxWriteResult{Action: "snooze", Count: resp.Count, IssueID: issue.ID, SnoozedUntil: formatted}, "snoozed")
+	}
 	snooze := postInboxItem("snooze", map[string]string{"until": formatted})
 	snoozedIssues := map[string]bool{}
 	// Every id on an issue snoozes the whole issue to the same time, so only
@@ -823,7 +864,42 @@ func runInboxSnooze(cmd *cobra.Command, args []string) error {
 }
 
 func runInboxUnsnooze(cmd *cobra.Command, args []string) error {
-	return runInboxItemWrites(cmd, args, inboxWriteResult{Action: "unsnooze"}, "unsnoozed", postInboxItem("unsnooze", nil))
+	mode, err := inboxMode(cmd, args, "issue")
+	if err != nil {
+		return err
+	}
+	discard, _ := cmd.Flags().GetBool("discard")
+	var body any
+	if discard {
+		body = map[string]bool{"discard": true}
+	}
+	if mode == "issue" {
+		output, err := inboxOutput(cmd)
+		if err != nil {
+			return err
+		}
+		client, err := newAPIClient(cmd)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := cli.APIContext(cmd.Context())
+		defer cancel()
+		ref, _ := cmd.Flags().GetString("issue")
+		issue, err := resolveIssueRef(ctx, client, ref)
+		if err != nil {
+			return err
+		}
+		var resp struct {
+			Count     int64 `json:"count"`
+			Discarded int64 `json:"discarded"`
+		}
+		if err := client.PostJSON(ctx, "/api/inbox/issues/"+url.PathEscape(issue.ID)+"/unsnooze", body, &resp); err != nil {
+			return fmt.Errorf("unsnooze issue %s: %w", issue.Display, err)
+		}
+		total := resp.Count + resp.Discarded
+		return printInboxCount(output, inboxWriteResult{Action: "unsnooze", Count: total, IssueID: issue.ID}, "unsnoozed")
+	}
+	return runInboxItemWrites(cmd, args, inboxWriteResult{Action: "unsnooze"}, "unsnoozed", postInboxItem("unsnooze", body))
 }
 
 var inboxRelativeTime = regexp.MustCompile(`^(\d+)\s*([mhdw])$`)

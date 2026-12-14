@@ -1587,6 +1587,7 @@ type LarkAppConnection struct {
 	LastUsedAt       pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	AuthVersion      int64              `json:"auth_version"`
 }
 
 type LarkBindingToken struct {

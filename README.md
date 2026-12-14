@@ -310,8 +310,10 @@ Contributors: start with the [Contributing Guide](CONTRIBUTING.md).
 make dev
 ```
 
-`make dev` auto-detects your environment (main checkout or worktree), creates the env file,
-installs dependencies, sets up the database, runs migrations, and starts every service.
+`make dev` detects the main checkout or worktree, creates the env file and installs dependencies
+as needed, prepares the database, runs migrations, and starts the API and web app.
+For live co-editing in Docs, start with [`make up`](CONTRIBUTING.md#environments), which also
+runs the collaboration service.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow, worktree support, testing, and
 troubleshooting. The iOS client lives in [`apps/mobile/`](apps/mobile/) — its
