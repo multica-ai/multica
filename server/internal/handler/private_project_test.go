@@ -681,17 +681,19 @@ func TestPrivateProjectLeadChangeRequiresAccessManager(t *testing.T) {
 	}
 }
 
-// On a workspace-visible project the lead stays an ordinary field: any member
-// (or agent) may set it, as before private projects. Leading one therefore
-// grants nothing; in particular it does not let a member make it private.
-func TestWorkspaceProjectLeadStaysOpenButGrantsNoAccess(t *testing.T) {
+// Leading a workspace-visible project grants no access management; in
+// particular it does not let a member make it private. A member cannot
+// appoint themselves lead of an existing project either
+// (TestWorkspaceProjectLeadChangePermissions), so an admin names them here.
+func TestWorkspaceProjectLeadGrantsNoAccess(t *testing.T) {
 	f := newPrivateProjectFixture(t)
 	dbfx.Exec(t, `UPDATE project SET visibility = 'workspace' WHERE id = $1`, f.projectID)
 	update := func(body map[string]any) *testutil.Response {
 		req := withURLParam(asUser(newRequest(http.MethodPut, "/api/projects/"+f.projectID, body), f.outsider), "id", f.projectID)
 		return testutil.Call(t, testHandler.UpdateProject, req)
 	}
-	update(map[string]any{"lead_type": "member", "lead_id": f.outsider}).Want(http.StatusOK)
+	update(map[string]any{"lead_type": "member", "lead_id": f.outsider}).Want(http.StatusForbidden)
+	updateProjectAs(t, testUserID, f.projectID, map[string]any{"lead_type": "member", "lead_id": f.outsider}).Want(http.StatusOK)
 	update(map[string]any{"visibility": "private"}).Want(http.StatusForbidden)
 	addReq := withURLParam(asUser(newRequest(http.MethodPost, "/api/projects/"+f.projectID+"/members", map[string]any{"user_ids": []string{f.outsider}}), f.outsider), "id", f.projectID)
 	testutil.Call(t, testHandler.AddProjectMembers, addReq).Want(http.StatusForbidden)

@@ -848,6 +848,10 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		newLeadID = params.LeadID
 	}
 	leadChanged := newLeadType != prevProject.LeadType || newLeadID != prevProject.LeadID
+	if leadChanged && projectVisibilityOrDefault(prevProject.Visibility) != projectaccess.VisibilityPrivate &&
+		!h.requireWorkspaceProjectLeadChange(w, r, prevProject) {
+		return
+	}
 	access, ok := h.prepareProjectAccessUpdate(w, r, prevProject, req.Visibility, req.MemberIDs, newLeadType, newLeadID, leadChanged)
 	if !ok {
 		return

@@ -91,7 +91,8 @@ func TestCreateProjectRecordsCreator(t *testing.T) {
 				ws := dbfx.Workspace(t, "project creator", "creator-"+uuid.NewString())
 				dbfx.Member(t, ws, testUserID, "member")
 				agent := dbfx.Agent(t, "creator agent", "", testutil.Cols{"workspace_id": ws})
-				body := map[string]any{"title": "created project", "creator_type": "agent", "creator_id": uuid.NewString()}
+				// testUserID leads the project, so the update below may change its lead.
+				body := map[string]any{"title": "created project", "creator_type": "agent", "creator_id": uuid.NewString(), "lead_type": "member", "lead_id": testUserID}
 				if resources {
 					body["resources"] = []map[string]any{{"resource_type": "github_repo", "resource_ref": map[string]any{"url": "https://github.com/multica-ai/multica"}}}
 				}

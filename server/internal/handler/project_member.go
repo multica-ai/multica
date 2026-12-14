@@ -75,8 +75,9 @@ func (h *Handler) requireHumanProjectAccessActor(w http.ResponseWriter, r *http.
 // project may be an agent or nobody, so without that fallback a project whose
 // list holds no owner or admin would have nobody able to manage it.
 //
-// Any member may set the lead of a workspace-visible project, so leading one
-// grants nothing; making it private takes an owner/admin.
+// Leading a workspace-visible project grants no access management; making it
+// private takes an owner/admin. Who may change its lead is
+// requireWorkspaceProjectLeadChange.
 func (h *Handler) canManageProjectAccess(ctx context.Context, member db.Member, project db.Project) (bool, error) {
 	if projectaccess.IsManagerRole(member.Role) {
 		return true, nil
@@ -165,8 +166,8 @@ func (h *Handler) prepareProjectAccessUpdate(w http.ResponseWriter, r *http.Requ
 	// A person who leads a private project manages its access, so changing
 	// the lead is an access change: naming a person hands them the member
 	// list, and clearing it or naming an agent hands the list to whoever is
-	// next in line. On a workspace-visible project the lead is an ordinary
-	// field anyone can set, as it was before private projects existed.
+	// next in line. On a workspace-visible project the lead is guarded by
+	// requireWorkspaceProjectLeadChange before this runs.
 	if leadChanged && current == projectaccess.VisibilityPrivate {
 		if !h.requireHumanProjectAccessActor(w, r, workspaceID) {
 			return projectAccessUpdate{}, false
