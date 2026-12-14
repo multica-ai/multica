@@ -127,7 +127,7 @@ Si cet état ne peut pas être reproduit fidèlement, y compris lorsque le conte
 </Accordion>
 <Accordion title="Le résultat est une branche de votre dépôt" id="result-is-a-branch">
 
-Une branche par tâche plutôt qu'une par exécution : `agent/<agent>/<issue>` (une discussion obtient `agent/<agent>/chat-<session>`). Le panneau **Détails de l'exécution** affiche le nom de la branche (et permet de le copier) ; vous pouvez aussi la trouver avec `git branch`. Relisez-la avec `git log` / `git diff`, puis fusionnez-la ou faites un cherry-pick vous-même : Multica ne la fusionne jamais à votre place.
+Une branche par conversation plutôt qu'une par exécution : `agent/<agent>/<issue>` pour les exécutions d'attribution de tâche, `agent/<agent>/<issue>-<thread>` pour chaque fil de commentaires d'une tâche, `agent/<agent>/chat-<session>` pour le chat et `agent/<agent>/doc-<doc>` pour les discussions de document. Le panneau **Détails de l'exécution** affiche le nom de la branche (et permet de le copier) ; vous pouvez aussi la trouver avec `git branch`. Relisez-la avec `git log` / `git diff`, puis fusionnez-la ou faites un cherry-pick vous-même : Multica ne la fusionne jamais à votre place.
 
 `<agent>` vient du nom de l'agent : mis en minuscules, tout ce qui n'est pas a–z ou 0–9 (lettres accentuées comprises) devient `-`, sur 30 caractères au plus. Un nom sans lettre latine ni chiffre devient `agent`. Ainsi, Assistant ops qui traite OPS-21 obtient `agent/assistant-ops/ops-21`, et un agent nommé 运营助手 obtient `agent/agent/ops-21`. `<issue>` est l'identifiant de la tâche en minuscules.
 
@@ -136,9 +136,9 @@ Une exécution qui a échoué en cours de route indique tout de même sa branche
 </Accordion>
 <Accordion title="Une suite reprend là où la dernière exécution s'est arrêtée" id="follow-ups-continue-the-branch">
 
-Le commentaire suivant sur la même tâche récupère de nouveau cette branche : l'agent repart du travail qu'il vient de livrer, au lieu de partir de `HEAD` avec ses propres modifications laissées de côté sur une autre branche. Seul ce que vous avez modifié dans votre propre répertoire depuis la dernière exécution est rejoué par-dessus ; la branche contient déjà le reste. Une fois la branche fusionnée, l'exécution suivante repart de votre `HEAD`.
+Le tour suivant dans le même fil (ou dans la voie d'attribution) récupère de nouveau cette branche : l'agent repart du travail qu'il vient de livrer, au lieu de partir de `HEAD` avec ses propres modifications laissées de côté sur une autre branche. Les fils de commentaires distincts d'une même tâche reçoivent chacun leur propre branche `agent/<agent>/<issue>-<thread>` afin de s'exécuter en parallèle sans collision. Un nouveau fil part de votre `HEAD` comme une première exécution, et non de la branche d'un autre fil ou de l'exécution d'attribution. Seul ce que vous avez modifié dans votre propre répertoire depuis la dernière exécution est rejoué par-dessus ; la branche contient déjà le reste. Une fois la branche fusionnée, l'exécution suivante repart de votre `HEAD`.
 
-Si deux exécutions d'une même tâche se chevauchent, la seconde bifurque à partir du travail de la première vers `agent/<agent>/<issue>-<task>`, car git n'autorise qu'un seul worktree par branche.
+Si deux exécutions d'une même conversation se chevauchent, la seconde bifurque à partir du travail de la première vers `<branch>-<task>`, car git n'autorise qu'un seul worktree par branche.
 
 </Accordion>
 <Accordion title="Les commits sur votre HEAD local restent séparés des modifications non commitées" id="committed-head-changes-stay-separate">

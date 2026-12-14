@@ -542,6 +542,7 @@ func TestBuildChatPromptChannelAwareness(t *testing.T) {
 		execenv.ChannelTypeFeishu,
 		execenv.ChannelTypeWecom,
 		execenv.ChannelTypeDingtalk,
+		execenv.ChannelTypeTelegram,
 		execenv.ChannelTypeWeixin,
 		execenv.ChannelTypeSharecrm,
 	} {

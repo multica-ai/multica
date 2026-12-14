@@ -373,6 +373,8 @@ multica autopilot create --title "Weekly sales report" --agent "Ops helper" \
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europe/London
 ```
 
+`project create --workflow <id|name|default>` selects the workflow at creation. An ID prefix or exact name is accepted; omit the flag or pass `default` to use the workspace default. Invalid or ambiguous references fail before creating the project.
+
 - `--lead` takes the name of a member or an agent. `--default-branch-hint` only tells the agent the repository's default branch; it does not switch branches.
 - A workspace's `--context` is provided to every agent in the workspace. `--slug` cannot be changed after creation. `--issue-prefix` is uppercased; changing it renumbers every existing issue, and old identifiers in external references stop resolving.
 - `--issue-title-template` interpolates only `{{date}}` (UTC, `YYYY-MM-DD`) and rejects any other `{{...}}` token. A schedule trigger's `--timezone` defaults to UTC.
@@ -536,7 +538,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `usage <issue-id>` | View aggregated token usage | |
 | | `rerun-task <run-id>` | Repeat a specific run with its original agent and trigger context | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Cancel a running or queued run | `--issue` |
-| `project` | `get/create/update/delete` | Manage projects | `create`: `--title` (required), `--lead`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repeatable), `--visibility` (`workspace` or `private`), `--member` (repeatable, with `--visibility private`); `update`: `--visibility`, `--member` (adds the members whether the project is becoming private or already is) |
+| `project` | `get/create/update/delete` | Manage projects | `create`: `--title` (required), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repeatable), `--visibility` (`workspace` or `private`), `--member` (repeatable, with `--visibility private`); `update`: `--visibility`, `--member` (adds the members whether the project is becoming private or already is) |
 | | `list` | List and filter projects | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Return the project, its progress, resources, running agents, and recent activity in one read | `--output` (`json` by default, or `table`) |
 | | `progress <id>` | Show project progress, weekly history, forecast, and breakdown | `--history`, `--by` (`assignee` or `label`), `--output` (`table` or `json`) |

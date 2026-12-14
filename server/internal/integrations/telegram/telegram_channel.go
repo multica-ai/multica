@@ -26,6 +26,7 @@ type telegramChannel struct {
 	api         *botAPI
 	handler     channel.InboundHandler
 	logger      *slog.Logger
+	moveChat    ChatMover
 	// recent buffers the group messages this loop has seen so an @-mention can
 	// carry the surrounding conversation (see recent_context.go). Nil disables.
 	recent *recentContextBuffer
@@ -122,6 +123,12 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 // location, …), they get a courteous notice in a private chat or when
 // explicitly addressed to the bot in a group.
 func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
+	if from, to, ok := chatMigration(u.Message); ok {
+		if c.moveChat == nil {
+			return nil
+		}
+		return c.moveChat(ctx, strconv.FormatInt(c.botID, 10), from, to)
+	}
 	msg, ok := inboundFromUpdateWithContext(u, c.botID, c.botUsername, c.recent)
 	if !ok {
 		return nil
@@ -149,6 +156,20 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 		return err
 	}
 	return nil
+}
+
+// chatMigration reads the service message Telegram sends when a group becomes a
+// supergroup and its chat id changes.
+func chatMigration(m *Message) (from, to string, ok bool) {
+	switch {
+	case m == nil:
+		return "", "", false
+	case m.MigrateToChatID != 0:
+		return strconv.FormatInt(m.Chat.ID, 10), strconv.FormatInt(m.MigrateToChatID, 10), true
+	case m.MigrateFromChatID != 0:
+		return strconv.FormatInt(m.MigrateFromChatID, 10), strconv.FormatInt(m.Chat.ID, 10), true
+	}
+	return "", "", false
 }
 
 // recordRecent buffers a human group message after it has been translated,
@@ -257,6 +278,9 @@ type ChannelDeps struct {
 	// sets it from the same condition, so the loop never accepts a photo the
 	// pipeline cannot keep.
 	AcceptsMedia bool
+	// MoveChat carries a group's conversation to the new chat id it gets on
+	// becoming a supergroup. The production wiring sets NewChatMover.
+	MoveChat ChatMover
 }
 
 // RegisterTelegram registers the per-installation Telegram Factory so the
@@ -296,6 +320,7 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 			logger:       logger,
 			recent:       newRecentContextBuffer(deps.RecentContextSize),
 			acceptsMedia: deps.AcceptsMedia,
+			moveChat:     deps.MoveChat,
 		}, nil
 	}
 }

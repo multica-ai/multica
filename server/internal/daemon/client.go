@@ -228,6 +228,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityWorkflowStatusMapV1,
 		protocol.DaemonCapabilityCLICommentSteerV1,
 		protocol.DaemonCapabilityDocCommentV1,
+		protocol.DaemonCapabilityThreadConcurrencyV1,
 	}
 }
 

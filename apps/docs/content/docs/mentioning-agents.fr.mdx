@@ -73,7 +73,7 @@ Ouvrez le journal complet pour voir chaque message remis avec son texte intégra
 
 ## Regroupement des commentaires consécutifs
 
-Lorsque le même agent a déjà une exécution en attente sur la tâche, les nouveaux commentaires sont fusionnés dans cette exécution et traités ensemble à son démarrage. Si l'agent est déjà en cours d'exécution, chaque commentaire est traité selon le choix fait dans la zone de commentaire (voir la section précédente). Vous pouvez continuer à ajouter des informations sans attendre la réponse de l'agent.
+Lorsque le même agent a déjà une exécution en attente dans le même fil, les nouveaux commentaires de ce fil sont fusionnés dans cette exécution et traités ensemble à son démarrage. Si l'agent est déjà en cours d'exécution dans ce fil, chaque commentaire est traité selon le choix fait dans la zone de commentaire (voir la section précédente). Les commentaires publiés dans des fils différents d'une même tâche s'exécutent en parallèle dans des sessions distinctes (dans la limite de concurrence de l'agent), et chaque nouvelle exécution est informée des autres exécutions actives sur la tâche. Vous pouvez continuer à ajouter des informations sans attendre la réponse de l'agent.
 
 Lorsqu'un commentaire @mentionne plusieurs agents différents, chaque agent obtient sa propre exécution ; plusieurs mentions qui désignent le même agent n'en produisent qu'une seule.
 

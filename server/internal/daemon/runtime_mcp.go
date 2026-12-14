@@ -58,10 +58,11 @@ func mergeRuntimeAndAgentMcpConfig(provider, cliVersion string, agentConfig json
 	agentServers := map[string]any{}
 	if servers, ok := nestedRuntimeMcpMap(agentDocument, "mcpServers"); ok {
 		agentServers = servers
-	} else if provider == "opencode" || provider == "codearts" {
-		// Older OpenCode agents may store the provider-native top-level `mcp`
-		// map. Its individual entries can still flow through the existing
-		// OpenCode adapter when placed under the canonical mcpServers envelope.
+	} else if provider == "codearts" {
+		// CodeArts agents may store the provider-native top-level `mcp` map.
+		// Its individual entries can still flow through the existing
+		// OpenCode-style adapter when placed under the canonical mcpServers
+		// envelope.
 		if servers, ok := nestedRuntimeMcpMap(agentDocument, "mcp"); ok {
 			agentServers = servers
 		}
@@ -317,12 +318,6 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string, customEnv map[stri
 		path, key, format = filepath.Join(codexHome, "config.toml"), "mcp_servers", "toml"
 	case "cursor":
 		path, key, format = filepath.Join(home, ".cursor", "mcp.json"), "mcpServers", "json"
-	case "opencode":
-		configHome := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
-		if configHome == "" {
-			configHome = filepath.Join(home, ".config")
-		}
-		path, key, format = filepath.Join(configHome, "opencode", "opencode.json"), "mcp", "json"
 	case "openclaw":
 		path = strings.TrimSpace(os.Getenv("CLAWDBOT_CONFIG_PATH"))
 		if path == "" {
@@ -334,6 +329,15 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string, customEnv map[stri
 		}
 		key, format = "mcp.servers", "json"
 	default:
+		// opencode is intentionally absent. OpenCode loads its global
+		// opencode.json / opencode.jsonc on every launch, and the managed
+		// servers are layered on top of that: 1.x deep-merges
+		// OPENCODE_CONFIG_CONTENT over it, and 2.x adds the ACP session/new
+		// servers to the ones it already loaded. Copying the user's entries
+		// into the task config would only re-validate them against the
+		// adapter's schema, which a valid 2.x entry (object timeout,
+		// snake_case oauth) fails, taking every task down with it.
+		//
 		// pi is intentionally absent. The CLI reads ~/.pi/agent/mcp.json on its
 		// own, and a project .pi/mcp.json replaces entries with the same name.
 		// Copying the user file into the task file would start those servers twice.
@@ -346,11 +350,6 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string, customEnv map[stri
 	}
 	servers := make(map[string]any, len(configured))
 	for name, entry := range configured {
-		// OpenCode 2.x uses disabled, but the task adapters only read
-		// enabled. Keep disabled entries in inventory, not in task config.
-		if server, ok := entry.(map[string]any); provider == "opencode" && ok && server["disabled"] == true {
-			continue
-		}
 		servers[name] = normalizeRuntimeMcpEntry(provider, entry)
 	}
 

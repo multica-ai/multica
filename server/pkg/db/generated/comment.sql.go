@@ -178,31 +178,56 @@ func (q *Queries) CommentHasReplies(ctx context.Context, arg CommentHasRepliesPa
 }
 
 const countNewCommentsSince = `-- name: CountNewCommentsSince :one
-SELECT count(*) FROM comment
-WHERE issue_id = $1
-  AND workspace_id = $2
-  AND created_at > $3
-  AND id <> $4
-  AND deleted_at IS NULL
-  AND NOT (author_type = 'agent' AND author_id = $5)
+SELECT count(*) FROM comment c
+WHERE c.issue_id = $1
+  AND c.workspace_id = $2
+  AND c.created_at > $3
+  AND c.id <> $4
+  AND c.deleted_at IS NULL
+  AND NOT (
+      c.author_type = 'agent'
+      AND c.author_id = $5
+      AND (
+          NOT $6::boolean
+          OR (
+              c.source_task_id IS NOT NULL
+              AND EXISTS (
+                  SELECT 1 FROM agent_task_queue src
+                  WHERE src.id = c.source_task_id
+                    AND src.comment_thread_id IS NOT DISTINCT FROM $7::uuid
+              )
+          )
+          OR (
+              c.source_task_id IS NULL
+              AND comment_thread_root_id(c.id) IS NOT DISTINCT FROM $7::uuid
+          )
+      )
+  )
 `
 
 type CountNewCommentsSinceParams struct {
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	AnchorID    pgtype.UUID        `json:"anchor_id"`
-	AuthorID    pgtype.UUID        `json:"author_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	Since           pgtype.Timestamptz `json:"since"`
+	AnchorID        pgtype.UUID        `json:"anchor_id"`
+	AuthorID        pgtype.UUID        `json:"author_id"`
+	ThreadScoped    bool               `json:"thread_scoped"`
+	CommentThreadID pgtype.UUID        `json:"comment_thread_id"`
 }
 
 // Counts comments on an issue created strictly after @since, ACROSS THE WHOLE
 // ISSUE (every thread, not just the triggering one). Excludes the triggering
 // comment itself (@anchor_id — its body is already injected into the prompt)
-// and any authored by the given agent (@author_id), so a chatty agent does not
-// inflate its own new-comment count. The agent is steered to read the
-// triggering thread first (see BuildNewCommentsHint), but the count is
-// issue-wide so it knows the full catch-up volume. Feeds the daemon claim
-// response without shipping comment bodies.
+// and own-agent comments already known to the resumed session:
+//   - Legacy mode (@thread_scoped = false): excludes every comment authored by
+//     @author_id on the issue.
+//   - Thread-concurrent mode (@thread_scoped = true, MUL-11008): excludes only
+//     comments produced by the SAME execution lane (matching source_task_id's
+//     comment_thread_id, or comment_thread_root_id when source_task_id is NULL)
+//     so replies the same agent posted in a concurrent sibling thread still
+//     register in the issue-wide delta.
+//
+// Feeds the daemon claim response without shipping comment bodies.
 func (q *Queries) CountNewCommentsSince(ctx context.Context, arg CountNewCommentsSinceParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countNewCommentsSince,
 		arg.IssueID,
@@ -210,6 +235,8 @@ func (q *Queries) CountNewCommentsSince(ctx context.Context, arg CountNewComment
 		arg.Since,
 		arg.AnchorID,
 		arg.AuthorID,
+		arg.ThreadScoped,
+		arg.CommentThreadID,
 	)
 	var count int64
 	err := row.Scan(&count)

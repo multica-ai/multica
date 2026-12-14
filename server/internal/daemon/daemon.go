@@ -7889,11 +7889,12 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		return "", false
 	}
 	var marker struct {
-		ManagedBy     string `json:"managed_by"`
-		AgentID       string `json:"agent_id"`
-		IssueID       string `json:"issue_id"`
-		ChatSessionID string `json:"chat_session_id"`
-		DocID         string `json:"doc_id"`
+		ManagedBy       string `json:"managed_by"`
+		AgentID         string `json:"agent_id"`
+		IssueID         string `json:"issue_id"`
+		CommentThreadID string `json:"comment_thread_id"`
+		ChatSessionID   string `json:"chat_session_id"`
+		DocID           string `json:"doc_id"`
 	}
 	if json.Unmarshal(data, &marker) != nil {
 		return "", false
@@ -7903,6 +7904,15 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	}
 	if task.IssueID != "" {
 		if prov.IssueID != task.IssueID || marker.IssueID != task.IssueID {
+			return "", false
+		}
+		// Enforce thread-lane isolation on envs created with thread-scoping
+		// (MUL-11008) while preserving reuse of pre-upgrade envs whose
+		// PriorWorkDir the server explicitly matched to this lane.
+		if (prov.ThreadScoped || prov.CommentThreadID != "") && prov.CommentThreadID != task.CommentThreadID {
+			return "", false
+		}
+		if marker.CommentThreadID != "" && marker.CommentThreadID != task.CommentThreadID {
 			return "", false
 		}
 		return workdir, true
@@ -8846,6 +8856,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// via `multica repo checkout <url>`.
 	taskCtx := execenv.TaskContextForEnv{
 		IssueID:             task.IssueID,
+		CommentThreadID:     task.CommentThreadID,
 		TriggerCommentID:    task.TriggerCommentID,
 		TriggerThreadID:     task.TriggerThreadID,
 		CommentReplyTargets: commentReplyThreads(task),
@@ -9033,6 +9044,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if pluginHookServer != nil {
 		defer pluginHookServer.Close()
 	}
+	// Task-scoped Lark/Feishu auth sidecar for native CLI apps (MUL-11014).
+	// Degrades softly on startup failure so unrelated task work can proceed.
+	larkSidecar, larkSidecarErr := startTaskLarkSidecar(
+		ctx, task.ID, task.ConnectedApps, task.AppsGatewayToken, d.cfg.ServerBaseURL, nil, taskLog,
+	)
+	if larkSidecarErr != nil {
+		taskLog.Warn("lark auth sidecar unavailable", "error", larkSidecarErr)
+	}
+	if larkSidecar != nil {
+		defer larkSidecar.Close()
+		larkSidecar.AnnotateConnectedApps(task.ConnectedApps)
+	}
 	if len(pluginHookConfig) > 0 {
 		merged, mergeErr := mergeTaskRemoteMCPConfig(remoteMCPConfig, pluginHookConfig)
 		if mergeErr != nil {
@@ -9202,6 +9225,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		var err error
 		env, err = d.reuseExecutionEnvironment(prepareCtx, execenv.ReuseParams{
 			WorkspacesRoot: d.cfg.WorkspacesRoot,
+			WorkspaceID:    task.WorkspaceID,
 			Profile:        d.cfg.Profile,
 			// The canonical path the lock was taken on. Handing Reuse the raw
 			// PriorWorkDir instead would re-resolve it, so the directory we
@@ -9827,6 +9851,21 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	// Inject Lark auth sidecar env vars AFTER custom_env so agent settings
+	// cannot override the loopback proxy address or ephemeral HMAC key.
+	if larkSidecar != nil {
+		for k, v := range larkSidecar.EnvVars() {
+			agentEnv[k] = v
+		}
+		if larkBin := agentEnv["LARK_CLI_PATH"]; larkBin != "" {
+			binDir := filepath.Dir(larkBin)
+			if cur := agentEnv["PATH"]; cur != "" {
+				agentEnv["PATH"] = binDir + string(os.PathListSeparator) + cur
+			} else {
+				agentEnv["PATH"] = binDir
+			}
+		}
+	}
 	// In the user's repository, keep the runtime brief's rule files and the
 	// steering hooks file out of the agent's own `git add -A`. After custom
 	// env, which may carry its own GIT_CONFIG_* entries.

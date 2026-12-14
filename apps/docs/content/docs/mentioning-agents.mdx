@@ -73,7 +73,7 @@ Open the full log to see each delivered message in context with its full text, a
 
 ## Coalescing consecutive comments
 
-When the same agent already has a waiting run on the issue, new comments merge into that pending run and are handled together when it starts. If the agent is already running, each comment is handled the way you chose in the comment box; see the previous section. You can keep adding information without waiting for the agent to reply.
+When the same agent already has a waiting run in the same thread, new comments in that thread merge into that pending run and are handled together when it starts. If the agent is already running in that thread, each comment is handled the way you chose in the comment box; see the previous section. Comments in different threads on the same issue run concurrently in separate sessions (within the agent's concurrency limit), and each newly started run is told about other active runs on the issue. You can keep adding information without waiting for the agent to reply.
 
 When one comment @-mentions several different agents, each agent gets its own run; multiple mentions resolving to the same agent keep only one.
 

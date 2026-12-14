@@ -817,6 +817,11 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				}
 			}
 		}
+		// stdout has ended, so Pi can no longer consume steering. Close it now
+		// rather than after process cleanup and Wait.
+		if rpcMode {
+			supplements.stop()
+		}
 		scanErr := scanner.Err()
 		if rpcMode && scanErr == nil && !supplements.isSettled() && processCtx.Err() == nil && finalStatus == "completed" {
 			finalStatus = "failed"

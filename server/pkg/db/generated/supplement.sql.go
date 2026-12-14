@@ -477,13 +477,22 @@ WHERE t.issue_id = $1 AND t.agent_id = $2 AND t.status = 'running'
       SELECT 1 FROM task_supplement_capability cap
       WHERE cap.task_id = t.id AND cap.capability = 'task-supplement-v1'
   )
-ORDER BY t.started_at DESC NULLS LAST, t.id DESC
+ORDER BY
+  CASE
+    WHEN $3::uuid IS NOT NULL
+         AND t.comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id($3::uuid) THEN 0
+    WHEN t.comment_thread_id IS NULL THEN 1
+    ELSE 2
+  END,
+  t.started_at DESC NULLS LAST,
+  t.id DESC
 LIMIT 1
 `
 
 type GetRunningTaskForAgentOnIssueParams struct {
-	IssueID pgtype.UUID `json:"issue_id"`
-	AgentID pgtype.UUID `json:"agent_id"`
+	IssueID   pgtype.UUID `json:"issue_id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
 }
 
 // The turn a comment sent with steer=true is added to for one recipient. It
@@ -491,8 +500,11 @@ type GetRunningTaskForAgentOnIssueParams struct {
 // that cannot take additional input (capabilities: [] at start) is not a steer
 // target. Filtering here — not only in the bind statement — keeps turn
 // discovery consistent with what the bind would decide.
+// When multiple threads are running concurrently for the same agent (MUL-11008),
+// prefer the turn in the comment's own thread, then the assignment lane (NULL),
+// before falling back to any other running turn on the issue.
 func (q *Queries) GetRunningTaskForAgentOnIssue(ctx context.Context, arg GetRunningTaskForAgentOnIssueParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, getRunningTaskForAgentOnIssue, arg.IssueID, arg.AgentID)
+	row := q.db.QueryRow(ctx, getRunningTaskForAgentOnIssue, arg.IssueID, arg.AgentID, arg.CommentID)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err

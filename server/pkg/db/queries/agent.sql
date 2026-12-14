@@ -838,10 +838,15 @@ WHERE atq.id = $1 AND a.workspace_id = $2;
 
 -- name: ClaimAgentTask :one
 -- Claims the next queued task for an agent on one healthy runtime, enforcing
--- per-(issue, agent) serialization:
--- a task is only claimable when no other task for the same issue AND same agent is
--- already dispatched or running. This allows different agents to work on the same
--- issue in parallel while preventing a single agent from running duplicate tasks.
+-- serialization per execution lane:
+-- - When @allow_thread_concurrency is true (daemon advertises
+--   thread-concurrency-v1, MUL-11008), issue tasks serialize per
+--   (issue, agent, comment_thread_id): same thread stays serial, different
+--   threads (and the NULL assignment lane) run concurrently within the agent
+--   and runtime capacity caps.
+-- - When @allow_thread_concurrency is false (legacy daemons), issue tasks keep
+--   per-(issue, agent) serialization so older daemons never collide on shared
+--   session stores or workdirs during rolling upgrades.
 -- Chat tasks (issue_id IS NULL) use chat_session_id for serialization instead.
 -- Doc discussion tasks serialize per (doc, agent), the scope of their session.
 -- Quick-create tasks have no issue / chat / autopilot link, so they serialize on
@@ -881,7 +886,14 @@ WHERE id = (
           WHERE active.agent_id = atq.agent_id
             AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
             AND (
-              (atq.issue_id IS NOT NULL AND active.issue_id = atq.issue_id)
+              (
+                atq.issue_id IS NOT NULL
+                AND active.issue_id = atq.issue_id
+                AND (
+                  NOT @allow_thread_concurrency::boolean
+                  OR active.comment_thread_id IS NOT DISTINCT FROM atq.comment_thread_id
+                )
+              )
               OR (atq.chat_session_id IS NOT NULL AND active.chat_session_id = atq.chat_session_id)
               OR (atq.doc_id IS NOT NULL AND active.doc_id = atq.doc_id)
               OR (
@@ -1256,11 +1268,37 @@ WITH retired_sessions AS (
     WHERE r.agent_id = $1 AND r.issue_id = $2
       AND COALESCE(r.context->>'type', '') <> 'triage'
       AND r.retired_session_id IS NOT NULL
+), active_other_lanes AS (
+    SELECT DISTINCT a.comment_thread_id
+    FROM agent_task_queue a
+    WHERE @thread_scoped::boolean
+      AND a.agent_id = $1 AND a.issue_id = $2
+      AND a.status IN ('dispatched', 'running', 'waiting_local_directory')
+      AND a.comment_thread_id IS DISTINCT FROM sqlc.narg('comment_thread_id')::uuid
+), active_sessions AS (
+    -- Exclude any session currently held by an active task on the same
+    -- (agent, issue), or historically shared with another lane that currently
+    -- has an active run (covers pre-upgrade shared sessions even during the
+    -- brief dispatched window before UpdateAgentTaskSession pins session_id,
+    -- MUL-11008).
+    SELECT DISTINCT a.session_id
+    FROM agent_task_queue a
+    WHERE @thread_scoped::boolean
+      AND a.agent_id = $1 AND a.issue_id = $2
+      AND a.session_id IS NOT NULL
+      AND (
+          a.status IN ('dispatched', 'running', 'waiting_local_directory')
+          OR EXISTS (
+              SELECT 1 FROM active_other_lanes o
+              WHERE a.comment_thread_id IS NOT DISTINCT FROM o.comment_thread_id
+          )
+      )
 ), resume_overflow_at AS (
     SELECT MAX(COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at)) AS at
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND (NOT @thread_scoped::boolean OR t.comment_thread_id IS NOT DISTINCT FROM sqlc.narg('comment_thread_id')::uuid)
       AND t.status = 'failed'
       AND (
         COALESCE(t.failure_reason, '') = 'codex_resume_oversized'
@@ -1277,6 +1315,7 @@ WITH retired_sessions AS (
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND (NOT @thread_scoped::boolean OR t.comment_thread_id IS NOT DISTINCT FROM sqlc.narg('comment_thread_id')::uuid)
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
@@ -1294,6 +1333,7 @@ WITH retired_sessions AS (
 -- resumed memory predates an edit that the issue is unchanged.
 SELECT session_id, work_dir, runtime_id, status, started_at, issue_snapshot FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
+  AND session_id NOT IN (SELECT session_id FROM active_sessions)
   AND (
     status IN ('completed', 'cancelled')
     OR (
@@ -1357,10 +1397,35 @@ LIMIT 1;
 SELECT COALESCE(session_rollout_missing, FALSE) FROM agent_task_queue
 WHERE agent_id = $1 AND issue_id = $2
   AND COALESCE(context->>'type', '') <> 'triage'
+  AND (NOT @thread_scoped::boolean OR comment_thread_id IS NOT DISTINCT FROM sqlc.narg('comment_thread_id')::uuid)
   AND status IN ('completed', 'failed')
   AND started_at IS NOT NULL
 ORDER BY COALESCE(completed_at, started_at, dispatched_at, created_at) DESC
 LIMIT 1;
+
+-- name: ListActiveIssueSiblingTasks :many
+-- Returns other active (dispatched, running, waiting_local_directory) tasks on
+-- the same issue in the same workspace, so a newly claimed run knows what
+-- concurrent work is already in flight across other threads or agents (MUL-11008).
+-- Wakeup tasks store wakeup_id in comment_thread_id (migration 516), so resolve
+-- their real comment thread root from trigger_comment_id and return wakeup_id
+-- separately rather than exposing wakeup_id as a comment thread UUID.
+SELECT atq.id, atq.agent_id, a.name AS agent_name, atq.status,
+       (CASE
+           WHEN atq.context->>'wakeup_id' IS NOT NULL
+           THEN comment_thread_root_id(atq.trigger_comment_id)
+           ELSE atq.comment_thread_id
+       END)::uuid AS comment_thread_id,
+       COALESCE(atq.context->>'wakeup_id', '')::text AS wakeup_id,
+       atq.trigger_summary
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE atq.issue_id = @issue_id
+  AND atq.id <> @exclude_task_id
+  AND atq.status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND a.workspace_id = @workspace_id
+ORDER BY COALESCE(atq.started_at, atq.dispatched_at, atq.created_at) ASC, atq.id ASC
+LIMIT 20;
 
 -- name: GetLatestChatTaskRolloutMissing :one
 -- Chat-session counterpart of GetLatestTaskRolloutMissing (MUL-5305): reports
