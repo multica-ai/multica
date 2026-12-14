@@ -534,6 +534,7 @@ func TestEveryAgentConfigurationRouteRefusesMachineCredentials(t *testing.T) {
 		"GET /api/workspaces/{id}/vcs/connections":              "connection state shown to every member",
 		"GET /api/workspaces/{id}/qoder":                        "connection state shown to every member",
 		"GET /api/workspaces/{id}/qoder/agents":                 "agents members pick through the saved connection",
+		"GET /api/workspaces/{id}/qoder/environments":           "environments members pick through the saved connection",
 	}
 	configRoute := func(pattern string) bool {
 		if pattern == "/api/workspaces/{id}/" {
