@@ -32,9 +32,10 @@ WHERE issue_id = @issue_id
 ORDER BY created_at DESC, id DESC;
 
 -- An agent's "assignment lane" on an issue is the work it holds as the issue's
--- assignee (or a squad's leader): rows outside every comment thread that answer
--- no comment and belong to no wakeup. Comment runs answer a person and wakeups
--- carry their own binding, so the queries below leave them alone. Only rows no
+-- assignee: rows outside every comment thread that answer no comment, belong to
+-- no wakeup and were not made for a squad. Comment runs answer a person, and
+-- wakeups and squad stages carry their own binding, so the queries below leave
+-- them alone. Only rows no
 -- daemon has claimed yet (queued, or deferred waiting for the slot) change:
 -- a claimed run already holds its brief and is never interrupted here
 -- (MUL-4113, MUL-10597, MUL-10519).
@@ -53,6 +54,7 @@ WHERE issue_id = @issue_id
   AND trigger_comment_id IS NULL
   AND cardinality(coalesced_comment_ids) = 0
   AND context->>'wakeup_id' IS NULL
+  AND squad_id IS NULL
   AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
 RETURNING *;
 
@@ -75,25 +77,8 @@ WHERE issue_id = @issue_id
   AND trigger_comment_id IS NULL
   AND cardinality(coalesced_comment_ids) = 0
   AND context->>'wakeup_id' IS NULL
+  AND squad_id IS NULL
 RETURNING *;
-
--- name: HasUnclaimedAssignmentTask :one
--- Whether a handoff into the agent's step would reuse an unclaimed
--- assignment-lane run instead of queueing one: a queued run, or a deferred one
--- that is already due (a retry still waiting out its backoff is not). Keyed on the reviewed head like
--- HasPendingTaskForIssueAndAgent (TEN-356).
-SELECT count(*) > 0 AS has_unclaimed FROM agent_task_queue
-WHERE issue_id = @issue_id
-  AND agent_id = @agent_id
-  AND (status = 'queued' OR (status = 'deferred' AND fire_at <= now()))
-  AND comment_thread_id IS NULL
-  AND trigger_comment_id IS NULL
-  AND cardinality(coalesced_comment_ids) = 0
-  AND context->>'wakeup_id' IS NULL
-  AND (
-    COALESCE(sqlc.narg('head_sha')::text, '') = ''
-    OR context->>'head_sha' = sqlc.narg('head_sha')::text
-  );
 
 -- name: GetWorkflowDirectHandoffTask :one
 -- A replay of the same status write is already covered, including after claim

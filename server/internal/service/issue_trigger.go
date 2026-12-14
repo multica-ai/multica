@@ -107,10 +107,11 @@ func allowAllAgents(db.Agent) bool { return true }
 //     already claimed for this pair and will still run, so queueing a second one
 //     would make it start as soon as the first finishes, without a new trigger.
 //     Both dedup checks are head_sha-keyed (TEN-356).
-//   - a step entered under the agent's own run queues behind it; one no daemon
-//     has claimed yet covers the new step too, once the write moves it there.
-//     A claimed run has its brief built and a comment run answers a person,
-//     so neither absorbs the step (MUL-10597).
+//   - a step entered under an agent's own run queues behind it. Its admission
+//     reuses an unclaimed run of the agent only by moving it to the step in
+//     the same transaction; a claimed run has its brief built and a comment
+//     or squad run keeps its own binding, so none of them absorbs the step
+//     (MUL-10597).
 //   - assign source (create / assignee change) skips the check: a create
 //     targets a fresh issue with no prior task, and a reassignment no longer
 //     cancels existing tasks (#4963 / MUL-4113) — in the rare case the new
@@ -197,13 +198,10 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if source == RunSourceStatus && s.hasUnstartedRun(ctx, issue.ID, issue.AssigneeID) {
 			return declineRun(dispatch.ReasonCoalesced)
 		}
-		// A step entered under the agent's own run queues behind it. A run no
-		// daemon has claimed yet covers the new step: the write moves it there
-		// first. A claimed run, or one answering a comment, keeps its own
-		// step, so the handoff still gets a run of its own (MUL-10597).
-		if in.EnteredHandoffStep && s.hasUnclaimedAssignmentRun(ctx, issue.ID, issue.AssigneeID) {
-			return declineRun(dispatch.ReasonCoalesced)
-		}
+		// A handoff step is not decided here: its admission moves the agent's
+		// unclaimed run to the step and counts it as the handoff's run only
+		// when that succeeds, in one transaction, and queues a run otherwise
+		// (MUL-10597).
 		return IssueRunTrigger{
 			IssueID:         issue.ID,
 			AgentID:         issue.AssigneeID,
@@ -273,23 +271,6 @@ func (s *IssueService) hasPendingRun(ctx context.Context, issueID, agentID pgtyp
 		return true
 	}
 	return pending
-}
-
-// hasUnclaimedAssignmentRun reports whether the agent holds a run for the
-// issue that no daemon has claimed yet and that answers no comment, which a
-// handoff into the agent's step reuses. Keyed on the reviewed head like
-// hasPendingRun (TEN-356). Errors fail closed to "unclaimed" so preview never
-// over-promises a run.
-func (s *IssueService) hasUnclaimedAssignmentRun(ctx context.Context, issueID, agentID pgtype.UUID) bool {
-	unclaimed, err := s.Queries.HasUnclaimedAssignmentTask(ctx, db.HasUnclaimedAssignmentTaskParams{
-		IssueID: issueID,
-		AgentID: agentID,
-		HeadSha: headShaText(s.TaskService.ResolveIssueReviewSHA(ctx, issueID)),
-	})
-	if err != nil {
-		return true
-	}
-	return unclaimed
 }
 
 // hasUnstartedRun reports whether the agent already holds a run for the issue

@@ -25,6 +25,7 @@ WHERE issue_id = $4
   AND trigger_comment_id IS NULL
   AND cardinality(coalesced_comment_ids) = 0
   AND context->>'wakeup_id' IS NULL
+  AND squad_id IS NULL
   AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -38,9 +39,10 @@ type CancelUnclaimedAssignmentTasksParams struct {
 }
 
 // An agent's "assignment lane" on an issue is the work it holds as the issue's
-// assignee (or a squad's leader): rows outside every comment thread that answer
-// no comment and belong to no wakeup. Comment runs answer a person and wakeups
-// carry their own binding, so the queries below leave them alone. Only rows no
+// assignee: rows outside every comment thread that answer no comment, belong to
+// no wakeup and were not made for a squad. Comment runs answer a person, and
+// wakeups and squad stages carry their own binding, so the queries below leave
+// them alone. Only rows no
 // daemon has claimed yet (queued, or deferred waiting for the slot) change:
 // a claimed run already holds its brief and is never interrupted here
 // (MUL-4113, MUL-10597, MUL-10519).
@@ -196,38 +198,6 @@ func (q *Queries) GetWorkflowSquadHandoffTask(ctx context.Context, arg GetWorkfl
 	return id, err
 }
 
-const hasUnclaimedAssignmentTask = `-- name: HasUnclaimedAssignmentTask :one
-SELECT count(*) > 0 AS has_unclaimed FROM agent_task_queue
-WHERE issue_id = $1
-  AND agent_id = $2
-  AND (status = 'queued' OR (status = 'deferred' AND fire_at <= now()))
-  AND comment_thread_id IS NULL
-  AND trigger_comment_id IS NULL
-  AND cardinality(coalesced_comment_ids) = 0
-  AND context->>'wakeup_id' IS NULL
-  AND (
-    COALESCE($3::text, '') = ''
-    OR context->>'head_sha' = $3::text
-  )
-`
-
-type HasUnclaimedAssignmentTaskParams struct {
-	IssueID pgtype.UUID `json:"issue_id"`
-	AgentID pgtype.UUID `json:"agent_id"`
-	HeadSha pgtype.Text `json:"head_sha"`
-}
-
-// Whether a handoff into the agent's step would reuse an unclaimed
-// assignment-lane run instead of queueing one: a queued run, or a deferred one
-// that is already due (a retry still waiting out its backoff is not). Keyed on the reviewed head like
-// HasPendingTaskForIssueAndAgent (TEN-356).
-func (q *Queries) HasUnclaimedAssignmentTask(ctx context.Context, arg HasUnclaimedAssignmentTaskParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasUnclaimedAssignmentTask, arg.IssueID, arg.AgentID, arg.HeadSha)
-	var has_unclaimed bool
-	err := row.Scan(&has_unclaimed)
-	return has_unclaimed, err
-}
-
 const listAssigneeRunsForHandoff = `-- name: ListAssigneeRunsForHandoff :many
 SELECT id, agent_id, status, started_at, created_at
 FROM agent_task_queue
@@ -314,6 +284,7 @@ WHERE issue_id = $3
   AND trigger_comment_id IS NULL
   AND cardinality(coalesced_comment_ids) = 0
   AND context->>'wakeup_id' IS NULL
+  AND squad_id IS NULL
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 

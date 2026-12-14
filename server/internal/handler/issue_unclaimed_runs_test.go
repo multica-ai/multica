@@ -215,3 +215,46 @@ func TestHandoffWaitsBehindAClaimedRun(t *testing.T) {
 		t.Fatalf("runs after the claimed one finished = %v, want the handoff run queued", runs)
 	}
 }
+
+// The step's handler got the issue before, and its run from then is still
+// waiting when the issue comes back. The handoff reuses that run only by moving
+// it to the step it entered, so the run can finish the step.
+func TestHandoffBackToTheSameAgentMovesItsWaitingRun(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "handoff back runtime")
+	reviewer := dbfx.Agent(t, "handoff back reviewer", runtimeID)
+	f, _ := handoffFixture(t, "handoff back", "", reviewer)
+	f.runtimeID = runtimeID
+	waiting := f.task(t, reviewer, testutil.Cols{"workflow_step": "todo"})
+
+	updateIssueForTest(t, f.issueID, map[string]any{"status": "in_review"}).Want(http.StatusOK)
+
+	runs := assignmentRuns(t, f.issueID, reviewer)
+	if len(runs) != 1 || runs[0][0] != waiting || runs[0][2] != "in_review" {
+		t.Fatalf("reviewer's runs = %v, want its waiting run moved to in_review", runs)
+	}
+}
+
+// A squad's waiting stage run is not the leader's own run: a handoff from the
+// squad to its leader in person gets a run of its own, which survives the
+// confirmation's default of stopping the squad's runs.
+func TestHandoffFromASquadToItsLeaderGetsItsOwnRun(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "handoff squad leader runtime")
+	leader := dbfx.Agent(t, "handoff squad leader", runtimeID)
+	f, _ := handoffFixture(t, "handoff squad leader", "", leader)
+	f.runtimeID = runtimeID
+	squadID := dbfx.Squad(t, "handoff squad leader squad", leader)
+	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM squad WHERE id = $1", squadID) })
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, f.issueID, squadID)
+	stage := f.task(t, leader, testutil.Cols{"squad_id": squadID, "is_leader_task": true, "workflow_step": "in_progress"})
+
+	updateIssueForTest(t, f.issueID, map[string]any{"status": "in_review", "stop_previous_assignee_runs": true}).Want(http.StatusOK)
+
+	wantRunStatus(t, "squad stage run", stage, "cancelled")
+	var own int
+	dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND squad_id IS NULL
+		  AND status IN ('queued', 'deferred') AND workflow_step = 'in_review'`, f.issueID, leader).Scan(&own)
+	if own != 1 {
+		t.Fatalf("leader's own runs for in_review = %d, want one", own)
+	}
+}
