@@ -265,6 +265,23 @@ func TestReplyNeedsMediaCard(t *testing.T) {
 	}
 }
 
+// A refused card leaves no message to patch images into, so after the text
+// resend they go out as standalone image messages.
+func TestChatReplyRefusedCardSendsImagesStandalone(t *testing.T) {
+	p, q, api := newMediaTestPatcher(t)
+	p.spawn = func(f func()) { f() }
+	p.SetAttachments(fakeObjectStore{objects: map[string][]byte{"chart.png": pngBytes}})
+	q.attachments = []db.Attachment{imageRow(t, "aaaa2222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "chart.png")}
+	api.mdCardErr = &APIError{Code: 230099, Msg: "card table number over limit"}
+	payload := protocol.ChatDonePayload{MessageID: "dddd4444-dddd-dddd-dddd-dddddddddddd", TaskID: "ee777777-ee77-ee77-ee77-eeeeeeeeeeee", Content: "**Here is the chart.**"}
+	if err := p.sendChatReply(context.Background(), testCreds(), q.binding, "", q.installation.WorkspaceID, payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.mdCardSent) != 1 || len(api.textSent) != 1 || api.textSent[0].Text != payload.Content || len(api.patched) != 0 || len(api.imagesOut) != 1 {
+		t.Fatalf("want text answer plus standalone image: cards=%d texts=%+v patches=%d images=%d", len(api.mdCardSent), api.textSent, len(api.patched), len(api.imagesOut))
+	}
+}
+
 func TestChatReplyMixedMediaFailure(t *testing.T) {
 	for _, uncertain := range []bool{false, true} {
 		t.Run(map[bool]string{false: "card refused", true: "card response lost"}[uncertain], func(t *testing.T) {
