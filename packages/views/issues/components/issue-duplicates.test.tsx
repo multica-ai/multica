@@ -26,9 +26,6 @@ vi.mock("@multica/core/paths", () => ({
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog(undefined),
 }));
-vi.mock("../../common/actor-avatar", () => ({
-  ActorAvatar: ({ actorId }: { actorId: string }) => <span data-testid="avatar">{actorId}</span>,
-}));
 vi.mock("../../navigation", () => ({
   AppLink: ({
     href,
@@ -60,7 +57,6 @@ vi.mock("../../navigation", () => ({
 import {
   IssueDuplicateBanner,
   IssueDuplicateOfMarker,
-  IssueDuplicatesSection,
   isDuplicateIssue,
 } from "./issue-duplicates";
 
@@ -133,31 +129,6 @@ describe("IssueDuplicateBanner", () => {
 
     await waitFor(() => expect(listIssueDuplicates).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: "Not a duplicate" })).toBeNull();
-  });
-});
-
-describe("IssueDuplicatesSection", () => {
-  it("lists the duplicates with their reporters and a count", async () => {
-    const second = issue({ id: "second", identifier: "MUL-7413", title: "Cannot tap priority", status: "cancelled", creator_id: "user-3" });
-    listIssueDuplicates.mockResolvedValue({ duplicate_of: null, duplicates: [DUPLICATE, second] });
-    renderWithQuery(<IssueDuplicatesSection issueId="original" />);
-
-    const row = await screen.findByRole("link", { name: /MUL-7412/ });
-    expect(row.getAttribute("href")).toBe("/acme/issues/MUL-7412");
-    // Every duplicate is cancelled, so the row shows who reported it instead
-    // of a status icon that would be identical on each line.
-    expect(screen.getAllByTestId("avatar").map((el) => el.textContent)).toEqual(["user-2", "user-3"]);
-    // Open, the rows are the count; collapsed, the header says it.
-    fireEvent.click(screen.getByRole("button", { name: "Duplicates" }));
-    expect(screen.getByRole("button", { name: "Duplicates 2" })).toBeTruthy();
-  });
-
-  it("renders nothing when there are no duplicates", async () => {
-    listIssueDuplicates.mockResolvedValue({ duplicate_of: null, duplicates: [] });
-    const { container } = renderWithQuery(<IssueDuplicatesSection issueId="original" />);
-
-    await waitFor(() => expect(listIssueDuplicates).toHaveBeenCalledWith("original"));
-    expect(container.textContent).toBe("");
   });
 });
 

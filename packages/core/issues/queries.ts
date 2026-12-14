@@ -749,13 +749,6 @@ export function issueEnvironmentsOptions(wsId: string, issueId: string) {
   });
 }
 
-export function issueUsageOptions(issueId: string) {
-  return queryOptions({
-    queryKey: issueKeys.usage(issueId),
-    queryFn: () => api.getIssueUsage(issueId),
-  });
-}
-
 // Backs the description editor's fresh-sign download flow: NodeViews resolve
 // an attachment id by matching the markdown URL against this list. The list
 // is workspace-private metadata and lives on the same cache lifetime as the
