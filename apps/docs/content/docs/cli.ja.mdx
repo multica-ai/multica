@@ -71,7 +71,17 @@ multica auth status
 multica daemon status
 ```
 
-他の設定を上書きせずにサインインだけやり直したい場合は、`multica login` を実行します。ブラウザのない環境では、先に Web の設定で個人アクセストークンを作成しておき、次のコマンドで入力します:
+他の設定を上書きせずにサインインだけやり直したい場合は、`multica login` を実行します。
+
+SSH セッション、コンテナ、クラウド VM などブラウザのないマシンでは、`--remote` を付けます（`multica setup` でも使えます）:
+
+```bash
+multica login --remote
+```
+
+CLI が URL を表示します。任意のデバイスのブラウザでその URL を開き、サインインして承認すると、ページに 1 回限りのコードが表示されます。そのコードをターミナルに貼り付けるとサインインが完了します。コードは 1 回だけ使え、5 分で失効し、URL を表示した CLI のサインインにしか使えません。
+
+先に Web の設定で個人アクセストークンを作成しておき、次のコマンドで入力することもできます:
 
 ```bash
 multica login --token
@@ -147,6 +157,8 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 コメント本文の単独の `@名前` は通常のテキストです。CLI は名前を解決したり、コメントを変更したり、コマンドを失敗させたりせず、stderr に警告を表示します。エージェント、メンバー、スクワッドをメンションするには、`[@名前](mention://agent/<id>)` のように、対象の種類と ID を含む正規のリンクを使ってください。コード、リンク、メールアドレス、パッケージ名やパスはこの診断の対象外です。
 
+別のエージェントから委任されたタスクで `issue comment add` を実行すると、`no_agent_route: true` が返ることがあります。CLI はメンションやスクワッドのルールでどのエージェントも起動しなかったことを標準エラー出力にも表示します。引き継ぎが必要な場合のみ、メンションのリンクと既存のウェイクアップ設定を確認してください。人からの依頼への直接の返信や、自分で設定したウェイクアップによる実行にはこの通知は出ません。旧バージョンのサーバーはこのフィールドを返しません。
+
 `issue comment add` がタイムアウトしたり接続が切れたりした場合でも、コメントはすでに保存されている可能性があります。エージェントの実行中であれば、同じコマンドをそのまま再実行して問題ありません。CLI は実行、issue、親コメント、内容、添付ファイルから冪等キーを生成し、サーバーは保存済みのコメントを返して二重に投稿しません。それ以外の場面では、毎回同じ `--idempotency-key <key>` を渡すと同じ保護が得られます。古いサーバーはこのキーを無視します。
 
 同じプロジェクト・同じ親タスクの下に、タイトルが同じ（大文字小文字と余分な空白は区別しない）未完了のタスクがすでにあると、`issue create` は作成を拒否してそのタスクを示します。それでも作る場合は `--allow-duplicate` を付けます。あるタスクを別のタスクの重複にするには `multica issue status MUL-124 cancelled --duplicate-of MUL-123` を使います。
@@ -188,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### タイムライン
 
-`issue get` はタスクの現在の状態を返します。`issue timeline` はステータス、優先度、担当者、タイトル、日付の変更と実行結果を時系列に並べ、コメントも混ぜて表示します。「いつ in_review に移ったか」「今のステータスにどれだけ留まっているか」を調べるときに使います。
+`issue get` はタスクの現在の状態を返します。`issue timeline` はステータス、優先度、担当者、タイトル、日付、関連付けの変更、ウェイクアップイベント、手動の実行操作を時系列に並べ、コメントも混ぜて表示します。「いつ in_review に移ったか」「今のステータスにどれだけ留まっているか」を調べるときに使います（実行履歴や結果の確認には `issue runs` を使います）。
 
 ```bash
 multica issue timeline MUL-123 --action status_changed
@@ -532,7 +544,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `member list/add/remove` | プライベートプロジェクトのメンバーを一覧・追加・削除。追加と削除はリストに載っている `owner`/`admin` とプロジェクトのアクセス管理者のみ。エージェントはアクセス権を変更できない | `add <project-id> <member>...`、`remove <project-id> <member>`。メンバーは名前、メールアドレス、またはユーザー ID |
 | | `workflow get/set <project-id>` | プロジェクトで有効なワークフローを表示または切り替え | `set <project-id> <workflow\|default>`: `--map old=new`（繰り返し可）、`--dry-run` でステータス移行計画を表示。切り替えはタスクの再割り当てや実行の開始を行いません。管理者とプロジェクトリードのみ |
 | `workflow` | `list/get/create/update/delete` | ワークフローを管理。`get` などは ID、ID プレフィックス、正確な名前、または `default` を受け付けます。ワークフローが宣言するステータスはワークスペースのカタログ項目で、`issue-status` で編集します | `create` / `update`: `--name`、`--description`、`--steps-file`（ステップの JSON 配列；全置換）；`update`: `--map old=new`（繰り返し可）、`--dry-run`。編集・削除はワークフロー所有者とワークスペース管理者のみ。プロジェクトで使用中のワークフローは削除不可 |
-| | `handoff set <workflow> <status-key>` | 1 つのステップの担当者、指示、次・戻し先ステータスを設定（未指定項目は維持） | `--handler`（`none`、`project_lead`、`creator`、またはメンバー／エージェント／スクワッドの名前・UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--copy-for-project` |
+| | `handoff set <workflow> <status-key>` | 1 つのステップの担当者、指示、次・戻し先ステータスを設定（未指定項目は維持） | `--handler`（`none`、`project_lead`、`creator`、またはメンバー／エージェント／スクワッドの名前・UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--route-by-instructions`（エージェントが指示に従って次のステータスを選ぶ。next/back はクリア）、`--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | すべてのワークフローが参照するワークスペースのステータスカタログを管理。タスクの現在ステータス変更は `issue status` を使用 | `create`: `--name`、`--category`、`--color`、`--key`、`--icon`；`update`: `--name`、`--description`、`--color`、`--icon`（空文字でカテゴリ既定に戻す）、`--position`；`list`: `--include-archived`。変更はワークスペースの owner / admin のみ |
 | `label` | `list/get/create/update/delete` | ワークスペースのラベルを管理 | `list`: `--resource-type`（`issue` または `skill`）、`--full-id`；`create`: `--name`、`--color`、`--resource-type`（`issue` または `skill`）、`--description` |
 | `property` | `list/get/create/update/archive/unarchive` | ワークスペースのカスタムプロパティを管理 | `create`: `--name`、`--type`（`text`、`number`、`select`、`multi_select`、`date`、`checkbox`、`url`、`actor`、`multi_actor`、`multi_text`、`multi_url`）、`--option`（繰り返し可、select 系のみ）；`list`: `--include-archived`；タイプは作成後に変更できません |
@@ -576,8 +588,8 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `unread <id>...` | 通知を未読に戻す | |
 | | `archive [<id>...]` | 通知をアーカイブする（各通知のタスク全体に適用）。または一括で | `--all`、`--read`、`--completed`（いずれも `--yes` が必要） |
 | | `unarchive <id>...` | アーカイブした通知を復元する | |
-| | `snooze <id>...` | 通知のタスクを指定時刻までインボックスから外す | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`） |
-| | `unsnooze <id>...` | スヌーズ中のタスクをすぐに戻す | |
+| | `snooze [<id>...]` | 通知のタスク、または `--issue` で指定したタスクを指定時刻までスヌーズ | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`）、`--issue` |
+| | `unsnooze [<id>...]` | スヌーズ中のタスクを今すぐ戻す（`--discard` で独立リマインダーをキャンセル） | `--issue`、`--discard` |
 
 ### Runtime
 
@@ -601,8 +613,8 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 認証状態を確認。`logout` はローカルに保存されたトークンを削除するだけで、サーバー側のトークンは失効させません | |
 | `user` | `profile get/update` | 現在のユーザーのプロフィールを表示・更新 | |
-| `login` | — | ブラウザでサインインし、すべてのワークスペースを自動設定 | `--token`（値なしで渡すとターミナルで対話的に入力） |
-| `setup` | `cloud`（デフォルト）、`self-host` | サーバーアドレスを保存し、サインインを完了してデーモンを起動 | `self-host`: `--server-url`、`--app-url`、`--port`、`--frontend-port` |
+| `login` | — | ブラウザでサインインし、すべてのワークスペースを自動設定 | `--token`（値なしで渡すとターミナルで対話的に入力）、`--remote`（別のデバイスのブラウザで承認し、コードを貼り付けてサインイン） |
+| `setup` | `cloud`（デフォルト）、`self-host` | サーバーアドレスを保存し、サインインを完了してデーモンを起動 | `--remote`、`self-host`: `--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 添付ファイルのダウンロードとアップロード | `download`: `--output-dir`；`upload`: `--task` |
 | `config` | `show`、`set <key> <value>` | 現在のプロファイルのローカル設定を表示・編集 | 優先順位: コマンドラインフラグ > 環境変数 > `config.json` > 組み込みデフォルト。空文字列を設定すると値をクリア |
 | `update` | — | CLI を最新バージョンに更新 | |

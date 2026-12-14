@@ -747,6 +747,14 @@ type ChatWakeup struct {
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
+type CliLoginCode struct {
+	CodeHash      string             `json:"code_hash"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	CodeChallenge string             `json:"code_challenge"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type ClientUsageDaily struct {
 	UserID          pgtype.UUID        `json:"user_id"`
 	ClientType      string             `json:"client_type"`
@@ -1587,6 +1595,7 @@ type LarkAppConnection struct {
 	LastUsedAt       pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	AuthVersion      int64              `json:"auth_version"`
 }
 
 type LarkBindingToken struct {

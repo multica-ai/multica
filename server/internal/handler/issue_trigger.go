@@ -215,7 +215,13 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		// The member who performed this assign/promote is the accountable human
 		// for the run (MUL-4302 §4). An agent actor is not a human, so only a
 		// member actor is threaded; otherwise attribution falls back to the chain.
-		task, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+		var task db.AgentTaskQueue
+		var err error
+		if trigger.WorkflowHandoff {
+			task, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+		} else {
+			task, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+		}
 		if err == nil {
 			return issueTaskOutcome(task)
 		}

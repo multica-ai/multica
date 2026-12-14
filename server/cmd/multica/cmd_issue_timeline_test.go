@@ -200,7 +200,7 @@ func TestTimelineDetail(t *testing.T) {
 			want:  "member:abcdefgh → (none)",
 		},
 		{
-			name:  "task_completed carries no from/to and falls back",
+			name:  "activity without from/to falls back to key=value",
 			entry: map[string]any{"type": "activity", "details": map[string]any{"task_id": "t1"}},
 			want:  "task_id=t1",
 		},

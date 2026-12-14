@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
@@ -50,71 +51,98 @@ function renderFields(step: IssueWorkflowStep, onPatch = vi.fn()) {
 afterEach(cleanup);
 
 describe("HandoffFields", () => {
-  it("keeps squads within the agent handoff option", () => {
+  const PICKER = "Choose who to hand to";
+
+  it("picks nobody, an agent, a squad, a member or the project lead from one list", async () => {
     const onPatch = renderFields({ status_key: "in_progress", handler: { type: "none" }, instructions: "" });
 
-    const radios = screen.getAllByRole("radio");
-    expect(radios.map((r) => r.textContent)).toEqual([
-      expect.stringContaining("No handoff"),
-      expect.stringContaining("Hand to an agent"),
-      expect.stringContaining("Hand to a member"),
-    ]);
-    expect(screen.queryByText(/squad/i)).toBeNull();
-    fireEvent.click(screen.getByRole("radio", { name: /Hand to an agent/ }));
-
-    expect(onPatch).toHaveBeenCalledWith({ handler: { type: "agent" } });
-  });
-
-  it("lists agents and squads for an agent handoff", async () => {
-    const onPatch = renderFields({ status_key: "in_progress", handler: { type: "agent" }, instructions: "" });
-
-    fireEvent.click(screen.getByRole("button", { name: "Choose an agent" }));
-    expect(await screen.findByText("Review team")).toBeTruthy();
+    expect(screen.getByRole("button", { name: PICKER }).textContent).toContain("Keep assignee");
+    fireEvent.click(screen.getByRole("button", { name: PICKER }));
+    for (const name of ["Builder", "Review team", "Ada", "Project lead"]) expect(await screen.findByText(name)).toBeTruthy();
     expect(screen.queryByText("Retired team")).toBeNull();
-    fireEvent.click(await screen.findByText("Builder"));
-    expect(screen.queryByText("Ada")).toBeNull();
-    expect(screen.queryByText("Project lead")).toBeNull();
+    fireEvent.click(screen.getByText("Builder"));
 
-    expect(onPatch).toHaveBeenCalledWith({ handler: { type: "agent", id: "agent-1" } });
+    // A step newly handed to an agent routes by its instructions.
+    expect(onPatch).toHaveBeenCalledWith({ handler: { type: "agent", id: "agent-1" }, route_by_instructions: true });
   });
 
-  it("searches and selects a squad from the agent picker", async () => {
-    const onPatch = renderFields({ status_key: "in_progress", handler: { type: "agent" }, instructions: "" });
-    fireEvent.click(screen.getByRole("button", { name: "Choose an agent" }));
+  it("searches across agents, squads and members", async () => {
+    const onPatch = renderFields({ status_key: "in_progress", handler: { type: "none" }, instructions: "" });
+    fireEvent.click(screen.getByRole("button", { name: PICKER }));
     await screen.findByText("Review team");
-    fireEvent.change(screen.getByPlaceholderText("Search agents"), { target: { value: "review" } });
+    fireEvent.change(screen.getByPlaceholderText("Search agents, squads and members"), { target: { value: "review" } });
     expect(screen.queryByText("Builder")).toBeNull();
+    expect(screen.queryByText("Ada")).toBeNull();
     fireEvent.click(screen.getByText("Review team"));
+    expect(onPatch).toHaveBeenCalledWith({ handler: { type: "squad", id: "squad-1" }, route_by_instructions: true });
+  });
+
+  it("keeps how a step routes when it moves to another agent", async () => {
+    const onPatch = renderFields({ status_key: "in_review", handler: { type: "agent", id: "agent-1" }, instructions: "" });
+    fireEvent.click(screen.getByRole("button", { name: PICKER }));
+    fireEvent.click(await screen.findByText("Review team"));
     expect(onPatch).toHaveBeenCalledWith({ handler: { type: "squad", id: "squad-1" } });
   });
 
-  it("reopens a saved squad with the agent controls and stage instructions", () => {
+  it("reopens a saved squad with its instructions and set routes", async () => {
     renderFields({ status_key: "in_review", handler: { type: "squad", id: "squad-1" }, instructions: "Check accessibility." });
-    expect(screen.getByRole("radio", { name: /Hand to an agent/ }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("button", { name: "Choose an agent" }).textContent).toBe("Review team");
-    expect(screen.getByRole("textbox").getAttribute("readonly")).toBeNull();
-    expect(screen.getByDisplayValue("Check accessibility.")).toBeTruthy();
-    expect(screen.getAllByRole("combobox")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: PICKER }).textContent).toContain("Review team");
+    expect(await screen.findByText("Check accessibility.")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Next step" }).textContent).toContain("Set routes");
+    expect(screen.getByRole("combobox", { name: "When done, move to" }).textContent).toContain("Next column (Done)");
+    expect(screen.getByRole("combobox", { name: "If rejected, send back to" })).toBeTruthy();
   });
 
-  it("lists the project lead and members for a member handoff, without instructions", async () => {
-    const onPatch = renderFields({ status_key: "in_review", handler: { type: "member" }, instructions: "" });
-
+  it("shows no instructions or routes for a member handoff", () => {
+    renderFields({ status_key: "in_review", handler: { type: "member", id: "user-1" }, instructions: "" });
+    expect(screen.getByRole("button", { name: PICKER }).textContent).toContain("Ada");
     expect(screen.queryByRole("textbox")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Choose a member" }));
-    expect(await screen.findByText("Project lead")).toBeTruthy();
-    expect(screen.queryByText("Builder")).toBeNull();
-    expect(screen.queryByText("Review team")).toBeNull();
-    fireEvent.click(screen.getByText("Ada"));
-
-    expect(onPatch).toHaveBeenCalledWith({ handler: { type: "member", id: "user-1" } });
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("shows next and back for an agent, next defaulting to the next column", () => {
-    renderFields({ status_key: "in_progress", handler: { type: "agent", id: "agent-1" }, instructions: "" });
+  it("leaves the next status to the agent when the step routes by its instructions", async () => {
+    const onPatch = renderFields({
+      status_key: "in_review",
+      handler: { type: "agent", id: "agent-1" },
+      instructions: "",
+      route_by_instructions: true,
+    });
+    expect(screen.getByText(/The agent decides where the issue goes/)).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "When done, move to" })).toBeNull();
 
-    expect(screen.getAllByRole("combobox").length).toBe(2);
-    expect(screen.getByText(/In Review/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("combobox", { name: "Next step" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Set routes" }));
+    expect(onPatch).toHaveBeenCalledWith({ route_by_instructions: false });
+  });
+
+  it("keeps next and back in the draft when the step switches to routing by instructions", async () => {
+    const onPatch = renderFields({
+      status_key: "in_review",
+      handler: { type: "agent", id: "agent-1" },
+      instructions: "",
+      next_status_key: "done",
+      back_status_key: "in_progress",
+    });
+    await userEvent.click(screen.getByRole("combobox", { name: "Next step" }));
+    await userEvent.click(await screen.findByRole("option", { name: "By instructions" }));
+    expect(onPatch).toHaveBeenCalledWith({ route_by_instructions: true });
+  });
+
+  it("shows referenced steps as their status and marks one the workflow dropped", async () => {
+    renderFields({
+      status_key: "in_review",
+      handler: { type: "agent", id: "agent-1" },
+      instructions: "Send it back to {{status:in_progress}}; UI changes go to {{status:qa}}.",
+      route_by_instructions: true,
+    });
+    const back = await waitFor(() => {
+      const chip = document.querySelector('[data-step-ref="in_progress"]');
+      if (!chip) throw new Error("no chip");
+      return chip;
+    });
+    expect(back.textContent).toBe("In Progress");
+    expect(back.hasAttribute("data-missing")).toBe(false);
+    expect(document.querySelector('[data-step-ref="qa"]')?.hasAttribute("data-missing")).toBe(true);
   });
 });
 
@@ -157,8 +185,7 @@ describe("WorkflowHandoffForm", () => {
   }
 
   async function handToBuilder() {
-    fireEvent.click(screen.getByRole("radio", { name: /Hand to an agent/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Choose an agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose who to hand to" }));
     fireEvent.click(await screen.findByText("Builder"));
   }
 
@@ -207,7 +234,7 @@ describe("WorkflowHandoffForm", () => {
       next_status_key: "done", back_status_key: "todo",
     } : step);
     renderForm(wf);
-    fireEvent.click(screen.getByRole("button", { name: "Choose an agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose who to hand to" }));
     fireEvent.click(await screen.findByText("Review team"));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await vi.waitFor(() => expect(mutateAsync).toHaveBeenCalled());

@@ -26,7 +26,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
-	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -897,15 +896,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 // here as well as at the router (MUL-8154), so a route refactor cannot turn
 // a scoped agent credential into a long-lived session.
 func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
-	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
-		return
-	}
-	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
-		writeError(w, http.StatusForbidden, "workspace-scoped tokens cannot issue session tokens")
-		return
-	}
-	userID, ok := requireUserID(w, r)
+	userID, ok := requireSessionMintingUser(w, r)
 	if !ok {
 		return
 	}

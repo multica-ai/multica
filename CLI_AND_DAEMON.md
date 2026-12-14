@@ -83,6 +83,14 @@ multica login
 
 Opens your browser for OAuth authentication, creates a 90-day personal access token, and auto-configures your workspaces.
 
+### Remote Login (no browser on this machine)
+
+```bash
+multica login --remote
+```
+
+For SSH sessions, containers, and cloud VMs, where the browser cannot reach a localhost callback. The CLI prints a URL; open it in a browser on any device, sign in, approve, and paste the one-time code the page shows back into the terminal. The code is bound to a PKCE challenge from that CLI run, so only that CLI can redeem it; it works once and expires after 5 minutes. `multica setup` accepts `--remote` too.
+
 ### Token Login
 
 ```bash

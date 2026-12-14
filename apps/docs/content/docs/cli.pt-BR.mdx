@@ -71,7 +71,17 @@ multica auth status
 multica daemon status
 ```
 
-Se precisar apenas entrar novamente sem sobrescrever outras configurações, execute `multica login`. Em uma máquina sem navegador, crie primeiro um token de acesso pessoal nas configurações web e informe-o com:
+Se precisar apenas entrar novamente sem sobrescrever outras configurações, execute `multica login`.
+
+Em uma máquina sem navegador, como uma sessão SSH, um contêiner ou uma VM na nuvem, adicione `--remote` (`multica setup` também aceita):
+
+```bash
+multica login --remote
+```
+
+A CLI imprime uma URL. Abra-a em um navegador em qualquer dispositivo, faça login e autorize; a página mostra então um código de uso único. Cole esse código no terminal para concluir. O código funciona uma única vez, expira após 5 minutos e só conclui o login da CLI que imprimiu a URL.
+
+Você também pode criar primeiro um token de acesso pessoal nas configurações web e informá-lo com:
 
 ```bash
 multica login --token
@@ -147,6 +157,8 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 Um `@Nome` isolado no texto do comentário é texto simples. A CLI avisa em stderr sem resolver nomes, alterar o comentário ou fazer o comando falhar. Para mencionar um agente, membro ou squad, use o link canônico com o tipo e o ID do destino, como `[@Nome](mention://agent/<id>)`. Código, links, endereços de e-mail e nomes de pacotes ou caminhos ficam fora desse diagnóstico.
 
+Em uma tarefa delegada por outro agente, `issue comment add` pode retornar `no_agent_route: true`. A CLI também informa na saída de erro que nenhuma menção ou regra de squad acionou um agente. Confira o link da menção e os despertares existentes apenas se alguém precisar assumir a tarefa. O aviso não aparece em respostas diretas a pedidos de pessoas nem em execuções iniciadas por um despertar que o agente criou para si. Versões anteriores do servidor omitem esse campo.
+
 Se `issue comment add` der timeout ou perder a conexão, o comentário já pode ter sido salvo. Dentro de uma execução de agente, repetir o mesmo comando é seguro: a CLI envia uma chave de idempotência derivada da execução, da tarefa, do comentário pai, do conteúdo e dos anexos, e o servidor devolve o comentário salvo em vez de publicar de novo. Fora disso, passe o mesmo `--idempotency-key <key>` em cada tentativa para ter a mesma proteção. Servidores mais antigos ignoram a chave.
 
 Se já existir uma tarefa aberta com o mesmo título (sem distinção entre maiúsculas e minúsculas e ignorando espaços extras) no mesmo projeto e tarefa pai, `issue create` recusa a criação e aponta para essa tarefa. Para criar outra mesmo assim, adicione `--allow-duplicate`. Para marcar uma tarefa como duplicata de outra, execute `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
@@ -188,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### Linha do tempo
 
-`issue get` mostra a tarefa como ela está agora. `issue timeline` lista, em ordem cronológica, as mudanças de status, prioridade, responsável, título e datas e os resultados de execuções intercalados com comentários, respondendo a perguntas como "quando ela foi para `in_review`" ou "há quanto tempo está parada nesse status":
+`issue get` mostra a tarefa como ela está agora. `issue timeline` lista, em ordem cronológica, as mudanças de status, prioridade, responsável, título, datas e relações, eventos de wakeup e intervenções manuais em execuções intercalados com comentários, respondendo a perguntas como "quando ela foi para `in_review`" ou "há quanto tempo está parada nesse status" (use `issue runs` para consultar o histórico e os resultados das execuções):
 
 ```bash
 multica issue timeline MUL-123 --action status_changed
@@ -540,7 +552,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `member list/add/remove` | Listar, adicionar ou remover membros de um projeto privado. Apenas `owner`/`admin` na lista e o gestor de acesso do projeto podem adicionar ou remover; agentes não podem alterar acesso | `add <project-id> <member>...`, `remove <project-id> <member>`; um membro é nome, e-mail ou ID de usuário |
 | | `workflow get/set <project-id>` | Mostrar o fluxo de trabalho efetivo do projeto ou trocá-lo | `set <project-id> <workflow\|default>`: `--map old=new` (repetível), `--dry-run` imprime o plano de migração de status; a troca não reatribui tarefas nem inicia execuções. Apenas administradores e o líder do projeto |
 | `workflow` | `list/get/create/update/delete` | Gerenciar fluxos de trabalho; `get` e outros comandos aceitam ID, prefixo de ID, nome exato ou `default`. Status declarados por um fluxo de trabalho são entradas do catálogo do espaço de trabalho, editadas com `issue-status` | `create` / `update`: `--name`, `--description`, `--steps-file` (array JSON de etapas; substitui todas as etapas); `update`: `--map old=new` (repetível), `--dry-run`. Edições e exclusões limitam-se ao criador do fluxo e administradores do espaço de trabalho; um fluxo ainda em uso por um projeto não pode ser excluído |
-| | `handoff set <workflow> <status-key>` | Definir o responsável, instruções e status seguinte/anterior de uma etapa; campos não alterados são mantidos | `--handler` (`none`, `project_lead`, `creator`, ou nome/UUID de membro, agente ou squad), `--instructions` / `--instructions-file`, `--next`, `--back`, `--copy-for-project` |
+| | `handoff set <workflow> <status-key>` | Definir o responsável, instruções e status seguinte/anterior de uma etapa; campos não alterados são mantidos | `--handler` (`none`, `project_lead`, `creator`, ou nome/UUID de membro, agente ou squad), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions` (o agente escolhe o próximo status pelas instruções; limpa next/back), `--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | Gerenciar o catálogo de status do espaço de trabalho — os status dos quais todo fluxo de trabalho escolhe. Para mudar o status atual de uma tarefa, use `issue status` | `create`: `--name`, `--category`, `--color`, `--key`, `--icon`; `update`: `--name`, `--description`, `--color`, `--icon` (vazio restaura o padrão da categoria), `--position`; `list`: `--include-archived`. Alterações exigem `owner`/`admin` do espaço de trabalho |
 | `label` | `list/get/create/update/delete` | Gerenciar etiquetas do espaço de trabalho | `list`: `--resource-type` (`issue` ou `skill`), `--full-id`; `create`: `--name`, `--color`, `--resource-type` (`issue` ou `skill`), `--description` |
 | `property` | `list/get/create/update/archive/unarchive` | Gerenciar propriedades personalizadas do espaço de trabalho | `create`: `--name`, `--type` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox`, `url`, `actor`, `multi_actor`, `multi_text`, `multi_url`), `--option` (repetível, apenas tipos select); `list`: `--include-archived`; o tipo não pode ser alterado após a criação |
@@ -584,8 +596,8 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `unread <id>...` | Marcar notificações como não lidas | |
 | | `archive [<id>...]` | Arquivar notificações (toda a tarefa para cada uma) ou em massa | `--all`, `--read`, `--completed` (cada um exige `--yes`) |
 | | `unarchive <id>...` | Restaurar notificações arquivadas | |
-| | `snooze <id>...` | Tirar a tarefa de cada notificação da caixa de entrada até um horário | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`) |
-| | `unsnooze <id>...` | Trazer tarefas adiadas de volta agora | |
+| | `snooze [<id>...]` | Adiar a tarefa de cada notificação ou qualquer tarefa visível com `--issue` até um horário | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `unsnooze [<id>...]` | Trazer tarefas adiadas de volta agora, ou cancelar lembretes avulsos com `--discard` | `--issue`, `--discard` |
 
 ### Runtime
 
@@ -609,8 +621,8 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Verificar status de autenticação; `logout` remove apenas o token salvo localmente e não o revoga no servidor | |
 | `user` | `profile get/update` | Ver ou atualizar o perfil do usuário atual | |
-| `login` | — | Fazer login pelo navegador e configurar todos os espaços de trabalho automaticamente | `--token` (solicita interativamente no terminal quando passado sem valor) |
-| `setup` | `cloud` (padrão), `self-host` | Salvar o endereço do servidor, concluir login e iniciar o daemon | `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | Fazer login pelo navegador e configurar todos os espaços de trabalho automaticamente | `--token` (solicita interativamente no terminal quando passado sem valor); `--remote` (fazer login colando um código obtido no navegador de outro dispositivo) |
+| `setup` | `cloud` (padrão), `self-host` | Salvar o endereço do servidor, concluir login e iniciar o daemon | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Baixar ou enviar anexos | `download`: `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | Ver ou editar a configuração local do perfil atual | Precedência: flags de linha de comando > variáveis de ambiente > `config.json` > padrões internos; defina string vazia para limpar um valor |
 | `update` | — | Atualizar a CLI para a versão mais recente | |
