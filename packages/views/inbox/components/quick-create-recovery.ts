@@ -24,9 +24,13 @@ function promptOf(details: InboxDetails): string {
  * Loads the original request's attachments so the recovery dialog can start
  * with them in its isolated draft. An attachment that can no longer be read
  * (deleted, or no longer visible) is skipped rather than blocking recovery.
+ * A transient failure must not open a draft that silently omits an upload.
  */
 async function loadRecoveryAttachments(ids: string[]): Promise<DraftUpload[]> {
-  const loaded = await Promise.all(ids.map((id) => api.getAttachment(id).catch(() => null)));
+  const loaded = await Promise.all(ids.map((id) => api.getAttachment(id).catch((error: unknown) => {
+    if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return null;
+    throw error;
+  })));
   return loaded
     .filter((a): a is NonNullable<typeof a> => !!a && !!a.id)
     .map(attachmentToDraftUpload);
@@ -86,6 +90,7 @@ let latestRecovery = 0;
 function recover(
   item: InboxItem,
   open: (details: InboxDetails, extras: RecoveryExtras) => void,
+  onError: () => void,
 ): void {
   const details = detailsOf(item);
   const run = ++latestRecovery;
@@ -97,12 +102,15 @@ function recover(
   void loadRecoveryExtras(details).then((extras) => {
     if (run !== latestRecovery || getCurrentWsId() !== item.workspace_id) return;
     open(details, extras);
+  }).catch(() => {
+    if (run !== latestRecovery || getCurrentWsId() !== item.workspace_id) return;
+    onError();
   });
 }
 
 /** "Submit again": reopen the agent create dialog with the original request. */
-export function resubmitQuickCreate(item: InboxItem): void {
-  recover(item, openResubmit);
+export function resubmitQuickCreate(item: InboxItem, onError: () => void): void {
+  recover(item, openResubmit, onError);
 }
 
 function openResubmit(details: InboxDetails, extras: RecoveryExtras): void {
@@ -122,8 +130,8 @@ function openResubmit(details: InboxDetails, extras: RecoveryExtras): void {
  * with the original request, so it neither overwrites an unsent draft nor
  * inherits fields from one (#12639).
  */
-export function openQuickCreateFullForm(item: InboxItem): void {
-  recover(item, openFullForm);
+export function openQuickCreateFullForm(item: InboxItem, onError: () => void): void {
+  recover(item, openFullForm, onError);
 }
 
 function openFullForm(details: InboxDetails, extras: RecoveryExtras): void {
