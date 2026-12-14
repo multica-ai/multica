@@ -572,11 +572,21 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
-	// Lock order: status catalog, then the squad row, then the rows the
-	// transfers touch. Workflow edits hold the catalog exclusively while they
-	// rewrite a workflow and then migrate its issues; taking the shared side
-	// before any issue row keeps this archive from holding an issue that edit
-	// waits on while it waits on the workflow row.
+	// Lock order: workspace, status catalog, squad row, then the rows the
+	// transfers touch. Workspace delete holds the workspace FOR UPDATE, locks
+	// its issues, and only later deletes squads; FOR KEY SHARE here waits for
+	// it to finish before this archive holds the squad. Workflow edits hold the
+	// catalog exclusively while they rewrite a workflow and then migrate its
+	// issues; taking the shared side before any issue row keeps this archive
+	// from holding an issue that edit waits on while it waits on the workflow.
+	if _, err := qtx.LockWorkspaceForChatSessionCreate(r.Context(), squad.WorkspaceID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "workspace not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
 	if err := qtx.LockIssueStatusCatalogShared(r.Context(), squad.WorkspaceID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete squad")
 		return
