@@ -399,42 +399,53 @@ func loadClaudePluginMcpServerConfigs(configDir string) map[string]any {
 }
 
 // readClaudePluginMcpServers returns a plugin's MCP servers the way Claude
-// Code sees them: plugin.json's inline mcpServers object first, then the
-// files it names and the default .mcp.json, each entry resolved against the
-// plugin's install folder. The task config is handed to Claude with
-// --strict-mcp-config and the agent runs in its own workdir, so an entry
-// copied verbatim would start a plugin-relative command (./bin/server,
-// ${CLAUDE_PLUGIN_ROOT}/bin/server) from the wrong folder.
+// Code merges them: the default .mcp.json at the plugin root first, then each
+// source plugin.json's mcpServers declares, in order (a file path, an inline
+// map, or an array mixing both). A later definition of a name replaces the
+// earlier one as a whole. ${CLAUDE_PLUGIN_ROOT} is expanded in every entry,
+// since the task config is handed to Claude with --strict-mcp-config and
+// Claude no longer knows which plugin an entry came from. Nothing else is
+// rewritten: relative paths keep resolving against the agent's workdir, as
+// they do under Claude Code.
 func readClaudePluginMcpServers(installPath string) map[string]any {
 	out := map[string]any{}
 	add := func(servers map[string]any) {
 		for name, entry := range servers {
-			if _, exists := out[name]; !exists {
-				out[name] = resolveClaudePluginMcpEntry(installPath, entry)
+			out[name] = expandClaudePluginRoot(installPath, entry)
+		}
+	}
+	addFile := func(path string) {
+		for _, resolved := range claudePluginComponentPaths(installPath, nil, path) {
+			raw, err := os.ReadFile(resolved)
+			if err != nil {
+				continue
+			}
+			var cfg map[string]any
+			if json.Unmarshal(raw, &cfg) != nil {
+				continue
+			}
+			if servers, ok := nestedRuntimeMcpMap(cfg, "mcpServers"); ok {
+				add(servers)
 			}
 		}
 	}
+
+	addFile(".mcp.json")
 	manifest, _ := readClaudePluginManifest(installPath)
-	var inline map[string]any
-	if json.Unmarshal(manifest.MCPServers, &inline) == nil {
-		add(inline)
+	var declared any
+	if len(manifest.MCPServers) == 0 || json.Unmarshal(manifest.MCPServers, &declared) != nil {
+		return out
 	}
-	paths := claudePluginComponentPaths(
-		installPath,
-		manifest.MCPServers,
-		filepath.Join(installPath, ".mcp.json"),
-	)
-	for _, path := range paths {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var cfg map[string]any
-		if json.Unmarshal(raw, &cfg) != nil {
-			continue
-		}
-		if servers, ok := nestedRuntimeMcpMap(cfg, "mcpServers"); ok {
-			add(servers)
+	sources, isList := declared.([]any)
+	if !isList {
+		sources = []any{declared}
+	}
+	for _, source := range sources {
+		switch v := source.(type) {
+		case string:
+			addFile(v)
+		case map[string]any:
+			add(v)
 		}
 	}
 	return out
@@ -442,41 +453,8 @@ func readClaudePluginMcpServers(installPath string) map[string]any {
 
 const claudePluginRootVar = "${CLAUDE_PLUGIN_ROOT}"
 
-// resolveClaudePluginMcpEntry expands ${CLAUDE_PLUGIN_ROOT} in a stdio entry
-// and anchors its relative paths at the plugin folder: a relative cwd, and a
-// command or argument written as an explicit relative path (./x, ../x),
-// which resolves against cwd when the entry sets one.
-func resolveClaudePluginMcpEntry(installPath string, value any) any {
-	entry, ok := value.(map[string]any)
-	if !ok {
-		return value
-	}
-	resolved := make(map[string]any, len(entry))
-	for key, v := range entry {
-		resolved[key] = expandClaudePluginRoot(installPath, v)
-	}
-	base := installPath
-	if cwd, ok := resolved["cwd"].(string); ok && strings.TrimSpace(cwd) != "" {
-		if !filepath.IsAbs(cwd) {
-			cwd = filepath.Join(installPath, filepath.FromSlash(cwd))
-		}
-		base = filepath.Clean(cwd)
-		resolved["cwd"] = base
-	}
-	if _, isStdio := resolved["command"].(string); !isStdio {
-		return resolved
-	}
-	resolved["command"] = anchorExplicitRelativePath(base, resolved["command"].(string))
-	if args, ok := resolved["args"].([]any); ok {
-		for i, arg := range args {
-			if s, ok := arg.(string); ok {
-				args[i] = anchorExplicitRelativePath(base, s)
-			}
-		}
-	}
-	return resolved
-}
-
+// expandClaudePluginRoot substitutes ${CLAUDE_PLUGIN_ROOT} with the plugin's
+// install folder in every string of an entry, returning a copy.
 func expandClaudePluginRoot(installPath string, value any) any {
 	switch v := value.(type) {
 	case string:
@@ -496,13 +474,6 @@ func expandClaudePluginRoot(installPath string, value any) any {
 	default:
 		return value
 	}
-}
-
-func anchorExplicitRelativePath(base, value string) string {
-	if strings.HasPrefix(value, "./") || strings.HasPrefix(value, "../") {
-		return filepath.Clean(filepath.Join(base, filepath.FromSlash(value)))
-	}
-	return value
 }
 
 func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpServerSummary, bool, error) {
