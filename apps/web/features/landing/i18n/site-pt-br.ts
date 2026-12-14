@@ -44,6 +44,12 @@ export const ptBrSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> 
       ogDescription:
         "Você pode hospedar o Multica gratuitamente na infraestrutura da sua organização para uso interno. Para oferecê-lo a terceiros como serviço hospedado, é necessário ter uma licença comercial.",
     },
+    pricing: {
+      title: "Preços",
+      description: "Plano Free para equipes pequenas, Pro e Business por membro e Enterprise para segurança e hospedagem própria. Todos os planos incluem agentes ilimitados.",
+      ogTitle: "Preços — Multica",
+      ogDescription: "Pague pela sua equipe. Execute quantos agentes quiser.",
+    },
     privacy: {
       title: "Política de privacidade",
       description: "Como o Multica coleta, usa e protege informações pessoais em multica.ai e no Multica Cloud.",

@@ -48,7 +48,7 @@ describe("createLandingDict", () => {
     const en = createLandingDict("en");
     const marks = (t: ReturnType<typeof createLandingDict>) =>
       t.pricing.compare.groups.map((group) => group.rows.map((row) => row.cells.map((cell) => typeof cell === "boolean" ? cell : "value")));
-    for (const locale of ["zh-Hans", "ja", "ko"] as const) {
+    for (const locale of ["zh-Hans", "ja", "ko", "pt-BR"] as const) {
       const t = createLandingDict(locale);
       expect(shape(t.pricing)).toEqual(shape(en.pricing));
       expect(marks(t)).toEqual(marks(en));

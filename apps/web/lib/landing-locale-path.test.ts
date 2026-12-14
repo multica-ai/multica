@@ -34,7 +34,7 @@ describe("landing locale paths", () => {
     });
   });
 
-  it.each(["/", "/about", "/changelog", "/contact-sales", "/download", "/licensing", "/privacy", "/terms"])(
+  it.each(["/", "/about", "/changelog", "/contact-sales", "/download", "/licensing", "/pricing", "/privacy", "/terms"])(
     "serves %s in Brazilian Portuguese",
     (path) => {
       const localized = path === "/" ? "/pt-br" : `/pt-br${path}`;

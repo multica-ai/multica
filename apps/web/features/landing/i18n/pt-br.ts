@@ -1,10 +1,12 @@
 import { githubUrl, discordUrl } from "../components/shared";
 import type { LandingDict } from "./types";
 import { ptBrSiteCopy } from "./site-pt-br";
+import { ptBrPricingCopy } from "./pricing-pt-br";
 
 export function createPtBrDict(): LandingDict {
   return {
   ...ptBrSiteCopy,
+  pricing: ptBrPricingCopy,
   faq: {
     label: "Perguntas frequentes",
     headline: "Perguntas e respostas.",

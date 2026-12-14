@@ -58,7 +58,7 @@ export const LANDING_ROUTES: ReadonlySet<string> = new Set([
   "usecases",
 ]);
 
-/** Portuguese copy covers the published marketing pages. */
+/** Marketing paths with Brazilian Portuguese copy. */
 const PT_BR_PATHS: ReadonlySet<string> = new Set([
   "/",
   "/about",
@@ -66,6 +66,7 @@ const PT_BR_PATHS: ReadonlySet<string> = new Set([
   "/contact-sales",
   "/download",
   "/licensing",
+  "/pricing",
   "/privacy",
   "/terms",
 ]);
