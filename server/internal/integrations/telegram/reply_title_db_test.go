@@ -141,23 +141,32 @@ func (w replyTitleWorld) botText(id int64) *Message {
 	return &Message{MessageID: id, From: w.bot, Chat: w.chat, Text: "First do A. Then do B."}
 }
 
-func (w replyTitleWorld) waitForTitle(t *testing.T, want string) {
+func (w replyTitleWorld) title(t *testing.T) string {
 	t.Helper()
-	// The file's title lands after the media binds; go test -timeout bounds a
-	// hang rather than a wall-clock deadline here.
 	var title string
-	var err error
+	if err := testPool.QueryRow(t.Context(),
+		`SELECT title FROM chat_session WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1`, w.wsID).Scan(&title); err != nil {
+		t.Fatalf("load chat title: %v", err)
+	}
+	return title
+}
+
+// waitForAttachment waits for the file to be bound to its message. The bind
+// runs after Handle returns and initializes the file title in the same
+// transaction, so the title is final once the attachment is visible. go test
+// -timeout bounds a hang rather than a wall-clock deadline here.
+func (w replyTitleWorld) waitForAttachment(t *testing.T) {
+	t.Helper()
 	for {
-		err = testPool.QueryRow(t.Context(),
-			`SELECT title FROM chat_session WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1`, w.wsID).Scan(&title)
-		if err == nil && title == want {
+		var n int
+		if err := testPool.QueryRow(t.Context(),
+			`SELECT count(*) FROM attachment WHERE workspace_id = $1 AND chat_message_id IS NOT NULL`, w.wsID).Scan(&n); err != nil {
+			t.Fatalf("count attachments: %v", err)
+		}
+		if n > 0 {
 			return
 		}
-		select {
-		case <-t.Context().Done():
-			t.Fatalf("chat title = %q (err %v), want %q", title, err, want)
-		case <-time.After(20 * time.Millisecond):
-		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -166,7 +175,9 @@ func (w replyTitleWorld) waitForTitle(t *testing.T, want string) {
 func TestBareNewReplyNamesTheChatAfterTheQuote(t *testing.T) {
 	w := newReplyTitleWorld(t)
 	w.handle(t, &Message{MessageID: 10, Text: "/new", ReplyToMessage: w.botText(3)})
-	w.waitForTitle(t, "First do A. Then do B.")
+	if got := w.title(t); got != "First do A. Then do B." {
+		t.Fatalf("chat title = %q, want the replied-to message", got)
+	}
 }
 
 // After a bare /new, a captionless photo sent in reply to the bot's text names
@@ -178,7 +189,10 @@ func TestCaptionlessPhotoReplyNamesTheChatAfterTheFile(t *testing.T) {
 		MessageID: 11, ReplyToMessage: w.botText(3),
 		Photo: []PhotoSize{{FileID: "shot", FileUniqueID: "u-shot"}},
 	})
-	w.waitForTitle(t, "report.png")
+	w.waitForAttachment(t)
+	if got := w.title(t); got != "report.png" {
+		t.Fatalf("chat title = %q, want the file name", got)
+	}
 }
 
 // A sender name containing ">" does not end the quote's tag early.
@@ -186,5 +200,7 @@ func TestBareNewReplyToABotNamedWithAngleBracket(t *testing.T) {
 	w := newReplyTitleWorld(t)
 	w.bot.FirstName = "Dev > Ops"
 	w.handle(t, &Message{MessageID: 10, Text: "/new", ReplyToMessage: w.botText(3)})
-	w.waitForTitle(t, "First do A. Then do B.")
+	if got := w.title(t); got != "First do A. Then do B." {
+		t.Fatalf("chat title = %q, want the replied-to message", got)
+	}
 }
