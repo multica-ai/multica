@@ -108,10 +108,25 @@ func inboundFromUpdate(u Update, botID int64, botUsername string) (channel.Inbou
 	return inboundFromUpdateWithContext(u, botID, botUsername, nil)
 }
 
-// inboundFromUpdateWithContext normalizes one Telegram update. ok=false means
-// the update must not reach the core: bot/self messages, channel posts, edits
-// (excluded via allowed_updates already), or unsupported media (the caller
-// decides whether to send an "unsupported" notice for p2p).
+// inboundFromUpdateWithContext normalizes one Telegram update. See
+// inboundFromUpdates.
+func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, recent recentContextSource) (channel.InboundMessage, bool) {
+	return inboundFromUpdates([]Update{u}, botID, botUsername, recent, false)
+}
+
+// inboundFromUpdates normalizes one Telegram message, or the items of one
+// album (see album.go), into one InboundMessage. ok=false means it must not
+// reach the core: bot/self messages, channel posts, edits (excluded via
+// allowed_updates already), or unsupported media (the caller decides whether
+// to send an "unsupported" notice for p2p).
+//
+// An album is read from the item that speaks for it (albumLead): its text is
+// the instruction and the command. A reply on another item of the album is
+// read as the album's reply (albumReply). Every
+// item's file is the sender's own, each marker on its own line above that
+// instruction, with the caption of any other item under its marker.
+// followUp marks the late items of an album that already addressed the bot:
+// they address it too, without another <recent_context> block.
 //
 // Group addressing policy mirrors Slack v1: a group message is addressed to
 // the bot only when it carries an explicit @bot mention or directly replies to
@@ -129,31 +144,34 @@ func inboundFromUpdate(u Update, botID int64, botUsername string) (channel.Inbou
 // recent → quoted → own.
 // Ambient context is not "selected" context: HasSelectedContext stays tied
 // to the explicitly quoted reply.
-func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, recent recentContextSource) (channel.InboundMessage, bool) {
+func inboundFromUpdates(items []Update, botID int64, botUsername string, recent recentContextSource, followUp bool) (channel.InboundMessage, bool) {
+	if len(items) == 0 {
+		return channel.InboundMessage{}, false
+	}
+	u := items[albumLead(items, botUsername)]
 	m := u.Message
 	if m == nil || m.From == nil || m.From.IsBot || m.From.ID == botID {
 		return channel.InboundMessage{}, false
+	}
+	if r := albumReply(items); r != nil && r != m && albumReply([]Update{u}) == nil {
+		// The caption and the reply sit on different items of the album.
+		withReply := *m
+		withReply.ReplyToMessage, withReply.ExternalReply, withReply.Quote = r.ReplyToMessage, r.ExternalReply, r.Quote
+		u.Message = &withReply
+		m = u.Message
 	}
 	chatType, ok := telegramChatType(m.Chat.Type)
 	if !ok {
 		return channel.InboundMessage{}, false
 	}
-	// In a forum topic Telegram sets reply_to_message on every message to the
-	// one that opened the topic, whether or not the sender replied to anything.
-	// That is not a reply: it neither addresses the bot nor quotes anything.
-	if r := m.ReplyToMessage; r != nil && m.IsTopicMessage && r.MessageID == m.MessageThreadID {
-		plain := *m
-		plain.ReplyToMessage = nil
-		m = &plain
-	}
+	m = withoutTopicOpener(m)
 
 	text := messageText(m)
 	msgType := classifyMessage(m)
-	media := mediaFromMessage(m)
 
 	mentioned := mentionsBot(m, botUsername)
-	repliedToBot := m.ReplyToMessage != nil && m.ReplyToMessage.From != nil && m.ReplyToMessage.From.ID == botID
-	addressed := chatType == channel.ChatTypeP2P || mentioned || repliedToBot
+	repliedToBot := repliesToBot(m, botID)
+	addressed := chatType == channel.ChatTypeP2P || mentioned || repliedToBot || followUp
 
 	cleaned := normalizeText(text, botUsername)
 	if m.Text == "" && m.Caption == "" && m.RichMessage.text != "" {
@@ -166,42 +184,57 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	commandText := cleaned
 	forceFresh := false
 	startChat := false
+	bareControl := false
 	if control, ok := engine.ParseControlCommand(cleaned); ok {
 		cleaned = control.Body
+		bareControl = cleaned == ""
 		forceFresh = control.Kind == engine.ControlCommandFreshSession
 		startChat = control.Kind == engine.ControlCommandNewChat
 	}
-	agentText := cleaned
-	own := ""
-	if media != nil {
-		// The placeholder leads the sender's own text, so a caption reads as
-		// the caption of the file above it once the resolver swaps the marker
-		// for the attachment link. Quoted and recent context still go in front.
-		own = leadWithPlaceholder(media.Placeholder, cleaned)
-		agentText = own
+	// The files' markers lead the sender's own text, so a caption reads as the
+	// caption of the files above it once the resolver swaps each marker for
+	// its attachment link. Quoted and recent context still go in front.
+	itemText := func(item *Message) string {
+		if chatType == channel.ChatTypeP2P {
+			return messageText(item)
+		}
+		return normalizeText(messageText(item), botUsername)
+	}
+	own, media, mediaAt := filesAbove(items, m, cleaned, itemText)
+	agentText := own
+	if len(media) > 0 {
+		bareControl = false
+		// A file without a caption is still the sender's own message. Left
+		// empty, Router would fall back to the enriched text and name the Chat
+		// after the quote ahead of the file instead of the file itself.
+		if commandText == "" {
+			commandText = own
+		}
 	}
 	// Forwarded text is content the sender selected, not typed. CommandText
 	// leads with a label so a command inside it is never run as theirs.
 	forwarded := m.ForwardOrigin != nil
 	if forwarded {
-		body := text
-		if media != nil {
-			body = leadWithPlaceholder(media.Placeholder, text)
-		}
+		body, _, bodyMediaAt := filesAbove(items, m, text, messageText)
 		commandText = "Forwarded message: " + body
-		forceFresh, startChat = false, false
-		own = "<forwarded_message>\n" + body + "\n</forwarded_message>"
+		forceFresh, startChat, bareControl = false, false, false
+		const open = "<forwarded_message>\n"
+		own = open + body + "\n</forwarded_message>"
 		agentText = own
+		for i := range bodyMediaAt {
+			mediaAt[i] = len(open) + bodyMediaAt[i]
+		}
 	}
-	// A quoted file is selected context in every chat and whoever sent it, as
-	// long as the reply addresses the bot at all: which of several files a
-	// reply means can only be read off the quote, and the file is one getFile
-	// away. A quoted text is selected context only for a group member who
-	// replied and mentioned the bot: in a private chat the earlier text is
-	// already part of the one continuous session, and the bot's own text is
-	// its own reply. Two things are in no session and always selected context:
-	// a message from another chat or topic, and the passage the sender picked
-	// out of the message they reply to.
+	// The message a reply answers is selected context in every chat and whoever
+	// sent it, as long as the reply addresses the bot at all. The bot's own
+	// answers and earlier private messages are no exception: the agent cannot
+	// tell which of them "this" means, and after /new or /clear it no longer
+	// has them. Only a bare /new or /clear in reply to the bot's text in a
+	// group leaves it out: there replying to the bot is how a member addresses
+	// it, and the command alone must not start a run; a passage picked out of
+	// that text is still the sender's selection and starts one. A private chat
+	// needs no reply to address the bot, so a reply there always selects the
+	// message.
 	quoted, quotedChatID := m.ReplyToMessage, m.Chat.ID
 	external := m.ExternalReply != nil && addressed
 	if external {
@@ -212,8 +245,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	if quoted != nil && addressed {
 		quotedMedia = mediaFromMessage(quoted)
 	}
-	quotedHuman := m.ReplyToMessage != nil && m.ReplyToMessage.From != nil && !m.ReplyToMessage.From.IsBot
-	quotesMessage := external || (chatType == channel.ChatTypeGroup && mentioned && quotedHuman) || quotedMedia != nil
+	quotesMessage := quoted != nil && addressed && (external || quotedMedia != nil || !(bareControl && chatType == channel.ChatTypeGroup && repliedToBot))
 	quotesPart := !external && addressed && m.Quote != nil && m.Quote.IsManual && strings.TrimSpace(m.Quote.Text) != ""
 	hasSelectedContext := quotesMessage || quotesPart
 	if quotesPart {
@@ -224,8 +256,8 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		agentText = enrichWithQuotedMessage(agentText, quotedChatID, quoted, quotedMedia)
 		fromQuote = agentText
 	}
-	bareFresh := forceFresh && cleaned == "" && media == nil && !hasSelectedContext
-	if recent != nil && chatType == channel.ChatTypeGroup && addressed && !startChat && !bareFresh {
+	bareFresh := forceFresh && cleaned == "" && len(media) == 0 && !hasSelectedContext
+	if recent != nil && chatType == channel.ChatTypeGroup && addressed && !followUp && !startChat && !bareFresh {
 		// The original message, so the window still leaves out the topic's
 		// opening message.
 		agentText = enrichWithRecentContext(agentText, u.Message, recent)
@@ -234,10 +266,11 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	// enrichers only ever prepend, so each segment is a suffix of the final
 	// text: the sender's own segment last, the quoted block ahead of it. Count
 	// every occurrence before a marker — user-typed literals included — so a
-	// member who wrote "[Image]" in the window does not receive the file.
-	// Same rule as DingTalk's quoted block.
-	if media != nil {
-		media.PlaceholderIndex = strings.Count(agentText[:len(agentText)-len(own)], media.Placeholder)
+	// member who wrote "[Image]" in the window or a caption does not receive
+	// the file. Same rule as DingTalk's quoted block.
+	ownStart := len(agentText) - len(own)
+	for i := range media {
+		media[i].PlaceholderIndex = strings.Count(agentText[:ownStart+mediaAt[i]], media[i].Placeholder)
 	}
 	if quotedMedia != nil {
 		// The quoted file's marker opens the block body, right after the
@@ -258,9 +291,7 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 	if quotedMedia != nil {
 		files = append(files, *quotedMedia)
 	}
-	if media != nil {
-		files = append(files, *media)
-	}
+	files = append(files, media...)
 	raw, _ := json.Marshal(telegramRawEvent{
 		BotID:      strconv.FormatInt(botID, 10),
 		EventType:  "message",
@@ -300,6 +331,67 @@ func inboundFromUpdateWithContext(u Update, botID int64, botUsername string, rec
 		},
 		Raw: raw,
 	}, true
+}
+
+// filesAbove lays out the files of a message, or of every item of an album,
+// above lead's text: each file's marker on its own line in item order, an
+// item other than lead followed by its own caption (itemText). It returns the
+// body, the files, and where each file's marker starts in the body.
+func filesAbove(items []Update, lead *Message, leadText string, itemText func(*Message) string) (string, []inboundMedia, []int) {
+	var (
+		body  strings.Builder
+		media []inboundMedia
+		at    []int
+	)
+	for _, item := range items {
+		m := item.Message
+		if m == nil {
+			continue
+		}
+		if m.MessageID == lead.MessageID {
+			m = lead
+		}
+		file := mediaFromMessage(m)
+		if file == nil {
+			continue
+		}
+		if body.Len() > 0 {
+			body.WriteByte('\n')
+		}
+		at = append(at, body.Len())
+		media = append(media, *file)
+		if m == lead {
+			body.WriteString(file.Placeholder)
+		} else {
+			body.WriteString(leadWithPlaceholder(file.Placeholder, itemText(m)))
+		}
+	}
+	if body.Len() == 0 {
+		return leadText, nil, nil
+	}
+	if strings.TrimSpace(leadText) != "" {
+		body.WriteString("\n" + leadText)
+	}
+	return body.String(), media, at
+}
+
+// withoutTopicOpener drops the reply Telegram sets on every message in a
+// forum topic, to the message that opened the topic, whether or not the
+// sender replied to anything. That is not a reply: it neither addresses the
+// bot nor quotes anything.
+func withoutTopicOpener(m *Message) *Message {
+	if r := m.ReplyToMessage; r != nil && m.IsTopicMessage && r.MessageID == m.MessageThreadID {
+		plain := *m
+		plain.ReplyToMessage = nil
+		return &plain
+	}
+	return m
+}
+
+// repliesToBot reports whether m replies to one of the bot's messages.
+func repliesToBot(m *Message, botID int64) bool {
+	r := withoutTopicOpener(m).ReplyToMessage
+	return r != nil && r.From != nil && r.From.ID == botID
 }
 
 // messageKey builds the per-installation-unique message id "chat:message".

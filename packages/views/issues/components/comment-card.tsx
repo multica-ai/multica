@@ -50,7 +50,7 @@ import { SteerBadge, SteerReceipts } from "./steer-receipts";
 import type { AgentTask, TimelineEntry, Attachment } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
-import { commentSupplementReceipts, isSupplementInFlight, matchesThreadLaneTask } from "@multica/core/issues/run-steering";
+import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
 import { useConfigStore } from "@multica/core/config";
 import {
   orderStandaloneAttachments,
@@ -391,7 +391,6 @@ function useEditAttachmentState(
   issueId: string,
   entry: TimelineEntry,
   onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>,
-  taskFilter?: (task: AgentTask) => boolean,
 ) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
@@ -426,7 +425,6 @@ function useEditAttachmentState(
     agents: triggerPreview.agents,
     allowSteer: false,
     steerByDefault: NEVER_STEER,
-    taskFilter,
     resetKey: `${issueId}:${entry.id}:${entry.parent_id ?? ""}`,
   });
 
@@ -890,7 +888,6 @@ function CommentRow({
   onDiscardPendingComment,
   hasDraftAnnotations = false,
   exemptFromAutoFold = false,
-  taskFilter,
 }: {
   runHeader?: ReactNode;
   runMetadata?: ReactNode;
@@ -921,8 +918,6 @@ function CommentRow({
   hasDraftAnnotations?: boolean;
   /** True when this comment is exempt from automatic folding (latest, deep-link, pinned). */
   exemptFromAutoFold?: boolean;
-  /** Scopes edit recipient preview to this thread's execution lane. */
-  taskFilter?: (task: AgentTask) => boolean;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -935,7 +930,7 @@ function CommentRow({
   const collapseBody = useCommentBodyFoldStore((s) => s.collapse);
   const rowElRef = useRef<HTMLDivElement | null>(null);
 
-  const edit = useEditAttachmentState(issueId, entry, onEdit, taskFilter);
+  const edit = useEditAttachmentState(issueId, entry, onEdit);
   const showHeaderCollapse =
     autoFoldEnabled &&
     !edit.editing &&
@@ -1407,17 +1402,11 @@ function CommentCardImpl({
   const isReplyTargetMissing = (id: string) => id !== entry.id
     && !replies.some((r) => r.id === id && !isDeletedComment(r));
   const replyTargetMissing = !!replyTarget && isReplyTargetMissing(replyTargetId);
-  // A reply here belongs to this thread's execution lane (MUL-11008): match
-  // projected thread runs first (so wakeup runs, whose comment_thread_id holds
-  // wakeup_id, keep steer/restart controls) and fall back to comment_thread_id
-  // matching for non-wakeup runs.
-  const matchesThreadTask = useCallback(
-    (task: AgentTask) => matchesThreadLaneTask(task, entry.id, runs.map((run) => run.task.id)),
-    [entry.id, runs],
-  );
+  // A reply here goes into the running turn of a run that belongs to this
+  // thread by default; another thread's turn is only reached by choice.
   const steerThreadRunByDefault = useCallback(
-    (task: AgentTask) => matchesThreadTask(task),
-    [matchesThreadTask],
+    (task: AgentTask) => runs.some((run) => run.task.id === task.id),
+    [runs],
   );
   const threadDraftKey = `reply:${issueId}:${entry.id}` as const;
   const threadAnnotations = useCommentDraftStore((s) => s.getAnnotations(threadDraftKey));
@@ -1462,7 +1451,7 @@ function CommentCardImpl({
     return () => { anim?.cancel(); };
   }, [open]);
 
-  const edit = useEditAttachmentState(issueId, entry, onEdit, matchesThreadTask);
+  const edit = useEditAttachmentState(issueId, entry, onEdit);
 
   const isPendingEntry = entry.optimistic_status === "pending";
   const isFailedEntry = entry.optimistic_status === "failed";
@@ -1590,7 +1579,6 @@ function CommentCardImpl({
             onDiscardPendingComment={onDiscardPendingComment}
             hasDraftAnnotations={threadAnnotations.some((a) => a.sourceCommentId === reply.id)}
             exemptFromAutoFold={isExemptFromAutoFold(reply)}
-            taskFilter={matchesThreadTask}
           />
         </div>
       )}
@@ -2068,7 +2056,6 @@ function CommentCardImpl({
                   draftKey={threadDraftKey}
                   onEditAnnotation={(id) => annotation.editAnnotation(id, true)}
                   steerByDefault={steerThreadRunByDefault}
-                  taskFilter={matchesThreadTask}
                   onSubmit={(content, attachmentIds, suppressAgentIds, steerTaskIds, attachments) => {
                     // The popup can save the first annotation and submit in the same event.
                     const targetId = useCommentDraftStore.getState().drafts[threadDraftKey]?.replyTarget?.commentId ?? entry.id;

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	composiointeg "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -61,6 +62,11 @@ const (
 // ErrLarkSessionInvalid means a sealed registration/auth session token is
 // malformed, tampered with, expired, or does not belong to the caller.
 var ErrLarkSessionInvalid = errors.New("connectedapps: invalid lark connect session")
+
+// errLarkAuthorizationChanged means the account was disconnected, reconnected,
+// or authorized again after a proxied request started. The request keeps to
+// the authorization it started with, so it is not retried on newer tokens.
+var errLarkAuthorizationChanged = errors.New("connectedapps: lark authorization changed during the request")
 
 // ErrLarkAppNotConfigured means the user has not completed Step 1 (PersonalAgent
 // registration or manual app credentials) before requesting OAuth device login.
@@ -219,12 +225,12 @@ type LarkRegistrationBegin struct {
 
 // LarkRegistrationPoll is one poll response from PersonalAgent registration.
 type LarkRegistrationPoll struct {
-	ClientID    string
+	ClientID     string
 	ClientSecret string
-	OpenID      string
-	TenantBrand string
-	Error       string
-	ErrorDesc   string
+	OpenID       string
+	TenantBrand  string
+	Error        string
+	ErrorDesc    string
 }
 
 // LarkDeviceAuthBegin is the upstream OAuth device authorization response.
@@ -620,7 +626,10 @@ type larkConnectSession struct {
 	AppID      string `json:"aid,omitempty"`
 	ConnID     string `json:"cid,omitempty"`
 	Scopes     string `json:"sc,omitempty"`
-	Exp        int64  `json:"e"`
+	// AuthVersion is the connection's auth_version when an "auth" session
+	// began; the session may only activate that version (MUL-11143).
+	AuthVersion int64 `json:"av,omitempty"`
+	Exp         int64 `json:"e"`
 }
 
 func (s *Service) sealLarkSession(st larkConnectSession) (string, error) {
@@ -695,9 +704,9 @@ type LarkAuthBeginResult struct {
 
 // LarkAuthPollResult is returned while polling Step 2b Device Flow user login.
 type LarkAuthPollResult struct {
-	Status     string               `json:"status"` // "pending" | "connected" | "expired" | "denied" | "error"
-	Interval   int                  `json:"interval,omitempty"`
-	Message    string               `json:"message,omitempty"`
+	Status     string                `json:"status"` // "pending" | "connected" | "expired" | "denied" | "error"
+	Interval   int                   `json:"interval,omitempty"`
+	Message    string                `json:"message,omitempty"`
 	Connection *db.LarkAppConnection `json:"-"`
 }
 
@@ -882,18 +891,19 @@ func (s *Service) BeginLarkAuth(ctx context.Context, scope string, workspaceID, 
 		ttl = larkSessionTTL
 	}
 	token, err := s.sealLarkSession(larkConnectSession{
-		Kind:       "auth",
-		DeviceCode: resp.DeviceCode,
-		Brand:      conn.Brand,
-		PollBrand:  conn.Brand,
-		Scope:      scope,
-		Owner:      util.UUIDToString(ownerID),
-		Actor:      util.UUIDToString(actorID),
-		Workspace:  util.UUIDToString(workspaceID),
-		AppID:      conn.AppID,
-		ConnID:     util.UUIDToString(conn.ID),
-		Scopes:     scopeStr,
-		Exp:        s.now().Add(ttl).Unix(),
+		Kind:        "auth",
+		DeviceCode:  resp.DeviceCode,
+		Brand:       conn.Brand,
+		PollBrand:   conn.Brand,
+		Scope:       scope,
+		Owner:       util.UUIDToString(ownerID),
+		Actor:       util.UUIDToString(actorID),
+		Workspace:   util.UUIDToString(workspaceID),
+		AppID:       conn.AppID,
+		ConnID:      util.UUIDToString(conn.ID),
+		Scopes:      scopeStr,
+		AuthVersion: conn.AuthVersion,
+		Exp:         s.now().Add(ttl).Unix(),
 	})
 	if err != nil {
 		return LarkAuthBeginResult{}, err
@@ -911,8 +921,20 @@ func (s *Service) BeginLarkAuth(ctx context.Context, scope string, workspaceID, 
 	}, nil
 }
 
+// larkAuthSessionCurrent reports whether an "auth" session still belongs to
+// conn: same app and brand, same auth_version, and not disconnected since.
+func larkAuthSessionCurrent(st larkConnectSession, conn db.LarkAppConnection) bool {
+	return conn.Status != "revoked" &&
+		conn.AuthVersion == st.AuthVersion &&
+		conn.AppID == st.AppID &&
+		conn.Brand == st.Brand
+}
+
 // PollLarkAuth advances Step 2b by one poll. On completion it seals UAT and
 // refresh_token, activates the connection, and resumes any waiting agent runs.
+// A session begun before a disconnect or an app switch reports "expired" and
+// writes nothing: activation requires the connection version the session
+// started from (MUL-11143).
 func (s *Service) PollLarkAuth(ctx context.Context, scope string, workspaceID, ownerID, actorID pgtype.UUID, sessionToken string) (LarkAuthPollResult, error) {
 	st, err := s.openLarkSession(sessionToken, "auth", scope, workspaceID, ownerID)
 	if err != nil {
@@ -925,7 +947,15 @@ func (s *Service) PollLarkAuth(ctx context.Context, scope string, workspaceID, o
 	conn, err := s.q.GetLarkAppConnectionForOwner(ctx, db.GetLarkAppConnectionForOwnerParams{
 		ID: connID, Scope: scope, OwnerID: ownerID,
 	})
-	if err != nil || len(conn.AppSecret) == 0 {
+	if err != nil {
+		return LarkAuthPollResult{}, ErrLarkAppNotConfigured
+	}
+	// Session version first: a disconnect clears the app secret, and a
+	// session begun before it reports expired rather than a missing app.
+	if !larkAuthSessionCurrent(st, conn) {
+		return LarkAuthPollResult{Status: "expired"}, nil
+	}
+	if len(conn.AppSecret) == 0 {
 		return LarkAuthPollResult{}, ErrLarkAppNotConfigured
 	}
 	secretBytes, err := s.lark.box.Open(conn.AppSecret)
@@ -952,6 +982,10 @@ func (s *Service) PollLarkAuth(ctx context.Context, scope string, workspaceID, o
 		if ui, err := s.lark.upstream.GetUserInfo(ctx, conn.Brand, tok.AccessToken); err == nil {
 			name, openID = ui.Name, ui.OpenID
 		}
+		// The upstream calls above can take seconds, and the account may be
+		// disconnected or switched to another app meanwhile. The update
+		// matches only the version this session started from; otherwise the
+		// tokens are dropped and the session reports expired.
 		updated, err := s.q.ActivateLarkAppConnection(ctx, db.ActivateLarkAppConnectionParams{
 			ID:               conn.ID,
 			AccessToken:      accessSealed,
@@ -961,7 +995,15 @@ func (s *Service) PollLarkAuth(ctx context.Context, scope string, workspaceID, o
 			GrantedScopes:    granted,
 			AccountName:      name,
 			OpenID:           openID,
+			AuthVersion:      st.AuthVersion,
+			AppID:            st.AppID,
+			Brand:            st.Brand,
 		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			slog.InfoContext(ctx, "connectedapps: dropped lark authorization for a disconnected or replaced app",
+				"connection_id", util.UUIDToString(conn.ID))
+			return LarkAuthPollResult{Status: "expired"}, nil
+		}
 		if err != nil {
 			return LarkAuthPollResult{}, fmt.Errorf("connectedapps: activate lark connection: %w", err)
 		}
@@ -1034,20 +1076,28 @@ func (s *Service) larkTokenFresh(row db.LarkAppConnection) bool {
 	return len(row.AccessToken) > 0 && (!row.ExpiresAt.Valid || row.ExpiresAt.Time.After(s.now().Add(larkRefreshSkew)))
 }
 
-func (s *Service) larkAccessToken(ctx context.Context, id pgtype.UUID, stale string) (string, db.LarkAppConnection, error) {
+// larkAccessToken returns a usable access token of authorization version
+// authVersion and the connection row that holds it (its AccessToken is that
+// token, sealed), refreshing when the stored token is stale or was just
+// rejected upstream. A connection now on another version returns
+// errLarkAuthorizationChanged.
+func (s *Service) larkAccessToken(ctx context.Context, id pgtype.UUID, authVersion int64, stale string) (string, db.LarkAppConnection, error) {
 	row, err := s.q.GetLarkAppConnection(ctx, id)
 	if err != nil || row.Status != "active" {
 		return "", row, ErrAccountMissing
+	}
+	if row.AuthVersion != authVersion {
+		return "", row, errLarkAuthorizationChanged
 	}
 	if stale == "" && s.larkTokenFresh(row) {
 		if plain, err := s.lark.box.Open(row.AccessToken); err == nil && len(plain) > 0 {
 			return string(plain), row, nil
 		}
 	}
-	return s.refreshLarkToken(ctx, id, stale)
+	return s.refreshLarkToken(ctx, id, authVersion, stale)
 }
 
-func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, stale string) (string, db.LarkAppConnection, error) {
+func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, authVersion int64, stale string) (string, db.LarkAppConnection, error) {
 	tx, err := s.lark.db.Begin(ctx)
 	if err != nil {
 		return "", db.LarkAppConnection{}, err
@@ -1057,6 +1107,9 @@ func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, stale st
 	row, err := qtx.LockLarkAppConnection(ctx, id)
 	if err != nil || row.Status != "active" {
 		return "", row, ErrAccountMissing
+	}
+	if row.AuthVersion != authVersion {
+		return "", row, errLarkAuthorizationChanged
 	}
 	if current, err := s.lark.box.Open(row.AccessToken); err == nil && len(current) > 0 && string(current) != stale && s.larkTokenFresh(row) {
 		return string(current), row, tx.Commit(ctx)
@@ -1120,6 +1173,7 @@ func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, stale st
 	if err := tx.Commit(saveCtx); err != nil {
 		return "", row, err
 	}
+	row.AccessToken, row.RefreshToken = sealedAccess, nextRefresh
 	return tok.AccessToken, row, nil
 }
 
@@ -1150,6 +1204,8 @@ func larkRefreshTerminalReason(tok LarkTokenResponse) (string, bool) {
 // auth sidecar. It authenticates the task-scoped run token, enforces SSRF
 // allowlists, action classification, workspace/account rules, rate limits,
 // single-flight UAT refresh, missing-scope detection, and app_tool_call audit.
+// It forwards OpenAPI calls only: MCP calls are refused because their action
+// cannot be classified from the method and path (see IsLarkMCPRequest).
 func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 	if s.lark == nil {
 		http.Error(w, "lark cli app is not configured", http.StatusServiceUnavailable)
@@ -1188,11 +1244,16 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 	if identity == "" {
 		identity = "user"
 	}
+	if IsLarkMCPRequest(rawTarget, rawPath, authHeader) {
+		writeLarkProxyError(w, http.StatusForbidden, "mcp_not_supported",
+			"Feishu / Lark MCP tools are not available through Multica, because their actions cannot be checked against this account's rules. Use lark-cli OpenAPI commands instead. Do not work around this.")
+		return
+	}
 	if identity != "user" {
 		writeLarkProxyError(w, http.StatusForbidden, "identity_not_allowed", "only user identity is permitted for Feishu / Lark personal accounts")
 		return
 	}
-	if authHeader != "Authorization" && authHeader != "X-Lark-MCP-UAT" {
+	if authHeader != "Authorization" {
 		writeLarkProxyError(w, http.StatusBadRequest, "invalid_auth_header", "unsupported auth header")
 		return
 	}
@@ -1258,7 +1319,7 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 
 	// Build safe upstream headers (strip Multica/sidecar/hop-by-hop headers).
 	forwardHeaders := http.Header{}
-	for _, h := range []string{"Content-Type", "Accept", "Accept-Language", "User-Agent", "Mcp-Session-Id", "X-Lark-User-Agent"} {
+	for _, h := range []string{"Content-Type", "Accept", "Accept-Language", "User-Agent", "X-Lark-User-Agent"} {
 		if v := r.Header.Get(h); v != "" {
 			forwardHeaders.Set(h, v)
 		}
@@ -1266,13 +1327,9 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 
 	targetURL := targetBase + rawPath
 	var upstreamResp LarkProxyResponse
-	err = s.withLarkToken(r.Context(), acct, func(uat string) (LarkProxyResponse, error) {
+	tokenRejected, err := s.withLarkToken(r.Context(), acct, conn.AuthVersion, func(uat string) (LarkProxyResponse, error) {
 		hdr := forwardHeaders.Clone()
-		if authHeader == "Authorization" {
-			hdr.Set("Authorization", "Bearer "+uat)
-		} else {
-			hdr.Set(authHeader, uat)
-		}
+		hdr.Set("Authorization", "Bearer "+uat)
 		return s.lark.upstream.ForwardProxy(r.Context(), rawMethod, targetURL, hdr, body)
 	}, &upstreamResp)
 	s.touch(r.Context(), rn.workspaceID, acct)
@@ -1282,6 +1339,13 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		s.recordCall(r.Context(), call)
 		writeLarkProxyError(w, http.StatusUnauthorized, "sign_in_expired",
 			"Feishu / Lark sign-in expired. Call apps_request_connection on multica_apps with app=\"feishu\" and end your turn.")
+		return
+	}
+	if errors.Is(err, errLarkAuthorizationChanged) {
+		call.outcome, call.err = "error", "authorization changed during the call"
+		s.recordCall(r.Context(), call)
+		writeLarkProxyError(w, http.StatusConflict, "authorization_changed",
+			"The Feishu / Lark account was reconnected or authorized again while this call was in flight, so the call was not retried with the new authorization. Check whether it still needs to run before running it again.")
 		return
 	}
 	if err != nil {
@@ -1301,13 +1365,16 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		} else {
 			call.err = fmt.Sprintf("missing Feishu / Lark scope (%d)", code)
 		}
+	} else if tokenRejected {
+		call.outcome = "error"
+		call.err = "upstream rejected the access token"
 	} else if upstreamResp.StatusCode >= 400 {
 		call.outcome = "error"
 		call.err = fmt.Sprintf("upstream HTTP %d", upstreamResp.StatusCode)
 	}
 	s.recordCall(r.Context(), call)
 
-	for _, h := range []string{"Content-Type", "Content-Disposition", "X-Tt-Logid", "Mcp-Session-Id"} {
+	for _, h := range []string{"Content-Type", "Content-Disposition", "X-Tt-Logid"} {
 		if v := upstreamResp.Headers.Get(h); v != "" {
 			w.Header().Set(h, v)
 		}
@@ -1316,35 +1383,50 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(upstreamResp.Body)
 }
 
-func (s *Service) withLarkToken(ctx context.Context, acct account, fn func(token string) (LarkProxyResponse, error), out *LarkProxyResponse) error {
-	tok, _, err := s.larkAccessToken(ctx, acct.connectionID, "")
+// withLarkToken runs fn with an access token of authorization version
+// authVersion, refreshing and retrying once if upstream rejects the token.
+// It never switches to another version's tokens mid-request. tokenRejected
+// reports that the response stored in out still carries a token error, so
+// callers need not parse the body again.
+func (s *Service) withLarkToken(ctx context.Context, acct account, authVersion int64, fn func(token string) (LarkProxyResponse, error), out *LarkProxyResponse) (tokenRejected bool, err error) {
+	tok, _, err := s.larkAccessToken(ctx, acct.connectionID, authVersion, "")
 	if err != nil {
-		return err
+		return false, err
 	}
 	resp, err := fn(tok)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !IsLarkTokenExpiredError(resp.StatusCode, resp.Body) {
 		*out = resp
-		return nil
+		return false, nil
 	}
-	tok, _, err = s.larkAccessToken(ctx, acct.connectionID, tok)
+	tok, row, err := s.larkAccessToken(ctx, acct.connectionID, authVersion, tok)
 	if err != nil {
-		return err
+		return false, err
 	}
 	resp, err = fn(tok)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if IsLarkTokenExpiredError(resp.StatusCode, resp.Body) {
-		if setErr := s.q.SetLarkAppConnectionStatus(ctx, db.SetLarkAppConnectionStatusParams{ID: acct.connectionID, Status: "expired"}); setErr != nil {
-			return setErr
+	tokenRejected = IsLarkTokenExpiredError(resp.StatusCode, resp.Body)
+	if tokenRejected {
+		// Expire only the authorization this request used. If the account
+		// was disconnected and reconnected, or authorized again, during the
+		// retry, the newer tokens stay and this one response carries the
+		// upstream error back to the caller.
+		n, err := s.q.ExpireLarkAppConnection(ctx, db.ExpireLarkAppConnectionParams{
+			ID: row.ID, AuthVersion: row.AuthVersion, AccessToken: row.AccessToken,
+		})
+		if err != nil {
+			return false, err
 		}
-		return ErrAccountMissing
+		if n > 0 {
+			return false, ErrAccountMissing
+		}
 	}
 	*out = resp
-	return nil
+	return tokenRejected, nil
 }
 
 func writeLarkProxyError(w http.ResponseWriter, status int, subtype, message string) {

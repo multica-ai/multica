@@ -2420,8 +2420,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		recovery = undeliveredClaimRecovery(req.DaemonID, *req.HeldTaskIDs, authorized, runtimeByID)
 	}
 
-	claimCtx := service.WithThreadConcurrency(r.Context(), requestHasClientCapability(r, protocol.DaemonCapabilityThreadConcurrencyV1))
-	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(claimCtx, authorized, maxTasks, recovery, forceRecheck...)
+	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, recovery, forceRecheck...)
 	if err != nil {
 		slog.Warn("claim tasks failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to claim tasks")
@@ -3246,7 +3245,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 	}
 	supportsCoalescedComments := requestHasClientCapability(r, protocol.DaemonCapabilityCoalescedCommentsV1)
-	supportsThreadConcurrency := requestHasClientCapability(r, protocol.DaemonCapabilityThreadConcurrencyV1)
 	// Empty-but-non-nil so pgx persists '{}' rather than NULL for tasks without
 	// comment input. Comment tasks replace this with the ids actually embedded
 	// in the capability-aware response built below.
@@ -3936,15 +3934,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		} else if !task.ForceFreshSession {
 			// Non-rerun follow-up on the same issue: resume the most recent
-			// session so the agent keeps conversation context across turns.
-			// When the daemon supports thread concurrency (MUL-11008), scope
-			// resume to (agent, issue, comment_thread_id) so parallel threads
-			// never collide on one session or workdir.
+			// (agent, issue) session so the agent keeps the issue's conversation
+			// context across turns. The "Focus on the comment below" guard in
+			// prompt.go defends against inheriting the prior turn's "Done."
+			// marker, and GetLastTaskSession already excludes poisoned sessions.
 			if prior, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
-				AgentID:         task.AgentID,
-				IssueID:         task.IssueID,
-				ThreadScoped:    supportsThreadConcurrency,
-				CommentThreadID: task.CommentThreadID,
+				AgentID: task.AgentID,
+				IssueID: task.IssueID,
 			}); err == nil && prior.SessionID.Valid {
 				if prior.RuntimeID == task.RuntimeID {
 					resp.PriorSessionID = prior.SessionID.String
@@ -3968,10 +3964,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// be carried over — even when that older session resumes cleanly,
 			// which the resume-presence gate would otherwise pass silently.
 			if missing, err := h.Queries.GetLatestTaskRolloutMissing(r.Context(), db.GetLatestTaskRolloutMissingParams{
-				AgentID:         task.AgentID,
-				IssueID:         task.IssueID,
-				ThreadScoped:    supportsThreadConcurrency,
-				CommentThreadID: task.CommentThreadID,
+				AgentID: task.AgentID,
+				IssueID: task.IssueID,
 			}); err == nil && missing {
 				resp.PriorSessionResumeUnavailable = true
 			}
@@ -4040,39 +4034,17 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// zero, and the anchor would only invite a read returning nothing.
 			if commentDeltaScope != nil {
 				if cnt, err := h.Queries.CountNewCommentsSince(r.Context(), db.CountNewCommentsSinceParams{
-					AnchorID:        commentDeltaScope.AnchorID,
-					IssueID:         commentDeltaScope.IssueID,
-					WorkspaceID:     commentDeltaScope.WorkspaceID,
-					Since:           resumeAnchor.StartedAt,
-					AuthorID:        task.AgentID,
-					ThreadScoped:    supportsThreadConcurrency,
-					CommentThreadID: task.CommentThreadID,
+					AnchorID:    commentDeltaScope.AnchorID,
+					IssueID:     commentDeltaScope.IssueID,
+					WorkspaceID: commentDeltaScope.WorkspaceID,
+					Since:       resumeAnchor.StartedAt,
+					AuthorID:    task.AgentID,
 				}); err == nil {
 					resp.NewCommentsDeltaKnown = true
 					if cnt > 0 {
 						resp.NewCommentCount = int(cnt)
 						resp.NewCommentsSince = resumeAnchor.StartedAt.Time.UTC().Format(time.RFC3339)
 					}
-				}
-			}
-		}
-		if supportsThreadConcurrency {
-			if siblings, err := h.Queries.ListActiveIssueSiblingTasks(r.Context(), db.ListActiveIssueSiblingTasksParams{
-				IssueID:       task.IssueID,
-				ExcludeTaskID: task.ID,
-				WorkspaceID:   runtime.WorkspaceID,
-			}); err == nil && len(siblings) > 0 {
-				resp.ActiveSiblingRuns = make([]ActiveSiblingRunData, 0, len(siblings))
-				for _, s := range siblings {
-					resp.ActiveSiblingRuns = append(resp.ActiveSiblingRuns, ActiveSiblingRunData{
-						TaskID:          uuidToString(s.ID),
-						AgentID:         uuidToString(s.AgentID),
-						AgentName:       s.AgentName,
-						Status:          s.Status,
-						CommentThreadID: uuidToString(s.CommentThreadID),
-						WakeupID:        s.WakeupID,
-						TriggerSummary:  s.TriggerSummary.String,
-					})
 				}
 			}
 		}
@@ -4839,8 +4811,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	authMs = time.Since(start).Milliseconds()
 
 	claimStart := time.Now()
-	claimCtx := service.WithThreadConcurrency(r.Context(), requestHasClientCapability(r, protocol.DaemonCapabilityThreadConcurrencyV1))
-	task, err := h.TaskService.ClaimTaskForRuntime(claimCtx, parseUUID(runtimeID))
+	task, err := h.TaskService.ClaimTaskForRuntime(r.Context(), parseUUID(runtimeID))
 	claimMs = time.Since(claimStart).Milliseconds()
 	if err != nil {
 		outcome = "error_claim"
@@ -7127,10 +7098,15 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 }
 
 // hydrateAgentTaskUsage attaches the same per-run accounting shape used by the
-// issue execution log to an agent's user-facing task history. One agent-scoped
-// query covers exactly the returned task IDs, avoiding unrelated history and an
-// N+1 query per task.
-func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID, taskIDs []pgtype.UUID, resp []AgentTaskResponse) error {
+// issue execution log to an agent's user-facing task history. One query covers
+// exactly the returned task IDs, avoiding unrelated history and an N+1 query
+// per task.
+//
+// taskIDs must be the IDs of the page ListAgentTasks just returned for this
+// request. That read is already filtered by agent_id after the agent access
+// check, so the IDs are trusted and the usage read does not repeat the agent
+// predicate (a join back to agent_task_queue per usage row).
+func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, taskIDs []pgtype.UUID, resp []AgentTaskResponse) error {
 	if len(resp) == 0 {
 		return nil
 	}
@@ -7138,11 +7114,8 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID
 	// Display metadata for rows ListAgentTasks already read, so it follows
 	// them to the replica.
 	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessAgentTaskUsage, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.ListAgentTaskUsageRow, error) {
-			return q.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
-				AgentID: agentID,
-				TaskIds: taskIDs,
-			})
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskUsageByIDsRow, error) {
+			return q.ListTaskUsageByIDs(ctx, taskIDs)
 		})
 	if err != nil {
 		return err
@@ -7628,4 +7601,163 @@ func (h *Handler) GetTaskGCCheck(w http.ResponseWriter, r *http.Request) {
 		"status":       task.Status,
 		"completed_at": task.CompletedAt.Time,
 	})
+}
+
+const (
+	maxWorkspaceGCBatchSize      = 500 // per ID list
+	maxWorkspaceGCBatchBodyBytes = 3 * maxIssueGCBatchBodyBytes
+)
+
+type batchWorkspaceGCCheckRequest struct {
+	ChatSessionIDs  []string `json:"chat_session_ids"`
+	AutopilotRunIDs []string `json:"autopilot_run_ids"`
+	TaskIDs         []string `json:"task_ids"`
+}
+
+// batchGCCheckItem is one explicit BatchWorkspaceGCCheck result. Chat sessions
+// carry updated_at; autopilot runs and tasks carry completed_at once terminal.
+type batchGCCheckItem struct {
+	ID          string     `json:"id"`
+	Found       bool       `json:"found"`
+	Status      string     `json:"status,omitempty"`
+	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+}
+
+// BatchWorkspaceGCCheck answers the chat session, autopilot run, and task
+// gc-check endpoints for many IDs of one workspace in a single request, so a
+// daemon GC cycle costs one request per workspace instead of one per task
+// directory (MUL-11125). Like BatchIssueGCCheck, every lookup is
+// workspace-scoped in SQL and a row that is missing, owned by another
+// workspace, or not visible to the caller is reported as found=false, so the
+// endpoint is not an enumeration oracle. Each ID list is capped because
+// installed daemons call this on a timer.
+func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) {
+	workspaceID := chi.URLParam(r, "workspaceId")
+	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxWorkspaceGCBatchBodyBytes)
+	var req batchWorkspaceGCCheckRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	sessionIDs, ok := parseGCBatchIDs(w, req.ChatSessionIDs, "chat_session_ids")
+	if !ok {
+		return
+	}
+	runIDs, ok := parseGCBatchIDs(w, req.AutopilotRunIDs, "autopilot_run_ids")
+	if !ok {
+		return
+	}
+	taskIDs, ok := parseGCBatchIDs(w, req.TaskIDs, "task_ids")
+	if !ok {
+		return
+	}
+
+	ctx := r.Context()
+	sessions := make(map[string]batchGCCheckItem, len(sessionIDs))
+	if len(sessionIDs) > 0 {
+		rows, err := h.Queries.ListChatSessionGCStatuses(ctx, db.ListChatSessionGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			SessionIds:  sessionIDs,
+		})
+		if err != nil {
+			slog.Warn("list chat session GC statuses failed", "workspace_id", workspaceID, "count", len(sessionIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check chat sessions")
+			return
+		}
+		for _, row := range rows {
+			sessions[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, UpdatedAt: gcTimePtr(row.UpdatedAt)}
+		}
+	}
+	runs := make(map[string]batchGCCheckItem, len(runIDs))
+	if len(runIDs) > 0 {
+		rows, err := h.Queries.ListAutopilotRunGCStatuses(ctx, db.ListAutopilotRunGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			RunIds:      runIDs,
+		})
+		if err != nil {
+			slog.Warn("list autopilot run GC statuses failed", "workspace_id", workspaceID, "count", len(runIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check autopilot runs")
+			return
+		}
+		for _, row := range rows {
+			runs[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: gcTimePtr(row.CompletedAt)}
+		}
+	}
+	tasks := make(map[string]batchGCCheckItem, len(taskIDs))
+	if len(taskIDs) > 0 {
+		rows, err := h.Queries.ListTaskGCStatuses(ctx, db.ListTaskGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			TaskIds:     taskIDs,
+		})
+		if err != nil {
+			slog.Warn("list task GC statuses failed", "workspace_id", workspaceID, "count", len(taskIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check tasks")
+			return
+		}
+		for _, row := range rows {
+			// Same runtime binding rule as requireDaemonTaskAccess: a task
+			// that ran on another member's runtime is not this caller's.
+			if !daemonRuntimeBindingAllowed(r, row.DaemonID, row.OwnerID) {
+				continue
+			}
+			tasks[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: gcTimePtr(row.CompletedAt)}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"chat_sessions":  gcBatchItems(req.ChatSessionIDs, sessionIDs, sessions),
+		"autopilot_runs": gcBatchItems(req.AutopilotRunIDs, runIDs, runs),
+		"tasks":          gcBatchItems(req.TaskIDs, taskIDs, tasks),
+	})
+}
+
+// parseGCBatchIDs validates one ID list of a GC batch request, writing a 400
+// for an oversized list or a malformed ID.
+func parseGCBatchIDs(w http.ResponseWriter, ids []string, field string) ([]pgtype.UUID, bool) {
+	if len(ids) > maxWorkspaceGCBatchSize {
+		writeError(w, http.StatusBadRequest, "too many "+field)
+		return nil, false
+	}
+	parsed := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		u, err := util.ParseUUID(id)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid "+field)
+			return nil, false
+		}
+		parsed = append(parsed, u)
+	}
+	return parsed, true
+}
+
+// gcBatchItems returns one result per requested ID, in request order, echoing
+// the ID exactly as the caller sent it.
+func gcBatchItems(requested []string, parsed []pgtype.UUID, found map[string]batchGCCheckItem) []batchGCCheckItem {
+	items := make([]batchGCCheckItem, 0, len(requested))
+	for i, id := range requested {
+		item, ok := found[uuidToString(parsed[i])]
+		item.ID = id
+		item.Found = ok
+		items = append(items, item)
+	}
+	return items
+}
+
+// gcTimePtr keeps the full timestamp precision the single-ID gc-check
+// endpoints and BatchIssueGCCheck return, and omits a NULL timestamp.
+func gcTimePtr(ts pgtype.Timestamptz) *time.Time {
+	if !ts.Valid {
+		return nil
+	}
+	t := ts.Time
+	return &t
 }

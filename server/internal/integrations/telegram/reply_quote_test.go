@@ -1,5 +1,5 @@
-// Canonical layer for what a reply carries besides reply_to_message: the
-// passage the sender selected, and a message from another chat or topic.
+// Canonical layer for what a reply carries: the message it answers, the passage
+// the sender selected in it, and a message from another chat or topic.
 package telegram
 
 import (
@@ -33,16 +33,82 @@ func TestInboundReplyCarriesWhatTheSenderQuoted(t *testing.T) {
 		selected                     bool
 	}{
 		{
+			name:     "the bot's reply in a private chat",
+			message:  `{` + private + `,"text":"do this",` + botReply + `}`,
+			text:     "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>\n\ndo this",
+			command:  "do this",
+			selected: true,
+		},
+		{
+			name:     "the sender's own message in a private chat",
+			message:  `{` + private + `,"text":"do this","reply_to_message":{"message_id":3,"from":{"id":7,"first_name":"Ada"},"chat":{"id":7,"type":"private"},"text":"Plan the launch"}}`,
+			text:     "<quoted_message message_id=\"7:3\" sender=\"Ada\" type=\"text\">\nPlan the launch\n</quoted_message>\n\ndo this",
+			command:  "do this",
+			selected: true,
+		},
+		{
+			name:     "the bot's reply in a group",
+			message:  `{` + group + `,"text":"do this",` + botReply + `}`,
+			text:     "<quoted_message message_id=\"-100200:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>\n\ndo this",
+			command:  "do this",
+			selected: true,
+		},
+		{
+			name:     "bare /new in reply to the bot in a private chat starts from its message",
+			message:  `{` + private + `,"text":"/new",` + botReply + `}`,
+			text:     "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>",
+			command:  "/new",
+			selected: true,
+		},
+		{
+			name:    "bare /new in reply to the bot in a group only starts a chat",
+			message: `{` + group + `,"text":"/new",` + botReply + `}`,
+			command: "/new",
+		},
+		{
+			name:    "bare /clear in reply to the bot in a group only clears",
+			message: `{` + group + `,"text":"/clear",` + botReply + `}`,
+			command: "/clear",
+		},
+		{
+			name:     "bare /new on a passage of the bot's reply in a group starts from the passage",
+			message:  `{` + group + `,"text":"/new",` + botReply + `,` + passage + `}`,
+			text:     "<quoted_part>\nThen do B.\n</quoted_part>",
+			command:  "/new",
+			selected: true,
+		},
+		{
+			name:     "bare /clear on a passage of the bot's reply in a group starts from the passage",
+			message:  `{` + group + `,"text":"/clear",` + botReply + `,` + passage + `}`,
+			text:     "<quoted_part>\nThen do B.\n</quoted_part>",
+			command:  "/clear",
+			selected: true,
+		},
+		{
+			name:     "/new with a question in reply to the bot",
+			message:  `{` + private + `,"text":"/new do this",` + botReply + `}`,
+			text:     "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>\n\ndo this",
+			command:  "/new do this",
+			selected: true,
+		},
+		{
+			name:     "another bot's message in a group",
+			message:  `{` + group + `,"text":"@my_bot look into this","reply_to_message":{"message_id":3,"from":{"id":77,"is_bot":true,"first_name":"Alerts"},"chat":{"id":-100200,"type":"supergroup"},"text":"Disk is full"}}`,
+			text:     "<quoted_message message_id=\"-100200:3\" sender=\"Alerts\" type=\"text\">\nDisk is full\n</quoted_message>\n\nlook into this",
+			command:  "look into this",
+			selected: true,
+		},
+		{
 			name:     "passage of the bot's reply in a private chat",
 			message:  `{` + private + `,"text":"why?",` + botReply + `,` + passage + `}`,
-			text:     "<quoted_part>\nThen do B.\n</quoted_part>\n\nwhy?",
+			text:     "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>\n\n<quoted_part>\nThen do B.\n</quoted_part>\n\nwhy?",
 			command:  "why?",
 			selected: true,
 		},
 		{
 			name:     "passage of the bot's reply in a group",
 			message:  `{` + group + `,"text":"why?",` + botReply + `,` + passage + `}`,
-			text:     "<quoted_part>\nThen do B.\n</quoted_part>\n\nwhy?",
+			text:     "<quoted_message message_id=\"-100200:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>\n\n<quoted_part>\nThen do B.\n</quoted_part>\n\nwhy?",
 			command:  "why?",
 			selected: true,
 		},
@@ -55,10 +121,11 @@ func TestInboundReplyCarriesWhatTheSenderQuoted(t *testing.T) {
 			selected: true,
 		},
 		{
-			name:    "quote Telegram added on its own is not a selection",
-			message: `{` + private + `,"text":"why?",` + botReply + `,"quote":{"text":"First do A.","position":0}}`,
-			text:    "why?",
-			command: "why?",
+			name:     "quote Telegram added on its own is not a passage",
+			message:  `{` + private + `,"text":"why?",` + botReply + `,"quote":{"text":"First do A.","position":0}}`,
+			text:     "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>\n\nwhy?",
+			command:  "why?",
+			selected: true,
 		},
 		{
 			name:    "message of a user in another chat",
