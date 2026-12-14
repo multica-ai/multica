@@ -99,48 +99,6 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           },
         },
       },
-      {
-        id: "agent-thread-concurrency",
-        icon: MessageSquarePlus,
-        copy: {
-          en: {
-            title: "One agent, several threads at once",
-            body: "While an agent works on an issue, mention it in a new comment to start another thread. It works on both at the same time, and each thread keeps its own context.",
-          },
-          "zh-Hans": {
-            title: "同一个智能体，多个讨论同时进行",
-            body: "智能体正在处理任务时，在新评论里再次提及它，就会开启另一个讨论。两边同时进行，每个讨论各自保留上下文。",
-          },
-          "zh-Hant": {
-            title: "同一個 AI 代理，多個討論同時進行",
-            body: "AI 代理正在處理任務時，在新評論中再次提及它，就會開啟另一個討論。兩邊同時進行，每個討論各自保留上下文。",
-          },
-          ja: {
-            title: "1 つのエージェントで複数のスレッドを同時に",
-            body: "エージェントがタスクに取り組んでいる間も、新しいコメントでメンションすると別のスレッドが始まります。両方が同時に進み、スレッドごとにコンテキストが保たれます。",
-          },
-          ko: {
-            title: "한 에이전트로 여러 스레드를 동시에",
-            body: "에이전트가 태스크를 작업하는 중에도 새 댓글에서 멘션하면 다른 스레드가 시작됩니다. 두 스레드가 동시에 진행되며, 스레드마다 맥락이 따로 유지됩니다.",
-          },
-          fr: {
-            title: "Un agent, plusieurs fils à la fois",
-            body: "Pendant qu'un agent travaille sur une tâche, mentionnez-le dans un nouveau commentaire pour ouvrir un autre fil. Il avance sur les deux en même temps, et chaque fil garde son propre contexte.",
-          },
-          es: {
-            title: "Un agente, varias conversaciones a la vez",
-            body: "Mientras un agente trabaja en una tarea, menciónalo en un comentario nuevo para abrir otra conversación. Avanza en ambas al mismo tiempo y cada una conserva su propio contexto.",
-          },
-          ru: {
-            title: "Один агент — несколько тредов сразу",
-            body: "Пока агент работает над задачей, упомяните его в новом комментарии, чтобы начать ещё один тред. Он ведёт оба одновременно, и у каждого треда свой контекст.",
-          },
-          "pt-BR": {
-            title: "Um agente, várias threads ao mesmo tempo",
-            body: "Enquanto um agente trabalha em uma tarefa, mencione-o em um novo comentário para abrir outra thread. Ele avança nas duas ao mesmo tempo, e cada thread mantém seu próprio contexto.",
-          },
-        },
-      },
     ],
   },
   {

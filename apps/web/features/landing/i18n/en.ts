@@ -311,12 +311,11 @@ export function createEnDict(): LandingDict {
       {
         version: "0.15.1",
         date: "2026-12-14",
-        title: "Faster search everywhere, workflow steps routed by their instructions, and one agent on several threads at once",
+        title: "Faster search everywhere, workflow steps routed by their instructions, and a round of Telegram fixes",
         changes: [],
         features: [
           "Workflow steps can route By instructions: the agent decides where the Issue goes next, guided by the step's instructions.",
           "Type # in a step's instructions to reference another step; references follow renames and flag removed steps.",
-          "The same agent can work on separate comment threads of one Issue at once, each with its own context.",
           "Where Connected Apps is enabled, connect a personal Feishu or Lark account by QR code; team accounts are coming soon.",
           "Open full log now appears on every comment a run posts, not only its latest one.",
           "New in the CLI: project create --workflow and workflow handoff set --route-by-instructions.",

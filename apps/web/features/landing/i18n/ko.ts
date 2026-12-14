@@ -65,12 +65,11 @@ export function createKoDict(): LandingDict {
         {
           version: "0.15.1",
           date: "2026-12-14",
-          title: "검색 속도 향상, 설명에 따라 흐르는 워크플로 단계, 한 에이전트의 여러 스레드 동시 작업",
+          title: "검색 속도 향상, 설명에 따라 흐르는 워크플로 단계, Telegram 수정",
           changes: [],
           features: [
             "워크플로 단계를 '설명에 따라 판단'으로 두면 에이전트가 단계 설명을 보고 Issue의 다음 행선지를 정합니다.",
             "단계 설명에 #을 입력해 다른 단계를 참조할 수 있으며, 참조는 이름 변경을 따라가고 삭제된 단계는 표시됩니다.",
-            "같은 에이전트가 한 Issue의 서로 다른 댓글 스레드에서 동시에 작업하며, 스레드마다 맥락을 따로 유지합니다.",
             "Connected Apps가 켜진 워크스페이스에서는 개인 Feishu 또는 Lark 계정을 QR 코드로 연결할 수 있습니다(팀 계정은 곧 지원 예정).",
             "한 실행이 남긴 모든 댓글에서 '전체 로그 열기'를 쓸 수 있으며, 더 이상 마지막 댓글에만 있지 않습니다.",
             "CLI에 project create --workflow와 workflow handoff set --route-by-instructions가 추가되었습니다.",
