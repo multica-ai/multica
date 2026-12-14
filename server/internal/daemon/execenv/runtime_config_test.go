@@ -2729,7 +2729,7 @@ func TestDocCommentBriefDeliversIntoDiscussion(t *testing.T) {
 	}
 	// "Read the doc and the whole discussion" lives only in the per-turn
 	// message, whose read steps carry the doc and discussion IDs.
-	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting", "Read the doc and the whole discussion"} {
+	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting", "Read the doc and the whole discussion", "thread reply alone does not restart"} {
 		if strings.Contains(brief, unwanted) {
 			t.Fatalf("doc brief must not contain %q", unwanted)
 		}
