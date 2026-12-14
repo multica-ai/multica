@@ -165,8 +165,8 @@ function SteerReceipt({ issueId, entry, receipt }: {
       </span>
       {canRetry && (
         <Button type="button" size="xs" variant="outline" className="text-foreground" disabled={retry.isPending}
-          onClick={() => retry.mutate({ taskId: receipt.task_id, commentId: entry.id }, {
-            onError: () => toast.error(t(($) => $.inline_run.supplement_retry_failed)),
+          onClick={() => void retry.mutateAsync({ taskId: receipt.task_id, commentId: entry.id }).catch(() => {
+            toast.error(t(($) => $.inline_run.supplement_retry_failed));
           })}>
           {retry.isPending ? <Loader2 className="size-3 motion-safe:animate-spin motion-reduce:animate-none" /> : <RotateCcw className="size-3" />}
           {t(($) => $.inline_run.supplement_retry)}
