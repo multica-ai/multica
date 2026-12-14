@@ -45,6 +45,8 @@ export class IndexFetchError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    /** The machine-readable `code` of the error body, when the server sent one. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = "IndexFetchError";
@@ -53,6 +55,14 @@ export class IndexFetchError extends Error {
 
 /** The copy outgrew the memory budget; it is dropped and server search takes over. */
 class OverBudgetError extends Error {}
+
+/** Codes on the 404s with which the server declines a workspace (see search_index.go). */
+const TOO_LARGE_CODE = "search_index_too_large";
+const TIMED_OUT_CODE = "search_index_timed_out";
+
+function declineCode(err: unknown): string | undefined {
+  return err instanceof IndexFetchError && err.status === 404 ? err.code : undefined;
+}
 
 export type IndexState =
   | "idle"
@@ -67,6 +77,11 @@ export interface WorkspaceIndexOptions {
   maxTextBytes: number;
   /** A workspace over budget is measured again after this long. */
   tooLargeRecheckMs: number;
+  /**
+   * A workspace the server could not size in time is measured again after
+   * this long, doubling with each timeout in a row up to `tooLargeRecheckMs`.
+   */
+  timedOutRecheckMs: number;
   /** After losing access (or the kill switch), wait this long before trying again. */
   unavailableRetryMs: number;
   /** Catch up at least this often while attached. */
@@ -91,7 +106,8 @@ export interface WorkspaceIndexOptions {
 
 export const defaultWorkspaceIndexOptions = (): WorkspaceIndexOptions => ({
   maxTextBytes: DEFAULT_MAX_TEXT_BYTES,
-  tooLargeRecheckMs: 24 * 60 * 60 * 1000,
+  tooLargeRecheckMs: 7 * 24 * 60 * 60 * 1000,
+  timedOutRecheckMs: 24 * 60 * 60 * 1000,
   unavailableRetryMs: 60 * 60 * 1000,
   pollIntervalMs: 5 * 60 * 1000,
   staleAfterMs: 10 * 60 * 1000,
@@ -239,6 +255,10 @@ export class WorkspaceIndex {
           this.setState("too_large");
           return;
         }
+        if (meta.timedOutAt !== undefined && this.options.now() - meta.timedOutAt < this.timedOutRecheckDelay(meta)) {
+          this.setState("too_large");
+          return;
+        }
         meta = await this.bootstrap(meta);
         if (!meta.cursor) return;
       } else if (this.loadedCursor !== meta.cursor) {
@@ -252,7 +272,9 @@ export class WorkspaceIndex {
       this.failures = 0;
       this.options.onChange?.();
     } catch (err) {
-      if (err instanceof OverBudgetError) await this.declineTooLarge();
+      const code = declineCode(err);
+      if (err instanceof OverBudgetError || code === TOO_LARGE_CODE) await this.declineTooLarge();
+      else if (code === TIMED_OUT_CODE) await this.declineTimedOut();
       else await this.handleFailure(err);
       this.options.onChange?.();
     }
@@ -340,6 +362,26 @@ export class WorkspaceIndex {
     await this.store.reset({ ...emptyIndexMeta(), tooLargeAt: this.options.now() }).catch(() => undefined);
     this.forgetLoaded();
     this.setState("too_large");
+  }
+
+  /**
+   * Like declineTooLarge, but a slow primary can cause a timeout too, so the
+   * first wait is shorter and grows only while the timeouts continue. A
+   * manifest that answers starts a new copy and clears the streak.
+   */
+  private async declineTimedOut(): Promise<void> {
+    const previous = await this.store.readMeta().catch(() => null);
+    const timeoutStreak = (previous?.timeoutStreak ?? 0) + 1;
+    await this.store
+      .reset({ ...emptyIndexMeta(), timedOutAt: this.options.now(), timeoutStreak })
+      .catch(() => undefined);
+    this.forgetLoaded();
+    this.setState("too_large");
+  }
+
+  private timedOutRecheckDelay(meta: IndexMeta): number {
+    const streak = Math.max(meta.timeoutStreak ?? 1, 1);
+    return Math.min(this.options.timedOutRecheckMs * 2 ** (streak - 1), this.options.tooLargeRecheckMs);
   }
 
   private forgetLoaded(): void {
