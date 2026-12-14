@@ -1,6 +1,7 @@
 package vcs
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -8,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,15 +27,21 @@ func init() { register(gitlabProvider{}) }
 
 func (gitlabProvider) Kind() Kind { return KindGitLab }
 
-func (gitlabProvider) EventKind(h http.Header) EventKind {
+func (gitlabProvider) EventKind(h http.Header, body []byte) EventKind {
 	switch h.Get("X-Gitlab-Event") {
 	case "Merge Request Hook":
 		return EventPullRequest
 	case "Pipeline Hook":
 		return EventCIStatus
-	default:
-		return EventOther
+	case "System Hook":
+		var event struct {
+			ObjectKind string `json:"object_kind"`
+		}
+		if json.Unmarshal(body, &event) == nil && event.ObjectKind == "merge_request" {
+			return EventPullRequest
+		}
 	}
+	return EventOther
 }
 
 // VerifySignature compares the X-Gitlab-Token header to the stored secret in
@@ -234,6 +243,116 @@ func (gitlabProvider) ValidateToken(ctx context.Context, instanceURL, token stri
 		return Account{}, errors.New("gitlab: user response missing username")
 	}
 	return Account{Login: u.Username}, nil
+}
+
+// RepositoryReadable checks the exact project named by a system-hook event.
+// /user validation only proves that the token is valid, not that it can read
+// every private project listed in a workspace.
+func (gitlabProvider) RepositoryReadable(ctx context.Context, instanceURL, owner, name, token string) (bool, error) {
+	// Finish authorization before GitLab's webhook delivery window expires.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	project := url.PathEscape(owner + "/" + name)
+	endpoint := NormalizeInstanceURL(instanceURL) + "/api/v4/projects/" + project
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return false, fmt.Errorf("gitlab: build project request: %w", err)
+	}
+	req.Header.Set("PRIVATE-TOKEN", token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return false, fmt.Errorf("gitlab: project request: %w", err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		var projectInfo struct {
+			PathWithNamespace string `json:"path_with_namespace"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&projectInfo); err != nil {
+			return false, fmt.Errorf("gitlab: decode project: %w", err)
+		}
+		return projectInfo.PathWithNamespace == owner+"/"+name, nil
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return false, nil
+	default:
+		return false, fmt.Errorf("gitlab: GET project: status %d", resp.StatusCode)
+	}
+}
+
+const gitlabMRStatsQuery = `query($path: ID!, $iid: String!) {
+  project(fullPath: $path) { mergeRequest(iid: $iid) { diffStatsSummary { additions deletions fileCount } } }
+}`
+
+// gitlabStatsTimeout bounds the diff stats lookup. It runs inside webhook
+// delivery, and GitLab gives up on a webhook after 10 seconds by default.
+const gitlabStatsTimeout = 3 * time.Second
+
+// PullRequestStats reads a merge request's diff summary through GitLab's
+// GraphQL API (MergeRequest.diffStatsSummary, available since GitLab 13.2).
+// Merge request webhooks and the REST MR endpoint carry no line counts, so this
+// is the one call that yields them.
+//
+// Errors carry a fixed category and at most the HTTP status: a GraphQL error
+// message can quote content from a private project, so it is never returned.
+func (gitlabProvider) PullRequestStats(ctx context.Context, instanceURL, owner, name string, number int32, token string) (PullRequestStats, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitlabStatsTimeout)
+	defer cancel()
+	payload, err := json.Marshal(map[string]any{
+		"query": gitlabMRStatsQuery,
+		"variables": map[string]string{
+			"path": owner + "/" + name,
+			"iid":  strconv.Itoa(int(number)),
+		},
+	})
+	if err != nil {
+		return PullRequestStats{}, errors.New("gitlab: encode stats query failed")
+	}
+	endpoint := NormalizeInstanceURL(instanceURL) + "/api/graphql"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return PullRequestStats{}, errors.New("gitlab: build stats request failed")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return PullRequestStats{}, errors.New("gitlab: stats request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return PullRequestStats{}, fmt.Errorf("gitlab: stats request: status %d", resp.StatusCode)
+	}
+	var out struct {
+		Data struct {
+			Project *struct {
+				MergeRequest *struct {
+					DiffStatsSummary *struct {
+						Additions int32 `json:"additions"`
+						Deletions int32 `json:"deletions"`
+						FileCount int32 `json:"fileCount"`
+					} `json:"diffStatsSummary"`
+				} `json:"mergeRequest"`
+			} `json:"project"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return PullRequestStats{}, errors.New("gitlab: decode stats failed")
+	}
+	if len(out.Errors) > 0 {
+		return PullRequestStats{}, errors.New("gitlab: stats query returned graphql errors")
+	}
+	p := out.Data.Project
+	if p == nil || p.MergeRequest == nil || p.MergeRequest.DiffStatsSummary == nil {
+		return PullRequestStats{}, errors.New("gitlab: merge request diff stats not available")
+	}
+	s := p.MergeRequest.DiffStatsSummary
+	return PullRequestStats{Additions: s.Additions, Deletions: s.Deletions, ChangedFiles: s.FileCount}, nil
 }
 
 // splitNamespace splits a GitLab path_with_namespace ("group/subgroup/repo")

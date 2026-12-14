@@ -30,14 +30,9 @@ const mockReload = vi.hoisted(() => vi.fn());
 const mockToastWarning = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
-const mockSetTheme = vi.hoisted(() => vi.fn());
 const mockSetUser = vi.hoisted(() => vi.fn());
 const userRef = vi.hoisted(() => ({
   current: null as { id: string; timezone?: string | null } | null,
-}));
-
-vi.mock("@multica/ui/components/common/theme-provider", () => ({
-  useTheme: () => ({ theme: "light", setTheme: mockSetTheme }),
 }));
 
 vi.mock("@multica/core/i18n/react", async () => {
@@ -66,6 +61,9 @@ vi.mock("@multica/core/chat", () => ({
     { getState: () => chatState },
   ),
 }));
+
+// Reads the workspace's agents; covered by its own test.
+vi.mock("./quick-chat-agent-row", () => ({ QuickChatAgentRow: () => null }));
 
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }),
@@ -112,7 +110,6 @@ import {
   useIssueCreateSettingsStore,
 } from "@multica/core/issues/stores/issue-create-settings-store";
 
-
 const TEST_RESOURCES = {
   en: { common: enCommon, auth: enAuth, settings: enSettings },
 };
@@ -158,21 +155,6 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockUpdateMe).not.toHaveBeenCalled();
     expect(mockReload).not.toHaveBeenCalled();
-  });
-
-  it("applies the theme on this device without announcing success", async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<PreferencesTab />, { wrapper: I18nWrapper });
-
-    const group = screen.getByRole("group", { name: "Theme" });
-    expect(within(group).getByRole("button", { name: "Light" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await user.click(within(group).getByRole("button", { name: "Dark" }));
-
-    expect(mockSetTheme).toHaveBeenCalledWith("dark");
-    expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -243,6 +225,8 @@ describe("PreferencesTab — Time zone", () => {
     supportedValuesOf?: (key: "timeZone") => string[];
   };
   const realSupportedValuesOf = intlWithValues.supportedValuesOf;
+  // On a machine set to Asia/Tokyo the "(browser)" entry matches too.
+  const TOKYO_ZONE = /^Asia\/Tokyo(?! \(browser\))/;
   beforeAll(() => {
     intlWithValues.supportedValuesOf = () => [];
   });
@@ -288,7 +272,7 @@ describe("PreferencesTab — Time zone", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await pickTimezone(user, "tokyo", /Asia\/Tokyo/);
+    await pickTimezone(user, "tokyo", TOKYO_ZONE);
 
     await waitFor(() => {
       expect(mockUpdateMe).toHaveBeenCalledWith({ timezone: "Asia/Tokyo" });
@@ -303,7 +287,7 @@ describe("PreferencesTab — Time zone", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await pickTimezone(user, "tokyo", /Asia\/Tokyo/);
+    await pickTimezone(user, "tokyo", TOKYO_ZONE);
 
     await waitFor(() => {
       expect(mockUpdateMe).toHaveBeenCalledWith({ timezone: "Asia/Tokyo" });
@@ -336,7 +320,11 @@ describe("PreferencesTab — Comments & chat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    useCommentComposerStore.setState({ runningAgentReply: "steer", sticky: true });
+    useCommentComposerStore.setState({
+      runningAgentReply: "steer",
+      sticky: true,
+      autoFoldLongComments: false,
+    });
     chatState.floatingChatEnabled = true;
   });
 
@@ -359,7 +347,7 @@ describe("PreferencesTab — Comments & chat", () => {
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
-  it("toggles the sticky comment bar and the floating chat silently", async () => {
+  it("toggles the sticky comment bar, auto-fold long comments, and floating chat silently", async () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
@@ -367,6 +355,11 @@ describe("PreferencesTab — Comments & chat", () => {
     expect(sticky).toHaveAttribute("aria-checked", "true");
     await user.click(sticky);
     expect(useCommentComposerStore.getState().sticky).toBe(false);
+
+    const autoFold = screen.getByRole("switch", { name: "Auto-fold long comments" });
+    expect(autoFold).toHaveAttribute("aria-checked", "false");
+    await user.click(autoFold);
+    expect(useCommentComposerStore.getState().autoFoldLongComments).toBe(true);
 
     await user.click(screen.getByRole("switch", { name: enSettings.chat.floating_label }));
     expect(chatState.setFloatingChatEnabled).toHaveBeenCalledWith(false);
@@ -432,8 +425,8 @@ describe("PreferencesTab — Scope", () => {
   it("labels where each group of settings is stored", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
     expect(screen.getByText("Account · synced")).toBeInTheDocument();
-    // Appearance, opening issues, comments & chat.
-    expect(screen.getAllByText("This device only")).toHaveLength(3);
+    // Opening issues, comments & chat.
+    expect(screen.getAllByText("This device only")).toHaveLength(2);
   });
 
   it("switches what clicking a card or row opens, and says what Shift does", async () => {

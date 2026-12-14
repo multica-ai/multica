@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -140,7 +141,6 @@ func TestBuildSearchQuery_CandidateFirstParity(t *testing.T) {
 		{name: "same comment versus split comments", phrase: token + " same all", terminalKeys: []string{"done", "cancelled", "custom_done"}, limit: 50},
 		{name: "latest matching comment", phrase: token + " snippet", terminalKeys: []string{"done", "cancelled", "custom_done"}, limit: 50},
 		{name: "identifier", phrase: fmt.Sprintf("HAN-%d", exactNumber), queryNum: exactNumber, hasNum: true, includeClosed: true, limit: 50},
-		{name: "bare issue number", phrase: fmt.Sprint(exactNumber), queryNum: exactNumber, hasNum: true, includeClosed: true, limit: 50},
 		{name: "exact title", phrase: exactTitle, includeClosed: true, limit: 50},
 		{name: "percent escape", phrase: token + " 100%", includeClosed: true, limit: 50},
 		{name: "underscore escape", phrase: token + " under_score", includeClosed: true, limit: 50},
@@ -162,7 +162,7 @@ func TestBuildSearchQuery_CandidateFirstParity(t *testing.T) {
 			legacyArgs[len(legacyArgs)-1] = tt.offset
 
 			candidateQuery, candidateArgs := buildSearchQuery(
-				tt.phrase, append([]string(nil), terms...), tt.queryNum, tt.hasNum, tt.includeClosed, tt.terminalKeys,
+				tt.phrase, append([]string(nil), terms...), tt.queryNum, tt.hasNum, tt.includeClosed, tt.terminalKeys, pgtype.UUID{},
 			)
 			candidateArgs[3] = testWorkspaceID
 			candidateArgs[len(candidateArgs)-2] = tt.limit
@@ -256,7 +256,7 @@ func runBuiltSearchForParity(t *testing.T, phrase string, includeClosed bool, te
 	t.Helper()
 	terms := splitSearchTerms(phrase)
 	queryNum, hasNum := parseQueryNumber(phrase)
-	query, args := buildSearchQuery(phrase, terms, queryNum, hasNum, includeClosed, terminalKeys)
+	query, args := buildSearchQuery(phrase, terms, queryNum, hasNum, includeClosed, terminalKeys, pgtype.UUID{})
 	args[3] = testWorkspaceID
 	args[len(args)-2] = limit
 	args[len(args)-1] = offset
@@ -302,6 +302,7 @@ func runSearchForParity(t *testing.T, label, query string, args []any) []searchP
 			&sr.issue.AssigneeID,
 			&sr.issue.CreatorType,
 			&sr.issue.CreatorID,
+			&sr.issue.RequesterUserID,
 			&sr.issue.ParentIssueID,
 			&sr.issue.AcceptanceCriteria,
 			&sr.issue.ContextRefs,
@@ -426,94 +427,64 @@ func buildLegacySearchQueryForParity(phrase string, terms []string, queryNum int
 	}
 
 	// --- ORDER BY clause ---
-	// Build ranking CASE with fine-grained tiers.
-	var rankCases []string
-
-	// Tier 0: Identifier exact match
+	directCases := []string{}
 	if hasNum {
-		rankCases = append(rankCases, fmt.Sprintf("WHEN i.number = %s THEN 0", numParam))
+		directCases = append(directCases, fmt.Sprintf("WHEN i.number = %s THEN 0", numParam))
 	}
+	directCases = append(directCases, fmt.Sprintf("WHEN LOWER(i.title) = %s THEN 1", phraseParam))
+	directRankExpr := "CASE " + strings.Join(directCases, " ") + " ELSE 2 END"
 
-	// Tier 1: Exact title match
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(i.title) = %s THEN 1", phraseParam))
-
-	// Tier 2: Title starts with phrase
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(i.title) LIKE %s THEN 2", phraseStartsWithParam))
-
-	// Tier 3: Title contains phrase
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(i.title) LIKE %s THEN 3", phraseContainsParam))
-
-	// Tier 4: Title matches all words (multi-word only)
+	matchCases := []string{
+		fmt.Sprintf("WHEN LOWER(i.title) LIKE %s THEN 60.0", phraseStartsWithParam),
+		fmt.Sprintf("WHEN LOWER(i.title) LIKE %s THEN 55.0", phraseContainsParam),
+	}
 	if len(termContainsParams) > 1 {
 		var titleTerms []string
 		for _, tp := range termContainsParams {
 			titleTerms = append(titleTerms, fmt.Sprintf("LOWER(i.title) LIKE %s", tp))
 		}
-		rankCases = append(rankCases, fmt.Sprintf("WHEN (%s) THEN 4", strings.Join(titleTerms, " AND ")))
+		matchCases = append(matchCases, fmt.Sprintf("WHEN (%s) THEN 48.0", strings.Join(titleTerms, " AND ")))
 	}
-
-	// Tier 5: Description contains phrase
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(COALESCE(i.description, '')) LIKE %s THEN 5", phraseContainsParam))
-
-	// Tier 6: Description matches all words (multi-word only)
+	matchCases = append(matchCases, fmt.Sprintf("WHEN LOWER(COALESCE(i.description, '')) LIKE %s THEN 32.0", phraseContainsParam))
 	if len(termContainsParams) > 1 {
 		var descTerms []string
 		for _, tp := range termContainsParams {
 			descTerms = append(descTerms, fmt.Sprintf("LOWER(COALESCE(i.description, '')) LIKE %s", tp))
 		}
-		rankCases = append(rankCases, fmt.Sprintf("WHEN (%s) THEN 6", strings.Join(descTerms, " AND ")))
+		matchCases = append(matchCases, fmt.Sprintf("WHEN (%s) THEN 28.0", strings.Join(descTerms, " AND ")))
 	}
-
-	// Tier 7: Comment contains phrase. Same workspace_id-in-subquery
-	// contract as the WHERE clause; see the phraseMatch comment above.
-	rankCases = append(rankCases, fmt.Sprintf("WHEN EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = i.id AND c.workspace_id = %s AND LOWER(c.content) LIKE %s) THEN 7", wsParam, phraseContainsParam))
-
-	// Tier 8: Comment matches all words (multi-word only)
+	matchCases = append(matchCases, fmt.Sprintf("WHEN EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = i.id AND c.workspace_id = %s AND LOWER(c.content) LIKE %s) THEN 22.0", wsParam, phraseContainsParam))
 	if len(termContainsParams) > 1 {
 		var commentTerms []string
 		for _, tp := range termContainsParams {
 			commentTerms = append(commentTerms, fmt.Sprintf("LOWER(c.content) LIKE %s", tp))
 		}
-		rankCases = append(rankCases, fmt.Sprintf("WHEN EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = i.id AND c.workspace_id = %s AND (%s)) THEN 8", wsParam, strings.Join(commentTerms, " AND ")))
+		matchCases = append(matchCases, fmt.Sprintf("WHEN EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = i.id AND c.workspace_id = %s AND (%s)) THEN 18.0", wsParam, strings.Join(commentTerms, " AND ")))
 	}
-
-	rankExpr := "CASE " + strings.Join(rankCases, " ") + " ELSE 9 END"
-
-	// Status priority: active issues first
-	statusRank := `CASE i.status
-		WHEN 'in_progress' THEN 0
-		WHEN 'in_review' THEN 1
-		WHEN 'todo' THEN 2
-		WHEN 'blocked' THEN 3
-		WHEN 'backlog' THEN 4
-		WHEN 'done' THEN 5
-		WHEN 'cancelled' THEN 6
-		ELSE 7
+	matchScoreExpr := "CASE " + strings.Join(matchCases, " ") + " ELSE 14.0 END"
+	recencyScoreExpr := "(30.0 / (1.0 + GREATEST(EXTRACT(EPOCH FROM (NOW() - COALESCE(i.last_activity_at, i.updated_at))), 0.0) / 1209600.0))"
+	statusBonusExpr := `CASE COALESCE(st.category, CASE i.status
+		WHEN 'in_progress' THEN 'started'
+		WHEN 'in_review' THEN 'started'
+		WHEN 'blocked' THEN 'started'
+		WHEN 'todo' THEN 'unstarted'
+		WHEN 'backlog' THEN 'unstarted'
+		WHEN 'done' THEN 'done'
+		WHEN 'cancelled' THEN 'closed'
+		ELSE ''
+	END)
+		WHEN 'started' THEN 4.0
+		WHEN 'unstarted' THEN 2.0
+		ELSE 0.0
 	END`
+	searchScoreExpr := fmt.Sprintf("((%s) + %s + (%s))", matchScoreExpr, recencyScoreExpr, statusBonusExpr)
 
-	// Cancelled issues are abandoned work. statusRank alone cannot keep them
-	// down because it is only a tie-breaker within one relevance tier: a
-	// cancelled issue whose title matches the phrase exactly (tier 1) still
-	// outranks an in_progress issue that merely contains it (tier 3), and a
-	// workspace with many cancelled issues can fill the whole LIMIT window and
-	// push live work off the page entirely. So demote cancelled ahead of
-	// rankExpr — they sort after every other match and are the first rows the
-	// LIMIT drops. Unlike 'done', which is finished work worth referencing,
-	// cancelled work was thrown away. The exception is a direct hit: an exact
-	// identifier or exact title means the user is targeting that one issue and
-	// knows what they asked for.
-	//
-	// The title half reuses tier 1's predicate verbatim, including its quirk:
-	// phraseParam is escapeLike'd, so a title containing _ or % never compares
-	// equal and is not treated as a direct hit. Such an issue is still returned
-	// by number; keeping the two predicates identical matters more than working
-	// around an escaping bug that belongs with tier 1.
 	directHitParts := []string{fmt.Sprintf("LOWER(i.title) = %s", phraseParam)}
 	if hasNum {
 		directHitParts = append(directHitParts, fmt.Sprintf("i.number = %s", numParam))
 	}
 	cancelledRank := fmt.Sprintf(
-		"CASE WHEN i.status = 'cancelled' AND NOT (%s) THEN 1 ELSE 0 END",
+		"CASE WHEN (i.status = 'cancelled' OR st.category = 'closed') AND NOT (%s) THEN 1 ELSE 0 END",
 		strings.Join(directHitParts, " OR "),
 	)
 
@@ -574,23 +545,25 @@ func buildLegacySearchQueryForParity(phrase string, terms []string, queryNum int
 	offsetParam := nextArg(nil) // placeholder
 
 	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
-		i.assignee_type, i.assignee_id, i.creator_type, i.creator_id,
+		i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
 		i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position,
 		i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id,
 		i.revision, i.duplicate_of_issue_id,
 		%s AS match_source,
 		%s AS matched_comment_content
 	FROM issue i
+	LEFT JOIN issue_status st ON st.workspace_id = %s AND st.key = i.status
 	WHERE i.workspace_id = %s AND %s
-	ORDER BY %s, %s, %s, i.updated_at DESC
+	ORDER BY %s, %s, %s DESC, COALESCE(i.last_activity_at, i.updated_at) DESC, i.id ASC
 	LIMIT %s OFFSET %s`,
 		matchSourceExpr,
 		commentSubquery,
 		wsParam,
+		wsParam,
 		whereClause,
 		cancelledRank,
-		rankExpr,
-		statusRank,
+		directRankExpr,
+		searchScoreExpr,
 		limitParam,
 		offsetParam,
 	)

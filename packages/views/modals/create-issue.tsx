@@ -57,15 +57,16 @@ import { useIssueCreateUploads } from "./use-issue-create-uploads";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { StatusIcon, StatusPicker, PriorityIcon, PriorityPicker, StagePicker, AssigneePicker, StartDatePicker, DueDatePicker, LabelPicker } from "../issues/components";
+import { useRecordAssigneePick } from "../issues/components/pickers/assignee-picker";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
-import { useIssueTriggerPreview } from "../issues/hooks/use-issue-trigger-preview";
-import { useActorName } from "@multica/core/workspace/hooks";
-import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { CreateRunHint } from "../issues/components/create-run-hint";
+import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useProjectWithWorkflow, useProjectWorkflow, workflowAllowsStatus, workflowStep } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
+import { isProjectArchived } from "@multica/core/projects";
 import { stepHandlerActor, useStepHandlerLabel } from "../workflows/step-handler";
 import { useIssueDraftStore, type IssueCreateDraft } from "@multica/core/issues/stores/draft-store";
 import { useCreateModeStore } from "@multica/core/issues/stores/create-mode-store";
@@ -91,6 +92,7 @@ import {
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import { BorderBeam } from "@multica/ui/components/common/border-beam";
 import { ClearablePillButton, PillButton } from "../common/pill-button";
+import { useComposerVoice, VoiceDialogFooter, VoiceMicButton } from "../voice";
 import { ActorAvatar } from "../common/actor-avatar";
 import { PropertyIcon } from "../common/property-icon";
 import {
@@ -99,8 +101,8 @@ import {
 } from "../issues/components/pickers/custom-property-picker";
 import { IssuePickerModal } from "./issue-picker-modal";
 import { useT } from "../i18n";
+import { StorageLimitNotice, storageLimitRefusal, type StorageLimitRefusal } from "../billing/storage-limit-notice";
 import { SourceContextPreviewCard, useSourceContextFailureMessage } from "./source-context-preview";
-import { useIssueLimitUpgradePrompt } from "./use-issue-limit-upgrade-prompt";
 import { CopyParentFields } from "./copy-parent-fields";
 
 // ManualCreatePanel — manual-mode body of the create-issue dialog. Renders
@@ -108,96 +110,6 @@ import { CopyParentFields } from "./copy-parent-fields";
 // CreateIssueDialog so mode switching swaps only the inner panel without
 // remounting the Dialog Root (no overlay flash). `onSwitchMode` flips the
 // shell's local mode state.
-
-// CreateRunHint is the create modal's passive pre-trigger label (MUL-3375 §4):
-// whether saving will start a run, driven by the unified backend predicate
-// (preview, isCreate) — never a frontend guess. No dialog, no blocking.
-//
-// Visually it borrows the comment header's avatar+text line, minus the
-// interactivity — purely a caption, never a link/hover-card. It renders its own
-// reveal band (a grid 0fr→1fr collapse) so it sits on a dedicated row above the
-// property toolbar without reflowing anything: collapsed it is 0px (the flex-1
-// editor absorbs the delta), and it expands only once the predicate resolves,
-// animating straight to the correct copy.
-function CreateRunHint({
-  assigneeType,
-  assigneeId,
-  status,
-}: {
-  assigneeType?: IssueAssigneeType;
-  assigneeId?: string;
-  status: IssueStatus;
-}) {
-  const { t } = useT("modals");
-  const { getActorName } = useActorName();
-  const isAgentLike = assigneeType === "agent" || assigneeType === "squad";
-  const preview = useIssueTriggerPreview({
-    isCreate: true,
-    assigneeType: assigneeType ?? null,
-    assigneeId: assigneeId ?? null,
-    status,
-    enabled: isAgentLike && !!assigneeId,
-  });
-
-  // Reveal only after the predicate resolves so the band animates to the final
-  // copy instead of flashing "parked" before the run preview lands.
-  const ready = isAgentLike && !!assigneeId && !preview.isLoading;
-  const willStart = preview.totalCount > 0;
-  const isSquad = assigneeType === "squad";
-  const triggerAgentId = preview.triggers[0]?.agent_id ?? assigneeId;
-
-  // Avatar + copy mirror the flow. A squad doesn't "work" — its leader
-  // evaluates and delegates — so the squad path keeps the squad as the subject
-  // (avatar + name) and uses the leader-delegates copy. A single agent picks
-  // the issue up directly; a parked issue shows whoever it was assigned to.
-  let avatarType: string;
-  let avatarId: string | undefined;
-  let text: string;
-  if (!willStart) {
-    avatarType = assigneeType ?? "agent";
-    avatarId = assigneeId;
-    text = t(($) => $.run_confirm.create_parked);
-  } else if (isSquad) {
-    avatarType = "squad";
-    avatarId = assigneeId;
-    text = t(($) => $.run_confirm.create_will_start_squad, {
-      name: getActorName("squad", assigneeId ?? ""),
-    });
-  } else {
-    avatarType = "agent";
-    avatarId = triggerAgentId;
-    text = t(($) => $.run_confirm.create_will_start, {
-      name: getActorName("agent", triggerAgentId ?? assigneeId ?? ""),
-    });
-  }
-
-  return (
-    <div
-      className={cn(
-        "grid shrink-0 transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
-        ready ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
-      )}
-      aria-hidden={!ready}
-    >
-      <div className="overflow-hidden">
-        <div
-          aria-live="polite"
-          className="flex items-center gap-1.5 px-4 pb-1 pt-0.5 text-micro text-muted-foreground"
-        >
-          {avatarId && (
-            <ActorAvatar
-              actorType={avatarType}
-              actorId={avatarId}
-              size="sm"
-              profileLink={false}
-            />
-          )}
-          <span className="truncate">{text}</span>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /**
  * Names who a new issue will be handed to when its project's workflow starts
@@ -212,12 +124,34 @@ function WorkflowHandoffHint({ projectId, status }: { projectId?: string; status
   const handlerLabel = useStepHandlerLabel(project);
   const step = workflowStep(workflow, status);
   const label = handlerLabel(step);
-  if (!label) return null;
   const actor = stepHandlerActor(step, project);
+  const ready = Boolean(label);
+  const [shown, setShown] = useState<{ label: string; actor: ReturnType<typeof stepHandlerActor> } | null>(
+    label ? { label, actor } : null,
+  );
+  if (
+    label &&
+    (shown?.label !== label ||
+      shown.actor?.id !== actor?.id ||
+      shown.actor?.type !== actor?.type)
+  ) {
+    setShown({ label, actor });
+  }
+  if (!shown) return null;
   return (
-    <div aria-live="polite" className="flex items-center gap-1.5 px-4 pb-1 pt-0.5 text-micro text-muted-foreground">
-      {actor && <ActorAvatar actorType={actor.type} actorId={actor.id} size="sm" profileLink={false} />}
-      <span className="truncate">{t(($) => $.workflows.create_handoff_hint, { name: label })}</span>
+    <div
+      className={cn(
+        "grid shrink-0 transition-[grid-template-rows,opacity] duration-200 ease-ui-out motion-reduce:transition-none",
+        ready ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+      )}
+      aria-hidden={!ready}
+    >
+      <div className="overflow-hidden">
+        <div aria-live="polite" className="flex items-center gap-1.5 px-4 pb-1 pt-0.5 text-micro text-muted-foreground">
+          {shown.actor && <ActorAvatar actorType={shown.actor.type} actorId={shown.actor.id} size="sm" profileLink={false} />}
+          <span className="truncate">{t(($) => $.workflows.create_handoff_hint, { name: shown.label })}</span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -257,9 +191,12 @@ export function ManualCreatePanel({
     : undefined;
   const onSourceContextExpandedChange = data?.source_context_on_expanded_change as ((expanded: boolean) => void) | undefined;
   const sourceContextFailureMessage = useSourceContextFailureMessage();
-  const showIssueLimitUpgradePrompt = useIssueLimitUpgradePrompt();
 
-  const draft = useIssueDraftStore((s) => s.draft);
+  // Read once, not subscribed: the draft only seeds this form's local state
+  // and the editors' initial text. A subscription re-rendered the whole form
+  // on every title input event (IME composition updates included), which made
+  // typing lag on slower machines (MUL-10485).
+  const [draft] = useState(() => useIssueDraftStore.getState().draft);
   const setManual = useIssueDraftStore((s) => s.setManual);
   const setShared = useIssueDraftStore((s) => s.setShared);
   const setAgent = useIssueDraftStore((s) => s.setAgent);
@@ -273,10 +210,19 @@ export function ManualCreatePanel({
   const manualFields = useIssueCreateSettingsStore((s) => s.manualCreateFields);
 
   const sendShortcut = useShortcut("send");
-  const [title, setTitle] = useState(draft.manual.title);
+  // The title editor owns its text. The form keeps the latest value in a ref
+  // and re-renders only when the title flips between empty and non-empty.
+  const titleRef = useRef(draft.manual.title);
+  const [hasTitle, setHasTitle] = useState(() => draft.manual.title.trim() !== "");
+  const [titleSeed, setTitleSeed] = useState(draft.manual.title);
   const [formResetKey, setFormResetKey] = useState(0);
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const descEditorRef = useRef<ContentEditorRef>(null);
+  // Dictation lands in the description. No send from the strip: creating
+  // needs a title, which voice does not fill.
+  const voice = useComposerVoice({
+    insert: (text) => descEditorRef.current?.insertText(text) ?? false,
+  });
   const { isDragOver: descDragOver, dropZoneProps: descDropZoneProps } = useFileDropZone({
     onDrop: (files) => files.forEach((f) => descEditorRef.current?.uploadFile(f)),
   });
@@ -297,6 +243,9 @@ export function ManualCreatePanel({
     return draft.manual.assigneeId;
   });
   const [assigneeCleared, setAssigneeCleared] = useState(data?.manual_assignee_cleared === true);
+  const recordAssigneePick = useRecordAssigneePick();
+  // The draft's pending hand pick that the request in flight submits.
+  const submittedPickRef = useRef<IssueCreateDraft["manual"]["assigneePick"]>(undefined);
   const [startDate, setStartDate] = useState<string | null>(draft.manual.startDate);
   const [dueDate, setDueDate] = useState<string | null>(
     (data?.due_date as string | undefined) ?? draft.shared.dueDate,
@@ -401,19 +350,45 @@ export function ManualCreatePanel({
     attachments: draftAttachments,
     handleUpload,
     gate,
+    storageRefusal,
+    dismissStorageRefusal,
   } = useIssueCreateUploads("manual", uploadGate, descEditorRef);
+  const [storageCopyRefusal, setStorageCopyRefusal] = useState<StorageLimitRefusal | null>(null);
 
   // Sync field changes to the draft store — manual-only fields to the manual
   // slot, project / priority / due date to the shared slot.
-  const updateTitle = (v: string) => { setTitle(v); setManual({ title: v }); };
+  const updateTitle = (v: string) => {
+    titleRef.current = v;
+    setHasTitle(v.trim() !== "");
+    setManual({ title: v });
+  };
   const updateStatus = (v: IssueStatus) => { setStatus(v); setManual({ status: v }); };
   const updatePriority = (v: IssuePriority) => { setPriority(v); setShared({ priority: v }); };
   const updateAssignee = (type?: IssueAssigneeType, id?: string) => {
+    // Re-picking the current assignee is not a new pick; clearing drops it.
+    const changed = type !== assigneeType || id !== assigneeId;
     setAssigneeType(type); setAssigneeId(id);
     setAssigneeCleared(!id);
-    setManual({ assigneeType: type, assigneeId: id });
+    setManual({
+      assigneeType: type,
+      assigneeId: id,
+      ...(changed ? { assigneePick: type && id ? { type, id } : undefined } : {}),
+    });
   };
   const updateProject = (id?: string) => { setProjectId(id); setShared({ projectId: id }); };
+  // Stale-id sweep, same as the agent panel: once the project list has
+  // loaded, a project that is gone or archived takes no new issues, and the
+  // picker would show it as "No project" while the create still sends it.
+  // Clear it, and the draft's copy too so the next open does not re-seed it.
+  const { data: projects = [], isSuccess: projectsLoaded } = useQuery(projectListOptions(wsId));
+  useEffect(() => {
+    if (!projectsLoaded || projectId === undefined) return;
+    if (projects.some((p) => p.id === projectId && !isProjectArchived(p))) return;
+    setProjectId(undefined);
+    if (useIssueDraftStore.getState().draft.shared.projectId === projectId) {
+      setShared({ projectId: undefined });
+    }
+  }, [projectsLoaded, projects, projectId, setShared]);
   const updateParent = (id?: string) => {
     setParentIssueId(id);
     setStage(null);
@@ -459,7 +434,9 @@ export function ManualCreatePanel({
   const updateIssueMutation = useUpdateIssue();
   const attachLabelMutation = useAttachLabelToIssue();
   const resetForNextIssue = () => {
-    setTitle("");
+    titleRef.current = "";
+    setHasTitle(false);
+    setTitleSeed("");
     setStatus(status);
     setPriority("none");
     setStartDate(null);
@@ -530,7 +507,7 @@ export function ManualCreatePanel({
   const composer = useComposerSubmit({
     editorRef: descEditorRef,
     uploadGate: gate,
-    normalize: () => title.trim(),
+    normalize: () => titleRef.current.trim(),
     onSubmit: async (): Promise<boolean> => {
       setUnavailablePropertyRemoved(false);
       // Flush the description editor's pending debounce into the store BEFORE
@@ -539,6 +516,13 @@ export function ManualCreatePanel({
       const pendingDesc = descEditorRef.current?.flushPendingUpdate?.();
       if (pendingDesc != null) setManual({ description: pendingDesc });
       submittedDraftRef.current = useIssueDraftStore.getState().draft;
+      // Only a hand pick of the submitted assignee feeds the picker's
+      // ranking; a prefilled or remembered assignee never matches one.
+      const pendingPick = submittedDraftRef.current.manual.assigneePick;
+      submittedPickRef.current =
+        pendingPick?.type === assigneeType && pendingPick?.id === assigneeId
+          ? pendingPick
+          : undefined;
       try {
       const description = descEditorRef.current?.getMarkdown()?.trim() || undefined;
       const activeAttachmentIds = draftAttachments
@@ -552,7 +536,7 @@ export function ManualCreatePanel({
             mode: "manual",
             capture_token: sourcePreview.capture_token,
             issue: {
-              title: title.trim(),
+              title: titleRef.current.trim(),
               description,
               status,
               priority,
@@ -570,7 +554,7 @@ export function ManualCreatePanel({
         });
       } else {
         issue = await createIssueMutation.mutateAsync({
-          title: title.trim(),
+          title: titleRef.current.trim(),
           description,
           status,
           priority,
@@ -653,14 +637,22 @@ export function ManualCreatePanel({
         }
       }
 
+      // Notify callers that opened the dialog from an inline surface (e.g. a
+      // Doc task item or text selection) so they can write the new issue chip
+      // back to the source location.
+      const onCreated = data?.on_created;
+      if (typeof onCreated === "function") {
+        (onCreated as (created: Issue) => void)(issue);
+      }
+
       // The old post-create "agent paused in Backlog" blocking panel is gone —
       // a passive inline hint now warns before submit (MUL-3375). The draft
       // reset + close/keep-open happens in onAccepted once we report success.
       {
         toast.custom((toastId) => (
-          <div className="bg-popover text-popover-foreground border rounded-lg shadow-lg p-4 w-[360px]">
+          <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
             <div className="flex items-center gap-2 mb-2">
-              <div className="flex items-center justify-center size-5 rounded-full bg-emerald-500/15 text-emerald-500">
+              <div className="flex items-center justify-center size-5 rounded-full bg-success/15 text-success">
                 <Check className="size-3" />
               </div>
               <span className="text-body font-medium">{t(($) => $.create_issue.toast_created)}</span>
@@ -682,7 +674,7 @@ export function ManualCreatePanel({
               type="button"
               className="ml-7 mt-2 text-body text-primary hover:underline cursor-pointer"
               onClick={() => {
-                router.push(p.issueDetail(issue.id));
+                router.push(p.issueDetail(issueRouteRef(issue)));
                 toast.dismiss(toastId);
               }}
             >
@@ -693,6 +685,13 @@ export function ManualCreatePanel({
       }
       return true;
     } catch (err) {
+      // A sub-issue copies its source attachments; a full workspace refuses
+      // that before creating anything (MUL-9489).
+      const copyRefusal = anchorCommentId ? storageLimitRefusal(err, "") : null;
+      if (copyRefusal) {
+        if (mountedRef.current) setStorageCopyRefusal({ ...copyRefusal, kind: "copy" });
+        return false;
+      }
       const sourceCode = err instanceof ApiError && err.body && typeof err.body === "object"
         ? (err.body as { code?: unknown }).code
         : undefined;
@@ -711,10 +710,6 @@ export function ManualCreatePanel({
       }
       if (anchorCommentId && sourceCode === "source_context_too_large") {
         toast.error(sourceContextFailureMessage(err) ?? tIssues(($) => $.source_context.error_too_large));
-        return false;
-      }
-      if (sourceCode === "issue_limit_reached") {
-        showIssueLimitUpgradePrompt();
         return false;
       }
       if (sourceCode === "invalid_issue_property" && err instanceof ApiError) {
@@ -772,9 +767,9 @@ export function ManualCreatePanel({
         if (dup) {
           toast.custom(
             (toastId) => (
-              <div className="bg-popover text-popover-foreground border rounded-lg shadow-lg p-4 w-[360px]">
+              <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
                 <div className="flex items-center gap-2 mb-2">
-                  <div className="flex items-center justify-center size-5 rounded-full bg-amber-500/15 text-amber-500">
+                  <div className="flex items-center justify-center size-5 rounded-full bg-warning/15 text-warning">
                     <AlertTriangle className="size-3" />
                   </div>
                   <span className="text-body font-medium">
@@ -790,7 +785,7 @@ export function ManualCreatePanel({
                   type="button"
                   className="ml-7 mt-2 text-body text-primary hover:underline cursor-pointer"
                   onClick={() => {
-                    router.push(p.issueDetail(dup.issue.id));
+                    router.push(p.issueDetail(issueRouteRef(dup.issue)));
                     toast.dismiss(toastId);
                   }}
                 >
@@ -812,6 +807,9 @@ export function ManualCreatePanel({
     }
   },
     onAccepted: () => {
+      const pick = submittedPickRef.current;
+      if (pick) recordAssigneePick(pick.type, pick.id);
+      submittedPickRef.current = undefined;
       // Only the assignee persists across independent create sessions.
       setLastAssignee(assigneeType, assigneeId);
       setLastMode("manual");
@@ -826,6 +824,11 @@ export function ManualCreatePanel({
       const untouched =
         useIssueDraftStore.getState().draft === submittedDraftRef.current;
       if (untouched) clearDraft();
+      // A kept draft must not count the same pick again on its next create;
+      // a newer pick made during the request stays.
+      else if (pick && useIssueDraftStore.getState().draft.manual.assigneePick === pick) {
+        setManual({ assigneePick: undefined });
+      }
       if (!mountedRef.current || !untouched) return;
       if (keepOpen) {
         resetForNextIssue();
@@ -841,7 +844,7 @@ export function ManualCreatePanel({
   // there).
   const handleSubmit = () => {
     if (anchorCommentId && !sourcePreview) return;
-    if (!title.trim()) {
+    if (!titleRef.current.trim()) {
       titleEditorRef.current?.focus();
       return;
     }
@@ -870,14 +873,15 @@ export function ManualCreatePanel({
     // otherwise drop it.
     setShared({ projectId, priority, dueDate });
     setManual({ assigneeType, assigneeId });
-    const existingPrompt = draft.agent.prompt;
+    const agentDraft = useIssueDraftStore.getState().draft.agent;
+    const existingPrompt = agentDraft.prompt;
     if (!existingPrompt.trim()) {
       const desc = descEditorRef.current?.getMarkdown()?.trim() ?? "";
-      const seeded = [title.trim(), desc].filter(Boolean).join("\n\n");
+      const seeded = [titleRef.current.trim(), desc].filter(Boolean).join("\n\n");
       if (seeded) setAgent({ prompt: seeded });
     }
     if (
-      !draft.agent.actorId &&
+      !agentDraft.actorId &&
       assigneeId &&
       (assigneeType === "agent" || assigneeType === "squad")
     ) {
@@ -909,7 +913,7 @@ export function ManualCreatePanel({
         ? "uploading"
         : anchorCommentId && !sourcePreview
           ? "source_unavailable"
-          : !title.trim()
+          : !hasTitle
             ? "missing_title"
             : "ready";
   const submitBusy = submitState === "submitting" || submitState === "uploading";
@@ -949,7 +953,6 @@ export function ManualCreatePanel({
               shortcut={sendShortcut}
               decorative
               className="ml-1 max-sm:hidden"
-              keyClassName="border-background/30 bg-background/15 text-primary-foreground shadow-none"
             />
           ) : null}
         </>
@@ -1025,12 +1028,12 @@ export function ManualCreatePanel({
             </div>
 
             {/* Title */}
-            <div className="px-5 pb-2 shrink-0">
+            <div className="px-5 pb-2 shrink-0" onFocusCapture={voice.onFocusCapture}>
               <TitleEditor
                 key={formResetKey}
                 ref={titleEditorRef}
                 autoFocus
-                defaultValue={draft.manual.title}
+                defaultValue={titleSeed}
                 placeholder={t(($) => $.create_issue.title_placeholder)}
                 className="text-title font-semibold"
                 onChange={(v) => updateTitle(v)}
@@ -1040,11 +1043,18 @@ export function ManualCreatePanel({
             </div>
 
             {/* Description — takes remaining space */}
-            <div {...descDropZoneProps} className="relative flex flex-1 min-h-0 overflow-y-auto px-5">
+            <div
+              {...descDropZoneProps}
+              ref={voice.rootRef}
+              onFocusCapture={voice.onFocusCapture}
+              className="relative flex flex-1 min-h-0 overflow-y-auto px-5"
+            >
               <ContentEditor
                 ref={descEditorRef}
                 defaultValue={draft.manual.description}
                 placeholder={t(($) => $.create_issue.description_placeholder)}
+                enableSlashCommands
+                slashCommandMode="blocks"
                 onUpdate={(md) => setManual({ description: md })}
                 onSubmit={handleSubmit}
                 onUploadFile={handleUpload}
@@ -1054,6 +1064,21 @@ export function ManualCreatePanel({
               />
               {descDragOver && <FileDropOverlay />}
             </div>
+
+            {storageRefusal && (
+              <StorageLimitNotice
+                refusal={storageRefusal}
+                onDismiss={dismissStorageRefusal}
+                className="mx-5 mb-2"
+              />
+            )}
+            {storageCopyRefusal && (
+              <StorageLimitNotice
+                refusal={storageCopyRefusal}
+                onDismiss={() => setStorageCopyRefusal(null)}
+                className="mx-5 mb-2"
+              />
+            )}
 
             {anchorCommentId && (
               <SourceContextPreviewCard
@@ -1115,6 +1140,7 @@ export function ManualCreatePanel({
                     u.assignee_type ?? undefined,
                     u.assignee_id ?? undefined,
                   )}
+                  recordPicks={false}
                   triggerRender={<PillButton />}
                   tooltip={tIssues(($) => $.detail.prop_assignee)}
                   align="start"
@@ -1218,7 +1244,7 @@ export function ManualCreatePanel({
                       data-property-error={propertyErrorId === property.id || undefined}
                       className={cn(
                         propertyErrorId === property.id &&
-                          "rounded-full ring-2 ring-destructive",
+                          "rounded-md ring-2 ring-destructive",
                       )}
                     >
                       <CustomPropertyValueInput
@@ -1252,7 +1278,7 @@ export function ManualCreatePanel({
               {parentIssueId && parentIssueLocked ? (
                 <span
                   data-testid="manual-sub-issue-chip"
-                  className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground"
+                  className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-caption text-muted-foreground"
                 >
                   {t(($) => $.create_issue.subissue_of, {
                     identifier: parentIssue?.identifier
@@ -1261,11 +1287,11 @@ export function ManualCreatePanel({
                   })}
                 </span>
               ) : parentIssueId && parentIssue ? (
-                <div className="inline-flex items-center rounded-full border text-caption transition-colors hover:bg-accent/60">
+                <div className="inline-flex items-center rounded-md border text-caption transition-colors hover:bg-accent/60">
                   <button
                     type="button"
                     onClick={() => setParentPickerOpen(true)}
-                    className="flex items-center gap-1.5 py-1 pl-2.5 cursor-pointer"
+                    className="flex items-center gap-1.5 py-1 pl-2 cursor-pointer"
                   >
                     <ArrowUp className="size-3 text-muted-foreground" />
                     <span>
@@ -1290,9 +1316,9 @@ export function ManualCreatePanel({
               {childIssues.map((c) => (
                 <div
                   key={c.id}
-                  className="inline-flex items-center rounded-full border text-caption transition-colors hover:bg-accent/60"
+                  className="inline-flex items-center rounded-md border text-caption transition-colors hover:bg-accent/60"
                 >
-                  <div className="flex items-center gap-1.5 py-1 pl-2.5">
+                  <div className="flex items-center gap-1.5 py-1 pl-2">
                     <ArrowDown className="size-3 text-muted-foreground" />
                     <span>{t(($) => $.create_issue.subissue_chip, { identifier: c.identifier })}</span>
                   </div>
@@ -1497,48 +1523,50 @@ export function ManualCreatePanel({
                 for why (MUL-6236). Tooltip renders no DOM and
                 TooltipContent is portaled, so the Create button stays a direct
                 grid child in both branches below. */}
-            <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-2.5 border-t px-4 py-3 shrink-0 sm:flex sm:flex-wrap">
-              <div className="flex min-h-7 items-center gap-2 sm:mr-auto">
-                <FileUploadButton
-                  size="sm"
-                  multiple
-                  onSelect={(file) => descEditorRef.current?.uploadFile(file)}
-                />
+            <VoiceDialogFooter voice={voice}>
+              <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-2.5 border-t px-4 py-3 shrink-0 sm:flex sm:flex-wrap">
+                <div className="flex min-h-7 items-center gap-2 sm:mr-auto">
+                  <FileUploadButton
+                    multiple
+                    onSelect={(file) => descEditorRef.current?.uploadFile(file)}
+                  />
+                  <VoiceMicButton voice={voice} />
+                </div>
+                <TooltipHint label={t(($) => $.create_issue.switch_to_agent_tooltip)}>
+                  <button
+                    type="button"
+                    onClick={switchToAgent}
+                    disabled={gate.uploading}
+                    aria-disabled={gate.uploading || undefined}
+                    aria-busy={gate.uploading || undefined}
+                    className="relative group flex shrink-0 items-center gap-1.5 justify-self-end text-caption px-2 py-1 rounded-sm text-muted-foreground bg-brand/5 hover:bg-brand/10 hover:text-foreground transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <ArrowLeftRight className="size-3.5 text-brand transition-transform duration-300 group-hover:rotate-180" />
+                    {t(($) => $.create_issue.switch_to_agent)}
+                    <BorderBeam />
+                  </button>
+                </TooltipHint>
+                <label className="flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground cursor-pointer select-none">
+                  <Switch
+                    size="sm"
+                    checked={keepOpen}
+                    onCheckedChange={setKeepOpen}
+                  />
+                  {t(($) => $.create_issue.create_another)}
+                </label>
+                {submitState === "missing_title" ? (
+                  <Tooltip>
+                    {/* No `<span>` wrapper needed now: aria-disabled leaves the
+                        button focusable and hoverable, so it can anchor its own
+                        tooltip. */}
+                    <TooltipTrigger render={createButton} />
+                    <TooltipContent side="top">{t(($) => $.create_issue.title_required)}</TooltipContent>
+                  </Tooltip>
+                ) : (
+                  createButton
+                )}
               </div>
-              <TooltipHint label={t(($) => $.create_issue.switch_to_agent_tooltip)}>
-                <button
-                  type="button"
-                  onClick={switchToAgent}
-                  disabled={gate.uploading}
-                  aria-disabled={gate.uploading || undefined}
-                  aria-busy={gate.uploading || undefined}
-                  className="relative group flex shrink-0 items-center gap-1.5 justify-self-end text-caption px-2 py-1 rounded-sm text-muted-foreground bg-brand/5 hover:bg-brand/10 hover:text-foreground transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <ArrowLeftRight className="size-3.5 text-brand transition-transform duration-300 group-hover:rotate-180" />
-                  {t(($) => $.create_issue.switch_to_agent)}
-                  <BorderBeam />
-                </button>
-              </TooltipHint>
-              <label className="flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground cursor-pointer select-none">
-                <Switch
-                  size="sm"
-                  checked={keepOpen}
-                  onCheckedChange={setKeepOpen}
-                />
-                {t(($) => $.create_issue.create_another)}
-              </label>
-              {submitState === "missing_title" ? (
-                <Tooltip>
-                  {/* No `<span>` wrapper needed now: aria-disabled leaves the
-                      button focusable and hoverable, so it can anchor its own
-                      tooltip. */}
-                  <TooltipTrigger render={createButton} />
-                  <TooltipContent side="top">{t(($) => $.create_issue.title_required)}</TooltipContent>
-                </Tooltip>
-              ) : (
-                createButton
-              )}
-            </div>
+            </VoiceDialogFooter>
     </>
   );
 }
@@ -1550,13 +1578,13 @@ export function manualDialogContentClass(isExpanded: boolean) {
   return cn(
     "p-0 gap-0 flex flex-col overflow-hidden",
     "!top-1/2 !left-1/2 !-translate-x-1/2",
-    "!transition-all !duration-300 !ease-out",
+    "[interpolate-size:allow-keywords] [transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms]",
     // Phone gutter — see the matching note in create-issue-dialog.tsx: the
     // `!important` widths below also override DialogContent's
     // `max-w-[calc(100%-2rem)]`, leaving the card edge to edge on a phone
     // (MUL-6236). `!h-96` stays a hard height; it already fits the shortest
     // phone we support.
-    "!w-full !max-w-[calc(100vw-1.5rem)]",
+    "!w-full !max-w-[calc(100%-1.5rem)]",
     isExpanded
       ? "!h-5/6 !-translate-y-1/2 sm:!max-w-4xl"
       : "!h-96 !-translate-y-1/2 sm:!max-w-2xl",
@@ -1568,15 +1596,17 @@ export function manualDialogContentClass(isExpanded: boolean) {
 // import this module's modal version. Equivalent runtime behavior to the
 // pre-refactor component when used standalone.
 import { Dialog as DialogRoot } from "@multica/ui/components/ui/dialog";
+import { useDialogReturnFocus } from "../common/use-dialog-return-focus";
 export function CreateIssueModal(props: {
   onClose: () => void;
   data?: Record<string, unknown> | null;
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const finalFocus = useDialogReturnFocus(true);
   return (
     <DialogRoot open onOpenChange={(v) => { if (!v) props.onClose(); }}>
       <DialogContent
-        finalFocus={false}
+        finalFocus={finalFocus}
         showCloseButton={false}
         className={manualDialogContentClass(isExpanded)}
       >

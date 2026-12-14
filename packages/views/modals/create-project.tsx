@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { CalendarClock, CalendarDays, ChevronRight, FolderOpen, GitBranch, Maximize2, Minimize2, MoreHorizontal, Pencil, Search, X as XIcon, UserMinus } from "@multica/ui/icons";
+import { CalendarClock, CalendarDays, Check, ChevronRight, FolderOpen, GitBranch, Maximize2, Minimize2, MoreHorizontal, Pencil, Search, X as XIcon, User, UserMinus } from "@multica/ui/icons";
 
 /**
  * GitHub mark — lucide-react v1 dropped brand icons, so we inline the
@@ -34,10 +34,11 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { ProjectStatus, ProjectPriority } from "@multica/core/types";
+import type { ProjectStatus, ProjectPriority, ProjectVisibility } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
+import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -61,9 +62,11 @@ import {
 } from "../projects/components/labels";
 import { ProjectStartDatePicker } from "../projects/components/project-start-date-picker";
 import { ProjectDueDatePicker } from "../projects/components/project-due-date-picker";
+import { ProjectAccessDraftPicker } from "../projects/components/project-access";
+import { usePaidFeatureErrorMessage } from "../billing";
 import { PillButton } from "../common/pill-button";
 import { WorkflowPill } from "../workflows/workflow-pill";
-import { githubShortLabel } from "../common/github-url";
+import { repoShortLabel } from "../common/github-url";
 import {
   GithubRefField,
   githubRefHasError,
@@ -80,7 +83,8 @@ import {
 } from "@multica/core/runtimes";
 import { useConfigStore } from "@multica/core/config";
 import type { LocalDirectoryExecutionMode } from "@multica/core/types";
-import { LocalDirectoryModeOptions } from "../projects/components/local-directory-mode-dialog";
+import { LocalDirectoryModeOptions } from "../projects/components/local-directory-mode-options";
+import { getProjectFoldersExtension, useProjectFolders } from "../extensions";
 
 /**
  * Builds the resource_ref for a local directory attached during project
@@ -125,7 +129,7 @@ function RepoUrlText({
       <TooltipTrigger
         render={
           <span className={cn("min-w-0 flex-1 text-left", className)}>
-            <span className="block truncate">{githubShortLabel(url)}</span>
+            <span className="block truncate">{repoShortLabel(url)}</span>
             {label && (
               <span className="block truncate text-micro text-muted-foreground">
                 {label}
@@ -141,7 +145,17 @@ function RepoUrlText({
   );
 }
 
-export function CreateProjectModal({ onClose }: { onClose: () => void }) {
+export function CreateProjectModal({
+  open = true,
+  onClose,
+  onOpenChangeComplete,
+  data,
+}: {
+  open?: boolean;
+  onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+  data?: Record<string, unknown> | null;
+}) {
   const { t } = useT("modals");
   // The execution-mode copy lives in the projects namespace alongside the
   // resource panel's, so both entry points describe the choice identically.
@@ -157,11 +171,18 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
   const projectStatusLabels = useProjectStatusLabels();
   const projectPriorityLabels = useProjectPriorityLabels();
 
-  const draft = useProjectDraftStore((s) => s.draft);
+  // Read once, not subscribed: the draft only seeds this form's local state
+  // and the editors' initial text. A subscription re-rendered the whole form
+  // on every title input event (IME composition updates included), which made
+  // typing lag on slower machines (MUL-10485).
+  const [draft] = useState(() => useProjectDraftStore.getState().draft);
   const setDraft = useProjectDraftStore((s) => s.setDraft);
   const clearDraft = useProjectDraftStore((s) => s.clearDraft);
 
-  const [title, setTitle] = useState(draft.title);
+  // The title editor owns its text. The form keeps the latest value in a ref
+  // and re-renders only when the title flips between empty and non-empty.
+  const titleRef = useRef(draft.title);
+  const [hasTitle, setHasTitle] = useState(() => draft.title.trim() !== "");
   const descEditorRef = useRef<ContentEditorRef>(null);
   const [status, setStatus] = useState<ProjectStatus>(draft.status);
   const [priority, setPriority] = useState<ProjectPriority>(draft.priority);
@@ -170,8 +191,9 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
   const [icon, setIcon] = useState<string | undefined>(draft.icon);
   const [startDate, setStartDate] = useState<string>(draft.startDate ?? "");
   const [dueDate, setDueDate] = useState<string>(draft.dueDate ?? "");
-  // Dates are collapsed into the ⋯ overflow by default (progressive
-  // disclosure, mirroring create-issue); these flip a pill inline + open.
+  const [visibility, setVisibility] = useState<ProjectVisibility>(draft.visibility ?? "workspace");
+  const [memberIds, setMemberIds] = useState<string[]>(draft.memberIds ?? []);
+  // Optional properties stay in the ⋯ menu until selected or opened.
   const [startDatePickerOpen, setStartDatePickerOpen] = useState(false);
   const [dueDatePickerOpen, setDueDatePickerOpen] = useState(false);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
@@ -314,9 +336,18 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
   };
 
   const [workflowId, setWorkflowId] = useState<string | null>(null);
+  const folders = useProjectFolders(wsId);
+  const FolderField = getProjectFoldersExtension()?.CreateProjectField;
+  const [folderId, setFolderId] = useState<string | null>(
+    typeof data?.folderId === "string" ? data.folderId : null,
+  );
 
   // Sync field changes to draft store
-  const updateTitle = (v: string) => { setTitle(v); setDraft({ title: v }); };
+  const updateTitle = (v: string) => {
+    titleRef.current = v;
+    setHasTitle(v.trim() !== "");
+    setDraft({ title: v });
+  };
   const updateStatus = (v: ProjectStatus) => { setStatus(v); setDraft({ status: v }); };
   const updatePriority = (v: ProjectPriority) => { setPriority(v); setDraft({ priority: v }); };
   const updateLead = (type?: "member" | "agent", id?: string) => {
@@ -329,6 +360,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
 
   const [leadOpen, setLeadOpen] = useState(false);
   const [leadFilter, setLeadFilter] = useState("");
+  const moreOptionsRef = useRef<HTMLButtonElement>(null);
 
   const leadQuery = leadFilter.toLowerCase();
   const filteredMembers = members.filter((m) => m.name.toLowerCase().includes(leadQuery) || matchesPinyin(m.name, leadQuery));
@@ -338,8 +370,11 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
 
   const leadLabel =
     leadType && leadId ? getActorName(leadType, leadId) : t(($) => $.create_project.lead);
+  const hasLead = !!(leadType && leadId);
+  const hasSource = sourceMode === "local" ? !!selectedLocalPath : selectedRepos.length > 0;
 
   const createProject = useCreateProject();
+  const paidFeatureError = usePaidFeatureErrorMessage();
 
   // Every selected repo's branch, not just the one in the add field. A branch
   // edited on an already-selected row goes through setRepoRef and used to
@@ -352,7 +387,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
   const handleSubmit = async () => {
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
-    if (!title.trim() || submitting) return;
+    if (!titleRef.current.trim() || submitting) return;
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
@@ -390,7 +425,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
     setSubmitting(true);
     try {
       const project = await createProject.mutateAsync({
-        title: title.trim(),
+        title: titleRef.current.trim(),
         description: descEditorRef.current?.getMarkdown()?.trim() || undefined,
         icon,
         status,
@@ -402,16 +437,21 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
         ...(workflowId ? { workflow_id: workflowId } : {}),
         // Server attaches these in the same transaction as the project.
         resources,
+        ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),
       });
+      if (folderId && folders.canFile) folders.moveProject(project.id, folderId);
       clearDraft();
       onClose();
       toast.success(t(($) => $.create_project.toast_created));
       router.push(wsPaths.projectDetail(project.id));
     } catch (err) {
       toast.error(
-        err instanceof Error && err.message
-          ? err.message
-          : t(($) => $.create_project.toast_failed),
+        paidFeatureError(
+          err,
+          err instanceof Error && err.message
+            ? err.message
+            : t(($) => $.create_project.toast_failed),
+        ),
       );
     } finally {
       setSubmitting(false);
@@ -470,13 +510,17 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(v) => { if (!v) onClose(); }}
+      onOpenChangeComplete={onOpenChangeComplete}
+    >
       <DialogContent
         showCloseButton={false}
         className={cn(
           "p-0 gap-0 flex flex-col overflow-hidden",
           "!top-1/2 !left-1/2 !-translate-x-1/2",
-          "!transition-all !duration-300 !ease-out",
+          "[transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms]",
           isExpanded
             ? "!max-w-4xl !w-full !h-5/6 !-translate-y-1/2"
             : "!max-w-2xl !w-full !h-96 !-translate-y-1/2",
@@ -498,6 +542,11 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                     type="button"
                     onClick={() => setIsExpanded(!isExpanded)}
                     className="rounded-sm p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
+                    aria-label={
+                      isExpanded
+                        ? t(($) => $.common.collapse_tooltip)
+                        : t(($) => $.common.expand_tooltip)
+                    }
                   >
                     {isExpanded ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
                   </button>
@@ -516,6 +565,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                     type="button"
                     onClick={onClose}
                     className="rounded-sm p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
+                    aria-label={t(($) => $.common.close)}
                   >
                     <XIcon className="size-4" />
                   </button>
@@ -573,12 +623,8 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
           </p>
         </div>
 
-        {/* Property toolbar — mirrors the create-issue footer: a wrapping pill
-            row whose low-frequency fields (start/due date) collapse into a ⋯
-            overflow, with the primary action in a separate bar below.
-            Repos lives here alongside the property pills for now. Once we
-            support more resource types (Linear / Notion / Figma / Slack), pull
-            them out into a dedicated Resources strip above this footer. */}
+        {/* Optional properties appear inline once selected; their pickers
+            open from ⋯ with the inline pill as the anchor. */}
         <div className="flex items-center gap-1.5 px-4 py-2 shrink-0 flex-wrap">
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -619,6 +665,10 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
           </DropdownMenu>
 
           <WorkflowPill value={workflowId} onChange={setWorkflowId} />
+          {FolderField && <FolderField value={folderId} onChange={setFolderId} />}
+          {<ProjectAccessDraftPicker visibility={visibility} memberIds={memberIds} members={members}
+            leadId={leadType === "member" ? leadId : undefined}
+            onChange={(value, ids) => { setVisibility(value); setMemberIds(ids); setDraft({ visibility: value, memberIds: ids }); }} />}
 
           <Popover
             open={leadOpen}
@@ -627,21 +677,26 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
               if (!v) setLeadFilter("");
             }}
           >
-            <PopoverTrigger
-              render={
-                <PillButton>
-                  {leadType && leadId ? (
-                    <>
-                      <ActorAvatar actorType={leadType} actorId={leadId} size="sm" showStatusDot />
-                      <span className="truncate">{leadLabel}</span>
-                    </>
-                  ) : (
-                    <span className="text-muted-foreground">{t(($) => $.create_project.lead)}</span>
-                  )}
-                </PillButton>
-              }
-            />
-            <PopoverContent align="start" className="w-52 p-0">
+            {(hasLead || leadOpen) && (
+              <PopoverTrigger
+                render={
+                  <PillButton>
+                    {leadType && leadId ? (
+                      <>
+                        <ActorAvatar actorType={leadType} actorId={leadId} size="sm" showStatusDot />
+                        <span className="truncate">{leadLabel}</span>
+                      </>
+                    ) : (
+                      <>
+                        <User className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="text-muted-foreground">{t(($) => $.create_project.lead)}</span>
+                      </>
+                    )}
+                  </PillButton>
+                }
+              />
+            )}
+            <PopoverContent align="start" className="w-52 p-0" finalFocus={hasLead ? undefined : moreOptionsRef}>
               <div className="px-2 py-1.5 border-b">
                 <input
                   type="text"
@@ -745,32 +800,34 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
               if (!v) setRepoSearch("");
             }}
           >
-            <PopoverTrigger
-              render={
-                <PillButton>
-                  {sourceMode === "local" ? (
-                    <>
-                      <FolderOpen className="size-3" />
-                      <span className="max-w-[12rem] truncate">
-                        {selectedLocalPath
-                          ? selectedLocalLabel ?? selectedLocalPath
-                          : t(($) => $.create_project.source_pill_local)}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <GithubIcon className="size-3" />
-                      <span>
-                        {selectedRepos.length === 0
-                          ? t(($) => $.create_project.repos_pill)
-                          : t(($) => $.create_project.repos_pill_count, { count: selectedRepos.length })}
-                      </span>
-                    </>
-                  )}
-                </PillButton>
-              }
-            />
-            <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2">
+            {(hasSource || repoPopoverOpen) && (
+              <PopoverTrigger
+                render={
+                  <PillButton>
+                    {sourceMode === "local" ? (
+                      <>
+                        <FolderOpen className="size-3" />
+                        <span className="max-w-[12rem] truncate">
+                          {selectedLocalPath
+                            ? selectedLocalLabel ?? selectedLocalPath
+                            : t(($) => $.create_project.source_pill_local)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <GithubIcon className="size-3" />
+                        <span>
+                          {selectedRepos.length === 0
+                            ? t(($) => $.create_project.repos_pill)
+                            : t(($) => $.create_project.repos_pill_count, { count: selectedRepos.length })}
+                        </span>
+                      </>
+                    )}
+                  </PillButton>
+                }
+              />
+            )}
+            <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2" finalFocus={hasSource ? undefined : moreOptionsRef}>
               {/* Source mode is binary — repo OR local directory, never both.
                   Local option is desktop-only because a local_directory
                   resource has to be pinned to a daemon_id, which doesn't
@@ -783,7 +840,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                     className={cn(
                       "rounded-xs px-2 py-1 text-caption transition-colors",
                       sourceMode === "repos"
-                        ? "bg-background shadow-sm font-medium"
+                        ? "bg-background shadow-surface font-medium"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -795,7 +852,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                     className={cn(
                       "rounded-xs px-2 py-1 text-caption transition-colors",
                       sourceMode === "local"
-                        ? "bg-background shadow-sm font-medium"
+                        ? "bg-background shadow-surface font-medium"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -840,12 +897,17 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                                 checked && "bg-accent",
                               )}
                             >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                readOnly
-                                className="size-3.5"
-                              />
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "flex size-3.5 shrink-0 items-center justify-center rounded-xs border transition-colors",
+                                  checked
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "border-input dark:bg-input/30",
+                                )}
+                              >
+                                {checked && <Check className="size-3" />}
+                              </span>
                               <GithubIcon className="size-3.5" />
                               <RepoUrlText url={repo.url} description={repo.description} />
                             </button>
@@ -887,13 +949,15 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                         read as one field, and the default branch is the right
                         answer often enough that this must not look like a
                         second required step. */}
-                    {customRepoUrl.trim() && (
-                      <GithubRefField
-                        id="create-project-repo-ref"
-                        value={customRepoRef}
-                        onChange={setCustomRepoRef}
-                      />
-                    )}
+                    <Collapsible open={Boolean(customRepoUrl.trim())}>
+                      <CollapsibleContent>
+                        <GithubRefField
+                          id="create-project-repo-ref"
+                          value={customRepoRef}
+                          onChange={setCustomRepoRef}
+                        />
+                      </CollapsibleContent>
+                    </Collapsible>
                   </form>
                   {selectedRepos.length > 0 && (
                     <div className="space-y-1 pt-1 border-t">
@@ -936,6 +1000,9 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                                 if (editingRefFor === url) setEditingRefFor(null);
                               }}
                               className="shrink-0 text-muted-foreground hover:text-foreground"
+                              aria-label={t(($) => $.create_project.repos_remove_aria, {
+                                repo: repoShortLabel(url),
+                              })}
                             >
                               <XIcon className="size-3" />
                             </button>
@@ -971,7 +1038,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                       })}
                     </p>
                   ) : (
-                    <p className="text-micro text-amber-600 dark:text-amber-400">
+                    <p className="text-micro text-warning">
                       {t(($) => $.create_project.local_daemon_offline)}
                     </p>
                   )}
@@ -1008,7 +1075,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
                                 size="sm"
                                 variant="ghost"
                                 // Sized to its (short) label so the wider
-                                // "Change directory…" beside it fits whole.
+                                // "Change folder..." beside it fits whole.
                                 className="h-6 shrink-0 text-caption"
                               >
                                 {effectiveLocalMode === "worktree" ? (
@@ -1081,19 +1148,29 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
             </PopoverContent>
           </Popover>
 
-          {/* Overflow — always the last child so it stays at the end of the
-              wrap flow. Only rendered while a date is still collapsible; when
-              both are set there is nothing left to add. */}
-          {(!startDate || !dueDate) && (
+          {/* Keep overflow last in the wrap flow while any property is unset. */}
+          {(!hasLead || !hasSource || !startDate || !dueDate) && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <PillButton aria-label={t(($) => $.create_project.more_options_aria)}>
+                  <PillButton ref={moreOptionsRef} aria-label={t(($) => $.create_project.more_options_aria)}>
                     <MoreHorizontal className="size-3.5" />
                   </PillButton>
                 }
               />
               <DropdownMenuContent align="start" className="w-auto">
+                {!hasLead && (
+                  <DropdownMenuItem onClick={() => setLeadOpen(true)}>
+                    <User className="size-3.5" />
+                    {t(($) => $.create_project.lead)}
+                  </DropdownMenuItem>
+                )}
+                {!hasSource && (
+                  <DropdownMenuItem onClick={() => setRepoPopoverOpen(true)}>
+                    {sourceMode === "local" ? <FolderOpen className="size-3.5" /> : <GithubIcon className="size-3.5" />}
+                    {sourceMode === "local" ? t(($) => $.create_project.source_pill_local) : t(($) => $.create_project.repos_pill)}
+                  </DropdownMenuItem>
+                )}
                 {!dueDate && (
                   <DropdownMenuItem onClick={() => setDueDatePickerOpen(true)}>
                     <CalendarDays className="h-3.5 w-3.5" />
@@ -1118,7 +1195,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
             size="sm"
             onClick={handleSubmit}
             disabled={
-              !title.trim() ||
+              !hasTitle ||
               submitting ||
               (sourceMode === "repos" && hasRejectedRepoRef)
             }

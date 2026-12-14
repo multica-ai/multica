@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gorilla/websocket"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -49,6 +50,7 @@ func TestRouterCORSContract(t *testing.T) {
 			handler.HeaderTimelineTruncated,
 			handler.HeaderActiveRunsTruncated,
 			handler.HeaderAgentTasksNextCursor,
+			handler.HeaderDashboardHistoryLimit,
 		} {
 			if !headerListContains(rec.Header().Get("Access-Control-Expose-Headers"), want) {
 				t.Errorf("Access-Control-Expose-Headers = %q, missing %q", rec.Header().Get("Access-Control-Expose-Headers"), want)
@@ -110,4 +112,42 @@ func TestCSRFHeaderIsInTheCORSAllowlist(t *testing.T) {
 		}
 	}
 	t.Fatalf("auth.CSRFHeaderName (%q) is not in corsAllowedHeaders; browsers would fail the preflight", auth.CSRFHeaderName)
+}
+
+// HTTP CORS and the WebSocket origin check share one allowlist: an origin
+// trusted with credentialed API calls gains nothing by being kept off the
+// socket, and an origin allowed only on the socket cannot run the web app. The
+// router therefore feeds the CORS list into the realtime package; a second,
+// WebSocket-only variable once sat in front of it and never took effect.
+func TestRouterWebSocketOriginSharesTheCORSAllowlist(t *testing.T) {
+	const origin = "http://proxy.example.internal:3000"
+	t.Setenv("FRONTEND_ORIGIN", "http://10.0.0.5:3000")
+	t.Setenv("CORS_ALLOWED_ORIGINS", origin)
+	srv := httptest.NewServer(NewRouter(nil, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil))
+	t.Cleanup(srv.Close)
+	// No auth cookie, so the handshake reaches the origin check without a
+	// database lookup; the workspace id only has to be present.
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?workspace_id=00000000-0000-0000-0000-000000000001"
+
+	for _, tc := range []struct {
+		origin  string
+		allowed bool
+	}{
+		{origin, true},
+		{"https://evil.example", false},
+	} {
+		h := http.Header{}
+		h.Set("Origin", tc.origin)
+		conn, resp, err := websocket.DefaultDialer.Dial(url, h)
+		if conn != nil {
+			conn.Close()
+		}
+		forbidden := resp != nil && resp.StatusCode == http.StatusForbidden
+		if tc.allowed && err != nil {
+			t.Errorf("origin %s: handshake failed: %v", tc.origin, err)
+		}
+		if !tc.allowed && !forbidden {
+			t.Errorf("origin %s: want 403, got err=%v", tc.origin, err)
+		}
+	}
 }

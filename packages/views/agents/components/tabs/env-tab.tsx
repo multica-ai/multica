@@ -231,9 +231,13 @@ export function EnvTab({
       toast.error(
         formatted.reason === "duplicate"
           ? t(($) => $.tab_body.env.duplicate_keys_toast)
-          : t(($) => $.tab_body.env.bulk_unsupported_toast, {
-              key: formatted.key,
-            }),
+          : formatted.reason === "invalid_key"
+            ? t(($) => $.tab_body.env.bulk_invalid_key_toast, {
+                key: formatted.key,
+              })
+            : t(($) => $.tab_body.env.bulk_unsupported_toast, {
+                key: formatted.key,
+              }),
       );
       return;
     }
@@ -350,7 +354,7 @@ export function EnvTab({
             className="shrink-0"
           >
             {revealing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <Eye className="h-3.5 w-3.5" />
             )}
@@ -511,7 +515,7 @@ export function EnvTab({
           size="sm"
         >
           {saving ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
           ) : (
             <Save className="h-3.5 w-3.5" />
           )}

@@ -185,6 +185,9 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	exerciseEvent(m, analytics.EventAutopilotRunFailed, map[string]any{"cadence": "manual", "trigger_kind": "manual"})
 	exerciseEvent(m, analytics.EventFeedbackSubmitted, map[string]any{"kind": "general", "platform": "web"})
 	exerciseEvent(m, analytics.EventContactSalesSubmitted, map[string]any{"form_source": "page"})
+	exerciseEvent(m, analytics.EventTrialStarted, map[string]any{"trial_source": "new_workspace"})
+	exerciseEvent(m, analytics.EventCheckoutStarted, map[string]any{"checkout_kind": "subscription", "plan": "pro", "interval": "year"})
+	exerciseEvent(m, analytics.EventCheckoutCompleted, map[string]any{"checkout_kind": "subscription", "plan": "pro", "interval": "year"})
 
 	// Direct Record* helpers (no PostHog event source).
 	m.RecordAutopilotRunSkipped("manual", "throttled")
@@ -194,7 +197,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordGithubEventReceived("pull_request", "opened")
 	m.RecordGithubPRReview("approved")
 	m.ObserveGithubPRMergeSeconds(120)
-	m.RecordCloudRuntimeRequest("provision", "ok", 0.5)
+	m.RecordCloudRequest("provision", "ok", 0.5)
 	m.RecordDaemonWSMessageReceived("heartbeat")
 	m.RecordChatOutputLocalPath("file_url")
 	m.RecordEntitlementConfigError()
@@ -203,6 +206,8 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordEntitlementDecision("autopilot_runs", "observe", "cache_fresh")
 	m.RecordEntitlementVersionRegression()
 	m.RecordAutopilotQuotaDecision("observe", "manual", "admitted")
+	m.RecordStorageQuotaSum("upload", "ok", 0.002)
+	m.RecordStorageQuotaDecision("enforce", "upload", "rejected")
 	m.ObserveRuntimeSweepStage(RuntimeSweepStageLiveness, time.Second, 2, 1)
 
 	families, err := registry.Gather()

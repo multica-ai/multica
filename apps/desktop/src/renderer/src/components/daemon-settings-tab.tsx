@@ -34,7 +34,7 @@ function DiagnosticsRow({
   return (
     <div className="grid grid-cols-[140px_minmax(0,1fr)] items-baseline gap-3 py-1.5">
       <span className="text-caption text-muted-foreground">{label}</span>
-      <TruncatedTooltip content={typeof value === "string" ? value : undefined}>
+      <TruncatedTooltip content={typeof value === "string" ? value : undefined} focusable>
         <span
           className={cn(
             "min-w-0 truncate text-body",
@@ -50,7 +50,11 @@ function DiagnosticsRow({
 
 export function DaemonSettingsTab() {
   const { t } = useT("settings");
-  const [prefs, setPrefs] = useState<DaemonPrefs>({ autoStart: true, autoStop: false });
+  const [prefs, setPrefs] = useState<DaemonPrefs>({
+    autoStart: true,
+    autoStop: false,
+    showTrayTaskCount: false,
+  });
   const [cliInstalled, setCliInstalled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<DaemonStatus>({ state: "stopped" });
@@ -159,6 +163,19 @@ export function DaemonSettingsTab() {
             disabled={saving || externallyManaged}
           />
         </SettingsRow>
+
+        {window.desktopAPI?.appInfo?.os === "macos" && (
+          <SettingsRow
+            label={t(($) => $.desktop.daemon.show_tray_task_count_title)}
+            description={t(($) => $.desktop.daemon.show_tray_task_count_description)}
+          >
+            <Switch
+              checked={Boolean(prefs.showTrayTaskCount)}
+              onCheckedChange={(checked) => updatePref("showTrayTaskCount", checked)}
+              disabled={saving}
+            />
+          </SettingsRow>
+        )}
 
         <SettingsRow
           label={t(($) => $.desktop.daemon.cli_status)}

@@ -52,7 +52,7 @@ Every agent has one owner and an Access setting. Access decides who can run the 
 | Access | Who can run it |
 |---|---|
 | **Only me** | Only the agent owner. |
-| **Entire workspace** | Every member of the workspace. |
+| **Entire workspace** | Members with the `owner`, `admin`, or `member` role. |
 | **Specific people** | The agent owner and the selected members. |
 
 New agents default to **Only me**. The demo below starts at Only me, switches to the other two options in turn, and shows what each member then gets in the assignee picker and the @-mention menu.
@@ -70,6 +70,9 @@ Everything other than running it is split like this:
 | See it in the agent list and pickers | The agent owner, workspace `owner`s and `admin`s, and members Access grants |
 | Edit its configuration | The agent owner and workspace `owner`s and `admin`s |
 | Change Access | Only the agent owner |
+| Change **Restrict tool details** | The agent owner and workspace `owner`s and `admin`s (human members only) |
+
+To let the team run an agent without exposing tool inputs and outputs in its run logs, turn on **Restrict tool details** under **Settings → Access → Run logs**. When enabled, the server strips tool inputs and outputs (`details_hidden: true`) for everyone except the agent owner and workspace `owner`s and `admin`s — including other members and agents or scripts using machine credentials. Everyone else still sees which tools ran, how long they took, and the agent's thinking and replies. Only a human member with permission to manage the agent can toggle this setting; agents and machine credentials cannot.
 
 Configuration that may contain credentials, such as environment variables and MCP, has stricter read rules. See [Create and configure an agent](/agents-create#environment-variables-and-credentials).
 
@@ -98,3 +101,4 @@ The agent owner and workspace `owner`s and `admin`s can archive or restore an ag
 - [Skills](/skills) — add reusable methods and material to an agent.
 - [Squads](/squads) — let a leader pick the right member for the work.
 - [Daemon and runtimes](/daemon-runtimes) — where agents actually execute.
+- [Share an agent pool across a team](/team-agent-pool) — Access, runtime sharing, squads, and review handoffs for a whole team.
