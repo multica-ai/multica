@@ -3369,7 +3369,7 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 	if includeUsage {
-		if err := h.hydrateAgentTaskUsage(r.Context(), agent.ID, taskIDs, resp); err != nil {
+		if err := h.hydrateAgentTaskUsage(r.Context(), taskIDs, resp); err != nil {
 			if writeQueryCancellation(w, r, err) {
 				return
 			}

@@ -3567,7 +3567,7 @@ export class ApiClient {
     agentId: string,
     options: { limit?: number; before?: string; signal?: AbortSignal } = {},
   ): Promise<{ tasks: AgentTask[]; nextCursor: string | null }> {
-    const search = new URLSearchParams({ limit: String(options.limit ?? 200) });
+    const search = new URLSearchParams({ limit: String(options.limit ?? 50) });
     if (options.before) search.set("before", options.before);
     const response = await this.fetchRaw(`/api/agents/${agentId}/tasks?${search}`, {
       signal: options.signal,
