@@ -349,6 +349,15 @@ func classifyAgentErrorText(lower string) Reason {
 	//    process_failure with the exit wrapper). See isBunFetchTransportFailure.
 	case isPiProviderNetworkError(lower), isCursorProviderNetworkError(lower),
 		isBunFetchTransportFailure(lower), isAntigravityEligibilityEOF(lower),
+		// The Antigravity adapter's tag for a provider round trip agy gave up
+		// on partway through a turn: a transport cut, or the generic upstream
+		// NOT_FOUND (code 404) after a tool already finished (#12700). agy
+		// marks that 404 as not retryable and its texts match nothing else
+		// here, so these runs stopped as agent_error.unknown. The adapter tags
+		// only those exact provider texts, and the tag is a PREFIX of the
+		// error. Sitting in rule 7 keeps auth / quota / capacity and 5xx
+		// evidence ahead of it.
+		strings.HasPrefix(lower, AntigravityTransientFailurePrefix),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -703,6 +712,12 @@ func isAntigravityEligibilityEOF(lower string) bool {
 	}
 	return antigravityEligibilityEOFRe.MatchString(strings.TrimPrefix(msg, "error: "))
 }
+
+// AntigravityTransientFailurePrefix opens the error the Antigravity adapter
+// reports for a provider failure it judges transient (pkg/agent/antigravity.go).
+// Lowercase because Classify matches on lowercased text; the adapter writes it
+// verbatim.
+const AntigravityTransientFailurePrefix = "agy provider request failed mid-turn"
 
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {

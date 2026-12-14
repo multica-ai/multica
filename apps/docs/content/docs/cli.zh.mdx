@@ -71,7 +71,17 @@ multica auth status
 multica daemon status
 ```
 
-如果只需要重新登录，不想覆盖其他配置，运行 `multica login`。没有浏览器的环境可以先在 Web 设置中创建个人访问令牌，再输入：
+如果只需要重新登录，不想覆盖其他配置，运行 `multica login`。
+
+在没有浏览器的机器上（例如 SSH 会话、容器或云主机），加上 `--remote`（`multica setup` 同样支持）：
+
+```bash
+multica login --remote
+```
+
+CLI 会打印一个 URL。在任意设备的浏览器中打开它，登录并授权，页面会显示一个一次性登录码。把登录码粘贴回终端即可完成登录。登录码只能使用一次，5 分钟后失效，并且只能完成打印该 URL 的那个 CLI 的登录。
+
+也可以先在 Web 设置中创建个人访问令牌，再输入：
 
 ```bash
 multica login --token
@@ -603,8 +613,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 查看认证状态；`logout` 只删除本地保存的令牌，不吊销服务端令牌 | |
 | `user` | `profile get/update` | 查看或更新当前用户资料 | |
-| `login` | — | 浏览器登录并自动配置全部工作区 | `--token`（不带值时在终端交互式输入） |
-| `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
+| `login` | — | 浏览器登录并自动配置全部工作区 | `--token`（不带值时在终端交互式输入）；`--remote`（在另一台设备的浏览器中授权，粘贴登录码完成登录） |
+| `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下载或上传附件 | `download`：`--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 查看或修改当前 profile 的本地配置 | 优先级：命令行 flag > 环境变量 > `config.json` > 内置默认；设为空串可清除 |
 | `update` | — | 更新 CLI 到最新版本 | |
