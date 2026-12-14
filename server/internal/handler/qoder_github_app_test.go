@@ -264,20 +264,16 @@ func TestManagedAgentRepositoryTokenUnreadableInstallation(t *testing.T) {
 	}
 }
 
-// A stalled installation read gives up on its own short deadline, so the
-// token is still minted inside the caller's deadline (the daemon allows 5s).
-func TestManagedAgentRepositoryTokenStalledInstallationRead(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
+// A stalled installation read gives up on its own deadline, well inside the
+// daemon's 5s budget, and the token is still minted on the caller's context.
+// No database is involved, so only the GitHub calls count against the budget.
+func TestCreateRepositoryInstallationToken_StalledInstallationRead(t *testing.T) {
+	if installationPermissionsTimeout > 2*time.Second {
+		t.Fatalf("installation read limit %s leaves too little of the daemon's 5s budget", installationPermissionsTimeout)
 	}
-	prevTimeout := installationPermissionsTimeout
-	installationPermissionsTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { installationPermissionsTimeout = prevTimeout })
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-
 	var requested []map[string]string
-	withQoderGitHubApp(t, func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			select {
 			case <-r.Context().Done():
@@ -296,13 +292,18 @@ func TestManagedAgentRepositoryTokenStalledInstallationRead(t *testing.T) {
 			"token":        "ghs_after_stall",
 			"repositories": []map[string]any{{"name": "app", "owner": map[string]any{"login": "acme"}}},
 		})
-	})
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	prevBase := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = prevBase })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	token, err := testHandler.issueWorkspaceRepositoriesToken(ctx, testWorkspaceID, "acme", []string{"app"})
+	token, err := createRepositoryInstallationToken(ctx, "jwt", 909090, "acme", "app", managedAgentTokenOptionalPermissions)
 	if err != nil || token != "ghs_after_stall" {
-		t.Fatalf("issueWorkspaceRepositoriesToken = (%q, %v)", token, err)
+		t.Fatalf("createRepositoryInstallationToken = (%q, %v)", token, err)
 	}
 	want := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "issues": "write"}
 	if len(requested) != 1 || !reflect.DeepEqual(requested[0], want) {
