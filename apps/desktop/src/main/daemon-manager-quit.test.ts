@@ -98,6 +98,36 @@ describe("desktop quit uses the CLI lifecycle", () => {
   });
   afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
+  it("scopes Codex hooks to the active desktop profile and preserves other keys", async () => {
+    const fs = await import("fs/promises");
+    context.health.mockResolvedValue({ status: "running", codex_inherit_user_hooks: false });
+    vi.stubEnv("MULTICA_CODEX_INHERIT_USER_HOOKS", "");
+    try {
+      await setup();
+      const hooks = context.handlers.get("daemon:codex-hooks")!;
+      const profile = "desktop-example.test";
+      await expect(hooks({}, profile)).resolves.toEqual({ enabled: false, managed: false });
+      await expect(hooks({}, "", true)).rejects.toThrow();
+      await expect(hooks({}, "desktop-other", true)).rejects.toThrow();
+      await expect(hooks({}, profile, "false")).rejects.toThrow();
+      await expect(hooks({}, profile, true)).resolves.toEqual({ enabled: true, managed: false });
+      expect(fs.writeFile).toHaveBeenCalledWith(expect.stringContaining(profile), expect.stringContaining('"codex_inherit_user_hooks": true'), "utf-8");
+      expect(fs.writeFile).toHaveBeenLastCalledWith(expect.stringContaining(profile), expect.stringContaining('"server_url": "https://example.test"'), "utf-8");
+      vi.mocked(fs.writeFile).mockClear();
+      // The running daemon may have been started with a different environment.
+      vi.stubEnv("MULTICA_CODEX_INHERIT_USER_HOOKS", "1");
+      await expect(hooks({}, profile)).resolves.toEqual({ enabled: false, managed: true });
+      vi.stubEnv("MULTICA_CODEX_INHERIT_USER_HOOKS", "0");
+      await expect(hooks({}, profile, true)).rejects.toThrow();
+      vi.stubEnv("MULTICA_CODEX_INHERIT_USER_HOOKS", "");
+      context.health.mockResolvedValue({ status: "running", os: process.platform === "linux" ? "windows" : "linux" });
+      await expect(hooks({}, profile, true)).rejects.toThrow();
+      expect(fs.writeFile).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("leaves an already prevented quit to the Windows updater", async () => {
     await setup();
     const event = { defaultPrevented: true, preventDefault: vi.fn() };

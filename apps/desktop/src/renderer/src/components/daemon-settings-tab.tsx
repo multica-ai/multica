@@ -13,7 +13,7 @@ import {
 } from "@multica/views/settings";
 import { useT } from "@multica/views/i18n";
 import { reauthenticateDaemon } from "../platform/daemon-reauth";
-import type { DaemonPrefs, DaemonStatus } from "../../../shared/daemon-types";
+import type { CodexHookSetting, DaemonPrefs, DaemonStatus } from "../../../shared/daemon-types";
 import {
   DAEMON_STATE_COLORS,
   formatUptime,
@@ -45,6 +45,65 @@ function DiagnosticsRow({
         </span>
       </TruncatedTooltip>
     </div>
+  );
+}
+
+function CodexHooksRow({ status }: { status: DaemonStatus }) {
+  const { t } = useT("settings");
+  const [setting, setSetting] = useState<CodexHookSetting>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { profile, externallyManaged, codexInheritUserHooks: active, codexHooksEnvOverride } = status;
+  const running = status.state === "running";
+  const unsupported = running && active === undefined;
+  const pending = running && setting && !setting.managed && setting.enabled !== active;
+  useEffect(() => {
+    if (!profile || externallyManaged || unsupported) return;
+    let cancelled = false;
+    setFailed(false);
+    window.daemonAPI.codexHooks(profile).then(
+      (value) => { if (!cancelled) setSetting(value); },
+      () => { if (!cancelled) setFailed(true); },
+    );
+    return () => { cancelled = true; };
+  }, [profile, externallyManaged, unsupported, active, codexHooksEnvOverride]);
+
+  const save = async (enabled: boolean) => {
+    if (!profile) return;
+    setBusy(true);
+    try {
+      setSetting(await window.daemonAPI.codexHooks(profile, enabled));
+      toast.success(t(($) => $.desktop.daemon.settings_saved));
+    } catch {
+      toast.error(t(($) => $.desktop.daemon.settings_save_failed));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const title = t(($) => $.desktop.daemon.codex_hooks);
+  return (
+    <SettingsRow label={title} description={
+      <span className="flex flex-col gap-1">
+        <span>{t(($) => $.desktop.daemon.codex_hooks_description)}</span>
+        {externallyManaged ? (
+          <span>{t(($) => $.desktop.daemon.codex_hooks_external)} <code>multica config set codex_inherit_user_hooks true --profile {profile}</code></span>
+        ) : unsupported || failed ? (
+          <span>{t(($) => $.desktop.daemon.codex_hooks_unavailable)}</span>
+        ) : setting?.managed ? (
+          <span>{t(($) => $.desktop.daemon.codex_hooks_override)} <code>MULTICA_CODEX_INHERIT_USER_HOOKS</code></span>
+        ) : pending ? (
+          <span role="status">{t(($) => $.desktop.daemon.codex_hooks_pending)}</span>
+        ) : null}
+      </span>
+    }>
+      <Switch
+        aria-label={title}
+        checked={setting?.enabled ?? active ?? false}
+        onCheckedChange={save}
+        disabled={!profile || !setting || busy || failed || externallyManaged || unsupported || setting.managed}
+      />
+    </SettingsRow>
   );
 }
 
@@ -176,6 +235,8 @@ export function DaemonSettingsTab() {
             />
           </SettingsRow>
         )}
+
+        <CodexHooksRow key={status.profile} status={status} />
 
         <SettingsRow
           label={t(($) => $.desktop.daemon.cli_status)}

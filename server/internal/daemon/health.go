@@ -55,6 +55,9 @@ type HealthResponse struct {
 	// surfaced here so `daemon status` can say who manages the daemon instead
 	// of leaving the user to guess why a daemon they never started is running.
 	LaunchedBy string `json:"launched_by,omitempty"`
+	// Local Desktop settings only. Never include hook definitions or paths.
+	CodexInheritUserHooks bool `json:"codex_inherit_user_hooks"`
+	CodexHooksEnvOverride bool `json:"codex_hooks_env_override"`
 	// ActiveTaskCount remains the compatibility/safety count of every claimed
 	// handleTask lifecycle. The additive counters split actual provider
 	// execution from local-directory parking for throughput and diagnostics.
@@ -604,6 +607,8 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			ServerURL:             d.cfg.ServerBaseURL,
 			CLIVersion:            d.cfg.CLIVersion,
 			CLICommit:             d.cfg.CLICommit,
+			CodexInheritUserHooks: d.cfg.CodexInheritUserHooks,
+			CodexHooksEnvOverride: d.cfg.CodexHooksEnvOverride,
 			ActiveTaskCount:       d.activeTasks.Load(),
 			RunningTaskCount:      d.runningTasks.Load(),
 			ResourceWaitTaskCount: d.resourceWaitTasks.Load(),
