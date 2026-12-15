@@ -281,6 +281,17 @@ func extractCallMetadata(toolName string, args map[string]any, payload any) call
 		if sc := strings.TrimSpace(stringArg(args, "scope")); sc != "" {
 			meta.Summary = "scope=" + sc
 		}
+
+	case toolListMembers:
+		if resMap != nil {
+			if items, ok := resMap["members"].([]map[string]any); ok {
+				if total := intVal(resMap["total"]); total > len(items) {
+					meta.Summary = fmt.Sprintf("%d of %d members", len(items), total)
+				} else {
+					meta.Summary = fmt.Sprintf("%d members", len(items))
+				}
+			}
+		}
 	}
 
 	return meta

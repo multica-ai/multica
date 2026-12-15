@@ -3240,6 +3240,7 @@ func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.
 func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Handler {
 	r := chi.NewRouter()
 	r.Get("/api/workspaces", h.ListWorkspaces)
+	r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id")).Get("/api/workspaces/{id}/members", h.ListMembersWithUser)
 
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireWorkspaceMember(queries))

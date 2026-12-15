@@ -2594,6 +2594,7 @@
         "list_docs": "ドキュメント一覧",
         "get_doc": "ドキュメントを取得",
         "list_agents_and_squads": "エージェント・スクワッド一覧",
+        "list_members": "メンバー一覧",
         "create_issue": "イシューを作成",
         "update_issue": "イシューを更新",
         "add_comment": "コメントを追加",

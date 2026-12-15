@@ -2594,6 +2594,7 @@
         "list_docs": "문서 목록",
         "get_doc": "문서 조회",
         "list_agents_and_squads": "에이전트 및 스쿼드 목록",
+        "list_members": "멤버 목록",
         "create_issue": "이슈 생성",
         "update_issue": "이슈 업데이트",
         "add_comment": "댓글 작성",

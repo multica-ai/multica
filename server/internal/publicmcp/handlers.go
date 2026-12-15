@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type workspaceSummary struct {
@@ -52,6 +53,8 @@ func (s *Service) runTool(ctx context.Context, cc *callContext, name string, arg
 		res, err = s.handleGetDoc(ctx, cc, ws, args)
 	case toolListAgentsAndSquads:
 		res, err = s.handleListAgentsAndSquads(ctx, cc, ws)
+	case toolListMembers:
+		res, err = s.handleListMembers(ctx, cc, ws, args)
 	case toolCreateIssue:
 		res, err = s.handleCreateIssue(ctx, cc, ws, args)
 	case toolUpdateIssue:
@@ -720,6 +723,46 @@ func (s *Service) handleListAgentsAndSquads(ctx context.Context, cc *callContext
 	}, nil
 }
 
+func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
+	var raw []map[string]any
+	headers := map[string]string{
+		"X-Client-Capabilities": protocol.AppCapabilityWorkspaceGuestsV1,
+	}
+	if err := s.invokeJSON(ctx, cc, http.MethodGet, "/api/workspaces/"+url.PathEscape(ws.ID)+"/members", ws.ID, nil, headers, &raw); err != nil {
+		return nil, err
+	}
+	query := strings.ToLower(strings.TrimSpace(stringArg(args, "query")))
+	limit := clampInt(intArg(args, "limit", 50), 1, 100)
+
+	matched := make([]map[string]any, 0, len(raw))
+	for _, m := range raw {
+		if query != "" {
+			nameMatch := strings.Contains(strings.ToLower(stringVal(m["name"])), query)
+			emailMatch := strings.Contains(strings.ToLower(stringVal(m["email"])), query)
+			if !nameMatch && !emailMatch {
+				continue
+			}
+		}
+		matched = append(matched, pickFields(m, "user_id", "name", "email", "role"))
+	}
+	total := len(matched)
+	truncated := total > limit
+	if truncated {
+		matched = matched[:limit]
+	}
+
+	out := map[string]any{
+		"workspace": ws.Slug,
+		"total":     total,
+		"truncated": truncated,
+		"members":   matched,
+	}
+	if cc != nil && cc.pat.UserID != "" {
+		out["current_user_id"] = cc.pat.UserID
+	}
+	return out, nil
+}
+
 func (s *Service) handleCreateIssue(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
 	title := strings.TrimSpace(stringArg(args, "title"))
 	if title == "" {
@@ -786,6 +829,15 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 			}
 			payload[field] = val
 		}
+	}
+	// If the caller explicitly clears either assignee_id or assignee_type without
+	// setting the other side, clear both so backend pair validation unassigns cleanly.
+	assigneeTypeVal, hasAssigneeType := payload["assignee_type"]
+	assigneeIDVal, hasAssigneeID := payload["assignee_id"]
+	if hasAssigneeID && assigneeIDVal == nil && !hasAssigneeType {
+		payload["assignee_type"] = nil
+	} else if hasAssigneeType && assigneeTypeVal == nil && !hasAssigneeID {
+		payload["assignee_id"] = nil
 	}
 	if _, exists := args["description_base_revision"]; exists {
 		payload["description_base_revision"] = intArg(args, "description_base_revision", 0)

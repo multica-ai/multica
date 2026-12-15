@@ -2594,6 +2594,7 @@
         "list_docs": "列出文件",
         "get_doc": "讀取文件",
         "list_agents_and_squads": "列出智能體與小隊",
+        "list_members": "列出成員",
         "create_issue": "建立任務",
         "update_issue": "更新任務",
         "add_comment": "寫入評論",
