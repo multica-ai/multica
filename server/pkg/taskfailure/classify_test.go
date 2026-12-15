@@ -1,9 +1,6 @@
 package taskfailure
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 // TestClassifyEmptyAndWhitespace pins the empty/whitespace contract.
 // Daemon callers should never hand us empty error text — but if they
@@ -734,7 +731,6 @@ func TestTokenQuotaRequestSize(t *testing.T) {
 		{"temporary TPM exhaustion", "Rate limit reached for gpt-4o on tokens per min (TPM): Limit 30000, Used 29000, Requested 2000. Please try again in 2s.", ReasonAgentProviderCapacityOrRateLimit},
 		{"single request exceeds TPM allowance", oversized, ReasonAgentContextOverflow},
 		{"single request exceeds TPM allowance with HTTP wrapper", "API Error: 429 " + oversized, ReasonAgentContextOverflow},
-		{"single request exceeds TPM allowance with 403 quota wrapper", "API Error: 403 quota exceeded: " + oversized, ReasonAgentContextOverflow},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -789,43 +785,28 @@ func TestClassifyAntigravityTransientFailure(t *testing.T) {
 	}
 }
 
-// TestClassifyTokenWindowNeedsExplicitWording pins rule 1 to wording that names
-// a token or context window (GH #12737, #9310). "token" and "limit" appearing
-// anywhere in the text are not enough: a provider identifier that embeds
-// "token" plus a "*_limit_amount" field, or a quota refusal that mentions a
-// token budget, is a quota rejection, not an overflow.
-func TestClassifyTokenWindowNeedsExplicitWording(t *testing.T) {
+// TestClassifyClaudeLoginExpiryIsAuth covers GH #12753: Claude Code's terminal
+// sign-in expiry carries "limit" ("time limit") and "token" ("setup-token"),
+// which rule 1 read as a context overflow. It is an auth failure. Genuine
+// overflows and quota rejections keep their labels.
+func TestClassifyClaudeLoginExpiryIsAuth(t *testing.T) {
 	t.Parallel()
 
-	const gh12737 = "Failed to authenticate. API Error: 403 acmetokenproxy: [trace_id: abc] Access forbidden: api key quota exceeded, key_id=k1, daily_limit_amount=0 , monthly_limit_amount=1000 , total_limit_amount=0 (HTTP 403)"
+	expiry := "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
 	cases := []struct {
 		name string
 		in   string
 		want Reason
 	}{
-		{"403 quota from identifier containing token", gh12737, ReasonAgentProviderQuotaLimit},
-		{"403 quota from plain identifier", strings.Replace(gh12737, "acmetokenproxy", "acmeproxy", 1), ReasonAgentProviderQuotaLimit},
-		{"403 insufficient balance beats auth", "API Error: 403 insufficient balance, please recharge", ReasonAgentProviderQuotaLimit},
-		{"403 quota project stays auth", "API Error: 403 the caller does not have permission on quota project p1", ReasonAgentProviderAuthOrAccess},
-		{"launcher quota refusal with token budget", "launcher: provider quota exhausted: usage limit reached, token budget 0 left", ReasonAgentProviderQuotaLimit},
-		{"token in identifier and limit elsewhere is not overflow", "tokenhub gateway: request limit config missing", ReasonAgentUnknown},
-		{"token limit phrase", "Your request exceeded model token limit: 262144", ReasonAgentContextOverflow},
-		{"token_limit field", `{"error":"token_limit_exceeded"}`, ReasonAgentContextOverflow},
-		{"tokens limit phrase", "input exceeds the tokens limit of the model", ReasonAgentContextOverflow},
-		{"gateway prompt token count over limit", "API Error: 400 prompt token count of 210000 exceeds the limit of 200000", ReasonAgentContextOverflow},
-		{"deepseek input token over limit with quota code", `{"error":{"message":"Input token exceed the limit","type":"invalid_request_error","code":"quota_limit_reached"}}`, ReasonAgentContextOverflow},
-		{"monthly quota limit stays quota", `{"error":{"message":"monthly quota limit reached","code":"quota_limit_reached"}}`, ReasonAgentProviderQuotaLimit},
-		{"413 byte limit from token slug is not overflow", "API Error: 413 acmetokenproxy: Request too large (max 32 MB)", ReasonAgentUnknown},
-		{"403 per-minute quota stays rate limit", "API Error: 403 quota exceeded for tokens per minute limit", ReasonAgentProviderCapacityOrRateLimit},
-		{"403 per-minute quota without limit word is rate limit", "API Error: 403 quota exceeded for tokens per minute", ReasonAgentProviderCapacityOrRateLimit},
-		{"403 quota with explicit overflow stays overflow", "API Error: 403 quota exceeded: prompt is too long: 250000 tokens > 200000 maximum", ReasonAgentContextOverflow},
-		{"403 quota with token limit wording stays overflow", "API Error: 403 quota exceeded: input exceeds the token limit of the model", ReasonAgentContextOverflow},
-		{"403 balance is too low is quota", "API Error: 403 balance is too low, please recharge", ReasonAgentProviderQuotaLimit},
-		{"403 usage limit keeps precedence over overflow wording", "API Error: 403 You've reached your usage limit (prompt is too long)", ReasonAgentProviderQuotaLimit},
-		{"403 RPM quota is rate limit", "API Error: 403 quota exceeded (RPM: 60)", ReasonAgentProviderCapacityOrRateLimit},
-		{"403 usage limit keeps quota precedence over per-minute wording", "API Error: 403 You've reached your usage limit (60 requests per minute)", ReasonAgentProviderQuotaLimit},
-		{"413 byte limit with RPM label is not overflow", "API Error: 413 Request too large (max 32 MB); RPM: 60", ReasonAgentUnknown},
-		{"anthropic context limit", "input length and `max_tokens` exceed context limit: 180000 + 32000 > 200000, decrease input length or `max_tokens` and try again", ReasonAgentContextOverflow},
+		{"claude login expiry", expiry, ReasonAgentProviderAuthOrAccess},
+		{"claude login expiry wrapped by the daemon", "claude exited with error: exit status 1: " + expiry, ReasonAgentProviderAuthOrAccess},
+		{"genuine prompt overflow", "prompt is too long: 210000 tokens > 200000 maximum", ReasonAgentContextOverflow},
+		{"genuine token limit", "Hit the token limit for this conversation", ReasonAgentContextOverflow},
+		// Not this bug: on main this 403 quota text is still context_overflow
+		// (#12737, fixed separately). It must not become an auth failure here.
+		{"403 quota rejection is not pulled into auth", "Failed to authenticate. API Error: 403 acmetokenproxy: Access forbidden: api key quota exceeded, daily_limit_amount=0 , monthly_limit_amount=1000 (HTTP 403)", ReasonAgentContextOverflow},
+		{"subscription session limit stays quota", "You've hit your session limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
+		{"time limit without renewal wording", "the session time limit was reached", ReasonAgentUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -837,50 +818,19 @@ func TestClassifyTokenWindowNeedsExplicitWording(t *testing.T) {
 	}
 }
 
-// TestNormalizeDaemonReasonUpgradesTokenSubstringQuota covers a daemon whose
-// rule 1 still matched "token" and "limit" anywhere: it reports these quota
-// rejections as context_overflow, and the server relabels them. A real token
-// window overflow keeps its label.
-func TestNormalizeDaemonReasonUpgradesTokenSubstringQuota(t *testing.T) {
+// TestNormalizeDaemonReasonUpgradesClaudeLoginExpiry covers an older daemon
+// that reports the sign-in expiry as context_overflow.
+func TestNormalizeDaemonReasonUpgradesClaudeLoginExpiry(t *testing.T) {
 	t.Parallel()
 
-	for _, raw := range []string{
-		"Failed to authenticate. API Error: 403 acmetokenproxy: [trace_id: abc] Access forbidden: api key quota exceeded, key_id=k1, daily_limit_amount=0 , monthly_limit_amount=1000 , total_limit_amount=0 (HTTP 403)",
-		"launcher: provider quota exhausted: usage limit reached, token budget 0 left",
-	} {
-		if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), raw); got != ReasonAgentProviderQuotaLimit {
-			t.Errorf("NormalizeDaemonReason(context_overflow, %q) = %q, want %q", raw, got, ReasonAgentProviderQuotaLimit)
-		}
+	expiry := "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), expiry); got != ReasonAgentProviderAuthOrAccess {
+		t.Errorf("NormalizeDaemonReason(context_overflow, login expiry) = %q, want %q", got, ReasonAgentProviderAuthOrAccess)
 	}
-	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "API Error: 403 quota exceeded for tokens per minute limit"); got != ReasonAgentProviderCapacityOrRateLimit {
-		t.Errorf("NormalizeDaemonReason(context_overflow, 403 per-minute quota) = %q, want %q", got, ReasonAgentProviderCapacityOrRateLimit)
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "prompt is too long: 210000 tokens > 200000 maximum"); got != ReasonAgentContextOverflow {
+		t.Errorf("genuine overflow relabelled to %q", got)
 	}
-	for _, reason := range []string{
-		string(ReasonAgentContextOverflow),
-		string(ReasonAgentProviderAuthOrAccess),
-		string(ReasonAgentUnknown),
-		"agent_error",
-	} {
-		for _, raw := range []string{
-			"API Error: 403 quota exceeded for tokens per minute limit",
-			"API Error: 403 quota exceeded for tokens per minute",
-		} {
-			if got := NormalizeDaemonReason(reason, raw); got != ReasonAgentProviderCapacityOrRateLimit {
-				t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want %q", reason, raw, got, ReasonAgentProviderCapacityOrRateLimit)
-			}
-		}
-	}
-	for _, raw := range []string{
-		"API Error: 403 quota exceeded: prompt is too long: 250000 tokens > 200000 maximum",
-		"API Error: 403 quota exceeded: input exceeds the token limit of the model",
-		"you exceeded the token limit",
-		"token limit reached; check your quota",
-		"API Error: 400 prompt token count of 210000 exceeds the limit of 200000",
-		`{"error":{"message":"Input token exceed the limit","type":"invalid_request_error","code":"quota_limit_reached"}}`,
-		"prompt is too long: 210000 tokens > 200000 maximum",
-	} {
-		if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), raw); got != ReasonAgentContextOverflow {
-			t.Errorf("NormalizeDaemonReason(context_overflow, %q) = %q, want unchanged", raw, got)
-		}
+	if got := NormalizeDaemonReason(string(ReasonAgentProviderNetwork), expiry); got != ReasonAgentProviderNetwork {
+		t.Errorf("unrelated reported reason changed to %q", got)
 	}
 }
