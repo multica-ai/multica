@@ -376,13 +376,15 @@ func branchChangesOnBase(ctx context.Context, repoDir, baseRef, targetRef string
 // compares against, newest first.
 const maxSquashCandidates = 20
 
-// netChangeLandedOnBase reports whether the branch's net change since its
-// merge base was, at some commit on baseRef's first-parent history, present
-// in full: every path the branch changed had exactly the branch's content
-// (same mode and object id, or deleted on both). A squash merge of a
-// multi-commit branch produces such a commit even though no individual
-// branch commit matches it by patch-id, and later edits on baseRef do not
-// erase the fact that the work landed.
+// netChangeLandedOnBase reports whether one commit on baseRef's first-parent
+// history introduced exactly the branch's net change: its full diff against
+// its first parent lists the same paths, with the same old and new modes and
+// object ids, as the branch's diff from the merge base. A squash merge of a
+// multi-commit branch produces such a commit even though no individual branch
+// commit matches it by patch-id, and later edits on baseRef do not erase the
+// fact that the work landed. Requiring the whole change to match (not only the
+// paths the branch still changes) keeps a local commit that undid part of an
+// already-squashed change classified as unpushed.
 //
 // Only commit and tree objects are read (no blob contents, no rename
 // detection), so this is safe on partial clones: it never needs a promisor
@@ -398,24 +400,20 @@ func netChangeLandedOnBase(ctx context.Context, repoDir, baseRef, targetRef stri
 	}
 	mergeBase := mergeBases[0]
 
-	changedOut, err := runGitGCTreeOnlyCommandContext(ctx, repoDir, "diff-tree", "-r", "-z", "--no-renames", "--name-only", mergeBase, targetRef)
-	if err != nil {
+	branchChange, err := rawTreeDiff(ctx, repoDir, mergeBase, targetRef)
+	if err != nil || branchChange == "" {
 		return false
 	}
-	changed := splitNULPaths(changedOut)
-	if len(changed) == 0 {
+	firstPath, ok := firstRawDiffPath(branchChange)
+	if !ok {
 		return false
-	}
-	changedSet := make(map[string]struct{}, len(changed))
-	for _, p := range changed {
-		changedSet[p] = struct{}{}
 	}
 
 	// A commit that landed the branch's change must have changed this path
 	// relative to its first parent, so a path-limited walk finds candidates
 	// without scanning every commit on baseRef.
 	candidatesOut, err := runGitGCTreeOnlyCommandContext(ctx, repoDir, "--literal-pathspecs", "rev-list", "--first-parent",
-		"--max-count="+strconv.Itoa(maxSquashCandidates), baseRef, "^"+mergeBase, "--", changed[0])
+		"--max-count="+strconv.Itoa(maxSquashCandidates), baseRef, "^"+mergeBase, "--", firstPath)
 	if err != nil {
 		return false
 	}
@@ -423,32 +421,33 @@ func netChangeLandedOnBase(ctx context.Context, repoDir, baseRef, targetRef stri
 		if ctx.Err() != nil {
 			return false
 		}
-		diffOut, err := runGitGCTreeOnlyCommandContext(ctx, repoDir, "diff-tree", "-r", "-z", "--no-renames", "--name-only", candidate, targetRef)
+		candidateChange, err := rawTreeDiff(ctx, repoDir, candidate+"^1", candidate)
 		if err != nil {
 			return false
 		}
-		landed := true
-		for _, p := range splitNULPaths(diffOut) {
-			if _, ok := changedSet[p]; ok {
-				landed = false
-				break
-			}
-		}
-		if landed {
+		if candidateChange == branchChange {
 			return true
 		}
 	}
 	return false
 }
 
-func splitNULPaths(out string) []string {
-	var paths []string
-	for _, p := range strings.Split(out, "\x00") {
-		if p != "" {
-			paths = append(paths, p)
-		}
+// rawTreeDiff returns the NUL-delimited raw diff between two trees: one
+// record per changed path with old/new mode, full old/new object ids, status
+// and path, in Git's path order. Two changes are identical exactly when their
+// outputs are byte-for-byte equal.
+func rawTreeDiff(ctx context.Context, repoDir, from, to string) (string, error) {
+	return runGitGCTreeOnlyCommandContext(ctx, repoDir, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", from, to)
+}
+
+// firstRawDiffPath returns the path of the first record in rawTreeDiff
+// output (":<modes> <ids> <status>\x00<path>\x00...").
+func firstRawDiffPath(raw string) (string, bool) {
+	fields := strings.SplitN(raw, "\x00", 3)
+	if len(fields) < 2 || !strings.HasPrefix(fields[0], ":") || fields[1] == "" {
+		return "", false
 	}
-	return paths
+	return fields[1], true
 }
 
 // runGitGCTreeOnlyCommandContext runs a read-only Git command that needs only

@@ -31,12 +31,22 @@ func commitFileForGC(t *testing.T, dir, name, content, msg string) {
 func squashMergeIntoRemote(t *testing.T, remoteDir, checkoutDir string) {
 	t.Helper()
 	branch := strings.TrimSpace(runGitOutputForGC(t, checkoutDir, "symbolic-ref", "--short", "HEAD"))
+	squashMergeBranchIntoRemote(t, remoteDir, checkoutDir, branch)
+}
+
+func squashMergeBranchIntoRemote(t *testing.T, remoteDir, checkoutDir, branch string) {
+	t.Helper()
 	runGitForGC(t, remoteDir, "fetch", checkoutDir, branch)
 	runGitForGC(t, remoteDir, "merge", "--squash", "FETCH_HEAD")
 	runGitForGC(t, remoteDir, "-c", "commit.gpgsign=false", "commit", "-m", "squash: PR")
 }
 
 func newSquashTestWorktree(t *testing.T, wsID string, partial bool) (remoteDir, barePath string, cache *repocache.Cache, checkout string) {
+	t.Helper()
+	return newSquashTestCheckout(t, wsID, partial, false)
+}
+
+func newSquashTestCheckout(t *testing.T, wsID string, partial, isolated bool) (remoteDir, barePath string, cache *repocache.Cache, checkout string) {
 	t.Helper()
 	d := newGCTestDaemon(t, http.NewServeMux())
 	remoteDir = t.TempDir()
@@ -59,11 +69,12 @@ func newSquashTestWorktree(t *testing.T, wsID string, partial bool) (remoteDir, 
 		t.Fatal("expected bare repo cache")
 	}
 	res, err := cache.CreateWorktree(repocache.WorktreeParams{
-		WorkspaceID: wsID,
-		RepoURL:     remoteURL,
-		WorkDir:     t.TempDir(),
-		AgentName:   "lambda",
-		TaskID:      "11111111-1111-1111-1111-111111111111",
+		WorkspaceID:         wsID,
+		RepoURL:             remoteURL,
+		WorkDir:             t.TempDir(),
+		AgentName:           "lambda",
+		TaskID:              "11111111-1111-1111-1111-111111111111",
+		IsolatedGitMetadata: isolated,
 	})
 	if err != nil {
 		t.Fatalf("CreateWorktree: %v", err)
@@ -157,5 +168,53 @@ func TestInspectCheckoutGitState_PartialCloneSquashMergeIsMergedWithoutFetch(t *
 	afterPacks, _ := os.ReadDir(packDir)
 	if len(afterPacks) != len(beforePacks) {
 		t.Fatalf("pack count changed from %d to %d during read-only inspection", len(beforePacks), len(afterPacks))
+	}
+}
+
+// A squash that landed changes the branch later undid locally never put the
+// branch's current content on main: the local revert is unpushed work.
+func TestInspectCheckoutGitState_SquashMergeThenLocalRevertIsUnpushed(t *testing.T) {
+	t.Parallel()
+
+	remoteDir, barePath, cache, checkout := newSquashTestWorktree(t, "ws-squash-revert", false)
+	commitFileForGC(t, checkout, "a.txt", "a\n", "feat: A")
+	commitFileForGC(t, checkout, "src/shared.go", "package src\n\n// v2\n", "feat: B")
+	squashMergeIntoRemote(t, remoteDir, checkout)
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("cache.Fetch: %v", err)
+	}
+	commitFileForGC(t, checkout, "src/shared.go", "package src\n\n// v1\n", "revert B locally")
+
+	if got := inspectCheckoutGitState(context.Background(), checkout); got != checkoutStateUnpushed {
+		t.Fatalf("checkout with local revert after squash = %s, want unpushed", got)
+	}
+}
+
+// The same protection applies to another local branch of an isolated checkout.
+func TestInspectCheckoutGitState_IsolatedOtherBranchSquashThenLocalRevertIsUnpushed(t *testing.T) {
+	t.Parallel()
+
+	remoteDir, barePath, cache, checkout := newSquashTestCheckout(t, "ws-squash-revert-iso", false, true)
+	taskBranch := strings.TrimSpace(runGitOutputForGC(t, checkout, "symbolic-ref", "--short", "HEAD"))
+	runGitForGC(t, checkout, "checkout", "-b", "side", "origin/main")
+	commitFileForGC(t, checkout, "a.txt", "a\n", "feat: A")
+	commitFileForGC(t, checkout, "src/shared.go", "package src\n\n// v2\n", "feat: B")
+	squashMergeBranchIntoRemote(t, remoteDir, checkout, "side")
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("cache.Fetch: %v", err)
+	}
+	runGitForGC(t, checkout, "fetch", "origin")
+	runGitForGC(t, checkout, "checkout", taskBranch)
+
+	// Squashed side branch alone is merged, so the checkout is unchanged.
+	if got := inspectCheckoutGitState(context.Background(), checkout); got != checkoutStateUnchanged {
+		t.Fatalf("isolated checkout with squash-merged side branch = %s, want unchanged", got)
+	}
+
+	runGitForGC(t, checkout, "checkout", "side")
+	commitFileForGC(t, checkout, "src/shared.go", "package src\n\n// v1\n", "revert B locally")
+	runGitForGC(t, checkout, "checkout", taskBranch)
+	if got := inspectCheckoutGitState(context.Background(), checkout); got != checkoutStateUnpushed {
+		t.Fatalf("isolated checkout with locally reverted side branch = %s, want unpushed", got)
 	}
 }
