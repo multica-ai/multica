@@ -67,11 +67,11 @@ Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with these five sections
    show the after state. If there is no UI or interaction impact, write "N/A"
    and explain why.
 
-End the description with `Closes #<issue>` when the PR resolves an issue.
-The title and description become the squash commit on `main`; credit
-co-authors with `Co-authored-by:` lines at the end of the description. Report
-security vulnerabilities privately as described in [SECURITY.md](SECURITY.md),
-not in a pull request or issue.
+End the description with `Closes #<issue>` when the PR resolves an issue, and
+add `Supersedes #<pr>` when replacing an existing PR. Credit co-authors in a Git
+commit on the PR branch (see [Crediting Co-Authors](#crediting-co-authors)), not
+only in the PR description. Report security vulnerabilities privately as
+described in [SECURITY.md](SECURITY.md), not in a pull request or issue.
 
 **UI or interaction PRs without screenshots or a recording are rejected by
 default.** Reviewers should request changes or close the PR until one is
@@ -84,6 +84,50 @@ for features gated behind a default-off flag in
 count); note why docs were skipped in the PR description instead. When a PR
 flips a flag to default-on or removes it for general availability, add the docs
 across all locales in the same PR.
+
+### Crediting Co-Authors
+
+When replacing a community PR with a different implementation, or building on a
+contributor's detailed issue report or reproduction, credit the contributor with
+a `Co-authored-by:` trailer on at least one Git commit in the PR branch.
+
+- **Put `Co-authored-by:` in a branch commit, not only in the PR description.**
+  This repository uses squash merges whose body defaults to the PR description.
+  Whenever any branch commit carries a `Co-authored-by:` trailer (for example,
+  the trailer added automatically by Multica's `prepare-commit-msg` hook),
+  GitHub appends a `---------` separator and the branch trailers after the PR
+  description. Trailers written only in the PR description end up above
+  `---------` (or above bot-appended footers) and are ignored by GitHub.
+- **Always use GitHub's ID-based noreply address**
+  (`<id>+<login>@users.noreply.github.com`) rather than a personal, corporate,
+  or commit-history email address. It avoids writing private email addresses
+  into permanent Git history and works across all GitHub user accounts
+  (including pre-2017 accounts and users with email privacy enabled). Skip bots
+  and deleted `ghost` accounts.
+- **Generate or apply trailers with `scripts/co-author`** (requires Node.js 22+
+  and `gh`):
+
+```bash
+# Print a privacy-safe trailer from a PR/issue URL, number, or @username
+scripts/co-author https://github.com/multica-ai/multica/pull/4362
+scripts/co-author --repo multica-ai/multica 4362 @octocat
+
+# Pass directly to git commit
+git commit -m "fix(lark): ..." --trailer "$(scripts/co-author 4362)"
+
+# Or append missing co-author trailers to HEAD without committing staged files
+scripts/co-author --amend 4362
+```
+
+- **Preserve trailers when squash-merging.** Run `gh pr merge --squash` without
+  `-b`/`--body` so GitHub automatically gathers every `Co-authored-by:` trailer
+  from the branch's commits. If you pass a custom `-b`/`--body`, GitHub does not
+  auto-append branch trailers, so keep every `Co-authored-by:` line at the very
+  end of the custom body.
+- **Close the superseded PR or issue cleanly.** Reference `Supersedes #<pr>` /
+  `Closes #<issue>` in the new PR description, and leave a brief note on the
+  closed PR or issue linking the replacement PR and noting that the author was
+  credited as a co-author.
 
 ### Screenshots and Recordings
 
