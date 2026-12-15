@@ -10,5 +10,6 @@ export default defineConfig({
     setupFiles: ["./test/setup.ts"],
     include: ["**/*.test.{ts,tsx}"],
     sequence: { sequencer: BalancedSequencer },
+    pool: "threads",
   },
 });
