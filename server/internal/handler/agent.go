@@ -1587,6 +1587,14 @@ func normaliseAgentConversationStarters(starters []AgentConversationStarter) ([]
 	return normalised, nil
 }
 
+// isAgentNameConflict reports whether err is a collision on the unique index
+// that keeps agent names distinct among a workspace's active agents (migration
+// 824). Archived agents are outside the index, so they do not hold their name.
+func isAgentNameConflict(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agent_workspace_active_name_unique"
+}
+
 func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 
@@ -1864,10 +1872,9 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		ComposioToolkitAllowlist: allowlist,
 	})
 	if err != nil {
-		// Unique constraint on (workspace_id, name) — return a clear conflict error
-		// so the UI can show the right message instead of a generic 500.
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agent_workspace_name_unique" {
+		// Active agent names are unique per workspace — return a clear conflict
+		// error so the UI can show the right message instead of a generic 500.
+		if isAgentNameConflict(err) {
 			writeError(w, http.StatusConflict, fmt.Sprintf("an agent named %q already exists in this workspace", req.Name))
 			return
 		}
@@ -2753,14 +2760,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := updateQueries.UpdateAgent(r.Context(), params)
 	if err != nil {
-		// Unique constraint on (workspace_id, name) — mirror CreateAgent and
-		// return a clear conflict instead of a 500 that leaks the raw
-		// constraint name. The name can still be held by an *archived* agent
-		// (the constraint does not exclude archived rows), so this is the only
-		// signal the caller gets that a rename collided rather than the server
-		// faulting.
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agent_workspace_name_unique" {
+		// A rename onto another active agent's name — mirror CreateAgent and
+		// return a clear conflict instead of a 500 that leaks the raw index
+		// name.
+		if isAgentNameConflict(err) {
 			name := ""
 			if req.Name != nil {
 				name = *req.Name
@@ -3177,6 +3180,11 @@ func (h *Handler) RestoreAgent(w http.ResponseWriter, r *http.Request) {
 
 	restored, err := h.Queries.RestoreAgent(r.Context(), agent.ID)
 	if err != nil {
+		// Archiving freed the name, so an active agent may have taken it since.
+		if isAgentNameConflict(err) {
+			writeError(w, http.StatusConflict, fmt.Sprintf("an active agent named %q already exists in this workspace; rename one of them before restoring", agent.Name))
+			return
+		}
 		slog.Warn("restore agent failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to restore agent")
 		return
