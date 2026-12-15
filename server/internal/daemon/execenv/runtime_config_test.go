@@ -916,7 +916,7 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 	}})
 	for _, want := range []string{
 		"- Feishu / Lark (`feishu`) via CLI `lark-cli` — account of the person who triggered this run, can write",
-		"\"$LARK_CLI_PATH\" skills list",
+		larkCLICommand() + " skills list",
 		"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.",
 		"apps_request_connection",
 	} {
@@ -945,8 +945,46 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 	if !strings.Contains(missingBlock, "Do NOT invoke an unverified `lark-cli` from `PATH`") {
 		t.Errorf("missing binary guidance must forbid unverified PATH fallback:\n%s", missingBlock)
 	}
-	if strings.Contains(missingBlock, "\"$LARK_CLI_PATH\" skills list") {
+	if strings.Contains(missingBlock, "LARK_CLI_PATH\" skills") {
 		t.Errorf("missing binary block must not instruct invoking $LARK_CLI_PATH:\n%s", missingBlock)
+	}
+}
+
+// Each app line names its own channel, so the MCP instruction must not read
+// as a blanket rule when a CLI app is listed next to MCP apps (MUL-11232).
+func TestConnectedAppsBlockScopesChannelInstructionPerApp(t *testing.T) {
+	t.Parallel()
+	gmail := runtimeapps.ConnectedApp{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "gmail"}
+	notion := runtimeapps.ConnectedApp{Provider: "composio", ServerName: "composio", ToolkitSlug: "notion"}
+	feishu := runtimeapps.ConnectedApp{Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu"}
+	const (
+		blanket = "Use the listed MCP server when the task asks to read or act in one of these apps."
+		scoped  = "For an app listed via MCP server, use that server when the task asks to read or act in it. For an app listed via CLI, follow the CLI instructions below."
+	)
+	cliHint := larkCLICommand() + " skills list"
+	cases := []struct {
+		name     string
+		apps     []runtimeapps.ConnectedApp
+		want     []string
+		mustSkip []string
+	}{
+		{"cli only", []runtimeapps.ConnectedApp{feishu}, []string{cliHint}, []string{blanket, scoped}},
+		{"mcp only", []runtimeapps.ConnectedApp{gmail}, []string{blanket}, []string{scoped, cliHint}},
+		{"gateway and cli", []runtimeapps.ConnectedApp{gmail, feishu}, []string{scoped, cliHint, "apps_run_tool"}, []string{blanket}},
+		{"plain mcp and cli", []runtimeapps.ConnectedApp{notion, feishu}, []string{scoped, cliHint}, []string{blanket}},
+	}
+	for _, tc := range cases {
+		block := BuildConnectedAppsBlock(tc.apps)
+		for _, want := range tc.want {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s: missing %q in\n%s", tc.name, want, block)
+			}
+		}
+		for _, skip := range tc.mustSkip {
+			if strings.Contains(block, skip) {
+				t.Errorf("%s: unexpected %q in\n%s", tc.name, skip, block)
+			}
+		}
 	}
 }
 
@@ -955,7 +993,7 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 // PATH, and keep the config/auth/subscribe ban (MUL-11230).
 func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 	t.Parallel()
-	const invoke = "\"$LARK_CLI_PATH\" skills list"
+	invoke := larkCLICommand() + " skills list"
 	base := runtimeapps.ConnectedApp{
 		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
 		AccountScope: "personal", Level: "write", AccountStatus: "connected", CLIBrand: "feishu", CLIAppID: "cli_abc",
@@ -992,22 +1030,42 @@ func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 	}
 }
 
-// Not parallel: mutates the package-level runtimeGOOS.
-func TestConnectedAppsBlockCLIAppUsesPowerShellOnWindows(t *testing.T) {
+// Not parallel: mutates the package-level runtimeGOOS. Pins each host's full
+// invocation so a POSIX-only command cannot pass on Windows or vice versa.
+func TestConnectedAppsBlockCLIAppInvocationPerShell(t *testing.T) {
 	saved := runtimeGOOS
 	t.Cleanup(func() { runtimeGOOS = saved })
-	runtimeGOOS = "windows"
-	block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+	ready := runtimeapps.ConnectedApp{
 		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu",
 		AccountStatus: "connected", CLIAppID: "cli_abc",
-	}})
-	for _, want := range []string{
-		"`& \"$env:LARK_CLI_PATH\" skills list`",
-		"`& \"$env:LARK_CLI_PATH\" skills read <skill>`",
-		"in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments",
-	} {
-		if !strings.Contains(block, want) {
-			t.Errorf("missing %q in\n%s", want, block)
+	}
+	cases := []struct {
+		goos     string
+		want     []string
+		mustSkip []string
+	}{
+		{"windows", []string{
+			"`& \"$env:LARK_CLI_PATH\" skills list`",
+			"`& \"$env:LARK_CLI_PATH\" skills read <skill>`",
+			"in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments",
+		}, []string{"`\"$LARK_CLI_PATH\" skills list`"}},
+		{"linux", []string{
+			"`\"$LARK_CLI_PATH\" skills list`",
+			"`\"$LARK_CLI_PATH\" skills read <skill>`",
+		}, []string{"$env:LARK_CLI_PATH", "Git Bash"}},
+	}
+	for _, tc := range cases {
+		runtimeGOOS = tc.goos
+		block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{ready})
+		for _, want := range tc.want {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s: missing %q in\n%s", tc.goos, want, block)
+			}
+		}
+		for _, skip := range tc.mustSkip {
+			if strings.Contains(block, skip) {
+				t.Errorf("%s: unexpected %q in\n%s", tc.goos, skip, block)
+			}
 		}
 	}
 }

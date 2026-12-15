@@ -200,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### Linha do tempo
 
-`issue get` mostra a tarefa como ela está agora. `issue timeline` lista, em ordem cronológica, as mudanças de status, prioridade, responsável, título, datas e relações, eventos de wakeup e intervenções manuais em execuções intercalados com comentários, respondendo a perguntas como "quando ela foi para `in_review`" ou "há quanto tempo está parada nesse status" (use `issue runs` para consultar o histórico e os resultados das execuções):
+`issue get` mostra o estado atual da tarefa. `issue timeline` reúne em ordem cronológica as mudanças de status, prioridade, responsável, título, datas e relações, além de eventos de despertar e intervenções manuais em execuções. A lista intercala esses registros com comentários e ajuda a responder a perguntas como "quando a tarefa passou para `in_review`?" ou "há quanto tempo ela está nesse status?". Use `issue runs` para consultar o histórico e os resultados das execuções.
 
 ```bash
 multica issue timeline MUL-123 --action status_changed

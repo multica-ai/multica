@@ -209,6 +209,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	var lines strings.Builder
 	gateway := ""
 	remote := false
+	hasMCP := false
 	hasCLI := false
 	cliNotConnected := false
 	cliProxyUnavailable := false
@@ -228,6 +229,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		}
 		if app.Provider == "multica" {
 			gateway = serverName
+			hasMCP = true
 			fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
 			continue
 		}
@@ -235,6 +237,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			// Served by Multica under the app's own server name: its tools
 			// are called directly, not through the apps_* meta tools.
 			remote = true
+			hasMCP = true
 			fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
 			continue
 		}
@@ -251,6 +254,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			fmt.Fprintf(&lines, "- %s (`%s`) via CLI `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
 			continue
 		}
+		hasMCP = true
 		fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`\n", name, toolkitSlug, serverName)
 	}
 	if lines.Len() == 0 {
@@ -258,9 +262,14 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	}
 	b.WriteString("## Connected Apps\n\n")
 	b.WriteString(lines.String())
-	if gateway != "" || remote || !hasCLI {
+	// Each line names its own channel; with both kinds listed, scope the MCP
+	// instruction so a CLI app is not pointed at an MCP server.
+	switch {
+	case hasMCP && hasCLI:
+		b.WriteString("\nFor an app listed via MCP server, use that server when the task asks to read or act in it. For an app listed via CLI, follow the CLI instructions below.\n")
+	case hasMCP:
 		b.WriteString("\nUse the listed MCP server when the task asks to read or act in one of these apps.\n")
-	} else {
+	default:
 		b.WriteString("\n")
 	}
 	if gateway != "" {
@@ -596,7 +605,7 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	if hasSparse {
 		b.WriteString("\nA repository listing sparse paths is checked out in cone mode automatically (root files plus the listed directories). ")
 		b.WriteString("To read or edit other directories, run `git sparse-checkout add <dir>` inside the checkout, or `git sparse-checkout disable` to expand it fully. ")
-		b.WriteString("`--no-sparse` only applies to a repository's first checkout in this task; re-running `multica repo checkout` on this task's branch keeps the checkout sparse.\n")
+		b.WriteString("`--no-sparse` takes effect only when `multica repo checkout` creates or recreates a checkout; a checkout it keeps stays sparse.\n")
 	}
 	if pinned {
 		// A project pins a repo because its work lives on that line, so a pull

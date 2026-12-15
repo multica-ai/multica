@@ -142,7 +142,7 @@ Claude Code 和 Codex 运行时的页面上还有**额度**：CLI 账号在套�
 
 1. 智能体 **MCP** 标签页中由 Multica 管理或从工作区 MCP 库分配的服务器；
 2. 工具的用户级配置文件；
-3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，读取插件目录下的 `.mcp.json` 和插件清单里声明的 MCP 文件。
+3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，每个插件内按 Claude Code 的顺序读取：先读插件目录下的 `.mcp.json`，再按插件清单 `mcpServers` 的声明顺序读取 MCP 文件或内联的服务器定义，同名时后读到的定义整条替换先读到的。`${CLAUDE_PLUGIN_ROOT}` 会替换为插件的安装目录，其他相对路径保持原样。
 
 | 工具 | 读取的用户级配置 |
 |---|---|

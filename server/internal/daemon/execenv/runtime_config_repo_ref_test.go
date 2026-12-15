@@ -225,13 +225,18 @@ func TestRepositoriesSectionCarriesSparsePathsAndExpandHint(t *testing.T) {
 	if !strings.Contains(out, "git sparse-checkout add <dir>") || !strings.Contains(out, "git sparse-checkout disable") {
 		t.Errorf("brief should explain how to expand sparse checkout on demand; got:\n%s", out)
 	}
-	// Re-running checkout keeps the task's existing checkout, so --no-sparse
-	// must not be offered as a way to expand one (MUL-10933).
+	// Re-running checkout may keep the existing checkout, so --no-sparse
+	// must not be offered as a way to expand one (MUL-10933). It applies
+	// whenever a checkout is created or recreated, not only the first one
+	// (MUL-11234).
 	if strings.Contains(out, "pass `--no-sparse` to `multica repo checkout` for a full checkout") {
 		t.Errorf("brief should not offer --no-sparse as an on-demand expansion; got:\n%s", out)
 	}
-	if !strings.Contains(out, "`--no-sparse` only applies to a repository's first checkout in this task") {
-		t.Errorf("brief should scope --no-sparse to the first checkout; got:\n%s", out)
+	if !strings.Contains(out, "`--no-sparse` takes effect only when `multica repo checkout` creates or recreates a checkout; a checkout it keeps stays sparse.") {
+		t.Errorf("brief should scope --no-sparse to created or recreated checkouts; got:\n%s", out)
+	}
+	if strings.Contains(out, "first checkout") {
+		t.Errorf("brief should not tie --no-sparse to the first checkout; got:\n%s", out)
 	}
 	if !strings.Contains(out, "**GitHub repo**: https://github.com/multica-ai/monorepo (sparse paths: `services/billing`, `packages/shared`)") {
 		t.Errorf("Project Context should render sparse paths on github_repo resource; got:\n%s", out)
