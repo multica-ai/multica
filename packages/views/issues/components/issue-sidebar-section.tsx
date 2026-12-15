@@ -45,7 +45,7 @@ export function IssueSidebarSectionHeader({
         className={cn("min-w-0 flex-1 shrink justify-start px-[7px] font-medium aria-expanded:bg-transparent active:not-aria-[haspopup]:translate-y-0", !open && "text-muted-foreground")}
       >
         <span className="truncate">{title}</span>
-        <ChevronRight aria-hidden="true" className={cn("!size-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none", open && "rotate-90")} />
+        <ChevronRight aria-hidden="true" className={cn("!size-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none", open && "rotate-90")} />
         {showCount && (
           <>
             {" "}
@@ -95,15 +95,20 @@ export function IssueSidebarStack({ children, className }: { children: ReactNode
 export function IssueSidebarPropertyGrid({ children, sizerLabels }: { children: ReactNode; sizerLabels?: readonly string[] }) {
   const sized = !!sizerLabels?.length;
   return (
-    // The sizer adds an empty last row; the negative margin takes back its gap.
-    <div className={cn("grid grid-cols-[fit-content(min(44%,11rem))_minmax(0,1fr)] gap-x-2 gap-y-1 px-4", sized && "-mb-1")}>
-      {children}
+    // Put the zero-height sizer first and space only the real rows. A
+    // negative outer margin would leave the extra gap in the collapsible's
+    // initial scrollHeight, then shrink the section when it switches to auto.
+    <div className={cn(
+      "grid grid-cols-[fit-content(min(44%,11rem))_minmax(0,1fr)] gap-x-2 px-4",
+      sized ? "[&>:not(:first-child,:last-child)]:mb-1" : "gap-y-1",
+    )}>
       {sized && (
         <div aria-hidden="true" className="invisible col-start-1 h-0 overflow-hidden text-label">
           {/* Generated content keeps the labels out of the page's text. */}
           {sizerLabels.map((label) => <div key={label} data-label={label} className="whitespace-nowrap before:content-[attr(data-label)]" />)}
         </div>
       )}
+      {children}
     </div>
   );
 }

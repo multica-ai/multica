@@ -13,7 +13,6 @@
       "next_run": "Prochaine exécution",
       "created": "Création"
     },
-    "last_run_empty": "--",
     "no_matches": "Aucune automatisation correspondante",
     "retry": "Réessayer"
   },
@@ -321,7 +320,6 @@
     "toast_update_partial": "Automatisation mise à jour, mais l'enregistrement de la planification a échoué",
     "toast_update_partial_with_reason": "Automatisation mise à jour, mais l'enregistrement de la planification a échoué : {{reason}}",
     "toast_update_failed": "Échec de la mise à jour de l'automatisation",
-    "section_agent": "Agent",
     "section_assignee": "Assigné à",
     "select_agent": "Sélectionner un agent",
     "select_assignee": "Sélectionner un agent ou un squad",
@@ -331,10 +329,8 @@
     "section_output_mode": "Mode de sortie",
     "section_subscribers": "Abonnés",
     "subscribers_hint": "Abonnés automatiquement à chaque tâche créée par cette automatisation",
-    "subscribers_empty": "Aucun abonné — ajoutez un coéquipier pour le notifier à chaque exécution",
     "subscribers_add": "Ajouter un abonné",
     "subscribers_search_placeholder": "Rechercher des membres par nom…",
-    "subscribers_no_results": "Aucun membre correspondant",
     "subscribers_remove_tooltip": "Retirer",
     "section_schedule": "Planification",
     "section_trigger_kind": "Déclencheur",
@@ -544,7 +540,6 @@
     "cancel": "Annuler",
     "confirm": "Désactiver",
     "disabling": "Désactivation…",
-    "batch_result": "Désactivés : {{succeeded}}. Échecs : {{failed}}.",
     "scopes": {
       "active": "En attente ou en cours",
       "all": "Tous les réveils",

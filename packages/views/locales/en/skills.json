@@ -25,8 +25,7 @@
       "title": "No matches",
       "with_query": "No skills match \"{{query}}\"{{filterSuffix}}.",
       "with_query_filter_suffix": " in this filter",
-      "filter_only": "No skills match this filter.",
-      "try_different": " Try a different query."
+      "filter_only": "No skills match this filter."
     },
     "list_error": {
       "title": "Couldn't load skills",
@@ -44,7 +43,6 @@
     "created": "Created",
     "lock_tooltip": "Read-only — only creator or admin can edit",
     "unused": "— unused",
-    "by_creator": "by {{name}}",
     "source_manual": "Created manually",
     "source_runtime_named": "From {{name}}",
     "source_runtime_provider": "From {{provider}} runtime",
@@ -289,8 +287,6 @@
     "local": {
       "choose_folder": "Choose folder",
       "choose_archive": "Choose .skill / .zip",
-      "folder_label": "Folder",
-      "archive_label": "Archive",
       "files_one": "{{count}} file",
       "files_other": "{{count}} files",
       "missing_skill_md": "This folder is not a skill — it has no SKILL.md.",

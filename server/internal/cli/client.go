@@ -8,12 +8,13 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 // ClientVersion is the CLI version sent on every request as X-Client-Version.
@@ -144,15 +145,8 @@ const defaultHTTPTimeout = 30 * time.Second
 // number of seconds ("45"). Invalid or non-positive values fall back to the
 // default.
 func httpTimeout() time.Duration {
-	v := strings.TrimSpace(os.Getenv("MULTICA_HTTP_TIMEOUT"))
-	if v == "" {
-		return defaultHTTPTimeout
-	}
-	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+	if d, ok := durationFromEnv("MULTICA_HTTP_TIMEOUT"); ok {
 		return d
-	}
-	if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
 	}
 	return defaultHTTPTimeout
 }
@@ -201,9 +195,26 @@ func NewAPIClient(baseURL, workspaceID, token string) *APIClient {
 		BaseURL:     strings.TrimRight(baseURL, "/"),
 		WorkspaceID: workspaceID,
 		Token:       token,
-		HTTPClient:  &http.Client{Timeout: httpTimeout()},
+		HTTPClient:  &http.Client{Timeout: httpTimeout(), Transport: DefaultTransport()},
 	}
 }
+
+// DefaultTransport is the RoundTripper for CLI clients that otherwise use
+// http.DefaultTransport. It stays nil (meaning DefaultTransport) unless an
+// extra CA bundle is configured — see httptransport.RootCAs — and is built
+// once so every client shares one connection pool.
+var DefaultTransport = sync.OnceValue(func() http.RoundTripper {
+	if httptransport.RootCAs() == nil {
+		return nil
+	}
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil
+	}
+	t := base.Clone()
+	httptransport.ApplyRootCAs(t)
+	return t
+})
 
 // clientCapabilities is the X-Client-Capabilities value every CLI request
 // advertises. It is a protocol detail, not a user-visible flag: the CLI always

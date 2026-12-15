@@ -94,6 +94,7 @@ func newViewIssuesTestCmd(t *testing.T, flags map[string]string) *cobra.Command 
 	cmd.Flags().Int("limit", 50, "")
 	cmd.Flags().String("cursor", "", "")
 	cmd.Flags().String("today", "", "")
+	cmd.Flags().String("timezone", "", "")
 	cmd.Flags().String("output", "table", "")
 	cmd.Flags().Bool("full-id", false, "")
 	cmd.Flags().String("fields", "", "")
@@ -108,7 +109,7 @@ func newViewIssuesTestCmd(t *testing.T, flags map[string]string) *cobra.Command 
 func TestViewIssuesRequestsThePageAndWrapsJSON(t *testing.T) {
 	queries := viewTestServer(t)
 	cmd := newViewIssuesTestCmd(t, map[string]string{
-		"output": "json", "limit": "10", "today": "2026-03-11", "fields": "identifier,title",
+		"output": "json", "limit": "10", "today": "2026-03-11", "timezone": "Asia/Shanghai", "fields": "identifier,title",
 	})
 	out, err := captureStdout(t, func() error { return runViewIssues(cmd, []string{"Mine"}) })
 	if err != nil {
@@ -118,7 +119,7 @@ func TestViewIssuesRequestsThePageAndWrapsJSON(t *testing.T) {
 		t.Fatalf("issues requests = %d, want 1", len(*queries))
 	}
 	query := (*queries)[0]
-	if query.Get("limit") != "10" || query.Get("today") != "2026-03-11" || query.Has("cursor") {
+	if query.Get("limit") != "10" || query.Get("today") != "2026-03-11" || query.Get("tz") != "Asia/Shanghai" || query.Has("cursor") {
 		t.Fatalf("issues query = %v", query)
 	}
 	var got map[string]any
@@ -145,7 +146,7 @@ func TestViewIssuesPassesTheCursorAndOmitsTotalAfterTheFirstPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if got := (*queries)[0]; got.Get("cursor") != "c2" || got.Get("today") == "" {
+	if got := (*queries)[0]; got.Get("cursor") != "c2" || got.Get("today") == "" || got.Get("tz") == "" {
 		t.Fatalf("issues query = %v", got)
 	}
 	var got map[string]any
@@ -163,6 +164,7 @@ func TestViewIssuesRejectsBadFlagsBeforeAnyRequest(t *testing.T) {
 		"limit too large": {"limit": "101"},
 		"limit zero":      {"limit": "0"},
 		"bad today":       {"today": "03/11/2026"},
+		"bad timezone":    {"timezone": "Mars/Olympus"},
 		"bad field":       {"fields": "assignee"},
 	} {
 		if err := runViewIssues(newViewIssuesTestCmd(t, flags), []string{"Mine"}); err == nil {
@@ -171,6 +173,17 @@ func TestViewIssuesRejectsBadFlagsBeforeAnyRequest(t *testing.T) {
 	}
 	if len(*queries) != 0 {
 		t.Fatalf("issues requests = %d, want 0", len(*queries))
+	}
+}
+
+func TestLocalTimeZoneNamesTheMachinesZone(t *testing.T) {
+	t.Setenv("TZ", "America/New_York")
+	if got := localTimeZone(); got != "America/New_York" {
+		t.Fatalf("TZ=America/New_York: %q", got)
+	}
+	t.Setenv("TZ", "")
+	if got := localTimeZone(); got != "UTC" {
+		t.Fatalf("TZ empty: %q", got)
 	}
 }
 

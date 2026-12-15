@@ -30,6 +30,8 @@
     "check:ui-exports": "node scripts/check-ui-wildcard-exports.mjs",
     "check:ui-outlines": "node scripts/check-ui-focus-outlines.mjs",
     "check:ui-radii": "node scripts/check-ui-radius-tokens.mjs",
+    "check:ui-reduced-motion": "node scripts/check-ui-reduced-motion.mjs",
+    "check:ui-tokens": "node scripts/check-ui-visual-tokens.mjs",
     "check:ui-transitions": "node scripts/check-ui-transition-properties.mjs",
     "check:deps-catalog": "node scripts/check-dependency-catalog.mjs",
     "check:test-inputs": "node scripts/check-test-cache-inputs.mjs",
@@ -66,7 +68,8 @@
     "patchedDependencies": {
       "expo-modules-core@57.0.21": "apps/mobile/patches/expo-modules-core@57.0.21.patch",
       "@tiptap/y-tiptap@3.3.1": "patches/@tiptap__y-tiptap@3.3.1.patch",
-      "micromark-extension-gfm-autolink-literal@2.1.0": "patches/micromark-extension-gfm-autolink-literal@2.1.0.patch"
+      "micromark-extension-gfm-autolink-literal@2.1.0": "patches/micromark-extension-gfm-autolink-literal@2.1.0.patch",
+      "@tiptap/react@3.31.3": "patches/@tiptap__react@3.31.3.patch"
     }
   },
   "devDependencies": {

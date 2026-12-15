@@ -324,6 +324,29 @@ Reviewer가 **Changes requested before merge** 결론과 함께 다섯 가지 �
 - **Reviewer** (기존): 모든 PR 읽기 전용 검토.
 - **Maya Lin(나)**: 최종 제품 승인 및 병합 결정.
 
+새 워크스페이스에는 아직 두 스킬이 없으므로, Multica helper 에게 요청하기 전에 먼저 둘 다 추가합니다. **팀 → 리소스 → 스킬** 을 열고 오른쪽 위 **+** 에서 **직접 만들기** 를 선택합니다. 아래 이름과 설명을 입력하고 **스킬 만들기** 를 누른 뒤, 열린 스킬 페이지에서 `SKILL.md` 섹션 오른쪽 위의 **편집** 을 눌러 내용을 붙여 넣고 **변경사항 저장** 을 누릅니다. **스킬** 목록으로 돌아가 두 번째 스킬도 같은 방법으로 만듭니다(다른 추가 방식은 다음 섹션에서 다룹니다).
+
+**`tdd`** — 설명: `Write a failing test first, make it pass with minimal changes, then refactor.`
+
+```markdown
+# Test-Driven Development
+
+1. Add a focused failing test that reproduces the behavior.
+2. Implement the smallest change that makes the suite pass.
+3. Refactor while keeping every check green.
+```
+
+**`delivery-brief`** — 설명: `Open every sign-off report with the decision, PR summary, and points that need human judgment.`
+
+```markdown
+# Delivery Brief
+
+1. Open with the outcome in one line.
+2. Summarize the PR: link, what changed, and verification results.
+3. List, numbered, every point that needs human judgment.
+4. Never merge without explicit human approval.
+```
+
 이 구성과 두 스킬(Engineer용 `tdd`, Lead용 `delivery-brief`), 스쿼드 지침을 **Multica helper** 에게 채팅으로 한 번에 설명하면 CLI로 일괄 설정해 줍니다.
 
 ![Multica helper가 Website Team 스쿼드, Lead, 스킬 연결을 한 번에 구성](/images/docs/tutorial-helper-create-squad.webp)

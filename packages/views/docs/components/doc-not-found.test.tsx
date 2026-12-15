@@ -2,9 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { configStore } from "@multica/core/config";
 import { docKeys, useDocDraftStore } from "@multica/core/docs";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import type { Doc } from "@multica/core/types";
 import { DocPage } from "./doc-page";
 import { DocHistoryPage } from "./doc-history-page";
@@ -88,6 +86,8 @@ const doc: Doc = {
   content: "Steps",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "reviewer",
   updatedByType: "member",
@@ -99,7 +99,6 @@ const gone = () => new ApiError("doc not found", 404);
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
-  configStore.getState().setFeatureFlags({ [DOCS_V1_FLAG]: true });
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [] });
@@ -119,6 +118,18 @@ it("shows a doc that does not exist as gone, with the way back, not a Retry", as
   expect(await screen.findByText("Doc not found")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.getByRole("link", { name: "Docs" }).getAttribute("href")).toBe("/review/docs");
+});
+
+it("removes a stale document from the cached tree after a detail 404", async () => {
+  const treeKey = docKeys.tree("review-ws");
+  const sibling = { ...doc, id: "guide", title: "Team guide" };
+  qc.setQueryData(treeKey, { folders: [], docs: [doc, sibling] });
+  apiMock.getDoc.mockRejectedValue(gone());
+  mount(<DocPage docId="runbook" />);
+
+  await screen.findByText("Doc not found");
+  expect(qc.getQueryData(treeKey)).toEqual({ folders: [], docs: [sibling] });
+  expect(qc.getQueryState(treeKey)?.isInvalidated).toBe(true);
 });
 
 it("control: a load that failed for another reason still offers Retry", async () => {

@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Carte PR", "Lier une PR", "Statut synchronisé"],
     caption: "Les PR mentionnant l'identifiant de tâche se relient automatiquement avec diff, vérifications CI et statut de fusion.",
   },
+  "pt-BR": {
+    title: "Acompanhar Pull Requests vinculados na barra lateral da tarefa",
+    chapters: ["Card Pull requests", "Vincular outro PR", "Status sincronizado"],
+    caption: "Pull requests que referenciam o identificador da tarefa são vinculados automaticamente, exibindo estatísticas de diff, status de CI e transições de merge.",
+  },
 };
 
 export function PrLinkDemo() {

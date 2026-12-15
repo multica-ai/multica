@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -34,6 +35,9 @@ while IFS= read -r line; do
       ;;
     *'"method":"session/load"'*)
       printf '{"jsonrpc":"2.0","id":%%s,"result":{}}\n' "$id"
+      ;;
+    *'"method":"session/set_config_option"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"configOptions":[]}}\n' "$id"
       ;;
     *'"method":"session/prompt"'*)
       printf '{"jsonrpc":"2.0","id":%%s,"result":{"stopReason":"end_turn"}}\n' "$id"
@@ -69,7 +73,7 @@ while IFS= read -r line; do
       if [ ! -f %q ]; then
         exit 42
       fi
-      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"mcode-ready-session"}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"mcode-ready-session","configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4"}]}]}}\n' "$id"
       ;;
     *'"method":"session/prompt"'*)
       printf '{"jsonrpc":"2.0","id":%%s,"result":{"stopReason":"end_turn"}}\n' "$id"
@@ -110,10 +114,156 @@ done
 	return bin
 }
 
-func TestMcodeModelSelectionIsRuntimeManaged(t *testing.T) {
+func TestMcodeModelSelectionIsSupported(t *testing.T) {
 	t.Parallel()
-	if ModelSelectionSupported("mcode") {
-		t.Fatal("MCode ACP does not expose session-scoped model selection")
+	if !ModelSelectionSupported("mcode") {
+		t.Fatal("MCode applies a picked model through the session `model` config option")
+	}
+}
+
+func TestMcodeAppliesModelThroughConfigOption(t *testing.T) {
+	t.Parallel()
+	bin, requestsFile, _ := writeFakeMcodeACP(t, false)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	const model = "m:minimax:MiniMax-M4:v:thinking"
+	session, err := backend.Execute(context.Background(), "ship it", ExecOptions{
+		Cwd:   t.TempDir(),
+		Model: model,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "completed" {
+		t.Fatalf("result = %+v", result)
+	}
+	requests, err := os.ReadFile(requestsFile)
+	if err != nil {
+		t.Fatalf("read requests: %v", err)
+	}
+	raw := string(requests)
+	optionAt := strings.Index(raw, `"method":"session/set_config_option"`)
+	if optionAt < 0 {
+		t.Fatalf("model was not applied through the config option:\n%s", raw)
+	}
+	for _, want := range []string{`"configId":"model"`, `"value":"` + model + `"`} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("requests missing %s:\n%s", want, raw)
+		}
+	}
+	if promptAt := strings.Index(raw, `"method":"session/prompt"`); promptAt < optionAt {
+		t.Fatalf("model must be applied before the prompt:\n%s", raw)
+	}
+}
+
+func writeFakeMcodeACPRejectingModel(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "mcode")
+	requests := filepath.Join(dir, "requests.jsonl")
+	script := fmt.Sprintf(`#!/bin/sh
+while IFS= read -r line; do
+  printf '%%s\n' "$line" >> %q
+  id=$(printf '%%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"mcode-session-new"}}\n' "$id"
+      ;;
+    *'"method":"session/set_config_option"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"error":{"code":-32602,"message":"Invalid params: Invalid model config value: bogus"}}\n' "$id"
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
+      ;;
+  esac
+done
+`, requests)
+	writeTestExecutable(t, bin, []byte(script))
+	return bin, requests
+}
+
+func TestMcodeRejectedModelStopsBeforePrompt(t *testing.T) {
+	t.Parallel()
+	bin, requestsFile := writeFakeMcodeACPRejectingModel(t)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "ship it", ExecOptions{
+		Cwd:   t.TempDir(),
+		Model: "m:minimax:MiniMax-M4:v:bogus",
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "failed" {
+		t.Fatalf("result = %+v, want failed", result)
+	}
+	for _, want := range []string{"m:minimax:MiniMax-M4:v:bogus", "Invalid model config value", "pick another model or clear it"} {
+		if !strings.Contains(result.Error, want) {
+			t.Fatalf("error = %q, want it to name the model, carry the runtime's rejection and say how to recover (%q missing)", result.Error, want)
+		}
+	}
+	if result.SessionID != "" {
+		t.Fatalf("session id = %q, want empty for a session that was never prompted", result.SessionID)
+	}
+	requests, err := os.ReadFile(requestsFile)
+	if err != nil {
+		t.Fatalf("read requests: %v", err)
+	}
+	if strings.Contains(string(requests), `"method":"session/prompt"`) {
+		t.Fatalf("a rejected model must not prompt:\n%s", requests)
+	}
+}
+
+func TestMcodeDiscoversModelsFromConfigOption(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "mcode")
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4"},{"value":"m:minimax:MiniMax-M3.1-Flash:v:thinking","name":"M3.1-Flash"}]}]}}\n' "$id"
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+  esac
+done
+`
+	writeTestExecutable(t, bin, []byte(script))
+	models, err := discoverMcodeModels(context.Background(), Command{Path: bin})
+	if err != nil {
+		t.Fatalf("discoverMcodeModels: %v", err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("models = %+v, want both advertised entries", models)
+	}
+	if models[0].ID != "m:minimax:MiniMax-M4:v:thinking" || !models[0].Default {
+		t.Fatalf("first model = %+v, want the advertised current value marked default", models[0])
+	}
+	for _, m := range models {
+		if m.Provider != "" {
+			t.Fatalf("model %q grouped under provider %q, want ungrouped", m.ID, m.Provider)
+		}
 	}
 }
 
@@ -167,6 +317,9 @@ func TestMcodeFreshSessionUsesACPAndForwardsMCP(t *testing.T) {
 		if !strings.Contains(raw, want) {
 			t.Fatalf("requests missing %s:\n%s", want, raw)
 		}
+	}
+	if strings.Contains(raw, `"method":"session/set_config_option"`) {
+		t.Fatalf("no model was picked, so no config option may be sent:\n%s", raw)
 	}
 }
 
@@ -364,4 +517,498 @@ func TestMcodeRequestFailureKeepsLiveSessionErrorRootCause(t *testing.T) {
 	if strings.Contains(msg, "MiniMax Code ACP exited") {
 		t.Fatalf("error = %q, must not blame an mcode exit while mcode is still running", msg)
 	}
+}
+
+func TestMcodeThinkingControlIsSupported(t *testing.T) {
+	t.Parallel()
+	if !ThinkingControlSupported("mcode") || !UsesACPCatalogThinking("mcode") {
+		t.Fatal("MCode advertises thinkingEffort and applies it through session/set_config_option")
+	}
+}
+
+// The fake echoes the session's config options: a model switch rewrites the
+// model currentValue, an effort change rewrites the effort currentValue.
+func writeFakeMcodeACPWithEffort(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "mcode")
+	requests := filepath.Join(dir, "requests.jsonl")
+	script := "#!/bin/sh\n" + fmt.Sprintf("REQ=%q\n", requests) + `while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$REQ"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"mcode-session-new","configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4"}]},{"id":"thinkingEffort","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"max","name":"Max"}]}]}}\n' "$id"
+      ;;
+    *'"method":"session/set_config_option"'*)
+      cid=$(printf '%s' "$line" | sed -n 's/.*"configId":"\([^"]*\)".*/\1/p')
+      val=$(printf '%s' "$line" | sed -n 's/.*"value":"\([^"]*\)".*/\1/p')
+      model_cur="m:minimax:MiniMax-M4:v:thinking"
+      eff_cur="high"
+      [ "$cid" = "model" ] && model_cur="$val"
+      [ "$cid" = "thinkingEffort" ] && eff_cur="$val"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"model","category":"model","currentValue":"%s","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4"}]},{"id":"thinkingEffort","category":"thought_level","currentValue":"%s","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"max","name":"Max"}]}]}}\n' "$id" "$model_cur" "$eff_cur"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mcode-session-new","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}\n'
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
+      ;;
+  esac
+done
+`
+	writeTestExecutable(t, bin, []byte(script))
+	return bin, requests
+}
+
+func TestMcodeAppliesThinkingEffortAfterModel(t *testing.T) {
+	t.Parallel()
+	bin, requestsFile := writeFakeMcodeACPWithEffort(t)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "ship it", ExecOptions{
+		Cwd:           t.TempDir(),
+		Model:         "m:minimax:MiniMax-M4:v:thinking",
+		ThinkingLevel: "low",
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	if result := <-session.Result; result.Status != "completed" {
+		t.Fatalf("result = %+v", result)
+	}
+	requests, err := os.ReadFile(requestsFile)
+	if err != nil {
+		t.Fatalf("read requests: %v", err)
+	}
+	raw := string(requests)
+	modelAt := strings.Index(raw, `"configId":"model"`)
+	effortAt := strings.Index(raw, `"configId":"thinkingEffort"`)
+	promptAt := strings.Index(raw, `"method":"session/prompt"`)
+	if modelAt < 0 || effortAt < 0 || promptAt < 0 {
+		t.Fatalf("expected a model switch, an effort change and a prompt:\n%s", raw)
+	}
+	if modelAt > effortAt || effortAt > promptAt {
+		t.Fatalf("effort must follow the model switch and precede the prompt:\n%s", raw)
+	}
+	if !strings.Contains(raw, `"configId":"thinkingEffort","sessionId":"mcode-session-new","value":"low"`) {
+		t.Fatalf("effort was not sent verbatim:\n%s", raw)
+	}
+}
+
+func TestMcodeOmitsEffortWithoutThinkingLevel(t *testing.T) {
+	t.Parallel()
+	bin, requestsFile := writeFakeMcodeACPWithEffort(t)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "ship it", ExecOptions{
+		Cwd:   t.TempDir(),
+		Model: "m:minimax:MiniMax-M4:v:thinking",
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	if result := <-session.Result; result.Status != "completed" {
+		t.Fatalf("result = %+v", result)
+	}
+	requests, err := os.ReadFile(requestsFile)
+	if err != nil {
+		t.Fatalf("read requests: %v", err)
+	}
+	if strings.Contains(string(requests), `"configId":"thinkingEffort"`) {
+		t.Fatalf("no thinking level was picked, so no effort may be sent:\n%s", requests)
+	}
+}
+
+func TestMcodeDiscoversPerModelThinking(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "mcode")
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s","configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4 · thinking"},{"value":"m:minimax:MiniMax-M4:v:","name":"M4"},{"value":"m:minimax:MiniMax-M3:v:thinking","name":"M3 · thinking"},{"value":"m:custom:MiniMax-M3.1-Flash:v:","name":"M3.1-Flash"}]},{"id":"thinkingEffort","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"max","name":"Max"}]}]}}\n' "$id"
+      ;;
+    *'"method":"session/set_model"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+      ;;
+    *'"method":"session/set_config_option"'*)
+      case "$line" in
+        *'MiniMax-M4:v:"'*)
+          printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":{"details":"Invalid model reasoning"}}}\n' "$id"
+          ;;
+        *'MiniMax-M3:v:thinking'*)
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M3:v:thinking","options":[]}]}}\n' "$id"
+          ;;
+        *'m:custom:MiniMax-M3.1-Flash:v:'*)
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"model","category":"model","currentValue":"m:custom:MiniMax-M3.1-Flash:v:","options":[]}]}}\n' "$id"
+          ;;
+        *)
+          printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+          ;;
+      esac
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+  esac
+done
+`
+	writeTestExecutable(t, bin, []byte(script))
+	models, err := discoverMcodeModels(context.Background(), Command{Path: bin})
+	if err != nil {
+		t.Fatalf("discoverMcodeModels: %v, want a complete catalog once every rejected variant is dropped", err)
+	}
+	if len(models) != 3 {
+		t.Fatalf("models = %+v, want every variant the runtime accepts and none it refuses", models)
+	}
+	byID := map[string]Model{}
+	for _, m := range models {
+		byID[m.ID] = m
+		if m.Provider != "" {
+			t.Fatalf("model %q grouped under provider %q, want ungrouped", m.ID, m.Provider)
+		}
+	}
+	if _, ok := byID["m:minimax:MiniMax-M4:v:"]; ok {
+		t.Fatal("a variant the runtime refuses must not be offered")
+	}
+	current := byID["m:minimax:MiniMax-M4:v:thinking"]
+	if !current.Default || current.Thinking == nil || current.Thinking.DefaultLevel != "high" || len(current.Thinking.SupportedLevels) != 3 {
+		t.Fatalf("session model = %+v, want the advertised effort catalog", current)
+	}
+	for _, id := range []string{"m:minimax:MiniMax-M3:v:thinking", "m:custom:MiniMax-M3.1-Flash:v:"} {
+		if m, ok := byID[id]; !ok {
+			t.Fatalf("accepted variant %q is missing from the catalog", id)
+		} else if m.Thinking != nil {
+			t.Fatalf("model %q advertises no effort option and must keep a nil catalog, got %+v", id, m.Thinking)
+		}
+	}
+	for id, want := range map[string]string{
+		"m:minimax:MiniMax-M4:v:thinking": "M4 · thinking",
+		"m:minimax:MiniMax-M3:v:thinking": "M3 · thinking",
+		"m:custom:MiniMax-M3.1-Flash:v:":  "M3.1-Flash",
+	} {
+		if got := byID[id].Label; got != want {
+			t.Errorf("label for %s = %q, want the advertised name %q", id, got, want)
+		}
+	}
+}
+
+// A switch that fails without a JSON-RPC answer — a dead process, a timeout —
+// says nothing about the model, so the catalog must stay usable but flagged
+// incomplete rather than drop the entry.
+func TestMcodeDiscoveryKeepsCatalogIncompleteOnSwitchFailure(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "mcode")
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s","configOptions":[{"id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4"},{"value":"m:minimax:MiniMax-M3:v:thinking","name":"M3"}]}]}}\n' "$id"
+      ;;
+    *'"method":"session/set_model"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+      ;;
+    *'"method":"session/set_config_option"'*)
+      exit 0
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+  esac
+done
+`
+	writeTestExecutable(t, bin, []byte(script))
+	models, err := discoverMcodeModels(context.Background(), Command{Path: bin})
+	if !errors.Is(err, errACPEffortDiscoveryIncomplete) {
+		t.Fatalf("err = %v, want errACPEffortDiscoveryIncomplete", err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("models = %+v, want both advertised entries kept", models)
+	}
+}
+
+func TestMcodeDiscoveryWaitsForSessionStartup(t *testing.T) {
+	t.Parallel()
+	bin, _ := writeFakeMcodeACPReadyAfterInitialize(t, 50*time.Millisecond)
+	models, err := discoverMcodeModels(context.Background(), Command{Path: bin})
+	if err != nil {
+		t.Fatalf("discoverMcodeModels: %v", err)
+	}
+	if len(models) != 1 {
+		t.Fatalf("models = %+v, want discovery to wait for the session startup the execution path waits for", models)
+	}
+}
+
+// A model id from another runtime was never a choice for MCode — an agent moved
+// here, or a stale manual entry — so the run continues on the CLI default
+// instead of failing on a value the member cannot have meant.
+func TestMcodeForeignModelUsesCLIDefault(t *testing.T) {
+	t.Parallel()
+	bin, requestsFile, _ := writeFakeMcodeACP(t, false)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "ship it", ExecOptions{
+		Cwd:   t.TempDir(),
+		Model: "claude-opus-5",
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	if result := <-session.Result; result.Status != "completed" {
+		t.Fatalf("result = %+v, want the run to continue on the CLI default", result)
+	}
+	requests, err := os.ReadFile(requestsFile)
+	if err != nil {
+		t.Fatalf("read requests: %v", err)
+	}
+	if strings.Contains(string(requests), `"method":"session/set_config_option"`) {
+		t.Fatalf("a foreign model id must not be sent to MCode:\n%s", requests)
+	}
+}
+
+func TestLooksLikeMcodeModelID(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		id   string
+		want bool
+	}{
+		{"m:minimax:MiniMax-M4:v:thinking", true},
+		{"m:minimax:MiniMax-M4:v:", true},
+		{"m:custom_provider%3Aminimax-coding:MiniMax-M3:v:thinking", true},
+		{"claude-opus-5", false},
+		{"gpt-5.6-sol", false},
+		{"multica-anthropic/claude/claude-opus-5", false},
+	} {
+		if got := looksLikeMcodeModelID(tc.id); got != tc.want {
+			t.Errorf("looksLikeMcodeModelID(%q) = %v, want %v", tc.id, got, tc.want)
+		}
+	}
+}
+
+// writeFakeMcodeACPWithSteer answers mcode/session/steer while session/prompt is
+// in flight. MCODE_STEER picks the reply: the default is a steered turn,
+// "error" is the -32602 MCode answers when no admitted turn can take the
+// message, and "queued" is a reply that does not steer the running turn.
+func writeFakeMcodeACPWithSteer(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "mcode")
+	requests := filepath.Join(dir, "requests.jsonl")
+	script := "#!/bin/sh\n" + fmt.Sprintf("REQ=%q\n", requests) + `[ -n "$MCODE_STEER" ] || MCODE_STEER=steered
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$REQ"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"mcode-session-new"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      prompt_id=$id
+      while IFS= read -r followup; do
+        printf '%s\n' "$followup" >> "$REQ"
+        followup_id=$(printf '%s' "$followup" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+        case "$followup" in
+          *'"method":"mcode/session/steer"'*)
+            case "$MCODE_STEER" in
+              error)
+                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: Steering requires an admitted, active ACP prompt Turn for this Session."}}\n' "$followup_id"
+                ;;
+              queued)
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"turnId":"t1","mode":"queued"}}\n' "$followup_id"
+                ;;
+              *)
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"turnId":"t1","mode":"steered"}}\n' "$followup_id"
+                ;;
+            esac
+            ;;
+          *)
+            printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$followup_id"
+            ;;
+        esac
+        break
+      done
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mcode-session-new","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt_id"
+      exit 0
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
+      ;;
+  esac
+done
+`
+	writeTestExecutable(t, bin, []byte(script))
+	return bin, requests
+}
+
+func TestMcodeSupplementTargetsActivePrompt(t *testing.T) {
+	t.Parallel()
+	bin, requestsFile := writeFakeMcodeACPWithSteer(t)
+	backend, err := New("mcode", Config{ExecutablePath: bin, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "keep going", ExecOptions{
+		Cwd:                  t.TempDir(),
+		Timeout:              10 * time.Second,
+		EnableTaskSupplement: true,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if session.Supplement == nil || session.SupplementReady == nil {
+		t.Fatal("negotiated mcode session did not expose supplement callbacks")
+	}
+	if session.SupplementReady() {
+		t.Fatal("supplement became ready before session/prompt started")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !session.SupplementReady() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !session.SupplementReady() {
+		t.Fatal("supplement never became ready during the active prompt")
+	}
+	if err := session.Supplement(ctx, "also say ORCHID-19"); err != nil {
+		t.Fatalf("supplement was not delivered: %v", err)
+	}
+	for range session.Messages {
+	}
+	if result := <-session.Result; result.Status != "completed" {
+		t.Fatalf("result = %+v", result)
+	}
+	if session.SupplementReady() {
+		t.Fatal("supplement stayed ready after the turn ended")
+	}
+	requests, err := os.ReadFile(requestsFile)
+	if err != nil {
+		t.Fatalf("read requests: %v", err)
+	}
+	raw := string(requests)
+	for _, want := range []string{`"method":"mcode/session/steer"`, `"sessionId":"mcode-session-new"`, `"text":"also say ORCHID-19"`} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("requests missing %s:\n%s", want, raw)
+		}
+	}
+}
+
+func TestMcodeSupplementReportsTurnEndedWhenMcodeRefuses(t *testing.T) {
+	t.Parallel()
+	bin, _ := writeFakeMcodeACPWithSteer(t)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+		Env:            map[string]string{"MCODE_STEER": "error"},
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "keep going", ExecOptions{
+		Cwd:                  t.TempDir(),
+		Timeout:              10 * time.Second,
+		EnableTaskSupplement: true,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !session.SupplementReady() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	err = session.Supplement(ctx, "note")
+	if !errors.Is(err, ErrSupplementTurnEnded) {
+		t.Fatalf("supplement error = %v, want ErrSupplementTurnEnded", err)
+	}
+	for range session.Messages {
+	}
+	<-session.Result
+}
+
+func TestMcodeSupplementRequiresSteeredMode(t *testing.T) {
+	t.Parallel()
+	bin, _ := writeFakeMcodeACPWithSteer(t)
+	backend, err := New("mcode", Config{
+		ExecutablePath: bin,
+		Logger:         slog.Default(),
+		Env:            map[string]string{"MCODE_STEER": "queued"},
+	})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "keep going", ExecOptions{
+		Cwd:                  t.TempDir(),
+		Timeout:              10 * time.Second,
+		EnableTaskSupplement: true,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !session.SupplementReady() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	err = session.Supplement(ctx, "note")
+	if err == nil || errors.Is(err, ErrSupplementTurnEnded) {
+		t.Fatalf("supplement error = %v, want a refusal that is not turn-ended", err)
+	}
+	for range session.Messages {
+	}
+	<-session.Result
+}
+
+func TestMcodeWithoutNegotiatedSupplementExposesNoCallbacks(t *testing.T) {
+	t.Parallel()
+	bin, _, _ := writeFakeMcodeACP(t, false)
+	backend, err := New("mcode", Config{ExecutablePath: bin, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("New(mcode): %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "keep going", ExecOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if session.Supplement != nil || session.SupplementReady != nil {
+		t.Fatal("a run without the negotiated capability must not expose supplement callbacks")
+	}
+	for range session.Messages {
+	}
+	<-session.Result
 }

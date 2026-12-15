@@ -152,6 +152,45 @@ func TestRegisterListeners_DuplicateActivityReachesEachMemberAsTheyMayReadIt(t *
 			}
 		}
 	})
+
+	t.Run("project_changed redacts private project per reader", func(t *testing.T) {
+		frames := framesByMember(t, activity(ppPublicIssue, "project_changed",
+			map[string]string{"from_id": ppPrivate, "from_name": "Secret Proj", "to_id": ppPublic, "to_name": "Public"}))
+		for userID, visible := range map[string]bool{ppMember: true, ppShared: true, ppOther: false, ppPlain: false} {
+			d := details(frames[userID])
+			if (d["from_id"] == ppPrivate && d["from_name"] == "Secret Proj") != visible {
+				t.Errorf("%s: from details = %v, want visible=%v", userID, d, visible)
+			}
+			if d["to_id"] != ppPublic || d["to_name"] != "Public" {
+				t.Errorf("%s: public destination lost: %v", userID, d)
+			}
+		}
+	})
+
+	t.Run("parent_changed redacts private parent per reader", func(t *testing.T) {
+		frames := framesByMember(t, activity(ppPublicIssue, "parent_changed",
+			map[string]string{"from_id": ppSecretIssue, "from_identifier": "SECRET-1", "to_id": ppPublicIssue, "to_identifier": "PUB-1"}))
+		for userID, visible := range map[string]bool{ppMember: true, ppShared: true, ppOther: false, ppPlain: false} {
+			d := details(frames[userID])
+			if (d["from_id"] == ppSecretIssue && d["from_identifier"] == "SECRET-1") != visible {
+				t.Errorf("%s: from parent = %v, want visible=%v", userID, d, visible)
+			}
+			if d["to_id"] != ppPublicIssue || d["to_identifier"] != "PUB-1" {
+				t.Errorf("%s: public parent lost: %v", userID, d)
+			}
+		}
+	})
+
+	t.Run("blocker_added redacts private blocker per reader", func(t *testing.T) {
+		frames := framesByMember(t, activity(ppPublicIssue, "blocker_added",
+			map[string]string{"blocker_id": ppSecretIssue, "blocker_identifier": "SECRET-1"}))
+		for userID, visible := range map[string]bool{ppMember: true, ppShared: true, ppOther: false, ppPlain: false} {
+			d := details(frames[userID])
+			if (d["blocker_id"] == ppSecretIssue && d["blocker_identifier"] == "SECRET-1") != visible {
+				t.Errorf("%s: blocker details = %v, want visible=%v", userID, d, visible)
+			}
+		}
+	})
 }
 
 // An edit that leaves the mark alone still names the original. Every client

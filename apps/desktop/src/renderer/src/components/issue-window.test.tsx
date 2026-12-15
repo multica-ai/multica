@@ -1,6 +1,6 @@
-import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { RESOURCES } from "@multica/views/locales";
 
@@ -122,6 +122,10 @@ beforeEach(() => {
   state.refetch.mockReset();
 });
 
+afterEach(() => {
+  delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
+});
+
 describe("IssueWindow", () => {
   it("keeps loading after an initial workspace-list failure", async () => {
     render(<IssueWindow context={context} />);
@@ -169,5 +173,79 @@ describe("IssueWindow", () => {
     expect(await screen.findByTestId("workspace-loading")).toBeInTheDocument();
     expect(screen.getByTestId("drag-strip")).toBeInTheDocument();
     expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "");
+  });
+
+  it("drops the 88px inset in macOS fullscreen and on Linux", async () => {
+    let onFullScreen: ((fullScreen: boolean) => void) | null = null;
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        appInfo: { version: "0.14.1", os: "macos" },
+        isFullScreen: () => false,
+        onFullScreenChanged: (cb: (fullScreen: boolean) => void) => {
+          onFullScreen = cb;
+          return () => {
+            onFullScreen = null;
+          };
+        },
+      },
+    });
+    state.ready = true;
+    state.workspaces = [{ id: "ws-1", slug: "acme" }];
+
+    const { unmount } = render(<IssueWindow context={context} />);
+    expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "88");
+
+    act(() => onFullScreen?.(true));
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "");
+    unmount();
+
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        appInfo: { version: "0.14.1", os: "linux" },
+        isFullScreen: () => false,
+        onFullScreenChanged: () => () => {},
+      },
+    });
+    state.ready = false;
+    render(<IssueWindow context={context} />);
+    expect(await screen.findByTestId("workspace-loading")).toBeInTheDocument();
+    expect(screen.queryByTestId("drag-strip")).toBeNull();
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "");
+  });
+
+  it("keeps a full-width drag strip on Windows so titleBarOverlay never overlaps the right sidebar header", async () => {
+    let onFullScreen: ((fullScreen: boolean) => void) | null = null;
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        appInfo: { version: "0.14.1", os: "windows" },
+        isFullScreen: () => false,
+        onFullScreenChanged: (cb: (fullScreen: boolean) => void) => {
+          onFullScreen = cb;
+          return () => {
+            onFullScreen = null;
+          };
+        },
+      },
+    });
+    state.ready = true;
+    state.workspaces = [{ id: "ws-1", slug: "acme" }];
+
+    render(<IssueWindow context={context} />);
+    expect(await screen.findByTestId("issue-detail")).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-dedicated-issue-window="true"]'),
+    ).toHaveAttribute("data-titlebar-overlay", "true");
+    expect(screen.getByTestId("drag-strip")).toBeInTheDocument();
+    expect(screen.getByTestId("title-bar-scope")).toHaveAttribute("data-leading-inset", "");
+
+    act(() => onFullScreen?.(true));
+    expect(
+      document.querySelector('[data-dedicated-issue-window="true"]'),
+    ).not.toHaveAttribute("data-titlebar-overlay");
+    expect(screen.queryByTestId("drag-strip")).toBeNull();
   });
 });
