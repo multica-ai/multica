@@ -5309,9 +5309,18 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		batchProjectID = projectUUID
-	} else if batchProjectTouched && !h.requireIssueProjectAllowed(w, r, wsUUID, pgtype.UUID{}) {
-		// An explicit null takes every selected issue out of its project.
-		return
+	}
+	// An explicit null takes the selected issues out of their projects. When
+	// the workspace requires a project, the issues that would leave one are
+	// skipped below; issues already outside any project only re-send null.
+	batchProjectRequired := false
+	if batchProjectTouched && req.Updates.ProjectID == nil {
+		required, err := service.IssueProjectRequired(r.Context(), h.Queries, wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load workspace settings")
+			return
+		}
+		batchProjectRequired = required
 	}
 	labelPlan, ok := h.resolveBatchLabelPlan(w, r, wsUUID, req.Labels)
 	if !ok {
@@ -5480,6 +5489,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if _, ok := rawUpdates["project_id"]; ok {
+			if batchProjectRequired && prevIssue.ProjectID.Valid {
+				skip(issueID, identifier, projectRequiredCode, service.ErrProjectRequired.Error())
+				continue
+			}
 			// Resolved before the loop; an explicit null stays invalid and clears.
 			params.ProjectID = batchProjectID
 		}

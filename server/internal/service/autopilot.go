@@ -821,7 +821,12 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 		return fmt.Errorf("refresh autopilot: %w", err)
 	}
 	projectID := currentAutopilot.ProjectID
-	if !projectID.Valid {
+	// A webhook replay of a run that already created its issue must reach the
+	// replay check below, so the gate for new issues waits until after it.
+	requireProject := func() error {
+		if projectID.Valid {
+			return nil
+		}
 		required, err := IssueProjectRequired(ctx, qtx, ap.WorkspaceID)
 		if err != nil {
 			return err
@@ -832,6 +837,7 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 				code:   dispatch.ReasonProjectRequired,
 			}
 		}
+		return nil
 	}
 
 	if run.WebhookDeliveryID.Valid {
@@ -848,6 +854,11 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 			*run = current
 			return errWebhookRunAlreadyDispatched
 		}
+		if err := requireProject(); err != nil {
+			return err
+		}
+	} else if err := requireProject(); err != nil {
+		return err
 	} else if duplicate, found, err := issueguard.LockAndFindRecentAutopilotDuplicate(
 		ctx, qtx, ap.WorkspaceID, ap.ID, projectID, title, autopilotRecentDuplicateWindow,
 	); err != nil {

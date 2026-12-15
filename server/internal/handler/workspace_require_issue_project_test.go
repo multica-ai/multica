@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -152,11 +153,42 @@ func TestRequireIssueProjectRefusesRemovingProject(t *testing.T) {
 		t.Fatalf("move legacy issue into a project = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 
+	// A batch skips the issues that would leave their project, with
+	// project_required, and still updates the ones already outside any
+	// project, the same way a single update lets them re-send null.
+	other := f.fx.Issue(t, f.marker+" other legacy", testutil.Cols{"number": 900013})
 	rec := httptest.NewRecorder()
 	testHandler.BatchUpdateIssues(rec, f.request(http.MethodPost, "/api/issues/batch-update", f.member, map[string]any{
-		"issue_ids": []string{issue}, "updates": map[string]any{"project_id": nil},
+		"issue_ids": []string{issue, other}, "updates": map[string]any{"project_id": nil, "priority": "high"},
 	}))
-	wantProjectRequired(t, rec)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("batch = %d %s, want 200 with per-issue results", rec.Code, rec.Body.String())
+	}
+	var batch struct {
+		Results []struct {
+			IssueID string `json:"issue_id"`
+			Outcome string `json:"outcome"`
+			Code    string `json:"code"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &batch); err != nil {
+		t.Fatalf("decode batch: %v", err)
+	}
+	outcomes := map[string]string{}
+	for _, r := range batch.Results {
+		outcomes[r.IssueID] = r.Outcome + "/" + r.Code
+	}
+	if got := outcomes[issue]; got != "skipped/project_required" {
+		t.Fatalf("issue in a project: outcome %q, want skipped/project_required (%s)", got, rec.Body.String())
+	}
+	if got := outcomes[other]; got == "" || got[:7] == "skipped" {
+		t.Fatalf("issue already outside a project: outcome %q, want updated (%s)", got, rec.Body.String())
+	}
+	var priority string
+	f.fx.QueryRow(t, `SELECT priority FROM issue WHERE id = $1`, other).Scan(&priority)
+	if priority != "high" {
+		t.Fatalf("issue outside a project was not updated: priority %q", priority)
+	}
 
 	var projectID *string
 	f.fx.QueryRow(t, `SELECT project_id::text FROM issue WHERE id = $1`, issue).Scan(&projectID)
@@ -209,5 +241,47 @@ func TestRequireIssueProjectSettingMustBeBoolean(t *testing.T) {
 	f.fx.QueryRow(t, `SELECT COALESCE((settings->>'require_issue_project')::boolean, false) FROM workspace WHERE id = $1`, f.workspaceID).Scan(&stored)
 	if !stored {
 		t.Fatal("setting was not stored")
+	}
+}
+
+// A redelivered webhook whose run already created its issue repairs the
+// missing task, even when the workspace started requiring a project after the
+// issue was created: the rule is for new issues, not for finishing old runs.
+// (dispatchCreateIssue also applies the rule only after its own replay check,
+// for a worker that reaches it while another one is finishing the same run.)
+func TestRequireIssueProjectKeepsWebhookRunRepair(t *testing.T) {
+	ctx := context.Background()
+	agentID := createWebhookTestAgent(t, "Require project repair agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "create_issue")
+	trig := createWebhookTriggerViaHandler(t, apID)
+	deliveryID := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken,
+		map[string]any{"event": "require-project-repair"}, map[string]string{"Idempotency-Key": "require-project-repair"}))
+	first := processQueuedWebhookDelivery(t, deliveryID)
+	run, err := testHandler.Queries.GetAutopilotRun(ctx, first.AutopilotRunID)
+	if err != nil || !run.IssueID.Valid {
+		t.Fatalf("load create_issue run: run=%#v err=%v", run, err)
+	}
+	issueID := uuidToString(run.IssueID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+	})
+
+	// Crash window: the issue committed but its task was never queued.
+	dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Exec(t, `UPDATE webhook_delivery SET status = 'queued', autopilot_run_id = NULL, available_at = now(),
+		lease_token = NULL, lease_expires_at = NULL WHERE id = $1`, deliveryID)
+	// The workspace starts requiring a project; the autopilot has none.
+	dbfx.Exec(t, `UPDATE workspace SET settings = settings || '{"require_issue_project": true}'::jsonb WHERE id = $1`, testWorkspaceID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE workspace SET settings = settings - 'require_issue_project' WHERE id = $1`, testWorkspaceID)
+	})
+
+	second := processQueuedWebhookDelivery(t, deliveryID)
+	if got := uuidToString(second.AutopilotRunID); got != uuidToString(first.AutopilotRunID) {
+		t.Fatalf("repair should reuse run: got %s want %s", got, uuidToString(first.AutopilotRunID))
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, issueID); n != 1 {
+		t.Fatalf("expected the issue's task to be repaired, got %d tasks", n)
 	}
 }
