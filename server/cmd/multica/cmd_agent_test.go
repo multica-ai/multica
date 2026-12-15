@@ -1536,13 +1536,65 @@ func TestAgentSkillsRemoveErrorNamesFailedSkill(t *testing.T) {
 		t.Fatalf("paths = %v, want %v (skill-c must not be requested)", gotPaths, wantPaths)
 	}
 	msg := cli.FormatError(err, false)
-	for _, want := range []string{"skill-b", "invalid skill_id", "skill-a", "not rolled back", "multica agent skills list agent-123"} {
+	for _, want := range []string{"skill-b", "invalid skill_id", "skill-a", "Already processed", "multica agent skills list agent-123"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("FormatError output %q does not contain %q", msg, want)
 		}
 	}
 	if got, want := cli.ExitCodeFor(err), cli.ExitCodeFor(&cli.HTTPError{StatusCode: http.StatusBadRequest}); got != want {
 		t.Errorf("exit code = %d, want %d (same as the underlying 400)", got, want)
+	}
+}
+
+// TestAgentSkillsRemoveRejectedTaskTokenSaysStop pins that a rejected task
+// token keeps the "Stop here: do not retry" copy (GH #7522) as the last word:
+// the failed skill and earlier progress are still named, but there is no
+// suggestion to check the list and retry.
+func TestAgentSkillsRemoveRejectedTaskTokenSaysStop(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 2 {
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
+			return
+		}
+		json.NewEncoder(w).Encode([]map[string]any{})
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "mat_task-token")
+	t.Setenv("LC_ALL", "en_US.UTF-8")
+	t.Setenv("MULTICA_DEBUG", "")
+
+	cmd := &cobra.Command{Use: "remove"}
+	cmd.Flags().StringSlice("skill-ids", nil, "")
+	cmd.Flags().String("output", "json", "")
+	cmd.Flags().String("profile", "", "")
+	if err := cmd.Flags().Set("skill-ids", "skill-a,skill-b,skill-c"); err != nil {
+		t.Fatal(err)
+	}
+
+	err := runAgentSkillsRemove(cmd, []string{"agent-123"})
+	if err == nil {
+		t.Fatal("expected an error for skill-b")
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2 (skill-c must not be requested)", calls)
+	}
+	msg := cli.FormatError(err, false)
+	for _, want := range []string{"skill-b", "skill-a", "Stop here"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("FormatError output %q does not contain %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "skills list") || strings.Contains(msg, "retrying") {
+		t.Errorf("FormatError output %q must not suggest checking and retrying after a rejected task token", msg)
+	}
+	if got := cli.ExitCodeFor(err); got != cli.ExitAuth {
+		t.Errorf("exit code = %d, want %d", got, cli.ExitAuth)
 	}
 }
 

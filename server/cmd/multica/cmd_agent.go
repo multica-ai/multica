@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1163,14 +1165,21 @@ func runAgentSkillsRemove(cmd *cobra.Command, args []string) error {
 	return printAgentSkillsMutationResult(cmd, args[0], result)
 }
 
-// agentSkillsRemoveError names the skill that failed and the ones already
-// removed before it. Without the user message, FormatError rebuilds the text
-// from the underlying HTTP or network error alone and the user cannot tell
-// where the loop stopped. Unwrap is kept, so the exit code is unchanged.
-func agentSkillsRemoveError(agentID string, removed []string, failed string, err error) error {
+// agentSkillsRemoveError names the skill that failed and the ones processed
+// before it. Without the user message, FormatError rebuilds the text from the
+// underlying HTTP or network error alone and the user cannot tell where the
+// loop stopped. Unwrap is kept, so the exit code is unchanged.
+//
+// A rejected task token gets no "check and retry" hint: its copy tells the
+// agent to stop (GH #7522), and another request could not succeed anyway.
+func agentSkillsRemoveError(agentID string, processed []string, failed string, err error) error {
 	msg := fmt.Sprintf("remove skill %s from agent: %s", failed, cli.UserMessage(err))
-	if len(removed) > 0 {
-		msg += fmt.Sprintf("\nAlready removed (not rolled back): %s.", strings.Join(removed, ", "))
+	if len(processed) > 0 {
+		msg += fmt.Sprintf("\nAlready processed (not rolled back): %s.", strings.Join(processed, ", "))
+	}
+	var httpErr *cli.HTTPError
+	if errors.As(err, &httpErr) && httpErr.TaskScoped && httpErr.StatusCode == http.StatusUnauthorized {
+		return cli.WithUserMessage(msg, err)
 	}
 	msg += fmt.Sprintf("\nCheck the current list with `multica agent skills list %s` before retrying.", agentID)
 	return cli.WithUserMessage(msg, err)
