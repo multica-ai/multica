@@ -63,6 +63,10 @@ Par exemple :
 
 Le cron n'a pas de champ pour les secondes, et les fuseaux horaires utilisent des noms IANA comme `Asia/Shanghai`. Avant d'enregistrer, comparez le résultat avec les horaires « Prochaines exécutions » affichés sur la page.
 
+<Callout type="info">
+**Multica Cloud** : les exécutions lancées par les planifications et les webhooks comptent dans les exécutions d'automatisation mensuelles de l'espace de travail, réinitialisées au début de chaque mois UTC. **Exécuter maintenant** cliqué par un membre ne compte pas. Au-delà de la limite, les exécutions planifiées sont ignorées jusqu'à ce que des exécutions soient de nouveau disponibles ; l'automatisation n'est pas mise en pause. Voir [Forfaits et facturation](/billing#autopilot-runs).
+</Callout>
+
 ![L'éditeur d'automatisation : procédure, paramètres de planification et aperçu des prochaines exécutions](/images/docs/autopilot-schedule.webp)
 
 ## Exécuter depuis un webhook
@@ -150,7 +154,7 @@ Pour déboguer un expéditeur, comparez les réponses de Multica à ce tableau :
 | 429 | Message d'erreur | Trop de requêtes ; réessayez plus tard en respectant l'en-tête de réponse `Retry-After`. |
 | 500 | Message d'erreur | Erreur interne de Multica ; l'expéditeur peut réessayer plus tard. |
 
-Les cas ignorés au niveau métier — mise en pause, archivage et filtrage d'événements — renvoient 200 plutôt qu'un code 4xx, afin que les expéditeurs ne réessaient pas indéfiniment.
+Les cas ignorés au niveau métier — mise en pause, archivage et filtrage d'événements — renvoient 200 plutôt qu'un code 4xx, afin que les expéditeurs ne réessaient pas indéfiniment. Sur Multica Cloud, une livraison reçue après que l'espace de travail a épuisé ses exécutions d'automatisation mensuelles renvoie aussi 200 `ignored`, avec le `reason_code` `quota_exceeded`, et ne crée aucune exécution.
 
 Ordre de déduction de l'événement et de l'action :
 
