@@ -379,30 +379,19 @@ jobs:
           docker pull --quiet "$image"
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
-      # The API's Go build and the web app's Next.js build share nothing, and
-      # each took one to two minutes in a row, so they run side by side: the
-      # API in the background, its log printed once both have finished.
-      # REMOTE_API_URL is a runtime setting; at build time it breaks
-      # prerendering.
-      - name: Build the API and the web app
+      - name: Build and migrate the API
+        working-directory: server
+        run: |
+          go build -o bin/server ./cmd/server
+          go run ./cmd/migrate up
+
+      # REMOTE_API_URL is a runtime setting; at build time it breaks prerendering.
+      - name: Build the web app
         env:
           NEXT_PUBLIC_API_URL: ""
           NEXT_PUBLIC_WS_URL: ""
           REMOTE_API_URL: ""
-        run: |
-          (cd server && go build -o bin/server ./cmd/server && go run ./cmd/migrate up) > "$RUNNER_TEMP/api-build.log" 2>&1 &
-          api_pid=$!
-          web_status=0
-          pnpm --filter @multica/web build || web_status=$?
-          api_status=0
-          wait "$api_pid" || api_status=$?
-          echo "::group::Build and migrate the API (exit $api_status)"
-          cat "$RUNNER_TEMP/api-build.log"
-          echo "::endgroup::"
-          if [ "$api_status" -ne 0 ] || [ "$web_status" -ne 0 ]; then
-            echo "API build exited $api_status, web build exited $web_status"
-            exit 1
-          fi
+        run: pnpm --filter @multica/web build
 
       - name: Start the API and the web app
         run: |
