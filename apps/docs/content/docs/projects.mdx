@@ -46,7 +46,7 @@ The right sidebar stays available across every tab: **Properties**, **Progress**
 
 A project can contain any number of issues; an issue belongs to at most one project. Create issues directly inside the project, or pick or change the project from the issue's properties.
 
-Workspace `owner` and `admin` can turn on **Require a project on new issues** in workspace settings. While it is on, every new issue, whether created in the app, by the CLI, by an agent, through a chat channel, or by an autopilot, must be filed into a project; a sub-issue takes its parent's project. Taking an issue out of its project is refused too. Issues already outside any project stay as they are, and you can still edit them or move them into a project.
+Workspace `owner` and `admin` can turn on **Require a project on new issues** in workspace settings. While it is on, every new issue, whether created in the app, by the CLI, by an agent, through a chat channel, or by an autopilot, must be filed into a project; a sub-issue takes its parent's project. Taking an issue out of its project is refused too; deleting a project still leaves its issues without one. Issues already outside any project stay as they are, and you can still edit them or move them into a project.
 
 Project progress is computed automatically from linked issues:
 
