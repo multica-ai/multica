@@ -443,11 +443,6 @@ function truncateEmptyQueryMentionItems(
     ...disabledAi,
   ].slice(0, agentQuota));
 
-  const selected = items.find((item) => mentionItemKey(item) === selectedKey);
-  if (selected && !selected.group && isAiActor(selected) && !recentOrder.has(mentionItemKey(selected))) {
-    pickedAi.add(selected);
-  }
-
   // Drop overflow agents/squads beyond the empty-query quota so a large agent
   // roster cannot push Members below the initial 300px viewport fold.
   const quotaFiltered = items.filter(
@@ -458,37 +453,61 @@ function truncateEmptyQueryMentionItems(
       pickedAi.has(item),
   );
 
+  // Compute the normal empty-query list independently of `selectedKey` so
+  // moving the highlight never alters which items are rendered.
+  const kept = new Set<MentionItem>();
+  const keptOrder: MentionItem[] = [];
+  const tryKeep = (item: MentionItem): boolean => {
+    if (kept.has(item) || kept.size >= MAX_ITEMS) return false;
+    kept.add(item);
+    keptOrder.push(item);
+    return true;
+  };
+
   if (quotaFiltered.length <= MAX_ITEMS) {
-    return { displayItems: quotaFiltered, recentOrder };
+    for (const item of quotaFiltered) tryKeep(item);
+  } else {
+    for (const item of quotaFiltered) {
+      if (recentOrder.has(mentionItemKey(item))) tryKeep(item);
+    }
+    for (const item of pickedAi) tryKeep(item);
+    for (const item of quotaFiltered
+      .filter((i) => i.type === "project" && !isDemotedCancelled(i, ""))
+      .slice(0, RESERVED_PROJECT_SLOTS)) {
+      tryKeep(item);
+    }
+    for (const item of quotaFiltered
+      .filter((i) => i.type === "doc")
+      .slice(0, RESERVED_DOC_SLOTS)) {
+      tryKeep(item);
+    }
+    for (const item of quotaFiltered) {
+      if (kept.size >= MAX_ITEMS) break;
+      tryKeep(item);
+    }
   }
 
-  const kept = new Set<MentionItem>([
-    ...quotaFiltered.filter((item) => recentOrder.has(mentionItemKey(item))),
-    ...pickedAi,
-    ...quotaFiltered
-      .filter((item) => item.type === "project" && !isDemotedCancelled(item, ""))
-      .slice(0, RESERVED_PROJECT_SLOTS),
-    ...quotaFiltered.filter((item) => item.type === "doc").slice(0, RESERVED_DOC_SLOTS),
-  ]);
-  if (selected && quotaFiltered.includes(selected)) kept.add(selected);
+  // Only if an already-selected item would be displaced, swap out the single
+  // lowest-priority item so Enter still commits what the user highlighted.
+  const selected = items.find((item) => mentionItemKey(item) === selectedKey);
+  if (selected && !kept.has(selected)) {
+    if (kept.size >= MAX_ITEMS && keptOrder.length > 0) {
+      kept.delete(keptOrder.pop()!);
+    }
+    kept.add(selected);
+  }
 
-  let remaining = Math.max(0, MAX_ITEMS - kept.size);
-  const displayItems = quotaFiltered.filter((item) => {
-    if (kept.has(item)) return true;
-    if (remaining <= 0) return false;
-    remaining--;
-    return true;
-  });
+  const displayItems = items.filter((item) => kept.has(item));
   return { displayItems, recentOrder };
 }
 
 /**
- * Cuts a non-empty search list to MAX_ITEMS while preserving the active
- * selection, curated context, and exact/direct hits first, then allocating
- * per-group reservations round-robin from the remaining budget so no single
- * category crowds out runnable agents/squads, members, live projects, or docs
- * (MUL-11155). Cancelled projects and unbound agents get no reservation: they
- * never take a live row's slot. Order is preserved.
+ * Cuts a non-empty search list to MAX_ITEMS independently of `selectedKey`
+ * (preserving curated context and exact/direct hits first, then allocating
+ * per-group reservations round-robin from the remaining budget, then filling
+ * in order). Only when a late result would displace the already-highlighted
+ * `selectedKey` does it swap out the single lowest-priority item — so arrow
+ * navigation across rendered rows never alters the candidate list (MUL-11155).
  */
 function truncateMentionItems(
   items: MentionItem[],
@@ -498,17 +517,15 @@ function truncateMentionItems(
   if (items.length <= MAX_ITEMS) return items;
 
   const kept = new Set<MentionItem>();
+  const keptOrder: MentionItem[] = [];
   const tryKeep = (item: MentionItem): boolean => {
     if (kept.has(item) || kept.size >= MAX_ITEMS) return false;
     kept.add(item);
+    keptOrder.push(item);
     return true;
   };
 
-  // 1. Keep the user's active highlight so async results never shift Enter.
-  const selected = items.find((item) => mentionItemKey(item) === selectedKey);
-  if (selected) tryKeep(selected);
-
-  // 2. Keep curated context (`current` / `recent`) and exact/direct hits
+  // 1. Keep curated context (`current` / `recent`) and exact/direct hits
   //    (member/agent/squad full name, doc title, issue identifier/number/title,
   //    project title) before allocating per-group reservations.
   for (const item of items) {
@@ -516,7 +533,7 @@ function truncateMentionItems(
     if (isPinnedAboveTruncation(item, query)) tryKeep(item);
   }
 
-  // 3. Allocate per-group reservations round-robin from the remaining budget
+  // 2. Allocate per-group reservations round-robin from the remaining budget
   //    within MAX_ITEMS, counting already-kept items toward each group's cap.
   const pools: Array<{
     items: MentionItem[];
@@ -572,13 +589,23 @@ function truncateMentionItems(
     }
   }
 
-  let remaining = Math.max(0, MAX_ITEMS - kept.size);
-  return items.filter((item) => {
-    if (kept.has(item)) return true;
-    if (remaining <= 0) return false;
-    remaining--;
-    return true;
-  });
+  // 3. Fill any remaining slots in original order.
+  for (const item of items) {
+    if (kept.size >= MAX_ITEMS) break;
+    tryKeep(item);
+  }
+
+  // 4. Only if an already-selected item was displaced by new results, evict
+  //    the single lowest-priority item to preserve the highlight.
+  const selected = items.find((item) => mentionItemKey(item) === selectedKey);
+  if (selected && !kept.has(selected)) {
+    if (kept.size >= MAX_ITEMS && keptOrder.length > 0) {
+      kept.delete(keptOrder.pop()!);
+    }
+    kept.add(selected);
+  }
+
+  return items.filter((item) => kept.has(item));
 }
 
 export const MentionList = forwardRef<MentionListRef, MentionListProps>(

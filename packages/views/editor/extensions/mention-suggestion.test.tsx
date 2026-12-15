@@ -2177,5 +2177,81 @@ describe("MentionList cancelled demotion", () => {
       expect(headings()[0]).toBe("Agents");
       expect(rowLabels()[0]).toBe("Al");
     });
+
+    it("keeps rendered candidate order stable when navigating up and down after async search settles", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [{ id: "i-1", identifier: "MUL-1", title: "Root task", status: "todo" }],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({
+        projects: Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          title: `Phase 1${n}`,
+          description: null,
+          icon: null,
+          status: "planned",
+        })),
+        total: 5,
+      });
+
+      const items: MentionItem[] = [
+        { id: "i-110", label: "MUL-110", description: "Current item", type: "issue", status: "in_progress", group: "current" },
+        { id: "i-111", label: "MUL-111", description: "Recent item", type: "issue", status: "todo", group: "recent" },
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Agent 1${n}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member 1${n}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Doc 1${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="1" command={command} contextSearch />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Phase 10")).toBeInTheDocument();
+      });
+
+      const press = (key: string) =>
+        act(() => {
+          ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key }) });
+        });
+
+      const initialOrder = rowLabels();
+      expect(initialOrder).toHaveLength(20);
+      const phase10Idx = initialOrder.indexOf("Phase 10");
+      expect(phase10Idx).toBeGreaterThan(0);
+
+      // Step down to Phase 10, verifying the list never mutates at any step.
+      for (let step = 0; step < phase10Idx; step++) {
+        press("ArrowDown");
+        expect(rowLabels()).toEqual(initialOrder);
+      }
+
+      // Move up one row (onto the preceding doc) and back down, then Enter:
+      // list must stay identical and Enter must still commit Phase 10.
+      press("ArrowUp");
+      expect(rowLabels()).toEqual(initialOrder);
+      press("ArrowDown");
+      expect(rowLabels()).toEqual(initialOrder);
+      press("Enter");
+
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "p-0", label: "Phase 10" }));
+    });
   });
 });
