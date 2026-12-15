@@ -352,14 +352,23 @@ func TestPlatformSkillDescriptionNamesEveryDomain(t *testing.T) {
 	// These are task nouns, not section headings: a task arrives as "set up an
 	// autopilot", never as "Core model".
 	triggerWords := map[string]string{
-		"references/issues.md":       "issue",
-		"references/mentions.md":     "mention",
-		"references/agents.md":       "agent",
-		"references/squads.md":       "squad",
-		"references/autopilots.md":   "autopilot",
-		"references/projects.md":     "project",
-		"references/runtimes.md":     "runtime",
-		"references/skill-import.md": "skill import",
+		"references/issues.md":     "issue",
+		"references/sub-issues.md": "sub-issue",
+		// A dependency task arrives as an issue task ("make MUL-2 wait for
+		// MUL-1"), and the description has no room left under its cap.
+		"references/dependencies.md":  "issue",
+		"references/batch-changes.md": "batch",
+		"references/mentions.md":      "mention",
+		"references/agents.md":        "agent",
+		"references/squads.md":        "squad",
+		"references/autopilots.md":    "autopilot",
+		"references/projects.md":      "project",
+		"references/runtimes.md":      "runtime",
+		"references/environments.md":  "local environment",
+		"references/skill-import.md":  "skill import",
+		"references/themes.md":        "theme",
+		"references/inbox.md":         "inbox",
+		"references/docs.md":          "docs",
 	}
 
 	skill, ok := findSkill(t, PlatformSkillName)
@@ -425,13 +434,18 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"Do not read them all",
 				// The router's whole job: name every domain and its file.
 				"references/issues.md",
+				"references/sub-issues.md",
 				"references/mentions.md",
 				"references/agents.md",
 				"references/squads.md",
 				"references/autopilots.md",
 				"references/projects.md",
 				"references/runtimes.md",
+				"references/environments.md",
 				"references/skill-import.md",
+				"references/themes.md",
+				"references/inbox.md",
+				"references/docs.md",
 				// Invariants deduplicated out of the eight merged bodies. Each
 				// was repeated in most of them; the router is now their only
 				// home, so losing one here loses it everywhere.
@@ -473,20 +487,16 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"redelivered once the receiving side is fixed",
 				"include the PR URL when a PR exists",
 				"Closes MUL-123",
-				"--status backlog",
 				// The link table is the only sanctioned source of PR state,
 				// and the guard against stale data survives MUL-6966 without
 				// naming the key it used to name: `issue get` still returns
 				// whatever an older run left on the issue, but a warning that
 				// spells out a metadata key teaches the key.
 				"stale values left on the issue by an earlier run",
-				// MUL-5442: the brief's Sub-issue Creation section is a
-				// one-line map pointing here. These anchors are the demoted
-				// playbook — if they leave, the brief pointer dangles.
-				"todo starts work now, backlog parks it",
-				"`--stage <N>`",
-				"wakes the parent assignee when a stage",
-				"multica issue status <child-id> todo",
+				// MUL-8441 moved the sub-issue playbook out. Daemons released
+				// before the move still point their brief here for it, so the
+				// signpost must name where it went.
+				"references/sub-issues.md",
 				// MUL-6966 phase 1 retired the metadata write discipline
 				// along with the brief section that pointed here. What the
 				// bans were protecting still needs a home, so the
@@ -520,6 +530,9 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			},
 			notWant: []string{
 				"--no-start",
+				// MUL-10694: long deliverables stay in the comment body, where
+				// they can be annotated and searched; no `.md` attachment routing.
+				"--attachment report.md",
 				// MUL-6966 phase 1: this reference must not teach the KV bag
 				// at all — not as a section, not as a command, and not as a
 				// named key inside a warning. A blanket ban on the vocabulary
@@ -544,6 +557,42 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			},
 		},
 		{
+			file: "references/sub-issues.md",
+			want: []string{
+				// MUL-5442: the brief's Sub-issue Creation section is a
+				// one-line map pointing here. These anchors are the demoted
+				// playbook — if they leave, the brief pointer dangles.
+				"todo starts once unblocked, backlog parks it",
+				"--status backlog",
+				"`--stage <N>`",
+				"wakes the parent assignee when a stage",
+				"multica issue status <child-id> todo",
+				// MUL-8441: the brief's split rule is the short form of this
+				// section; the child-side half depends on the [Parent issue]
+				// block the daemon renders.
+				"Before splitting: one issue, one PR",
+				"Slice by user-visible behavior, never by layer",
+				"A PR that is large to review is not a reason to split",
+				"`[Parent issue]` block",
+				// MUL-10260: sibling order has one recipe; --blocked-by is
+				// only for waits stages cannot express.
+				"Order sub-issues of one parent with stages, not with `--blocked-by` chains",
+			},
+		},
+		{
+			// MUL-10260: blockers apply to any issue, so their contract has
+			// its own reference instead of living only under sub-issues.
+			file: "references/dependencies.md",
+			want: []string{
+				"--blocked-by <issue>",
+				"--remove-blocked-by",
+				"issue list --blocked",
+				"`via: manual|stage`",
+				"Blockers never change issue status",
+				"use stages instead",
+			},
+		},
+		{
 			file: "references/mentions.md",
 			want: []string{
 				"(member|agent|squad|issue|all)/([0-9a-fA-F-]+|all)",
@@ -555,6 +604,28 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"paste it into",
 				"Prose mentions in blockquotes still count",
 				"multica workspace member list --output json",
+				"mention the coordinator",
+				"mention the release agent",
+				// MUL-11229: a workflow handoff or assignment already starts the
+				// next agent, and an edit re-triggers every recipient, so a missed
+				// handoff on a shared comment gets its own follow-up.
+				"do not also mention that agent",
+				"including those whose runs already finished",
+				"post one follow-up in the same thread with only the corrected mention",
+				"A correction is only for a link you\ngot wrong",
+				"report its `reason_code` and do not mention it again",
+				// An assignment does not always start a run; read run_outcome
+				// and never mention around a blocked one.
+				"Read `run_outcome`",
+				"`run_suppressed`",
+				"instead of using a\nmention to get around it",
+				"without an agent mention",
+				"trigger_outcomes",
+				"delegated by another agent",
+				"no_agent_route",
+				"Updates omit",
+				"check the corrected target in",
+				"Report a blocked handoff",
 				"enqueues a run for that agent",
 				"enqueues NOTHING",
 				"[@all](mention://all/all)",
@@ -563,9 +634,22 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"runtime_offline",
 				"coalesced",
 				"deferred",
+				// MUL-11246: one unified no-repost rule covering all four outcomes
+				// (including steered), while edit preview scopes its dedup bypass
+				// to the edited comment's own pending tasks.
+				"Do not re-post queued, coalesced, deferred or steered input.",
+				"edit preview with `editing_comment_id`",
+				"only for this comment's pending tasks",
+				"cancels those tasks before routing again.",
+				"Pending tasks from other comments",
+				"still dedupe.",
 				// The autopilot-creator fallback is authorization only; an
 				// agent reading it as attribution would mis-report who ran.
 				"It is authorization only",
+			},
+			notWant: []string{
+				"Do not re-post a successfully queued/coalesced/deferred input.",
+				"Edit preview is the only exception:",
 			},
 		},
 		{
@@ -575,7 +659,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"`description` is a catalog summary",
 				"`instructions` is the runtime behavior contract",
 				"`conversation_starters`",
-				"`avatar_url` → a random `emoji:<glyph>`",
+				"`avatar_url` → a generated pixel robot PNG",
 				"multica agent create --name <name> --runtime-id <runtime-id>",
 				"`model` is a first-class persisted column",
 				"custom_env",
@@ -662,6 +746,24 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			},
 		},
 		{
+			file: "references/environments.md",
+			want: []string{
+				".multica/environments.toml",
+				"multica env start <name>",
+				// The port block is what keeps parallel runs from colliding;
+				// an agent that hard-codes a port breaks the second run.
+				"`MULTICA_PORT` through `MULTICA_PORT+9`",
+				// A detaching start command ends the environment at once and
+				// leaves its work unreachable by stop.
+				"`docker compose up -d`",
+				// ttl is a Go duration; the day unit fails to parse.
+				"`7d` is rejected",
+				// Reuse is keyed on the checkout as well as the name, so a run
+				// with its own checkout gets a second instance, not the old one.
+				"the name and the checkout all match",
+			},
+		},
+		{
 			file: "references/projects.md",
 			want: []string{
 				"Projects are durable context containers",
@@ -673,6 +775,58 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"Project resources are durable and affect future tasks",
 				"github_repo.resource_ref.url",
 				"resource_ref.ref",
+			},
+		},
+		{
+			// MUL-9248: theme knowledge ships here instead of riding in a
+			// per-request prompt, so any agent can build one from any chat
+			// or issue. The checker gate and the two delivery paths are what
+			// make a delivered theme installable; losing either strands it.
+			file: "references/themes.md",
+			want: []string{
+				"docs/theming.md",
+				"scripts/theme-check.mjs",
+				"Deliver only when it reports **0 errors**",
+				"~/Library/Application Support/Multica/themes",
+				"%APPDATA%\\Multica\\themes",
+				"~/.config/Multica/themes",
+				"does not switch to it",
+				"every save to the theme in use applies",
+				"**Import theme**",
+				"multica attachment upload <path>",
+			},
+		},
+		{
+			file: "references/docs.md",
+			want: []string{
+				"## When to create a doc",
+				"Do not use Docs as a default destination for task output",
+				"belong where\nyour task delivers its result: your issue comment, chat reply, doc\ndiscussion reply, or final output.",
+				"**Create a new doc or folder (`doc create`, `doc folder create`)** only when\n  the user or task instructions (issue, comment, or autopilot prompt)\n  explicitly ask for one.",
+				"Moves and folder commands do not take it",
+				"Prefer `doc edit` for a\ntargeted change",
+				"never retry the same body with a newer revision",
+				"multica doc comment list <doc-id>",
+				"Starting a thread, resolving, reopening and deleting are reserved for people",
+				"multica doc comment add <doc-id> --parent <comment-id>",
+				"multica doc restore <doc-id> --version 3 --base-revision <revision>",
+				"To undo one change and keep the rest, use `doc edit` instead",
+				"Deleting a doc or a folder answers `403`",
+			},
+		},
+		{
+			// MUL-9549: an agent manages only its triggering owner's inbox,
+			// cannot delete, and bulk sweeps need explicit confirmation.
+			file: "references/inbox.md",
+			want: []string{
+				"**runtime owner's** inbox",
+				"do not retry with another credential",
+				"Notifications cannot be deleted from the CLI",
+				"multica inbox list --unread --output json",
+				"multica inbox read --issue MUL-123",
+				"multica inbox snooze <id>... --until 3h",
+				"multica inbox read --all --yes",
+				"Only run a bulk change when the person asked for that sweep",
 			},
 		},
 		{
@@ -699,6 +853,11 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica agent skills list <agent-id> --output json",
 				"replace-all",
 				"`set` is the replacement path",
+				// MUL-9874: shared skills are edited from a revision so one
+				// agent's save cannot silently erase another's.
+				"multica skill update <skill-id> --content-file ./SKILL.md --base-revision <revision>",
+				"revision_conflict",
+				"Do not drop `--base-revision` to force the write through",
 			},
 			notWant: []string{
 				"multica agent skills set <agent-id> --skill-ids <skill-id>",

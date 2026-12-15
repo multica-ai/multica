@@ -1,16 +1,16 @@
 ---
 title: Sign-in and signup
-description: Configure email verification codes, Google sign-in, and who can sign up.
+description: Configure email verification codes, Google sign-in, signup scope, and instance access restrictions.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Multica signs users in with email verification codes by default; Google OAuth can be added on top. Existing users can always sign in again — signup restrictions only decide whether new accounts can be created.
+Multica signs users in with email verification codes by default; Google OAuth can be added on top. Signup restrictions only decide whether new accounts can be created — existing users can keep signing in unless you also configure an instance-wide access allowlist with `ACCESS_ALLOWED_EMAILS`.
 
 ## Email verification codes
 
-After the user enters an email address, Multica sends a 6-digit verification code. The code is valid for 10 minutes; once it verifies, the browser receives a sign-in cookie.
+After the user enters an email address, Multica sends a 6-digit verification code (at most one code per 60 seconds per email; requesting a new code invalidates earlier unused ones). The code is valid for 10 minutes and allows up to 5 verification attempts; 10 consecutive failed attempts across codes lock verification for that email for 15 minutes. Codes are stored as HMAC-SHA256 digests bound to the email (`MULTICA_VERIFICATION_CODE_SECRET`, or derived from `JWT_SECRET` when unset). Once the code verifies, the browser receives a sign-in cookie.
 
 Email can be delivered through Resend or SMTP. When both are configured, `SMTP_HOST` takes priority.
 
@@ -84,7 +84,7 @@ APP_ENV=development
 MULTICA_DEV_VERIFICATION_CODE=888888
 ```
 
-The code must be 6 digits. The fixed code is ignored when `APP_ENV=production`.
+The code must be 6 digits. The fixed code only takes effect when `APP_ENV` is explicitly set to `development`, `dev`, `local`, or `test`; it is ignored for empty `APP_ENV`, `production`, `prod`, `staging`, or any other value.
 
 <Callout type="warning">
 Do not enable a fixed code on a publicly reachable instance. The production combination is `APP_ENV=production` with an empty `MULTICA_DEV_VERIFICATION_CODE`.
@@ -169,6 +169,24 @@ Existing users can continue to sign in. New users without a matching allowlist e
 You do not need to add ordinary invitees to `ALLOWED_EMAILS` or restart the server. The invitation must still be accepted through the normal invitation flow to join the workspace.
 
 Revoking an invitation does not delete an account already created using it or prevent that existing account from signing in.
+
+<Callout type="info">
+Invitations bypass only signup restrictions (`ALLOW_SIGNUP`, `ALLOWED_EMAILS`, and `ALLOWED_EMAIL_DOMAINS`). They do not bypass `ACCESS_ALLOWED_EMAILS` when an instance access allowlist is configured.
+</Callout>
+
+## Instance access allowlist
+
+To restrict who can sign in and use the instance at all — including existing accounts and invited users — set `ACCESS_ALLOWED_EMAILS`. Each comma-separated, case-insensitive entry is either an exact address or `*@domain` for every address on that domain:
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- **Empty (default):** no instance-wide restriction; only the signup rules above apply.
+- **Sign-in and API enforcement:** checked before signup restrictions. Verification-code and Google sign-in refuse any unlisted email, and every authenticated API request from an unlisted account returns `403` with `code: "access_not_allowed"`. This covers browser sessions, personal access tokens, daemon tokens, and agent task tokens. WebSocket connections are refused too: a handshake authenticated by the session cookie gets `403`, and a client that authenticates in its first message receives the same error and is disconnected. Already signed-in web and Desktop sessions are ended and shown the access notice on the sign-in page.
+- **Channels and queued runs:** bound IM channel messages and Slack slash commands from excluded accounts are refused before creating chats, issues, or runs. Queued runs originated by an excluded account are failed when a daemon picks them up, before they start.
+- **Domain matching and validation:** `*@example.com` matches only `example.com`, not subdomains such as `dev.example.com` (list them separately). Internationalized domains must use their ASCII (`xn--...`) form. Any malformed entry (such as `example.com` without `*@`) stops the backend from starting.
+- **Applying changes:** restart the API service after changing `ACCESS_ALLOWED_EMAILS`.
 
 ## Session lifetime
 

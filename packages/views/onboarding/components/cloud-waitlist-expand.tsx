@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, Check, Loader2 } from "lucide-react";
+import { ArrowRight, Check, Loader2 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -113,7 +113,7 @@ export function CloudWaitlistExpand({
 
       <div className="flex items-center justify-end">
         <Button size="lg" disabled={submitted || !canSubmit} onClick={submit}>
-          {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+          {submitting && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
           {submitted ? (
             <>
               <Check className="h-4 w-4" />

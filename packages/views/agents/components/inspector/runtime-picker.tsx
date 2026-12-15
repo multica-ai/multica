@@ -8,7 +8,7 @@ import {
   ChevronRight,
   Lock,
   Monitor,
-} from "lucide-react";
+} from "@multica/ui/icons";
 import { isRuntimeUsableForUser } from "@multica/core/runtimes";
 import type { AgentRuntime, MemberWithUser } from "@multica/core/types";
 import { ActorAvatar } from "../../../common/actor-avatar";
@@ -509,7 +509,7 @@ function FilterButton({
       onClick={onClick}
       className={`flex-1 rounded-xs px-2 py-0.5 text-caption font-medium transition-colors ${
         active
-          ? "bg-background text-foreground shadow-sm"
+          ? "bg-background text-foreground shadow-surface"
           : "text-muted-foreground hover:text-foreground"
       }`}
     >

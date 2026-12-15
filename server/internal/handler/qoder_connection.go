@@ -103,8 +103,10 @@ func (h *Handler) GetQoderConnection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "cannot read Qoder Cloud Agents configuration")
 		return
 	}
+	// agent_runtime.status is the liveness authority; last_seen_at is not a
+	// heartbeat clock for online rows (MUL-10946).
 	var online bool
-	_ = h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM agent_runtime WHERE workspace_id=$1 AND provider='qoder_cloud' AND last_seen_at>now()-interval '45 seconds' AND status='online')`, ws).Scan(&online)
+	_ = h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM agent_runtime WHERE workspace_id=$1 AND provider='qoder_cloud' AND status='online')`, ws).Scan(&online)
 	if status == "online" && enabled && !online {
 		status = "offline"
 	}
@@ -510,6 +512,9 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 				},
 				BeforeStep: func(stepCtx context.Context) (func(), error) {
 					return h.acquireQoderStep(stepCtx, ws, rev)
+				},
+				GitHubAppToken: func(tokenCtx context.Context, owner, repo string) (string, int64, error) {
+					return h.issueQoderRepositoryToken(tokenCtx, ws, owner, repo)
 				}}, nil)
 			if err != nil {
 				_, _ = conn.Exec(ctx, `UPDATE cloud_agent_connection SET status='error',last_error='invalid execution configuration' WHERE provider='qoder_cloud' AND workspace_id=$1`, ws)

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -236,6 +238,66 @@ func TestReportTaskMessagesPublishesInSeqOrder(t *testing.T) {
 	}
 }
 
+// A chat task's transcript is the agent's half of a private conversation, so
+// its task:message events must name the chat session and its creator for the
+// realtime layer to deliver them to that member only. The creator here is not
+// the daemon's user, so the owner cannot have come from the request.
+func TestReportTaskMessagesStampsChatSessionOwner(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	creatorID := dbfx.User(t, "Chat owner", "task-message-chat-owner@example.test")
+	dbfx.Member(t, testWorkspaceID, creatorID, "member")
+	agentID := dbfx.Agent(t, "chat transcript agent", handlerTestRuntimeID(t), testutil.Cols{
+		"instructions": "",
+		"custom_env":   testutil.Raw("'{}'::jsonb"),
+		"custom_args":  testutil.Raw("'[]'::jsonb"),
+	})
+	chatSessionID := dbfx.ChatSession(t, agentID, testutil.Cols{"creator_id": creatorID})
+	chatTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id":      handlerTestRuntimeID(t),
+		"chat_session_id": chatSessionID,
+		"status":          "running",
+		"started_at":      testutil.Raw("now()"),
+	})
+	issueTaskID := seedBatchTask(t, "issue transcript")
+
+	sharedBus := testHandler.Bus
+	testHandler.Bus = events.New()
+	t.Cleanup(func() { testHandler.Bus = sharedBus })
+	var mu sync.Mutex
+	got := map[string]events.Event{}
+	testHandler.Bus.Subscribe(protocol.EventTaskMessage, func(e events.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		got[e.TaskID] = e
+	})
+
+	for _, taskID := range []string{chatTaskID, issueTaskID} {
+		testutil.Call(t, testHandler.ReportTaskMessages, batchMessagesRequest(t, taskID, []any{
+			map[string]any{"seq": 1, "type": "text", "content": "transcript"},
+		})).Want(http.StatusOK)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	chat, ok := got[chatTaskID]
+	if !ok {
+		t.Fatal("chat task published no task:message")
+	}
+	if chat.ChatSessionID != chatSessionID || chat.ChatSessionOwnerID != creatorID {
+		t.Fatalf("chat task:message hints = session %q owner %q, want %q / %q",
+			chat.ChatSessionID, chat.ChatSessionOwnerID, chatSessionID, creatorID)
+	}
+	issue, ok := got[issueTaskID]
+	if !ok {
+		t.Fatal("issue task published no task:message")
+	}
+	if issue.ChatSessionID != "" || issue.ChatSessionOwnerID != "" || issue.WorkspaceID != testWorkspaceID {
+		t.Fatalf("issue task:message = %+v, want workspace-scoped without chat hints", issue)
+	}
+}
+
 // TestCreateTaskMessagesBatchIsAtomic exercises the production query, not a copy
 // of it: a batch that violates the primary key must persist nothing. This is the
 // property the single statement buys over the per-message loop, which could
@@ -284,6 +346,79 @@ func TestCreateTaskMessagesBatchIsAtomic(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("task_message rows after the failed batch = %d, want 1 (only the seeded row) — "+
 			"the batch persisted a prefix instead of rolling back", count)
+	}
+}
+
+// TestCreateTaskMessagesCommitsAsynchronously pins the two halves of the
+// query's async commit: its own transaction commits with synchronous_commit
+// off, and the setting dies with that transaction instead of following the
+// pooled connection into unrelated writes. The setting is observed from inside
+// an explicit transaction because an autocommit statement's transaction ends
+// before anything else can run on the connection; its commit reads the same
+// transaction-local value.
+func TestCreateTaskMessagesCommitsAsynchronously(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	taskID := seedBatchTask(t, "batch-async-commit")
+	seq := int32(0)
+	params := func() db.CreateTaskMessagesParams {
+		seq++
+		return db.CreateTaskMessagesParams{
+			TaskID:            util.MustParseUUID(taskID),
+			Ids:               []pgtype.UUID{util.MustParseUUID(uuid.NewString())},
+			Seqs:              []int32{seq},
+			Types:             []string{"text"},
+			Tools:             []string{""},
+			CallIds:           []string{""},
+			Contents:          []string{"chunk"},
+			Inputs:            []string{""},
+			Outputs:           []string{""},
+			CreatedAts:        []string{""},
+			OutputTruncations: []string{""},
+		}
+	}
+	conn, err := testPool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	setting := func(q interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	}) string {
+		t.Helper()
+		var v string
+		if err := q.QueryRow(ctx, `SELECT current_setting('synchronous_commit')`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	baseline := setting(conn)
+	if baseline == "off" {
+		t.Fatal("test database already runs with synchronous_commit off; the check below would prove nothing")
+	}
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := db.New(tx).CreateTaskMessages(ctx, params()); err != nil {
+		t.Fatal(err)
+	}
+	if got := setting(tx); got != "off" {
+		t.Fatalf("synchronous_commit inside the insert's transaction = %q, want off", got)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.New(conn).CreateTaskMessages(ctx, params()); err != nil {
+		t.Fatal(err)
+	}
+	if got := setting(conn); got != baseline {
+		t.Fatalf("synchronous_commit on the connection after the insert = %q, want %q — the setting leaked past its transaction", got, baseline)
 	}
 }
 

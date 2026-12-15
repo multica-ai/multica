@@ -1,0 +1,57 @@
+---
+title: Modelo de segurança
+description: O que uma execução do Multica consegue alcançar na máquina onde roda e onde fica a fronteira real de isolamento.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Quando um agente assume uma execução, o daemon inicia uma ferramenta de código com IA (Codex, Claude Code e assim por diante) como um processo filho. O modelo de segurança do Multica se resume ao que esse processo consegue tocar.
+
+## A fronteira é o usuário do daemon
+
+Por padrão, uma execução roda com **todas as permissões do usuário do sistema operacional que executa o daemon**. Ela pode ler e gravar todos os arquivos aos quais esse usuário tem acesso, usar as credenciais desse usuário e acessar a rede sem restrições.
+
+O Multica não oferece garantia de sandbox de sistema de arquivos. Existe uma exceção pontual hoje — o Windows, quando você opta explicitamente pelo sandbox nativo do Codex — mas quais combinações de plataforma e configuração aplicam algum sandbox é um detalhe de compatibilidade que muda conforme as versões das ferramentas. Trate toda execução como sem sandbox e coloque a fronteira fora do daemon.
+
+<Callout type="warning">
+O Multica não faz sandbox do sistema de arquivos para você. Se o daemon rodar com a sua conta pessoal de usuário, uma execução pode ler suas chaves SSH, editar o perfil do seu shell e excluir seus documentos. O isolamento precisa vir da fronteira em que você coloca o daemon.
+</Callout>
+
+Isso é intencional. Agentes precisam instalar dependências, rodar builds, usar CLIs de nuvem e operar ferramentas que esperam um diretório home normal. Um sandbox parcial de sistema de arquivos quebra esse trabalho de formas difíceis de diagnosticar — a ferramenta informa "not logged in" ou usa silenciosamente a conta errada — sem proteger o que mais importa, já que não impede uma execução de ler credenciais e enviá-las pela rede. Por isso, o Multica não se trata como a fronteira; a fronteira vai ao redor dele.
+
+## Configurações recomendadas
+
+Escolha a que melhor se encaixa na sua infraestrutura — listadas da mais leve para a mais forte:
+
+1. **Usuário Unix dedicado.** Crie um usuário `multica`, dê a ele apenas os repositórios e credenciais de que os agentes precisam e execute o daemon como esse usuário. Sua conta pessoal permanece intocada.
+2. **Contêiner.** Execute o daemon em um contêiner apenas com os volumes montados e os segredos de que os agentes precisam.
+3. **Máquina virtual.** Isolamento completo, ao custo de provisionar uma máquina.
+
+Qualquer que seja a escolha, trate as credenciais acessíveis a partir desse ambiente como credenciais que o agente pode usar: limite o escopo dos tokens, prefira chaves de deploy por finalidade em vez da sua chave SSH pessoal e evite deixar credenciais de produção não relacionadas no diretório home desse usuário.
+
+## O que o Multica isola
+
+Esses mecanismos são reais, mas servem como conveniência e redução do raio de impacto — não como fronteira de segurança contra uma execução que tente escapar ativamente:
+
+- **Diretório de trabalho por execução.** Cada execução recebe seu próprio diretório de trabalho em `~/multica_workspaces/`, evitando que execuções concorrentes colidam no mesmo checkout.
+- **Estado do agente por execução.** Execuções do Codex recebem um `CODEX_HOME` com escopo de execução contendo configurações, sessões e skills, para que ajustes de uma execução não poluam seu `~/.codex/`.
+- **Tokens de API com escopo de execução.** O `MULTICA_TOKEN` entregue a uma execução é vinculado pelo servidor àquele agente e àquela execução, impedindo que a execução aja como você ou como outro agente pela API do Multica.
+
+## O que não é uma fronteira
+
+- **As configurações de sandbox e aprovação da própria ferramenta de código.** O Multica executa agentes sem supervisão, então prompts de aprovação são respondidos automaticamente. No caminho padrão, o sandbox de sistema de arquivos também fica desativado: o Codex roda com `sandbox_mode = "danger-full-access"` e o Claude Code com `--permission-mode bypassPermissions`. A exceção é o Windows — se você configurar explicitamente o sandbox nativo do Codex (`windows.sandbox = "unelevated"` ou `"elevated"`), o Multica respeita essa escolha e mantém `workspace-write` nessas execuções. Vale usar quando fizer sentido, mas é uma única ferramenta em uma única plataforma e não muda como você deve restringir o usuário do daemon.
+- **O layout do seu diretório `HOME`.** As execuções herdam o `HOME` real e as variáveis `XDG_*` do usuário do daemon, o que faz as CLIs do host (`gh`, `aws`, `kubectl`, `gcloud`, `glab`) funcionarem dentro de uma execução exatamente como no seu shell. Isso também significa que tudo o que está nesse home é acessível.
+
+<Callout>
+No Linux, execuções do Codex rodavam anteriormente sob o sandbox `workspace-write` com um `HOME` redirecionado por execução. Isso foi removido: deixava as CLIs do host sem configuração dentro das execuções e, por restringir apenas gravações, nunca impediu uma execução de ler e exfiltrar credenciais. O Linux agora segue o mesmo padrão de macOS e Windows.
+</Callout>
+
+## Verificando com o que uma execução rodou
+
+O daemon registra o modo efetivo de sandbox no nível warn quando uma execução inicia sem sandbox:
+
+```bash
+multica daemon logs --lines 200 | grep "codex sandbox"
+```
+
+Para confirmar a configuração efetiva do Codex, leia o bloco gerenciado no `config.toml` da execução dentro do `CODEX_HOME` dela — a seção entre os marcadores `# BEGIN multica-managed` e `# END multica-managed` é gravada pelo daemon em toda execução.

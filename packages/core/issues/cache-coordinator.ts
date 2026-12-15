@@ -22,6 +22,8 @@ import {
   patchNeedsInvalidation,
   removeIssueFromBuckets,
 } from "./cache-helpers";
+import { NO_PROJECT_SIDEBAR_SOURCE } from "./sidebar-list";
+import { refreshIssueQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import {
   issueMatchesListFilter,
   listFilterDependsOn,
@@ -56,6 +58,7 @@ export interface IssueCacheChangeResult {
   prevLists: [QueryKey, ListIssuesCache][];
   prevFlatLists: [QueryKey, IssueFlatCache][];
   prevTableRows: [QueryKey, IssueTableRowCache][];
+  prevSidebarLists: [QueryKey, ListIssuesResponse][];
   prevDetail: Issue | undefined;
   prevInboxList: InboxItem[] | undefined;
   prevArchivedInboxCaches: [QueryKey, ArchivedInboxCache | undefined][] | undefined;
@@ -95,10 +98,10 @@ function listContractFromKey(key: QueryKey): {
 /**
  * SHAPE-FILTERED CACHE SCANS.
  *
- * `getQueriesData` matches a key PREFIX, and every issue-surface prefix also
- * covers sibling queries that hold a different shape: `myAll` covers the
- * assignee-grouped caches, `tableAll` covers the grouped (infinite) and facet
- * caches next to the row pages, `flatAll` covers the export window. Reading
+ * `getQueriesData` matches a key PREFIX, and issue-surface prefixes also
+ * cover sibling queries that hold a different shape: `tableAll` covers the
+ * grouped (infinite) and facet caches next to the row pages, `flatAll` covers
+ * the export window. Reading
  * `data.rows` / `data.pages` / `data.byStatus` off those siblings throws
  * ("Cannot read properties of undefined"), and inside a mutation's onSuccess
  * that throw surfaces as a failed write the server already accepted
@@ -140,6 +143,20 @@ export function tableRowEntries(
         !!entry[1] &&
         typeof entry[1] === "object" &&
         Array.isArray((entry[1] as IssueTableRowCache).rows),
+    );
+}
+
+export function sidebarListEntries(
+  qc: QueryClient,
+  wsId: string,
+): [QueryKey, ListIssuesResponse][] {
+  return qc
+    .getQueriesData<unknown>({ queryKey: issueKeys.sidebarAll(wsId) })
+    .filter(
+      (entry): entry is [QueryKey, ListIssuesResponse] =>
+        !!entry[1] &&
+        typeof entry[1] === "object" &&
+        Array.isArray((entry[1] as ListIssuesResponse).issues),
     );
 }
 
@@ -315,6 +332,7 @@ export function applyIssueChange(
   const prevLists: [QueryKey, ListIssuesCache][] = [];
   const prevFlatLists: [QueryKey, IssueFlatCache][] = [];
   const prevTableRows: [QueryKey, IssueTableRowCache][] = [];
+  const prevSidebarLists: [QueryKey, ListIssuesResponse][] = [];
   const staleKeys: QueryKey[] = [];
   let prevIssue: Issue | undefined = baseIssue;
 
@@ -490,6 +508,23 @@ export function applyIssueChange(
     qc.setQueryData<IssueTableRowCache>(key, { ...data, rows });
   }
 
+  // Sidebar lists are server-filtered and sorted too; their membership and
+  // order refresh through invalidateIssueDerivatives. A loaded row's entity is
+  // patched now, so a status picked from the sidebar shows at once.
+  for (const [key, data] of sidebarListEntries(qc, wsId)) {
+    let found: Issue | undefined;
+    const issues = data.issues.map((issue) => {
+      if (issue.id !== id) return issue;
+      if (!acceptCurrent(issue)) return issue;
+      found = issue;
+      return { ...issue, ...patch };
+    });
+    if (!found) continue;
+    if (!prevIssue) prevIssue = found;
+    prevSidebarLists.push([key, data]);
+    qc.setQueryData<ListIssuesResponse>(key, { ...data, issues });
+  }
+
   const prevDetail = qc.getQueryData<Issue>(issueKeys.detail(wsId, id));
   if (prevDetail && acceptCurrent(prevDetail)) {
     qc.setQueryData<Issue>(issueKeys.detail(wsId, id), {
@@ -499,19 +534,21 @@ export function applyIssueChange(
     if (!prevIssue) prevIssue = prevDetail;
   }
 
-  // Inbox rows carry issue status/priority snapshots used by presentation and
-  // filtering. The issue is the real state, so both projections follow every
+  // Inbox rows carry snapshots of the issue fields used by presentation and
+  // filtering. The issue is the real state, so the projections follow every
   // write immediately.
   let prevInboxList: InboxItem[] | undefined;
   let prevArchivedInboxCaches: [QueryKey, ArchivedInboxCache | undefined][] | undefined;
-  if (patch.status !== undefined || patch.priority !== undefined) {
+  const inboxFields = ["project_id", "assignee_type", "assignee_id", "due_date"] as const;
+  if (patch.status !== undefined || patch.priority !== undefined || patch.title !== undefined || inboxFields.some((field) => patch[field] !== undefined)) {
     prevInboxList = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
     prevArchivedInboxCaches = qc.getQueriesData<ArchivedInboxCache>({ queryKey: inboxKeys.archived(wsId) });
     // Membership and facets are server-owned; callers refresh after commit.
-    // Full issue events also carry unchanged status/priority on title edits.
+    // Full issue events also carry unchanged fields on title edits.
     const archiveProjectionChanged =
       (patch.status !== undefined && (changed.status || !prevIssue || prevIssue.status !== patch.status)) ||
-      (patch.priority !== undefined && (!prevIssue || prevIssue.priority !== patch.priority));
+      (patch.priority !== undefined && (!prevIssue || prevIssue.priority !== patch.priority)) ||
+      inboxFields.some((field) => patch[field] !== undefined && (!prevIssue || prevIssue[field] !== patch[field]));
     if (archiveProjectionChanged) {
       staleKeys.push(...qc.getQueryCache().findAll({ queryKey: inboxKeys.archived(wsId) })
         .filter((query) => query.queryKey.length > inboxKeys.archived(wsId).length)
@@ -521,6 +558,11 @@ export function applyIssueChange(
     patchInboxIssueProjection(qc, wsId, id, {
       status: patch.status,
       priority: patch.priority,
+      title: patch.title,
+      project_id: patch.project_id,
+      assignee_type: patch.assignee_type,
+      assignee_id: patch.assignee_id,
+      due_date: patch.due_date,
     });
   }
 
@@ -528,6 +570,7 @@ export function applyIssueChange(
     prevLists,
     prevFlatLists,
     prevTableRows,
+    prevSidebarLists,
     prevDetail,
     prevInboxList,
     prevArchivedInboxCaches,
@@ -547,6 +590,7 @@ export function rollbackIssueChange(
     | "prevLists"
     | "prevFlatLists"
     | "prevTableRows"
+    | "prevSidebarLists"
     | "prevDetail"
     | "prevInboxList"
     | "prevArchivedInboxCaches"
@@ -559,6 +603,9 @@ export function rollbackIssueChange(
     qc.setQueryData(key, snapshot);
   }
   for (const [key, snapshot] of result.prevTableRows) {
+    qc.setQueryData(key, snapshot);
+  }
+  for (const [key, snapshot] of result.prevSidebarLists) {
     qc.setQueryData(key, snapshot);
   }
   if (result.prevDetail !== undefined) {
@@ -574,21 +621,51 @@ export function rollbackIssueChange(
 
 /**
  * Refresh the aggregate projections a single-entity patch cannot recompute:
- * assignee-grouped boards (regrouping is server logic), every Project Gantt
- * (schedule membership + row mirrors), and project metrics when the change
- * could shift per-project counts.
+ * every Project Gantt (schedule membership + row mirrors), and project
+ * metrics plus sidebar lists when the change could shift per-project counts.
  */
 export function invalidateIssueDerivatives(
   qc: QueryClient,
   wsId: string,
-  opts: { statusOrProjectChanged: boolean },
+  opts: {
+    statusOrProjectChanged: boolean;
+    /** False when the caller refreshes the sidebar lists it can target. */
+    refreshSidebar?: boolean;
+  },
 ) {
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.projectGanttAll(wsId) });
   if (opts.statusOrProjectChanged) {
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
   }
+  if (opts.refreshSidebar ?? opts.statusOrProjectChanged) {
+    refreshSidebarIssueQueries(qc, wsId);
+  }
+}
+
+/**
+ * Refresh the sidebar lists one issue change can reorder or move it across:
+ * lists showing it, its old and new project's lists, and every view list,
+ * built-in ones included (view membership is a server-side filter the client
+ * cannot re-evaluate).
+ */
+export function invalidateSidebarListsForIssue(
+  qc: QueryClient,
+  wsId: string,
+  issueId: string,
+  projectIds: readonly (string | null | undefined)[],
+) {
+  // `null` is no project; `undefined` says nothing about it.
+  const projectSources = new Set(
+    projectIds.flatMap((id) => (id ? [`project:${id}`] : id === null ? [NO_PROJECT_SIDEBAR_SOURCE] : [])),
+  );
+  const prefix = issueKeys.sidebarAll(wsId);
+  refreshSidebarIssueQueries(qc, wsId, (query) => {
+    const source = query.queryKey[prefix.length];
+    if (typeof source !== "string") return false;
+    if (source.startsWith("view:") || source.startsWith("builtin:") || projectSources.has(source)) return true;
+    const data = query.state.data as ListIssuesResponse | undefined;
+    return !!data?.issues?.some((issue) => issue.id === issueId);
+  });
 }
 
 /** True when any object part of a query key encodes the requested ordering.
@@ -618,18 +695,14 @@ function queryKeyHasSort(key: QueryKey, field: string): boolean {
  * `comment:created` (MUL-5009) and the property/metadata WS events, all of
  * which advance the issue's `updated_at` server-side but bypass the
  * coordinator's field-diff path. Covers status boards, flat tables, AND
- * assignee-grouped boards (workspace + My Issues); only `updated_at`-sorted
- * keys are touched. The refetch is authoritative (server order + tie-breaks),
+ * server Table queries; only `updated_at`-sorted keys are touched. The refetch is authoritative (server order + tie-breaks),
  * which also surfaces a touched card sitting beyond the loaded window.
  */
 export function invalidateUpdatedAtSortedIssueLists(
   qc: QueryClient,
   wsId: string,
 ): void {
-  qc.invalidateQueries({
-    queryKey: issueKeys.all(wsId),
-    predicate: (query) => queryKeyHasSort(query.queryKey, "updated_at"),
-  });
+  refreshIssueQueries(qc, wsId, (query) => queryKeyHasSort(query.queryKey, "updated_at"));
 }
 
 /** Refetch only issue surfaces ordered by semantic activity. Auxiliary
@@ -639,10 +712,7 @@ export function invalidateLastActivitySortedIssueLists(
   qc: QueryClient,
   wsId: string,
 ): void {
-  qc.invalidateQueries({
-    queryKey: issueKeys.all(wsId),
-    predicate: (query) => queryKeyHasSort(query.queryKey, "last_activity"),
-  });
+  refreshIssueQueries(qc, wsId, (query) => queryKeyHasSort(query.queryKey, "last_activity"));
 }
 
 /** Invalidate the stale keys reported by {@link applyIssueChange}, deduped —

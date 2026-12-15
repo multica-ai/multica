@@ -10,10 +10,10 @@
  *   - activity:created → timeline
  *   - reaction:added / reaction:removed → comment reactions on timeline
  *   - issue_reaction:added / issue_reaction:removed → issue-level reactions on detail
- *   - task:queued / task:dispatch / task:progress / task:completed /
- *     task:failed / task:cancelled → invalidate timeline + detail (task
- *     state can flip an issue's status server-side without firing
- *     issue:updated, so we refetch the authoritative detail too)
+ *   - task:queued / task:coalesced / task:dispatch / task:progress /
+ *     task:completed / task:failed / task:cancelled → invalidate timeline +
+ *     detail (task state can flip an issue's status server-side without
+ *     firing issue:updated, so we refetch the authoritative detail too)
  *   - reconnect → invalidate detail + timeline (we might've missed events
  *     while disconnected; server has no replay buffer for this client)
  *
@@ -82,9 +82,8 @@ export function useIssueRealtime(
       // Task-query invalidation — separate from detail/timeline so the
       // AgentActivityRow + RunsSheet can refresh without forcing a full
       // timeline rebuild. WS task payloads only carry { task_id, agent_id,
-      // issue_id, status } — not the full AgentTask object — so per
-      // apps/mobile/CLAUDE.md "Patch over invalidate" rule #1 (payload is
-      // just an id), invalidate is the correct primitive.
+      // issue_id, status } — not the full AgentTask object — so invalidate
+      // rather than patching.
       const invalidateTaskQueries = () => {
         qc.invalidateQueries({ queryKey: issueKeys.activeTasks(wsId, issueId) });
         qc.invalidateQueries({ queryKey: issueKeys.tasks(wsId, issueId) });
@@ -230,6 +229,7 @@ export function useIssueRealtime(
 
         // ----- Agent task progress -----
         ws.on("task:queued", onTaskEvent),
+        ws.on("task:coalesced", onTaskEvent),
         ws.on("task:dispatch", onTaskEvent),
         ws.on("task:progress", onTaskEvent),
         ws.on("task:completed", onTaskEvent),

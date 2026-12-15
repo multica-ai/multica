@@ -13,7 +13,7 @@ import {
   Pencil,
   Plus,
   Zap,
-} from "lucide-react";
+} from "@multica/ui/icons";
 import { toast } from "sonner";
 import {
   DndContext,
@@ -60,6 +60,7 @@ import type {
   IssueStatusIcon,
 } from "@multica/core/types";
 import { ISSUE_STATUS_ICONS } from "@multica/core/types/issue-status";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -272,7 +273,7 @@ export function IssueStatusesTab({
       />
       <ArchiveStatusDialog open={archiveOpen && pendingArchive?.workspace_id === wsId} status={pendingArchive} onClose={() => setArchiveOpen(false)} onViewIssues={viewIssues} />
       <Dialog open={inspectionOpen && inspection?.workspaceId === wsId} onOpenChange={setInspectionOpen} onOpenChangeComplete={(open) => !open && setInspection(null)}>
-        <DialogContent className="flex h-[85dvh] flex-col overflow-hidden sm:max-w-6xl">
+        <DialogContent className="flex h-[85%] flex-col overflow-hidden sm:max-w-6xl">
           {inspection?.workspaceId === wsId && <StatusIssueInspection key={`${wsId}:${inspection.status.key}`} status={inspection.status} onClose={() => setInspectionOpen(false)} />}
         </DialogContent>
       </Dialog>
@@ -492,7 +493,7 @@ function StatusRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`group/row relative flex min-h-12 items-center gap-2 bg-card py-2 pl-2 pr-4 motion-reduce:transition-none! ${isDragging ? "z-10 shadow-[var(--surface-shadow)]" : ""} ${archived ? "opacity-60" : ""}`}
+      className={`group/row relative flex min-h-12 items-center gap-2 bg-card py-2 pl-2 pr-4 motion-reduce:transition-none! ${isDragging ? "z-10 shadow-surface" : ""} ${archived ? "opacity-60" : ""}`}
     >
       {canReorder ? (
         <TooltipHint label={t(($) => $.issue_statuses.actions.reorder, { name: label })}>
@@ -532,7 +533,7 @@ function StatusRow({
           {mergeBadgeHref && (
             <AppLink
               href={mergeBadgeHref}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-1.5 py-0.5 text-micro font-medium text-info transition-colors hover:bg-info/15 focus-visible:outline-2 focus-visible:outline-ring"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-info/10 px-1.5 py-0.5 text-micro font-medium text-info transition-colors hover:bg-info/15 focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Zap className="size-3" aria-hidden="true" />
               {t(($) => $.issue_statuses.pr_auto_complete_badge)}
@@ -788,6 +789,7 @@ function StatusEditorDialog({
                   setDraft((current) => ({ ...current, description: event.target.value }))
                 }
                 onKeyDown={(event) => {
+                  if (isImeComposing(event)) return;
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                     event.currentTarget.form?.requestSubmit();
                   }

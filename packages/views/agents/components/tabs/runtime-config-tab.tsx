@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Save } from "lucide-react";
+import { Loader2, Save } from "@multica/ui/icons";
 import type { Agent } from "@multica/core/types";
 import {
   OPENCLAW_GATEWAY_TOKEN_MASK,
@@ -308,7 +308,7 @@ export function RuntimeConfigTab({
         )}
         <Button onClick={handleSave} disabled={!dirty || !canSave} size="sm">
           {saving ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
           ) : (
             <Save className="h-3.5 w-3.5" />
           )}

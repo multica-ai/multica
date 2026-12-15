@@ -6,7 +6,7 @@ import {
   ArrowRight,
   Loader2,
   RefreshCw,
-} from "lucide-react";
+} from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { runtimeKeys } from "@multica/core/runtimes/queries";
@@ -20,6 +20,7 @@ import {
 } from "../components/step-shell";
 import { useRuntimePicker } from "../components/use-runtime-picker";
 import { MikaRuntimeChoice } from "../../runtimes/components/mika-runtime-choice";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
 
 /**
@@ -70,6 +71,7 @@ export function StepRuntimeConnect({
 
   return (
     <FancyView
+      wsSlug={wsSlug}
       wsId={wsId}
       runtimes={runtimes}
       selected={selected}
@@ -97,6 +99,7 @@ const EMPTY_TIMEOUT_MS = 5000;
 const EMPTY_HARD_TIMEOUT_MS = 20000;
 
 function FancyView({
+  wsSlug,
   wsId,
   runtimes,
   selected,
@@ -108,6 +111,7 @@ function FancyView({
   currentUserId,
 }: {
   wsId: string;
+  wsSlug?: string;
   runtimes: AgentRuntime[];
   selected: AgentRuntime | null;
   selectedId: string | null;
@@ -238,6 +242,7 @@ function FancyView({
         {phase === "scanning" && <ScanningView />}
         {phase === "found" && (
           <FoundView
+            wsSlug={wsSlug}
             runtimes={runtimes}
             selectedId={selectedId}
             onSelect={setSelectedId}
@@ -269,18 +274,18 @@ function FancyView({
       </div>
 
       <StepFooter hint={footerHint}>
-        {phase === "found" && (
+        <PanelDisclosure open={phase === "found"}>
           <Button
             className="w-full"
             disabled={!canContinue || submitting}
             onClick={handleContinue}
           >
             {submitting && !skipping && (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
             )}
             {t(($) => $.step_runtime.continue)}
           </Button>
-        )}
+        </PanelDisclosure>
         {phase !== "empty" && (
           <Button
             variant="ghost"
@@ -288,7 +293,7 @@ function FancyView({
             disabled={submitting}
             onClick={handleSkip}
           >
-            {skipping && <Loader2 className="h-4 w-4 animate-spin" />}
+            {skipping && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
             {t(($) => $.step_runtime.skip)}
           </Button>
         )}
@@ -324,6 +329,7 @@ function ScanningView() {
 }
 
 function FoundView({
+  wsSlug,
   runtimes,
   selectedId,
   onSelect,
@@ -335,6 +341,7 @@ function FoundView({
   currentUserId,
 }: {
   runtimes: AgentRuntime[];
+  wsSlug?: string;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onlineCount: number;
@@ -385,6 +392,7 @@ function FoundView({
 
       <div className="mt-6 flex flex-col gap-4">
         <MikaRuntimeChoice
+          workspaceSlug={wsSlug}
           runtimes={runtimes}
           currentUserId={currentUserId}
           value={{ runtimeId: selectedId ?? "", model }}
@@ -508,7 +516,7 @@ function RefreshButton({
       className={className}
     >
       <RefreshCw
-        className={cn("h-3.5 w-3.5", refreshing && "animate-spin")}
+        className={cn("h-3.5 w-3.5", refreshing && "animate-spin motion-reduce:animate-none")}
         aria-hidden
       />
       {refreshing
@@ -552,11 +560,11 @@ function EmptyCard({
       </div>
       <span
         aria-hidden
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-background px-4 py-2 text-label font-medium text-foreground transition-colors group-hover:border-foreground group-hover:bg-foreground group-hover:text-background"
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border bg-background px-4 py-2 text-label font-medium text-foreground transition-colors group-hover:border-foreground group-hover:bg-foreground group-hover:text-background"
       >
         {actionLabel}
         {busy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
         ) : (
           <ArrowRight className="h-3.5 w-3.5" />
         )}
@@ -571,7 +579,7 @@ function SkeletonRuntimeCard() {
   return (
     <div
       aria-hidden
-      className="flex animate-pulse items-center gap-3 rounded-lg border bg-card p-4"
+      className="flex animate-pulse motion-reduce:animate-none items-center gap-3 rounded-lg border bg-card p-4"
     >
       <div className="h-7 w-7 shrink-0 rounded-md bg-muted" />
       <div className="flex-1 space-y-2">

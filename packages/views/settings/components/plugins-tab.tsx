@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, CalendarClock, Loader2, Trash2, Upload } from "lucide-react";
+import { AlertCircle, CalendarClock, Loader2, Trash2, Upload } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useCurrentMember } from "@multica/core/permissions";
 import {
@@ -208,7 +208,7 @@ function ConfigForm({
       ))}
       <div className="flex justify-end">
         <Button size="sm" disabled={!canManage || configureMutation.isPending} onClick={submit}>
-          {configureMutation.isPending ? <Loader2 className="animate-spin" /> : null}
+          {configureMutation.isPending ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : null}
           {t(($) => $.plugins.config.save)}
         </Button>
       </div>
@@ -398,7 +398,7 @@ function PublishAndInstall({ wsId, canManage }: { wsId: string; canManage: boole
             disabled={!canManage || publishMutation.isPending}
             onClick={() => fileRef.current?.click()}
           >
-            {publishMutation.isPending ? <Loader2 className="animate-spin" /> : <Upload />}
+            {publishMutation.isPending ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <Upload />}
             {t(($) => $.plugins.publish.upload)}
           </Button>
         </div>
@@ -469,7 +469,7 @@ function PublishAndInstall({ wsId, canManage }: { wsId: string; canManage: boole
                 {t(($) => $.plugins.consent.cancel)}
               </Button>
               <Button disabled={!canManage || installMutation.isPending} onClick={confirmInstall}>
-                {installMutation.isPending ? <Loader2 className="animate-spin" /> : null}
+                {installMutation.isPending ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : null}
                 {preview.installed
                   ? t(($) => $.plugins.consent.confirm_upgrade)
                   : t(($) => $.plugins.consent.confirm)}
@@ -620,7 +620,7 @@ function InstalledPlugin({
                 .then(() => toast.success(t(($) => $.plugins.uninstalled)))
                 .catch(reportError)}
             >
-              {uninstallMutation.isPending ? <Loader2 className="animate-spin" /> : <Trash2 />}
+              {uninstallMutation.isPending ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <Trash2 />}
             </IconButton>
           </div>
         </div>

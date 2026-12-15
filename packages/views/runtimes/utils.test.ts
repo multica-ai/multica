@@ -13,7 +13,10 @@ import {
   computeCostInWindow,
   estimateCost,
   estimateCostBreakdown,
+  formatCredits,
+  formatSpend,
   formatTokens,
+  hasTokenFigure,
   isModelPriced,
   isSelfHealingRuntime,
   sliceWindow,
@@ -176,6 +179,22 @@ describe("estimateCost", () => {
     });
     expect(cost).toBeCloseTo(10 + 50 + 0.25 + 12.5, 5);
   });
+
+  // Fable 5.2 has its own, cheaper Anthropic row.
+  it.each(["claude-fable-5-2", "claude-fable-5.2", "claude-fable-5-2[1m]"])(
+    "prices Claude %s at its own 8 / 40 tier",
+    (model) => {
+      const cost = estimateCost({
+        ...zeroUsage,
+        model,
+        input_tokens: 1_000_000,
+        output_tokens: 1_000_000,
+        cache_read_tokens: 1_000_000,
+        cache_write_tokens: 1_000_000,
+      });
+      expect(cost).toBeCloseTo(8 + 40 + 0.2 + 10, 5);
+    },
+  );
 
   it.each([
     {
@@ -377,20 +396,24 @@ describe("estimateCost", () => {
   });
 
   it("prices current Codex models per OpenAI's official cache-aware rates", () => {
-    // Official announcement rates. 5.6 is the first OpenAI generation to bill
-    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.1
-    // Sol uses 0.05x), cacheWrite = 1.25x
-    // input. Cover every model x every token category so a wrong cache rate
+    // OpenAI's standard short-context rates. 5.6 is the first OpenAI generation to bill
+    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.3 Astra,
+    // GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1 Terra use 0.05x),
+    // cacheWrite = 1.25x input. Cover every model x every token category so a wrong cache rate
     // can't hide behind an input-only assertion. `total` is 1M of each of the
     // four categories priced at its own rate.
     const cases = [
       { model: "gpt-6-astra", input: 10, cacheRead: 1, cacheWrite: 12.5, output: 50, total: 73.5 },
+      { model: "gpt-6.3-astra", input: 8, cacheRead: 0.4, cacheWrite: 10, output: 40, total: 58.4 },
+      { model: "gpt-6.2-astra", input: 8, cacheRead: 0.4, cacheWrite: 10, output: 40, total: 58.4 },
       { model: "gpt-6.1-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
+      { model: "gpt-6.2-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
+      { model: "gpt-6.1-terra", input: 1, cacheRead: 0.05, cacheWrite: 1.25, output: 5, total: 7.3 },
       { model: "gpt-6-sol", input: 2, cacheRead: 0.2, cacheWrite: 2.5, output: 10, total: 14.7 },
       { model: "gpt-6-luna", input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5, total: 0.735 },
       { model: "gpt-5.6-sol", input: 5, cacheRead: 0.5, cacheWrite: 6.25, output: 30, total: 41.75 },
-      { model: "gpt-5.6-terra", input: 2.5, cacheRead: 0.25, cacheWrite: 3.125, output: 15, total: 20.875 },
-      { model: "gpt-5.6-luna", input: 1, cacheRead: 0.1, cacheWrite: 1.25, output: 6, total: 8.35 },
+      { model: "gpt-5.6-terra", input: 2, cacheRead: 0.2, cacheWrite: 2.5, output: 12, total: 16.7 },
+      { model: "gpt-5.6-luna", input: 0.2, cacheRead: 0.02, cacheWrite: 0.25, output: 1.2, total: 1.67 },
     ];
     for (const c of cases) {
       const breakdown = estimateCostBreakdown({
@@ -420,7 +443,10 @@ describe("estimateCost", () => {
 
   it("prices published Gemini token SKUs at standard rates in every bucket", () => {
     const cases = [
-      { model: "gemini-4-argon", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+      { model: "gemini-4-neon", input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
+      { model: "gemini-4-hydrogen", input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
+      { model: "gemini-4-argon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+      { model: "gemini-4-carbon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
       { model: "gemini-3.8-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
       { model: "gemini-3.7-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
       { model: "gemini-3.6-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
@@ -469,13 +495,108 @@ describe("estimateCost", () => {
       ["Gemini 3.5 Flash", "gemini-3.5-flash", 0.75],
       ["Gemini 3.5 Flash-Lite", "gemini-3.5-flash-lite", 0.3],
       ["Gemini 3.1 Pro", "gemini-3.1-pro", 2],
-      ["Gemini 4 Argon", "gemini-4-argon", 2],
+      ["Gemini 4 Argon", "gemini-4-argon", 4],
+      ["Gemini 4 Carbon", "gemini-4-carbon", 4],
+      ["Gemini 4 Neon", "gemini-4-neon", 3],
+      ["Gemini 4 Hydrogen", "gemini-4-hydrogen", 1.5],
     ] as const) {
-      for (const model of [label, `${label} (High)`, `google/${label} (Low)`,
-        `${id}-minimal`, `antigravity:${id}-high`, `custom:google/${id}-low[1m]`]) {
+      for (const model of [label, `${label} (High)`, `google/${label} (Low)`, `${label} (Extra)`,
+        `${id}-minimal`, `${id}-xhigh`, `antigravity:${id}-high`, `custom:google/${id}-low[1m]`]) {
         expect(isModelPriced(model, "antigravity"), model).toBe(true);
         expect(estimateCost({ ...zeroUsage, provider: "antigravity", model, input_tokens: 1_000_000 }), model).toBeCloseTo(price, 5);
       }
+    }
+  });
+
+  it("resolves Antigravity Claude effort suffixes and display labels at the base tier", () => {
+    // Antigravity appends the reasoning effort or Thinking mode to Claude ids
+    // (`claude-opus-5-5-high`) or reports the display label. Both are a
+    // reasoning dial, not a different SKU, so they price at the base model's
+    // tier — but only under the antigravity provider (the scoping stays
+    // pinned by "keeps Cursor variant stripping scoped to Cursor rows"),
+    // mirroring priceForAntigravityModel in server/internal/metrics/pricing.go.
+    const cost = (model: string) =>
+      estimateCost({
+        ...zeroUsage, provider: "antigravity", model,
+        input_tokens: 1_000_000, output_tokens: 1_000_000,
+        cache_read_tokens: 1_000_000, cache_write_tokens: 1_000_000,
+      });
+    const opus55 = 4 + 20 + 0.2 + 5;
+    const sonnet55 = 2 + 10 + 0.1 + 2.5;
+    const opus46 = 5 + 25 + 0.5 + 6.25;
+    const sonnet46 = 3 + 15 + 0.3 + 3.75;
+    for (const [model, want] of [
+      ["claude-opus-5-5-high", opus55],
+      ["claude-opus-5-5-medium", opus55],
+      ["claude-sonnet-5-5-low", sonnet55],
+      ["claude-haiku-5-5-minimal", 0.1 + 0.5 + 0.01 + 0.125],
+      ["claude-opus-5-5-high[1m]", opus55],
+      ["claude-opus-5.5-high", opus55],
+      ["Claude-Opus-5.5-High", opus55],
+      ["antigravity:claude-opus-5-5-high", opus55],
+      ["Claude Opus 5.5 (High)", opus55],
+      ["Claude Opus 5.5", opus55],
+      ["claude-opus-5-5-thinking", opus55],
+      ["Claude Opus 5.5 (Thinking)", opus55],
+      ["Claude Sonnet 5.5 (Thinking)", sonnet55],
+      ["claude-sonnet-5-5-thinking", sonnet55],
+      ["Claude Opus 4.6 (Thinking)", opus46],
+      ["claude-opus-4-6-thinking", opus46],
+      ["Claude Sonnet 4.6 (Thinking)", sonnet46],
+    ] as const) {
+      expect(isModelPriced(model, "antigravity"), model).toBe(true);
+      expect(cost(model), model).toBeCloseTo(want, 5);
+    }
+    expect(collectUnmappedModels([
+      { ...zeroUsage, provider: "antigravity", model: "claude-opus-5-5-high", input_tokens: 1 },
+      { ...zeroUsage, provider: "antigravity", model: "Claude Sonnet 5.5 (Medium)", input_tokens: 1 },
+      { ...zeroUsage, provider: "antigravity", model: "Claude Opus 5.5 (Thinking)", input_tokens: 1 },
+    ])).toEqual([]);
+    // Only the levels Antigravity offers for Claude are stripped, the
+    // version is a major or major.minor number, and one context tag at most;
+    // everything else stays unmapped.
+    for (const model of [
+      "claude-opus-5-5-fast", "claude-opus-5-5-max", "claude-opus-5-5-xhigh",
+      "claude-opus-5-5-thinking-high", "Claude Opus 5.5 (Extra)", "claude-opus-5-5-preview",
+      "claude-opus-5-5-99-high", "claude-opus-5-5-20261001-high",
+      "claude-opus-5-5-high-latest", "/claude-opus-5-5-high",
+      "claude-opus-5-5[]", "claude-opus-5-5-high[1m][2m]",
+    ]) {
+      expect(isModelPriced(model, "antigravity"), model).toBe(false);
+      expect(cost(model), model).toBe(0);
+    }
+  });
+
+  it("prices Antigravity GPT-OSS 120B at Vertex AI's rate, scoped to Antigravity", () => {
+    const cost = (model: string, provider?: string) =>
+      estimateCost({
+        ...zeroUsage, provider, model,
+        input_tokens: 1_000_000, output_tokens: 1_000_000,
+        cache_read_tokens: 1_000_000, cache_write_tokens: 1_000_000,
+      });
+    for (const model of [
+      "GPT-OSS 120B (Medium)", "GPT-OSS 120B", "gpt-oss-120b", "gpt-oss-120b-medium",
+      "gpt-oss-120b-high[1m]", "openai/gpt-oss-120b",
+    ]) {
+      expect(isModelPriced(model, "antigravity"), model).toBe(true);
+      expect(cost(model, "antigravity"), model).toBeCloseTo(0.09 + 0.36 + 0.09 + 0.09, 5);
+    }
+    expect(collectUnmappedModels([
+      { ...zeroUsage, provider: "antigravity", model: "GPT-OSS 120B (Medium)", input_tokens: 1 },
+    ])).toEqual([]);
+    // Orchestrator splits a turn between a planner and an executor model, so
+    // no single rate fits; other gpt-oss sizes and variants are not guessed.
+    for (const model of [
+      "gpt-oss-20b", "GPT-OSS 20B (Medium)", "gpt-oss-120b-xhigh", "gpt-oss-120b-preview",
+      "GPT-OSS 120B (Turbo)", "gpt-oss-120b[1m][2m]",
+      "Orchestrator (Neon)", "Orchestrator (Carbon)", "gemini-pro-orchestrator",
+    ]) {
+      expect(isModelPriced(model, "antigravity"), model).toBe(false);
+      expect(cost(model, "antigravity"), model).toBe(0);
+    }
+    // Other runtimes reach gpt-oss through hosts with their own rates.
+    for (const provider of [undefined, "opencode", "cursor"]) {
+      expect(isModelPriced("gpt-oss-120b", provider), String(provider)).toBe(false);
     }
   });
 
@@ -506,25 +627,50 @@ describe("estimateCost", () => {
       "gemini-omni-flash-preview",
       "gemini-embedding-2",
       "gemini-4-argon-fast",
+      "gemini-4-carbon-fast",
+      "gemini-4-carbon[1m][2m]",
       "gemini-4-argon[1m][2m]",
+      "gemini-4-neon-fast",
+      "gemini-4-neon-max",
+      "gemini-4-neon-extra",
+      "gemini-4-neon[1m][2m]",
+      "gemini-4-hydrogen-fast",
+      "Gemini 4 Neon (Ultra)",
+      "Gemini 4 Hydrogen (Xhigh)",
+      "Gemini 4 Neon Medium",
     ]) {
       expect(isModelPriced(model, "antigravity"), model).toBe(false);
       expect(estimateCost({ ...zeroUsage, provider: "antigravity", model, input_tokens: 1_000_000 }), model).toBe(0);
     }
   });
 
-  it("uses the current routed Flash rate for Cursor 3.5 and 3.6 aliases", () => {
-    for (const model of ["gemini-3.5-flash-high", "gemini-3.6-flash-high"]) {
-      expect(estimateCost({ ...zeroUsage, provider: "cursor", model,
+  it("prices Cursor's 3.5 and 3.6 Flash at Cursor's sheet, not Google's routed rate", () => {
+    const cost = (model: string) =>
+      estimateCost({ ...zeroUsage, provider: "cursor", model,
         input_tokens: 1_000_000, output_tokens: 1_000_000, cache_read_tokens: 1_000_000,
-      })).toBeCloseTo(0.75 + 3.75 + 0.075, 5);
-    }
+      });
+    expect(cost("gemini-3.5-flash")).toBeCloseTo(1.5 + 9 + 0.15, 5);
+    expect(cost("gemini-3.6-flash-high")).toBeCloseTo(1.5 + 7.5 + 0.15, 5);
+    expect(cost("gemini-3.7-flash-high")).toBeCloseTo(0.75 + 3.75 + 0.075, 5);
   });
 
   it("resolves current Codex routing prefixes and context tags", () => {
-    for (const model of ["openai:gpt-6.1-sol", "openai/gpt-6.1-sol", "gpt-6.1-sol[1m]"]) {
+    for (const model of [
+      "openai:gpt-6.1-sol",
+      "openai/gpt-6.1-sol",
+      "gpt-6.1-sol[1m]",
+      "oai/gpt-6.2-sol",
+    ]) {
       expect(isModelPriced(model, "codex")).toBe(true);
       expect(estimateCost({ ...zeroUsage, provider: "codex", model, cache_read_tokens: 1_000_000 })).toBeCloseTo(0.1, 5);
+    }
+    for (const model of ["openai:gpt-6.1-terra", "openai/gpt-6.1-terra", "gpt-6.1-terra[1m]"]) {
+      expect(isModelPriced(model, "codex")).toBe(true);
+      expect(estimateCost({ ...zeroUsage, provider: "codex", model, cache_read_tokens: 1_000_000 })).toBeCloseTo(0.05, 5);
+    }
+    for (const model of ["gpt-6.2-astra", "openai/gpt-6.3-astra", "gpt-6.3-astra[1m]"]) {
+      expect(isModelPriced(model, "codex")).toBe(true);
+      expect(estimateCost({ ...zeroUsage, provider: "codex", model, cache_read_tokens: 1_000_000 })).toBeCloseTo(0.4, 5);
     }
   });
 
@@ -556,8 +702,16 @@ describe("estimateCost", () => {
     expect(isModelPriced("gpt-5-6-sol")).toBe(false);
     expect(isModelPriced("gpt-6-astra")).toBe(true);
     expect(isModelPriced("gpt-6-astra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6.3-astra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6-3-astra")).toBe(false);
+    expect(isModelPriced("gpt-6.2-astra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6-2-astra")).toBe(false);
+    expect(isModelPriced("gpt-6.2-sol-pro")).toBe(false);
+    expect(isModelPriced("gpt-6-2-sol")).toBe(false);
     expect(isModelPriced("gpt-6.1-sol-pro")).toBe(false);
     expect(isModelPriced("gpt-6-1-sol")).toBe(false);
+    expect(isModelPriced("gpt-6.1-terra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6-1-terra")).toBe(false);
     expect(isModelPriced("gpt-6-sol-high")).toBe(false);
     expect(isModelPriced("gpt-6-luna-pro")).toBe(false);
     expect(
@@ -735,13 +889,17 @@ describe("estimateCost", () => {
     expect(cost("claude-opus-5-5-high")).toBeCloseTo(opus55, 5);
     expect(cost("claude-opus-5-5-max")).toBeCloseTo(opus55, 5);
     expect(cost("claude-fable-5-1-thinking-high")).toBeCloseTo(10 + 50 + 0.25 + 12.5, 5);
+    expect(cost("claude-fable-5-2-xhigh")).toBeCloseTo(8 + 40 + 0.2 + 10, 5);
     // Thinking after the effort level, and the older `claude-4.6-sonnet` naming.
     expect(cost("claude-4.6-sonnet-medium-thinking")).toBeCloseTo(3 + 15 + 0.3 + 3.75, 5);
     expect(cost("gpt-5.5-extra-high")).toBeCloseTo(5 + 30 + 0.5, 5);
-    expect(cost("gpt-5.6-sol-none")).toBeCloseTo(4 + 20 + 0.4 + 5, 5);
+    expect(cost("gpt-5.6-sol-none")).toBeCloseTo(5 + 30 + 0.5 + 6.25, 5);
     expect(cost("cursor-grok-4.6-high")).toBeCloseTo(2 + 6 + 0.5, 5);
     expect(cost("grok-4.7-medium")).toBeCloseTo(2 + 6 + 0.5, 5);
     expect(cost("gemini-4-argon-medium")).toBeCloseTo(2 + 10 + 0.1, 5);
+    expect(cost("gemini-4-hydrogen-high")).toBeCloseTo(1.5 + 7.5 + 0.075, 5);
+    expect(cost("gemini-4-hydrogen-xhigh")).toBeCloseTo(1.5 + 7.5 + 0.075, 5);
+    expect(cost("gemini-4-carbon-medium")).toBeCloseTo(4 + 20 + 0.2, 5);
     expect(cost("muse-wonder-1.0-minimal")).toBeCloseTo(4 + 20 + 0.2, 5);
     expect(cost("kimi-k3-max")).toBeCloseTo(3 + 15 + 0.3, 5);
     expect(cost("claude-opus-4-8[context=1m,effort=high,fast=false]")).toBeCloseTo(
@@ -750,7 +908,7 @@ describe("estimateCost", () => {
     );
   });
 
-  it("prices Cursor Fast variants only where Cursor publishes a Fast rate", () => {
+  it("prices Cursor Fast variants only where a Fast rate is published", () => {
     const cost = (model: string) =>
       estimateCost({
         ...zeroUsage,
@@ -760,17 +918,38 @@ describe("estimateCost", () => {
         output_tokens: 1_000_000,
       });
 
-    expect(cost("gpt-5.6-sol-medium-fast")).toBeCloseTo(8 + 40, 5);
+    expect(cost("gpt-5.6-sol-medium-fast")).toBeCloseTo(10 + 60, 5);
     expect(cost("cursor-grok-4.5-high-fast")).toBeCloseTo(4 + 18, 5);
     expect(cost("claude-opus-4-7-thinking-high-fast")).toBeCloseTo(30 + 150, 5);
     expect(cost("claude-opus-4-8[effort=high,fast=true]")).toBeCloseTo(10 + 50, 5);
+    // Cursor's sheet doesn't price these Fast variants; the vendor sheet does.
+    expect(cost("claude-opus-5-5-xhigh-fast")).toBeCloseTo(8 + 40, 5);
+    expect(cost("claude-opus-5-5[fast=true]")).toBeCloseTo(8 + 40, 5);
+    expect(cost("claude-opus-5-thinking-high-fast")).toBeCloseTo(10 + 50, 5);
+    expect(cost("gpt-5.5-extra-high-fast")).toBeCloseTo(12.5 + 75, 5);
+    expect(cost("gpt-5.3-codex-xhigh-fast")).toBeCloseTo(3.5 + 28, 5);
+    expect(cost("gpt-5.2-fast")).toBeCloseTo(3.5 + 28, 5);
     // No published Fast rate: unmapped, never the cheaper standard rate.
-    expect(isModelPriced("claude-opus-5-5-high-fast", "cursor")).toBe(false);
-    expect(isModelPriced("gpt-5.5-medium-fast", "cursor")).toBe(false);
-    expect(isModelPriced("claude-opus-5-5[fast=true]", "cursor")).toBe(false);
+    expect(isModelPriced("claude-sonnet-5-5-high-fast", "cursor")).toBe(false);
+    expect(isModelPriced("kimi-k3-fast", "cursor")).toBe(false);
+    expect(isModelPriced("claude-sonnet-5[fast=true]", "cursor")).toBe(false);
     expect(collectUnmappedModels([
-      { ...zeroUsage, provider: "cursor", model: "claude-opus-5-5-high-fast", input_tokens: 1 },
-    ])).toEqual(["cursor/claude-opus-5-5-high-fast"]);
+      { ...zeroUsage, provider: "cursor", model: "claude-sonnet-5-5-high-fast", input_tokens: 1 },
+    ])).toEqual(["cursor/claude-sonnet-5-5-high-fast"]);
+  });
+
+  it("prices Cursor catalog ids missing from the base table", () => {
+    const cost = (model: string) =>
+      estimateCost({
+        ...zeroUsage,
+        provider: "cursor",
+        model,
+        input_tokens: 1_000_000,
+        output_tokens: 1_000_000,
+        cache_read_tokens: 1_000_000,
+      });
+    expect(cost("gpt-5.1-high")).toBeCloseTo(1.25 + 10 + 0.125, 5);
+    expect(cost("deepseek-v41-flash-1017-max")).toBeCloseTo(0.3 + 1.2 + 0.006, 5);
   });
 
   it("keeps Cursor variant stripping scoped to Cursor rows", () => {
@@ -941,6 +1120,49 @@ describe("estimateCost", () => {
     }
   });
 
+  it("prices MiniMax models at the rates pricing.go uses", () => {
+    const tokens = {
+      input_tokens: 1_000_000,
+      output_tokens: 1_000_000,
+      cache_read_tokens: 1_000_000,
+      cache_write_tokens: 1_000_000,
+    };
+    const m4 = { input: 0.80, output: 3.10, cacheRead: 0.05, cacheWrite: 0.80 };
+    const m3 = { input: 0.30, output: 1.20, cacheRead: 0.06, cacheWrite: 0.30 };
+    const m31Flash = { input: 0.15, output: 0.60, cacheRead: 0.015, cacheWrite: 0.15 };
+    const m27 = { input: 0.30, output: 1.20, cacheRead: 0.06, cacheWrite: 0.375 };
+    const m27Highspeed = { input: 0.60, output: 2.40, cacheRead: 0.06, cacheWrite: 0.375 };
+    for (const [model, want] of [
+      ["MiniMax-M4", m4],
+      ["minimax/MiniMax-M4[1m]", m4],
+      ["minimax-m3", m3],
+      ["MiniMax-M3", m3],
+      ["codebuddy/minimax-m3", m3],
+      ["minimax/MiniMax-M3[1m]", m3],
+      ["minimax-m3.1-flash", m31Flash],
+      ["MiniMax-M3.1-Flash", m31Flash],
+      ["codebuddy/minimax-m3.1-flash", m31Flash],
+      ["minimax-m2.7", m27],
+      ["MiniMax-M2.7", m27],
+      ["minimax-m2.7-highspeed", m27Highspeed],
+      ["MiniMax-M2.7-highspeed", m27Highspeed],
+    ] as const) {
+      const usage = { ...zeroUsage, model, ...tokens };
+      expect(estimateCostBreakdown(usage), model).toEqual(want);
+      expect(collectUnmappedModels([usage]), model).toEqual([]);
+    }
+  });
+
+  it("leaves unknown MiniMax variants unpriced", () => {
+    for (const model of [
+      "MiniMax-M4-Preview", "MiniMax-M40",
+      "minimax-m3.5", "minimax-m3-highspeed", "some-vendor/minimax-m3-preview",
+      "minimax-m3.1", "MiniMax-M3.1-Flash-Preview",
+    ]) {
+      expect(isModelPriced(model), model).toBe(false);
+    }
+  });
+
   it("prices kimi-k2.6 at the official $0.95 / $4.00 tier (not the K2 tier)", () => {
     // Moonshot's K2.6 page is the only authoritative source today; K2.6 is
     // explicitly NOT priced like K2. 1M input × $0.95 + 1M output × $4.00 = $4.95.
@@ -979,6 +1201,78 @@ describe("estimateCost", () => {
         output_tokens: 1_000_000,
       }),
     ).toBe(0);
+  });
+
+  it("prices GLM-5.3 and its paid Flash tier at the official z.ai rates", () => {
+    // docs.z.ai/guides/overview/pricing (2026-11-11): GLM-5.3 $1.4 / $4.4
+    // with $0.26 cached input; GLM-5.3-Flash is the PAID $0.15 / $0.50 tier,
+    // unlike the free 4.x flash tiers above.
+    for (const c of [
+      { model: "glm-5.3", input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 1.4 },
+      { model: "glm-5.3-flash", input: 0.15, output: 0.5, cacheRead: 0.03, cacheWrite: 0.15 },
+    ]) {
+      for (const model of [c.model, `zhipuai/${c.model}`]) {
+        const breakdown = estimateCostBreakdown({
+          ...zeroUsage, model,
+          input_tokens: 1_000_000, output_tokens: 1_000_000,
+          cache_read_tokens: 1_000_000, cache_write_tokens: 1_000_000,
+        });
+        expect(breakdown.input, model).toBeCloseTo(c.input, 5);
+        expect(breakdown.output, model).toBeCloseTo(c.output, 5);
+        expect(breakdown.cacheRead, model).toBeCloseTo(c.cacheRead, 5);
+        expect(breakdown.cacheWrite, model).toBeCloseTo(c.cacheWrite, 5);
+      }
+    }
+    // A Hermes custom provider carries a `custom:` routing prefix.
+    expect(collectUnmappedModels([
+      { ...zeroUsage, model: "glm-5.3", input_tokens: 1 },
+      { ...zeroUsage, provider: "hermes", model: "custom:glm-5.3", input_tokens: 1 },
+      { ...zeroUsage, provider: "claude", model: "glm-5.3-flash", input_tokens: 1 },
+    ])).toEqual([]);
+    // Unknown suffixed variants stay unmapped, matching the anchored
+    // backend rules in server/internal/metrics/pricing.go.
+    for (const model of ["glm-5.3-flashx", "glm-5.3-fast", "glm-5.3-extra"]) {
+      expect(isModelPriced(model), model).toBe(false);
+    }
+  });
+
+  it("prices Kimi K3.1 Pro under its vendor and provider-qualified keys", () => {
+    // platform.kimi.ai/docs/pricing/chat (2026-11-11): $2 / $10 / $0.20
+    // cached input, no separate cache write. `k3.1-pro` is a generic id, so
+    // it prices only under the provider-qualified `kimi/k3.1-pro` key — a
+    // bare `k3.1-pro` from an unknown provider stays unmapped like
+    // `cursor/auto`.
+    const k311 = 2 + 10 + 0.2 + 2;
+    for (const [model, provider] of [
+      ["kimi-code/k3.1-pro", "kimi"],
+      ["kimi-k3.1-pro", undefined],
+      ["kimi-k3.1-pro", "kimi"],
+    ] as const) {
+      expect(isModelPriced(model, provider), `${provider}/${model}`).toBe(true);
+      expect(
+        estimateCost({
+          ...zeroUsage, provider, model,
+          input_tokens: 1_000_000, output_tokens: 1_000_000,
+          cache_read_tokens: 1_000_000, cache_write_tokens: 1_000_000,
+        }),
+        `${provider}/${model}`,
+      ).toBeCloseTo(k311, 5);
+    }
+    // The subscription coding-route alias, the CodeBuddy SKU, the
+    // double-price highspeed variant, and the bare id under an unknown or
+    // absent provider all stay unmapped.
+    for (const [model, provider] of [
+      ["kimi-for-coding", "kimi"],
+      ["kimi-code/kimi-for-coding", "kimi"],
+      ["kimi-k3-1", undefined],
+      ["kimi-k3.1-pro-highspeed", undefined],
+      ["kimi-code/k3.1-pro-highspeed", "kimi"],
+      ["k3.1-pro-highspeed", "kimi"],
+      ["k3.1-pro", "acme"],
+      ["k3.1-pro", undefined],
+    ] as const) {
+      expect(isModelPriced(model, provider), `${provider ?? "no-provider"}/${model}`).toBe(false);
+    }
   });
 
   it("prices grok-4.5 at xAI's short-context $2.00 / $6.00 tier", () => {
@@ -1281,6 +1575,7 @@ describe("isModelPriced", () => {
     expect(isModelPriced("claude-sonnet-5")).toBe(true);
     expect(isModelPriced("claude-fable-5")).toBe(true);
     expect(isModelPriced("claude-fable-5-1")).toBe(true);
+    expect(isModelPriced("claude-fable-5-2")).toBe(true);
     expect(isModelPriced("claude-sonnet-4-6")).toBe(true);
     expect(isModelPriced("gpt-5-codex")).toBe(true);
     expect(isModelPriced("gpt-5-mini")).toBe(true);
@@ -1586,9 +1881,10 @@ describe("sliceWindow (timezone-aware)", () => {
       makeUsage("2026-05-19"),
       makeUsage("2026-05-20"),
     ];
+    // The Shanghai window is 05-14..05-20, so 05-13 falls out; a cutoff read
+    // from the host clock (today 05-19) would have kept it.
     const { filtered } = sliceWindow(usage, 7, "Asia/Shanghai");
     expect(filtered.map((u) => u.date)).toEqual([
-      "2026-05-13",
       "2026-05-19",
       "2026-05-20",
     ]);
@@ -1605,6 +1901,20 @@ describe("sliceWindow (timezone-aware)", () => {
     const { filtered, prevFiltered } = sliceWindow(usage, 7, "UTC");
     expect(filtered.map((u) => u.date)).toEqual(["2026-05-15", "2026-05-19"]);
     expect(prevFiltered.map((u) => u.date)).toEqual(["2026-05-08"]);
+  });
+
+  it("covers exactly `days` calendar days, today included, in both windows", () => {
+    vi.setSystemTime(new Date("2026-05-19T12:00:00Z"));
+    const usage = [
+      makeUsage("2026-05-05"),
+      makeUsage("2026-05-06"),
+      makeUsage("2026-05-12"),
+      makeUsage("2026-05-13"),
+      makeUsage("2026-05-19"),
+    ];
+    const { filtered, prevFiltered } = sliceWindow(usage, 7, "UTC");
+    expect(filtered.map((u) => u.date)).toEqual(["2026-05-13", "2026-05-19"]);
+    expect(prevFiltered.map((u) => u.date)).toEqual(["2026-05-06", "2026-05-12"]);
   });
 });
 
@@ -1957,7 +2267,7 @@ describe("summarizeTaskUsage", () => {
     cache_read_tokens: 712_000,
     cache_write_tokens: 50_000,
   };
-  // gpt-5.6-terra: 2.50 / 15 / 0.25 / 3.125 per million.
+  // gpt-5.6-terra: 2 / 12 / 0.20 / 2.50 per million.
   const terra = {
     provider: "openai",
     model: "gpt-5.6-terra",
@@ -1976,10 +2286,10 @@ describe("summarizeTaskUsage", () => {
   });
 
   it("prices each model slice at its own rate, not the combined total", () => {
-    // Priced separately: 1.9985 (opus) + 0.331375 (terra).
+    // Priced separately: 1.9985 (opus) + 0.2651 (terra).
     // Priced as one blob at either rate, the answer would be wrong.
     const s = summarizeTaskUsage([opus, terra]);
-    expect(s?.cost).toBeCloseTo(1.9985 + 0.331375, 5);
+    expect(s?.cost).toBeCloseTo(1.9985 + 0.2651, 5);
     expect(s?.models).toEqual(["claude-opus-5", "gpt-5.6-terra"]);
   });
 
@@ -2046,5 +2356,55 @@ describe("formatTokens", () => {
     expect(formatTokens(999_949)).toBe("999.9K");
     expect(formatTokens(999_950)).toBe("1M");
     expect(formatTokens(999_999_999)).toBe("1B");
+  });
+});
+
+describe("credits usage", () => {
+  const qoder = {
+    provider: "qoder_cloud",
+    model: "",
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    credits_micros: 1_250_000,
+  };
+  const label = (credits: string, provider: string) => `${credits} ${provider} credits`;
+
+  it("sums credits across slices and leaves token cost at zero", () => {
+    const s = summarizeTaskUsage([qoder, { ...qoder, credits_micros: 500_000 }]);
+    expect(s?.credits).toEqual(new Map([["qoder_cloud", 1.75]]));
+    expect(s?.cost).toBe(0);
+    expect(s?.models).toEqual([]);
+  });
+
+  it("reports no credits when no slice was billed in credits", () => {
+    const { credits_micros: _, ...tokensOnly } = qoder;
+    expect(summarizeTaskUsage([tokensOnly])?.credits.size).toBe(0);
+  });
+
+  it("keeps different providers' credit units separate", () => {
+    const s = summarizeTaskUsage([qoder, { ...qoder, provider: "other", credits_micros: 500_000 }]);
+    expect(s?.credits).toEqual(new Map([["qoder_cloud", 1.25], ["other", 0.5]]));
+    expect(formatSpend(s!, label)).toBe("1.25 qoder_cloud credits + 0.5 other credits");
+  });
+
+  it("shows credits alone, USD alone, or both", () => {
+    expect(formatSpend({ cost: 0, credits: new Map([["qoder_cloud", 1.75]]) }, label)).toBe("1.75 qoder_cloud credits");
+    expect(formatSpend({ cost: 1.5, credits: new Map() }, label)).toBe("$1.50");
+    expect(formatSpend({ cost: 1.5, credits: new Map([["qoder_cloud", 2]]) }, label)).toBe("$1.50 + 2 qoder_cloud credits");
+    expect(formatSpend({ cost: 0, credits: new Map([["qoder_cloud", 0]]) }, label)).toBe("0 qoder_cloud credits");
+  });
+
+  it("formats credits by magnitude", () => {
+    expect(formatCredits(0.125)).toBe("0.13");
+    expect(formatCredits(250.4)).toBe("250");
+    expect(formatCredits(12_500)).toBe(formatTokens(12_500));
+  });
+
+  it("hides the token figure only for credits-only usage", () => {
+    expect(hasTokenFigure({ tokens: 0, credits: new Map([["qoder_cloud", 1]]) })).toBe(false);
+    expect(hasTokenFigure({ tokens: 10, credits: new Map([["qoder_cloud", 1]]) })).toBe(true);
+    expect(hasTokenFigure({ tokens: 0, credits: new Map() })).toBe(true);
   });
 });

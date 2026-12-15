@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Cloud, Loader2, Lock, Search } from "lucide-react";
+import { ChevronDown, Cloud, Loader2, Lock, Search } from "@multica/ui/icons";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
@@ -131,7 +131,7 @@ export function RuntimePicker({
               onClick={() => handleFilterChange("mine")}
               className={`rounded-xs px-2 py-0.5 text-caption font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${
                 filter === "mine"
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "bg-background text-foreground shadow-surface"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -143,7 +143,7 @@ export function RuntimePicker({
               onClick={() => handleFilterChange("all")}
               className={`rounded-xs px-2 py-0.5 text-caption font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${
                 filter === "all"
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "bg-background text-foreground shadow-surface"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -165,7 +165,7 @@ export function RuntimePicker({
           className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 mt-1.5 text-left text-body transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
         >
           {runtimesLoading ? (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground" />
           ) : selectedRuntime ? (
             <ProviderLogo
               provider={selectedRuntime.provider}
@@ -176,7 +176,7 @@ export function RuntimePicker({
           )}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="truncate font-medium">
+              <span className="min-w-0 truncate font-medium">
                 {runtimesLoading
                   ? t(($) => $.create_dialog.runtime_loading)
                   : selectedRuntime
@@ -234,7 +234,7 @@ export function RuntimePicker({
                       grouping stays consistent instead of collapsing to a flat
                       list. */}
                   <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-2 text-micro font-medium text-muted-foreground">
-                    <span className="truncate">{machine.title}</span>
+                    <span className="min-w-0 truncate">{machine.title}</span>
                     <span className="shrink-0 tabular-nums">
                       {t(($) => $.create_dialog.runtime_group_online, {
                         online: machine.onlineCount,

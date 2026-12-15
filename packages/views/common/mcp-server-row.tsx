@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, type ReactNode } from "react";
+import { isImeComposing } from "@multica/core/utils";
 import {
   Check,
   Globe2,
@@ -11,7 +12,7 @@ import {
   SquareTerminal,
   Trash2,
   X,
-} from "lucide-react";
+} from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -166,6 +167,7 @@ export function McpServerRow({
                   value={rename.draft}
                   onChange={(event) => rename.onChange(event.target.value)}
                   onKeyDown={(event) => {
+                    if (isImeComposing(event)) return;
                     if (event.key === "Escape") {
                       event.preventDefault();
                       rename.onCancel();

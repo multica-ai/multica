@@ -43,6 +43,10 @@ func (d *queryCountingDB) Query(context.Context, string, ...any) (pgx.Rows, erro
 
 func (*queryCountingDB) QueryRow(context.Context, string, ...any) pgx.Row { return nil }
 
+func (*queryCountingDB) Begin(context.Context) (pgx.Tx, error) {
+	return nil, errors.New("queryCountingDB does not begin transactions")
+}
+
 func enabledClient(t *testing.T) *Client {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -56,9 +60,8 @@ func TestListGitHubPRRowsByAddressUsesConfiguredReplica(t *testing.T) {
 	primaryDB := &queryCountingDB{}
 	replicaDB := &queryCountingDB{}
 	primaryQueries := db.New(primaryDB)
-	replicaQueries := db.New(replicaDB)
 	m := NewManager(nil, primaryQueries, nil, nil)
-	m.SetReadSelector(dbreader.New(primaryQueries, replicaQueries, nil))
+	m.SetReadSelector(dbreader.New(primaryQueries, replicaDB, nil))
 
 	rows, err := m.listGitHubPRRowsByAddress(context.Background(), db.ListGitHubPRRowsByAddressParams{
 		InstallationID: 1,
@@ -77,6 +80,19 @@ func TestListGitHubPRRowsByAddressUsesConfiguredReplica(t *testing.T) {
 	}
 }
 
+func TestChecksWatchSweepUsesConfiguredReplica(t *testing.T) {
+	primaryDB := &queryCountingDB{}
+	replicaDB := &queryCountingDB{}
+	primaryQueries := db.New(primaryDB)
+	m := NewManager(nil, primaryQueries, nil, nil)
+	m.SetReadSelector(dbreader.New(primaryQueries, replicaDB, nil))
+
+	m.sweepChecksWatched(context.Background())
+	if primaryDB.queries != 0 || replicaDB.queries != 1 {
+		t.Fatalf("query calls: primary=%d replica=%d, want primary=0 replica=1", primaryDB.queries, replicaDB.queries)
+	}
+}
+
 // TestManagerDisabledNoOps is the clean-degradation guarantee (acceptance
 // criterion 4): with no App key the manager touches nothing.
 func TestManagerDisabledNoOps(t *testing.T) {
@@ -86,11 +102,33 @@ func TestManagerDisabledNoOps(t *testing.T) {
 	}
 	m.Enqueue(1, "o", "r", 2)
 	m.MaybeEnqueueOnView(1, "o", "r", 2, time.Time{}, false)
+	m.EnqueueIfConsumed(context.Background(), 1, "o", "r", 2)
 	if len(m.queue) != 0 {
 		t.Fatalf("disabled manager enqueued %d items, want 0", len(m.queue))
 	}
 	// Start must be a safe no-op (no workers, no panic).
 	m.Start(context.Background())
+}
+
+type errRow struct{ err error }
+
+func (r errRow) Scan(...any) error { return r.err }
+
+type failingQueryRowDB struct{ queryCountingDB }
+
+func (*failingQueryRowDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	return errRow{err: errors.New("database unavailable")}
+}
+
+// TestEnqueueIfConsumedDropsOnGateError: a failed gate lookup drops the
+// refresh instead of enqueueing it, so a database hiccup cannot release every
+// unconsumed PR onto the GitHub API. The sweeps re-arm consumed PRs later.
+func TestEnqueueIfConsumedDropsOnGateError(t *testing.T) {
+	m := NewManager(enabledClient(t), db.New(&failingQueryRowDB{}), nil, nil)
+	m.EnqueueIfConsumed(context.Background(), 1, "o", "r", 7)
+	if len(m.queue) != 0 {
+		t.Fatalf("gate error enqueued %d items, want 0", len(m.queue))
+	}
 }
 
 // TestEnqueueCoalesces proves the dedup / single-in-flight key (acceptance

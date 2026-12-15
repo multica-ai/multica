@@ -2,9 +2,7 @@ import { act, render } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { workspaceKeys } from "@multica/core/workspace/queries";
-import type { Agent, MemberWithUser } from "@multica/core/types";
-import type { QueryClient } from "@tanstack/react-query";
+import type { AgentSkillSummary } from "@multica/core/types";
 import enEditor from "../../locales/en/editor.json";
 
 const TEST_RESOURCES = {
@@ -23,20 +21,6 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 
-vi.mock("@multica/core/platform", () => ({
-  getCurrentWsId: () => "ws-1",
-}));
-
-const authState = { user: { id: "u1" } as { id: string } | null };
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: { getState: () => authState },
-}));
-
-const chatState = { selectedAgentId: "agent-1" as string | null };
-vi.mock("@multica/core/chat", () => ({
-  useChatStore: { getState: () => chatState },
-}));
-
 import {
   SlashCommandList,
   type SlashCommandListRef,
@@ -48,48 +32,8 @@ import {
   QUICK_ACTION_ITEM_PREFIX,
 } from "./slash-command-suggestion";
 
-function agent(overrides: Partial<Agent>): Agent {
-  return {
-    id: "agent-1",
-    workspace_id: "ws-1",
-    runtime_id: "runtime-1",
-    name: "Agent",
-    description: "",
-    instructions: "",
-    avatar_url: null,
-    runtime_mode: "local",
-    runtime_config: {},
-    custom_args: [],
-    visibility: "workspace",
-    permission_mode: "public_to",
-    invocation_targets: [{ target_type: "workspace", target_id: null }],
-    status: "idle",
-    max_concurrent_tasks: 1,
-    model: "",
-    owner_id: null,
-    skills: [],
-    created_at: "",
-    updated_at: "",
-    archived_at: null,
-    archived_by: null,
-    ...overrides,
-  };
-}
-
-function fakeQc(data: {
-  members?: Array<Pick<MemberWithUser, "user_id" | "name" | "role">>;
-  agents?: Agent[];
-}): QueryClient {
-  const map = new Map<string, unknown>();
-  map.set(JSON.stringify(workspaceKeys.members("ws-1")), data.members ?? []);
-  map.set(JSON.stringify(workspaceKeys.agents("ws-1")), data.agents ?? []);
-  return {
-    getQueryData: (key: readonly unknown[]) => map.get(JSON.stringify(key)),
-  } as unknown as QueryClient;
-}
-
-function items(qc: QueryClient, query = ""): SlashCommandItem[] {
-  const config = createSlashCommandSuggestion(qc);
+function items(skills: AgentSkillSummary[], query = ""): SlashCommandItem[] {
+  const config = createSlashCommandSuggestion(() => skills);
   return config.items!({
     query,
     editor: {} as never,
@@ -98,250 +42,124 @@ function items(qc: QueryClient, query = ""): SlashCommandItem[] {
 }
 
 describe("slash command suggestion items", () => {
-  it("returns all active agent skills when query is empty", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [
-            { id: "s1", name: "deploy", description: "Ship changes" },
-            { id: "s2", name: "review", description: "Review code" },
-          ],
-        }),
-      ],
-    });
+  it("lists the given skills in order when query is empty", () => {
+    const skills = [
+      { id: "s1", name: "deploy", description: "Ship changes" },
+      { id: "s2", name: "review", description: "Review code" },
+    ];
 
-    expect(items(qc).map((i) => i.label)).toEqual(["deploy", "review"]);
+    expect(items(skills)).toEqual([
+      { id: "s1", label: "deploy", description: "Ship changes" },
+      { id: "s2", label: "review", description: "Review code" },
+    ]);
+  });
+
+  it("reads the skills again on every query", () => {
+    let skills: AgentSkillSummary[] = [{ id: "s1", name: "deploy", description: "" }];
+    const config = createSlashCommandSuggestion(() => skills);
+    const run = () =>
+      (config.items!({
+        query: "",
+        editor: {} as never,
+        signal: new AbortController().signal,
+      }) as SlashCommandItem[]).map((i) => i.id);
+
+    expect(run()).toEqual(["s1"]);
+    skills = [{ id: "s2", name: "review", description: "" }];
+    expect(run()).toEqual(["s2"]);
   });
 
   it("filters skills by name case-insensitively", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [
-            { id: "s1", name: "Deploy", description: "" },
-            { id: "s2", name: "Review", description: "" },
-          ],
-        }),
-      ],
-    });
+    const skills = [
+      { id: "s1", name: "Deploy", description: "" },
+      { id: "s2", name: "Review", description: "" },
+    ];
 
-    expect(items(qc, "dep").map((i) => i.id)).toEqual(["s1"]);
+    expect(items(skills, "dep").map((i) => i.id)).toEqual(["s1"]);
   });
 
   it("filters skills by description", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [
-            { id: "s1", name: "deploy", description: "Ship changes" },
-            { id: "s2", name: "review", description: "Read a pull request" },
-          ],
-        }),
-      ],
-    });
+    const skills = [
+      { id: "s1", name: "deploy", description: "Ship changes" },
+      { id: "s2", name: "review", description: "Read a pull request" },
+    ];
 
-    expect(items(qc, "pull").map((i) => i.id)).toEqual(["s2"]);
+    expect(items(skills, "pull").map((i) => i.id)).toEqual(["s2"]);
   });
 
   it("ranks name prefix matches above description-only matches", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [
-            { id: "s1", name: "grilling", description: "Grill the user about a plan" },
-            { id: "s2", name: "prototype", description: "Build a throwaway prototype" },
-            { id: "s3", name: "wayfinder", description: "Plan a huge chunk of work" },
-          ],
-        }),
-      ],
-    });
+    const skills = [
+      { id: "s1", name: "grilling", description: "Grill the user about a plan" },
+      { id: "s2", name: "prototype", description: "Build a throwaway prototype" },
+      { id: "s3", name: "wayfinder", description: "Plan a huge chunk of work" },
+    ];
 
-    expect(items(qc, "wa").map((i) => i.id)).toEqual(["s3", "s2"]);
+    expect(items(skills, "wa").map((i) => i.id)).toEqual(["s3", "s2"]);
   });
 
   it("ranks an exact name match ahead of a longer prefix match", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [
-            { id: "s1", name: "reviewer", description: "" },
-            { id: "s2", name: "review", description: "" },
-          ],
-        }),
-      ],
-    });
+    const skills = [
+      { id: "s1", name: "reviewer", description: "" },
+      { id: "s2", name: "review", description: "" },
+    ];
 
-    expect(items(qc, "review").map((i) => i.id)).toEqual(["s2", "s1"]);
+    expect(items(skills, "review").map((i) => i.id)).toEqual(["s2", "s1"]);
   });
 
   it("ranks a name prefix above a mid-name match", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [
-            { id: "s1", name: "pr-review", description: "" },
-            { id: "s2", name: "review", description: "" },
-          ],
-        }),
-      ],
-    });
+    const skills = [
+      { id: "s1", name: "pr-review", description: "" },
+      { id: "s2", name: "review", description: "" },
+    ];
 
-    expect(items(qc, "rev").map((i) => i.id)).toEqual(["s2", "s1"]);
+    expect(items(skills, "rev").map((i) => i.id)).toEqual(["s2", "s1"]);
   });
 
   it("keeps the configured skill order within a match tier", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [
-            { id: "s1", name: "deploy-web", description: "" },
-            { id: "s2", name: "deploy-api", description: "" },
-          ],
-        }),
-      ],
-    });
+    const skills = [
+      { id: "s1", name: "deploy-web", description: "" },
+      { id: "s2", name: "deploy-api", description: "" },
+    ];
 
-    expect(items(qc, "deploy").map((i) => i.id)).toEqual(["s1", "s2"]);
+    expect(items(skills, "deploy").map((i) => i.id)).toEqual(["s1", "s2"]);
   });
 
   it("keeps a name match inside the 20-item cap when description hits fill it", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [
-            ...Array.from({ length: 25 }, (_, i) => ({
-              id: `d${i}`,
-              name: `skill-${i}`,
-              description: "Build a throwaway prototype",
-            })),
-            { id: "s-named", name: "wayfinder", description: "" },
-          ],
-        }),
-      ],
-    });
+    const skills = [
+      ...Array.from({ length: 25 }, (_, i) => ({
+        id: `d${i}`,
+        name: `skill-${i}`,
+        description: "Build a throwaway prototype",
+      })),
+      { id: "s-named", name: "wayfinder", description: "" },
+    ];
 
-    const result = items(qc, "wa");
+    const result = items(skills, "wa");
     expect(result).toHaveLength(20);
     expect(result[0]?.id).toBe("s-named");
   });
 
   it("tolerates skills with missing descriptions from cached API data", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [
-            { id: "s1", name: "deploy" } as Agent["skills"][number],
-          ],
-        }),
-      ],
-    });
+    const skills = [{ id: "s1", name: "deploy" } as AgentSkillSummary];
 
-    expect(() => items(qc, "dep")).not.toThrow();
-    expect(items(qc, "dep")).toEqual([
+    expect(() => items(skills, "dep")).not.toThrow();
+    expect(items(skills, "dep")).toEqual([
       { id: "s1", label: "deploy", description: "" },
     ]);
   });
 
-  it("returns empty when the active agent has no skills", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [agent({ id: "agent-1", skills: [] })],
-    });
-
-    expect(items(qc)).toEqual([]);
+  it("returns empty when given no skills", () => {
+    expect(items([])).toEqual([]);
   });
 
   it("caps results at 20", () => {
-    chatState.selectedAgentId = "agent-1";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: Array.from({ length: 25 }, (_, i) => ({
-            id: `s${i}`,
-            name: `skill-${i}`,
-            description: "",
-          })),
-        }),
-      ],
-    });
+    const skills = Array.from({ length: 25 }, (_, i) => ({
+      id: `s${i}`,
+      name: `skill-${i}`,
+      description: "",
+    }));
 
-    expect(items(qc)).toHaveLength(20);
-  });
-
-  it("falls back to the first available agent when selectedAgentId is stale", () => {
-    chatState.selectedAgentId = "missing";
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [
-        agent({
-          id: "agent-1",
-          skills: [{ id: "s1", name: "deploy", description: "" }],
-        }),
-      ],
-    });
-
-    expect(items(qc).map((i) => i.id)).toEqual(["s1"]);
-  });
-
-  it("returns empty when no agents exist", () => {
-    const qc = fakeQc({
-      members: [{ user_id: "u1", name: "Alice", role: "member" }],
-      agents: [],
-    });
-
-    expect(items(qc)).toEqual([]);
-  });
-
-  it("excludes skills from private agents the user cannot access", () => {
-    chatState.selectedAgentId = "private-agent";
-    const qc = fakeQc({
-      members: [
-        { user_id: "u1", name: "Alice", role: "member" },
-        { user_id: "u2", name: "Bob", role: "member" },
-      ],
-      agents: [
-        agent({
-          id: "private-agent",
-          visibility: "private",
-          permission_mode: "private",
-          invocation_targets: [],
-          owner_id: "u2",
-          skills: [{ id: "private-skill", name: "secret", description: "" }],
-        }),
-      ],
-    });
-
-    expect(items(qc)).toEqual([]);
+    expect(items(skills)).toHaveLength(20);
   });
 });
 
@@ -551,8 +369,61 @@ describe("SlashCommandList empty states", () => {
 });
 
 describe("buildBuiltinCommandItems", () => {
-  it("returns the full built-in command set for an empty query", () => {
-    expect(buildBuiltinCommandItems("")).toEqual(BUILTIN_COMMANDS);
+  it("returns only quick actions and /note for an empty query with many skills", () => {
+    const skills = Array.from({ length: 18 }, (_, index) => ({
+      id: `skill-${index}`,
+      name: `skill-${index}`,
+      description: "",
+    }));
+    const actions = [{ id: "qa-1", name: "Request changes", description: "Review this" }];
+
+    expect(buildBuiltinCommandItems("", actions, skills)).toEqual([
+      { id: "quick-action:qa-1", label: "Request changes", description: "Review this" },
+      BUILTIN_COMMANDS[0],
+    ]);
+  });
+
+  it("merges matching quick actions, skills, and /note for a nonempty query", () => {
+    expect(buildBuiltinCommandItems(
+      "no",
+      [
+        { id: "qa-1", name: "notify", description: "Notify the team" },
+        { id: "qa-2", name: "review", description: "Review this" },
+      ],
+      [{ id: "skill-1", name: "note-deploy", description: "Ship changes" }],
+    )).toEqual([
+      { id: "quick-action:qa-1", label: "notify", description: "Notify the team" },
+      { id: "skill:skill-1", label: "note-deploy", description: "Ship changes" },
+      BUILTIN_COMMANDS[0],
+    ]);
+  });
+
+  it("ranks Issue skills by name and description within the shared item cap", () => {
+    const skills = [
+      ...Array.from({ length: 25 }, (_, index) => ({
+        id: `description-${index}`,
+        name: `skill-${index}`,
+        description: "Build a throwaway prototype",
+      })),
+      { id: "named", name: "wayfinder", description: "" },
+    ];
+    const result = buildBuiltinCommandItems("wa", [], skills);
+
+    expect(result).toHaveLength(20);
+    expect(result[0]?.id).toBe("skill:named");
+    expect(result.every((item) => item.id.startsWith("skill:"))).toBe(true);
+  });
+
+  it.each(["n", "no"])("reserves /note for query %j with 25 matching skills", (query) => {
+    const skills = Array.from({ length: 25 }, (_, index) => ({
+      id: `skill-${index}`,
+      name: `skill-${index}`,
+      description: "note",
+    }));
+
+    const result = buildBuiltinCommandItems(query, [], skills);
+    expect(result).toHaveLength(20);
+    expect(result.at(-1)?.id).toBe("note");
   });
 
   it("includes /note while the query is a prefix of the label", () => {
@@ -567,8 +438,9 @@ describe("buildBuiltinCommandItems", () => {
     expect(buildBuiltinCommandItems("ote")).toEqual([]);
   });
 
-  it("returns nothing for a query that matches no command", () => {
-    expect(buildBuiltinCommandItems("deploy")).toEqual([]);
+  it("returns nothing for a query that matches no command or skill", () => {
+    const skills = [{ id: "skill-1", name: "code-review", description: "Review code" }];
+    expect(buildBuiltinCommandItems("zzz", [], skills)).toEqual([]);
   });
 });
 
@@ -593,121 +465,85 @@ describe("SlashCommandList built-in command rendering", () => {
 });
 
 
-// Async quick-action rendering in the `/` menu (MUL-5465, review finding #4).
-//
-// The render request resolves after an arbitrary delay, during which the user
-// keeps typing. Three behaviours have to hold, and each one was a real bug at
-// some point in this PR:
-//   - a rejection must not destroy what the user typed
-//   - a success must replace the ORIGINAL command, not wherever the caret is
-//   - a command edited mid-flight must be left alone, not overwritten
-describe("builtin `/` menu — async quick action rendering", () => {
-  // Minimal editor stand-in: enough ProseMirror surface for the command to
-  // read the range text and issue its chain.
-  function fakeEditor(text: string) {
-    const calls: { from: number; to: number; content: string; contentType?: string }[] = [];
-    let docText = text;
+describe("builtin `/` menu — cached quick action content", () => {
+  const range = { from: 0, to: 7 };
+  const item = { id: `${QUICK_ACTION_ITEM_PREFIX}qa-1`, label: "review" };
+
+  function fakeEditor() {
     const chain = {
-      focus: () => chain,
-      insertContentAt: (
-        range: { from: number; to: number },
-        content: string,
-        opts?: { contentType?: string },
-      ) => {
-        calls.push({ from: range.from, to: range.to, content, contentType: opts?.contentType });
-        return chain;
-      },
-      insertContent: (content: string) => {
-        calls.push({ from: -1, to: -1, content });
-        return chain;
-      },
-      deleteRange: () => chain,
-      run: () => true,
+      focus: vi.fn(() => chain),
+      command: vi.fn(() => chain),
+      insertContentAt: vi.fn(() => chain),
+      run: vi.fn(() => true),
     };
     return {
-      calls,
-      setText: (next: string) => {
-        docText = next;
-      },
+      chain,
       editor: {
         chain: () => chain,
-        state: {
-          doc: {
-            get content() {
-              return { size: docText.length + 1 };
-            },
-            textBetween: (from: number, to: number) => docText.slice(from, to),
-          },
-        },
         view: { state: { selection: { $to: { nodeAfter: null } } } },
       },
     };
   }
 
-  const range = { from: 0, to: 7 };
-  const item = { id: `${QUICK_ACTION_ITEM_PREFIX}qa-1`, label: "review" };
-
-  it("leaves the typed command intact and reports the failure when render rejects", async () => {
-    const { editor, calls } = fakeEditor("/review");
-    const onRenderError = vi.fn();
-    const suggestion = createBuiltinCommandSuggestion({
-      renderQuickAction: () => Promise.reject(new Error("boom")),
-      onRenderError,
-    });
+  it("replaces the command range synchronously and parses mention markdown", () => {
+    const selection = window.getSelection()!;
+    const collapse = vi.spyOn(selection, "collapseToEnd").mockImplementation(() => {});
+    const { editor, chain } = fakeEditor();
+    const content = "[@Reviewer](mention://agent/agent-id)\n\nReview this";
+    const getQuickActionContent = vi.fn(() => content);
+    const suggestion = createBuiltinCommandSuggestion({ getQuickActionContent });
 
     suggestion.command!({ editor, range, props: item } as never);
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
 
-    expect(calls).toHaveLength(0);
-    expect(onRenderError).toHaveBeenCalledTimes(1);
+    expect(getQuickActionContent).toHaveBeenCalledWith("qa-1");
+    expect(chain.insertContentAt).toHaveBeenCalledWith(range, content, { contentType: "markdown" });
+    expect(chain.run).toHaveBeenCalledOnce();
+    collapse.mockRestore();
   });
 
-  it("replaces the original range once a delayed render resolves", async () => {
-    const { editor, calls } = fakeEditor("/review");
-    let resolve!: (v: string) => void;
-    const suggestion = createBuiltinCommandSuggestion({
-      renderQuickAction: () => new Promise<string>((r) => { resolve = r; }),
-    });
+  it("leaves the command untouched when content is unavailable", () => {
+    const { editor, chain } = fakeEditor();
+    const suggestion = createBuiltinCommandSuggestion({ getQuickActionContent: () => "" });
 
     suggestion.command!({ editor, range, props: item } as never);
-    expect(calls).toHaveLength(0); // nothing destroyed while in flight
 
-    await act(async () => {
-      resolve("rendered body");
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    expect(chain.insertContentAt).not.toHaveBeenCalled();
+  });
 
-    // contentType must be "markdown": inserted as a plain string, the
-    // server-rendered `[@Name](mention://…)` lands as literal text and
-    // serialises back out with escaped brackets, so the mention never becomes
-    // a node and renders as raw markup in the thread.
-    expect(calls).toEqual([
-      { from: 0, to: 7, content: "rendered body", contentType: "markdown" },
+  it("inserts a skill through the shared slashCommand node shape", () => {
+    const selection = window.getSelection()!;
+    const collapse = vi.spyOn(selection, "collapseToEnd").mockImplementation(() => {});
+    const { editor, chain } = fakeEditor();
+    const suggestion = createBuiltinCommandSuggestion();
+
+    suggestion.command!({
+      editor,
+      range,
+      props: { id: "skill:skill-1", label: "deploy" },
+    } as never);
+
+    expect(chain.insertContentAt).toHaveBeenCalledWith(range, [
+      {
+        type: "slashCommand",
+        attrs: { id: "skill-1", label: "deploy", mentionSuggestionChar: "/" },
+      },
+      { type: "text", text: " " },
     ]);
+    expect(chain.run).toHaveBeenCalledOnce();
+    collapse.mockRestore();
   });
 
-  it("abandons the insert when the command was edited while the request was open", async () => {
-    const { editor, calls, setText } = fakeEditor("/review");
-    let resolve!: (v: string) => void;
-    const suggestion = createBuiltinCommandSuggestion({
-      renderQuickAction: () => new Promise<string>((r) => { resolve = r; }),
-    });
+  it("keeps /note as plain text", () => {
+    const selection = window.getSelection()!;
+    const collapse = vi.spyOn(selection, "collapseToEnd").mockImplementation(() => {});
+    const { editor, chain } = fakeEditor();
+    const suggestion = createBuiltinCommandSuggestion();
 
-    suggestion.command!({ editor, range, props: item } as never);
-    // The user rewrites the command; a prefix-only check would still see a
-    // leading "/" here and clobber it.
-    setText("/fixnow");
+    suggestion.command!({ editor, range, props: { id: "note", label: "note" } } as never);
 
-    await act(async () => {
-      resolve("rendered body");
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(calls).toHaveLength(0);
+    expect(chain.insertContentAt).toHaveBeenCalledWith(range, [
+      { type: "text", text: "/note " },
+    ]);
+    collapse.mockRestore();
   });
 });

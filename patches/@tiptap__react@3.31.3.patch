@@ -1,0 +1,32 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 598784fa2f5e8cdef8281c781a9b89177649be63..dfd97a1d14a0afd312285723d25fe6f450990a17 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -926,7 +926,10 @@ var ReactNodeView = class extends _tiptap_core.NodeView {
+ 		const nodeViewContentRef = (element) => {
+ 			if (element && this.contentDOMElement && element.firstChild !== this.contentDOMElement) {
+ 				if (element.hasAttribute("data-node-view-wrapper")) element.removeAttribute("data-node-view-wrapper");
+-				const restoreSelection = captureDOMSelection(this.contentDOMElement);
++				// Only a focused editor keeps its selection in the DOM; an unfocused one
++				// puts it back from its state on focus. Reading the selection lays the
++				// document out, which every node view mounting with a document repeated.
++				const restoreSelection = this.view.hasFocus() ? captureDOMSelection(this.contentDOMElement) : null;
+ 				element.appendChild(this.contentDOMElement);
+ 				restoreSelection === null || restoreSelection === void 0 || restoreSelection();
+ 			}
+diff --git a/dist/index.js b/dist/index.js
+index b6ab232ec8c3307a0c0cc2d0e7e77cb5eae63555..01cfefebc5146dc4e4eddfe96205d6292e6bee52 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -902,7 +902,10 @@ var ReactNodeView = class extends NodeView {
+ 		const nodeViewContentRef = (element) => {
+ 			if (element && this.contentDOMElement && element.firstChild !== this.contentDOMElement) {
+ 				if (element.hasAttribute("data-node-view-wrapper")) element.removeAttribute("data-node-view-wrapper");
+-				const restoreSelection = captureDOMSelection(this.contentDOMElement);
++				// Only a focused editor keeps its selection in the DOM; an unfocused one
++				// puts it back from its state on focus. Reading the selection lays the
++				// document out, which every node view mounting with a document repeated.
++				const restoreSelection = this.view.hasFocus() ? captureDOMSelection(this.contentDOMElement) : null;
+ 				element.appendChild(this.contentDOMElement);
+ 				restoreSelection === null || restoreSelection === void 0 || restoreSelection();
+ 			}

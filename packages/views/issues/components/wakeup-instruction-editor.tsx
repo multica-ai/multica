@@ -2,12 +2,13 @@
 
 import { useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Pencil } from "lucide-react";
+import { Pencil } from "@multica/ui/icons";
 import {
   issueWakeupsOptions,
   useEditWakeupInstruction,
 } from "@multica/core/issues/wakeups";
 import type { IssueWakeup } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import {
@@ -48,8 +49,8 @@ export function WakeupInstructionEditor({
       render={
         <Button
           variant="ghost"
-          size={triggerStyle === "icon" ? "icon" : "sm"}
-          className={triggerStyle === "icon" ? "size-11 text-muted-foreground" : undefined}
+          size={triggerStyle === "icon" ? "icon-xs" : "sm"}
+          className={triggerStyle === "icon" ? "text-muted-foreground" : undefined}
           disabled={disabled}
           aria-label={label}
         />
@@ -190,7 +191,7 @@ function InstructionForm({
           setError("");
         }}
         onKeyDown={(event) => {
-          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !isImeComposing(event)) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }

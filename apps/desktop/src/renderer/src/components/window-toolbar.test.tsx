@@ -19,9 +19,8 @@ const historyState = vi.hoisted(() => ({
   goToHistoryIndex: vi.fn(),
 }));
 
-const sidebarState = vi.hoisted(() => ({
-  state: "expanded" as "expanded" | "collapsed",
-  isCompact: false,
+const shellState = vi.hoisted(() => ({
+  current: { toggleNav: () => {} } as { toggleNav: () => void } | null,
 }));
 
 vi.mock("@/hooks/use-tab-history", () => ({
@@ -34,10 +33,10 @@ vi.mock("@multica/views/layout", () => ({
     title: fallbackTitle ?? `Title ${url}`,
   }),
   ResourceLeadingVisual: () => <span aria-hidden />,
+  useAppShell: () => shellState.current,
 }));
 
 vi.mock("@multica/ui/components/ui/sidebar", () => ({
-  useSidebar: () => sidebarState,
   SidebarTrigger: (props: ComponentProps<"button">) => (
     <button type="button" aria-label="Toggle sidebar" {...props} />
   ),
@@ -71,14 +70,14 @@ beforeEach(() => {
   historyState.goBack.mockReset();
   historyState.goForward.mockReset();
   historyState.goToHistoryIndex.mockReset();
-  sidebarState.state = "expanded";
-  sidebarState.isCompact = false;
+  shellState.current = { toggleNav: vi.fn() };
   vi.useFakeTimers();
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
 });
 
 describe("historyIndicesForMenu", () => {
@@ -97,28 +96,34 @@ describe("historyIndicesForMenu", () => {
 });
 
 describe("WindowToolbar history controls", () => {
-  it("left-aligns the controls past the traffic lights across the expanded sidebar", () => {
+  it("left-aligns the controls past the traffic lights at a fixed width", () => {
     render(<WindowToolbar />, { wrapper: I18nWrapper });
 
     const toolbar = document.querySelector('[data-slot="window-toolbar"]');
+    expect(WINDOW_TOOLBAR_CLEARANCE).toBe(200);
     expect(toolbar).not.toHaveClass("justify-end");
-    expect(toolbar).toHaveStyle({
-      paddingLeft: "88px",
-      width:
-        "max(var(--sidebar-live-width, var(--sidebar-width)), 200px)",
-    });
-    expect(toolbar).toHaveAttribute("data-sidebar-resize-consumer");
-    expect(toolbar).not.toHaveClass("transition-[width]");
+    expect(toolbar).toHaveStyle({ paddingLeft: "88px", width: "200px" });
   });
 
-  it("keeps the controls clear of the traffic lights after toggling the sidebar", () => {
-    const { rerender } = render(<WindowToolbar />, { wrapper: I18nWrapper });
-    sidebarState.state = "collapsed";
-    rerender(<WindowToolbar />);
+  it("keeps the controls clear of the traffic lights after toggling the panel", () => {
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
 
     const toolbar = document.querySelector('[data-slot="window-toolbar"]');
-    expect(WINDOW_TOOLBAR_CLEARANCE).toBe(200);
     expect(toolbar).toHaveStyle({ paddingLeft: "88px", width: "200px" });
+  });
+
+  // Inside the shell the toggle routes through toggleNav, which collapses the
+  // space panel or, in Inbox, Chat and Settings, the page's own list column.
+  it("routes the panel toggle through the shell", () => {
+    const toggleNav = vi.fn();
+    shellState.current = { toggleNav };
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+
+    const toggle = screen.getByRole("button", { name: "Toggle sidebar" });
+    expect(toggle).toBeEnabled();
+    fireEvent.click(toggle);
+    expect(toggleNav).toHaveBeenCalledOnce();
   });
 
   it("orders Back, Forward, then the sidebar toggle with no separate History button", () => {
@@ -195,5 +200,50 @@ describe("WindowToolbar history controls", () => {
     act(() => vi.runOnlyPendingTimers());
 
     expect(forward).toHaveFocus();
+  });
+
+  it("collapses the 88px traffic-light clearance when macOS enters fullscreen and restores it on exit", () => {
+    let onFullScreen: ((fullScreen: boolean) => void) | null = null;
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        appInfo: { version: "0.14.1", os: "macos" },
+        isFullScreen: () => false,
+        onFullScreenChanged: (cb: (fullScreen: boolean) => void) => {
+          onFullScreen = cb;
+          return () => {
+            onFullScreen = null;
+          };
+        },
+      },
+    });
+
+    render(<WindowToolbar />, { wrapper: I18nWrapper });
+    const toolbar = document.querySelector('[data-slot="window-toolbar"]');
+    expect(toolbar).toHaveStyle({ paddingLeft: "88px", width: "200px" });
+
+    act(() => onFullScreen?.(true));
+    expect(toolbar).toHaveStyle({ paddingLeft: "12px", width: "124px" });
+
+    act(() => onFullScreen?.(false));
+    expect(toolbar).toHaveStyle({ paddingLeft: "88px", width: "200px" });
+  });
+
+  it("omits macOS traffic-light clearance on Windows and Linux", () => {
+    for (const os of ["windows", "linux"] as const) {
+      Object.defineProperty(window, "desktopAPI", {
+        configurable: true,
+        value: {
+          appInfo: { version: "0.14.1", os },
+          isFullScreen: () => false,
+          onFullScreenChanged: () => () => {},
+        },
+      });
+
+      const { unmount } = render(<WindowToolbar />, { wrapper: I18nWrapper });
+      const toolbar = document.querySelector('[data-slot="window-toolbar"]');
+      expect(toolbar).toHaveStyle({ paddingLeft: "12px", width: "124px" });
+      unmount();
+    }
   });
 });

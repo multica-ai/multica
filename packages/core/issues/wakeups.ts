@@ -1,4 +1,5 @@
 import {
+  infiniteQueryOptions,
   queryOptions,
   useMutation,
   useQueryClient,
@@ -12,7 +13,10 @@ export function workspaceWakeupSummariesOptions(workspaceId: string) {
     queryKey: ["issue-wakeup-summaries", workspaceId],
     queryFn: () => api.listIssueWakeupSummaries(),
     enabled: !!workspaceId,
-    staleTime: 10_000,
+    // Matches the issue surface's fallback poll. Every card and sidebar row
+    // observes this key; with a shorter staleTime, each row a virtualized
+    // list mounts while scrolling would refetch it.
+    staleTime: 60_000,
   });
 }
 
@@ -21,7 +25,10 @@ export function issueWakeupsOptions(workspaceId: string, issueId: string) {
     queryKey: ["issue-wakeups", workspaceId, issueId],
     queryFn: () => api.listIssueWakeups(issueId),
     enabled: !!workspaceId && !!issueId,
-    refetchInterval: 10_000,
+    // Realtime refreshes this on wakeup activity and when the issue's runs
+    // end; the slow poll only catches fields that change without either
+    // (e.g. a condition rule's last_error).
+    refetchInterval: 60_000,
   });
 }
 
@@ -30,7 +37,9 @@ export function issueSystemWakeupsOptions(workspaceId: string, issueId: string) 
     queryKey: ["issue-system-wakeups", workspaceId, issueId],
     queryFn: () => api.listIssueSystemWakeups(issueId),
     enabled: !!workspaceId && !!issueId,
-    refetchInterval: 10_000,
+    // Refreshed by realtime like issueWakeupsOptions, and when a sub-issue
+    // changes the counts this rule waits on.
+    refetchInterval: 60_000,
   });
 }
 
@@ -51,6 +60,8 @@ export function useUpdateIssueSystemWakeup(workspaceId: string, issueId: string)
       Promise.all([
         client.invalidateQueries({ queryKey: issueSystemWakeupsOptions(workspaceId, issueId).queryKey }),
         client.invalidateQueries({ queryKey: ["workspace-wakeups", workspaceId] }),
+        // The workspace default counts the issues that set their own rule.
+        client.invalidateQueries({ queryKey: workspaceSystemWakeupsOptions(workspaceId).queryKey }),
       ]),
   });
 }
@@ -172,6 +183,24 @@ export function workspaceWakeupsOptions(
   return queryOptions({
     queryKey: ["workspace-wakeups", workspaceId, filters],
     queryFn: () => api.listWorkspaceWakeups(filters),
+    enabled: !!workspaceId,
+    refetchInterval: 10_000,
+  });
+}
+
+/** The workspace list, one `limit`-sized page per "Load more". */
+export function workspaceWakeupsInfiniteOptions(
+  workspaceId: string,
+  filters: Omit<WorkspaceWakeupFilters, "offset">,
+) {
+  return infiniteQueryOptions({
+    queryKey: ["workspace-wakeups", workspaceId, "pages", filters],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.listWorkspaceWakeups({ ...filters, offset: pageParam }),
+    getNextPageParam: (lastPage, pages) => {
+      const loaded = pages.reduce((sum, page) => sum + page.items.length, 0);
+      return lastPage.items.length > 0 && loaded < lastPage.total ? loaded : undefined;
+    },
     enabled: !!workspaceId,
     refetchInterval: 10_000,
   });

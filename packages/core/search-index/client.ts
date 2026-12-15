@@ -1,4 +1,4 @@
-import { ApiError } from "../api/client";
+import { ApiError, errorCode } from "../api/client";
 import type {
   SearchIndexChanges,
   SearchIndexManifest,
@@ -167,8 +167,8 @@ export class LocalSearchIndexClient {
         if (result === null) this.serving = false;
         resolve(result);
       });
-      const { q, limit, offset, include_closed } = params;
-      channel.post({ type: "search", id, kind, params: { q, limit, offset, include_closed } });
+      const { q, limit, offset, include_closed, include_archived } = params;
+      channel.post({ type: "search", id, kind, params: { q, limit, offset, include_closed, include_archived } });
     });
   }
 
@@ -249,6 +249,7 @@ export class LocalSearchIndexClient {
         id: message.id,
         ok: false,
         status: err instanceof ApiError ? err.status : undefined,
+        code: errorCode(err),
         message: err instanceof Error ? err.message : String(err),
       });
     }

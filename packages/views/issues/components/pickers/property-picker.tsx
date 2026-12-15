@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from "react";
-import { Check } from "lucide-react";
+import { Check } from "@multica/ui/icons";
 import {
   Popover,
   PopoverTrigger,
@@ -49,6 +49,8 @@ export function PropertyPicker({
   side = "bottom",
   searchable = false,
   searchPlaceholder,
+  searchInputMode,
+  listMaxHeight,
   onSearchChange,
   header,
   tooltip,
@@ -66,6 +68,8 @@ export function PropertyPicker({
   side?: React.ComponentProps<typeof PopoverContent>["side"];
   searchable?: boolean;
   searchPlaceholder?: string | undefined;
+  searchInputMode?: React.ComponentProps<"input">["inputMode"];
+  listMaxHeight?: string;
   onSearchChange?: (query: string) => void;
   /** Custom sticky header rendered above the scrollable list. Use for
    *  filter toggles, search inputs, or any UI that must stay visible while
@@ -85,102 +89,11 @@ export function PropertyPicker({
    */
   footer?: React.ReactNode;
 }) {
-  const { t } = useT("issues");
-  const placeholder = searchPlaceholder ?? t(($) => $.filters.placeholder);
-  const filterAria = t(($) => $.pickers.filter_options_aria);
-  const [query, setQuery] = useState("");
-  const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [tooltipHover, setTooltipHover] = useState(false);
-  const listRef = useRef<HTMLDivElement>(null);
   // Show the tooltip only while the trigger is hovered AND the popover is
   // closed — avoids the awkward state where the tooltip floats next to (or
   // on top of) the popover that just opened on click.
   const tooltipOpen = !!tooltip && tooltipHover && !open;
-
-  const getItems = useCallback(() => {
-    if (!listRef.current) return [];
-    return Array.from(
-      listRef.current.querySelectorAll<HTMLButtonElement>(ITEM_SELECTOR),
-    );
-  }, []);
-
-  // Typing re-highlights the first *real* match. The index can't be computed
-  // in the input's onChange handler — the filtered list hasn't rendered yet —
-  // so the keystroke raises a flag and this effect resolves it against the
-  // fresh DOM. Guarding on the flag keeps arrow keys free to walk back onto
-  // the empty row: only a keystroke moves the highlight off it.
-  const pendingSearchHighlight = useRef(false);
-  useEffect(() => {
-    if (!pendingSearchHighlight.current) return;
-    pendingSearchHighlight.current = false;
-    const items = getItems();
-    // -1 when the query matches nothing (only the empty row is left), which
-    // leaves Enter inert instead of clearing the field.
-    setHighlightedIndex(items.findIndex((item) => !isEmptyItem(item)));
-  }, [children, getItems]);
-
-  // Apply/remove highlight class via DOM when index changes
-  useEffect(() => {
-    const items = getItems();
-    for (const item of items) {
-      item.classList.remove(HIGHLIGHT_CLASS);
-    }
-    if (highlightedIndex >= 0 && highlightedIndex < items.length) {
-      items[highlightedIndex]?.classList.add(HIGHLIGHT_CLASS);
-    }
-  }, [highlightedIndex, getItems, children]); // re-run when children change (filtered list updates)
-
-  // Reset the search state on the open -> closed transition rather than inside
-  // an open-change handler. Every picker closes itself after a selection by
-  // calling its own `setOpen(false)`, which flips this `open` prop directly and
-  // never routes through the popover's `onOpenChange` — so a handler-only reset
-  // left the stale query (and the filtered list) in place on the next open.
-  const wasOpen = useRef(open);
-  useEffect(() => {
-    if (wasOpen.current && !open) {
-      setQuery("");
-      setHighlightedIndex(-1);
-      onSearchChange?.("");
-    }
-    wasOpen.current = open;
-  }, [open, onSearchChange]);
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      // IME is composing — Enter/Arrow belong to the IME (Enter commits
-      // composition; Arrow rotates candidates). Don't hijack them.
-      if (isImeComposing(e)) return;
-      const items = getItems();
-      if (items.length === 0) return;
-
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setHighlightedIndex((prev) => {
-          const next = prev < items.length - 1 ? prev + 1 : 0;
-          items[next]?.scrollIntoView({ block: "nearest" });
-          return next;
-        });
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setHighlightedIndex((prev) => {
-          const next = prev > 0 ? prev - 1 : items.length - 1;
-          items[next]?.scrollIntoView({ block: "nearest" });
-          return next;
-        });
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        if (highlightedIndex >= 0 && highlightedIndex < items.length) {
-          items[highlightedIndex]?.click();
-        } else if (items.length === 1 && !isEmptyItem(items[0])) {
-          // Auto-select when only one result. The empty row is excluded: a
-          // query with no matches leaves it as the sole item, and Enter there
-          // would clear the field the user was trying to search in.
-          items[0]?.click();
-        }
-      }
-    },
-    [getItems, highlightedIndex],
-  );
 
   const popoverTrigger = (
     <PopoverTrigger
@@ -203,28 +116,163 @@ export function PropertyPicker({
         popoverTrigger
       )}
       <PopoverContent align={align} side={side} className={`${width} gap-0 p-0`}>
-        {searchable && (
-          <div className="px-2 py-1.5 border-b">
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                pendingSearchHighlight.current = true;
-                onSearchChange?.(e.target.value);
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder={placeholder}
-              aria-label={filterAria}
-              className="w-full bg-transparent text-body placeholder:text-muted-foreground outline-none"
-            />
-          </div>
-        )}
-        {header && <div className="border-b">{header}</div>}
-        <div ref={listRef} className="p-1 max-h-72 overflow-y-auto">{children}</div>
-        {footer && <div className="border-t p-1">{footer}</div>}
+        <PickerPanel
+          open={open}
+          searchable={searchable}
+          searchPlaceholder={searchPlaceholder}
+          searchInputMode={searchInputMode}
+          listMaxHeight={listMaxHeight}
+          onSearchChange={onSearchChange}
+          header={header}
+          footer={footer}
+        >
+          {children}
+        </PickerPanel>
       </PopoverContent>
     </Popover>
+  );
+}
+
+// PickerPanel — a picker's search box and keyboard-navigable list, without
+// the popover. PropertyPicker wraps it; menus host it in a submenu.
+
+export function PickerPanel({
+  open = true,
+  searchable = false,
+  searchPlaceholder,
+  searchInputMode,
+  listMaxHeight,
+  onSearchChange,
+  autoFocusSearch = false,
+  header,
+  children,
+  footer,
+}: {
+  /** The surrounding surface's open state; closing it resets the search. */
+  open?: boolean;
+  searchable?: boolean;
+  searchPlaceholder?: string | undefined;
+  searchInputMode?: React.ComponentProps<"input">["inputMode"];
+  listMaxHeight?: string;
+  onSearchChange?: (query: string) => void;
+  /** Focus the search box on mount. A popover moves focus in by itself; a
+   *  submenu does not. */
+  autoFocusSearch?: boolean;
+  header?: React.ReactNode;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}) {
+  const { t } = useT("issues");
+  const placeholder = searchPlaceholder ?? t(($) => $.filters.placeholder);
+  const filterAria = t(($) => $.pickers.filter_options_aria);
+  const [query, setQuery] = useState("");
+  // The highlighted row itself, not its position: rows that load late (the
+  // assignee picker's Recent group) can insert above it, and Enter must still
+  // commit the row the user sees highlighted.
+  const [highlighted, setHighlighted] = useState<HTMLButtonElement | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const getItems = useCallback(() => {
+    if (!listRef.current) return [];
+    return Array.from(
+      listRef.current.querySelectorAll<HTMLButtonElement>(ITEM_SELECTOR),
+    );
+  }, []);
+
+  // Typing re-highlights the first *real* match. The row can't be resolved
+  // in the input's onChange handler — the filtered list hasn't rendered yet —
+  // so the keystroke raises a flag and this effect resolves it against the
+  // fresh DOM. Guarding on the flag keeps arrow keys free to walk back onto
+  // the empty row: only a keystroke moves the highlight off it.
+  const pendingSearchHighlight = useRef(false);
+  useEffect(() => {
+    if (!pendingSearchHighlight.current) return;
+    pendingSearchHighlight.current = false;
+    // None when the query matches nothing (only the empty row is left), which
+    // leaves Enter inert instead of clearing the field.
+    setHighlighted(getItems().find((item) => !isEmptyItem(item)) ?? null);
+  }, [children, getItems]);
+
+  // Apply/remove highlight class via DOM. A highlighted row that left the list
+  // simply stops matching, so it is neither painted nor committed.
+  useEffect(() => {
+    for (const item of getItems()) {
+      item.classList.toggle(HIGHLIGHT_CLASS, item === highlighted);
+    }
+  }, [highlighted, getItems, children]); // re-run when children change (filtered list updates)
+
+  // Reset the search state on the open -> closed transition rather than inside
+  // an open-change handler. Every picker closes itself after a selection by
+  // calling its own `setOpen(false)`, which flips this `open` prop directly and
+  // never routes through the popover's `onOpenChange` — so a handler-only reset
+  // left the stale query (and the filtered list) in place on the next open.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      setQuery("");
+      setHighlighted(null);
+      onSearchChange?.("");
+    }
+    wasOpen.current = open;
+  }, [open, onSearchChange]);
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      // IME is composing — Enter/Arrow belong to the IME (Enter commits
+      // composition; Arrow rotates candidates). Don't hijack them.
+      if (isImeComposing(e)) return;
+      const items = getItems();
+      if (items.length === 0) return;
+
+      const current = highlighted ? items.indexOf(highlighted) : -1;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const next =
+          e.key === "ArrowDown"
+            ? current < items.length - 1 ? current + 1 : 0
+            : current > 0 ? current - 1 : items.length - 1;
+        items[next]?.scrollIntoView({ block: "nearest" });
+        setHighlighted(items[next] ?? null);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (current >= 0) {
+          items[current]?.click();
+        } else if (items.length === 1 && !isEmptyItem(items[0])) {
+          // Auto-select when only one result. The empty row is excluded: a
+          // query with no matches leaves it as the sole item, and Enter there
+          // would clear the field the user was trying to search in.
+          items[0]?.click();
+        }
+      }
+    },
+    [getItems, highlighted],
+  );
+
+  return (
+    <>
+      {searchable && (
+        <div className="px-2 py-1.5 border-b">
+          <input
+            type="text"
+            inputMode={searchInputMode}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              pendingSearchHighlight.current = true;
+              onSearchChange?.(e.target.value);
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            aria-label={filterAria}
+            autoFocus={autoFocusSearch}
+            className="w-full bg-transparent text-body placeholder:text-muted-foreground outline-none"
+          />
+        </div>
+      )}
+      {header && <div className="border-b">{header}</div>}
+      <div ref={listRef} className={`p-1 ${listMaxHeight ?? "max-h-72"} overflow-y-auto`}>{children}</div>
+      {footer && <div className="border-t p-1">{footer}</div>}
+    </>
   );
 }
 

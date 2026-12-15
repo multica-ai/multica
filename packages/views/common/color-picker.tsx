@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Dices, Pipette } from "lucide-react";
+import { Dices, Pipette } from "@multica/ui/icons";
 import {
   Popover,
   PopoverContent,
@@ -10,6 +10,7 @@ import {
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
 import { cn } from "@multica/ui/lib/utils";
+import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../i18n";
 import {
   type Hsv,
@@ -264,6 +265,7 @@ export function ColorPickerPanel({
           }}
           onBlur={() => setHexDraft(null)}
           onKeyDown={(event) => {
+            if (isImeComposing(event)) return;
             if (event.key === "Enter") setHexDraft(null);
           }}
         />
@@ -298,6 +300,7 @@ export function ColorPickerPanel({
               onChange(preset);
             }}
             className={cn(
+              // eslint-disable-next-line no-restricted-syntax -- color swatch
               "size-5 rounded-full transition-transform hover:scale-110",
               currentHex === preset &&
                 "ring-2 ring-ring ring-offset-2 ring-offset-surface-raised",

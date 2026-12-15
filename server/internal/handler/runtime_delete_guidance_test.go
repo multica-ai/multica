@@ -97,6 +97,52 @@ func TestDeleteAgentRuntime_OfflineProfileInstanceRefusalPointsAtAutoCleanup(t *
 	}
 }
 
+func TestDeleteAgentRuntime_LegacyProfileExplainsMachineBinding(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	runtimeID, profileID := createProfileBackedRuntime(t, context.Background(), "Legacy machine guidance")
+	dbfx.Exec(t, `UPDATE runtime_profile SET daemon_id = NULL WHERE id = $1`, profileID)
+	dbfx.Exec(t, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, runtimeID)
+	req := withURLParam(newRequest("DELETE", "/", nil), "runtimeId", runtimeID)
+	w := httptest.NewRecorder()
+	testHandler.DeleteAgentRuntime(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status=%d: %s", w.Code, w.Body.String())
+	}
+	body := decodeConflict(t, w)
+	msg := conflictMessage(t, body)
+	if !strings.Contains(msg, "choose the machine") || strings.Contains(msg, "automatically after") {
+		t.Fatalf("incorrect legacy guidance: %s", msg)
+	}
+	if body["requires_machine_binding"] != true || body["auto_cleanup_after_days"] != float64(0) {
+		t.Fatalf("cleanup contract=%v", body)
+	}
+}
+
+func TestDeleteAgentRuntime_OtherMembersLegacyCopyExplainsAutoCleanup(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	runtimeID, profileID := createProfileBackedRuntime(t, context.Background(), "Legacy other member")
+	creator := dbfx.User(t, "Another creator", "legacy-creator-"+profileID+"@example.com")
+	dbfx.Exec(t, `UPDATE runtime_profile SET daemon_id = NULL, created_by = $2 WHERE id = $1`, profileID, creator)
+	dbfx.Exec(t, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, runtimeID)
+	req := withURLParam(newRequest("DELETE", "/", nil), "runtimeId", runtimeID)
+	w := httptest.NewRecorder()
+	testHandler.DeleteAgentRuntime(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status=%d: %s", w.Code, w.Body.String())
+	}
+	body := decodeConflict(t, w)
+	if msg := conflictMessage(t, body); !strings.Contains(msg, "automatically after") {
+		t.Fatalf("other member copy must remain eligible for automatic cleanup: %s", msg)
+	}
+	if body["requires_machine_binding"] == true || body["auto_cleanup_after_days"] != float64(service.OfflineRuntimeTTLDays()) {
+		t.Fatalf("cleanup contract=%v", body)
+	}
+}
+
 // Online is the one case where waiting is not the answer — the daemon would
 // re-register the row immediately. The refusal has to say so instead of
 // promising a cleanup that will not happen.
@@ -337,12 +383,10 @@ func createSystemFixtureAgent(t *testing.T, ctx context.Context, runtimeID, name
 	return agentID
 }
 
-// Mika cannot be archived — the archive endpoint rejects any agent carrying a
-// system_key — but it CAN be rebound, so the generic "reassign or archive them"
-// clause is wrong for it in both directions: half of it is impossible and the
-// half that works needs a destination the generic wording never gives. The
-// refusal has to carry Mika's own path instead. Capability itself is asserted
-// against the real endpoints in TestMikaRemedyMatchesWhatMikaCanDo.
+// Mika can be archived or rebound, but for a profile delete the rebind needs a
+// destination the generic "reassign or archive them" wording never gives, so
+// the refusal carries Mika's own path. Capability itself is asserted against
+// the real endpoints in TestMikaRemedyMatchesWhatMikaCanDo.
 func TestDeleteRuntimeProfile_MikaBlockerGetsItsOwnRemedy(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -359,12 +403,11 @@ func TestDeleteRuntimeProfile_MikaBlockerGetsItsOwnRemedy(t *testing.T) {
 	if strings.Contains(msg, "can be reassigned or archived") || strings.Contains(msg, "Reassign or archive them first.") {
 		t.Fatalf("the generic reassign-or-archive clause does not apply to Mika: %s", msg)
 	}
-	if !strings.Contains(msg, "cannot be archived") {
-		t.Fatalf("refusal must still say Mika cannot be archived, got: %s", msg)
+	if !strings.Contains(msg, "Mika can be archived") {
+		t.Fatalf("refusal must say Mika can be archived, got: %s", msg)
 	}
-	// The other half: Mika IS movable, and saying otherwise tells an owner who
-	// could fix this in one edit to give up. Scoped for a profile delete —
-	// moving Mika to a sibling runtime of the same profile would not help.
+	// Scoped for a profile delete — moving Mika to a sibling runtime of the
+	// same profile would not help.
 	if !strings.Contains(msg, "a runtime that this profile does not provide") {
 		t.Fatalf("refusal must point at the rebind that actually clears this, got: %s", msg)
 	}
@@ -385,38 +428,10 @@ func TestDeleteRuntimeProfile_MikaBlockerGetsItsOwnRemedy(t *testing.T) {
 	}
 }
 
-// A builder carrier is hidden from the agent list entirely, so neither
-// "reassign" nor "archive" is reachable. The way out is its Builder session.
-func TestDeleteRuntimeProfile_BuilderCarrierBlockerPointsAtItsSession(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
-	}
-	ctx := context.Background()
-
-	profileID := insertRuntimeProfileFixture(t, ctx, "Builder Held Profile", "codex", "builder-held")
-	runtimeID := insertProfileRuntimeFixture(t, ctx, profileID, "BUILDER-HOST", "codex")
-	createSystemFixtureAgent(t, ctx, runtimeID,
-		".multica-agent-builder-flow1", "system", "agent_builder:flow1")
-
-	body := deleteProfileExpectingConflict(t, ctx, profileID)
-	msg := conflictMessage(t, body)
-
-	if strings.Contains(msg, "can be reassigned or archived") || strings.Contains(msg, "Reassign or archive them first.") {
-		t.Fatalf("a builder carrier is not in the agent list; refusal must not say so: %s", msg)
-	}
-	if !strings.Contains(msg, "Agent Builder session") {
-		t.Fatalf("refusal must point at the Builder session, got: %s", msg)
-	}
-
-	agents, _ := body["active_agents"].([]any)
-	entry, _ := agents[0].(map[string]any)
-	if got, _ := entry["system_key"].(string); got != "agent_builder:flow1" {
-		t.Fatalf("system_key = %q", got)
-	}
-}
-
-// With both kinds present each needs its own clause: the user agent is
-// actionable, the carrier is not, and collapsing them loses one or the other.
+// With both an ordinary agent and Mika present each needs its own clause:
+// Mika's rebind needs a destination the generic clause does not give. A hidden
+// builder carrier on the same runtime is not a blocker at all
+// (GH #9762), so it must not be counted, named, or given a remedy.
 func TestDeleteRuntimeProfile_MixedBlockersGiveEachItsOwnRemedy(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -434,16 +449,25 @@ func TestDeleteRuntimeProfile_MixedBlockersGiveEachItsOwnRemedy(t *testing.T) {
 	msg := conflictMessage(t, body)
 
 	for _, want := range []string{
-		"not marked as built into Multica can be reassigned or archived",
-		"Agent Builder session",
-		"Mika is built into Multica, so it cannot be archived",
+		"Reassign or archive them first.",
+		"Mika can be archived, or moved",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("mixed refusal missing %q, got: %s", want, msg)
 		}
 	}
-	if got, _ := body["active_agent_count"].(float64); int(got) != 3 {
-		t.Fatalf("active_agent_count = %v, want 3", got)
+	if strings.Contains(msg, "Agent Builder") || strings.Contains(msg, "multica-agent-builder") {
+		t.Fatalf("a builder carrier is not a blocker and must not appear in the refusal: %s", msg)
+	}
+	if got, _ := body["active_agent_count"].(float64); int(got) != 2 {
+		t.Fatalf("active_agent_count = %v, want 2 (the carrier does not count)", got)
+	}
+	agents, _ := body["active_agents"].([]any)
+	for _, a := range agents {
+		entry, _ := a.(map[string]any)
+		if kind, _ := entry["kind"].(string); kind != "user" {
+			t.Fatalf("listed blocker %v has kind %q; only user agents block a profile delete", entry["name"], kind)
+		}
 	}
 }
 
@@ -512,8 +536,8 @@ func TestDeleteAgentRuntime_OfflineInstanceHeldByMikaGetsMikasOwnRemedy(t *testi
 	if strings.Contains(msg, "can be reassigned or archived") || strings.Contains(msg, "Reassign or archive them first.") {
 		t.Fatalf("the generic reassign-or-archive clause does not apply to Mika: %s", msg)
 	}
-	if !strings.Contains(msg, "cannot be archived") {
-		t.Fatalf("instance refusal must still say Mika cannot be archived, got: %s", msg)
+	if !strings.Contains(msg, "Mika can be archived") {
+		t.Fatalf("instance refusal must say Mika can be archived, got: %s", msg)
 	}
 	if !strings.Contains(msg, "bind it to another runtime") {
 		t.Fatalf("instance refusal must point at the rebind, got: %s", msg)
@@ -540,9 +564,8 @@ func deleteProfileExpectingConflict(t *testing.T, ctx context.Context, profileID
 // The remedies must come from the whole blocker set, not the sample. Sorting
 // puts the sample's contents outside the caller's control, so a class can fall
 // entirely past the cap: twenty ordinary agents that sort first push Mika to
-// position 21, and a message built from the sample would then tell the user to
-// archive all 21 — the exact unactionable instruction this change removes, just
-// deferred until they have worked through the first twenty.
+// position 21, and a message built from the sample would then omit the
+// profile-scoped destination Mika's rebind needs.
 func TestDeleteRuntimeProfile_RemedyCoversBlockersBeyondTheSample(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -560,40 +583,14 @@ func TestDeleteRuntimeProfile_RemedyCoversBlockersBeyondTheSample(t *testing.T) 
 	body := deleteProfileExpectingConflict(t, ctx, profileID)
 	msg := conflictMessage(t, body)
 
-	if !strings.Contains(msg, "Mika is built into Multica") {
+	if !strings.Contains(msg, "Mika can be archived") {
 		t.Fatalf("Mika is blocker #21 and must still be reported, got: %s", msg)
 	}
 	if !strings.Contains(msg, "a runtime that this profile does not provide") {
 		t.Fatalf("the out-of-sample Mika must still get its real remedy, got: %s", msg)
 	}
-	if strings.Contains(msg, "Reassign or archive them first.") {
-		t.Fatalf("the blanket remedy must not cover a Mika the sample never showed: %s", msg)
-	}
 	if got, _ := body["active_agent_count"].(float64); int(got) != maxReportedBlockingAgents+1 {
 		t.Fatalf("active_agent_count = %v", got)
-	}
-}
-
-// Same boundary for a builder carrier: its remedy is a different surface
-// entirely, so losing it past the cap strands the user just as badly.
-func TestDeleteRuntimeProfile_BuilderCarrierBeyondTheSampleStillReported(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
-	}
-	ctx := context.Background()
-
-	profileID := insertRuntimeProfileFixture(t, ctx, "Beyond Sample Builder", "codex", "beyond-builder")
-	runtimeID := insertProfileRuntimeFixture(t, ctx, profileID, "BEYOND-BUILD-HOST", "codex")
-	for i := 0; i < maxReportedBlockingAgents; i++ {
-		_ = createCascadeFixtureAgent(t, ctx, runtimeID, fmt.Sprintf("Agent %03d", i))
-	}
-	// "zzz-" sorts last, so the carrier lands past the cap.
-	createSystemFixtureAgent(t, ctx, runtimeID,
-		"zzz-multica-agent-builder-flow9", "system", "agent_builder:flow9")
-
-	msg := conflictMessage(t, deleteProfileExpectingConflict(t, ctx, profileID))
-	if !strings.Contains(msg, "Agent Builder session") {
-		t.Fatalf("builder carrier is blocker #21 and must still be reported, got: %s", msg)
 	}
 }
 
@@ -602,6 +599,11 @@ func TestDeleteRuntimeProfile_BuilderCarrierBeyondTheSampleStillReported(t *test
 // classifyBlockingAgent in Go for the instance path, which reads plain agent
 // rows. This pins them to each other: if a future system_key is added to one
 // and not the other, the refusal would name a remedy for the wrong blocker.
+//
+// It also pins the kind filter both paths share: kind='system' rows — the
+// hidden Agent Builder carriers, and anything else that is runtime-local
+// infrastructure — never appear, because TeardownRuntime deletes them with the
+// runtime instead of leaving them to block it (GH #9762).
 func TestBlockingAgentClassMatchesSQLClassification(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -613,14 +615,10 @@ func TestBlockingAgentClassMatchesSQLClassification(t *testing.T) {
 
 	_ = createCascadeFixtureAgent(t, ctx, runtimeID, "Pin Ordinary")
 	createSystemFixtureAgent(t, ctx, runtimeID, "Pin Mika", "user", "mika")
+	createSystemFixtureAgent(t, ctx, runtimeID, "Pin Future", "user", "some_future_facility")
+	// Excluded by kind, whatever their system_key says.
 	createSystemFixtureAgent(t, ctx, runtimeID, "Pin Builder", "system", "agent_builder:pinflow")
-	createSystemFixtureAgent(t, ctx, runtimeID, "Pin Future", "system", "some_future_facility")
-	// Near misses for the builder prefix. '_' is a single-character wildcard in
-	// SQL LIKE, so a LIKE-based CASE classifies both of these as carriers while
-	// Go's HasPrefix does not — and the refusal would then send the user to an
-	// Agent Builder session that does not exist.
-	createSystemFixtureAgent(t, ctx, runtimeID, "Pin Dash", "system", "agent-builder:not-a-carrier")
-	createSystemFixtureAgent(t, ctx, runtimeID, "Pin Wildcard", "system", "agentXbuilder:not-a-carrier")
+	createSystemFixtureAgent(t, ctx, runtimeID, "Pin System Future", "system", "some_system_facility")
 
 	rows, err := testHandler.Queries.ListActiveAgentsByProfile(ctx, db.ListActiveAgentsByProfileParams{
 		ProfileID:   parseUUID(profileID),
@@ -630,11 +628,14 @@ func TestBlockingAgentClassMatchesSQLClassification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list blockers: %v", err)
 	}
-	if len(rows) != 6 {
-		t.Fatalf("expected 6 blockers, got %d", len(rows))
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 blockers (kind='system' rows excluded), got %d", len(rows))
 	}
 
 	for _, row := range rows {
+		if row.Kind != "user" {
+			t.Fatalf("%q has kind %q; only user agents block a profile delete", row.Name, row.Kind)
+		}
 		fromSQL := blockingAgentClassFromKey(row.BlockerClass)
 		fromGo := classifyBlockingAgent(row.SystemKey)
 		if fromSQL != fromGo {
@@ -645,6 +646,9 @@ func TestBlockingAgentClassMatchesSQLClassification(t *testing.T) {
 
 	// And the per-class counts have to agree with the rows they summarise.
 	summary := rows[0]
+	if summary.TotalCount != int64(len(rows)) {
+		t.Fatalf("total_count = %d, rows = %d", summary.TotalCount, len(rows))
+	}
 	for _, tc := range []struct {
 		name  string
 		got   int64
@@ -652,7 +656,6 @@ func TestBlockingAgentClassMatchesSQLClassification(t *testing.T) {
 	}{
 		{"user", summary.UserCount, blockingAgentUser},
 		{"mika", summary.MikaCount, blockingAgentMika},
-		{"agent_builder", summary.AgentBuilderCount, blockingAgentBuilderCarrier},
 		{"other_system", summary.OtherSystemCount, blockingAgentOtherSystem},
 	} {
 		var want int64
@@ -667,8 +670,9 @@ func TestBlockingAgentClassMatchesSQLClassification(t *testing.T) {
 	}
 }
 
-// Retention GC needs both no bound agents AND no unfinished task. An agent
-// rebound to another machine can leave a deferred run pinned to the old
+// Retention GC needs both no bound agents AND no unfinished task. A rebind
+// moves the agent's pending runs along, but a run enqueued concurrently with
+// the rebind, or left from before that move existed, can still sit on the old
 // runtime, so "no agents bound" alone is not a cleanup promise this server can
 // keep. Regression contributed by review.
 func TestDeleteAgentRuntime_OfflineInstanceWithUnfinishedTaskDoesNotPromiseCleanup(t *testing.T) {
@@ -679,10 +683,6 @@ func TestDeleteAgentRuntime_OfflineInstanceWithUnfinishedTaskDoesNotPromiseClean
 	runtimeID, _ := createProfileBackedRuntime(t, ctx, "Review Retired Host")
 	agentID := createCascadeFixtureAgent(t, ctx, runtimeID, "Review Moved Agent")
 	issueID := dbfx.Issue(t, "Review deferred task")
-	taskID := dbfx.Task(t, agentID, testutil.Cols{
-		"runtime_id": runtimeID, "issue_id": issueID, "status": "deferred",
-		"fire_at": testutil.Raw("now() + interval '30 days'"),
-	})
 	targetID := newTestRuntime(t, "Review New Host", "online")
 	w := httptest.NewRecorder()
 	testHandler.UpdateAgent(w, withURLParam(newRequest("PATCH", "/api/agents/"+agentID,
@@ -690,6 +690,10 @@ func TestDeleteAgentRuntime_OfflineInstanceWithUnfinishedTaskDoesNotPromiseClean
 	if w.Code != http.StatusOK {
 		t.Fatalf("rebind: %d %s", w.Code, w.Body.String())
 	}
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": issueID, "status": "deferred",
+		"fire_at": testutil.Raw("now() + interval '30 days'"),
+	})
 	dbfx.Exec(t, `UPDATE agent_runtime SET status='offline', last_seen_at=now()-interval '8 days' WHERE id=$1`, runtimeID)
 	var taskRuntime, taskStatus string
 	dbfx.QueryRow(t, `SELECT runtime_id::text, status FROM agent_task_queue WHERE id=$1`, taskID).Scan(&taskRuntime, &taskStatus)
@@ -730,10 +734,13 @@ func TestDeleteAgentRuntime_OfflineInstanceWithUnfinishedTaskDoesNotPromiseClean
 }
 
 // Builder sessions are creator-scoped reads, so an admin who is not the
-// creator gets 403 from list, switch and discard alike. Telling that admin to
-// reopen the session is another instruction they cannot carry out.
-// Regression contributed by review.
-func TestDeleteRuntimeProfile_BuilderRemedyAddressesTheSessionCreator(t *testing.T) {
+// creator cannot list, switch or discard another member's Builder. When that
+// carrier blocked the profile delete, the admin was stuck with no action they
+// could take (GH #9762). It no longer blocks: the delete goes through and takes
+// the carrier, its session and its saved draft with it. Losing another member's
+// half-finished draft is the accepted cost — its runtime is gone, so it could
+// not run again anyway.
+func TestDeleteRuntimeProfile_OtherMembersBuilderDraftDoesNotBlock(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -754,29 +761,156 @@ func TestDeleteRuntimeProfile_BuilderRemedyAddressesTheSessionCreator(t *testing
 	dbfx.Exec(t, `INSERT INTO agent_builder_draft (chat_session_id, workspace_id, draft) VALUES ($1, $2, '{"name":"Saved draft"}'::jsonb)`, session.SessionID, testWorkspaceID)
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM agent_builder_draft WHERE chat_session_id=$1`, session.SessionID)
+		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id=$1`, session.BuilderAgentID)
 	})
-	msg := conflictMessage(t, deleteProfileExpectingConflict(t, ctx, profileID))
-	w = httptest.NewRecorder()
-	testHandler.ListAgentBuilderSessions(w, newRequest("GET", "/api/agent-builder/sessions", nil))
-	if w.Code != http.StatusOK {
-		t.Fatalf("list: %d %s", w.Code, w.Body.String())
-	}
-	if strings.Contains(w.Body.String(), session.SessionID) {
-		t.Fatal("other member's private session unexpectedly visible")
-	}
+
+	// The admin really cannot reach it, which is why it must not block them.
 	w = switchBuilderRuntime(t, session.SessionID, runtimeID)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("switch: %d %s", w.Code, w.Body.String())
 	}
-	w = httptest.NewRecorder()
-	r := withURLParam(newRequest("DELETE", "/api/chat/sessions/"+session.SessionID, nil), "sessionId", session.SessionID)
-	testHandler.DeleteChatSession(w, withChatTestWorkspaceCtx(t, r))
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("discard: %d %s", w.Code, w.Body.String())
+
+	w = deleteProfile(t, profileID)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", w.Code, w.Body.String())
 	}
-	if strings.Contains(msg, "reopen the session") && !strings.Contains(msg, "creator") && !strings.Contains(msg, "owner") {
-		t.Fatalf("admin cannot see, switch, or discard the member's Builder, but guidance tells the admin to reopen it: %s", msg)
+	assertBuilderSessionGone(t, ctx, session)
+	assertProfileGone(t, ctx, profileID, runtimeID)
+}
+
+// deleteProfile runs the profile delete as the fixture admin and returns the
+// raw response.
+func deleteProfile(t *testing.T, profileID string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	req := newRequest("DELETE", "/api/workspaces/"+testWorkspaceID+"/runtime-profiles/"+profileID, nil)
+	req = withURLParams(req, "id", testWorkspaceID, "profileId", profileID)
+	h := *testHandler
+	h.DaemonRuntimeGone = &recordingRuntimeGoneNotifier{}
+	h.DeleteRuntimeProfile(w, req)
+	return w
+}
+
+// assertBuilderSessionGone checks that a Builder's carrier and everything
+// hanging off it without a foreign key were removed in the same delete.
+func assertBuilderSessionGone(t *testing.T, ctx context.Context, session CreateAgentBuilderSessionResponse) {
+	t.Helper()
+	for _, c := range []struct {
+		what, query, id string
+	}{
+		{"carrier agent", `SELECT count(*) FROM agent WHERE id = $1`, session.BuilderAgentID},
+		{"chat session", `SELECT count(*) FROM chat_session WHERE id = $1`, session.SessionID},
+		{"chat messages", `SELECT count(*) FROM chat_message WHERE chat_session_id = $1`, session.SessionID},
+		{"builder draft", `SELECT count(*) FROM agent_builder_draft WHERE chat_session_id = $1`, session.SessionID},
+		{"chat draft restores", `SELECT count(*) FROM chat_draft_restore WHERE chat_session_id = $1`, session.SessionID},
+		{"carrier tasks", `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1`, session.BuilderAgentID},
+	} {
+		var n int
+		if err := testPool.QueryRow(ctx, c.query, c.id).Scan(&n); err != nil {
+			t.Fatalf("count %s: %v", c.what, err)
+		}
+		if n != 0 {
+			t.Fatalf("%s: %d row(s) left behind after the profile delete", c.what, n)
+		}
 	}
+}
+
+func assertProfileGone(t *testing.T, ctx context.Context, profileID, runtimeID string) {
+	t.Helper()
+	var profiles, runtimes int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM runtime_profile WHERE id = $1`, profileID).Scan(&profiles); err != nil {
+		t.Fatalf("count profile: %v", err)
+	}
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM agent_runtime WHERE id = $1`, runtimeID).Scan(&runtimes); err != nil {
+		t.Fatalf("count runtime: %v", err)
+	}
+	if profiles != 0 || runtimes != 0 {
+		t.Fatalf("profile rows = %d, runtime rows = %d after a successful delete; want 0/0", profiles, runtimes)
+	}
+}
+
+// GH #9762. The two ways a Builder carrier is left behind with no surface that
+// can release it, neither of which may block the profile delete any more:
+//
+//   - finished: the agent was created and the studio archived the session
+//     (archiveAfterCreate). The carrier stays active and the archived session
+//     drops out of the Builder list.
+//   - untouched: the flow was opened and left before any message or saved
+//     draft, so the Builder list never showed it.
+//
+// A queued Builder turn rides along on the finished one, so the delete also
+// has to cancel and remove in-flight carrier work rather than refuse on it.
+func TestDeleteRuntimeProfile_DeletesLeftoverBuilderCarriers(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	profileID := insertRuntimeProfileFixture(t, ctx, "Builder Leftover Profile", "codex", "builder-leftover")
+	runtimeID := insertProfileRuntimeFixture(t, ctx, profileID, "BUILDER-LEFTOVER-HOST", "codex")
+
+	newSession := func() CreateAgentBuilderSessionResponse {
+		t.Helper()
+		w := httptest.NewRecorder()
+		testHandler.CreateAgentBuilderSession(w, newRequest(http.MethodPost, "/api/agent-builder/sessions", map[string]any{
+			"runtime_id": runtimeID,
+		}))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create builder: %d %s", w.Code, w.Body.String())
+		}
+		var s CreateAgentBuilderSessionResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `DELETE FROM agent_builder_draft WHERE chat_session_id=$1`, s.SessionID)
+			testPool.Exec(context.Background(), `DELETE FROM chat_draft_restore WHERE chat_session_id=$1`, s.SessionID)
+			testPool.Exec(context.Background(), `DELETE FROM agent WHERE id=$1`, s.BuilderAgentID)
+		})
+		return s
+	}
+
+	finished := newSession()
+	insertChatMessage(t, finished.SessionID, "user", "make me a release agent")
+	insertChatMessage(t, finished.SessionID, "assistant", "here is the draft")
+	dbfx.Exec(t, `INSERT INTO agent_builder_draft (chat_session_id, workspace_id, draft) VALUES ($1, $2, '{"name":"Release"}'::jsonb)`, finished.SessionID, testWorkspaceID)
+	dbfx.Task(t, finished.BuilderAgentID, testutil.Cols{
+		"runtime_id": runtimeID, "chat_session_id": finished.SessionID, "status": "queued",
+	})
+	req := newRequest("PATCH", "/api/chat/sessions/"+finished.SessionID+"/archive", map[string]any{"archived": true})
+	req = withChatTestWorkspaceCtx(t, withURLParam(req, "sessionId", finished.SessionID))
+	w := httptest.NewRecorder()
+	testHandler.SetChatSessionArchived(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("archive builder session: %d %s", w.Code, w.Body.String())
+	}
+
+	untouched := newSession()
+
+	// Precondition: both are exactly the reported shape — an active carrier
+	// whose session the creator cannot get back to.
+	var activeCarriers int
+	if err := testPool.QueryRow(ctx, `
+		SELECT count(*) FROM agent WHERE id = ANY($1::uuid[]) AND archived_at IS NULL
+	`, []string{finished.BuilderAgentID, untouched.BuilderAgentID}).Scan(&activeCarriers); err != nil {
+		t.Fatal(err)
+	}
+	if activeCarriers != 2 {
+		t.Fatalf("expected both carriers still active, got %d", activeCarriers)
+	}
+	for _, s := range listBuilderSessions(t).Sessions {
+		if s.SessionID == finished.SessionID || s.SessionID == untouched.SessionID {
+			t.Fatalf("session %s is listed; the regression needs it unreachable", s.SessionID)
+		}
+	}
+
+	w = deleteProfile(t, profileID)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", w.Code, w.Body.String())
+	}
+	assertBuilderSessionGone(t, ctx, finished)
+	assertBuilderSessionGone(t, ctx, untouched)
+	assertProfileGone(t, ctx, profileID, runtimeID)
 }
 
 // Forces the archive path's task-cancellation transaction to fail, which is
@@ -874,8 +1008,8 @@ func TestDeleteAgentRuntime_OfflineInstanceMatchesTheRealGCDrainGate(t *testing.
 }
 
 // The Mika clause makes two claims about product capability, and an earlier
-// version of it had the second one backwards — it said Mika could not be moved,
-// which told an owner who could have fixed the block in one edit to give up.
+// version of it had one backwards — it said Mika could not be moved, which told
+// an owner who could have fixed the block in one edit to give up.
 // Both halves are therefore asserted against the real endpoints rather than
 // against anyone's reading of them, so the message cannot drift from the
 // product again. Correction contributed by review.
@@ -889,12 +1023,19 @@ func TestMikaRemedyMatchesWhatMikaCanDo(t *testing.T) {
 	target := newTestRuntime(t, "Mika Remedy Target", "online")
 	mikaID := createSystemFixtureAgent(t, ctx, source, "Mika", "user", "mika")
 
-	// Claim 1: Mika cannot be archived.
+	// Claim 1: Mika can be archived (and restored, to test the move below).
 	w := httptest.NewRecorder()
 	testHandler.ArchiveAgent(w, withURLParam(
 		newRequest("POST", "/api/agents/"+mikaID+"/archive", nil), "id", mikaID))
-	if w.Code == http.StatusOK {
-		t.Fatalf("Mika archived successfully; the refusal claims it cannot be: %s", w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("archiving Mika failed (%d), but the refusal tells the user to do it: %s",
+			w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	testHandler.RestoreAgent(w, withURLParam(
+		newRequest("POST", "/api/agents/"+mikaID+"/restore", nil), "id", mikaID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("restore Mika: %d %s", w.Code, w.Body.String())
 	}
 
 	// Claim 2: Mika can be rebound to another runtime.
@@ -929,7 +1070,7 @@ func TestMikaRemedyMatchesWhatMikaCanDo(t *testing.T) {
 	if got, _ := body["active_agent_count"].(float64); int(got) != 0 {
 		t.Fatalf("after the rebind the source should hold no agents, got %v", got)
 	}
-	if msg := conflictMessage(t, body); strings.Contains(msg, "Mika is built into Multica") {
+	if msg := conflictMessage(t, body); strings.Contains(msg, "Mika can be archived") {
 		t.Fatalf("Mika moved away but is still named as a blocker: %s", msg)
 	}
 }

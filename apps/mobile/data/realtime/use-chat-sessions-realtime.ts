@@ -11,6 +11,7 @@
  * they target a specific session id known only inside the chat screen.
  */
 import { useQueryClient } from "@tanstack/react-query";
+import { refetchChatSessionsAfterCommit } from "@multica/core/chat/session-list";
 import { chatKeys } from "@/data/queries/chat";
 import { useWSSubscriptions } from "@/lib/use-ws-subscriptions";
 import {
@@ -40,7 +41,9 @@ export function useChatSessionsRealtime() {
         // A channel /new creates a visible session without navigating this
         // device; refresh the list and leave the current screen untouched.
         ws.on("chat:session_created", (payload) => {
-          if (payload.workspace_id === wsId) invalidateSessions();
+          if (payload.workspace_id === wsId) {
+            void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
+          }
         }),
         // chat:session_updated has no formal payload type yet — server
         // emits {chat_session_id, title?, updated_at?}. Narrow inline.

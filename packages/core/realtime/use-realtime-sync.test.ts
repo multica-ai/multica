@@ -256,6 +256,7 @@ describe("applyChatSessionUpdatedToCache", () => {
     });
 
     const row = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!;
+    expect(row.updated_at).toBe("2026-07-10T01:00:00Z");
     expect(row.status).toBe("archived");
     expect(row.unread_count).toBe(0);
     expect(row.has_unread).toBe(false);
@@ -281,6 +282,22 @@ describe("applyChatSessionUpdatedToCache", () => {
     expect(row.status).toBe("active");
     expect(row.unread_count).toBe(0);
     expect(row.has_unread).toBe(false);
+  });
+
+  it("keeps the session timestamp when the first title arrives with an empty timestamp", () => {
+    const qc = createQueryClient();
+    const session = makeSession();
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [session]);
+
+    applyChatSessionUpdatedToCache(qc, WS_ID, {
+      chat_session_id: session.id,
+      title: "hello",
+      updated_at: "",
+    });
+
+    const row = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!;
+    expect(row.title).toBe("hello");
+    expect(row.updated_at).toBe(session.updated_at);
   });
 
   // A plain rename carries neither status nor pinned; it must not touch unread
@@ -852,6 +869,33 @@ describe("handleInboxNew", () => {
     await handleInboxNew(qc, inboxItem());
 
     expect(showNotification).not.toHaveBeenCalled();
+  });
+
+  it("skips the banner for a move to in_progress but still refreshes the inbox", async () => {
+    const qc = createQueryClient();
+    qc.setQueryData<Workspace[]>(workspaceKeys.list(), [workspace()]);
+    qc.setQueryData(notificationPreferenceKeys.all("ws-a"), {
+      preferences: { system_notifications: "all" },
+    });
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const showNotification = stubDesktopAPI();
+
+    await handleInboxNew(
+      qc,
+      inboxItem({ type: "status_changed", details: { from: "todo", to: "in_progress" } }),
+    );
+    expect(showNotification).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: inboxKeys.all("ws-a") }),
+      ),
+    );
+
+    await handleInboxNew(
+      qc,
+      inboxItem({ type: "status_changed", details: { from: "in_progress", to: "in_review" } }),
+    );
+    expect(showNotification).toHaveBeenCalledTimes(1);
   });
 
   // The tests below exercise the COLD-cache mute path (source preference not

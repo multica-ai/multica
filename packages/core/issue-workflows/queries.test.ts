@@ -2,8 +2,10 @@
 import { describe, expect, it } from "vitest";
 import type { IssueWorkflow, IssueWorkflowStep } from "../types";
 import {
+  issueStatusWorkflow,
   projectMoveMayHandOff,
   resolveProjectWorkflow,
+  sharedWorkflowStatusKeys,
   stepHandsOff,
   statusAcceptsHandoff,
   workflowAllowsStatus,
@@ -64,10 +66,36 @@ describe("project workflow resolution (MUL-7420)", () => {
   });
 });
 
+describe("issue status workflow (MUL-8250)", () => {
+  const projects = [
+    { id: "p-content", workflow_id: "wf-content" },
+    { id: "p-default", workflow_id: null },
+  ];
+
+  it("uses Default outside a project and the project's workflow inside one", () => {
+    const workflows = [defaultWorkflow, content];
+    expect(issueStatusWorkflow(workflows, projects, { project_id: null })?.id).toBe("wf-default");
+    expect(issueStatusWorkflow(workflows, projects, { project_id: "p-content" })?.id).toBe("wf-content");
+    expect(issueStatusWorkflow(workflows, projects, { project_id: "p-default" })?.id).toBe("wf-default");
+    expect(issueStatusWorkflow(workflows, undefined, { project_id: "p-content" })).toBeNull();
+    expect(issueStatusWorkflow(undefined, projects, { project_id: null })).toBeNull();
+  });
+
+  it("limits a batch to the statuses every issue's workflow lists, Default included", () => {
+    const workflows = [defaultWorkflow, content];
+    const outside = sharedWorkflowStatusKeys(workflows, projects, [{ project_id: null }]);
+    expect(outside && [...outside]).toEqual(["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"]);
+    const mixed = sharedWorkflowStatusKeys(workflows, projects, [{ project_id: null }, { project_id: "p-content" }]);
+    expect(mixed && [...mixed]).toEqual(["backlog", "todo", "blocked", "done", "cancelled"]);
+    expect(sharedWorkflowStatusKeys(undefined, projects, [{ project_id: null }])).toBeNull();
+  });
+});
+
 describe("workflow helpers (MUL-7420)", () => {
-  it("allows any status under Default and only listed ones under a named workflow", () => {
+  it("allows only the statuses a workflow lists, Default included", () => {
     expect(workflowAllowsStatus(null, "drafting")).toBe(true);
-    expect(workflowAllowsStatus(defaultWorkflow, "drafting")).toBe(true);
+    expect(workflowAllowsStatus(defaultWorkflow, "drafting")).toBe(false);
+    expect(workflowAllowsStatus(defaultWorkflow, "in_review")).toBe(true);
     expect(workflowAllowsStatus(content, "drafting")).toBe(true);
     expect(workflowAllowsStatus(content, "in_progress")).toBe(false);
   });
@@ -89,6 +117,30 @@ describe("workflow helpers (MUL-7420)", () => {
     expect(workflowNextStatus(content, "cancelled")).toBe("");
     expect(workflowNextStatus(content, "missing")).toBe("");
   });
+
+  it("matches the agent's brief for custom done and closed columns", () => {
+    const withWontFix = { ...content, steps: columns("drafting", "editing", "wont_fix") };
+    const categoryOf = (key: string) => (key === "wont_fix" || key === "cancelled" ? "closed" : key === "done" ? "done" : "started");
+    // Finished work never goes to a closed column…
+    expect(workflowNextStatus(withWontFix, "editing", categoryOf)).toBe("done");
+    // …and a closed column routes only where its author chose.
+    expect(workflowNextStatus(withWontFix, "wont_fix", categoryOf)).toBe("");
+    const own = { ...withWontFix, steps: withWontFix.steps.map((s) => (s.status_key === "wont_fix" ? { ...s, next_status_key: "done" } : s)) };
+    expect(workflowNextStatus(own, "wont_fix", categoryOf)).toBe("done");
+    // Without a catalog the board order alone decides, as before.
+    expect(workflowNextStatus(withWontFix, "editing")).toBe("wont_fix");
+  });
+
+  it("names no next column for an agent step that routes by its instructions (MUL-11131)", () => {
+    const routed = (handler: IssueWorkflowStep["handler"]) => ({
+      ...content,
+      steps: content.steps.map((s) => (s.status_key === "drafting" ? { ...s, handler, route_by_instructions: true } : s)),
+    });
+    expect(workflowNextStatus(routed({ type: "agent", id: "a-1" }), "drafting")).toBe("");
+    expect(workflowNextStatus(routed({ type: "squad", id: "s-1" }), "drafting")).toBe("");
+    // Only a running handler reads instructions; anyone else keeps the board order.
+    expect(workflowNextStatus(routed({ type: "member", id: "u-1" }), "drafting")).toBe("editing");
+  });
 });
 
 describe("projectMoveMayHandOff", () => {
@@ -109,5 +161,11 @@ describe("projectMoveMayHandOff", () => {
 
   it("never asks without a workflow", () => {
     expect(projectMoveMayHandOff(null, "todo")).toBe(false);
+  });
+
+  it("keeps the issue's status on a move into Default, listed or not", () => {
+    const reviewing = { ...defaultWorkflow, steps: defaultWorkflow.steps.map((s) => (s.status_key === "in_review" ? lead : s)) };
+    expect(projectMoveMayHandOff(reviewing, "drafting")).toBe(false);
+    expect(projectMoveMayHandOff(reviewing, "in_review")).toBe(true);
   });
 });
