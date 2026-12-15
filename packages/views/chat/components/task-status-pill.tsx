@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { cn } from "@multica/ui/lib/utils";
-import { UnicodeSpinner } from "@multica/ui/components/common/unicode-spinner";
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
+import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import { formatElapsedSecs } from "../lib/format";
@@ -25,6 +28,7 @@ interface Stage {
 type StageKey =
   | "offline"
   | "reconnecting"
+  | "retrying"
   | "queued"
   | "waiting_local_directory"
   | "starting_up"
@@ -61,7 +65,16 @@ export function pickStageKeys(
   status: string | undefined,
   taskMessages: readonly TaskMessagePayload[],
   availability: AgentAvailability | undefined,
-): { stageKey: StageKey; toolKey?: ToolKey; static?: boolean } {
+): {
+  stageKey: StageKey;
+  toolKey?: ToolKey;
+  static?: boolean;
+  needsWaitReason?: boolean;
+} {
+  // A deferred chat task is an older turn waiting for its retry backoff, not
+  // active model work. Keep this ahead of availability hints so the specific
+  // retry state never degrades to a misleading queued/thinking label.
+  if (status === "deferred") return { stageKey: "retrying" };
   if (
     (status === "queued" || status === "dispatched") &&
     availability === "offline"
@@ -80,7 +93,11 @@ export function pickStageKeys(
   // lock; the renderer surfaces a dedicated label so the user understands
   // why a queued task isn't moving.
   if (status === "waiting_local_directory") {
-    return { stageKey: "waiting_local_directory", static: true };
+    return {
+      stageKey: "waiting_local_directory",
+      static: true,
+      needsWaitReason: true,
+    };
   }
   if (status === "queued") return { stageKey: "queued" };
   if (status === "dispatched") return { stageKey: "starting_up" };
@@ -108,17 +125,41 @@ export function pickStageKeys(
   return { stageKey: "thinking" };
 }
 
+export function effectiveTaskStatus(
+  status: string | undefined,
+  taskMessages: readonly TaskMessagePayload[],
+): string | undefined {
+  // A retry keeps the task's earlier stream history. Deferred is the newer,
+  // server-authoritative state and must win over that stale running evidence.
+  if (status === "deferred") return status;
+  return taskMessages.length > 0 ? "running" : status;
+}
+
 function useResolveStage(): (
   status: string | undefined,
   taskMessages: readonly TaskMessagePayload[],
   availability: AgentAvailability | undefined,
+  waitReason?: string,
 ) => Stage {
   const { t } = useT("chat");
-  return (status, taskMessages, availability) => {
+  return (status, taskMessages, availability, waitReason) => {
     const decision = pickStageKeys(status, taskMessages, availability);
     if (decision.toolKey) {
       return {
         label: t(($) => $.status_pill.tools[decision.toolKey!]),
+      };
+    }
+    // A parked task that names what it is parked on turns an unexplained wait
+    // into an actionable one: the user can see it is a sibling task, not a
+    // hung agent, and decide whether cancelling is worth it. Older servers send
+    // no reason, so the bare label has to stay reachable.
+    const reason = waitReason?.trim();
+    if (decision.needsWaitReason && reason) {
+      return {
+        label: t(($) => $.status_pill.stages.waiting_local_directory_reason, {
+          reason,
+        }),
+        static: decision.static,
       };
     }
     return {
@@ -134,6 +175,7 @@ export function TaskStatusPill({
   availability,
 }: Props) {
   const resolveStage = useResolveStage();
+  const reduceMotion = useReducedMotion();
   // Anchor: locked on first render. Once set we never reassign — otherwise
   // the timer would visibly snap backwards when an optimistic-seeded
   // `Date.now()` anchor is later replaced by a server-side created_at that
@@ -155,26 +197,51 @@ export function TaskStatusPill({
     return () => clearInterval(timer);
   }, []);
 
-  // Effective status — defense-in-depth derive on top of the cache. If any
-  // task_message has streamed in, the daemon has by definition started
-  // running; we trust that observation over a stale cache.
-  const status = taskMessages.length > 0 ? "running" : pendingTask.status;
+  // Effective status — streamed messages prove a task has started, except
+  // when the server has since moved that same task into retry backoff.
+  const status = effectiveTaskStatus(pendingTask.status, taskMessages);
   const elapsedSecs = Math.max(0, Math.floor((now - anchor) / 1000));
-  const stage = resolveStage(status, taskMessages, availability);
+  // Read the reason only when the effective status is still the waiting one:
+  // streamed messages can promote a cached waiting task to "running" locally
+  // before the next server payload clears the stored text.
+  const stage = resolveStage(
+    status,
+    taskMessages,
+    availability,
+    status === "waiting_local_directory" ? pendingTask.wait_reason : undefined,
+  );
 
   return (
     <div
-      className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground"
+      className="flex items-center gap-1.5 px-1 text-caption text-muted-foreground"
       aria-live="polite"
     >
       {!stage.static && (
-        <UnicodeSpinner name="breathe" className="opacity-70" />
+        <MulticaIcon mode="think" size={16} />
       )}
-      <span className="truncate">
-        <span className={cn(!stage.static && "animate-chat-text-shimmer")}>
-          {stage.label}
-        </span>
-        <span className="opacity-70"> · {formatElapsedSecs(elapsedSecs)}</span>
+      <span className="inline-flex min-w-0 items-center truncate">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span
+            key={stage.label}
+            initial={reduceMotion ? false : { opacity: 0, y: 4 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              y: reduceMotion ? 0 : -4,
+              transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+            }}
+            className="inline-flex min-w-0 truncate"
+          >
+            <ShimmerText active={!stage.static}>
+              {stage.label}
+            </ShimmerText>
+          </motion.span>
+        </AnimatePresence>
+        <span className="shrink-0 opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
       </span>
     </div>
   );

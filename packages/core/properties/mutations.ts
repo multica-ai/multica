@@ -8,6 +8,7 @@ import {
   onIssuePropertiesChanged,
   patchIssueProperties,
 } from "../issues/ws-updaters";
+import { flushIssueProjectionRefresh } from "../issues/projection-refresh";
 import { findIssueLocation } from "../issues/cache-helpers";
 import type { IssueFlatCache } from "../issues/cache-coordinator";
 import type {
@@ -73,9 +74,28 @@ function readIssueProperties(qc: ReturnType<typeof useQueryClient>, wsId: string
       if (issue) return issue.properties ?? {};
     }
   }
+  for (const [, data] of qc.getQueriesData<Issue[]>({
+    queryKey: issueKeys.childrenAll(wsId),
+  })) {
+    const issue = data?.find((candidate) => candidate.id === issueId);
+    if (issue) return issue.properties ?? {};
+  }
   return undefined;
 }
 
+async function cancelIssuePropertyMutationQueries(
+  qc: ReturnType<typeof useQueryClient>,
+  wsId: string,
+  issueId: string,
+) {
+  await Promise.all([
+    qc.cancelQueries({ queryKey: issueKeys.detail(wsId, issueId) }),
+    qc.cancelQueries({ queryKey: issueKeys.list(wsId) }),
+    qc.cancelQueries({ queryKey: issueKeys.flatAll(wsId) }),
+    qc.cancelQueries({ queryKey: issueKeys.childrenAll(wsId) }),
+    qc.cancelQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) }),
+  ]);
+}
 
 /**
  * Optimistic single-property write on an issue.
@@ -102,13 +122,9 @@ export function useSetIssueProperty() {
     scope: { id: `issue-properties:${wsId}` },
     mutationKey: ["issue-properties", wsId],
     onMutate: async ({ issueId, propertyId, value }) => {
-      // Cancel in-flight list refetches too: a response snapshotted before
-      // this write would land after the optimistic patch and revert it.
-      await Promise.all([
-        qc.cancelQueries({ queryKey: issueKeys.detail(wsId, issueId) }),
-        qc.cancelQueries({ queryKey: issueKeys.list(wsId) }),
-        qc.cancelQueries({ queryKey: issueKeys.flatAll(wsId) }),
-      ]);
+      // A response snapshotted before this write must not land after the
+      // optimistic patch and revert any denormalized issue projection.
+      await cancelIssuePropertyMutationQueries(qc, wsId, issueId);
       const prev = readIssueProperties(qc, wsId, issueId);
       patchIssueProperties(qc, wsId, issueId, { ...(prev ?? {}), [propertyId]: value });
       return { prevValue: prev?.[propertyId], hadBag: prev !== undefined, issueId, propertyId };
@@ -118,7 +134,8 @@ export function useSetIssueProperty() {
       rollbackSingleKey(qc, wsId, ctx);
     },
     onSuccess: (data, { issueId }) => {
-      onIssuePropertiesChanged(qc, wsId, issueId, data.properties ?? {});
+      onIssuePropertiesChanged(qc, wsId, issueId, data.properties ?? {}, data.issue_revision);
+      flushIssueProjectionRefresh(qc, wsId);
     },
     onSettled: (_data, _err, { issueId }) => {
       settleIssuePropertyCaches(qc, wsId, issueId);
@@ -135,11 +152,7 @@ export function useUnsetIssueProperty() {
     scope: { id: `issue-properties:${wsId}` },
     mutationKey: ["issue-properties", wsId],
     onMutate: async ({ issueId, propertyId }) => {
-      await Promise.all([
-        qc.cancelQueries({ queryKey: issueKeys.detail(wsId, issueId) }),
-        qc.cancelQueries({ queryKey: issueKeys.list(wsId) }),
-        qc.cancelQueries({ queryKey: issueKeys.flatAll(wsId) }),
-      ]);
+      await cancelIssuePropertyMutationQueries(qc, wsId, issueId);
       const prev = readIssueProperties(qc, wsId, issueId);
       if (prev) {
         const next = { ...prev };
@@ -153,7 +166,8 @@ export function useUnsetIssueProperty() {
       rollbackSingleKey(qc, wsId, ctx);
     },
     onSuccess: (data, { issueId }) => {
-      onIssuePropertiesChanged(qc, wsId, issueId, data.properties ?? {});
+      onIssuePropertiesChanged(qc, wsId, issueId, data.properties ?? {}, data.issue_revision);
+      flushIssueProjectionRefresh(qc, wsId);
     },
     onSettled: (_data, _err, { issueId }) => {
       settleIssuePropertyCaches(qc, wsId, issueId);
@@ -187,7 +201,7 @@ function rollbackSingleKey(
 function settleIssuePropertyCaches(qc: ReturnType<typeof useQueryClient>, wsId: string, issueId: string) {
   if (qc.isMutating({ mutationKey: ["issue-properties", wsId] }) > 1) return;
   qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId) });
-  qc.invalidateQueries({ queryKey: propertyKeys.all(wsId) });
+  qc.invalidateQueries({ queryKey: propertyKeys.withUsage(wsId) });
   // Server-filtered/-sorted windows must refetch: the write may have moved
   // this issue across pages or reordered it (onIssuePropertiesChanged
   // already fires this for the WS path; local mutations need it on settle

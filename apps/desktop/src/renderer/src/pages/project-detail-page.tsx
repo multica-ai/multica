@@ -1,17 +1,14 @@
 import { useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { ProjectDetail } from "@multica/views/projects/components";
-import { useWorkspaceId } from "@multica/core/hooks";
-import { projectDetailOptions } from "@multica/core/projects/queries";
-import { useDocumentTitle } from "@/hooks/use-document-title";
+import { IssueViewUrlSync } from "@/platform/issue-view-tabs";
 
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const wsId = useWorkspaceId();
-  const { data: project } = useQuery(projectDetailOptions(wsId, id!));
-
-  useDocumentTitle(project ? `${project.icon || "📁"} ${project.title}` : "Project");
 
   if (!id) return null;
-  return <ProjectDetail projectId={id} />;
+  return (
+    <IssueViewUrlSync scope={{ scope_type: "project", scope_id: id }}>
+      <ProjectDetail projectId={id} />
+    </IssueViewUrlSync>
+  );
 }

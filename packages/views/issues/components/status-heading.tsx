@@ -1,6 +1,9 @@
 import type { IssueStatus } from "@multica/core/types";
 import { StatusIcon } from "./status-icon";
-import { useT } from "../../i18n";
+import { useWorkspaceId } from "@multica/core/hooks";
+import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
+import { useStatusLabel } from "../utils/status-label";
 
 export function StatusHeading({
   status,
@@ -9,14 +12,16 @@ export function StatusHeading({
   status: IssueStatus;
   count: number;
 }) {
-  const { t } = useT("issues");
+  const wsId = useWorkspaceId();
+  const labelOf = useStatusLabel(wsId);
+  const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   return (
     <div className="flex items-center gap-2">
-      <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-        <StatusIcon status={status} className="h-3 w-3" />
-        {t(($) => $.status[status])}
+      <span className="inline-flex items-center gap-1.5 text-caption font-semibold">
+        <StatusIcon category={categoryOf(status)} color={colorOf(status)} icon={iconOf(status)} status={status} className="h-3 w-3" />
+        {labelOf(status)}
       </span>
-      <span className="text-xs text-muted-foreground">{count}</span>
+      <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} className="text-caption text-muted-foreground" />
     </div>
   );
 }

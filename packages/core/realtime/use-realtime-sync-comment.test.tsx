@@ -1,0 +1,368 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import type { WSClient } from "../api/ws-client";
+import { issueKeys, type IssueSortParam } from "../issues/queries";
+import type { Issue, ListIssuesCache } from "../types";
+import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
+
+vi.mock("../platform/workspace-storage", () => ({
+  getCurrentWsId: () => "ws-1",
+  getCurrentSlug: () => "test-ws",
+  // Draft stores are now loaded transitively (storage-cleanup → register-all-drafts)
+  // so their persist wiring must resolve against this mock.
+  createWorkspaceAwareStorage: (adapter: unknown) => adapter,
+  registerForWorkspaceRehydration: () => {},
+}));
+
+vi.mock("../paths", () => ({
+  useHasOnboarded: () => true,
+  resolvePostAuthDestination: () => "/",
+}));
+
+// Records every ws.on handler and onAny listener so a test can fire events directly.
+function createRecordingWs(): {
+  ws: WSClient;
+  handlers: Record<string, (p: unknown) => void>;
+  emitAny: (msg: { type: string; payload: unknown }) => void;
+} {
+  const handlers: Record<string, (p: unknown) => void> = {};
+  const anyHandlers: Array<(msg: { type: string; payload: unknown }) => void> = [];
+  const ws = {
+    on: vi.fn((event: string, handler: (p: unknown) => void) => {
+      handlers[event] = handler;
+      return () => {};
+    }),
+    onAny: vi.fn((handler: (msg: { type: string; payload: unknown }) => void) => {
+      anyHandlers.push(handler);
+      return () => {};
+    }),
+    onReconnect: vi.fn(() => () => {}),
+  } as unknown as WSClient;
+  return {
+    ws,
+    handlers,
+    emitAny: (msg) => {
+      for (const h of anyHandlers) h(msg);
+    },
+  };
+}
+
+function createStores(): RealtimeSyncStores {
+  return {
+    authStore: Object.assign(() => ({}), {
+      getState: () => ({ user: { id: "u1" } }),
+      subscribe: () => () => {},
+      setState: () => {},
+      destroy: () => {},
+    }),
+  } as unknown as RealtimeSyncStores;
+}
+
+function createWrapper(qc: QueryClient) {
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+  };
+}
+
+const updatedSort: IssueSortParam = {
+  sort_by: "updated_at",
+  sort_direction: "desc",
+};
+const positionSort: IssueSortParam = { sort_by: "position" };
+const updatedBoardKey = issueKeys.listSorted("ws-1", updatedSort);
+const positionBoardKey = issueKeys.listSorted("ws-1", positionSort);
+const lastActivityBoardKey = issueKeys.listSorted("ws-1", {
+  sort_by: "last_activity",
+  sort_direction: "desc",
+});
+
+function bucketed(): ListIssuesCache {
+  return { byStatus: { unstarted: { issues: [], total: 1 } } };
+}
+
+describe("useRealtimeSync — comment activity cache coherence", () => {
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+
+  afterEach(() => {
+    qc.clear();
+    vi.clearAllMocks();
+  });
+
+  it("invalidates the updated_at-sorted board but leaves the position board", () => {
+    qc.setQueryData<ListIssuesCache>(updatedBoardKey, bucketed());
+    qc.setQueryData<ListIssuesCache>(positionBoardKey, bucketed());
+    qc.setQueryData<ListIssuesCache>(lastActivityBoardKey, bucketed());
+    qc.setQueryData(issueKeys.timeline("issue-1"), []);
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), {
+      wrapper: createWrapper(qc),
+    });
+
+    handlers["comment:created"]?.({
+      comment: { id: "c1", issue_id: "issue-1" },
+    });
+
+    expect(qc.getQueryState(updatedBoardKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(lastActivityBoardKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(positionBoardKey)?.isInvalidated).toBe(false);
+    // The per-issue timeline is still invalidated as before.
+    expect(
+      qc.getQueryState(issueKeys.timeline("issue-1"))?.isInvalidated,
+    ).toBe(true);
+  });
+
+  it("uses update/delete owner revisions and re-sorts only last_activity", () => {
+    const detailKey = issueKeys.detail("ws-1", "issue-1");
+    qc.setQueryData<Issue>(detailKey, {
+      id: "issue-1",
+      workspace_id: "ws-1",
+      revision: 1,
+    } as Issue);
+    qc.setQueryData<ListIssuesCache>(updatedBoardKey, bucketed());
+    qc.setQueryData<ListIssuesCache>(positionBoardKey, bucketed());
+    qc.setQueryData<ListIssuesCache>(lastActivityBoardKey, bucketed());
+    qc.setQueryData(issueKeys.timeline("issue-1"), []);
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), {
+      wrapper: createWrapper(qc),
+    });
+
+    handlers["comment:updated"]?.({
+      comment: { id: "c1", issue_id: "issue-1" },
+      issue_revision: 2,
+    });
+
+    expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(lastActivityBoardKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(updatedBoardKey)?.isInvalidated).toBe(false);
+    expect(qc.getQueryState(positionBoardKey)?.isInvalidated).toBe(false);
+
+    qc.setQueryData<Issue>(detailKey, {
+      id: "issue-1",
+      workspace_id: "ws-1",
+      revision: 2,
+    } as Issue);
+    qc.setQueryData<ListIssuesCache>(lastActivityBoardKey, bucketed());
+
+    handlers["comment:deleted"]?.({
+      comment_id: "c1",
+      issue_id: "issue-1",
+      issue_revision: 3,
+    });
+
+    expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(lastActivityBoardKey)?.isInvalidated).toBe(true);
+  });
+
+  it("advances a detail one revision behind from the comment event instead of refetching it", () => {
+    const detailKey = issueKeys.detail("ws-1", "issue-1");
+    qc.setQueryData<Issue>(detailKey, {
+      id: "issue-1",
+      workspace_id: "ws-1",
+      revision: 1,
+      updated_at: "2026-12-01T00:00:00Z",
+      last_activity_at: "2026-12-01T00:00:00Z",
+    } as Issue);
+    qc.setQueryData<ListIssuesCache>(updatedBoardKey, bucketed());
+    qc.setQueryData<ListIssuesCache>(positionBoardKey, bucketed());
+    qc.setQueryData<ListIssuesCache>(lastActivityBoardKey, bucketed());
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), {
+      wrapper: createWrapper(qc),
+    });
+
+    handlers["comment:created"]?.({
+      comment: { id: "c1", issue_id: "issue-1" },
+      issue_revision: 2,
+      issue_updated_at: "2026-12-11T08:00:00Z",
+      issue_last_activity_at: "2026-12-11T08:00:00.5Z",
+    });
+
+    expect(qc.getQueryData<Issue>(detailKey)).toMatchObject({
+      revision: 2,
+      updated_at: "2026-12-11T08:00:00Z",
+      last_activity_at: "2026-12-11T08:00:00.5Z",
+    });
+    expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(false);
+    // Boards ordered by the moved timestamps still refetch to re-sort.
+    expect(qc.getQueryState(updatedBoardKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(lastActivityBoardKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(positionBoardKey)?.isInvalidated).toBe(false);
+
+    handlers["comment:deleted"]?.({
+      comment_id: "c1",
+      issue_id: "issue-1",
+      issue_revision: 3,
+      issue_updated_at: "2026-12-11T08:00:00Z",
+      issue_last_activity_at: "2026-12-11T08:01:00Z",
+    });
+
+    expect(qc.getQueryData<Issue>(detailKey)).toMatchObject({
+      revision: 3,
+      last_activity_at: "2026-12-11T08:01:00Z",
+    });
+    expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(false);
+  });
+
+  it("keeps a board sorted by the moved timestamps stale so it still re-sorts", () => {
+    const issueOnBoard = {
+      id: "issue-1",
+      workspace_id: "ws-1",
+      revision: 1,
+      status: "todo",
+      updated_at: "2026-12-01T00:00:00Z",
+    } as Issue;
+    const board = (): ListIssuesCache => ({
+      byStatus: { unstarted: { issues: [issueOnBoard], total: 1 } },
+    });
+    qc.setQueryData<ListIssuesCache>(updatedBoardKey, board());
+    qc.setQueryData<ListIssuesCache>(lastActivityBoardKey, board());
+    qc.setQueryData<ListIssuesCache>(positionBoardKey, board());
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), {
+      wrapper: createWrapper(qc),
+    });
+
+    handlers["comment:created"]?.({
+      comment: { id: "c1", issue_id: "issue-1" },
+      issue_revision: 2,
+      issue_updated_at: "2026-12-11T08:00:00Z",
+      issue_last_activity_at: "2026-12-11T08:00:00Z",
+    });
+
+    expect(qc.getQueryState(updatedBoardKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(lastActivityBoardKey)?.isInvalidated).toBe(true);
+    // A board in any other order is advanced in place.
+    expect(qc.getQueryState(positionBoardKey)?.isInvalidated).toBe(false);
+    expect(
+      qc.getQueryData<ListIssuesCache>(positionBoardKey)?.byStatus.unstarted?.issues[0],
+    ).toMatchObject({ revision: 2, updated_at: "2026-12-11T08:00:00Z" });
+  });
+
+  it("ignores a comment event with no issue_id", () => {
+    qc.setQueryData<ListIssuesCache>(updatedBoardKey, bucketed());
+
+    const { handlers } = (() => {
+      const rec = createRecordingWs();
+      renderHook(() => useRealtimeSync(rec.ws, createStores()), {
+        wrapper: createWrapper(qc),
+      });
+      return rec;
+    })();
+
+    handlers["comment:created"]?.({ comment: { id: "c1" } });
+
+    expect(qc.getQueryState(updatedBoardKey)?.isInvalidated).toBe(false);
+  });
+
+  it.each(["task:completed", "task:failed", "task:cancelled"] as const)(
+    "reconciles issue timeline and detail when %s arrives even if a follow-up task event lands immediately",
+    async (eventType) => {
+      vi.useFakeTimers();
+      try {
+        const timelineKey = issueKeys.timeline("issue-1");
+        const detailKey = issueKeys.detail("ws-1", "issue-1");
+        const otherTimelineKey = issueKeys.timeline("issue-2");
+        qc.setQueryData(timelineKey, []);
+        qc.setQueryData<Issue>(detailKey, {
+          id: "issue-1",
+          workspace_id: "ws-1",
+          revision: 1,
+        } as Issue);
+        qc.setQueryData(otherTimelineKey, []);
+
+        const { ws, emitAny } = createRecordingWs();
+        renderHook(() => useRealtimeSync(ws, createStores()), {
+          wrapper: createWrapper(qc),
+        });
+
+        emitAny({ type: eventType, payload: { task_id: "t1", issue_id: "issue-1" } });
+        // A follow-up non-terminal event on the same issue within the 100ms
+        // debounce window must not cancel the terminal timeline reconcile.
+        emitAny({ type: "task:queued", payload: { task_id: "t2", issue_id: "issue-1" } });
+
+        await vi.advanceTimersByTimeAsync(150);
+
+        expect(qc.getQueryState(timelineKey)?.isInvalidated).toBe(true);
+        expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(true);
+        expect(qc.getQueryState(otherTimelineKey)?.isInvalidated).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    { cached: 3, event: 3, refetch: false },
+    { cached: 2, event: 3, refetch: true },
+    // 0 is no revision, not one every cache has reached.
+    { cached: 3, event: 0, refetch: true },
+  ])(
+    "refetches the detail on a terminal task event only when it lags the event's revision (cached $cached, event $event)",
+    async ({ cached, event, refetch }) => {
+      vi.useFakeTimers();
+      try {
+        const timelineKey = issueKeys.timeline("issue-1");
+        const detailKey = issueKeys.detail("ws-1", "issue-1");
+        qc.setQueryData(timelineKey, []);
+        qc.setQueryData<Issue>(detailKey, {
+          id: "issue-1",
+          workspace_id: "ws-1",
+          revision: cached,
+        } as Issue);
+
+        const { ws, emitAny } = createRecordingWs();
+        renderHook(() => useRealtimeSync(ws, createStores()), {
+          wrapper: createWrapper(qc),
+        });
+
+        emitAny({
+          type: "task:completed",
+          payload: { task_id: "t1", issue_id: "issue-1", issue_revision: event },
+        });
+        await vi.advanceTimersByTimeAsync(150);
+
+        expect(qc.getQueryState(timelineKey)?.isInvalidated).toBe(true);
+        expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(refetch);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("does not invalidate issue timeline on non-terminal task events", async () => {
+    vi.useFakeTimers();
+    try {
+      const timelineKey = issueKeys.timeline("issue-1");
+      qc.setQueryData(timelineKey, []);
+
+      const { ws, emitAny } = createRecordingWs();
+      renderHook(() => useRealtimeSync(ws, createStores()), {
+        wrapper: createWrapper(qc),
+      });
+
+      emitAny({ type: "task:queued", payload: { task_id: "t1", issue_id: "issue-1" } });
+      emitAny({ type: "task:running", payload: { task_id: "t1", issue_id: "issue-1" } });
+      emitAny({ type: "task:usage", payload: { task_id: "t1", issue_id: "issue-1" } });
+
+      await vi.advanceTimersByTimeAsync(150);
+
+      expect(qc.getQueryState(timelineKey)?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

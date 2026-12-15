@@ -1,0 +1,114 @@
+---
+title: Provedores Git auto-hospedados
+description: Conecte uma instância auto-hospedada de Forgejo, Gitea ou GitLab por espaço de trabalho para que pull/merge requests com identificador de tarefa no nome da branch, no título ou após uma palavra-chave de fechamento no corpo sejam vinculados automaticamente à tarefa, movam a tarefa para o status escolhido pelo espaço de trabalho ao serem mesclados e exibam o status de CI.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+<Callout type="warn">
+**Apenas no Multica auto-hospedado.** Esta integração está disponível somente quando você hospeda o Multica por conta própria; ela não é oferecida no Multica Cloud. Normalmente, você auto-hospeda o Multica para que ele alcance uma instância Git na sua própria rede. O servidor precisa ativar `MULTICA_VCS_INTEGRATION_ENABLED=true` e definir `MULTICA_VCS_SECRET_KEY`; caso contrário, a linha não aparece em **Configurações → Código**.
+</Callout>
+
+O Multica conecta-se a um provedor Git auto-hospedado por espaço de trabalho: Forgejo, Gitea ou GitLab. Depois de conectado, qualquer pull request (no GitLab: merge request) cujo nome de branch ou título contenha um identificador de tarefa (por exemplo, `MUL-123`), ou cujo corpo cite um após uma palavra-chave de fechamento (`Closes MUL-123`), é vinculado automaticamente àquela [tarefa](/issues) e aparece em **Pull requests** na barra lateral da tarefa. Quando todos os PRs vinculados à tarefa são mesclados, a tarefa muda para o status escolhido pelo espaço de trabalho (**Concluído** por padrão). O CI do commit mais recente aparece como uma barra de verificações no cartão.
+
+Esses provedores funcionam em paralelo com o GitHub, e um espaço de trabalho pode conectar vários deles.
+
+<Callout type="info">
+Diferente do GitHub, esses provedores não possuem modelo de App. Cada espaço de trabalho armazena sua própria URL de instância e um token de acesso, além de registrar um webhook em seu repositório ou organização. O token e o segredo do webhook são criptografados em repouso.
+</Callout>
+
+## Pré-requisitos (servidor)
+
+Ative a integração para esta implantação. Ela vem desativada por padrão, então a seção permanece oculta até você definir:
+
+```sh
+MULTICA_VCS_INTEGRATION_ENABLED=true
+```
+
+O arquivo oficial `docker compose` de auto-hospedagem (`docker-compose.selfhost.yml`) já define essa variável.
+
+Em seguida, defina uma chave de 32 bytes codificada em base64 para que o servidor possa criptografar as credenciais armazenadas. Sem ela, o formulário de conexão fica desativado.
+
+```sh
+openssl rand -base64 32
+```
+
+```sh
+MULTICA_VCS_SECRET_KEY=<base64 32-byte key>
+```
+
+Ambas são obrigatórias: a flag define se o recurso é oferecido, e a chave criptografa o token e o segredo do webhook armazenados. Conexão, webhook e rotação exigem ambas.
+
+Defina `MULTICA_PUBLIC_URL` com a URL base pública do servidor para que o Multica exiba uma URL de webhook pronta para colar. Sem ela, a interface mostra apenas o caminho do webhook e você precisa adicionar sua própria origem antes.
+
+## Conectar um espaço de trabalho
+
+<Steps>
+<Step>
+Crie um token de acesso no seu provedor com permissão de leitura nos repositórios que você deseja espelhar:
+
+- **Forgejo / Gitea**: Settings → Applications.
+- **GitLab**: um token de acesso pessoal (ou de grupo/projeto) com o escopo `read_api`.
+</Step>
+<Step>
+No Multica, abra **Configurações → Código** e clique em **Conectar** na linha **Git auto-hospedado**.
+</Step>
+<Step>
+Escolha o **provedor**, informe a URL da instância (por exemplo, `https://forgejo.example.com`) e o token de acesso e clique em **Conectar**. O Multica valida o token contra a instância antes de salvar.
+</Step>
+<Step>
+Copie a **URL do webhook** e o **segredo do webhook** exibidos após a conexão.
+</Step>
+</Steps>
+
+<Callout type="warn">
+O segredo do webhook é exibido apenas uma vez. Copie-o antes de sair da página. Reconectar a mesma instância rotaciona o token e o segredo.
+</Callout>
+
+### Instância com CA privada
+
+Se **Conectar** informar que o certificado do provedor "is signed by a certificate authority this server does not trust", o certificado HTTPS da instância vem de uma CA interna (ou é autoassinado) na qual o servidor do Multica não confia. Um operador do servidor adiciona essa CA ao repositório de confiança do backend: com Helm, defina `backend.extraCACerts.configMap`; com Docker Compose, monte a CA e defina `SSL_CERT_DIR`. Consulte [Certificados de CA privada](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional) para ver o passo a passo. O backend também repassa essa CA aos daemons, para que o Git deles consiga clonar repositórios da mesma instância.
+
+O Multica não oferece opção para ignorar a verificação de certificado, porque a solicitação de conexão carrega seu token de acesso. Se a mensagem informar que o certificado não corresponde ao nome do host ou falhou na verificação (por exemplo, expirou), corrija o próprio certificado; confiar na CA não resolve.
+
+## Registrar o webhook
+
+Registre o webhook no repositório, ou na organização ou grupo para cobrir todos os repositórios.
+
+<Tabs items={["Forgejo / Gitea", "GitLab"]}>
+<Tab value="Forgejo / Gitea" id="forgejo-gitea">
+
+Settings → Webhooks → Add Webhook → Forgejo/Gitea:
+
+- **Target URL**: a URL do webhook obtida na etapa anterior.
+- **HTTP method** `POST`, **content type** `application/json`.
+- **Secret**: o segredo do webhook (usado para verificar o HMAC `X-Gitea-Signature`).
+- **Trigger events**: selecione **Pull Request**, e **Commit Status** para espelhar o CI.
+
+</Tab>
+<Tab value="GitLab" id="gitlab">
+
+Settings → Webhooks:
+
+- **URL**: a URL do webhook.
+- **Secret token**: o segredo do webhook (enviado como `X-Gitlab-Token` e comparado literalmente).
+- **Triggers**: ative **Merge request events**, e **Pipeline events** para espelhar o CI.
+
+</Tab>
+</Tabs>
+
+O GitLab também oferece suporte a um **System Hook** em toda a instância na área de administração. Use a mesma URL e o mesmo token secreto e ative **Merge request events**. O Multica aceita seus eventos de MR apenas para repositórios listados em **Configurações → Código → Repositórios** deste espaço de trabalho, na instância GitLab conectada e legíveis pelo token de acesso conectado; eventos de sistema não relacionados ou não autorizados são ignorados. As entradas de repositório podem usar URLs de clone HTTPS ou SSH. Isso evita criar um hook em cada projeto, mas o administrador do GitLab precisa configurar o system hook. System Hooks entregam apenas eventos de MR, não eventos de Pipeline; mantenha webhooks de Pipeline em nível de repositório ou grupo se precisar do status de CI. Hooks de projeto/grupo e um System Hook podem coexistir. Uma entrega de webhook que retorna `202` significa que foi recebida, não que uma tarefa foi vinculada ou movida. MRs mesclados existentes não são reproduzidos retroativamente quando você conecta o hook.
+
+O Multica autentica cada entrega usando o segredo armazenado, portanto um webhook sem o segredo correspondente é rejeitado.
+
+## O que é espelhado
+
+- **Pull / merge requests**: estado aberto, fechado, mesclado e rascunho, autor, branch e (quando o provedor fornece) estatísticas de diff.
+- **Vínculos de tarefa**: um identificador no título ou na branch vincula o PR à tarefa, assim como um identificador após uma palavra-chave de fechamento no corpo; uma menção simples no corpo não vincula nada. Quando todos os PRs vinculados à tarefa são mesclados, somando GitHub e provedores auto-hospedados, a tarefa muda para o status escolhido pelo espaço de trabalho, sob a mesma configuração e regras do [GitHub](/github-integration#when-merged-prs-move-an-issue). Esta página exibe a mesma opção **Após mesclar PRs, mover a tarefa para** assim que um provedor é conectado.
+- **CI**: status de commit do Forgejo/Gitea e pipelines do GitLab são agregados em uma barra de verificações aprovadas/com falha/pendentes para o commit mais recente.
+
+## Agentes abrindo pull requests
+
+Os agentes não precisam de nenhuma configuração de provedor no Multica para abrir PRs. Eles fazem checkout dos repositórios no runtime, enviam branches e abrem PRs usando as próprias credenciais Git do host do runtime. Para permitir que os agentes trabalhem com um provedor, garanta que o host do daemon consiga se autenticar nele (por exemplo, com uma chave SSH de deploy ou um token no gerenciador de credenciais Git do host) e adicione a URL do repositório normalmente. O checkout de repositório funciona com qualquer URL Git, portanto não é necessária nenhuma integração específica do provedor.

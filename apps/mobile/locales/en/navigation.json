@@ -1,0 +1,35 @@
+{
+  "back": "Back",
+  "tabs": {
+    "inbox": "Inbox",
+    "my_issues": "My Issues",
+    "chat": "Chat",
+    "more": "More"
+  },
+  "more_menu": {
+    "pinned": "Pinned",
+    "issues": "Issues",
+    "projects": "Projects",
+    "account_settings": "Account settings"
+  },
+  "routes": {
+    "issues": "Issues",
+    "projects": "Projects",
+    "settings": "Settings",
+    "profile": "Profile",
+    "notifications": "Notifications",
+    "search": "Search",
+    "issue": "Issue",
+    "project": "Project",
+    "assignee": "Assignee",
+    "mention": "Mention",
+    "agents": "Agents",
+    "pinned": "Pinned",
+    "new_issue": "New issue",
+    "new_project": "New project",
+    "edit_issue": "Edit issue",
+    "edit_project": "Edit project",
+    "execution_record": "Execution record",
+    "recent": "Recent"
+  }
+}

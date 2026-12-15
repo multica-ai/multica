@@ -29,6 +29,8 @@ var errWSRPCUncertain = errors.New("ws rpc: sent but outcome unknown (connection
 // daemon gives up (MUL-4257).
 const wsRPCResponseGrace = 2 * time.Second
 
+var wsClaimUncertainFallbackDelay = batchClaimRequestTimeout + wsRPCResponseGrace
+
 // errWSRPCWriteBufferFull is returned when the connection's write buffer is
 // saturated; the caller falls back to HTTP rather than blocking the socket.
 var errWSRPCWriteBufferFull = errors.New("ws rpc: write buffer full")
@@ -87,7 +89,10 @@ type wsRPCClient struct {
 	// clears it before exposing a replacement sender so a claim that races a
 	// reconnect can never carry negotiation state across connections.
 	rpcV1Supported bool
-	generation     uint64
+	// taskTerminalHints records that the attached connection's server pushes
+	// daemon:task_terminal hints. Reset by attach, exactly like rpcV1Supported.
+	taskTerminalHints bool
+	generation        uint64
 	// grace is added to a call's server-side timeout budget to get how long the
 	// daemon waits for the response, so a claim that committed just before the
 	// server deadline still reports back before the daemon gives up (MUL-4257).
@@ -110,6 +115,7 @@ func (c *wsRPCClient) attach(sendFrame func([]byte) (*wsOutbound, error)) uint64
 	c.mu.Lock()
 	c.generation++
 	c.rpcV1Supported = false
+	c.taskTerminalHints = false
 	c.sendFrame = sendFrame
 	for id, ch := range c.pending {
 		close(ch)
@@ -132,6 +138,42 @@ func (c *wsRPCClient) markRPCV1Supported(generation uint64) {
 		c.rpcV1Supported = true
 	}
 	c.mu.Unlock()
+}
+
+// markTaskTerminalHintsSupported records, for the connection identified by
+// generation, that its server advertised protocol.DaemonCapabilityTaskTerminalHintV1.
+func (c *wsRPCClient) markTaskTerminalHintsSupported(generation uint64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.sendFrame != nil && c.generation == generation {
+		c.taskTerminalHints = true
+	}
+	c.mu.Unlock()
+}
+
+// supportsTaskTerminalHints reports whether a live connection is attached and
+// its server pushes daemon:task_terminal. Cancellation watchers use it to pick
+// their safety-poll interval; it authorizes nothing else.
+func (c *wsRPCClient) supportsTaskTerminalHints() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendFrame != nil && c.taskTerminalHints
+}
+
+// connected reports whether a WebSocket connection is currently attached, so
+// server hints such as daemon:task_supplement_available can reach this daemon.
+func (c *wsRPCClient) connected() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendFrame != nil
 }
 
 func (c *wsRPCClient) currentGeneration() uint64 {
@@ -304,44 +346,126 @@ func (c *wsRPCClient) deliver(resp protocol.RPCResponsePayload) {
 
 // ClaimTasksWSFirst is the WS-first claim policy (MUL-4257): it issues the
 // tasks.claim RPC over the WS control connection when one is attached, and
-// falls back to the HTTP claim endpoint on any transport failure (no
-// connection, write-buffer full, timeout) or server error. The request/response
-// bodies are identical to the HTTP endpoint so both transports are
-// interchangeable. Wired into the claim poller as part of the poller cutover.
-func (d *Daemon) ClaimTasksWSFirst(ctx context.Context, daemonID string, runtimeIDs []string, maxTasks int) ([]*Task, error) {
+// falls back to the HTTP claim endpoint on transport failures that are known not
+// to have reached the server (no connection, write-buffer full, unsent timeout)
+// or server error. A sent-frame disconnect/timeout is uncertain, so it is
+// retried over HTTP only after a short safety window. The request/response bodies
+// are identical to the HTTP endpoint so both transports are interchangeable.
+// Wired into the claim poller as part of the poller cutover.
+// forceRecheckIDs (#7452) names runtimes woken by a targeted `task_available`
+// since the last claim; it is forwarded unchanged over whichever transport
+// wins so the server bypasses their cached "empty" verdict. The legacy
+// per-runtime fallback ignores it (an un-upgraded server has no such route).
+//
+// The exported wrapper returns the server's acknowledgement of the forced
+// runtimes (#7452) as a POINTER (claimTasksResult.ForceRecheckedRuntimeIDs) so
+// the caller can tell an explicit empty acknowledgement from a missing one:
+//   - a normal WS/HTTP claim passes the server's force_rechecked_runtime_ids
+//     through verbatim: present (possibly empty) from an upgraded server,
+//     absent from an older one that does not know the field;
+//   - the send-nothing cooldown branch acknowledges nothing (present, empty),
+//     so the caller keeps the whole drained set forced and re-forces next cycle;
+//   - the uncertain-after-send branch acknowledges the full forced set, so the
+//     caller re-notes nothing: a frame DID go out and replaying the hint could
+//     double-claim, so recovery falls to the next wakeup or the TTL;
+//   - the legacy/unsupported fallbacks report ABSENT, so the caller drops the
+//     hint the way it did before #7452 instead of re-forcing a server that can
+//     never acknowledge it.
+func (d *Daemon) ClaimTasksWSFirst(ctx context.Context, daemonID string, runtimeIDs []string, maxTasks int, forceRecheckIDs ...string) ([]*Task, *[]string, error) {
+	result, err := d.claimTasksWSFirst(ctx, daemonID, runtimeIDs, maxTasks, forceRecheckIDs...)
+	return result.Tasks, result.ForceRecheckedRuntimeIDs, err
+}
+
+func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtimeIDs []string, maxTasks int, forceRecheckIDs ...string) (claimTasksResult, error) {
 	// Un-upgraded server without the batch route: a prior poll already learned
 	// this (via a 404), so go straight to the legacy per-runtime claim and skip
 	// the WS + batch attempts each cycle.
 	if d.batchClaimUnsupported.Load() {
-		return d.client.claimTasksLegacy(ctx, runtimeIDs, maxTasks)
+		tasks, err := d.client.claimTasksLegacy(ctx, runtimeIDs, maxTasks)
+		// The legacy route cannot honour the hint, so report ABSENT (nil): the
+		// caller drops it instead of re-forcing a server that will never ack.
+		return claimTasksResult{Tasks: tasks}, err
 	}
-	if d.wsRPC.supportsRPCV1() {
-		var resp struct {
-			Tasks []*Task `json:"tasks"`
+	bypassWSOnce := false
+	if retryAfterNanos := d.wsClaimHTTPFallbackAfter.Load(); retryAfterNanos > 0 {
+		retryAfter := time.Unix(0, retryAfterNanos)
+		now := time.Now()
+		if now.Before(retryAfter) {
+			d.logger.Debug("ws claim outcome uncertain; delaying http fallback until safety window elapses",
+				"retry_after", retryAfter.Sub(now).Round(time.Millisecond))
+			// Nothing was sent and nothing scanned this cycle: acknowledge nothing
+			// (present but empty) so the caller keeps the whole drained force set and
+			// re-forces next cycle. Unlike the uncertain-after-send branch below, no
+			// frame went out, so replaying the hint cannot double-claim.
+			return claimTasksResult{ForceRecheckedRuntimeIDs: ackNone()}, nil
 		}
+		if d.wsClaimHTTPFallbackAfter.CompareAndSwap(retryAfterNanos, 0) {
+			bypassWSOnce = true
+			d.logger.Debug("previous ws claim outcome uncertain; using http fallback for this claim cycle")
+		}
+	}
+	// buildBody attaches held_task_ids while undelivered-claim recovery is
+	// pending (GH #12028). It is rebuilt per attempt so an HTTP fallback after a
+	// WS attempt that may have committed carries the recovery request too.
+	sentRecovery := false
+	buildBody := func() map[string]any {
+		body := claimTasksBody(daemonID, runtimeIDs, maxTasks, forceRecheckIDs...)
+		held, ok := d.claimRecoveryHeldTaskIDs()
+		sentRecovery = ok
+		if ok {
+			body["held_task_ids"] = held
+		}
+		return body
+	}
+	if !bypassWSOnce && d.wsRPC.supportsRPCV1() {
+		var resp claimTasksResult
 		// batchClaimRequestTimeout is the server-side execution budget; the
 		// daemon waits that plus the client's grace margin for the response.
-		_, err := d.wsRPC.CallIfRPCV1Supported(ctx, "tasks.claim", batchClaimRequestTimeout, map[string]any{
-			"daemon_id":   daemonID,
-			"runtime_ids": runtimeIDs,
-			"max_tasks":   maxTasks,
-		}, &resp)
+		_, err := d.wsRPC.CallIfRPCV1Supported(ctx, "tasks.claim", batchClaimRequestTimeout, buildBody(), &resp)
 		if err == nil {
-			return resp.Tasks, nil
+			if sentRecovery {
+				d.finishClaimRecovery()
+			}
+			resp.ClaimedOverWS = true
+			return resp, nil
+		}
+		if !errors.Is(err, errWSRPCUnavailable) && ctx.Err() == nil {
+			// The frame left the writer, so the claim may have committed tasks
+			// this process will never see: a lost or late response, or one it
+			// could not decode. Have the next claim ask for them back.
+			d.markClaimRecoveryPending()
 		}
 		if errors.Is(err, errWSRPCUncertain) {
 			// The WS claim may have committed server-side; claiming the same
-			// free slots again over HTTP would double-claim. Skip this cycle —
-			// an orphaned server-side claim is recovered by stale reclaim and
-			// the next poll picks up anything still queued.
-			d.logger.Debug("ws claim outcome uncertain after disconnect; skipping fallback this cycle")
-			return nil, nil
+			// free slots again over HTTP immediately would double-claim. Skip
+			// this cycle, then force one HTTP batch claim after the server-side
+			// execution budget plus response grace has elapsed. If the WS claim
+			// committed, the task is already dispatched and stale reclaim owns
+			// recovery; if it did not, HTTP regains liveness for the queued task.
+			// The drained forceRecheck set (#7452) is intentionally not re-noted
+			// here: a frame DID go out and may have committed server-side, so
+			// replaying the hint immediately could double-claim. Echo the full
+			// forced set as "confirmed" so the caller re-notes nothing; recovery
+			// falls to the next targeted wakeup or the empty-claim TTL.
+			delay := wsClaimUncertainFallbackDelay
+			if delay < 0 {
+				delay = 0
+			}
+			d.wsClaimHTTPFallbackAfter.Store(time.Now().Add(delay).UnixNano())
+			d.logger.Debug("ws claim outcome uncertain after timeout or disconnect; delaying http fallback", "retry_after", delay)
+			return claimTasksResult{ForceRecheckedRuntimeIDs: ackAll(forceRecheckIDs)}, nil
 		}
 		d.logger.Debug("ws claim failed; falling back to http", "error", err)
 	}
-	tasks, err := d.client.ClaimTasks(ctx, daemonID, runtimeIDs, maxTasks)
+	result, err := d.client.claimTasksWithBody(ctx, buildBody())
 	if err == nil {
-		return tasks, nil
+		if sentRecovery {
+			d.finishClaimRecovery()
+		}
+		if bypassWSOnce {
+			d.logger.Debug("http claim after uncertain ws outcome completed", "runtime_count", len(runtimeIDs), "task_count", len(result.Tasks))
+		}
+		return result, nil
 	}
 	// Server has no batch route (404): freeze the old API contract by falling
 	// back to the legacy per-runtime claim loop, and remember it so we don't
@@ -349,7 +473,31 @@ func (d *Daemon) ClaimTasksWSFirst(ctx context.Context, daemonID string, runtime
 	if isBatchClaimUnsupported(err) {
 		d.batchClaimUnsupported.Store(true)
 		d.logger.Info("batch claim route unsupported by server; using legacy per-runtime claim")
-		return d.client.claimTasksLegacy(ctx, runtimeIDs, maxTasks)
+		tasks, legacyErr := d.client.claimTasksLegacy(ctx, runtimeIDs, maxTasks)
+		// An old server without the batch route can never acknowledge the hint,
+		// so report ABSENT (nil) and let the caller drop it (pre-#7452 behaviour)
+		// rather than re-force it forever.
+		return claimTasksResult{Tasks: tasks}, legacyErr
 	}
-	return nil, err
+	if ctx.Err() == nil {
+		// A timeout or dropped connection can follow the server's commit.
+		d.markClaimRecoveryPending()
+	}
+	return claimTasksResult{}, err
+}
+
+// ackNone is a present-but-empty acknowledgement (#7452): the transport knows
+// the server scanned nothing this cycle, so the caller keeps every drained
+// runtime forced. Distinct from a nil acknowledgement, which means the server
+// never spoke about the hint at all.
+func ackNone() *[]string {
+	acked := []string{}
+	return &acked
+}
+
+// ackAll acknowledges the whole drained set (#7452), so the caller re-notes
+// nothing.
+func ackAll(ids []string) *[]string {
+	acked := append([]string{}, ids...)
+	return &acked
 }

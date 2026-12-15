@@ -1,31 +1,23 @@
 import * as React from "react";
-import { Pressable, View, type PressableProps, type ViewProps } from "react-native";
+import { Pressable, type PressableProps } from "react-native";
 import { cn } from "@/lib/utils";
-
-const Card = React.forwardRef<View, ViewProps & { className?: string }>(
-  ({ className, ...props }, ref) => (
-    <View
-      ref={ref}
-      className={cn(
-        "rounded-md border border-border bg-card p-4",
-        className,
-      )}
-      {...props}
-    />
-  ),
-);
-Card.displayName = "Card";
+import { continuousCorners } from "@/lib/radius";
 
 const CardPressable = React.forwardRef<
-  View,
+  React.ComponentRef<typeof Pressable>,
   PressableProps & { className?: string; children?: React.ReactNode }
->(({ className, children, ...props }, ref) => (
+>(({ className, children, style, ...props }, ref) => (
   <Pressable
-    ref={ref as React.Ref<View>}
+    ref={ref}
     className={cn(
-      "rounded-md border border-border bg-card p-4 active:bg-secondary",
+      "rounded-xl border border-border bg-card p-4 active:bg-secondary",
       className,
     )}
+    style={
+      typeof style === "function"
+        ? (state) => [continuousCorners, style(state)]
+        : [continuousCorners, style]
+    }
     {...props}
   >
     {children as React.ReactNode}
@@ -33,4 +25,4 @@ const CardPressable = React.forwardRef<
 ));
 CardPressable.displayName = "CardPressable";
 
-export { Card, CardPressable };
+export { CardPressable };

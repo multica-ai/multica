@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { createRef } from "react";
+import { createRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Attachment } from "@multica/core/types";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
@@ -33,6 +34,8 @@ const providerProps = vi.hoisted<{ attachments: Attachment[] | undefined }>(
 );
 
 const uploadAndInsertFileMock = vi.hoisted(() => vi.fn());
+const preprocessMarkdownMock = vi.hoisted(() => vi.fn((value: string) => value));
+const mockSerialize = vi.hoisted(() => vi.fn((json: { markdown: string }) => json.markdown));
 
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({}),
@@ -52,7 +55,7 @@ vi.mock("./extensions/file-upload", () => ({
 }));
 
 vi.mock("./utils/preprocess", () => ({
-  preprocessMarkdown: (value: string) => value,
+  preprocessMarkdown: preprocessMarkdownMock,
 }));
 
 // Empty-list repair needs a live ProseMirror doc (covered by
@@ -79,6 +82,21 @@ vi.mock("./attachment-download-context", () => ({
   },
 }));
 
+const openAttachmentLinkMock = vi.hoisted(() => vi.fn((_href: string) => false));
+const attachmentLinkModal = vi.hoisted<{ current: React.ReactNode }>(() => ({ current: null }));
+const attachmentLinkRecords = vi.hoisted<{ current?: ReadonlyArray<Attachment> }>(() => ({}));
+vi.mock("./use-open-attachment-link", () => ({
+  useOpenAttachmentLink: (attachments?: ReadonlyArray<Attachment>) => {
+    // The hover card inside the editor calls it too, without records.
+    if (attachments) attachmentLinkRecords.current = attachments;
+    return {
+    resolve: () => undefined,
+      open: openAttachmentLinkMock,
+      modal: attachmentLinkModal.current,
+    };
+  },
+}));
+
 const editorRef = vi.hoisted<{ current: unknown }>(() => ({ current: null }));
 const onCreateFired = vi.hoisted(() => ({ value: false }));
 // Transaction listeners registered via `editor.on("transaction", …)`. The
@@ -91,6 +109,24 @@ const emitTransaction = () => {
 const latestEditorOptions = vi.hoisted<{
   current?: { onUpdate?: (args: { editor: unknown }) => void };
 }>(() => ({}));
+
+const mockDocs = new Map<string, object>();
+function mockDoc(markdown: string) {
+  let doc = mockDocs.get(markdown);
+  if (!doc) {
+    doc = {
+      content: { size: 0 },
+      toJSON: () => ({ markdown }),
+      descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
+        for (const node of editorState.uploadingNodes) {
+          if (cb(node) === false) break;
+        }
+      },
+    };
+    mockDocs.set(markdown, doc);
+  }
+  return doc;
+}
 
 vi.mock("@tiptap/react", () => ({
   useEditor: (options: {
@@ -113,6 +149,7 @@ vi.mock("@tiptap/react", () => ({
           setTextSelection: mockSetTextSelection,
         },
         getMarkdown: () => editorState.markdown,
+        markdown: { serialize: mockSerialize },
         on: (event: string, cb: () => void) => {
           if (event === "transaction") transactionListeners.current.push(cb);
         },
@@ -127,13 +164,10 @@ vi.mock("@tiptap/react", () => ({
           get tr() {
             return emptyTr;
           },
-          doc: {
-            content: { size: 0 },
-            descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
-              for (const node of editorState.uploadingNodes) {
-                if (cb(node) === false) break;
-              }
-            },
+          // ProseMirror documents are immutable, and the editor caches
+          // serialization per document: hand out a new one per content.
+          get doc() {
+            return mockDoc(editorState.markdown);
           },
           selection: { empty: true, from: 0, to: 0 },
         },
@@ -153,6 +187,7 @@ vi.mock("@tiptap/react", () => ({
 }));
 
 import { ContentEditor, type ContentEditorRef } from "./content-editor";
+import { NavigationProvider, type NavigationAdapter } from "../navigation";
 
 describe("ContentEditor", () => {
   beforeEach(() => {
@@ -166,7 +201,9 @@ describe("ContentEditor", () => {
     onCreateFired.value = false;
     latestEditorOptions.current = undefined;
     providerProps.attachments = undefined;
+    attachmentLinkRecords.current = undefined;
     capturedExtOptions.current = undefined;
+    preprocessMarkdownMock.mockImplementation((value: string) => value);
   });
 
   afterEach(() => {
@@ -184,6 +221,126 @@ describe("ContentEditor", () => {
     expect(mockFocus).toHaveBeenCalledWith("end");
   });
 
+  it("lets the editor shell shrink below its content's min-content width", () => {
+    // The shell is a flex item; without min-w-0 its automatic minimum width is
+    // the longest unbreakable token (a long URL), so a bare link widens the
+    // create-issue description pane past the dialog and images stretch with it.
+    render(<ContentEditor placeholder="Add description..." />);
+
+    const shell = screen.getByTestId("editor-content").parentElement;
+    expect(shell).toHaveClass("min-w-0");
+  });
+
+  describe("link clicks", () => {
+    type DomHandler = (view: unknown, event: MouseEvent) => boolean;
+    const domHandler = (name: "click" | "auxclick") =>
+      (latestEditorOptions.current as unknown as {
+        editorProps: { handleDOMEvents: Record<string, DomHandler> };
+      }).editorProps.handleDOMEvents[name]!;
+    const clickOn = (href: string, init: MouseEventInit = {}) => {
+      const anchor = document.createElement("a");
+      anchor.setAttribute("href", href);
+      document.body.appendChild(anchor);
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+      Object.defineProperty(event, "target", { value: anchor });
+      return event;
+    };
+    const cdnVideo =
+      "https://static.example/workspaces/0e0e0e0e-0000-4000-8000-000000000000/01a13179-08aa-7898-ae86-3a1994d2147e.mp4";
+    const desktopNavigation = {
+      push: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      pathname: "/acme/issues",
+      searchParams: new URLSearchParams(),
+      hash: "",
+      getShareableUrl: (path: string) => `https://app.example${path}`,
+      openInNewTab: vi.fn(),
+    } as unknown as NavigationAdapter;
+
+    it("opens an attachment link in the app instead of the browser", () => {
+      openAttachmentLinkMock.mockReturnValueOnce(true);
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      render(<ContentEditor />);
+
+      expect(domHandler("click")({}, clickOn(cdnVideo))).toBe(true);
+
+      expect(openAttachmentLinkMock).toHaveBeenCalledWith(cdnVideo);
+      expect(openSpy).not.toHaveBeenCalled();
+      openSpy.mockRestore();
+    });
+
+    // Web: a modified or middle click keeps opening the link in a new
+    // browser tab, as it did before attachment links opened the viewer.
+    it.each([
+      ["Cmd-click", "click", { metaKey: true }],
+      ["Ctrl-click", "click", { ctrlKey: true }],
+      ["Shift-click", "click", { shiftKey: true }],
+      ["middle click", "auxclick", { button: 1 }],
+    ] as const)("leaves a web %s on an attachment link to the browser", (_label, name, init) => {
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      render(<ContentEditor />);
+
+      domHandler(name)({}, clickOn(cdnVideo, init));
+
+      expect(openAttachmentLinkMock).not.toHaveBeenCalled();
+      expect(openSpy).toHaveBeenCalledWith(cdnVideo, "_blank", "noopener,noreferrer");
+      openSpy.mockRestore();
+    });
+
+    // Desktop has no browser tab to give, so those clicks open in the app too.
+    it.each([
+      ["Cmd-click", "click", { metaKey: true }],
+      ["middle click", "auxclick", { button: 1 }],
+    ] as const)("opens a desktop %s on an attachment link in the app", (_label, name, init) => {
+      openAttachmentLinkMock.mockReturnValueOnce(true);
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      render(
+        <NavigationProvider value={desktopNavigation}>
+          <ContentEditor />
+        </NavigationProvider>,
+      );
+
+      expect(domHandler(name)({}, clickOn(cdnVideo, init))).toBe(true);
+
+      expect(openAttachmentLinkMock).toHaveBeenCalledWith(cdnVideo);
+      expect(openSpy).not.toHaveBeenCalled();
+      openSpy.mockRestore();
+    });
+
+    it("still opens a regular link in the browser", () => {
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      render(<ContentEditor />);
+
+      domHandler("click")({}, clickOn("https://github.com/multica-ai/multica"));
+
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://github.com/multica-ai/multica",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      openSpy.mockRestore();
+    });
+  });
+
+  it("ignores presses that bubble out of a portaled overlay", () => {
+    // React delivers a portal's events to its React parent — the editor shell
+    // — although the press landed outside the shell's DOM.
+    attachmentLinkModal.current = createPortal(
+      <div data-testid="overlay-surface" />,
+      document.body,
+    );
+    try {
+      render(<ContentEditor placeholder="Add description..." />);
+
+      fireEvent.mouseDown(screen.getAllByTestId("overlay-surface")[0]!);
+
+      expect(mockFocus).not.toHaveBeenCalled();
+    } finally {
+      attachmentLinkModal.current = null;
+    }
+  });
+
   it("does not hijack clicks that land inside the ProseMirror node", () => {
     render(<ContentEditor placeholder="Add description..." />);
 
@@ -192,21 +349,30 @@ describe("ContentEditor", () => {
     expect(mockFocus).not.toHaveBeenCalled();
   });
 
-  it("syncs editor content when defaultValue changes externally and editor is unfocused", () => {
+  it("syncs editor content when value changes externally and editor is unfocused", () => {
     editorState.markdown = "old content";
-    const { rerender } = render(<ContentEditor defaultValue="old content" />);
+    const { rerender } = render(<ContentEditor value="old content" />);
 
     expect(mockSetContent).not.toHaveBeenCalled();
 
     // Editor still holds the old, in-sync content; external value changes.
     editorState.markdown = "old content";
-    rerender(<ContentEditor defaultValue="new content from server" />);
+    rerender(<ContentEditor value="new content from server" />);
 
     expect(mockSetContent).toHaveBeenCalledTimes(1);
     expect(mockSetContent).toHaveBeenCalledWith(
       "new content from server",
       expect.objectContaining({ emitUpdate: false, contentType: "markdown" }),
     );
+  });
+
+  it("treats defaultValue as mount-only", () => {
+    editorState.markdown = "initial draft";
+    const { rerender } = render(<ContentEditor defaultValue="initial draft" />);
+
+    rerender(<ContentEditor defaultValue="draft store echo" />);
+
+    expect(mockSetContent).not.toHaveBeenCalled();
   });
 
   it("does not parse the initial defaultValue twice when markdown round-trip canonicalizes it", () => {
@@ -222,35 +388,140 @@ describe("ContentEditor", () => {
     expect(mockSetContent).not.toHaveBeenCalled();
   });
 
-  it("does not sync while a file upload is in flight (in-flight upload node must survive external defaultValue changes)", () => {
+  it("does not feed a locally emitted draft back through preprocessing", () => {
+    vi.useFakeTimers();
+    preprocessMarkdownMock.mockImplementation((value: string) =>
+      value === "dev.de" ? "[dev.de](http://dev.de)" : value,
+    );
+
+    function EchoingDraftHost() {
+      const [draft, setDraft] = useState("");
+      return (
+        <ContentEditor
+          defaultValue={draft}
+          onUpdate={setDraft}
+          debounceMs={100}
+        />
+      );
+    }
+
+    render(<EchoingDraftHost />);
+    editorState.markdown = "dev.de";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
+  it("preprocesses the initial document once, not on every render", () => {
+    vi.useFakeTimers();
+    function SynchronizedDraftHost() {
+      const [draft, setDraft] = useState("see dev.de");
+      return <ContentEditor value={draft} onUpdate={setDraft} debounceMs={0} />;
+    }
+
+    render(<SynchronizedDraftHost />);
+    expect(preprocessMarkdownMock).toHaveBeenCalledTimes(1);
+    editorState.markdown = "see dev.de, typed";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+
+    // The host re-rendered with the emitted draft. That is an echo, and the
+    // initial document is not read again, so nothing linkifies the text.
+    expect(preprocessMarkdownMock).toHaveBeenCalledTimes(1);
+    expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
+  it("serializes each document once across the update, its emit and the echoed value", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    function SynchronizedDraftHost() {
+      const [draft, setDraft] = useState("");
+      return (
+        <ContentEditor
+          value={draft}
+          onUpdate={(md) => {
+            onUpdate(md);
+            setDraft(md);
+          }}
+          debounceMs={0}
+          flushPendingOnUnmount
+        />
+      );
+    }
+
+    render(<SynchronizedDraftHost />);
+    mockSerialize.mockClear();
+    editorState.markdown = "typed";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+
+    expect(onUpdate).toHaveBeenCalledWith("typed");
+    expect(mockSerialize).toHaveBeenCalledTimes(1);
+  });
+
+  it("recognizes a synchronized value echo before preprocessing it", () => {
+    vi.useFakeTimers();
+    preprocessMarkdownMock.mockImplementation((value: string) =>
+      value === "dev.de" ? "[dev.de](http://dev.de)" : value,
+    );
+
+    function SynchronizedDraftHost() {
+      const [draft, setDraft] = useState("");
+      return (
+        <ContentEditor value={draft} onUpdate={setDraft} debounceMs={100} />
+      );
+    }
+
+    render(<SynchronizedDraftHost />);
+    editorState.markdown = "dev.de";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
+  it("does not sync while a file upload is in flight (in-flight upload node must survive external value changes)", () => {
     editorState.markdown = "old content";
-    const { rerender } = render(<ContentEditor defaultValue="old content" />);
+    const { rerender } = render(<ContentEditor value="old content" />);
 
     // A file is uploading: the doc holds a node with attrs.uploading. An
-    // external defaultValue change (e.g. chat lazy-creating a session mid-upload
-    // flips the draft key → defaultValue) must NOT setContent over it, or the
+    // external value change (e.g. chat lazy-creating a session mid-upload
+    // flips the draft key → value) must NOT setContent over it, or the
     // uploading node is wiped and the upload's finalize can't find it.
     editorState.uploadingNodes = [{ attrs: { uploading: true } }];
-    rerender(<ContentEditor defaultValue="" />);
+    rerender(<ContentEditor value="" />);
 
     expect(mockSetContent).not.toHaveBeenCalled();
 
     // Once the upload settles (no uploading node), a later external change syncs.
     editorState.uploadingNodes = [];
-    rerender(<ContentEditor defaultValue="new content from server" />);
+    rerender(<ContentEditor value="new content from server" />);
     expect(mockSetContent).toHaveBeenCalledTimes(1);
   });
 
   it("does not sync when editor is focused and has unsaved local edits", () => {
     editorState.markdown = "old content";
-    const { rerender } = render(<ContentEditor defaultValue="old content" />);
+    const { rerender } = render(<ContentEditor value="old content" />);
 
     // User is typing — focused AND dirty (markdown diverges from
     // lastEmittedRef, which was seeded with "old content" by onCreate).
     editorState.isFocused = true;
     editorState.markdown = "user-typed-content";
 
-    rerender(<ContentEditor defaultValue="incoming external change" />);
+    rerender(<ContentEditor value="incoming external change" />);
 
     expect(mockSetContent).not.toHaveBeenCalled();
   });
@@ -262,12 +533,12 @@ describe("ContentEditor", () => {
     // With an unconditional `if (isFocused) return`, this sync would be lost
     // forever because onBlur has no replay path.
     editorState.markdown = "old content";
-    const { rerender } = render(<ContentEditor defaultValue="old content" />);
+    const { rerender } = render(<ContentEditor value="old content" />);
 
     editorState.isFocused = true;
     editorState.markdown = "old content"; // clean — no typing happened
 
-    rerender(<ContentEditor defaultValue="new content from server" />);
+    rerender(<ContentEditor value="new content from server" />);
 
     expect(mockSetContent).toHaveBeenCalledTimes(1);
     expect(mockSetContent).toHaveBeenCalledWith(
@@ -279,7 +550,7 @@ describe("ContentEditor", () => {
   it("does not sync when editor is unfocused but has unsaved local edits (blur-before-debounce window)", () => {
     editorState.markdown = "old content";
     const { rerender } = render(
-      <ContentEditor defaultValue="old content" onUpdate={() => {}} />,
+      <ContentEditor value="old content" onUpdate={() => {}} />,
     );
 
     // User typed locally, then blurred. Debounce hasn't flushed yet so
@@ -289,7 +560,7 @@ describe("ContentEditor", () => {
 
     rerender(
       <ContentEditor
-        defaultValue="external update from another agent"
+        value="external update from another agent"
         onUpdate={() => {}}
       />,
     );
@@ -297,11 +568,56 @@ describe("ContentEditor", () => {
     expect(mockSetContent).not.toHaveBeenCalled();
   });
 
+  it("emits the adopted base when a dirty editor skips a newer server value", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "old content";
+    const { rerender } = render(
+      <ContentEditor value="old content" onUpdate={onUpdate} debounceMs={100} />,
+    );
+
+    editorState.isFocused = true;
+    editorState.markdown = "local edit";
+    rerender(
+      <ContentEditor
+        value="old content\n\nremote channel image"
+        onUpdate={onUpdate}
+        debounceMs={100}
+      />,
+    );
+    expect(mockSetContent).not.toHaveBeenCalled();
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(onUpdate).toHaveBeenCalledWith("local edit", "old content");
+  });
+
   // flushPendingUpdate exists for hosts that re-point ONE editor instance at a
   // different destination mid-debounce (chat swapping draftKey between
   // sessions). Without it the armed debounce fires after the switch and, since
   // onUpdate always resolves to the latest render's closure, files the old
   // document under the new destination (MUL-4864).
+  describe("clearContent", () => {
+    it("parks the caret at the start so a select-all send cannot leave a highlight", () => {
+      const ref = createRef<ContentEditorRef>();
+      render(<ContentEditor ref={ref} defaultValue="sent text" />);
+      const { clearContent } = (
+        editorRef.current as { commands: { clearContent: ReturnType<typeof vi.fn> } }
+      ).commands;
+
+      ref.current?.clearContent();
+
+      expect(clearContent).toHaveBeenCalledTimes(1);
+      expect(mockSetTextSelection).toHaveBeenCalledWith(0);
+      expect(clearContent.mock.invocationCallOrder[0]).toBeLessThan(
+        mockSetTextSelection.mock.invocationCallOrder[0]!,
+      );
+    });
+  });
+
   describe("flushPendingUpdate", () => {
     it("hands back the pending markdown and cancels the debounce so it cannot fire later", () => {
       vi.useFakeTimers();
@@ -337,12 +653,12 @@ describe("ContentEditor", () => {
       expect(ref.current?.flushPendingUpdate()).toBeNull();
     });
 
-    it("leaves the editor clean so the next defaultValue sync is no longer blocked by the dirty guard", () => {
+    it("leaves the editor clean so the next value sync is no longer blocked by the dirty guard", () => {
       vi.useFakeTimers();
       const ref = createRef<ContentEditorRef>();
       editorState.markdown = "draft A text";
       const { rerender } = render(
-        <ContentEditor ref={ref} defaultValue="draft A text" onUpdate={vi.fn()} debounceMs={100} />,
+        <ContentEditor ref={ref} value="draft A text" onUpdate={vi.fn()} debounceMs={100} />,
       );
 
       // Unflushed local edits — this is what makes the editor dirty.
@@ -357,7 +673,7 @@ describe("ContentEditor", () => {
       // Host has taken the bytes, so switching destination must now load the
       // incoming draft rather than leaving the old document on screen.
       rerender(
-        <ContentEditor ref={ref} defaultValue="draft B text" onUpdate={vi.fn()} debounceMs={100} />,
+        <ContentEditor ref={ref} value="draft B text" onUpdate={vi.fn()} debounceMs={100} />,
       );
       expect(mockSetContent).toHaveBeenCalled();
     });
@@ -366,7 +682,7 @@ describe("ContentEditor", () => {
       vi.useFakeTimers();
       editorState.markdown = "draft A text";
       const { rerender } = render(
-        <ContentEditor defaultValue="draft A text" onUpdate={vi.fn()} debounceMs={100} />,
+        <ContentEditor value="draft A text" onUpdate={vi.fn()} debounceMs={100} />,
       );
 
       editorState.markdown = "draft A text, still typing";
@@ -375,19 +691,19 @@ describe("ContentEditor", () => {
       });
 
       // No flush → dirty → the guard must still protect the unsaved bytes.
-      rerender(<ContentEditor defaultValue="draft B text" onUpdate={vi.fn()} debounceMs={100} />);
+      rerender(<ContentEditor value="draft B text" onUpdate={vi.fn()} debounceMs={100} />);
       expect(mockSetContent).not.toHaveBeenCalled();
     });
   });
 
-  it("does not sync when defaultValue normalizes to the current editor markdown", () => {
+  it("does not sync when value normalizes to the current editor markdown", () => {
     editorState.markdown = "same content";
-    const { rerender } = render(<ContentEditor defaultValue="same content" />);
+    const { rerender } = render(<ContentEditor value="same content" />);
 
-    // Different `defaultValue` string forces the effect to re-run (the dep
+    // Different `value` string forces the effect to re-run (the dep
     // array sees a new value), but the trailing whitespace normalises away
     // via `trimEnd()`, so `setContent` must still short-circuit.
-    rerender(<ContentEditor defaultValue={"same content\n"} />);
+    rerender(<ContentEditor value={"same content\n"} />);
 
     expect(mockSetContent).not.toHaveBeenCalled();
   });
@@ -397,8 +713,9 @@ describe("ContentEditor", () => {
     // `normalizeMarkdown` (which would `trimEnd()`). This pins down that the
     // F2a/F3 dedupe refactor preserved the method's exact return value —
     // trailing blank lines included — instead of folding it into the trimming
-    // helper. `stripBlobUrls` (unmocked here) only strips blob image markdown,
-    // so the trailing newlines survive untouched.
+    // helper. It used to also pass through `stripBlobUrls`; that wrapper is
+    // gone (an in-flight placeholder no longer serialises at all), and the
+    // trailing newlines still survive untouched.
     editorState.markdown = "kept body\n\n";
 
     const ref = createRef<ContentEditorRef>();
@@ -439,6 +756,7 @@ describe("ContentEditor", () => {
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(onUpdate).toHaveBeenCalledWith(
       "old content\n\n![shot](/api/attachments/att-1/download)",
+      "old content",
     );
     act(() => {
       vi.advanceTimersByTime(1500);
@@ -732,6 +1050,39 @@ describe("ContentEditor — in-session attachment tracking (MUL-3192)", () => {
 
     expect(providerProps.attachments).toHaveLength(1);
     expect(providerProps.attachments?.[0]?.id).toBe("uploaded-1");
+  });
+
+  // The editor runs its own hooks above the provider it renders, so the link
+  // opener cannot read the provider: it must get the same records directly,
+  // or a legacy storage link to a record the editor holds opens raw.
+  it("hands attachment links the same records as the provider, uploads included", async () => {
+    const seeded = makeAttachment("seed-1");
+    let capturedHandler: ((file: File) => Promise<UploadResult | null>) | undefined;
+    uploadAndInsertFileMock.mockImplementation(
+      async (_editor: unknown, file: File, handler: typeof capturedHandler) => {
+        capturedHandler = handler;
+        await handler?.(file);
+      },
+    );
+    let imperativeRef: { uploadFile: (file: File) => void } | null = null;
+    render(
+      <ContentEditor
+        attachments={[seeded]}
+        onUploadFile={async () => asUploadResult(makeAttachment("uploaded-1"))}
+        ref={(r) => {
+          imperativeRef = r;
+        }}
+      />,
+    );
+    expect(attachmentLinkRecords.current).toEqual([seeded]);
+
+    await act(async () => {
+      imperativeRef?.uploadFile(new File(["payload"], "clip.mp4", { type: "video/mp4" }));
+    });
+
+    expect(capturedHandler).toBeTypeOf("function");
+    expect(attachmentLinkRecords.current?.map((a) => a.id)).toEqual(["seed-1", "uploaded-1"]);
+    expect(attachmentLinkRecords.current).toBe(providerProps.attachments);
   });
 
   it("merges in-session uploads with the caller's attachments prop, preferring the prop on id collision", async () => {

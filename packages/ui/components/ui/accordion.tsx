@@ -1,74 +1,115 @@
 "use client"
 
+import * as React from "react"
 import { Accordion as AccordionPrimitive } from "@base-ui/react/accordion"
 
 import { cn } from "@multica/ui/lib/utils"
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 
-function Accordion({ className, ...props }: AccordionPrimitive.Root.Props) {
-  return (
-    <AccordionPrimitive.Root
-      data-slot="accordion"
-      className={cn("flex w-full flex-col", className)}
-      {...props}
-    />
-  )
+function Accordion({ ...props }: AccordionPrimitive.Root.Props) {
+  return <AccordionPrimitive.Root data-slot="accordion" {...props} />
 }
 
 function AccordionItem({ className, ...props }: AccordionPrimitive.Item.Props) {
   return (
     <AccordionPrimitive.Item
       data-slot="accordion-item"
-      className={cn("not-last:border-b", className)}
+      className={className}
       {...props}
     />
   )
 }
 
-function AccordionTrigger({
-  className,
-  children,
-  ...props
-}: AccordionPrimitive.Trigger.Props) {
+function AccordionHeader({ className, ...props }: AccordionPrimitive.Header.Props) {
   return (
-    <AccordionPrimitive.Header className="flex">
-      <AccordionPrimitive.Trigger
-        data-slot="accordion-trigger"
-        className={cn(
-          "group/accordion-trigger relative flex flex-1 items-start justify-between rounded-lg border border-transparent py-2.5 text-left text-sm font-medium transition-all outline-none hover:underline focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:after:border-ring aria-disabled:pointer-events-none aria-disabled:opacity-50 **:data-[slot=accordion-trigger-icon]:ml-auto **:data-[slot=accordion-trigger-icon]:size-4 **:data-[slot=accordion-trigger-icon]:text-muted-foreground",
-          className
-        )}
-        {...props}
-      >
-        {children}
-        <ChevronDownIcon data-slot="accordion-trigger-icon" className="pointer-events-none shrink-0 group-aria-expanded/accordion-trigger:hidden" />
-        <ChevronUpIcon data-slot="accordion-trigger-icon" className="pointer-events-none hidden shrink-0 group-aria-expanded/accordion-trigger:inline" />
-      </AccordionPrimitive.Trigger>
-    </AccordionPrimitive.Header>
+    <AccordionPrimitive.Header
+      data-slot="accordion-header"
+      className={className}
+      {...props}
+    />
   )
 }
 
-function AccordionContent({
+function AccordionTrigger({ className, ...props }: AccordionPrimitive.Trigger.Props) {
+  return (
+    <AccordionPrimitive.Trigger
+      data-slot="accordion-trigger"
+      data-trigger="accordion"
+      className={className}
+      {...props}
+    />
+  )
+}
+
+/**
+ * Base UI keeps `--accordion-panel-height` in px while the panel animates and
+ * sets it to `auto` once it rests open. `data-settled` mirrors that so the
+ * panel clips only while its height moves and focus rings stay whole at rest.
+ */
+function observeSettled(panel: HTMLDivElement) {
+  const update = () =>
+    panel.toggleAttribute(
+      "data-settled",
+      panel.style.getPropertyValue("--accordion-panel-height") === "auto"
+    )
+  update()
+  const observer = new MutationObserver(update)
+  observer.observe(panel, { attributes: true, attributeFilter: ["style"] })
+  return () => observer.disconnect()
+}
+
+function AccordionPanel({
   className,
-  children,
+  animated = true,
+  ref,
+  render,
   ...props
-}: AccordionPrimitive.Panel.Props) {
+}: AccordionPrimitive.Panel.Props & {
+  /** Disable height animation for virtualized lists (see `motion.md`). */
+  animated?: boolean
+}) {
+  const panelRef = React.useCallback(
+    (panel: HTMLDivElement | null) => {
+      if (typeof ref === "function") ref(panel)
+      else if (ref) ref.current = panel
+      if (!panel || !animated) return
+      const disconnect = observeSettled(panel)
+      return () => {
+        disconnect()
+        if (typeof ref === "function") ref(null)
+        else if (ref) ref.current = null
+      }
+    },
+    [ref, animated]
+  )
   return (
     <AccordionPrimitive.Panel
-      data-slot="accordion-content"
-      className="overflow-hidden text-sm data-open:animate-accordion-down data-closed:animate-accordion-up"
+      ref={panelRef}
+      data-slot="accordion-panel"
+      className={cn(
+        animated &&
+          "flow-root h-(--accordion-panel-height) overflow-hidden transition-[height,opacity] duration-[180ms] ease-ui-out data-settled:overflow-visible data-starting-style:h-0 data-starting-style:opacity-0 data-ending-style:h-0 data-ending-style:opacity-0 motion-reduce:transition-none",
+        className
+      )}
+      render={
+        render ??
+        (animated
+          ? (panelProps, state) => (
+              <div
+                {...panelProps}
+                inert={panelProps.inert || state.transitionStatus === "ending"}
+              />
+            )
+          : undefined)
+      }
       {...props}
-    >
-      <div
-        className={cn(
-          "h-(--accordion-panel-height) pt-0 pb-2.5 data-ending-style:h-0 data-starting-style:h-0 [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4",
-          className
-        )}
-      >
-        {children}
-      </div>
-    </AccordionPrimitive.Panel>
+    />
   )
 }
 
-export { Accordion, AccordionItem, AccordionTrigger, AccordionContent }
+export {
+  Accordion,
+  AccordionItem,
+  AccordionHeader,
+  AccordionTrigger,
+  AccordionPanel,
+}

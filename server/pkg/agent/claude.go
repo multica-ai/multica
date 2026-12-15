@@ -1,19 +1,69 @@
 package agent
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
+
+// claudeTerminateGraceNanos optionally overrides, in nanoseconds, how long a
+// cancelled claude process group is given to exit after SIGTERM before it is
+// SIGKILLed. Set via atomic store in tests; zero keeps the default.
+var claudeTerminateGraceNanos atomic.Int64
+
+func claudeTerminateGrace() time.Duration {
+	if n := claudeTerminateGraceNanos.Load(); n > 0 {
+		return time.Duration(n)
+	}
+	return 5 * time.Second
+}
+
+// claudeErrorResultGraceNanos optionally overrides, in nanoseconds, how long
+// claude may keep running after it reported an error result. Set via atomic
+// store in tests; zero keeps the default.
+var claudeErrorResultGraceNanos atomic.Int64
+
+// claudeErrorResultGrace bounds the wait for claude to exit after an error
+// result. With stdin closed the CLI still stays alive while any background
+// task it started is running, then opens a new turn when the task ends. After
+// an error result (a spent session limit, an API failure) that turn cannot
+// change the outcome, so the daemon stops waiting instead of holding the run
+// open for the task's lifetime.
+func claudeErrorResultGrace() time.Duration {
+	if n := claudeErrorResultGraceNanos.Load(); n > 0 {
+		return time.Duration(n)
+	}
+	return 10 * time.Second
+}
+
+// claudeCommandLifecycleMinVersion is the oldest Claude Code verified to report
+// queued and started command_lifecycle events for a stream-json prompt that
+// carries a uuid, before that prompt's result. 2.1.205 reports none.
+const claudeCommandLifecycleMinVersion = "2.1.206"
+
+// claudeReportsCommandLifecycle reports whether the detected CLI tags each
+// prompt's progress with its uuid. Unknown versions must not be assumed to.
+func claudeReportsCommandLifecycle(version string) bool {
+	detected, err := parseSemver(version)
+	floor, _ := parseSemver(claudeCommandLifecycleMinVersion)
+	return err == nil && !detected.lessThan(floor)
+}
 
 // claudeBackend implements Backend by spawning the Claude Code CLI
 // with --output-format stream-json.
@@ -33,76 +83,88 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 
-	args := buildClaudeArgs(opts, b.cfg.Logger)
-
-	// If the caller provided an MCP config, write it to a temp file and pass
-	// --mcp-config <path> so the agent uses a controlled set of MCP servers
-	// instead of inheriting from the outer Claude Code session.
-	var mcpConfigPath string
-	var mcpFileCleanup func() // non-nil while this function owns the temp file
-	if hasManagedMcpConfig(opts.McpConfig) {
-		path, err := writeMcpConfigToTemp(opts.McpConfig)
+	// Getting a process is the only step that depends on the warm pool. A
+	// pooled spawn must outlive runCtx so it can be parked after the turn; a
+	// one-shot spawn is bound to it.
+	pooled := b.cfg.WarmPool != nil
+	var proc *claudeProcess
+	var fingerprint string
+	if pooled {
+		fingerprint = b.warmFingerprint(execPath, opts)
+		proc = b.acquireWarmProcess(opts.ResumeSessionID, fingerprint)
+	}
+	warmHit := proc != nil
+	var usageSnapshot *claudeUsageSnapshot
+	if !warmHit {
+		spawnCtx := runCtx
+		if pooled {
+			spawnCtx = context.Background()
+		}
+		var err error
+		proc, usageSnapshot, err = b.spawnClaudeProcess(spawnCtx, execPath, opts, pooled, fingerprint)
 		if err != nil {
 			cancel()
 			return nil, err
 		}
-		mcpConfigPath = path
-		mcpFileCleanup = func() { cleanupMcpConfigTemp(mcpConfigPath) }
-		args = append(args, "--mcp-config", mcpConfigPath)
 	}
-	// Clean up the temp file if we return before the goroutine takes ownership.
-	defer func() {
-		if mcpFileCleanup != nil {
-			mcpFileCleanup()
-		}
-	}()
-
-	cmd := exec.CommandContext(runCtx, execPath, args...)
-	hideAgentWindow(cmd)
-	b.cfg.Logger.Info("agent command", "exec", execPath, "args", args)
-	cmd.WaitDelay = 10 * time.Second
-	if opts.Cwd != "" {
-		cmd.Dir = opts.Cwd
-	}
-	cmd.Env = buildEnv(b.cfg.Env)
-	if err := claudeRootSudoPreflight(args, cmd.Env); err != nil {
-		cancel()
-		return nil, err
-	}
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("claude stdout pipe: %w", err)
-	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("claude stdin pipe: %w", err)
-	}
-	var closeStdinOnce sync.Once
-	closeStdin := func() { closeStdinOnce.Do(func() { _ = stdin.Close() }) }
-	// Capture stderr into both the daemon log (as before) and a bounded tail
-	// buffer so we can include the last few KB in Result.Error when claude
-	// exits unexpectedly. Without the tail, an exit-code-only failure looks
-	// like "claude exited with error: exit status 3" — which is useless for
-	// root-causing V8 aborts, Bun panics, or any other CLI-side crash.
-	stderrBuf := newStderrTail(newLogWriter(b.cfg.Logger, "[claude:stderr] "), agentStderrTailBytes)
-	cmd.Stderr = stderrBuf
-
-	if err := cmd.Start(); err != nil {
-		closeStdin()
-		cancel()
-		return nil, fmt.Errorf("start claude: %w", err)
-	}
-
-	b.cfg.Logger.Info("claude started", "pid", cmd.Process.Pid, "cwd", opts.Cwd, "model", opts.Model)
-
-	// cmd.Start() succeeded — transfer temp file ownership to the goroutine.
-	mcpFileCleanup = nil
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
+
+	var supplements *claudeSupplementSession
+	if opts.EnableTaskSupplement {
+		supplements = newClaudeSupplementSession(runCtx)
+	}
+	initializer := supplements
+	if initializer == nil && opts.SkillInvocation != nil {
+		initializer = newClaudeSupplementSession(runCtx)
+	}
+
+	// A reused process reports cumulative session totals, so its result usage
+	// is measured against what the previous turn already reported.
+	var baselineUsage map[string]TokenUsage
+	if warmHit && len(proc.lastCumulativeModelUsage) > 0 {
+		baselineUsage = maps.Clone(proc.lastCumulativeModelUsage)
+	}
+
+	turn := &claudeTurn{
+		backend:       b,
+		proc:          proc,
+		cancel:        cancel,
+		opts:          opts,
+		msgCh:         msgCh,
+		coalescer:     newClaudeStreamCoalescer(msgCh, nil),
+		supplements:   supplements,
+		initializer:   initializer,
+		usageSnapshot: usageSnapshot,
+		baselineUsage: baselineUsage,
+		rateLimits:    newRateLimitTracker(opts.OnRateLimits),
+		commandUUID:   uuid.NewString(),
+		controlErrors: make(chan error, 1),
+		resultCh:      make(chan struct{}),
+		usage:         make(map[string]TokenUsage),
+		seenUsage:     make(map[string]struct{}),
+	}
+	// The daemon detects the CLI version, so the turn knows before any event
+	// arrives whether its prompt will report starting.
+	turn.ownLifecycleReported = claudeReportsCommandLifecycle(b.cfg.CLIVersion)
+	if warmHit {
+		turn.sessionID = proc.sessionID
+	}
+	proc.setActiveTurn(turn)
+	if warmHit {
+		b.cfg.Logger.Info("claude warm session reused",
+			"pid", proc.cmd.Process.Pid,
+			"session_id", proc.sessionID,
+			"cwd", opts.Cwd,
+			"model", opts.Model,
+		)
+		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: proc.sessionID})
+	} else {
+		// Start reading only once the turn is attached so no early event is
+		// dropped.
+		go proc.readStdout()
+	}
 
 	// writeClaudeInput runs in its own goroutine so it cannot deadlock
 	// against the stdout reader. With --verbose --output-format stream-json
@@ -120,9 +182,37 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// timeout.
 	writeDone := make(chan error, 1)
 	go func() {
-		err := writeClaudeInput(stdin, prompt)
+		slashCommandsAllowed := !slashCommandsDisabled(b.cfg.LaunchPrefix, opts.ExtraArgs, opts.CustomArgs)
+		var commands map[string]bool
+		switch {
+		case warmHit:
+			// The process answered initialize on its first turn; it does not
+			// accept a second handshake.
+			if proc.initialized && slashCommandsAllowed {
+				commands = proc.initializedCommands
+			}
+		case initializer != nil:
+			if initErr := initializer.initialize(proc.inputWriter, opts.HandshakeTimeout, opts.EnableTaskSupplement); initErr != nil {
+				b.cfg.Logger.Warn("Claude initialization unavailable; continuing with text input", "error", initErr)
+				initializer.end()
+			} else {
+				proc.initialized = true
+				proc.initializedCommands = initializer.availableCommands()
+				if slashCommandsAllowed {
+					commands = proc.initializedCommands
+				}
+			}
+		}
+		blocks := []string{prompt}
+		if opts.SkillInvocation != nil {
+			blocks = opts.SkillInvocation.claudeTextBlocks(commands)
+		}
+		err := writeClaudeInput(proc.inputWriter, turn.commandUUID, blocks...)
 		if err != nil {
-			closeStdin()
+			turn.closeInput()
+			if supplements != nil {
+				cancel()
+			}
 		}
 		writeDone <- err
 	}()
@@ -131,105 +221,106 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		defer cancel()
 		defer close(msgCh)
 		defer close(resCh)
-		if mcpConfigPath != "" {
-			defer cleanupMcpConfigTemp(mcpConfigPath)
-		}
 
 		startTime := time.Now()
-		var lastAssistantText string
-		var finalResultText string
-		sawResult := false
-		resultIsError := false
-		var sessionID string
-		sawAsyncLaunch := false
-		usage := make(map[string]TokenUsage)
-		eventCount := 0
-		invalidEventCount := 0
-		assistantEventCount := 0
-		toolUseCount := 0
 
-		// Close stdout when the context is cancelled so scanner.Scan() unblocks.
-		go func() {
-			<-runCtx.Done()
-			closeStdin()
-			_ = stdout.Close()
-		}()
-
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
-
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
-			}
-
-			var msg claudeSDKMessage
-			if err := json.Unmarshal([]byte(line), &msg); err != nil {
-				invalidEventCount++
-				continue
-			}
-			eventCount++
-
-			switch msg.Type {
-			case "assistant":
-				assistantEventCount++
-				assistantText, tools := b.handleAssistant(msg, msgCh, usage)
-				toolUseCount += tools
-				if tools == 0 {
-					lastAssistantText = assistantText
-				} else {
-					// A turn that invokes a tool is intermediate even when it also
-					// contains narration. Do not use it as an empty-result fallback.
-					lastAssistantText = ""
-				}
-			case "user":
-				if b.handleUser(msg, msgCh) {
-					sawAsyncLaunch = true
-				}
-			case "system":
-				if msg.SessionID != "" {
-					sessionID = msg.SessionID
-				}
-				trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
-			case "result":
-				sawResult = true
-				finalResultText = msg.ResultText
-				resultIsError = msg.IsError
-				sessionID = msg.SessionID
-				if resultUsage := claudeResultUsage(msg, opts.Model); len(resultUsage) > 0 {
-					usage = resultUsage
-				}
-				closeStdin()
-			case "log":
-				if msg.Log != nil {
-					trySend(msgCh, Message{
-						Type:    MessageLog,
-						Level:   msg.Log.Level,
-						Content: msg.Log.Message,
-					})
-				}
-			case "control_request":
-				b.handleControlRequest(msg, stdin)
-			}
+		// A pooled process stays up between turns, so its turn ends at the
+		// result event. A one-shot process closes stdin after its result and
+		// the turn lasts until it exits, so anything it emits meanwhile still
+		// streams.
+		var resultSeen <-chan struct{}
+		if proc.pooled {
+			resultSeen = turn.resultCh
 		}
-		scanErr := scanner.Err()
-		if scanErr != nil {
-			// Scanner stopped consuming stdout. Close the pipe before Wait so a
-			// child still writing a malformed/oversized event cannot deadlock on
-			// the full OS pipe; the scanner error remains the primary failure.
-			_ = stdout.Close()
+		cancelledOrTimedOut := false
+		select {
+		case <-resultSeen:
+		case <-proc.procDone:
+		case <-runCtx.Done():
+			cancelledOrTimedOut = true
+			proc.terminate()
+			<-proc.procDone
 		}
+		turn.endInitializer()
+		// Detach before reading the turn's state or waiting on its control
+		// writes: a pooled process keeps emitting after its result event.
+		proc.setActiveTurn(nil)
 
-		closeStdin()
+		turn.mu.Lock()
+		turn.coalescer.flushAll()
+		sawResult := turn.sawResult
+		resultIsError := turn.resultIsError
+		terminalReasonError := turn.terminalReasonError
+		sawAsyncLaunch := turn.sawAsyncLaunch
+		sessionID := turn.sessionID
+		lastAssistantText := turn.lastAssistantText
+		finalResultText := turn.finalResultText
+		lastUsageResult := turn.lastUsageResult
+		lastRawModelUsage := turn.lastRawModelUsage
+		usage := turn.usage
+		eventCount := turn.eventCount
+		invalidEventCount := turn.invalidEventCount
+		assistantEventCount := turn.assistantEventCount
+		toolUseCount := turn.toolUseCount
+		unreadableAssistantCount := turn.unreadableAssistantCount
+		turn.mu.Unlock()
 
-		// Wait for process exit
-		exitErr := cmd.Wait()
-		duration := time.Since(startTime)
-		// writeDone is buffered (cap 1) and the writer always sends — by the
-		// time cmd has exited, the prompt write has either succeeded, hit a
-		// broken pipe, or been unblocked by the kill that ended cmd.
+		// writeDone is buffered (cap 1) and the writer always sends — by now
+		// the prompt write has either succeeded, hit a broken pipe, or been
+		// unblocked by the kill that ended the process.
+		turn.controlWrites.Wait()
 		writeErr := <-writeDone
+		if writeErr == nil {
+			select {
+			case writeErr = <-turn.controlErrors:
+			default:
+			}
+		}
+		// Internal protocol failures cancel the process to unblock its pipes.
+		// Preserve the actual failure instead of reporting a user cancellation.
+		if supplements != nil && writeErr != nil && ctx.Err() == nil && terminalReasonError == "" && !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			terminalReasonError = fmt.Sprintf("claude input/control protocol failed: %v", writeErr)
+		}
+
+		proc.clearTaskEnv()
+
+		scanErr, exitErr := proc.getErrors()
+		parked := proc.pooled &&
+			sawResult &&
+			!resultIsError &&
+			terminalReasonError == "" &&
+			!sawAsyncLaunch &&
+			!cancelledOrTimedOut &&
+			writeErr == nil &&
+			scanErr == nil &&
+			runCtx.Err() == nil &&
+			sessionID != "" &&
+			proc.Alive()
+		if parked {
+			proc.sessionID = sessionID
+			if len(lastRawModelUsage) > 0 {
+				proc.lastCumulativeModelUsage = lastRawModelUsage
+			}
+			b.cfg.WarmPool.Park("claude", sessionID, proc)
+		} else {
+			// A pooled CLI still waiting for its next user frame exits on this
+			// stdin EOF instead of blocking for the error result grace window.
+			// A one-shot process has already exited; this releases its temp files.
+			proc.Close()
+			scanErr, exitErr = proc.getErrors()
+		}
+
+		duration := time.Since(startTime)
+
+		if !sawResult && usageSnapshot != nil {
+			appendedUsage, found, snapshotErr := usageSnapshot.appendedCostStateUsage()
+			switch {
+			case snapshotErr != nil:
+				b.cfg.Logger.Warn("claude final cost state unavailable; keeping stream usage fallback", "error", snapshotErr)
+			case found:
+				usage = subtractClaudeUsage(appendedUsage, usageSnapshot.baseline)
+			}
+		}
 
 		completionGuardError := ""
 		if sawAsyncLaunch {
@@ -243,21 +334,21 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			exitErr,
 			sessionID,
 			streamTerminalState{
-				lastAssistantText: lastAssistantText,
-				finalResultText:   finalResultText,
-				sawResult:         sawResult,
-				resultIsError:     resultIsError,
-				scanErr:           scanErr,
+				lastAssistantText:   lastAssistantText,
+				finalResultText:     finalResultText,
+				sawResult:           sawResult,
+				resultIsError:       resultIsError,
+				scanErr:             scanErr,
+				terminalReasonError: terminalReasonError,
 			},
 			completionGuardError,
 		)
 
-		// cmd.Wait() has returned — os/exec's stderr copy goroutine has
-		// observed every byte claude wrote to stderr before exiting, so
-		// stderrBuf.Tail() is safe to sample now. Attach the tail to any
-		// non-empty failure message; callers upstream surface this as the
-		// task's error field, which is the only place users see it.
-		stderrTail := stderrBuf.Tail()
+		// Attach the stderr tail to any non-empty failure message; callers
+		// upstream surface this as the task's error field, which is the only
+		// place users see it. A process that exited has been reaped, so
+		// os/exec's stderr copy goroutine has observed every byte.
+		stderrTail := proc.stderrBuf.Tail()
 		if finalError != "" {
 			finalError = withAgentStderr(finalError, "claude", stderrTail)
 		}
@@ -275,45 +366,347 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			resultBytes:                len(finalResultText),
 			lastAssistantBytes:         len(lastAssistantText),
 			scannerError:               scanErr != nil,
+			unreadableAssistantCount:   unreadableAssistantCount,
 			anthropicBaseURLConfigured: strings.TrimSpace(b.cfg.Env["ANTHROPIC_BASE_URL"]) != "",
 		})
 
-		b.cfg.Logger.Info("claude finished", "pid", cmd.Process.Pid, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
+		b.cfg.Logger.Info("claude finished",
+			"pid", proc.cmd.Process.Pid,
+			"warm_hit", warmHit,
+			"parked", parked,
+			"status", finalStatus,
+			"duration", duration.Round(time.Millisecond).String(),
+		)
 
-		reportedSessionID := resolveSessionID(opts.ResumeSessionID, sessionID, finalStatus == "failed", stderrTail)
-		if reportedSessionID != sessionID {
-			b.cfg.Logger.Info("claude resume did not land; clearing fresh session id for daemon fallback",
+		// The account-binding 400 arrives in the result event (finalError);
+		// "no conversation found" is printed to stderr. Check both.
+		resumeRejected := resumeWasRejected(opts.ResumeSessionID, sessionID, finalStatus == "failed", finalError, stderrTail)
+		reportedSessionID := resolveSessionID(opts.ResumeSessionID, sessionID, finalStatus == "failed", finalError, stderrTail)
+		if resumeRejected {
+			// A rejected resume may emit usage for a newly-created session. Its
+			// totals do not share the requested session's baseline.
+			if lastUsageResult != nil {
+				if resultUsage, authoritative := claudeResultUsageSince(*lastUsageResult, opts.Model, nil); authoritative {
+					usage = resultUsage
+				}
+			}
+			b.cfg.Logger.Info("claude resume was rejected; dropping session id and signalling fresh-session retry",
 				"requested_resume", opts.ResumeSessionID,
 				"emitted_session", sessionID,
 			)
 		}
 
 		resCh <- Result{
-			Status:     finalStatus,
-			Output:     finalOutput,
-			Error:      finalError,
-			DurationMs: duration.Milliseconds(),
-			SessionID:  reportedSessionID,
-			Usage:      usage,
+			Status:         finalStatus,
+			Output:         finalOutput,
+			Error:          finalError,
+			DurationMs:     duration.Milliseconds(),
+			SessionID:      reportedSessionID,
+			Usage:          usage,
+			ResumeRejected: resumeRejected,
 		}
 	}()
 
-	return &Session{Messages: msgCh, Result: resCh}, nil
+	session := &Session{Messages: msgCh, Result: resCh}
+	if supplements != nil {
+		session.Supplement = supplements.supplement
+		session.SupplementReady = supplements.ready
+	}
+	return session, nil
 }
 
-func (b *claudeBackend) handleAssistant(msg claudeSDKMessage, ch chan<- Message, usage map[string]TokenUsage) (string, int) {
+// claudeTurn is one turn's stream state. The process's stdout reader feeds it
+// events; Execute's lifecycle goroutine reads the outcome once the turn ends.
+type claudeTurn struct {
+	backend                  *claudeBackend
+	proc                     *claudeProcess
+	cancel                   context.CancelFunc
+	opts                     ExecOptions
+	msgCh                    chan Message
+	coalescer                *claudeStreamCoalescer
+	supplements              *claudeSupplementSession
+	initializer              *claudeSupplementSession
+	usageSnapshot            *claudeUsageSnapshot
+	baselineUsage            map[string]TokenUsage
+	rateLimits               *rateLimitTracker
+	controlWrites            sync.WaitGroup
+	controlErrors            chan error
+	resultCh                 chan struct{}
+	resultOnce               sync.Once
+	stopAfterErrorResultOnce sync.Once
+	// commandUUID tags the prompt this turn writes. Claude Code reports each
+	// queued input's progress as command_lifecycle events keyed by that UUID.
+	commandUUID string
+
+	controlMu       sync.Mutex
+	pendingControls int
+	closeRequested  bool
+
+	mu sync.Mutex
+	// Resuming a session can make Claude Code finish other work before the
+	// queued prompt: a re-run of a cut-off turn, as its own command
+	// (GH #11506), or a notification for a background task the previous
+	// process left behind, which reports no command at all (GH #11810). A
+	// result that arrives before this turn's own command started is not this
+	// turn's answer when the CLI reports that command's lifecycle, or another
+	// command started first. Once the own command starts, every result
+	// counts, whatever other commands do meanwhile (folded in, cancelled).
+	otherCommandStarted      bool
+	ownLifecycleReported     bool
+	ownCommandStarted        bool
+	lastAssistantText        string
+	finalResultText          string
+	sawResult                bool
+	resultIsError            bool
+	terminalReasonError      string
+	sawRefusalNoFallback     bool
+	sessionID                string
+	lastUsageResult          *claudeSDKMessage
+	lastRawModelUsage        map[string]TokenUsage
+	sawAsyncLaunch           bool
+	usage                    map[string]TokenUsage
+	seenUsage                map[string]struct{}
+	eventCount               int
+	invalidEventCount        int
+	assistantEventCount      int
+	toolUseCount             int
+	unreadableAssistantCount int
+}
+
+func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
+	t.mu.Lock()
+	t.eventCount++
+	switch msg.Type {
+	case "stream_event":
+		if msg.ParentToolUseID == "" {
+			t.coalescer.handleEvent(msg.Event)
+		}
+		t.mu.Unlock()
+	case "assistant":
+		t.assistantEventCount++
+		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
+		t.toolUseCount += turn.toolUses
+		if !turn.understood {
+			t.unreadableAssistantCount++
+		}
+		t.lastAssistantText = turn.resolveFallback(t.lastAssistantText)
+		t.mu.Unlock()
+	case "user":
+		t.coalescer.flushAll()
+		if t.backend.handleUser(msg, t.msgCh) {
+			t.sawAsyncLaunch = true
+		}
+		t.mu.Unlock()
+	case "rate_limit_event":
+		rl := t.rateLimits
+		t.mu.Unlock()
+		if update, ok := parseClaudeRateLimitEvent(msg.RateLimitInfo); ok {
+			rl.apply(update)
+		}
+	case "system":
+		if msg.SessionID != "" {
+			t.sessionID = msg.SessionID
+		}
+		// Only the main thread's refusal decides the turn. A subagent's
+		// refusal is reported back to the main thread as a tool result, and
+		// the main thread's own result says how the turn ended.
+		if msg.Subtype == claudeSubtypeModelRefusalNoFallback && msg.ParentToolUseID == "" {
+			t.sawRefusalNoFallback = true
+		}
+		sid := t.sessionID
+		t.mu.Unlock()
+		trySend(t.msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sid})
+	case "command_lifecycle":
+		if msg.CommandUUID == t.commandUUID {
+			t.ownLifecycleReported = true
+		}
+		if msg.State == "started" && !t.ownCommandStarted {
+			if msg.CommandUUID == t.commandUUID {
+				t.ownCommandStarted = true
+				// Text streamed by an earlier command must not become this
+				// turn's fallback output.
+				t.coalescer.flushAll()
+				t.lastAssistantText = ""
+			} else {
+				t.otherCommandStarted = true
+			}
+		}
+		t.mu.Unlock()
+	case "result":
+		t.coalescer.flushAll()
+		if !t.ownCommandStarted && (t.otherCommandStarted || t.ownLifecycleReported) {
+			t.mu.Unlock()
+			t.backend.cfg.Logger.Info("claude: ignoring result of a command this turn did not send",
+				"turn_command_uuid", t.commandUUID,
+				"result_bytes", len(msg.ResultText),
+				"is_error", msg.IsError,
+			)
+			return
+		}
+		t.sawResult = true
+		t.finalResultText = msg.ResultText
+		t.resultIsError = msg.IsError
+		t.terminalReasonError = claudeTerminalReasonFailure(msg.TerminalReason, msg.ResultText)
+		if t.terminalReasonError == "" {
+			t.terminalReasonError = claudeRefusalFailure(msg.StopReason, t.sawRefusalNoFallback, msg.IsError, msg.ResultText)
+		}
+		if msg.SessionID != "" {
+			t.sessionID = msg.SessionID
+		}
+		if len(msg.ModelUsage) > 0 {
+			t.lastRawModelUsage = claudeModelUsage(msg.ModelUsage)
+		}
+		// A resume whose baseline capture failed cannot trust the result's
+		// modelUsage: newer Claude Code restores the session's cumulative
+		// counters on resume, so the reported total may span every prior task
+		// (GH #9564), and without a baseline there is no way to verify it is
+		// per-run. Keep the stream-derived per-run usage in that case; the
+		// reported totals are recorded in lastUsageResult only for the
+		// resume-rejected recapture, where the run is known to have started a
+		// fresh session whose totals are its own.
+		unverifiableBaseline := t.usageSnapshot == nil && t.baselineUsage == nil && t.opts.ResumeSessionID != ""
+		baseline := t.baselineUsage
+		if baseline == nil && t.usageSnapshot != nil {
+			baseline = t.usageSnapshot.baseline
+		}
+		if resultUsage, authoritative := claudeResultUsageSince(msg, t.opts.Model, baseline); authoritative {
+			usageMsg := msg
+			t.lastUsageResult = &usageMsg
+			if !unverifiableBaseline {
+				t.usage = resultUsage
+			}
+		}
+		failed := t.resultIsError || t.terminalReasonError != ""
+		t.mu.Unlock()
+		t.resultOnce.Do(func() { close(t.resultCh) })
+		if !t.proc.pooled {
+			// Keep draining stdout while accepted control replies finish
+			// writing. Once those replies drain, stdin closes; requests
+			// arriving after that cannot be answered.
+			t.closeInputAfterControls()
+			if failed {
+				t.stopAfterErrorResultOnce.Do(func() { go t.proc.stopAfterErrorResult() })
+			}
+		}
+	case "log":
+		t.mu.Unlock()
+		if msg.Log != nil {
+			trySend(t.msgCh, Message{
+				Type:    MessageLog,
+				Level:   msg.Log.Level,
+				Content: msg.Log.Message,
+			})
+		}
+	case "control_request":
+		supplements := t.supplements
+		t.mu.Unlock()
+		var reply func(io.Writer) error
+		if supplements != nil {
+			reply, _ = supplements.prepareHook(msg)
+		}
+		t.controlMu.Lock()
+		t.pendingControls++
+		t.controlMu.Unlock()
+		t.controlWrites.Add(1)
+		go func(msg claudeSDKMessage, reply func(io.Writer) error) {
+			defer t.controlWrites.Done()
+			defer t.controlReplied()
+			if reply == nil {
+				t.backend.handleControlRequest(msg, t.proc.inputWriter)
+				return
+			}
+			if err := reply(t.proc.inputWriter); err != nil {
+				select {
+				case t.controlErrors <- err:
+				default:
+				}
+				t.cancel()
+			}
+		}(msg, reply)
+	case "control_response":
+		init := t.initializer
+		t.mu.Unlock()
+		if init != nil {
+			init.handleResponse(msg.Response)
+		}
+	default:
+		t.mu.Unlock()
+	}
+}
+
+func (t *claudeTurn) noteInvalidEvent() {
+	t.mu.Lock()
+	t.invalidEventCount++
+	t.mu.Unlock()
+}
+
+func (t *claudeTurn) endInitializer() {
+	if t.initializer != nil {
+		t.initializer.end()
+	}
+}
+
+// closeInput EOFs the process's stdin and ends the initializer so a handshake
+// still waiting for its reply gives up.
+func (t *claudeTurn) closeInput() {
+	t.proc.closeStdin()
+	t.endInitializer()
+}
+
+func (t *claudeTurn) closeInputAfterControls() {
+	t.endInitializer()
+	t.controlMu.Lock()
+	defer t.controlMu.Unlock()
+	t.closeRequested = true
+	if t.pendingControls == 0 {
+		t.closeInput()
+	}
+}
+
+func (t *claudeTurn) controlReplied() {
+	t.controlMu.Lock()
+	defer t.controlMu.Unlock()
+	t.pendingControls--
+	if t.closeRequested && t.pendingControls == 0 {
+		t.closeInput()
+	}
+}
+
+func (b *claudeBackend) handleAssistant(msg claudeSDKMessage, ch chan<- Message, usage map[string]TokenUsage, seenUsage map[string]struct{}) assistantTurn {
+	return b.handleAssistantWithStream(msg, ch, usage, seenUsage, nil)
+}
+
+func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<- Message, usage map[string]TokenUsage, seenUsage map[string]struct{}, coalescer *claudeStreamCoalescer) assistantTurn {
 	var content claudeMessageContent
 	if err := json.Unmarshal(msg.Message, &content); err != nil {
-		return "", 0
+		// Unreadable body: understood stays false so the caller drops any
+		// fallback rather than let an older turn stand in for this one.
+		return assistantTurn{}
 	}
+	if coalescer != nil && msg.ParentToolUseID == "" {
+		coalescer.flushAll()
+	}
+	turn := assistantTurn{understood: true}
 	var assistantText strings.Builder
+	var assistantThinking strings.Builder
 	toolUseCount := 0
 
-	// Accumulate token usage per model.
-	if content.Usage != nil && content.Model != "" {
+	// A response can emit several assistant blocks with the same message ID
+	// and usage. Count its input/cache tokens once, without dropping any of
+	// the blocks below. Missing IDs retain best-effort per-event accounting.
+	// This fallback covers only the main loop: assistant output_tokens is a
+	// placeholder, and subagent totals require the final result's modelUsage.
+	// https://code.claude.com/docs/en/agent-sdk/cost-tracking#track-per-step-usage
+	_, counted := seenUsage[content.ID]
+	if msg.ParentToolUseID == "" && content.Usage != nil && content.Model != "" &&
+		(content.ID == "" || !counted) && claudeUsageHasTokens(
+		content.Usage.InputTokens, 0, content.Usage.CacheReadInputTokens, content.Usage.CacheCreationInputTokens,
+	) {
+		if content.ID != "" {
+			seenUsage[content.ID] = struct{}{}
+		}
 		u := usage[content.Model]
 		u.InputTokens += content.Usage.InputTokens
-		u.OutputTokens += content.Usage.OutputTokens
 		u.CacheReadTokens += content.Usage.CacheReadInputTokens
 		u.CacheWriteTokens += content.Usage.CacheCreationInputTokens
 		usage[content.Model] = u
@@ -324,12 +717,23 @@ func (b *claudeBackend) handleAssistant(msg claudeSDKMessage, ch chan<- Message,
 		case "text":
 			if block.Text != "" {
 				assistantText.WriteString(block.Text)
-				trySend(ch, Message{Type: MessageText, Content: block.Text})
+				if coalescer == nil || msg.ParentToolUseID != "" || !coalescer.hasStreamedText() {
+					trySend(ch, Message{Type: MessageText, Content: block.Text})
+				}
 			}
 		case "thinking":
-			if block.Text != "" {
-				trySend(ch, Message{Type: MessageThinking, Content: block.Text})
+			if block.Thinking != "" {
+				assistantThinking.WriteString(block.Thinking)
+				if coalescer == nil || msg.ParentToolUseID != "" || !coalescer.hasStreamedThinking() {
+					trySend(ch, Message{Type: MessageThinking, Content: block.Thinking})
+				}
 			}
+		case "redacted_thinking":
+			// Anthropic emits this when thinking ran but the thinking text
+			// is withheld. It carries no model answer, so it is a silent
+			// block like an empty thinking event: leave understood true so
+			// a sibling or earlier text reply can still be the empty-result
+			// fallback (GH #11987).
 		case "tool_use":
 			toolUseCount++
 			var input map[string]any
@@ -342,9 +746,182 @@ func (b *claudeBackend) handleAssistant(msg claudeSDKMessage, ch chan<- Message,
 				CallID: block.ID,
 				Input:  input,
 			})
+		default:
+			// A block type we do not render may be carrying the model's answer
+			// in a shape we cannot read, so we must not claim this turn was
+			// silent. Recognising a new no-text block is a deliberate one-line
+			// addition here, not an accident of falling through.
+			turn.understood = false
 		}
 	}
-	return assistantText.String(), toolUseCount
+	if coalescer != nil && msg.ParentToolUseID == "" {
+		coalescer.reconcileAssistant(assistantText.String(), assistantThinking.String())
+	}
+	turn.text = assistantText.String()
+	turn.toolUses = toolUseCount
+	return turn
+}
+
+const (
+	claudeStreamFlushInterval  = 50 * time.Millisecond
+	claudeStreamAggregateBytes = agentStreamMaxLineBytes / 64
+)
+
+// claudeStreamCoalescer handles Anthropic SSE `stream_event` envelopes emitted
+// by `claude --include-partial-messages`, delivering the leading delta
+// immediately and coalescing subsequent tokens at claudeStreamFlushInterval.
+// When the matching `assistant` snapshot arrives, reconcileAssistant emits any
+// trailing suffix not already delivered and resets per-message state so zero
+// text is duplicated or dropped.
+type claudeStreamCoalescer struct {
+	ch  chan<- Message
+	now func() time.Time
+
+	streamedText     bool
+	deliveredText    strings.Builder
+	pendingText      strings.Builder
+	lastTextFlush    time.Time
+	streamedThinking bool
+	deliveredThink   strings.Builder
+	pendingThink     strings.Builder
+	lastThinkFlush   time.Time
+}
+
+func newClaudeStreamCoalescer(ch chan<- Message, now func() time.Time) *claudeStreamCoalescer {
+	if now == nil {
+		now = time.Now
+	}
+	return &claudeStreamCoalescer{ch: ch, now: now}
+}
+
+func (c *claudeStreamCoalescer) hasStreamedText() bool {
+	return c != nil && c.streamedText
+}
+
+func (c *claudeStreamCoalescer) hasStreamedThinking() bool {
+	return c != nil && c.streamedThinking
+}
+
+func (c *claudeStreamCoalescer) handleEvent(raw json.RawMessage) {
+	if c == nil || len(raw) == 0 {
+		return
+	}
+	var env struct {
+		Type  string `json:"type"`
+		Delta struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Thinking string `json:"thinking"`
+		} `json:"delta"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return
+	}
+	switch env.Type {
+	case "message_start":
+		c.flushAll()
+		c.resetMessage()
+	case "content_block_delta":
+		switch env.Delta.Type {
+		case "text_delta":
+			if env.Delta.Text != "" {
+				c.appendText(env.Delta.Text)
+			}
+		case "thinking_delta":
+			if env.Delta.Thinking != "" {
+				c.appendThinking(env.Delta.Thinking)
+			}
+		}
+	case "content_block_stop", "message_stop":
+		c.flushAll()
+	}
+}
+
+func (c *claudeStreamCoalescer) appendText(delta string) {
+	firstDelta := !c.streamedText && c.pendingText.Len() == 0
+	c.streamedText = true
+	c.pendingText.WriteString(delta)
+	now := c.now()
+	if firstDelta || c.pendingText.Len() >= claudeStreamAggregateBytes || (!c.lastTextFlush.IsZero() && now.Sub(c.lastTextFlush) >= claudeStreamFlushInterval) {
+		c.flushText(now)
+	}
+}
+
+func (c *claudeStreamCoalescer) appendThinking(delta string) {
+	firstDelta := !c.streamedThinking && c.pendingThink.Len() == 0
+	c.streamedThinking = true
+	c.pendingThink.WriteString(delta)
+	now := c.now()
+	if firstDelta || c.pendingThink.Len() >= claudeStreamAggregateBytes || (!c.lastThinkFlush.IsZero() && now.Sub(c.lastThinkFlush) >= claudeStreamFlushInterval) {
+		c.flushThinking(now)
+	}
+}
+
+func (c *claudeStreamCoalescer) flushText(now time.Time) {
+	if c.pendingText.Len() == 0 {
+		return
+	}
+	chunk := c.pendingText.String()
+	if trySend(c.ch, Message{Type: MessageText, Content: chunk}) {
+		c.deliveredText.WriteString(chunk)
+		c.pendingText.Reset()
+		c.lastTextFlush = now
+	}
+}
+
+func (c *claudeStreamCoalescer) flushThinking(now time.Time) {
+	if c.pendingThink.Len() == 0 {
+		return
+	}
+	chunk := c.pendingThink.String()
+	if trySend(c.ch, Message{Type: MessageThinking, Content: chunk}) {
+		c.deliveredThink.WriteString(chunk)
+		c.pendingThink.Reset()
+		c.lastThinkFlush = now
+	}
+}
+
+func (c *claudeStreamCoalescer) flushAll() {
+	if c == nil {
+		return
+	}
+	now := c.now()
+	c.flushText(now)
+	c.flushThinking(now)
+}
+
+func (c *claudeStreamCoalescer) reconcileAssistant(fullText, fullThinking string) {
+	if c == nil {
+		return
+	}
+	if c.streamedText && fullText != "" {
+		delivered := c.deliveredText.String()
+		if len(fullText) > len(delivered) && strings.HasPrefix(fullText, delivered) {
+			if tail := fullText[len(delivered):]; tail != "" {
+				trySend(c.ch, Message{Type: MessageText, Content: tail})
+			}
+		}
+	}
+	if c.streamedThinking && fullThinking != "" {
+		delivered := c.deliveredThink.String()
+		if len(fullThinking) > len(delivered) && strings.HasPrefix(fullThinking, delivered) {
+			if tail := fullThinking[len(delivered):]; tail != "" {
+				trySend(c.ch, Message{Type: MessageThinking, Content: tail})
+			}
+		}
+	}
+	c.resetMessage()
+}
+
+func (c *claudeStreamCoalescer) resetMessage() {
+	c.streamedText = false
+	c.deliveredText.Reset()
+	c.pendingText.Reset()
+	c.lastTextFlush = time.Time{}
+	c.streamedThinking = false
+	c.deliveredThink.Reset()
+	c.pendingThink.Reset()
+	c.lastThinkFlush = time.Time{}
 }
 
 func (b *claudeBackend) handleUser(msg claudeSDKMessage, ch chan<- Message) bool {
@@ -464,15 +1041,23 @@ func claudeMapHasAsyncLaunchStatus(value map[string]any) bool {
 // ── Claude SDK JSON types ──
 
 type claudeSDKMessage struct {
-	Type      string          `json:"type"`
-	Message   json.RawMessage `json:"message,omitempty"`
-	Subtype   string          `json:"subtype,omitempty"`
-	SessionID string          `json:"session_id,omitempty"`
-	Model     string          `json:"model,omitempty"`
+	Type            string          `json:"type"`
+	Message         json.RawMessage `json:"message,omitempty"`
+	Subtype         string          `json:"subtype,omitempty"`
+	SessionID       string          `json:"session_id,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	ParentToolUseID string          `json:"parent_tool_use_id,omitempty"`
 
 	// result fields
-	ResultText string                            `json:"result,omitempty"`
-	IsError    bool                              `json:"is_error,omitempty"`
+	ResultText string `json:"result,omitempty"`
+	IsError    bool   `json:"is_error,omitempty"`
+	// TerminalReason is Claude Code's structured statement of why the turn
+	// ended. Read separately from IsError because the CLI computes the two
+	// independently — see claudeTerminalReasonFailure.
+	TerminalReason string `json:"terminal_reason,omitempty"`
+	// StopReason is the API stop_reason of the turn's last model response.
+	// Read only to recognise a safeguards refusal — see claudeRefusalFailure.
+	StopReason string                            `json:"stop_reason,omitempty"`
 	DurationMs float64                           `json:"duration_ms,omitempty"`
 	NumTurns   int                               `json:"num_turns,omitempty"`
 	Usage      *claudeUsage                      `json:"usage,omitempty"`
@@ -481,9 +1066,20 @@ type claudeSDKMessage struct {
 	// log fields
 	Log *claudeLogEntry `json:"log,omitempty"`
 
+	// rate_limit_event fields
+	RateLimitInfo json.RawMessage `json:"rate_limit_info,omitempty"`
+
+	// stream_event fields (--include-partial-messages)
+	Event json.RawMessage `json:"event,omitempty"`
+
+	// command_lifecycle fields
+	CommandUUID string `json:"command_uuid,omitempty"`
+	State       string `json:"state,omitempty"`
+
 	// control request fields
 	RequestID string          `json:"request_id,omitempty"`
 	Request   json.RawMessage `json:"request,omitempty"`
+	Response  json.RawMessage `json:"response,omitempty"`
 }
 
 type claudeLogEntry struct {
@@ -492,6 +1088,7 @@ type claudeLogEntry struct {
 }
 
 type claudeMessageContent struct {
+	ID      string               `json:"id"`
 	Role    string               `json:"role"`
 	Model   string               `json:"model"`
 	Content []claudeContentBlock `json:"content"`
@@ -512,22 +1109,96 @@ type claudeResultModelUsage struct {
 	CacheCreationInputTokens int64 `json:"cacheCreationInputTokens"`
 }
 
+// claudeTerminalReasonFailure turns Claude Code's structured terminal_reason
+// into an error string when the reason means the turn did not actually produce
+// an answer, and returns "" when it says nothing of the sort.
+//
+// Only prompt_too_long is recognised, and deliberately so. Every other terminal
+// reason the CLI can report either already arrives with is_error set (api_error,
+// model_error, error_max_turns …) or is a legitimate completion, so widening
+// this would second-guess a contract that works — while prompt_too_long is the
+// one case observed reaching the platform as a clean success (GH #6402). The
+// CLI computes is_error from whether the last message it rendered was an API
+// error and terminal_reason from why the turn stopped; when compaction fails
+// and the run ends on a message that is not itself flagged, the two disagree
+// and only terminal_reason is telling the truth.
+//
+// The returned text quotes the enum token so taskfailure.Classify lands it in
+// agent_error.context_overflow without depending on the CLI's prose, which
+// varies by release and is empty in some shapes. That reason is on the resume
+// blacklist (GetLastTaskSession / GetLastChatTaskSession), so the saturated
+// session is retired and the next task on the issue starts fresh — the
+// automated form of the transcript-archiving workaround #6402 reported.
+func claudeTerminalReasonFailure(terminalReason, resultText string) string {
+	if strings.TrimSpace(terminalReason) != taskfailure.TerminalReasonPromptTooLong {
+		return ""
+	}
+	msg := "claude ended the turn with terminal_reason=" + taskfailure.TerminalReasonPromptTooLong +
+		": the session's context window is exhausted and compaction could not recover it"
+	if detail := strings.TrimSpace(resultText); detail != "" {
+		msg += " (" + detail + ")"
+	}
+	return msg
+}
+
+// ClaudeModelRefusalMarker prefixes the error claudeRefusalFailure reports. It
+// is fixed Multica prose, so the daemon can recognise the failure without
+// depending on Claude Code's refusal copy, which changes between releases
+// (2.1.263 writes "can't help with this", 2.1.280 "safeguards flagged this
+// message").
+const ClaudeModelRefusalMarker = taskfailure.ClaudeModelRefusalMarker
+
+// claudeSubtypeModelRefusalNoFallback is the system event Claude Code emits on
+// the main thread when the model refused the turn and no fallback model
+// answered it.
+const claudeSubtypeModelRefusalNoFallback = "model_refusal_no_fallback"
+
+// claudeRefusalFailure turns a safeguards refusal into an error naming it, and
+// returns "" for every other turn.
+//
+// A refusal poisons the session. Claude Code keeps the refused user message in
+// the transcript, so every --resume sends it to the API again and is refused
+// again, whatever the new prompt says. A fresh session with the same new
+// prompt is answered. Reproduced against Claude Code 2.1.263 and 2.1.280; the
+// resumed frames are fixtured in
+// testdata/claude-code-2.1.280-refusal-resume.jsonl. Before this the failure
+// classified as agent_error.unknown, which no resume blacklist covers, so the
+// next comment on the issue resumed the same session and failed the same way.
+//
+// Two structured signals, either is enough:
+//
+//   - stop_reason=refusal on the result frame. The CLI copies the last model
+//     response's stop_reason there, so it is "end_turn" when a fallback model
+//     answered after the primary refused (fixtured in
+//     testdata/claude-code-2.1.280-refusal-fallback-answered.jsonl).
+//   - the model_refusal_no_fallback system event, when the result is an error.
+//     It covers a result frame that does not carry stop_reason.
+//
+// The daemon maps ClaudeModelRefusalMarker to a resume-unsafe failure reason
+// (classifyPoisonedError), which retires the session so the next task starts
+// fresh. The CLI's own text rides along for the user.
+func claudeRefusalFailure(stopReason string, sawRefusalNoFallback, isError bool, resultText string) string {
+	if strings.TrimSpace(stopReason) != "refusal" && !(sawRefusalNoFallback && isError) {
+		return ""
+	}
+	msg := ClaudeModelRefusalMarker +
+		": the model declined this conversation, and resuming the session would send the refused message again"
+	if detail := strings.TrimSpace(resultText); detail != "" {
+		msg += " (" + detail + ")"
+	}
+	return msg
+}
+
 func claudeResultUsage(msg claudeSDKMessage, fallbackModel string) map[string]TokenUsage {
+	usage, _ := claudeResultUsageSince(msg, fallbackModel, nil)
+	return usage
+}
+
+func claudeResultUsageSince(msg claudeSDKMessage, fallbackModel string, baseline map[string]TokenUsage) (map[string]TokenUsage, bool) {
 	if len(msg.ModelUsage) > 0 {
-		usage := make(map[string]TokenUsage, len(msg.ModelUsage))
-		for model, u := range msg.ModelUsage {
-			if model == "" || !claudeUsageHasTokens(u.InputTokens, u.OutputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens) {
-				continue
-			}
-			usage[model] = TokenUsage{
-				InputTokens:      u.InputTokens,
-				OutputTokens:     u.OutputTokens,
-				CacheReadTokens:  u.CacheReadInputTokens,
-				CacheWriteTokens: u.CacheCreationInputTokens,
-			}
-		}
+		usage := claudeModelUsage(msg.ModelUsage)
 		if len(usage) > 0 {
-			return usage
+			return subtractClaudeUsage(usage, baseline), true
 		}
 	}
 
@@ -541,7 +1212,7 @@ func claudeResultUsage(msg claudeSDKMessage, fallbackModel string) map[string]To
 		msg.Usage.CacheReadInputTokens,
 		msg.Usage.CacheCreationInputTokens,
 	) {
-		return nil
+		return nil, false
 	}
 	return map[string]TokenUsage{
 		model: {
@@ -550,7 +1221,284 @@ func claudeResultUsage(msg claudeSDKMessage, fallbackModel string) map[string]To
 			CacheReadTokens:  msg.Usage.CacheReadInputTokens,
 			CacheWriteTokens: msg.Usage.CacheCreationInputTokens,
 		},
+	}, true
+}
+
+func claudeModelUsage(modelUsage map[string]claudeResultModelUsage) map[string]TokenUsage {
+	usage := make(map[string]TokenUsage, len(modelUsage))
+	for model, u := range modelUsage {
+		if model == "" || !claudeUsageHasTokens(u.InputTokens, u.OutputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens) {
+			continue
+		}
+		usage[model] = TokenUsage{
+			InputTokens:      u.InputTokens,
+			OutputTokens:     u.OutputTokens,
+			CacheReadTokens:  u.CacheReadInputTokens,
+			CacheWriteTokens: u.CacheCreationInputTokens,
+		}
 	}
+	return usage
+}
+
+func subtractClaudeUsage(current, baseline map[string]TokenUsage) map[string]TokenUsage {
+	// A baseline is usable only when Claude restored all of it. Older versions,
+	// downgrades, and future counter resets report per-run totals instead; in
+	// those cases subtracting even one historical field would silently undercount.
+	if !claudeUsageIncludesBaseline(current, baseline) {
+		usage := make(map[string]TokenUsage, len(current))
+		for model, modelUsage := range current {
+			usage[model] = modelUsage
+		}
+		return usage
+	}
+	usage := make(map[string]TokenUsage, len(current))
+	for model, currentUsage := range current {
+		base := baseline[model]
+		delta := TokenUsage{
+			InputTokens:      currentUsage.InputTokens - base.InputTokens,
+			OutputTokens:     currentUsage.OutputTokens - base.OutputTokens,
+			CacheReadTokens:  currentUsage.CacheReadTokens - base.CacheReadTokens,
+			CacheWriteTokens: currentUsage.CacheWriteTokens - base.CacheWriteTokens,
+		}
+		if claudeUsageHasTokens(delta.InputTokens, delta.OutputTokens, delta.CacheReadTokens, delta.CacheWriteTokens) {
+			usage[model] = delta
+		}
+	}
+	return usage
+}
+
+func claudeUsageIncludesBaseline(current, baseline map[string]TokenUsage) bool {
+	for model, base := range baseline {
+		modelUsage, ok := current[model]
+		if !ok || modelUsage.InputTokens < base.InputTokens ||
+			modelUsage.OutputTokens < base.OutputTokens ||
+			modelUsage.CacheReadTokens < base.CacheReadTokens ||
+			modelUsage.CacheWriteTokens < base.CacheWriteTokens {
+			return false
+		}
+	}
+	return true
+}
+
+const claudeSessionReadChunkSize = 64 * 1024
+
+type claudeUsageSnapshot struct {
+	path     string
+	fileInfo os.FileInfo
+	offset   int64
+	baseline map[string]TokenUsage
+}
+
+func captureClaudeUsageSnapshot(env []string, cwd, sessionID string) (*claudeUsageSnapshot, error) {
+	configDir, err := claudeConfigDir(env, cwd)
+	if err != nil {
+		return nil, err
+	}
+	path, err := findClaudeSessionFile(configDir, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open Claude session: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat Claude session: %w", err)
+	}
+	baseline, _, err := readLastClaudeCostStateUsage(f, 0, info.Size())
+	if err != nil {
+		return nil, fmt.Errorf("read Claude usage baseline: %w", err)
+	}
+	return &claudeUsageSnapshot{
+		path:     path,
+		fileInfo: info,
+		offset:   info.Size(),
+		baseline: baseline,
+	}, nil
+}
+
+func (s *claudeUsageSnapshot) appendedCostStateUsage() (map[string]TokenUsage, bool, error) {
+	f, err := os.Open(s.path)
+	if err != nil {
+		return nil, false, fmt.Errorf("reopen Claude session: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, fmt.Errorf("stat Claude session after exit: %w", err)
+	}
+	if !os.SameFile(s.fileInfo, info) {
+		return nil, false, errors.New("Claude session file was replaced during execution")
+	}
+	if info.Size() < s.offset {
+		return nil, false, errors.New("Claude session file shrank during execution")
+	}
+	return readLastClaudeCostStateUsage(f, s.offset, info.Size())
+}
+
+// ClaudeConfigDir resolves Claude's config directory using the same inherited
+// environment and task overrides as the backend's child process.
+func ClaudeConfigDir(extraEnv map[string]string, cwd string) (string, error) {
+	return claudeConfigDir(buildEnv(extraEnv), cwd)
+}
+
+// ClaudeConfigDirOverride returns the CLAUDE_CONFIG_DIR value the backend's
+// child process would see: the inherited environment layered with extraEnv,
+// using the same last-wins and Windows case-insensitive matching. An empty
+// value counts as unset, as in claudeConfigDir. The value is not resolved, so
+// callers without a working directory can tell a relative override apart.
+func ClaudeConfigDirOverride(extraEnv map[string]string) (string, bool) {
+	value, ok := lastAgentEnvValue(buildEnv(extraEnv), "CLAUDE_CONFIG_DIR")
+	if !ok || value == "" {
+		return "", false
+	}
+	return value, true
+}
+
+func claudeConfigDir(env []string, cwd string) (string, error) {
+	if value, ok := lastAgentEnvValue(env, "CLAUDE_CONFIG_DIR"); ok && value != "" {
+		return resolveClaudeConfigPath(value, cwd)
+	}
+	if runtime.GOOS == "windows" {
+		if value, ok := lastAgentEnvValue(env, "USERPROFILE"); ok && value != "" {
+			return resolveClaudeConfigPath(filepath.Join(value, ".claude"), cwd)
+		}
+	} else if value, ok := lastAgentEnvValue(env, "HOME"); ok && value != "" {
+		return resolveClaudeConfigPath(filepath.Join(value, ".claude"), cwd)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory for Claude config: %w", err)
+	}
+	return resolveClaudeConfigPath(filepath.Join(home, ".claude"), cwd)
+}
+
+func resolveClaudeConfigPath(path, cwd string) (string, error) {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path), nil
+	}
+	if cwd != "" {
+		if !filepath.IsAbs(cwd) {
+			absoluteCwd, err := filepath.Abs(cwd)
+			if err != nil {
+				return "", fmt.Errorf("resolve Claude working directory: %w", err)
+			}
+			cwd = absoluteCwd
+		}
+		return filepath.Clean(filepath.Join(cwd, path)), nil
+	}
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve Claude config directory: %w", err)
+	}
+	return absolutePath, nil
+}
+
+func lastAgentEnvValue(env []string, key string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		name, value, ok := strings.Cut(env[i], "=")
+		matches := name == key
+		if runtime.GOOS == "windows" {
+			matches = strings.EqualFold(name, key)
+		}
+		if ok && matches {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+func findClaudeSessionFile(configDir, sessionID string) (string, error) {
+	if sessionID == "" || sessionID == "." || sessionID == ".." || strings.ContainsAny(sessionID, "/\\:\x00") {
+		return "", fmt.Errorf("invalid Claude session id %q", sessionID)
+	}
+	projectsDir := filepath.Join(configDir, "projects")
+	projects, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return "", fmt.Errorf("read Claude projects directory: %w", err)
+	}
+	var bestPath string
+	var bestInfo os.FileInfo
+	var firstErr error
+	for _, project := range projects {
+		path := filepath.Join(projectsDir, project.Name(), sessionID+".jsonl")
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			if !errors.Is(statErr, os.ErrNotExist) && firstErr == nil {
+				firstErr = statErr
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if bestInfo == nil || info.ModTime().After(bestInfo.ModTime()) {
+			bestPath = path
+			bestInfo = info
+		}
+	}
+	if bestPath != "" {
+		return bestPath, nil
+	}
+	if firstErr != nil {
+		return "", fmt.Errorf("locate Claude session: %w", firstErr)
+	}
+	return "", fmt.Errorf("locate Claude session %q: %w", sessionID, os.ErrNotExist)
+}
+
+func readLastClaudeCostStateUsage(f *os.File, start, end int64) (map[string]TokenUsage, bool, error) {
+	if start < 0 || end < start {
+		return nil, false, fmt.Errorf("invalid Claude session range [%d,%d)", start, end)
+	}
+	var suffix []byte
+	for position := end; position > start; {
+		chunkStart := max(position-claudeSessionReadChunkSize, start)
+		chunk := make([]byte, position-chunkStart)
+		if _, err := f.ReadAt(chunk, chunkStart); err != nil && !errors.Is(err, io.EOF) {
+			return nil, false, fmt.Errorf("read Claude session: %w", err)
+		}
+		data := make([]byte, 0, len(chunk)+len(suffix))
+		data = append(data, chunk...)
+		data = append(data, suffix...)
+		lines := bytes.Split(data, []byte{'\n'})
+		firstComplete := chunkStart == start
+		firstLine := 0
+		if !firstComplete {
+			suffix = append(suffix[:0], lines[0]...)
+			firstLine = 1
+		}
+		for i := len(lines) - 1; i >= firstLine; i-- {
+			line := bytes.TrimSpace(lines[i])
+			if len(line) == 0 {
+				continue
+			}
+			var envelope struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(line, &envelope); err != nil {
+				continue
+			}
+			if envelope.Type == "cost-state" {
+				var state struct {
+					ModelUsage map[string]claudeResultModelUsage `json:"modelUsage"`
+				}
+				if err := json.Unmarshal(line, &state); err != nil {
+					continue
+				}
+				usage := claudeModelUsage(state.ModelUsage)
+				if len(usage) == 0 {
+					// An empty or newly-incompatible shape is not authoritative.
+					// Keeping the stream fallback is safer than dropping usage.
+					return nil, false, nil
+				}
+				return usage, true, nil
+			}
+		}
+		position = chunkStart
+	}
+	return nil, false, nil
 }
 
 func claudeUsageHasTokens(input, output, cacheRead, cacheWrite int64) bool {
@@ -560,6 +1508,7 @@ func claudeUsageHasTokens(input, output, cacheRead, cacheWrite int64) bool {
 type claudeContentBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
+	Thinking  string          `json:"thinking,omitempty"`
 	ID        string          `json:"id,omitempty"`
 	Name      string          `json:"name,omitempty"`
 	Input     json.RawMessage `json:"input,omitempty"`
@@ -575,12 +1524,14 @@ type claudeControlRequestPayload struct {
 
 // ── Shared helpers ──
 
-func trySend(ch chan<- Message, msg Message) {
+func trySend(ch chan<- Message, msg Message) bool {
 	select {
 	case ch <- msg:
+		return true
 	default:
 		// Channel full — drop message. Result.Output is finalized independently,
 		// so only live transcript consumers are affected.
+		return false
 	}
 }
 
@@ -588,11 +1539,12 @@ func trySend(ch chan<- Message, msg Message) {
 // overridden by user-configured custom_args. Overriding these would break
 // the daemon↔Claude communication protocol.
 var claudeBlockedArgs = map[string]blockedArgMode{
-	"-p":                blockedStandalone, // non-interactive mode
-	"--output-format":   blockedWithValue,  // stream-json protocol
-	"--input-format":    blockedWithValue,  // stream-json protocol
-	"--permission-mode": blockedWithValue,  // bypassPermissions for autonomous operation
-	"--mcp-config":      blockedWithValue,  // set by daemon from agent.mcp_config
+	"-p":                         blockedStandalone, // non-interactive mode
+	"--output-format":            blockedWithValue,  // stream-json protocol
+	"--input-format":             blockedWithValue,  // stream-json protocol
+	"--include-partial-messages": blockedStandalone, // incremental stream_event deltas
+	"--permission-mode":          blockedWithValue,  // bypassPermissions for autonomous operation
+	"--mcp-config":               blockedWithValue,  // set by daemon from agent.mcp_config
 	// `--effort` is owned by the per-agent thinking_level picker so a
 	// user-supplied custom_arg cannot silently outvote it. The daemon
 	// injects --effort only when opts.ThinkingLevel is set; if a user
@@ -608,6 +1560,7 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
 		"--verbose",
+		"--include-partial-messages",
 		"--permission-mode", "bypassPermissions",
 		// AskUserQuestion is Claude Code's built-in interactive question tool.
 		// The daemon runs Claude in non-interactive stream-json mode and has
@@ -636,19 +1589,34 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 	if opts.MaxTurns > 0 {
 		args = append(args, "--max-turns", fmt.Sprintf("%d", opts.MaxTurns))
 	}
-	if opts.SystemPrompt != "" {
-		args = append(args, "--append-system-prompt", opts.SystemPrompt)
-	}
+	// SystemPrompt is intentionally not forwarded as --append-system-prompt:
+	// Claude Code loads the per-task CLAUDE.md the daemon writes into the
+	// workdir, so inlining the same runtime brief would duplicate it on every
+	// turn. Verified against Claude Code 2.1.220 (MUL-5392).
 	if opts.ResumeSessionID != "" {
 		args = append(args, "--resume", opts.ResumeSessionID)
 	}
-	args = append(args, filterCustomArgs(opts.ExtraArgs, claudeBlockedArgs, logger)...)
-	args = append(args, filterCustomArgs(opts.CustomArgs, claudeBlockedArgs, logger)...)
+	blockedArgs := claudeBlockedArgs
+	if opts.ClaudeSettingsPath != "" {
+		// The daemon-owned --settings file is the enforcement layer for disabled
+		// inherited skills. Drop competing per-agent/default flags only while that
+		// policy is active, then append the managed file last.
+		blockedArgs = make(map[string]blockedArgMode, len(claudeBlockedArgs)+1)
+		for key, mode := range claudeBlockedArgs {
+			blockedArgs[key] = mode
+		}
+		blockedArgs["--settings"] = blockedWithValue
+	}
+	args = append(args, filterCustomArgs(opts.ExtraArgs, blockedArgs, logger)...)
+	args = append(args, filterCustomArgs(opts.CustomArgs, blockedArgs, logger)...)
+	if opts.ClaudeSettingsPath != "" {
+		args = append(args, "--settings", opts.ClaudeSettingsPath)
+	}
 	return args
 }
 
-func writeClaudeInput(w io.Writer, prompt string) error {
-	data, err := buildClaudeInput(prompt)
+func writeClaudeInput(w io.Writer, commandUUID string, prompts ...string) error {
+	data, err := buildClaudeInput(commandUUID, prompts...)
 	if err != nil {
 		return err
 	}
@@ -658,18 +1626,22 @@ func writeClaudeInput(w io.Writer, prompt string) error {
 	return nil
 }
 
-func buildClaudeInput(prompt string) ([]byte, error) {
+// buildClaudeInput encodes one user frame. A non-empty commandUUID becomes the
+// frame's uuid, which Claude Code echoes in command_lifecycle events.
+func buildClaudeInput(commandUUID string, prompts ...string) ([]byte, error) {
+	content := make([]map[string]string, 0, len(prompts))
+	for _, prompt := range prompts {
+		content = append(content, map[string]string{"type": "text", "text": prompt})
+	}
 	payload := map[string]any{
 		"type": "user",
 		"message": map[string]any{
-			"role": "user",
-			"content": []map[string]string{
-				{
-					"type": "text",
-					"text": prompt,
-				},
-			},
+			"role":    "user",
+			"content": content,
 		},
+	}
+	if commandUUID != "" {
+		payload["uuid"] = commandUUID
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -678,29 +1650,76 @@ func buildClaudeInput(prompt string) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// resolveSessionID decides which session id to report on the Result. When the
-// caller requested --resume but claude emitted a fresh, different session id
-// AND the run failed, the resume did not land. Claude can also report the
-// requested id while printing "No conversation found with session ID: ..." to
-// stderr. Returning "" in those cases keeps the daemon's retry-with-fresh-
-// session fallback able to trigger instead of persisting the dead resume id.
-func resolveSessionID(requestedResume, emitted string, failed bool, stderrTail ...string) string {
-	if failed && requestedResume != "" && claudeNoConversationFound(stderrTail...) {
-		return ""
+// resumeRejectedPhrases are the provider messages that positively identify a
+// refused resume, as opposed to a failure that merely happened to occur during
+// a resumed run. Shared by the stream-json backends (claude, codebuddy, qwen);
+// the ACP backends match structured error codes via isACPSessionNotFound
+// instead.
+//
+// Matching must stay tight: a false positive makes the daemon throw away a
+// recoverable session pointer and re-run the task, so anything ambiguous
+// belongs out of this list.
+var resumeRejectedPhrases = []string{
+	// Verified: claude prints this when the transcript named by --resume is
+	// absent. Covered by TestResolveSessionID's existing stderr fixture.
+	"no conversation found",
+	// Verified: qwen-code 0.20.0, captured in
+	// testdata/qwen-code-0.20.0-resume-not-found.stderr.txt — "No saved
+	// session found with ID <id>. Run `qwen --resume` without an ID to
+	// choose from existing sessions."
+	"no saved session found",
+	// Reported verbatim in multica-ai/multica#5704 against Claude Code
+	// 2.1.207 (zh-CN): "400 此 session 已绑定另外的ai账号，请执行 /new 开启新
+	// session". This is the account-switch guardrail this signal exists for.
+	"已绑定另外",
+	// INFERRED, not yet observed: the en-US wording of the same guardrail has
+	// not been captured. These are guesses derived from the zh-CN text and
+	// should be corrected once a real English sample is available. A miss
+	// here degrades to a terminal failure carrying the provider's raw error,
+	// which is diagnosable — it does not silently mis-route the run.
+	"bound to another account",
+	"bound to a different account",
+}
+
+// resumeWasRejected reports whether a failed run's --resume was itself
+// refused. It is the positive-evidence predicate behind Result.ResumeRejected:
+// only a rejected resume can be cured by starting a fresh session.
+//
+// texts should include every place the provider may have written the reason —
+// the final error string and the stderr tail — because the account-binding 400
+// arrives in the stream-json result event while "no conversation found" is
+// printed to stderr.
+func resumeWasRejected(requestedResume, emitted string, failed bool, texts ...string) bool {
+	if !failed || requestedResume == "" {
+		return false
 	}
-	if failed && requestedResume != "" && emitted != "" && emitted != requestedResume {
+	for _, text := range texts {
+		lower := strings.ToLower(text)
+		for _, phrase := range resumeRejectedPhrases {
+			if strings.Contains(lower, phrase) {
+				return true
+			}
+		}
+	}
+	// Claude answered with a different session than the one we asked to
+	// continue: the requested transcript did not load.
+	return emitted != "" && emitted != requestedResume
+}
+
+// resolveSessionID decides which session id to report on the Result. A session
+// known to be dead must not be persisted as the resume pointer, so a rejected
+// resume reports "" regardless of what claude echoed back.
+//
+// This is deliberately no longer the signal the daemon reads to decide *why*
+// a run failed — Result.ResumeRejected carries that. An empty SessionID is
+// also produced by any failure before the first stream message (a 401, a
+// missing binary), which is why inferring "the resume was rejected" from it
+// was wrong in both directions.
+func resolveSessionID(requestedResume, emitted string, failed bool, texts ...string) string {
+	if resumeWasRejected(requestedResume, emitted, failed, texts...) {
 		return ""
 	}
 	return emitted
-}
-
-func claudeNoConversationFound(stderrTail ...string) bool {
-	for _, tail := range stderrTail {
-		if strings.Contains(strings.ToLower(tail), "no conversation found") {
-			return true
-		}
-	}
-	return false
 }
 
 func buildEnv(extra map[string]string) []string {
@@ -932,23 +1951,201 @@ func cleanupMcpConfigTemp(path string) {
 // tests can shrink it without waiting out the real bound.
 var detectVersionTimeout = 10 * time.Second
 
-func detectCLIVersion(ctx context.Context, execPath string) (string, error) {
+// Keep the deadline in the error chain without its network-timeout wording:
+// task failures are also classified from the diagnostic text.
+type versionProbeTimeoutError struct {
+	limit time.Duration
+	cause error
+}
+
+func (e *versionProbeTimeoutError) Error() string {
+	return fmt.Sprintf("version probe timed out (limit %s): %v", e.limit, e.cause)
+}
+
+func (e *versionProbeTimeoutError) Unwrap() []error {
+	return []error{context.DeadlineExceeded, e.cause}
+}
+
+func detectCLIVersion(ctx context.Context, runtimeCmd Command) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, detectVersionTimeout)
 	defer cancel()
-
-	cmd := exec.CommandContext(ctx, execPath, "--version")
-	hideAgentWindow(cmd)
-	// exec.CommandContext only kills the direct child on timeout. A broken CLI
-	// (node/bun shim) can leave grandchildren that inherited and still hold our
-	// stdout pipe open, and cmd.Output() blocks in Wait() until that pipe
-	// closes — defeating the timeout above. WaitDelay forces the pipes shut and
-	// reaps shortly after the context fires so this call always returns.
-	cmd.WaitDelay = 2 * time.Second
-	data, err := cmd.Output()
+	probeCmd, cleanup, err := runtimeCmd.withProbeDirectory()
 	if err != nil {
-		return "", fmt.Errorf("detect version for %s: %w", execPath, err)
+		return "", fmt.Errorf("detect version for %s: %w", runtimeCmd, ExplainExecError(err))
 	}
-	return extractVersionLine(string(data)), nil
+	defer cleanup()
+	runtimeCmd = probeCmd
+	if runtime.GOOS == "windows" {
+		if native := resolveCodeArtsNativeFromShim(runtimeCmd.Path, os.Stat); native != "" {
+			runtimeCmd.Path = native
+		}
+	}
+	probeEnv, err := runtimeCmd.miseVersionProbeEnv(ctx)
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			err = &versionProbeTimeoutError{limit: detectVersionTimeout, cause: err}
+		}
+		return "", fmt.Errorf("detect version for %s: %w", runtimeCmd, ExplainExecError(err))
+	}
+
+	// outputOwned, not the collector in run_collect_quiet.go, and the difference
+	// is which signal means "the answer is in". A broken CLI (node/bun shim) can
+	// leave grandchildren that inherited and still hold our stdout pipe open, and
+	// os/exec's Wait blocks until those pipes reach EOF — which is why this call
+	// carries a WaitDelay backstop, and why the deadline above needs one at all.
+	//
+	// An earlier revision of this branch used the collector here, so that Wait
+	// returned on the *direct child's* exit whatever a descendant was holding.
+	// That is wrong on this path: a wrapper may exit successfully while the real
+	// CLI, its descendant, still owes us the version. Review measured it — the
+	// wrapper exits 0, its child prints the version 500ms later, and treating
+	// leader exit as completion killed the child and returned an empty version
+	// with a nil error, where outputOwned returns the version. Pipe EOF is the
+	// only signal that means "no more output is coming"; leader exit does not.
+	//
+	// What this branch still fixes here is the *reporting*: a lingering
+	// descendant makes Wait hit WaitDelay and report exec.ErrWaitDelay even
+	// though the version arrived, and a failed --version probe skips runtime
+	// registration entirely (#6084 reverted a WaitDelay backstop over exactly
+	// that). So the error is dropped when — and only when — the answer itself is
+	// present. See salvageProbeAnswer.
+	//
+	// Built through runtimeCmd.exec so a custom runtime's fixed_args prefix is
+	// still applied (MUL-6260). Desktop ZCode ships as a Node .cjs/.mjs bundle;
+	// those and Linux Electron entries use the same headless invocation as
+	// Execute, with a clear error when the required runtime or script is missing.
+	_, zcodeDesktop := zcodeDesktopScript(runtimeCmd.Path)
+	if isNodeScriptPath(runtimeCmd.Path) || zcodeDesktop {
+		if err := requireNodeForZcodeScript(runtimeCmd.Path); err != nil {
+			return "", err
+		}
+	}
+
+	// A provider-specific probe (see Command.ForVersionProbe) runs first. A
+	// build too old to know it rejects the arguments outright, and only that
+	// case falls back to `--version`: a probe that hung or could not start would
+	// fail the same way again, and here it would also spend the remaining
+	// budget on the side effects the provider-specific probe exists to avoid.
+	if len(runtimeCmd.versionArgs) > 0 {
+		version, err := runVersionProbe(ctx, runtimeCmd, runtimeCmd.versionArgs, probeEnv)
+		if err == nil {
+			return version, nil
+		}
+		if !versionProbeRejectedArgs(ctx, err) {
+			return "", fmt.Errorf("detect version for %s: %w", runtimeCmd, ExplainExecError(err))
+		}
+		if runtimeCmd.logger != nil {
+			runtimeCmd.logger.Debug("agent: CLI rejected its version probe; falling back to --version",
+				"command", runtimeCmd.String(), "probe", strings.Join(runtimeCmd.versionArgs, " "), "err", err)
+		}
+	}
+
+	version, err := runVersionProbe(ctx, runtimeCmd, []string{"--version"}, probeEnv)
+	if err != nil {
+		// One provider-agnostic boundary for probes: DetectVersion routes every
+		// provider through here, so an ENOEXEC diagnosis added at this point
+		// reaches the reason the daemon reports for a skipped runtime
+		// (MUL-6164).
+		return "", fmt.Errorf("detect version for %s: %w", runtimeCmd, ExplainExecError(err))
+	}
+	return version, nil
+}
+
+// versionProbeRejectedArgs reports whether a failed provider-specific version
+// probe is the CLI refusing its arguments: the process ran and exited non-zero
+// on its own, before the deadline. A kill on timeout also surfaces as an
+// *exec.ExitError, with exit code -1, which is why both the code and the
+// context are checked.
+func versionProbeRejectedArgs(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() > 0
+}
+
+// runVersionProbe runs one `<cli> <args>` version probe and returns the
+// recognised version line. detectCLIVersion adds the command and the exec
+// diagnosis to any probe error.
+func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string) (string, error) {
+	var cmd *exec.Cmd
+	_, zcodeDesktop := zcodeDesktopScript(runtimeCmd.Path)
+	if isNodeScriptPath(runtimeCmd.Path) || zcodeDesktop {
+		cmd, _, _ = runtimeCmd.execVia(ctx, chooseZcodeInvocation, runtimeCmd.Path, args, runtimeCmd.logger)
+		if zcodeDesktop {
+			cmd.Env = zcodeRuntimeEnv(runtimeCmd.Path, os.Environ())
+		}
+	} else {
+		cmd = runtimeCmd.exec(ctx, args...)
+	}
+	if len(env) > 0 {
+		cmd.Env = append(cmd.Environ(), env...)
+	}
+	hideAgentWindow(cmd)
+	cmd.WaitDelay = probeWaitDelay
+	data, err := outputOwned(cmd, runtimeCmd.logger)
+	version, recognised := extractVersionLine(string(data))
+	if err != nil {
+		// recognised, not `version != ""`. The two differ exactly where it
+		// matters: extractVersionLine falls back to the trimmed raw output when
+		// no line carries a semver token, so non-empty means "the CLI printed
+		// something", which on this path may be a banner its wrapper emitted
+		// before the real version existed. Review measured that — a stub
+		// printing "initializing plugins", exiting 0, with the version arriving
+		// after WaitDelay — registering `initializing plugins` as the version
+		// with a nil error. A salvage decision needs the stronger question, so
+		// it asks whether a version was actually recognised.
+		//
+		// The fallback still stands on the success path: a CLI that exits 0 with
+		// an unusual version format is reporting its version, and dropping that
+		// to empty would be a regression (#2516). It is only unusable as
+		// evidence that a *bounded, incomplete* read already contains the
+		// answer.
+		if salvageProbeAnswer(runtimeCmd, strings.Join(args, " "), recognised, err) {
+			return version, nil
+		}
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", &versionProbeTimeoutError{limit: detectVersionTimeout, cause: err}
+		}
+		return "", err
+	}
+	return version, nil
+}
+
+// salvageProbeAnswer decides whether a one-shot probe that produced its answer
+// may ignore the error os/exec reported, and logs the decision.
+//
+// It exists for one shape: the CLI printed what we asked for, and then something
+// about its *lifecycle* failed — a descendant held the output pipes past
+// cmd.WaitDelay (exec.ErrWaitDelay), so Wait reports failure over an answer that
+// is already in the buffer. OpenClaw does this on every invocation: it forks an
+// `openclaw-config` helper that inherits stdout. #6084 measured that shape,
+// tried a WaitDelay backstop, and reverted it on review precisely because the
+// call then fails; MUL-5467 is the follow-up.
+//
+// Deliberately narrow, because "we have output" must never be confused with "we
+// have the answer":
+//
+//   - answered is the caller's own *recognition* of the answer, not a length
+//     check and not a parse that falls back to accepting anything. A version is
+//     salvaged only if extractVersionLine matched a version-shaped line — its
+//     trimmed-raw fallback does not qualify, since a wrapper's banner satisfies
+//     it — and a catalog only if it parsed.
+//   - Only ErrWaitDelay qualifies. A non-zero exit still fails: a CLI that
+//     printed something and then exited 1 is reporting a problem, and its stderr
+//     is the diagnosis. Cancellation and deadlines still fail too — reaching the
+//     deadline means the CLI never finished, and this is not the layer that
+//     decides a timeout was acceptable.
+func salvageProbeAnswer(runtimeCmd Command, probe string, answered bool, err error) bool {
+	if !answered || !errors.Is(err, exec.ErrWaitDelay) {
+		return false
+	}
+	if runtimeCmd.logger != nil {
+		runtimeCmd.logger.Warn("agent: CLI answered but left its output pipes open; "+
+			"using the answer and reaping the tree",
+			"command", runtimeCmd.String(), "probe", probe, "err", err)
+	}
+	return true
 }
 
 // extractVersionLine pulls the version line out of a `<cli> --version` capture,
@@ -962,17 +2159,24 @@ func detectCLIVersion(ctx context.Context, execPath string) (string, error) {
 // or "codex-cli 0.118.0" survive unchanged because the whole matching line is
 // returned. If no line carries a semver token, fall back to the trimmed raw
 // output so unusual version formats aren't silently dropped to empty.
-func extractVersionLine(raw string) string {
+//
+// The second return reports whether that scan actually matched, i.e. whether the
+// first return is a recognised version or only the fallback. It exists because
+// the fallback accepts *any* non-empty text, which is fine when the CLI exited
+// cleanly (it said what it says) and unusable as evidence when a caller has to
+// decide whether an incomplete read already holds the answer — see
+// salvageProbeAnswer.
+func extractVersionLine(raw string) (string, bool) {
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
 		if versionRe.MatchString(line) {
-			return line
+			return line, true
 		}
 	}
-	return strings.TrimSpace(raw)
+	return strings.TrimSpace(raw), false
 }
 
 // logWriter adapts a *slog.Logger to an io.Writer for capturing stderr.

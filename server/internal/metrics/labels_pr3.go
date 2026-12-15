@@ -15,6 +15,7 @@ var (
 		"web":     "web",
 		"desktop": "desktop",
 		"cli":     "cli",
+		"daemon":  "daemon",
 		"mobile":  "mobile",
 		"ios":     "ios",
 		"unknown": "unknown",
@@ -127,6 +128,18 @@ var (
 		"other":             "other",
 	}
 
+	knownEmailRateLimitActions = map[string]string{
+		"workspace_invitation": "workspace_invitation",
+		"other":                "other",
+	}
+
+	knownEmailRateLimitGates = map[string]string{
+		"actor":     "actor",
+		"workspace": "workspace",
+		"recipient": "recipient",
+		"other":     "other",
+	}
+
 	knownGithubEventKinds = map[string]string{
 		"pull_request":              "pull_request",
 		"pull_request_review":       "pull_request_review",
@@ -169,7 +182,7 @@ var (
 		"other":             "other",
 	}
 
-	knownCloudRuntimeOps = map[string]string{
+	knownCloudOps = map[string]string{
 		"provision": "provision",
 		"terminate": "terminate",
 		"status":    "status",
@@ -179,7 +192,7 @@ var (
 		"other":     "other",
 	}
 
-	knownCloudRuntimeStatuses = map[string]string{
+	knownCloudStatuses = map[string]string{
 		"ok":      "ok",
 		"4xx":     "4xx",
 		"5xx":     "5xx",
@@ -347,6 +360,14 @@ func NormalizeWebhookRateLimitGate(value string) string {
 	return normalizeFromAllowList(value, knownWebhookRateLimitGates, "other")
 }
 
+func NormalizeEmailRateLimitAction(value string) string {
+	return normalizeFromAllowList(value, knownEmailRateLimitActions, "other")
+}
+
+func NormalizeEmailRateLimitGate(value string) string {
+	return normalizeFromAllowList(value, knownEmailRateLimitGates, "other")
+}
+
 func NormalizeGithubEventKind(value string) string {
 	return normalizeFromAllowList(value, knownGithubEventKinds, "other")
 }
@@ -362,16 +383,16 @@ func NormalizeGithubPRReviewResult(value string) string {
 	return normalizeFromAllowList(value, knownGithubPRReviewResults, "other")
 }
 
-func NormalizeCloudRuntimeOp(value string) string {
-	return normalizeFromAllowList(value, knownCloudRuntimeOps, "other")
+func NormalizeCloudOp(value string) string {
+	return normalizeFromAllowList(value, knownCloudOps, "other")
 }
 
-// NormalizeCloudRuntimeStatus collapses an HTTP status code or symbolic
+// NormalizeCloudStatus collapses an HTTP status code or symbolic
 // outcome string into the fixed bucket set {ok, 4xx, 5xx, timeout, error}.
 // Empty / unknown collapses to "error".
-func NormalizeCloudRuntimeStatus(value string) string {
+func NormalizeCloudStatus(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
-	if normalized, ok := knownCloudRuntimeStatuses[value]; ok {
+	if normalized, ok := knownCloudStatuses[value]; ok {
 		return normalized
 	}
 	if len(value) == 3 {
@@ -385,21 +406,6 @@ func NormalizeCloudRuntimeStatus(value string) string {
 		}
 	}
 	return "error"
-}
-
-// CloudRuntimeStatusForCode maps an HTTP status code to its bucket label.
-// Used by cloudruntime client instrumentation.
-func CloudRuntimeStatusForCode(code int) string {
-	switch {
-	case code >= 200 && code < 400:
-		return "ok"
-	case code >= 400 && code < 500:
-		return "4xx"
-	case code >= 500 && code < 600:
-		return "5xx"
-	default:
-		return "error"
-	}
 }
 
 func NormalizeDaemonWSKind(value string) string {
@@ -416,4 +422,52 @@ func NormalizeContactSalesSource(value string) string {
 
 func NormalizeChatOutputLocalPathKind(value string) string {
 	return normalizeFromAllowList(value, knownChatOutputLocalPathKinds, "other")
+}
+
+var (
+	knownBillingTrialSources = map[string]string{
+		"new_workspace":      "new_workspace",
+		"existing_workspace": "existing_workspace",
+		"other":              "other",
+	}
+	knownBillingCheckoutKinds = map[string]string{
+		"subscription":    "subscription",
+		"autopilot_addon": "autopilot_addon",
+		"other":           "other",
+	}
+	knownBillingPlans = map[string]string{
+		"free":     "free",
+		"pro":      "pro",
+		"business": "business",
+		"none":     "none",
+		"other":    "other",
+	}
+	knownBillingIntervals = map[string]string{
+		"month": "month",
+		"year":  "year",
+		"none":  "none",
+		"other": "other",
+	}
+)
+
+func NormalizeBillingTrialSource(value string) string {
+	return normalizeFromAllowList(value, knownBillingTrialSources, "other")
+}
+
+func NormalizeBillingCheckoutKind(value string) string {
+	return normalizeFromAllowList(value, knownBillingCheckoutKinds, "other")
+}
+
+func NormalizeBillingPlan(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "none"
+	}
+	return normalizeFromAllowList(value, knownBillingPlans, "other")
+}
+
+func NormalizeBillingInterval(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "none"
+	}
+	return normalizeFromAllowList(value, knownBillingIntervals, "other")
 }

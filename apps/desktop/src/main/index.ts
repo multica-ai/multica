@@ -1,17 +1,69 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification } from "electron";
+import {
+  app,
+  autoUpdater as nativeAutoUpdater,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeImage,
+  nativeTheme,
+  Notification,
+  screen,
+} from "electron";
 import { homedir } from "os";
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { electronApp, optimizer, is } from "@electron-toolkit/utils";
 import fixPath from "fix-path";
-import { setupAutoUpdater } from "./updater";
-import { setupDaemonManager } from "./daemon-manager";
+import { createElectronBusyInstallPrompt, setupAutoUpdater } from "./updater";
+import { getEffectiveDialogLocale, setAppDialogLocale } from "./dialog-locale";
+import {
+  prepareDaemonForUpdateInstall,
+  resumeDaemonAfterAbortedUpdateInstall,
+  setupDaemonManager,
+} from "./daemon-manager";
 import { setupLocalDirectory } from "./local-directory";
+import { setupThemeFolder } from "./theme-folder";
+import { setupVoiceInput } from "./voice";
+import { configureLinuxFileDialogs } from "./linux-file-dialog";
 import { openExternalSafely, downloadURLSafely } from "./external-url";
 import { installContextMenu } from "./context-menu";
+import { devToolbarPreferencesPath, installDevToolbarToggle } from "./dev-toolbar-toggle";
 import { handleAppShortcut } from "./keyboard-shortcuts";
 import { installNavigationGestures } from "./navigation-gestures";
 import { installNavigationGuard } from "./navigation-guard";
+import { installWindowForegroundEvents, windowForeground } from "./window-foreground";
+import {
+  createWindowChromeOptions,
+  installWindowFullScreenEvents,
+  loadThemeMode,
+  resolveWindowBackgroundColor,
+  resolveWindowIsDark,
+  resolveWindowsTitleBarOverlay,
+  saveThemeMode,
+  themePreferencesPath,
+} from "./window-theme";
+import {
+  parseThemeMode,
+  WINDOW_FULLSCREEN_GET_CHANNEL,
+  WINDOW_THEME_SET_CHANNEL,
+  type ThemeMode,
+} from "../shared/window-chrome";
+import { APP_MENU_COMMAND_CHANNEL, type AppMenuCommand } from "../shared/app-menu";
+import {
+  sanitizeTrayActiveTasks,
+  TRAY_ACTIVE_TASKS_REPORT_CHANNEL,
+  type TrayActiveTaskSummary,
+} from "../shared/daemon-tray";
+import {
+  setupApplicationMenu,
+  type ApplicationMenuController,
+} from "./app-menu";
+import {
+  setupDaemonTray,
+  stopDaemonConfirmationOptions,
+  type DaemonTrayController,
+} from "./daemon-tray";
+import { createRendererWebPreferences } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
 import { loadRuntimeConfig } from "./runtime-config-loader";
 import type { RuntimeConfigResult } from "../shared/runtime-config";
@@ -25,34 +77,66 @@ import {
   installRendererRecoveryHandlers,
   type RendererRecoveryWindow,
 } from "./renderer-recovery";
+import { createBestEffortDevLog } from "./dev-log";
+import { ignoreBrokenStdio } from "./stdio-guard";
+import { appendMissingPathDirs } from "./path-fallback";
 import {
   writeFreezeBreadcrumb,
-  readAndClearFreezeBreadcrumb,
+  readFreezeBreadcrumb,
+  ackFreezeBreadcrumb,
   clearFreezeBreadcrumb,
 } from "./freeze-breadcrumb";
+import {
+  loadWindowSession,
+  resolveWindowOptions,
+  saveWindowSessionToFile,
+  snapshotWindowState,
+  windowStateFilePath,
+  type WindowState,
+} from "./window-state";
 import {
   encodeIssueWindowArgument,
   parseIssueWindowRequest,
   type IssueWindowContext,
 } from "../shared/issue-window";
 import {
+  encodeWorkspaceWindowArgument,
+  FOCUS_WORKSPACE_WINDOW_CHANNEL,
+  OPEN_WORKSPACE_WINDOW_CHANNEL,
+  OTHER_WINDOW_WORKSPACES_CHANNEL,
+  parseWorkspaceSlug,
+  parseWorkspaceWindowPath,
+  WINDOW_WORKSPACE_REPORT_CHANNEL,
+} from "../shared/workspace-window";
+import {
   AUTH_SESSION_STATE_CHANNEL,
   parseAuthSessionUserId,
 } from "../shared/auth-session";
 import {
+  APP_CONNECT_CALLBACK_CHANNEL,
+  parseAppConnectDeepLink,
+} from "../shared/app-connect-deep-link";
+import {
   MAIN_RENDERER_CHANNEL_STATE_CHANNEL,
   MainRendererMessageQueue,
+  NEW_WINDOW_SHORTCUT_CHANNEL,
   parseMainRendererChannelState,
+  TAB_SELECTION_SHORTCUT_CHANNEL,
+  WORKSPACE_OPEN_PATH_CHANNEL,
   type MainRendererMessageChannel,
 } from "../shared/main-renderer-messages";
 import { AuthSessionCoordinator } from "./auth-session-coordinator";
+import { PendingDesktopAuthManager } from "./auth-deep-link";
+import { MainWindowRegistry } from "./main-window-registry";
 import {
   NotificationGate,
   parseNativeNotificationPayload,
 } from "./notification-gate";
 
+configureLinuxFileDialogs(app.commandLine);
+
 // Guards against registering the will-download handler more than once on the
-// same session. window.webContents.session is shared, and createWindow() can
+// same session. window.webContents.session is shared, and createMainWindow() can
 // be called again on macOS (app "activate" after all windows are closed).
 const downloadDialogSessions = new WeakSet<Electron.Session>();
 
@@ -72,7 +156,7 @@ function installDownloadSaveDialogHandler(window: BrowserWindow): void {
 // but Linux production needs an explicit BrowserWindow `icon` — AppImage
 // direct-launch doesn't register the .desktop entry, so GNOME has no path
 // from the running window to the hicolor icon and falls back to the
-// theme default. Consumed in createWindow() (all platforms in dev, Linux
+// theme default. Consumed in createMainWindow() (all platforms in dev, Linux
 // in prod) and the macOS dev dock branch.
 //
 // `asarUnpack: resources/**` in electron-builder.yml extracts the icon to
@@ -92,22 +176,28 @@ const BUNDLED_ICON_PATH = join(__dirname, "../../resources/icon.png").replace(
 // Run the user's login shell once to recover the real PATH so the bundled
 // multica CLI can find agent binaries like claude/codex/opencode. Must run
 // before any child_process.spawn / execFile call in the main process —
-// ES module imports are hoisted, so this block executes before createWindow
+// ES module imports are hoisted, so this block executes before createMainWindow
 // or any daemon-manager spawn.
 if (process.platform !== "win32") {
   fixPath();
-  // Fallback: prepend common install locations in case fix-path came up
-  // short (broken shell rc, non-interactive $SHELL, missing entries). Safe
-  // to duplicate — PATH lookups short-circuit on first match.
-  const fallbackPaths = [
+  // Fallback: ensure common install locations are on PATH when fix-path came
+  // up short (broken shell rc, non-interactive $SHELL, missing entries).
+  // Append only missing dirs — never prepend. Prepending /usr/local/bin over
+  // a recovered login PATH shadows nvm/fnm Node with a stale system binary
+  // (e.g. Node 12), which breaks shebang CLIs (`#!/usr/bin/env node`) such as
+  // CodeBuddy and OpenClaw during daemon --version probes.
+  process.env.PATH = appendMissingPathDirs(process.env.PATH ?? "", [
     "/opt/homebrew/bin",
     "/usr/local/bin",
     join(homedir(), ".local/bin"),
-  ];
-  process.env.PATH = `${fallbackPaths.join(":")}:${process.env.PATH ?? ""}`;
+  ]);
 }
 
+// Before anything can log: release builds write to stdout/stderr too.
+ignoreBrokenStdio();
+
 const PROTOCOL = "multica";
+const devLog = is.dev ? createBestEffortDevLog() : undefined;
 
 // Where the main process parks a freeze/crash breadcrumb until the next
 // renderer boot flushes it to telemetry. Lives in userData so it survives a
@@ -116,22 +206,71 @@ function freezeBreadcrumbPath(): string {
   return join(app.getPath("userData"), "last-client-failure.json");
 }
 
-let mainWindow: BrowserWindow | null = null;
+const mainWindows = new MainWindowRegistry<BrowserWindow>();
 const issueWindows = new Set<BrowserWindow>();
+const issueWindowPaths = new WeakMap<BrowserWindow, string>();
 const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
   (window) => {
     issueWindows.delete(window);
     if (!window.isDestroyed()) window.close();
   },
 );
+const pendingDesktopAuth = new PendingDesktopAuthManager();
 const notificationGate = new NotificationGate();
-const mainRendererMessages = new MainRendererMessageQueue();
+const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(
+  (window, channel, payload) => {
+    if (!window.isDestroyed()) window.webContents.send(channel, payload);
+  },
+  (window) => !window.isDestroyed() && mainWindows.has(window),
+);
+const unreadBadgeCounts = new Map<BrowserWindow, number>();
 let desktopInitialized = false;
 let authSessionGeneration = 0;
+let currentThemeMode: ThemeMode = "system";
+let appMenuController: ApplicationMenuController | null = null;
+let daemonTrayController: DaemonTrayController | null = null;
+
+function themePreferencesFile(): string {
+  return themePreferencesPath(app.getPath("userData"));
+}
+
+function isWindowDark(): boolean {
+  return resolveWindowIsDark(currentThemeMode, nativeTheme.shouldUseDarkColors);
+}
+
+/**
+ * OS menu bar / taskbar appearance is independent of Multica's in-app theme
+ * (e.g. a user running Light mode inside a Dark macOS/Windows system bar).
+ */
+function isSystemTrayDark(): boolean {
+  return Boolean(
+    nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ??
+      nativeTheme.shouldUseDarkColors,
+  );
+}
+
+function syncWindowChromeTheme(): void {
+  const isDark = isWindowDark();
+  const applyToWindow = (window: BrowserWindow, kind: "main" | "issue") => {
+    if (window.isDestroyed()) return;
+    window.setBackgroundColor(resolveWindowBackgroundColor(kind, isDark));
+    if (process.platform === "win32" && typeof window.setTitleBarOverlay === "function") {
+      window.setTitleBarOverlay(resolveWindowsTitleBarOverlay(kind, isDark));
+    }
+  };
+  for (const window of mainWindows.all()) {
+    applyToWindow(window, "main");
+  }
+  for (const window of issueWindows) {
+    applyToWindow(window, "issue");
+  }
+  daemonTrayController?.setDark(isSystemTrayDark());
+}
 const rendererRouteContexts = new WeakMap<
   Electron.WebContents,
   RendererRouteContext
 >();
+
 let runtimeConfigResult: RuntimeConfigResult = {
   ok: false,
   error: { message: "Runtime config has not loaded yet" },
@@ -139,34 +278,125 @@ let runtimeConfigResult: RuntimeConfigResult = {
 
 // --- Deep link helpers ---------------------------------------------------
 
-function sendMainRendererMessage(
-  channel: MainRendererMessageChannel,
-  payload: unknown,
-): void {
-  const window = mainWindow;
-  if (!window || window.isDestroyed()) return;
-  window.webContents.send(channel, payload);
-}
-
-function focusMainWindow(window: BrowserWindow): void {
+function focusWindow(window: BrowserWindow): void {
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
 }
 
-function ensureMainWindow(): BrowserWindow | null {
-  if (!desktopInitialized || !app.isReady()) return null;
-  if (!mainWindow || mainWindow.isDestroyed()) return createWindow();
-  return mainWindow;
+function windowStateFile(): string {
+  return windowStateFilePath(app.getPath("userData"));
 }
 
+/** The main window that app-level requests land in, created on demand. */
+function ensureMainWindow(): BrowserWindow | null {
+  if (!desktopInitialized || !app.isReady()) return null;
+  return (
+    mainWindows.mostRecent() ??
+    createMainWindow(loadWindowSession(windowStateFile())[0])
+  );
+}
+
+/**
+ * Deliver to `target` when given (a window that shows a specific workspace,
+ * or the window a shortcut came from), else to the most recently focused
+ * main window — creating one when none is open.
+ */
 function dispatchToMainRenderer(
   channel: MainRendererMessageChannel,
   payload: unknown,
+  target: BrowserWindow | null = null,
 ): void {
-  mainRendererMessages.enqueue(channel, payload, sendMainRendererMessage);
-  const window = ensureMainWindow();
-  if (window) focusMainWindow(window);
+  const window =
+    target && !target.isDestroyed() && mainWindows.has(target)
+      ? target
+      : ensureMainWindow();
+  mainRendererMessages.enqueue(window, channel, payload);
+  if (window) focusWindow(window);
+}
+
+/** Shortcuts from a dedicated issue window go to the most recent main window. */
+function mainWindowFor(window: BrowserWindow): BrowserWindow | null {
+  return mainWindows.has(window) ? window : null;
+}
+
+/**
+ * Give a workspace request from `source` to the other main window showing
+ * that workspace: open `path` there when the request has one, else focus it.
+ * Returns false when no other window shows the workspace.
+ */
+function handOffToWorkspaceWindow(
+  source: BrowserWindow | null,
+  request: unknown,
+): boolean {
+  if (!source || !mainWindows.has(source)) return false;
+  if (!request || typeof request !== "object") return false;
+  const { workspaceSlug: rawSlug, path: rawPath, navigate } = request as Record<
+    string,
+    unknown
+  >;
+  const workspaceSlug = parseWorkspaceSlug(rawSlug);
+  if (!workspaceSlug) return false;
+  const path =
+    rawPath === undefined ? null : parseWorkspaceWindowPath(workspaceSlug, rawPath);
+  if (rawPath !== undefined && !path) return false;
+  const target = mainWindows.findByWorkspace(workspaceSlug, source);
+  if (!target || target.isDestroyed()) return false;
+  if (path) {
+    dispatchToMainRenderer(
+      WORKSPACE_OPEN_PATH_CHANNEL,
+      { path, navigate: navigate === true },
+      target,
+    );
+  } else {
+    focusWindow(target);
+  }
+  return true;
+}
+
+// --- Main-window session --------------------------------------------------
+
+// Every main window's geometry and workspace, restored on the next launch.
+// Frozen once a real quit starts: windows close one by one on the way out,
+// and saving after each close would leave only the last one in the file.
+let windowSessionFrozen = false;
+let windowSessionTimer: ReturnType<typeof setTimeout> | null = null;
+
+function saveWindowSession(): void {
+  if (windowSessionTimer) {
+    clearTimeout(windowSessionTimer);
+    windowSessionTimer = null;
+  }
+  if (windowSessionFrozen || mainWindows.size === 0) return;
+  const windows: WindowState[] = [];
+  for (const window of mainWindows.all()) {
+    const snapshot = snapshotWindowState(window);
+    if (!snapshot) continue;
+    const workspaceSlug = mainWindows.workspaceOf(window);
+    windows.push(workspaceSlug ? { ...snapshot, workspaceSlug } : snapshot);
+  }
+  if (windows.length > 0) saveWindowSessionToFile(windowStateFile(), windows);
+}
+
+function scheduleWindowSessionSave(): void {
+  if (windowSessionTimer) clearTimeout(windowSessionTimer);
+  windowSessionTimer = setTimeout(saveWindowSession, 400);
+}
+
+function freezeWindowSession(): void {
+  saveWindowSession();
+  windowSessionFrozen = true;
+}
+
+function applyUnreadBadge(): void {
+  let count = 0;
+  for (const value of unreadBadgeCounts.values()) count += value;
+  daemonTrayController?.setUnreadInboxCount(count);
+  if (process.platform === "darwin") {
+    app.dock?.setBadge(count === 0 ? "" : count > 99 ? "99+" : String(count));
+  } else {
+    app.setBadgeCount(count);
+  }
 }
 
 function handleDeepLink(url: string): void {
@@ -174,10 +404,19 @@ function handleDeepLink(url: string): void {
     const parsed = new URL(url);
     if (parsed.protocol !== `${PROTOCOL}:`) return;
 
-    // multica://auth/callback?token=<jwt>
+    // multica://auth/callback?token=<jwt>&nonce=<nonce>
     if (parsed.hostname === "auth" && parsed.pathname === "/callback") {
       const token = parsed.searchParams.get("token");
-      if (token) dispatchToMainRenderer("auth:token", token);
+      const nonce = parsed.searchParams.get("nonce");
+      const result = pendingDesktopAuth.verifyCallback(token, nonce);
+      if (result.ok) {
+        dispatchToMainRenderer("auth:token", result.token);
+      } else {
+        console.warn(
+          `[security] ignored auth deep link (${result.reason}) without a matching pending login nonce`,
+        );
+        dispatchToMainRenderer("auth:callback-rejected", result.reason);
+      }
       return;
     }
 
@@ -189,6 +428,40 @@ function handleDeepLink(url: string): void {
       const id = parsed.pathname.replace(/^\//, "");
       if (id) dispatchToMainRenderer("invite:open", decodeURIComponent(id));
       return;
+    }
+
+    // multica://apps/callback?app_connected=<slug>&return_to=<path>
+    if (parsed.hostname === "apps" && parsed.pathname === "/callback") {
+      const callback = parseAppConnectDeepLink(url);
+      if (!callback) return;
+      const returnPath = callback.returnTo?.split("?")[0] ?? null;
+      if (returnPath) {
+        for (const issueWindow of issueWindows) {
+          if (
+            !issueWindow.isDestroyed() &&
+            issueWindowPaths.get(issueWindow) === returnPath
+          ) {
+            focusWindow(issueWindow);
+            issueWindow.webContents.send(APP_CONNECT_CALLBACK_CHANNEL, callback);
+            return;
+          }
+        }
+      }
+      const target = callback.workspaceSlug
+        ? mainWindows.findByWorkspace(callback.workspaceSlug)
+        : null;
+      dispatchToMainRenderer(APP_CONNECT_CALLBACK_CHANNEL, callback, target);
+      return;
+    }
+
+    // multica://open/issue?url=… and multica://open/chat?url=…
+    if (
+      parsed.hostname === "open" &&
+      (parsed.pathname === "/issue" || parsed.pathname === "/chat")
+    ) {
+      // Keep the source instance in the payload. The authenticated renderer
+      // validates it against runtime config before opening a workspace tab.
+      dispatchToMainRenderer("issue:open", url);
     }
   } catch {
     // Ignore malformed URLs
@@ -208,42 +481,13 @@ function getSystemLocale(): string {
   return app.getPreferredSystemLanguages()[0] ?? "en";
 }
 
-function createRendererWebPreferences(
-  systemLocale: string,
-  additionalArguments: string[] = [],
-): Electron.WebPreferences {
-  return {
-    preload: join(__dirname, "../preload/index.js"),
-    sandbox: false,
-    webSecurity: false,
-    // Required for the Chromium PDF viewer (PDFium) to activate inside
-    // iframes — used by the attachment preview modal for application/pdf
-    // files. Default is false in Electron; without it <iframe src=*.pdf>
-    // renders blank.
-    //
-    // Security trade-off, accepted intentionally:
-    //   1. These windows already run with `webSecurity: false` +
-    //      `sandbox: false`, so `plugins: true` does not meaningfully widen
-    //      the renderer's attack surface beyond what is already accepted.
-    //   2. The only PDFs that reach an iframe here are signed CloudFront URLs
-    //      we ourselves issued (see useDownloadAttachment); user-supplied URLs
-    //      are routed through `setWindowOpenHandler` → `openExternalSafely` and
-    //      cannot land in this renderer.
-    //   3. Chromium's PDFium plugin is itself sandboxed inside its own process
-    //      and only handles the `application/pdf` MIME.
-    //
-    // If we ever tighten `webSecurity` / `sandbox`, revisit this by hosting
-    // the PDF viewer in a dedicated BrowserView with `plugins: true` scoped
-    // to that view, keeping the main renderer plugin-free.
-    plugins: true,
-    additionalArguments: [
-      `--multica-locale=${systemLocale}`,
-      ...additionalArguments,
-    ],
-  };
+function getEffectiveLocale(): string {
+  return getEffectiveDialogLocale(getSystemLocale);
 }
 
 function loadRenderer(window: BrowserWindow): void {
+  installWindowForegroundEvents(window);
+  installWindowFullScreenEvents(window);
   const rendererEntry = join(__dirname, "../renderer/index.html");
   const rendererURL =
     is.dev && process.env["ELECTRON_RENDERER_URL"]
@@ -270,6 +514,9 @@ function installLocaleRefresh(window: BrowserWindow): void {
     const current = getSystemLocale();
     if (current === lastKnownSystemLocale) return;
     lastKnownSystemLocale = current;
+    const effective = getEffectiveLocale();
+    appMenuController?.setLocale(effective);
+    daemonTrayController?.setLocale(effective);
     for (const target of BrowserWindow.getAllWindows()) {
       if (!target.isDestroyed()) {
         target.webContents.send("locale:system-changed", current);
@@ -281,16 +528,58 @@ function installLocaleRefresh(window: BrowserWindow): void {
 function installWindowShortcutHandler(window: BrowserWindow): void {
   window.webContents.on("before-input-event", (event, input) => {
     const result = handleAppShortcut(input, window.webContents);
-    if (result === "close-tab") {
+    if (result === "new-tab") {
+      event.preventDefault();
+      dispatchToMainRenderer(
+        APP_MENU_COMMAND_CHANNEL,
+        "new-tab" satisfies AppMenuCommand,
+        mainWindowFor(window),
+      );
+    } else if (result === "reopen-closed-tab") {
+      event.preventDefault();
+      dispatchToMainRenderer(
+        APP_MENU_COMMAND_CHANNEL,
+        "reopen-closed-tab" satisfies AppMenuCommand,
+        mainWindowFor(window),
+      );
+    } else if (result === "close-tab") {
       event.preventDefault();
       window.webContents.send("tab:close-active");
+    } else if (result === "open-settings") {
+      event.preventDefault();
+      // Settings is a tab, so it can only live in a tabbed main window.
+      // Routing through the queue means the chord also works from a
+      // dedicated issue window — and from one that outlived every main
+      // window, which is recreated and only then handed the request.
+      dispatchToMainRenderer("settings:open", null, mainWindowFor(window));
+    } else if (typeof result === "object" && result.action === "select-tab") {
+      event.preventDefault();
+      // Product tabs only exist in main windows. Route there even when the
+      // chord came from a dedicated issue window, matching Settings behavior.
+      dispatchToMainRenderer(
+        TAB_SELECTION_SHORTCUT_CHANNEL,
+        result.key,
+        mainWindowFor(window),
+      );
+    } else if (result === "new-window") {
+      event.preventDefault();
+      dispatchToMainRenderer(
+        NEW_WINDOW_SHORTCUT_CHANNEL,
+        null,
+        mainWindowFor(window),
+      );
     } else if (result) {
       event.preventDefault();
     }
   });
 }
 
-function createWindow(): BrowserWindow {
+/**
+ * A tabbed main window. `saved.workspaceSlug` pins the workspace it opens on;
+ * without one (first launch, or a pre-multi-window state file) the renderer
+ * falls back to its persisted active workspace.
+ */
+function createMainWindow(saved: WindowState = {}): BrowserWindow {
   // Pass the OS-preferred language to the renderer via additionalArguments
   // instead of a sync IPC call. process.argv is available to the preload
   // script before the first network request, so the renderer's i18next
@@ -298,14 +587,28 @@ function createWindow(): BrowserWindow {
   const systemLocale = getSystemLocale();
   lastKnownSystemLocale = systemLocale;
 
-  mainRendererMessages.resetReady();
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
+  // Restore prior size/position/maximized/fullscreen (#5244), constraining
+  // bounds to the work area of the display the window will land on.
+  const windowOpts = resolveWindowOptions(
+    saved,
+    screen.getAllDisplays().map((d) => d.workArea),
+    screen.getPrimaryDisplay().workArea,
+  );
+  const workspaceSlug = saved.workspaceSlug ?? null;
+
+  const window = new BrowserWindow({
+    width: windowOpts.width,
+    height: windowOpts.height,
+    ...(windowOpts.x != null && windowOpts.y != null
+      ? { x: windowOpts.x, y: windowOpts.y }
+      : {}),
     minWidth: 900,
     minHeight: 600,
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 17 },
+    ...createWindowChromeOptions({
+      kind: "main",
+      platform: process.platform,
+      isDark: isWindowDark(),
+    }),
     show: false,
     autoHideMenuBar: true,
     // Windows/Linux pick up the window/taskbar icon from this option.
@@ -316,15 +619,35 @@ function createWindow(): BrowserWindow {
     ...(is.dev || process.platform === "linux"
       ? { icon: BUNDLED_ICON_PATH }
       : {}),
-    webPreferences: createRendererWebPreferences(systemLocale),
+    webPreferences: createRendererWebPreferences(
+      join(__dirname, "../preload/index.js"),
+      systemLocale,
+      workspaceSlug ? [encodeWorkspaceWindowArgument(workspaceSlug)] : [],
+    ),
   });
-  const window = mainWindow;
+  mainWindows.add(window, workspaceSlug);
+  authSessionCoordinator.registerMainWindow(window);
 
+  // Persist bounds on resize/move (debounced) so the next launch restores
+  // size/position and max/fullscreen flags. getNormalBounds is used so
+  // maximized/fullscreen still saves the restore size.
+  window.on("focus", () => mainWindows.focus(window));
+  window.on("resize", scheduleWindowSessionSave);
+  window.on("move", scheduleWindowSessionSave);
+  window.on("close", () => {
+    // Closing the last window keeps it in the file, so the next launch (or a
+    // macOS Dock click) reopens it; closing any other window forgets it.
+    if (mainWindows.size === 1) saveWindowSession();
+  });
+
+  const windowId = window.id;
   window.on("closed", () => {
-    if (mainWindow === window) {
-      mainWindow = null;
-      mainRendererMessages.resetReady();
-    }
+    daemonTrayController?.clearWindowTasks(windowId);
+    mainWindows.remove(window);
+    authSessionCoordinator.unregisterMainWindow(window);
+    mainRendererMessages.release(window, mainWindows.mostRecent());
+    if (unreadBadgeCounts.delete(window)) applyUnreadBadge();
+    if (mainWindows.size > 0) saveWindowSession();
   });
 
   // Strip Origin header from WebSocket upgrade requests so the server's
@@ -338,6 +661,12 @@ function createWindow(): BrowserWindow {
   );
 
   window.on("ready-to-show", () => {
+    // Restore max/fullscreen after normal bounds are applied.
+    if (windowOpts.isFullScreen) {
+      window.setFullScreen(true);
+    } else if (windowOpts.isMaximized) {
+      window.maximize();
+    }
     window.show();
   });
 
@@ -357,23 +686,20 @@ function createWindow(): BrowserWindow {
   // Dev-mode renderer diagnostics. When the renderer crashes hard enough
   // that DevTools can't be opened (white screen with no clickable surface),
   // the only way to recover the actual JS error is to forward it from the
-  // main process to the terminal running `make dev`. Without these, the
+  // main process to the dev launcher log. Without these, the
   // user sees only the daemon-manager polling noise (`Render frame was
   // disposed before WebFrameMain could be accessed`) which is a downstream
   // symptom, not the cause.
   //
-  // Gated by `is.dev` to keep production stderr clean — packaged builds
-  // don't have a terminal anyway, and we ship to crash-reporting separately.
-  if (is.dev) {
-    const log = (tag: string, ...args: unknown[]) =>
-      process.stderr.write(`[renderer ${tag}] ${args.map(String).join(" ")}\n`);
-
+  // Gated by `is.dev` to keep production logs clean — packaged builds ship
+  // failures to crash-reporting separately.
+  if (devLog) {
     // Forward every renderer-side console.* call. The detail object also
     // carries source URL + line — included so a thrown stack trace from
     // window.onerror is traceable back to a file.
     window.webContents.on("console-message", (details) => {
       const { level, message, sourceId, lineNumber } = details;
-      log(level, `${message} (${sourceId}:${lineNumber})`);
+      devLog(level, `${message} (${sourceId}:${lineNumber})`);
     });
 
     // Fires when loadURL / loadFile can't reach its target (dev server
@@ -383,26 +709,26 @@ function createWindow(): BrowserWindow {
       "did-fail-load",
       (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
         if (errorCode === -3) return;
-        log(
+        devLog(
           "did-fail-load",
           `code=${errorCode} desc=${errorDescription} url=${validatedURL} mainFrame=${isMainFrame}`,
         );
       },
     );
-
   }
 
   installRendererRecoveryHandlers(window as unknown as RendererRecoveryWindow, {
     isDev: is.dev,
-    showReloadPrompt: createElectronReloadPrompt((options) =>
-      dialog.showMessageBox(window, options),
+    showReloadPrompt: createElectronReloadPrompt(
+      (options) => dialog.showMessageBox(window, options),
+      getEffectiveLocale,
     ),
     getDiagnosticContext: () => {
+      // No `windowUrl`: it is an absolute install path (`/Users/<name>/...`
+      // when installed per-user) and the bucketed route below already says
+      // which page the window was on, which is the part we can act on.
       const routeContext = rendererRouteContexts.get(window.webContents);
-      return {
-        windowUrl: window.webContents.getURL(),
-        ...(routeContext ? { desktopRoute: routeContext } : {}),
-      };
+      return routeContext ? { desktopRoute: routeContext } : {};
     },
     // Only persist in production: a true hang/crash can't report itself, so we
     // write a breadcrumb and the next renderer boot flushes it to PostHog. Dev
@@ -421,6 +747,7 @@ function createWindow(): BrowserWindow {
       ? undefined
       : () =>
           clearFreezeBreadcrumb(freezeBreadcrumbPath(), `main:${window.id}`),
+    log: devLog,
   });
 
   installContextMenu(window.webContents);
@@ -440,19 +767,25 @@ function createIssueWindow(context: IssueWindowContext): void {
     minWidth: 720,
     minHeight: 520,
     title: context.title,
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 17 },
+    ...createWindowChromeOptions({
+      kind: "issue",
+      platform: process.platform,
+      isDark: isWindowDark(),
+    }),
     show: false,
     autoHideMenuBar: true,
     ...(is.dev || process.platform === "linux"
       ? { icon: BUNDLED_ICON_PATH }
       : {}),
-    webPreferences: createRendererWebPreferences(systemLocale, [
-      encodeIssueWindowArgument(context),
-    ]),
+    webPreferences: createRendererWebPreferences(
+      join(__dirname, "../preload/index.js"),
+      systemLocale,
+      [encodeIssueWindowArgument(context)],
+    ),
   });
 
   issueWindows.add(window);
+  issueWindowPaths.set(window, context.path);
   authSessionCoordinator.registerIssueWindow(window);
   window.on("closed", () => {
     issueWindows.delete(window);
@@ -479,15 +812,16 @@ function createIssueWindow(context: IssueWindowContext): void {
   }
   installRendererRecoveryHandlers(window as unknown as RendererRecoveryWindow, {
     isDev: is.dev,
-    showReloadPrompt: createElectronReloadPrompt((options) =>
-      dialog.showMessageBox(window, options),
+    showReloadPrompt: createElectronReloadPrompt(
+      (options) => dialog.showMessageBox(window, options),
+      getEffectiveLocale,
     ),
     getDiagnosticContext: () => {
+      // No `windowUrl`: it is an absolute install path (`/Users/<name>/...`
+      // when installed per-user) and the bucketed route below already says
+      // which page the window was on, which is the part we can act on.
       const routeContext = rendererRouteContexts.get(window.webContents);
-      return {
-        windowUrl: window.webContents.getURL(),
-        ...(routeContext ? { desktopRoute: routeContext } : {}),
-      };
+      return routeContext ? { desktopRoute: routeContext } : {};
     },
     persistBreadcrumb: is.dev
       ? undefined
@@ -503,6 +837,7 @@ function createIssueWindow(context: IssueWindowContext): void {
       ? undefined
       : () =>
           clearFreezeBreadcrumb(freezeBreadcrumbPath(), `issue:${window.id}`),
+    log: devLog,
   });
 
   installContextMenu(window.webContents);
@@ -567,7 +902,7 @@ if (!gotTheLock) {
   // Windows/Linux: second instance passes deep link via argv
   app.on("second-instance", (_event, argv) => {
     const window = ensureMainWindow();
-    if (window) focusMainWindow(window);
+    if (window) focusWindow(window);
 
     // On Windows the deep link URL is the last argv entry
     const deepLinkUrl = argv.find((arg) => arg.startsWith(`${PROTOCOL}://`));
@@ -582,11 +917,21 @@ if (!gotTheLock) {
   );
   if (coldStartDeepLink) handleDeepLink(coldStartDeepLink);
 
+  // scripts/dev-env.sh starts a managed dev Desktop signed in by handing it
+  // the token a browser login would deliver. An environment variable rather
+  // than argv keeps the token out of other users' `ps`; it is removed before
+  // any child process (the daemon, agent CLIs) can inherit it. Packaged builds
+  // never read it.
+  const devAuthToken = is.dev ? process.env.MULTICA_DEV_AUTH_TOKEN : undefined;
+  delete process.env.MULTICA_DEV_AUTH_TOKEN;
+  if (devAuthToken) dispatchToMainRenderer("auth:token", devAuthToken);
+
   app.whenReady().then(async () => {
     const viteEnv = import.meta.env as ImportMetaEnv & {
       readonly VITE_API_URL?: string;
       readonly VITE_WS_URL?: string;
       readonly VITE_APP_URL?: string;
+      readonly VITE_DEV_TOOLBAR?: string;
     };
 
     runtimeConfigResult = await loadRuntimeConfig({
@@ -620,10 +965,24 @@ if (!gotTheLock) {
     // IPC: open URL in default browser (used by renderer for Google login).
     // All scheme-allowlist enforcement lives in openExternalSafely — this
     // is the single audit point for renderer-controlled URLs reaching the
-    // OS shell under the app's intentional webSecurity: false + sandbox:
-    // false configuration.
+    // OS shell under the app's intentional webSecurity: false configuration
+    // (the renderer itself runs sandboxed).
     ipcMain.handle("shell:openExternal", (_event, url: string) => {
       return openExternalSafely(url);
+    });
+
+    // IPC: initiate browser-based sign-in with a one-time CSRF nonce owned by
+    // the main process. The callback deep link is accepted only if it returns
+    // this exact nonce while the login is pending.
+    ipcMain.handle("auth:start-browser-login", () => {
+      if (!runtimeConfigResult.ok) {
+        return { ok: false, reason: "no_runtime_config" } as const;
+      }
+      const { url } = pendingDesktopAuth.beginLogin(
+        runtimeConfigResult.config.appUrl,
+      );
+      void openExternalSafely(url);
+      return { ok: true } as const;
     });
 
     // Renderer requests its own window close (e.g. Cmd+W on the last main
@@ -668,7 +1027,16 @@ if (!gotTheLock) {
     // reported when it happened — the renderer was hung or gone). Read-and-
     // clear so a failure reports exactly once.
     ipcMain.on("freeze:get-last", (event) => {
-      event.returnValue = readAndClearFreezeBreadcrumb(freezeBreadcrumbPath());
+      event.returnValue = readFreezeBreadcrumb(freezeBreadcrumbPath());
+    });
+
+    // The renderer got its breadcrumb event to posthog — retire that exact
+    // payload. A newer failure recorded since the read keeps its own ts and
+    // survives to be reported on the next boot.
+    ipcMain.on("freeze:ack", (event, ts: unknown) => {
+      if (!BrowserWindow.fromWebContents(event.sender)) return;
+      if (typeof ts !== "number" || !Number.isFinite(ts)) return;
+      ackFreezeBreadcrumb(freezeBreadcrumbPath(), ts);
     });
 
     // Sync IPC: preload exposes the validated runtime config before renderer
@@ -678,6 +1046,12 @@ if (!gotTheLock) {
       event.returnValue = runtimeConfigResult;
     });
 
+    const devToolbarToggle = installDevToolbarToggle({
+      enabled: is.dev && Boolean(viteEnv.VITE_DEV_TOOLBAR),
+      preferencesPath: devToolbarPreferencesPath(app.getPath("userData")),
+      attachToMenu: false,
+    });
+
     ipcMain.on(RENDERER_ROUTE_CONTEXT_CHANNEL, (event, context: unknown) => {
       if (!BrowserWindow.fromWebContents(event.sender)) return;
       const sanitized = sanitizeRendererRouteContext(context);
@@ -685,35 +1059,92 @@ if (!gotTheLock) {
       rendererRouteContexts.set(event.sender, sanitized);
     });
 
-    // Preload announces each listener only after it has been installed by the
+    // Preload announces each listener only after it has been installed by a
     // main renderer. Ignore issue-window senders so they can never drain a
-    // payload intended for the tabbed application window.
+    // payload intended for a tabbed application window.
     ipcMain.on(
       MAIN_RENDERER_CHANNEL_STATE_CHANNEL,
       (event, state: unknown) => {
-        if (!mainWindow || event.sender !== mainWindow.webContents) return;
+        const window = BrowserWindow.fromWebContents(event.sender);
+        if (!window || !mainWindows.has(window)) return;
         const parsed = parseMainRendererChannelState(state);
         if (!parsed) return;
-        mainRendererMessages.setReady(
-          parsed.channel,
-          parsed.ready,
-          sendMainRendererMessage,
-        );
+        mainRendererMessages.setReady(window, parsed.channel, parsed.ready);
       },
     );
 
+    // Each main window reports the workspace it shows, so routing by
+    // workspace and the restored session follow in-window switches.
+    ipcMain.on(WINDOW_WORKSPACE_REPORT_CHANNEL, (event, value: unknown) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window || !mainWindows.has(window)) return;
+      const workspaceSlug = value === null ? null : parseWorkspaceSlug(value);
+      if (value !== null && !workspaceSlug) return;
+      if (mainWindows.setWorkspace(window, workspaceSlug)) {
+        scheduleWindowSessionSave();
+      }
+    });
+
+    // Sync IPC: the renderer reads this while deciding where a workspace
+    // link goes, inside a click handler, so it must answer synchronously.
+    ipcMain.on(OTHER_WINDOW_WORKSPACES_CHANNEL, (event) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      event.returnValue =
+        window && mainWindows.has(window)
+          ? mainWindows.otherWorkspaces(window)
+          : [];
+    });
+
+    // Sync IPC: returns whether another main window took the request, so
+    // the caller only falls back to switching its own workspace when not.
+    // Assigning returnValue sends the reply, so it is assigned exactly once.
+    ipcMain.on(FOCUS_WORKSPACE_WINDOW_CHANNEL, (event, request: unknown) => {
+      event.returnValue = handOffToWorkspaceWindow(
+        BrowserWindow.fromWebContents(event.sender),
+        request,
+      );
+    });
+
+    // A workspace lives in at most one window: focus the window that already
+    // shows it, else open a new one cascaded from the requesting window.
+    ipcMain.handle(OPEN_WORKSPACE_WINDOW_CHANNEL, (event, value: unknown) => {
+      const source = BrowserWindow.fromWebContents(event.sender);
+      const workspaceSlug = parseWorkspaceSlug(value);
+      if (!source || !mainWindows.has(source) || !workspaceSlug) {
+        return { ok: false } as const;
+      }
+      const existing = mainWindows.findByWorkspace(workspaceSlug);
+      if (existing) {
+        focusWindow(existing);
+        return { ok: true } as const;
+      }
+      const bounds = source.getNormalBounds();
+      createMainWindow({
+        x: bounds.x + 28,
+        y: bounds.y + 28,
+        width: bounds.width,
+        height: bounds.height,
+        workspaceSlug,
+      });
+      return { ok: true } as const;
+    });
+
     // Account identity is the only cross-renderer auth signal. Main remains
-    // authoritative and closes issue windows instead of copying credentials.
+    // authoritative and closes windows instead of copying credentials.
     ipcMain.on(AUTH_SESSION_STATE_CHANNEL, (event, value: unknown) => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender);
       const userId = parseAuthSessionUserId(value);
       if (!sourceWindow || userId === undefined) return;
 
-      if (sourceWindow === mainWindow) {
-        const accountInvalidated = authSessionCoordinator.reportMain(userId);
+      if (mainWindows.has(sourceWindow)) {
+        const accountInvalidated = authSessionCoordinator.reportMain(
+          sourceWindow,
+          userId,
+        );
         if (accountInvalidated) {
           authSessionGeneration += 1;
           mainRendererMessages.clear("inbox:open");
+          mainRendererMessages.clear(APP_MENU_COMMAND_CHANNEL);
         }
         return;
       }
@@ -732,14 +1163,56 @@ if (!gotTheLock) {
       );
     });
 
+    ipcMain.handle("window:foreground", (event) =>
+      windowForeground(BrowserWindow.fromWebContents(event.sender)),
+    );
+
+    // Sync IPC: lets the renderer know on initial mount whether this window is
+    // already in native fullscreen (e.g. restored from window-state.json or
+    // reloaded while fullscreen) so traffic-light clearance matches frame 0.
+    ipcMain.on(WINDOW_FULLSCREEN_GET_CHANNEL, (event) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      event.returnValue =
+        window && !window.isDestroyed() ? window.isFullScreen() : false;
+    });
+
+    // Persist the renderer's theme preference so cold launches, new workspace
+    // windows, and pop-out issue windows start with the matching native
+    // BrowserWindow background before the first paint.
+    currentThemeMode = loadThemeMode(themePreferencesFile());
+    nativeTheme.themeSource = currentThemeMode;
+
+    ipcMain.on(WINDOW_THEME_SET_CHANNEL, (_event, rawMode: unknown) => {
+      const mode = parseThemeMode(rawMode);
+      if (!mode) return;
+      if (mode !== currentThemeMode) {
+        currentThemeMode = mode;
+        saveThemeMode(themePreferencesFile(), mode);
+      }
+      if (nativeTheme.themeSource !== mode) {
+        nativeTheme.themeSource = mode;
+      }
+      syncWindowChromeTheme();
+    });
+
+    ipcMain.on(TRAY_ACTIVE_TASKS_REPORT_CHANNEL, (event, rawTasks: unknown) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window || !mainWindows.has(window)) return;
+      const tasks = sanitizeTrayActiveTasks(rawTasks);
+      if (!tasks) return;
+      daemonTrayController?.setActiveTasksForWindow(window.id, tasks);
+    });
+
+    nativeTheme.on("updated", syncWindowChromeTheme);
+
     // Main owns foreground detection and item-level dedupe. Every renderer
     // has its own WebSocket and `document.hasFocus()` only describes that one
     // window, so renderer-only gating can emit N duplicate system banners.
     ipcMain.on("notification:show", (event, value: unknown) => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender);
       if (!sourceWindow) return;
-      if (sourceWindow === mainWindow) {
-        if (!authSessionCoordinator.hasActiveMainSession()) return;
+      if (mainWindows.has(sourceWindow)) {
+        if (!authSessionCoordinator.hasActiveMainSession(sourceWindow)) return;
       } else if (
         !issueWindows.has(sourceWindow) ||
         !authSessionCoordinator.isCurrentIssueSession(sourceWindow)
@@ -749,9 +1222,7 @@ if (!gotTheLock) {
 
       const payload = parseNativeNotificationPayload(value);
       if (!payload || !Notification.isSupported()) return;
-      const anyWindowFocused = BrowserWindow.getAllWindows().some(
-        (window) => !window.isDestroyed() && window.isFocused(),
-      );
+      const anyWindowFocused = BrowserWindow.getAllWindows().some(windowForeground);
       if (!notificationGate.shouldShow(payload.itemId, anyWindowFocused)) {
         return;
       }
@@ -765,14 +1236,25 @@ if (!gotTheLock) {
         // A banner emitted for user A must not navigate after the main window
         // logs out or switches to user B.
         if (notificationSessionGeneration !== authSessionGeneration) return;
-        // Recreate the main window when an issue-only window outlived it, then
-        // wait for the inbox listener before delivering the navigation.
-        dispatchToMainRenderer("inbox:open", {
-          slug: payload.slug,
-          itemId: payload.itemId,
-          issueKey: payload.issueKey,
-        });
+        // Prefer the window that shows the item's workspace. Recreate a main
+        // window when an issue-only window outlived them all, then wait for
+        // the inbox listener before delivering the navigation.
+        dispatchToMainRenderer(
+          "inbox:open",
+          {
+            slug: payload.slug,
+            itemId: payload.itemId,
+            ...(payload.chatSessionId
+              ? { chatSessionId: payload.chatSessionId }
+              : { issueKey: payload.issueKey }),
+          },
+          mainWindows.findByWorkspace(payload.slug),
+        );
       });
+      notification.on("failed", (_event, error) => {
+        console.warn("Native notification delivery failed:", error);
+      });
+      notification.on("show", () => console.info("Native notification displayed"));
       notification.show();
     });
 
@@ -780,27 +1262,262 @@ if (!gotTheLock) {
     // "99+". macOS is the primary target (user-visible dock badge); Linux
     // Unity launchers also respect `setBadgeCount`. Windows' taskbar overlay
     // needs a pre-rendered PNG and is deferred — the OS notification + the
-    // in-app inbox sidebar cover the core UX there for now.
-    ipcMain.on("badge:set", (_event, rawCount: number) => {
-      const count = Math.max(0, Math.floor(rawCount));
-      if (process.platform === "darwin") {
-        const label = count === 0 ? "" : count > 99 ? "99+" : String(count);
-        app.dock?.setBadge(label);
-      } else {
-        app.setBadgeCount(count);
-      }
+    // in-app inbox sidebar cover the core UX there for now. Each main window
+    // counts its own workspace's unread items; the badge shows the total.
+    ipcMain.on("badge:set", (event, rawCount: unknown) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window || !mainWindows.has(window)) return;
+      const count =
+        typeof rawCount === "number" && Number.isFinite(rawCount)
+          ? Math.max(0, Math.floor(rawCount))
+          : 0;
+      unreadBadgeCounts.set(window, count);
+      applyUnreadBadge();
+    });
+
+    ipcMain.on("locale:set", (_event, rawLocale: unknown) => {
+      setAppDialogLocale(typeof rawLocale === "string" ? rawLocale : null);
+      const effective = getEffectiveLocale();
+      appMenuController?.setLocale(effective);
+      daemonTrayController?.setLocale(effective);
     });
 
     desktopInitialized = true;
-    createWindow();
+    for (const saved of loadWindowSession(windowStateFile())) {
+      createMainWindow(saved);
+    }
 
-    setupAutoUpdater(() => mainWindow);
-    setupDaemonManager(() => mainWindow);
-    setupLocalDirectory(() => mainWindow);
+    const dispatchAppMenuCommand = (command: AppMenuCommand) => {
+      const focused = BrowserWindow.getFocusedWindow();
+      dispatchToMainRenderer(
+        APP_MENU_COMMAND_CHANNEL,
+        command,
+        focused ? mainWindowFor(focused) : null,
+      );
+    };
+
+    const openTaskFromTray = (task: TrayActiveTaskSummary) => {
+      if (!task.path || !task.workspaceSlug) {
+        focusOrCreateMainWindow();
+        return;
+      }
+      const target = mainWindows.findByWorkspace(task.workspaceSlug);
+      dispatchToMainRenderer(
+        WORKSPACE_OPEN_PATH_CHANNEL,
+        { path: task.path, navigate: true },
+        target,
+      );
+      const win = target ?? mainWindows.mostRecent();
+      if (win && !win.isDestroyed()) focusWindow(win);
+    };
+
+    const focusOrCreateMainWindow = () => {
+      const win = ensureMainWindow();
+      if (win) focusWindow(win);
+    };
+
+    const openNewWorkspaceWindow = (source: BrowserWindow | null = null) => {
+      // When no main window exists yet (e.g. macOS after closing all windows),
+      // creating the first window already fulfills the request — dispatching
+      // `NEW_WINDOW_SHORTCUT_CHANNEL` on top of `ensureMainWindow()` would open
+      // two windows back-to-back.
+      if (mainWindows.size === 0) {
+        focusOrCreateMainWindow();
+        return;
+      }
+      dispatchToMainRenderer(NEW_WINDOW_SHORTCUT_CHANNEL, null, source);
+    };
+
+    // Register first so the update quit gate can block daemon autoStop.
+    const updaterController = setupAutoUpdater(() => mainWindows.all(), {
+      // Windows only (the updater ignores it elsewhere): stop the bundled
+      // daemon before the installer runs so multica.exe is replaced. #8823
+      daemonGate: {
+        prepare: prepareDaemonForUpdateInstall,
+        resumeAfterAbortedInstall: resumeDaemonAfterAbortedUpdateInstall,
+        confirmInstallWhileBusy: createElectronBusyInstallPrompt((options) => {
+          const parent = mainWindows.mostRecent();
+          return parent && !parent.isDestroyed()
+            ? dialog.showMessageBox(parent, options)
+            : dialog.showMessageBox(options);
+        }, getEffectiveLocale),
+      },
+      onDownloadStateChange: (state) => {
+        appMenuController?.setUpdateState(state);
+        daemonTrayController?.setUpdateState(state);
+      },
+      getPreferredPromptWindow: () => {
+        const focused = BrowserWindow.getFocusedWindow();
+        if (focused && !focused.isDestroyed() && mainWindows.has(focused)) {
+          return focused;
+        }
+        return mainWindows.mostRecent();
+      },
+    });
+    const daemonController = setupDaemonManager(
+      () => mainWindows.mostRecent(),
+      () => mainWindows.all(),
+      {
+        onStatusChange: (status) => {
+          daemonTrayController?.setStatus(status);
+        },
+        onPrefsChange: (prefs) => {
+          daemonTrayController?.setShowTaskCount(Boolean(prefs.showTrayTaskCount));
+        },
+      },
+    );
+
+    const handleCheckForUpdates = () => {
+      dispatchAppMenuCommand("open-updates-settings");
+      void updaterController.checkForUpdates();
+    };
+    const handleInstallUpdate = () => {
+      void updaterController.installUpdate();
+    };
+    const handleZoom = (action: "in" | "out" | "reset") => {
+      const target = BrowserWindow.getFocusedWindow() ?? mainWindows.mostRecent();
+      if (!target || target.isDestroyed()) return;
+      const wc = target.webContents;
+      if (action === "reset") {
+        wc.setZoomLevel(0);
+      } else if (action === "in") {
+        wc.setZoomLevel(Math.min(wc.getZoomLevel() + 0.5, 4.5));
+      } else {
+        wc.setZoomLevel(Math.max(wc.getZoomLevel() - 0.5, -3));
+      }
+    };
+
+    appMenuController = setupApplicationMenu({
+      appName: app.getName(),
+      initialLocale: getEffectiveLocale(),
+      isDev: is.dev,
+      devToolbar: devToolbarToggle.enabled
+        ? {
+            visible: devToolbarToggle.isVisible(),
+            onToggle: (visible) => {
+              devToolbarToggle.setVisible(visible);
+              appMenuController?.setDevToolbarVisible(visible);
+            },
+          }
+        : undefined,
+      onCommand: dispatchAppMenuCommand,
+      onOpenSettings: () => {
+        const focused = BrowserWindow.getFocusedWindow();
+        dispatchToMainRenderer(
+          "settings:open",
+          null,
+          focused ? mainWindowFor(focused) : null,
+        );
+      },
+      onNewWindow: () => {
+        const focused = BrowserWindow.getFocusedWindow();
+        openNewWorkspaceWindow(focused ? mainWindowFor(focused) : null);
+      },
+      onCloseTab: () => {
+        const focused = BrowserWindow.getFocusedWindow();
+        if (focused && !focused.isDestroyed()) {
+          focused.webContents.send("tab:close-active");
+        }
+      },
+      onZoom: handleZoom,
+      onCheckForUpdates: handleCheckForUpdates,
+      onInstallUpdate: handleInstallUpdate,
+      onOpenDocs: () => {
+        void openExternalSafely("https://multica.ai/docs");
+      },
+      onReportIssue: () => {
+        void openExternalSafely("https://github.com/multica-ai/multica/issues");
+      },
+    });
+
+    const focusAndDispatchAppMenuCommand = (command: AppMenuCommand) => {
+      const win = ensureMainWindow();
+      if (win) focusWindow(win);
+      dispatchToMainRenderer(APP_MENU_COMMAND_CHANNEL, command, win);
+    };
+
+    const stopDaemonFromTray = async (reportedActiveCount: number) => {
+      // Refresh live count when possible so we don't prompt on a stale count
+      // or miss newly started runs.
+      let activeCount = reportedActiveCount;
+      try {
+        const liveStatus = await daemonController.getStatus();
+        if (
+          liveStatus.state === "running" &&
+          typeof liveStatus.activeTaskCount === "number" &&
+          Number.isFinite(liveStatus.activeTaskCount) &&
+          liveStatus.activeTaskCount >= 0
+        ) {
+          activeCount = Math.floor(liveStatus.activeTaskCount);
+        }
+      } catch {
+        // Fall back to the tray's latest known active count.
+      }
+      if (activeCount > 0) {
+        const { response } = await dialog.showMessageBox(
+          stopDaemonConfirmationOptions(getEffectiveLocale(), activeCount),
+        );
+        if (response !== 1) return;
+      }
+      void daemonController.stop();
+    };
+
+    daemonTrayController = setupDaemonTray({
+      appName: app.getName(),
+      initialLocale: getEffectiveLocale(),
+      initialIsDark: isSystemTrayDark(),
+      initialShowTaskCount: false,
+      onFocusApp: focusOrCreateMainWindow,
+      onNewIssue: () => focusAndDispatchAppMenuCommand("new-issue"),
+      onOpenInbox: () => focusAndDispatchAppMenuCommand("go-inbox"),
+      onOpenTask: openTaskFromTray,
+      onOpenDaemonLogs: () => focusAndDispatchAppMenuCommand("open-daemon-logs"),
+      onOpenDaemonSettings: () => focusAndDispatchAppMenuCommand("open-daemon-panel"),
+      onNewWorkspaceWindow: () => openNewWorkspaceWindow(null),
+      onStartDaemon: () => {
+        void daemonController.start();
+      },
+      onRestartDaemon: () => {
+        void daemonController.restart();
+      },
+      onStopDaemon: (activeCount) => {
+        void stopDaemonFromTray(activeCount);
+      },
+      onCheckForUpdates: handleCheckForUpdates,
+      onInstallUpdate: handleInstallUpdate,
+      onQuit: () => app.quit(),
+    });
+    applyUnreadBadge();
+    void daemonController.getPrefs().then((prefs) => {
+      daemonTrayController?.setShowTaskCount(Boolean(prefs.showTrayTaskCount));
+    });
+    void daemonController.getStatus().then((status) => {
+      daemonTrayController?.setStatus(status);
+    });
+
+    setupLocalDirectory(() => mainWindows.mostRecent());
+    setupThemeFolder();
+    setupVoiceInput();
+
+    // Registered after the updater and daemon gates, so a quit they hold
+    // (busy daemon, pending install) leaves the session writable; only the
+    // quit that actually proceeds freezes it.
+    app.on("before-quit", (event) => {
+      if (event.defaultPrevented) return;
+      freezeWindowSession();
+    });
+    app.on("will-quit", () => {
+      daemonTrayController?.destroy();
+      daemonTrayController = null;
+    });
+    // macOS quitAndInstall closes every window before before-quit fires.
+    if (process.platform === "darwin") {
+      nativeAutoUpdater.on("before-quit-for-update", freezeWindowSession);
+    }
 
     app.on("activate", () => {
       const window = ensureMainWindow();
-      if (window) focusMainWindow(window);
+      if (window) focusWindow(window);
     });
   });
 }

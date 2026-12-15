@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,17 +12,57 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
+const (
+	// maxDiskUsageEntriesPerTask caps filesystem entries walked inside a single
+	// task directory so a pathological tree cannot stall disk-usage scans.
+	maxDiskUsageEntriesPerTask = 200_000
+
+	// diskUsageTaskScanTimeout caps wall-clock scan time per task directory.
+	diskUsageTaskScanTimeout = 10 * time.Second
+)
+
 // TaskDiskUsage describes one task workdir's footprint on disk.
+//
+// ParentID is the id of the record that governs this directory's lifecycle,
+// discriminated by Kind (issue id, chat session id, autopilot run id, or task
+// id). ParentStatus is that record's current status; it stays empty until
+// ResolveParentStatuses fills it in, because ScanDiskUsage itself is purely
+// local and .gc_meta.json does not persist a status.
 type TaskDiskUsage struct {
-	WorkspaceID       string `json:"workspace_id"`
-	WorkspaceShort    string `json:"workspace_short"`
-	TaskShort         string `json:"task_short"`
-	Path              string `json:"path"`
-	Kind              string `json:"kind"`
-	ParentStatus      string `json:"parent_status"`
-	AgeSeconds        int64  `json:"age_seconds"`
-	SizeBytes         int64  `json:"size_bytes"`
-	ArtifactSizeBytes int64  `json:"artifact_size_bytes"`
+	WorkspaceID              string `json:"workspace_id"`
+	WorkspaceShort           string `json:"workspace_short"`
+	TaskShort                string `json:"task_short"`
+	DisplayLabel             string `json:"display_label,omitempty"`
+	Path                     string `json:"path"`
+	Kind                     string `json:"kind"`
+	ParentID                 string `json:"parent_id,omitempty"`
+	ParentStatus             string `json:"parent_status"`
+	LocalDirectory           bool   `json:"local_directory,omitempty"`
+	AgeSeconds               int64  `json:"age_seconds"`
+	SizeBytes                int64  `json:"size_bytes"`
+	ArtifactSizeBytes        int64  `json:"artifact_size_bytes"`
+	PhysicalBytes            int64  `json:"physical_bytes"`
+	ReclaimableBytes         int64  `json:"reclaimable_bytes"`
+	ArtifactReclaimableBytes int64  `json:"artifact_reclaimable_bytes"`
+	DedupSavedBytes          int64  `json:"dedup_saved_bytes,omitempty"`
+	HasPnpmVirtualStore      bool   `json:"has_pnpm_virtual_store,omitempty"`
+	ScanTruncated            bool   `json:"scan_truncated,omitempty"`
+	GitState                 string `json:"git_state,omitempty"`
+	IsActive                 bool   `json:"is_active,omitempty"`
+	ProtectionReason         string `json:"protection_reason,omitempty"`
+	SafeToDelete             bool   `json:"safe_to_delete,omitempty"`
+}
+
+// RepoCacheDiskUsage describes one bare repository cache under `.repos/`.
+type RepoCacheDiskUsage struct {
+	WorkspaceID   string    `json:"workspace_id"`
+	Name          string    `json:"name"`
+	Path          string    `json:"path"`
+	SizeBytes     int64     `json:"size_bytes"`
+	PhysicalBytes int64     `json:"physical_bytes"`
+	WorktreeCount int       `json:"worktree_count"`
+	LastModified  time.Time `json:"last_modified,omitempty"`
+	SafeToRemove  bool      `json:"safe_to_remove"`
 }
 
 // WorkspaceDiskUsage aggregates per-workspace footprint across all tasks.
@@ -30,29 +71,51 @@ type TaskDiskUsage struct {
 // re-derive it (and so the table view can render the column without dividing
 // by zero on empty workspaces).
 type WorkspaceDiskUsage struct {
-	WorkspaceID       string  `json:"workspace_id"`
-	WorkspaceShort    string  `json:"workspace_short"`
-	TaskCount         int     `json:"task_count"`
-	SizeBytes         int64   `json:"size_bytes"`
-	ArtifactSizeBytes int64   `json:"artifact_size_bytes"`
-	ArtifactRatio     float64 `json:"artifact_ratio"`
-	OldestAgeSeconds  int64   `json:"oldest_age_seconds"`
+	WorkspaceID              string  `json:"workspace_id"`
+	WorkspaceShort           string  `json:"workspace_short"`
+	TaskCount                int     `json:"task_count"`
+	SizeBytes                int64   `json:"size_bytes"`
+	ArtifactSizeBytes        int64   `json:"artifact_size_bytes"`
+	PhysicalBytes            int64   `json:"physical_bytes"`
+	ReclaimableBytes         int64   `json:"reclaimable_bytes"`
+	ArtifactReclaimableBytes int64   `json:"artifact_reclaimable_bytes"`
+	ArtifactRatio            float64 `json:"artifact_ratio"`
+	OldestAgeSeconds         int64   `json:"oldest_age_seconds"`
 }
 
 // DiskUsageReport is the full result of a single ScanDiskUsage call. Total*
 // fields always reflect the entire scan, never the post-`--top` truncated
 // view — consumers that need the displayed subtotals can sum the slice.
 type DiskUsageReport struct {
-	WorkspacesRoot         string               `json:"workspaces_root"`
-	GeneratedAt            time.Time            `json:"generated_at"`
-	ArtifactPatterns       []string             `json:"artifact_patterns"`
-	Tasks                  []TaskDiskUsage      `json:"tasks"`
-	Workspaces             []WorkspaceDiskUsage `json:"workspaces"`
-	TotalTaskCount         int                  `json:"total_task_count"`
-	TotalWorkspaceCount    int                  `json:"total_workspace_count"`
-	TotalSizeBytes         int64                `json:"total_size_bytes"`
-	TotalArtifactSizeBytes int64                `json:"total_artifact_size_bytes"`
-	TotalArtifactRatio     float64              `json:"total_artifact_ratio"`
+	WorkspacesRoot                string               `json:"workspaces_root"`
+	GeneratedAt                   time.Time            `json:"generated_at"`
+	ArtifactPatterns              []string             `json:"artifact_patterns"`
+	ManagedArtifactSubpaths       []string             `json:"managed_artifact_subpaths"`
+	Tasks                         []TaskDiskUsage      `json:"tasks"`
+	Workspaces                    []WorkspaceDiskUsage `json:"workspaces"`
+	RepoCaches                    []RepoCacheDiskUsage `json:"repo_caches,omitempty"`
+	TotalTaskCount                int                  `json:"total_task_count"`
+	TotalWorkspaceCount           int                  `json:"total_workspace_count"`
+	TotalSizeBytes                int64                `json:"total_size_bytes"`
+	TotalArtifactSizeBytes        int64                `json:"total_artifact_size_bytes"`
+	TotalPhysicalBytes            int64                `json:"total_physical_bytes"`
+	TotalReclaimableBytes         int64                `json:"total_reclaimable_bytes"`
+	TotalArtifactReclaimableBytes int64                `json:"total_artifact_reclaimable_bytes"`
+	TotalArtifactRatio            float64              `json:"total_artifact_ratio"`
+	// RepoCacheSizeBytes is the bare-repo cache (.repos) footprint. It is a
+	// sibling of the task directories, not one of them, so it is reported
+	// separately and deliberately excluded from Total*: those totals describe
+	// task dirs, and folding a shared cache into them would double-count it
+	// against per-task numbers that do not contain it.
+	RepoCacheSizeBytes     int64 `json:"repo_cache_size_bytes"`
+	RepoCachePhysicalBytes int64 `json:"repo_cache_physical_bytes"`
+	RepoCacheCount         int   `json:"repo_cache_count"`
+	TrashSizeBytes         int64 `json:"trash_size_bytes,omitempty"`
+	TrashEntryCount        int   `json:"trash_entry_count,omitempty"`
+	OrphanSessionBytes     int64 `json:"orphan_session_bytes,omitempty"`
+	OrphanSessionCount     int   `json:"orphan_session_count,omitempty"`
+	MaxBytes               int64 `json:"max_bytes,omitempty"`
+	SafeReclaimableBytes   int64 `json:"safe_reclaimable_bytes,omitempty"`
 }
 
 // DiskUsageRoot pairs a workspaces root with the profile it was derived from
@@ -75,27 +138,50 @@ type RootDiskUsage struct {
 // (never the post-`--top` truncated view) so the combined footprint stays
 // accurate even when each root's table is trimmed for display.
 type AggregateDiskUsageReport struct {
-	GeneratedAt            time.Time       `json:"generated_at"`
-	ArtifactPatterns       []string        `json:"artifact_patterns"`
-	Roots                  []RootDiskUsage `json:"roots"`
-	TotalTaskCount         int             `json:"total_task_count"`
-	TotalWorkspaceCount    int             `json:"total_workspace_count"`
-	TotalSizeBytes         int64           `json:"total_size_bytes"`
-	TotalArtifactSizeBytes int64           `json:"total_artifact_size_bytes"`
-	TotalArtifactRatio     float64         `json:"total_artifact_ratio"`
+	GeneratedAt             time.Time       `json:"generated_at"`
+	ArtifactPatterns        []string        `json:"artifact_patterns"`
+	ManagedArtifactSubpaths []string        `json:"managed_artifact_subpaths"`
+	Roots                   []RootDiskUsage `json:"roots"`
+	TotalTaskCount          int             `json:"total_task_count"`
+	TotalWorkspaceCount     int             `json:"total_workspace_count"`
+	TotalSizeBytes          int64           `json:"total_size_bytes"`
+	TotalArtifactSizeBytes  int64           `json:"total_artifact_size_bytes"`
+	TotalPhysicalBytes      int64           `json:"total_physical_bytes"`
+	TotalReclaimableBytes   int64           `json:"total_reclaimable_bytes"`
+	TotalArtifactRatio      float64         `json:"total_artifact_ratio"`
+	TotalRepoCacheSizeBytes int64           `json:"total_repo_cache_size_bytes"`
+	TotalRepoCacheCount     int             `json:"total_repo_cache_count"`
 }
 
 // ScanDiskUsageRoots scans every root in order and returns the combined report.
-// It reuses ScanDiskUsage per root — a missing root yields an empty per-root
-// report (not an error), matching the single-root command, so a never-used
-// profile root simply contributes zero. A genuinely unreadable root (e.g. a
-// permission error on the root directory itself) aborts the whole scan.
 func ScanDiskUsageRoots(roots []DiskUsageRoot, artifactPatterns []string) (AggregateDiskUsageReport, error) {
 	agg := AggregateDiskUsageReport{GeneratedAt: time.Now().UTC()}
-	agg.ArtifactPatterns = sortedKeys(buildPatternSet(artifactPatterns))
+	matcher := newArtifactMatcher(artifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
+	agg.ArtifactPatterns = sortedKeys(matcher.basenames)
+	agg.ManagedArtifactSubpaths = matcher.managedSubpaths()
 
-	for _, r := range roots {
-		report, err := ScanDiskUsage(r.Root, artifactPatterns)
+	// Compare roots as absolute paths: the walkers below see absolute paths,
+	// so a relative root would otherwise never match an excluded subtree.
+	absRoots := make([]string, len(roots))
+	for i, r := range roots {
+		absRoots[i] = r.Root
+		if abs, err := filepath.Abs(r.Root); err == nil {
+			absRoots[i] = abs
+		}
+	}
+	for i, r := range roots {
+		// A nested profile can have its workspace root inside another
+		// profile's root. Count that subtree only in its own report.
+		var excluded []string
+		for j, candidate := range absRoots {
+			if j == i || candidate == absRoots[i] {
+				continue
+			}
+			if rel, err := filepath.Rel(absRoots[i], candidate); err == nil && rel != "." && filepath.IsLocal(rel) {
+				excluded = append(excluded, candidate)
+			}
+		}
+		report, err := scanDiskUsage(r.Root, artifactPatterns, excluded)
 		if err != nil {
 			return agg, err
 		}
@@ -104,24 +190,31 @@ func ScanDiskUsageRoots(roots []DiskUsageRoot, artifactPatterns []string) (Aggre
 		agg.TotalWorkspaceCount += report.TotalWorkspaceCount
 		agg.TotalSizeBytes += report.TotalSizeBytes
 		agg.TotalArtifactSizeBytes += report.TotalArtifactSizeBytes
+		agg.TotalPhysicalBytes += report.TotalPhysicalBytes
+		agg.TotalReclaimableBytes += report.TotalReclaimableBytes
+		agg.TotalRepoCacheSizeBytes += report.RepoCacheSizeBytes
+		agg.TotalRepoCacheCount += report.RepoCacheCount
 	}
 	agg.TotalArtifactRatio = ratio(agg.TotalArtifactSizeBytes, agg.TotalSizeBytes)
 	return agg, nil
 }
 
 // DiskUsageKindUnknown is the kind reported for task directories whose
-// .gc_meta.json is missing or unreadable. Mirrors how the GC orphan path
-// treats them — present on disk, but no parent record we can lock onto.
+// .gc_meta.json is missing or unreadable.
 const DiskUsageKindUnknown = "unknown"
 
 // ScanDiskUsage walks workspacesRoot and returns the disk-usage report. The
-// walk is read-only and follows the same safety contract as the GC artifact
-// cleaner: it never enters .git, never follows symlinks, and counts only
-// regular files. artifactPatterns is filtered through the basename-only check
-// used by cleanTaskArtifacts so the reported "artifact" footprint matches the
-// bytes the GC would actually reclaim. Missing roots return an empty report
-// (not an error) — a daemon that's never run yet has no directory to walk.
+// walk is read-only, never follows symlinks or Windows junctions, deduplicates
+// hardlinks per (dev, ino), excludes pnpm virtual stores from reclaimable
+// bytes, and reports both apparent logical size and true reclaimable physical
+// bytes.
 func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageReport, error) {
+	return scanDiskUsage(workspacesRoot, artifactPatterns, nil)
+}
+
+// scanDiskUsage is ScanDiskUsage with a set of absolute directories that
+// belong to other, separately scanned workspace roots and must be skipped.
+func scanDiskUsage(workspacesRoot string, artifactPatterns, excludedRoots []string) (DiskUsageReport, error) {
 	report := DiskUsageReport{
 		WorkspacesRoot:   workspacesRoot,
 		GeneratedAt:      time.Now().UTC(),
@@ -131,8 +224,9 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 		return report, fmt.Errorf("disk-usage: workspaces root is required")
 	}
 
-	patternSet := buildPatternSet(artifactPatterns)
-	report.ArtifactPatterns = sortedKeys(patternSet)
+	matcher := newArtifactMatcher(artifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
+	report.ArtifactPatterns = sortedKeys(matcher.basenames)
+	report.ManagedArtifactSubpaths = matcher.managedSubpaths()
 
 	wsEntries, err := os.ReadDir(workspacesRoot)
 	if err != nil {
@@ -145,14 +239,29 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 	wsAgg := map[string]*WorkspaceDiskUsage{}
 
 	for _, wsEntry := range wsEntries {
-		// Skip the bare-repo cache and any non-directory entries; the GC loop
-		// applies the same exclusions, so the disk-usage report stays in sync
-		// with what the GC actually walks.
-		if !wsEntry.IsDir() || wsEntry.Name() == ".repos" {
+		if !wsEntry.IsDir() {
 			continue
 		}
-		wsID := wsEntry.Name()
-		wsDir := filepath.Join(workspacesRoot, wsID)
+		wsDir := filepath.Join(workspacesRoot, wsEntry.Name())
+		if isExcludedDiskUsageRoot(wsDir, excludedRoots) {
+			continue
+		}
+		if wsEntry.Name() == reposDirName {
+			caches, totalSize, totalPhysical := scanRepoCaches(wsDir, excludedRoots)
+			report.RepoCaches = caches
+			report.RepoCacheSizeBytes = totalSize
+			report.RepoCachePhysicalBytes = totalPhysical
+			report.RepoCacheCount = len(caches)
+			continue
+		}
+		if wsEntry.Name() == gcTrashDirName {
+			report.TrashEntryCount, report.TrashSizeBytes = measureTrashDir(wsDir)
+			continue
+		}
+		if strings.HasPrefix(wsEntry.Name(), ".") {
+			continue
+		}
+		physicalWorkspace := wsEntry.Name()
 		taskEntries, err := os.ReadDir(wsDir)
 		if err != nil {
 			continue
@@ -162,23 +271,38 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 				continue
 			}
 			taskDir := filepath.Join(wsDir, t.Name())
-			usage := buildTaskUsage(taskDir, wsID, t.Name(), patternSet)
+			if isExcludedDiskUsageRoot(taskDir, excludedRoots) {
+				continue
+			}
+			usage := buildTaskUsage(taskDir, physicalWorkspace, t.Name(), matcher, excludedRoots)
+			if usage.Kind == DiskUsageKindUnknown && usage.SizeBytes == 0 && containsNestedDiskUsageRoot(taskDir, excludedRoots) {
+				// This directory only leads to a separately scanned profile;
+				// it is not a run in the parent profile.
+				continue
+			}
 
 			report.Tasks = append(report.Tasks, usage)
 			report.TotalSizeBytes += usage.SizeBytes
 			report.TotalArtifactSizeBytes += usage.ArtifactSizeBytes
+			report.TotalPhysicalBytes += usage.PhysicalBytes
+			report.TotalReclaimableBytes += usage.ReclaimableBytes
+			report.TotalArtifactReclaimableBytes += usage.ArtifactReclaimableBytes
 
-			ws, ok := wsAgg[wsID]
+			workspaceID := usage.WorkspaceID
+			ws, ok := wsAgg[workspaceID]
 			if !ok {
 				ws = &WorkspaceDiskUsage{
-					WorkspaceID:    wsID,
-					WorkspaceShort: ShortID(wsID),
+					WorkspaceID:    workspaceID,
+					WorkspaceShort: usage.WorkspaceShort,
 				}
-				wsAgg[wsID] = ws
+				wsAgg[workspaceID] = ws
 			}
 			ws.TaskCount++
 			ws.SizeBytes += usage.SizeBytes
 			ws.ArtifactSizeBytes += usage.ArtifactSizeBytes
+			ws.PhysicalBytes += usage.PhysicalBytes
+			ws.ReclaimableBytes += usage.ReclaimableBytes
+			ws.ArtifactReclaimableBytes += usage.ArtifactReclaimableBytes
 			if usage.AgeSeconds > ws.OldestAgeSeconds {
 				ws.OldestAgeSeconds = usage.AgeSeconds
 			}
@@ -205,9 +329,88 @@ func ScanDiskUsage(workspacesRoot string, artifactPatterns []string) (DiskUsageR
 	return report, nil
 }
 
+// scanRepoCaches inspects `.repos/<workspace-id>/<repo-dir>` and reports each
+// cached bare repository with both logical and physical bytes plus live
+// linked-worktree count.
+func scanRepoCaches(reposRoot string, excludedRoots []string) (caches []RepoCacheDiskUsage, totalSize int64, totalPhysical int64) {
+	wsEntries, err := os.ReadDir(reposRoot)
+	if err != nil {
+		return nil, 0, 0
+	}
+	for _, wsEntry := range wsEntries {
+		if !wsEntry.IsDir() || strings.HasPrefix(wsEntry.Name(), ".") {
+			continue
+		}
+		wsDir := filepath.Join(reposRoot, wsEntry.Name())
+		if isExcludedDiskUsageRoot(wsDir, excludedRoots) {
+			continue
+		}
+		repoEntries, err := os.ReadDir(wsDir)
+		if err != nil {
+			continue
+		}
+		for _, repoEntry := range repoEntries {
+			if !repoEntry.IsDir() || strings.HasSuffix(repoEntry.Name(), ".shared") {
+				continue
+			}
+			repoPath := filepath.Join(wsDir, repoEntry.Name())
+			if isExcludedDiskUsageRoot(repoPath, excludedRoots) {
+				continue
+			}
+			m := measureDirFootprint(repoPath, time.Now().Add(diskUsageTaskScanTimeout), excludedRoots)
+			wtCount := countLinkedWorktreesInBareRepo(repoPath)
+			var modTime time.Time
+			if info, statErr := os.Stat(repoPath); statErr == nil {
+				modTime = info.ModTime().UTC()
+			}
+			item := RepoCacheDiskUsage{
+				WorkspaceID:   wsEntry.Name(),
+				Name:          strings.TrimSuffix(repoEntry.Name(), ".git"),
+				Path:          repoPath,
+				SizeBytes:     m.logicalBytes,
+				PhysicalBytes: m.reclaimableBytes,
+				WorktreeCount: wtCount,
+				LastModified:  modTime,
+				SafeToRemove:  wtCount == 0,
+			}
+			caches = append(caches, item)
+			totalSize += m.logicalBytes
+			totalPhysical += m.reclaimableBytes
+		}
+	}
+	sort.Slice(caches, func(i, j int) bool {
+		return caches[i].PhysicalBytes > caches[j].PhysicalBytes
+	})
+	return caches, totalSize, totalPhysical
+}
+
+func countLinkedWorktreesInBareRepo(barePath string) int {
+	wtDir := filepath.Join(barePath, "worktrees")
+	entries, err := os.ReadDir(wtDir)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		// Only count worktrees whose target working directory still exists on disk.
+		gitdirFile := filepath.Join(wtDir, e.Name(), "gitdir")
+		if raw, readErr := os.ReadFile(gitdirFile); readErr == nil {
+			target := strings.TrimSpace(string(raw))
+			if target != "" {
+				if _, statErr := os.Lstat(target); statErr == nil {
+					count++
+				}
+			}
+		}
+	}
+	return count
+}
+
 // ratio returns numerator / denominator, mapping 0/0 (and any 0 denominator)
-// to 0 instead of NaN. Callers render the result as a percentage so a NaN
-// would surface as "NaN%" in the table — guard at the source.
+// to 0 instead of NaN.
 func ratio(numerator, denominator int64) float64 {
 	if denominator <= 0 {
 		return 0
@@ -236,93 +439,462 @@ func sortedKeys(set map[string]struct{}) []string {
 	return out
 }
 
-func buildTaskUsage(taskDir, wsID, taskShort string, patternSet map[string]struct{}) TaskDiskUsage {
+func buildTaskUsage(taskDir, wsID, taskShort string, matcher artifactMatcher, excludedRoots []string) TaskDiskUsage {
 	usage := TaskDiskUsage{
 		WorkspaceID:    wsID,
 		WorkspaceShort: ShortID(wsID),
 		TaskShort:      taskShort,
+		DisplayLabel:   deriveDisplayLabel(taskShort),
 		Path:           taskDir,
 		Kind:           DiskUsageKindUnknown,
 	}
 
-	if meta, err := execenv.ReadGCMeta(taskDir); err == nil && meta != nil {
-		usage.Kind = string(meta.Kind)
-		if !meta.CompletedAt.IsZero() {
-			usage.AgeSeconds = int64(time.Since(meta.CompletedAt).Seconds())
+	metaPresent := false
+	if provenance, err := execenv.ReadManagedEnvProvenance(taskDir); err == nil && provenance != nil {
+		if workspaceID := strings.TrimSpace(provenance.WorkspaceID); workspaceID != "" {
+			usage.WorkspaceID = workspaceID
+			usage.WorkspaceShort = ShortID(workspaceID)
 		}
 	}
-	// Fall back to mtime when meta is missing or didn't carry a completed_at.
-	// Matches the orphanByMTime path the GC loop takes for the same case.
-	if usage.AgeSeconds <= 0 {
+	if owner, err := execenv.ReadEnvRootOwner(taskDir); err == nil && owner != nil {
+		if workspaceID := strings.TrimSpace(owner.WorkspaceID); workspaceID != "" {
+			usage.WorkspaceID = workspaceID
+			usage.WorkspaceShort = ShortID(workspaceID)
+		}
+	}
+	if meta, err := execenv.ReadGCMeta(taskDir); err == nil && meta != nil {
+		metaPresent = true
+		if workspaceID := strings.TrimSpace(meta.WorkspaceID); workspaceID != "" {
+			usage.WorkspaceID = workspaceID
+			usage.WorkspaceShort = ShortID(workspaceID)
+		}
+		usage.Kind = string(meta.Kind)
+		usage.ParentID = parentIDForMeta(meta)
+		usage.LocalDirectory = meta.LocalDirectory
+		if !meta.CompletedAt.IsZero() {
+			usage.AgeSeconds = int64(time.Since(meta.CompletedAt).Seconds())
+		} else if age, ok := gcMetaFileAge(taskDir); ok {
+			usage.AgeSeconds = int64(age.Seconds())
+		}
+	}
+	if usage.AgeSeconds <= 0 && !metaPresent {
 		if info, err := os.Stat(taskDir); err == nil {
 			usage.AgeSeconds = int64(time.Since(info.ModTime()).Seconds())
 		}
 	}
 
-	usage.SizeBytes, usage.ArtifactSizeBytes = taskSize(taskDir, patternSet)
+	m := measureTaskFootprintExcluding(taskDir, matcher, excludedRoots)
+	usage.SizeBytes = m.logicalBytes
+	usage.ArtifactSizeBytes = m.artifactLogicalBytes
+	usage.PhysicalBytes = m.physicalBytes
+	usage.ReclaimableBytes = m.reclaimableBytes
+	usage.ArtifactReclaimableBytes = m.artifactReclaimableBytes
+	usage.HasPnpmVirtualStore = m.hasPnpmVirtualStore
+	usage.ScanTruncated = m.truncated
+	if usage.SizeBytes > usage.ReclaimableBytes {
+		usage.DedupSavedBytes = usage.SizeBytes - usage.ReclaimableBytes
+	}
 	return usage
 }
 
-// taskSize walks taskDir and returns (totalBytes, artifactBytes). Both honor
-// the GC safety contract: never descends into .git, never follows symlinks,
-// counts only regular files. A directory whose basename matches patternSet
-// is treated as an artifact subtree — its size is added to both totals and
-// the walk does not descend further so the size matches what os.RemoveAll
-// would reclaim if the GC ran cleanTaskArtifacts on it.
-func taskSize(taskDir string, patternSet map[string]struct{}) (totalBytes int64, artifactBytes int64) {
+func deriveDisplayLabel(taskShort string) string {
+	// Readable task directories follow `<identifier>-<shortid>` (e.g. "mul-10884-171e7f31e129").
+	parts := strings.Split(taskShort, "-")
+	if len(parts) >= 3 && len(parts[len(parts)-1]) >= 8 {
+		prefix := strings.Join(parts[:len(parts)-1], "-")
+		if prefix != "" {
+			return strings.ToUpper(prefix)
+		}
+	}
+	return taskShort
+}
+
+func parentIDForMeta(meta *execenv.GCMeta) string {
+	switch meta.Kind {
+	case execenv.GCKindIssue:
+		return strings.TrimSpace(meta.IssueID)
+	case execenv.GCKindChat:
+		return strings.TrimSpace(meta.ChatSessionID)
+	case execenv.GCKindAutopilotRun:
+		return strings.TrimSpace(meta.AutopilotRunID)
+	case execenv.GCKindQuickCreate:
+		return strings.TrimSpace(meta.TaskID)
+	case execenv.GCKindDoc:
+		return strings.TrimSpace(meta.DocID)
+	default:
+		return ""
+	}
+}
+
+// ParentStatusFetcher resolves a batch of issue ids in one workspace to their
+// current status.
+type ParentStatusFetcher func(ctx context.Context, workspaceID string, issueIDs []string) (map[string]string, error)
+
+// ResolveParentStatuses fills in ParentStatus on every issue-kind task in the
+// report.
+func ResolveParentStatuses(ctx context.Context, report *DiskUsageReport, fetch ParentStatusFetcher) error {
+	if report == nil || fetch == nil {
+		return nil
+	}
+
+	idsByWorkspace := map[string][]string{}
+	seen := map[string]map[string]bool{}
+	for _, task := range report.Tasks {
+		if task.Kind != string(execenv.GCKindIssue) || task.ParentID == "" {
+			continue
+		}
+		if seen[task.WorkspaceID] == nil {
+			seen[task.WorkspaceID] = map[string]bool{}
+		}
+		if seen[task.WorkspaceID][task.ParentID] {
+			continue
+		}
+		seen[task.WorkspaceID][task.ParentID] = true
+		idsByWorkspace[task.WorkspaceID] = append(idsByWorkspace[task.WorkspaceID], task.ParentID)
+	}
+	if len(idsByWorkspace) == 0 {
+		return nil
+	}
+
+	var firstErr error
+	statuses := make(map[string]map[string]string, len(idsByWorkspace))
+	for workspaceID, ids := range idsByWorkspace {
+		resolved := make(map[string]string, len(ids))
+		for start := 0; start < len(ids); start += issueGCBatchSize {
+			end := min(start+issueGCBatchSize, len(ids))
+			chunk, err := fetch(ctx, workspaceID, ids[start:end])
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			for id, status := range chunk {
+				resolved[id] = status
+			}
+		}
+		statuses[workspaceID] = resolved
+	}
+
+	for i := range report.Tasks {
+		task := &report.Tasks[i]
+		if task.Kind != string(execenv.GCKindIssue) || task.ParentID == "" {
+			continue
+		}
+		if status, ok := statuses[task.WorkspaceID][task.ParentID]; ok {
+			task.ParentStatus = status
+		}
+	}
+	return firstErr
+}
+
+type inodeKey struct {
+	dev uint64
+	ino uint64
+}
+
+type hardlinkRecord struct {
+	nlink         uint64
+	seenTotal     uint64
+	seenArtifacts uint64
+	allocated     int64
+}
+
+type dirFootprint struct {
+	logicalBytes             int64
+	artifactLogicalBytes     int64
+	physicalBytes            int64
+	reclaimableBytes         int64
+	artifactReclaimableBytes int64
+	hasPnpmVirtualStore      bool
+	truncated                bool
+}
+
+// measureTaskFootprint walks taskDir with hardlink deduplication, pnpm virtual
+// store APFS CoW exclusion, and bounded entry/time caps.
+func measureTaskFootprint(taskDir string, matcher artifactMatcher) dirFootprint {
+	return measureTaskFootprintExcluding(taskDir, matcher, nil)
+}
+
+// measureTaskFootprintExcluding is measureTaskFootprint that also skips any
+// directory in excludedRoots (absolute paths of other profiles' roots).
+func measureTaskFootprintExcluding(taskDir string, matcher artifactMatcher, excludedRoots []string) dirFootprint {
+	var out dirFootprint
 	if taskDir == "" {
-		return
+		return out
 	}
 	absRoot, err := filepath.Abs(taskDir)
 	if err != nil {
-		return
+		return out
 	}
 
-	_ = filepath.WalkDir(absRoot, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
+	deadline := time.Now().Add(diskUsageTaskScanTimeout)
+	linked := map[inodeKey]*hardlinkRecord{}
+	entries := 0
+	var artifactRoot string
+	var gitRoot string
+	var pnpmNodeModulesRoot string
+	var pnpmExcludedRoot string
+
+	isUnder := func(parent, child string) bool {
+		if parent == "" {
+			return false
+		}
+		return child == parent || strings.HasPrefix(child, parent+string(filepath.Separator))
+	}
+
+	_ = filepath.WalkDir(absRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
 			return nil
 		}
 		if path == absRoot {
 			return nil
 		}
-		// Symlinks: never followed, never counted. WalkDir already refuses to
-		// descend through them, but a symlinked file would otherwise show up
-		// here as a non-dir entry — drop it explicitly so the size stays
-		// consistent with cleanTaskArtifacts' refusal to touch link targets.
-		if entry.Type()&os.ModeSymlink != 0 {
+		entries++
+		if entries > maxDiskUsageEntriesPerTask || (entries&1023 == 0 && time.Now().After(deadline)) {
+			out.truncated = true
+			return filepath.SkipAll
+		}
+
+		// Reset scoped subtree markers once the walk leaves their owning root.
+		if artifactRoot != "" && !isUnder(artifactRoot, path) {
+			artifactRoot = ""
+		}
+		if gitRoot != "" && !isUnder(gitRoot, path) {
+			gitRoot = ""
+		}
+		if pnpmNodeModulesRoot != "" && !isUnder(pnpmNodeModulesRoot, path) {
+			pnpmNodeModulesRoot = ""
+			pnpmExcludedRoot = ""
+		}
+
+		if entry.Type()&linkedDirModes != 0 {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		if entry.IsDir() {
+			if isExcludedDiskUsageRoot(path, excludedRoots) {
+				return filepath.SkipDir
+			}
+			name := entry.Name()
+			if name == ".git" && gitRoot == "" && artifactRoot == "" {
+				gitRoot = path
+				return nil
+			}
+			if gitRoot == "" && artifactRoot == "" {
+				if _, ok := matcher.matchDirectory(absRoot, path, entry); ok {
+					artifactRoot = path
+				}
+			}
+			// Detect pnpm virtual store: when `node_modules/.modules.yaml` is
+			// present, `node_modules/.pnpm` frequently holds APFS CoW-cloned
+			// blocks whose files have nlink == 1. Excluding `.pnpm` from
+			// ReclaimableBytes prevents inflating reclaimable estimates while
+			// still counting it in apparent SizeBytes.
+			if strings.EqualFold(name, "node_modules") {
+				if _, markerErr := os.Lstat(filepath.Join(path, ".modules.yaml")); markerErr == nil {
+					out.hasPnpmVirtualStore = true
+					pnpmNodeModulesRoot = path
+					pnpmExcludedRoot = filepath.Join(path, ".pnpm")
+				}
+			}
+			return nil
+		}
+
+		info, infoErr := entry.Info()
+		if infoErr != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+
+		logical := info.Size()
+		inArtifact := artifactRoot != "" && gitRoot == ""
+		inPnpmVirtual := pnpmExcludedRoot != "" && isUnder(pnpmExcludedRoot, path)
+
+		out.logicalBytes += logical
+		if inArtifact {
+			out.artifactLogicalBytes += logical
+		}
+
+		meta := readFilePhysicalMeta(info, path)
+		if !meta.valid || meta.ino == 0 || meta.nlink <= 1 {
+			out.physicalBytes += meta.allocatedBytes
+			if !inPnpmVirtual {
+				out.reclaimableBytes += meta.allocatedBytes
+				if inArtifact {
+					out.artifactReclaimableBytes += meta.allocatedBytes
+				}
+			}
+			return nil
+		}
+
+		key := inodeKey{dev: meta.dev, ino: meta.ino}
+		rec, exists := linked[key]
+		if !exists {
+			rec = &hardlinkRecord{
+				nlink:     meta.nlink,
+				allocated: meta.allocatedBytes,
+			}
+			linked[key] = rec
+			// Count unique inode once in PhysicalBytes.
+			out.physicalBytes += meta.allocatedBytes
+		}
+		if !inPnpmVirtual {
+			rec.seenTotal++
+			if inArtifact {
+				rec.seenArtifacts++
+			}
+		}
+		return nil
+	})
+
+	// Hardlink deduplication: an inode with nlink > 1 is truly reclaimed when
+	// deleting this directory ONLY if every link to that inode lives inside
+	// this directory (seenTotal >= nlink). Same rule for artifact-only cleanup
+	// (seenArtifacts >= nlink).
+	for _, rec := range linked {
+		if rec.seenTotal >= rec.nlink {
+			out.reclaimableBytes += rec.allocated
+		}
+		if rec.seenArtifacts >= rec.nlink {
+			out.artifactReclaimableBytes += rec.allocated
+		}
+	}
+
+	return out
+}
+
+func measureDirFootprint(dir string, deadline time.Time, excludedRoots []string) dirFootprint {
+	var out dirFootprint
+	if dir == "" {
+		return out
+	}
+	absRoot, err := filepath.Abs(dir)
+	if err != nil {
+		return out
+	}
+	linked := map[inodeKey]*hardlinkRecord{}
+	entries := 0
+	var pnpmNodeModulesRoot string
+	var pnpmExcludedRoot string
+	isUnder := func(parent, child string) bool {
+		return parent != "" && (child == parent || strings.HasPrefix(child, parent+string(filepath.Separator)))
+	}
+
+	_ = filepath.WalkDir(absRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil || path == absRoot {
+			return nil
+		}
+		entries++
+		if entries > maxDiskUsageEntriesPerTask || (entries&1023 == 0 && time.Now().After(deadline)) {
+			out.truncated = true
+			return filepath.SkipAll
+		}
+		if pnpmNodeModulesRoot != "" && !isUnder(pnpmNodeModulesRoot, path) {
+			pnpmNodeModulesRoot = ""
+			pnpmExcludedRoot = ""
+		}
+		if entry.Type()&linkedDirModes != 0 {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".git" {
+			if isExcludedDiskUsageRoot(path, excludedRoots) {
 				return filepath.SkipDir
 			}
-			if _, ok := patternSet[entry.Name()]; ok {
-				rel, relErr := filepath.Rel(absRoot, path)
-				if relErr != nil || rel == "" || rel == "." || strings.HasPrefix(rel, "..") {
-					return filepath.SkipDir
+			if strings.EqualFold(entry.Name(), "node_modules") {
+				if _, markerErr := os.Lstat(filepath.Join(path, ".modules.yaml")); markerErr == nil {
+					out.hasPnpmVirtualStore = true
+					pnpmNodeModulesRoot = path
+					pnpmExcludedRoot = filepath.Join(path, ".pnpm")
 				}
-				size := dirSize(path)
-				totalBytes += size
-				artifactBytes += size
-				return filepath.SkipDir
 			}
 			return nil
 		}
 		info, infoErr := entry.Info()
-		if infoErr != nil {
+		if infoErr != nil || !info.Mode().IsRegular() {
 			return nil
 		}
-		if info.Mode().IsRegular() {
-			totalBytes += info.Size()
+		out.logicalBytes += info.Size()
+		inPnpmVirtual := pnpmExcludedRoot != "" && isUnder(pnpmExcludedRoot, path)
+		meta := readFilePhysicalMeta(info, path)
+		if !meta.valid || meta.ino == 0 || meta.nlink <= 1 {
+			out.physicalBytes += meta.allocatedBytes
+			if !inPnpmVirtual {
+				out.reclaimableBytes += meta.allocatedBytes
+			}
+			return nil
+		}
+		key := inodeKey{dev: meta.dev, ino: meta.ino}
+		rec, exists := linked[key]
+		if !exists {
+			rec = &hardlinkRecord{nlink: meta.nlink, allocated: meta.allocatedBytes}
+			linked[key] = rec
+			out.physicalBytes += meta.allocatedBytes
+		}
+		if !inPnpmVirtual {
+			rec.seenTotal++
 		}
 		return nil
 	})
-	return
+	for _, rec := range linked {
+		if rec.seenTotal >= rec.nlink {
+			out.reclaimableBytes += rec.allocated
+		}
+	}
+	return out
+}
+
+func physicalReclaimableDirBytes(dir string) int64 {
+	return measureDirFootprint(dir, time.Now().Add(diskUsageTaskScanTimeout), nil).reclaimableBytes
+}
+
+// containsNestedDiskUsageRoot reports whether any of roots lives strictly
+// below path.
+func containsNestedDiskUsageRoot(path string, roots []string) bool {
+	if len(roots) == 0 {
+		return false
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	for _, root := range roots {
+		if rel, err := filepath.Rel(path, root); err == nil && rel != "." && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// isExcludedDiskUsageRoot reports whether path is one of excludedRoots. It
+// compares lexical absolute paths without following symlinks.
+func isExcludedDiskUsageRoot(path string, excludedRoots []string) bool {
+	if len(excludedRoots) == 0 {
+		return false
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	for _, root := range excludedRoots {
+		if rel, err := filepath.Rel(root, path); err == nil && rel == "." {
+			return true
+		}
+	}
+	return false
+}
+
+// taskSize preserves the existing helper signature for internal tests and callers.
+func taskSize(taskDir string, matcher artifactMatcher) (totalBytes int64, artifactBytes int64) {
+	m := measureTaskFootprint(taskDir, matcher)
+	return m.logicalBytes, m.artifactLogicalBytes
 }
 
 // ShortID returns the first 8 chars (dashes stripped) of a UUID, falling back
-// to the raw input when shorter. Mirrors execenv.shortID, which lives in an
-// internal subpackage and isn't exported.
+// to the raw input when shorter.
 func ShortID(id string) string {
 	s := strings.ReplaceAll(id, "-", "")
 	if len(s) > 8 {

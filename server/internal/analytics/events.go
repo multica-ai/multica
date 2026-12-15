@@ -2,7 +2,8 @@ package analytics
 
 import "strings"
 
-// Event names. Keep in sync with docs/analytics.md.
+// Event names. This file is the source-of-truth catalog; keep
+// packages/core/analytics in sync with it.
 const (
 	EventSignup                        = "signup"
 	EventWorkspaceCreated              = "workspace_created"
@@ -20,6 +21,7 @@ const (
 	EventTeamInviteAccepted            = "team_invite_accepted"
 	EventOnboardingStarted             = "onboarding_started"
 	EventOnboardingQuestionnaireSubmit = "onboarding_questionnaire_submitted"
+	EventOnboardingSourceSubmit        = "onboarding_source_submitted"
 	EventAgentCreated                  = "agent_created"
 	EventOnboardingCompleted           = "onboarding_completed"
 	EventCloudWaitlistJoined           = "cloud_waitlist_joined"
@@ -27,6 +29,12 @@ const (
 	EventContactSalesSubmitted         = "contact_sales_submitted"
 	EventSquadCreated                  = "squad_created"
 	EventAutopilotCreated              = "autopilot_created"
+	// Commercialization funnel events (MUL-10992). Shipped to BOTH PostHog
+	// and Prometheus so Stripe funnel conversion joins cleanly against
+	// frontend pricing_viewed / launch_offer_action / paywall_seen events.
+	EventTrialStarted      = "trial_started"
+	EventCheckoutStarted   = "checkout_started"
+	EventCheckoutCompleted = "checkout_completed"
 )
 
 const EventSchemaVersion = 2
@@ -43,7 +51,7 @@ const EventSchemaVersion = 2
 // events metrics-only — both the product-behaviour group and the original
 // high-volume runtime/autopilot telemetry are Prometheus-only. PostHog now only
 // receives frontend error/crash telemetry ($exception, client_crash,
-// client_unresponsive); see packages/core/analytics and docs/analytics.md.
+// client_unresponsive); see packages/core/analytics.
 //
 // Note: agent_task_* lifecycle events are also Prometheus-only, but their
 // Prometheus side is handled by typed BusinessMetrics.RecordTask* methods, so
@@ -61,6 +69,7 @@ var metricsOnlyEvents = map[string]struct{}{
 	EventTeamInviteAccepted:            {},
 	EventOnboardingStarted:             {},
 	EventOnboardingQuestionnaireSubmit: {},
+	EventOnboardingSourceSubmit:        {},
 	EventAgentCreated:                  {},
 	EventOnboardingCompleted:           {},
 	EventCloudWaitlistJoined:           {},
@@ -115,7 +124,7 @@ type CoreProperties struct {
 
 type TaskContext = CoreProperties
 
-// Onboarding completion paths. Keep in sync with docs/analytics.md.
+// Onboarding completion paths. Keep in sync with packages/core/analytics.
 const (
 	OnboardingPathFull           = "full"            // reached first_issue end of flow
 	OnboardingPathRuntimeSkipped = "runtime_skipped" // completed without connecting a runtime
@@ -497,13 +506,55 @@ func OnboardingQuestionnaireSubmitted(userID string, source []string, role strin
 	}
 }
 
+// OnboardingSourceSubmitted fires when the user's acquisition source
+// transitions from unresolved to resolved — answered or explicitly
+// declined. The source question is no longer part of the onboarding
+// flow (MUL-5159): it is asked by the workspace backfill prompt after
+// agents have completed work for the user, so this lands well after
+// `onboarding_questionnaire_submitted` (which now covers role +
+// use_case only). A dedicated event gives the backfill prompt its own
+// Grafana counter (answer/decline rate) without stalling the
+// questionnaire funnel step. Metrics-only like every server event
+// (MUL-4127); the per-user source value reaches analytics through the
+// client-side person-property mirror in saveQuestionnaire.
+//
+// `source` stays a slice for the same v2 back-compat reason as the
+// questionnaire event; the client commits a one-element array. $set
+// is only attached when the user actually answered — moot while the
+// event stays metrics-only, but kept accurate should it ever ship.
+func OnboardingSourceSubmitted(userID string, source []string, skipped, hasOther bool) Event {
+	if source == nil {
+		source = []string{}
+	}
+	// Property key is acquisition_source, not source — core properties
+	// stamp the event-source dimension into props["source"]
+	// (withCoreProperties), and the acquisition answer must not fight
+	// it for the slot. The $set person property below keeps the plain
+	// "source" name for cohort continuity with the client-side mirror.
+	ev := Event{
+		Name:       EventOnboardingSourceSubmit,
+		DistinctID: userID,
+		Properties: withCoreProperties(map[string]any{
+			"acquisition_source": source,
+			"source_skipped":     skipped,
+			"source_has_other":   hasOther,
+		}, CoreProperties{
+			UserID: userID,
+			Source: SourceOnboarding,
+		}),
+	}
+	if len(source) > 0 {
+		ev.Set = map[string]any{"source": source}
+	}
+	return ev
+}
+
 // AgentCreated fires whenever a new agent is added to a workspace — not
 // just inside onboarding. `isFirstAgentInWorkspace` lets the funnel
 // isolate the Step 4 signal from later agent additions.
 //
-// template is the template slug the frontend used to seed the agent
-// (e.g. "coding", "planning", "writing", "assistant") — empty when the
-// caller didn't come from a template picker.
+// template is the creation-source attribution supplied by the caller (for
+// example, "agent_builder"); empty identifies a manually authored agent.
 func AgentCreated(actorID, workspaceID, agentID, provider, runtimeMode, template string, isFirstAgentInWorkspace bool) Event {
 	return Event{
 		Name:        EventAgentCreated,
@@ -745,6 +796,164 @@ func nonAgentUserID(distinct string) string {
 		return ""
 	}
 	return distinct
+}
+
+// HumanMemberBucket groups a workspace's active human members (excluding
+// guests) into coarse segmentation buckets ("1", "2-4", "5+") for SaaS
+// conversion funnels. Non-positive counts return "".
+func HumanMemberBucket(count int) string {
+	switch {
+	case count <= 0:
+		return ""
+	case count == 1:
+		return "1"
+	case count <= 4:
+		return "2-4"
+	default:
+		return "5+"
+	}
+}
+
+// TrialStarted fires when a workspace starts its 14-day Business trial, either
+// automatically on a new workspace ("new_workspace") or manually by an admin on
+// a pre-launch workspace ("existing_workspace"). $insert_id deduplicates at the
+// workspace boundary in PostHog.
+func TrialStarted(userID, workspaceID, plan, trialSource, clientType, triggerSource string, humanMembers int) Event {
+	distinct := userID
+	if distinct == "" && workspaceID != "" {
+		distinct = "workspace:" + workspaceID
+	}
+	props := map[string]any{
+		"plan":         plan,
+		"trial_source": trialSource,
+	}
+	if workspaceID != "" {
+		props["$insert_id"] = "trial_started:" + workspaceID
+	}
+	if clientType != "" {
+		props["client_type"] = clientType
+	}
+	if triggerSource != "" {
+		props["trigger_source"] = triggerSource
+	}
+	if bucket := HumanMemberBucket(humanMembers); bucket != "" {
+		props["human_member_bucket"] = bucket
+	}
+	return Event{
+		Name:        EventTrialStarted,
+		DistinctID:  distinct,
+		WorkspaceID: workspaceID,
+		Properties: withCoreProperties(props, CoreProperties{
+			UserID:      nonAgentUserID(userID),
+			WorkspaceID: workspaceID,
+			Source:      "billing",
+		}),
+	}
+}
+
+// CheckoutStarted fires when Multica successfully creates a Stripe Checkout
+// Session via Cloud for a workspace subscription or an autopilot add-on pack.
+func CheckoutStarted(userID, workspaceID, checkoutKind, plan, interval, addon, clientType, triggerSource string, humanMembers, packs, additionalSeats int) Event {
+	distinct := userID
+	if distinct == "" && workspaceID != "" {
+		distinct = "workspace:" + workspaceID
+	}
+	props := map[string]any{
+		"checkout_kind": checkoutKind,
+	}
+	if plan != "" {
+		props["plan"] = plan
+	}
+	if interval != "" {
+		props["interval"] = interval
+	}
+	if addon != "" {
+		props["addon"] = addon
+	}
+	if packs > 0 {
+		props["packs"] = packs
+	}
+	if additionalSeats > 0 {
+		props["additional_seats"] = additionalSeats
+	}
+	if clientType != "" {
+		props["client_type"] = clientType
+	}
+	if triggerSource != "" {
+		props["trigger_source"] = triggerSource
+	}
+	if bucket := HumanMemberBucket(humanMembers); bucket != "" {
+		props["human_member_bucket"] = bucket
+	}
+	return Event{
+		Name:        EventCheckoutStarted,
+		DistinctID:  distinct,
+		WorkspaceID: workspaceID,
+		Properties: withCoreProperties(props, CoreProperties{
+			UserID:      nonAgentUserID(userID),
+			WorkspaceID: workspaceID,
+			Source:      "billing",
+		}),
+	}
+}
+
+// CheckoutCompleted fires after Cloud verifies and processes a Stripe
+// checkout.session.completed webhook for a workspace subscription or autopilot
+// add-on pack. $insert_id pins the Stripe event ID so webhook retries never
+// inflate PostHog funnels.
+func CheckoutCompleted(payerUserID, workspaceID, stripeEventID, checkoutKind, plan, interval, addon, currency, paymentStatus string, humanMembers, seats, packs, runs int, amountTotal int64) Event {
+	distinct := payerUserID
+	if distinct == "" && workspaceID != "" {
+		distinct = "workspace:" + workspaceID
+	}
+	props := map[string]any{
+		"checkout_kind":  checkoutKind,
+		"client_type":    PlatformServer,
+		"trigger_source": "stripe_webhook",
+	}
+	if stripeEventID != "" {
+		props["$insert_id"] = "stripe:" + stripeEventID
+	}
+	if plan != "" {
+		props["plan"] = plan
+	}
+	if interval != "" {
+		props["interval"] = interval
+	}
+	if addon != "" {
+		props["addon"] = addon
+	}
+	if seats > 0 {
+		props["seats"] = seats
+	}
+	if packs > 0 {
+		props["packs"] = packs
+	}
+	if runs > 0 {
+		props["runs"] = runs
+	}
+	if amountTotal > 0 {
+		props["amount_total"] = amountTotal
+	}
+	if currency != "" {
+		props["currency"] = strings.ToLower(currency)
+	}
+	if paymentStatus != "" {
+		props["payment_status"] = paymentStatus
+	}
+	if bucket := HumanMemberBucket(humanMembers); bucket != "" {
+		props["human_member_bucket"] = bucket
+	}
+	return Event{
+		Name:        EventCheckoutCompleted,
+		DistinctID:  distinct,
+		WorkspaceID: workspaceID,
+		Properties: withCoreProperties(props, CoreProperties{
+			UserID:      nonAgentUserID(payerUserID),
+			WorkspaceID: workspaceID,
+			Source:      "billing",
+		}),
+	}
 }
 
 func feedbackLengthBucket(n int) string {

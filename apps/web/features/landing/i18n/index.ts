@@ -6,4 +6,10 @@ export {
   localeLabels,
   toLandingDictionaryLocale,
 } from "./types";
-export type { LandingDict, LandingDictionaryLocale, Locale } from "./types";
+export type {
+  DocumentBlocks,
+  DocumentSection,
+  LandingDict,
+  LandingDictionaryLocale,
+  Locale,
+} from "./types";

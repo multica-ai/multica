@@ -2,7 +2,7 @@
 
 import { createContext, use, useMemo, type ReactNode } from "react";
 import type { Attachment } from "@multica/core/types";
-import { attachmentIdFromDownloadURL } from "@multica/core/types/attachment-url";
+import { matchAttachmentByURL } from "@multica/core/attachments/image-sequence";
 import { openExternal } from "../platform";
 import { useDownloadAttachment } from "./use-download-attachment";
 
@@ -19,25 +19,19 @@ interface ResolvedDownload {
   // external URLs so Electron still routes through the IPC bridge instead of
   // letting `window.open` hit the `setWindowOpenHandler` deny path.
   openByUrl: (url: string) => void;
+  // True while the surrounding surface's attachment inventory is still being
+  // fetched. Lets inline image renderers wait for the batch metadata (signed
+  // URLs + intrinsic dimensions) instead of firing premature N+1 fetches or
+  // painting an un-upgraded URL that immediately reloads once the list lands.
+  isLoading: boolean;
 }
 
 const AttachmentDownloadContext = createContext<ResolvedDownload | null>(null);
 
 interface ProviderProps {
   attachments?: Attachment[];
+  loading?: boolean;
   children: ReactNode;
-}
-
-function stripQueryAndFragment(url: string): string {
-  return url.split(/[?#]/, 1)[0] ?? "";
-}
-
-function matchesAttachmentURL(embeddedURL: string, attachmentURL?: string): boolean {
-  if (!embeddedURL || !attachmentURL) return false;
-  if (embeddedURL === attachmentURL) return true;
-  const embeddedStable = stripQueryAndFragment(embeddedURL);
-  const attachmentStable = stripQueryAndFragment(attachmentURL);
-  return embeddedStable !== "" && embeddedStable === attachmentStable;
 }
 
 /**
@@ -53,32 +47,14 @@ function matchesAttachmentURL(embeddedURL: string, attachmentURL?: string): bool
  * exact-url equality covers legacy and S3/CloudFront markdown that
  * never got the new shape.
  */
-export function AttachmentDownloadProvider({ attachments, children }: ProviderProps) {
+export function AttachmentDownloadProvider({ attachments, loading = false, children }: ProviderProps) {
   const download = useDownloadAttachment();
   const value = useMemo<ResolvedDownload>(
     () => {
-      const lookup = (url: string): Attachment | undefined => {
-        if (!url || !attachments?.length) return undefined;
-        // Preferred path: stable `/api/attachments/<id>/download` URL.
-        // Match by id so the lookup survives a host swap (Electron vs
-        // web vs SSR) and any incidental query/fragment.
-        const idFromUrl = attachmentIdFromDownloadURL(url);
-        if (idFromUrl) {
-          const byId = attachments.find((a) => a.id === idFromUrl);
-          if (byId) return byId;
-        }
-        // Legacy path: full URL equality. Covers comments persisted
-        // before MUL-3130, S3/CloudFront markdown that points
-        // straight at the CDN, and anything else where
-        // `attachments[i].url` was the literal value embedded in
-        // markdown.
-        return attachments.find(
-          (a) =>
-            matchesAttachmentURL(url, a.url) ||
-            matchesAttachmentURL(url, a.download_url) ||
-            matchesAttachmentURL(url, a.markdown_url),
-        );
-      };
+      // Shared with the gallery sequence builder (MUL-5752) so a markdown URL
+      // can never resolve to one record here and a different one there.
+      const lookup = (url: string): Attachment | undefined =>
+        matchAttachmentByURL(url, attachments);
       return {
         resolveAttachmentId: (url) => lookup(url)?.id,
         resolveAttachment: lookup,
@@ -90,9 +66,10 @@ export function AttachmentDownloadProvider({ attachments, children }: ProviderPr
           }
           if (url) openExternal(url);
         },
+        isLoading: loading,
       };
     },
-    [attachments, download],
+    [attachments, download, loading],
   );
   return (
     <AttachmentDownloadContext.Provider value={value}>
@@ -119,5 +96,6 @@ export function useAttachmentDownloadResolver(): ResolvedDownload {
     openByUrl: (url) => {
       if (url) openExternal(url);
     },
+    isLoading: false,
   };
 }

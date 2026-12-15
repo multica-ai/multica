@@ -14,6 +14,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/logger"
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -183,9 +185,10 @@ type RuntimeLocalSkillSummary struct {
 	// for a skill contributed by an enabled runtime plugin. Daemons
 	// that predate multi-root discovery omit it; an empty value means
 	// "unknown" and the UI should not assert either origin.
-	Root      string `json:"root,omitempty"`
-	Plugin    string `json:"plugin,omitempty"`
-	FileCount int    `json:"file_count"`
+	Root       string `json:"root,omitempty"`
+	Plugin     string `json:"plugin,omitempty"`
+	CanDisable bool   `json:"can_disable,omitempty"`
+	FileCount  int    `json:"file_count"`
 }
 
 // RuntimeLocalMcpServerSummary is deliberately non-secret. The daemon only
@@ -542,30 +545,18 @@ func runtimeLocalSkillRequestTerminal(status RuntimeLocalSkillRequestStatus) boo
 		status == RuntimeLocalSkillTimeout || status == RuntimeLocalSkillConflict
 }
 
-// requireRuntimeCapabilityReadAccess resolves the runtime and asserts the
-// caller is a member of its workspace. This is the read-level gate for
-// capability discovery (local skills + the redacted MCP inventory): the
-// payload is deliberately non-secret so any member viewing an agent can see
-// what it inherits from its runtime, regardless of who owns that runtime.
-// Flows that copy skill files off the owner's machine must use the stricter
-// requireRuntimeLocalSkillAccess instead.
-func (h *Handler) requireRuntimeCapabilityReadAccess(w http.ResponseWriter, r *http.Request, runtimeID string) (runtimeIDAndWorkspace, db.Member, bool) {
-	runtimeUUID, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+// requireRuntimeCapabilityReadAccess applies the runtime read gate to
+// capability discovery (local skills + the redacted MCP inventory). Private
+// machines remain owner-only even for admins; public runtimes are readable by
+// workspace members. Flows that copy skill files off the owner's machine add
+// the stricter owner-only check in requireRuntimeLocalSkillAccess.
+func (h *Handler) requireRuntimeCapabilityReadAccess(w http.ResponseWriter, r *http.Request, source, runtimeID string) (runtimeIDAndWorkspace, db.Member, bool) {
+	rt, member, ok := h.requireRuntimeReadAccess(w, r, source, runtimeID)
 	if !ok {
-		return runtimeIDAndWorkspace{}, db.Member{}, false
-	}
-
-	rt, err := h.Queries.GetAgentRuntime(r.Context(), runtimeUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "runtime not found")
 		return runtimeIDAndWorkspace{}, db.Member{}, false
 	}
 
 	wsID := uuidToString(rt.WorkspaceID)
-	member, ok := h.requireWorkspaceMember(w, r, wsID, "runtime not found")
-	if !ok {
-		return runtimeIDAndWorkspace{}, db.Member{}, false
-	}
 
 	return runtimeIDAndWorkspace{
 		runtimeID:   uuidToString(rt.ID),
@@ -579,13 +570,13 @@ func (h *Handler) requireRuntimeCapabilityReadAccess(w http.ResponseWriter, r *h
 // requireRuntimeLocalSkillAccess additionally requires the caller to own the
 // runtime. Import reads full skill file contents from the owner's machine, so
 // it stays owner-only even for workspace owners/admins.
-func (h *Handler) requireRuntimeLocalSkillAccess(w http.ResponseWriter, r *http.Request, runtimeID string) (runtimeIDAndWorkspace, bool) {
-	rt, member, ok := h.requireRuntimeCapabilityReadAccess(w, r, runtimeID)
+func (h *Handler) requireRuntimeLocalSkillAccess(w http.ResponseWriter, r *http.Request, source, runtimeID string) (runtimeIDAndWorkspace, bool) {
+	rt, member, ok := h.requireRuntimeCapabilityReadAccess(w, r, source, runtimeID)
 	if !ok {
 		return runtimeIDAndWorkspace{}, false
 	}
 
-	if rt.ownerID != "" && rt.ownerID == uuidToString(member.UserID) {
+	if rt.ownerID != "" && rt.ownerID == uuidToString(member.UserID) && h.requestIsUser(r, member.UserID) {
 		return rt, true
 	}
 
@@ -603,7 +594,7 @@ type runtimeIDAndWorkspace struct {
 
 func (h *Handler) InitiateListLocalSkills(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	rt, _, ok := h.requireRuntimeCapabilityReadAccess(w, r, runtimeID)
+	rt, _, ok := h.requireRuntimeCapabilityReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeID)
 	if !ok {
 		return
 	}
@@ -614,7 +605,15 @@ func (h *Handler) InitiateListLocalSkills(w http.ResponseWriter, r *http.Request
 
 	req, err := h.LocalSkillListStore.Create(r.Context(), rt.runtimeID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to enqueue local skills request: "+err.Error())
+		if writeRequestCancellation(w, r, err) {
+			return
+		}
+		slog.Warn("enqueue local skills request failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to enqueue local skills request")
+		return
+	}
+	h.requestDaemonPendingWork(rt.runtimeID, protocol.PendingWorkKindLocalSkills)
+	if writeRequestCancellation(w, r, r.Context().Err()) {
 		return
 	}
 	writeJSON(w, http.StatusOK, req)
@@ -622,7 +621,7 @@ func (h *Handler) InitiateListLocalSkills(w http.ResponseWriter, r *http.Request
 
 func (h *Handler) GetLocalSkillListRequest(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	rt, _, ok := h.requireRuntimeCapabilityReadAccess(w, r, runtimeID)
+	rt, _, ok := h.requireRuntimeCapabilityReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeLocalSkillPoll, runtimeID)
 	if !ok {
 		return
 	}
@@ -630,7 +629,11 @@ func (h *Handler) GetLocalSkillListRequest(w http.ResponseWriter, r *http.Reques
 	requestID := chi.URLParam(r, "requestId")
 	req, err := h.LocalSkillListStore.Get(r.Context(), requestID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load request: "+err.Error())
+		if writeRequestCancellation(w, r, err) {
+			return
+		}
+		slog.Warn("load request failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to load request")
 		return
 	}
 	if req == nil || req.RuntimeID != rt.runtimeID {
@@ -638,12 +641,15 @@ func (h *Handler) GetLocalSkillListRequest(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if writeRequestCancellation(w, r, r.Context().Err()) {
+		return
+	}
 	writeJSON(w, http.StatusOK, req)
 }
 
 func (h *Handler) InitiateImportLocalSkill(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	rt, ok := h.requireRuntimeLocalSkillAccess(w, r, runtimeID)
+	rt, ok := h.requireRuntimeLocalSkillAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeID)
 	if !ok {
 		return
 	}
@@ -698,15 +704,17 @@ func (h *Handler) InitiateImportLocalSkill(w http.ResponseWriter, r *http.Reques
 		SupportsConflict: req.SupportsConflict || req.Action == LocalSkillImportActionOverwrite,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to enqueue local skill import: "+err.Error())
+		slog.Warn("enqueue local skill import failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to enqueue local skill import")
 		return
 	}
+	h.requestDaemonPendingWork(rt.runtimeID, protocol.PendingWorkKindLocalSkillImport)
 	writeJSON(w, http.StatusOK, importReq)
 }
 
 func (h *Handler) GetLocalSkillImportRequest(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	rt, ok := h.requireRuntimeLocalSkillAccess(w, r, runtimeID)
+	rt, ok := h.requireRuntimeLocalSkillAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeLocalSkillImportPoll, runtimeID)
 	if !ok {
 		return
 	}
@@ -714,7 +722,8 @@ func (h *Handler) GetLocalSkillImportRequest(w http.ResponseWriter, r *http.Requ
 	requestID := chi.URLParam(r, "requestId")
 	req, err := h.LocalSkillImportStore.Get(r.Context(), requestID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load request: "+err.Error())
+		slog.Warn("load request failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to load request")
 		return
 	}
 	if req == nil || req.RuntimeID != rt.runtimeID {
@@ -734,7 +743,8 @@ func (h *Handler) ReportLocalSkillListResult(w http.ResponseWriter, r *http.Requ
 	requestID := chi.URLParam(r, "requestId")
 	req, err := h.LocalSkillListStore.Get(r.Context(), requestID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load request: "+err.Error())
+		slog.Warn("load request failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to load request")
 		return
 	}
 	if req == nil || req.RuntimeID != runtimeID {
@@ -800,7 +810,8 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 	requestID := chi.URLParam(r, "requestId")
 	req, err := h.LocalSkillImportStore.Get(r.Context(), requestID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load request: "+err.Error())
+		slog.Warn("load request failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to load request")
 		return
 	}
 	if req == nil || req.RuntimeID != runtimeID {
@@ -892,16 +903,16 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 			Files:         files,
 		})
 		if oerr != nil {
-			failMsg := oerr.Error()
 			switch {
 			case errors.Is(oerr, errSkillOverwriteNotFound):
-				failMsg = "target skill no longer exists"
+				h.failLocalSkillImport(w, r, requestID, "target skill no longer exists")
 			case errors.Is(oerr, errSkillOverwriteForbidden):
-				failMsg = "you no longer have permission to overwrite this skill"
+				h.failLocalSkillImport(w, r, requestID, "you no longer have permission to overwrite this skill")
 			case errors.Is(oerr, errSkillOverwriteNameMismatch):
-				failMsg = "target skill name no longer matches the imported skill"
+				h.failLocalSkillImport(w, r, requestID, "target skill name no longer matches the imported skill")
+			default:
+				h.failLocalSkillImportInternal(w, r, requestID, "failed to overwrite skill", oerr)
 			}
-			h.failLocalSkillImport(w, r, requestID, failMsg)
 			return
 		}
 		if err := h.LocalSkillImportStore.Complete(r.Context(), requestID, resp); err != nil {
@@ -914,7 +925,7 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusInternalServerError, "failed to persist import completion")
 			return
 		}
-		h.publish(protocol.EventSkillUpdated, uuidToString(rt.WorkspaceID), "member", req.CreatorID, map[string]any{"skill": resp})
+		h.publish(protocol.EventSkillUpdated, uuidToString(rt.WorkspaceID), "member", req.CreatorID, skillRealtimePayload(resp.SkillResponse))
 		slog.Debug("runtime local skill overwritten", "runtime_id", runtimeID, "request_id", requestID, "skill_id", resp.ID)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
@@ -925,7 +936,7 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 	// can offer overwrite / rename / skip; older clients keep the legacy
 	// `failed` behavior (see resolveLocalSkillConflict).
 	if existing, found, lerr := h.lookupSkillByName(r.Context(), rt.WorkspaceID, sanitizeNullBytes(name)); lerr != nil {
-		h.failLocalSkillImport(w, r, requestID, "failed to check for existing skill: "+lerr.Error())
+		h.failLocalSkillImportInternal(w, r, requestID, "failed to check for existing skill", lerr)
 		return
 	} else if found {
 		h.resolveLocalSkillConflict(w, r, req, existing)
@@ -933,13 +944,14 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 	}
 
 	resp, err := h.createSkillWithFiles(r.Context(), skillCreateInput{
-		WorkspaceID: rt.WorkspaceID,
-		CreatorID:   creatorUUID,
-		Name:        name,
-		Description: description,
-		Content:     body.Skill.Content,
-		Config:      config,
-		Files:       files,
+		VersionSource: skillVersionSourceImport,
+		WorkspaceID:   rt.WorkspaceID,
+		CreatorID:     creatorUUID,
+		Name:          name,
+		Description:   description,
+		Content:       body.Skill.Content,
+		Config:        config,
+		Files:         files,
 	})
 	if err != nil {
 		// A unique-violation here means another import won the race between our
@@ -954,7 +966,7 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 			h.failLocalSkillImport(w, r, requestID, "a skill with this name already exists")
 			return
 		}
-		h.failLocalSkillImport(w, r, requestID, err.Error())
+		h.failLocalSkillImportInternal(w, r, requestID, "failed to create skill", err)
 		return
 	}
 
@@ -975,7 +987,7 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "failed to persist import completion")
 		return
 	}
-	h.publish(protocol.EventSkillCreated, uuidToString(rt.WorkspaceID), "member", req.CreatorID, map[string]any{"skill": resp})
+	h.publish(protocol.EventSkillCreated, uuidToString(rt.WorkspaceID), "member", req.CreatorID, skillRealtimePayload(resp.SkillResponse))
 	slog.Debug("runtime local skill imported", "runtime_id", runtimeID, "request_id", requestID, "skill_id", resp.ID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -990,6 +1002,14 @@ func (h *Handler) failLocalSkillImport(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// failLocalSkillImportInternal keeps infrastructure details in server logs and
+// stores only stable copy in the user-polled import result.
+func (h *Handler) failLocalSkillImportInternal(w http.ResponseWriter, r *http.Request, requestID, publicMsg string, cause error) {
+	slog.Warn("runtime local skill import failed", append(logger.RequestAttrs(r),
+		"error", cause, "import_request_id", requestID, "public_message", publicMsg)...)
+	h.failLocalSkillImport(w, r, requestID, publicMsg)
 }
 
 // resolveLocalSkillConflict terminates a same-name create import. Clients that

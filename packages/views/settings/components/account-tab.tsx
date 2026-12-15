@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { toast } from "sonner";
@@ -8,6 +9,8 @@ import { useAuthStore } from "@multica/core/auth";
 import { api } from "@multica/core/api";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useT } from "../../i18n";
+import { DeleteAccountDialog } from "./delete-account-dialog";
+import { GitIdentitySection } from "./git-identity-section";
 import {
   SettingsCard,
   SettingsRow,
@@ -50,6 +53,9 @@ export function AccountTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally keyed on user identity
   }, [user?.id]);
 
+  // `session` remounts the dialog on every opening so no input survives a close.
+  const [deleteDialog, setDeleteDialog] = useState({ open: false, session: 0 });
+
   const descriptionTooLong = profileDescription.length > MAX_PROFILE_DESCRIPTION_LEN;
 
   const draft = useMemo(
@@ -77,10 +83,6 @@ export function AccountTab() {
     value: draft,
     savedValue: savedDraft,
     onSave: saveProfile,
-    onSuccess: () =>
-      toast.success(t(($) => $.account.toast_profile_updated), {
-        id: "settings-auto-save",
-      }),
     onError: (error) =>
       toast.error(
         error instanceof Error
@@ -92,7 +94,7 @@ export function AccountTab() {
   });
 
   return (
-    <SettingsTab title={t(($) => $.page.tabs.profile)}>
+    <SettingsTab title={t(($) => $.page.tabs.profile)} scope="account">
       <SettingsSection
         title={t(($) => $.account.section_profile)}
         action={
@@ -106,6 +108,7 @@ export function AccountTab() {
       >
         <SettingsCard>
           <SettingsRow
+            anchor="avatar"
             label={t(($) => $.account.avatar_label)}
             description={t(($) => $.account.click_avatar_hint)}
             size="none"
@@ -120,9 +123,6 @@ export function AccountTab() {
                   try {
                     const updated = await api.updateMe({ avatar_url: url });
                     setUser(updated);
-                    toast.success(t(($) => $.account.toast_avatar_updated), {
-                      id: "settings-auto-save",
-                    });
                   } catch (error) {
                     toast.error(
                       error instanceof Error
@@ -136,6 +136,7 @@ export function AccountTab() {
           </SettingsRow>
 
           <SettingsRow
+            anchor="name"
             label={t(($) => $.account.name_label)}
             size="text"
           >
@@ -151,6 +152,7 @@ export function AccountTab() {
           </SettingsRow>
 
           <SettingsRow
+            anchor="about"
             label={t(($) => $.account.profile_description_label)}
             description={t(($) => $.account.profile_description_hint)}
             size="text"
@@ -170,7 +172,7 @@ export function AccountTab() {
                 aria-invalid={descriptionTooLong}
                 className="resize-y"
               />
-              <div className="mt-1 flex justify-end text-xs text-muted-foreground">
+              <div className="mt-1 flex justify-end text-caption text-muted-foreground">
                 <span
                   className={descriptionTooLong ? "text-destructive shrink-0" : "shrink-0"}
                   aria-live="polite"
@@ -179,7 +181,7 @@ export function AccountTab() {
                 </span>
               </div>
               {descriptionTooLong ? (
-                <p className="mt-1 text-xs text-destructive">
+                <p className="mt-1 text-caption text-destructive">
                   {t(($) => $.account.profile_description_too_long, {
                     max: MAX_PROFILE_DESCRIPTION_LEN,
                     count: profileDescription.length,
@@ -190,6 +192,32 @@ export function AccountTab() {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      <GitIdentitySection />
+
+      <SettingsSection title={t(($) => $.workspace.danger_zone)}>
+        <SettingsCard>
+          <SettingsRow
+            anchor="delete-account"
+            label={<span className="text-destructive">{t(($) => $.account.delete.title)}</span>}
+            description={t(($) => $.account.delete.description)}
+          >
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => setDeleteDialog((d) => ({ open: true, session: d.session + 1 }))}
+            >
+              {t(($) => $.account.delete.button)}
+            </Button>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <DeleteAccountDialog
+        key={deleteDialog.session}
+        open={deleteDialog.open}
+        onOpenChange={(open) => setDeleteDialog((d) => ({ ...d, open }))}
+      />
     </SettingsTab>
   );
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,9 +34,12 @@ func newProjectResourceUpdateTestCmd() *cobra.Command {
 	c := &cobra.Command{Use: "update"}
 	c.Flags().String("url", "", "")
 	c.Flags().String("default-branch-hint", "", "")
+	c.Flags().StringSlice("sparse-paths", nil, "")
+	c.Flags().Bool("clear-sparse-paths", false, "")
 	c.Flags().String("local-path", "", "")
 	c.Flags().String("daemon-id", "", "")
 	c.Flags().String("ref-label", "", "")
+	c.Flags().String("execution-mode", "", "")
 	c.Flags().String("ref", "", "")
 	c.Flags().String("label", "", "")
 	c.Flags().Bool("clear-label", false, "")
@@ -110,6 +114,90 @@ func TestBuildResourceRefFromFlagsGithubMergesHint(t *testing.T) {
 		}
 		if ref["default_branch_hint"] != "main" {
 			t.Errorf("expected merged hint to persist, got %v", ref["default_branch_hint"])
+		}
+	})
+
+	t.Run("partial edit preserves existing sparse_paths", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("ref", "release/v2")
+		existing := map[string]any{
+			"url":          "https://github.com/multica-ai/monorepo",
+			"sparse_paths": []any{"services/api", "packages/shared"},
+		}
+		ref, has, err := buildResourceRefFromFlags(cmd, "github_repo", existing)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !has {
+			t.Fatalf("expected has=true")
+		}
+		if ref["ref"] != "release/v2" {
+			t.Fatalf("ref = %v, want release/v2", ref["ref"])
+		}
+		gotSparse, ok := ref["sparse_paths"].([]string)
+		if !ok || !slices.Equal(gotSparse, []string{"services/api", "packages/shared"}) {
+			t.Fatalf("sparse_paths = %#v, want [services/api packages/shared]", ref["sparse_paths"])
+		}
+	})
+
+	t.Run("sparse-paths shortcut sets and normalizes while preserving ref", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("sparse-paths", "services/billing/,packages/shared,services/billing")
+		existing := map[string]any{
+			"url": "https://github.com/multica-ai/monorepo",
+			"ref": "release/v2",
+		}
+		ref, has, err := buildResourceRefFromFlags(cmd, "github_repo", existing)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !has {
+			t.Fatalf("expected has=true")
+		}
+		if ref["ref"] != "release/v2" {
+			t.Fatalf("ref = %v, want release/v2", ref["ref"])
+		}
+		gotSparse, ok := ref["sparse_paths"].([]string)
+		if !ok || !slices.Equal(gotSparse, []string{"services/billing", "packages/shared"}) {
+			t.Fatalf("sparse_paths = %#v, want [services/billing packages/shared]", ref["sparse_paths"])
+		}
+	})
+
+	t.Run("clear-sparse-paths removes sparse_paths while preserving url and ref", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("clear-sparse-paths", "true")
+		existing := map[string]any{
+			"url":          "https://github.com/multica-ai/monorepo",
+			"ref":          "release/v2",
+			"sparse_paths": []any{"services/api"},
+		}
+		ref, has, err := buildResourceRefFromFlags(cmd, "github_repo", existing)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !has {
+			t.Fatalf("expected has=true")
+		}
+		if ref["url"] != "https://github.com/multica-ai/monorepo" || ref["ref"] != "release/v2" {
+			t.Fatalf("expected url and ref to survive clear-sparse-paths, got %v", ref)
+		}
+		if _, ok := ref["sparse_paths"]; ok {
+			t.Fatalf("expected sparse_paths to be cleared, got %v", ref["sparse_paths"])
+		}
+	})
+
+	t.Run("sparse-paths rejects empty and conflicting flags", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("sparse-paths", "")
+		if _, _, err := buildResourceRefFromFlags(cmd, "github_repo", map[string]any{"url": "https://github.com/multica-ai/monorepo"}); err == nil || !strings.Contains(err.Error(), "--sparse-paths requires at least one directory") {
+			t.Fatalf("expected empty sparse-paths error, got %v", err)
+		}
+
+		conflict := newProjectResourceUpdateTestCmd()
+		_ = conflict.Flags().Set("sparse-paths", "services/api")
+		_ = conflict.Flags().Set("clear-sparse-paths", "true")
+		if _, _, err := buildResourceRefFromFlags(conflict, "github_repo", map[string]any{"url": "https://github.com/multica-ai/monorepo"}); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
+			t.Fatalf("expected conflicting flags error, got %v", err)
 		}
 	})
 
@@ -323,6 +411,64 @@ func TestBuildResourceRefFromFlagsLocalDirectoryMerges(t *testing.T) {
 		}
 		if _, ok := ref["label"]; ok {
 			t.Errorf("expected embedded label to be cleared, got %v", ref["label"])
+		}
+	})
+}
+
+// Switching an existing resource between in_place and worktree is a one-flag
+// edit, and an unrelated edit must not silently reset the mode — that would
+// drop a user back to serialised tasks without telling them.
+func TestBuildResourceRefFromFlagsLocalDirectoryExecutionMode(t *testing.T) {
+	t.Run("sets worktree mode", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("execution-mode", "worktree")
+		existing := map[string]any{"local_path": "/Users/foo/work/a", "daemon_id": "d1"}
+		ref, has, err := buildResourceRefFromFlags(cmd, "local_directory", existing)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !has {
+			t.Fatal("expected has=true")
+		}
+		if ref["execution_mode"] != "worktree" {
+			t.Errorf("execution_mode = %v, want worktree", ref["execution_mode"])
+		}
+	})
+
+	t.Run("unrelated edit preserves existing mode", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("ref-label", "renamed")
+		existing := map[string]any{
+			"local_path":     "/Users/foo/work/a",
+			"daemon_id":      "d1",
+			"execution_mode": "worktree",
+		}
+		ref, _, err := buildResourceRefFromFlags(cmd, "local_directory", existing)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if ref["execution_mode"] != "worktree" {
+			t.Errorf("execution_mode lost on an unrelated edit: %v", ref["execution_mode"])
+		}
+	})
+
+	t.Run("empty value clears back to the default", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("execution-mode", "")
+		existing := map[string]any{
+			"local_path":     "/Users/foo/work/a",
+			"daemon_id":      "d1",
+			"execution_mode": "worktree",
+		}
+		ref, has, err := buildResourceRefFromFlags(cmd, "local_directory", existing)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !has {
+			t.Fatal("expected has=true")
+		}
+		if _, ok := ref["execution_mode"]; ok {
+			t.Errorf("expected execution_mode cleared, got %v", ref["execution_mode"])
 		}
 	})
 }

@@ -1,80 +1,109 @@
 ---
 title: Authentication and tokens
-description: Multica has three kinds of tokens — one each for the browser, the CLI, and the daemon. When to use which.
+description: Understand browser sign-in sessions, personal access tokens, and the temporary credentials agents use during runs.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 
-Multica has three kinds of tokens, one for each context: the browser Web UI, the command line and scripts, and the daemon. All three represent the same you, but their scopes and lifetimes differ.
+In day-to-day use of Multica you mainly deal with two kinds of credentials: browser sign-in sessions and personal access tokens. Browser sessions serve web and Desktop; personal access tokens serve the CLI, the daemon, scripts, and the API.
 
-## The three tokens
+## Browser sign-in sessions
 
-| Token | Format | Where it's used | Lifetime |
-|---|---|---|---|
-| **JWT cookie** | `multica_auth` cookie (HttpOnly) | Web browser | 30 days |
-| **Personal access token (PAT)** | Prefixed with `mul_` | CLI, scripts, direct API calls | No expiry by default; when you create one via the API you can pass `expires_in_days` |
-| **Daemon token** | Prefixed with `mdt_` | Daemon-to-server communication | Managed by the daemon itself |
+After signing in with an email verification code or Google, Multica stores a JWT in an HttpOnly cookie named `multica_auth`. The browser sends it automatically; JavaScript cannot read it directly.
 
-In day-to-day use you'll only touch the first two directly. The **[daemon](/daemon-runtimes) token** is created and refreshed automatically by `multica daemon login` — you don't have to think about it.
+By default a session lasts 30 days, but that is not a countdown from sign-in: a session in continuous use is re-issued before it expires, so staying signed in does not require signing in again on a schedule. It is only re-issued once it is past the halfway point of its lifetime, so a session left unused can end sooner than 30 days after its last use. Self-hosting admins can adjust the lifetime with `AUTH_TOKEN_TTL`; see [Sign-in and signup configuration](/auth-setup#session-lifetime). Logging out clears the auth and CSRF cookies in the current browser.
 
-## What each token can hit
+Browser cookies are not meant to be copied into scripts or the CLI; use a personal access token to access Multica from a terminal.
 
-| API route | JWT cookie | PAT | Daemon token |
-|---|---|---|---|
-| `/api/user/*` (user-level actions) | ✓ | ✓ | ✗ |
-| `/api/workspaces/:id/*` (workspace-level) | ✓ | ✓ | ✗ |
-| `/api/daemon/*` (daemon-only) | ✗ | ✓ | ✓ |
-| WebSocket `/ws` (real-time push) | ✓ (cookie) | ✓ (authenticates via first message) | ✗ |
+## Personal access tokens
 
-**A PAT can hit almost anything** — it represents "the full you." A daemon token can only do what the daemon needs: fetch tasks and report results.
+A personal access token (PAT) starts with `mul_` and represents your account. It can access every workspace and API you have access to, so guard it like a password.
 
-**Both can hit `/api/daemon/*`, but their scopes differ.** A PAT represents an **entire user** — once authenticated, it can see every workspace you belong to. A daemon token is pinned to a single workspace at creation time and can only touch resources in that workspace. In production, run your daemon with a daemon token — don't take the shortcut of using a PAT, or you'll be granting far more privilege than the daemon needs.
+When creating a token under **Settings → API tokens**, you provide a name and pick an expiry of 30 days, 90 days, 1 year, or never; 90 days is preselected. The full token is shown exactly once; after you dismiss it, Multica keeps only:
 
-## Logging in
+- the token's hash;
+- the first few characters, for identification;
+- the name, creation time, expiry, and last-used time.
 
-### Email + verification code
+The full value cannot be recovered. If you lose it, revoke the old token and create a new one.
 
-1. Enter your email; the server sends a 6-digit code.
-2. Enter the code; the server issues a JWT cookie (browser) or exchanges it for a PAT (CLI).
+Static `mul_` tokens scoped exclusively to [Multica MCP](/multica-mcp) (`mcp:read` or `mcp:read` + `mcp:write`, bound to one workspace) are created and revoked under **Settings → Multica MCP** rather than **Settings → API tokens**, and cannot access regular REST, daemon, or WebSocket endpoints.
 
 <Callout type="warning">
-**Self-hosting operators, take note**: keep `MULTICA_DEV_VERIFICATION_CODE` empty on public deployments. If you enable a fixed local test code, anyone who can request a code can sign in with that value while `APP_ENV` is non-production. See [Self-host auth configuration](/auth-setup).
+Don't put a PAT in repositories, issues, comments, screenshots, or logs, and don't pass it directly in shell commands that get saved.
 </Callout>
 
-### Google OAuth
+## The CLI and PATs
 
-Click **Sign in with Google** and go through the standard OAuth callback. Self-hosting requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and the redirect URI to be configured — see [Self-host auth configuration](/auth-setup).
+When you run `multica login`, the CLI opens the browser to an explicit authorization step, redirects back to a loopback callback (`localhost`, `127.0.0.1`, or `[::1]` by default; RFC 1918 LAN IPv4 addresses are allowed only when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`), then creates a PAT valid for 90 days and saves it to the current profile's config file:
 
-## Creating, viewing, and revoking a PAT
+```text
+~/.multica/config.json
+~/.multica/profiles/<name>/config.json
+```
 
-**Creating** a PAT can be done two ways:
+The daemon connects to Multica with the same PAT. A `mul_` PAT with an expiry renews automatically when less than 7 days remain, extending it to 90 days from that moment. A failed renewal leaves the token unchanged; once a token has expired or been revoked, run `multica login` again.
 
-- **Web UI**: Settings → Personal Access Tokens → New token
-- **CLI**: `multica login` creates one automatically if there's no local PAT yet
+On a machine whose browser cannot reach that callback, such as an SSH session, a container, or a cloud VM, run `multica login --remote`. The CLI prints a URL; approve the request in a browser on any device, paste the one-time code the page shows back into the terminal, and the CLI creates the same 90-day PAT. The code is bound to a PKCE challenge generated by that CLI run ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), so only the CLI that printed the URL can redeem it; it works once and expires after 5 minutes. After the login succeeds, the URL is used up: approving it again shows that the link was already used instead of a new code. Only approve a request you started yourself.
 
-<Callout type="warning">
-**The full PAT is displayed exactly once when it's created.** After you refresh or close the dialog, you won't be able to see it again.
+You can also create a PAT on the web first and let the CLI prompt for it safely:
 
-Multica stores only the hash of the PAT in the database — not even the server can retrieve the original. Copy and save it immediately. If you lose it, your only option is to revoke it and create a new one.
-</Callout>
+```bash
+multica login --token
+```
 
-**Viewing** existing PATs (name, creation time, last-used time — **not** the full token) lives under Settings → Personal Access Tokens.
+## Using a PAT in API requests
 
-**Revoking** a PAT: click Revoke in the list. Revocation takes effect immediately — the next request made with that PAT will be rejected with a 401.
+Put the PAT in the `Authorization` header:
 
-## Logging out only deletes the local token
+```bash
+export MULTICA_TOKEN='mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 
-When you run `multica auth logout` or click log out in the Web UI:
+curl https://api.multica.ai/api/me \
+  -H "Authorization: Bearer $MULTICA_TOKEN"
+```
 
-- **The local token is cleared** — the CLI removes the PAT from `~/.multica/config.json`; the browser deletes the cookie.
-- **The PAT is still valid on the server** — if someone obtained your PAT before you logged out (for example, by copying it to another machine), they **can still use it**.
+Workspace-level API calls also need the workspace, as required by the endpoint:
 
-<Callout type="warning">
-**If you suspect your PAT has leaked, don't just log out.** Go to Settings → Personal Access Tokens and **revoke** the token. Only revocation invalidates a leaked token immediately.
-</Callout>
+```bash
+curl https://api.multica.ai/api/issues \
+  -H "Authorization: Bearer $MULTICA_TOKEN" \
+  -H "X-Workspace-ID: $MULTICA_WORKSPACE_ID"
+```
+
+In scripts, take the token from a secret manager or a protected environment variable — never hardcode it. On self-hosted instances, replace the domain with your own public API address.
+
+## Logging out and revocation
+
+`multica auth logout` only deletes the PAT saved in the current CLI profile; logging out on the web only deletes the current browser's cookies. Neither revokes the personal access token on the server.
+
+If a token may have leaked, revoke it immediately under **Settings → API tokens**. Once revoked, the PAT can never be used again, and any other machines and scripts that saved it lose access too.
+
+## Multica MCP OAuth 2.1 tokens
+
+External MCP clients connected via [Multica MCP](/multica-mcp) OAuth 2.1 receive a 1-hour `moa_` access token and a 30-day rotating `mor_` refresh token (replaying a rotated or revoked refresh token revokes the entire grant family). `moa_` tokens work only on MCP endpoints and are rejected on regular REST and daemon routes. Disconnect a client anytime under **Settings → Multica MCP → Connections** to revoke its grant and tokens immediately.
+
+## Temporary tokens for agent runs
+
+When the daemon claims a run, the server creates a temporary token for that run, prefixed with `mat_`. It is bound to the current user, workspace, agent, and run, is valid for at most 24 hours, and is cleaned up when the run ends.
+
+The daemon injects this temporary token into the AI coding tool instead of handing the user's PAT to the agent. Requests made by the agent are therefore recorded as agent actions. A `mat_` run acts with the lowest workspace role among the runtime owner, agent owner, triggering member, and accountable member, and runs with no human originator (such as system-triggered runs, or an autopilot trigger with no recorded creator) are capped at the `member` role. Sensitive operations — including workspace settings, the shared MCP server library, custom runtime profiles, VCS connections, account/membership/invitation routes, and agent permission or secret fields — refuse machine credentials (`mat_`, `mdt_`, and MCP credentials) and require a human credential.
+
+These tokens are created automatically by the server; users never need to save or manage them.
+
+## Other machine credentials
+
+The server also recognizes one credential used in internal scenarios:
+
+| Prefix | Purpose | Managed by |
+| --- | --- | --- |
+| `mdt_` | Workspace-scoped daemon authentication protocol | Internal server flows |
+
+Regular Cloud, self-hosted, and Desktop installations never need to create it manually. The user-side CLI and daemon always use `mul_` PATs; don't construct tokens with other prefixes yourself.
 
 ## Next steps
 
-- [CLI command reference](/cli) — authentication is automatic for every CLI command
-- [Self-host auth configuration](/auth-setup) — how to configure email, OAuth, and signup allowlists when self-hosting
-- [Daemon and runtimes](/daemon-runtimes) — where the daemon token comes from
+- [Multica MCP](/multica-mcp) — connect external MCP clients with OAuth 2.1 or workspace-scoped static tokens.
+- [Using the CLI](/cli) — `login`, `auth status`, and profile configuration.
+- [Daemon and runtimes](/daemon-runtimes) — where PAT renewal happens.
+- [Sign-in and signup configuration](/auth-setup) — server-side configuration for session lifetime and signup restrictions.

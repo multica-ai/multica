@@ -1,13 +1,15 @@
 "use client";
 
+import { statusCategoryOfKey } from "@multica/core/issues";
 import { useState } from "react";
-import { ArrowRight, Download, Loader2 } from "lucide-react";
+import { ArrowRight, Download, Loader2 } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
-import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
+import { MulticaWordmark } from "@multica/ui/components/common/multica-wordmark";
+import { MulticaStarRow } from "@multica/ui/components/common/multica-graphics";
 import { cn } from "@multica/ui/lib/utils";
 import { DragStrip } from "@multica/views/platform";
 import { STATUS_CONFIG } from "@multica/core/issues/config";
-import type { IssueStatus } from "@multica/core/types";
+import type { BuiltInIssueStatus } from "@multica/core/types";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { useT } from "../../i18n";
@@ -77,12 +79,11 @@ export function StepWelcome({
         <DragStrip />
         <div className="flex flex-1 flex-col justify-center px-6 pb-12 sm:px-10 md:px-20 lg:px-20 xl:px-24">
           <div className="flex w-full max-w-[540px] flex-col gap-8">
-            <div className="flex items-center gap-2.5">
-              <MulticaIcon className="size-5 text-foreground" noSpin />
-              <span className="font-serif text-xl font-medium tracking-tight">
-                {t(($) => $.welcome.wordmark)}
-              </span>
-            </div>
+            <MulticaWordmark
+              writeDelayMs={200}
+              title={t(($) => $.welcome.wordmark)}
+              className="h-[35px] self-start text-foreground"
+            />
 
             <h1 className="text-balance font-serif text-5xl font-medium leading-[1.04] tracking-tight sm:text-6xl">
               {t(($) => $.welcome.headline_line1)}
@@ -92,14 +93,14 @@ export function StepWelcome({
             </h1>
 
             <div className="flex flex-col gap-4">
-              <p className="text-lg leading-relaxed text-foreground/85">
+              <p className="text-title leading-relaxed text-foreground">
                 {t(($) => $.welcome.lede)}
               </p>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                {isWeb
-                  ? t(($) => $.welcome.lede_web)
-                  : t(($) => $.welcome.lede_desktop)}
-              </p>
+              {isWeb && (
+                <p className="text-body leading-relaxed text-muted-foreground">
+                  {t(($) => $.welcome.lede_web)}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -128,7 +129,7 @@ export function StepWelcome({
                     disabled={pending !== null}
                   >
                     {pending === "next" && (
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                     )}
                     {t(($) => $.welcome.continue_on_web)}
                     <ArrowRight className="h-4 w-4" />
@@ -141,7 +142,7 @@ export function StepWelcome({
                   disabled={pending !== null}
                 >
                   {pending === "next" && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                   )}
                   {t(($) => $.welcome.start_exploring)}
                   <ArrowRight className="h-4 w-4" />
@@ -155,7 +156,7 @@ export function StepWelcome({
                   disabled={pending !== null}
                 >
                   {pending === "skip" && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                   )}
                   {t(($) => $.welcome.skip_existing)}
                 </Button>
@@ -171,12 +172,13 @@ export function StepWelcome({
           fills the viewport edge-to-edge. `justify-center` inside
           centers the mock cards vertically, mirroring the left
           column's copy-center layout. */}
-      <div className="hidden border-l bg-muted/40 lg:flex lg:flex-1 lg:flex-col lg:overflow-hidden">
+      <div className="relative hidden border-l bg-muted/40 lg:flex lg:flex-1 lg:flex-col lg:overflow-hidden">
+        <MulticaStarRow
+          count={9}
+          className="pointer-events-none absolute -bottom-10 left-1/2 w-[130%] -translate-x-1/2 text-muted"
+        />
         <DragStrip />
-        <div className="flex flex-1 flex-col items-center justify-center gap-7 px-8 py-8">
-          <p className="max-w-[440px] text-balance text-center font-serif text-[15px] italic leading-snug text-muted-foreground">
-            {t(($) => $.welcome.illustration_caption)}
-          </p>
+        <div className="relative flex flex-1 flex-col items-center justify-center gap-7 px-8 py-8">
           <WelcomeIllustration />
         </div>
       </div>
@@ -299,35 +301,35 @@ function MockActivityCard({
   actor: ActivityActor;
   issueId: string;
   content: React.ReactNode;
-  status?: Extract<IssueStatus, "in_progress" | "done" | "in_review">;
+  status?: Extract<BuiltInIssueStatus, "in_progress" | "done" | "in_review">;
   timestamp?: string;
   className?: string;
 }) {
   return (
     <div
       className={cn(
-        "rounded-lg border bg-card px-4 py-3.5 shadow-sm",
+        "rounded-lg border bg-card px-4 py-3.5 shadow-surface",
         // Decorative hover: lift, straighten, deeper shadow. Cards aren't
         // clickable — this is ambient polish so the illustration feels like
         // real app UI rather than a flat screenshot.
         "transition-all duration-200 ease-out will-change-transform",
-        "hover:-translate-y-0.5 hover:rotate-0 hover:shadow-md",
+        "hover:-translate-y-0.5 hover:rotate-0 hover:shadow-menu",
         className,
       )}
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <MockAvatar actor={actor} />
-          <span className="truncate text-sm font-medium text-foreground">
+          <span className="truncate text-body font-medium text-foreground">
             {actor.name}
           </span>
         </div>
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+        <span className="shrink-0 font-mono text-micro text-muted-foreground">
           {issueId}
         </span>
       </div>
 
-      <p className="mt-2.5 text-sm leading-snug text-foreground/85">
+      <p className="mt-2.5 text-body leading-snug text-foreground">
         {content}
       </p>
 
@@ -341,7 +343,7 @@ function MockAvatar({ actor }: { actor: ActivityActor }) {
     return (
       <div
         aria-hidden
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-foreground text-[11px] font-semibold text-background"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-foreground text-micro font-semibold text-background"
       >
         {actor.initial}
       </div>
@@ -361,12 +363,18 @@ function StatusFooter({
   status,
   timestamp,
 }: {
-  status: IssueStatus;
+  status: BuiltInIssueStatus;
   timestamp?: string;
 }) {
-  const cfg = STATUS_CONFIG[status];
+  // The illustration's statuses are hard-coded BUILT-IN keys, so the label
+  // resolves from i18n exactly the way `useStatusLabel` does for real issues
+  // (MUL-6243) — `STATUS_CONFIG` still owns the icon color, but its `.label`
+  // is the server's English seed and must never reach the screen.
+  const { t } = useT("issues");
+  const category = statusCategoryOfKey(status);
+  const cfg = STATUS_CONFIG[category];
   return (
-    <div className="mt-3 flex items-center gap-2 text-xs">
+    <div className="mt-3 flex items-center gap-2 text-caption">
       <span
         className={cn("flex items-center gap-1.5 font-medium", cfg.iconColor)}
       >
@@ -374,10 +382,10 @@ function StatusFooter({
           status={status}
           className={cn(
             "h-3.5 w-3.5",
-            status === "in_progress" && "animate-pulse",
+            status === "in_progress" && "animate-pulse motion-reduce:animate-none",
           )}
         />
-        {cfg.label}
+        {t(($) => $.status[status])}
       </span>
       {timestamp && (
         <>

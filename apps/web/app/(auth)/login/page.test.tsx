@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { configStore } from "@multica/core/config";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "@multica/views/locales/en/common.json";
 import enAuth from "@multica/views/locales/en/auth.json";
@@ -22,8 +22,6 @@ function createWrapper() {
 }
 
 const {
-  mockSendCode,
-  mockVerifyCode,
   mockIssueCliToken,
   mockListWorkspaces,
   mockListMyInvitations,
@@ -32,8 +30,6 @@ const {
   searchParamsState,
   authStateRef,
 } = vi.hoisted(() => ({
-  mockSendCode: vi.fn(),
-  mockVerifyCode: vi.fn(),
   mockIssueCliToken: vi.fn(),
   mockListWorkspaces: vi.fn(),
   mockListMyInvitations: vi.fn(),
@@ -67,8 +63,6 @@ vi.mock("@multica/core/auth", async () => {
     await vi.importActual<typeof import("@multica/core/auth")>(
       "@multica/core/auth",
     );
-  authStateRef.state.sendCode = mockSendCode;
-  authStateRef.state.verifyCode = mockVerifyCode;
   const useAuthStore = Object.assign(
     (selector: (s: typeof authStateRef.state) => unknown) =>
       selector(authStateRef.state),
@@ -89,7 +83,7 @@ vi.mock("@multica/core/api", () => ({
     listMyInvitations: mockListMyInvitations,
     verifyCode: vi.fn(),
     setToken: vi.fn(),
-    getMe: vi.fn(),
+    getMe: vi.fn().mockRejectedValue(new Error("unauthenticated")),
     issueCliToken: mockIssueCliToken,
   },
 }));
@@ -99,6 +93,11 @@ import LoginPage from "./page";
 describe("LoginPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    configStore.setState({
+      configStatus: "ready",
+      allowPrivateCliCallback: false,
+      googleClientId: "",
+    });
     searchParamsState.params = new URLSearchParams();
     authStateRef.state.user = null;
     authStateRef.state.isLoading = false;
@@ -106,76 +105,106 @@ describe("LoginPage", () => {
     mockListMyInvitations.mockResolvedValue([]);
   });
 
-  it("renders login form with email input and continue button", () => {
-    render(<LoginPage />, { wrapper: createWrapper() });
+  it.each([null, { id: "u1", email: "test@multica.ai" }])(
+    "blocks invalid CLI callbacks even with an existing session: %j",
+    (user) => {
+      searchParamsState.params = new URLSearchParams({
+        cli_callback: "http://198.18.0.1:46233/callback",
+        cli_state: "test-state",
+        platform: "desktop",
+      });
+      authStateRef.state.user = user;
+      render(<LoginPage />, { wrapper: createWrapper() });
+      expect(screen.getByText("CLI authorization incomplete")).toBeInTheDocument();
+      expect(screen.queryByLabelText("Email")).not.toBeInTheDocument();
+      expect(mockIssueCliToken).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockReplace).not.toHaveBeenCalled();
+    },
+  );
 
-    expect(screen.getByText("Sign in to Multica")).toBeInTheDocument();
-    expect(screen.getByText("Enter your email to get a login code")).toBeInTheDocument();
+  it("blocks an explicitly empty CLI callback", () => {
+    searchParamsState.params = new URLSearchParams({ cli_callback: "" });
+    render(<LoginPage />, { wrapper: createWrapper() });
+    expect(screen.getByText("CLI authorization incomplete")).toBeInTheDocument();
+  });
+
+  it.each([
+    "http://10.evil.com/",
+    "http://192.168.attacker.net/",
+    "http://172.16.x.evil.com/",
+    "http://192.168.1.50:9876/callback",
+  ])("blocks disallowed CLI callback %s by default", (cb) => {
+    searchParamsState.params = new URLSearchParams({ cli_callback: cb });
+    render(<LoginPage />, { wrapper: createWrapper() });
+    expect(screen.getByText("CLI authorization incomplete")).toBeInTheDocument();
+  });
+
+  it("waits while configStatus is idle before deciding an RFC 1918 CLI callback", () => {
+    configStore.setState({
+      configStatus: "idle",
+      allowPrivateCliCallback: false,
+    });
+    searchParamsState.params = new URLSearchParams({
+      cli_callback: "http://192.168.1.50:9876/callback",
+    });
+    render(<LoginPage />, { wrapper: createWrapper() });
+    expect(screen.queryByText("CLI authorization incomplete")).not.toBeInTheDocument();
+  });
+
+  it("allows an RFC 1918 CLI callback when allowPrivateCliCallback is enabled", () => {
+    configStore.setState({
+      configStatus: "ready",
+      allowPrivateCliCallback: true,
+    });
+    searchParamsState.params = new URLSearchParams({
+      cli_callback: "http://192.168.1.50:9876/callback",
+    });
+    render(<LoginPage />, { wrapper: createWrapper() });
+    expect(screen.queryByText("CLI authorization incomplete")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Continue" })
-    ).toBeInTheDocument();
   });
 
-  it("does not call sendCode when email is empty", async () => {
-    const user = userEvent.setup();
-    render(<LoginPage />, { wrapper: createWrapper() });
-
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(mockSendCode).not.toHaveBeenCalled();
-  });
-
-  it("calls sendCode with email on submit", async () => {
-    mockSendCode.mockResolvedValueOnce(undefined);
-    const user = userEvent.setup();
-    render(<LoginPage />, { wrapper: createWrapper() });
-
-    await user.type(screen.getByLabelText("Email"), "test@multica.ai");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-
-    await waitFor(() => {
-      expect(mockSendCode).toHaveBeenCalledWith("test@multica.ai");
+  it("forwards desktop_nonce in the multica:// deep link when already signed in", async () => {
+    searchParamsState.params = new URLSearchParams({
+      platform: "desktop",
+      desktop_nonce: "nonce-xyz-123",
     });
-  });
+    authStateRef.state.user = { id: "u1", email: "test@multica.ai" };
+    mockIssueCliToken.mockImplementation(() =>
+      Promise.resolve({ token: "handoff-jwt" }),
+    );
 
-  it("shows 'Sending code...' while submitting", async () => {
-    mockSendCode.mockReturnValueOnce(new Promise(() => {}));
-    const user = userEvent.setup();
-    render(<LoginPage />, { wrapper: createWrapper() });
-
-    await user.type(screen.getByLabelText("Email"), "test@multica.ai");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Sending code...")).toBeInTheDocument();
+    const hrefSetter = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        set href(value: string) {
+          hrefSetter(value);
+        },
+      },
     });
+
+    try {
+      render(<LoginPage />, { wrapper: createWrapper() });
+      await waitFor(() => {
+        expect(hrefSetter).toHaveBeenCalledWith(
+          "multica://auth/callback?token=handoff-jwt&nonce=nonce-xyz-123",
+        );
+      });
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
   });
 
-  it("shows verification code step after sending code", async () => {
-    mockSendCode.mockResolvedValueOnce(undefined);
-    const user = userEvent.setup();
-    render(<LoginPage />, { wrapper: createWrapper() });
-
-    await user.type(screen.getByLabelText("Email"), "test@multica.ai");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Check your email")).toBeInTheDocument();
-    });
-  });
-
-  it("shows error when sendCode fails", async () => {
-    mockSendCode.mockRejectedValueOnce(new Error("Network error"));
-    const user = userEvent.setup();
-    render(<LoginPage />, { wrapper: createWrapper() });
-
-    await user.type(screen.getByLabelText("Email"), "test@multica.ai");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Network error")).toBeInTheDocument();
-    });
-  });
+  // Shared LoginPage behavior is canonical in
+  // packages/views/auth/login-page.test.tsx. This wrapper suite only owns web
+  // platform handoff and redirect behavior.
 
   // Regression: MUL-1080 — if the user is already authenticated on the web
   // and the Desktop app redirects them to /login?platform=desktop, the web

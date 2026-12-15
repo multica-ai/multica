@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // fetchTimeline issues a GET /timeline request and returns the decoded entries
@@ -112,6 +114,28 @@ func TestListTimeline_ReturnsAllEntriesAscending(t *testing.T) {
 	}
 }
 
+func TestListTimeline_CommentIncludesRevision(t *testing.T) {
+	issueID := createIssueForTimeline(t, "Comment revision projection")
+	commentIDs, _ := seedTimelineEntries(t, issueID, 1, 0)
+	if _, err := testPool.Exec(context.Background(), `UPDATE comment SET revision = 7 WHERE id = $1`, commentIDs[0]); err != nil {
+		t.Fatalf("set comment revision: %v", err)
+	}
+
+	entries, status := fetchTimeline(t, issueID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	for _, entry := range entries {
+		if entry.ID == commentIDs[0] {
+			if entry.Revision != 7 {
+				t.Fatalf("comment revision = %d, want 7", entry.Revision)
+			}
+			return
+		}
+	}
+	t.Fatalf("comment %s missing from timeline", commentIDs[0])
+}
+
 func TestListTimeline_MergesCommentsAndActivities(t *testing.T) {
 	issueID := createIssueForTimeline(t, "Merged entries test")
 	seedTimelineEntries(t, issueID, 3, 2)
@@ -131,6 +155,59 @@ func TestListTimeline_MergesCommentsAndActivities(t *testing.T) {
 	// register the activity listener, so there is no auto issue-created row.
 	if got, want := len(entries), 5; got != want {
 		t.Fatalf("entries = %d, want %d", got, want)
+	}
+}
+
+func TestListTimeline_HydratesDepartedMemberIdentity(t *testing.T) {
+	const (
+		name      = "Former Timeline Member"
+		avatarURL = "https://profiles.example.com/former.png"
+	)
+	userID := dbfx.User(
+		t,
+		name,
+		fmt.Sprintf("former-timeline-%d@example.com", time.Now().UnixNano()),
+		testutil.Cols{"avatar_url": avatarURL},
+	)
+	memberID := dbfx.Member(t, testWorkspaceID, userID, "member")
+	issueID := dbfx.Issue(t, "Departed member timeline identity")
+	commentID := dbfx.Comment(t, issueID, "Authored before leaving", testutil.Cols{
+		"author_id": userID,
+	})
+	activityID := dbfx.Insert(t, "activity_log", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"issue_id":     issueID,
+		"actor_type":   "member",
+		"actor_id":     userID,
+		"action":       "description_updated",
+		"details":      testutil.Raw("'{}'::jsonb"),
+	})
+
+	// Membership is current workspace state. Timeline attribution must keep
+	// resolving through the global user row after that state is removed.
+	dbfx.Exec(t, `DELETE FROM member WHERE id = $1`, memberID)
+
+	entries, status := fetchTimeline(t, issueID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	wantIDs := map[string]bool{commentID: false, activityID: false}
+	for _, entry := range entries {
+		if _, ok := wantIDs[entry.ID]; !ok {
+			continue
+		}
+		wantIDs[entry.ID] = true
+		if entry.ActorName != name {
+			t.Errorf("entry %s actor_name = %q, want %q", entry.ID, entry.ActorName, name)
+		}
+		if entry.ActorAvatarURL != avatarURL {
+			t.Errorf("entry %s actor_avatar_url = %q, want %q", entry.ID, entry.ActorAvatarURL, avatarURL)
+		}
+	}
+	for id, found := range wantIDs {
+		if !found {
+			t.Errorf("timeline entry %s missing", id)
+		}
 	}
 }
 
@@ -217,5 +294,77 @@ func TestListTimeline_EmptyIssue(t *testing.T) {
 	// issue with no comments has an empty timeline.
 	if got := len(entries); got != 0 {
 		t.Fatalf("entries = %d, want 0", got)
+	}
+}
+
+func TestListTimeline_ExcludesLegacyTaskRunActivities(t *testing.T) {
+	issueID := createIssueForTimeline(t, "Exclude legacy task run activities")
+	commentIDs, statusActivityIDs := seedTimelineEntries(t, issueID, 1, 1)
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+	for i, action := range []string{"task_completed", "task_failed"} {
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO activity_log (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
+			VALUES ($1, $2, 'agent', $3, $4, '{}'::jsonb, $5)
+		`, testWorkspaceID, issueID, testUserID, action, now.Add(time.Duration(i+1)*time.Second)); err != nil {
+			t.Fatalf("seed %s activity: %v", action, err)
+		}
+	}
+
+	entries, status := fetchTimeline(t, issueID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if got, want := len(entries), 2; got != want {
+		t.Fatalf("entries = %d, want %d (got %+v)", got, want, entries)
+	}
+	gotIDs := map[string]bool{}
+	for _, entry := range entries {
+		if entry.Action != nil && (*entry.Action == "task_completed" || *entry.Action == "task_failed") {
+			t.Fatalf("unexpected legacy activity %q in timeline", *entry.Action)
+		}
+		gotIDs[entry.ID] = true
+	}
+	if !gotIDs[commentIDs[0]] || !gotIDs[statusActivityIDs[0]] {
+		t.Fatalf("expected comment %s and status activity %s in timeline, got %+v", commentIDs[0], statusActivityIDs[0], gotIDs)
+	}
+}
+
+func TestListTimeline_LegacyTaskRunActivitiesDoNotConsumeHardCap(t *testing.T) {
+	orig := timelineHardCap
+	timelineHardCap = 3
+	t.Cleanup(func() { timelineHardCap = orig })
+
+	issueID := createIssueForTimeline(t, "Legacy task runs do not consume cap")
+	_, statusIDs := seedTimelineEntries(t, issueID, 0, 3)
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+	for i := 0; i < 5; i++ {
+		action := "task_completed"
+		if i%2 == 1 {
+			action = "task_failed"
+		}
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO activity_log (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
+			VALUES ($1, $2, 'agent', $3, $4, '{}'::jsonb, $5)
+		`, testWorkspaceID, issueID, testUserID, action, now.Add(time.Duration(i+1)*time.Second)); err != nil {
+			t.Fatalf("seed legacy %s row %d: %v", action, i, err)
+		}
+	}
+
+	w := fetchTimelineRecorder(t, issueID, "")
+	entries := decodeTimelineEntries(t, w)
+	if got := w.Header().Get(HeaderTimelineTruncated); got != "" {
+		t.Fatalf("%s = %q, want empty (legacy rows must not trigger truncation)", HeaderTimelineTruncated, got)
+	}
+	if got, want := len(entries), len(statusIDs); got != want {
+		t.Fatalf("entries = %d, want %d", got, want)
+	}
+	for i, wantID := range statusIDs {
+		if entries[i].ID != wantID {
+			t.Errorf("entry %d: id = %s, want %s", i, entries[i].ID, wantID)
+		}
 	}
 }

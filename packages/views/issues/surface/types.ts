@@ -11,6 +11,8 @@ export type IssueCreateDefaults = Partial<
   assignee_type?: CreateIssueRequest["assignee_type"] | null;
   assignee_id?: string | null;
   parent_issue_id?: string | null;
+  /** Display-only context for the create dialog while the parent query loads. */
+  parent_issue_identifier?: string;
   project_id?: string | null;
 };
 
@@ -24,4 +26,12 @@ export interface IssueSurfaceProps {
   modes: IssueSurfaceMode[];
   surfaceKey?: string;
   createDefaults?: IssueCreateDefaults;
+  /**
+   * False hides the surface's new-issue affordances (column "+", empty-state
+   * actions). Table sub-issue creation stays: a sub-issue keeps its parent's
+   * project. Defaults to true.
+   */
+  allowCreate?: boolean;
+  /** Server-owned membership search shared by non-Table issue surfaces. */
+  search?: string;
 }

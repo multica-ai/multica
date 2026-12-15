@@ -39,21 +39,32 @@ func (q *Queries) AttachLabelToAgent(ctx context.Context, arg AttachLabelToAgent
 	return err
 }
 
-const attachLabelToIssue = `-- name: AttachLabelToIssue :exec
-INSERT INTO issue_to_label (issue_id, label_id)
-SELECT $1::uuid, $2::uuid
-WHERE EXISTS (
-    SELECT 1 FROM issue i
-    WHERE i.id = $1::uuid
-      AND i.workspace_id = $3::uuid
+const attachLabelToIssue = `-- name: AttachLabelToIssue :one
+WITH inserted AS (
+    INSERT INTO issue_to_label (issue_id, label_id)
+    SELECT $1::uuid, $2::uuid
+    WHERE EXISTS (
+        SELECT 1 FROM issue i
+        WHERE i.id = $1::uuid
+          AND i.workspace_id = $3::uuid
+    )
+      AND EXISTS (
+        SELECT 1 FROM issue_label l
+        WHERE l.id = $2::uuid
+          AND l.workspace_id = $3::uuid
+          AND l.resource_type = 'issue'
+    )
+    ON CONFLICT DO NOTHING
+    RETURNING issue_id
+), bumped AS (
+    UPDATE issue
+    SET revision = revision + 1,
+        last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
+    WHERE id IN (SELECT issue_id FROM inserted)
+    RETURNING revision
 )
-AND EXISTS (
-    SELECT 1 FROM issue_label l
-    WHERE l.id = $2::uuid
-      AND l.workspace_id = $3::uuid
-      AND l.resource_type = 'issue'
-)
-ON CONFLICT DO NOTHING
+SELECT EXISTS(SELECT 1 FROM inserted) AS changed,
+       COALESCE((SELECT revision FROM bumped), 0)::bigint AS issue_revision
 `
 
 type AttachLabelToIssueParams struct {
@@ -62,11 +73,54 @@ type AttachLabelToIssueParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
+type AttachLabelToIssueRow struct {
+	Changed       bool  `json:"changed"`
+	IssueRevision int64 `json:"issue_revision"`
+}
+
+func (q *Queries) AttachLabelToIssue(ctx context.Context, arg AttachLabelToIssueParams) (AttachLabelToIssueRow, error) {
+	row := q.db.QueryRow(ctx, attachLabelToIssue, arg.IssueID, arg.LabelID, arg.WorkspaceID)
+	var i AttachLabelToIssueRow
+	err := row.Scan(&i.Changed, &i.IssueRevision)
+	return i, err
+}
+
+const attachLabelToIssueOnCreate = `-- name: AttachLabelToIssueOnCreate :exec
+WITH touched_issue AS (
+    UPDATE issue
+    SET last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
+    WHERE issue.id = $1::uuid
+      AND issue.workspace_id = $3::uuid
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_to_label
+          WHERE issue_to_label.issue_id = $1::uuid
+            AND issue_to_label.label_id = $2::uuid
+      )
+      AND EXISTS (
+          SELECT 1 FROM issue_label
+          WHERE issue_label.id = $2::uuid
+            AND issue_label.workspace_id = $3::uuid
+            AND issue_label.resource_type = 'issue'
+      )
+    RETURNING issue.id
+)
+INSERT INTO issue_to_label (issue_id, label_id)
+SELECT $1::uuid, $2::uuid
+WHERE EXISTS (SELECT 1 FROM touched_issue)
+ON CONFLICT DO NOTHING
+`
+
+type AttachLabelToIssueOnCreateParams struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	LabelID     pgtype.UUID `json:"label_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
 // Workspace-guarded INSERT: the WHERE EXISTS clauses ensure both the issue
 // and the label belong to the given workspace. A future caller that forgets
 // handler-level prechecks still cannot attach labels across workspaces.
-func (q *Queries) AttachLabelToIssue(ctx context.Context, arg AttachLabelToIssueParams) error {
-	_, err := q.db.Exec(ctx, attachLabelToIssue, arg.IssueID, arg.LabelID, arg.WorkspaceID)
+func (q *Queries) AttachLabelToIssueOnCreate(ctx context.Context, arg AttachLabelToIssueOnCreateParams) error {
+	_, err := q.db.Exec(ctx, attachLabelToIssueOnCreate, arg.IssueID, arg.LabelID, arg.WorkspaceID)
 	return err
 }
 
@@ -134,15 +188,6 @@ func (q *Queries) CreateLabel(ctx context.Context, arg CreateLabelParams) (Issue
 	return i, err
 }
 
-const deleteAgentLabelAssignmentsByAgent = `-- name: DeleteAgentLabelAssignmentsByAgent :exec
-DELETE FROM agent_to_label WHERE agent_id = $1
-`
-
-func (q *Queries) DeleteAgentLabelAssignmentsByAgent(ctx context.Context, agentID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteAgentLabelAssignmentsByAgent, agentID)
-	return err
-}
-
 const deleteAgentLabelAssignmentsByLabel = `-- name: DeleteAgentLabelAssignmentsByLabel :exec
 DELETE FROM agent_to_label WHERE label_id = $1
 `
@@ -152,10 +197,10 @@ func (q *Queries) DeleteAgentLabelAssignmentsByLabel(ctx context.Context, labelI
 	return err
 }
 
-const deleteAgentLabelAssignmentsByRuntime = `-- name: DeleteAgentLabelAssignmentsByRuntime :exec
+const deleteAgentLabelAssignmentsBySystemRuntimeAgents = `-- name: DeleteAgentLabelAssignmentsBySystemRuntimeAgents :exec
 
 DELETE FROM agent_to_label
-WHERE agent_id IN (SELECT id FROM agent WHERE runtime_id = $1)
+WHERE agent_id IN (SELECT id FROM agent WHERE runtime_id = $1 AND kind = 'system')
 `
 
 // The single-entity cleanups above cover one agent/skill at a time. The runtime
@@ -163,11 +208,28 @@ WHERE agent_id IN (SELECT id FROM agent WHERE runtime_id = $1)
 // owning agents disappear without passing through a per-entity delete.
 // Workspace-wide cleanup lives in DeleteWorkspace so it is atomic with that
 // workspace's existing multi-table teardown.
-// Runtime teardown hard-deletes every agent bound to the runtime (archived and
-// system; active agents are refused by a 409 guard). Clear their label links by
-// runtime so none survive the agent hard-delete.
-func (q *Queries) DeleteAgentLabelAssignmentsByRuntime(ctx context.Context, runtimeID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteAgentLabelAssignmentsByRuntime, runtimeID)
+// Runtime teardown hard-deletes the system agents bound to the runtime (user
+// agents are unbound and kept since MUL-5559). Clear only those agents' label
+// links so none survive the agent hard-delete — a surviving unbound agent must
+// keep its labels.
+func (q *Queries) DeleteAgentLabelAssignmentsBySystemRuntimeAgents(ctx context.Context, runtimeID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteAgentLabelAssignmentsBySystemRuntimeAgents, runtimeID)
+	return err
+}
+
+const deleteBuilderAgentLabelAssignments = `-- name: DeleteBuilderAgentLabelAssignments :exec
+DELETE FROM agent_to_label
+WHERE agent_id = (
+    SELECT a.id FROM agent AS a
+    WHERE a.id = $1 AND a.kind = 'system' AND a.system_key LIKE 'agent_builder:%'
+)
+`
+
+// The labels of a builder session's hidden carrier agent, deleted with it.
+// Same guard as DeleteSystemAgentByID, so a chat with a shared agent never
+// strips that agent's labels.
+func (q *Queries) DeleteBuilderAgentLabelAssignments(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteBuilderAgentLabelAssignments, id)
 	return err
 }
 
@@ -244,15 +306,26 @@ func (q *Queries) DetachLabelFromAgent(ctx context.Context, arg DetachLabelFromA
 	return err
 }
 
-const detachLabelFromIssue = `-- name: DetachLabelFromIssue :exec
-DELETE FROM issue_to_label
-WHERE issue_id = $1::uuid
-  AND label_id = $2::uuid
-  AND EXISTS (
-      SELECT 1 FROM issue i
-      WHERE i.id = $1::uuid
-        AND i.workspace_id = $3::uuid
-  )
+const detachLabelFromIssue = `-- name: DetachLabelFromIssue :one
+WITH deleted AS (
+    DELETE FROM issue_to_label
+    WHERE issue_id = $1::uuid
+      AND label_id = $2::uuid
+      AND EXISTS (
+          SELECT 1 FROM issue i
+          WHERE i.id = $1::uuid
+            AND i.workspace_id = $3::uuid
+      )
+    RETURNING issue_id
+), bumped AS (
+    UPDATE issue
+    SET revision = revision + 1,
+        last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
+    WHERE id IN (SELECT issue_id FROM deleted)
+    RETURNING revision
+)
+SELECT EXISTS(SELECT 1 FROM deleted) AS changed,
+       COALESCE((SELECT revision FROM bumped), 0)::bigint AS issue_revision
 `
 
 type DetachLabelFromIssueParams struct {
@@ -261,11 +334,18 @@ type DetachLabelFromIssueParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
+type DetachLabelFromIssueRow struct {
+	Changed       bool  `json:"changed"`
+	IssueRevision int64 `json:"issue_revision"`
+}
+
 // Workspace-guarded DELETE: only deletes if the issue is in the given
 // workspace. Mirror of the attach query.
-func (q *Queries) DetachLabelFromIssue(ctx context.Context, arg DetachLabelFromIssueParams) error {
-	_, err := q.db.Exec(ctx, detachLabelFromIssue, arg.IssueID, arg.LabelID, arg.WorkspaceID)
-	return err
+func (q *Queries) DetachLabelFromIssue(ctx context.Context, arg DetachLabelFromIssueParams) (DetachLabelFromIssueRow, error) {
+	row := q.db.QueryRow(ctx, detachLabelFromIssue, arg.IssueID, arg.LabelID, arg.WorkspaceID)
+	var i DetachLabelFromIssueRow
+	err := row.Scan(&i.Changed, &i.IssueRevision)
+	return i, err
 }
 
 const detachLabelFromSkill = `-- name: DetachLabelFromSkill :exec
@@ -319,20 +399,27 @@ func (q *Queries) GetLabel(ctx context.Context, arg GetLabelParams) (IssueLabel,
 const listLabels = `-- name: ListLabels :many
 SELECT l.id, l.workspace_id, l.name, l.color, l.created_at, l.updated_at, l.resource_type, l.description,
     CASE l.resource_type
-        WHEN 'issue' THEN (SELECT COUNT(*) FROM issue_to_label x WHERE x.label_id = l.id)
+        -- MUL-8472: issues in private projects the caller cannot see are not counted.
+        WHEN 'issue' THEN (SELECT COUNT(*) FROM issue_to_label x WHERE x.label_id = l.id
+            AND ($1::uuid[] IS NULL OR NOT EXISTS (
+                SELECT 1 FROM issue hidden_issue
+                WHERE hidden_issue.id = x.issue_id
+                  AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($1::uuid[])
+            )))
         WHEN 'agent' THEN (SELECT COUNT(*) FROM agent_to_label x WHERE x.label_id = l.id)
         WHEN 'skill' THEN (SELECT COUNT(*) FROM skill_to_label x WHERE x.label_id = l.id)
         ELSE 0
     END::bigint AS usage_count
 FROM issue_label l
-WHERE l.workspace_id = $1::uuid
-  AND l.resource_type = $2::text
+WHERE l.workspace_id = $2::uuid
+  AND l.resource_type = $3::text
 ORDER BY LOWER(name) ASC
 `
 
 type ListLabelsParams struct {
-	WorkspaceID  pgtype.UUID `json:"workspace_id"`
-	ResourceType string      `json:"resource_type"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	ResourceType     string        `json:"resource_type"`
 }
 
 type ListLabelsRow struct {
@@ -348,7 +435,7 @@ type ListLabelsRow struct {
 }
 
 func (q *Queries) ListLabels(ctx context.Context, arg ListLabelsParams) ([]ListLabelsRow, error) {
-	rows, err := q.db.Query(ctx, listLabels, arg.WorkspaceID, arg.ResourceType)
+	rows, err := q.db.Query(ctx, listLabels, arg.HiddenProjectIds, arg.WorkspaceID, arg.ResourceType)
 	if err != nil {
 		return nil, err
 	}
@@ -492,63 +579,6 @@ func (q *Queries) ListLabelsBySkill(ctx context.Context, arg ListLabelsBySkillPa
 	for rows.Next() {
 		var i IssueLabel
 		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Name,
-			&i.Color,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ResourceType,
-			&i.Description,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLabelsForAgents = `-- name: ListLabelsForAgents :many
-SELECT atl.agent_id, l.id, l.workspace_id, l.name, l.color, l.created_at, l.updated_at, l.resource_type, l.description
-FROM issue_label l
-JOIN agent_to_label atl ON atl.label_id = l.id
-WHERE atl.agent_id = ANY($1::uuid[])
-  AND l.workspace_id = $2::uuid
-  AND l.resource_type = 'agent'
-ORDER BY atl.agent_id, LOWER(l.name) ASC
-`
-
-type ListLabelsForAgentsParams struct {
-	AgentIds    []pgtype.UUID `json:"agent_ids"`
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-}
-
-type ListLabelsForAgentsRow struct {
-	AgentID      pgtype.UUID        `json:"agent_id"`
-	ID           pgtype.UUID        `json:"id"`
-	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
-	Name         string             `json:"name"`
-	Color        string             `json:"color"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
-	ResourceType string             `json:"resource_type"`
-	Description  string             `json:"description"`
-}
-
-func (q *Queries) ListLabelsForAgents(ctx context.Context, arg ListLabelsForAgentsParams) ([]ListLabelsForAgentsRow, error) {
-	rows, err := q.db.Query(ctx, listLabelsForAgents, arg.AgentIds, arg.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListLabelsForAgentsRow{}
-	for rows.Next() {
-		var i ListLabelsForAgentsRow
-		if err := rows.Scan(
-			&i.AgentID,
 			&i.ID,
 			&i.WorkspaceID,
 			&i.Name,

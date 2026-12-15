@@ -11,6 +11,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/logger"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -55,11 +56,21 @@ type UpdateAgentEnvRequest struct {
 //
 //  1. The actor MUST resolve to a member (human). Any request authored
 //     by an agent token — even one whose backing member is a workspace
-//     owner — is rejected. This is the key fix for the
-//     impersonation/lateral-movement risk that motivated MUL-2600: an
-//     agent running in the workspace cannot use its host's owner
-//     credentials to reveal another agent's secrets.
-//  2. The member must be a workspace owner or admin.
+//     owner, or the very human who owns the target agent — is rejected.
+//     This is the key fix for the impersonation/lateral-movement risk
+//     that motivated MUL-2600: an agent running in the workspace cannot
+//     use its host's owner credentials to reveal another agent's
+//     secrets.
+//  2. The member must be a workspace owner/admin, or the agent's own
+//     human owner (MUL-5438).
+//
+// Rule 2 used to be workspace-role-only, which made env the single
+// endpoint in the agent permission model that ignored agent ownership:
+// canManageAgent already lets the owner update/archive/restore, and
+// canViewAgentSecrets already lets the owner read mcp_config. The
+// asymmetry was worst on create — POST /api/agents accepts custom_env
+// from any member — so a member could write secrets into their own
+// agent and then never read or rotate them.
 //
 // Returns the loaded agent and the authenticated member on success.
 // All non-2xx branches write their own response and return ok=false.
@@ -78,17 +89,41 @@ func (h *Handler) authorizeAgentEnv(w http.ResponseWriter, r *http.Request) (db.
 	// the task belongs to that agent — so this guard is precise and
 	// cannot be tricked by a member-supplied header.
 	actorType, _ := h.resolveActor(r, userID, workspaceID)
-	if actorType == "agent" {
+	if actsAsAgent(r, actorType) {
 		writeError(w, http.StatusForbidden, "agents may not access env management endpoints")
 		return db.Agent{}, db.Member{}, false
 	}
 
-	member, ok := h.requireWorkspaceRole(w, r, workspaceID, "agent not found", "owner", "admin")
+	member, ok := h.requireWorkspaceRole(w, r, workspaceID, "agent not found", "owner", "admin", "member")
 	if !ok {
+		return db.Agent{}, db.Member{}, false
+	}
+	if !canManageAgentEnv(agent, member) {
+		writeError(w, http.StatusForbidden, "only the agent owner or a workspace owner/admin can manage this agent's env")
 		return db.Agent{}, db.Member{}, false
 	}
 
 	return agent, member, true
+}
+
+// canManageAgentEnv is the pure half of the env authorization rule:
+// a workspace owner/admin, or the human who owns the agent. Mirrors
+// canManageAgent (update/archive) so a member who can manage an agent
+// can also rotate its secrets.
+//
+// The owner comparison deliberately runs against member.UserID rather
+// than requestUserID(r). agent.owner_id is nullable (migration 001) and
+// uuidToString renders a NULL UUID as "", so comparing against a raw
+// header — which can also be empty — would make every NULL-owner agent
+// readable by anyone. member.UserID only exists after the membership
+// lookup succeeded, and the empty-owner guard below closes the case
+// from the other side as well.
+func canManageAgentEnv(agent db.Agent, member db.Member) bool {
+	if roleAllowed(member.Role, "owner", "admin") {
+		return true
+	}
+	ownerID := uuidToString(agent.OwnerID)
+	return ownerID != "" && ownerID == uuidToString(member.UserID)
 }
 
 // GetAgentEnv returns the plaintext custom_env map for a single agent
@@ -109,7 +144,11 @@ func (h *Handler) GetAgentEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	customEnv := unmarshalCustomEnv(agent)
+	customEnv, err := h.agentCustomEnv(agent)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read env")
+		return
+	}
 
 	revealedKeys := sortedKeys(customEnv)
 	details, _ := json.Marshal(map[string]any{
@@ -119,6 +158,7 @@ func (h *Handler) GetAgentEnv(w http.ResponseWriter, r *http.Request) {
 		"key_count":     len(revealedKeys),
 	})
 	if _, err := h.Queries.CreateActivity(r.Context(), db.CreateActivityParams{
+		ID:          dbid.NewV7(),
 		WorkspaceID: agent.WorkspaceID,
 		IssueID:     pgtype.UUID{}, // env access is not tied to an issue
 		ActorType:   pgtype.Text{String: "member", Valid: true},
@@ -166,12 +206,24 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 		req.CustomEnv = map[string]string{}
 	}
 
-	existing := unmarshalCustomEnv(agent)
+	existing, err := h.agentCustomEnv(agent)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read env")
+		return
+	}
 	merged, audit := mergeAgentEnv(existing, req.CustomEnv)
+	if len(merged) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{customEnv: len(merged)}) {
+		return
+	}
 
 	envBytes, err := json.Marshal(merged)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode env")
+		return
+	}
+	envBytes, envSealed, err := h.sealAgentCustomEnv(agent.WorkspaceID, envBytes)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encrypt env")
 		return
 	}
 
@@ -186,8 +238,9 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 	qtx := h.Queries.WithTx(tx)
 
 	updated, err := qtx.UpdateAgentCustomEnv(r.Context(), db.UpdateAgentCustomEnvParams{
-		ID:        agent.ID,
-		CustomEnv: envBytes,
+		ID:              agent.ID,
+		CustomEnv:       envBytes,
+		CustomEnvSealed: envSealed,
 	})
 	if err != nil {
 		slog.Warn("update agent custom_env failed",
@@ -206,6 +259,7 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 	}
 	details, _ := json.Marshal(auditDetails)
 	if _, err := qtx.CreateActivity(r.Context(), db.CreateActivityParams{
+		ID:          dbid.NewV7(),
 		WorkspaceID: agent.WorkspaceID,
 		IssueID:     pgtype.UUID{},
 		ActorType:   pgtype.Text{String: "member", Valid: true},
@@ -230,7 +284,7 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 	// "N variables configured" indicator. Payload is the redacted
 	// AgentResponse — no env values are sent. Skills are reloaded so the
 	// broadcast doesn't tell subscribers the agent has no skills (#3459).
-	resp := agentToResponse(updated)
+	resp := h.agentToResponse(updated)
 	if err := h.attachAgentSkills(r.Context(), &resp, updated.ID); err != nil {
 		slog.Warn("load agent skills after env update failed",
 			append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(updated.ID))...)
@@ -309,24 +363,6 @@ func mergeAgentEnv(existing, request map[string]string) (map[string]string, envA
 	sort.Strings(audit.changed)
 	sort.Strings(audit.preserved)
 	return merged, audit
-}
-
-// unmarshalCustomEnv decodes an agent's stored custom_env bytea into a
-// map, returning an empty (never nil) map so callers can iterate
-// safely.
-func unmarshalCustomEnv(a db.Agent) map[string]string {
-	out := map[string]string{}
-	if len(a.CustomEnv) == 0 {
-		return out
-	}
-	if err := json.Unmarshal(a.CustomEnv, &out); err != nil {
-		slog.Warn("failed to unmarshal agent custom_env", "agent_id", uuidToString(a.ID), "error", err)
-		return map[string]string{}
-	}
-	if out == nil {
-		return map[string]string{}
-	}
-	return out
 }
 
 func sortedKeys(m map[string]string) []string {

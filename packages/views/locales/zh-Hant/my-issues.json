@@ -1,0 +1,27 @@
+{
+  "page": {
+    "breadcrumb": "我的任務",
+    "workspace_fallback": "工作區",
+    "empty_title": "暫無任務",
+    "empty_description": "指派給你、由你建立，或涉及你的 AI 代理與小隊的任務會顯示在這裡。"
+  },
+  "header": {
+    "scope": {
+      "all_label": "全部",
+      "agents_description": "指派給我的 AI 代理與小隊的任務"
+    },
+    "issue_count_other": "{{count}} 個任務",
+    "grouping": "分組",
+    "group_status": "狀態",
+    "group_assignee": "負責人",
+    "ordering": "排序",
+    "ascending": "升序",
+    "descending": "降序",
+    "view_board": "看板檢視",
+    "view_label": "檢視",
+    "sort_manual": "手動"
+  },
+  "errors": {
+    "move_failed": "移動任務失敗"
+  }
+}

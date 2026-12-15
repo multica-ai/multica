@@ -12,23 +12,27 @@ import (
 )
 
 const createTaskMessage = `-- name: CreateTaskMessage :one
-INSERT INTO task_message (task_id, seq, type, tool, content, input, output)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, task_id, seq, type, tool, content, input, output, created_at
+INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, output_truncated, call_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
 `
 
 type CreateTaskMessageParams struct {
-	TaskID  pgtype.UUID `json:"task_id"`
-	Seq     int32       `json:"seq"`
-	Type    string      `json:"type"`
-	Tool    pgtype.Text `json:"tool"`
-	Content pgtype.Text `json:"content"`
-	Input   []byte      `json:"input"`
-	Output  pgtype.Text `json:"output"`
+	ID              pgtype.UUID `json:"id"`
+	TaskID          pgtype.UUID `json:"task_id"`
+	Seq             int32       `json:"seq"`
+	Type            string      `json:"type"`
+	Tool            pgtype.Text `json:"tool"`
+	Content         pgtype.Text `json:"content"`
+	Input           []byte      `json:"input"`
+	Output          pgtype.Text `json:"output"`
+	OutputTruncated pgtype.Bool `json:"output_truncated"`
+	CallID          pgtype.Text `json:"call_id"`
 }
 
 func (q *Queries) CreateTaskMessage(ctx context.Context, arg CreateTaskMessageParams) (TaskMessage, error) {
 	row := q.db.QueryRow(ctx, createTaskMessage,
+		arg.ID,
 		arg.TaskID,
 		arg.Seq,
 		arg.Type,
@@ -36,6 +40,8 @@ func (q *Queries) CreateTaskMessage(ctx context.Context, arg CreateTaskMessagePa
 		arg.Content,
 		arg.Input,
 		arg.Output,
+		arg.OutputTruncated,
+		arg.CallID,
 	)
 	var i TaskMessage
 	err := row.Scan(
@@ -48,22 +54,242 @@ func (q *Queries) CreateTaskMessage(ctx context.Context, arg CreateTaskMessagePa
 		&i.Input,
 		&i.Output,
 		&i.CreatedAt,
+		&i.OutputTruncated,
+		&i.CallID,
 	)
 	return i, err
 }
 
-const deleteTaskMessages = `-- name: DeleteTaskMessages :exec
+const createTaskMessages = `-- name: CreateTaskMessages :many
+WITH async_commit AS (
+    -- Transaction-local (is_local = true), so it ends with this statement's
+    -- implicit transaction and never leaks onto the pooled connection; the
+    -- commit reads it before transaction-local settings are reset. Setting it
+    -- inside the statement keeps this a single round trip — SET LOCAL would
+    -- need an explicit BEGIN / COMMIT around it. A SELECT CTE that nothing
+    -- references is never evaluated, hence the join below. Do not run this query
+    -- inside a larger transaction: the setting would apply to that
+    -- transaction's other writes too.
+    SELECT set_config('synchronous_commit', 'off', true)
+), live_task AS (
+    -- Nothing is written to a run whose log was cleared. FOR SHARE makes a
+    -- batch and a purge (MarkTaskTranscriptPurged, PurgeChatSessionTaskContent,
+    -- which update this row before deleting its log) take turns: a batch
+    -- that started first commits before the purge's delete looks, and one
+    -- that waits re-reads the row and finds it purged. The foreign key
+    -- already locks this row for every inserted message; this is one lock
+    -- per batch on top.
+    SELECT t.id FROM agent_task_queue AS t
+    WHERE t.id = $1::uuid
+      AND t.transcript_purged_at IS NULL
+    FOR SHARE
+), incoming AS (
+    -- Several single-argument unnest calls in one SELECT list expand in
+    -- lockstep (PostgreSQL 10+ set-returning-function semantics), which is the
+    -- same row-wise zip the multi-argument unnest(a, b, ...) form gives — but
+    -- sqlc's analyzer only knows the single-argument signature, so this is the
+    -- shape that survives code generation.
+    SELECT
+        unnest($2::uuid[]) AS id,
+        unnest($3::int4[]) AS seq,
+        unnest($4::text[]) AS type,
+        unnest($5::text[]) AS tool,
+        unnest($6::text[]) AS call_id,
+        unnest($7::text[]) AS content,
+        unnest($8::text[]) AS input,
+        unnest($9::text[]) AS output,
+        unnest($10::text[]) AS created_at,
+        unnest($11::text[]) AS output_truncated
+), inserted AS (
+    INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id)
+    SELECT
+        m.id,
+        $1::uuid,
+        m.seq,
+        m.type,
+        NULLIF(m.tool, ''),
+        NULLIF(m.content, ''),
+        NULLIF(m.input, '')::jsonb,
+        NULLIF(m.output, ''),
+        COALESCE(NULLIF(m.created_at, '')::timestamptz, now()),
+        NULLIF(m.output_truncated, '')::bool,
+        NULLIF(m.call_id, '')
+    FROM incoming AS m
+    CROSS JOIN async_commit
+    CROSS JOIN live_task
+    ON CONFLICT (id) DO NOTHING
+    RETURNING id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
+)
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM inserted ORDER BY seq ASC
+`
+
+type CreateTaskMessagesParams struct {
+	TaskID            pgtype.UUID   `json:"task_id"`
+	Ids               []pgtype.UUID `json:"ids"`
+	Seqs              []int32       `json:"seqs"`
+	Types             []string      `json:"types"`
+	Tools             []string      `json:"tools"`
+	CallIds           []string      `json:"call_ids"`
+	Contents          []string      `json:"contents"`
+	Inputs            []string      `json:"inputs"`
+	Outputs           []string      `json:"outputs"`
+	CreatedAts        []string      `json:"created_ats"`
+	OutputTruncations []string      `json:"output_truncations"`
+}
+
+type CreateTaskMessagesRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	TaskID          pgtype.UUID        `json:"task_id"`
+	Seq             int32              `json:"seq"`
+	Type            string             `json:"type"`
+	Tool            pgtype.Text        `json:"tool"`
+	Content         pgtype.Text        `json:"content"`
+	Input           []byte             `json:"input"`
+	Output          pgtype.Text        `json:"output"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	OutputTruncated pgtype.Bool        `json:"output_truncated"`
+	CallID          pgtype.Text        `json:"call_id"`
+}
+
+// Batch variant of CreateTaskMessage: persists a whole daemon-reported batch in
+// ONE statement — therefore one round trip and, more importantly, one commit
+// instead of one per message. The commit, not the insert, is what this
+// statement spends its time on; the round trip is a bonus.
+//
+// The commit is also asynchronous (synchronous_commit = off, see the
+// async_commit CTE): the statement returns once the commit record is written,
+// without waiting for it to reach durable storage. Every running task calls
+// this several times a second, and that durability wait — not CPU or I/O on
+// the rows — was most of its cost. The trade is that a database crash can
+// lose the most recent batches the server already acknowledged. That is
+// acceptable here: the transcript is a live log whose loss mode already
+// exists (the daemon does not retry this endpoint, so a failed request drops
+// its batch), subscribers received the rows through realtime events either
+// way, and crash recovery still keeps each batch all-or-nothing and the table
+// consistent. Any later synchronous commit on the server flushes these with
+// it. The one decision that reads these rows is chat cancellation, which
+// treats a task with no rows as having produced nothing and restores the
+// user's input as a draft; a turn whose only output was lost in a crash
+// settles that way too, the same as when the daemon's report never arrives.
+//
+// The rows arrive as parallel arrays rather than as one jsonb document, even
+// though a jsonb document is the tidier Go side. content and output routinely
+// carry tens of KB and occasionally megabytes, and wrapping them in JSON makes
+// the server escape every byte a second time and Postgres parse the whole
+// envelope back out — measured at 1.2x the old per-row insert at 128KB and
+// ~1.8x at 1MB, i.e. a regression on exactly the most expensive requests, which
+// are also the ones least likely to be batched. Native text[] elements are
+// length-prefixed by the wire protocol, so they cost neither pass.
+//
+// NULLIF is what makes per-row NULL expressible through a non-nullable []string
+// (the Go type sqlc gives a text[] parameter): it reproduces, exactly, the
+// `pgtype.Text{Valid: x != ""}` mapping the single-row query carries — empty
+// string means SQL NULL. input is passed as text and cast here for the same
+// reason; it is the one column that genuinely has to be parsed as JSON, because
+// it is a jsonb column. created_at also rides this transport so an older daemon
+// can omit its event time and keep the database-time fallback. output_truncated
+// uses the same trick because it is a genuinely tri-state boolean (NULL = the
+// reporting daemon did not measure it), and a bool[] parameter becomes a Go
+// []bool, which has no way to spell the third state.
+//
+// Callers MUST still run the Postgres text sanitizer first. A NUL anywhere in
+// the batch fails the whole statement (GH #7098) — that is inherent to batching
+// into one statement, not to the parameter shape.
+//
+// Atomicity is a deliberate side effect, not just a speedup: the per-message
+// loop this replaces could persist part of a batch and then fail, leaving the
+// transcript with a prefix of the batch and no way to complete it — the daemon
+// does not retry this endpoint. One statement makes the batch all-or-nothing,
+// which buys consistency. Callers that supply a task-scoped idempotency key
+// derive a stable message UUID; the primary-key conflict below deduplicates
+// retries without changing the append-only behavior of legacy random IDs.
+//
+// The ORDER BY is a contract, not decoration. A bare `INSERT ... RETURNING`
+// has no defined row order, and the caller republishes these rows as realtime
+// events in the order they arrive — the per-row loop this replaces implicitly
+// published in request order, so the ordering has to be restored explicitly or
+// subscribers can see a batch out of order. seq is assigned by the daemon and
+// increases within a batch, so it is the request order.
+func (q *Queries) CreateTaskMessages(ctx context.Context, arg CreateTaskMessagesParams) ([]CreateTaskMessagesRow, error) {
+	rows, err := q.db.Query(ctx, createTaskMessages,
+		arg.TaskID,
+		arg.Ids,
+		arg.Seqs,
+		arg.Types,
+		arg.Tools,
+		arg.CallIds,
+		arg.Contents,
+		arg.Inputs,
+		arg.Outputs,
+		arg.CreatedAts,
+		arg.OutputTruncations,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CreateTaskMessagesRow{}
+	for rows.Next() {
+		var i CreateTaskMessagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.Seq,
+			&i.Type,
+			&i.Tool,
+			&i.Content,
+			&i.Input,
+			&i.Output,
+			&i.CreatedAt,
+			&i.OutputTruncated,
+			&i.CallID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteTaskMessages = `-- name: DeleteTaskMessages :execrows
 DELETE FROM task_message
 WHERE task_id = $1
 `
 
-func (q *Queries) DeleteTaskMessages(ctx context.Context, taskID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteTaskMessages, taskID)
+func (q *Queries) DeleteTaskMessages(ctx context.Context, taskID pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTaskMessages, taskID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteTaskMessagesByTasks = `-- name: DeleteTaskMessagesByTasks :exec
+DELETE FROM task_message
+WHERE task_id = ANY($1::uuid[])
+`
+
+func (q *Queries) DeleteTaskMessagesByTasks(ctx context.Context, taskIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteTaskMessagesByTasks, taskIds)
+	return err
+}
+
+const dropAutopilotRunOutput = `-- name: DropAutopilotRunOutput :exec
+UPDATE autopilot_run
+SET result = CASE WHEN jsonb_typeof(result) = 'object' THEN result - 'output' END
+WHERE id = $1 AND result IS NOT NULL
+`
+
+func (q *Queries) DropAutopilotRunOutput(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, dropAutopilotRunOutput, id)
 	return err
 }
 
 const listTaskMessages = `-- name: ListTaskMessages :many
-SELECT id, task_id, seq, type, tool, content, input, output, created_at FROM task_message
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM task_message
 WHERE task_id = $1
 ORDER BY seq ASC
 `
@@ -87,6 +313,8 @@ func (q *Queries) ListTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]T
 			&i.Input,
 			&i.Output,
 			&i.CreatedAt,
+			&i.OutputTruncated,
+			&i.CallID,
 		); err != nil {
 			return nil, err
 		}
@@ -99,7 +327,7 @@ func (q *Queries) ListTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]T
 }
 
 const listTaskMessagesSince = `-- name: ListTaskMessagesSince :many
-SELECT id, task_id, seq, type, tool, content, input, output, created_at FROM task_message
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM task_message
 WHERE task_id = $1 AND seq > $2
 ORDER BY seq ASC
 `
@@ -128,10 +356,248 @@ func (q *Queries) ListTaskMessagesSince(ctx context.Context, arg ListTaskMessage
 			&i.Input,
 			&i.Output,
 			&i.CreatedAt,
+			&i.OutputTruncated,
+			&i.CallID,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskProgressSince = `-- name: ListTaskProgressSince :many
+SELECT seq, type, tool, content, input FROM task_message
+WHERE task_id = $1
+  AND seq > $2
+  AND type IN ('tool_use', 'thinking', 'error')
+ORDER BY seq ASC
+`
+
+type ListTaskProgressSinceParams struct {
+	TaskID   pgtype.UUID `json:"task_id"`
+	AfterSeq int32       `json:"after_seq"`
+}
+
+type ListTaskProgressSinceRow struct {
+	Seq     int32       `json:"seq"`
+	Type    string      `json:"type"`
+	Tool    pgtype.Text `json:"tool"`
+	Content pgtype.Text `json:"content"`
+	Input   []byte      `json:"input"`
+}
+
+// The rows a WeCom bubble shows while a run works: tool calls, reasoning and
+// errors past the last seq the bubble has folded in. Read by the replica that
+// holds the bubble, which is how a step reported to any replica reaches it
+// without the step's text crossing the realtime relay. Only the columns the
+// bubble renders: output (a tool's result) is the block the bubble never
+// shows, and routinely the largest column in the table.
+func (q *Queries) ListTaskProgressSince(ctx context.Context, arg ListTaskProgressSinceParams) ([]ListTaskProgressSinceRow, error) {
+	rows, err := q.db.Query(ctx, listTaskProgressSince, arg.TaskID, arg.AfterSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskProgressSinceRow{}
+	for rows.Next() {
+		var i ListTaskProgressSinceRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Type,
+			&i.Tool,
+			&i.Content,
+			&i.Input,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskReplyFragments = `-- name: ListTaskReplyFragments :many
+SELECT type, COALESCE(CASE WHEN type = 'text' THEN content END, '')::text AS content
+FROM task_message
+WHERE task_id = $1 AND type IN ('text', 'tool_use', 'error')
+ORDER BY seq ASC
+`
+
+type ListTaskReplyFragmentsRow struct {
+	Type    string `json:"type"`
+	Content string `json:"content"`
+}
+
+// Rebuild a Telegram placeholder without its progress when another replica
+// handles cancellation. Only prose leaves this query; tool/error rows mark
+// paragraph boundaries without loading arguments, results, or reasoning.
+func (q *Queries) ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID) ([]ListTaskReplyFragmentsRow, error) {
+	rows, err := q.db.Query(ctx, listTaskReplyFragments, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskReplyFragmentsRow{}
+	for rows.Next() {
+		var i ListTaskReplyFragmentsRow
+		if err := rows.Scan(&i.Type, &i.Content); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markTaskTranscriptPurged = `-- name: MarkTaskTranscriptPurged :one
+UPDATE agent_task_queue
+SET transcript_purged_at = COALESCE(transcript_purged_at, now()),
+    transcript_purged_by = COALESCE(transcript_purged_by, $1::uuid),
+    result = CASE WHEN jsonb_typeof(result) = 'object' THEN result - 'output' END
+WHERE id = $2 AND status IN ('completed', 'failed', 'cancelled')
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
+`
+
+type MarkTaskTranscriptPurgedParams struct {
+	PurgedBy pgtype.UUID `json:"purged_by"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// Records an admin clearing a finished run's log and drops the run's final
+// output, which is the agent's last message and so part of that log. The rest
+// of result stays: it carries the reply comment id and process-cleanup flags
+// other paths read. The status guard keeps a run that is still writing its log
+// out of reach. Clearing again keeps who cleared first, and when.
+func (q *Queries) MarkTaskTranscriptPurged(ctx context.Context, arg MarkTaskTranscriptPurgedParams) (AgentTaskQueue, error) {
+	row := q.db.QueryRow(ctx, markTaskTranscriptPurged, arg.PurgedBy, arg.ID)
+	var i AgentTaskQueue
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.IssueID,
+		&i.Status,
+		&i.Priority,
+		&i.DispatchedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Result,
+		&i.Error,
+		&i.CreatedAt,
+		&i.Context,
+		&i.RuntimeID,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.TriggerCommentID,
+		&i.ChatSessionID,
+		&i.AutopilotRunID,
+		&i.Attempt,
+		&i.MaxAttempts,
+		&i.ParentTaskID,
+		&i.FailureReason,
+		&i.TriggerSummary,
+		&i.ForceFreshSession,
+		&i.IsLeaderTask,
+		&i.WaitReason,
+		&i.InitiatorUserID,
+		&i.HandoffNote,
+		&i.PrepareLeaseExpiresAt,
+		&i.SquadID,
+		&i.RuntimeMcpOverlay,
+		&i.EscalationForTaskID,
+		&i.FireAt,
+		&i.OriginatorUserID,
+		&i.RuntimeConnectedApps,
+		&i.CoalescedCommentIds,
+		&i.DeliveredCommentIds,
+		&i.ChatInputTaskID,
+		&i.ChatFinalizeDeferredAt,
+		&i.OriginatorSource,
+		&i.DelegatedFromTaskID,
+		&i.RetryOfTaskID,
+		&i.RerunOfTaskID,
+		&i.RuleVersionID,
+		&i.TriggerEvidenceKind,
+		&i.TriggerEvidenceRefID,
+		&i.AccountableUserID,
+		&i.SessionRolloutMissing,
+		&i.RetiredSessionID,
+		&i.QuickActionsDisabled,
+		&i.RegenerateQuickActionsFor,
+		&i.BranchName,
+		&i.DurableWorkDir,
+		&i.ChannelContextRevision,
+		&i.CommentThreadID,
+		&i.CancelledByType,
+		&i.CancelledByID,
+		&i.CancelledByName,
+		&i.IssueSnapshot,
+		&i.WorkflowStep,
+		&i.UsageSquadID,
+		&i.DocID,
+		&i.DocThreadID,
+		&i.DocCommentID,
+		&i.TranscriptPurgedAt,
+		&i.TranscriptPurgedBy,
+		&i.FirstDispatchedAt,
+	)
+	return i, err
+}
+
+const purgeChatSessionTaskContent = `-- name: PurgeChatSessionTaskContent :many
+UPDATE agent_task_queue AS q
+SET transcript_purged_at = COALESCE(q.transcript_purged_at, now()),
+    transcript_purged_by = COALESCE(q.transcript_purged_by, $1::uuid),
+    result = (
+        SELECT jsonb_object_agg(e.key, e.value)
+        FROM jsonb_each(CASE WHEN jsonb_typeof(q.result) = 'object' THEN q.result ELSE '{}'::jsonb END) AS e
+        WHERE e.key IN ('process_cleanup_pending', 'process_cleanup_capability')
+    ),
+    error = NULL,
+    work_dir = NULL,
+    durable_work_dir = NULL
+WHERE q.chat_session_id = $2::uuid
+RETURNING q.id
+`
+
+type PurgeChatSessionTaskContentParams struct {
+	PurgedBy      pgtype.UUID `json:"purged_by"`
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+}
+
+// A deleted chat's runs outlive it with chat_session_id cleared, which is what
+// task lists use to hide a private chat's result and error from everyone but
+// its creator. Clear them before the session goes. result keeps only the
+// process-cleanup flags the daemon paths read (task_cleanup.sql); everything
+// else in it (the reply, work directory, session, links) goes, and so do the
+// absolute work directories, which can carry the machine's account name and
+// only served resuming the deleted chat. Status, usage and attribution stay.
+// Recorded like an admin clearing a log.
+//
+// This locks the run rows; delete their logs with DeleteTaskMessagesByTasks
+// in a later statement, so the delete sees any batch CreateTaskMessages
+// committed while this waited, and a batch arriving later finds the run
+// purged.
+func (q *Queries) PurgeChatSessionTaskContent(ctx context.Context, arg PurgeChatSessionTaskContentParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, purgeChatSessionTaskContent, arg.PurgedBy, arg.ChatSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

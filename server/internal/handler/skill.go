@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,29 +13,44 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/logger"
 	skillpkg "github.com/multica-ai/multica/server/internal/skill"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"golang.org/x/sync/errgroup"
 )
 
 // sanitizeNullBytes makes a string safe for a PostgreSQL TEXT column.
 //
-// Two failure modes covered:
-//   - Embedded NUL (0x00) — PG rejects with SQLSTATE 22021. Removed.
-//   - Other invalid-UTF-8 byte sequences (e.g. 0x91 = Windows-1252 smart
-//     quote, which crashed agent-template import of skills containing
-//     Windows-encoded prose). `strings.ToValidUTF8` drops them.
+// Thin alias for util.SanitizeTextForPostgres, kept because ~20 call sites
+// spell it this way. The shared helper is the single definition of what
+// "safe to persist" means, so the daemon task endpoints and the
+// comment/skill/property endpoints can no longer drift into storing
+// different text for the same input (GH #7098 review).
 //
-// Name is kept for compatibility with the many call sites; the behaviour
-// is a strict superset of the original.
+// One behaviour change came with the move: invalid UTF-8 is now replaced
+// with U+FFFD rather than dropped silently. NUL is still removed outright.
 func sanitizeNullBytes(s string) string {
-	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "")
+	return util.SanitizeTextForPostgres(s)
+}
+
+// sanitizeNullBytesPtr is sanitizeNullBytes for an optional request field.
+func sanitizeNullBytesPtr(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	clean := sanitizeNullBytes(*s)
+	return &clean
 }
 
 // --- Response structs ---
@@ -45,6 +62,7 @@ type SkillResponse struct {
 	Description string  `json:"description"`
 	Content     string  `json:"content"`
 	Config      any     `json:"config"`
+	Revision    int64   `json:"revision"`
 	CreatedBy   *string `json:"created_by"`
 	CreatedAt   string  `json:"created_at"`
 	UpdatedAt   string  `json:"updated_at"`
@@ -67,6 +85,11 @@ type SkillSummaryResponse struct {
 	// Enabled is only populated for agent-scoped skill responses. Workspace
 	// skill lists describe the skill itself, so they omit assignment state.
 	Enabled *bool `json:"enabled,omitempty"`
+	// Labels are bulk-attached by ListSkills so the client can filter
+	// without an N+1 round-trip per row. Pointer + omitempty: ListSkills
+	// always sets a non-nil slice (empty when none). Other summary
+	// producers leave this nil so the field is omitted.
+	Labels *[]LabelResponse `json:"labels,omitempty"`
 }
 
 // AgentSkillSummary is the still-narrower shape used for skills embedded in
@@ -90,6 +113,26 @@ type SkillFileResponse struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
+// SkillFileMetadataResponse is the file-listing shape: everything
+// SkillFileResponse has except `content`, plus the size and hash that answer
+// "which file makes this skill big?" without downloading any of it.
+//
+// A ~600KB skill could not be listed at all while every row carried its full
+// body, so the one command that would have diagnosed the problem was itself a
+// casualty of it (GH multica-ai/multica#7498). A list endpoint lists.
+type SkillFileMetadataResponse struct {
+	ID      string `json:"id"`
+	SkillID string `json:"skill_id"`
+	Path    string `json:"path"`
+	// Size is the byte length of the file body, computed in Postgres.
+	Size int64 `json:"size"`
+	// ContentHash is the hex SHA-256 of the file body. Callers that cache
+	// skill files can use it to skip an unchanged download.
+	ContentHash string `json:"content_hash"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
 type SkillSearchCandidateResponse struct {
 	Name         string  `json:"name"`
 	URL          string  `json:"url"`
@@ -103,6 +146,20 @@ type SkillSearchCandidateResponse struct {
 type SkillWithFilesResponse struct {
 	SkillResponse
 	Files []SkillFileResponse `json:"files"`
+}
+
+// SkillWithFileMetadataResponse is `GET /api/skills/{id}?include=metadata`:
+// the skill without its SKILL.md body, and its files without theirs. Sizes and
+// hashes stand in for the content that was dropped, so a caller can still see
+// how large the skill is and which part of it is large.
+type SkillWithFileMetadataResponse struct {
+	SkillSummaryResponse
+	Revision int64 `json:"revision"`
+	// ContentSize / ContentHash describe the SKILL.md body that `content`
+	// would have carried.
+	ContentSize int64                       `json:"content_size"`
+	ContentHash string                      `json:"content_hash"`
+	Files       []SkillFileMetadataResponse `json:"files"`
 }
 
 type SkillImportResult struct {
@@ -134,6 +191,7 @@ func skillToResponse(s db.Skill) SkillResponse {
 		Description: s.Description,
 		Content:     s.Content,
 		Config:      decodeSkillConfig(s.Config),
+		Revision:    s.Revision,
 		CreatedBy:   uuidToPtr(s.CreatedBy),
 		CreatedAt:   timestampToString(s.CreatedAt),
 		UpdatedAt:   timestampToString(s.UpdatedAt),
@@ -209,6 +267,26 @@ func skillFileToResponse(f db.SkillFile) SkillFileResponse {
 	}
 }
 
+func skillFileMetadataToResponse(f db.ListSkillFileMetadataRow) SkillFileMetadataResponse {
+	return SkillFileMetadataResponse{
+		ID:          uuidToString(f.ID),
+		SkillID:     uuidToString(f.SkillID),
+		Path:        f.Path,
+		Size:        f.Size,
+		ContentHash: f.ContentHash,
+		CreatedAt:   timestampToString(f.CreatedAt),
+		UpdatedAt:   timestampToString(f.UpdatedAt),
+	}
+}
+
+// contentHash is the hex SHA-256 the metadata shapes report in place of a
+// body. It matches Postgres `encode(sha256(content::bytea), 'hex')`, so a
+// SKILL.md hash computed here and a file hash computed in SQL are comparable.
+func contentHash(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
 // --- Request structs ---
 
 type CreateSkillRequest struct {
@@ -230,6 +308,15 @@ type UpdateSkillRequest struct {
 	Content     *string                  `json:"content"`
 	Config      any                      `json:"config"`
 	Files       []CreateSkillFileRequest `json:"files,omitempty"`
+	// BaseRevision is the skill revision the client edited; the write is
+	// refused with 409 if anyone saved since. Optional: omitted keeps
+	// last-write-wins for clients that predate skill revisions.
+	BaseRevision *int64 `json:"base_revision,omitempty"`
+}
+
+type UpsertSkillFileRequest struct {
+	CreateSkillFileRequest
+	BaseRevision *int64 `json:"base_revision,omitempty"`
 }
 
 type SetAgentSkillsRequest struct {
@@ -242,19 +329,9 @@ type AddAgentSkillsRequest struct {
 
 // --- Helpers ---
 
-// validateFilePath checks that a file path is safe (no traversal, no absolute paths).
+// validateFilePath checks that a file path uses the shared supporting-file contract.
 func validateFilePath(p string) bool {
-	if p == "" {
-		return false
-	}
-	if filepath.IsAbs(p) {
-		return false
-	}
-	cleaned := filepath.Clean(p)
-	if strings.HasPrefix(cleaned, "..") {
-		return false
-	}
-	return true
+	return skillpkg.IsSafeFilePath(p)
 }
 
 func (h *Handler) loadSkillForUser(w http.ResponseWriter, r *http.Request, id string) (db.Skill, bool) {
@@ -284,12 +361,19 @@ func (h *Handler) loadSkillForUser(w http.ResponseWriter, r *http.Request, id st
 
 func (h *Handler) ListSkills(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
+	wsUUID := parseUUID(workspaceID)
 
-	skills, err := h.Queries.ListSkillSummariesByWorkspace(r.Context(), parseUUID(workspaceID))
+	skills, err := h.Queries.ListSkillSummariesByWorkspace(r.Context(), wsUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list skills")
 		return
 	}
+
+	ids := make([]pgtype.UUID, len(skills))
+	for i, s := range skills {
+		ids[i] = s.ID
+	}
+	labelsMap := h.labelsBySkill(r.Context(), wsUUID, ids)
 
 	resp := make([]SkillSummaryResponse, len(skills))
 	for i, s := range skills {
@@ -297,9 +381,46 @@ func (h *Handler) ListSkills(w http.ResponseWriter, r *http.Request) {
 			s.ID, s.WorkspaceID, s.Name, s.Description, s.Config,
 			s.CreatedBy, s.CreatedAt, s.UpdatedAt,
 		)
+		// Own a non-nil slice so JSON is `labels: []` (not `null`/omitted).
+		// append(nil, xs...) keeps a nil header when xs is empty.
+		labels := append([]LabelResponse{}, labelsMap[resp[i].ID]...)
+		resp[i].Labels = &labels
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// labelsBySkill bulk-loads labels for the given skill IDs and returns a map
+// keyed by skill UUID string. On error or empty input, returns an empty map —
+// label rendering is non-critical and we'd rather serve skills without labels
+// than fail the whole list call.
+func (h *Handler) labelsBySkill(ctx context.Context, wsUUID pgtype.UUID, skillIDs []pgtype.UUID) map[string][]LabelResponse {
+	out := map[string][]LabelResponse{}
+	if len(skillIDs) == 0 {
+		return out
+	}
+	rows, err := h.Queries.ListLabelsForSkills(ctx, db.ListLabelsForSkillsParams{
+		SkillIds:    skillIDs,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil {
+		slog.Warn("ListLabelsForSkills failed", "error", err)
+		return out
+	}
+	for _, r := range rows {
+		skillID := uuidToString(r.SkillID)
+		out[skillID] = append(out[skillID], LabelResponse{
+			ID:           uuidToString(r.ID),
+			WorkspaceID:  uuidToString(r.WorkspaceID),
+			ResourceType: r.ResourceType,
+			Name:         r.Name,
+			Description:  r.Description,
+			Color:        r.Color,
+			CreatedAt:    timestampToString(r.CreatedAt),
+			UpdatedAt:    timestampToString(r.UpdatedAt),
+		})
+	}
+	return out
 }
 
 func (h *Handler) SearchSkills(w http.ResponseWriter, r *http.Request) {
@@ -321,10 +442,55 @@ func (h *Handler) SearchSkills(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, candidates)
 }
 
+// Values for the `include` query parameter shared by the skill detail and
+// skill-file list endpoints.
+const (
+	skillIncludeContent  = "content"
+	skillIncludeMetadata = "metadata"
+)
+
+// resolveSkillInclude reads `?include=`. `content` inlines the SKILL.md body
+// and every file body; `metadata` returns path/size/hash only.
+//
+// A request that says nothing keeps getting content, on both endpoints. The
+// clients that call them are installed software — desktop builds for the skill
+// editor, older CLI versions whose `skill files list --output json` scripts
+// read `content` — and none of them can be asked retroactively to send a query
+// parameter. Flipping a default here would make a server deploy silently
+// change what an un-upgraded client receives, which no client-side change can
+// prevent.
+//
+// So the shrink is opt-in and travels with the caller: the CLI sends
+// `include=metadata` itself, which fixes GH #7498 without requiring the server
+// and every client to ship together. The default can flip once clients that
+// send `include=content` have aged in.
+func resolveSkillInclude(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	switch strings.TrimSpace(r.URL.Query().Get("include")) {
+	case "":
+		return true, true
+	case skillIncludeContent:
+		return true, true
+	case skillIncludeMetadata:
+		return false, true
+	default:
+		writeError(w, http.StatusBadRequest, `invalid include: expected "content" or "metadata"`)
+		return false, false
+	}
+}
+
 func (h *Handler) GetSkill(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	includeContent, ok := resolveSkillInclude(w, r)
+	if !ok {
+		return
+	}
 	skill, ok := h.loadSkillForUser(w, r, id)
 	if !ok {
+		return
+	}
+
+	if !includeContent {
+		h.writeSkillMetadata(w, r, skill)
 		return
 	}
 
@@ -342,6 +508,34 @@ func (h *Handler) GetSkill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, SkillWithFilesResponse{
 		SkillResponse: skillToResponse(skill),
 		Files:         fileResps,
+	})
+}
+
+// writeSkillMetadata answers GET /api/skills/{id}?include=metadata. The skill
+// row is already loaded (loadSkillForUser needs it for the tenant check), so
+// the SKILL.md size and hash cost nothing extra; only the file bodies are
+// worth a separate metadata query.
+func (h *Handler) writeSkillMetadata(w http.ResponseWriter, r *http.Request, skill db.Skill) {
+	files, err := h.Queries.ListSkillFileMetadata(r.Context(), skill.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list skill files")
+		return
+	}
+
+	fileResps := make([]SkillFileMetadataResponse, len(files))
+	for i, f := range files {
+		fileResps[i] = skillFileMetadataToResponse(f)
+	}
+
+	writeJSON(w, http.StatusOK, SkillWithFileMetadataResponse{
+		SkillSummaryResponse: skillSummaryToResponse(
+			skill.ID, skill.WorkspaceID, skill.Name, skill.Description,
+			skill.Config, skill.CreatedBy, skill.CreatedAt, skill.UpdatedAt,
+		),
+		Revision:    skill.Revision,
+		ContentSize: int64(len(skill.Content)),
+		ContentHash: contentHash(skill.Content),
+		Files:       fileResps,
 	})
 }
 
@@ -375,6 +569,10 @@ func (h *Handler) CreateSkill(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := validateSkillWriteBudget(req.Content, req.Files); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
 
 	resp, err := h.createSkillWithFiles(r.Context(), skillCreateInput{
 		WorkspaceID: workspaceUUID,
@@ -390,11 +588,12 @@ func (h *Handler) CreateSkill(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "a skill with this name already exists")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "failed to create skill: "+err.Error())
+		slog.Warn("create skill failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to create skill")
 		return
 	}
 	actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
-	h.publish(protocol.EventSkillCreated, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+	h.publish(protocol.EventSkillCreated, workspaceID, actorType, actorID, skillRealtimePayload(resp.SkillResponse))
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -407,7 +606,7 @@ func (h *Handler) canManageSkill(w http.ResponseWriter, r *http.Request, skill d
 		return false
 	}
 	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	isSkillCreator := skill.CreatedBy.Valid && uuidToString(skill.CreatedBy) == requestUserID(r)
+	isSkillCreator := h.requestIsUser(r, skill.CreatedBy)
 	if !isAdmin && !isSkillCreator {
 		writeError(w, http.StatusForbidden, "only the skill creator can manage this skill")
 		return false
@@ -422,6 +621,41 @@ func (h *Handler) canManageSkill(w http.ResponseWriter, r *http.Request, skill d
 // edit it in-app instead. See MUL-2701 / MUL-2800.
 func canOverwriteSkillByLocalImport(userID string, skill db.Skill) bool {
 	return skill.CreatedBy.Valid && uuidToString(skill.CreatedBy) == userID
+}
+
+// validSkillBaseRevision rejects a base_revision no skill can have. Revisions
+// start at 1, so 0 is a client bug (an unset field sent anyway), not "skip
+// the check".
+func validSkillBaseRevision(w http.ResponseWriter, base *int64) bool {
+	if base != nil && *base <= 0 {
+		writeError(w, http.StatusBadRequest, "base_revision must be a positive revision from GET /api/skills/{id}")
+		return false
+	}
+	return true
+}
+
+// checkSkillBaseRevision must run inside the write transaction, before the
+// write. It locks the skill row and answers 409 when the caller named the
+// revision it edited and someone has saved since. With no base revision it is
+// a no-op, so clients that predate skill revisions keep last-write-wins.
+func checkSkillBaseRevision(w http.ResponseWriter, r *http.Request, qtx *db.Queries, skillID pgtype.UUID, base *int64) bool {
+	if base == nil {
+		return true
+	}
+	current, err := qtx.LockSkillForVersioning(r.Context(), skillID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "skill not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load skill")
+		}
+		return false
+	}
+	if current.Revision != *base {
+		writeRevisionConflict(w, "skill", current.ID, *base, current.Revision)
+		return false
+	}
+	return true
 }
 
 func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
@@ -439,12 +673,19 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if req.Name != nil && *req.Name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
 
 	for _, f := range req.Files {
 		if !validateFilePath(f.Path) {
 			writeError(w, http.StatusBadRequest, "invalid file path: "+f.Path)
 			return
 		}
+	}
+	if !validSkillBaseRevision(w, req.BaseRevision) {
+		return
 	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -456,8 +697,17 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.Queries.WithTx(tx)
 
+	if !checkSkillBaseRevision(w, r, qtx, skill.ID, req.BaseRevision) {
+		return
+	}
+	if err := ensureSkillVersionBaseline(r.Context(), qtx, skill.ID); err != nil {
+		slog.Warn("skill version baseline failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to update skill")
+		return
+	}
+
 	params := db.UpdateSkillParams{
-		ID: parseUUID(id),
+		ID: skill.ID,
 	}
 	if req.Name != nil {
 		params.Name = pgtype.Text{String: sanitizeNullBytes(*req.Name), Valid: true}
@@ -479,7 +729,8 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "a skill with this name already exists")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "failed to update skill: "+err.Error())
+		slog.Warn("update skill failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to update skill")
 		return
 	}
 
@@ -502,17 +753,39 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 				Content: sanitizeNullBytes(f.Content),
 			})
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, "failed to upsert skill file: "+err.Error())
+				slog.Warn("upsert skill file failed", append(logger.RequestAttrs(r), "error", err)...)
+				writeError(w, http.StatusInternalServerError, "failed to upsert skill file")
 				return
 			}
 			fileResps = append(fileResps, skillFileToResponse(sf))
 		}
 	} else {
-		files, _ := qtx.ListSkillFiles(r.Context(), skill.ID)
+		files, err := qtx.ListSkillFiles(r.Context(), skill.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list skill files")
+			return
+		}
 		fileResps = make([]SkillFileResponse, len(files))
 		for i, f := range files {
 			fileResps[i] = skillFileToResponse(f)
 		}
+	}
+	if req.Content != nil || req.Files != nil {
+		if err := validateSkillResponseBudget(SkillWithFilesResponse{
+			SkillResponse: skillToResponse(skill), Files: fileResps,
+		}); err != nil {
+			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+			return
+		}
+	}
+
+	if _, err := recordSkillVersion(r.Context(), qtx, skill.ID, skillVersionRecord{
+		Source:    skillVersionSourceUpdate,
+		CreatedBy: parseUUID(requestUserID(r)),
+	}); err != nil {
+		slog.Warn("record skill version failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to update skill")
+		return
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {
@@ -526,7 +799,7 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	wsID := h.resolveWorkspaceID(r)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
-	h.publish(protocol.EventSkillUpdated, wsID, actorType, actorID, map[string]any{"skill": resp})
+	h.publish(protocol.EventSkillUpdated, wsID, actorType, actorID, skillRealtimePayload(resp.SkillResponse))
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -598,7 +871,7 @@ func validImportOnConflict(strategy string) bool {
 const (
 	maxImportFileSize  = 1 << 20 // 1 MiB per file
 	maxImportTotalSize = 8 << 20 // 8 MiB per import bundle (sum of supporting files)
-	maxImportFileCount = 128     // max number of supporting files
+	maxImportFileCount = 512     // max number of supporting files
 )
 
 // importedSkill holds the data extracted from an external source.
@@ -621,6 +894,51 @@ type importedFile struct {
 // produce an incomplete skill that looks valid to the user.
 var errImportCapExceeded = errors.New("import cap exceeded")
 
+// errImportSourceUnavailable marks a transient failure to read the upstream
+// source (e.g. the GitHub tree API rate limiting). The import can't proceed
+// safely but should be retried, so it maps to a retryable HTTP status rather
+// than a permanent error.
+var errImportSourceUnavailable = errors.New("import source temporarily unavailable")
+
+// importInputError marks a skill import failure caused by the user-supplied URL
+// (e.g. malformed source URL, non-existent branch/ref, or missing SKILL.md at
+// the root of a multi-skill repository) rather than an upstream outage.
+// Wrapping with a dedicated type preserves the exact user-facing error message
+// without prepending a sentinel prefix.
+type importInputError struct {
+	err error
+}
+
+func (e *importInputError) Error() string { return e.err.Error() }
+func (e *importInputError) Unwrap() error { return e.err }
+
+func wrapImportInputError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &importInputError{err: err}
+}
+
+func isImportInputError(err error) bool {
+	var target *importInputError
+	return errors.As(err, &target)
+}
+
+// rawFileHTTPError records a non-200 HTTP status returned by fetchRawFile while
+// keeping the exact "HTTP <status>" message format.
+type rawFileHTTPError struct {
+	statusCode int
+}
+
+func (e *rawFileHTTPError) Error() string {
+	return fmt.Sprintf("HTTP %d", e.statusCode)
+}
+
+func isRawFileNotFound(err error) bool {
+	var statusErr *rawFileHTTPError
+	return errors.As(err, &statusErr) && statusErr.statusCode == http.StatusNotFound
+}
+
 // isCapError reports whether err is (or wraps) errImportCapExceeded.
 func isCapError(err error) bool {
 	return errors.Is(err, errImportCapExceeded)
@@ -635,7 +953,7 @@ func isCapError(err error) bool {
 // assets the agent never reads as text anyway. Logging the skip leaves a
 // breadcrumb if a user expected one of these to import.
 func (s *importedSkill) addFile(path, content string) error {
-	if isLikelyBinaryFilePath(path) {
+	if skillpkg.IsLikelyBinaryFilePath(path) {
 		slog.Info("skill import: skipping binary file", "path", path, "size", len(content))
 		return nil
 	}
@@ -648,34 +966,6 @@ func (s *importedSkill) addFile(path, content string) error {
 	s.bundleSize += len(content)
 	s.files = append(s.files, importedFile{path: path, content: content})
 	return nil
-}
-
-// isLikelyBinaryFilePath reports whether the file's extension indicates a
-// non-text payload. Conservative blacklist — extensions not on the list
-// are assumed text and pass through. `sanitizeNullBytes` (called at PG
-// insert time) is the second-line defence against any text file that
-// turns out to have stray invalid-UTF-8 bytes.
-func isLikelyBinaryFilePath(path string) bool {
-	ext := strings.ToLower(filepath.Ext(path))
-	switch ext {
-	case
-		// images
-		".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".ico", ".heic",
-		// fonts
-		".ttf", ".otf", ".woff", ".woff2", ".eot",
-		// archives
-		".zip", ".gz", ".tar", ".bz2", ".7z", ".rar",
-		// documents (binary office)
-		".pdf", ".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt",
-		// media
-		".mp3", ".mp4", ".wav", ".avi", ".mov", ".webm", ".m4a", ".flac",
-		// compiled / executable
-		".exe", ".dll", ".so", ".dylib", ".class", ".jar", ".wasm",
-		// db / cache
-		".db", ".sqlite", ".sqlite3", ".pyc":
-		return true
-	}
-	return false
 }
 
 // --- ClawHub types ---
@@ -738,7 +1028,17 @@ type githubContentEntry struct {
 	Path        string `json:"path"`
 	Type        string `json:"type"` // "file" or "dir"
 	URL         string `json:"url"`
+	GitURL      string `json:"git_url"`
 	DownloadURL string `json:"download_url"`
+}
+
+// isSubmodule reports whether a directory-listing entry is a Git submodule.
+// For backwards compatibility the contents API lists submodules inside a
+// directory as type "file" with a null download_url; their git_url points at
+// the submodule repository's tree rather than a blob. The recursive tree path
+// skips submodules (type "commit"), so the crawl fallback must skip them too.
+func (e githubContentEntry) isSubmodule() bool {
+	return e.Type == "submodule" || (e.DownloadURL == "" && strings.Contains(e.GitURL, "/git/trees/"))
 }
 
 type githubRepoInfo struct {
@@ -753,14 +1053,15 @@ type githubTreeResponse struct {
 type githubTreeEntry struct {
 	Path string `json:"path"`
 	Type string `json:"type"` // "blob" or "tree"
+	Size int64  `json:"size"` // blob byte size (absent/0 for tree entries)
 }
 
 // fetchGitHubDefaultBranch returns the default branch of a GitHub repository.
 // Falls back to "main" if the API call fails.
-func fetchGitHubDefaultBranch(httpClient *http.Client, owner, repo string) string {
+func fetchGitHubDefaultBranch(ctx context.Context, httpClient *http.Client, owner, repo string) string {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s",
 		url.PathEscape(owner), url.PathEscape(repo))
-	resp, err := doGitHubAPIGet(httpClient, apiURL)
+	resp, err := doGitHubAPIGet(ctx, httpClient, apiURL)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if resp != nil {
 			resp.Body.Close()
@@ -796,7 +1097,8 @@ func detectImportSource(raw string) (importSource, string, error) {
 	}
 
 	normalized := raw
-	if !strings.HasPrefix(normalized, "http://") && !strings.HasPrefix(normalized, "https://") {
+	lowerURL := strings.ToLower(normalized)
+	if !strings.HasPrefix(lowerURL, "http://") && !strings.HasPrefix(lowerURL, "https://") {
 		normalized = "https://" + normalized
 	}
 
@@ -915,23 +1217,27 @@ func fetchClawHubInstallCount(httpClient *http.Client, slug string) (int64, bool
 	return detail.Skill.Stats.InstallsCurrent, true
 }
 
-func fetchFromClawHub(httpClient *http.Client, rawURL string) (*importedSkill, error) {
+func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	slug, err := parseClawHubSlug(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, wrapImportInputError(err)
 	}
 
 	apiBase := clawHubAPIBase
 
 	// 1. Fetch skill metadata
-	skillResp, err := httpClient.Get(apiBase + "/skills/" + url.PathEscape(slug))
+	skillReq, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/skills/"+url.PathEscape(slug), nil)
+	if err != nil {
+		return nil, err
+	}
+	skillResp, err := httpClient.Do(skillReq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to reach ClawHub: %w", err)
 	}
 	defer skillResp.Body.Close()
 
 	if skillResp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("skill not found on ClawHub: %s", slug)
+		return nil, wrapImportInputError(fmt.Errorf("skill not found on ClawHub: %s", slug))
 	}
 	if skillResp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ClawHub returned status %d", skillResp.StatusCode)
@@ -954,17 +1260,26 @@ func fetchFromClawHub(httpClient *http.Client, rawURL string) (*importedSkill, e
 	var filePaths []string
 	if latestVersion != "" {
 		vURL := fmt.Sprintf("%s/skills/%s/versions/%s", apiBase, url.PathEscape(slug), url.PathEscape(latestVersion))
-		vResp, err := httpClient.Get(vURL)
-		if err == nil {
-			defer vResp.Body.Close()
-			if vResp.StatusCode == http.StatusOK {
-				var vDetail clawhubVersionDetailResponse
-				if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err == nil {
-					for _, f := range vDetail.Version.Files {
-						filePaths = append(filePaths, f.Path)
-					}
-				}
-			}
+		vReq, verr := http.NewRequestWithContext(ctx, http.MethodGet, vURL, nil)
+		if verr != nil {
+			return nil, verr
+		}
+		// Without the version's file list SKILL.md can never be found, so a
+		// failed lookup is an upstream failure, not a missing skill.
+		vResp, err := httpClient.Do(vReq)
+		if err != nil {
+			return nil, fmt.Errorf("clawhub import: fetching version %s of %s: %w", latestVersion, slug, err)
+		}
+		defer vResp.Body.Close()
+		if vResp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("ClawHub returned status %d for version %s of %s", vResp.StatusCode, latestVersion, slug)
+		}
+		var vDetail clawhubVersionDetailResponse
+		if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err != nil {
+			return nil, fmt.Errorf("failed to parse ClawHub version response")
+		}
+		for _, f := range vDetail.Version.Files {
+			filePaths = append(filePaths, f.Path)
 		}
 	}
 
@@ -983,20 +1298,16 @@ func fetchFromClawHub(httpClient *http.Client, rawURL string) (*importedSkill, e
 	}
 
 	for _, fp := range filePaths {
+		if skillpkg.IsLikelyBinaryFilePath(fp) {
+			continue
+		}
 		fileURL := fmt.Sprintf("%s/skills/%s/file?path=%s", apiBase, url.PathEscape(slug), url.QueryEscape(fp))
 		if latestVersion != "" {
 			fileURL += "&version=" + url.QueryEscape(latestVersion)
 		}
-		body, err := fetchRawFile(httpClient, fileURL)
+		body, err := fetchRawFile(ctx, httpClient, fileURL)
 		if err != nil {
-			// Cap violations must abort: silently dropping a file would
-			// produce an incomplete bundle that looks valid. SKILL.md is
-			// load-bearing, so any failure on it is fatal too.
-			if isCapError(err) || fp == "SKILL.md" {
-				return nil, fmt.Errorf("clawhub import: %s: %w", fp, err)
-			}
-			slog.Warn("clawhub import: file download failed", "path", fp, "error", err)
-			continue
+			return nil, fmt.Errorf("clawhub import: %s: %w", fp, err)
 		}
 		if fp == "SKILL.md" {
 			result.content = string(body)
@@ -1008,7 +1319,7 @@ func fetchFromClawHub(httpClient *http.Client, rawURL string) (*importedSkill, e
 	}
 
 	if result.content == "" {
-		return nil, fmt.Errorf("clawhub import: SKILL.md is empty or missing for %s", slug)
+		return nil, wrapImportInputError(fmt.Errorf("clawhub import: SKILL.md is empty or missing for %s", slug))
 	}
 
 	return result, nil
@@ -1030,67 +1341,69 @@ func parseSkillsShParts(raw string) (owner, repo, skillName string, err error) {
 	return parts[0], parts[1], parts[2], nil
 }
 
-func fetchFromSkillsSh(httpClient *http.Client, rawURL string) (*importedSkill, error) {
+func fetchFromSkillsSh(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	owner, repo, skillName, err := parseSkillsShParts(rawURL)
+	if err != nil {
+		return nil, wrapImportInputError(err)
+	}
+
+	// A skills.sh URL maps onto a GitHub repository. Both skill-directory
+	// resolution and supporting-file enumeration are driven by a single
+	// recursive tree fetch. This collapses what used to be one contents-API
+	// call per directory — hundreds of sequential requests for a large mono-repo
+	// like api-gateway-skill, which pushed the request past the reverse-proxy
+	// gateway timeout (504) — into one call, and lets the import caps be checked
+	// from the tree metadata before any file is downloaded.
+	defaultBranch := fetchGitHubDefaultBranch(ctx, httpClient, owner, repo)
+	rawPrefix := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s",
+		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(defaultBranch))
+
+	tree, truncated, treeErr := fetchGitHubTree(ctx, httpClient, owner, repo, defaultBranch)
+	if treeErr != nil {
+		// The tree fetch failed (typically GitHub API rate limiting, which also
+		// takes down the contents API). Without the tree we cannot safely
+		// resolve which directory is the skill: a raw-probe + root-SKILL.md
+		// fallback would re-select the repository root whenever its name
+		// collides with the slug (the api-gateway-skill case) and the same
+		// rate limiting would then leave the crawl empty — persisting the wrong
+		// SKILL.md with zero supporting files as a "successful" import. Fail
+		// with a retryable error instead so nothing incorrect is saved.
+		slog.Warn("skills.sh import: repository tree fetch failed",
+			"owner", owner, "repo", repo, "error", treeErr)
+		return nil, fmt.Errorf("%w: could not read the %s/%s repository tree (usually GitHub API rate limiting — set GITHUB_TOKEN on the server or retry): %v",
+			errImportSourceUnavailable, owner, repo, treeErr)
+	}
+
+	skillDir, skillMdBody, err := resolveSkillDirFromTree(ctx, httpClient, owner, repo, defaultBranch, rawPrefix, skillName, tree, truncated)
 	if err != nil {
 		return nil, err
 	}
 
-	// Skills can be at different paths depending on the repo structure:
-	//   skills/{name}/SKILL.md          (most common)
-	//   .claude/skills/{name}/SKILL.md  (Claude Code native discovery)
-	//   plugin/skills/{name}/SKILL.md   (e.g. microsoft repos)
-	//   {name}/SKILL.md                 (e.g. anthropics/skills layout)
-	//   SKILL.md                        (single-skill repo: the repo is the skill)
-	defaultBranch := fetchGitHubDefaultBranch(httpClient, owner, repo)
-	rawPrefix := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s",
-		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(defaultBranch))
+	result := newSkillsShImportedSkill(skillMdBody, skillName, rawURL, owner, repo)
 
-	candidatePaths := []string{
-		"skills/" + skillName,
-		".claude/skills/" + skillName,
-		"plugin/skills/" + skillName,
-		skillName,
-	}
-
-	var skillMdBody []byte
-	var skillDir string
-	for _, dir := range candidatePaths {
-		body, err := fetchRawFile(httpClient, buildRawGitHubURL(rawPrefix, dir+"/SKILL.md"))
-		if err == nil {
-			skillMdBody = body
-			skillDir = dir
-			break
-		}
-	}
-	// Single-skill repos place SKILL.md at the repository root. Try it as a
-	// fast path before the tree-listing fallback to avoid a recursive tree
-	// API call for a common case. Verify the frontmatter name matches so a
-	// stray root SKILL.md in a multi-skill repo can't get picked up for an
-	// unrelated skill URL.
-	if skillMdBody == nil {
-		body, err := fetchRawFile(httpClient, buildRawGitHubURL(rawPrefix, "SKILL.md"))
-		if err == nil {
-			if name, _ := skillpkg.ParseSkillFrontmatter(string(body)); name == skillName {
-				skillMdBody = body
-				skillDir = ""
-			}
-		}
-	}
-	if skillMdBody == nil {
-		skillDir, skillMdBody, err = resolveGitHubSkillDirByName(httpClient, owner, repo, defaultBranch, rawPrefix, skillName)
-		if err != nil {
+	if truncated {
+		// The tree is incomplete, so it can't drive enumeration; use the legacy
+		// per-directory crawl scoped to the resolved skill directory.
+		if err := addSupportingFilesViaCrawl(ctx, httpClient, result, owner, repo, defaultBranch, skillDir); err != nil {
 			return nil, err
 		}
+		return result, nil
 	}
 
-	// Parse name and description from YAML frontmatter
+	if err := addSupportingFilesFromTree(ctx, httpClient, result, tree, rawPrefix, skillDir); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// newSkillsShImportedSkill builds the importedSkill shell (name, description,
+// SKILL.md content, provenance) from a fetched SKILL.md body.
+func newSkillsShImportedSkill(skillMdBody []byte, skillName, rawURL, owner, repo string) *importedSkill {
 	name, description := skillpkg.ParseSkillFrontmatter(string(skillMdBody))
 	if name == "" {
 		name = skillName
 	}
-
-	result := &importedSkill{
+	return &importedSkill{
 		name:        name,
 		description: description,
 		content:     string(skillMdBody),
@@ -1102,102 +1415,326 @@ func fetchFromSkillsSh(httpClient *http.Client, rawURL string) (*importedSkill, 
 			"skill":      skillName,
 		},
 	}
+}
 
-	// 2. List supporting files via GitHub API
-	apiURL := buildGitHubContentsURL(owner, repo, skillDir, defaultBranch)
-	dirResp, err := doGitHubAPIGet(httpClient, apiURL)
+// addSupportingFilesViaCrawl is the legacy per-directory enumeration path, used
+// for a truncated tree, or an unavailable tree for github.com imports. Every
+// directory and eligible file must be read before a bundle can replace local
+// content; an unavailable listing does not prove that a directory is empty.
+func addSupportingFilesViaCrawl(ctx context.Context, httpClient *http.Client, result *importedSkill, owner, repo, ref, skillDir string) error {
+	apiURL := buildGitHubContentsURL(owner, repo, skillDir, ref)
+	dirResp, err := doGitHubAPIGet(ctx, httpClient, apiURL)
 	if err != nil || dirResp.StatusCode != http.StatusOK {
-		// Can't list files — return what we have (SKILL.md only)
 		if dirResp != nil {
 			dirResp.Body.Close()
 		}
-		return result, nil
+		// A cancelled context (overall deadline / client disconnect) must abort
+		// rather than being swallowed as "no supporting files", which would
+		// persist an incomplete bundle as a success.
+		if ctx.Err() != nil {
+			return fmt.Errorf("github import: directory listing aborted: %w", ctx.Err())
+		}
+		if err != nil {
+			return fmt.Errorf("%w: listing %s: %w", errImportSourceUnavailable, apiURL, err)
+		}
+		return fmt.Errorf("%w: listing %s: HTTP %d", errImportSourceUnavailable, apiURL, dirResp.StatusCode)
 	}
 	defer dirResp.Body.Close()
 
 	var entries []githubContentEntry
 	if err := json.NewDecoder(dirResp.Body).Decode(&entries); err != nil {
-		slog.Warn("github import: failed to decode top-level directory listing", "url", apiURL, "error", err)
-		return result, nil
+		// A cancelled context surfaces as a decode error when the deadline or a
+		// client disconnect lands while the response body is still being read.
+		// Treat it as fatal rather than swallowing it — otherwise the import is
+		// saved with a valid SKILL.md but zero supporting files.
+		if ctx.Err() != nil {
+			return fmt.Errorf("github import: directory listing read aborted: %w", ctx.Err())
+		}
+		return fmt.Errorf("%w: decoding directory %s: %w", errImportSourceUnavailable, apiURL, err)
+	}
+	if entries == nil {
+		return fmt.Errorf("%w: directory %s is not a file list", errImportSourceUnavailable, apiURL)
 	}
 
-	// 3. Recursively collect files (excluding SKILL.md and LICENSE)
 	var allFiles []githubContentEntry
-	slog.Info("github import: collecting supporting files", "skill", skillName, "top_level_entries", len(entries))
-	collectGitHubFiles(httpClient, entries, &allFiles, apiURL)
-	slog.Info("github import: collected supporting files", "skill", skillName, "files", len(allFiles))
+	if err := collectGitHubFiles(ctx, httpClient, entries, &allFiles, apiURL); err != nil {
+		return err
+	}
 
-	// 4. Download each file
 	basePath := ""
 	if skillDir != "" {
 		basePath = skillDir + "/"
 	}
 	for _, entry := range allFiles {
 		if entry.DownloadURL == "" {
-			continue
+			return fmt.Errorf("%w: no download URL for %s", errImportSourceUnavailable, entry.Path)
 		}
-		body, err := fetchRawFile(httpClient, entry.DownloadURL)
+		body, err := fetchRawFile(ctx, httpClient, entry.DownloadURL)
 		if err != nil {
-			if isCapError(err) {
-				return nil, fmt.Errorf("github import: %s: %w", entry.Path, err)
-			}
-			slog.Warn("github import: file download failed", "path", entry.Path, "error", err)
-			continue
+			return fmt.Errorf("github import: %s: %w", entry.Path, err)
 		}
-		// Convert absolute GitHub path to relative path within skill
 		relPath := strings.TrimPrefix(entry.Path, basePath)
 		if err := result.addFile(relPath, string(body)); err != nil {
-			return nil, err
+			return err
 		}
 	}
-
-	return result, nil
+	return nil
 }
 
-func resolveGitHubSkillDirByName(httpClient *http.Client, owner, repo, defaultBranch, rawPrefix, skillName string) (string, []byte, error) {
+// fetchGitHubTree fetches the full recursive git tree for a ref in a single API
+// call. Each returned blob entry carries its path and byte size, which lets the
+// importer both resolve the skill directory and enforce the import caps without
+// the per-directory contents crawl that previously issued one API call per
+// directory — hundreds of sequential requests for a large mono-repo, which is
+// what pushed skills.sh imports past the reverse-proxy gateway timeout (504).
+func fetchGitHubTree(ctx context.Context, httpClient *http.Client, owner, repo, ref string) (entries []githubTreeEntry, truncated bool, err error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1",
-		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(defaultBranch))
-	resp, err := doGitHubAPIGet(httpClient, apiURL)
+		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(ref))
+	resp, err := doGitHubAPIGet(ctx, httpClient, apiURL)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to inspect repository %s/%s for skill %s: %w", owner, repo, skillName, err)
+		return nil, false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", nil, fmt.Errorf("failed to inspect repository %s/%s for skill %s: HTTP %d", owner, repo, skillName, resp.StatusCode)
+		return nil, false, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-
 	var tree githubTreeResponse
 	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
-		return "", nil, fmt.Errorf("failed to inspect repository %s/%s for skill %s: %w", owner, repo, skillName, err)
+		return nil, false, err
 	}
+	if tree.Tree == nil {
+		return nil, false, fmt.Errorf("GitHub tree response has no entries")
+	}
+	return tree.Tree, tree.Truncated, nil
+}
 
-	skillPaths := extractSkillMdPaths(tree.Tree)
+// resolveSkillDirFromTree resolves the skill directory and its SKILL.md body
+// from an already-fetched repository tree. It prefers the most specific
+// frontmatter-verified match (a SKILL.md whose directory matches the skill
+// name), only considering the repository root when nothing deeper matches — so
+// a repo-root SKILL.md whose name happens to collide with the skill name no
+// longer captures the whole repository. When frontmatter matching finds nothing
+// it falls back to accepting a conventional skill location by path (preserving
+// the pre-tree importer's lenient semantics). When the tree is truncated it
+// falls back to a bounded per-prefix listing.
+func resolveSkillDirFromTree(ctx context.Context, httpClient *http.Client, owner, repo, defaultBranch, rawPrefix, skillName string, tree []githubTreeEntry, truncated bool) (string, []byte, error) {
+	skillPaths := extractSkillMdPaths(tree)
 	preferred, remaining := partitionSkillMdPaths(skillName, skillPaths)
-	if dir, body, ok := findMatchingSkillDirByFrontmatter(httpClient, rawPrefix, skillName, preferred); ok {
+	if dir, body, ok := findMatchingSkillDirByFrontmatter(ctx, httpClient, rawPrefix, skillName, preferred); ok {
 		return dir, body, nil
 	}
-	if !tree.Truncated {
-		if dir, body, ok := findMatchingSkillDirByFrontmatter(httpClient, rawPrefix, skillName, remaining); ok {
+	if !truncated {
+		if dir, body, ok := findMatchingSkillDirByFrontmatter(ctx, httpClient, rawPrefix, skillName, remaining); ok {
 			return dir, body, nil
+		}
+		// Frontmatter matching found nothing. Fall back to path-based
+		// acceptance so a skill living at a conventional location
+		// (skills/<name>/SKILL.md, etc.) still imports even when its
+		// frontmatter name doesn't byte-match the URL slug — e.g. `name: Foo`
+		// for slug `foo`. This restores the pre-tree importer's semantics and
+		// matches what the rate-limited legacy fallback already accepts, using
+		// only the tree we already have (at most one extra raw fetch, never a
+		// directory crawl). Kept after the frontmatter pass so the bare repo
+		// root is never eligible here — the collision fix stays intact.
+		if dir, body, ok := acceptConventionalSkillDir(ctx, httpClient, rawPrefix, skillName, skillPaths, true); ok {
+			return dir, body, nil
+		}
+		// The complete tree proved a conventional SKILL.md exists, so reaching
+		// here means its raw fetch failed: an upstream failure, not a missing
+		// skill.
+		for _, candidate := range conventionalSkillMdPaths(skillName) {
+			if slices.Contains(skillPaths, candidate) {
+				return "", nil, fmt.Errorf("could not fetch %s from GitHub (%s/%s@%s)", candidate, owner, repo, defaultBranch)
+			}
 		}
 		return "", nil, skillMdNotFoundError(owner, repo, skillName)
 	}
 
 	slog.Warn("github import: repository tree listing truncated", "owner", owner, "repo", repo, "branch", defaultBranch)
-	if dir, body, ok := findSkillDirFromConventionalPrefixes(httpClient, owner, repo, defaultBranch, rawPrefix, skillName); ok {
+	if dir, body, ok := findSkillDirFromConventionalPrefixes(ctx, httpClient, owner, repo, defaultBranch, rawPrefix, skillName); ok {
+		return dir, body, nil
+	}
+	// Same path-based acceptance as the untruncated branch, so a conventional
+	// skill with a display-name frontmatter imports identically regardless of
+	// whether GitHub truncated the tree. The tree can't prove absence here, so
+	// the helper probes each candidate directly.
+	if dir, body, ok := acceptConventionalSkillDir(ctx, httpClient, rawPrefix, skillName, skillPaths, false); ok {
 		return dir, body, nil
 	}
 	return "", nil, fmt.Errorf("repository %s/%s tree is too large to scan exhaustively for skill %s", owner, repo, skillName)
 }
 
+// conventionalSkillMdPaths returns the SKILL.md locations the importer accepts
+// by path (without a frontmatter name check) for a given skill slug. Order is
+// significant: it mirrors the pre-tree importer's probe order.
+func conventionalSkillMdPaths(skillName string) []string {
+	return []string{
+		"skills/" + skillName + "/SKILL.md",
+		".claude/skills/" + skillName + "/SKILL.md",
+		"plugin/skills/" + skillName + "/SKILL.md",
+		skillName + "/SKILL.md",
+	}
+}
+
+// acceptConventionalSkillDir accepts a skill by its conventional path
+// (skills/<name>/SKILL.md, etc.) without requiring a frontmatter name match,
+// restoring the pre-tree importer's lenient path-based acceptance. It never
+// accepts the bare repo root, so a root SKILL.md whose name collides with the
+// slug can only be selected through the frontmatter pass — the collision fix
+// stays intact.
+//
+// When treeComplete is true, the untruncated tree proves which conventional
+// paths exist, so absent candidates are skipped without a network call. When
+// the tree was truncated it can't prove absence, so each candidate is probed
+// directly (a missing candidate simply 404s and is skipped).
+func acceptConventionalSkillDir(ctx context.Context, httpClient *http.Client, rawPrefix, skillName string, treeSkillPaths []string, treeComplete bool) (string, []byte, bool) {
+	present := make(map[string]struct{}, len(treeSkillPaths))
+	for _, p := range treeSkillPaths {
+		present[p] = struct{}{}
+	}
+	for _, candidate := range conventionalSkillMdPaths(skillName) {
+		if treeComplete {
+			if _, ok := present[candidate]; !ok {
+				continue // a complete tree proves this path is absent
+			}
+		}
+		body, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, candidate))
+		if err != nil {
+			// With a complete tree the path was proven present, so a fetch
+			// error is unexpected and worth a breadcrumb; with a truncated tree
+			// this is just a probe miss.
+			if treeComplete {
+				slog.Warn("skills.sh import: conventional SKILL.md fetch failed", "path", candidate, "error", err)
+			}
+			continue
+		}
+		return skillDirFromSkillFilePath(candidate), body, true
+	}
+	return "", nil, false
+}
+
+// treeDownloadConcurrency bounds how many supporting files are downloaded in
+// parallel during tree-based collection. Small enough that one import cannot
+// open hundreds of sockets to GitHub at once, large enough to keep the download
+// phase well under the overall import deadline for a full (512-file) bundle.
+const treeDownloadConcurrency = 8
+
+// addSupportingFilesFromTree enumerates the supporting files under skillDir from
+// a single recursive git tree, enforces the per-file / count / total-byte caps
+// arithmetically from the tree metadata BEFORE downloading anything (so an
+// over-limit skill fails fast with a clear error instead of timing out), then
+// downloads the surviving files concurrently and appends them in a stable path
+// order. It replaces the legacy per-directory contents crawl (collectGitHubFiles).
+func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, result *importedSkill, tree []githubTreeEntry, rawPrefix, skillDir string) error {
+	basePath := ""
+	if skillDir != "" {
+		basePath = skillDir + "/"
+	}
+
+	// Select the eligible supporting-file blobs under skillDir, mirroring the
+	// filters the download loop / addFile would otherwise apply: skip the
+	// skill's own SKILL.md, LICENSE files, and binary assets (which addFile
+	// drops anyway). Keeping the filter here makes the arithmetic cap check
+	// below match what actually gets imported.
+	type treeFile struct {
+		repoPath string
+		relPath  string
+		size     int64
+	}
+	var eligible []treeFile
+	for _, entry := range tree {
+		if entry.Type != "blob" {
+			continue
+		}
+		if basePath != "" && !strings.HasPrefix(entry.Path, basePath) {
+			continue
+		}
+		relPath := strings.TrimPrefix(entry.Path, basePath)
+		if relPath == "" {
+			continue
+		}
+		lowerBase := strings.ToLower(filepath.Base(relPath))
+		if lowerBase == "skill.md" || lowerBase == "license" || lowerBase == "license.txt" || lowerBase == "license.md" {
+			continue
+		}
+		if skillpkg.IsLikelyBinaryFilePath(relPath) {
+			continue
+		}
+		eligible = append(eligible, treeFile{repoPath: entry.Path, relPath: relPath, size: entry.size()})
+	}
+
+	// Stable order so imports are deterministic regardless of download timing.
+	sort.Slice(eligible, func(i, j int) bool { return eligible[i].relPath < eligible[j].relPath })
+
+	// Arithmetic cap pre-check on the tree metadata — no downloads required to
+	// reject an over-limit bundle.
+	if len(eligible) > maxImportFileCount {
+		return fmt.Errorf("%w: import bundle would contain %d files, exceeding the %d file limit", errImportCapExceeded, len(eligible), maxImportFileCount)
+	}
+	var totalSize int64
+	for _, f := range eligible {
+		if f.size > maxImportFileSize {
+			return fmt.Errorf("%w: %s is %d bytes, exceeding the %d byte per-file limit", errImportCapExceeded, f.relPath, f.size, maxImportFileSize)
+		}
+		totalSize += f.size
+	}
+	if totalSize > maxImportTotalSize {
+		return fmt.Errorf("%w: import bundle is %d bytes, exceeding the %d byte limit", errImportCapExceeded, totalSize, maxImportTotalSize)
+	}
+
+	// Download concurrently, then append in the pre-sorted order.
+	contents := make([]string, len(eligible))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(treeDownloadConcurrency)
+	for i, f := range eligible {
+		i, f := i, f
+		g.Go(func() error {
+			body, err := fetchRawFile(gctx, httpClient, buildRawGitHubURL(rawPrefix, f.repoPath))
+			if err != nil {
+				return fmt.Errorf("github import: %s: %w", f.repoPath, err)
+			}
+			contents[i] = string(body)
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+
+	for i, f := range eligible {
+		if err := result.addFile(f.relPath, contents[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// size returns the blob byte size, guarding against a negative value from a
+// malformed tree response.
+func (e githubTreeEntry) size() int64 {
+	if e.Size < 0 {
+		return 0
+	}
+	return e.Size
+}
+
 // collectGitHubFiles recursively collects file entries from a GitHub directory listing.
-func collectGitHubFiles(httpClient *http.Client, entries []githubContentEntry, out *[]githubContentEntry, parentURL string) {
+func collectGitHubFiles(ctx context.Context, httpClient *http.Client, entries []githubContentEntry, out *[]githubContentEntry, parentURL string) error {
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return fmt.Errorf("github import: directory crawl aborted: %w", ctx.Err())
+		}
 		lower := strings.ToLower(entry.Name)
 		if lower == "skill.md" || lower == "license" || lower == "license.txt" || lower == "license.md" {
 			continue
 		}
+		if entry.isSubmodule() {
+			continue
+		}
 		if entry.Type == "file" {
+			if skillpkg.IsLikelyBinaryFilePath(entry.Path) {
+				continue
+			}
 			*out = append(*out, entry)
 		} else if entry.Type == "dir" {
 			// Fetch subdirectory contents
@@ -1205,42 +1742,43 @@ func collectGitHubFiles(httpClient *http.Client, entries []githubContentEntry, o
 			if subURL == "" {
 				parsed, err := url.Parse(parentURL)
 				if err != nil {
-					slog.Warn("github import: invalid parent directory url", "url", parentURL, "error", err)
-					continue
+					return fmt.Errorf("%w: invalid directory URL: %w", errImportSourceUnavailable, err)
 				}
 				parsed.Path = strings.TrimSuffix(parsed.Path, "/") + "/" + entry.Name
 				subURL = parsed.String()
 			}
-			subResp, err := doGitHubAPIGet(httpClient, subURL)
+			subResp, err := doGitHubAPIGet(ctx, httpClient, subURL)
 			if err != nil || subResp.StatusCode != http.StatusOK {
-				attrs := []any{"url", subURL}
 				if subResp != nil {
-					attrs = append(attrs, "status", subResp.StatusCode)
 					subResp.Body.Close()
 				}
 				if err != nil {
-					attrs = append(attrs, "error", err)
+					return fmt.Errorf("%w: listing %s: %w", errImportSourceUnavailable, subURL, err)
 				}
-				slog.Warn("github import: failed to list subdirectory", attrs...)
-				continue
+				return fmt.Errorf("%w: listing %s: HTTP %d", errImportSourceUnavailable, subURL, subResp.StatusCode)
 			}
 			var subEntries []githubContentEntry
 			if err := json.NewDecoder(subResp.Body).Decode(&subEntries); err != nil {
 				subResp.Body.Close()
-				slog.Warn("github import: failed to decode subdirectory listing", "url", subURL, "error", err)
-				continue
+				return fmt.Errorf("%w: decoding directory %s: %w", errImportSourceUnavailable, subURL, err)
 			}
 			subResp.Body.Close()
-			collectGitHubFiles(httpClient, subEntries, out, subURL)
+			if subEntries == nil {
+				return fmt.Errorf("%w: directory %s is not a file list", errImportSourceUnavailable, subURL)
+			}
+			if err := collectGitHubFiles(ctx, httpClient, subEntries, out, subURL); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }
 
-func findSkillDirFromConventionalPrefixes(httpClient *http.Client, owner, repo, defaultBranch, rawPrefix, skillName string) (string, []byte, bool) {
+func findSkillDirFromConventionalPrefixes(ctx context.Context, httpClient *http.Client, owner, repo, defaultBranch, rawPrefix, skillName string) (string, []byte, bool) {
 	prefixes := []string{"skills", ".claude/skills", "plugin/skills"}
 	var skillPaths []string
 	for _, prefix := range prefixes {
-		paths, err := listGitHubSkillMdPaths(httpClient, owner, repo, prefix, defaultBranch)
+		paths, err := listGitHubSkillMdPaths(ctx, httpClient, owner, repo, prefix, defaultBranch)
 		if err != nil {
 			slog.Warn("github import: failed to list conventional skill prefix", "prefix", prefix, "error", err)
 			continue
@@ -1249,15 +1787,15 @@ func findSkillDirFromConventionalPrefixes(httpClient *http.Client, owner, repo, 
 	}
 
 	preferred, remaining := partitionSkillMdPaths(skillName, skillPaths)
-	if dir, body, ok := findMatchingSkillDirByFrontmatter(httpClient, rawPrefix, skillName, preferred); ok {
+	if dir, body, ok := findMatchingSkillDirByFrontmatter(ctx, httpClient, rawPrefix, skillName, preferred); ok {
 		return dir, body, true
 	}
-	return findMatchingSkillDirByFrontmatter(httpClient, rawPrefix, skillName, remaining)
+	return findMatchingSkillDirByFrontmatter(ctx, httpClient, rawPrefix, skillName, remaining)
 }
 
-func listGitHubSkillMdPaths(httpClient *http.Client, owner, repo, repoPath, ref string) ([]string, error) {
+func listGitHubSkillMdPaths(ctx context.Context, httpClient *http.Client, owner, repo, repoPath, ref string) ([]string, error) {
 	apiURL := buildGitHubContentsURL(owner, repo, repoPath, ref)
-	resp, err := doGitHubAPIGet(httpClient, apiURL)
+	resp, err := doGitHubAPIGet(ctx, httpClient, apiURL)
 	if err != nil {
 		return nil, err
 	}
@@ -1275,11 +1813,11 @@ func listGitHubSkillMdPaths(httpClient *http.Client, owner, repo, repoPath, ref 
 	}
 
 	var paths []string
-	collectGitHubSkillMdPaths(httpClient, entries, &paths, apiURL)
+	collectGitHubSkillMdPaths(ctx, httpClient, entries, &paths, apiURL)
 	return paths, nil
 }
 
-func collectGitHubSkillMdPaths(httpClient *http.Client, entries []githubContentEntry, out *[]string, parentURL string) {
+func collectGitHubSkillMdPaths(ctx context.Context, httpClient *http.Client, entries []githubContentEntry, out *[]string, parentURL string) {
 	for _, entry := range entries {
 		lower := strings.ToLower(entry.Name)
 		if entry.Type == "file" {
@@ -1303,7 +1841,7 @@ func collectGitHubSkillMdPaths(httpClient *http.Client, entries []githubContentE
 			subURL = parsed.String()
 		}
 
-		subResp, err := doGitHubAPIGet(httpClient, subURL)
+		subResp, err := doGitHubAPIGet(ctx, httpClient, subURL)
 		if err != nil || subResp.StatusCode != http.StatusOK {
 			attrs := []any{"url", subURL}
 			if subResp != nil {
@@ -1324,7 +1862,7 @@ func collectGitHubSkillMdPaths(httpClient *http.Client, entries []githubContentE
 			continue
 		}
 		subResp.Body.Close()
-		collectGitHubSkillMdPaths(httpClient, subEntries, out, subURL)
+		collectGitHubSkillMdPaths(ctx, httpClient, subEntries, out, subURL)
 	}
 }
 
@@ -1350,9 +1888,9 @@ func partitionSkillMdPaths(skillName string, skillPaths []string) (preferred []s
 	return preferred, remaining
 }
 
-func findMatchingSkillDirByFrontmatter(httpClient *http.Client, rawPrefix, skillName string, skillPaths []string) (string, []byte, bool) {
+func findMatchingSkillDirByFrontmatter(ctx context.Context, httpClient *http.Client, rawPrefix, skillName string, skillPaths []string) (string, []byte, bool) {
 	for _, skillPath := range skillPaths {
-		body, err := fetchRawFile(httpClient, buildRawGitHubURL(rawPrefix, skillPath))
+		body, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, skillPath))
 		if err != nil {
 			slog.Warn("github import: fallback SKILL.md fetch failed", "path", skillPath, "error", err)
 			continue
@@ -1417,8 +1955,8 @@ var errGitHubAPIBlocked = errors.New("github API blocked (rate limit or auth)")
 // API requests are capped at 60/hour per IP, which is trivially exhausted on
 // shared self-hosted servers and surfaces to users as 403 errors during
 // skill imports. Setting GITHUB_TOKEN raises the limit to 5000/hour.
-func doGitHubAPIGet(httpClient *http.Client, apiURL string) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+func doGitHubAPIGet(ctx context.Context, httpClient *http.Client, apiURL string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1532,7 +2070,7 @@ func parseGitHubURL(raw string) (githubSpec, error) {
 // On success spec.ref and spec.skillDir are overwritten with the resolved
 // pair. On failure (no candidate resolves) a single error is returned that
 // names every candidate that was tried.
-func resolveGitHubRefAndPath(httpClient *http.Client, spec *githubSpec) error {
+func resolveGitHubRefAndPath(ctx context.Context, httpClient *http.Client, spec *githubSpec) error {
 	if len(spec.refSegments) == 0 {
 		return nil
 	}
@@ -1542,7 +2080,7 @@ func resolveGitHubRefAndPath(httpClient *http.Client, spec *githubSpec) error {
 	for n := len(spec.refSegments); n >= 1; n-- {
 		candidate := strings.Join(spec.refSegments[:n], "/")
 		tried = append(tried, candidate)
-		ok, err := githubRefExists(httpClient, spec.owner, spec.repo, candidate)
+		ok, err := githubRefExists(ctx, httpClient, spec.owner, spec.repo, candidate)
 		if errors.Is(err, errGitHubAPIBlocked) {
 			// 401/403/429 means we can't tell whether the ref exists. Keep
 			// trying the remaining (shorter) candidates so we don't punish
@@ -1575,8 +2113,8 @@ func resolveGitHubRefAndPath(httpClient *http.Client, spec *githubSpec) error {
 			"owner", spec.owner, "repo", spec.repo, "tried", tried)
 		return nil
 	}
-	return fmt.Errorf("could not resolve ref in github.com/%s/%s URL — tried: %s. Make sure the branch, tag, or commit exists and that the URL is the canonical /tree/{ref}/{path} or /blob/{ref}/{path}/SKILL.md form",
-		spec.owner, spec.repo, strings.Join(tried, ", "))
+	return wrapImportInputError(fmt.Errorf("could not resolve ref in github.com/%s/%s URL — tried: %s. Make sure the branch, tag, or commit exists and that the URL is the canonical /tree/{ref}/{path} or /blob/{ref}/{path}/SKILL.md form",
+		spec.owner, spec.repo, strings.Join(tried, ", ")))
 }
 
 // githubRefExists returns true when GitHub recognizes ref as a branch, tag,
@@ -1585,10 +2123,10 @@ func resolveGitHubRefAndPath(httpClient *http.Client, spec *githubSpec) error {
 // only match one). 404 means the ref does not exist; any other non-200
 // status is treated as an error so the caller can distinguish "missing"
 // from "API down".
-func githubRefExists(httpClient *http.Client, owner, repo, ref string) (bool, error) {
+func githubRefExists(ctx context.Context, httpClient *http.Client, owner, repo, ref string) (bool, error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/commits/%s",
 		url.PathEscape(owner), url.PathEscape(repo), escapeRefPath(ref))
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return false, err
 	}
@@ -1613,20 +2151,20 @@ func githubRefExists(httpClient *http.Client, owner, repo, ref string) (bool, er
 	}
 }
 
-func fetchFromGitHub(httpClient *http.Client, rawURL string) (*importedSkill, error) {
+func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	spec, err := parseGitHubURL(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, wrapImportInputError(err)
 	}
 	if len(spec.refSegments) > 0 {
 		// Disambiguate slash-bearing refs (release/v2 etc.) against the API
 		// before issuing any raw or contents requests.
-		if err := resolveGitHubRefAndPath(httpClient, &spec); err != nil {
+		if err := resolveGitHubRefAndPath(ctx, httpClient, &spec); err != nil {
 			return nil, err
 		}
 	}
 	if spec.ref == "" {
-		spec.ref = fetchGitHubDefaultBranch(httpClient, spec.owner, spec.repo)
+		spec.ref = fetchGitHubDefaultBranch(ctx, httpClient, spec.owner, spec.repo)
 	}
 	rawPrefix := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s",
 		url.PathEscape(spec.owner), url.PathEscape(spec.repo), escapeRefPath(spec.ref))
@@ -1635,14 +2173,18 @@ func fetchFromGitHub(httpClient *http.Client, rawURL string) (*importedSkill, er
 	if spec.skillDir != "" {
 		skillMdPath = spec.skillDir + "/SKILL.md"
 	}
-	skillMdBody, err := fetchRawFile(httpClient, buildRawGitHubURL(rawPrefix, skillMdPath))
+	skillMdBody, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, skillMdPath))
 	if err != nil {
-		if spec.skillDir == "" {
-			return nil, fmt.Errorf("SKILL.md not found at the root of %s/%s@%s. For multi-skill repositories, point to a specific directory using github.com/%s/%s/tree/%s/<skill-dir>",
-				spec.owner, spec.repo, spec.ref, spec.owner, spec.repo, spec.ref)
+		if !isRawFileNotFound(err) {
+			return nil, fmt.Errorf("could not fetch %s from GitHub (%s/%s@%s): %w",
+				skillMdPath, spec.owner, spec.repo, spec.ref, err)
 		}
-		return nil, fmt.Errorf("SKILL.md not found at %s in %s/%s@%s: %w",
-			skillMdPath, spec.owner, spec.repo, spec.ref, err)
+		if spec.skillDir == "" {
+			return nil, wrapImportInputError(fmt.Errorf("SKILL.md not found at the root of %s/%s@%s. For multi-skill repositories, point to a specific directory using github.com/%s/%s/tree/%s/<skill-dir>",
+				spec.owner, spec.repo, spec.ref, spec.owner, spec.repo, spec.ref))
+		}
+		return nil, wrapImportInputError(fmt.Errorf("SKILL.md not found at %s in %s/%s@%s: %w",
+			skillMdPath, spec.owner, spec.repo, spec.ref, err))
 	}
 
 	name, description := skillpkg.ParseSkillFrontmatter(string(skillMdBody))
@@ -1668,50 +2210,20 @@ func fetchFromGitHub(httpClient *http.Client, rawURL string) (*importedSkill, er
 		},
 	}
 
-	apiURL := buildGitHubContentsURL(spec.owner, spec.repo, spec.skillDir, spec.ref)
-	dirResp, err := doGitHubAPIGet(httpClient, apiURL)
-	if err != nil || dirResp.StatusCode != http.StatusOK {
-		// Cannot list the directory — return what we have (SKILL.md only).
-		// Keep this lenient: a private rate-limited request shouldn't fail
-		// an import that has already produced a valid SKILL.md.
-		if dirResp != nil {
-			dirResp.Body.Close()
-		}
-		return result, nil
-	}
-	defer dirResp.Body.Close()
-
-	var entries []githubContentEntry
-	if err := json.NewDecoder(dirResp.Body).Decode(&entries); err != nil {
-		slog.Warn("github import: failed to decode top-level directory listing", "url", apiURL, "error", err)
-		return result, nil
-	}
-
-	var allFiles []githubContentEntry
-	collectGitHubFiles(httpClient, entries, &allFiles, apiURL)
-
-	basePath := ""
-	if spec.skillDir != "" {
-		basePath = spec.skillDir + "/"
-	}
-	for _, entry := range allFiles {
-		if entry.DownloadURL == "" {
-			continue
-		}
-		body, err := fetchRawFile(httpClient, entry.DownloadURL)
-		if err != nil {
-			if isCapError(err) {
-				return nil, fmt.Errorf("github import: %s: %w", entry.Path, err)
-			}
-			slog.Warn("github import: file download failed", "path", entry.Path, "error", err)
-			continue
-		}
-		relPath := strings.TrimPrefix(entry.Path, basePath)
-		if err := result.addFile(relPath, string(body)); err != nil {
+	// Enumerate supporting files from a single recursive tree, checking the
+	// import caps against the tree metadata before downloading anything. Fall
+	// back to a complete per-directory contents crawl when the tree is unavailable
+	// or truncated. Neither path may publish a partially fetched bundle.
+	tree, truncated, treeErr := fetchGitHubTree(ctx, httpClient, spec.owner, spec.repo, spec.ref)
+	if treeErr == nil && !truncated {
+		if err := addSupportingFilesFromTree(ctx, httpClient, result, tree, rawPrefix, spec.skillDir); err != nil {
 			return nil, err
 		}
+		return result, nil
 	}
-
+	if err := addSupportingFilesViaCrawl(ctx, httpClient, result, spec.owner, spec.repo, spec.ref, spec.skillDir); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
@@ -1726,8 +2238,8 @@ const rawGitHubContentHost = "raw.githubusercontent.com"
 // fetchRawFile downloads a URL and returns the body bytes. Returns an error
 // if the response exceeds maxImportFileSize so we never silently truncate a
 // half-downloaded skill file into the workspace.
-func fetchRawFile(httpClient *http.Client, fileURL string) ([]byte, error) {
-	req, err := newRawFileRequest(fileURL)
+func fetchRawFile(ctx context.Context, httpClient *http.Client, fileURL string) ([]byte, error) {
+	req, err := newRawFileRequest(ctx, fileURL)
 	if err != nil {
 		return nil, err
 	}
@@ -1737,7 +2249,7 @@ func fetchRawFile(httpClient *http.Client, fileURL string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &rawFileHTTPError{statusCode: resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxImportFileSize+1))
 	if err != nil {
@@ -1754,8 +2266,8 @@ func fetchRawFile(httpClient *http.Client, fileURL string) ([]byte, error) {
 // host gate lives here, separate from the round-trip, so it can be unit tested
 // without a live network call — GITHUB_TOKEN must never reach a non-GitHub
 // skill host.
-func newRawFileRequest(fileURL string) (*http.Request, error) {
-	req, err := http.NewRequest(http.MethodGet, fileURL, nil)
+func newRawFileRequest(ctx context.Context, fileURL string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1809,7 +2321,7 @@ func skillDirFromSkillFilePath(path string) string {
 }
 
 func skillMdNotFoundError(owner, repo, skillName string) error {
-	return fmt.Errorf("SKILL.md not found in repository %s/%s for skill %s", owner, repo, skillName)
+	return wrapImportInputError(fmt.Errorf("SKILL.md not found in repository %s/%s for skill %s", owner, repo, skillName))
 }
 
 func skillImportConflictReason() string {
@@ -1818,13 +2330,14 @@ func skillImportConflictReason() string {
 
 func (h *Handler) createImportedSkillWithName(ctx context.Context, workspaceID, creatorID pgtype.UUID, name string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest) (SkillWithFilesResponse, error) {
 	return h.createSkillWithFiles(ctx, skillCreateInput{
-		WorkspaceID: workspaceID,
-		CreatorID:   creatorID,
-		Name:        name,
-		Description: imported.description,
-		Content:     imported.content,
-		Config:      config,
-		Files:       files,
+		VersionSource: skillVersionSourceImport,
+		WorkspaceID:   workspaceID,
+		CreatorID:     creatorID,
+		Name:          name,
+		Description:   imported.description,
+		Content:       imported.content,
+		Config:        config,
+		Files:         files,
 	})
 }
 
@@ -1851,7 +2364,7 @@ func skillImportOverwriteFailure(err error) (int, string) {
 	case errors.Is(err, errSkillOverwriteNameMismatch):
 		return http.StatusConflict, "target skill name no longer matches the imported skill"
 	default:
-		return http.StatusInternalServerError, "failed to overwrite skill: " + err.Error()
+		return http.StatusInternalServerError, "failed to overwrite skill"
 	}
 }
 
@@ -1865,7 +2378,7 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 			ExistingSkill: &existingInfo,
 		})
 	case importOnConflictOverwrite:
-		if !canOverwriteSkillByLocalImport(creatorID, existing) {
+		if !canOverwriteSkillByLocalImport(creatorID, existing) || !h.requestIsUser(r, existing.CreatedBy) {
 			writeJSON(w, http.StatusForbidden, SkillImportResult{
 				Status:        "failed",
 				Reason:        "only the skill creator can overwrite this skill",
@@ -1885,6 +2398,9 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 		})
 		if err != nil {
 			status, reason := skillImportOverwriteFailure(err)
+			if status == http.StatusInternalServerError {
+				slog.Warn("overwrite imported skill failed", append(logger.RequestAttrs(r), "error", err)...)
+			}
 			writeJSON(w, status, SkillImportResult{
 				Status:        "failed",
 				Reason:        reason,
@@ -1893,20 +2409,21 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
-		h.publish(protocol.EventSkillUpdated, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+		h.publish(protocol.EventSkillUpdated, workspaceID, actorType, actorID, skillRealtimePayload(resp.SkillResponse))
 		writeJSON(w, http.StatusOK, SkillImportResult{Status: "updated", Skill: &resp})
 	case importOnConflictRename:
 		resp, err := h.createRenamedImportedSkill(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files)
 		if err != nil {
+			slog.Warn("create renamed skill failed", append(logger.RequestAttrs(r), "error", err)...)
 			writeJSON(w, http.StatusInternalServerError, SkillImportResult{
 				Status:        "failed",
-				Reason:        "failed to create renamed skill: " + err.Error(),
+				Reason:        "failed to create renamed skill",
 				ExistingSkill: &existingInfo,
 			})
 			return
 		}
 		actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
-		h.publish(protocol.EventSkillCreated, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+		h.publish(protocol.EventSkillCreated, workspaceID, actorType, actorID, skillRealtimePayload(resp.SkillResponse))
 		writeJSON(w, http.StatusCreated, SkillImportResult{
 			Status:        "created",
 			Reason:        "renamed to avoid an existing skill",
@@ -1968,29 +2485,73 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 
+	// Bound the whole server-side fetch under an overall deadline that is
+	// shorter than the reverse-proxy / CDN gateway timeout in front of the API.
+	// If an upstream is slow, the import returns a clear error instead of the
+	// proxy severing the connection with a 504, and a client disconnect cancels
+	// the in-flight fetch instead of letting it run on orphaned.
+	ctx, cancel := context.WithTimeout(r.Context(), importFetchTimeout)
+	defer cancel()
+
 	var imported *importedSkill
 	switch source {
 	case sourceClawHub:
-		imported, err = fetchFromClawHub(httpClient, normalized)
+		imported, err = fetchFromClawHub(ctx, httpClient, normalized)
 	case sourceSkillsSh:
-		imported, err = fetchFromSkillsSh(httpClient, normalized)
+		imported, err = fetchFromSkillsSh(ctx, httpClient, normalized)
 	case sourceGitHub:
-		imported, err = fetchFromGitHub(httpClient, normalized)
+		imported, err = fetchFromGitHub(ctx, httpClient, normalized)
 	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		status, msg := importSkillErrorResponse(ctx, err)
+		writeError(w, status, msg)
 		return
 	}
 
 	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, structuredResult, imported)
 }
 
-// finishSkillImport runs the shared tail of every skill import — whether the
-// bundle came from a hosted URL or an uploaded archive (.skill / .zip). It maps
-// the extracted files onto CreateSkillFileRequest, records provenance into
-// config.origin, and creates the skill, routing same-name collisions through
-// the on_conflict strategy.
-func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID, strategy string, structuredResult bool, imported *importedSkill) {
+// importFetchTimeout bounds the total time spent fetching a skill's files from
+// the upstream source. It is deliberately below the reverse-proxy gateway
+// timeout so a slow or oversized source surfaces as a readable API error rather
+// than a proxy 504.
+const importFetchTimeout = 45 * time.Second
+
+// importSkillErrorResponse maps a fetch failure during POST /api/skills/import
+// onto an HTTP status and message. Unlike RefreshSkill (which keeps 502 when a
+// previously imported upstream disappears), a new URL import that fails due to
+// invalid URL syntax, an unresolved ref, or a missing SKILL.md is a client
+// input error (422 Unprocessable Entity) rather than a 502 Bad Gateway. Using
+// 422 also prevents reverse proxies and CDNs (such as Cloudflare) from
+// intercepting 502 responses and stripping the actionable JSON error message.
+func importSkillErrorResponse(ctx context.Context, err error) (int, string) {
+	status, msg := importFetchErrorResponse(ctx, err)
+	if status == http.StatusBadGateway && isImportInputError(err) {
+		return http.StatusUnprocessableEntity, msg
+	}
+	return status, msg
+}
+
+// importFetchErrorResponse maps a fetch failure onto an HTTP status and message.
+// Cap violations become 413 (the skill is too large to import), an exhausted
+// deadline becomes 504, a transiently unavailable source becomes a retryable
+// 503, and everything else stays 502.
+func importFetchErrorResponse(ctx context.Context, err error) (int, string) {
+	if isCapError(err) {
+		return http.StatusRequestEntityTooLarge, err.Error()
+	}
+	if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
+		return http.StatusGatewayTimeout, "skill import timed out fetching source files; the skill may be too large or the source too slow"
+	}
+	if errors.Is(err, errImportSourceUnavailable) {
+		return http.StatusServiceUnavailable, err.Error()
+	}
+	return http.StatusBadGateway, err.Error()
+}
+
+// importedSkillFileRequests maps a fetched bundle's supporting files onto
+// CreateSkillFileRequest, dropping entries whose path fails validateFilePath.
+func importedSkillFileRequests(imported *importedSkill) []CreateSkillFileRequest {
 	files := make([]CreateSkillFileRequest, 0, len(imported.files))
 	for _, f := range imported.files {
 		if !validateFilePath(f.path) {
@@ -2001,6 +2562,16 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 			Content: f.content,
 		})
 	}
+	return files
+}
+
+// finishSkillImport runs the shared tail of every skill import — whether the
+// bundle came from a hosted URL or an uploaded archive (.skill / .zip). It maps
+// the extracted files onto CreateSkillFileRequest, records provenance into
+// config.origin, and creates the skill, routing same-name collisions through
+// the on_conflict strategy.
+func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID, strategy string, structuredResult bool, imported *importedSkill) {
+	files := importedSkillFileRequests(imported)
 
 	// Persist provenance into skill.config.origin so list/detail UI can show
 	// "Imported from GitHub / ClawHub / Skills.sh" and link back to the source.
@@ -2012,9 +2583,10 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 
 	if structuredResult {
 		if existing, found, lerr := h.lookupSkillByName(r.Context(), workspaceUUID, name); lerr != nil {
+			slog.Warn("look up existing skill failed", append(logger.RequestAttrs(r), "error", lerr)...)
 			writeJSON(w, http.StatusInternalServerError, SkillImportResult{
 				Status: "failed",
-				Reason: "failed to check for existing skill: " + lerr.Error(),
+				Reason: "failed to check for existing skill",
 			})
 			return
 		} else if found {
@@ -2039,11 +2611,12 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 			}
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "failed to create skill: "+err.Error())
+		slog.Warn("create skill failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to create skill")
 		return
 	}
 	actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
-	h.publish(protocol.EventSkillCreated, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+	h.publish(protocol.EventSkillCreated, workspaceID, actorType, actorID, skillRealtimePayload(resp.SkillResponse))
 	if structuredResult {
 		writeJSON(w, http.StatusCreated, SkillImportResult{Status: "created", Skill: &resp})
 		return
@@ -2055,8 +2628,26 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 
 func (h *Handler) ListSkillFiles(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	includeContent, ok := resolveSkillInclude(w, r)
+	if !ok {
+		return
+	}
 	skill, ok := h.loadSkillForUser(w, r, id)
 	if !ok {
+		return
+	}
+
+	if !includeContent {
+		metadata, err := h.Queries.ListSkillFileMetadata(r.Context(), skill.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list skill files")
+			return
+		}
+		resp := make([]SkillFileMetadataResponse, len(metadata))
+		for i, f := range metadata {
+			resp[i] = skillFileMetadataToResponse(f)
+		}
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
@@ -2083,7 +2674,7 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req CreateSkillFileRequest
+	var req UpsertSkillFileRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -2097,17 +2688,80 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "SKILL.md is reserved for the primary skill content")
 		return
 	}
+	if err := validateSkillWriteBudget("", []CreateSkillFileRequest{req.CreateSkillFileRequest}); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
+	if !validSkillBaseRevision(w, req.BaseRevision) {
+		return
+	}
 
-	sf, err := h.Queries.UpsertSkillFile(r.Context(), db.UpsertSkillFileParams{
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if !checkSkillBaseRevision(w, r, qtx, skill.ID, req.BaseRevision) {
+		return
+	}
+	// The baseline runs before TouchSkill: it locks the skill row (the same
+	// lock TouchSkill and UpdateSkill take, so lock order is unchanged) and
+	// stamps a pre-versioning skill's baseline with its real updated_at.
+	if err := ensureSkillVersionBaseline(r.Context(), qtx, skill.ID); err != nil {
+		slog.Warn("skill version baseline failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to upsert skill file")
+		return
+	}
+	// Touch the parent first so its row lock is taken before the file write,
+	// in the same order UpdateSkill takes them.
+	skill, err = qtx.TouchSkill(r.Context(), db.TouchSkillParams{
+		ID:          skill.ID,
+		WorkspaceID: skill.WorkspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "skill not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update skill")
+		return
+	}
+	sf, err := qtx.UpsertSkillFile(r.Context(), db.UpsertSkillFileParams{
 		SkillID: skill.ID,
 		Path:    sanitizeNullBytes(req.Path),
 		Content: sanitizeNullBytes(req.Content),
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to upsert skill file: "+err.Error())
+		slog.Warn("upsert skill file failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to upsert skill file")
+		return
+	}
+	resp, err := skillWithFilesInTx(r.Context(), qtx, skill)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list skill files")
+		return
+	}
+	if err := validateSkillResponseBudget(resp); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
+	if _, err := recordSkillVersion(r.Context(), qtx, skill.ID, skillVersionRecord{
+		Source:    skillVersionSourceUpdate,
+		CreatedBy: parseUUID(requestUserID(r)),
+	}); err != nil {
+		slog.Warn("record skill version failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to upsert skill file")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit")
 		return
 	}
 
+	h.publishSkillFilesChanged(r, resp.SkillResponse)
 	writeJSON(w, http.StatusOK, skillFileToResponse(sf))
 }
 
@@ -2133,11 +2787,119 @@ func (h *Handler) DeleteSkillFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "skill file not found")
 		return
 	}
-	if err := h.Queries.DeleteSkillFile(r.Context(), file.ID); err != nil {
+	// DELETE carries no body, so the precondition travels as a query param.
+	var baseRevision *int64
+	if raw := strings.TrimSpace(r.URL.Query().Get("base_revision")); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid base_revision")
+			return
+		}
+		baseRevision = &n
+	}
+	if !validSkillBaseRevision(w, baseRevision) {
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start transaction")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if !checkSkillBaseRevision(w, r, qtx, skill.ID, baseRevision) {
+		return
+	}
+	if err := ensureSkillVersionBaseline(r.Context(), qtx, skill.ID); err != nil {
+		slog.Warn("skill version baseline failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to delete skill file")
 		return
 	}
+	skill, err = qtx.TouchSkill(r.Context(), db.TouchSkillParams{
+		ID:          skill.ID,
+		WorkspaceID: skill.WorkspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "skill not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update skill")
+		return
+	}
+	if err := qtx.DeleteSkillFile(r.Context(), file.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete skill file")
+		return
+	}
+	if _, err := recordSkillVersion(r.Context(), qtx, skill.ID, skillVersionRecord{
+		Source:    skillVersionSourceUpdate,
+		CreatedBy: parseUUID(requestUserID(r)),
+	}); err != nil {
+		slog.Warn("record skill version failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to delete skill file")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit")
+		return
+	}
+
+	h.publishSkillFilesChanged(r, skillToResponse(skill))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// skillWithFilesInTx reads the skill and all supporting files inside the
+// writing transaction so callers such as UpsertSkillFile can enforce the
+// aggregate size budget before committing.
+func skillWithFilesInTx(ctx context.Context, qtx *db.Queries, skill db.Skill) (SkillWithFilesResponse, error) {
+	files, err := qtx.ListSkillFiles(ctx, skill.ID)
+	if err != nil {
+		return SkillWithFilesResponse{}, err
+	}
+	fileResps := make([]SkillFileResponse, len(files))
+	for i, f := range files {
+		fileResps[i] = skillFileToResponse(f)
+	}
+	return SkillWithFilesResponse{
+		SkillResponse: skillToResponse(skill),
+		Files:         fileResps,
+	}, nil
+}
+
+func skillSummaryFromResponse(resp SkillResponse) SkillSummaryResponse {
+	return SkillSummaryResponse{
+		ID:          resp.ID,
+		WorkspaceID: resp.WorkspaceID,
+		Name:        resp.Name,
+		Description: resp.Description,
+		Config:      resp.Config,
+		CreatedBy:   resp.CreatedBy,
+		CreatedAt:   resp.CreatedAt,
+		UpdatedAt:   resp.UpdatedAt,
+	}
+}
+
+// skillRealtimePayload builds the slim payload for skill:created and
+// skill:updated broadcasts. Clients treat these events as invalidation triggers
+// and fetch full skill content and supporting files on demand, so omitting
+// SKILL.md bodies and file contents avoids inflating Redis Stream relay frames
+// and workspace WebSocket fan-out.
+func skillRealtimePayload(resp SkillResponse) map[string]any {
+	return map[string]any{
+		"skill_id": resp.ID,
+		"skill":    skillSummaryFromResponse(resp),
+	}
+}
+
+// publishSkillFilesChanged announces a supporting-file write the same way
+// UpdateSkill announces an edit: a file change is a change to the skill, and
+// clients holding the skill (detail page, agent skill lists) must refetch it.
+func (h *Handler) publishSkillFilesChanged(r *http.Request, resp SkillResponse) {
+	wsID := h.resolveWorkspaceID(r)
+	actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
+	h.publish(protocol.EventSkillUpdated, wsID, actorType, actorID, skillRealtimePayload(resp))
 }
 
 // --- Agent-Skill junction ---
@@ -2188,6 +2950,9 @@ func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 	if !h.validateAgentSkillIDsInWorkspace(w, r, agent, skillUUIDs) {
 		return
 	}
+	if len(skillUUIDs) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{skills: len(skillUUIDs)}) {
+		return
+	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -2208,7 +2973,8 @@ func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 			AgentID: agent.ID,
 			SkillID: skillID,
 		}); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to add agent skill: "+err.Error())
+			slog.Warn("add agent skill failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to add agent skill")
 			return
 		}
 	}
@@ -2243,6 +3009,9 @@ func (h *Handler) AddAgentSkills(w http.ResponseWriter, r *http.Request) {
 	if !h.validateAgentSkillIDsInWorkspace(w, r, agent, skillUUIDs) {
 		return
 	}
+	if len(skillUUIDs) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{skills: len(skillUUIDs)}) {
+		return
+	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -2257,7 +3026,8 @@ func (h *Handler) AddAgentSkills(w http.ResponseWriter, r *http.Request) {
 			AgentID: agent.ID,
 			SkillID: skillID,
 		}); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to add agent skill: "+err.Error())
+			slog.Warn("add agent skill failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to add agent skill")
 			return
 		}
 	}
