@@ -97,15 +97,26 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
 
   for (let i = 0; i < rawLines.length; i++) {
     const line = rawLines[i]!;
-    const nextLine = rawLines[i + 1];
 
-    // If a hunk has consumed all declared old and new lines, leave hunk state
-    // unless the very next line is a `\ No newline at end of file` marker.
-    if (inHunk && oldRemaining <= 0 && newRemaining <= 0 && !line.startsWith("\\")) {
+    // Leave hunk state once all declared old and new lines have been consumed
+    // (unless followed by `\ No newline at end of file`), or if a line cannot
+    // possibly belong to a hunk body (e.g. a subsequent `diff --git` or `@@`).
+    const isHunkBodyLine =
+      line.startsWith("+") ||
+      line.startsWith("-") ||
+      line.startsWith(" ") ||
+      line === "" ||
+      line.startsWith("\\");
+    if (
+      inHunk &&
+      (!isHunkBodyLine || (oldRemaining <= 0 && newRemaining <= 0 && !line.startsWith("\\")))
+    ) {
       inHunk = false;
+      oldRemaining = 0;
+      newRemaining = 0;
     }
 
-    const gitMatch = GIT_DIFF_RE.exec(line);
+    const gitMatch = !inHunk ? GIT_DIFF_RE.exec(line) : null;
     if (gitMatch) {
       finalizeFile(current);
       current = createEmptyFile(gitMatch[1]!, gitMatch[2]!);
@@ -115,17 +126,12 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
       continue;
     }
 
-    // A `--- ` line followed by `+++ ` always begins a file header (handles
-    // multi-file `diff -u` output without `diff --git` separators).
-    const isFileHeaderPair = line.startsWith("--- ") && typeof nextLine === "string" && nextLine.startsWith("+++ ");
-    if (isFileHeaderPair || (line.startsWith("--- ") && !inHunk)) {
-      inHunk = false;
-      oldRemaining = 0;
-      newRemaining = 0;
+    // Only recognize `--- ` / `+++ ` as file headers OUTSIDE an active hunk:
+    // inside a hunk, removing `-- removed` followed by adding `++ added`
+    // renders literally as `--- removed` and `+++ added`.
+    if (!inHunk && line.startsWith("--- ")) {
       const oldPath = stripDiffPrefix(line.slice(4));
       if (!current || current.lines.length > 0 || current.binary || current.newPath) {
-        // Only start a new file if `current` already has content or wasn't just
-        // opened by `diff --git` waiting for its `---`/`+++` header.
         const currentIsFreshGitHeader =
           current !== null && current.lines.length === 0 && !current.binary && current.oldPath !== "";
         if (currentIsFreshGitHeader && current) {
@@ -140,7 +146,7 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
       continue;
     }
 
-    if (line.startsWith("+++ ") && !inHunk) {
+    if (!inHunk && line.startsWith("+++ ")) {
       const newPath = stripDiffPrefix(line.slice(4));
       if (!current) {
         current = createEmptyFile("", newPath);
@@ -152,8 +158,14 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
 
     if (!inHunk && current) {
       if (line === "-- ") {
-        // `git format-patch` signature separator ends the patch body.
-        break;
+        // `git format-patch` signature separator ends the current patch, NOT
+        // the entire multi-commit stream (more `From ...` / `diff --git`
+        // patches may follow).
+        finalizeFile(current);
+        current = null;
+        oldRemaining = 0;
+        newRemaining = 0;
+        continue;
       }
       if (line.startsWith("new file mode")) {
         current.status = "added";

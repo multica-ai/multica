@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { isOle2Container, parseXlsWorkbook } from "./parse-xls";
+import { isOle2Container, openXlsWorkbook, parseXlsWorkbook } from "./parse-xls";
+import type { SpreadsheetBudget } from "./spreadsheet-budget";
+import { PreviewBudgetExceededError } from "./zip-budget";
 
 function u16(v: number): number[] {
   return [v & 0xff, (v >> 8) & 0xff];
@@ -214,4 +216,120 @@ describe("parseXlsWorkbook (BIFF8 .xls)", () => {
     expect(isOle2Container(new Uint8Array([1, 2, 3, 4]))).toBe(false);
     expect(() => parseXlsWorkbook(new Uint8Array([1, 2, 3, 4]).buffer)).toThrow();
   });
+
+  it("opens sheets lazily and rejects sparse or cumulative-budget-exceeding sheets before allocation", () => {
+    const sparseXls = buildSparseTwoSheetXls();
+    const smallBudget: SpreadsheetBudget = {
+      maxRows: 500,
+      maxCols: 20,
+      maxSheetCells: 500,
+      maxTotalCells: 700,
+    };
+
+    // Opening the workbook must NOT expand sheet 2 (which spans 1000 x 50).
+    const handle = openXlsWorkbook(sparseXls, smallBudget);
+    expect(handle.sheetNames).toEqual(["Compact", "SparseInactive"]);
+
+    // Sheet 1 (2x2 = 4 cells) parses cleanly.
+    const sheet1 = handle.readSheet(0);
+    expect(sheet1.rows).toEqual([
+      ["Key", "Val"],
+      ["ok", "1"],
+    ]);
+
+    // Sheet 2 has only 2 cells ((0,0) and (999,49)) but would expand to 50,000 dense positions;
+    // must abort with PreviewBudgetExceededError before dense allocation.
+    expect(() => handle.readSheet(1)).toThrow(PreviewBudgetExceededError);
+
+    // Cumulative multi-sheet cell budget: two sheets of 10x5 = 50 cells each, maxTotalCells = 80.
+    const twoSmallXls = buildTwoSheetGridXls(10, 5, 10, 5);
+    const tightCumulative: SpreadsheetBudget = {
+      maxRows: 100,
+      maxCols: 20,
+      maxSheetCells: 60,
+      maxTotalCells: 80,
+    };
+    const handle2 = openXlsWorkbook(twoSmallXls, tightCumulative);
+    expect(handle2.readSheet(0).rows).toHaveLength(10);
+    expect(() => handle2.readSheet(1)).toThrow(PreviewBudgetExceededError);
+  });
 });
+
+export function buildSparseTwoSheetXls(): ArrayBuffer {
+  const bofGlobals = record(0x0809, [...u16(0x0600), ...u16(0x0005), ...u16(0), ...u16(0), ...u32(0), ...u32(0)]);
+  const eofRec = record(0x000a, []);
+  const bofSheet = record(0x0809, [...u16(0x0600), ...u16(0x0010), ...u16(0), ...u16(0), ...u32(0), ...u32(0)]);
+
+  const sheet1Recs = [
+    ...bofSheet,
+    ...record(0x0204, [...u16(0), ...u16(0), ...u16(0), ...biffString("Key", false)]),
+    ...record(0x0204, [...u16(0), ...u16(1), ...u16(0), ...biffString("Val", false)]),
+    ...record(0x0204, [...u16(1), ...u16(0), ...u16(0), ...biffString("ok", false)]),
+    ...record(0x027e, [...u16(1), ...u16(1), ...u16(0), ...u32((1 << 2) | 0x02)]),
+    ...eofRec,
+  ];
+
+  // Only 2 populated cells: (0,0) and (999,49) -> 1,000 x 50 dense positions.
+  const sheet2Recs = [
+    ...bofSheet,
+    ...record(0x0204, [...u16(0), ...u16(0), ...u16(0), ...biffString("start", false)]),
+    ...record(0x0204, [...u16(999), ...u16(49), ...u16(0), ...biffString("far", false)]),
+    ...eofRec,
+  ];
+
+  const bs1Template = record(0x0085, [...u32(0), 0, 0, ...biffString("Compact", true)]);
+  const bs2Template = record(0x0085, [...u32(0), 0, 0, ...biffString("SparseInactive", true)]);
+  const globalsLen = bofGlobals.length + bs1Template.length + bs2Template.length + eofRec.length;
+
+  const bs1 = record(0x0085, [...u32(globalsLen), 0, 0, ...biffString("Compact", true)]);
+  const bs2 = record(0x0085, [
+    ...u32(globalsLen + sheet1Recs.length),
+    0,
+    0,
+    ...biffString("SparseInactive", true),
+  ]);
+
+  return wrapInOle2Workbook(
+    new Uint8Array([...bofGlobals, ...bs1, ...bs2, ...eofRec, ...sheet1Recs, ...sheet2Recs]),
+  );
+}
+
+export function buildTwoSheetGridXls(
+  rows1: number,
+  cols1: number,
+  rows2: number,
+  cols2: number,
+): ArrayBuffer {
+  const bofGlobals = record(0x0809, [...u16(0x0600), ...u16(0x0005), ...u16(0), ...u16(0), ...u32(0), ...u32(0)]);
+  const eofRec = record(0x000a, []);
+  const bofSheet = record(0x0809, [...u16(0x0600), ...u16(0x0010), ...u16(0), ...u16(0), ...u32(0), ...u32(0)]);
+
+  const sheet1Recs = [
+    ...bofSheet,
+    ...record(0x0204, [...u16(0), ...u16(0), ...u16(0), ...biffString("First", false)]),
+    ...record(0x0204, [...u16(rows1 - 1), ...u16(cols1 - 1), ...u16(0), ...biffString("End1", false)]),
+    ...eofRec,
+  ];
+  const sheet2Recs = [
+    ...bofSheet,
+    ...record(0x0204, [...u16(0), ...u16(0), ...u16(0), ...biffString("Second", false)]),
+    ...record(0x0204, [...u16(rows2 - 1), ...u16(cols2 - 1), ...u16(0), ...biffString("End2", false)]),
+    ...eofRec,
+  ];
+
+  const bs1Template = record(0x0085, [...u32(0), 0, 0, ...biffString("SheetA", true)]);
+  const bs2Template = record(0x0085, [...u32(0), 0, 0, ...biffString("SheetB", true)]);
+  const globalsLen = bofGlobals.length + bs1Template.length + bs2Template.length + eofRec.length;
+
+  const bs1 = record(0x0085, [...u32(globalsLen), 0, 0, ...biffString("SheetA", true)]);
+  const bs2 = record(0x0085, [
+    ...u32(globalsLen + sheet1Recs.length),
+    0,
+    0,
+    ...biffString("SheetB", true),
+  ]);
+
+  return wrapInOle2Workbook(
+    new Uint8Array([...bofGlobals, ...bs1, ...bs2, ...eofRec, ...sheet1Recs, ...sheet2Recs]),
+  );
+}

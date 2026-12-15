@@ -9,19 +9,27 @@
  */
 
 import { PreviewBudgetExceededError } from "./zip-budget";
+import {
+  assertSheetSpanBudget,
+  DEFAULT_SPREADSHEET_BUDGET,
+  type SpreadsheetBudget,
+} from "./spreadsheet-budget";
 
 const CFB_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const ENDOFCHAIN = 0xfffffffe;
 const FREESECT = 0xffffffff;
 const MAX_XLS_STREAM_BYTES = 32 * 1024 * 1024;
-const MAX_XLS_ROWS = 50_000;
-const MAX_XLS_COLS = 512;
 const MAX_SST_STRINGS = 500_000;
 
 export interface ParsedXlsSheet {
   name: string;
   rows: string[][];
   truncated: boolean;
+}
+
+export interface XlsWorkbookHandle {
+  sheetNames: string[];
+  readSheet: (index: number) => ParsedXlsSheet;
 }
 
 const EXCEL_ERRORS: Record<number, string> = {
@@ -411,7 +419,17 @@ function parseSstRecords(chunks: Uint8Array[]): string[] {
   return strings;
 }
 
-export function parseXlsWorkbook(data: ArrayBuffer): ParsedXlsSheet[] {
+/**
+ * Opens an OLE2 / BIFF8 `.xls` workbook lazily: parses ONLY the Workbook
+ * Globals substream (`BOUNDSHEET` names/offsets, `SST`, `XF`, `DATEMODE`)
+ * without expanding any worksheet. Individual sheets are decoded on demand via
+ * `readSheet(index)` with pre-allocation row/col span and cumulative cell
+ * budget enforcement.
+ */
+export function openXlsWorkbook(
+  data: ArrayBuffer,
+  budget: SpreadsheetBudget = DEFAULT_SPREADSHEET_BUDGET,
+): XlsWorkbookHandle {
   const bytes = new Uint8Array(data);
   const stream = extractWorkbookStream(bytes);
 
@@ -427,7 +445,7 @@ export function parseXlsWorkbook(data: ArrayBuffer): ParsedXlsSheet[] {
   const boundSheets: BoundSheet[] = [];
   let sst: string[] = [];
 
-  // Pass 1: Workbook globals substream.
+  // Pass 1: Workbook globals substream only.
   let offset = 0;
   let depth = 0;
   while (offset + 4 <= stream.length) {
@@ -475,33 +493,45 @@ export function parseXlsWorkbook(data: ArrayBuffer): ParsedXlsSheet[] {
     offset = dataEnd;
   }
 
-  // Pass 2: Parse each worksheet substream.
-  const sheets: ParsedXlsSheet[] = [];
-  for (const sheet of boundSheets) {
-    // sheetType 0x00 = worksheet (skip charts / macro sheets).
-    if (sheet.sheetType !== 0x00) continue;
-    if (sheet.offset >= stream.length) continue;
+  // Only keep worksheet substreams (sheetType 0x00) with in-bounds offsets.
+  const worksheets = boundSheets.filter(
+    (s) => s.sheetType === 0x00 && s.offset < stream.length,
+  );
+
+  const cache = new Map<number, ParsedXlsSheet>();
+  let cumulativeCells = 0;
+
+  const readSheet = (index: number): ParsedXlsSheet => {
+    const cached = cache.get(index);
+    if (cached) return cached;
+
+    const sheet = worksheets[index];
+    if (!sheet) {
+      throw new Error(`Worksheet index ${index} out of bounds`);
+    }
 
     const rowMap = new Map<number, Map<number, string>>();
     let maxRow = -1;
     let maxCol = -1;
-    let truncated = false;
     let pendingFormulaCell: { row: number; col: number } | null = null;
 
     const setCell = (row: number, col: number, value: string) => {
-      if (row > MAX_XLS_ROWS) {
-        truncated = true;
-        return;
+      // Enforce row/col span and dense grid budget BEFORE allocation.
+      if (row + 1 > budget.maxRows || col + 1 > budget.maxCols) {
+        throw new PreviewBudgetExceededError("Spreadsheet dimensions exceed preview limit");
       }
-      if (col >= MAX_XLS_COLS) return;
+      const nextMaxRow = row > maxRow ? row : maxRow;
+      const nextMaxCol = col > maxCol ? col : maxCol;
+      assertSheetSpanBudget(nextMaxRow + 1, nextMaxCol + 1, cumulativeCells, budget);
+
       let cols = rowMap.get(row);
       if (!cols) {
         cols = new Map<number, string>();
         rowMap.set(row, cols);
       }
       cols.set(col, value);
-      if (row > maxRow) maxRow = row;
-      if (col > maxCol) maxCol = col;
+      maxRow = nextMaxRow;
+      maxCol = nextMaxCol;
     };
 
     let pos = sheet.offset;
@@ -604,6 +634,12 @@ export function parseXlsWorkbook(data: ArrayBuffer): ParsedXlsSheet[] {
 
     const rows: string[][] = [];
     if (maxRow >= 0 && maxCol >= 0) {
+      cumulativeCells = assertSheetSpanBudget(
+        maxRow + 1,
+        maxCol + 1,
+        cumulativeCells,
+        budget,
+      );
       for (let r = 0; r <= maxRow; r++) {
         const cols = rowMap.get(r);
         const rowArr = new Array<string>(maxCol + 1).fill("");
@@ -616,8 +652,21 @@ export function parseXlsWorkbook(data: ArrayBuffer): ParsedXlsSheet[] {
       }
     }
 
-    sheets.push({ name: sheet.name, rows, truncated });
-  }
+    const parsed: ParsedXlsSheet = { name: sheet.name, rows, truncated: false };
+    cache.set(index, parsed);
+    return parsed;
+  };
 
-  return sheets;
+  return {
+    sheetNames: worksheets.map((s) => s.name),
+    readSheet,
+  };
+}
+
+export function parseXlsWorkbook(
+  data: ArrayBuffer,
+  budget: SpreadsheetBudget = DEFAULT_SPREADSHEET_BUDGET,
+): ParsedXlsSheet[] {
+  const handle = openXlsWorkbook(data, budget);
+  return handle.sheetNames.map((_, index) => handle.readSheet(index));
 }

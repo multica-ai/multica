@@ -5,12 +5,14 @@
  * backed by the shared virtualized `TableGrid`.
  *
  * Security & memory bounds:
- *   - `.xlsx`: inspects the ZIP central directory (`assertZipUnpackBudget`)
- *     before decompressing any entry, reads sheet names from `xl/workbook.xml`,
- *     and parses ONLY the active sheet on demand via `readSheet` (caching
- *     visited sheets per workbook).
- *   - `.xls`: parsed by our zero-dependency OLE2/BIFF8 reader (`parseXlsWorkbook`)
- *     with cycle detection, 32 MiB stream ceiling, and 50k row cap.
+ *   - `.xlsx`: inspects the ZIP central directory (`assertZipUnpackBudget`),
+ *     reads sheet descriptors via XML parser (`readXlsxSheetDescriptors`), and
+ *     validates each sheet's row/col span & cumulative cell budget BEFORE
+ *     `read-excel-file` allocates dense arrays (covering both the primary lazy
+ *     `readSheet` path and the `readXlsxFile` fallback path).
+ *   - `.xls`: opens lazily via `openXlsWorkbook` and decodes only the active
+ *     sheet on demand, enforcing the same pre-allocation row/col span and
+ *     cumulative cell limits.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -19,14 +21,17 @@ import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { TableGrid } from "./table-preview";
 import { toTable, type ParsedTable } from "./utils/parse-delimited";
-import { isOle2Container, parseXlsWorkbook } from "./utils/parse-xls";
+import { isOle2Container, openXlsWorkbook, type XlsWorkbookHandle } from "./utils/parse-xls";
 import {
-  assertZipUnpackBudget,
-  PreviewBudgetExceededError,
-  readSmallZipEntry,
-} from "./utils/zip-budget";
-
-const MAX_SHEET_ROWS = 50_000;
+  assertAllXlsxSheetsBudget,
+  assertSheetSpanBudget,
+  assertXlsxSheetBudget,
+  DEFAULT_SPREADSHEET_BUDGET,
+  readXlsxSheetDescriptors,
+  type SpreadsheetBudget,
+  type XlsxSheetDescriptor,
+} from "./utils/spreadsheet-budget";
+import { assertZipUnpackBudget, PreviewBudgetExceededError } from "./utils/zip-budget";
 
 interface ParsedSheet {
   name: string;
@@ -45,46 +50,36 @@ function formatCellValue(value: string | number | boolean | Date | null | undefi
   return String(value);
 }
 
-function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
-}
-
-/**
- * Extracts ordered sheet names from `xl/workbook.xml` without inflating any
- * worksheet XML. Returns `null` if the workbook XML is absent or unusual so
- * callers can fall back to `readXlsxFile`.
- */
-async function readXlsxSheetNames(data: ArrayBuffer): Promise<string[] | null> {
-  const xmlBytes = await readSmallZipEntry(data, "xl/workbook.xml");
-  if (!xmlBytes) return null;
-  const xml = new TextDecoder("utf-8").decode(xmlBytes);
-  const names: string[] = [];
-  const sheetTagRe = /<sheet\b[^>]*\bname=(["'])([^"']*)\1/gi;
-  let match: RegExpExecArray | null;
-  while ((match = sheetTagRe.exec(xml)) !== null) {
-    names.push(decodeXmlEntities(match[2]!));
-  }
-  return names.length > 0 ? names : null;
-}
-
 async function parseSingleXlsxSheet(
   data: ArrayBuffer,
-  sheetName: string,
-): Promise<ParsedSheet> {
+  sheet: XlsxSheetDescriptor,
+  cumulativeCells: number,
+  budget: SpreadsheetBudget,
+): Promise<{ parsed: ParsedSheet; nextCumulativeCells: number }> {
+  // Check dense grid dimensions from raw worksheet XML BEFORE read-excel-file
+  // allocates rows/columns.
+  let nextCumulative = cumulativeCells;
+  if (sheet.targetPath) {
+    nextCumulative = await assertXlsxSheetBudget(data, sheet.targetPath, cumulativeCells, budget);
+  } else {
+    await assertAllXlsxSheetsBudget(data, budget);
+  }
+
   const { readSheet } = await import("read-excel-file/universal-single-thread");
-  const rows = await readSheet(data, sheetName);
-  const truncated = rows.length > MAX_SHEET_ROWS + 1;
-  const rawRows = truncated ? rows.slice(0, MAX_SHEET_ROWS + 1) : rows;
-  const stringRows = rawRows.map((row) => row.map(formatCellValue));
+  const rows = await readSheet(data, sheet.name);
+  const colCount = rows.reduce((max, row) => Math.max(max, row.length), 0);
+  if (!sheet.targetPath) {
+    nextCumulative = assertSheetSpanBudget(rows.length, colCount, cumulativeCells, budget);
+  }
+
+  const stringRows = rows.map((row) => row.map(formatCellValue));
   return {
-    name: sheetName,
-    table: toTable(stringRows),
-    truncated,
+    parsed: {
+      name: sheet.name,
+      table: toTable(stringRows),
+      truncated: false,
+    },
+    nextCumulativeCells: nextCumulative,
   };
 }
 
@@ -92,10 +87,12 @@ export function SpreadsheetPreview({
   data,
   onErrorFallback,
   onTooLargeFallback,
+  budget = DEFAULT_SPREADSHEET_BUDGET,
 }: {
   data: ArrayBuffer;
   onErrorFallback: (message?: string) => React.ReactNode;
   onTooLargeFallback?: () => React.ReactNode;
+  budget?: SpreadsheetBudget;
 }) {
   const { t } = useT("editor");
   const [status, setStatus] = useState<
@@ -107,12 +104,19 @@ export function SpreadsheetPreview({
   const [activeIndex, setActiveIndex] = useState(0);
   const [activeSheet, setActiveSheet] = useState<ParsedSheet | null>(null);
   const [sheetLoading, setSheetLoading] = useState(false);
-  const sheetCacheRef = useRef<Map<number, ParsedSheet>>(new Map());
 
-  // Initialize workbook metadata (sheet list for XLSX; full sheets for XLS).
+  const sheetCacheRef = useRef<Map<number, ParsedSheet>>(new Map());
+  const xlsHandleRef = useRef<XlsWorkbookHandle | null>(null);
+  const xlsxDescriptorsRef = useRef<XlsxSheetDescriptor[]>([]);
+  const xlsxCumulativeCellsRef = useRef(0);
+
+  // Initialize workbook metadata and parse ONLY the first sheet on mount.
   useEffect(() => {
     let cancelled = false;
     sheetCacheRef.current = new Map();
+    xlsHandleRef.current = null;
+    xlsxDescriptorsRef.current = [];
+    xlsxCumulativeCellsRef.current = 0;
     setStatus({ kind: "loading" });
     setActiveIndex(0);
     setActiveSheet(null);
@@ -120,22 +124,21 @@ export function SpreadsheetPreview({
     async function init() {
       const bytes = new Uint8Array(data);
       if (isOle2Container(bytes)) {
-        const xlsSheets = parseXlsWorkbook(data);
-        if (xlsSheets.length === 0) throw new Error("No worksheets in workbook");
-        const cache = new Map<number, ParsedSheet>();
-        xlsSheets.forEach((s, idx) => {
-          cache.set(idx, {
-            name: s.name,
-            table: toTable(s.rows),
-            truncated: s.truncated,
-          });
-        });
+        const handle = openXlsWorkbook(data, budget);
+        if (handle.sheetNames.length === 0) throw new Error("No worksheets in workbook");
+        const firstRaw = handle.readSheet(0);
+        const first: ParsedSheet = {
+          name: firstRaw.name,
+          table: toTable(firstRaw.rows),
+          truncated: firstRaw.truncated,
+        };
         if (cancelled) return;
-        sheetCacheRef.current = cache;
-        setActiveSheet(cache.get(0) ?? null);
+        xlsHandleRef.current = handle;
+        sheetCacheRef.current.set(0, first);
+        setActiveSheet(first);
         setStatus({
           kind: "ready",
-          sheetNames: xlsSheets.map((s) => s.name),
+          sheetNames: handle.sheetNames,
           format: "xls",
         });
         return;
@@ -143,28 +146,42 @@ export function SpreadsheetPreview({
 
       // OOXML (.xlsx): verify ZIP unpack budget BEFORE decompressing any sheet.
       await assertZipUnpackBudget(data);
-      const names = await readXlsxSheetNames(data);
-      if (names && names.length > 0) {
-        const first = await parseSingleXlsxSheet(data, names[0]!);
+      const descriptors = await readXlsxSheetDescriptors(data);
+      if (descriptors && descriptors.length > 0) {
+        const { parsed: first, nextCumulativeCells } = await parseSingleXlsxSheet(
+          data,
+          descriptors[0]!,
+          0,
+          budget,
+        );
         if (cancelled) return;
+        xlsxDescriptorsRef.current = descriptors;
+        xlsxCumulativeCellsRef.current = nextCumulativeCells;
         sheetCacheRef.current.set(0, first);
         setActiveSheet(first);
-        setStatus({ kind: "ready", sheetNames: names, format: "xlsx" });
+        setStatus({
+          kind: "ready",
+          sheetNames: descriptors.map((d) => d.name),
+          format: "xlsx",
+        });
         return;
       }
 
-      // Fallback for non-standard workbook XML paths.
+      // Non-standard workbook XML fallback: inspect EVERY worksheet XML span
+      // and cumulative cell total BEFORE calling readXlsxFile.
+      await assertAllXlsxSheetsBudget(data, budget);
       const { default: readXlsxFile } = await import("read-excel-file/universal-single-thread");
       const allSheets = await readXlsxFile(data);
       if (allSheets.length === 0) throw new Error("No worksheets in workbook");
       const cache = new Map<number, ParsedSheet>();
+      let cumulative = 0;
       allSheets.forEach((s, idx) => {
-        const truncated = s.data.length > MAX_SHEET_ROWS + 1;
-        const rawRows = truncated ? s.data.slice(0, MAX_SHEET_ROWS + 1) : s.data;
+        const colCount = s.data.reduce((max, row) => Math.max(max, row.length), 0);
+        cumulative = assertSheetSpanBudget(s.data.length, colCount, cumulative, budget);
         cache.set(idx, {
           name: s.sheet,
-          table: toTable(rawRows.map((row) => row.map(formatCellValue))),
-          truncated,
+          table: toTable(s.data.map((row) => row.map(formatCellValue))),
+          truncated: false,
         });
       });
       if (cancelled) return;
@@ -189,9 +206,9 @@ export function SpreadsheetPreview({
     return () => {
       cancelled = true;
     };
-  }, [data]);
+  }, [data, budget]);
 
-  // Lazily parse newly selected XLSX sheets on demand.
+  // Lazily parse newly selected sheets on demand (both `.xlsx` and `.xls`).
   useEffect(() => {
     if (status.kind !== "ready") return;
     const cached = sheetCacheRef.current.get(activeIndex);
@@ -200,15 +217,39 @@ export function SpreadsheetPreview({
       setSheetLoading(false);
       return;
     }
-    if (status.format !== "xlsx") return;
-    const sheetName = status.sheetNames[activeIndex];
-    if (!sheetName) return;
+
+    if (status.format === "xls") {
+      const handle = xlsHandleRef.current;
+      if (!handle) return;
+      try {
+        const raw = handle.readSheet(activeIndex);
+        const parsed: ParsedSheet = {
+          name: raw.name,
+          table: toTable(raw.rows),
+          truncated: raw.truncated,
+        };
+        sheetCacheRef.current.set(activeIndex, parsed);
+        setActiveSheet(parsed);
+        setSheetLoading(false);
+      } catch (error: unknown) {
+        if (error instanceof PreviewBudgetExceededError) {
+          setStatus({ kind: "too_large" });
+        } else {
+          setStatus({ kind: "error" });
+        }
+      }
+      return;
+    }
+
+    const descriptor = xlsxDescriptorsRef.current[activeIndex];
+    if (!descriptor) return;
 
     let cancelled = false;
     setSheetLoading(true);
-    parseSingleXlsxSheet(data, sheetName).then(
-      (parsed) => {
+    parseSingleXlsxSheet(data, descriptor, xlsxCumulativeCellsRef.current, budget).then(
+      ({ parsed, nextCumulativeCells }) => {
         if (cancelled) return;
+        xlsxCumulativeCellsRef.current = nextCumulativeCells;
         sheetCacheRef.current.set(activeIndex, parsed);
         setActiveSheet(parsed);
         setSheetLoading(false);
@@ -226,7 +267,7 @@ export function SpreadsheetPreview({
     return () => {
       cancelled = true;
     };
-  }, [activeIndex, data, status]);
+  }, [activeIndex, data, status, budget]);
 
   if (status.kind === "loading" || (status.kind === "ready" && !activeSheet && sheetLoading)) {
     return (
@@ -283,7 +324,7 @@ export function SpreadsheetPreview({
       headerSlot={sheetTabs}
       footerExtra={
         activeSheet.truncated
-          ? ` · ${t(($) => $.attachment.spreadsheet_truncated, { max: MAX_SHEET_ROWS })}`
+          ? ` · ${t(($) => $.attachment.spreadsheet_truncated, { max: budget.maxRows })}`
           : undefined
       }
       testId="spreadsheet-preview"

@@ -136,4 +136,88 @@ describe("parseUnifiedDiff", () => {
     expect(parsed.totalAdditions).toBe(1);
     expect(parsed.totalDeletions).toBe(1);
   });
+
+  it("does not split active hunks when deleting `-- ...` or adding `++ ...` lines", () => {
+    const patch = [
+      "diff --git a/notes.md b/notes.md",
+      "index 1111111..2222222 100644",
+      "--- a/notes.md",
+      "+++ b/notes.md",
+      "@@ -1 +1 @@",
+      "--- removed",
+      "+++ added",
+    ].join("\n");
+
+    const parsed = parseUnifiedDiff(patch);
+    expect(parsed.files).toHaveLength(1);
+    expect(parsed.totalAdditions).toBe(1);
+    expect(parsed.totalDeletions).toBe(1);
+    expect(parsed.files[0]?.displayPath).toBe("notes.md");
+    expect(parsed.files[0]?.lines.filter((l) => l.kind === "del")[0]?.content).toBe("-- removed");
+    expect(parsed.files[0]?.lines.filter((l) => l.kind === "add")[0]?.content).toBe("++ added");
+  });
+
+  it("parses all commits in a multi-commit git format-patch --stdout stream", () => {
+    const multiCommitPatch = [
+      "From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001",
+      "Subject: [PATCH 1/2] first commit",
+      "",
+      "---",
+      " a.ts | 2 +-",
+      " 1 file changed, 1 insertion(+), 1 deletion(-)",
+      "",
+      "diff --git a/a.ts b/a.ts",
+      "--- a/a.ts",
+      "+++ b/a.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "-- ",
+      "2.45.0",
+      "",
+      "From 2222222222222222222222222222222222222222 Mon Sep 17 00:00:00 2001",
+      "Subject: [PATCH 2/2] second commit adding parse-xls.ts",
+      "",
+      "---",
+      " packages/views/editor/utils/parse-xls.ts | 2 ++",
+      " 1 file changed, 2 insertions(+)",
+      "",
+      "diff --git a/packages/views/editor/utils/parse-xls.ts b/packages/views/editor/utils/parse-xls.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/packages/views/editor/utils/parse-xls.ts",
+      "@@ -0,0 +1,2 @@",
+      "+export const ok = true;",
+      "+export default ok;",
+      "-- ",
+      "2.45.0",
+    ].join("\n");
+
+    const parsed = parseUnifiedDiff(multiCommitPatch);
+    expect(parsed.files).toHaveLength(2);
+    expect(parsed.files[0]?.displayPath).toBe("a.ts");
+    expect(parsed.files[0]).toMatchObject({ additions: 1, deletions: 1 });
+    expect(parsed.files[1]?.displayPath).toBe("packages/views/editor/utils/parse-xls.ts");
+    expect(parsed.files[1]).toMatchObject({ status: "added", additions: 2, deletions: 0 });
+    expect(parsed.totalAdditions).toBe(3);
+    expect(parsed.totalDeletions).toBe(1);
+  });
+
+  it("preserves a deleted `- ` line inside a hunk instead of treating it as a format-patch trailer", () => {
+    const patch = [
+      "diff --git a/list.md b/list.md",
+      "--- a/list.md",
+      "+++ b/list.md",
+      "@@ -1,2 +1,2 @@",
+      "-- ",
+      "+- item",
+      " tail",
+    ].join("\n");
+
+    const parsed = parseUnifiedDiff(patch);
+    expect(parsed.files).toHaveLength(1);
+    expect(parsed.totalAdditions).toBe(1);
+    expect(parsed.totalDeletions).toBe(1);
+    expect(parsed.files[0]?.lines.filter((l) => l.kind === "del")[0]?.content).toBe("- ");
+  });
 });

@@ -25,8 +25,8 @@ var binaryPreviewCompoundSuffixes = []string{
 // binaryPreviewExactContentTypes are unambiguous Office MIME types that can be
 // matched regardless of filename extension.
 var binaryPreviewExactContentTypes = map[string]struct{}{
-	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":       {},
-	"application/vnd.ms-excel":                                                {},
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
+	"application/vnd.ms-excel": {},
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
 }
 
