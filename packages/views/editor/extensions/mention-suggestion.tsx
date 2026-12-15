@@ -344,7 +344,8 @@ function isDemotedCancelled(item: MentionItem, query: string): boolean {
  */
 function isPinnedAboveTruncation(item: MentionItem, query: string): boolean {
   if (item.group === "current" || item.group === "recent") return true;
-  if (!query) return false;
+  const q = query.trim().toLowerCase();
+  if (!q) return false;
   if (item.type === "issue") {
     return isIssueDirectHit(
       { identifier: item.label, title: item.description },
@@ -354,8 +355,13 @@ function isPinnedAboveTruncation(item: MentionItem, query: string): boolean {
   if (item.type === "project") {
     return isProjectDirectHit({ title: item.label }, query);
   }
-  if (item.type === "doc") {
-    return item.label.trim().toLowerCase() === query.trim().toLowerCase();
+  if (
+    item.type === "doc" ||
+    item.type === "member" ||
+    item.type === "agent" ||
+    item.type === "squad"
+  ) {
+    return item.label.trim().toLowerCase() === q;
   }
   return false;
 }
@@ -477,12 +483,12 @@ function truncateEmptyQueryMentionItems(
 }
 
 /**
- * Cuts a non-empty search list to MAX_ITEMS without letting any single category
- * crowd out runnable agents/squads, live projects, or docs. Cancelled projects
- * and unbound agents get no reservation: they never take a live row's slot.
- * The row the user has selected always stays, so a late result cannot pull it
- * out from under the highlight and make Enter insert a different row. Order is
- * preserved.
+ * Cuts a non-empty search list to MAX_ITEMS while preserving the active
+ * selection, curated context, and exact/direct hits first, then allocating
+ * per-group reservations round-robin from the remaining budget so no single
+ * category crowds out runnable agents/squads, members, live projects, or docs
+ * (MUL-11155). Cancelled projects and unbound agents get no reservation: they
+ * never take a live row's slot. Order is preserved.
  */
 function truncateMentionItems(
   items: MentionItem[],
@@ -490,20 +496,82 @@ function truncateMentionItems(
   selectedKey: string | null,
 ): MentionItem[] {
   if (items.length <= MAX_ITEMS) return items;
-  const kept = new Set([
-    ...items
-      .filter((item) => !item.group && isAiActor(item) && !item.disabledReason)
-      .slice(0, RESERVED_AGENT_SLOTS),
-    ...items
-      .filter((item) => !item.group && item.type === "member")
-      .slice(0, RESERVED_MEMBER_SLOTS),
-    ...items
-      .filter((item) => item.type === "project" && !isDemotedCancelled(item, query))
-      .slice(0, RESERVED_PROJECT_SLOTS),
-    ...items.filter((item) => item.type === "doc").slice(0, RESERVED_DOC_SLOTS),
-  ]);
+
+  const kept = new Set<MentionItem>();
+  const tryKeep = (item: MentionItem): boolean => {
+    if (kept.has(item) || kept.size >= MAX_ITEMS) return false;
+    kept.add(item);
+    return true;
+  };
+
+  // 1. Keep the user's active highlight so async results never shift Enter.
   const selected = items.find((item) => mentionItemKey(item) === selectedKey);
-  if (selected) kept.add(selected);
+  if (selected) tryKeep(selected);
+
+  // 2. Keep curated context (`current` / `recent`) and exact/direct hits
+  //    (member/agent/squad full name, doc title, issue identifier/number/title,
+  //    project title) before allocating per-group reservations.
+  for (const item of items) {
+    if (kept.size >= MAX_ITEMS) break;
+    if (isPinnedAboveTruncation(item, query)) tryKeep(item);
+  }
+
+  // 3. Allocate per-group reservations round-robin from the remaining budget
+  //    within MAX_ITEMS, counting already-kept items toward each group's cap.
+  const pools: Array<{
+    items: MentionItem[];
+    cap: number;
+    taken: number;
+    cursor: number;
+  }> = [
+    {
+      items: items.filter((item) => item.type === "project" && !isDemotedCancelled(item, query)),
+      cap: RESERVED_PROJECT_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+    {
+      items: items.filter((item) => item.type === "doc"),
+      cap: RESERVED_DOC_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+    {
+      items: items.filter((item) => !item.group && isAiActor(item) && !item.disabledReason),
+      cap: RESERVED_AGENT_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+    {
+      items: items.filter((item) => !item.group && item.type === "member"),
+      cap: RESERVED_MEMBER_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+  ];
+  for (const pool of pools) {
+    for (const item of pool.items) {
+      if (kept.has(item)) pool.taken++;
+    }
+  }
+
+  let progressed = true;
+  while (kept.size < MAX_ITEMS && progressed) {
+    progressed = false;
+    for (const pool of pools) {
+      if (kept.size >= MAX_ITEMS) break;
+      if (pool.taken >= pool.cap) continue;
+      while (pool.cursor < pool.items.length) {
+        const candidate = pool.items[pool.cursor++]!;
+        if (tryKeep(candidate)) {
+          pool.taken++;
+          progressed = true;
+          break;
+        }
+      }
+    }
+  }
+
   let remaining = Math.max(0, MAX_ITEMS - kept.size);
   return items.filter((item) => {
     if (kept.has(item)) return true;

@@ -2039,5 +2039,143 @@ describe("MentionList cancelled demotion", () => {
       const agentIds = items.filter((i) => i.type === "agent").map((i) => i.id);
       expect(agentIds).toEqual(["a-live", "a-offline"]);
     });
+
+    it("pins exact member and agent name matches above truncation when async projects arrive", async () => {
+      searchIssuesMock.mockResolvedValue({ issues: [], total: 0 });
+      searchProjectsMock.mockResolvedValue({
+        projects: Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          title: `Lineage ${n}`,
+          description: null,
+          icon: null,
+          status: "planned",
+        })),
+        total: 5,
+      });
+
+      const items: MentionItem[] = [
+        // 6 matching agents ahead of members, plus 4 earlier substring members before exact "Li".
+        ...["Link Bot", "Lia", "Lila", "Liam", "Lina", "Lio"].map((label, n) => ({
+          id: `a-${n}`,
+          label,
+          type: "agent" as const,
+        })),
+        ...["Alice", "Alicia", "Charlie", "Colin", "Li"].map((label, n) => ({
+          id: `m-${n}`,
+          label,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `List spec ${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="Li" command={command} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Lineage 0")).toBeInTheDocument();
+      });
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(screen.getByText("Li")).toBeInTheDocument();
+      expect(headings()[0]).toBe("Members");
+      expect(rowLabels()[0]).toBe("Li");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "m-4", label: "Li" }));
+    });
+
+    it("preserves context rows and direct issue number hits under MAX_ITEMS in chat context search", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [{ id: "i-1", identifier: "MUL-1", title: "Root task", status: "todo" }],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({
+        projects: Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          title: `Phase 1${n}`,
+          description: null,
+          icon: null,
+          status: "planned",
+        })),
+        total: 5,
+      });
+
+      const items: MentionItem[] = [
+        { id: "i-110", label: "MUL-110", description: "Current item", type: "issue", status: "in_progress", group: "current" },
+        { id: "i-111", label: "MUL-111", description: "Recent item", type: "issue", status: "todo", group: "recent" },
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Agent 1${n}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member 1${n}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Doc 1${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      render(
+        <I18nWrapper>
+          <MentionList items={items} query="1" command={vi.fn()} contextSearch />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Phase 10")).toBeInTheDocument();
+      });
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(screen.getByText("MUL-110")).toBeInTheDocument();
+      expect(screen.getByText("MUL-111")).toBeInTheDocument();
+      expect(screen.getByText("MUL-1")).toBeInTheDocument();
+    });
+
+    it("pins an exact agent name match even behind 4 earlier agents and full reservations", () => {
+      const items: MentionItem[] = [
+        ...["Alpha 0", "Alpha 1", "Alpha 2", "Alpha 3", "Al"].map((label, n) => ({
+          id: `a-${n}`,
+          label,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 6 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Alex ${n}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Alerts ${n}`,
+          type: "doc" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          label: `Alpha Project ${n}`,
+          type: "project" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="Al" command={vi.fn()} /></I18nWrapper>);
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(headings()[0]).toBe("Agents");
+      expect(rowLabels()[0]).toBe("Al");
+    });
   });
 });
