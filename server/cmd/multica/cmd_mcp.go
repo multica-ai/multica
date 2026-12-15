@@ -34,7 +34,7 @@ var mcpCmd = &cobra.Command{
 }
 
 func init() {
-	mcpCmd.Flags().String("workspace", "", "Pin MCP calls to a specific workspace slug or UUID")
+	mcpCmd.Flags().String("workspace", "", "Workspace slug or UUID (defaults to your configured workspace). A slug locks the connection to that workspace; a UUID only sets a default that a tool call can override within the token's scope")
 	mcpCmd.Flags().String("token", "", "Multica personal access token (mul_...); defaults to MULTICA_TOKEN or your logged-in profile")
 }
 

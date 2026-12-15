@@ -2219,6 +2219,43 @@ func (q *Queries) ListChannelChatSessionBindingsBySessions(ctx context.Context, 
 	return items, nil
 }
 
+const listChannelInboundDedupMessageIDs = `-- name: ListChannelInboundDedupMessageIDs :many
+SELECT message_id FROM channel_inbound_message_dedup
+WHERE installation_id = $1
+  AND message_id = ANY($2::text[])
+  AND (processed_at IS NOT NULL OR received_at >= now() - INTERVAL '60 seconds')
+`
+
+type ListChannelInboundDedupMessageIDsParams struct {
+	InstallationID pgtype.UUID `json:"installation_id"`
+	MessageIds     []string    `json:"message_ids"`
+}
+
+// Which of the given message ids already hold a dedup row: processed, or
+// claimed within the 60 seconds before ClaimChannelInboundDedup may reclaim
+// it. Telegram reads it before handing an album on, so a replayed album only
+// passes on the items not handed on before; a stale claim left by a crash
+// before its commit is not counted, so that item is handed on again.
+func (q *Queries) ListChannelInboundDedupMessageIDs(ctx context.Context, arg ListChannelInboundDedupMessageIDsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listChannelInboundDedupMessageIDs, arg.InstallationID, arg.MessageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var message_id string
+		if err := rows.Scan(&message_id); err != nil {
+			return nil, err
+		}
+		items = append(items, message_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelInstallationsByWorkspace = `-- name: ListChannelInstallationsByWorkspace :many
 SELECT id, workspace_id, agent_id, channel_type, config, status, ws_lease_token, ws_lease_expires_at, installer_user_id, installed_at, created_at, updated_at FROM channel_installation
 WHERE workspace_id = $1
@@ -2726,6 +2763,25 @@ func (q *Queries) ReclaimDeadChannelInstallationByAppID(ctx context.Context, arg
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const recordChannelInboundDedupProcessed = `-- name: RecordChannelInboundDedupProcessed :exec
+INSERT INTO channel_inbound_message_dedup (installation_id, message_id, processed_at)
+SELECT $1, unnest($2::text[]), now()
+ON CONFLICT (installation_id, message_id) DO NOTHING
+`
+
+type RecordChannelInboundDedupProcessedParams struct {
+	InstallationID pgtype.UUID `json:"installation_id"`
+	MessageIds     []string    `json:"message_ids"`
+}
+
+// Records message ids as processed without a claim: the items of a Telegram
+// album that reached the engine as part of one message. Existing rows are
+// left as they are.
+func (q *Queries) RecordChannelInboundDedupProcessed(ctx context.Context, arg RecordChannelInboundDedupProcessedParams) error {
+	_, err := q.db.Exec(ctx, recordChannelInboundDedupProcessed, arg.InstallationID, arg.MessageIds)
+	return err
 }
 
 const recordChannelInboundDrop = `-- name: RecordChannelInboundDrop :exec

@@ -143,7 +143,7 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	}
 
 	ran := recording.ran()
-	for _, name := range []string{"ListTasksByIssue", "ListAgentTasks", "ListAgentTaskUsage", "ListTaskSupplementMetadata", "ListAllChatSessionsByCreator"} {
+	for _, name := range []string{"ListTasksByIssue", "ListAgentTasks", "ListTaskUsageByIDs", "ListTaskSupplementMetadata", "ListAllChatSessionsByCreator"} {
 		if !slices.Contains(ran, name) {
 			t.Errorf("%s did not run on the replica; replica ran %v", name, ran)
 		}

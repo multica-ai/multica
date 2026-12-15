@@ -7,6 +7,8 @@ export {
 export type { ValidateCliCallbackOptions } from "./cli-callback";
 export { CliAuthorizeCard } from "./cli-authorize-card";
 export type { CliAuthorizeCardProps } from "./cli-authorize-card";
+export { CliRemoteAuthorizePage } from "./cli-remote-authorize-page";
+export type { CliRemoteAuthorizePageProps } from "./cli-remote-authorize-page";
 export {
   McpOAuthAuthorizePage,
   buildDenyRedirectUrl,

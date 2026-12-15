@@ -98,9 +98,15 @@ export function SourceBackfillModal() {
   // cleared, leaving the dialog forever closed.
   const [open, setOpen] = useState(false);
   const openedForUserRef = useRef<string | null>(null);
+  // Tracks the commit between calling `setOpen(true)` synchronously (under
+  // reduced motion) and the next render where `open` becomes true, so the
+  // `surveyPending` effect below still sees the survey as pending in that
+  // same commit even though `openedForUserRef` was already stamped.
+  const openingRef = useRef(false);
   useEffect(() => {
     if (!user) {
       openedForUserRef.current = null;
+      openingRef.current = false;
       setOpen(false);
       return;
     }
@@ -114,6 +120,7 @@ export function SourceBackfillModal() {
     // so open immediately.
     if (prefersReducedMotion()) {
       openedForUserRef.current = user.id;
+      openingRef.current = true;
       setOpen(true);
       return;
     }
@@ -126,12 +133,16 @@ export function SourceBackfillModal() {
   }, [user, shouldPrompt]);
 
   useEffect(() => {
-    if (open) useSessionPromptStore.getState().markPrompted();
+    if (open) {
+      openingRef.current = false;
+      useSessionPromptStore.getState().markPrompted();
+    }
   }, [open]);
 
   // Other prompts wait while the survey is open or about to be.
   useEffect(() => {
-    const aboutToOpen = shouldPrompt && openedForUserRef.current !== userId;
+    const aboutToOpen =
+      shouldPrompt && (openedForUserRef.current !== userId || openingRef.current);
     useSessionPromptStore.getState().setSurveyPending(open || deciding || aboutToOpen);
   }, [open, deciding, shouldPrompt, userId]);
   useEffect(() => () => useSessionPromptStore.getState().setSurveyPending(false), []);

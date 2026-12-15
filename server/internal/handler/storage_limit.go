@@ -39,7 +39,7 @@ func writeStorageLimitReached(w http.ResponseWriter, err error, withFigures bool
 	}
 	body := map[string]any{
 		"code":  storageLimitReachedCode,
-		"error": "This workspace has reached its attachment storage limit. Upgrade the plan or delete attachments you no longer need.",
+		"error": "This workspace has reached its attachment storage limit. Upgrade the plan or add seats to upload more.",
 	}
 	if withFigures {
 		body["used_bytes"] = reached.Used

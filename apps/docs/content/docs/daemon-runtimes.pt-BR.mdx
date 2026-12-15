@@ -36,7 +36,9 @@ O Multica Desktop inicia o daemon automaticamente; nenhum comando extra é neces
 </Tab>
 <Tab value="CLI">
 
-Na web, em um computador remoto ou em um ambiente sem interface gráfica, [instale a CLI do Multica](/cli) primeiro e depois execute:
+Após [instalar a CLI](/cli), execute `multica setup` para o Multica Cloud ou `multica setup self-host` para um servidor próprio. Os dois comandos fazem login e iniciam o daemon. Se o computador não tiver navegador, adicione `--remote`.
+
+Se você já fez login e o daemon está parado, inicie-o com o comando abaixo.
 
 ```bash
 multica daemon start
@@ -141,7 +143,7 @@ Assim que um agente possui uma configuração de MCP (mesmo que vazia), o Multic
 
 1. Servidores gerenciados pelo Multica ou atribuídos da biblioteca de MCP do espaço de trabalho na aba **MCP** do agente;
 2. O arquivo de configuração em nível de usuário da ferramenta;
-3. Somente Claude Code: servidores MCP incluídos em plugins habilitados do Claude Code. Os plugins vêm de `enabledPlugins` em `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`); o daemon lê o `.mcp.json` de cada plugin e quaisquer arquivos MCP declarados no manifesto dele.
+3. Somente Claude Code: servidores MCP incluídos em plugins habilitados do Claude Code. Os plugins vêm de `enabledPlugins` em `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`); dentro de cada plugin, o daemon segue a ordem do Claude Code: lê primeiro o `.mcp.json` do plugin e depois cada fonte declarada em `mcpServers` no manifesto (um arquivo MCP ou definições de servidor inline), e uma definição posterior de um mesmo nome substitui a anterior por inteiro. `${CLAUDE_PLUGIN_ROOT}` é substituído pela pasta de instalação do plugin; os demais caminhos relativos são mantidos como estão.
 
 | Ferramenta | Configuração em nível de usuário lida |
 |---|---|
@@ -187,7 +189,7 @@ A coluna `MODE` por execução marca execuções no local com `in place`. O JSON
 
 ### Diretórios de execução
 
-Cada execução recebe um diretório sob a raiz dos workspaces (padrão `~/multica_workspaces`) contendo o código clonado, saídas e logs; execuções posteriores no mesmo tópico de comentários (ou na linha de atribuição) o reutilizam, enquanto tópicos diferentes na mesma tarefa recebem seus próprios diretórios para poderem rodar em paralelo.
+Cada execução recebe um diretório sob a raiz dos workspaces (padrão `~/multica_workspaces`) contendo o código clonado, saídas e logs; execuções posteriores na mesma tarefa o reutilizam.
 
 A tabela cobre a limpeza completa de diretórios gerenciados pelo Multica. Execuções que trabalham diretamente no diretório local de um projeto mantêm seu diretório de registros separado, conforme descrito abaixo.
 
@@ -246,6 +248,10 @@ Um runtime local é **privado** por padrão: somente o proprietário do runtime 
 Somente o proprietário pode torná-lo **público**. Administradores do espaço de trabalho podem renomear ou excluir um runtime, mas compartilhá-lo é decisão exclusiva do proprietário. Depois de público, outros membros do espaço de trabalho podem selecionar esse runtime e direcionar as execuções de seus agentes para esse computador; as credenciais de login da ferramenta de código com IA subjacente não são compartilhadas.
 
 Na página de uma máquina, cada linha da sua lista **Runtimes** mostra a visibilidade atual. O proprietário pode alternar entre **Privado**, **Público** e **Membros específicos** diretamente pelo controle de visibilidade na linha ou na página de detalhes do runtime. Para compartilhar com pessoas selecionadas, escolha **Membros específicos…** na lista (ou **Membros** na página de detalhes), selecione um ou mais membros do espaço de trabalho e clique em **Salvar**. Esses membros podem selecionar o runtime e criar agentes nele. Apenas o proprietário pode alterar a lista, e estar nela não permite renomear, excluir nem administrar o runtime.
+
+<Callout type="info">
+**Multica Cloud**: compartilhar com **Membros específicos** exige o plano Business. Sem o Business, as listas existentes continuam funcionando e você pode remover membros ou tornar o runtime **Privado** ou **Público**, mas não pode adicionar membros. Veja [Planos e faturamento](/billing#business-features).
+</Callout>
 
 Na própria página **Runtimes**, abra o menu **⋯** de uma linha de máquina (ou clique com o botão direito na linha) para escolher **Abrir em nova aba** ou ir direto para a página de configurações de qualquer runtime daquela máquina em **Configurações do runtime**, sem precisar abrir a página da máquina antes (runtimes personalizados pendentes que ainda não têm página de configurações são omitidos; uma linha conectada do Qoder Cloud Agents oferece apenas **Abrir em nova aba**).
 

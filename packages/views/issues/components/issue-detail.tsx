@@ -97,7 +97,7 @@ import { AssigneePicker } from "./pickers/assignee-picker";
 import { LabelPicker } from "./pickers/label-picker";
 import { CustomPropertyValueEditor, CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
 import { Switch } from "@multica/ui/components/ui/switch";
-import { IssueActionsDropdown, useIssuePageMenu, useIssueActions, useArchivedInboxItemId, IssueActionsContextMenu, IssueContextMenuProvider } from "../actions";
+import { IssueActionsDropdown, IssueSnoozeBar, useIssuePageMenu, useIssueActions, useArchivedInboxItemId, IssueActionsContextMenu, IssueContextMenuProvider } from "../actions";
 import {
   captureSingleIssueUndoSnapshot,
   pushSingleIssueUndo,
@@ -2532,6 +2532,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     data: childIssues = [],
     isSuccess: childIssuesLoaded,
     isFetching: childIssuesFetching,
+    isStale: childIssuesOutdated,
   } = useQuery({
     ...childIssuesOptions(wsId, id),
     enabled: !!issue,
@@ -2541,8 +2542,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // re-fetched on every mount and isSuccess alone still describes the previous
   // visit. The unsubscribe control below picks a different server write from
   // this answer, so a defaulted or stale empty array must not count as "no
-  // sub-issues" (MUL-5714).
-  const childCountKnown = childIssuesLoaded && !childIssuesFetching;
+  // sub-issues" (MUL-5714). Nor may a list that a sub-issue created
+  // elsewhere marked stale while it waits for the coalesced refresh.
+  const childCountKnown = childIssuesLoaded && !childIssuesFetching && !childIssuesOutdated;
   // Parent's children — used to render the "x/y" progress next to the
   // "Sub-issue of …" breadcrumb under the title.
   const {
@@ -3922,9 +3924,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 )}
               </div>
             )}
-            {inboxBar && (
+            {inboxBar ? (
               <div className="flex min-w-0 items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
                 {inboxBar}
+              </div>
+            ) : (
+              <div className="flex min-w-0 items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
+                <IssueSnoozeBar issue={issue} />
               </div>
             )}
             {inbox && (

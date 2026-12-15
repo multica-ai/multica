@@ -23,6 +23,8 @@ import { CreateAgentDemo } from "@/components/demos/create-agent-demo";
 
 **配置 AI 代理。** 填寫名稱、描述、指令、skill、模型和訪問權限。不想從頭寫，可以點 **讓 AI 幫我寫**：當前草稿會交給 Agent Builder，它在對話裡追問關鍵資訊並補全配置。這個按鈕只在所選執行時線上、且不是雲端執行時時出現。對話期間，旁邊的配置草稿隨時可以直接修改。
 
+建立後，AI 代理會沿用預覽中的像素機器人頭像，改名也不會改變頭像。點選頭像即可上傳圖片或選擇表情符號。建立前移除手選頭像，就會恢復原本的機器人。
+
 </Step>
 <Step>
 
@@ -37,7 +39,7 @@ import { CreateAgentDemo } from "@/components/demos/create-agent-demo";
 
 建立 AI 代理只要求兩項：
 
-- **名稱**：在當前工作區中必須唯一。
+- **名稱**：在當前工作區的未歸檔 AI 代理中必須唯一，已歸檔的 AI 代理不佔用名稱。
 - **執行時**：選擇實際執行的環境。
 
 其他欄位可以先使用預設值，建立後再調整。新 AI 代理預設只有建立者可以執行。
@@ -102,7 +104,7 @@ Access 決定哪些成員可以執行這名 AI 代理（分配、@提及或對�
 |---|---|
 | **僅自己**（Only me） | 只有你可以執行。預設選項。 |
 | **整個工作區**（Entire workspace） | 角色為 `owner`、`admin` 或 `member` 的成員。 |
-| **指定成員**（Specific people） | 只有你和選中的成員可以執行。 |
+| **指定成員**（Specific people） | 只有你和選中的成員可以執行。在 Multica Cloud 上需要 Business 套餐，見[套餐與計費](/billing#business-features)。 |
 
 ![Access 設定：僅自己、整個工作區、指定成員三檔](/images/docs/agent-access-settings.webp)
 

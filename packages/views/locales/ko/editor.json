@@ -110,6 +110,8 @@
   },
   "mention": {
     "group_users": "멤버",
+    "group_agents": "에이전트",
+    "group_recent_mentions": "최근",
     "group_issues": "태스크",
     "group_projects": "프로젝트",
     "group_docs": "문서",

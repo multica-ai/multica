@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -83,12 +84,14 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"themes/{themeId}":               {why: "a theme store entry"},
 	"screenshots/{mode}":             {why: "a theme screenshot variant"},
 	"avatars/{sig}":                  {why: "a signed avatar URL"},
+	"v1/{robotPNG}":                  {why: "an index into a fixed set of public pixel robots"},
 	"plugin-surfaces/{token}":        {why: "a signed plugin surface URL"},
 	"runtimes/{runtimeId}":           {why: "a workspace runtime; its runs are listed, not fetched through it"},
 	"update/{updateId}":              {why: "a runtime update request"},
 	"models/{requestId}":             {why: "a runtime model-list request"},
 	"local-skills/{requestId}":       {why: "a runtime local-skill request"},
 	"import/{requestId}":             {why: "a runtime local-skill import request"},
+	"cli-tools/{tool}":               {why: "a fixed runtime-supported CLI tool name, not an object inside a project"},
 	"runtime-profiles/{profileId}":   {why: "a workspace runtime profile"},
 	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
@@ -162,6 +165,9 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
+		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	}},
 	"POST /api/issues/{id}/labels": {body: func(f *privateRouteFixture, _ string) string {
 		return fmt.Sprintf(`{"label_id":%q}`, f.shared.labelID)
 	}},

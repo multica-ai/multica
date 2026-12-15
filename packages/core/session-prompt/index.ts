@@ -16,10 +16,17 @@ interface SessionPromptStore {
   deckDealt: boolean;
   /** The source survey is open, or has yet to decide whether to open. */
   surveyPending: boolean;
+  /**
+   * Standalone dialogs that manage their own open state outside `useModalStore`
+   * (e.g. `AutoArchivePromptDialog`). Proactive dialogs yield while any entry
+   * is present so two dialogs never stack.
+   */
+  activeDialogs: readonly string[];
   corner: CornerCard | null;
   markPrompted: () => void;
   markDeckDealt: () => void;
   setSurveyPending: (pending: boolean) => void;
+  setDialogOpen: (id: string, open: boolean) => void;
   /** True when the corner is now `card`'s, false when another card holds it. */
   claimCorner: (card: CornerCard) => boolean;
   releaseCorner: (card: CornerCard) => void;
@@ -36,10 +43,21 @@ export const useSessionPromptStore = create<SessionPromptStore>((set, get) => ({
   prompted: false,
   deckDealt: false,
   surveyPending: false,
+  activeDialogs: [],
   corner: null,
   markPrompted: () => set({ prompted: true }),
   markDeckDealt: () => set({ deckDealt: true }),
   setSurveyPending: (pending) => set({ surveyPending: pending }),
+  setDialogOpen: (id, open) =>
+    set((state) => {
+      const present = state.activeDialogs.includes(id);
+      if (open === present) return state;
+      return {
+        activeDialogs: open
+          ? [...state.activeDialogs, id]
+          : state.activeDialogs.filter((entry) => entry !== id),
+      };
+    }),
   claimCorner: (card) => {
     const { corner } = get();
     if (corner !== null && corner !== card) return false;

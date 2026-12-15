@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	composiointeg "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -62,6 +63,11 @@ const (
 // malformed, tampered with, expired, or does not belong to the caller.
 var ErrLarkSessionInvalid = errors.New("connectedapps: invalid lark connect session")
 
+// errLarkAuthorizationChanged means the account was disconnected, reconnected,
+// or authorized again after a proxied request started. The request keeps to
+// the authorization it started with, so it is not retried on newer tokens.
+var errLarkAuthorizationChanged = errors.New("connectedapps: lark authorization changed during the request")
+
 // ErrLarkAppNotConfigured means the user has not completed Step 1 (PersonalAgent
 // registration or manual app credentials) before requesting OAuth device login.
 var ErrLarkAppNotConfigured = errors.New("connectedapps: lark app credentials not configured")
@@ -94,20 +100,334 @@ type LarkDomainPreset struct {
 
 // LarkDomainPresets is the ordered catalog of Feishu/Lark domains presented in
 // the connect and manage-scopes dialogs (9 recommended + 4 optional).
+//
+// Scopes are aligned with upstream larksuite/cli's published scopes.json
+// user_scopes so every built-in shortcut works out of the box, with two
+// intentional guardrails:
+//   - Previously read-only optional domains (approval, minutes, okr) stay
+//     read-only by default; callers can still request write scopes on demand.
+//   - High-risk or proxy-unsupported scopes are omitted from batch presets
+//     (e.g. im:message.send_as_user, mail:user_mailbox.rule:write, mail:event).
 var LarkDomainPresets = []LarkDomainPreset{
-	{Key: "docs", Recommended: true, Scopes: []string{"docx:document", "docx:document:readonly", "docs:doc:readonly"}},
-	{Key: "drive", Recommended: true, Scopes: []string{"drive:drive", "drive:drive:readonly", "drive:file:upload"}},
-	{Key: "calendar", Recommended: true, Scopes: []string{"calendar:calendar", "calendar:calendar:readonly"}},
-	{Key: "im", Recommended: true, Scopes: []string{"im:message", "im:message:readonly", "im:chat:readonly"}},
-	{Key: "base", Recommended: true, Scopes: []string{"bitable:app", "bitable:app:readonly"}},
-	{Key: "sheets", Recommended: true, Scopes: []string{"sheets:spreadsheet", "sheets:spreadsheet:readonly"}},
-	{Key: "task", Recommended: true, Scopes: []string{"task:task:read", "task:task:write"}},
-	{Key: "wiki", Recommended: true, Scopes: []string{"wiki:wiki", "wiki:wiki:readonly"}},
-	{Key: "contact", Recommended: true, Scopes: []string{"contact:user.base:readonly", "contact:contact.base:readonly"}},
-	{Key: "mail", Recommended: false, Scopes: []string{"mail:user_mailbox.message:readonly", "mail:user_mailbox.message:send"}},
-	{Key: "approval", Recommended: false, Scopes: []string{"approval:approval:readonly"}},
-	{Key: "minutes", Recommended: false, Scopes: []string{"minutes:minutes:readonly", "vc:meeting:readonly"}},
-	{Key: "okr", Recommended: false, Scopes: []string{"okr:okr:readonly"}},
+	{
+		Key:         "docs",
+		Recommended: true,
+		Scopes: []string{
+			"board:whiteboard:node:create",
+			"board:whiteboard:node:read",
+			"docs:document.media:download",
+			"docs:document.media:upload",
+			"docs:permission.member:auth",
+			"docx:document:create",
+			"docx:document:readonly",
+			"docx:document:write_only",
+			"search:docs:read",
+			"wiki:node:retrieve",
+		},
+	},
+	{
+		Key:         "drive",
+		Recommended: true,
+		Scopes: []string{
+			"base:app:update",
+			"docs:document.comment:create",
+			"docs:document.comment:delete",
+			"docs:document.comment:read",
+			"docs:document.comment:update",
+			"docs:document.comment:write_only",
+			"docs:document.content:read",
+			"docs:document.media:upload",
+			"docs:document:copy",
+			"docs:document:export",
+			"docs:document:import",
+			"docs:permission.member:apply",
+			"docs:permission.member:auth",
+			"docs:permission.member:create",
+			"docs:permission.member:delete",
+			"docs:permission.member:retrieve",
+			"docs:permission.member:transfer",
+			"docs:permission.setting:read",
+			"docs:permission.setting:write_only",
+			"docs:secure_label:readonly",
+			"docs:secure_label:write_only",
+			"docx:document:readonly",
+			"drive:drive.metadata:readonly",
+			"drive:file:download",
+			"drive:file:upload",
+			"drive:file:view_record:readonly",
+			"drive:quota_detail:read_one",
+			"search:docs:read",
+			"space:document:delete",
+			"space:document:move",
+			"space:document:retrieve",
+			"space:document:shortcut",
+			"space:folder:create",
+			"wiki:node:read",
+			"wiki:node:retrieve",
+		},
+	},
+	{
+		Key:         "calendar",
+		Recommended: true,
+		Scopes: []string{
+			"calendar:calendar.event:create",
+			"calendar:calendar.event:delete",
+			"calendar:calendar.event:join",
+			"calendar:calendar.event:read",
+			"calendar:calendar.event:reply",
+			"calendar:calendar.event:transfer",
+			"calendar:calendar.event:update",
+			"calendar:calendar.free_busy:read",
+			"calendar:calendar:create",
+			"calendar:calendar:delete",
+			"calendar:calendar:read",
+			"calendar:calendar:update",
+		},
+	},
+	{
+		Key:         "im",
+		Recommended: true,
+		Scopes: []string{
+			"im:chat.managers:write_only",
+			"im:chat.members:read",
+			"im:chat.members:write_only",
+			"im:chat.membership_application:read",
+			"im:chat.membership_application:write",
+			"im:chat.moderation:read",
+			"im:chat.nickname:read",
+			"im:chat.nickname:write",
+			"im:chat.user_setting:read",
+			"im:chat.user_setting:write",
+			"im:chat:create_by_user",
+			"im:chat:moderation:write_only",
+			"im:chat:read",
+			"im:chat:update",
+			"im:feed.flag:read",
+			"im:feed.flag:write",
+			"im:feed.shortcut:read",
+			"im:feed.shortcut:write",
+			"im:feed_group_v1:read",
+			"im:feed_group_v1:write",
+			"im:message",
+			"im:message.group_msg:get_as_user",
+			"im:message.p2p_msg:get_as_user",
+			"im:message.pins:read",
+			"im:message.pins:write_only",
+			"im:message.reactions:read",
+			"im:message.reactions:write_only",
+			"im:message:readonly",
+			"im:message:recall",
+			"im:message:update",
+			"im:resource",
+			"search:message",
+		},
+	},
+	{
+		Key:         "base",
+		Recommended: true,
+		Scopes: []string{
+			"base:app:copy",
+			"base:app:create",
+			"base:app:read",
+			"base:app:update",
+			"base:appmode:create",
+			"base:appmode:read",
+			"base:appmode_block:create",
+			"base:appmode_block:read",
+			"base:appmode_block:update",
+			"base:appmode_page:create",
+			"base:appmode_page:delete",
+			"base:appmode_page:read",
+			"base:appmode_page:update",
+			"base:block:create",
+			"base:block:delete",
+			"base:block:read",
+			"base:block:update",
+			"base:dashboard:create",
+			"base:dashboard:delete",
+			"base:dashboard:read",
+			"base:dashboard:update",
+			"base:field:create",
+			"base:field:delete",
+			"base:field:read",
+			"base:field:update",
+			"base:form:create",
+			"base:form:delete",
+			"base:form:read",
+			"base:form:update",
+			"base:history:read",
+			"base:record:create",
+			"base:record:delete",
+			"base:record:read",
+			"base:record:update",
+			"base:role:create",
+			"base:role:delete",
+			"base:role:read",
+			"base:role:update",
+			"base:table:create",
+			"base:table:delete",
+			"base:table:read",
+			"base:table:update",
+			"base:template:read",
+			"base:view:read",
+			"base:view:write_only",
+			"base:workflow:create",
+			"base:workflow:read",
+			"base:workflow:update",
+			"base:workspace:create",
+			"base:workspace:read",
+			"base:workspace:update",
+			"docs:document.media:download",
+			"docs:document.media:upload",
+			"search:docs:read",
+			"wiki:node:retrieve",
+		},
+	},
+	{
+		Key:         "sheets",
+		Recommended: true,
+		Scopes: []string{
+			"docs:document.media:upload",
+			"docs:document:export",
+			"docs:document:import",
+			"drive:drive.metadata:readonly",
+			"drive:file:upload",
+			"sheets:spreadsheet.meta:read",
+			"sheets:spreadsheet.meta:write_only",
+			"sheets:spreadsheet:create",
+			"sheets:spreadsheet:read",
+			"sheets:spreadsheet:write_only",
+		},
+	},
+	{
+		Key:         "task",
+		Recommended: true,
+		Scopes: []string{
+			"task:attachment:write",
+			"task:comment:read",
+			"task:comment:write",
+			"task:custom_field:read",
+			"task:custom_field:write",
+			"task:section:read",
+			"task:section:write",
+			"task:task:read",
+			"task:task:write",
+			"task:tasklist:read",
+			"task:tasklist:write",
+		},
+	},
+	{
+		Key:         "wiki",
+		Recommended: true,
+		Scopes: []string{
+			"space:document:move",
+			"wiki:member:create",
+			"wiki:member:retrieve",
+			"wiki:member:update",
+			"wiki:node:copy",
+			"wiki:node:create",
+			"wiki:node:move",
+			"wiki:node:read",
+			"wiki:node:retrieve",
+			"wiki:space:read",
+			"wiki:space:retrieve",
+			"wiki:space:write_only",
+		},
+	},
+	{
+		Key:         "contact",
+		Recommended: true,
+		Scopes: []string{
+			"contact:user.basic_profile:readonly",
+			"contact:user:search",
+			"profile:user_profile:read",
+			"search:bot",
+		},
+	},
+	{
+		Key:         "mail",
+		Recommended: false,
+		Scopes: []string{
+			"mail:user_mailbox.folder:read",
+			"mail:user_mailbox.folder:write",
+			"mail:user_mailbox.mail_contact:read",
+			"mail:user_mailbox.mail_contact:write",
+			"mail:user_mailbox.message.address:read",
+			"mail:user_mailbox.message.body:read",
+			"mail:user_mailbox.message.subject:read",
+			"mail:user_mailbox.message:modify",
+			"mail:user_mailbox.message:readonly",
+			"mail:user_mailbox.message:send",
+			"mail:user_mailbox.rule:read",
+			"mail:user_mailbox:readonly",
+		},
+	},
+	{
+		Key:         "approval",
+		Recommended: false,
+		Scopes: []string{
+			"approval:approval:read",
+			"approval:instance:read",
+			"approval:task:read",
+		},
+	},
+	{
+		Key:         "minutes",
+		Recommended: false,
+		Scopes: []string{
+			"minutes:minutes.artifacts:read",
+			"minutes:minutes.basic:read",
+			"minutes:minutes.media:export",
+			"minutes:minutes.search:read",
+			"minutes:minutes:readonly",
+			"vc:meeting.meetingevent:read",
+			"vc:meeting.realtime:read",
+			"vc:meeting.search:read",
+			"vc:note:read",
+			"vc:record:readonly",
+		},
+	},
+	{
+		Key:         "okr",
+		Recommended: false,
+		Scopes: []string{
+			"okr:okr.comment.readonly",
+			"okr:okr.content:readonly",
+			"okr:okr.period:readonly",
+			"okr:okr.progress:readonly",
+			"okr:okr.setting:read",
+		},
+	},
+}
+
+// larkLegacyDomainScopes maps each domain preset to the coarse scopes used by
+// earlier versions of LarkDomainPresets. These are never requested for new
+// authorizations, but DomainsFromScopes still recognizes them so existing
+// connections keep their selected domains when upgrading via "Manage domains".
+var larkLegacyDomainScopes = map[string][]string{
+	"docs":     {"docx:document", "docs:doc:readonly"},
+	"drive":    {"drive:drive", "drive:drive:readonly"},
+	"calendar": {"calendar:calendar", "calendar:calendar:readonly"},
+	"im":       {"im:chat:readonly"},
+	"base":     {"bitable:app", "bitable:app:readonly"},
+	"sheets":   {"sheets:spreadsheet", "sheets:spreadsheet:readonly"},
+	"wiki":     {"wiki:wiki", "wiki:wiki:readonly"},
+	"contact":  {"contact:user.base:readonly", "contact:contact.base:readonly"},
+	"approval": {"approval:approval:readonly"},
+	"minutes":  {"vc:meeting:readonly"},
+	"okr":      {"okr:okr:readonly"},
+}
+
+// larkLegacySharedDomainOwners maps scopes that were exclusive to one domain in
+// earlier LarkDomainPresets but are now also shared as helper scopes by another
+// preset (docx:document:readonly in docs+drive; drive:file:upload in
+// drive+sheets). When such a scope is present on an existing connection without
+// any preset containing it already matched via exclusive/legacy scopes, it
+// still resolves to its original owner domain so "Manage domains" does not fall
+// back to all 9 recommended domains.
+var larkLegacySharedDomainOwners = map[string]string{
+	"docx:document:readonly": "docs",
+	"drive:file:upload":      "drive",
 }
 
 // NormalizeLarkBrand normalizes a brand string to "feishu" or "lark".
@@ -182,8 +502,14 @@ func ResolveLarkScopes(domains, extraScopes []string, existingScopeStr string) s
 	return strings.Join(out, " ")
 }
 
-// DomainsFromScopes returns the domain preset keys that have at least one
-// scope granted in scopeStr, preserving catalog order.
+// DomainsFromScopes returns the domain preset keys represented by scopeStr,
+// preserving catalog order. A preset matches in pass 1 when scopeStr contains
+// at least one scope exclusive to that preset (so cross-domain helper scopes
+// such as wiki:node:retrieve or search:docs:read never falsely enable unrelated
+// domains) or one of its legacy coarse scopes from earlier releases. Pass 2
+// resolves any remaining legacy single-scope grants whose scope is now shared
+// (e.g. docx:document:readonly or drive:file:upload) to their original owner
+// domain whenever no preset containing that scope already matched in pass 1.
 func DomainsFromScopes(scopeStr string) []string {
 	granted := map[string]bool{}
 	for _, tok := range strings.Fields(scopeStr) {
@@ -192,16 +518,55 @@ func DomainsFromScopes(scopeStr string) []string {
 	if len(granted) == 0 {
 		return nil
 	}
-	var out []string
+	scopeDomains := map[string][]string{}
+	for _, preset := range LarkDomainPresets {
+		for _, sc := range preset.Scopes {
+			scopeDomains[sc] = append(scopeDomains[sc], preset.Key)
+		}
+	}
+	pass1 := map[string]bool{}
 	for _, preset := range LarkDomainPresets {
 		matched := false
 		for _, sc := range preset.Scopes {
-			if granted[sc] {
+			if len(scopeDomains[sc]) == 1 && granted[sc] {
 				matched = true
 				break
 			}
 		}
+		if !matched {
+			for _, sc := range larkLegacyDomainScopes[preset.Key] {
+				if granted[sc] {
+					matched = true
+					break
+				}
+			}
+		}
 		if matched {
+			pass1[preset.Key] = true
+		}
+	}
+	matched := make(map[string]bool, len(pass1))
+	for k := range pass1 {
+		matched[k] = true
+	}
+	for sc, owner := range larkLegacySharedDomainOwners {
+		if !granted[sc] {
+			continue
+		}
+		explained := false
+		for _, dom := range scopeDomains[sc] {
+			if pass1[dom] {
+				explained = true
+				break
+			}
+		}
+		if !explained {
+			matched[owner] = true
+		}
+	}
+	var out []string
+	for _, preset := range LarkDomainPresets {
+		if matched[preset.Key] {
 			out = append(out, preset.Key)
 		}
 	}
@@ -219,12 +584,12 @@ type LarkRegistrationBegin struct {
 
 // LarkRegistrationPoll is one poll response from PersonalAgent registration.
 type LarkRegistrationPoll struct {
-	ClientID    string
+	ClientID     string
 	ClientSecret string
-	OpenID      string
-	TenantBrand string
-	Error       string
-	ErrorDesc   string
+	OpenID       string
+	TenantBrand  string
+	Error        string
+	ErrorDesc    string
 }
 
 // LarkDeviceAuthBegin is the upstream OAuth device authorization response.
@@ -620,7 +985,10 @@ type larkConnectSession struct {
 	AppID      string `json:"aid,omitempty"`
 	ConnID     string `json:"cid,omitempty"`
 	Scopes     string `json:"sc,omitempty"`
-	Exp        int64  `json:"e"`
+	// AuthVersion is the connection's auth_version when an "auth" session
+	// began; the session may only activate that version (MUL-11143).
+	AuthVersion int64 `json:"av,omitempty"`
+	Exp         int64 `json:"e"`
 }
 
 func (s *Service) sealLarkSession(st larkConnectSession) (string, error) {
@@ -695,9 +1063,9 @@ type LarkAuthBeginResult struct {
 
 // LarkAuthPollResult is returned while polling Step 2b Device Flow user login.
 type LarkAuthPollResult struct {
-	Status     string               `json:"status"` // "pending" | "connected" | "expired" | "denied" | "error"
-	Interval   int                  `json:"interval,omitempty"`
-	Message    string               `json:"message,omitempty"`
+	Status     string                `json:"status"` // "pending" | "connected" | "expired" | "denied" | "error"
+	Interval   int                   `json:"interval,omitempty"`
+	Message    string                `json:"message,omitempty"`
 	Connection *db.LarkAppConnection `json:"-"`
 }
 
@@ -882,18 +1250,19 @@ func (s *Service) BeginLarkAuth(ctx context.Context, scope string, workspaceID, 
 		ttl = larkSessionTTL
 	}
 	token, err := s.sealLarkSession(larkConnectSession{
-		Kind:       "auth",
-		DeviceCode: resp.DeviceCode,
-		Brand:      conn.Brand,
-		PollBrand:  conn.Brand,
-		Scope:      scope,
-		Owner:      util.UUIDToString(ownerID),
-		Actor:      util.UUIDToString(actorID),
-		Workspace:  util.UUIDToString(workspaceID),
-		AppID:      conn.AppID,
-		ConnID:     util.UUIDToString(conn.ID),
-		Scopes:     scopeStr,
-		Exp:        s.now().Add(ttl).Unix(),
+		Kind:        "auth",
+		DeviceCode:  resp.DeviceCode,
+		Brand:       conn.Brand,
+		PollBrand:   conn.Brand,
+		Scope:       scope,
+		Owner:       util.UUIDToString(ownerID),
+		Actor:       util.UUIDToString(actorID),
+		Workspace:   util.UUIDToString(workspaceID),
+		AppID:       conn.AppID,
+		ConnID:      util.UUIDToString(conn.ID),
+		Scopes:      scopeStr,
+		AuthVersion: conn.AuthVersion,
+		Exp:         s.now().Add(ttl).Unix(),
 	})
 	if err != nil {
 		return LarkAuthBeginResult{}, err
@@ -911,8 +1280,20 @@ func (s *Service) BeginLarkAuth(ctx context.Context, scope string, workspaceID, 
 	}, nil
 }
 
+// larkAuthSessionCurrent reports whether an "auth" session still belongs to
+// conn: same app and brand, same auth_version, and not disconnected since.
+func larkAuthSessionCurrent(st larkConnectSession, conn db.LarkAppConnection) bool {
+	return conn.Status != "revoked" &&
+		conn.AuthVersion == st.AuthVersion &&
+		conn.AppID == st.AppID &&
+		conn.Brand == st.Brand
+}
+
 // PollLarkAuth advances Step 2b by one poll. On completion it seals UAT and
 // refresh_token, activates the connection, and resumes any waiting agent runs.
+// A session begun before a disconnect or an app switch reports "expired" and
+// writes nothing: activation requires the connection version the session
+// started from (MUL-11143).
 func (s *Service) PollLarkAuth(ctx context.Context, scope string, workspaceID, ownerID, actorID pgtype.UUID, sessionToken string) (LarkAuthPollResult, error) {
 	st, err := s.openLarkSession(sessionToken, "auth", scope, workspaceID, ownerID)
 	if err != nil {
@@ -925,7 +1306,15 @@ func (s *Service) PollLarkAuth(ctx context.Context, scope string, workspaceID, o
 	conn, err := s.q.GetLarkAppConnectionForOwner(ctx, db.GetLarkAppConnectionForOwnerParams{
 		ID: connID, Scope: scope, OwnerID: ownerID,
 	})
-	if err != nil || len(conn.AppSecret) == 0 {
+	if err != nil {
+		return LarkAuthPollResult{}, ErrLarkAppNotConfigured
+	}
+	// Session version first: a disconnect clears the app secret, and a
+	// session begun before it reports expired rather than a missing app.
+	if !larkAuthSessionCurrent(st, conn) {
+		return LarkAuthPollResult{Status: "expired"}, nil
+	}
+	if len(conn.AppSecret) == 0 {
 		return LarkAuthPollResult{}, ErrLarkAppNotConfigured
 	}
 	secretBytes, err := s.lark.box.Open(conn.AppSecret)
@@ -952,6 +1341,10 @@ func (s *Service) PollLarkAuth(ctx context.Context, scope string, workspaceID, o
 		if ui, err := s.lark.upstream.GetUserInfo(ctx, conn.Brand, tok.AccessToken); err == nil {
 			name, openID = ui.Name, ui.OpenID
 		}
+		// The upstream calls above can take seconds, and the account may be
+		// disconnected or switched to another app meanwhile. The update
+		// matches only the version this session started from; otherwise the
+		// tokens are dropped and the session reports expired.
 		updated, err := s.q.ActivateLarkAppConnection(ctx, db.ActivateLarkAppConnectionParams{
 			ID:               conn.ID,
 			AccessToken:      accessSealed,
@@ -961,7 +1354,15 @@ func (s *Service) PollLarkAuth(ctx context.Context, scope string, workspaceID, o
 			GrantedScopes:    granted,
 			AccountName:      name,
 			OpenID:           openID,
+			AuthVersion:      st.AuthVersion,
+			AppID:            st.AppID,
+			Brand:            st.Brand,
 		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			slog.InfoContext(ctx, "connectedapps: dropped lark authorization for a disconnected or replaced app",
+				"connection_id", util.UUIDToString(conn.ID))
+			return LarkAuthPollResult{Status: "expired"}, nil
+		}
 		if err != nil {
 			return LarkAuthPollResult{}, fmt.Errorf("connectedapps: activate lark connection: %w", err)
 		}
@@ -1034,20 +1435,28 @@ func (s *Service) larkTokenFresh(row db.LarkAppConnection) bool {
 	return len(row.AccessToken) > 0 && (!row.ExpiresAt.Valid || row.ExpiresAt.Time.After(s.now().Add(larkRefreshSkew)))
 }
 
-func (s *Service) larkAccessToken(ctx context.Context, id pgtype.UUID, stale string) (string, db.LarkAppConnection, error) {
+// larkAccessToken returns a usable access token of authorization version
+// authVersion and the connection row that holds it (its AccessToken is that
+// token, sealed), refreshing when the stored token is stale or was just
+// rejected upstream. A connection now on another version returns
+// errLarkAuthorizationChanged.
+func (s *Service) larkAccessToken(ctx context.Context, id pgtype.UUID, authVersion int64, stale string) (string, db.LarkAppConnection, error) {
 	row, err := s.q.GetLarkAppConnection(ctx, id)
 	if err != nil || row.Status != "active" {
 		return "", row, ErrAccountMissing
+	}
+	if row.AuthVersion != authVersion {
+		return "", row, errLarkAuthorizationChanged
 	}
 	if stale == "" && s.larkTokenFresh(row) {
 		if plain, err := s.lark.box.Open(row.AccessToken); err == nil && len(plain) > 0 {
 			return string(plain), row, nil
 		}
 	}
-	return s.refreshLarkToken(ctx, id, stale)
+	return s.refreshLarkToken(ctx, id, authVersion, stale)
 }
 
-func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, stale string) (string, db.LarkAppConnection, error) {
+func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, authVersion int64, stale string) (string, db.LarkAppConnection, error) {
 	tx, err := s.lark.db.Begin(ctx)
 	if err != nil {
 		return "", db.LarkAppConnection{}, err
@@ -1057,6 +1466,9 @@ func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, stale st
 	row, err := qtx.LockLarkAppConnection(ctx, id)
 	if err != nil || row.Status != "active" {
 		return "", row, ErrAccountMissing
+	}
+	if row.AuthVersion != authVersion {
+		return "", row, errLarkAuthorizationChanged
 	}
 	if current, err := s.lark.box.Open(row.AccessToken); err == nil && len(current) > 0 && string(current) != stale && s.larkTokenFresh(row) {
 		return string(current), row, tx.Commit(ctx)
@@ -1120,6 +1532,7 @@ func (s *Service) refreshLarkToken(ctx context.Context, id pgtype.UUID, stale st
 	if err := tx.Commit(saveCtx); err != nil {
 		return "", row, err
 	}
+	row.AccessToken, row.RefreshToken = sealedAccess, nextRefresh
 	return tok.AccessToken, row, nil
 }
 
@@ -1150,6 +1563,8 @@ func larkRefreshTerminalReason(tok LarkTokenResponse) (string, bool) {
 // auth sidecar. It authenticates the task-scoped run token, enforces SSRF
 // allowlists, action classification, workspace/account rules, rate limits,
 // single-flight UAT refresh, missing-scope detection, and app_tool_call audit.
+// It forwards OpenAPI calls only: MCP calls are refused because their action
+// cannot be classified from the method and path (see IsLarkMCPRequest).
 func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 	if s.lark == nil {
 		http.Error(w, "lark cli app is not configured", http.StatusServiceUnavailable)
@@ -1188,11 +1603,16 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 	if identity == "" {
 		identity = "user"
 	}
+	if IsLarkMCPRequest(rawTarget, rawPath, authHeader) {
+		writeLarkProxyError(w, http.StatusForbidden, "mcp_not_supported",
+			"Feishu / Lark MCP tools are not available through Multica, because their actions cannot be checked against this account's rules. Use lark-cli OpenAPI commands instead. Do not work around this.")
+		return
+	}
 	if identity != "user" {
 		writeLarkProxyError(w, http.StatusForbidden, "identity_not_allowed", "only user identity is permitted for Feishu / Lark personal accounts")
 		return
 	}
-	if authHeader != "Authorization" && authHeader != "X-Lark-MCP-UAT" {
+	if authHeader != "Authorization" {
 		writeLarkProxyError(w, http.StatusBadRequest, "invalid_auth_header", "unsupported auth header")
 		return
 	}
@@ -1212,7 +1632,8 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	toolSlug, class := ClassifyLarkProxyRequest(rawMethod, rawPath)
+	toolSlug, classes := classifyLarkProxyRequestClasses(rawMethod, rawPath, body)
+	class := classes[0]
 	call := toolCall{
 		workspaceID: rn.workspaceID, taskID: rn.task.ID, agentID: rn.agent.ID,
 		issueID: rn.task.IssueID, chatSessionID: rn.task.ChatSessionID, triggeredBy: rn.triggeredBy,
@@ -1233,11 +1654,20 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	policy, _, err := s.policyFor(r.Context(), rn, agentApp, class)
-	if err != nil {
-		writeLarkProxyError(w, http.StatusPreconditionFailed, "account_not_connected",
-			"Feishu / Lark account is not connected. Call apps_request_connection on multica_apps with app=\"feishu\" and end your turn.")
-		return
+	policy := PolicyAllow
+	for _, c := range classes {
+		p, _, err := s.policyFor(r.Context(), rn, agentApp, c)
+		if err != nil {
+			writeLarkProxyError(w, http.StatusPreconditionFailed, "account_not_connected",
+				"Feishu / Lark account is not connected. Call apps_request_connection on multica_apps with app=\"feishu\" and end your turn.")
+			return
+		}
+		if p != PolicyAllow {
+			policy = p
+			class = c
+			call.class = c
+			break
+		}
 	}
 	if refusal := s.refuseCall(r.Context(), rn, agentApp, &call, policy); refusal != nil {
 		status := http.StatusForbidden
@@ -1258,7 +1688,7 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 
 	// Build safe upstream headers (strip Multica/sidecar/hop-by-hop headers).
 	forwardHeaders := http.Header{}
-	for _, h := range []string{"Content-Type", "Accept", "Accept-Language", "User-Agent", "Mcp-Session-Id", "X-Lark-User-Agent"} {
+	for _, h := range []string{"Content-Type", "Accept", "Accept-Language", "User-Agent", "X-Lark-User-Agent"} {
 		if v := r.Header.Get(h); v != "" {
 			forwardHeaders.Set(h, v)
 		}
@@ -1266,13 +1696,9 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 
 	targetURL := targetBase + rawPath
 	var upstreamResp LarkProxyResponse
-	err = s.withLarkToken(r.Context(), acct, func(uat string) (LarkProxyResponse, error) {
+	tokenRejected, err := s.withLarkToken(r.Context(), acct, conn.AuthVersion, func(uat string) (LarkProxyResponse, error) {
 		hdr := forwardHeaders.Clone()
-		if authHeader == "Authorization" {
-			hdr.Set("Authorization", "Bearer "+uat)
-		} else {
-			hdr.Set(authHeader, uat)
-		}
+		hdr.Set("Authorization", "Bearer "+uat)
 		return s.lark.upstream.ForwardProxy(r.Context(), rawMethod, targetURL, hdr, body)
 	}, &upstreamResp)
 	s.touch(r.Context(), rn.workspaceID, acct)
@@ -1282,6 +1708,13 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		s.recordCall(r.Context(), call)
 		writeLarkProxyError(w, http.StatusUnauthorized, "sign_in_expired",
 			"Feishu / Lark sign-in expired. Call apps_request_connection on multica_apps with app=\"feishu\" and end your turn.")
+		return
+	}
+	if errors.Is(err, errLarkAuthorizationChanged) {
+		call.outcome, call.err = "error", "authorization changed during the call"
+		s.recordCall(r.Context(), call)
+		writeLarkProxyError(w, http.StatusConflict, "authorization_changed",
+			"The Feishu / Lark account was reconnected or authorized again while this call was in flight, so the call was not retried with the new authorization. Check whether it still needs to run before running it again.")
 		return
 	}
 	if err != nil {
@@ -1301,13 +1734,16 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		} else {
 			call.err = fmt.Sprintf("missing Feishu / Lark scope (%d)", code)
 		}
+	} else if tokenRejected {
+		call.outcome = "error"
+		call.err = "upstream rejected the access token"
 	} else if upstreamResp.StatusCode >= 400 {
 		call.outcome = "error"
 		call.err = fmt.Sprintf("upstream HTTP %d", upstreamResp.StatusCode)
 	}
 	s.recordCall(r.Context(), call)
 
-	for _, h := range []string{"Content-Type", "Content-Disposition", "X-Tt-Logid", "Mcp-Session-Id"} {
+	for _, h := range []string{"Content-Type", "Content-Disposition", "X-Tt-Logid"} {
 		if v := upstreamResp.Headers.Get(h); v != "" {
 			w.Header().Set(h, v)
 		}
@@ -1316,35 +1752,50 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(upstreamResp.Body)
 }
 
-func (s *Service) withLarkToken(ctx context.Context, acct account, fn func(token string) (LarkProxyResponse, error), out *LarkProxyResponse) error {
-	tok, _, err := s.larkAccessToken(ctx, acct.connectionID, "")
+// withLarkToken runs fn with an access token of authorization version
+// authVersion, refreshing and retrying once if upstream rejects the token.
+// It never switches to another version's tokens mid-request. tokenRejected
+// reports that the response stored in out still carries a token error, so
+// callers need not parse the body again.
+func (s *Service) withLarkToken(ctx context.Context, acct account, authVersion int64, fn func(token string) (LarkProxyResponse, error), out *LarkProxyResponse) (tokenRejected bool, err error) {
+	tok, _, err := s.larkAccessToken(ctx, acct.connectionID, authVersion, "")
 	if err != nil {
-		return err
+		return false, err
 	}
 	resp, err := fn(tok)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !IsLarkTokenExpiredError(resp.StatusCode, resp.Body) {
 		*out = resp
-		return nil
+		return false, nil
 	}
-	tok, _, err = s.larkAccessToken(ctx, acct.connectionID, tok)
+	tok, row, err := s.larkAccessToken(ctx, acct.connectionID, authVersion, tok)
 	if err != nil {
-		return err
+		return false, err
 	}
 	resp, err = fn(tok)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if IsLarkTokenExpiredError(resp.StatusCode, resp.Body) {
-		if setErr := s.q.SetLarkAppConnectionStatus(ctx, db.SetLarkAppConnectionStatusParams{ID: acct.connectionID, Status: "expired"}); setErr != nil {
-			return setErr
+	tokenRejected = IsLarkTokenExpiredError(resp.StatusCode, resp.Body)
+	if tokenRejected {
+		// Expire only the authorization this request used. If the account
+		// was disconnected and reconnected, or authorized again, during the
+		// retry, the newer tokens stay and this one response carries the
+		// upstream error back to the caller.
+		n, err := s.q.ExpireLarkAppConnection(ctx, db.ExpireLarkAppConnectionParams{
+			ID: row.ID, AuthVersion: row.AuthVersion, AccessToken: row.AccessToken,
+		})
+		if err != nil {
+			return false, err
 		}
-		return ErrAccountMissing
+		if n > 0 {
+			return false, ErrAccountMissing
+		}
 	}
 	*out = resp
-	return nil
+	return tokenRejected, nil
 }
 
 func writeLarkProxyError(w http.ResponseWriter, status int, subtype, message string) {

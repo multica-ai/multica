@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -59,6 +60,32 @@ func withIssueNotifyLock(ctx context.Context, pool *pgxpool.Pool, queries *db.Qu
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// issueHasActiveWork runs IssueHasActiveWork in its own transaction with a
+// forced generic plan (MUL-11205). Planning this statement costs far more than
+// executing it: it references agent_task_queue and issue several times, and
+// the planner checks each of their many partial indexes. Under the default
+// plan_cache_mode = auto, PostgreSQL plans it again on every call for as long
+// as the generic plan's estimated cost stays above the custom plans', which
+// depends on the data distribution. The generic plan uses the same issue_id
+// and primary-key index scans, so forcing it lets each pooled connection plan
+// the prepared statement once and reuse that plan. SET LOCAL ends with the
+// transaction and does not leak to other queries on the connection.
+func issueHasActiveWork(ctx context.Context, starter dbreader.TxStarter, params db.IssueHasActiveWorkParams) (bool, error) {
+	tx, err := starter.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_generic_plan"); err != nil {
+		return false, err
+	}
+	active, err := db.New(tx).IssueHasActiveWork(ctx, params)
+	if err != nil {
+		return false, err
+	}
+	return active, tx.Commit(ctx)
 }
 
 func recordPendingAgentComment(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, workspaceID, issueID, commentID string) {
@@ -143,7 +170,7 @@ func settleCompletedTask(ctx context.Context, pool *pgxpool.Pool, queries *db.Qu
 
 	// Primary, not the replica: the handoff task or wakeup a finishing agent
 	// created just before it exited must count as active work here.
-	active, err := queries.IssueHasActiveWork(ctx, db.IssueHasActiveWorkParams{
+	active, err := issueHasActiveWork(ctx, pool, db.IssueHasActiveWorkParams{
 		IssueID:       issueUUID,
 		ExcludeTaskID: taskUUID,
 	})

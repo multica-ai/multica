@@ -52,7 +52,19 @@ func runningUnderOwnSystemdUnit(profile string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.Contains(string(data), systemdUnitName(profile))
+	unit := systemdUnitName(profile)
+	for _, line := range strings.Split(string(data), "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 || (parts[1] != "" && parts[1] != "name=systemd") {
+			continue
+		}
+		for _, component := range strings.Split(parts[2], "/") {
+			if component == unit {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // systemdAvailable reports whether registration should target a systemd user
