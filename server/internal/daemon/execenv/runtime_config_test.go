@@ -681,6 +681,13 @@ func TestOutputForbidsMidRunProgressComments(t *testing.T) {
 	wantPhrases := []string{
 		"Post only your final result, before this turn exits",
 		"one reply per thread when the per-turn message lists several threads",
+		// MUL-11229: fixing a wrong mention link without editing a shared
+		// comment needs one narrow follow-up. A blocked target is not a wrong
+		// link: re-mentioning it retries nothing and, when every mention is
+		// blocked, wakes the squad leader fallback again.
+		"if a mention link in your comment was wrong",
+		"post one follow-up in the same thread with only the corrected mention",
+		"a blocked target is reported with its `reason_code`, never mentioned again",
 		"Do NOT post progress updates",
 	}
 	issueCtxs := map[string]TaskContextForEnv{
@@ -2174,6 +2181,8 @@ func TestMultiThreadReplyInstructionsFanOut(t *testing.T) {
 		"3 DISTINCT threads",
 		"Post ONE reply per thread",
 		"OVERRIDES",
+		// The one-per-thread cap keeps the corrected-mention exception (MUL-11229).
+		"except the one corrected-mention follow-up `## Output` allows",
 		"--parent c1", "--parent c2", "--parent c3",
 		"OLDEST thread first",
 		// MUL-5825: the posting mechanism is a pointer at the brief's

@@ -5499,7 +5499,9 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 			// guard above and pin the decision and delivery checks instead.
 			"who needs to act next",
 			"thread reply alone does not restart the delegating agent",
-			"squad rule or wakeup",
+			// A workflow handoff or assignment already starts the next
+			// agent; a mention on top queues a second run (MUL-11229).
+			"no workflow handoff, assignment, squad rule, or wakeup already covers the next step",
 			"use the mention link",
 			"Check the dispatch result for intended handoffs",
 			"result itself finishes the work",
