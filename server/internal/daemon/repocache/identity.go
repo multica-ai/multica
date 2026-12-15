@@ -271,13 +271,31 @@ func enableWorktreeConfigContext(ctx context.Context, barePath string) error {
 	configPath := filepath.Join(barePath, "config")
 	// Once migrated, identity setup only needs private worktree files. Do not
 	// compete with agent-side git config writers for the common config lock.
-	if enabled, err := worktreeConfigEnabledContext(ctx, configPath); err != nil || enabled {
+	enabled, err := worktreeConfigEnabledContext(ctx, configPath)
+	if err != nil {
 		return err
 	}
+	if enabled {
+		needsMigration, err := worktreeConfigNeedsMigrationContext(ctx, configPath)
+		if err != nil {
+			return err
+		}
+		if !needsMigration {
+			return nil
+		}
+	}
 	return editGitConfigFile(configPath, func(contents []byte, lockPath string) ([]byte, error) {
-		// Another writer may have enabled it before we acquired the lock.
-		if enabled, err := worktreeConfigEnabledContext(ctx, lockPath); err != nil || enabled {
-			return contents, err
+		// Another writer may have enabled or repaired it before we acquired the lock.
+		enabled, err := worktreeConfigEnabledContext(ctx, lockPath)
+		if err != nil {
+			return nil, err
+		}
+		needsMigration, err := worktreeConfigNeedsMigrationContext(ctx, lockPath)
+		if err != nil {
+			return nil, err
+		}
+		if enabled && !needsMigration {
+			return contents, nil
 		}
 		for _, key := range []string{"core.bare", "core.worktree"} {
 			out, err := runGitOutputContext(ctx, "config", "--file", lockPath, "--get", key)
@@ -296,8 +314,10 @@ func enableWorktreeConfigContext(ctx context.Context, barePath string) error {
 				return nil, err
 			}
 		}
-		if err := runGitContext(ctx, "config", "--file", lockPath, "extensions.worktreeConfig", "true"); err != nil {
-			return nil, err
+		if !enabled {
+			if err := runGitContext(ctx, "config", "--file", lockPath, "extensions.worktreeConfig", "true"); err != nil {
+				return nil, err
+			}
 		}
 		return os.ReadFile(lockPath)
 	})
@@ -310,6 +330,18 @@ func worktreeConfigEnabledContext(ctx context.Context, path string) (bool, error
 		return false, nil
 	}
 	return strings.TrimSpace(string(out)) == "true", err
+}
+
+func worktreeConfigNeedsMigrationContext(ctx context.Context, path string) (bool, error) {
+	_, err := runGitOutputContext(ctx, "config", "--file", path, "--get-regexp", `^core\.(bare|worktree)$`)
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Follow Git's lockfile protocol and atomically publish a complete config.

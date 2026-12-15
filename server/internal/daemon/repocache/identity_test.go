@@ -155,6 +155,78 @@ func TestCheckoutIdentityMigratesExistingWorktree(t *testing.T) {
 	}
 }
 
+func assertWorktreeConfigKeyMoved(t *testing.T, barePath, key, want string) {
+	t.Helper()
+	common := filepath.Join(barePath, "config")
+	out, err := runGitCombinedOutput("config", "--file", common, "--get", key)
+	if err == nil {
+		t.Fatalf("common config still contains %s = %s", key, strings.TrimSpace(string(out)))
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("read common config %s: %v", key, err)
+	}
+	got := gitIdentityCommand(t, "config", "--file", filepath.Join(barePath, "config.worktree"), "--get", key)
+	if got != want {
+		t.Fatalf("worktree config %s = %q, want %q", key, got, want)
+	}
+}
+
+func TestCheckoutIdentityRepairsExternallyEnabledWorktreeConfig(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+	bare := f.cache.Lookup("ws-1", f.source)
+	path := filepath.Join(f.workDir, repoNameFromURL(f.source))
+	legacyWorktree := t.TempDir()
+	gitIdentityCommand(t, "-C", bare, "worktree", "add", "-b", "external", path, "HEAD")
+	gitIdentityCommand(t, "-C", bare, "config", "extensions.worktreeConfig", "true")
+	gitIdentityCommand(t, "-C", bare, "config", "--local", "core.worktree", legacyWorktree)
+	if out, err := runGitCombinedOutput("-C", path, "status"); err == nil {
+		t.Fatalf("precondition: linked worktree should be broken after external enable: %s", out)
+	}
+	result := f.checkout(t, firstTaskID, false)
+	if out, err := runGitCombinedOutput("-C", result.Path, "status"); err != nil {
+		t.Fatalf("linked worktree still broken after daemon checkout: %s: %v", out, err)
+	}
+	assertWorktreeConfigKeyMoved(t, bare, "core.bare", "true")
+	assertWorktreeConfigKeyMoved(t, bare, "core.worktree", legacyWorktree)
+}
+
+func TestCheckoutIdentityRepairsReintroducedCoreBare(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+	first := f.checkout(t, firstTaskID, false)
+	bare := f.cache.Lookup("ws-1", f.source)
+	assertWorktreeConfigKeyMoved(t, bare, "core.bare", "true")
+	gitIdentityCommand(t, "-C", bare, "config", "--local", "core.bare", "true")
+	if out, err := runGitCombinedOutput("-C", first.Path, "status"); err == nil {
+		t.Fatalf("precondition: linked worktree should be broken after core.bare was reintroduced: %s", out)
+	}
+	second := f.checkout(t, secondTaskID, false)
+	if out, err := runGitCombinedOutput("-C", second.Path, "status"); err != nil {
+		t.Fatalf("linked worktree still broken after daemon checkout: %s: %v", out, err)
+	}
+	assertWorktreeConfigKeyMoved(t, bare, "core.bare", "true")
+}
+
+func TestCheckoutIdentityRepairsWorktreeConfigBeforePostCheckoutHook(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+	f.checkout(t, firstTaskID, false)
+	bare := f.cache.Lookup("ws-1", f.source)
+	gitIdentityCommand(t, "-C", bare, "config", "--local", "core.bare", "true")
+	hook := filepath.Join(bare, "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ngit rev-parse --show-toplevel >/dev/null\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.workDir = t.TempDir()
+	result := f.checkout(t, secondTaskID, false)
+	if out, err := runGitCombinedOutput("-C", result.Path, "status"); err != nil {
+		t.Fatalf("linked worktree still broken after daemon checkout: %s: %v", out, err)
+	}
+	assertWorktreeConfigKeyMoved(t, bare, "core.bare", "true")
+}
+
 func TestCheckoutIdentityUserConfigAndCoauthor(t *testing.T) {
 	identityTestEnvironment(t)
 	f := newExistingCheckoutFixture(t, false)
