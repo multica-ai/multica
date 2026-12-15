@@ -199,6 +199,8 @@
   },
   "stage": {
     "none": "단계 없음",
+    "placeholder": "단계 번호 입력...",
+    "invalid": "1부터 {{max}}까지의 정수를 입력하세요.",
     "value": "{{n}}단계"
   },
   "scope": {
