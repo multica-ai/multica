@@ -227,7 +227,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolListMembers,
-				"description": "List visible workspace members and identify the current user. Use the returned user_id as assignee_id (with assignee_type: member) when assigning, filtering, or mentioning people.",
+				"description": "List visible workspace members and identify the current user. Use a member's user_id to assign issues (assignee_type: member with assignee_id), filter list_issues (assignee_id), or mention people in comments ([@Name](mention://member/<user_id>)).",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",

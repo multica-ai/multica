@@ -285,8 +285,11 @@ func extractCallMetadata(toolName string, args map[string]any, payload any) call
 	case toolListMembers:
 		if resMap != nil {
 			if items, ok := resMap["members"].([]map[string]any); ok {
-				if total := intVal(resMap["total"]); total > len(items) {
+				total := intVal(resMap["total"])
+				if total > len(items) {
 					meta.Summary = fmt.Sprintf("%d of %d members", len(items), total)
+				} else if len(items) == 1 {
+					meta.Summary = "1 member"
 				} else {
 					meta.Summary = fmt.Sprintf("%d members", len(items))
 				}

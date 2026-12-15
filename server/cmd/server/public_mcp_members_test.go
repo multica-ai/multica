@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -14,6 +16,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestPublicMCPListMembersAssignmentAndVisibility(t *testing.T) {
@@ -52,11 +56,26 @@ func TestPublicMCPListMembersAssignmentAndVisibility(t *testing.T) {
 	}
 
 	// Clean up rows created indirectly by HTTP handlers outside fixture builders.
+	fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1)`, fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM activity_log WHERE workspace_id = $1`, fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM mcp_call_log WHERE workspace_id = $1`, fx.WorkspaceID)
 
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	bus := events.New()
+	registerActivityListeners(bus, db.New(testPool))
+	var (
+		eventsMu     sync.Mutex
+		updatedEvts  []map[string]any
+	)
+	bus.Subscribe(protocol.EventIssueUpdated, func(e events.Event) {
+		if payload, ok := e.Payload.(map[string]any); ok {
+			eventsMu.Lock()
+			updatedEvts = append(updatedEvts, payload)
+			eventsMu.Unlock()
+		}
+	})
+
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), bus, analytics.NoopClient{}, nil, RouterOptions{})
 	ownerRead := mintScopedPATDirect(t, fx.UserID, []string{auth.PATScopeMCPRead}, fx.WorkspaceID)
 	ownerWrite := mintScopedPATDirect(t, fx.UserID, []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}, fx.WorkspaceID)
 	guestRead := mintScopedPATDirect(t, guestCaller, []string{auth.PATScopeMCPRead}, fx.WorkspaceID)
@@ -175,7 +194,95 @@ func TestPublicMCPListMembersAssignmentAndVisibility(t *testing.T) {
 		t.Fatalf("guest visibility = %v (want caller/shared/target visible, hidden excluded)", seen)
 	}
 
-	// 4. Workspace-bound token cannot query another workspace.
+	// 4. Unassigning an agent-assigned issue via single-sided empty string must
+	// emit assignee_changed=true, write an activity_log entry, and cancel the
+	// agent's unclaimed queued run.
+	rt := fx.Runtime(t, "MCP Unassign Runtime")
+	agentID := fx.Agent(t, "MCP Queued Agent", rt)
+	for _, tc := range []struct {
+		name      string
+		clearArgs map[string]any
+	}{
+		{"clear assignee_id only", map[string]any{"assignee_id": ""}},
+		{"clear assignee_type only", map[string]any{"assignee_type": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			createdAgentIssue, failed := call(ownerWrite, "create_issue", map[string]any{
+				"title":         "Agent task to unassign: " + tc.name,
+				"status":        "todo",
+				"assignee_type": "agent",
+				"assignee_id":   agentID,
+			})
+			if failed {
+				t.Fatalf("create_issue assigned to agent failed: %v", createdAgentIssue)
+			}
+			agentIssue := createdAgentIssue["issue"].(map[string]any)
+			agentIssueID := agentIssue["id"].(string)
+			agentIssueIdent := agentIssue["identifier"].(string)
+
+			var queuedBefore int
+			if err := testPool.QueryRow(context.Background(),
+				`SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND status = 'queued'`,
+				agentIssueID,
+			).Scan(&queuedBefore); err != nil {
+				t.Fatalf("query queued runs before unassign: %v", err)
+			}
+			if queuedBefore != 1 {
+				t.Fatalf("queued runs before unassign = %d, want 1", queuedBefore)
+			}
+
+			eventsMu.Lock()
+			beforeEvtCount := len(updatedEvts)
+			eventsMu.Unlock()
+
+			args := map[string]any{"issue": agentIssueIdent}
+			for k, v := range tc.clearArgs {
+				args[k] = v
+			}
+			unassignedResp, failed := call(ownerWrite, "update_issue", args)
+			if failed {
+				t.Fatalf("unassign failed: %v", unassignedResp)
+			}
+			uIssue := unassignedResp["issue"].(map[string]any)
+			if uIssue["assignee_id"] != nil || uIssue["assignee_type"] != nil {
+				t.Fatalf("expected cleared assignee, got %v / %v", uIssue["assignee_type"], uIssue["assignee_id"])
+			}
+
+			eventsMu.Lock()
+			newEvts := append([]map[string]any(nil), updatedEvts[beforeEvtCount:]...)
+			eventsMu.Unlock()
+			if len(newEvts) == 0 {
+				t.Fatal("expected EventIssueUpdated after unassign")
+			}
+			if changed, _ := newEvts[len(newEvts)-1]["assignee_changed"].(bool); !changed {
+				t.Fatalf("EventIssueUpdated assignee_changed = %v, want true", newEvts[len(newEvts)-1]["assignee_changed"])
+			}
+
+			var activityCount int
+			if err := testPool.QueryRow(context.Background(),
+				`SELECT count(*) FROM activity_log WHERE issue_id = $1 AND action = 'assignee_changed'`,
+				agentIssueID,
+			).Scan(&activityCount); err != nil {
+				t.Fatalf("query activity_log: %v", err)
+			}
+			if activityCount != 1 {
+				t.Fatalf("activity_log assignee_changed count = %d, want 1", activityCount)
+			}
+
+			var queuedAfter, cancelledAfter int
+			if err := testPool.QueryRow(context.Background(),
+				`SELECT count(*) FILTER (WHERE status = 'queued'), count(*) FILTER (WHERE status = 'cancelled') FROM agent_task_queue WHERE issue_id = $1`,
+				agentIssueID,
+			).Scan(&queuedAfter, &cancelledAfter); err != nil {
+				t.Fatalf("query agent_task_queue after unassign: %v", err)
+			}
+			if queuedAfter != 0 || cancelledAfter != 1 {
+				t.Fatalf("agent_task_queue after unassign: queued=%d cancelled=%d, want queued=0 cancelled=1", queuedAfter, cancelledAfter)
+			}
+		})
+	}
+
+	// 5. Workspace-bound token cannot query another workspace.
 	if _, failed := call(ownerRead, "list_members", map[string]any{"workspace": "unrelated-workspace"}); !failed {
 		t.Fatal("workspace-bound token escaped its workspace")
 	}

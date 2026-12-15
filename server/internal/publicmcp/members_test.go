@@ -35,7 +35,7 @@ func TestListMembersFilteringPaginationAndLogging(t *testing.T) {
 			wantCount:     1,
 			wantTotal:     1,
 			wantTruncated: false,
-			wantSummary:   "1 members",
+			wantSummary:   "1 member",
 		},
 		{
 			name:          "filter by email case-insensitive without logging email",
@@ -43,7 +43,7 @@ func TestListMembersFilteringPaginationAndLogging(t *testing.T) {
 			wantCount:     1,
 			wantTotal:     1,
 			wantTruncated: false,
-			wantSummary:   "1 members",
+			wantSummary:   "1 member",
 		},
 		{
 			name:          "no match returns empty list and still includes current_user_id",
@@ -258,5 +258,84 @@ func TestUpdateIssueSingleSidedUnassign(t *testing.T) {
 				t.Fatalf("assignee pair = (%v, %v), want (%v, %v)", gotType, gotID, tc.wantType, tc.wantID)
 			}
 		})
+	}
+}
+
+func TestListMembersByteBudgetTruncation(t *testing.T) {
+	longCJK := strings.Repeat("张", 170)
+	rawMembers := make([]map[string]any, 101)
+	for i := range rawMembers {
+		rawMembers[i] = map[string]any{
+			"id":      "row-" + strings.Repeat("0", 3) + string(rune('a'+(i%26))),
+			"user_id": "11111111-1111-1111-1111-111111111" + string(rune('0'+(i/100))) + string(rune('0'+((i/10)%10))) + string(rune('0'+(i%10))),
+			"name":    longCJK,
+			"email":   "long-member-email-address-" + string(rune('0'+(i/100))) + string(rune('0'+((i/10)%10))) + string(rune('0'+(i%10))) + "@example.test",
+			"role":    "member",
+		}
+	}
+
+	var calls []recordedCall
+	var logged []db.InsertMCPCallLogParams
+	fallback := newFakeBackend(t, &calls)
+	svc := New(Config{
+		Backend: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/workspaces/ws-1/members" {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(rawMembers)
+				return
+			}
+			fallback.ServeHTTP(w, r)
+		}),
+		OnCallLogged: func(entry db.InsertMCPCallLogParams) {
+			logged = append(logged, entry)
+		},
+	})
+
+	pat := middleware.PATAuth{UserID: "user-1", WorkspaceID: "ws-1", Scopes: []string{auth.PATScopeMCPRead}}
+	rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": toolListMembers, "arguments": map[string]any{"limit": 100}},
+	})
+	payload, isErr := decodeToolPayload(t, rec)
+	if isErr {
+		t.Fatalf("list_members failed: %v", payload)
+	}
+
+	// Verify raw tool text stays strictly within maxToolResultBytes and is valid JSON.
+	var rpc struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rpc); err != nil {
+		t.Fatalf("unmarshal rpc: %v", err)
+	}
+	rawText := rpc.Result.Content[0].Text
+	if len(rawText) > maxToolResultBytes {
+		t.Fatalf("encoded payload length = %d, exceeds maxToolResultBytes (%d)", len(rawText), maxToolResultBytes)
+	}
+
+	if got := intVal(payload["total"]); got != 101 {
+		t.Fatalf("total = %d, want 101", got)
+	}
+	if got, _ := payload["truncated"].(bool); !got {
+		t.Fatalf("truncated = %v, want true", payload["truncated"])
+	}
+	members := payload["members"].([]any)
+	if len(members) == 0 || len(members) >= 100 {
+		t.Fatalf("expected byte-budget truncation below limit=100, got len(members)=%d", len(members))
+	}
+	for _, raw := range members {
+		m := raw.(map[string]any)
+		if len(m) != 4 {
+			t.Fatalf("expected 4 complete fields, got %v", m)
+		}
+	}
+	if len(logged) != 1 || !strings.HasSuffix(logged[0].Summary, " of 101 members") {
+		t.Fatalf("unexpected audit log summary: %+v", logged)
 	}
 }
