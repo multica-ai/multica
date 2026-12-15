@@ -36,7 +36,9 @@ Multica Desktop 会自动启动守护进程，不需要额外运行命令。
 </Tab>
 <Tab value="CLI">
 
-使用 Web、远程电脑或无界面环境时，先[安装 Multica CLI](/cli)，再运行：
+[安装 CLI](/cli) 后，连接 Multica Cloud 用 `multica setup`，连接自托管服务用 `multica setup self-host`。两条命令都会登录并启动守护进程。电脑上没有浏览器时，加上 `--remote`。
+
+如果已登录，但守护进程已停止，用以下命令启动。
 
 ```bash
 multica daemon start

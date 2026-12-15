@@ -81,7 +81,10 @@ multica inbox read <id>...                      # unread <id>...로 되돌리기
 multica inbox read --issue MUL-123              # 한 태스크의 모든 알림
 multica inbox archive <id>...                   # unarchive <id>...로 복원
 multica inbox snooze <id>... --until tomorrow   # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>...로 종료
+multica inbox snooze --issue MUL-123 --until tomorrow
 ```
+
+`--issue`로 인박스에 없는 태스크도 볼 수 있다면 미룰 수 있습니다. 인박스에 해당 태스크의 알림이 없으면 Multica가 별도의 리마인더를 만듭니다. `multica inbox unsnooze --issue MUL-123 --discard`는 이 리마인더만 취소하고 같은 태스크에서 미뤄 둔 다른 알림은 인박스로 돌려보냅니다.
 
 앱과 마찬가지로 태스크 알림을 읽음, 보관, 다시 알림으로 처리하면 태스크 전체에 적용되고, 읽지 않음으로 표시하면 그 알림만 바뀝니다. 한 ID가 실패해도 나머지는 계속 처리되며, 실패한 ID를 알려 주고 0이 아닌 코드로 종료합니다.
 
