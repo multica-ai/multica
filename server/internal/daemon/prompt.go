@@ -628,11 +628,11 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 				fmt.Fprintf(&b, "  > %s\n", strings.ReplaceAll(strings.TrimSpace(cc.Content), "\n", "\n  > "))
 			}
 			if editedCoalesced > 0 {
+				leadIn := ""
 				if editedSinceResume {
-					fmt.Fprintf(&b, "\n%d comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. For every edit, including the trigger, apply this rule. %s\n", editedCoalesced, editedCommentGuidance)
-				} else {
-					fmt.Fprintf(&b, "\n%d comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. %s\n", editedCoalesced, editedCommentGuidance)
+					leadIn = "For every edit, including the trigger, apply the rule below. "
 				}
+				fmt.Fprintf(&b, "\n%d comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. %s%s\n", editedCoalesced, leadIn, editedCommentGuidance)
 			}
 			fmt.Fprintf(&b, "\nIf you need the surrounding discussion for any of them, fetch its thread with `multica issue comment list %s --thread <thread-id> --tail 30 --compact --output json` using the thread id shown above.\n\n", task.IssueID)
 		} else if len(task.CoalescedCommentIDs) > 0 {

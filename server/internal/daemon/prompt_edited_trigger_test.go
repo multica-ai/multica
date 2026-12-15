@@ -34,7 +34,7 @@ func TestBuildCommentPromptEditedTrigger(t *testing.T) {
 		if got := strings.Count(out, editedCommentGuidance); got != 1 {
 			t.Errorf("editedCommentGuidance count = %d, want 1:\n%s", got, out)
 		}
-		if strings.Contains(out, "For every edit, including the trigger, apply this rule.") {
+		if strings.Contains(out, "For every edit, including the trigger, apply the rule below.") {
 			t.Error("single-sided trigger edit must not emit the combined-edit lead-in")
 		}
 		if strings.Contains(out, "[NEW COMMENT]") {
@@ -51,7 +51,7 @@ func TestBuildCommentPromptEditedTrigger(t *testing.T) {
 		if got := strings.Count(out, editedCommentGuidance); got != 1 {
 			t.Errorf("editedCommentGuidance count = %d, want 1:\n%s", got, out)
 		}
-		if strings.Contains(out, "For every edit, including the trigger, apply this rule.") {
+		if strings.Contains(out, "For every edit, including the trigger, apply the rule below.") {
 			t.Error("trigger-only edit with unedited coalesced comments must not use combined-edit wording")
 		}
 		if !strings.Contains(out, "This comment (comment-1, revision 3) was edited at 2026-10-26T02:20:00Z. Your session history may still contain an earlier version of it. "+editedCommentGuidance) {
@@ -124,7 +124,7 @@ func TestBuildCommentPromptEditedCoalescedComment(t *testing.T) {
 	if got := strings.Count(out, editedCommentGuidance); got != 1 {
 		t.Errorf("editedCommentGuidance count = %d, want 1:\n%s", got, out)
 	}
-	if strings.Contains(out, "For every edit, including the trigger, apply this rule.") {
+	if strings.Contains(out, "For every edit, including the trigger, apply the rule below.") {
 		t.Error("coalesced-only edit must not emit the combined-edit lead-in")
 	}
 	if strings.Contains(out, "[EDITED COMMENT]") {
@@ -175,7 +175,7 @@ func TestBuildCommentPromptBothTriggerAndCoalescedEdited(t *testing.T) {
 			"- comment comment-1 (A user) [thread thread-1] [EDITED at 2026-10-26T02:20:00Z, revision 2 — current version]:",
 			"  > edited instruction Y",
 			"- comment comment-0 (A user) [thread thread-1]:",
-			"1 comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. For every edit, including the trigger, apply this rule. " + editedCommentGuidance,
+			"1 comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. For every edit, including the trigger, apply the rule below. " + editedCommentGuidance,
 			"treat any earlier wording, and plans that depended on it, as withdrawn",
 			"still happened and was not rolled back",
 			"re-evaluate what remains against the current text",
