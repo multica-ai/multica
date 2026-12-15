@@ -21,7 +21,8 @@ const h = vi.hoisted(() => {
   const { create } = require("zustand") as typeof import("zustand");
   return {
     workspace: { id: "ws-a", name: "Alpha Co", slug: "alpha" },
-    auth: create<{ user: User | null }>((() => ({ user: null }))),
+    auth: create<{ user: User | null }>(() => ({ user: null })),
+    reducedMotion: false,
     captureLaunchOfferAction: vi.fn(),
     resolveAutoArchive: vi.fn(),
     saveQuestionnaire: vi.fn(),
@@ -30,6 +31,13 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@multica/core/auth", () => ({ useAuthStore: h.auth }));
+vi.mock("@multica/core/appearance", async () => {
+  const actual =
+    await vi.importActual<typeof import("@multica/core/appearance")>(
+      "@multica/core/appearance",
+    );
+  return { ...actual, prefersReducedMotion: () => h.reducedMotion };
+});
 
 vi.mock("@multica/core/config", () => ({ useFeatureEnabled: () => true }));
 vi.mock("@multica/core/paths", () => ({
@@ -124,6 +132,7 @@ function installDefaultApi(overrides: Partial<ApiClient> = {}) {
 beforeEach(() => {
   vi.useFakeTimers();
   h.workspace = { id: "ws-a", name: "Alpha Co", slug: "alpha" };
+  h.reducedMotion = false;
   h.captureLaunchOfferAction.mockReset();
   h.resolveAutoArchive.mockReset();
   h.saveQuestionnaire.mockReset();
@@ -344,6 +353,230 @@ describe("LaunchOfferDialog coordination with sibling dialogs", () => {
     expect(h.captureLaunchOfferAction).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(openDialogCount()).toBe(1);
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Introducing Multica plans",
+    );
+    expect(
+      h.captureLaunchOfferAction.mock.calls.filter(
+        ([event]) => event?.workspaceId === "ws-b" && event?.action === "shown",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("yields during an in-flight trial start when AutoArchivePromptDialog opens, and stays closed on success", async () => {
+    const qc = makeQueryClient();
+    h.workspace = { id: "ws-b", name: "Beta Co", slug: "beta" };
+    let resolveTrial!: (value: WorkspaceSubscriptionSummary) => void;
+    const startWorkspaceTrial = vi.fn(
+      () =>
+        new Promise<WorkspaceSubscriptionSummary>((resolve) => {
+          resolveTrial = resolve;
+        }),
+    );
+    let resolvePrefs!: (value: {
+      workspace_id: string;
+      preferences: Record<string, string>;
+      auto_archive_prompt: boolean;
+    }) => void;
+    const getNotificationPreferences = vi.fn(
+      () =>
+        new Promise<{
+          workspace_id: string;
+          preferences: Record<string, string>;
+          auto_archive_prompt: boolean;
+        }>((resolve) => {
+          resolvePrefs = resolve;
+        }),
+    );
+    installDefaultApi({
+      startWorkspaceTrial,
+      getNotificationPreferences:
+        getNotificationPreferences as unknown as ApiClient["getNotificationPreferences"],
+    });
+    qc.setQueryData(workspaceSubscriptionKeys.summary("ws-b"), ELIGIBLE_SUMMARY);
+
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <WorkspaceTrialNotices />
+        <AutoArchivePromptDialog wsId="ws-b" active />
+      </QueryClientProvider>,
+    );
+
+    // Billing resolved first: LaunchOfferDialog opens.
+    expect(openDialogCount()).toBe(1);
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Introducing Multica plans",
+    );
+
+    // User clicks "Start Business trial"; request remains in flight.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start Business trial" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(startWorkspaceTrial).toHaveBeenCalledTimes(1);
+
+    // AutoArchivePromptDialog becomes ready while the trial request is pending:
+    // LaunchOfferDialog must yield so at most one dialog is open.
+    await act(async () => {
+      resolvePrefs({
+        workspace_id: "ws-b",
+        preferences: {},
+        auto_archive_prompt: true,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(openDialogCount()).toBe(1);
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Archive notifications once you've handled them",
+    );
+
+    // The in-flight mutation still finishes cleanly while hidden.
+    await act(async () => {
+      resolveTrial({
+        ...ELIGIBLE_SUMMARY,
+        availableActions: { startTrial: false },
+      } as unknown as WorkspaceSubscriptionSummary);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(openDialogCount()).toBe(1);
+
+    // Once AutoArchivePromptDialog closes, LaunchOfferDialog stays closed because the trial succeeded.
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(openDialogCount()).toBe(0);
+  });
+
+  it("yields during an in-flight trial start when AutoArchivePromptDialog opens, and reopens to retry on failure", async () => {
+    const qc = makeQueryClient();
+    h.workspace = { id: "ws-b", name: "Beta Co", slug: "beta" };
+    let rejectTrial!: (err: Error) => void;
+    const startWorkspaceTrial = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<WorkspaceSubscriptionSummary>((_, reject) => {
+            rejectTrial = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...ELIGIBLE_SUMMARY,
+        availableActions: { startTrial: false },
+      } as unknown as WorkspaceSubscriptionSummary);
+    let resolvePrefs!: (value: {
+      workspace_id: string;
+      preferences: Record<string, string>;
+      auto_archive_prompt: boolean;
+    }) => void;
+    const getNotificationPreferences = vi.fn(
+      () =>
+        new Promise<{
+          workspace_id: string;
+          preferences: Record<string, string>;
+          auto_archive_prompt: boolean;
+        }>((resolve) => {
+          resolvePrefs = resolve;
+        }),
+    );
+    installDefaultApi({
+      startWorkspaceTrial,
+      getNotificationPreferences:
+        getNotificationPreferences as unknown as ApiClient["getNotificationPreferences"],
+    });
+    qc.setQueryData(workspaceSubscriptionKeys.summary("ws-b"), ELIGIBLE_SUMMARY);
+
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <WorkspaceTrialNotices />
+        <AutoArchivePromptDialog wsId="ws-b" active />
+      </QueryClientProvider>,
+    );
+
+    expect(openDialogCount()).toBe(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start Business trial" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(startWorkspaceTrial).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolvePrefs({
+        workspace_id: "ws-b",
+        preferences: {},
+        auto_archive_prompt: true,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(openDialogCount()).toBe(1);
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Archive notifications once you've handled them",
+    );
+
+    // First trial start fails while AutoArchivePromptDialog holds the screen.
+    await act(async () => {
+      rejectTrial(new Error("network"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(openDialogCount()).toBe(1);
+
+    // Closing AutoArchivePromptDialog brings LaunchOfferDialog back so the user can retry.
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(openDialogCount()).toBe(1);
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Introducing Multica plans",
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start Business trial" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(startWorkspaceTrial).toHaveBeenCalledTimes(2);
+    expect(openDialogCount()).toBe(0);
+  });
+
+  it("does not report launch-offer shown prematurely under reduced motion when returning to cached workspace B", async () => {
+    h.reducedMotion = true;
+    const qc = makeQueryClient();
+    const listIssues = vi.fn(({ workspace_id }: { workspace_id: string }) =>
+      Promise.resolve({ issues: [], total: workspace_id === "ws-b" ? 3 : 0 }),
+    );
+    installDefaultApi({ listIssues: listIssues as unknown as ApiClient["listIssues"] });
+    h.saveQuestionnaire.mockImplementation(async () => {
+      h.auth.setState({
+        user: {
+          ...USER_NEEDS_SOURCE,
+          onboarding_questionnaire: { source: [], source_skipped: true },
+        } as unknown as User,
+      });
+    });
+
+    // Pre-populate B's cache, simulating returning to B while the survey is unanswered.
+    qc.setQueryData(workspaceSubscriptionKeys.summary("ws-b"), ELIGIBLE_SUMMARY);
+    qc.setQueryData(["issues", "ws-b", "agent-done-count"], 3);
+
+    h.workspace = { id: "ws-b", name: "Beta Co", slug: "beta" };
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <WorkspaceTrialNotices />
+        <SourceBackfillModal />
+      </QueryClientProvider>,
+    );
+
+    // Survey opens immediately under reduced motion; LaunchOfferDialog must neither open nor track shown.
+    expect(openDialogCount()).toBe(1);
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "How did you hear about Multica?",
+    );
+    expect(
+      h.captureLaunchOfferAction.mock.calls.filter(
+        ([event]) => event?.workspaceId === "ws-b" && event?.action === "shown",
+      ),
+    ).toHaveLength(0);
+
+    // After closing the survey, LaunchOfferDialog opens once and reports shown once.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(openDialogCount()).toBe(1);
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "Introducing Multica plans",

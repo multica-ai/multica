@@ -145,13 +145,13 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
 
   useEffect(() => {
     if (seen || !eligible || blocked) {
-      if (open && !isPending) setOpen(false);
+      if (open) setOpen(false);
       return;
     }
     if (!open) setOpen(true);
-  }, [blocked, eligible, isPending, open, seen]);
+  }, [blocked, eligible, open, seen]);
 
-  const visible = open && !seen && (!blocked || isPending);
+  const visible = open && !seen && !blocked;
 
   const { data: prices } = useQuery({ ...workspaceSubscriptionPricesOptions(wsId), enabled: visible });
   // Whether Free's limits block yet decides what the dialog promises about
