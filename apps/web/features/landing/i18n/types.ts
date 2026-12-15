@@ -79,6 +79,10 @@ export type SiteDict = {
   };
   header: {
     home: string;
+    navigation: string;
+    docs: string;
+    /** Accessible name of the narrow-screen menu holding the navigation links. */
+    menu: string;
     /** `{count}` is the formatted star count. */
     githubStars: string;
     logIn: string;

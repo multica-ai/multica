@@ -196,6 +196,8 @@
       "addon_description": "加購執行次數可在本月恢復自動化執行，也可以等待額度重置。",
       "contact_addon_description": "請聯絡工作區所有者或管理員加購執行次數，或等待額度重置。",
       "contact_addon_or_upgrade_description": "請聯絡工作區所有者或管理員加購執行次數或升級方案，或等待額度重置。",
+      "trial_description": "訂閱後本月額度會重新計算，自動化執行立即恢復；也可以等待額度重置。",
+      "contact_trial_description": "請聯絡工作區所有者或管理員訂閱方案，訂閱後本月額度會重新計算；也可以等待額度重置。",
       "addon_action": "加購執行次數",
       "upgrade_business_action": "升級到 Business"
     },

@@ -48,6 +48,7 @@ var clientRouteAllowList = map[string]struct{}{
 	"/api/issues/{id}/wakeups":        {},
 	"/api/issues/{id}/system-wakeups": {},
 	"/api/issues/{id}/environments":   {},
+	"/api/issues/{id}/pull-requests":  {},
 	"/api/issues/table/rows":          {},
 	"/api/issue-wakeup-summaries":     {},
 }

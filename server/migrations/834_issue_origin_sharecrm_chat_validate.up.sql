@@ -1,4 +1,4 @@
--- Validate the check migration 824 left behind.
+-- Validate the check migration 833 left behind.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -23,8 +23,9 @@
 -- 808_issue_origin_sharecrm_chat,
 -- 814_issue_origin_sharecrm_chat,
 -- 816_issue_origin_sharecrm_chat,
--- 819_issue_origin_sharecrm_chat, or
--- 820_issue_origin_sharecrm_chat)
+-- 819_issue_origin_sharecrm_chat,
+-- 820_issue_origin_sharecrm_chat, or
+-- 824_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -46,13 +47,14 @@
 -- 809_issue_origin_sharecrm_chat_validate,
 -- 815_issue_origin_sharecrm_chat_validate,
 -- 817_issue_origin_sharecrm_chat_validate,
--- 820_issue_origin_sharecrm_chat_validate, or
--- 821_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 824 did not invalidate it and this statement
+-- 820_issue_origin_sharecrm_chat_validate,
+-- 821_issue_origin_sharecrm_chat_validate, or
+-- 825_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 833 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 824 still NOT VALID (upstream 667/668 never
+-- A database that reaches 833 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 824's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 833's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -96,8 +98,17 @@
 -- 819_cli_login_code,
 -- 820_issue_wakeup_pr_conflicts_index,
 -- 821_task_usage_hourly_rollup_hour_range,
--- 822_github_pr_open_draft_idx, and
--- 823_github_pr_check_run_incomplete_idx are unrelated upstream files.
+-- 822_github_pr_open_draft_idx,
+-- 823_github_pr_check_run_incomplete_idx,
+-- 824_agent_active_name_unique_idx,
+-- 825_agent_drop_name_unique_constraint,
+-- 826_agent_name_unique_rollback_idx,
+-- 827_cli_login_code_consumed_at,
+-- 828_cli_login_code_challenge_idx,
+-- 829_cli_login_code_user_idx,
+-- 830_cli_login_code_unredeemed_expires_idx,
+-- 831_cli_login_code_consumed_idx, and
+-- 832_activity_log_status_changed_idx are unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
 -- ShareCRM filenames.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;

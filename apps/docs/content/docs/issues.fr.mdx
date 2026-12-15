@@ -149,6 +149,8 @@ Les sous-tâches directes d'une tâche sont listées sous **Sous-tâches**, sous
 
 Les sous-tâches peuvent recevoir une **Étape** pour avancer par lots — 1, 2, 3. Une étape ultérieure attend automatiquement que toutes les sous-tâches des étapes précédentes atteignent `done` ou `cancelled` : les sous-tâches créées en `todo` démarrent automatiquement une fois les étapes précédentes terminées, tandis que celles laissées en `backlog` restent en attente et réveillent l'assigné du parent pour les vérifier et les sortir de `backlog`. Le parent est aussi réveillé lorsque toutes les sous-tâches sont terminées (les sous-tâches sans étape forment un seul lot et notifient une fois qu'elles sont toutes closes). Voir [Relations](#relations) et [Réveils de tâches](/issue-wakeups) pour les règles complètes.
 
+Lorsque vous créez ou modifiez une sous-tâche, ouvrez **Étape** et choisissez une valeur de 1 à 10 ou saisissez un entier de 1 à 2147483647 et appuyez sur Entrée. La liste s’allonge selon les étapes utilisées et omet les grands intervalles. Les actions groupées se limitent aux choix de la liste.
+
 ## Vues et affichage [#changer-de-vue]
 
 La page Tâches propose cinq dispositions — Liste, Tableau, Grille, Gantt et Couloirs — filtrables par statut, assigné, projet et autres propriétés. Elles affichent toutes les mêmes tâches.

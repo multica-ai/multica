@@ -312,7 +312,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `--custom-env` 계열 플래그는 `agent create`에만 있습니다. 나중에 바꿀 때는 `agent env set`을 쓰며, 전체를 교체하고 값이 `****`인 키는 기존 값을 유지합니다. `agent env get`과 `agent env set`은 값을 `****`로 가려서 출력하며, 다른 에이전트로 복사할 때처럼 실제 값이 필요하면 `--show-values`를 붙입니다.
 - `agent update --mcp-config null`은 MCP 설정을 지웁니다.
 - `--custom-args`는 JSON 배열이며 실행 인수의 맨 끝에 붙습니다. 모델은 `--model`로 고르세요. 사용자 지정 인수 안의 `--model`을 거부하는 도구도 있습니다.
-- 에이전트를 호출할 수 있는 사람은 `--permission-mode`로 정합니다. `private`은 소유자만, `public_to`는 `--public-to-workspace` 또는 `--public-to-member <user-id>`와 함께 씁니다. `--visibility private|workspace`는 예전 방식이며 `--permission-mode`로 변환됩니다. 둘 다 지정하면 `--permission-mode`가 우선합니다.
+- 에이전트를 호출할 수 있는 사람은 `--permission-mode`로 정합니다. `private`은 소유자만, `public_to`는 `--public-to-workspace` 또는 `--public-to-member <user-id>`와 함께 씁니다. `--visibility private|workspace`는 예전 방식이며 `--permission-mode`로 변환됩니다. 둘 다 지정하면 `--permission-mode`가 우선합니다. Multica Cloud에서 `--public-to-member`를 쓰려면 Business 요금제가 필요합니다. [요금제와 결제](/billing#business-features)를 참고하세요.
 
 ### 에이전트 실행 기록
 
@@ -533,7 +533,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `usage <issue-id>` | 집계 token 사용량 확인 | |
 | | `rerun-task <run-id>` | 원래 에이전트와 트리거 컨텍스트로 지정한 실행을 재시도 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 진행 중 또는 큐 대기 중인 실행 취소 | `--issue` |
-| `project` | `get/create/update/delete` | 프로젝트 관리 | `create`: `--title`(필수), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo`(반복 가능), `--visibility`(`workspace` 또는 `private`), `--member`(반복 가능, `--visibility private`와 함께); `update`: `--visibility`, `--member`(프로젝트를 비공개로 바꿀 때나 이미 비공개일 때 모두 목록에 추가) |
+| `project` | `get/create/update/delete` | 프로젝트 관리 | `create`: `--title`(필수), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo`(반복 가능), `--visibility`(`workspace` 또는 `private`), `--member`(반복 가능, `--visibility private`와 함께); `update`: `--visibility`, `--member`(프로젝트를 비공개로 바꿀 때나 이미 비공개일 때 모두 목록에 추가). Multica Cloud에서 프로젝트를 비공개로 바꾸거나 멤버를 추가하려면 Business 요금제가 필요 |
 | | `list` | 프로젝트 목록 조회 및 필터링 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 프로젝트 정보, 진행률, 리소스, 실행 중인 에이전트, 최근 활동을 한 번에 조회 | `--output`(기본 `json`, 또는 `table`) |
 | | `progress <id>` | 프로젝트 진행률, 주간 추이, 완료 예상일, 분포 확인 | `--history`, `--by`(`assignee` 또는 `label`), `--output`(`table` 또는 `json`) |

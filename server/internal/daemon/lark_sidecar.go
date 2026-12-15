@@ -134,17 +134,25 @@ func (b *larkSidecarBroker) EnvVars() map[string]string {
 	return env
 }
 
-// AnnotateConnectedApps marks the Feishu / Lark CLI entry when lark-cli could
-// not be resolved or downloaded on the daemon host so the runtime brief
-// surfaces an actionable hint.
+// AnnotateConnectedApps marks the Feishu / Lark CLI entry when the CLI is not
+// usable in this run so the runtime brief surfaces an actionable hint instead
+// of an invocation: a connected account whose sidecar did not start (nil
+// broker) is proxy-unavailable, and a running sidecar without a resolved
+// lark-cli is binary-missing. A not-connected account has no sidecar by
+// design and keeps its own connection hint.
 func (b *larkSidecarBroker) AnnotateConnectedApps(apps []runtimeapps.ConnectedApp) {
-	if b == nil || b.cliBinary != "" {
+	if b != nil && b.cliBinary != "" {
 		return
 	}
 	for i := range apps {
-		if apps[i].Provider == connectedapps.CLIProvider &&
-			strings.EqualFold(apps[i].ToolkitSlug, connectedapps.LarkAppSlug) {
+		if apps[i].Provider != connectedapps.CLIProvider ||
+			!strings.EqualFold(apps[i].ToolkitSlug, connectedapps.LarkAppSlug) {
+			continue
+		}
+		if b != nil {
 			apps[i].CLIBinaryMissing = true
+		} else if apps[i].AccountStatus != "not_connected" {
+			apps[i].CLIProxyUnavailable = true
 		}
 	}
 }

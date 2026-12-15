@@ -753,6 +753,7 @@ type CliLoginCode struct {
 	CodeChallenge string             `json:"code_challenge"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	ConsumedAt    pgtype.Timestamptz `json:"consumed_at"`
 }
 
 type ClientUsageDaily struct {

@@ -1205,3 +1205,176 @@ func TestMergeRuntimeAndAgentMcpConfigClaudeHonorsAgentCustomEnv(t *testing.T) {
 		t.Fatalf("daemon environment: servers = %v, want [daemon]", got)
 	}
 }
+
+// writeTestJSON JSON-encodes value so fixture paths stay valid JSON on Windows.
+func writeTestJSON(t *testing.T, path string, value any) {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeTestClaudePluginManifest(t *testing.T, installPath, name string, mcpServers any) {
+	t.Helper()
+	writeTestJSON(t, filepath.Join(installPath, ".claude-plugin", "plugin.json"), map[string]any{
+		"name":       name,
+		"mcpServers": mcpServers,
+	})
+}
+
+func stdioServer(command string, args ...any) map[string]any {
+	return map[string]any{"command": command, "args": args}
+}
+
+// Prevue 0.26.0 ships a Codex-style .mcp.json with a relative script and an
+// inline plugin.json entry using ${CLAUDE_PLUGIN_ROOT} for the same name.
+func TestLoadClaudePluginMcpServersPrevueManifestReplacesMcpJSON(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "prevue@prevue", "prevue", true)
+	writeTestJSON(t, filepath.Join(installPath, ".mcp.json"), map[string]any{
+		"mcpServers": map[string]any{
+			"prevue": map[string]any{
+				"command":  "sh",
+				"args":     []any{"./bin/prevue-mcp"},
+				"cwd":      ".",
+				"env_vars": []any{"PREVUE_HOME"},
+			},
+		},
+	})
+	writeTestClaudePluginManifest(t, installPath, "prevue", map[string]any{
+		"prevue": map[string]any{
+			"command": "sh",
+			"args":    []any{"${CLAUDE_PLUGIN_ROOT}/bin/prevue-mcp"},
+			"env":     map[string]any{"PLUGIN_DIR": "${CLAUDE_PLUGIN_ROOT}"},
+		},
+	})
+
+	entry, ok := loadClaudePluginMcpServerConfigs(filepath.Join(home, ".claude"))["prevue"].(map[string]any)
+	if !ok {
+		t.Fatal("prevue server missing")
+	}
+	if got, want := entry["args"].([]any)[0], installPath+"/bin/prevue-mcp"; got != want {
+		t.Fatalf("args[0] = %#v, want %q", got, want)
+	}
+	if got := entry["env"].(map[string]any)["PLUGIN_DIR"]; got != installPath {
+		t.Fatalf("env PLUGIN_DIR = %#v, want %q", got, installPath)
+	}
+	for _, key := range []string{"cwd", "env_vars"} {
+		if _, carried := entry[key]; carried {
+			t.Fatalf("%s carried over from .mcp.json: %#v", key, entry)
+		}
+	}
+}
+
+func TestLoadClaudePluginMcpServersLeavesRelativePathsUnchanged(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "tool@fixture", "tool", true)
+	writeTestJSON(t, filepath.Join(installPath, "mcp.json"), map[string]any{
+		"mcpServers": map[string]any{
+			"tool": map[string]any{
+				"command": "./bin/tool",
+				"args":    []any{"--config", "./project.json", "../shared.json"},
+				"cwd":     ".",
+			},
+		},
+	})
+
+	entry := loadClaudePluginMcpServerConfigs(filepath.Join(home, ".claude"))["tool"].(map[string]any)
+	if entry["command"] != "./bin/tool" || entry["cwd"] != "." {
+		t.Fatalf("entry = %#v", entry)
+	}
+	args := entry["args"].([]any)
+	if len(args) != 3 || args[0] != "--config" || args[1] != "./project.json" || args[2] != "../shared.json" {
+		t.Fatalf("args = %#v", args)
+	}
+}
+
+func TestLoadClaudePluginMcpServersLaterSourceReplacesName(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "tool@fixture", "tool", true)
+	writeTestJSON(t, filepath.Join(installPath, ".mcp.json"), map[string]any{
+		"mcpServers": map[string]any{
+			"tool":    map[string]any{"command": "default-tool", "cwd": "/somewhere"},
+			"default": stdioServer("default-only"),
+		},
+	})
+	writeTestJSON(t, filepath.Join(installPath, "mcp.json"), map[string]any{
+		"mcpServers": map[string]any{"tool": stdioServer("manifest-tool")},
+	})
+
+	servers := loadClaudePluginMcpServerConfigs(filepath.Join(home, ".claude"))
+	entry := servers["tool"].(map[string]any)
+	if entry["command"] != "manifest-tool" {
+		t.Fatalf("tool command = %#v, want manifest-tool", entry["command"])
+	}
+	if _, carried := entry["cwd"]; carried {
+		t.Fatalf("cwd carried over from .mcp.json: %#v", entry)
+	}
+	if servers["default"] == nil {
+		t.Fatalf("servers only in .mcp.json are kept: %#v", servers)
+	}
+}
+
+func TestLoadClaudePluginMcpServersMixedArrayInOrder(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "tool@fixture", "tool", true)
+	writeTestJSON(t, filepath.Join(installPath, "a.json"), map[string]any{
+		"mcpServers": map[string]any{"first": stdioServer("a-first"), "shared": stdioServer("a-shared")},
+	})
+	writeTestJSON(t, filepath.Join(installPath, "c.json"), map[string]any{
+		"mcpServers": map[string]any{"shared": stdioServer("c-shared")},
+	})
+	writeTestClaudePluginManifest(t, installPath, "tool", []any{
+		"./a.json",
+		map[string]any{"inline": stdioServer("${CLAUDE_PLUGIN_ROOT}/bin/inline"), "shared": stdioServer("b-shared")},
+		"./c.json",
+	})
+
+	servers := loadClaudePluginMcpServerConfigs(filepath.Join(home, ".claude"))
+	if len(servers) != 3 {
+		t.Fatalf("servers = %#v", servers)
+	}
+	if got := servers["first"].(map[string]any)["command"]; got != "a-first" {
+		t.Fatalf("first command = %#v", got)
+	}
+	if got, want := servers["inline"].(map[string]any)["command"], installPath+"/bin/inline"; got != want {
+		t.Fatalf("inline command = %#v, want %q", got, want)
+	}
+	if got := servers["shared"].(map[string]any)["command"]; got != "c-shared" {
+		t.Fatalf("shared command = %#v, want c-shared (last source wins)", got)
+	}
+}
+
+func TestMergeRuntimeAndAgentMcpConfigClaudeUserServerBeatsPlugin(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	writeTestJSON(t, filepath.Join(home, ".claude.json"), map[string]any{
+		"mcpServers": map[string]any{"prevue": stdioServer("user-prevue")},
+	})
+	installPath := writeTestClaudePlugin(t, home, "prevue@prevue", "prevue", true)
+	writeTestClaudePluginManifest(t, installPath, "prevue", map[string]any{
+		"prevue": stdioServer("sh", "${CLAUDE_PLUGIN_ROOT}/bin/prevue-mcp"),
+	})
+
+	merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", json.RawMessage(`{"mcpServers":{"agent-only":{"command":"agent"}}}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		McpServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(merged, &document); err != nil {
+		t.Fatal(err)
+	}
+	if got := document.McpServers["prevue"]["command"]; got != "user-prevue" {
+		t.Fatalf("prevue command = %#v, want user-prevue", got)
+	}
+}

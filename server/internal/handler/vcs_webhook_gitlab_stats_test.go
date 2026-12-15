@@ -78,6 +78,10 @@ func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
 				tc.respond(w, r)
 			}))
 			defer gitlab.Close()
+			if tc.name == "timeout" {
+				// The stats lookup shares the webhook's lookup budget.
+				withVCSWebhookLookupBudget(t, 200*time.Millisecond)
+			}
 			connID := seedVCSConnection(t, ctx, box, "gitlab", gitlab.URL)
 			t.Cleanup(func() { cleanupVCS(ctx, "") })
 			if tc.noToken {
@@ -103,7 +107,7 @@ func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
 				t.Fatalf("expected 202, got %d (%s)", w.Code, w.Body.String())
 			}
 			if elapsed := time.Since(started); elapsed > 5*time.Second {
-				t.Fatalf("stats lookup exceeded its three-second cap: %s", elapsed)
+				t.Fatalf("stats lookup exceeded its cap: %s", elapsed)
 			}
 			if calls.Load() != tc.wantCalls {
 				t.Fatalf("lookups = %d, want %d", calls.Load(), tc.wantCalls)

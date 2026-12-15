@@ -36,6 +36,7 @@ import {
   ScrollText,
   Search,
   Server,
+  Sparkles,
   Square,
   Trash2,
   Users,
@@ -1080,6 +1081,47 @@ function WorkflowRoutingArt() {
   );
 }
 
+/* ── Billing: the Business plan card and the free trial offer ──────── */
+
+function BillingPlansArt() {
+  const { t } = useT("billing");
+  const features = [
+    t(($) => $.workspace.upgrade.features.business_everything),
+    t(($) => $.workspace.upgrade.features.business_access),
+  ];
+  return (
+    <>
+      <Surface className="top-3 left-6 w-[21rem]">
+        <div className="px-4 pt-3 pb-10">
+          <div className="flex items-center gap-2">
+            <span className="text-body font-semibold">{t(($) => $.workspace.plan.business)}</span>
+            <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-primary px-1.5 text-micro font-medium text-primary-foreground">
+              {t(($) => $.workspace.upgrade.recommended)}
+            </span>
+          </div>
+          <ul className="mt-2 space-y-1">
+            {features.map((feature) => (
+              <li key={feature} className="flex items-center gap-2 text-caption">
+                <Check className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{feature}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Surface>
+      <Menu className="top-[6.125rem] left-[5.5rem] w-[16.5rem] p-2">
+        <div className="flex h-5 items-center gap-2 px-0.5">
+          <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate text-label font-medium">{t(($) => $.launch.card_title)}</span>
+        </div>
+        <span className="mt-1.5 flex h-6 items-center justify-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
+          {t(($) => $.launch.start)}
+        </span>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1099,3 +1141,4 @@ export const PINNED_COMMENTS_HERO: WhatsNewHero = { ground: "orange", Art: Pinne
 export const BLOCK_EDITING_HERO: WhatsNewHero = { ground: "lime", Art: BlockEditingArt };
 export const MULTICA_MCP_HERO: WhatsNewHero = { ground: "ice", Art: MulticaMcpArt };
 export const WORKFLOW_ROUTING_HERO: WhatsNewHero = { ground: "brand", Art: WorkflowRoutingArt };
+export const BILLING_HERO: WhatsNewHero = { ground: "lime", Art: BillingPlansArt };

@@ -38,7 +38,8 @@
       "continue_to_stripe": "Continuar para o Stripe",
       "check_status": "Verificar status",
       "billing_and_invoices": "Cobrança e faturas",
-      "compare_plans": "Comparar planos"
+      "compare_plans": "Comparar planos",
+      "compare_all_plans": "Comparar todos os planos"
     },
     "errors": {
       "action_title": "Falha na ação de faturamento",
@@ -242,7 +243,7 @@
     },
     "plan_change": {
       "upgrade_description": "Entra em vigor imediatamente. A diferença proporcional ao restante deste período de faturamento é cobrada agora.",
-      "downgrade_description": "Entra em vigor imediatamente. A diferença não utilizada é creditada na sua próxima fatura. As configurações do Business que você já definiu continuam funcionando, mas ficam somente leitura.",
+      "downgrade_description": "Entra em vigor imediatamente. A diferença não utilizada é creditada na sua próxima fatura. As configurações do Business que você já definiu continuam funcionando; você ainda pode remover itens, mas adicionar exige o Business.",
       "seats": "Assentos",
       "charge_today": "Cobrado hoje",
       "credit": "Crédito na próxima fatura",
@@ -298,7 +299,7 @@
     "go_to_app": "Ir para o Multica"
   },
   "paid_feature": {
-    "read_only": "Somente leitura. Faça upgrade para editar.",
+    "read_only": "Você ainda pode remover, mas adicionar exige upgrade.",
     "unavailable": "Não incluído no plano deste espaço de trabalho.",
     "view_plans": "Ver planos",
     "locked_error": "Isto não está incluído no plano do espaço de trabalho. As configurações existentes continuam funcionando; faça upgrade para adicionar mais.",
@@ -354,7 +355,7 @@
       "description": "{{workspace}} agora está no plano Free. Nada foi excluído.",
       "description_without_name": "Este espaço de trabalho agora está no plano Free. Nada foi excluído.",
       "kept": "Os membros, projetos e configurações que você já tem permanecem como estão.",
-      "private_projects": "Os projetos privados continuam privados. Suas listas de acesso ficam somente leitura até você fazer upgrade.",
+      "private_projects": "Os projetos privados continuam privados. Você ainda pode remover pessoas ou torná-los públicos; adicionar pessoas exige upgrade.",
       "autopilot": "As automações têm {{limit}} execuções por mês; {{used}} foram usadas este mês.",
       "autopilot_paused": "As automações têm {{limit}} execuções por mês e {{used}} foram usadas este mês, por isso estão pausadas até {{date}}.",
       "keep_free": "Continuar no Free",
@@ -377,10 +378,10 @@
     },
     "features": {
       "title": "Recursos do Business no seu teste",
-      "description": "Quando o teste terminar, nada será excluído nem desativado — as configurações existentes continuam ativas em modo somente leitura, mas você não poderá adicionar novas.",
+      "description": "Quando o teste terminar, nada será excluído nem desativado — as configurações existentes continuam funcionando e ainda podem ser removidas, mas você não poderá adicionar novas.",
       "private_projects": {
         "name": "Projetos privados",
-        "after": "Continuam privados após o teste. Suas listas de acesso ficam somente leitura."
+        "after": "Continuam privados após o teste. Você pode remover pessoas, mas não adicioná-las."
       },
       "guests": {
         "name": "Convidados",
@@ -420,7 +421,9 @@
     "copy_title": "A subtarefa não foi criada: não foi possível copiar os anexos de origem",
     "admin_body": "O armazenamento de anexos está cheio ({{used}} / {{limit}}). Os anexos existentes não foram afetados.",
     "admin_body_no_figures": "O armazenamento de anexos está cheio. Os anexos existentes não foram afetados.",
-    "member_body": "O armazenamento de anexos está cheio. Peça a um administrador para fazer upgrade do plano ou exclua anexos de que você não precisa mais.",
+    "business_seats": "Cada assento pago acrescenta {{storage}}. Assentos que ninguém usa não são renovados, então esse espaço extra termina na renovação.",
+    "pro_seats": "Você também pode adicionar assentos: cada assento pago acrescenta {{storage}}, e assentos que ninguém usa não são renovados.",
+    "member_body": "O armazenamento de anexos está cheio. Peça mais espaço a um administrador.",
     "dismiss": "Dispensar"
   },
   "autopilot_addon": {

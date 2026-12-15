@@ -197,6 +197,8 @@
       "addon_description": "Compre mais execuções para retomar as execuções de automação neste mês, ou aguarde a redefinição da cota.",
       "contact_addon_description": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções, ou aguarde a redefinição da cota.",
       "contact_addon_or_upgrade_description": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano, ou aguarde a redefinição da cota.",
+      "trial_description": "Ao assinar, a cota deste mês recomeça e as execuções de autopilot voltam na hora. Ou aguarde a cota ser renovada.",
+      "contact_trial_description": "Peça a um proprietário ou administrador do espaço de trabalho para assinar — isso recomeça a cota deste mês. Ou aguarde a cota ser renovada.",
       "addon_action": "Comprar mais execuções",
       "upgrade_business_action": "Atualizar para o Business"
     },
