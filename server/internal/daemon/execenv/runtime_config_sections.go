@@ -202,6 +202,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	var lines strings.Builder
 	gateway := ""
 	remote := false
+	hasMCP := false
 	hasCLI := false
 	hasMissingCLIBinary := false
 	for _, app := range apps {
@@ -219,6 +220,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		}
 		if app.Provider == "multica" {
 			gateway = serverName
+			hasMCP = true
 			fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
 			continue
 		}
@@ -226,6 +228,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			// Served by Multica under the app's own server name: its tools
 			// are called directly, not through the apps_* meta tools.
 			remote = true
+			hasMCP = true
 			fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
 			continue
 		}
@@ -237,6 +240,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			fmt.Fprintf(&lines, "- %s (`%s`) via CLI `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
 			continue
 		}
+		hasMCP = true
 		fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`\n", name, toolkitSlug, serverName)
 	}
 	if lines.Len() == 0 {
@@ -244,9 +248,14 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	}
 	b.WriteString("## Connected Apps\n\n")
 	b.WriteString(lines.String())
-	if gateway != "" || remote || !hasCLI {
+	// Each line names its own channel; with both kinds listed, scope the MCP
+	// instruction so a CLI app is not pointed at an MCP server.
+	switch {
+	case hasMCP && hasCLI:
+		b.WriteString("\nFor an app listed via MCP server, use that server when the task asks to read or act in it. For an app listed via CLI, follow the CLI instructions below.\n")
+	case hasMCP:
 		b.WriteString("\nUse the listed MCP server when the task asks to read or act in one of these apps.\n")
-	} else {
+	default:
 		b.WriteString("\n")
 	}
 	if gateway != "" {
