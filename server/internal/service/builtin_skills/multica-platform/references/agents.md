@@ -360,7 +360,31 @@ its content plus its supporting files; built-in skills ship with the server and
 are loaded the same way. Both reach the provider as skill content — which is why
 capability belongs in a bound skill, not pasted into `instructions`.
 
-## Side effects needing approval
+## Presets: inherited settings and per-issue run settings
+
+A preset is a named layer of `model`, `thinking_level`, `instructions` and
+`custom_args`; it may extend one parent preset. An agent inherits from at most
+one **base** preset and may allow **run** presets. An issue or chat session
+selects one allowed run preset for its runs. Each run resolves base chain (root
+first) → the agent's own fields → run preset chain: the last `model` /
+`thinking_level` set wins; `instructions` and `custom_args` append in that
+order unless a layer sets `instructions_mode` / `custom_args_mode` to `replace`.
+Presets are unsealed and refuse credential-shaped args.
+
+```bash
+multica agent preset list
+multica agent preset show <agent-id>          # bindings + effective settings and their source
+multica issue create --title "..." --assignee <agent> --run-preset <preset>
+multica issue update <issue-id> --run-preset <preset>   # "" clears
+```
+
+- Use `--run-preset` instead of creating a copy of an agent that differs only
+  in model, thinking level or launch args.
+- A preset the assignee does not allow is refused (400, listing what it allows).
+  If the issue later moves to an agent that does not allow it, runs ignore it.
+- Preset create/update/delete is workspace owner/admin only; `agent preset
+  bind` is the agent owner or an admin. Do not run either unasked.
+
 
 Read-only (safe): `agent get`, `agent skills list`. `agent env get` is also
 read-only, but humans only — agents get 403.
