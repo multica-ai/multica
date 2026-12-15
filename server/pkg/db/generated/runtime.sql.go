@@ -1906,6 +1906,64 @@ func (q *Queries) MarkRuntimesOfflineByIDs(ctx context.Context, arg MarkRuntimes
 	return items, nil
 }
 
+const mergeAgentRuntimeCLIToolsByDaemon = `-- name: MergeAgentRuntimeCLIToolsByDaemon :execrows
+UPDATE agent_runtime
+SET metadata = jsonb_set(
+        COALESCE(metadata, '{}'::jsonb),
+        '{cli_tools}',
+        COALESCE(metadata->'cli_tools', '{}'::jsonb) || $1::jsonb,
+        true
+    ),
+    updated_at = now()
+WHERE workspace_id = $2
+  AND daemon_id = $3
+`
+
+type MergeAgentRuntimeCLIToolsByDaemonParams struct {
+	CliTools    []byte      `json:"cli_tools"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	DaemonID    pgtype.Text `json:"daemon_id"`
+}
+
+// Updates metadata.cli_tools on every runtime hosted by the same daemon in a
+// workspace so companion CLI readiness (e.g. lark-cli) stays uniform across
+// all providers on that machine.
+func (q *Queries) MergeAgentRuntimeCLIToolsByDaemon(ctx context.Context, arg MergeAgentRuntimeCLIToolsByDaemonParams) (int64, error) {
+	result, err := q.db.Exec(ctx, mergeAgentRuntimeCLIToolsByDaemon, arg.CliTools, arg.WorkspaceID, arg.DaemonID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const mergeAgentRuntimeCLIToolsByID = `-- name: MergeAgentRuntimeCLIToolsByID :execrows
+UPDATE agent_runtime
+SET metadata = jsonb_set(
+        COALESCE(metadata, '{}'::jsonb),
+        '{cli_tools}',
+        COALESCE(metadata->'cli_tools', '{}'::jsonb) || $1::jsonb,
+        true
+    ),
+    updated_at = now()
+WHERE id = $2
+  AND workspace_id = $3
+`
+
+type MergeAgentRuntimeCLIToolsByIDParams struct {
+	CliTools    []byte      `json:"cli_tools"`
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Single-runtime fallback when daemon_id is empty.
+func (q *Queries) MergeAgentRuntimeCLIToolsByID(ctx context.Context, arg MergeAgentRuntimeCLIToolsByIDParams) (int64, error) {
+	result, err := q.db.Exec(ctx, mergeAgentRuntimeCLIToolsByID, arg.CliTools, arg.ID, arg.WorkspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const reassignAgentsToRuntime = `-- name: ReassignAgentsToRuntime :execrows
 UPDATE agent
 SET runtime_id = $1

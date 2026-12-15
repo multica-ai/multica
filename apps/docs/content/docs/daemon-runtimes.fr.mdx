@@ -141,7 +141,7 @@ Dès qu'un agent a une configuration MCP (même vide), Multica génère une conf
 
 1. les serveurs gérés par Multica ou attribués depuis la bibliothèque MCP de l'espace de travail dans l'onglet **MCP** de l'agent ;
 2. le fichier de configuration de niveau utilisateur de l'outil ;
-3. Claude Code uniquement : les serveurs MCP fournis par les plugins Claude Code activés. Les plugins viennent de `enabledPlugins` dans `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`) ; le daemon lit le `.mcp.json` de chaque plugin et les fichiers MCP déclarés dans son manifeste.
+3. Claude Code uniquement : les serveurs MCP fournis par les plugins Claude Code activés. Les plugins viennent de `enabledPlugins` dans `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`) ; dans chaque plugin, le daemon suit l'ordre de Claude Code : il lit d'abord le `.mcp.json` du plugin, puis chaque source déclarée par `mcpServers` dans le manifeste (un fichier MCP ou des définitions de serveurs en ligne), et une définition ultérieure d'un même nom remplace entièrement la précédente. `${CLAUDE_PLUGIN_ROOT}` est remplacé par le dossier d'installation du plugin ; les autres chemins relatifs restent tels quels.
 
 | Outil | Configuration de niveau utilisateur lue |
 |---|---|

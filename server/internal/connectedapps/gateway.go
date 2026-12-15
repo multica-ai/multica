@@ -584,8 +584,11 @@ func (s *Service) refuseCall(ctx context.Context, rn *run, app db.AgentApp, call
 	return nil
 }
 
+// cliAppHint defers to the run's Connected Apps instructions: only the daemon
+// knows whether the sidecar and verified binary are ready, and which shell
+// syntax applies, so this hint never names a runnable command itself.
 func cliAppHint() map[string]any {
-	return textResult("Feishu / Lark is a CLI app. Run `lark-cli` directly in your shell (sidecar auth is pre-configured by Multica; run `lark-cli skills list` to inspect built-in guidance). Use apps_request_connection if the account is not connected or missing scopes.", true)
+	return textResult("Feishu / Lark is a CLI app, not a gateway app. Follow the Feishu / Lark instructions under Connected Apps: run only the verified binary at `LARK_CLI_PATH`, never `lark-cli` from `PATH`, and if those instructions say the CLI is unavailable, report that instead. For a not-connected account, an expired sign-in, or missing scopes, call apps_request_connection (passing `scopes` for additional permissions) and end your turn.", true)
 }
 
 func parseRequestedScopes(raw string) []string {

@@ -221,3 +221,18 @@ func TestLarkRefreshTerminalReasonAndJSONEncoding(t *testing.T) {
 		t.Fatalf("parsed token response = %+v, want code=20037", tok)
 	}
 }
+
+// The gateway cannot see whether the daemon's sidecar and verified binary are
+// ready, so its hint defers to Connected Apps and never sends the agent to
+// `lark-cli` on PATH (MUL-11230).
+func TestCLIAppHintDefersToVerifiedBinary(t *testing.T) {
+	text := cliAppHint()["content"].([]map[string]any)[0]["text"].(string)
+	for _, want := range []string{"LARK_CLI_PATH", "never `lark-cli` from `PATH`", "apps_request_connection", "unavailable"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %q", want, text)
+		}
+	}
+	if strings.Contains(text, "directly in your shell") || strings.Contains(text, "`lark-cli skills list`") {
+		t.Errorf("hint must not point at an unverified lark-cli: %q", text)
+	}
+}

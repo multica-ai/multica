@@ -242,6 +242,11 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 
 func postMCP(t *testing.T, svc *Service, path string, pat middleware.PATAuth, body any) *httptest.ResponseRecorder {
 	t.Helper()
+	return postMCPWithHeader(t, svc, path, pat, nil, body)
+}
+
+func postMCPWithHeader(t *testing.T, svc *Service, path string, pat middleware.PATAuth, header http.Header, body any) *httptest.ResponseRecorder {
+	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatalf("marshal rpc: %v", err)
@@ -252,6 +257,9 @@ func postMCP(t *testing.T, svc *Service, path string, pat middleware.PATAuth, bo
 
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		req.Header[k] = v
+	}
 	req = req.WithContext(middleware.WithPersonalAccessToken(req.Context(), pat))
 
 	rec := httptest.NewRecorder()
@@ -468,6 +476,71 @@ func TestWorkspaceBindingPreventsCrossWorkspaceAccess(t *testing.T) {
 	if len(wsList) != 1 {
 		t.Fatalf("locked list_workspaces len = %d, want 1", len(wsList))
 	}
+}
+
+// `multica mcp --workspace <slug>` connects to /w/{slug}/mcp and locks the
+// connection; `--workspace <uuid>` only sends X-Workspace-ID, which is a
+// default that a tool's workspace argument can override within the token's
+// scope. A workspace-scoped token stays locked either way.
+func TestWorkspaceSelectorLockVersusDefault(t *testing.T) {
+	unscopedPAT := middleware.PATAuth{
+		UserID: "user-1",
+		Scopes: []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
+	}
+	scopedPAT := unscopedPAT
+	scopedPAT.WorkspaceID = "ws-1"
+	uuidHeader := http.Header{"X-Workspace-Id": []string{"ws-2"}}
+
+	listIssues := func(t *testing.T, path string, pat middleware.PATAuth, header http.Header, args map[string]any) (map[string]any, bool, string) {
+		t.Helper()
+		var calls []recordedCall
+		svc := New(Config{Backend: newFakeBackend(t, &calls)})
+		rec := postMCPWithHeader(t, svc, path, pat, header, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": toolListIssues, "arguments": args},
+		})
+		payload, isErr := decodeToolPayload(t, rec)
+		for _, c := range calls {
+			if c.Path == "/api/issues" {
+				return payload, isErr, c.WorkspaceID
+			}
+		}
+		return payload, isErr, ""
+	}
+
+	t.Run("slug URL locks an unscoped token", func(t *testing.T) {
+		payload, isErr, _ := listIssues(t, "/w/acme/mcp", unscopedPAT, nil, map[string]any{"workspace": "beta"})
+		if !isErr || !strings.Contains(stringVal(payload["error"]), "locked to workspace") {
+			t.Fatalf("expected locked workspace denial, got isErr=%v payload=%v", isErr, payload)
+		}
+	})
+
+	t.Run("UUID header is the default when no argument is passed", func(t *testing.T) {
+		payload, isErr, ws := listIssues(t, "/mcp", unscopedPAT, uuidHeader, map[string]any{})
+		if isErr || ws != "ws-2" {
+			t.Fatalf("workspace = %q, want ws-2 (isErr=%v payload=%v)", ws, isErr, payload)
+		}
+	})
+
+	t.Run("tool argument overrides the UUID header for an unscoped token", func(t *testing.T) {
+		payload, isErr, ws := listIssues(t, "/mcp", unscopedPAT, uuidHeader, map[string]any{"workspace": "acme"})
+		if isErr || ws != "ws-1" {
+			t.Fatalf("workspace = %q, want ws-1 (isErr=%v payload=%v)", ws, isErr, payload)
+		}
+	})
+
+	t.Run("workspace-scoped token ignores the UUID header and rejects other workspaces", func(t *testing.T) {
+		payload, isErr, ws := listIssues(t, "/mcp", scopedPAT, uuidHeader, map[string]any{})
+		if isErr || ws != "ws-1" {
+			t.Fatalf("workspace = %q, want ws-1 (isErr=%v payload=%v)", ws, isErr, payload)
+		}
+		payload, isErr, _ = listIssues(t, "/mcp", scopedPAT, uuidHeader, map[string]any{"workspace": "beta"})
+		if !isErr || !strings.Contains(stringVal(payload["error"]), "locked to workspace") {
+			t.Fatalf("expected locked workspace denial, got isErr=%v payload=%v", isErr, payload)
+		}
+	})
 }
 
 func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
