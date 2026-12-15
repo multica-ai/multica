@@ -335,6 +335,10 @@ type codexTimeoutDiagnostic struct {
 	TurnID        string
 	Model         string
 	CodexVersion  string
+	// SleepExpired marks a semantic timeout that fired after an announced
+	// Codex sleep ended without its item/completed; Timeout then holds the
+	// awake time waited since the last sleep event.
+	SleepExpired bool
 }
 
 // codexFirstItemWaitObservation records the interval from turn/started to the
@@ -1647,6 +1651,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					"last_reconnect", lastReconnect,
 				)
 			case <-semanticTimer.C:
+				// A host suspend fires this timer early in awake time. An
+				// announced sleep with budget left re-arms instead of failing.
+				remaining, sleeping := sleep.remaining(semanticInactivityTimeout)
+				if sleeping && remaining > 0 {
+					semanticTimer.Reset(remaining)
+					break
+				}
 				waitingForTurn = false
 				finishFirstItemWait("semantic_inactivity_timeout")
 				finalStatus = "timeout"
@@ -1660,11 +1671,16 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					TurnID:        turnID,
 					Model:         opts.Model,
 				}
+				if sleeping {
+					timeoutDiagnostic.Timeout = sleep.sinceChange()
+					timeoutDiagnostic.SleepExpired = true
+				}
 				b.cfg.Logger.Warn(CodexSemanticInactivityMarker,
 					"pid", proc.cmd.Process.Pid,
 					"thread_id", threadID,
 					"turn_id", turnID,
-					"timeout", semanticInactivityTimeout.String(),
+					"timeout", timeoutDiagnostic.Timeout.String(),
+					"sleep_expired", sleeping,
 					"last_activity", lastSemanticActivityDescription,
 					"last_reconnect", lastReconnect,
 					"idle_for", time.Since(lastSemanticActivity).Round(time.Millisecond).String(),
@@ -2178,7 +2194,14 @@ func buildCodexTimeoutDiagnosticError(diag codexTimeoutDiagnostic, stderrTail st
 			)
 		}
 	case codexTimeoutSemanticInactivity:
-		if diag.LastReconnect != "" {
+		if diag.SleepExpired {
+			msg = fmt.Sprintf("%s after %s: Codex announced a sleep that ended without an item/completed event (last activity: %s; %s)",
+				CodexSemanticInactivityMarker,
+				diag.Timeout.Round(time.Second),
+				nonEmptyCodexDiagnosticValue(diag.LastActivity),
+				formatCodexDiagnosticFields(diag),
+			)
+		} else if diag.LastReconnect != "" {
 			msg = fmt.Sprintf("%s after %s: Codex kept reconnecting to the model service without agent progress (last reconnect: %s; last activity: %s; %s)",
 				CodexSemanticInactivityMarker,
 				diag.Timeout,
@@ -2257,6 +2280,16 @@ type codexSleep struct {
 	mu        sync.Mutex
 	changed   time.Duration
 	deadlines map[string]time.Duration
+	// now reads the awake clock; tests inject a clock that freezes while
+	// the simulated host is suspended.
+	now func() time.Duration
+}
+
+func (s *codexSleep) awakeNow() time.Duration {
+	if s.now != nil {
+		return s.now()
+	}
+	return awakeclock.Now()
 }
 
 func (s *codexSleep) observe(method, id string, ms float64) {
@@ -2270,12 +2303,12 @@ func (s *codexSleep) observe(method, id string, ms float64) {
 		}
 		// Clamp in JSON's numeric domain before converting to nanoseconds.
 		ms = min(ms, float64((12 * time.Hour).Milliseconds()))
-		s.changed = awakeclock.Now()
+		s.changed = s.awakeNow()
 		s.deadlines[id] = s.changed + time.Duration(ms)*time.Millisecond
 	case "item/completed":
 		if exists {
 			delete(s.deadlines, id)
-			s.changed = awakeclock.Now()
+			s.changed = s.awakeNow()
 		}
 	}
 }
@@ -2292,13 +2325,28 @@ func (s *codexSleep) snapshot() (changed, deadline time.Duration, active bool) {
 }
 
 func (s *codexSleep) semanticBudget(normal time.Duration) time.Duration {
+	budget, _ := s.remaining(normal)
+	return budget
+}
+
+// remaining is the awake-time budget left for the semantic watchdog and
+// whether an announced sleep is still open. The watchdog's Go timer keeps
+// running while the host is suspended, so it must re-check this on fire
+// rather than trust the duration it was armed with.
+func (s *codexSleep) remaining(normal time.Duration) (time.Duration, bool) {
 	changed, deadline, active := s.snapshot()
 	if !active {
-		return normal
+		return normal, false
 	}
 	// Anchor both budgets to sleep events so unrelated notifications
 	// cannot renew a missing completion indefinitely.
-	return max(0, max(changed+normal, deadline+min(normal, time.Minute))-awakeclock.Now())
+	return max(0, max(changed+normal, deadline+min(normal, time.Minute))-s.awakeNow()), true
+}
+
+// sinceChange is the awake time since the last sleep start or completion.
+func (s *codexSleep) sinceChange() time.Duration {
+	changed, _, _ := s.snapshot()
+	return s.awakeNow() - changed
 }
 
 // codexWatchdogEvent is one observation for the turn watchdogs. Exactly one
