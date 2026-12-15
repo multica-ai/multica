@@ -950,6 +950,68 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 	}
 }
 
+// Only a ready CLI app gets an invocation; not connected, proxy unavailable
+// and binary missing each say why the CLI is unusable, never fall back to
+// PATH, and keep the config/auth/subscribe ban (MUL-11230).
+func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
+	t.Parallel()
+	const invoke = "\"$LARK_CLI_PATH\" skills list"
+	base := runtimeapps.ConnectedApp{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountScope: "personal", Level: "write", AccountStatus: "connected", CLIBrand: "feishu", CLIAppID: "cli_abc",
+	}
+	notConnected := base
+	notConnected.AccountStatus, notConnected.CLIAppID = "not_connected", ""
+	proxyDown := base
+	proxyDown.CLIProxyUnavailable = true
+	missing := base
+	missing.CLIBinaryMissing = true
+	cases := []struct {
+		name string
+		app  runtimeapps.ConnectedApp
+		want string
+	}{
+		{"ready", base, invoke},
+		{"not connected", notConnected, "Call `apps_request_connection` on `multica_apps` and end your turn."},
+		{"proxy unavailable", proxyDown, "Multica could not start its authentication proxy"},
+		{"binary missing", missing, "multica daemon ensure-lark-cli"},
+	}
+	for _, tc := range cases {
+		block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{tc.app})
+		for _, want := range []string{tc.want, "Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`."} {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s: missing %q in\n%s", tc.name, want, block)
+			}
+		}
+		if tc.name != "ready" && strings.Contains(block, "LARK_CLI_PATH\" skills") {
+			t.Errorf("%s: must not print an invocation when the CLI is not ready:\n%s", tc.name, block)
+		}
+		if strings.Contains(block, "pre-configures proxy authentication") != (tc.name == "ready") {
+			t.Errorf("%s: proxy-ready claim must appear only when ready:\n%s", tc.name, block)
+		}
+	}
+}
+
+// Not parallel: mutates the package-level runtimeGOOS.
+func TestConnectedAppsBlockCLIAppUsesPowerShellOnWindows(t *testing.T) {
+	saved := runtimeGOOS
+	t.Cleanup(func() { runtimeGOOS = saved })
+	runtimeGOOS = "windows"
+	block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu",
+		AccountStatus: "connected", CLIAppID: "cli_abc",
+	}})
+	for _, want := range []string{
+		"`& \"$env:LARK_CLI_PATH\" skills list`",
+		"`& \"$env:LARK_CLI_PATH\" skills read <skill>`",
+		"in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("missing %q in\n%s", want, block)
+		}
+	}
+}
+
 func TestConnectedAppsBlockRunsDirectly(t *testing.T) {
 	t.Parallel()
 	for _, level := range []string{"write", "confirm_writes"} {
