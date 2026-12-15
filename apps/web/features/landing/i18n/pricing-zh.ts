@@ -15,7 +15,7 @@ export const zhPricingCopy: PricingDict = {
     name: "Free",
     title: "个人或 2 人小团队起步？",
     badge: "Free · 永久免费",
-    body: "支持最多 2 位成员，不限智能体、运行时、小队与技能，含每月 200 次自动化运行，无需绑卡。",
+    body: "支持最多 2 位成员，不限智能体、运行时、小队与 skill，含每月 200 次自动化运行，无需绑卡。",
     cta: "免费开始",
   },
   plans: {
@@ -28,7 +28,7 @@ export const zhPricingCopy: PricingDict = {
       includes: "包含",
       features: [
         { label: "成员不限" },
-        { label: "智能体、运行时、小队和技能不限数量" },
+        { label: "智能体、运行时、小队和 skill 不限数量" },
         { label: "任务、项目和运行记录不限" },
         { label: "每人每月 1,000 次自动化运行" },
         { label: "每人每月 500 次应用调用" },

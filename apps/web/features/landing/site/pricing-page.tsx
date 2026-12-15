@@ -118,7 +118,7 @@ function PlanCard({ id, t, period }: { id: PaidPricingPlanId; t: PricingDict; pe
   return (
     <div
       className={cn(
-        "flex flex-col rounded-site-card border bg-site-surface p-5 lg:p-6",
+        "flex flex-col rounded-site-card border bg-site-surface p-5 md:row-span-5 md:grid md:grid-rows-subgrid lg:p-6",
         featured ? "border-site-ink shadow-site-float" : "border-site-line",
       )}
     >
@@ -130,45 +130,49 @@ function PlanCard({ id, t, period }: { id: PaidPricingPlanId; t: PricingDict; pe
           </span>
         ) : null}
       </div>
-      <p className="mt-2 min-h-[2.8em] text-site-small text-site-muted text-pretty">{plan.audience}</p>
-      <div className="mt-5 flex min-h-[2.75rem] flex-col justify-start">
+      <p className="mt-2 text-site-small text-site-muted text-pretty">{plan.audience}</p>
+      <div className="mt-5">
         <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
           <span className="font-site-display text-site-title leading-none text-site-ink tabular-nums">{price}</span>
           <span className="text-[0.8125rem] leading-snug text-site-muted">{plan.cadence}</span>
         </div>
+        <p className="mt-1.5 min-h-5 text-[0.8125rem] leading-5 text-site-faint">{note}</p>
+        <p className="mt-0.5 min-h-5 text-[0.8125rem] leading-5 text-site-ink">
+          {offer ? (
+            <>
+              <span className="mr-1.5 inline-block size-1.5 -translate-y-px rounded-full bg-site-ink align-middle" />
+              {offer}
+            </>
+          ) : null}
+        </p>
       </div>
-      <p className="mt-1.5 h-5 text-[0.8125rem] leading-5 text-site-faint">{note}</p>
-      <p className="mt-0.5 h-5 text-[0.8125rem] leading-5 text-site-ink">
-        {offer ? (
-          <>
-            <span className="mr-1.5 inline-block size-1.5 -translate-y-px rounded-full bg-site-ink align-middle" />
-            {offer}
-          </>
-        ) : null}
-      </p>
-      <ActionLink href={CTA_HREF[id]} tone={featured ? "primary" : "secondary"} size="lg" className="mt-5 w-full">
-        {plan.cta}
-      </ActionLink>
-      <p className="mt-2.5 min-h-5 text-center text-site-small text-site-muted">
-        {plan.ctaNote}
-        {plan.ctaNoteLink ? (
-          <>
-            {" "}
-            <SiteTextLink href="/contact-sales" className="text-site-ink underline underline-offset-2">
-              {plan.ctaNoteLink}
-            </SiteTextLink>
-          </>
-        ) : null}
-      </p>
-      <p className="mt-6 border-t border-site-line pt-5 text-site-small text-site-ink">{plan.includes}</p>
-      <ul className="mt-3 flex flex-col gap-2.5">
-        {plan.features.map((feature) => (
-          <li key={feature.label} className="flex items-start gap-2.5 text-site-small text-site-ink-secondary">
-            <Check className="mt-0.5 size-4 shrink-0 text-site-ink" aria-hidden />
-            <span>{feature.label}</span>
-          </li>
-        ))}
-      </ul>
+      <div className="mt-5">
+        <ActionLink href={CTA_HREF[id]} tone={featured ? "primary" : "secondary"} size="lg" className="w-full">
+          {plan.cta}
+        </ActionLink>
+        <p className="mt-2.5 min-h-5 text-center text-site-small text-site-muted">
+          {plan.ctaNote}
+          {plan.ctaNoteLink ? (
+            <>
+              {" "}
+              <SiteTextLink href="/contact-sales" className="text-site-ink underline underline-offset-2">
+                {plan.ctaNoteLink}
+              </SiteTextLink>
+            </>
+          ) : null}
+        </p>
+      </div>
+      <div className="mt-6 border-t border-site-line pt-5">
+        <p className="text-site-small text-site-ink">{plan.includes}</p>
+        <ul className="mt-3 flex flex-col gap-2.5">
+          {plan.features.map((feature) => (
+            <li key={feature.label} className="flex items-start gap-2.5 text-site-small text-site-ink-secondary">
+              <Check className="mt-0.5 size-4 shrink-0 text-site-ink" aria-hidden />
+              <span>{feature.label}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }
@@ -256,7 +260,7 @@ export function PricingPage() {
         </Container>
 
         <Container className="pb-site-section">
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-3 md:gap-y-0">
             {PAID_PLAN_IDS.map((id) => (
               <PlanCard key={id} id={id} t={t} period={period} />
             ))}
