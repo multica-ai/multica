@@ -325,7 +325,7 @@ func (h *Handler) DisconnectMyGitHub(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to disconnect GitHub identity")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.userToResponse(updated))
+	writeJSON(w, http.StatusOK, h.userToResponse(r.Context(), updated))
 }
 
 func writeDesktopGitHubUserIdentityPage(w http.ResponseWriter, status int, title, message string) {
