@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -230,6 +231,70 @@ func TestRuntimeUnusableNotice(t *testing.T) {
 	accessDenied := RuntimeUnusableNotice("Mika", AgentVerdict{Reason: dispatch.ReasonRuntimeAccessDenied})
 	if !strings.Contains(accessDenied, "public") || !strings.Contains(accessDenied, "rebind/copy") {
 		t.Errorf("access-denied notice must include both recovery paths:\n%s", accessDenied)
+	}
+	// An unbound agent has no machine, so its notice must not describe one: the
+	// "reinstall the CLI on that machine" text sends the reader looking for a
+	// computer that does not exist.
+	unbound := RuntimeUnusableNotice("Mika", AgentVerdict{Reason: dispatch.ReasonAgentRuntimeRequired})
+	if !strings.Contains(unbound, "not bound to any runtime") || !strings.Contains(unbound, "Bind the agent to a runtime") {
+		t.Errorf("unbound notice must name the missing binding and the repair:\n%s", unbound)
+	}
+	for _, wrong := range []string{"cannot be executed", "Reinstall", "postinstall", "```"} {
+		if strings.Contains(unbound, wrong) {
+			t.Errorf("unbound notice contains %q, which belongs to the machine-level repairs:\n%s", wrong, unbound)
+		}
+	}
+	// The name is member-authored and lands mid-sentence in rendered markdown.
+	// A name shaped like a mention link must not turn the product's own notice
+	// into an address to somebody, and a name carrying block markers must not
+	// reformat the paragraphs around it.
+	hostile := "[@victim](mention://agent/0193b0a0-0000-7000-8000-000000000000)\n## Bind someone else"
+	for _, verdict := range []AgentVerdict{
+		{},
+		{Reason: dispatch.ReasonAgentRuntimeRequired},
+		{Reason: dispatch.ReasonRuntimeAccessDenied},
+	} {
+		notice := RuntimeUnusableNotice(hostile, verdict)
+		if mentions := util.ParseMentions(notice); len(mentions) != 0 {
+			t.Errorf("%s: notice exposes %d actionable mention(s): %+v\n%s", verdict.Reason, len(mentions), mentions, notice)
+		}
+		if strings.Contains(notice, "\n##") {
+			t.Errorf("%s: a line break inside the name opened a heading:\n%s", verdict.Reason, notice)
+		}
+	}
+}
+
+// RuntimeBlockedNeedsNotice is what the assignment path asks, and
+// MentionBlockedNeedsNotice is what the mention path asks. They diverge on
+// exactly one code, and that divergence is a decision (MUL-6164 vs MUL-5559):
+// assignment stays silent because the assignee field already shows the state,
+// while a mention has no such field and must explain the empty queue.
+func TestRuntimeBlockedNeedsNotice(t *testing.T) {
+	for _, code := range []dispatch.ReasonCode{
+		dispatch.ReasonRuntimeUnusable,
+		dispatch.ReasonRuntimeProfileMissing,
+		dispatch.ReasonRuntimeAccessDenied,
+	} {
+		if !RuntimeBlockedNeedsNotice(code) {
+			t.Errorf("%s: assignment would leave no durable trace", code)
+		}
+		if !MentionBlockedNeedsNotice(code) {
+			t.Errorf("%s: mention would leave no durable trace", code)
+		}
+	}
+	// The divergence: an unbound agent is repaired by binding a runtime, and
+	// nothing on the issue says so after an assignment — deliberately.
+	if RuntimeBlockedNeedsNotice(dispatch.ReasonAgentRuntimeRequired) {
+		t.Error("agent_runtime_required must stay silent on assignment; the assignee field is the record")
+	}
+	if !MentionBlockedNeedsNotice(dispatch.ReasonAgentRuntimeRequired) {
+		t.Error("agent_runtime_required must leave a notice on a mention: the comment body still reads as a dispatch")
+	}
+	// A plain offline runtime resolves itself; neither path writes anything.
+	for _, code := range []dispatch.ReasonCode{dispatch.ReasonRuntimeOffline, dispatch.ReasonAlreadyActive} {
+		if RuntimeBlockedNeedsNotice(code) || MentionBlockedNeedsNotice(code) {
+			t.Errorf("%s: must not produce a runtime notice", code)
+		}
 	}
 }
 

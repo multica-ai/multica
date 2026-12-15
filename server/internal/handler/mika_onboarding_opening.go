@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // mikaOnboardingOpenings is Mika's first reply, written by the product rather
@@ -78,31 +79,7 @@ func buildMikaOnboardingOpening(language, agentName, workspaceName string) strin
 	}
 	return fmt.Sprintf(
 		mikaOnboardingOpenings[language],
-		escapeMarkdownInline(strings.TrimSpace(workspaceName)),
-		escapeMarkdownInline(name),
+		util.EscapeMarkdownInline(strings.TrimSpace(workspaceName)),
+		util.EscapeMarkdownInline(name),
 	)
-}
-
-// escapeMarkdownInline neutralizes the inline markdown metacharacters in
-// member-authored names before they are interpolated into rendered copy. Chat
-// renders assistant content as markdown, so a workspace called `**Ops**` would
-// otherwise bold part of Mika's first sentence, and one containing a backtick
-// would open a code span that swallows the rest of the line.
-//
-// Backslash goes first so it never double-escapes an escape this adds. Only
-// inline constructs are covered: the names are interpolated mid-sentence, never
-// at the start of a line, so block markers like `#` and `-` are inert.
-var markdownInlineEscaper = strings.NewReplacer(
-	`\`, `\\`,
-	"`", "\\`",
-	`*`, `\*`,
-	`_`, `\_`,
-	`~`, `\~`,
-	`[`, `\[`,
-	`]`, `\]`,
-	`<`, `\<`,
-)
-
-func escapeMarkdownInline(s string) string {
-	return markdownInlineEscaper.Replace(s)
 }
