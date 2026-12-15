@@ -611,7 +611,9 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// handoff on a shared comment gets its own follow-up.
 				"do not also mention that agent",
 				"including those whose runs already finished",
-				"post one follow-up in the\nsame thread that mentions only the missed target",
+				"post one follow-up in the same thread with only the corrected mention",
+				"A correction is only for a link you\ngot wrong",
+				"report its `reason_code` and do not mention it again",
 				// An assignment does not always start a run; read run_outcome
 				// and never mention around a blocked one.
 				"Read `run_outcome`",

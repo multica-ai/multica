@@ -180,15 +180,22 @@ stderr that no mention or squad rule triggered an agent. An absent field
 proves nothing. Leave a finished report alone.
 
 Only investigate a missed handoff if someone still needs to act. Check
-whether a wakeup already covers the step. Editing the body is a new trigger:
-it cancels in-flight runs this comment started and re-enqueues every agent
-the body still routes to, including those whose runs already finished. So if
-the comment reached any other agent, leave it and post one follow-up in the
-same thread that mentions only the missed target; your brief's Output rule
-allows this one extra comment. If the missed target was its only agent
-recipient, correct the mention in place with `issue comment update` (see
-`--help` for the revision check). Updates omit `no_agent_route`. Either way,
-use `--output json` and check the corrected target in `trigger_outcomes`.
+whether a wakeup already covers the step. A correction is only for a link you
+got wrong: a malformed link, or a UUID that does not match the live roster (see
+below). A target blocked for itself (archived, offline runtime, not invocable)
+stays blocked: report its `reason_code` and do not mention it again. When every
+mention in a comment is blocked, a re-post also wakes the squad leader fallback
+again.
+
+Editing the body is a new trigger: it cancels in-flight runs this comment
+started and re-enqueues every agent the body still routes to, including those
+whose runs already finished. So if the comment reached any other agent, leave
+it and post one follow-up in the same thread with only the corrected mention;
+your brief's Output rule allows this one extra comment. If the missed target
+was its only agent recipient, correct the mention in place with
+`issue comment update` (see `--help` for the revision check). Updates omit
+`no_agent_route`. Either way, use `--output json` and check the corrected
+target in `trigger_outcomes`.
 
 - **A name where a UUID belongs.** `mention://member/Alice` is dead. The id
   group accepts only hex+dashes or `all`; the non-hex letters in a typical name
