@@ -39,6 +39,7 @@ export {
 } from "./platform";
 export {
   useShortcutStore,
+  useShortcutOverrides,
   useShortcut,
   resolveShortcut,
   getShortcut,

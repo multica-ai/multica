@@ -375,12 +375,12 @@
   },
   "shortcuts": {
     "title": "Atalhos de teclado",
-    "description": "Clique em um atalho e pressione uma nova combinação. Salvo neste dispositivo.",
+    "description": "Clique em um atalho e pressione uma nova combinação. Só o atalho Enviar é sincronizado entre dispositivos.",
     "search_placeholder": "Buscar ações...",
     "reset_all": "Restaurar padrões",
     "reset_confirm": {
       "title": "Restaurar todos os atalhos padrão?",
-      "description": "Isso removerá todos os atalhos personalizados e restaurará os padrões neste dispositivo.",
+      "description": "Restaurar Enviar na sua conta e os outros atalhos neste dispositivo?",
       "cancel": "Cancelar",
       "confirm": "Restaurar todos os padrões"
     },
@@ -589,7 +589,7 @@
     "cheatsheet": {
       "title": "Atalhos de teclado",
       "current_page": "página atual",
-      "footer_prefix": "Os atalhos ficam salvos neste dispositivo. Altere-os em ",
+      "footer_prefix": "Altere os atalhos em ",
       "footer_link": "Configurações › Atalhos",
       "footer_suffix": ".",
       "groups": {

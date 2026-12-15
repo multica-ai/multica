@@ -3354,6 +3354,7 @@ export const UserSchema = z.object({
   language: z.string().nullable().default(null),
   profile_description: z.string().default(""),
   timezone: z.string().nullable().default(null),
+  send_shortcut: z.enum(["enter", "mod_enter", "disabled"]).nullable().optional().catch(undefined),
   github_login: z.string().nullable().optional().catch(undefined),
   github_noreply_email: z.string().nullable().optional().catch(undefined),
   git_name: z.string().nullable().optional().catch(undefined),

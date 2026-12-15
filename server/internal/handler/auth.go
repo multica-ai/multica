@@ -76,11 +76,12 @@ var supportedLanguages = map[string]struct{}{
 }
 
 type UserResponse struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	Email     string  `json:"email"`
-	AvatarURL *string `json:"avatar_url"`
-	Language  *string `json:"language"`
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Email        string  `json:"email"`
+	AvatarURL    *string `json:"avatar_url"`
+	Language     *string `json:"language"`
+	SendShortcut *string `json:"send_shortcut"`
 	// Pinned IANA tz; nil = no preference (use browser-detected tz).
 	Timezone                *string         `json:"timezone"`
 	OnboardedAt             *string         `json:"onboarded_at"`
@@ -123,6 +124,7 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		AvatarURL:               h.resolveAvatarURLPtr(textToPtr(u.AvatarUrl)),
 		Language:                textToPtr(u.Language),
 		Timezone:                textToPtr(u.Timezone),
+		SendShortcut:            textToPtr(u.SendShortcut),
 		OnboardedAt:             timestampToPtr(u.OnboardedAt),
 		OnboardingQuestionnaire: json.RawMessage(q),
 		ProfileDescription:      u.ProfileDescription,
@@ -636,6 +638,7 @@ type UpdateMeRequest struct {
 	Name               *string `json:"name"`
 	AvatarURL          *string `json:"avatar_url"`
 	Language           *string `json:"language"`
+	SendShortcut       *string `json:"send_shortcut"`
 	ProfileDescription *string `json:"profile_description"`
 	// IANA tz to pin; "" clears back to NULL; nil leaves untouched.
 	Timezone *string `json:"timezone"`
@@ -964,6 +967,16 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		}
 		params.AvatarUrl = pgtype.Text{String: avatarURL, Valid: true}
 	}
+	if req.SendShortcut != nil {
+		switch *req.SendShortcut {
+		case "enter", "mod_enter", "disabled":
+			params.SendShortcut = pgtype.Text{String: *req.SendShortcut, Valid: true}
+		default:
+			writeError(w, http.StatusBadRequest, "invalid send_shortcut")
+			return
+		}
+	}
+
 	if req.Language != nil {
 		lang := strings.TrimSpace(*req.Language)
 		if _, ok := supportedLanguages[lang]; !ok {
