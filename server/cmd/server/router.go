@@ -43,6 +43,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
 	"github.com/multica-ai/multica/server/internal/integrations/weixin"
+	"github.com/multica-ai/multica/server/internal/mcpoauth"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -588,6 +589,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		if notifier, ok := opts.DaemonWakeup.(handler.DaemonPendingWorkNotifier); ok {
 			h.DaemonPendingWork = notifier
 		}
+		if notifier, ok := opts.DaemonWakeup.(service.TaskTerminalNotifier); ok {
+			h.TaskService.TerminalWakeup = notifier
+		}
 		if notifier, ok := opts.DaemonWakeup.(handler.DaemonTaskSupplementNotifier); ok {
 			h.DaemonTaskSupplement = notifier
 		}
@@ -599,6 +603,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		h.UpdateStore = handler.NewRedisUpdateStore(rdb)
 		h.ModelListStore = handler.NewRedisModelListStore(rdb)
 		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(rdb)
+		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(rdb)
 		h.LocalSkillListStore = handler.NewRedisLocalSkillListStore(rdb)
 		h.LocalSkillImportStore = handler.NewRedisLocalSkillImportStore(rdb)
 		h.LivenessStore = handler.NewRedisLivenessStore(rdb)
@@ -1412,6 +1417,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				Logger:            slog.Default(),
 				RecentContextSize: telegram.DefaultRecentContextSize,
 				AcceptsMedia:      store != nil,
+				MoveChat:          telegram.NewChatMover(queries),
+				AlbumLedger:       telegram.NewAlbumLedger(queries),
 			})
 
 			installSvc, ierr := telegram.NewInstallService(queries, pool, box, slog.Default())
@@ -1653,7 +1660,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		AllowedHeaders:   corsAllowedHeaders,
 		ExposedHeaders:   corsExposedHeaders,
 		AllowCredentials: true,
-		MaxAge:           300,
+		// Seconds a browser may reuse a preflight result for the same
+		// (origin, URL, method/headers). 7200 is Chromium's cap (Firefox caps
+		// at 86400, WebKit at 600); anything shorter re-preflights URLs the
+		// web app revisits every few minutes, e.g. 60s fallback polls.
+		MaxAge: 7200,
 	}))
 
 	// Health / readiness checks
@@ -1722,6 +1733,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// be avatar-class — see server/internal/handler/avatar.go (MUL-5393 /
 	// #6024).
 	r.Get("/api/avatars/{sig}/*", h.ServeAvatar)
+	// Fixed public pixel art. The workspace-specific suggestion is authenticated below.
+	r.Get(handler.RobotAvatarPath+"{robotPNG}", handler.ServeRobotAvatar)
 
 	// Hosted plugin documents are capability-authenticated and intentionally
 	// outside the session middleware: the configured content origin must stay
@@ -1760,6 +1773,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.With(authRL).Post("/auth/send-code", h.SendCode)
 	r.With(authVerifyRL).Post("/auth/verify-code", h.VerifyCode)
 	r.With(authRL).Post("/auth/google", h.GoogleLogin)
+	// `multica login --remote` redeems its one-time code here (MUL-11130).
+	// Public because the CLI has no credential yet; redeeming also needs the
+	// PKCE verifier only that CLI holds.
+	r.With(authVerifyRL).Post("/auth/cli-login", h.ExchangeCLILoginCode)
 	r.Post("/auth/logout", h.Logout)
 
 	// Public API
@@ -1811,6 +1828,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// task-scoped bearer token, verified by the gateway itself.
 	r.Post("/api/apps/mcp", h.AppsGateway)
 	r.Post("/api/apps/mcp/{app}", h.AppsRemoteGateway)
+	// Native Lark/Feishu CLI app proxy (MUL-11014). Authenticated by the
+	// task-scoped run token presented by the daemon's local auth sidecar.
+	r.Post("/api/apps/lark/proxy", h.AppsLarkProxy)
 	// Remote MCP app OAuth callback (MUL-9792). Public for the same reason
 	// as the Composio callback; the sealed state identifies the handshake.
 	r.Get("/api/apps/oauth/callback", h.AppsOAuthCallback)
@@ -1845,6 +1865,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/runtimes/{runtimeId}/tasks/{taskId}/skill-bundles/resolve", h.ResolveTaskSkillBundles)
 		r.Get("/runtimes/{runtimeId}/tasks/pending", h.ListPendingTasksByRuntime)
 		r.Post("/runtimes/{runtimeId}/update/{updateId}/result", h.ReportUpdateResult)
+		r.Post("/runtimes/{runtimeId}/cli-tools", h.ReportDaemonCLITools)
 		r.Post("/runtimes/{runtimeId}/models/{requestId}/result", h.ReportModelListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/{requestId}/result", h.ReportLocalSkillListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/import/{requestId}/result", h.ReportLocalSkillImportResult)
@@ -1869,6 +1890,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/cancel-ack", h.AckTaskCancelled)
 
 		r.Post("/workspaces/{workspaceId}/issues/gc-check", h.BatchIssueGCCheck)
+		r.Post("/workspaces/{workspaceId}/gc-check", h.BatchWorkspaceGCCheck)
 		r.Post("/workspaces/{workspaceId}/github/repo-token", h.IssueDaemonGitHubRepoToken)
 		r.Get("/issues/{issueId}/gc-check", h.GetIssueGCCheck)
 		r.Get("/chat-sessions/{sessionId}/gc-check", h.GetChatSessionGCCheck)
@@ -1879,16 +1901,46 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/session", h.PinTaskSession)
 	})
 
-	// Public Multica MCP Gateway (Streamable HTTP JSON-RPC 2.0, MUL-10911).
-	// Accepts only Bearer personal access tokens (mul_) — never cookies or mat_
-	// task tokens — and dispatches solely to the curated internal domain router
-	// below with X-Actor-Source: mcp stamped server-side.
+	// Public Multica MCP Gateway (Streamable HTTP JSON-RPC 2.0, MUL-10911)
+	// and OAuth 2.1 Authorization Server (MUL-10948).
+	// Accepts Bearer OAuth 2.1 access tokens (moa_) and personal access tokens
+	// (mul_) — never cookies or mat_ task tokens — and dispatches solely to the
+	// curated internal domain router below with X-Actor-Source: mcp stamped server-side.
+	mcpPublicURL := strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/")
+	mcpOAuthService := mcpoauth.New(mcpoauth.Config{
+		Queries:      queries,
+		Pool:         pool,
+		AppURL:       appURLFromEnv(),
+		PublicAPIURL: mcpPublicURL,
+	})
+	mcpOAuthDCRRL := middleware.RateLimit(rdb, envPositiveInt("RATE_LIMIT_MCP_OAUTH_DCR", 20), time.Hour, trustedProxies)
+	r.Group(func(r chi.Router) {
+		r.Use(mcpoauth.PublicCORS)
+		r.Get("/.well-known/oauth-protected-resource", mcpOAuthService.HandleProtectedResourceMetadata)
+		r.Get("/.well-known/oauth-protected-resource/*", mcpOAuthService.HandleProtectedResourceMetadata)
+		r.Get("/.well-known/oauth-authorization-server", mcpOAuthService.HandleAuthorizationServerMetadata)
+		r.Get("/.well-known/openid-configuration", mcpOAuthService.HandleAuthorizationServerMetadata)
+		r.Options("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Options("/.well-known/oauth-protected-resource/*", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Options("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Options("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Get("/oauth/authorize", mcpOAuthService.HandleAuthorizeRedirect)
+		r.With(mcpOAuthDCRRL).Post("/oauth/register", mcpOAuthService.HandleRegister)
+		r.Options("/oauth/register", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Post("/oauth/token", mcpOAuthService.HandleToken)
+		r.Options("/oauth/token", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Post("/oauth/revoke", mcpOAuthService.HandleRevoke)
+		r.Options("/oauth/revoke", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	})
+
 	mcpService := publicmcp.New(publicmcp.Config{
 		Backend: newPublicMCPBackendRouter(h, queries),
 		AppURL:  appURLFromEnv(),
+		Queries: queries,
 	})
 	r.Group(func(r chi.Router) {
-		r.Use(middleware.MCPAuth(queries, patCache))
+		r.Use(mcpoauth.PublicCORS)
+		r.Use(middleware.MCPAuthWithPublicURL(queries, patCache, mcpPublicURL))
 		r.Use(middleware.MCPRateLimit(rdb, envPositiveInt("RATE_LIMIT_PUBLIC_MCP", 120), time.Minute))
 		r.Handle("/mcp", mcpService)
 		r.Handle("/w/{slug}/mcp", mcpService)
@@ -1965,6 +2017,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// without this guard a prompt-injected agent could trade its scoped,
 		// short-lived credential for a 30-day session JWT.
 		r.With(handler.RequireHumanActor).Post("/api/cli-token", h.IssueCliToken)
+		// The browser half of `multica login --remote`: mints the one-time
+		// code the user pastes into the CLI (MUL-11130). Same human-only rule.
+		r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/cli-login-code", h.CreateCLILoginCode)
 		// Sliding session renewal for clients that hold the session as a
 		// string (Desktop, mobile). Browsers get theirs re-issued inline by
 		// middleware.Auth and never call this (MUL-7436).
@@ -2300,6 +2355,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Delete("/{id}", h.RevokePersonalAccessToken)
 		})
 
+		// Public MCP OAuth 2.1 consent & grant management is human-only:
+		// machine credentials (agents, PATs with X-Actor-Source, MCP tokens)
+		// must never approve OAuth clients or list/revoke a user's grants.
+		r.Route("/api/oauth/mcp", func(r chi.Router) {
+			r.Use(handler.RequireHumanActor)
+			r.Get("/client", mcpOAuthService.HandleGetClientInfo)
+			r.Post("/authorize", mcpOAuthService.HandleAuthorize)
+			r.Get("/grants", mcpOAuthService.HandleListGrants)
+			r.Delete("/grants/{id}", mcpOAuthService.HandleRevokeGrant)
+		})
+
 		// Cloud Billing proxy. multica-cloud serves billing on its
 		// shared :8080 /api/v1 listener. All routes here forward
 		// to /api/v1/billing/* with X-User-ID stamped from the
@@ -2371,6 +2437,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Assignee frequency
 			r.Get("/api/assignee-frequency", h.GetAssigneeFrequency)
+
+			// External Multica MCP call logs (member's own invocations in this workspace, MUL-10961).
+			r.With(handler.RequireHumanActor).Get("/api/mcp/logs", h.ListMCPCallLogs)
 
 			// Local search index sync for Web/Desktop (MUL-7754). Human clients
 			// only: agents search through /api/issues/search.
@@ -2727,6 +2796,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// Agents
+			r.Get("/api/agent-avatars/suggestion", h.SuggestAgentAvatar)
 			r.Route("/api/agents", func(r chi.Router) {
 				r.Get("/", h.ListAgents)
 				r.Post("/", h.CreateAgent)
@@ -2841,6 +2911,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/update", h.GetActiveUpdate)
 					r.Get("/update/{updateId}", h.GetUpdate)
 					r.Post("/update/{updateId}/cancel", h.CancelUpdate)
+					r.Post("/cli-tools/{tool}/ensure", h.EnsureRuntimeCLITool)
 					r.Post("/models", h.InitiateListModels)
 					r.Get("/models/{requestId}", h.GetModelListRequest)
 					r.Post("/local-skills", h.InitiateListLocalSkills)
@@ -2970,6 +3041,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/activity", h.ListAppActivity)
 				r.Get("/tools", h.ListAppTools)
 				r.Put("/tools/class", h.UpdateAppToolClass)
+				// Native Lark/Feishu CLI app connect flow (MUL-11014).
+				r.Get("/lark/domains", h.ListLarkAppDomains)
+				r.Post("/lark/register/begin", h.BeginLarkAppRegister)
+				r.Post("/lark/register/poll", h.PollLarkAppRegister)
+				r.Post("/lark/manual-app", h.SaveLarkManualApp)
+				r.Post("/lark/auth/begin", h.BeginLarkAppAuth)
+				r.Post("/lark/auth/poll", h.PollLarkAppAuth)
 			})
 			r.With(handler.RequireHumanActor).Get("/api/app-calls", h.ListIssueAppCalls)
 			r.Route("/api/app-requests", func(r chi.Router) {
@@ -3003,6 +3081,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// Every unread notification on one issue, for reading the issue
 				// outside the inbox (MUL-8588).
 				r.Post("/issues/{issueId}/read", h.MarkIssueInboxRead)
+				// Issue-level snooze/unsnooze from outside the inbox (MUL-11141).
+				r.Post("/issues/{issueId}/snooze", h.SnoozeInboxIssue)
+				r.Post("/issues/{issueId}/unsnooze", h.UnsnoozeInboxIssue)
 				r.Post("/{id}/read", h.MarkInboxRead)
 				r.Post("/{id}/unread", h.MarkInboxUnread)
 				r.Post("/{id}/archive", h.ArchiveInboxItem)

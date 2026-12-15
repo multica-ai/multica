@@ -70,6 +70,10 @@
     "original_input": "Original input",
     "retry_with_context": "Retry with context",
     "edit_advanced": "Open full form",
+    "quick_create_failed_title": "Couldn't create the issue",
+    "quick_create_failed_body": "The agent didn't create the issue this time. Your text is saved below, so you can submit it again.",
+    "technical_details": "Technical details",
+    "resubmit": "Submit again",
     "autopilot_quota_exceeded_body": "This workspace has reached its limit of {{limit}} autopilot runs for the current period. Further autopilot runs will not start until the allowance resets {{resetAt}}, or until the workspace upgrades or buys more runs.",
     "app_tool_calls_quota_exceeded_body": "This workspace has used its {{limit}} app calls for this month. Agents can't run app tools until the allowance resets {{resetAt}}, or until the workspace upgrades or adds seats.",
     "app_tool_calls_quota_action": "Manage billing",
@@ -119,7 +123,8 @@
     "app_action_result": "App action result",
     "doc_comment": "New comment on a doc",
     "doc_mentioned": "Mentioned in a doc",
-    "blockers_done": "Waiting tasks ended"
+    "blockers_done": "Waiting tasks ended",
+    "issue_snoozed": "Snooze reminder"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -133,7 +138,6 @@
     "reacted_to_comment": "Reacted {{emoji}} to your comment",
     "commented": "Commented",
     "created_with_agent": "Created with agent: {{identifier}}",
-    "failed_with_detail": "Failed: {{detail}}",
     "autopilot_quota_blocked": "Run blocked because the limit was reached",
     "app_tool_calls_quota_blocked": "Agents can no longer run app tools this month",
     "children_done_stage": "Stage {{stage}}'s sub-issues finished"
@@ -235,7 +239,9 @@
     "failed": "Failed to snooze",
     "unsnooze_failed": "Failed to bring back",
     "view_empty": "Nothing snoozed",
-    "view_empty_description": "Snooze an issue from your inbox and it waits here until it's time to come back."
+    "view_empty_description": "Snooze an issue from your inbox and it waits here until it's time to come back.",
+    "cancel": "Cancel snooze",
+    "toast_cancelled": "Snooze cancelled"
   },
   "auto_archive_prompt": {
     "title": "Archive notifications once you've handled them",

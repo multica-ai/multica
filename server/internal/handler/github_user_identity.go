@@ -443,17 +443,24 @@ func parseGitHubOwnerRepo(rawURL string) (owner, repo string, ok bool) {
 }
 
 // createRepositoriesInstallationToken mints a 1-hour installation token scoped
-// strictly to the requested list of repositories under a single installation.
+// strictly to the requested list of repositories under a single installation,
+// with the same permissions as createRepositoryInstallationToken.
 // Any response containing repositories outside the requested set is refused.
-func createRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string) (string, error) {
+func createRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, optional map[string]string) (string, error) {
 	if len(repos) == 1 {
-		return createRepositoryInstallationToken(ctx, appJWT, installationID, owner, repos[0])
+		return createRepositoryInstallationToken(ctx, appJWT, installationID, owner, repos[0], optional)
 	}
+	return mintWithGrantedPermissions(ctx, appJWT, installationID, optional, func(permissions map[string]string) (string, error) {
+		return requestRepositoriesInstallationToken(ctx, appJWT, installationID, owner, repos, permissions)
+	})
+}
+
+func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
 	body, err := json.Marshal(map[string]any{
 		"repositories": repos,
-		"permissions":  map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
+		"permissions":  permissions,
 	})
 	if err != nil {
 		return "", err
@@ -518,7 +525,7 @@ func createRepositoriesInstallationToken(ctx context.Context, appJWT string, ins
 
 func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspaceID, owner string, repos []string) (string, error) {
 	if len(repos) == 1 {
-		token, _, err := h.issueQoderRepositoryToken(ctx, workspaceID, owner, repos[0])
+		token, _, err := h.issueRepositoryToken(ctx, workspaceID, owner, repos[0], managedAgentTokenOptionalPermissions)
 		return token, err
 	}
 	ws, err := parseStrictUUID(workspaceID)
@@ -540,7 +547,7 @@ func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspace
 		if !strings.EqualFold(installation.AccountLogin, owner) {
 			continue
 		}
-		token, err := createRepositoriesInstallationToken(ctx, appJWT, installation.InstallationID, owner, repos)
+		token, err := createRepositoriesInstallationToken(ctx, appJWT, installation.InstallationID, owner, repos, managedAgentTokenOptionalPermissions)
 		if err == nil {
 			return token, nil
 		}

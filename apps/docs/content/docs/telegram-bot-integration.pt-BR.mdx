@@ -55,7 +55,7 @@ Na primeira vez que um membro enviar mensagem ao bot, ele receberá um link de u
 
 Em um grupo, o bot nunca publica o link portador publicamente. Ele pede ao remetente que inicie um chat privado primeiro.
 
-Apenas membros atuais do espaço de trabalho podem usar o bot. A participação é verificada novamente a cada mensagem.
+Apenas membros atuais do espaço de trabalho podem usar o bot. A participação é verificada novamente a cada mensagem. Se você não tiver permissão para executar o agente, o bot envia uma mensagem privada pedindo que entre em contato com o proprietário do agente, mesmo que você tenha chamado o bot em um grupo.
 
 ## Delegue trabalho ao agente no Telegram [#use-the-bot]
 
@@ -63,9 +63,13 @@ Apenas membros atuais do espaço de trabalho podem usar o bot. A participação 
 
 Abra o bot e envie texto diretamente. Não é necessário mencionar com `@`.
 
+Responda a uma mensagem anterior para indicar ao agente do que você está falando. A mensagem respondida é incluída com seu texto, mesmo que seja anterior a `/new` ou `/clear`.
+
 ### Grupos e tópicos de fórum
 
 Adicione o bot a um grupo e mencione-o com `@` ou responda diretamente a uma das mensagens dele. As mensagens aceitas permanecem na conversa contínua do Multica: cada grupo comum tem seu próprio chat, e tópicos de fórum são isolados em chats separados.
+
+Ao responder ao bot, a mensagem respondida é incluída com seu texto, como em um chat privado.
 
 <Accordions type="multiple">
 <Accordion title="Mensagens de grupo não direcionadas ao bot" id="unaddressed-group-messages">
@@ -93,10 +97,12 @@ Quando uma resposta direcionada ao bot cita uma mensagem que contém uma foto ou
 
 ### Comandos
 
-- `/new` cria um novo Chat vazio no Multica e direciona as mensagens seguintes da conversa do Telegram para ele. `/new <message>` cria o Chat com essa mensagem como primeiro turno. Em uma resposta a outra pessoa com menção explícita ao bot, a citação selecionada permanece anexada a esse primeiro turno.
-- `/clear` mantém o Chat atual do Multica e aplica um novo contexto visível para o agente à próxima mensagem não vazia. `/clear <message>` usa essa mensagem como primeiro turno após o limite de contexto; uma citação de resposta selecionada explicitamente permanece anexada.
+- `/help` lista os comandos disponíveis sem iniciar uma execução do agente nem alterar o Chat atual.
+- `/new` cria um novo Chat vazio no Multica e direciona as mensagens seguintes da conversa do Telegram para ele. `/new <message>` cria o Chat com essa mensagem como primeiro turno. Enviado como resposta dirigida ao bot, anexa a mensagem respondida a esse primeiro turno, e um `/new` sozinho inicia o agente com essa mensagem. Só um `/new` sozinho em resposta a uma mensagem de texto do bot em um grupo, sem trecho selecionado, cria o Chat vazio sem turno.
+- `/clear` mantém o Chat atual do Multica e aplica um novo contexto visível para o agente à próxima mensagem não vazia. `/clear <message>` usa essa mensagem como primeiro turno após o limite de contexto; assim como no `/new`, uma resposta dirigida ao bot anexa a mensagem respondida, e um `/clear` sozinho inicia o próximo turno com ela, exceto em resposta a uma mensagem de texto do bot em um grupo sem trecho selecionado.
 - `/issue <title>` cria uma tarefa no Multica; as linhas seguintes são usadas como sua descrição opcional. `/issue` sem título retorna instruções de uso.
 - Sufixos de comando do Telegram como `/issue@your_bot` são suportados em grupos.
+- Um comando dentro de uma mensagem encaminhada não é executado. A mensagem chega ao agente como contexto marcado como encaminhado.
 
 ### Respostas e conteúdo suportado
 
@@ -114,9 +120,13 @@ As respostas finais são entregues de forma assíncrona por uma fila em processo
 
 Responder a uma mensagem que contém uma foto, arquivo, vídeo, mensagem de voz ou áudio (em um chat privado ou, ao se dirigir ao bot, em um grupo, independentemente de quem a enviou) cita essa mensagem antes da sua instrução e anexa o arquivo dela, permitindo apontar o agente para uma foto ou vídeo anterior.
 
-O Telegram permite que um bot baixe arquivos de até 20 MB. Quando um arquivo não pode ser obtido (grande demais ou falha no download), o bot avisa você e o agente vê apenas um marcador.
+Um álbum (várias fotos ou arquivos enviados juntos) chega ao agente como uma única mensagem com todos os arquivos, com a legenda como texto da mensagem. O bot espera cerca de um segundo depois que o último item do álbum chega antes de repassá-lo. Em um grupo, o álbum se dirige ao bot quando a legenda menciona o bot com @ ou quando responde a uma das mensagens do bot, e `/issue` enviado com um álbum anexa todos os arquivos à tarefa; um item que o Telegram só entrega depois que a tarefa foi criada não é anexado, e o bot avisa você. Com o Group Privacy ativado, o Telegram pode entregar só o item que tem a legenda, e então o agente vê apenas esse arquivo.
+
+O Telegram permite que um bot baixe arquivos de até 20 MB. Quando um arquivo não pode ser obtido (grande demais, falha no download ou demora demais), o bot avisa você e o agente vê apenas um marcador no lugar dele; os arquivos da mesma mensagem que foram obtidos continuam chegando ao agente.
 
 Os arquivos produzidos pelo agente são enviados de volta como mensagens separadas: fotos de até 10 MB aparecem inline e todo o restante até 50 MB chega como arquivo. Se não for possível confirmar a entrega de um arquivo, o bot informa isso e o arquivo continua anexado à resposta no Multica.
+
+No texto da resposta, imagens (`![name](url)`) e cartões de arquivo (`!file[name](url)`) aparecem como links com o nome da imagem ou do arquivo.
 
 Sem armazenamento de objetos, o bot responde a mídias com o aviso de mensagem não suportada, e o agente é informado de que não pode enviar arquivos. Figurinhas, localizações, enquetes e outras mensagens que não são arquivos recebem o mesmo aviso em chats privados e quando direcionadas ao bot em grupos; mensagens de grupo desse tipo não direcionadas ao bot permanecem silenciosas.
 

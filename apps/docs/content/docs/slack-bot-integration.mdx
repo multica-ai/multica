@@ -126,7 +126,7 @@ Both tokens are stored encrypted on the Multica server. Tokens are credentials: 
 
 ## First use
 
-The first time a member DMs or @-mentions the Bot, they receive an account binding link. Sign in with the Multica account for that workspace, then return to Slack and send the message again.
+The first time a member DMs or @-mentions the Bot, they receive an account binding link. In channels and group chats, the link is delivered privately as an ephemeral message visible only to the sender (if Slack refuses the ephemeral message, the Bot posts a link-free notice asking them to DM it instead). Sign in with the Multica account for that workspace, then return to Slack and send the message again.
 
 The link is single-use and expires after 15 minutes. Once it expires, message the Bot again for a new one. Multiple Bots in the same Multica workspace can usually reuse an existing binding if they come from the same Slack workspace.
 

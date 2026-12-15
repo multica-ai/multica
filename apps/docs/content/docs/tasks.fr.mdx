@@ -177,6 +177,8 @@ Les valeurs ci-dessous sont celles de la configuration par défaut du serveur.
 
 En cas de coupure confirmée du flux Trae CLI avec l’erreur `llm response empty stream`, le daemon doit aussi vérifier qu’aucun appel d’outil n’a démarré pendant ce tour avant de relancer automatiquement l’exécution. Si un appel a démarré ou si l’historique est indisponible, consultez le journal d’exécution avant de relancer manuellement.
 
+Une erreur Antigravity `NOT_FOUND (code 404)` n’est traitée comme une coupure réseau de l’outil que si un appel d’outil s’est déjà terminé pendant le même tour ; un 404 survenu avant indique généralement un nom de modèle erroné ou un accès manquant, et n’est pas relancé automatiquement.
+
 La relance automatique ne couvre que les défaillances transitoires ci-dessous, et ne s'applique qu'aux exécutions rattachées à une tâche ou à une discussion (hors mode **Exécution seule** des automatisations) :
 
 | Motif d'échec relancé automatiquement | Nombre maximal de tentatives |

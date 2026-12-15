@@ -4255,8 +4255,8 @@ type GetAgentBySystemKeyParams struct {
 // nothing server-side may key off it.
 //
 // Archived rows are included (an active row wins): an archived Mika still holds
-// the workspace's slot and her name, so callers must see it to refuse a second
-// one rather than insert past it.
+// the workspace's slot, so callers must see it to refuse a second one rather
+// than insert past it.
 func (q *Queries) GetAgentBySystemKey(ctx context.Context, arg GetAgentBySystemKeyParams) (Agent, error) {
 	row := q.db.QueryRow(ctx, getAgentBySystemKey, arg.WorkspaceID, arg.SystemKey)
 	var i Agent
@@ -5376,6 +5376,41 @@ func (q *Queries) HasTaskForIssue(ctx context.Context, issueID pgtype.UUID) (boo
 	return exists, err
 }
 
+const hasUnstartedTaskForIssueAndAgent = `-- name: HasUnstartedTaskForIssueAndAgent :one
+SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
+WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
+  AND (
+    status IN ('queued', 'dispatched', 'waiting_local_directory')
+    OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+  )
+  AND (
+    COALESCE($3::text, '') = ''
+    OR context->>'head_sha' = $3::text
+  )
+`
+
+type HasUnstartedTaskForIssueAndAgentParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+	HeadSha pgtype.Text `json:"head_sha"`
+}
+
+// Returns true when the agent already holds a run for the issue that has not
+// started executing: queued, dispatched, or parked in waiting_local_directory
+// behind a busy local directory (plus the explicitly-marked channel-media
+// deferred task). Status promotion (backlog -> active) uses this to reuse an
+// existing run instead of queueing a second one that would start as soon as the
+// first finishes (#12644). Unlike HasPendingTaskForIssueAndAgent it includes
+// waiting_local_directory, because that run is already claimed and will still
+// execute for this (issue, agent); it keeps the same TEN-356 head_sha keying and
+// ignores wakeup-owned rows.
+func (q *Queries) HasUnstartedTaskForIssueAndAgent(ctx context.Context, arg HasUnstartedTaskForIssueAndAgentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnstartedTaskForIssueAndAgent, arg.IssueID, arg.AgentID, arg.HeadSha)
+	var has_unstarted bool
+	err := row.Scan(&has_unstarted)
+	return has_unstarted, err
+}
+
 const isTaskSessionRetired = `-- name: IsTaskSessionRetired :one
 SELECT EXISTS (
     SELECT 1 FROM agent_task_queue r
@@ -5427,6 +5462,31 @@ type LinkTaskToIssueParams struct {
 func (q *Queries) LinkTaskToIssue(ctx context.Context, arg LinkTaskToIssueParams) error {
 	_, err := q.db.Exec(ctx, linkTaskToIssue, arg.ID, arg.IssueID)
 	return err
+}
+
+const listActiveAgentAvatars = `-- name: ListActiveAgentAvatars :many
+SELECT avatar_url FROM agent
+WHERE workspace_id = $1 AND archived_at IS NULL AND kind = 'user'
+`
+
+func (q *Queries) ListActiveAgentAvatars(ctx context.Context, workspaceID pgtype.UUID) ([]pgtype.Text, error) {
+	rows, err := q.db.Query(ctx, listActiveAgentAvatars, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.Text{}
+	for rows.Next() {
+		var avatar_url pgtype.Text
+		if err := rows.Scan(&avatar_url); err != nil {
+			return nil, err
+		}
+		items = append(items, avatar_url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listActiveAgentsByRuntime = `-- name: ListActiveAgentsByRuntime :many
@@ -6313,7 +6373,7 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 }
 
 const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
-SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id
+SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
 JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
@@ -6456,6 +6516,8 @@ func (q *Queries) ListPendingDelegatedFailureRecoveries(ctx context.Context, max
 			&i.PinnedAt,
 			&i.PinnedByType,
 			&i.PinnedByID,
+			&i.ActorSource,
+			&i.ActorSourceLabel,
 		); err != nil {
 			return nil, err
 		}
@@ -6784,6 +6846,57 @@ func (q *Queries) ListQueuedClaimCandidatesByRuntimes(ctx context.Context, runti
 			&i.TranscriptPurgedAt,
 			&i.TranscriptPurgedBy,
 			&i.FirstDispatchedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskGCStatuses = `-- name: ListTaskGCStatuses :many
+SELECT t.id, t.status, t.completed_at, rt.daemon_id, rt.owner_id
+FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+WHERE rt.workspace_id = $1
+  AND t.id = ANY($2::uuid[])
+`
+
+type ListTaskGCStatusesParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	TaskIds     []pgtype.UUID `json:"task_ids"`
+}
+
+type ListTaskGCStatusesRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Status      string             `json:"status"`
+	CompletedAt pgtype.Timestamptz `json:"completed_at"`
+	DaemonID    pgtype.Text        `json:"daemon_id"`
+	OwnerID     pgtype.UUID        `json:"owner_id"`
+}
+
+// Daemon GC batch lookup. Tasks are authorized through the runtime they ran
+// on (MUL-8154), so the runtime must belong to the workspace and the caller
+// checks its binding. A task with no runtime has no provable executor and
+// reads as not found, matching the single-task gc-check endpoint.
+func (q *Queries) ListTaskGCStatuses(ctx context.Context, arg ListTaskGCStatusesParams) ([]ListTaskGCStatusesRow, error) {
+	rows, err := q.db.Query(ctx, listTaskGCStatuses, arg.WorkspaceID, arg.TaskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskGCStatusesRow{}
+	for rows.Next() {
+		var i ListTaskGCStatusesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.CompletedAt,
+			&i.DaemonID,
+			&i.OwnerID,
 		); err != nil {
 			return nil, err
 		}

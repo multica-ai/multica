@@ -63,6 +63,10 @@ Por exemplo:
 
 O cron não possui campo de segundos, e os fusos horários usam nomes IANA como `Asia/Shanghai`. Antes de salvar, confira o resultado nos horários de "próximas execuções" exibidos na página.
 
+<Callout type="info">
+**Multica Cloud**: execuções iniciadas por programações e webhooks contam para as execuções de automação mensais do espaço de trabalho, que são zeradas no início de cada mês UTC. **Executar agora** clicado por um membro não conta. Acima do limite, as execuções programadas são ignoradas até que haja execuções disponíveis novamente; a automação não é pausada. Veja [Planos e faturamento](/billing#autopilot-runs).
+</Callout>
+
 ![O editor de automações: Runbook, configurações de programação e uma prévia das próximas execuções](/images/docs/autopilot-schedule.webp)
 
 ## Executar a partir de um webhook
@@ -150,7 +154,7 @@ Ao depurar um remetente, confira as respostas do Multica nesta tabela:
 | 429 | Mensagem de erro | Muitas requisições; tente novamente mais tarde conforme o cabeçalho de resposta `Retry-After`. |
 | 500 | Mensagem de erro | Erro interno do Multica; o remetente pode tentar novamente mais tarde. |
 
-Entregas ignoradas por regra de negócio — pausa, arquivamento e filtragem de eventos — retornam 200 em vez de 4xx, para que os remetentes não fiquem tentando indefinidamente.
+Entregas ignoradas por regra de negócio — pausa, arquivamento e filtragem de eventos — retornam 200 em vez de 4xx, para que os remetentes não fiquem tentando indefinidamente. No Multica Cloud, uma entrega recebida depois que o espaço de trabalho usou todas as suas execuções de automação mensais também retorna 200 `ignored`, com `reason_code` `quota_exceeded`, e não cria execução.
 
 Ordem de inferência de evento e ação:
 

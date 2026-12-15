@@ -1,13 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Plug, Plus, Settings2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import { useWorkspaceId } from "@multica/core/hooks";
+import { runtimeListOptions } from "@multica/core/runtimes";
 import type { Agent, AppAccountScope, AppConnection } from "@multica/core/types";
 import { ConnectAppDialog } from "../../common/connect-app-dialog";
 import { AccountOwner, AccountRow } from "../../apps/components/account-row";
 import { AppAccountDialog } from "../../apps/components/app-account-dialog";
 import { DisconnectAccountDialog } from "../../apps/components/disconnect-account-dialog";
+import { AgentLarkFailureNotice } from "../../apps/components/lark-cli-readiness";
 import {
   ObjectSection,
   ObjectSectionAction,
@@ -36,7 +40,16 @@ export function AgentAppsSection({
   onManage: () => void;
 }) {
   const { t } = useT("agents");
+  const wsId = useWorkspaceId();
   const { rows, overview, isLoading, isError } = useAgentApps(agent.id);
+  const hasFeishu = rows.some((r) => r.app.toolkit_slug === "feishu");
+  const { data: runtimes = [] } = useQuery({
+    ...runtimeListOptions(wsId),
+    enabled: hasFeishu && !!agent.runtime_id,
+  });
+  const agentRuntime = agent.runtime_id
+    ? runtimes.find((rt) => rt.id === agent.runtime_id)
+    : undefined;
   const [adding, setAdding] = useState(false);
   const [connect, setConnect] = useState<RowTarget | null>(null);
   const [activity, setActivity] = useState<RowTarget | null>(null);
@@ -82,29 +95,33 @@ export function AgentAppsSection({
             {rows.map((row) => {
               const scope = row.app.account_scope;
               return (
-                <AccountRow
-                  key={row.app.toolkit_slug}
-                  className="px-3 py-2"
-                  scope={scope}
-                  slug={row.app.toolkit_slug}
-                  name={row.name}
-                  logo={row.logo}
-                  showLogo
-                  overview={overview}
-                  agentId={agent.id}
-                  title={row.name}
-                  subtitle={
-                    <AccountOwner
-                      scope={scope}
-                      label={scope === "team" ? t(($) => $.apps_section.acts_as_team) : t(($) => $.apps_section.acts_as_starter)}
-                    />
-                  }
-                  on={{
-                    connect: () => setConnect({ scope, row }),
-                    activity: () => setActivity({ scope, row }),
-                    disconnect: (_, connection) => setDisconnecting({ scope, row, connection }),
-                  }}
-                />
+                <div key={row.app.toolkit_slug}>
+                  <AccountRow
+                    className="px-3 py-2"
+                    scope={scope}
+                    slug={row.app.toolkit_slug}
+                    name={row.name}
+                    logo={row.logo}
+                    showLogo
+                    overview={overview}
+                    agentId={agent.id}
+                    title={row.name}
+                    subtitle={
+                      <AccountOwner
+                        scope={scope}
+                        label={scope === "team" ? t(($) => $.apps_section.acts_as_team) : t(($) => $.apps_section.acts_as_starter)}
+                      />
+                    }
+                    on={{
+                      connect: () => setConnect({ scope, row }),
+                      activity: () => setActivity({ scope, row }),
+                      disconnect: (_, connection) => setDisconnecting({ scope, row, connection }),
+                    }}
+                  />
+                  {row.app.toolkit_slug === "feishu" && (
+                    <AgentLarkFailureNotice agent={agent} runtime={agentRuntime} />
+                  )}
+                </div>
               );
             })}
           </div>

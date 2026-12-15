@@ -467,6 +467,21 @@ type workspaceState struct {
 	// revisits it. A failed register records nothing, so the workspace stays
 	// behind and is retried. Guarded by Daemon.mu.
 	builtinVersions map[string]string
+	// reconciledConfigVersion and reconciledProfilesVersion are the server's
+	// ConfigVersion / RuntimeProfilesVersion as listed just before a reconnect
+	// reconcile last re-read this workspace's repos+settings / runtime profiles
+	// successfully. A later reconcile that lists the same version skips that
+	// re-read (MUL-11124). Only a successful re-read records one, so a failed
+	// fetch is retried on the next reconcile. Empty means "never reconciled".
+	//
+	// reconciledProfileSig is profileSetSig as of that profile re-read. The
+	// profiles version can return to an earlier value — deleting the profile
+	// added since restores the old set — so the skip also requires that no
+	// other path (a change notification) moved the daemon's profile set since.
+	// Guarded by Daemon.mu.
+	reconciledConfigVersion   string
+	reconciledProfilesVersion string
+	reconciledProfileSig      string
 }
 
 // contextLock is a zero-value-ready mutex whose wait can be cancelled. Repo
@@ -515,8 +530,9 @@ type Daemon struct {
 	client     *Client
 	repoCache  repoCacheBackend
 	skillCache *SkillBundleCache
-	warmPool   *agent.WarmSessionPool
-	logger     *slog.Logger
+	warmPool         *agent.WarmSessionPool
+	larkCLIInstaller *larkCLIInstaller
+	logger           *slog.Logger
 
 	// gitCALastErr is the last applyGitCACerts failure, so a persistent one
 	// (e.g. on Windows) is logged once rather than on every repo refresh.
@@ -844,6 +860,11 @@ type Daemon struct {
 
 	runner             taskRunner    // executes agent tasks; set to d.runTask by New(), overridable in tests
 	cancelPollInterval time.Duration // how often handleTask polls for server-side cancellation; overridable in tests
+	// hintedCancelPollInterval replaces cancelPollInterval while the server
+	// pushes daemon:task_terminal over a live WebSocket; taskTerminalSignals
+	// routes those hints to the task's watchers. Zero uses the default.
+	hintedCancelPollInterval time.Duration
+	taskTerminalSignals      taskTerminalSignals
 	// taskSlotWait is the brief semaphore wait before the capacity backoff.
 	// New sets the production default; tests shorten it to reach that branch.
 	taskSlotWait time.Duration
@@ -853,6 +874,9 @@ type Daemon struct {
 	taskSupplementSignals       taskSupplementSignals
 	taskSupplementPollInterval  time.Duration
 	taskSupplementReadyInterval time.Duration
+	// hintedTaskSupplementPollInterval replaces taskSupplementPollInterval
+	// while a WebSocket is attached. Zero uses the default.
+	hintedTaskSupplementPollInterval time.Duration
 	// envRootBusyWait is how long a task that is entitled to a prior env root
 	// waits for the previous run to let go of it before giving up and preparing
 	// a fresh one. New() sets it; the zero value means "do not wait", which is
@@ -3175,6 +3199,7 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
 		"launched_by":       d.cfg.LaunchedBy,
+		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
 		"failed_profiles":   failedProfiles,
 	}
@@ -3220,6 +3245,7 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
 		"launched_by":       d.cfg.LaunchedBy,
+		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
 		// Deliberately empty: this call carries no profiles, so it must not
 		// report profile failures either.
@@ -4167,16 +4193,72 @@ func (d *Daemon) refreshTrackedWorkspaceSettings(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// Share ensureRepoReady's lock so a checkout in flight and this
-		// refresh cannot interleave their writes to the same workspace.
-		if err := ws.repoRefreshMu.Lock(ctx); err != nil {
-			return
-		}
-		_, err := d.refreshWorkspaceRepos(ctx, id)
-		ws.repoRefreshMu.Unlock()
-		if err != nil {
+		if err := d.refreshTrackedWorkspaceRepos(ctx, id, ws); err != nil {
 			d.logger.Debug("workspace settings refresh failed", "workspace_id", id, "error", err)
 		}
+	}
+}
+
+// refreshTrackedWorkspaceRepos re-reads repos and settings for one tracked
+// workspace. It shares ensureRepoReady's lock so a checkout in flight and this
+// refresh cannot interleave their writes to the same workspace.
+func (d *Daemon) refreshTrackedWorkspaceRepos(ctx context.Context, id string, ws *workspaceState) error {
+	if err := ws.repoRefreshMu.Lock(ctx); err != nil {
+		return err
+	}
+	defer ws.repoRefreshMu.Unlock()
+	_, err := d.refreshWorkspaceRepos(ctx, id)
+	return err
+}
+
+// reconcileTrackedWorkspace is the reconnect catch-up for one tracked
+// workspace: a settings or runtime-profile edit made while the websocket was
+// down produced a hint nobody received (MUL-6921, MUL-3332). Each half is
+// re-read only when the server lists a version other than the one this daemon
+// last reconciled, or lists none (older server). The version is read by the
+// listing that precedes this call, so recording it after a successful re-read
+// can only under-claim what the daemon holds — a change racing the re-read
+// shows up as a new version on the next reconcile.
+func (d *Daemon) reconcileTrackedWorkspace(ctx, settingsCtx context.Context, info WorkspaceInfo) {
+	d.mu.Lock()
+	ws := d.workspaces[info.ID]
+	var configCurrent, profilesCurrent bool
+	if ws != nil {
+		configCurrent = info.ConfigVersion != "" && info.ConfigVersion == ws.reconciledConfigVersion
+		profilesCurrent = info.RuntimeProfilesVersion != "" && info.RuntimeProfilesVersion == ws.reconciledProfilesVersion &&
+			ws.profileSetSig == ws.reconciledProfileSig
+	}
+	d.mu.Unlock()
+	if ws == nil {
+		return
+	}
+
+	if !configCurrent {
+		if err := d.refreshTrackedWorkspaceRepos(settingsCtx, info.ID, ws); err != nil {
+			d.logger.Debug("workspace reconcile: settings refresh failed", "workspace_id", info.ID, "error", err)
+		} else {
+			d.mu.Lock()
+			ws.reconciledConfigVersion = info.ConfigVersion
+			d.mu.Unlock()
+		}
+	}
+
+	if !profilesCurrent {
+		live, err := d.refreshWorkspaceRuntimeProfilesSig(ctx, info.ID)
+		if err != nil {
+			d.logger.Debug("workspace reconcile: profile refresh failed", "workspace_id", info.ID, "error", err)
+			return
+		}
+		// A drift re-register can succeed while its own profile fetch failed:
+		// it then keeps the previous profileSetSig so the next refresh retries.
+		// Record the version only once the daemon holds the set it was
+		// listed for, or that retry would be skipped.
+		d.mu.Lock()
+		if ws.profileSetSig == live {
+			ws.reconciledProfilesVersion = info.RuntimeProfilesVersion
+			ws.reconciledProfileSig = live
+		}
+		d.mu.Unlock()
 	}
 }
 
@@ -4212,6 +4294,13 @@ func (d *Daemon) refreshTrackedWorkspaceSettings(ctx context.Context) {
 // The workspaceState pointer is never replaced (matches the invariant
 // documented on syncWorkspacesFromAPI and reregisterWorkspaceAfterRuntimeGone).
 func (d *Daemon) refreshWorkspaceRuntimeProfiles(ctx context.Context, workspaceID string) error {
+	_, err := d.refreshWorkspaceRuntimeProfilesSig(ctx, workspaceID)
+	return err
+}
+
+// refreshWorkspaceRuntimeProfilesSig is refreshWorkspaceRuntimeProfiles that
+// also returns the signature of the profile list it fetched.
+func (d *Daemon) refreshWorkspaceRuntimeProfilesSig(ctx context.Context, workspaceID string) (string, error) {
 	refreshCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
@@ -4219,7 +4308,7 @@ func (d *Daemon) refreshWorkspaceRuntimeProfiles(ctx context.Context, workspaceI
 	if err != nil {
 		// Older server (no profiles route) returns 404; let the on-demand caller
 		// log the failure at debug level.
-		return err
+		return "", err
 	}
 	var profiles []RuntimeProfile
 	if resp != nil {
@@ -4232,13 +4321,13 @@ func (d *Daemon) refreshWorkspaceRuntimeProfiles(ctx context.Context, workspaceI
 	if !ok {
 		d.mu.Unlock()
 		// Workspace was removed while the refresh was in flight — nothing to do.
-		return nil
+		return live, nil
 	}
 	cached := ws.profileSetSig
 	d.mu.Unlock()
 
 	if cached == live {
-		return nil
+		return live, nil
 	}
 
 	d.logger.Info("custom runtime profile set changed; refreshing workspace runtimes",
@@ -4246,7 +4335,7 @@ func (d *Daemon) refreshWorkspaceRuntimeProfiles(ctx context.Context, workspaceI
 		"profile_count", len(profiles))
 
 	// Send, apply and clean up as one ordered step — see workspaceRegisterLock.
-	return d.withWorkspaceRegisterLock(workspaceID, func() error {
+	return live, d.withWorkspaceRegisterLock(workspaceID, func() error {
 		return d.applyProfileDriftRegistration(ctx, workspaceID)
 	})
 }
@@ -4577,8 +4666,8 @@ func (d *Daemon) tryRenewToken(ctx context.Context) {
 // consistency check; daemons talking to older servers retain a five-minute
 // fallback. Bootstrap daemons without runtimes keep the shorter interval needed
 // to discover their first workspace. Account-scoped WS hints trigger an
-// immediate minimal sync, while a WS reconnect also reconciles runtime profiles
-// changed during the connection gap.
+// immediate minimal sync, while a WS reconnect also reconciles settings and
+// runtime profiles changed during the connection gap.
 func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 	timer := time.NewTimer(jitterDuration(d.workspaceSyncBaseInterval()))
 	defer timer.Stop()
@@ -4604,12 +4693,20 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 		timer.Reset(jitterDuration(interval))
 	}
 
-	syncNow := func(reconcileProfiles bool) {
-		if err := d.syncWorkspacesFromAPI(ctx, reconcileProfiles); err != nil {
+	// A reconnect reconcile whose workspace listing fails never reaches the
+	// tracked workspaces, so it stays owed: the next sync, whatever triggers
+	// it, runs as a reconcile and the catch-up for the connection gap is not
+	// lost.
+	reconcileOwed := false
+	syncNow := func(reconcile bool) {
+		reconcile = reconcile || reconcileOwed
+		if err := d.syncWorkspacesFromAPI(ctx, reconcile); err != nil {
 			consecutiveFailures++
+			reconcileOwed = reconcile && !errors.Is(err, errNoWorkspaceRuntimesRegistered)
 			d.logger.Debug("workspace sync failed", "error", err)
 		} else {
 			consecutiveFailures = 0
+			reconcileOwed = false
 		}
 		resetTimer()
 	}
@@ -4622,11 +4719,9 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 			if d.reconcile != nil {
 				reconcileCh = d.reconcile.notify()
 			}
-			// A settings edit made while the websocket was down produced a
-			// workspaces-changed hint nobody received. Reconnecting is the
-			// daemon's chance to catch up on it: without this the stale
-			// verdict would just get republished by the sync below.
-			d.refreshTrackedWorkspaceSettings(ctx)
+			// A settings or profile edit made while the websocket was down
+			// produced a hint nobody received. Reconnecting is the daemon's
+			// chance to catch up on it; the sync re-reads what changed.
 			syncNow(true)
 		case <-workspaceChangesCh:
 			// The hint fires for membership changes AND for workspace edits,
@@ -4669,13 +4764,13 @@ func workspaceSyncBackoff(base time.Duration, consecutiveFailures int) time.Dura
 }
 
 // syncWorkspacesFromAPI fetches all workspaces the user belongs to and
-// registers runtimes for any that aren't already tracked. When
-// reconcileProfiles is true (after a daemon WS connect/reconnect), tracked
-// workspaces reconcile custom runtime profiles once so a change made while the
-// WS was unavailable is not lost. Normal timers and workspace-change hints
-// pass false and make no runtime-profile requests. Workspaces the user has
-// left are cleaned up.
-func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bool) error {
+// registers runtimes for any that aren't already tracked. When reconcile is
+// true (after a daemon WS connect/reconnect), tracked workspaces re-read the
+// repos+settings and custom runtime profiles the server reports changed (see
+// reconcileTrackedWorkspace) so a change made while the WS was unavailable is
+// not lost. Normal timers and workspace-change hints pass false and make no
+// runtime-profile requests. Workspaces the user has left are cleaned up.
+func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) error {
 	d.reloading.Lock()
 	defer d.reloading.Unlock()
 
@@ -4688,9 +4783,9 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 	}
 	d.logger.Debug("workspace sync: fetched workspaces", "count", len(workspaces))
 
-	apiIDs := make(map[string]string, len(workspaces)) // id -> name
+	apiIDs := make(map[string]WorkspaceInfo, len(workspaces))
 	for _, ws := range workspaces {
-		apiIDs[ws.ID] = ws.Name
+		apiIDs[ws.ID] = ws
 	}
 
 	d.mu.Lock()
@@ -4717,15 +4812,24 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 		return builtins
 	}
 
+	if reconcile {
+		// The settings half shares one bound across workspaces, as
+		// refreshTrackedWorkspaceSettings does: a workspace it does not reach
+		// keeps its cached settings and is retried on the next reconcile.
+		settingsCtx, cancelSettings := context.WithTimeout(ctx, trackedSettingsRefreshTimeout)
+		for id, info := range apiIDs {
+			if currentIDs[id] {
+				d.reconcileTrackedWorkspace(ctx, settingsCtx, info)
+			}
+		}
+		cancelSettings()
+	}
+
 	var registered int
 	var removed int
-	for id, name := range apiIDs {
+	for id, info := range apiIDs {
+		name := info.Name
 		if currentIDs[id] {
-			if reconcileProfiles {
-				if err := d.refreshWorkspaceRuntimeProfiles(ctx, id); err != nil {
-					d.logger.Debug("workspace reconcile: profile refresh failed", "workspace_id", id, "error", err)
-				}
-			}
 			// Only intervene further if the workspace lost all of its
 			// runtimes (most commonly because handleRuntimeGone pruned them
 			// and its inline re-register failed). The pointer is not replaced
@@ -5086,6 +5190,12 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 	if kind == protocol.PendingWorkKindEnvironmentCommand {
 		if ctx := d.recoveryContext(); ctx.Err() == nil {
 			d.environments.claimCommands(ctx, runtimeID)
+		}
+		return
+	}
+	if kind == protocol.PendingWorkKindLarkCLIEnsure {
+		if ctx := d.recoveryContext(); ctx.Err() == nil {
+			go d.ensureLarkCLIAndReport(ctx, runtimeID)
 		}
 		return
 	}
@@ -6300,22 +6410,39 @@ func shouldInterruptAgent(status string, err error) bool {
 // interval and returns a channel that is closed when the running agent
 // should be interrupted. The polling goroutine stops when ctx is cancelled,
 // so callers should pass the runCtx that was set up around the agent run.
+//
+// While the WebSocket is attached and its server pushes daemon:task_terminal,
+// the hint triggers the check and a tick only polls once the hinted interval
+// has passed since the last answered check. Ticks keep the base cadence, so
+// when the connection drops, or a check fails, the watcher polls again within
+// one tick.
 func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollInterval time.Duration, taskLog *slog.Logger) <-chan struct{} {
 	cancelled := make(chan struct{})
-	// Subscribe to the reconcile broadcaster before launching the inner
-	// goroutine. A WS reconnect that fires between the goroutine starting
-	// and its first notify() call would otherwise be dropped; the ticker
-	// still bounds the worst case, but the whole point of the broadcast is
-	// to avoid waiting on that ticker.
+	// Subscribe to the reconcile broadcaster and the task's terminal hints
+	// before launching the inner goroutine. A WS reconnect or hint that fires
+	// between the goroutine starting and its first select would otherwise be
+	// dropped; the ticker still bounds the worst case, but the whole point of
+	// both signals is to avoid waiting on that ticker.
 	var reconcileCh <-chan struct{}
 	if d.reconcile != nil {
 		reconcileCh = d.reconcile.notify()
 	}
+	terminalCh, unsubscribeTerminal := d.taskTerminalSignals.subscribe(taskID)
 	go func() {
+		defer unsubscribeTerminal()
+		lastCheck := time.Now()
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 		check := func() bool {
+			startedAt := time.Now()
 			status, err := d.client.GetTaskStatus(ctx, taskID)
+			if err == nil {
+				lastCheck = startedAt
+			} else {
+				// A failed check may have consumed the hint: retry on the
+				// next base tick instead of waiting out the hinted interval.
+				lastCheck = time.Time{}
+			}
 			if !shouldInterruptAgent(status, err) {
 				return false
 			}
@@ -6331,6 +6458,10 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 			select {
 			case <-ctx.Done():
 				return
+			case <-terminalCh:
+				if check() {
+					return
+				}
 			case <-reconcileCh:
 				// Refresh the subscription before issuing the request so a
 				// second broadcast that overlaps GetTaskStatus is not lost.
@@ -6341,6 +6472,9 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 					return
 				}
 			case <-ticker.C:
+				if d.wsRPC.supportsTaskTerminalHints() && !hintedPollDue(time.Since(lastCheck), pollInterval, d.effectiveHintedCancelPollInterval()) {
+					continue
+				}
 				if check() {
 					return
 				}
@@ -6470,13 +6604,16 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	defer runCancel()
 
 	// Poll interval is d.cancelPollInterval (5s in production, reduced in tests
-	// via direct field override). Guard against zero so a misconfigured daemon
-	// doesn't panic time.NewTicker.
+	// via direct field override; watchTaskCancellation stretches it while the
+	// server pushes terminal hints). Guard against zero so a misconfigured
+	// daemon doesn't panic time.NewTicker.
 	pollInterval := d.cancelPollInterval
 	if pollInterval == 0 {
 		pollInterval = 5 * time.Second
 	}
-	cancelledByPoll := d.watchTaskCancellation(runCtx, task.ID, pollInterval, taskLog)
+	watchCtx, stopWatch := context.WithCancel(runCtx)
+	defer stopWatch()
+	cancelledByPoll := d.watchTaskCancellation(watchCtx, task.ID, pollInterval, taskLog)
 	go func() {
 		select {
 		case <-cancelledByPoll:
@@ -6486,6 +6623,11 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	}()
 
 	result, err := d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
+	// The run is over. The pre-completion status check below covers the rest
+	// of this function, and a live watcher would only answer the server's
+	// terminal hint for this daemon's own completion report with a redundant
+	// status request.
+	stopWatch()
 	if errors.Is(err, errStartClaimRejected) {
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
@@ -8990,6 +9132,24 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if pluginHookServer != nil {
 		defer pluginHookServer.Close()
 	}
+	// Task-scoped Lark/Feishu auth sidecar for native CLI apps (MUL-11014 / MUL-11177).
+	// Degrades softly on startup failure so unrelated task work can proceed.
+	larkSidecar, larkSidecarErr := startTaskLarkSidecar(
+		ctx, task.ID, task.ConnectedApps, task.AppsGatewayToken, d.cfg.ServerBaseURL, nil, taskLog,
+		larkSidecarOptions{
+			Installer: d.larkInstaller(),
+			OnProgress: func(st protocol.CLIToolStatus) {
+				d.reportLarkCLIStatus(ctx, task.RuntimeID, st)
+			},
+		},
+	)
+	if larkSidecarErr != nil {
+		taskLog.Warn("lark auth sidecar unavailable", "error", larkSidecarErr)
+	}
+	if larkSidecar != nil {
+		defer larkSidecar.Close()
+	}
+	larkSidecar.AnnotateConnectedApps(task.ConnectedApps)
 	if len(pluginHookConfig) > 0 {
 		merged, mergeErr := mergeTaskRemoteMCPConfig(remoteMCPConfig, pluginHookConfig)
 		if mergeErr != nil {
@@ -9001,7 +9161,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.Agent != nil {
 		agentMcpConfig = task.Agent.McpConfig
 		effectiveMcpConfig = agentMcpConfig
-		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig); mergeErr != nil {
+		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {
 			taskLog.Warn("mcp_config: runtime merge failed; using agent configuration only",
 				"provider", provider,
 				"error", mergeErr,
@@ -9587,8 +9747,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if taskSupplementNegotiated {
 		// Register before provider launch so a hint cannot arrive in the gap
 		// between the committed server transition and turn/started. The row is
-		// durable, so a coalesced hint is sufficient; the five-second fallback
-		// covers a notification sent before this start response arrived.
+		// durable, so a coalesced hint is sufficient; the loop's first claim
+		// once the turn is live covers a notification sent before this start
+		// response arrived.
 		_, unsubscribeSupplements := d.taskSupplementSignals.subscribe(task.ID)
 		defer unsubscribeSupplements()
 	}
@@ -9783,6 +9944,28 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	// Inject Lark auth sidecar env vars AFTER custom_env so agent settings
+	// cannot override the loopback proxy address, ephemeral CA, or token.
+	if larkSidecar != nil {
+		for k, v := range larkSidecar.EnvVars() {
+			agentEnv[k] = v
+		}
+		// Codex's shell_environment_policy strips any env var containing
+		// KEY/SECRET/TOKEN unless explicitly authorized here.
+		for _, secretKey := range []string{"LARKSUITE_CLI_USER_ACCESS_TOKEN", "LARKSUITE_CLI_PROXY_KEY"} {
+			if agentEnv[secretKey] != "" {
+				daemonManagedEnvKeys = append(daemonManagedEnvKeys, secretKey)
+			}
+		}
+		if larkBin := agentEnv["LARK_CLI_PATH"]; larkBin != "" {
+			binDir := filepath.Dir(larkBin)
+			if cur := agentEnv["PATH"]; cur != "" {
+				agentEnv["PATH"] = binDir + string(os.PathListSeparator) + cur
+			} else {
+				agentEnv["PATH"] = binDir
+			}
+		}
+	}
 	// In the user's repository, keep the runtime brief's rule files and the
 	// steering hooks file out of the agent's own `git add -A`. After custom
 	// env, which may carry its own GIT_CONFIG_* entries.
@@ -9813,7 +9996,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_DSH_SESSION_ROOT"] = dshSessionRoot
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
-	taskWarmPool := selectTaskWarmPool(d.warmPool, usesCustomProfileCommand, env.LocalWorktree != nil)
+	taskWarmPool := selectTaskWarmPool(d.warmPool, usesCustomProfileCommand, env.LocalWorktree != nil, larkSidecar != nil)
 	codexShellEnv := agentEnv
 	if provider == "codex" && taskWarmPool != nil {
 		// Ensure Codex's managed shell_environment_policy allowlist permits
@@ -11006,12 +11189,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	if session.ToolActivity != nil {
 		watchdogToolCount = func() int32 {
 			count, at := session.ToolActivity()
-			for {
-				previous := lastActivityAt.Load()
-				if int64(at) <= previous || lastActivityAt.CompareAndSwap(previous, int64(at)) {
-					break
-				}
-			}
+			advanceActivity(&lastActivityAt, at)
 			return count
 		}
 	}
@@ -11032,7 +11210,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	defer stopWatchdog()
 	if idleWindow > 0 {
 		taskLog.Debug("idle watchdog armed", "window", idleWindow)
-		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, &lastActivityAt, watchdogToolCount, &idleWatchdogFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
+		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, &lastActivityAt, session.SleepActivity, watchdogToolCount, &idleWatchdogFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
 	}
 
 	// drainFinished closes after the drain goroutine has flushed the last
@@ -11530,6 +11708,15 @@ func idleWatchdogTickInterval(window time.Duration) time.Duration {
 	return interval
 }
 
+func advanceActivity(last *atomic.Int64, at time.Duration) {
+	for {
+		previous := last.Load()
+		if int64(at) <= previous || last.CompareAndSwap(previous, int64(at)) {
+			return
+		}
+	}
+}
+
 // runIdleWatchdog ticks until either agentCtx is cancelled or the backend has
 // been silent past the applicable budget. On firing, it records the tripped
 // threshold, sets fired, and calls cancel, which propagates to the agent
@@ -11558,14 +11745,26 @@ func idleWatchdogTickInterval(window time.Duration) time.Duration {
 // awake. lastActivityAt and every native tool timestamp are awakeclock
 // readings. A laptop that sleeps through a run resumes with its silence
 // exactly where it was before the lid closed (GitHub #9024).
-func (d *Daemon) runIdleWatchdog(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger) {
-	d.runIdleWatchdogWithClock(agentCtx, window, toolWindow, lastActivityAt, inFlightTools, fired, firedThreshold, cancel, messages, interruptBackground, terminalObserved, taskLog, awakeclock.Now)
+func (d *Daemon) runIdleWatchdog(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, sleepActivity func() (time.Duration, time.Duration, bool), inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger) {
+	d.runIdleWatchdogWithClock(agentCtx, window, toolWindow, lastActivityAt, sleepActivity, inFlightTools, fired, firedThreshold, cancel, messages, interruptBackground, terminalObserved, taskLog, awakeclock.Now)
 }
 
 // runIdleWatchdogWithClock is runIdleWatchdog with the awake clock injected,
 // so tests can simulate a host suspend: wall time that passes while the
 // awake reading stands still.
-func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger, awakeNow func() time.Duration) {
+func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, sleepActivity func() (time.Duration, time.Duration, bool), inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger, awakeNow func() time.Duration) {
+	// Persist only real transitions. A projected deadline must not mask
+	// an early wake, and a missing completion gets just one extra window.
+	effectiveLast := func(now time.Duration) time.Duration {
+		if sleepActivity != nil {
+			changed, deadline, active := sleepActivity()
+			advanceActivity(lastActivityAt, changed)
+			if active {
+				return max(time.Duration(lastActivityAt.Load()), min(now, deadline))
+			}
+		}
+		return time.Duration(lastActivityAt.Load())
+	}
 	tickWindow := window
 	if toolWindow > 0 && toolWindow < tickWindow {
 		tickWindow = toolWindow
@@ -11589,8 +11788,9 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 				}
 				threshold = toolWindow
 			}
-			last := lastActivityAt.Load()
-			idleFor := awakeNow() - time.Duration(last)
+			now := awakeNow()
+			last := effectiveLast(now)
+			idleFor := now - last
 			if idleFor < threshold {
 				continue
 			}
@@ -11621,7 +11821,7 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			// Refresh native tool activity BEFORE reading its timestamp. The
 			// callback may publish newer activity without changing the count.
 			currentToolInFlight := inFlightTools() > 0
-			currentActivity := lastActivityAt.Load()
+			currentActivity := effectiveLast(now)
 			if currentActivity != last ||
 				currentToolInFlight != toolInFlight || len(messages) > 0 {
 				continue
@@ -12321,8 +12521,12 @@ func codexShellAuthorizedCustomEnvNames(customEnv map[string]string) []string {
 // Windows does not: the unlink of the process's cwd fails with a sharing
 // violation, `git worktree remove --force` errors out, the removal fallback
 // fails too, and the task is failed after its delivery already succeeded.
-func selectTaskWarmPool(pool *agent.WarmSessionPool, usesCustomProfileCommand, worktreeMode bool) *agent.WarmSessionPool {
-	if usesCustomProfileCommand || worktreeMode {
+// Tasks with a per-task loopback sidecar (e.g. Lark Proxy-Plugin TLS proxy)
+// also launch cold: the loopback address, ephemeral CA file, and placeholder
+// token are bound to one task's lifetime and closed when that task ends, so a
+// warm pooled provider process would carry dead proxy settings into Turn 2.
+func selectTaskWarmPool(pool *agent.WarmSessionPool, usesCustomProfileCommand, worktreeMode, hasPerTaskSidecar bool) *agent.WarmSessionPool {
+	if usesCustomProfileCommand || worktreeMode || hasPerTaskSidecar {
 		return nil
 	}
 	return pool

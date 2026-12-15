@@ -141,18 +141,17 @@ Claude Code와 Codex 런타임 페이지에는 **한도**도 표시됩니다. CL
 
 1. 에이전트 **MCP** 탭에서 Multica가 관리하거나 워크스페이스 MCP 라이브러리에서 할당한 서버
 2. 도구의 사용자 수준 설정 파일
-3. Claude Code만 해당: 활성화된 Claude Code 플러그인에 포함된 MCP 서버. 플러그인은 `~/.claude/settings.json`의 `enabledPlugins`에서 정해지며, 각 플러그인의 `.mcp.json`과 매니페스트에 선언된 MCP 파일을 읽습니다.
+3. Claude Code만 해당: 활성화된 Claude Code 플러그인에 포함된 MCP 서버. 플러그인은 `~/.claude/settings.json`(또는 `$CLAUDE_CONFIG_DIR/settings.json`)의 `enabledPlugins`에서 정해지며, 각 플러그인 안에서는 Claude Code와 같은 순서로 읽습니다. 먼저 플러그인의 `.mcp.json`을 읽고, 이어서 매니페스트의 `mcpServers`가 선언한 소스(MCP 파일 또는 인라인 서버 정의)를 순서대로 읽으며, 같은 이름은 나중 정의가 앞의 정의를 통째로 대체합니다. `${CLAUDE_PLUGIN_ROOT}`는 플러그인 설치 폴더로 바뀌고, 그 밖의 상대 경로는 그대로 둡니다.
 
 | 도구 | 읽는 사용자 수준 설정 |
 |---|---|
-| Claude Code | `~/.claude.json`의 `mcpServers`와 활성화된 플러그인의 MCP 서버 |
+| Claude Code | `~/.claude.json`(데몬 환경이나 에이전트의 `custom_env`에 `CLAUDE_CONFIG_DIR`가 설정된 경우 `$CLAUDE_CONFIG_DIR/.claude.json`, 상대 경로 `CLAUDE_CONFIG_DIR`는 읽지 않음)의 `mcpServers`와 활성화된 플러그인의 MCP 서버 |
 | Codex | `$CODEX_HOME/config.toml`(기본값 `~/.codex/config.toml`)의 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json`의 `mcpServers` |
-| OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` 및 같은 디렉터리의 `opencode.jsonc`에 있는 `mcp`(기본 경로: `~/.config/opencode/`). JSONC 파일이 우선합니다. |
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH` 또는 `$OPENCLAW_STATE_DIR/openclaw.json`(기본값 `~/.openclaw/openclaw.json`)의 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 또는 `codearts_cli.jsonc`의 `mcp` |
 
-CodeBuddy, Kimi CLI, Pi는 시작할 때 사용자 수준 설정을 직접 읽고 Multica가 보낸 설정과 합칩니다. 데몬이 미리 병합하면 같은 서버가 두 번 시작되므로 이 도구들에는 병합하지 않습니다. CodeBuddy는 이름이 겹치면 Multica가 보낸 쪽을 씁니다. 표에 없는 다른 도구는 에이전트 설정만 받습니다.
+CodeBuddy, Kimi CLI, OpenCode, Pi는 시작할 때 사용자 수준 설정을 직접 읽고 Multica가 보낸 설정과 합칩니다. 데몬이 미리 병합하면 같은 서버가 두 번 시작되므로 이 도구들에는 병합하지 않습니다. CodeBuddy는 이름이 겹치면 Multica가 보낸 쪽을 씁니다. 표에 없는 다른 도구는 에이전트 설정만 받습니다.
 
 병합은 런타임 컴퓨터에서 이루어지며 로컬 서버의 명령, URL, 헤더, 환경 변수는 업로드되지 않습니다. 에이전트 **MCP** 탭의 "런타임에서 상속" 목록에는 서버 이름, 전송 방식, 출처, 활성화 여부만 표시되고, 에이전트의 같은 이름 서버에 가려진 항목에는 "Multica에서 재정의"가 표시됩니다. 로컬 설정 파일을 해석할 수 없으면 데몬은 경고를 로그에 남기고 해당 실행은 에이전트 설정만 사용합니다.
 
@@ -223,7 +222,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 | 데이터 | 위치 | 보존 |
 |---|---|---|
-| Codex 세션 기록(에이전트와 태스크마다 하나) | Codex 홈(기본값 `~/.codex`)의 `multica-sessions/` | 14일 동안 쓰지 않으면 삭제. 이후 해당 태스크의 실행은 이전 Codex 세션을 이어 가지 못함 |
+| Codex 세션 기록(에이전트의 댓글 스레드·할당 레인·채팅·문서마다 하나) | Codex 홈(기본값 `~/.codex`)의 `multica-sessions/` | 14일 동안 쓰지 않으면 삭제. 이후 해당 대화의 실행은 이전 Codex 세션을 이어 가지 못함 |
 | Claude Code 고아 프로젝트 기록 | Claude 설정 디렉터리(`$CLAUDE_CONFIG_DIR` 또는 `~/.claude`)의 `projects/` | 이 데몬의 워크스페이스 루트와 정확히 일치하고 대응하는 작업 디렉터리가 사라진 항목만 14일 미사용 후 삭제(`MULTICA_GC_CLAUDE_SESSION_TTL`, `0`이면 보존) |
 | Hermes 세션 기록 | Multica 설정 디렉터리(기본값 `~/.multica`, 이름 있는 프로필은 `~/.multica/profiles/<name>`)의 `hermes-sessions/` | 14일 동안 쓰지 않으면 삭제 |
 | Hermes 메모리(에이전트마다 하나) | 같은 디렉터리의 `hermes-state/` | 90일 동안 쓰지 않으면 삭제 |
@@ -247,6 +246,10 @@ Codex 기본 하위 에이전트도 기본적으로 꺼져 있습니다. Multica
 **공개**로 바꿀 수 있는 사람은 런타임 owner뿐입니다. 워크스페이스 관리자는 런타임의 이름을 바꾸거나 삭제할 수 있지만, 공유 여부는 owner가 결정합니다. 공개하면 워크스페이스의 다른 멤버도 이 런타임을 선택해 에이전트 실행을 해당 컴퓨터로 라우팅할 수 있습니다. 기반 AI 코딩 도구의 로그인 자격 증명은 공유되지 않습니다.
 
 기기 페이지의 **런타임** 목록에서는 각 행에 현재 공개 범위가 표시됩니다. 소유자는 행의 공개 범위 메뉴에서 바로, 또는 런타임 상세 페이지에서 **비공개**, **공개**, **지정 멤버**로 전환할 수 있습니다. 일부 멤버에게만 공유하려면 목록에서 **지정 멤버…**(상세 페이지에서는 **멤버**)를 고르고, 워크스페이스 멤버를 한 명 이상 선택한 뒤 **저장**합니다. 선택된 멤버는 이 런타임을 골라 에이전트를 만들 수 있습니다. 목록은 owner만 바꿀 수 있으며, 목록에 있다고 해서 런타임의 이름 변경·삭제·관리 권한이 생기지는 않습니다.
+
+<Callout type="info">
+**Multica Cloud**: **지정 멤버**와 공유하려면 Business 요금제가 필요합니다. Business가 아니면 기존 목록은 계속 작동하고 멤버를 제거하거나 런타임을 **비공개** 또는 **공개**로 바꿀 수 있지만, 멤버를 추가할 수는 없습니다. [요금제와 결제](/billing#business-features)를 참고하세요.
+</Callout>
 
 상위 **런타임** 페이지에서도 기기 행의 **⋯** 메뉴를 열거나 행을 마우스 오른쪽 버튼으로 클릭해 **새 탭에서 열기**를 선택하거나 **런타임 설정** 그룹에서 해당 기기의 각 런타임 설정 페이지로 바로 이동할 수 있습니다(아직 설정 페이지가 없는 등록 대기 사용자 지정 런타임은 제외되며, 연결된 Qoder Cloud Agents 행에는 **새 탭에서 열기**만 표시됩니다).
 

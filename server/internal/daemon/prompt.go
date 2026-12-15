@@ -554,6 +554,15 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		// that run's transcript is what this session resumes. Say which version
 		// is current; the work already done is not undone by the edit.
 		editedSinceResume := resumed && task.TriggerCommentEditedAt != ""
+		hasEditedCoalesced := false
+		if resumed {
+			for _, cc := range task.CoalescedComments {
+				if cc.EditedAt != "" {
+					hasEditedCoalesced = true
+					break
+				}
+			}
+		}
 		// MUL-10754: when earlier comments were folded into this run, the
 		// header must not demote them to context — the block after the quote
 		// requires addressing every one of them.
@@ -572,7 +581,7 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		}
 		fmt.Fprintf(&b, "> %s\n\n", quote)
 		if editedSinceResume {
-			b.WriteString(buildEditedTriggerNote(task))
+			b.WriteString(buildEditedTriggerNote(task, !hasEditedCoalesced))
 		}
 		// MUL-4195: comments that arrived before this run started were folded
 		// into it rather than dropped. The trigger above is the newest; the
@@ -619,7 +628,11 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 				fmt.Fprintf(&b, "  > %s\n", strings.ReplaceAll(strings.TrimSpace(cc.Content), "\n", "\n  > "))
 			}
 			if editedCoalesced > 0 {
-				fmt.Fprintf(&b, "\n%d comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. %s\n", editedCoalesced, editedCommentGuidance)
+				leadIn := ""
+				if editedSinceResume {
+					leadIn = "For every edit, including the trigger, apply the rule below. "
+				}
+				fmt.Fprintf(&b, "\n%d comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. %s%s\n", editedCoalesced, leadIn, editedCommentGuidance)
 			}
 			fmt.Fprintf(&b, "\nIf you need the surrounding discussion for any of them, fetch its thread with `multica issue comment list %s --thread <thread-id> --tail 30 --compact --output json` using the thread id shown above.\n\n", task.IssueID)
 		} else if len(task.CoalescedCommentIDs) > 0 {
@@ -1144,7 +1157,12 @@ func taskIsSquadLeader(task Task) bool {
 // text; only the version quoted in this prompt is an instruction. The note
 // deliberately does not call the previous run void: files it changed,
 // commands it ran and comments it posted still happened.
-func buildEditedTriggerNote(task Task) string {
+//
+// When includeGuidance is false (because edited coalesced comments follow and
+// will emit the shared rule once for every edit), the note keeps the trigger's
+// ID, revision, edit timestamp, and stale-history warning without repeating
+// editedCommentGuidance.
+func buildEditedTriggerNote(task Task, includeGuidance bool) string {
 	var b strings.Builder
 	b.WriteString("This comment")
 	if task.TriggerCommentID != "" {
@@ -1154,7 +1172,12 @@ func buildEditedTriggerNote(task Task) string {
 		}
 		b.WriteString(")")
 	}
-	fmt.Fprintf(&b, " was edited at %s. Your session history may still contain an earlier version of it. %s\n\n", task.TriggerCommentEditedAt, editedCommentGuidance)
+	fmt.Fprintf(&b, " was edited at %s. Your session history may still contain an earlier version of it.", task.TriggerCommentEditedAt)
+	if includeGuidance {
+		b.WriteString(" ")
+		b.WriteString(editedCommentGuidance)
+	}
+	b.WriteString("\n\n")
 	return b.String()
 }
 

@@ -52,6 +52,10 @@ type TaskService struct {
 	Analytics analytics.Client
 	Metrics   *obsmetrics.BusinessMetrics
 	Wakeup    TaskWakeupNotifier
+	// TerminalWakeup pushes daemon:task_terminal to the daemon holding a task
+	// once the server moves it to a terminal state. Nil skips the hint; the
+	// daemon's status poll remains the correctness path.
+	TerminalWakeup TaskTerminalNotifier
 	// ReadSelector routes the reads that opt into eventual consistency to the
 	// read replica when one is configured. Nil keeps them on Queries.
 	ReadSelector *dbreader.Selector
@@ -131,6 +135,12 @@ type ComposioOverlayBuilder interface {
 
 type TaskWakeupNotifier interface {
 	NotifyTaskAvailable(runtimeID, taskID string)
+}
+
+// TaskTerminalNotifier sends a best-effort hint to the daemon that owns
+// runtimeID that taskID reached a terminal state.
+type TaskTerminalNotifier interface {
+	NotifyTaskTerminal(runtimeID, taskID string)
 }
 
 // triggerSummaryMaxLen caps the snapshot length so the row stays cheap to
@@ -1349,6 +1359,15 @@ func (s *TaskService) EnqueueTaskForIssueWithHandoff(ctx context.Context, issue 
 	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
 }
 
+// EnqueueTaskForWorkflowHandoff starts the agent assignee's run for a workflow
+// step the issue just entered (MUL-10597). A run of the agent's that no daemon
+// has claimed yet takes the step and covers it (ErrDuplicatePendingTask);
+// otherwise the step gets its own run, which waits behind a claimed one
+// instead of being absorbed by it.
+func (s *TaskService) EnqueueTaskForWorkflowHandoff(ctx context.Context, issue db.Issue, handoffNote string, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
+	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, pgtype.UUID{}, nil, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, true)
+}
+
 // enqueueIssueTask is the shared implementation behind EnqueueTaskForIssue
 // and the manual rerun path. forceFreshSession=true marks the task so the
 // daemon claim handler skips the (agent_id, issue_id) resume lookup — the
@@ -1395,10 +1414,10 @@ func (s *TaskService) ResolveIssueReviewSHAParam(ctx context.Context, issueID pg
 }
 
 func (s *TaskService) enqueueIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, false)
+	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, false, false)
 }
 
-func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun bool) (db.AgentTaskQueue, error) {
+func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun, workflowHandoff bool) (db.AgentTaskQueue, error) {
 	if !issue.AssigneeID.Valid {
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", "issue has no assignee")
 		return db.AgentTaskQueue{}, fmt.Errorf("issue has no assignee")
@@ -1470,6 +1489,32 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		// Stamp the reviewed head so dedup can distinguish this run's target
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headShaText(s.ResolveIssueReviewSHA(ctx, issue.ID)),
+	}
+	if workflowHandoff {
+		task, reused, err := s.createDirectWorkflowHandoffTask(ctx, issue, createParams)
+		if err != nil {
+			if errors.Is(err, ErrDuplicatePendingTask) {
+				return db.AgentTaskQueue{}, ErrDuplicatePendingTask
+			}
+			slog.Error("workflow handoff enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", err)
+			return db.AgentTaskQueue{}, fmt.Errorf("create task: %w", err)
+		}
+		if reused {
+			slog.Info("workflow handoff covered by a queued run",
+				"task_id", util.UUIDToString(task.ID),
+				"issue_id", util.UUIDToString(issue.ID),
+				"agent_id", util.UUIDToString(issue.AssigneeID),
+			)
+			return task, ErrDuplicatePendingTask
+		}
+		slog.Info("workflow handoff task enqueued",
+			"task_id", util.UUIDToString(task.ID),
+			"issue_id", util.UUIDToString(issue.ID),
+			"agent_id", util.UUIDToString(issue.AssigneeID),
+		)
+		s.RecordHumanDelegation(ctx, attr)
+		s.publishDeferredWorkflowHandoff(ctx, task)
+		return task, nil
 	}
 	task, err := s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
 		if fireAt.Valid {
@@ -1679,21 +1724,26 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	slog.Info("mention task enqueued", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "is_leader_task", isLeader)
 	s.RecordHumanDelegation(ctx, attr)
 	if workflowHandoff {
-		// Publish the durable waiting task before promotion can publish queued
-		// or the daemon can claim it. Existing promotion handles occupied slots.
-		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
-		s.notifyTaskAvailable(task)
-		if err := s.PromoteDueDeferredTasksForRuntime(ctx, task.RuntimeID); err != nil {
-			// The handoff is already durable; the daemon's next claim retries
-			// promotion, including after a server restart.
-			slog.Warn("promote workflow squad handoff failed", "task_id", util.UUIDToString(task.ID), "error", err)
-		}
+		s.publishDeferredWorkflowHandoff(ctx, task)
 		return task, nil
 	}
 	// See EnqueueTaskForIssue for ordering rationale.
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 	s.NotifyTaskEnqueued(ctx, task)
 	return task, nil
+}
+
+// publishDeferredWorkflowHandoff announces a workflow handoff's durable
+// waiting task before promotion can publish it as queued or a daemon can claim
+// it. Promotion leaves it waiting while the assignment slot is occupied.
+func (s *TaskService) publishDeferredWorkflowHandoff(ctx context.Context, task db.AgentTaskQueue) {
+	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
+	s.notifyTaskAvailable(task)
+	if err := s.PromoteDueDeferredTasksForRuntime(ctx, task.RuntimeID); err != nil {
+		// The handoff is already durable; the daemon's next claim retries
+		// promotion, including after a server restart.
+		slog.Warn("promote workflow handoff failed", "task_id", util.UUIDToString(task.ID), "error", err)
+	}
 }
 
 // QuickCreateContext is the JSON payload stored on a quick-create task's
@@ -2895,6 +2945,54 @@ func (s *TaskService) OpenMikaOnboardingChat(ctx context.Context, session db.Cha
 	return &out, nil
 }
 
+// CancelUnclaimedAssignmentTasks cancels one agent's runs on an issue that no
+// daemon has claimed yet and that answer no comment or wakeup, because the
+// issue left the state they were queued for (MUL-10519). Claimed and running
+// work is left alone. Returns the cancelled rows.
+func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueID, agentID pgtype.UUID, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+	var cancelled []db.AgentTaskQueue
+	// Same shape as CancelTasksForIssue: the settlement commits with the cancel.
+	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		var err error
+		cancelled, err = qtx.CancelUnclaimedAssignmentTasks(ctx, db.CancelUnclaimedAssignmentTasksParams{
+			CancelledByType: pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
+			CancelledByID:   actor.ID,
+			CancelledByName: pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
+			IssueID:         issueID,
+			AgentID:         agentID,
+		})
+		if err != nil {
+			return err
+		}
+		return SettleTerminalTaskState(ctx, qtx, cancelled...)
+	}); err != nil {
+		return nil, err
+	}
+	if len(cancelled) == 0 {
+		return nil, nil
+	}
+	for _, t := range cancelled {
+		s.captureTaskCancelled(ctx, t)
+		s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, t)
+	}
+	s.ReconcileAgentStatus(ctx, agentID)
+	s.notifyTasksFinished(cancelled)
+	return cancelled, nil
+}
+
+// RebindUnclaimedAssignmentTasks moves one agent's unclaimed runs on an issue
+// to the step the issue is on now, so each acts where the issue stands when it
+// starts instead of being refused as working a step the issue left
+// (MUL-10597). Returns how many runs moved.
+func (s *TaskService) RebindUnclaimedAssignmentTasks(ctx context.Context, issueID, agentID pgtype.UUID, step string) (int, error) {
+	rows, err := s.Queries.RebindUnclaimedAssignmentTasks(ctx, db.RebindUnclaimedAssignmentTasksParams{
+		WorkflowStep: pgtype.Text{String: step, Valid: true},
+		IssueID:      issueID,
+		AgentID:      agentID,
+	})
+	return len(rows), err
+}
+
 // CancelTasksForIssue cancels every active task on the issue, reconciles each
 // affected agent's status, and broadcasts task:cancelled events so frontends
 // clear their live cards.
@@ -3045,6 +3143,7 @@ func (s *TaskService) BroadcastCancelledTasks(ctx context.Context, workspaceID s
 	for _, t := range cancelled {
 		s.captureTaskCancelled(ctx, t)
 		s.ReconcileAgentStatus(ctx, t.AgentID)
+		s.notifyTaskTerminal(protocol.EventTaskCancelled, t)
 		if workspaceID != "" {
 			e := taskEvent(protocol.EventTaskCancelled, workspaceID, t)
 			if len(reactionTargets) > 0 {
@@ -4156,19 +4255,19 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 		)
 	}
 
-	if s.EmptyClaim.IsEmpty(ctx, runtimeKey) {
+	// One round trip reads the cached verdict and samples the invalidation
+	// version BEFORE the SELECT. If a concurrent enqueue Bumps between this
+	// read and the post-SELECT MarkEmpty, the next probe will see the empty
+	// key tagged with a stale version and reject it — closing the race that
+	// would otherwise stall the just-queued task until the empty key's TTL
+	// expired.
+	emptyProbe := s.EmptyClaim.Probe(ctx, []string{runtimeKey})[0]
+	if emptyProbe.Empty {
 		outcome = "empty_cache_hit"
 		s.recordClaimDecision(pgtype.UUID{}, runtimeID, outcome, claimScope{claimPath: claimPathRuntime}, claimDecisionDetail{})
 		return nil, nil
 	}
-
-	// Sample the invalidation version BEFORE the SELECT. If a
-	// concurrent enqueue Bumps between this read and the post-SELECT
-	// MarkEmpty, the next IsEmpty will see the empty key tagged with
-	// a stale version and reject it — closing the race that would
-	// otherwise stall the just-queued task until the empty key's TTL
-	// expired.
-	preSelectVersion := s.EmptyClaim.CurrentVersion(ctx, runtimeKey)
+	preSelectVersion := emptyProbe.Version
 
 	t0 := time.Now()
 	tasks, err := s.Queries.ListQueuedClaimCandidatesByRuntime(ctx, runtimeID)
@@ -4671,13 +4770,16 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	// forceRechecked acknowledges the forced runtimes that step 5 confirms idle,
 	// so every other forced runtime stays forced (see the doc comment).
 	forceRechecked := make([]string, 0, len(forceRecheck))
-	for _, rid := range uniqueIDs {
-		key := util.UUIDToString(rid)
+	// One pipelined round trip probes every runtime in the batch (runtimeKeys
+	// is index-aligned with uniqueIDs), instead of one or more per runtime.
+	emptyProbes := s.EmptyClaim.Probe(ctx, runtimeKeys)
+	for i, rid := range uniqueIDs {
+		key := runtimeKeys[i]
 		_, forced := forceRecheck[key]
-		if !forced && s.EmptyClaim.IsEmpty(ctx, key) {
+		if !forced && emptyProbes[i].Empty {
 			continue
 		}
-		versions[key] = s.EmptyClaim.CurrentVersion(ctx, key)
+		versions[key] = emptyProbes[i].Version
 		nonEmpty = append(nonEmpty, rid)
 	}
 	if len(nonEmpty) == 0 {
@@ -4716,12 +4818,13 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	for i := range candidates {
 		withCandidates[util.UUIDToString(candidates[i].RuntimeID)] = struct{}{}
 	}
+	idleVersions := make(map[string]int64, len(nonEmpty))
 	for _, rid := range nonEmpty {
 		key := util.UUIDToString(rid)
 		if _, ok := withCandidates[key]; !ok {
-			s.EmptyClaim.MarkEmpty(ctx, key, versions[key])
-			// The runtime is confirmed idle and its cache entry has just been
-			// re-armed from a real SELECT, so the force hint has done its job:
+			idleVersions[key] = versions[key]
+			// The runtime is confirmed idle and its cache entry is re-armed
+			// below from a real SELECT, so the force hint has done its job:
 			// acknowledge it and let the daemon drop it (#7452). A forced runtime
 			// that DID yield candidates is intentionally left unacknowledged: it
 			// stays forced until a later scan comes back empty, which is what makes
@@ -4731,6 +4834,8 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			}
 		}
 	}
+	// Every idle runtime's verdict goes out on one pipelined round trip.
+	s.EmptyClaim.MarkEmptyMany(ctx, idleVersions)
 	if len(candidates) == 0 {
 		// Poll-level decision: the candidate query saw nothing claimable for
 		// any runtime in the batch (it already filters wakeup validity and
@@ -6722,7 +6827,7 @@ func (s *TaskService) promoteNewestSurvivingComment(ctx context.Context, ids []p
 func (s *TaskService) enqueueRerunTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin, fresh bool) (db.AgentTaskQueue, error) {
 	if issue.AssigneeType.String == "agent" && issue.AssigneeID.Valid &&
 		util.UUIDToString(issue.AssigneeID) == util.UUIDToString(agentID) {
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", actorUserID, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh)
+		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", actorUserID, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh, false)
 	}
 	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, coalescedCommentIDs, isLeader, squadID, true, "", actorUserID, rerunOfTaskID, origin, fresh, false)
 }
@@ -7591,14 +7696,12 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 	if maxPerTick <= 0 {
 		return result, nil
 	}
-	// The scan only nominates signals, so it may lag primary. Each signal is
-	// re-read on primary below, and dispatch re-checks the failed task, issue,
-	// coordinator and task coverage there, so a signal withdrawn, settled or
-	// covered since the replica last caught up is not dispatched.
-	pending, err := dbreader.Read(ctx, s.readSelector(), dbreader.BusinessDelegatedFailureRecovery, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.Comment, error) {
-			return q.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
-		})
+	// The scan stays on primary (MUL-11238). Before the LIMIT applies it probes
+	// several large tables at random for every unsettled signal, so it is cheap
+	// only where those pages are already cached, which in practice is primary.
+	// On a read replica they are mostly cold, and the round becomes a long
+	// storage-bound read.
+	pending, err := s.Queries.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
 	if err != nil {
 		return result, fmt.Errorf("list pending delegated failure recoveries: %w", err)
 	}
@@ -8175,15 +8278,53 @@ func taskEvent(eventType, workspaceID string, task db.AgentTaskQueue, extra ...m
 }
 
 func (s *TaskService) publishTaskEvent(eventType, workspaceID string, task db.AgentTaskQueue, extra ...map[string]any) {
+	// The daemon hint does not depend on the workspace: a task whose links
+	// were just deleted still has a daemon that must stop running it.
+	s.notifyTaskTerminal(eventType, task)
 	if workspaceID == "" {
 		return
 	}
 	s.Bus.Publish(taskEvent(eventType, workspaceID, task, extra...))
 }
 
+// notifyTaskTerminal tells the daemon holding task that it reached a terminal
+// state, so the daemon stops the local run now rather than on its next status
+// poll. Every terminal task event is published post-commit through
+// publishTaskEvent or BroadcastCancelledTasks, which makes this the single
+// place that covers cancellation, server-side failure and completion. A hint
+// for a task no daemon is running (still queued, or the daemon's own
+// completion report) finds no watcher and is ignored.
+func (s *TaskService) notifyTaskTerminal(eventType string, task db.AgentTaskQueue) {
+	switch eventType {
+	case protocol.EventTaskCancelled, protocol.EventTaskFailed, protocol.EventTaskCompleted:
+	default:
+		return
+	}
+	if s.TerminalWakeup == nil || !task.RuntimeID.Valid {
+		return
+	}
+	s.TerminalWakeup.NotifyTaskTerminal(util.UUIDToString(task.RuntimeID), util.UUIDToString(task.ID))
+}
+
 func (s *TaskService) broadcastTaskEvent(ctx context.Context, eventType string, task db.AgentTaskQueue, extra ...map[string]any) {
-	workspaceID := s.ResolveTaskWorkspaceID(ctx, task)
-	s.publishTaskEvent(eventType, workspaceID, task, extra...)
+	scope := s.ResolveTaskScope(ctx, task)
+	if eventType == protocol.EventTaskCompleted || eventType == protocol.EventTaskCancelled {
+		extra = append(extra, terminalTaskIssueFields(scope))
+	}
+	s.publishTaskEvent(eventType, scope.WorkspaceID, task, extra...)
+}
+
+// terminalTaskIssueFields stamps a terminal task event with the issue revision
+// read while resolving its workspace, after everything the run wrote to the
+// issue (its comments, the fallback output comment) has committed. A client
+// whose cached issue is already at that revision has seen all of it and can
+// skip the refetch it would otherwise make to cover a dropped comment event
+// (MUL-11004). Empty for tasks without an issue.
+func terminalTaskIssueFields(scope TaskScope) map[string]any {
+	if scope.IssueRevision <= 0 {
+		return nil
+	}
+	return map[string]any{"issue_revision": scope.IssueRevision}
 }
 
 // taskFailedFields adds the terminal failure context required by channel
@@ -8207,8 +8348,8 @@ func (s *TaskService) publishTaskFailedEvent(workspaceID string, task db.AgentTa
 }
 
 func (s *TaskService) broadcastTaskFailedEvent(ctx context.Context, task db.AgentTaskQueue, errMsg, failureReason string, retryPending bool) {
-	workspaceID := s.ResolveTaskWorkspaceID(ctx, task)
-	s.publishTaskFailedEvent(workspaceID, task, errMsg, failureReason, retryPending)
+	scope := s.ResolveTaskScope(ctx, task)
+	s.publishTaskEvent(protocol.EventTaskFailed, scope.WorkspaceID, task, taskFailedFields(errMsg, failureReason, retryPending), terminalTaskIssueFields(scope))
 }
 
 // ResolveTaskWorkspaceID determines the workspace ID for a task, best-effort.
@@ -8252,6 +8393,9 @@ func (s *TaskService) ResolveTaskWorkspaceIDChecked(ctx context.Context, task db
 // TaskScope is where a task's realtime events belong.
 type TaskScope struct {
 	WorkspaceID string
+	// IssueRevision is the task's issue revision as read for the lookup, or 0
+	// when the workspace did not come from an issue.
+	IssueRevision int64
 	// ChatSessionOwnerID is the chat session creator when the workspace was
 	// resolved through the task's chat session, and "" otherwise.
 	ChatSessionOwnerID string
@@ -8284,7 +8428,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	if task.IssueID.Valid {
 		issue, err := s.Queries.GetIssue(ctx, task.IssueID)
 		if err == nil {
-			return TaskScope{WorkspaceID: util.UUIDToString(issue.WorkspaceID)}, nil
+			return TaskScope{WorkspaceID: util.UUIDToString(issue.WorkspaceID), IssueRevision: issue.Revision}, nil
 		}
 		note(err)
 	}
@@ -8440,6 +8584,19 @@ func (s *TaskService) getIssuePrefix(workspaceID pgtype.UUID) string {
 	return ws.IssuePrefix
 }
 
+// AddCommentIssueTouch adds the issue timestamps a comment write moved next to
+// the payload's issue_revision. A comment write changes nothing else on the
+// issue, so a client holding the issue at the revision just before can advance
+// it in place instead of refetching it (MUL-11004). Both are left out unless
+// both are known; a client then treats the event like one from an older server.
+func AddCommentIssueTouch(payload map[string]any, updatedAt, lastActivityAt pgtype.Timestamptz) {
+	if !updatedAt.Valid || !lastActivityAt.Valid {
+		return
+	}
+	payload["issue_updated_at"] = util.TimestampToString(updatedAt)
+	payload["issue_last_activity_at"] = *util.TimestampToNanoPtr(lastActivityAt)
+}
+
 // commentEventFields renders the `comment` object carried by comment:created
 // broadcasts published outside the HTTP handler (agent replies, delegated
 // failure recovery, recovery exhaustion).
@@ -8509,17 +8666,19 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 	comment := created.Comment()
 	commentFields := commentEventFields(comment)
 	commentFields["revision"] = comment.Revision
+	payload := map[string]any{
+		"comment":        commentFields,
+		"issue_title":    issue.Title,
+		"issue_status":   issue.Status,
+		"issue_revision": created.IssueRevision,
+	}
+	AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventCommentCreated,
 		WorkspaceID: util.UUIDToString(issue.WorkspaceID),
 		ActorType:   "agent",
 		ActorID:     util.UUIDToString(agentID),
-		Payload: map[string]any{
-			"comment":        commentFields,
-			"issue_title":    issue.Title,
-			"issue_status":   issue.Status,
-			"issue_revision": created.IssueRevision,
-		},
+		Payload:     payload,
 	})
 	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(agentID), sourceTaskID)
 }
@@ -9005,13 +9164,32 @@ func (s *TaskService) writeQuickCreateOutcomeInbox(ctx context.Context, task db.
 	// from cancellation, but keep a bound so a wedged DB cannot pin us.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), quickCreateNotifyTimeout)
 	defer cancel()
-	details, _ := json.Marshal(map[string]any{
+	detailFields := map[string]any{
 		"task_id":           util.UUIDToString(task.ID),
 		"agent_id":          util.UUIDToString(task.AgentID),
 		"original_prompt":   qc.Prompt,
 		"error":             redact.Text(errMsg),
 		"source_context_id": qc.SourceContextID,
-	})
+	}
+	// Keep the rest of the original request so the inbox recovery actions
+	// ("Submit again", "Open full form") can refill every field instead of
+	// only the prompt and agent (#12639). Absent fields stay absent, so rows
+	// written before this keep their shape.
+	for key, value := range map[string]string{
+		"project_id":      qc.ProjectID,
+		"parent_issue_id": qc.ParentIssueID,
+		"squad_id":        qc.SquadID,
+		"priority":        qc.Priority,
+		"due_date":        qc.DueDate,
+	} {
+		if value != "" {
+			detailFields[key] = value
+		}
+	}
+	if len(qc.AttachmentIDs) > 0 {
+		detailFields["attachment_ids"] = qc.AttachmentIDs
+	}
+	details, _ := json.Marshal(detailFields)
 	noIssueStatus := ""
 	if _, _, err := inbox.Deliver(ctx, s.Queries, s.Bus, inbox.Notification{
 		Params: db.CreateInboxItemParams{

@@ -1,0 +1,116 @@
+---
+title: Multica MCP
+description: OAuth 2.1, 선별된 도구, 읽기 전용 리소스 및 감사 로그를 통해 외부 AI 코딩 도구와 모든 MCP 클라이언트를 Multica 워크스페이스에 연결합니다.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Multica는 공개 **Streamable HTTP MCP 서버**를 제공하여 OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline 및 사용자 지정 MCP 클라이언트에서 워크스페이스의 이슈, 문서, 프로젝트, 에이전트, 스쿼드에 직접 접근할 수 있습니다.
+
+## 엔드포인트 URL
+
+워크스페이스의 **설정 → Multica MCP** 에서 워크스페이스 전용 엔드포인트 URL을 복사합니다.
+
+```text
+https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+- `/w/<workspace-slug>/mcp` 경로는 연결을 단일 워크스페이스에 고정합니다(권장).
+- `/mcp` 경로는 브라우저 승인 화면에서 워크스페이스를 선택할 수 있습니다.
+- 자체 호스팅 환경에서는 `https://api.multica.ai` 를 공개 URL(`MULTICA_PUBLIC_URL` 또는 단일 도메인 웹 주소)로 바꿔 주세요.
+
+## OAuth 2.1로 연결하기 (권장)
+
+Multica는 표준 MCP **OAuth 2.1**(RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration, PKCE `S256`, 리프레시 토큰 순환 및 재사용 탐지)을 구현합니다. DCR은 HTTPS, 루프백 `http://127.0.0.1` / `localhost`, 그리고 RFC 8252 사용자 지정 네이티브 스킴을 지원합니다. 첫 연결 시 브라우저에서 승인하기만 하면 정적 키 없이 바로 연결됩니다.
+
+### 일반 MCP JSON (OpenCode, Windsurf, Cline, Cursor, 사용자 지정 클라이언트)
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp"
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport http multica https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+추가 후 Claude Code 안에서 `/mcp` 를 실행하면 브라우저 승인 페이지가 열립니다.
+
+### Codex
+
+`~/.codex/config.toml` 에 추가합니다.
+
+```toml
+[mcp_servers.multica]
+url = "https://api.multica.ai/w/<workspace-slug>/mcp"
+```
+
+### Cursor 및 Claude.ai
+
+- **Cursor** : **설정 → Multica MCP** 에서 **Cursor에 추가** 를 클릭하거나 일반 JSON을 `mcp.json` 에 붙여 넣으세요.
+- **Claude.ai** : **Settings → Connectors → Add custom connector** 에 엔드포인트 URL을 붙여 넣으세요.
+
+### 로컬 CLI (stdio)
+
+이미 `multica login` 으로 로그인했다면 stdio 기반 MCP 클라이언트는 별도 키 없이 바로 연결할 수 있습니다.
+
+```bash
+multica mcp --workspace <workspace-slug>
+```
+
+## 정적 토큰 대체 (헤드리스 또는 스크립트 환경)
+
+CI, 스크립트 또는 브라우저 OAuth를 지원하지 않는 클라이언트에서는 **설정 → Multica MCP** 하단의 정적 토큰 영역을 펼쳐 단일 워크스페이스 범위의 `mcp:read`(읽기 전용) 또는 `mcp:read` + `mcp:write`(읽기 및 쓰기) `mul_` 토큰을 생성할 수 있습니다. 이 토큰은 일반 REST API나 다른 워크스페이스에 접근할 수 없습니다.
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp",
+      "headers": {
+        "Authorization": "Bearer mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+<Callout type="warning">
+정적 MCP 토큰은 생성 시 한 번만 표시됩니다. 저장소나 로그에 노출하지 말고, 유출이 의심되면 **설정 → Multica MCP** 에서 즉시 연결을 해제하세요.
+</Callout>
+
+## 도구 및 읽기 전용 MCP Resources
+
+### 13개의 선별된 도구
+
+읽기 도구(`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+
+쓰기 도구(`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+
+모든 호출은 워크스페이스 멤버 권한, 비공개 프로젝트·문서 ACL 및 머신 자격 증명 보호 규칙을 적용합니다. 읽기 전용 권한에서는 쓰기 도구가 숨겨지고 서버에서 거부됩니다.
+
+### 읽기 전용 MCP Resources
+
+`@` 멘션이나 리소스 탐색을 지원하는 클라이언트는 `resources/templates/list`, `resources/list`(최근 활성 20건), `resources/read` 를 통해 Markdown으로 바로 읽을 수 있습니다.
+
+- `multica://w/{slug}/issues/{identifier}` — 이슈 메타데이터, 설명, 고정 댓글 및 최근 논의 요약
+- `multica://w/{slug}/docs/{id}` — 문서 메타데이터 및 전체 Markdown 내용
+- `multica://w/{slug}/projects/{id}` — 프로젝트 개요, 연결된 문서 및 진행 중인 이슈
+
+## 연결된 클라이언트 및 호출 로그
+
+- **연결된 클라이언트** : **설정 → Multica MCP → 연결** 에서 OAuth 2.1 승인과 정적 토큰을 한눈에 관리할 수 있으며, **연결 해제** 시 모든 액세스·리프레시 토큰이 즉시 폐기됩니다.
+- **호출 로그** : **설정 → Multica MCP → 호출 로그** 에서 최근 30일간의 외부 MCP 도구 호출 및 리소스 조회를 확인할 수 있습니다. 모든 멤버는 자신의 호출을 **전체**, **쓰기**, **실패** (거부됨 및 실패 포함)와 클라이언트로 필터링할 수 있으며, **Owner** 와 **Admin** 은 **내 기록** 과 **워크스페이스 전체** 범위도 전환할 수 있습니다. 각 행을 펼치면 진단 메타데이터와 짧은 요약(제목이나 댓글 발췌 등)을 확인할 수 있으며, 전체 요청·응답 본문과 자격 증명은 저장되지 않습니다. `add_comment` 로 작성된 댓글에는 타임라인에 `via MCP` (또는 `via MCP · <client>`) 배지가 표시되며, 게스트가 아닌 작성자 본인은 클릭해 해당 로그 항목으로 바로 이동할 수 있습니다.
+
+## 다음 단계
+
+- [인증 및 토큰](/auth-tokens) — 세션, PAT, 머신 자격 증명 동작 방식.
+- [CLI 사용하기](/cli) — 로컬 로그인 및 `multica mcp` 사용법.
+- [보안 모델](/security-model) — 워크스페이스 격리 및 권한 보호.

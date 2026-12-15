@@ -30,6 +30,7 @@ import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useFeatureEnabled } from "@multica/core/config";
 import { useCurrentMember } from "@multica/core/permissions";
+import { isImeComposing } from "@multica/core/utils";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   PLUGINS_V1_FLAG,
@@ -531,7 +532,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               setActiveResult(0);
             }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
+              if (isImeComposing(event)) return;
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setActiveResult((current) =>
@@ -626,11 +627,16 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
           </div>
         </PageHeader>
         <SettingsHeaderContext.Provider value={headerSlots}>
+          {/* scrollbar-gutter both-edges: keeps the centered column's width and
+              horizontal centre steady when content toggles between overflowing
+              and fitting (e.g. Storage All vs Cleanable), and keeps it aligned
+              with SETTINGS_HEADER_RAIL on wide windows under classic scrollbars;
+              overlay scrollbars reserve nothing and render unchanged. */}
           <div
             ref={attachContent}
             key={contentKey}
             data-tab-scroll-root={`settings:${contentKey}`}
-            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
           >
             <motion.div
               initial={reduceMotion ? false : { opacity: 0, y: 3 }}

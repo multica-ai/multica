@@ -142,18 +142,17 @@ AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行�
 
 1. AI 代理 **MCP** 標籤頁中由 Multica 管理或從工作區 MCP 庫分配的伺服器；
 2. 工具的使用者級配置檔案；
-3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json` 的 `enabledPlugins`，讀取外掛目錄下的 `.mcp.json` 和外掛清單裡宣告的 MCP 檔案。
+3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，每個外掛內依 Claude Code 的順序讀取：先讀外掛目錄下的 `.mcp.json`，再依外掛清單 `mcpServers` 的宣告順序讀取 MCP 檔案或內嵌的伺服器定義，同名時後讀到的定義整條取代先讀到的。`${CLAUDE_PLUGIN_ROOT}` 會替換為外掛的安裝目錄，其他相對路徑保持原樣。
 
 | 工具 | 讀取的使用者級配置 |
 |---|---|
-| Claude Code | `~/.claude.json` 的 `mcpServers`，以及已啟用外掛的 MCP 伺服器 |
+| Claude Code | `~/.claude.json`（守護程序環境或代理的 `custom_env` 設定了 `CLAUDE_CONFIG_DIR` 時為 `$CLAUDE_CONFIG_DIR/.claude.json`；相對路徑的 `CLAUDE_CONFIG_DIR` 不讀取）的 `mcpServers`，以及已啟用外掛的 MCP 伺服器 |
 | Codex | `$CODEX_HOME/config.toml`（預設 `~/.codex/config.toml`）的 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` 的 `mcpServers` |
-| OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` 和同目錄下 `opencode.jsonc` 的 `mcp`（預設目錄為 `~/.config/opencode/`）。JSONC 檔案優先。 |
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`，或 `$OPENCLAW_STATE_DIR/openclaw.json`（預設 `~/.openclaw/openclaw.json`）的 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 或 `codearts_cli.jsonc` 的 `mcp` |
 
-CodeBuddy、Kimi CLI 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。表外的其他工具只收到 AI 代理的配置。
+CodeBuddy、Kimi CLI、OpenCode 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。表外的其他工具只收到 AI 代理的配置。
 
 合併在執行時所在的電腦上完成，本機伺服器的命令、URL、請求頭和環境變數不會上傳。AI 代理 **MCP** 標籤頁的"從執行時繼承"一欄只顯示伺服器名稱、傳輸方式、來源和是否啟用；被 AI 代理同名伺服器覆蓋的會標為"已由 Multica 覆蓋"。本機配置檔案無法解析時，守護程序記一條警告日誌，這次執行只使用 AI 代理的配置。
 
@@ -224,7 +223,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 | 資料 | 位置 | 保留 |
 |---|---|---|
-| Codex 會話記錄（每個 AI 代理、每個任務一份） | Codex 目錄（預設 `~/.codex`）下的 `multica-sessions/` | 14 天未使用後刪除；之後這個任務的執行無法續接原來的 Codex 會話 |
+| Codex 會話記錄（每個 AI 代理的每個評論討論串、任務指派通道、聊天或文件各一份） | Codex 目錄（預設 `~/.codex`）下的 `multica-sessions/` | 14 天未使用後刪除；之後該對話的執行無法續接原來的 Codex 會話 |
 | Claude Code 孤立專案記錄 | Claude 設定目錄（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`）下的 `projects/` | 僅比對目前守護程序工作區根目錄且對應任務目錄已不存在的記錄，14 天未使用後刪除（`MULTICA_GC_CLAUDE_SESSION_TTL`；`0` 表示保留） |
 | Hermes 會話記錄 | Multica 配置目錄（預設 `~/.multica`，命名 profile 為 `~/.multica/profiles/<name>`）下的 `hermes-sessions/` | 14 天未使用後刪除 |
 | Hermes 記憶（每個 AI 代理一份） | 同一目錄下的 `hermes-state/` | 90 天未使用後刪除 |
@@ -248,6 +247,10 @@ Codex 原生子 AI 代理同樣預設關閉：父執行緒結束時，Multica �
 也只有所有者可以把它改為**公開**。管理員可以重新命名或刪除執行時，但要不要共享由所有者決定。公開後，工作區中的其他成員也可以選擇這條執行時，把 AI 代理的執行路由到這臺電腦；底層 AI 程式設計工具的登入憑據不會因此共享。
 
 在機器頁面的**執行時**列表中，每一列都會顯示目前的可見範圍，所有者可以直接點選該列的可見範圍圖示，在**私有**、**公開**和**指定成員**之間切換，也可以在執行時詳情頁修改。只想開放給部分成員時，在列表或執行時詳情中選擇**指定成員**，勾選一位或多位工作區成員，然後**儲存**。這些成員可以選擇該執行時並在上面建立 AI 代理。只有所有者能修改名單；在名單上不代表可以重新命名、刪除或管理這條執行時。
+
+<Callout type="info">
+**Multica Cloud**：共享給**指定成員**需要 Business 套餐。沒有 Business 時，既有名單照常生效，也可以移除成員或把執行時改為**私有**或**公開**，但不能加人。見[套餐與計費](/billing#business-features)。
+</Callout>
 
 在頂層的**執行時**頁面中，也可以開啟機器列的 **⋯** 選單（或對該列按右鍵），選擇**在新標籤頁開啟**，或在**執行時設定**分組下直接進入該機器任一執行時的設定頁，無需先開啟機器頁（尚未產生設定頁的待註冊自定義執行時不會顯示；已連線的 Qoder Cloud Agents 列僅提供**在新標籤頁開啟**）。
 

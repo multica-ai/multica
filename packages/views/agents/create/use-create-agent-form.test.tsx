@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
   listMembers: vi.fn(),
   listSkills: vi.fn(),
   saveAgentBuilderDraft: vi.fn(),
+  suggestAgentAvatar: vi.fn(),
 }));
 const workspace = vi.hoisted(() => ({ id: "ws-1" }));
 
@@ -69,12 +70,51 @@ describe("useCreateAgentForm skill reconciliation", () => {
     api.listMembers.mockResolvedValue([]);
     api.listSkills.mockResolvedValue([skill]);
     api.saveAgentBuilderDraft.mockResolvedValue(undefined);
+    api.suggestAgentAvatar.mockResolvedValue(null);
   });
 
   afterEach(() => {
     cleanup();
     qc.clear();
     useManualAgentDraftStore.getState().clearDraft();
+  });
+
+  it("keeps the same robot behind a manual choice even if the preview arrives late", async () => {
+    const url = "/api/agent-avatars/v1/25.png";
+    let resolve!: (value: string) => void;
+    api.suggestAgentAvatar.mockReturnValue(new Promise<string>((done) => { resolve = done; }));
+    const { result } = renderHook(() => useCreateAgentForm({
+      runtimeSeed: { ready: true, runtimeId: "rt" },
+    }), { wrapper: Wrapper });
+    const avatar = () => buildCreateAgentRequest({
+      draft: result.current.draft, runtimeId: "rt",
+    }).avatar_url;
+    act(() => result.current.setDraft((d) => ({ ...d, avatarUrl: "emoji:🚀" })));
+    await act(async () => resolve(url));
+    await waitFor(() => expect(result.current.draft.defaultAvatarUrl).toBe(url));
+    expect(avatar()).toBe("emoji:🚀");
+    act(() => result.current.setDraft((d) => ({ ...d, avatarUrl: null, name: "Renamed" })));
+    expect(avatar()).toBe(url);
+    expect(api.suggestAgentAvatar).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores the original robot when clearing an override in a resumed AI draft", () => {
+    const defaultAvatarUrl = "/api/agent-avatars/v1/31.png";
+    const stored = toStoredAgentDraft({
+      ...EMPTY_AGENT_DRAFT, avatarUrl: "emoji:🚀", defaultAvatarUrl,
+    }, null);
+    const { result } = renderHook(() => {
+      const form = useCreateAgentForm({ runtimeSeed: { ready: true, runtimeId: "rt" } });
+      useBuilderDraftSync({
+        ...form, stored, storedSettled: true, runtimeId: "rt", sessionId: "session-1",
+      });
+      return form;
+    }, { wrapper: Wrapper });
+    expect(result.current.draft.avatarUrl).toBe("emoji:🚀");
+    act(() => result.current.setDraft((d) => ({ ...d, avatarUrl: null })));
+    const request = buildCreateAgentRequest({ draft: result.current.draft, runtimeId: "rt" });
+    expect(request.avatar_url).toBe(defaultAvatarUrl);
+    expect(api.suggestAgentAvatar).not.toHaveBeenCalled();
   });
 
   it("waits for a successful catalog before pruning a draft", async () => {
@@ -135,7 +175,7 @@ describe("useCreateAgentForm skill reconciliation", () => {
     expect(result.current.draft.name).toBe("Source copy");
   });
 
-  it("persists the cleaned local draft and restores it on reopening", () => {
+  it("persists the cleaned local draft and restores it on reopening", async () => {
     qc.setQueryData(workspaceKeys.skills(workspace.id), [skill]);
     useManualAgentDraftStore.getState().setDraft({
       byOwner: { blank: { runtimeId: "runtime-1", draft: toStoredAgentDraft(staleDraft(), null) } },
@@ -146,11 +186,14 @@ describe("useCreateAgentForm skill reconciliation", () => {
       return form;
     }, { wrapper: Wrapper });
     const first = mount();
+    await act(async () => {});
 
     expect([...first.result.current.draft.skillIds]).toEqual([skill.id]);
     expect(useManualAgentDraftStore.getState().draft.byOwner.blank?.draft.skill_ids).toEqual([skill.id]);
     first.unmount();
-    expect(mount().result.current.draft).toEqual({ ...staleDraft(), skillIds: new Set([skill.id]) });
+    const second = mount();
+    await act(async () => {});
+    expect(second.result.current.draft).toEqual({ ...staleDraft(), skillIds: new Set([skill.id]) });
   });
 
   it("cleans and saves a builder draft that arrives after the catalog", () => {
@@ -259,6 +302,7 @@ describe("useCreateAgentForm skill reconciliation", () => {
         return form;
       }, { wrapper: Wrapper });
 
+      await act(async () => {});
       expect(qc.getQueryState(key)?.status).toBe("success");
       expect(qc.getQueryState(key)?.fetchStatus).toBe("fetching");
       expect.soft([...result.current.draft.skillIds]).toEqual([skill.id, addedSkill.id]);

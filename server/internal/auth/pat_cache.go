@@ -22,12 +22,15 @@ const AuthCacheTTL = 10 * time.Minute
 // patCachePrefix namespaces auth-cache keys away from the realtime relay
 // (ws:*) and local-skill (mul:local_skill:*) keys.
 //
-// v3 stores a JSON-encoded CachedPAT (user_id, scopes, workspace_id, token_prefix)
-// or the patRevokedValue marker. v2 stores a bare user_id or patRevokedValue;
-// v1 stores a bare user_id only. Invalidate marks both v3 and v2 revoked and
-// deletes v1 so pre-upgrade servers cannot serve a revoked token.
+// v4 stores a JSON-encoded CachedPAT (user_id, token_id, token_name,
+// token_prefix, scopes, workspace_id) or the patRevokedValue marker.
+// v3 stores the pre-MUL-10961 CachedPAT without token_id/token_name.
+// v2 stores a bare user_id or patRevokedValue; v1 stores a bare user_id only.
+// Invalidate marks v4, v3, and v2 revoked and deletes v1 so pre-upgrade
+// servers cannot serve a revoked token.
 const (
-	patCachePrefix       = "mul:auth:pat:v3:"
+	patCachePrefix       = "mul:auth:pat:v4:"
+	v3PATCachePrefix     = "mul:auth:pat:v3:"
 	v2PATCachePrefix     = "mul:auth:pat:v2:"
 	legacyPATCachePrefix = "mul:auth:pat:"
 )
@@ -35,6 +38,8 @@ const (
 // CachedPAT holds the authorization attributes cached for a Personal Access Token.
 type CachedPAT struct {
 	UserID      string   `json:"u"`
+	TokenID     string   `json:"i,omitempty"`
+	TokenName   string   `json:"n,omitempty"`
 	TokenPrefix string   `json:"p,omitempty"`
 	Scopes      []string `json:"s,omitempty"`
 	WorkspaceID string   `json:"w,omitempty"`
@@ -64,6 +69,7 @@ func NewPATCache(rdb redis.UniversalClient) *PATCache {
 }
 
 func patCacheKey(hash string) string       { return patCachePrefix + hash }
+func v3PATCacheKey(hash string) string     { return v3PATCachePrefix + hash }
 func v2PATCacheKey(hash string) string     { return v2PATCachePrefix + hash }
 func legacyPATCacheKey(hash string) string { return legacyPATCachePrefix + hash }
 
@@ -160,7 +166,7 @@ func (c *PATCache) Invalidate(ctx context.Context, hash string) {
 	}
 	var stale []string
 	stale = append(stale, legacyPATCacheKey(hash))
-	for _, key := range []string{patCacheKey(hash), v2PATCacheKey(hash)} {
+	for _, key := range []string{patCacheKey(hash), v3PATCacheKey(hash), v2PATCacheKey(hash)} {
 		if err := c.rdb.Set(ctx, key, patRevokedValue, AuthCacheTTL).Err(); err != nil {
 			slog.Warn("pat_cache: invalidate failed; deleting", "error", err)
 			stale = append(stale, key)

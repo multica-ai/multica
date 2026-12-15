@@ -563,6 +563,10 @@ deleted_remote_app_connections AS (
     DELETE FROM remote_app_connection
     WHERE (scope = 'team' AND owner_id = $1) OR workspace_id = $1
 ),
+deleted_lark_app_connections AS (
+    DELETE FROM lark_app_connection
+    WHERE (scope = 'team' AND owner_id = $1) OR workspace_id = $1
+),
 deleted_personal_composio_connections AS (
     DELETE FROM user_composio_connection WHERE workspace_id = $1
 ),
@@ -874,3 +878,21 @@ WHERE workspace_invitation.workspace_id = $1;
 DELETE FROM personal_access_token
 WHERE workspace_id = $1
 RETURNING token_hash;
+
+-- name: DeleteWorkspaceMCPOAuthData :exec
+-- Delete workspace-bound MCP OAuth auth codes, tokens, and grants.
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.workspace_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.workspace_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.workspace_id = $1;
+
+-- name: DeleteWorkspaceMCPCallLogs :exec
+DELETE FROM mcp_call_log
+WHERE workspace_id = $1;

@@ -13,11 +13,7 @@
     "history": "Histórico",
     "more": "Mais",
     "copy_link": "Copiar link",
-    "open_folder": "Abrir pasta",
-    "new_workspace_doc": "Novo documento do espaço",
-    "new_workspace_folder": "Nova pasta do espaço",
-    "new_private_doc": "Novo documento pessoal",
-    "new_private_folder": "Nova pasta pessoal"
+    "open_folder": "Abrir pasta"
   },
   "errors": {
     "move": "Não foi possível mover o item",
@@ -62,8 +58,7 @@
     "section_workspace": "Espaço de trabalho",
     "section_private": "Somente eu",
     "private_empty": "Documentos privados que só você pode ver",
-    "new_workspace_doc": "Novo documento do espaço",
-    "new_private_doc": "Novo documento pessoal"
+    "new_in_section": "Novo em {{section}}"
   },
   "editor": {
     "placeholder": "Escreva ou digite / para ver os comandos...",

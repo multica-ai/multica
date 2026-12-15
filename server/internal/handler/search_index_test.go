@@ -381,11 +381,21 @@ func TestRequireLocalSearchIndexHonorsKillSwitch(t *testing.T) {
 	testutil.Call(t, guarded.ServeHTTP, newRequest(http.MethodGet, "/api/search-index/manifest", nil)).Want(http.StatusNotFound)
 }
 
+// withSearchIndexSlotWait shortens how long a request waits for a slot, for a
+// test that holds every slot and expects the request to be shed.
+func withSearchIndexSlotWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+	previous := searchIndexSlotWait
+	searchIndexSlotWait = wait
+	t.Cleanup(func() { searchIndexSlotWait = previous })
+}
+
 func TestSearchIndexBootstrapReadsShedLoadWhenSaturated(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	wsID := searchIndexWorkspace(t, "SIS")
+	withSearchIndexSlotWait(t, 100*time.Millisecond)
 	// Occupy every slot, as a fleet of clients bootstrapping at once would.
 	for i := 0; i < cap(searchIndexBootstrapSlots); i++ {
 		searchIndexBootstrapSlots <- struct{}{}
@@ -508,6 +518,7 @@ func TestSearchIndexChangesShedLoadWhenSaturated(t *testing.T) {
 	}
 	wsID := searchIndexWorkspace(t, "SIQ")
 	cursor := searchIndexManifest(t, wsID).Cursor
+	withSearchIndexSlotWait(t, 100*time.Millisecond)
 	for i := 0; i < cap(searchIndexChangesSlots); i++ {
 		searchIndexChangesSlots <- struct{}{}
 	}
@@ -640,25 +651,57 @@ func TestSearchIndexSnapshotServesLargeUnitAlone(t *testing.T) {
 	}
 }
 
-// A workspace holding a unit larger than any page may carry gets no local
-// copy: the manifest and the snapshot both answer 404, as for a disabled index.
-func TestSearchIndexDeclinesOversizedUnit(t *testing.T) {
+// An issue whose comments carry it past the unit bound is sent without them,
+// and one too large on its own is not sent; the rest of the workspace still
+// gets a local copy, and the manifest counts only what the snapshot sends.
+func TestSearchIndexSendsOversizedUnitWithoutComments(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	wsID := searchIndexWorkspace(t, "SND")
 	withSearchIndexSnapshotBounds(t, 4<<20, 64<<10)
-	issue := dbfx.Issue(t, "Growing thread", testutil.Cols{"workspace_id": wsID})
-	dbfx.Comment(t, issue, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
-	searchIndexManifest(t, wsID)
-	searchIndexSnapshot(t, wsID, 0, 200)
+	thread := dbfx.Issue(t, "Growing thread", testutil.Cols{"workspace_id": wsID})
+	dbfx.Comment(t, thread, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
+	small := dbfx.Issue(t, "Small issue", testutil.Cols{"workspace_id": wsID})
+	kept := dbfx.Comment(t, small, "short comment", testutil.Cols{"workspace_id": wsID})
+	page := searchIndexSnapshot(t, wsID, 0, 200)
+	if len(page.Comments) != 2 {
+		t.Fatalf("got %d comments, want both while the thread fits", len(page.Comments))
+	}
 
 	// Two comments that each fit can still add up past the bound.
-	dbfx.Comment(t, issue, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
-	testutil.Call(t, testHandler.GetSearchIndexManifest,
-		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", wsID, nil)).Want(http.StatusNotFound)
-	testutil.Call(t, testHandler.GetSearchIndexSnapshot,
-		searchIndexRequest(http.MethodGet, "/api/search-index/snapshot", wsID, nil)).Want(http.StatusNotFound)
+	dbfx.Comment(t, thread, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
+	dbfx.Issue(t, "Huge description", testutil.Cols{"workspace_id": wsID, "description": strings.Repeat("d", 80<<10)})
+
+	manifest := searchIndexManifest(t, wsID)
+	if manifest.IssueCount != 2 || manifest.CommentCount != 1 {
+		t.Fatalf("manifest counts %d issues and %d comments, want 2 and 1", manifest.IssueCount, manifest.CommentCount)
+	}
+	if want := int64(len("Growing thread") + len("Small issue") + len("short comment")); manifest.TextBytes != want {
+		t.Fatalf("manifest text_bytes = %d, want %d", manifest.TextBytes, want)
+	}
+	page = searchIndexSnapshot(t, wsID, 0, 200)
+	if !page.Done {
+		t.Fatal("snapshot did not finish in one page")
+	}
+	assertIDs(t, "issues", issueIDs(page.Issues), sortedIDs(thread, small))
+	assertIDs(t, "comments", commentIDs(page.Comments), []string{kept})
+}
+
+// Declining 404s carry a code, so clients can tell them from a disabled index.
+func TestSearchIndexDeclineCodes(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SNC")
+	withSearchIndexSnapshotBounds(t, 4<<20, 1<<10)
+	dbfx.Project(t, "Long project", testutil.Cols{"workspace_id": wsID, "description": strings.Repeat("p", 2<<10)})
+	for _, call := range []http.HandlerFunc{testHandler.GetSearchIndexManifest, testHandler.GetSearchIndexSnapshot} {
+		rec := testutil.Call(t, call, searchIndexRequest(http.MethodGet, "/api/search-index/manifest", wsID, nil)).Want(http.StatusNotFound)
+		if got := decodeErrorCode(t, rec.ResponseRecorder); got != searchIndexTooLargeCode {
+			t.Fatalf("code = %q, want %q", got, searchIndexTooLargeCode)
+		}
+	}
 }
 
 // The flag is evaluated per user, so a percent rollout turns the index on for
@@ -719,6 +762,28 @@ func TestFitSearchIndexSnapshotPage(t *testing.T) {
 	}
 }
 
+func TestSearchIndexUnitPlan(t *testing.T) {
+	withSearchIndexSnapshotBounds(t, 4<<20, 64<<10)
+	fits := db.ListSearchIndexIssueSizesRow{TextBytes: 1 << 10, CommentBytes: 8 << 10, CommentCount: 2}
+	if part, size := searchIndexUnitPlan(fits); part != searchIndexSendAll || size != searchIndexUnitBytes(fits) {
+		t.Fatalf("got part %d size %d, want the whole unit", part, size)
+	}
+	longThread := db.ListSearchIndexIssueSizesRow{TextBytes: 1 << 10, CommentBytes: 80 << 10, CommentCount: 2}
+	issueOnly := db.ListSearchIndexIssueSizesRow{TextBytes: 1 << 10}
+	if part, size := searchIndexUnitPlan(longThread); part != searchIndexSendIssueOnly || size != searchIndexUnitBytes(issueOnly) {
+		t.Fatalf("got part %d size %d, want the issue without its comments", part, size)
+	}
+	hugeIssue := db.ListSearchIndexIssueSizesRow{TextBytes: 80 << 10, CommentBytes: 10, CommentCount: 1}
+	if part, size := searchIndexUnitPlan(hugeIssue); part != searchIndexSendNothing || size != 0 {
+		t.Fatalf("got part %d size %d, want nothing sent", part, size)
+	}
+	// A skipped unit costs a page nothing, so the next one still fits beside it.
+	kept, _, cut := fitSearchIndexSnapshotPage([]db.ListSearchIndexIssueSizesRow{fits, hugeIssue, fits}, projectaccess.Hidden{}, 0, 2*searchIndexUnitBytes(fits))
+	if len(kept) != 3 || cut {
+		t.Fatalf("got %d kept, cut=%v; want all three", len(kept), cut)
+	}
+}
+
 func TestSizeSearchIndexSnapshotUnits(t *testing.T) {
 	withSearchIndexSnapshotBounds(t, 1<<20, 16<<20)
 	// A workspace of 1000 issues, each unit estimating at size(text).
@@ -776,12 +841,18 @@ func TestSearchIndexManifestDeclinesAfterTimeout(t *testing.T) {
 		query: "ListSearchIndexWorkspaceIssueSizes",
 		err:   &pgconn.PgError{Code: "57014"},
 	}}
-	testutil.Call(t, h.GetSearchIndexManifest,
+	rec := testutil.Call(t, h.GetSearchIndexManifest,
 		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", slow, nil)).Want(http.StatusNotFound)
+	if got := decodeErrorCode(t, rec.ResponseRecorder); got != searchIndexTimedOutCode {
+		t.Fatalf("code = %q, want %q", got, searchIndexTimedOutCode)
+	}
 
 	// The real database would answer now; the decline holds without reading it.
-	testutil.Call(t, testHandler.GetSearchIndexManifest,
+	rec = testutil.Call(t, testHandler.GetSearchIndexManifest,
 		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", slow, nil)).Want(http.StatusNotFound)
+	if got := decodeErrorCode(t, rec.ResponseRecorder); got != searchIndexTimedOutCode {
+		t.Fatalf("held decline code = %q, want %q", got, searchIndexTimedOutCode)
+	}
 	searchIndexManifest(t, other)
 
 	searchIndexTimedOut.Lock()
