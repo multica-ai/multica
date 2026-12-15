@@ -168,7 +168,7 @@ above.
 
 Saving an issue comment does not confirm delivery. Check the intended
 target in `trigger_outcomes` when using JSON. Implicit squad routes have
-no entry. A queued, coalesced, deferred or steered input needs no repeat.
+no entry. Do not re-post queued, coalesced, deferred or steered input.
 Report a blocked handoff and its `reason_code`. The CLI prints
 `Mention not triggered` on stderr for blocked mentions. A squad leader
 may still have received the fallback.
@@ -222,10 +222,10 @@ target in `trigger_outcomes`.
   `deferred` means a claim race durably recorded the follow-up obligation.
   Agent concurrency limits still apply, and runs for the same issue and agent
   execute serially. Stopping or retrying one thread does not cancel another
-  thread's queue. Do not re-post a successfully queued/coalesced/deferred input. Edit preview is the only exception:
-  `editing_comment_id` ignores pending tasks from the same comment being edited,
-  because save cancels those old tasks before it re-computes triggers. It is
-  still comment-scoped, not an agent-wide bypass.
+  thread's queue. Only edit preview with `editing_comment_id` bypasses
+  deduplication, and only for this comment's pending tasks (see above). Saving
+  cancels those tasks before routing again. Pending tasks from other comments
+  still dedupe.
 - **A hand-off to the issue assignee because your target is busy.** A reply
   already routed to an agent stays with that agent; an offline or queued target
   is waited for, never swapped for the issue assignee. Mention whoever else you

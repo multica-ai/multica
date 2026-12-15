@@ -634,9 +634,22 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"runtime_offline",
 				"coalesced",
 				"deferred",
+				// MUL-11246: one unified no-repost rule covering all four outcomes
+				// (including steered), while edit preview scopes its dedup bypass
+				// to the edited comment's own pending tasks.
+				"Do not re-post queued, coalesced, deferred or steered input.",
+				"edit preview with `editing_comment_id`",
+				"only for this comment's pending tasks",
+				"cancels those tasks before routing again.",
+				"Pending tasks from other comments",
+				"still dedupe.",
 				// The autopilot-creator fallback is authorization only; an
 				// agent reading it as attribution would mis-report who ran.
 				"It is authorization only",
+			},
+			notWant: []string{
+				"Do not re-post a successfully queued/coalesced/deferred input.",
+				"Edit preview is the only exception:",
 			},
 		},
 		{
