@@ -692,6 +692,7 @@
     "quiet_runs_summary_other": "{{count}} quiet runs"
   },
   "activity": {
+    "comment_deleted": "deleted a comment",
     "created": "created this issue",
     "created_on_behalf_of": "created this issue on behalf of {{name}}",
     "self_assigned": "self-assigned this issue",

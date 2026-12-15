@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { TimelineEntry } from "@multica/core/types";
 import {
@@ -67,6 +68,19 @@ const act = (action: string, details: Record<string, unknown>) =>
     details,
     created_at: "2026-12-09T10:00:00Z",
   }) as unknown as TimelineEntry;
+
+describe("comment deletion audit", () => {
+  it.each([false, true])("localizes deletion without exposing audit metadata (tombstone=%s)", (tombstoned) => {
+    expect(formatActivity(act("comment_deleted", {
+      comment_id: "removed-comment",
+      parent_id: null,
+      author_type: "agent",
+      author_id: "posting-agent",
+      source_task_id: "posting-run",
+      tombstoned,
+    }), t, "en", names)).toBe("activity.comment_deleted");
+  });
+});
 
 describe("human & issue-structure activities (MUL-10886)", () => {
   it("formats project, parent, stage, blocker, label, PR, and property changes", () => {

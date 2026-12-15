@@ -677,6 +677,7 @@
     "quiet_runs_summary_other": "무응답 실행 {{count}}회"
   },
   "activity": {
+    "comment_deleted": "댓글을 삭제했습니다",
     "created": "이 태스크를 만들었습니다",
     "created_on_behalf_of": "{{name}} 님을 대신하여 이 태스크를 만들었습니다",
     "self_assigned": "이 태스크를 본인에게 할당했습니다",

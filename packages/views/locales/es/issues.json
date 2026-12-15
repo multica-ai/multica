@@ -671,6 +671,7 @@
     "quiet_runs_summary_other": "{{count}} ejecuciones silenciosas"
   },
   "activity": {
+    "comment_deleted": "eliminó un comentario",
     "created": "creó esta tarea",
     "created_on_behalf_of": "creó esta tarea en nombre de {{name}}",
     "self_assigned": "se autoasignó esta tarea",

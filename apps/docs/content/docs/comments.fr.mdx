@@ -147,8 +147,10 @@ Après la modification d'un commentaire, Multica recalcule les déclenchements �
 Si quelqu'un d'autre enregistre le commentaire pendant que vous le modifiez, votre enregistrement est bloqué et l'éditeur affiche côte à côte la **Dernière version du serveur** et **Votre version locale**, lignes différentes signalées. **Garder ma version** enregistre votre texte ; **Utiliser la dernière version** remplace le contenu de l'éditeur par le leur pour continuer à partir de là. Le titre de la tâche bénéficie de la même comparaison quand deux personnes le modifient en même temps.
 
 <Callout type="warning">
-La suppression d'un commentaire est irréversible. Seul ce commentaire est supprimé : s'il a des réponses, elles restent dans le fil et le commentaire supprimé ne laisse aucune trace. Exception : le commentaire qui ouvre un fil conserve un espace réservé « Ce commentaire a été supprimé », puisque ses réponses y sont rattachées. Si le contenu est erroné, modifiez-le plutôt.
+La suppression d'un commentaire est irréversible. Seul ce commentaire est supprimé : s'il a des réponses, elles restent dans le fil. Exception : le commentaire qui ouvre un fil conserve un espace réservé « Ce commentaire a été supprimé », puisque ses réponses y sont rattachées. Si le contenu est erroné, modifiez-le plutôt.
 </Callout>
+
+La suppression enregistre aussi une activité `comment_deleted` dans la chronologie de la tâche. Elle conserve les identifiants du commentaire et de son parent, l’auteur, l’exécution associée au moment de la suppression, la personne ou l’agent qui l’a supprimé, la date et la présence éventuelle d’un espace réservé. Le contenu supprimé n’est pas conservé dans cette activité. Consultez-la avec `multica issue timeline <issue-id> --action comment_deleted --output json`.
 
 ## Étapes suivantes
 

@@ -721,6 +721,7 @@
     "quiet_runs_summary_other": "{{count}} тихих запуска"
   },
   "activity": {
+    "comment_deleted": "удалил(а) комментарий",
     "created": "создал(а) эту задачу",
     "created_on_behalf_of": "создал(а) эту задачу от имени {{name}}",
     "self_assigned": "назначил(а) эту задачу на себя",

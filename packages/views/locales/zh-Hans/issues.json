@@ -677,6 +677,7 @@
     "quiet_runs_summary_other": "含 {{count}} 次静默运行"
   },
   "activity": {
+    "comment_deleted": "删除了评论",
     "created": "创建了这个任务",
     "created_on_behalf_of": "代表 {{name}} 创建了这个任务",
     "self_assigned": "把这个任务分配给了自己",
