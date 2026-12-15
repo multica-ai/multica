@@ -29,11 +29,9 @@ If a configuration already exists, you will be prompted before overwriting.
 
 Use 'multica setup self-host' to connect to a self-hosted server instead.
 
-If you run this command over SSH on a remote machine, pass --remote to sign
-in by opening a URL on any device and pasting back the code it shows. You can
-also keep the localhost callback and follow the SSH tunnel hint printed during
-browser login, or, if your browser can reach this CLI directly on a private
-network address, pass --callback-host <host-or-ip>.
+Over SSH, use --remote or follow the printed localhost tunnel hint. Use
+--callback-host <host-or-ip> only if the browser can reach this CLI directly on
+the private network.
 
 Use --profile to create an isolated configuration for a separate environment:
   multica setup self-host --profile staging --server-url https://api-staging.co`,
@@ -45,11 +43,9 @@ var setupCloudCmd = &cobra.Command{
 	Short: "Configure the CLI for Multica Cloud (multica.ai)",
 	Long: `Explicitly configures the CLI to connect to Multica Cloud (multica.ai).
 
-If you run this command over SSH on a remote machine, pass --remote to sign
-in by opening a URL on any device and pasting back the code it shows. You can
-also keep the localhost callback and follow the SSH tunnel hint printed during
-browser login, or, if your browser can reach this CLI directly on a private
-network address, pass --callback-host <host-or-ip>.
+Over SSH, use --remote or follow the printed localhost tunnel hint. Use
+--callback-host <host-or-ip> only if the browser can reach this CLI directly on
+the private network.
 
 This is equivalent to running 'multica setup' without a subcommand.`,
 	RunE: runSetupCloud,
@@ -63,11 +59,8 @@ var setupSelfHostCmd = &cobra.Command{
 By default, connects to http://localhost:8080 (backend) and http://localhost:3000 (frontend).
 Use --server-url and --app-url to specify a custom server (e.g. an on-premise deployment).
 
-If you run this command from a different machine than the server, pass
---remote to sign in by opening a URL on any device and pasting back the code it
-shows, or pass
---callback-host <host-or-ip-the-browser-can-reach-back-to-this-machine-on> so
-the OAuth login flow can return the token to the CLI.
+If the CLI and server run on different machines, use --remote or set
+--callback-host to a CLI address the browser can reach for the OAuth callback.
 
 Examples:
   multica setup self-host
