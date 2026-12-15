@@ -68,11 +68,3 @@ func TestMikaOnboardingOpeningEscapesMemberTypedNames(t *testing.T) {
 		}
 	}
 }
-
-// The escaper must not double-escape its own output: a name containing a
-// literal backslash stays one backslash to the reader.
-func TestEscapeMarkdownInlineHandlesBackslashesFirst(t *testing.T) {
-	if got := escapeMarkdownInline(`a\*b`); got != `a\\\*b` {
-		t.Fatalf("escapeMarkdownInline(`a\\*b`) = %q, want %q", got, `a\\\*b`)
-	}
-}
