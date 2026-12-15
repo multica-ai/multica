@@ -52,6 +52,37 @@ func claudeErrorResultGrace() time.Duration {
 	return 10 * time.Second
 }
 
+// claudeBackgroundHoldMaxNanos and claudeBackgroundReleaseAfterNanos
+// optionally override, in nanoseconds, the background-task hold bounds below.
+// Set via atomic store in tests; zero keeps the defaults.
+var (
+	claudeBackgroundHoldMaxNanos      atomic.Int64
+	claudeBackgroundReleaseAfterNanos atomic.Int64
+)
+
+// claudeBackgroundHoldMax bounds how long a successful result is held back
+// while Claude still reports background tasks (see claudeTurn.holding). It
+// stays below the daemon's default idle watchdog (2h), which stops a run that
+// has been silent that long, so a task that outlives the hold ends the run
+// with the answer it already has instead of an idle-watchdog failure.
+func claudeBackgroundHoldMax() time.Duration {
+	if n := claudeBackgroundHoldMaxNanos.Load(); n > 0 {
+		return time.Duration(n)
+	}
+	return 90 * time.Minute
+}
+
+// claudeBackgroundReleaseAfter bounds the wait, once the last background task
+// has ended, for the turn Claude opens to deliver its notification. Claude
+// reports the task list empty just before that turn starts; if no turn starts
+// in this window, the held result is the answer.
+func claudeBackgroundReleaseAfter() time.Duration {
+	if n := claudeBackgroundReleaseAfterNanos.Load(); n > 0 {
+		return time.Duration(n)
+	}
+	return 60 * time.Second
+}
+
 // claudeCommandLifecycleMinVersion is the oldest Claude Code verified to report
 // queued and started command_lifecycle events for a stream-json prompt that
 // carries a uuid, before that prompt's result. 2.1.205 reports none.
@@ -241,6 +272,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			proc.terminate()
 			<-proc.procDone
 		}
+		turn.endHold()
 		turn.endInitializer()
 		// Detach before reading the turn's state or waiting on its control
 		// writes: a pooled process keeps emitting after its result event.
@@ -252,6 +284,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		resultIsError := turn.resultIsError
 		terminalReasonError := turn.terminalReasonError
 		sawAsyncLaunch := turn.sawAsyncLaunch
+		backgroundTasks := turn.backgroundTasks
 		sessionID := turn.sessionID
 		lastAssistantText := turn.lastAssistantText
 		finalResultText := turn.finalResultText
@@ -290,6 +323,10 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			!resultIsError &&
 			terminalReasonError == "" &&
 			!sawAsyncLaunch &&
+			// A process whose background work is still running must not be
+			// parked: that work would run on in the pool, with the task's
+			// credentials cleared, and its result would reach no run.
+			backgroundTasks == 0 &&
 			!cancelledOrTimedOut &&
 			writeErr == nil &&
 			scanErr == nil &&
@@ -442,6 +479,22 @@ type claudeTurn struct {
 	pendingControls int
 	closeRequested  bool
 
+	// backgroundTasks is the number of background tasks (a backgrounded Bash,
+	// Monitor, a background agent) Claude reported running last, from
+	// system/background_tasks_changed. When one ends, Claude opens a new turn
+	// to deliver its notification, and that turn's hook callbacks need replies
+	// on stdin. So a successful result that arrives while tasks are running is
+	// held: the turn stays open (a pooled process is not parked, a one-shot
+	// process keeps stdin), and the next result replaces the held one. The
+	// hold ends at a result with no task left, claudeBackgroundReleaseAfter
+	// after the last task ends with no new turn, or claudeBackgroundHoldMax
+	// after it began. Guarded by mu.
+	backgroundTasks int
+	holding         bool
+	holdTimer       *time.Timer
+	releaseTimer    *time.Timer
+	holdGen         int
+
 	mu sync.Mutex
 	// Resuming a session can make Claude Code finish other work before the
 	// queued prompt: a re-run of a cut-off turn, as its own command
@@ -483,6 +536,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		}
 		t.mu.Unlock()
 	case "assistant":
+		t.stopReleaseTimerLocked()
 		t.assistantEventCount++
 		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
 		t.toolUseCount += turn.toolUses
@@ -512,6 +566,18 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		// the main thread's own result says how the turn ended.
 		if msg.Subtype == claudeSubtypeModelRefusalNoFallback && msg.ParentToolUseID == "" {
 			t.sawRefusalNoFallback = true
+		}
+		switch msg.Subtype {
+		case "background_tasks_changed":
+			t.backgroundTasks = len(msg.Tasks)
+			if t.holding && t.backgroundTasks == 0 {
+				t.startReleaseTimerLocked()
+			} else {
+				t.stopReleaseTimerLocked()
+			}
+		case "init":
+			// Claude opens a turn (the notification's) with init.
+			t.stopReleaseTimerLocked()
 		}
 		sid := t.sessionID
 		t.mu.Unlock()
@@ -577,17 +643,29 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			}
 		}
 		failed := t.resultIsError || t.terminalReasonError != ""
-		t.mu.Unlock()
-		t.resultOnce.Do(func() { close(t.resultCh) })
-		if !t.proc.pooled {
-			// Keep draining stdout while accepted control replies finish
-			// writing. Once those replies drain, stdin closes; requests
-			// arriving after that cannot be answered.
-			t.closeInputAfterControls()
-			if failed {
-				t.stopAfterErrorResultOnce.Do(func() { go t.proc.stopAfterErrorResult() })
+		if !failed && t.backgroundTasks > 0 {
+			tasks := t.backgroundTasks
+			started := !t.holding
+			if started {
+				t.startHoldLocked()
 			}
+			t.stopReleaseTimerLocked()
+			t.mu.Unlock()
+			if started {
+				t.backend.cfg.Logger.Info("claude: holding result while background tasks run",
+					"background_tasks", tasks,
+					"hold_max", claudeBackgroundHoldMax().String(),
+				)
+			}
+			return
 		}
+		held := t.holding
+		t.stopHoldLocked()
+		t.mu.Unlock()
+		if held {
+			t.backend.cfg.Logger.Info("claude: result after background tasks replaces the held result", "is_error", failed)
+		}
+		t.endTurnAtResult(failed)
 	case "log":
 		t.mu.Unlock()
 		if msg.Log != nil {
@@ -632,6 +710,82 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	default:
 		t.mu.Unlock()
 	}
+}
+
+// endTurnAtResult ends the turn at its final result: a pooled turn returns,
+// a one-shot process gets stdin EOF once accepted control replies drain.
+func (t *claudeTurn) endTurnAtResult(failed bool) {
+	t.resultOnce.Do(func() { close(t.resultCh) })
+	if !t.proc.pooled {
+		// Keep draining stdout while accepted control replies finish
+		// writing. Once those replies drain, stdin closes; requests
+		// arriving after that cannot be answered.
+		t.closeInputAfterControls()
+		if failed {
+			t.stopAfterErrorResultOnce.Do(func() { go t.proc.stopAfterErrorResult() })
+		}
+	}
+}
+
+// startHoldLocked starts holding a result and arms the hold's upper bound.
+// Callers hold t.mu.
+func (t *claudeTurn) startHoldLocked() {
+	t.holding = true
+	t.holdGen++
+	gen := t.holdGen
+	t.holdTimer = time.AfterFunc(claudeBackgroundHoldMax(), func() {
+		t.releaseHeldResult(gen, "background tasks outlived the hold limit")
+	})
+}
+
+// stopHoldLocked stops holding and disarms both timers. Callers hold t.mu.
+func (t *claudeTurn) stopHoldLocked() {
+	t.holding = false
+	t.holdGen++
+	if t.holdTimer != nil {
+		t.holdTimer.Stop()
+		t.holdTimer = nil
+	}
+	t.stopReleaseTimerLocked()
+}
+
+// startReleaseTimerLocked arms the wait for the notification turn after the
+// last background task ended. Callers hold t.mu.
+func (t *claudeTurn) startReleaseTimerLocked() {
+	t.stopReleaseTimerLocked()
+	gen := t.holdGen
+	t.releaseTimer = time.AfterFunc(claudeBackgroundReleaseAfter(), func() {
+		t.releaseHeldResult(gen, "background tasks ended and no new turn started")
+	})
+}
+
+func (t *claudeTurn) stopReleaseTimerLocked() {
+	if t.releaseTimer != nil {
+		t.releaseTimer.Stop()
+		t.releaseTimer = nil
+	}
+}
+
+// releaseHeldResult makes the held result the turn's answer, unless the hold
+// it was armed for has already ended.
+func (t *claudeTurn) releaseHeldResult(gen int, why string) {
+	t.mu.Lock()
+	if !t.holding || t.holdGen != gen {
+		t.mu.Unlock()
+		return
+	}
+	tasks := t.backgroundTasks
+	t.stopHoldLocked()
+	t.mu.Unlock()
+	t.backend.cfg.Logger.Info("claude: passing on the held result", "reason", why, "background_tasks", tasks)
+	t.endTurnAtResult(false)
+}
+
+// endHold disarms a hold when the turn ends another way (exit, cancellation).
+func (t *claudeTurn) endHold() {
+	t.mu.Lock()
+	t.stopHoldLocked()
+	t.mu.Unlock()
 }
 
 func (t *claudeTurn) noteInvalidEvent() {
@@ -1071,6 +1225,9 @@ type claudeSDKMessage struct {
 
 	// stream_event fields (--include-partial-messages)
 	Event json.RawMessage `json:"event,omitempty"`
+
+	// background_tasks_changed fields: the background tasks still running.
+	Tasks []json.RawMessage `json:"tasks,omitempty"`
 
 	// command_lifecycle fields
 	CommandUUID string `json:"command_uuid,omitempty"`
