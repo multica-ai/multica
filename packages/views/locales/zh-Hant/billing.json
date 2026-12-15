@@ -406,7 +406,7 @@
     "copy_title": "子任務沒有建立：無法複製來源附件",
     "admin_body": "附件儲存空間已滿（{{used}} / {{limit}}），既有附件不受影響。",
     "admin_body_no_figures": "附件儲存空間已滿，既有附件不受影響。",
-    "member_body": "附件儲存空間已滿。請聯絡管理員升級套餐，或刪除不需要的附件。",
+    "member_body": "附件儲存空間已滿。請聯絡管理員升級套餐。",
     "dismiss": "關閉"
   },
   "autopilot_addon": {

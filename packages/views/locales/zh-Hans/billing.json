@@ -406,7 +406,7 @@
     "copy_title": "无法创建子任务：源附件复制失败",
     "admin_body": "附件存储已满（{{used}} / {{limit}}），已有附件不受影响。",
     "admin_body_no_figures": "附件存储已满，已有附件不受影响。",
-    "member_body": "附件存储已满。请联系管理员升级套餐，或删除不需要的附件。",
+    "member_body": "附件存储已满。请联系管理员升级套餐。",
     "dismiss": "关闭"
   },
   "autopilot_addon": {

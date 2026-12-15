@@ -91,7 +91,7 @@ describe("StorageLimitNotice", () => {
 
     expect(
       screen.getByText(
-        "Attachment storage is full. Ask an admin to upgrade the plan, or delete attachments you no longer need.",
+        "Attachment storage is full. Ask an admin to upgrade the plan.",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Upgrade|Manage billing|View plans/ })).toBeNull();
@@ -174,7 +174,7 @@ describe("useStorageLimitToast", () => {
       "a.png wasn't uploaded",
       expect.objectContaining({
         description:
-          "Attachment storage is full. Ask an admin to upgrade the plan, or delete attachments you no longer need.",
+          "Attachment storage is full. Ask an admin to upgrade the plan.",
         action: undefined,
       }),
     );

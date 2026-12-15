@@ -421,7 +421,7 @@
     "copy_title": "A subtarefa não foi criada: não foi possível copiar os anexos de origem",
     "admin_body": "O armazenamento de anexos está cheio ({{used}} / {{limit}}). Os anexos existentes não foram afetados.",
     "admin_body_no_figures": "O armazenamento de anexos está cheio. Os anexos existentes não foram afetados.",
-    "member_body": "O armazenamento de anexos está cheio. Peça a um administrador para fazer upgrade do plano ou exclua anexos de que você não precisa mais.",
+    "member_body": "O armazenamento de anexos está cheio. Peça a um administrador para fazer upgrade do plano.",
     "dismiss": "Dispensar"
   },
   "autopilot_addon": {
