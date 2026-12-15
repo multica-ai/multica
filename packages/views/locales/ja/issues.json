@@ -1433,7 +1433,7 @@
     "disabled_agent_unknown": "エージェント",
     "disabled_issue_closed": "タスク終了により {{time}} にオフ",
     "disabled_creator_left": "作成者がワークスペースを離れたため {{time}} にオフ",
-    "disabled_access_lost": "作成者がここでこのエージェントを実行できなくなったため {{time}} にオフ",
+    "disabled_access_lost": "エージェントがここで実行できなくなったため {{time}} にオフ",
     "timeout_then_wake": "期限後に {{agent}} を起こして対応",
     "timeout_then_end": "期限後はそのまま終了",
     "create": {

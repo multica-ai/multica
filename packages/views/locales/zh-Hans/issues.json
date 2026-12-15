@@ -1433,7 +1433,7 @@
     "disabled_agent_unknown": "智能体",
     "disabled_issue_closed": "任务结束，已于 {{time}} 关闭",
     "disabled_creator_left": "创建者离开工作区，已于 {{time}} 关闭",
-    "disabled_access_lost": "创建者已无权在此运行该智能体，已于 {{time}} 关闭",
+    "disabled_access_lost": "智能体已无法在此运行，已于 {{time}} 关闭",
     "timeout_then_wake": "超时后唤醒 {{agent}} 处理",
     "timeout_then_end": "超时后直接结束",
     "create": {
