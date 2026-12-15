@@ -45,12 +45,18 @@ SELECT consumed.user_id FROM consumed;
 
 -- name: DeleteExpiredCLILoginCodes :exec
 -- Removes expired codes, and used-link markers once their retention passes.
+-- The two kinds are deleted separately so each reads its own partial index
+-- (idx_cli_login_code_unredeemed_expires, idx_cli_login_code_consumed) instead
+-- of the whole table; an OR of both would scan every row.
+WITH expired_codes AS (
+    DELETE FROM cli_login_code
+    WHERE consumed_at IS NULL
+      AND expires_at <= now()
+)
 DELETE FROM cli_login_code
-WHERE expires_at <= now()
-  AND (
-      consumed_at IS NULL
-      OR consumed_at <= now() - make_interval(secs => sqlc.arg(consumed_retention_seconds)::double precision)
-  );
+WHERE consumed_at IS NOT NULL
+  AND consumed_at <= now() - make_interval(secs => sqlc.arg(consumed_retention_seconds)::double precision)
+  AND expires_at <= now();
 
 -- name: DeleteCLILoginCodesByUser :exec
 DELETE FROM cli_login_code
