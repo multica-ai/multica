@@ -7,6 +7,7 @@ import { Paperclip, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { useAuthStore } from "@multica/core/auth";
+import type { WorkspaceSubscriptionSummary } from "@multica/core/types";
 import { memberListOptions, workspaceListOptions } from "@multica/core/workspace/queries";
 import { paths, useCurrentWorkspace, useWorkspaceSlug } from "@multica/core/paths";
 import {
@@ -32,8 +33,9 @@ export function storageLimitRefusal(error: unknown, filename: string): StorageLi
   return reached ? { ...reached, filename } : null;
 }
 
-type UpgradeKind = "upgrade_pro" | "upgrade_business" | "manage" | "view_plans";
-type UpgradeAction = { kind: UpgradeKind; href: string };
+type UpgradeAction =
+  | { kind: "upgrade_pro" | "upgrade_business" | "manage" | "view_plans"; href: string }
+  | { kind: "add_seats"; href: string; bytesPerSeat: number };
 
 /**
  * What an admin can do about a full workspace (MUL-9489). Storage grows with
@@ -43,17 +45,25 @@ type UpgradeAction = { kind: UpgradeKind; href: string };
 function storageLimitAction(
   workspaceSlug: string | null,
   role: string | null,
-  plan: string | undefined,
+  summary: WorkspaceSubscriptionSummary | null | undefined,
 ): UpgradeAction | null {
   if (!workspaceSlug || (role !== "owner" && role !== "admin")) return null;
   const billing = `${paths.workspace(workspaceSlug).settings()}?tab=billing`;
-  switch (plan) {
+  switch (summary?.entitlement.plan) {
     case "free":
       return { kind: "upgrade_pro", href: `${billing}&upgrade=pro` };
     case "pro":
       return { kind: "upgrade_business", href: `${billing}&upgrade=business` };
-    case "business":
+    case "business": {
+      // Trial workspaces also report Business. Only purchased seats scale
+      // paid storage, and the caller must be allowed to add them now.
+      const seats = summary.seatCapacity?.purchased ?? 0;
+      const limit = summary.entitlement.limits.storageBytes?.limit;
+      if (summary.availableActions.purchaseSeats && seats > 0 && limit != null && limit > 0) {
+        return { kind: "add_seats", href: `${billing}&upgrade=seats`, bytesPerSeat: limit / seats };
+      }
       return { kind: "manage", href: billing };
+    }
     default:
       return { kind: "view_plans", href: billing };
   }
@@ -79,10 +89,16 @@ function useStorageLimitCopy() {
       } else {
         body = t(($) => $.storage_limit.admin_body_no_figures);
       }
+      if (action?.kind === "add_seats") {
+        body += " " + t(($) => $.storage_limit.business_seats, {
+          storage: formatStorageBytes(action.bytesPerSeat, locale),
+        });
+      }
       const label = action
         ? {
             upgrade_pro: t(($) => $.workspace.actions.upgrade_to, { plan: t(($) => $.workspace.plan.pro) }),
             upgrade_business: t(($) => $.workspace.actions.upgrade_to, { plan: t(($) => $.workspace.plan.business) }),
+            add_seats: t(($) => $.workspace.actions.add_seats),
             manage: t(($) => $.workspace.actions.manage),
             view_plans: t(($) => $.paid_feature.view_plans),
           }[action.kind]
@@ -102,7 +118,7 @@ function useStorageLimitAction(): UpgradeAction | null {
   const role = members.data?.find((m) => m.user_id === userId)?.role ?? null;
   const isAdmin = role === "owner" || role === "admin";
   const summary = useQuery({ ...workspaceSubscriptionSummaryOptions(wsId), enabled: isAdmin });
-  return storageLimitAction(workspace?.slug ?? null, role, summary.data?.entitlement.plan);
+  return storageLimitAction(workspace?.slug ?? null, role, summary.data);
 }
 
 /**
@@ -223,7 +239,7 @@ async function resolveAction(client: QueryClient, slug: string | null): Promise<
     const summary = await client
       .ensureQueryData(workspaceSubscriptionSummaryOptions(workspace.id))
       .catch(() => undefined);
-    return storageLimitAction(slug, role, summary?.entitlement.plan);
+    return storageLimitAction(slug, role, summary);
   } catch {
     return null;
   }

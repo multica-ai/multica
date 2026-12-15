@@ -421,7 +421,8 @@
     "copy_title": "The sub-issue wasn't created: its source attachments couldn't be copied",
     "admin_body": "Attachment storage is full ({{used}} / {{limit}}). Existing attachments aren't affected.",
     "admin_body_no_figures": "Attachment storage is full. Existing attachments aren't affected.",
-    "member_body": "Attachment storage is full. Ask an admin to upgrade the plan.",
+    "business_seats": "Each paid seat adds {{storage}}. Unused seats won’t renew, so storage capacity will decrease.",
+    "member_body": "Attachment storage is full. Ask an admin for more storage.",
     "dismiss": "Dismiss"
   },
   "autopilot_addon": {
