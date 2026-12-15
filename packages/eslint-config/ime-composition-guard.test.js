@@ -48,6 +48,24 @@ const FLAGGED = [
     'function Field() { function onKey(e) { if (e.key === "Enter") save(); } return <Input onKeyDown={onKey} />; }',
   ],
   [
+    "guard on one branch only",
+    '<Input onKeyDown={(e) => { if (e.key === "Escape") return; if (e.key === "Enter" && !isImeComposing(e)) save(); }} />',
+  ],
+  ["key list includes Escape", '<Input onKeyDown={(e) => { if (["Escape", "Tab"].includes(e.key)) return; e.stopPropagation(); }} />'],
+  [
+    "named handler with a key list",
+    'function stopKeys(e) { if (["Escape", "ArrowDown"].includes(e.key)) return; e.stopPropagation(); }\n<Input onKeyDown={stopKeys} />',
+  ],
+  ["form-level Escape", '<form onKeyDown={(e) => { if (e.key === "Escape") close(); }} />'],
+  [
+    "guard return after the check",
+    '<Input onKeyDown={(e) => { if (e.key === "Enter") save(); if (isImeComposing(e)) return; }} />',
+  ],
+  [
+    "guard return in a sibling branch",
+    '<Input onKeyDown={(e) => { if (open) { if (isImeComposing(e)) return; } if (e.key === "Enter") save(); }} />',
+  ],
+  [
     "useCallback handler",
     'function Field() { const onKey = useCallback((e) => { if (e.key === "Escape") cancel(); }, []); return <Input onKeyDown={onKey} />; }',
   ],
@@ -71,6 +89,20 @@ const ALLOWED = [
     "guarded named handler",
     'function Field() { const onKey = (e) => { if (isImeComposing(e)) return; if (e.key === "Enter") save(); }; return <Input onKeyDown={onKey} />; }',
   ],
+  [
+    "guard return block",
+    '<Input onKeyDown={(e) => { if (isImeComposing(e)) { e.stopPropagation(); return; } if (["Escape", "Tab"].includes(e.key)) return; e.stopPropagation(); }} />',
+  ],
+  [
+    "guard in the propagation condition",
+    '<Input onKeyDown={(e) => { if (isImeComposing(e) || e.key !== "Escape") e.stopPropagation(); }} />',
+  ],
+  ["guarded form-level Escape", '<form onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) close(); }} />'],
+  [
+    "guard after stopPropagation",
+    '<Input onKeyDown={(e) => { e.stopPropagation(); if (isImeComposing(e)) return; switch (e.key) { case "Enter": save(); } }} />',
+  ],
+  ["key list without Enter or Escape", '<Input onKeyDown={(e) => { if (["ArrowDown", "Tab"].includes(e.key)) next(); }} />'],
   ["other keys", '<Input onKeyDown={(e) => { if (e.key === "ArrowDown") next(); }} />'],
   ["non-text input type", '<input type="number" onKeyDown={(e) => { if (e.key === "Enter") save(); }} />'],
   ["Input with email type", '<Input type="email" onKeyDown={(e) => { if (e.key === "Enter") save(); }} />'],

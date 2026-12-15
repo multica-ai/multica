@@ -5,10 +5,14 @@
 // the draft away.
 //
 // The rule checks onKeyDown on text fields (`input`, `textarea` and the
-// design-system inputs). When the handler compares `.key` with "Enter" or
-// "Escape", it must also call the shared guard, `isImeComposing(event)` from
-// @multica/core/utils, or a local helper whose name mentions "Ime" or
-// "Composing". A read of `event.nativeEvent.isComposing` alone does not count:
+// design-system inputs) and on forms, which see every key their fields get.
+// Each check of `.key` against "Enter" or "Escape" (`===`, `switch`, or
+// `[...].includes(event.key)`) must be covered by the shared guard,
+// `isImeComposing(event)` from @multica/core/utils, or a local helper whose
+// name mentions "Ime" or "Composing": either an `if (guard) return;` earlier
+// in an enclosing block, or the guard in the same condition. Guarding one
+// branch does not cover another. A read of `event.nativeEvent.isComposing`
+// alone does not count:
 // Safari clears that flag on the Enter that confirms a candidate, which is why
 // the shared guard also checks `keyCode === 229`. A field that tracks
 // composition itself through a ref (`isComposingRef`) counts as guarded.
@@ -28,6 +32,8 @@ const TEXT_FIELDS = new Set([
   "InputGroupInput",
   "InputGroupTextarea",
   "CommandInput",
+  // A form-level handler sees every key typed into its fields.
+  "form",
 ]);
 // IME only composes into free text; these input types never see it.
 const TEXT_INPUT_TYPES = new Set(["text", "search"]);
@@ -115,51 +121,97 @@ function calleeName(callee) {
   return null;
 }
 
-function scan(fn, visitorKeys) {
-  let handlesKey = false;
-  let guarded = false;
-  const visit = (node) => {
-    if (!node || typeof node.type !== "string") return;
-    switch (node.type) {
-      case "BinaryExpression":
-        if (
-          ["===", "==", "!==", "!="].includes(node.operator) &&
-          ((isKeyRead(node.left) && isCompositionKey(node.right)) ||
-            (isKeyRead(node.right) && isCompositionKey(node.left)))
-        ) {
-          handlesKey = true;
-        }
-        break;
-      case "SwitchStatement":
-        if (isKeyRead(node.discriminant) && node.cases.some((c) => isCompositionKey(c.test))) {
-          handlesKey = true;
-        }
-        break;
-      case "CallExpression": {
-        const name = calleeName(node.callee);
-        if (name && GUARD_NAME.test(name)) guarded = true;
-        break;
-      }
-      case "MemberExpression":
-        // `event.nativeEvent.isComposing` names a property, not a guard.
-        if (!node.computed) {
-          visit(node.object);
-          return;
-        }
-        break;
-      case "Identifier":
-        // A ref or flag the field maintains from composition events.
-        if (/Composing/.test(node.name)) guarded = true;
-        break;
+// `["Escape", "Tab"].includes(event.key)`
+function isKeyListCheck(node) {
+  const callee = node.callee;
+  return (
+    callee.type === "MemberExpression" &&
+    !callee.computed &&
+    callee.property.type === "Identifier" &&
+    callee.property.name === "includes" &&
+    callee.object.type === "ArrayExpression" &&
+    callee.object.elements.some(isCompositionKey) &&
+    node.arguments.length === 1 &&
+    isKeyRead(node.arguments[0])
+  );
+}
+
+function walk(node, visitorKeys, enter, parent = null) {
+  if (!node || typeof node.type !== "string") return;
+  if (enter(node, parent) === false) return;
+  for (const key of visitorKeys[node.type] ?? []) {
+    const child = node[key];
+    if (Array.isArray(child)) child.forEach((c) => walk(c, visitorKeys, enter, node));
+    else walk(child, visitorKeys, enter, node);
+  }
+}
+
+function containsGuard(node, visitorKeys) {
+  let found = false;
+  walk(node, visitorKeys, (n) => {
+    if (found) return false;
+    if (n.type === "CallExpression") {
+      const name = calleeName(n.callee);
+      if (name && GUARD_NAME.test(name)) found = true;
+    } else if (n.type === "MemberExpression" && !n.computed) {
+      // `event.nativeEvent.isComposing` names a property, not a guard.
+      if (containsGuard(n.object, visitorKeys)) found = true;
+      return false;
+    } else if (n.type === "Identifier" && /Composing/.test(n.name)) {
+      // A ref or flag the field maintains from composition events.
+      found = true;
     }
-    for (const key of visitorKeys[node.type] ?? []) {
-      const child = node[key];
-      if (Array.isArray(child)) child.forEach(visit);
-      else visit(child);
+  });
+  return found;
+}
+
+// `if (guard) return;` or `if (guard) { ...; return; }`
+function isGuardReturn(node, visitorKeys) {
+  if (node.type !== "IfStatement" || !containsGuard(node.test, visitorKeys)) return false;
+  const exit = node.consequent;
+  if (exit.type === "ReturnStatement") return true;
+  return exit.type === "BlockStatement" && exit.body.at(-1)?.type === "ReturnStatement";
+}
+
+// Every Enter/Escape check must be covered by the guard: either a guard
+// return earlier in an enclosing block, or a guard in the same condition
+// (`key === "Enter" && !isImeComposing(event)`). One guarded branch does not
+// cover another.
+function unguardedKeyCheck(fn, visitorKeys) {
+  const parents = new Map();
+  const checks = [];
+  const guardReturns = [];
+  walk(fn.body, visitorKeys, (node, parent) => {
+    parents.set(node, parent);
+    if (isGuardReturn(node, visitorKeys)) guardReturns.push(node);
+    if (
+      (node.type === "BinaryExpression" &&
+        ["===", "==", "!==", "!="].includes(node.operator) &&
+        ((isKeyRead(node.left) && isCompositionKey(node.right)) ||
+          (isKeyRead(node.right) && isCompositionKey(node.left)))) ||
+      (node.type === "CallExpression" && isKeyListCheck(node)) ||
+      (node.type === "SwitchStatement" &&
+        isKeyRead(node.discriminant) &&
+        node.cases.some((c) => isCompositionKey(c.test)))
+    ) {
+      checks.push(node);
     }
+  });
+  const within = (node, ancestor) => {
+    for (let n = node; n; n = parents.get(n)) if (n === ancestor) return true;
+    return false;
   };
-  visit(fn.body);
-  return { handlesKey, guarded };
+  const covered = (check) => {
+    let condition = check;
+    while (["LogicalExpression", "UnaryExpression"].includes(parents.get(condition)?.type)) {
+      condition = parents.get(condition);
+    }
+    if (condition !== check && containsGuard(condition, visitorKeys)) return true;
+    return guardReturns.some(
+      (guard) => guard.range[1] <= check.range[0] && within(check, parents.get(guard) ?? fn.body),
+    );
+  };
+  return checks.find((check) => !covered(check)) ?? null;
 }
 
 const compositionGuard = {
@@ -172,7 +224,7 @@ const compositionGuard = {
     schema: [],
     messages: {
       unguarded:
-        "This text field handles Enter/Escape without an IME guard: Chinese and Japanese users press those keys to pick or dismiss candidates, so the handler commits half-typed text or drops the draft. Start the handler with `if (isImeComposing(event)) return;` from @multica/core/utils.",
+        "This text field handles Enter/Escape without an IME guard: Chinese and Japanese users press those keys to pick or dismiss candidates, so the handler commits half-typed text or drops the draft. Start the handler with `if (isImeComposing(event)) return;` from @multica/core/utils (in a package that cannot import core, a local helper named for IME or composition counts).",
     },
   },
   create(context) {
@@ -184,8 +236,9 @@ const compositionGuard = {
         if (!isTextField(attr.parent)) return;
         const handler = handlerOf(attr, sourceCode);
         if (!handler) return;
-        const { handlesKey, guarded } = scan(handler, visitorKeys);
-        if (handlesKey && !guarded) context.report({ node: attr, messageId: "unguarded" });
+        if (unguardedKeyCheck(handler, visitorKeys)) {
+          context.report({ node: attr, messageId: "unguarded" });
+        }
       },
     };
   },
