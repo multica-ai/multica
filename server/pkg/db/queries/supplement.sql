@@ -171,13 +171,13 @@ ORDER BY t.started_at DESC NULLS LAST, t.id DESC
 LIMIT 1;
 
 -- name: ListUndeliveredTaskSupplementCommentIDs :many
--- Comments bound to this run that it never read. Completion replays the
--- agent-authored ones as the mention they replaced.
+-- Completion checks these against the eligible comments from
+-- ListReconcilableCommentsForIssueSince before restoring a trigger.
 SELECT comment_id FROM task_supplement
 WHERE task_id = @task_id AND status <> 'delivered';
 
 -- name: DeleteUndeliveredTaskSupplementForRun :execrows
--- Drops the receipt of an agent comment that completion replayed: the comment
+-- Drops the receipt of a comment that completion replayed: the comment
 -- is now handled by the follow-up run like any other mention, so no client
 -- should offer to resend it.
 DELETE FROM task_supplement
@@ -223,7 +223,16 @@ GROUP BY cap.task_id, cap.capability;
 -- lock order used by creation and delivery acknowledgement.
 UPDATE task_supplement AS supplement
 SET status = 'failed',
-    failure_reason = 'turn_ended',
+    -- Ordinary steers bind with the comment id as their request key. An
+    -- explicit run-only supplement or a retry must never start a new run.
+    failure_reason = CASE
+        WHEN task.status = 'completed'
+         AND supplement.client_request_id = supplement.comment_id
+         AND ((supplement.status = 'pending' AND supplement.attempt_count = 0)
+           OR (supplement.failure_reason = 'turn_missed' AND supplement.attempt_count = 1))
+        THEN 'turn_missed'
+        ELSE 'turn_ended'
+    END,
     updated_at = now()
 FROM agent_task_queue AS task
 WHERE supplement.task_id = task.id
@@ -328,9 +337,11 @@ WHERE s.task_id = t.id
 RETURNING s.*;
 
 -- name: AckTaskSupplementFailed :one
+-- Keep a confirmed miss in flight until terminal settlement. Don't invite
+-- a manual resend while completion is about to restore the trigger.
 UPDATE task_supplement
-SET status = 'failed',
-    failure_reason = @failure_reason,
+SET status = CASE WHEN sqlc.narg('failure_reason')::text = 'turn_missed' THEN 'delivering' ELSE 'failed' END,
+    failure_reason = sqlc.narg('failure_reason'),
     updated_at = now()
 WHERE task_id = @task_id
   AND comment_id = @comment_id

@@ -1531,30 +1531,26 @@ func (q *Queries) ListRecentThreadCommentsForIssue(ctx context.Context, arg List
 
 const listReconcilableCommentsForIssueSince = `-- name: ListReconcilableCommentsForIssueSince :many
 SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label FROM comment c
-WHERE c.issue_id = $1
-  AND (c.id = ANY($2::uuid[])
-       OR comment_thread_root_id(c.id) = $3::uuid
-       -- An agent comment that steered this run but was never read took the
-       -- place of the follow-up its mention would have queued; replay it.
-       OR (c.author_type = 'agent' AND EXISTS (
-           SELECT 1 FROM task_supplement steered
-           WHERE steered.comment_id = c.id AND steered.task_id = $4::uuid
-             AND steered.status <> 'delivered'
-       )))
+LEFT JOIN task_supplement missed
+  ON missed.comment_id = c.id AND missed.task_id = $1::uuid
+ AND ((c.author_type = 'agent' AND missed.status <> 'delivered')
+   OR (c.author_type = 'member' AND missed.status = 'failed' AND missed.failure_reason = 'turn_missed'))
+WHERE c.issue_id = $2
+  AND (c.id = ANY($3::uuid[])
+       OR comment_thread_root_id(c.id) = $4::uuid
+       -- A steer can replace a trigger from another thread.
+       OR missed.comment_id IS NOT NULL)
   -- A deleted comment is no longer input, even when replies keep its row.
   AND c.deleted_at IS NULL
-  -- A member comment that steered this agent's running turn belongs to that
-  -- turn, regardless of delivery status: failed delivery must not become an
-  -- automatic new run, because the member sees the failure and can retry or
-  -- send it as a new run. No one watches an agent's steering receipt, so an
-  -- agent comment belongs to the turn only once delivered; otherwise it is
-  -- replayed like any other mention. The same comment still reconciles
-  -- normally for any other agent it addressed without steering.
+  -- Only the run that definitively missed a member steer may restore it.
+  -- A timeout or lost ACK is ambiguous: delivery can still be confirmed
+  -- after completion. Other recipients keep their own independent bindings.
   AND NOT EXISTS (
       SELECT 1 FROM task_supplement s
       JOIN agent_task_queue bound ON bound.id = s.task_id
       WHERE s.comment_id = c.id AND s.workspace_id = c.workspace_id
         AND bound.agent_id = $5
+        AND s.task_id IS DISTINCT FROM missed.task_id
         AND (c.author_type <> 'agent' OR s.status = 'delivered')
   )
   -- An explicit member/agent cancellation acknowledges the planned input for
@@ -1581,23 +1577,23 @@ WHERE c.issue_id = $1
   AND (
       (
           c.author_type IN ('member', 'agent')
-          AND (c.created_at > $6 OR c.id = ANY($2::uuid[]))
+          AND (c.created_at > $6 OR c.id = ANY($3::uuid[]))
       )
       OR (
           c.author_type = 'system'
           AND c.type = 'progress_update'
           AND c.source_task_id IS NOT NULL
-          AND c.id = ANY($2::uuid[])
+          AND c.id = ANY($3::uuid[])
       )
   )
 ORDER BY c.created_at ASC, c.id ASC
 `
 
 type ListReconcilableCommentsForIssueSinceParams struct {
+	TaskID            pgtype.UUID        `json:"task_id"`
 	IssueID           pgtype.UUID        `json:"issue_id"`
 	PlannedCommentIds []pgtype.UUID      `json:"planned_comment_ids"`
 	CommentThreadID   pgtype.UUID        `json:"comment_thread_id"`
-	TaskID            pgtype.UUID        `json:"task_id"`
 	AgentID           pgtype.UUID        `json:"agent_id"`
 	Since             pgtype.Timestamptz `json:"since"`
 }
@@ -1630,10 +1626,10 @@ type ListReconcilableCommentsForIssueSinceParams struct {
 // Ordered ASC so later comments coalesce onto the follow-up created by the first.
 func (q *Queries) ListReconcilableCommentsForIssueSince(ctx context.Context, arg ListReconcilableCommentsForIssueSinceParams) ([]Comment, error) {
 	rows, err := q.db.Query(ctx, listReconcilableCommentsForIssueSince,
+		arg.TaskID,
 		arg.IssueID,
 		arg.PlannedCommentIds,
 		arg.CommentThreadID,
-		arg.TaskID,
 		arg.AgentID,
 		arg.Since,
 	)

@@ -73,6 +73,8 @@ func TestTaskSupplementLoopAcknowledgesBeforeTurnEnds(t *testing.T) {
 	}{
 		{name: "delivered"},
 		{name: "provider timeout", err: context.DeadlineExceeded, reason: protocol.TaskSupplementFailureTimeout},
+		{name: "confirmed miss", err: agent.ErrSupplementTurnMissed, reason: protocol.TaskSupplementFailureTurnMissed},
+		{name: "cancelled", err: context.Canceled, reason: protocol.TaskSupplementFailureTurnEnded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var claims atomic.Int32

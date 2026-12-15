@@ -100,11 +100,24 @@ type taskSupplementReceiptResponse struct {
 	DeliveredAt   *string `json:"supplement_delivered_at,omitempty"`
 }
 
+// turn_missed is a daemon-to-server signal. Until completion the receipt
+// is still in flight. If routing can't restore the trigger, clients retain
+// the existing turn-ended explanation and manual recovery.
+func supplementFailureReason(reason pgtype.Text, status string) *string {
+	if reason.String == protocol.TaskSupplementFailureTurnMissed {
+		if status != "failed" {
+			return nil
+		}
+		reason.String = protocol.TaskSupplementFailureTurnEnded
+	}
+	return textToPtr(reason)
+}
+
 func supplementReceipt(s db.TaskSupplement) taskSupplementReceiptResponse {
 	return taskSupplementReceiptResponse{
 		TaskID:        uuidToString(s.TaskID),
 		Status:        s.Status,
-		FailureReason: textToPtr(s.FailureReason),
+		FailureReason: supplementFailureReason(s.FailureReason, s.Status),
 		DeliveredAt:   timestampToPtr(s.DeliveredAt),
 	}
 }
@@ -138,7 +151,7 @@ func (h *Handler) listCommentSupplements(ctx context.Context, workspaceID pgtype
 			TaskID:        uuidToString(row.TaskID),
 			AgentID:       uuidToString(row.AgentID),
 			Status:        row.Status,
-			FailureReason: textToPtr(row.FailureReason),
+			FailureReason: supplementFailureReason(row.FailureReason, row.Status),
 			DeliveredAt:   timestampToPtr(row.DeliveredAt),
 		})
 	}
@@ -412,7 +425,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		TaskID:        uuidToString(created.SupplementTaskID),
 		AgentID:       uuidToString(task.AgentID),
 		Status:        created.SupplementStatus,
-		FailureReason: textToPtr(created.SupplementFailureReason),
+		FailureReason: supplementFailureReason(created.SupplementFailureReason, created.SupplementStatus),
 		DeliveredAt:   timestampToPtr(created.SupplementDeliveredAt),
 	}})
 	payload := map[string]any{
@@ -801,7 +814,8 @@ func stableTaskSupplementFailureReason(reason string) string {
 	reason = strings.TrimSpace(sanitizeNullBytes(reason))
 	switch reason {
 	case protocol.TaskSupplementFailureTurnNotStarted, protocol.TaskSupplementFailureTimeout,
-		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureProviderRejected:
+		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureTurnMissed,
+		protocol.TaskSupplementFailureProviderRejected:
 		return reason
 	default:
 		// Provider and Go errors are private daemon diagnostics. Never persist or

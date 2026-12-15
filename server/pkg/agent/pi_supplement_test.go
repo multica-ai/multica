@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -61,6 +62,9 @@ func TestPiSupplementRequiresConsumption(t *testing.T) {
 			}
 			select {
 			case err := <-result:
+				if errors.Is(err, ErrSupplementTurnMissed) {
+					t.Fatalf("%s is not a confirmed miss", order)
+				}
 				wantSuccess := order == "reply-first" || order == "message-first"
 				if (err == nil) != wantSuccess {
 					t.Fatalf("result=%v wantSuccess=%v", err, wantSuccess)
@@ -72,8 +76,8 @@ func TestPiSupplementRequiresConsumption(t *testing.T) {
 			if s.ready() {
 				t.Fatal("ready after stop")
 			}
-			if err := s.send(ctx, "late"); err == nil {
-				t.Fatal("accepted after stop")
+			if err := s.send(ctx, "late"); !errors.Is(err, ErrSupplementTurnMissed) {
+				t.Fatalf("send after stop = %v, want confirmed miss", err)
 			}
 		})
 	}
@@ -154,7 +158,7 @@ func TestPiSupplementTransformedMessageStartAfterQueued(t *testing.T) {
 	s.stop()
 }
 
-func TestPiSupplementQueuedWithoutMessageStartFails(t *testing.T) {
+func TestPiSupplementStillQueuedAtSettlement(t *testing.T) {
 	r, w := io.Pipe()
 	defer r.Close()
 	defer w.Close()
@@ -167,7 +171,8 @@ func TestPiSupplementQueuedWithoutMessageStartFails(t *testing.T) {
 	if _, err := bufio.NewReader(r).ReadBytes('\n'); err != nil {
 		t.Fatal(err)
 	}
-	s.observe([]byte(`{"type":"response","id":"steer-1","command":"steer","success":true,"data":{"disposition":"queued"}}`))
+	s.observe(piTestQueue(t, "transformed guidance"))
+	s.observe([]byte(piTestQueuedReply))
 	select {
 	case err := <-result:
 		t.Fatalf("queue alone must not deliver: %v", err)
@@ -178,11 +183,40 @@ func TestPiSupplementQueuedWithoutMessageStartFails(t *testing.T) {
 	s.stop()
 	select {
 	case err := <-result:
-		if err == nil {
-			t.Fatal("expected failure without consumption evidence")
+		if !errors.Is(err, ErrSupplementTurnMissed) {
+			t.Fatalf("settled with queued steer: %v, want confirmed miss", err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("steering blocked")
+	}
+}
+
+func TestPiSupplementSettlementNeedsUnambiguousMiss(t *testing.T) {
+	for _, tc := range []string{"aborted", "no reply", "no snapshot", "dequeued", "consumed"} {
+		t.Run(tc, func(t *testing.T) {
+			r, w := io.Pipe()
+			s := newPiSupplementSession(w)
+			s.observe([]byte(`{"type":"agent_start"}`))
+			result := startPiTestSteer(t, s, w, r, "change course")
+			if tc != "no snapshot" {
+				s.observe(piTestQueue(t, "change course"))
+			}
+			if tc != "no reply" {
+				s.observe([]byte(piTestQueuedReply))
+			}
+			if tc == "dequeued" {
+				s.observe(piTestQueue(t))
+			}
+			if tc == "consumed" {
+				s.observe(piTestUserMessage(t, "change course"))
+			}
+			s.observe(fmt.Appendf(nil, `{"type":"agent_settled","aborted":%t}`, tc == "aborted"))
+			s.stop()
+			err := <-result
+			if errors.Is(err, ErrSupplementTurnMissed) || (err == nil) != (tc == "consumed") {
+				t.Fatalf("unexpected result: %v", err)
+			}
+		})
 	}
 }
 
