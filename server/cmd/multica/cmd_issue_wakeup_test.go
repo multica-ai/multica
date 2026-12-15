@@ -179,6 +179,7 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 		{[]string{"--until-pr", "checks", "--mode", "continuous", "--max-fires", "5"}, `{"event":"checks_finished","type":"pull_request"}`},
 		{[]string{"--until-pr", "conflicts", "--mode", "continuous", "--max-fires", "5"}, `{"event":"conflicts","type":"pull_request"}`},
 		{[]string{"--until-assignee", "agent:a1"}, `{"assignee_id":"a1","assignee_type":"agent","field":"assignee","type":"issue_field"}`},
+		{[]string{"--until-run", "t1"}, `{"task_id":"t1","type":"run"}`},
 	} {
 		calls = nil
 		if err := run(append([]string{"create", issue, "--instruction", "go"}, tc.args...)...); err != nil {
@@ -197,6 +198,7 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 		{"--stage", "2"},
 		{"--until-pr", "reviews"},
 		{"--until-assignee", "a1"},
+		{"--until-run", "t1", "--until-status", "done"},
 	} {
 		if err := run(append([]string{"create", issue, "--instruction", "go"}, bad...)...); err == nil {
 			t.Errorf("%v accepted", bad)

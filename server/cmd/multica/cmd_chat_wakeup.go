@@ -52,7 +52,7 @@ func newChatWakeupCommand() *cobra.Command {
 		f.String("instruction", "", "What to do when you wake up (required)")
 		f.String("instruction-file", "", "Read the instruction from a UTF-8 file")
 		f.String("until-issue", "", "Condition: issue ISSUE reaches --state (or --status)")
-		f.String("state", "", "With --until-issue: done (default), ended (done or cancelled), in_review or blocked")
+		f.String("state", "", "With --until-issue: done (default), ended (done or cancelled), in_review, blocked, or settled (in review, blocked, done or cancelled)")
 		f.String("status", "", "With --until-issue: one exact status key instead of --state")
 		f.String("until-children-done", "", "Condition: every sub-issue of ISSUE is closed (or those up to --stage)")
 		f.Int32("stage", 0, "With --until-children-done: this stage and earlier ones")

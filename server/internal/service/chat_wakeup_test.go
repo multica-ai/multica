@@ -217,6 +217,29 @@ func TestChatWakeupConditionFiresOnceItHolds(t *testing.T) {
 	}
 }
 
+func TestChatWakeupConditionSettled(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	issue := f.fx.Issue(t, "Delegated work", testutil.Cols{"status": "in_progress"})
+	cond, _ := json.Marshal(map[string]any{"type": "issue", "issue_id": issue, "state": "settled"})
+	w := f.create(t, ChatWakeupInput{Condition: cond})
+	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
+		t.Fatalf("settled fired while the issue was in progress: %+v", got)
+	}
+	f.fx.Exec(t, "UPDATE issue SET status = 'in_review' WHERE id = $1", issue)
+	f.dueNow(t, w.ID)
+	got := f.process(t, w.ID)
+	if got.Status != "fired" || got.EndReason.String != ChatWakeupReasonCondition {
+		t.Fatalf("settled after review handoff = %+v", got)
+	}
+	if text := describeChatCondition(w.Condition); !strings.Contains(text, "is settled") {
+		t.Fatalf("description = %q", text)
+	}
+	bad, _ := json.Marshal(map[string]any{"type": "issue", "issue_id": issue, "state": "in_progress"})
+	if _, err := f.svc.Create(context.Background(), f.source, ChatWakeupInput{Title: "x", Instruction: "y", Condition: bad}); !errors.Is(err, ErrChatWakeupInput) {
+		t.Fatalf("unknown state: err = %v, want an input error", err)
+	}
+}
+
 func TestChatWakeupCheckInStaysSilent(t *testing.T) {
 	f := newChatWakeupFixture(t)
 	ctx := context.Background()

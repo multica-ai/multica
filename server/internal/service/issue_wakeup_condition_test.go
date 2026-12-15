@@ -203,8 +203,143 @@ func TestWakeupConditionOtherIssueRejectsUnknownState(t *testing.T) {
 	other := f.Issue(t, "Watched", testutil.Cols{"status": "todo"})
 	_, err := s.Create(context.Background(), issue, parseTestUUID(t, f.UserID), pgtype.UUID{}, WakeupInput{AgentID: agent, Kind: "event", Instruction: "x",
 		Condition: condition(t, map[string]any{"type": "other_issue", "issue_id": other, "state": "in_progress"})})
-	if err == nil || !strings.Contains(err.Error(), "state must be done, ended, in_review or blocked") {
+	if err == nil || !strings.Contains(err.Error(), "state must be done, ended, in_review, blocked or settled") {
 		t.Fatalf("unknown state error = %v", err)
+	}
+}
+
+// settled covers every handoff state, matched by lifecycle category for the
+// terminal ones so custom done and cancelled statuses count too.
+func TestIssueStateMet(t *testing.T) {
+	for _, tc := range []struct {
+		state, status, category string
+		want                    bool
+	}{
+		{"settled", "in_review", "started", true},
+		{"settled", "blocked", "started", true},
+		{"settled", "done", "done", true},
+		{"settled", "cancelled", "closed", true},
+		{"settled", "shipped", "done", true},
+		{"settled", "dropped", "closed", true},
+		{"settled", "in_progress", "started", false},
+		{"settled", "qa", "started", false},
+		{"settled", "todo", "unstarted", false},
+		{"settled", "backlog", "unstarted", false},
+		{"done", "shipped", "done", true},
+		{"done", "cancelled", "closed", false},
+		{"ended", "cancelled", "closed", true},
+		{"in_review", "in_review", "started", true},
+		{"in_review", "blocked", "started", false},
+		{"blocked", "blocked", "started", true},
+		{"unknown", "done", "done", false},
+	} {
+		if got := issueStateMet(tc.state, tc.status, tc.category); got != tc.want {
+			t.Errorf("issueStateMet(%q, %q, %q) = %t, want %t", tc.state, tc.status, tc.category, got, tc.want)
+		}
+	}
+}
+
+// A handoff wait fires on whichever settled state the other issue reaches
+// first, so the waiting agent does not have to guess the delegate's outcome.
+func TestWakeupConditionOtherIssueSettled(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	ctx := context.Background()
+	workspace := parseTestUUID(t, f.WorkspaceID)
+	other := f.Issue(t, "Delegated work", testutil.Cols{"status": "todo"})
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Pick up the handoff",
+		Condition: condition(t, map[string]any{"type": "other_issue", "issue_id": other, "state": "settled"})})
+	tick := func() db.IssueWakeup {
+		t.Helper()
+		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1 AND next_fire_at IS NOT NULL", w.ID)
+		if err := s.TickWorkspaces(ctx, workspace); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.q.LocklessWakeup(ctx, w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := tick(); !got.Enabled || wakeRuns(t, f, w.ID) != 0 {
+		t.Fatalf("todo fired a settled rule: enabled=%t", got.Enabled)
+	}
+	wakeSetStatus(t, f, parseTestUUID(t, other), "in_progress")
+	if got := tick(); !got.Enabled || wakeRuns(t, f, w.ID) != 0 {
+		t.Fatalf("in_progress fired a settled rule: enabled=%t", got.Enabled)
+	}
+	wakeSetStatus(t, f, parseTestUUID(t, other), "blocked")
+	got := tick()
+	if got.Enabled || got.FireCount != 1 || wakeRuns(t, f, w.ID) != 1 {
+		t.Fatalf("blocked delegate: enabled=%t fire_count=%d last_error=%+v", got.Enabled, got.FireCount, got.LastError)
+	}
+	task, err := f.q.GetAgentTask(ctx, got.LastTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(task.HandoffNote.String, other) || !strings.Contains(task.HandoffNote.String, `"status":"blocked"`) || !strings.Contains(task.HandoffNote.String, `"state":"settled"`) {
+		t.Fatalf("settled observation missing from the run: %s", task.HandoffNote.String)
+	}
+}
+
+// --until-run on an issue: wait for one run, on any issue in the workspace,
+// to reach a terminal state.
+func TestWakeupConditionRunFiresWhenTheRunEnds(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	ctx := context.Background()
+	workspace := parseTestUUID(t, f.WorkspaceID)
+	other := f.Issue(t, "Delegated elsewhere", testutil.Cols{"status": "in_progress"})
+	run := f.Task(t, agent, testutil.Cols{"issue_id": other, "status": "running", "runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')")})
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Read what the run did",
+		Condition: condition(t, map[string]any{"type": "run", "task_id": run})})
+	if len(w.EventTypes) != 0 || !w.NextFireAt.Valid {
+		t.Fatalf("poll-only rule: events=%v next_fire_at=%+v", w.EventTypes, w.NextFireAt)
+	}
+	tick := func() db.IssueWakeup {
+		t.Helper()
+		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1 AND next_fire_at IS NOT NULL", w.ID)
+		if err := s.TickWorkspaces(ctx, workspace); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.q.LocklessWakeup(ctx, w.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := tick(); !got.Enabled || wakeRuns(t, f, w.ID) != 0 {
+		t.Fatalf("a running run fired the rule: enabled=%t", got.Enabled)
+	}
+	f.Exec(t, "UPDATE agent_task_queue SET status='failed', completed_at=now() WHERE id=$1", run)
+	got := tick()
+	if got.Enabled || got.FireCount != 1 || wakeRuns(t, f, w.ID) != 1 {
+		t.Fatalf("ended run: enabled=%t fire_count=%d last_error=%+v", got.Enabled, got.FireCount, got.LastError)
+	}
+	task, err := f.q.GetAgentTask(ctx, got.LastTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := task.HandoffNote.String
+	if !strings.Contains(note, run) || !strings.Contains(note, `"status":"failed"`) {
+		t.Fatalf("run observation missing from the run: %s", note)
+	}
+	if strings.Contains(note, other) {
+		t.Fatalf("run observation names the run's issue: %s", note)
+	}
+}
+
+func TestWakeupConditionRunValidation(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	ctx := context.Background()
+	member := parseTestUUID(t, f.UserID)
+	for name, c := range map[string]map[string]any{
+		"not a uuid":  {"type": "run", "task_id": "run-1"},
+		"unknown run": {"type": "run", "task_id": "00000000-0000-0000-0000-000000000003"},
+		"no run":      {"type": "run"},
+	} {
+		_, err := s.Create(ctx, issue, member, pgtype.UUID{}, WakeupInput{AgentID: agent, Kind: "event", Instruction: "x", Condition: condition(t, c)})
+		if !errors.Is(err, ErrWakeupInput) {
+			t.Errorf("%s: err = %v, want ErrWakeupInput", name, err)
+		}
 	}
 }
 
