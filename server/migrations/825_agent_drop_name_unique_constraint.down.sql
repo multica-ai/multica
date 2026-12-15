@@ -1,5 +1,9 @@
--- Rollback 820: attach the table-wide unique index rebuilt concurrently by
--- 821 down as the original constraint (metadata only, no index build).
+-- Rollback 825: attach the table-wide unique index rebuilt concurrently by
+-- 826 down as the original constraint (metadata only, no index build). The
+-- attach takes ACCESS EXCLUSIVE on agent, so it is bounded like the up file.
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '10s';
+
 DO $$
 BEGIN
     IF NOT EXISTS (

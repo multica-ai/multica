@@ -1589,7 +1589,7 @@ func normaliseAgentConversationStarters(starters []AgentConversationStarter) ([]
 
 // isAgentNameConflict reports whether err is a collision on the unique index
 // that keeps agent names distinct among a workspace's active agents (migration
-// 819). Archived agents are outside the index, so they do not hold their name.
+// 824). Archived agents are outside the index, so they do not hold their name.
 func isAgentNameConflict(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agent_workspace_active_name_unique"
