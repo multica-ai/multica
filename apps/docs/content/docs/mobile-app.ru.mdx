@@ -1,0 +1,142 @@
+---
+title: Мобильное приложение (iOS)
+description: Установите Multica на iPhone из исходного кода и подключитесь к Cloud или собственной установке.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+Клиент Multica для iOS пока отсутствует в App Store. Можно собрать Release-версию
+из публичного репозитория на Mac и установить на свой iPhone.
+Клиента Android пока нет.
+
+Установленное приложение по умолчанию подключается к Multica Cloud.
+Войдите с существующей учётной записью. Рабочие пространства, задачи,
+комментарии и история запусков хранятся на сервере, поэтому синхронизировать
+что-либо из веб-приложения или Desktop не требуется.
+
+## Требования [#prerequisites]
+
+Вам нужны:
+
+- Mac с установленным Xcode;
+- Apple ID, с которым выполнен вход в **Xcode → Settings → Accounts**;
+- iPhone, подключённый через USB;
+- включённый режим разработчика на iPhone в **Настройки → Конфиденциальность и безопасность**;
+- Node.js, pnpm и Git.
+
+Если Xcode или среда разработки на устройстве ещё не настроены, сначала
+выполните [настройку окружения для устройства iOS](https://docs.expo.dev/get-started/set-up-your-environment/)
+по руководству Expo.
+
+## Установка на iPhone [#installing-to-your-iphone]
+
+<Steps>
+<Step>
+Клонируйте репозиторий и установите зависимости:
+
+```bash
+git clone https://github.com/multica-ai/multica.git
+cd multica
+pnpm install
+```
+</Step>
+<Step>
+Выполните из корня репозитория:
+
+```bash
+pnpm ios:mobile:device:prod:release
+```
+
+Команда собирает Release-версию без зависимости от Metro и устанавливает
+на подключённый iPhone. Первая сборка загружает зависимости iOS
+и компилирует React Native; последующие используют кеш Xcode.
+</Step>
+<Step>
+Откройте приложение на iPhone. Если iOS блокирует запуск, добавьте доверие
+к сертификату разработчика в **Настройки → Основные → VPN и управление устройством**.
+</Step>
+</Steps>
+
+## Бесплатная подпись действует 7 дней [#7-day-limit-of-free-signing]
+
+Приложения с подписью бесплатного Apple ID работают только 7 дней.
+После истечения срока подключите iPhone к Mac и повторите ту же команду
+сборки для новой подписи.
+
+Подпись учётной записи Apple Developer Program действует дольше и подходит
+для TestFlight и обычного распространения. При обоих видах подписи
+переустановка или повторное подписание не теряют серверные данные.
+
+## Ошибки подписи [#signing-failures]
+
+Если Xcode сообщает `No matching provisioning profiles found`, стандартный
+идентификатор пакета может не принадлежать вашему Apple ID. Задайте
+имя в обратной доменной записи под вашим контролем и пересоберите:
+
+```bash
+export EXPO_BUNDLE_IDENTIFIER_PROD=com.yourname.multica
+pnpm ios:mobile:device:prod:release
+```
+
+Значение должно быть доступно только в вашей команде Apple Developer;
+оно не влияет на учётную запись Multica и рабочие пространства.
+
+## Обновление [#updating]
+
+Самостоятельно установленная iOS-сборка не обновляется автоматически.
+Получите свежий код, обновите зависимости и пересоберите:
+
+```bash
+git pull --ff-only
+pnpm install
+pnpm ios:mobile:device:prod:release
+```
+
+## Подключение к собственной установке [#connecting-to-a-self-hosted-instance]
+
+Release-сборка включает адрес API в приложение. Файл `apps/mobile/.env.production`
+с публичными значениями multica.ai хранится в репозитории, поэтому свежая копия
+сразу собирается для производственного сервиса.
+
+Чтобы подключиться к собственной установке:
+
+<Steps>
+<Step>
+Скопируйте `apps/mobile/.env.production.example` в
+`apps/mobile/.env.production.local` и заполните адреса в копии:
+
+```dotenv
+EXPO_PUBLIC_API_URL=https://api.example.com
+EXPO_PUBLIC_WEB_URL=https://app.example.com
+```
+
+Файл `.local` переопределяет сохранённые значения по ключам и исключён
+из Git, поэтому личные адреса не попадут в репозиторий.
+`EXPO_PUBLIC_API_URL` обязателен. `EXPO_PUBLIC_WEB_URL` используется
+для действий вроде копирования ссылки и открытия в веб-приложении.
+Задайте оба: отсутствующий ключ получит стандартное значение multica.ai,
+и такие действия откроют multica.ai вместо вашей установки.
+</Step>
+<Step>
+Повторите `pnpm ios:mobile:device:prod:release`. iPhone должен иметь
+доступ к API. Для адреса локальной сети не используйте `localhost`:
+на iPhone он указывает на сам телефон.
+</Step>
+</Steps>
+
+<Callout type="warning">
+Редактирование `.env.production` напрямую меняет производственную конфигурацию
+текущей рабочей копии. Храните личные значения в исключённом из Git
+`.env.production.local`.
+</Callout>
+
+О мобильной разработке, симуляторе и подключении к staging см.
+[`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md)
+в репозитории.
+
+## Что дальше [#next-steps]
+
+- [Быстрый старт](/cloud-quickstart) — выполните первый запуск.
+- [Приложение для компьютера](/desktop-app) — вкладки и встроенный демон.
+- [Устранение неполадок](/troubleshooting) — диагностика подключения и запусков.
