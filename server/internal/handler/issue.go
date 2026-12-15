@@ -1022,23 +1022,39 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// final page is known. Per-term BOOL_OR flags keep the legacy eligibility rule
 	// where terms may be spread across comments, while comment_all_terms keeps
 	// ranking/snippet tied to one comment.
+	//
+	// Each comment row is reduced to its LIKE flags inside comment_rows, so only
+	// issue_id, id, created_at, and booleans reach the aggregation. The ordered
+	// snippet aggregate sorts every scanned comment by (issue_id, created_at,
+	// id); when the aggregates read the lowered body directly, that sort carried
+	// a full copy of every comment and spilled to temp files (MUL-11239).
 	const loweredCommentContent = "lowered_comment.lowered"
-	commentFlagColumns := []string{
+	commentRowColumns := []string{
 		"c.issue_id",
-		fmt.Sprintf("BOOL_OR(%s LIKE %s) AS comment_phrase", loweredCommentContent, phraseContainsParam),
+		"c.id",
+		"c.created_at",
+		fmt.Sprintf("%s LIKE %s AS phrase", loweredCommentContent, phraseContainsParam),
+	}
+	commentFlagColumns := []string{
+		"comment_rows.issue_id",
+		"BOOL_OR(comment_rows.phrase) AS comment_phrase",
 	}
 	commentCandidateFlags := []string{"aggregated_comments.comment_phrase"}
 	commentTerms := make([]string, 0, len(termContainsParams))
 	for index, termParam := range termContainsParams {
-		alias := fmt.Sprintf("comment_term_%d", index)
+		column := fmt.Sprintf("term_%d", index)
+		alias := "comment_" + column
+		commentRowColumns = append(commentRowColumns,
+			fmt.Sprintf("%s LIKE %s AS %s", loweredCommentContent, termParam, column),
+		)
 		commentFlagColumns = append(commentFlagColumns,
-			fmt.Sprintf("BOOL_OR(%s LIKE %s) AS %s", loweredCommentContent, termParam, alias),
+			fmt.Sprintf("BOOL_OR(comment_rows.%s) AS %s", column, alias),
 		)
 		commentCandidateFlags = append(commentCandidateFlags, "aggregated_comments."+alias)
-		commentTerms = append(commentTerms, fmt.Sprintf("%s LIKE %s", loweredCommentContent, termParam))
+		commentTerms = append(commentTerms, "comment_rows."+column)
 	}
 
-	commentSnippetPredicate := fmt.Sprintf("%s LIKE %s", loweredCommentContent, phraseContainsParam)
+	commentSnippetPredicate := "comment_rows.phrase"
 	if len(commentTerms) > 1 {
 		commentAllTerms := "(" + strings.Join(commentTerms, " AND ") + ")"
 		commentFlagColumns = append(commentFlagColumns,
@@ -1052,7 +1068,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// The aggregate stores matching UUIDs per issue (not content), and the ID
 	// tie-break makes equal created_at values deterministic.
 	commentFlagColumns = append(commentFlagColumns, fmt.Sprintf(
-		"(ARRAY_AGG(c.id ORDER BY c.created_at DESC, c.id DESC) FILTER (WHERE %s))[1] AS snippet_comment_id",
+		"(ARRAY_AGG(comment_rows.id ORDER BY comment_rows.created_at DESC, comment_rows.id DESC) FILTER (WHERE %s))[1] AS snippet_comment_id",
 		commentSnippetPredicate,
 	))
 
@@ -1071,22 +1087,30 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// LOWER(c.content) for every flag. OFFSET 0 is the intentional planner fence
 	// that keeps the long comment body lowercased once per row. Future indexable
 	// text predicates must stay outside this projection-only fence so an index on
-	// LOWER(c.content) can still match them.
+	// LOWER(c.content) can still match them. The second OFFSET 0 keeps
+	// comment_rows from being flattened into the aggregation, which would turn
+	// its flags back into aggregate arguments over the lowered body and put
+	// that body into the sort again.
 	commentMatchesCTE := fmt.Sprintf(`comment_matches AS MATERIALIZED (
 		SELECT *
 		FROM (
 			SELECT %s
-			FROM comment c
-			CROSS JOIN LATERAL (
-				SELECT LOWER(c.content) AS lowered
+			FROM (
+				SELECT %s
+				FROM comment c
+				CROSS JOIN LATERAL (
+					SELECT LOWER(c.content) AS lowered
+					OFFSET 0
+				) lowered_comment
+				WHERE %s
 				OFFSET 0
-			) lowered_comment
-			WHERE %s
-			GROUP BY c.issue_id
+			) comment_rows
+			GROUP BY comment_rows.issue_id
 		) aggregated_comments
 		WHERE %s
 	)`,
-		strings.Join(commentFlagColumns, ",\n\t\t\t\t"),
+		strings.Join(commentFlagColumns, ",\n\t\t\t"),
+		strings.Join(commentRowColumns, ",\n\t\t\t\t\t"),
 		commentWhere,
 		strings.Join(commentCandidateFlags, " OR "),
 	)
