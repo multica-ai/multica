@@ -3518,6 +3518,16 @@ export class ApiClient {
     return parseRuntimeUpdate(raw, "POST /api/runtimes/:id/update");
   }
 
+  async ensureRuntimeCLITool(
+    runtimeId: string,
+    tool: string = "lark-cli",
+  ): Promise<{ status: string }> {
+    return this.fetch<{ status: string }>(
+      `/api/runtimes/${encodeURIComponent(runtimeId)}/cli-tools/${encodeURIComponent(tool)}/ensure`,
+      { method: "POST" },
+    );
+  }
+
   async getUpdateResult(
     runtimeId: string,
     updateId: string,

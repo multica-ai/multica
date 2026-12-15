@@ -200,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### タイムライン
 
-`issue get` はタスクの現在の状態を返します。`issue timeline` はステータス、優先度、担当者、タイトル、日付の変更と実行結果を時系列に並べ、コメントも混ぜて表示します。「いつ in_review に移ったか」「今のステータスにどれだけ留まっているか」を調べるときに使います。
+`issue get` はタスクの現在の状態を返します。`issue timeline` はステータス、優先度、担当者、タイトル、日付、関連付けの変更、ウェイクアップイベント、手動の実行操作を時系列に並べ、コメントも混ぜて表示します。「いつ in_review に移ったか」「今のステータスにどれだけ留まっているか」を調べるときに使います（実行履歴や結果の確認には `issue runs` を使います）。
 
 ```bash
 multica issue timeline MUL-123 --action status_changed

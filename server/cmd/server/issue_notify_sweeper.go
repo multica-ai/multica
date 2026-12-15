@@ -51,7 +51,7 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 			afterIssueID = row.IssueID
 
 			overdue := row.PendingSince.Valid && !row.PendingSince.Time.After(cutoff)
-			if !overdue && issueMayHaveActiveWork(ctx, queries, reads, row.IssueID) {
+			if !overdue && issueMayHaveActiveWork(ctx, pool, reads, row.IssueID) {
 				continue
 			}
 
@@ -80,14 +80,14 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 // work queued moments ago and a settled report cannot be taken back. A failed
 // check also keeps the turn waiting: the next sweep retries it, and the
 // max-silence fallback still delivers it.
-func issueMayHaveActiveWork(ctx context.Context, primary *db.Queries, reads *dbreader.Selector, issueID pgtype.UUID) bool {
+func issueMayHaveActiveWork(ctx context.Context, primary *pgxpool.Pool, reads *dbreader.Selector, issueID pgtype.UUID) bool {
 	params := db.IssueHasActiveWorkParams{IssueID: issueID}
-	active, err := dbreader.Read(ctx, reads, dbreader.BusinessIssueNotifySweep, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) (bool, error) {
-			return q.IssueHasActiveWork(ctx, params)
+	active, err := dbreader.ReadTx(ctx, reads, dbreader.BusinessIssueNotifySweep, dbreader.EventualConsistency, primary,
+		func(ctx context.Context, starter dbreader.TxStarter) (bool, error) {
+			return issueHasActiveWork(ctx, starter, params)
 		})
 	if err == nil && !active {
-		active, err = primary.IssueHasActiveWork(ctx, params)
+		active, err = issueHasActiveWork(ctx, primary, params)
 	}
 	if err != nil {
 		slog.Warn("issue notify sweep: active-work check failed; retrying next sweep",

@@ -100,6 +100,8 @@
     "duplicate_removed": "取消了 {{identifier}} 對這個任務的重複標記",
     "tasks_completed_other": "完成了 {{count}} 次執行",
     "tasks_failed_other": "有 {{count}} 次執行失敗",
+    "wakeup_checkin": "靜默檢查：{{note}}",
+    "wakeup_checkin_coalesced_other": "靜默檢查 {{count}} 次 · 最近一次：{{note}}",
     "squad_action_with_reason": "評估後執行操作：{{reason}}",
     "squad_action": "評估後執行操作",
     "squad_no_action_with_reason": "評估結果：無需操作（{{reason}}）",
