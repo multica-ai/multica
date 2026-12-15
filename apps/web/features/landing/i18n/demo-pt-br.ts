@@ -178,7 +178,7 @@ export const ptBrDemoCopy: DemoDict = {
       server: "Linux · Leo Park",
       laptop: "MacBook Pro da Mia",
       thisDevice: "Este dispositivo",
-      sandboxes: "Sandboxes na nuvem",
+      sandboxes: "Sandboxes na nuvem · Em breve",
     },
     workflow: {
       breadcrumb: "Fluxos de trabalho",

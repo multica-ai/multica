@@ -27,6 +27,11 @@ export function createPtBrDict(): LandingDict {
           "As duas opções estão disponíveis. Você pode hospedar o Multica na sua própria infraestrutura com Docker Compose ou Kubernetes ou usar a versão que hospedamos na nuvem. Os dados são seus, a escolha também.",
       },
       {
+        question: "Como funcionam os preços do Multica Cloud?",
+        answer:
+          "O Multica Cloud cobra por pessoa na equipe. Agentes, runtimes, squads e skills são ilimitados em todos os planos. Comece de graça com até 2 membros ou teste o Business gratuitamente por 14 dias, sem cartão de crédito. Passe para o Pro (US$ 15 por membro por mês) ou para o Business (US$ 30 por membro por mês) para ter membros ilimitados, limites maiores de automação e controles de acesso da equipe. A cobrança anual dá 20% de desconto. Hospedar o Multica na infraestrutura da sua organização continua sendo gratuito. Veja os detalhes na [página de preços](/pricing).",
+      },
+      {
         question: "Posso usar o Multica comercialmente?",
         answer:
           "Sim. O uso do Multica na sua própria organização é gratuito, inclusive a hospedagem das imagens oficiais do Docker na sua infraestrutura para toda a equipe. Por enquanto, isso abrange todos os recursos incluídos nas imagens. Você só precisa de uma licença comercial para oferecer o Multica a pessoas de fora da sua organização, por exemplo, operando-o como um serviço hospedado ou gerenciado para elas, ou para incorporá-lo a um produto que você vende ou distribui. As [perguntas frequentes sobre licenciamento](/licensing) explicam os cenários mais comuns.",

@@ -88,6 +88,9 @@ export const ptBrSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> 
     },
     header: {
       home: "Página inicial do Multica",
+      navigation: "Navegação principal",
+      docs: "Docs",
+      menu: "Menu",
       githubStars: "GitHub, {count} estrelas",
       logIn: "Entrar",
       getStarted: "Começar",
@@ -147,9 +150,9 @@ export const ptBrSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> 
       title: "Feito para equipes de engenharia que usam agentes de programação",
       items: {
         runtimes: {
-          title: "Funciona nas suas máquinas ou na nossa nuvem",
-          body: "Conecte um notebook ou servidor com um único comando — o Multica detecta Antigravity, Claude Code, Codex e outros agentes. Você também pode executá-los em ambientes isolados e gerenciados na nuvem.",
-          alt: "A página de Runtimes lista duas máquinas e o Multica Cloud, com as ferramentas de programação encontradas em cada um deles",
+          title: "Funciona nas máquinas da sua equipe",
+          body: "Conecte um notebook ou servidor da equipe com um único comando. O Multica detecta automaticamente Antigravity, Claude Code, Codex e outros agentes. Os sandboxes gerenciados na nuvem chegam em breve.",
+          alt: "A página de Runtimes mostra duas máquinas da equipe com as ferramentas de programação detectadas em cada uma, além do Multica Cloud marcado como Em breve",
         },
         workflows: {
           title: "Os fluxos de trabalho repassam a tarefa a cada etapa",
