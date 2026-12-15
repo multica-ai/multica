@@ -916,7 +916,7 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 	}})
 	for _, want := range []string{
 		"- Feishu / Lark (`feishu`) via CLI `lark-cli` — account of the person who triggered this run, can write",
-		"\"$LARK_CLI_PATH\" skills list",
+		larkCLICommand() + " skills list",
 		"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.",
 		"apps_request_connection",
 	} {
@@ -945,7 +945,7 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 	if !strings.Contains(missingBlock, "Do NOT invoke an unverified `lark-cli` from `PATH`") {
 		t.Errorf("missing binary guidance must forbid unverified PATH fallback:\n%s", missingBlock)
 	}
-	if strings.Contains(missingBlock, "\"$LARK_CLI_PATH\" skills list") {
+	if strings.Contains(missingBlock, "LARK_CLI_PATH\" skills") {
 		t.Errorf("missing binary block must not instruct invoking $LARK_CLI_PATH:\n%s", missingBlock)
 	}
 }
@@ -960,8 +960,8 @@ func TestConnectedAppsBlockScopesChannelInstructionPerApp(t *testing.T) {
 	const (
 		blanket = "Use the listed MCP server when the task asks to read or act in one of these apps."
 		scoped  = "For an app listed via MCP server, use that server when the task asks to read or act in it. For an app listed via CLI, follow the CLI instructions below."
-		cliHint = "\"$LARK_CLI_PATH\" skills list"
 	)
+	cliHint := larkCLICommand() + " skills list"
 	cases := []struct {
 		name     string
 		apps     []runtimeapps.ConnectedApp
@@ -983,6 +983,88 @@ func TestConnectedAppsBlockScopesChannelInstructionPerApp(t *testing.T) {
 		for _, skip := range tc.mustSkip {
 			if strings.Contains(block, skip) {
 				t.Errorf("%s: unexpected %q in\n%s", tc.name, skip, block)
+			}
+		}
+	}
+}
+
+// Only a ready CLI app gets an invocation; not connected, proxy unavailable
+// and binary missing each say why the CLI is unusable, never fall back to
+// PATH, and keep the config/auth/subscribe ban (MUL-11230).
+func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
+	t.Parallel()
+	invoke := larkCLICommand() + " skills list"
+	base := runtimeapps.ConnectedApp{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountScope: "personal", Level: "write", AccountStatus: "connected", CLIBrand: "feishu", CLIAppID: "cli_abc",
+	}
+	notConnected := base
+	notConnected.AccountStatus, notConnected.CLIAppID = "not_connected", ""
+	proxyDown := base
+	proxyDown.CLIProxyUnavailable = true
+	missing := base
+	missing.CLIBinaryMissing = true
+	cases := []struct {
+		name string
+		app  runtimeapps.ConnectedApp
+		want string
+	}{
+		{"ready", base, invoke},
+		{"not connected", notConnected, "Call `apps_request_connection` on `multica_apps` and end your turn."},
+		{"proxy unavailable", proxyDown, "Multica could not start its authentication proxy"},
+		{"binary missing", missing, "multica daemon ensure-lark-cli"},
+	}
+	for _, tc := range cases {
+		block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{tc.app})
+		for _, want := range []string{tc.want, "Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`."} {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s: missing %q in\n%s", tc.name, want, block)
+			}
+		}
+		if tc.name != "ready" && strings.Contains(block, "LARK_CLI_PATH\" skills") {
+			t.Errorf("%s: must not print an invocation when the CLI is not ready:\n%s", tc.name, block)
+		}
+		if strings.Contains(block, "pre-configures proxy authentication") != (tc.name == "ready") {
+			t.Errorf("%s: proxy-ready claim must appear only when ready:\n%s", tc.name, block)
+		}
+	}
+}
+
+// Not parallel: mutates the package-level runtimeGOOS. Pins each host's full
+// invocation so a POSIX-only command cannot pass on Windows or vice versa.
+func TestConnectedAppsBlockCLIAppInvocationPerShell(t *testing.T) {
+	saved := runtimeGOOS
+	t.Cleanup(func() { runtimeGOOS = saved })
+	ready := runtimeapps.ConnectedApp{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu",
+		AccountStatus: "connected", CLIAppID: "cli_abc",
+	}
+	cases := []struct {
+		goos     string
+		want     []string
+		mustSkip []string
+	}{
+		{"windows", []string{
+			"`& \"$env:LARK_CLI_PATH\" skills list`",
+			"`& \"$env:LARK_CLI_PATH\" skills read <skill>`",
+			"in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments",
+		}, []string{"`\"$LARK_CLI_PATH\" skills list`"}},
+		{"linux", []string{
+			"`\"$LARK_CLI_PATH\" skills list`",
+			"`\"$LARK_CLI_PATH\" skills read <skill>`",
+		}, []string{"$env:LARK_CLI_PATH", "Git Bash"}},
+	}
+	for _, tc := range cases {
+		runtimeGOOS = tc.goos
+		block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{ready})
+		for _, want := range tc.want {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s: missing %q in\n%s", tc.goos, want, block)
+			}
+		}
+		for _, skip := range tc.mustSkip {
+			if strings.Contains(block, skip) {
+				t.Errorf("%s: unexpected %q in\n%s", tc.goos, skip, block)
 			}
 		}
 	}

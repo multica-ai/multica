@@ -50,6 +50,13 @@ func writeHeader(b *strings.Builder) {
 	}
 }
 
+func larkCLICommand() string {
+	if runtimeGOOS == "windows" {
+		return `& "$env:LARK_CLI_PATH"`
+	}
+	return `"$LARK_CLI_PATH"`
+}
+
 func multicaCLICommand() string {
 	if runtimeGOOS == "windows" {
 		return `& "$env:MULTICA_CLI_PATH"`
@@ -204,6 +211,8 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	remote := false
 	hasMCP := false
 	hasCLI := false
+	cliNotConnected := false
+	cliProxyUnavailable := false
 	hasMissingCLIBinary := false
 	for _, app := range apps {
 		serverName := sanitizeBriefCodeToken(app.ServerName)
@@ -234,7 +243,12 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		}
 		if app.Provider == "multica_cli" {
 			hasCLI = true
-			if app.CLIBinaryMissing {
+			switch {
+			case app.AccountStatus == "not_connected":
+				cliNotConnected = true
+			case app.CLIProxyUnavailable:
+				cliProxyUnavailable = true
+			case app.CLIBinaryMissing:
 				hasMissingCLIBinary = true
 			}
 			fmt.Fprintf(&lines, "- %s (`%s`) via CLI `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
@@ -268,13 +282,25 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			"For a `not connected` account, call `apps_request_connection` on `multica_apps` and end your turn.\n")
 	}
 	if hasCLI {
-		if hasMissingCLIBinary {
+		// Print an invocation only when the sidecar and the verified binary
+		// are both ready; every other state says why the CLI is unusable and
+		// never points at an unverified `lark-cli` on PATH.
+		switch {
+		case cliNotConnected:
+			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. Call `apps_request_connection` on `multica_apps` and end your turn. Do not run `lark-cli` from `PATH`.\n")
+		case cliProxyUnavailable:
+			b.WriteString("`lark-cli` is unavailable in this run: Multica could not start its authentication proxy. Do not run `lark-cli` from `PATH`; report that Feishu / Lark is unavailable in this run.\n")
+		case hasMissingCLIBinary:
 			b.WriteString("Note: a compatible official `lark-cli` (`>= v1.0.46`) was not detected and could not be downloaded automatically on this runtime host (network may be restricted). Do NOT invoke an unverified `lark-cli` from `PATH`. Ask the user to retry installation from the Feishu app / Runtime page, run `multica daemon ensure-lark-cli` (optionally with `MULTICA_LARK_CLI_DOWNLOAD_BASE_URL`), or set `MULTICA_LARK_CLI_PATH` to a compatible `>= v1.0.46` binary.\n")
-		} else {
-			b.WriteString("For CLI apps (`lark-cli`), invoke `\"$LARK_CLI_PATH\"` in your shell (always using the verified `$LARK_CLI_PATH` instead of `PATH`) — Multica pre-configures proxy authentication and enforces workspace policies automatically (inspect built-in usage guides with `\"$LARK_CLI_PATH\" skills list` / `\"$LARK_CLI_PATH\" skills read <skill>`). " +
-				"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`. " +
-				"If the account shows `not connected`, sign-in expired, or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
+		default:
+			cmd := larkCLICommand()
+			fmt.Fprintf(&b, "For CLI apps (`lark-cli`), invoke only the verified `%s` in your shell, never `lark-cli` from `PATH`. Multica pre-configures proxy authentication and enforces workspace policies. Inspect built-in usage guides with `%s skills list` / `%s skills read <skill>`. ", cmd, cmd, cmd)
+			if runtimeGOOS == "windows" {
+				b.WriteString("These invocations use PowerShell; in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments. ")
+			}
+			b.WriteString("If sign-in has expired or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
 		}
+		b.WriteString("Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.\n")
 	}
 	b.WriteString("\n")
 	return b.String()
