@@ -25,7 +25,13 @@
     "destination": "移動先",
     "root": "ドキュメント（最上位）",
     "current": "現在",
-    "confirm": "移動"
+    "confirm": "移動",
+    "workspace_root": "ワークスペース（最上位）",
+    "private_root": "自分のみ（最上位）",
+    "confirm_publish": "移動して公開",
+    "confirm_private": "自分のみに移動",
+    "hint_publish": "移動するとワークスペースの全メンバーが閲覧・編集できます。",
+    "hint_private": "移動すると自分のみに表示され、他の同時編集中のメンバーは切断されます。"
   },
   "delete": {
     "title": "このドキュメントを削除しますか？",
@@ -48,7 +54,11 @@
     "show_count": "ドキュメント数を表示",
     "collapse_all": "すべて折りたたむ",
     "expand_all": "すべて展開",
-    "folder_name_placeholder": "フォルダー名..."
+    "folder_name_placeholder": "フォルダー名...",
+    "section_workspace": "ワークスペース",
+    "section_private": "自分のみ",
+    "private_empty": "自分だけが見られる非公開ドキュメント",
+    "new_in_section": "「{{section}}」に新規作成"
   },
   "editor": {
     "placeholder": "入力するか / でコマンド...",
@@ -156,5 +166,27 @@
       "change": "運用手順書 · 4 ステップを追加",
       "from_comment": "コメントから"
     }
+  },
+  "visibility": {
+    "workspace": "ワークスペース",
+    "private": "自分のみ",
+    "private_title": "自分のみに表示",
+    "private_description": "あなたとあなたが実行したエージェントのみが閲覧・コメント・編集できます。",
+    "publish_to_workspace": "ワークスペースに公開",
+    "publish_destination": "公開先のワークスペース",
+    "publish_confirm_button": "ワークスペースに公開",
+    "publish_confirm_into": "「{{folder}}」に公開",
+    "publish_note": "公開するとワークスペースの全メンバーが閲覧・編集できます。リンクと履歴はそのまま維持されます。",
+    "publish_dialog_title": "「{{title}}」をワークスペースに公開しますか？",
+    "publish_folder_dialog_title": "フォルダ「{{title}}」をワークスペースに公開しますか？",
+    "publish_folder_note": "このフォルダと中のすべてのドキュメントがワークスペースの全メンバーに公開されます。",
+    "make_private": "自分のみに移動",
+    "make_private_title": "「{{title}}」を非公開にしますか？",
+    "make_private_description": "あなたのみが閲覧・編集できるようになり、他の同時編集中のメンバーは直ちに切断されます。",
+    "make_private_folder_title": "フォルダ「{{title}}」を非公開にしますか？",
+    "make_private_folder_description": "このフォルダと中のすべてのドキュメントが自分のみになり、他の同時編集中のメンバーは直ちに切断されます。",
+    "make_private_confirm": "自分のみに移動",
+    "published_toast": "ワークスペースに公開しました",
+    "made_private_toast": "自分のみに移動しました"
   }
 }

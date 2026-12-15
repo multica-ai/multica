@@ -172,6 +172,8 @@
       "addon_description": "Compra más ejecuciones para reanudar las ejecuciones de autopilot este mes, o espera a que se restablezca la asignación.",
       "contact_addon_description": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones, o espera a que se restablezca la asignación.",
       "contact_addon_or_upgrade_description": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones o mejore el plan, o espera a que se restablezca la asignación.",
+      "trial_description": "Al suscribirte, la asignación de este mes vuelve a empezar y las ejecuciones de autopilot se reanudan de inmediato. O espera a que se restablezca la asignación.",
+      "contact_trial_description": "Pide a un propietario o administrador del espacio de trabajo que se suscriba; así la asignación de este mes vuelve a empezar. O espera a que se restablezca la asignación.",
       "addon_action": "Comprar más ejecuciones",
       "upgrade_business_action": "Mejorar a Business"
     },

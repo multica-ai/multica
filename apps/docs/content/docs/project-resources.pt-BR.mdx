@@ -42,6 +42,8 @@ Para um repositório gerenciado, o agente inicia no diretório de trabalho da ta
 
 Se o subdiretório de destino do repositório já contiver outro repositório ou arquivos residuais e o checkout relatar conflito de caminho, execute `multica repo checkout` a partir de outro diretório dentro do mesmo diretório de trabalho da tarefa. Mantenha o diretório original até verificar se há trabalho seu que precisa ser preservado.
 
+Em monorepos grandes, é possível configurar opcionalmente o sparse checkout do Git em modo cone (`sparse_paths`) para que os worktrees materializem apenas os diretórios relativos indicados (mais os arquivos da raiz). Defina padrões do workspace com `multica repo add <url> --sparse-paths <dir1,dir2>` (`--clear-sparse-paths` para limpar), substituições de projeto com `multica project resource add/update --sparse-paths <dir1,dir2>` (`update --clear-sparse-paths` para limpar) ou substituições por checkout com `multica repo checkout <url> --sparse-paths <dir1,dir2>` ou `--no-sparse`. A precedência é `--no-sparse` > CLI `--sparse-paths` > `github_repo.sparse_paths` do projeto > `repos[].sparse_paths` do workspace > checkout completo. `--no-sparse` só se aplica a um checkout novo (por exemplo, o primeiro checkout em uma tarefa, ou com `--fresh`, que descarta alterações não commitadas); checkouts preservados mantêm sua configuração sparse atual. Um agente pode expandir um checkout existente sob demanda sem descartar trabalho usando `git -C <path> sparse-checkout add <dir>` ou `git -C <path> sparse-checkout disable` (para expandir tudo).
+
 ## Adicionar um diretório local
 
 A interface para adicionar um diretório local existe apenas no Desktop, porque navegadores não podem selecionar pastas no seu computador.
@@ -125,7 +127,7 @@ Se esse estado não puder ser reproduzido com fidelidade — inclusive quando ho
 </Accordion>
 <Accordion title="O resultado é uma branch no seu repositório" id="result-is-a-branch">
 
-Há uma branch por tarefa, e não uma por execução: `agent/<agent>/<issue>` (um chat recebe `agent/<agent>/chat-<session>`). O painel **Detalhes da execução** mostra o nome da branch (e permite copiá-lo); você também pode encontrá-la com `git branch`. Revise com `git log` / `git diff` e faça merge ou cherry-pick por conta própria. O Multica nunca faz merge automaticamente.
+Há uma branch por conversa, e não uma por execução: `agent/<agent>/<issue>` para execuções de atribuição da tarefa, `agent/<agent>/<issue>-<thread>` para cada tópico de comentários na tarefa, `agent/<agent>/chat-<session>` para chats e `agent/<agent>/doc-<doc>` para discussões de documento. O painel **Detalhes da execução** mostra o nome da branch (e permite copiá-lo); você também pode encontrá-la com `git branch`. Revise com `git log` / `git diff` e faça merge ou cherry-pick por conta própria. O Multica nunca faz merge automaticamente.
 
 `<agent>` vem do nome do agente: em minúsculas, com qualquer caractere fora de a–z e 0–9 substituído por `-`, até 30 caracteres. Um nome sem letras latinas nem dígitos vira `agent`. Assim, Ops helper trabalhando em OPS-21 gera `agent/ops-helper/ops-21`, enquanto um agente chamado 运营助手 gera `agent/agent/ops-21`. `<issue>` é o identificador da tarefa em minúsculas.
 
@@ -134,9 +136,9 @@ Uma execução que falhou no meio do caminho ainda relata sua branch: os commits
 </Accordion>
 <Accordion title="Uma continuação retoma de onde a última execução parou" id="follow-ups-continue-the-branch">
 
-O próximo comentário na mesma tarefa faz checkout dessa mesma branch novamente, para que o agente parta do trabalho que acabou de entregar em vez de recomeçar do `HEAD` deixando as próprias alterações isoladas em outra branch. Apenas o que você alterou no seu diretório desde a última execução é reproduzido por cima; a branch já carrega o restante. Faça merge da branch e a execução seguinte volta a partir do seu `HEAD`.
+A próxima rodada no mesmo tópico (ou na linha de atribuição) faz checkout dessa mesma branch novamente, para que o agente parta do trabalho que acabou de entregar em vez de recomeçar do `HEAD` deixando as próprias alterações isoladas em outra branch. Tópicos de comentários separados na mesma tarefa recebem suas próprias branches `agent/<agent>/<issue>-<thread>` para executar simultaneamente sem conflito. Um tópico novo começa a partir do seu `HEAD`, como uma primeira execução, e não da branch de outro tópico ou da execução de atribuição. Apenas o que você alterou no seu diretório desde a última execução é reproduzido por cima; a branch já carrega o restante. Faça merge da branch e a execução seguinte volta a partir do seu `HEAD`.
 
-Se duas execuções na mesma tarefa se sobrepuserem, a segunda bifurca a partir do trabalho da primeira em `agent/<agent>/<issue>-<task>`, pois o git permite apenas um worktree por branch.
+Se duas execuções na mesma conversa se sobrepuserem, a segunda bifurca a partir do trabalho da primeira em `<branch>-<task>`, pois o git permite apenas um worktree por branch.
 
 </Accordion>
 <Accordion title="Commits no seu HEAD local ficam separados de edições não commitadas" id="committed-head-changes-stay-separate">

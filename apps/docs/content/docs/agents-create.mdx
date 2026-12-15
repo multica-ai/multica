@@ -23,10 +23,12 @@ On the workspace **Agents** page, click **New agent**, then go through three ste
 
 **Configure the agent.** Fill in the name, description, instructions, skills, model, and Access. To skip writing it all yourself, click **Let AI write it**: the current draft goes to the Agent Builder, which asks for the key details in a conversation and completes the configuration. The button appears only when the selected runtime is online and isn't a cloud runtime. While you talk to the Builder, you can edit the draft beside the conversation at any time.
 
+The pixel robot in the preview stays with your agent when you create or rename it. Click the avatar to upload an image or choose an emoji. Removing your choice before creation restores the original robot.
+
 </Step>
 <Step>
 
-**Click Create agent.** The done page shows which runtime the agent runs on and links to what comes next: assign its first task, mention it in an issue, or add it to a squad.
+**Click Create agent.** The done page shows which runtime the agent runs on and links to what comes next: assign its first task, chat with it, mention it in an issue, or add it to a squad.
 
 </Step>
 </Steps>
@@ -37,7 +39,7 @@ On the workspace **Agents** page, click **New agent**, then go through three ste
 
 Creating an agent requires only two things:
 
-- **Name** — must be unique within the workspace.
+- **Name** — must be unique among the workspace's active agents. Archived agents don't hold their names.
 - **Runtime** — the environment that actually executes runs.
 
 Every other field can start with its default and be adjusted after creation. By default, only the creator can run a new agent.
@@ -102,7 +104,7 @@ Access decides which members can run this agent (assign, @-mention, or chat):
 |---|---|
 | **Only me** | Only you can run it. The default. |
 | **Entire workspace** | Members with the `owner`, `admin`, or `member` role. |
-| **Specific people** | Only you and the selected members can run it. |
+| **Specific people** | Only you and the selected members can run it. On Multica Cloud, this requires the Business plan; see [Plans and billing](/billing#business-features). |
 
 ![Access settings: Only me, Entire workspace, Specific people](/images/docs/agent-access-settings.webp)
 

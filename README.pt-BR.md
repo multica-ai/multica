@@ -180,8 +180,13 @@ curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/ins
 multica setup self-host
 ```
 
-No Windows, defina `$env:MULTICA_MODE="with-server"` e execute o instalador em PowerShell:
-`irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`.
+No Windows, execute as duas etapas no PowerShell.
+
+```powershell
+$env:MULTICA_MODE="with-server"
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+multica setup self-host
+```
 
 Isso baixa as imagens oficiais do GHCR e requer Docker. Consulte o
 [Guia de Auto-hospedagem](https://multica.ai/docs/pt-BR/self-host-quickstart); se a tag selecionada no GHCR ainda não tiver sido
@@ -261,7 +266,7 @@ autenticar: [Instale um runtime de agente](https://multica.ai/docs/pt-BR/install
 | Conectar Git e ferramentas de chat | [GitHub](https://multica.ai/docs/pt-BR/github-integration) · [Git auto-hospedado](https://multica.ai/docs/pt-BR/vcs-integration) · [Canais](https://multica.ai/docs/pt-BR/channels) |
 | Rodar na minha própria infraestrutura | [Auto-hospedagem](https://multica.ai/docs/pt-BR/self-host-quickstart) · [Modelo de segurança](https://multica.ai/docs/pt-BR/security-model) · [Variáveis de ambiente](https://multica.ai/docs/pt-BR/environment-variables) |
 | Automatizar com scripts | [Referência da CLI](https://multica.ai/docs/pt-BR/cli) · [Guia da CLI e daemon](CLI_AND_DAEMON.md) · [Tokens de API](https://multica.ai/docs/pt-BR/auth-tokens) |
-| Operar o Multica pelo Antigravity, Claude Code, Codex ou Cursor | [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) |
+| Operar o Multica pelo Antigravity, Claude Code, Codex ou Cursor | [Multica MCP](https://multica.ai/docs/pt-BR/multica-mcp) · [Skill da CLI do Multica](https://github.com/multica-ai/multica-cli) |
 | Comparar o Multica com outras ferramentas | [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linear-jira) · [OpenHands, Devin e Factory](https://multica.ai/docs/pt-BR/compare/openhands-devin-factory) · [Gerenciadores de worktrees](https://multica.ai/docs/pt-BR/compare/worktree-managers) |
 | Descobrir por que um agente travou | [Execuções](https://multica.ai/docs/pt-BR/tasks) · [Solução de problemas](https://multica.ai/docs/pt-BR/troubleshooting) |
 
@@ -318,9 +323,10 @@ Contribuidores: comece pelo [Guia de Contribuição](https://multica.ai/docs/pt-
 make dev
 ```
 
-O `make dev` detecta automaticamente seu ambiente (checkout principal ou worktree), cria o arquivo
-de variáveis de ambiente, instala as dependências, configura o banco de dados, executa as migrações
-e inicia todos os serviços.
+O `make dev` identifica o checkout principal ou a worktree, cria o arquivo de ambiente e instala
+as dependências quando necessário, prepara o banco de dados, executa as migrações e inicia a API
+e o aplicativo web. Para editar documentos em conjunto em tempo real, use [`make up`](CONTRIBUTING.md#environments),
+que também inicia o serviço de colaboração.
 
 Consulte [CONTRIBUTING.md](CONTRIBUTING.md) para ver o fluxo completo, suporte a worktrees, testes e
 solução de problemas. O cliente iOS fica em [`apps/mobile/`](apps/mobile/) — o

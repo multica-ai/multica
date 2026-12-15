@@ -10,6 +10,7 @@
 .image-figure {
   position: relative;
   display: inline-block;
+  vertical-align: top;
   margin: 0.75rem 0;
 }
 
@@ -44,20 +45,34 @@
   box-shadow: 0 0 0 1px var(--border);
 }
 
+/* Keep standalone image wrappers bounded to the comment column so a definite
+   reserved width inside a flex item can shrink on narrow viewports. */
+[data-comment-image-list] > .image-node {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* Reserved box. An unloaded <img> lays out at 0×0 inside the shrink-to-fit
    figure even with width/height attributes, so the figure carries the size:
    an image with a known pixel size (--image-width, --image-aspect) gets the
    box it will render at; one without gets a fixed-ratio placeholder until it
    loads. Without a box, every unloaded image sits in the viewport at once and
-   lazy loading can't defer any of them. */
+   lazy loading can't defer any of them.
+
+   Keep `100%` in `max-width` instead of inside `width: min(..., 100%)`: inside
+   shrink-to-fit flex items (`[data-comment-image-list] > .image-node`), a
+   percentage inside `width: min(...)` is cyclic and degrades to `auto`, which
+   collapsed unloaded standalone images to 0×0 / alt-text width and re-wrapped
+   the grid on every decode (MUL-10893). */
 .image-figure[data-sized] {
-  width: min(var(--image-width), 100%);
+  width: var(--image-width);
+  max-width: 100%;
 }
 
 /* Explicit user-chosen width from edge drag-resize overrides intrinsic width
    and allows expanding up to 100% of the reading column. */
 .image-figure[data-display-sized] {
-  width: min(var(--image-display-width), 100%);
+  width: var(--image-display-width);
   max-width: 100%;
 }
 
@@ -151,7 +166,8 @@
 }
 
 .image-figure.image-standalone[data-sized] {
-  width: min(var(--image-width), 100%, 36rem * var(--image-aspect));
+  width: min(var(--image-width), 36rem * var(--image-aspect));
+  max-width: 100%;
 }
 
 .image-figure[data-sized] .image-content {
@@ -173,8 +189,27 @@
   aspect-ratio: 16 / 10;
 }
 
+.image-figure[data-loading] {
+  border-radius: var(--radius);
+  background-color: var(--muted);
+}
+
+.image-figure.image-standalone[data-loading] {
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.image-content {
+  transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
 .image-content:not([data-loaded]) {
   background-color: var(--muted);
+}
+
+/* Hide the browser's UA broken-image frame while src is intentionally withheld
+   awaiting attachment metadata or signed-URL resolution. */
+.image-content:not([src]) {
+  opacity: 0;
 }
 
 .image-uploading {
@@ -187,9 +222,67 @@
   50% { opacity: 0.3; }
 }
 
-/* The pulse stops; the dimmed image still reads as uploading. */
+.image-upload-pill {
+  position: absolute;
+  inset-inline-start: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--background) 85%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 0 0 1px var(--border);
+  color: var(--foreground);
+  font-size: 0.75rem;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.upload-progress-bar {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 20;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--brand) 18%, transparent);
+  pointer-events: none;
+}
+
+.upload-progress-bar-fill {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--brand);
+  animation: rte-upload-sweep 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes rte-upload-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+/* The pulse and sweep stop; the dimmed image and static bar still read as uploading. */
 @media (prefers-reduced-motion: reduce) {
+  .image-content {
+    transition: none;
+  }
+
   .image-uploading {
+    animation: none;
+  }
+
+  .upload-progress-bar-fill {
+    width: 100%;
+    opacity: 0.55;
     animation: none;
   }
 }
@@ -276,7 +369,8 @@
 }
 
 [data-comment-images="thumbnails"] [data-comment-image-list] .image-standalone[data-sized] {
-  width: min(var(--image-width), 100%, 12.5rem * var(--image-aspect));
+  width: min(var(--image-width), 12.5rem * var(--image-aspect));
+  max-width: 100%;
 }
 
 [data-comment-images="thumbnails"] [data-comment-image-list] > .image-node:only-child .image-content {
@@ -285,11 +379,13 @@
 }
 
 [data-comment-images="thumbnails"] [data-comment-image-list] > .image-node:only-child .image-standalone[data-sized] {
-  width: min(var(--image-width), 100%, 35rem, 25rem * var(--image-aspect));
+  width: min(var(--image-width), 35rem, 25rem * var(--image-aspect));
+  max-width: 100%;
 }
 
 [data-comment-images="thumbnails"] .image-figure[data-sized]:not(.image-standalone) {
-  width: min(var(--image-width), 100%, 35rem, 25rem * var(--image-aspect));
+  width: min(var(--image-width), 35rem, 25rem * var(--image-aspect));
+  max-width: 100%;
 }
 
 [data-comment-images="thumbnails"] .image-figure[data-pending]:not(.image-standalone) {
@@ -309,7 +405,8 @@
 }
 
 [data-comment-images] .ProseMirror .image-figure[data-sized] {
-  width: min(var(--image-width), 100%, 7.5rem * var(--image-aspect));
+  width: min(var(--image-width), 7.5rem * var(--image-aspect));
+  max-width: 100%;
 }
 
 [data-comment-images] .ProseMirror .image-figure[data-pending] {

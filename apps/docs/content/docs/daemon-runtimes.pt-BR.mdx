@@ -36,7 +36,9 @@ O Multica Desktop inicia o daemon automaticamente; nenhum comando extra é neces
 </Tab>
 <Tab value="CLI">
 
-Na web, em um computador remoto ou em um ambiente sem interface gráfica, [instale a CLI do Multica](/cli) primeiro e depois execute:
+Após [instalar a CLI](/cli), execute `multica setup` para o Multica Cloud ou `multica setup self-host` para um servidor próprio. Os dois comandos fazem login e iniciam o daemon. Se o computador não tiver navegador, adicione `--remote`.
+
+Se você já fez login e o daemon está parado, inicie-o com o comando abaixo.
 
 ```bash
 multica daemon start
@@ -141,18 +143,17 @@ Assim que um agente possui uma configuração de MCP (mesmo que vazia), o Multic
 
 1. Servidores gerenciados pelo Multica ou atribuídos da biblioteca de MCP do espaço de trabalho na aba **MCP** do agente;
 2. O arquivo de configuração em nível de usuário da ferramenta;
-3. Somente Claude Code: servidores MCP incluídos em plugins habilitados do Claude Code. Os plugins vêm de `enabledPlugins` em `~/.claude/settings.json`; o daemon lê o `.mcp.json` de cada plugin e quaisquer arquivos MCP declarados no manifesto dele.
+3. Somente Claude Code: servidores MCP incluídos em plugins habilitados do Claude Code. Os plugins vêm de `enabledPlugins` em `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`); dentro de cada plugin, o daemon segue a ordem do Claude Code: lê primeiro o `.mcp.json` do plugin e depois cada fonte declarada em `mcpServers` no manifesto (um arquivo MCP ou definições de servidor inline), e uma definição posterior de um mesmo nome substitui a anterior por inteiro. `${CLAUDE_PLUGIN_ROOT}` é substituído pela pasta de instalação do plugin; os demais caminhos relativos são mantidos como estão.
 
 | Ferramenta | Configuração em nível de usuário lida |
 |---|---|
-| Claude Code | `mcpServers` em `~/.claude.json`, além de servidores MCP de plugins habilitados |
+| Claude Code | `mcpServers` em `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json` quando o ambiente do daemon ou o `custom_env` do agente define `CLAUDE_CONFIG_DIR`; um `CLAUDE_CONFIG_DIR` relativo não é lido), além de servidores MCP de plugins habilitados |
 | Codex | `mcp_servers` em `$CODEX_HOME/config.toml` (padrão `~/.codex/config.toml`) |
 | Cursor Agent | `mcpServers` em `~/.cursor/mcp.json` |
-| OpenCode | `mcp` em `$XDG_CONFIG_HOME/opencode/opencode.json` e `opencode.jsonc` no mesmo diretório (padrão `~/.config/opencode/`). O arquivo JSONC tem precedência. |
 | OpenClaw | `mcp.servers` em `$CLAWDBOT_CONFIG_PATH`, ou em `$OPENCLAW_STATE_DIR/openclaw.json` (padrão `~/.openclaw/openclaw.json`) |
 | CodeArts | `mcp` em `~/.codeartsdoer/codearts_cli.json` ou `codearts_cli.jsonc` |
 
-CodeBuddy, Kimi CLI e Pi carregam sua própria configuração em nível de usuário na inicialização e a combinam com o que o Multica envia, portanto o daemon não faz pré-merge para eles; fazer isso iniciaria o mesmo servidor duas vezes. O CodeBuddy mantém a entrada do Multica quando há colisão de nomes. Outras ferramentas fora da tabela recebem apenas a configuração do agente.
+CodeBuddy, Kimi CLI, OpenCode e Pi carregam sua própria configuração em nível de usuário na inicialização e a combinam com o que o Multica envia, portanto o daemon não faz pré-merge para eles; fazer isso iniciaria o mesmo servidor duas vezes. O CodeBuddy mantém a entrada do Multica quando há colisão de nomes. Outras ferramentas fora da tabela recebem apenas a configuração do agente.
 
 O merge acontece no computador do runtime; comandos, URLs, cabeçalhos e valores de ambiente dos servidores locais nunca são enviados ao servidor. A lista "Herdado do runtime" na aba **MCP** do agente mostra apenas o nome de cada servidor, transporte, origem e se está habilitado; um servidor sombreado por outro de mesmo nome no agente aparece marcado como "Substituído pelo Multica". Se um arquivo de configuração local não puder ser interpretado, o daemon registra um aviso e aquela execução usa apenas a configuração do agente.
 
@@ -219,11 +220,14 @@ Novos nomes de diretório de cache usam até 16 caracteres ASCII do nome do repo
 
 Um cache só é removido quando as três condições se cumprem: nenhum espaço de trabalho ou projeto referencia mais o repositório, nenhum worktree permanece e nenhuma execução fez checkout dele nos últimos 30 dias. Ele é clonado novamente quando necessário. Novos caches usam clone parcial `--filter=blob:none` por padrão (`MULTICA_REPO_PARTIAL_CLONE`, com fallback automático para clone completo quando não suportado), e os fetches executam `git fetch --prune origin` para remover branches remotos excluídos. Após remover branches obsoletos de agentes, o daemon executa `git reflog expire --expire=7.days --all` e `git gc --prune=7.days` (configurável via `MULTICA_GC_REPO_PRUNE_AGE`) por repositório sempre que aquele repositório não tiver worktree ativo nem ambiente local em execução, com preempção automática se chegar trabalho em primeiro plano.
 
+Repositórios também podem declarar diretórios de dependências ignorados pelo Git em `.multica/worktree.toml` (`cow`, `shared` e `copy_budget` opcional) ou `.worktreeinclude` para que novos worktrees reaproveitem caches pesados sem reinstalar do zero. Entradas `cow` clonam via copy-on-write (`clonefile` no APFS do macOS, `FICLONE` em Btrfs/XFS no Linux) com fallback para cópia limitada por orçamento (`2 GiB` / `50.000` entradas por padrão); entradas `shared` criam links simbólicos (ou junções de diretório no Windows) desvinculados com segurança antes da remoção do worktree. Apenas caminhos relativos ao repositório, ignorados pelo Git e não rastreados são materializados.
+
 ### Sessões, memória e diretórios temporários
 
 | Dados | Localização | Retenção |
 |---|---|---|
-| Registros de sessão do Codex (um por agente por tarefa) | `multica-sessions/` no home do Codex (padrão `~/.codex`) | Removidos após 14 dias sem uso; execuções posteriores nessa tarefa não poderão mais retomar a sessão anterior do Codex |
+| Registros de sessão do Codex (um por agente por tópico, linha de atribuição, chat ou documento) | `multica-sessions/` no home do Codex (padrão `~/.codex`) | Removidos após 14 dias sem uso; execuções posteriores nessa conversa não poderão mais retomar a sessão anterior do Codex |
+| Transcrições órfãs de projeto do Claude Code | `projects/` no diretório de configuração do Claude (`$CLAUDE_CONFIG_DIR` ou `~/.claude`) | Entradas que correspondem estritamente à raiz de workspaces deste daemon cujo diretório de tarefa não existe mais são removidas após 14 dias sem uso (`MULTICA_GC_CLAUDE_SESSION_TTL`; `0` as mantém) |
 | Registros de sessão do Hermes | `hermes-sessions/` no diretório de configuração do Multica (padrão `~/.multica`; `~/.multica/profiles/<name>` para um perfil nomeado) | Removidos após 14 dias sem uso |
 | Memória do Hermes (uma por agente) | `hermes-state/` no mesmo diretório | Removida após 90 dias sem uso |
 | Logins MCP do Cursor (um por agente) | `cursor-mcp-auth/` no mesmo diretório | Mantidos |
@@ -246,6 +250,10 @@ Um runtime local é **privado** por padrão: somente o proprietário do runtime 
 Somente o proprietário pode torná-lo **público**. Administradores do espaço de trabalho podem renomear ou excluir um runtime, mas compartilhá-lo é decisão exclusiva do proprietário. Depois de público, outros membros do espaço de trabalho podem selecionar esse runtime e direcionar as execuções de seus agentes para esse computador; as credenciais de login da ferramenta de código com IA subjacente não são compartilhadas.
 
 Na página de uma máquina, cada linha da sua lista **Runtimes** mostra a visibilidade atual. O proprietário pode alternar entre **Privado**, **Público** e **Membros específicos** diretamente pelo controle de visibilidade na linha ou na página de detalhes do runtime. Para compartilhar com pessoas selecionadas, escolha **Membros específicos…** na lista (ou **Membros** na página de detalhes), selecione um ou mais membros do espaço de trabalho e clique em **Salvar**. Esses membros podem selecionar o runtime e criar agentes nele. Apenas o proprietário pode alterar a lista, e estar nela não permite renomear, excluir nem administrar o runtime.
+
+<Callout type="info">
+**Multica Cloud**: compartilhar com **Membros específicos** exige o plano Business. Sem o Business, as listas existentes continuam funcionando e você pode remover membros ou tornar o runtime **Privado** ou **Público**, mas não pode adicionar membros. Veja [Planos e faturamento](/billing#business-features).
+</Callout>
 
 Na própria página **Runtimes**, abra o menu **⋯** de uma linha de máquina (ou clique com o botão direito na linha) para escolher **Abrir em nova aba** ou ir direto para a página de configurações de qualquer runtime daquela máquina em **Configurações do runtime**, sem precisar abrir a página da máquina antes (runtimes personalizados pendentes que ainda não têm página de configurações são omitidos; uma linha conectada do Qoder Cloud Agents oferece apenas **Abrir em nova aba**).
 

@@ -385,6 +385,19 @@ jobs:
           go build -o bin/server ./cmd/server
           go run ./cmd/migrate up
 
+      # next build otherwise starts cold every run ("No build cache found").
+      # Each run restores the newest entry with this prefix. The entry is
+      # ~350 MB and the repository's cache storage is already at its limit,
+      # so only pushes to main publish one, the same policy as the Go build
+      # cache: a PR reads the latest main entry and recompiles what it changed.
+      - name: Restore Next.js build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/web/.next/cache
+          key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
       # REMOTE_API_URL is a runtime setting; at build time it breaks prerendering.
       - name: Build the web app
         env:
@@ -392,6 +405,13 @@ jobs:
           NEXT_PUBLIC_WS_URL: ""
           REMOTE_API_URL: ""
         run: pnpm --filter @multica/web build
+
+      - name: Save Next.js build cache
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/cache/save@v6
+        with:
+          path: apps/web/.next/cache
+          key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
       - name: Start the API and the web app
         run: |
@@ -471,10 +491,11 @@ jobs:
   # every entry this run did not use, leaving the next run the objects of the
   # tree it is most likely to build.
   #
-  # This job is the only writer of either entry. backend-agent-tests restores
-  # both, but it downloads just pkg/agent's slice of the module graph and
-  # finishes first, so letting it save would repeat the first-writer-wins
-  # problem above: an immutable go.sum key pinned to a partial module cache.
+  # This job is the only writer of either entry. backend-agent-tests,
+  # backend-handler-tests and backend-migrate-tests restore both, but each
+  # downloads and compiles just its own slice of the module, so letting them
+  # save would repeat the first-writer-wins problem above: an immutable go.sum
+  # key pinned to a partial module cache.
   #
   # Every compile below runs in race mode so build, vet and test share one set
   # of objects. A plain `go build` fed nothing to the -race test binaries and
@@ -585,7 +606,9 @@ jobs:
         run: bash scripts/test-go.test.sh
 
       - name: Test
-        # pkg/agent runs on its own runner: backend-agent-tests below.
+        # pkg/agent, internal/handler and cmd/migrate each run on their own
+        # runner: backend-agent-tests, backend-handler-tests and
+        # backend-migrate-tests below.
         run: bash scripts/test-go.sh --race --only regular
 
       # Go's own trim (cmd/go/internal/cache) with this run as the window
@@ -660,6 +683,142 @@ jobs:
       - name: Test agent package
         run: bash scripts/test-go.sh --race --only agent
 
+  # internal/handler is the longest package by far: about 3600 tests that run
+  # serially against one database, ~3 minutes under -race. Inside
+  # backend-tests it could only start once its race build had competed with
+  # every other package's for the runner's four CPUs, and it set that job's
+  # length. Same trade as backend-agent-tests: more runner-minutes, less wall
+  # clock. It needs both service containers, and its own migrated database.
+  # Caches are restore-only; see backend-tests.
+  backend-handler-tests:
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: multica
+          POSTGRES_USER: multica
+          POSTGRES_PASSWORD: multica
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U multica -d multica"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://multica:multica@localhost:5432/multica?sslmode=disable
+      REDIS_TEST_URL: redis://localhost:6379/1
+      GOFLAGS: -count=1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Go
+        id: go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache: false
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
+
+      # Must match backend-tests' key step exactly.
+      - name: Resolve Go build cache key
+        id: gocache
+        run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
+
+      - name: Run migrations
+        run: cd server && go run ./cmd/migrate up
+
+      - name: Test handler package
+        run: bash scripts/test-go.sh --race --only handler
+
+  # cmd/migrate ran after every other package in backend-tests, because its
+  # parallel fixtures hold several pools each and had to stay within the
+  # shared Postgres budget. On its own runner it has a database to itself and
+  # no longer adds its ~35s to that job's tail.
+  backend-migrate-tests:
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: multica
+          POSTGRES_USER: multica
+          POSTGRES_PASSWORD: multica
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U multica -d multica"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://multica:multica@localhost:5432/multica?sslmode=disable
+      GOFLAGS: -count=1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Go
+        id: go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache: false
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
+
+      # Must match backend-tests' key step exactly.
+      - name: Resolve Go build cache key
+        id: gocache
+        run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
+
+      # The same database state the tests saw inside backend-tests.
+      - name: Run migrations
+        run: cd server && go run ./cmd/migrate up
+
+      - name: Test migrate package
+        run: bash scripts/test-go.sh --race --only migrate
+
   # Keep the live vulnerability database from hiding build and test results.
   # The aggregate backend job below still treats both jobs as one merge gate.
   go-vulnerability-scan:
@@ -723,7 +882,7 @@ jobs:
   # Preserve the existing required-check name while allowing tests, generated
   # SQL verification, and the vulnerability scan to run independently.
   backend:
-    needs: [changes, backend-tests, backend-agent-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, macos-runtime, macos-processtree, windows-execenv, script-checks, installer]
+    needs: [changes, backend-tests, backend-agent-tests, backend-handler-tests, backend-migrate-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, macos-runtime, macos-processtree, windows-execenv, script-checks, installer]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -731,7 +890,7 @@ jobs:
       - name: Check backend job results
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          JOB_SCOPES: '{"backend-tests":"backend","backend-agent-tests":"backend","backend-darwin-vet":"backend","sqlc-check":"sqlc","go-vulnerability-scan":"backend","macos-runtime":"full","macos-processtree":"processtree","windows-execenv":"runtime","script-checks":"scripts","installer":"installer"}'
+          JOB_SCOPES: '{"backend-tests":"backend","backend-agent-tests":"backend","backend-handler-tests":"backend","backend-migrate-tests":"backend","backend-darwin-vet":"backend","sqlc-check":"sqlc","go-vulnerability-scan":"backend","macos-runtime":"full","macos-processtree":"processtree","windows-execenv":"runtime","script-checks":"scripts","installer":"installer"}'
         run: node scripts/ci-scope.mjs gate
 
   windows-execenv:

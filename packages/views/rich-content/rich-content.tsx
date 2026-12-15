@@ -735,6 +735,8 @@ export interface RichContentProps {
    * render busts the memo.
    */
   attachments?: Attachment[];
+  /** True while the caller's attachment inventory is still being fetched. */
+  attachmentsLoading?: boolean;
   /** CSS density only — never changes the semantic DOM. */
   density?: RichContentDensity;
   /**
@@ -796,7 +798,7 @@ function PlainTextContent(props: RichContentProps) {
 }
 
 function MarkdownContent(props: RichContentProps) {
-  const { content, attachments, phase = "settled" } = props;
+  const { content, attachments, attachmentsLoading = false, phase = "settled" } = props;
   // Subscribed, not read once. The CDN config is fetched asynchronously after
   // auth, so content that renders first would otherwise keep its legacy CDN
   // links as plain anchors permanently — the preprocess step that turns them
@@ -834,7 +836,7 @@ function MarkdownContent(props: RichContentProps) {
   );
 
   return (
-    <AttachmentDownloadProvider attachments={attachments}>
+    <AttachmentDownloadProvider attachments={attachments} loading={attachmentsLoading}>
       <div ref={wrapperRef} {...contentWrapperProps(props)}>
         {markdown}
         <LinkHoverCard {...hover} />

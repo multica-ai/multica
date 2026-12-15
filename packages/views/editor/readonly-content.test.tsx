@@ -714,6 +714,25 @@ describe("ReadonlyContent file-card routing", () => {
     expect(img?.getAttribute("src")).toBe(fresh);
     expect(img?.getAttribute("alt")).toBe("shot.png");
   });
+
+  it("renders markdown after a list file card and keeps fenced file cards literal", () => {
+    const content = [
+      "- Deliverable:",
+      "  !file[prototype.html](/uploads/prototype.html)",
+      "  - **Screenshots**:",
+      "    ![state-1.png](/uploads/state-1.png)",
+      "",
+      "```md",
+      "!file[example.pdf](/uploads/example.pdf)",
+      "```",
+    ].join("\n");
+    const { container, getByText } = renderWithQuery(<ReadonlyContent content={content} />);
+    const parentItem = container.querySelector("ul > li");
+    expect(parentItem?.contains(getByText("prototype.html"))).toBe(true);
+    expect(parentItem?.querySelector("ul > li strong")?.textContent).toBe("Screenshots");
+    expect(parentItem?.querySelector("img")?.getAttribute("src")).toBe("/uploads/state-1.png");
+    expect(container.querySelector("pre code")?.textContent).toContain("!file[example.pdf](/uploads/example.pdf)");
+  });
 });
 
 describe("ReadonlyContent inline data-URI images", () => {
@@ -909,5 +928,53 @@ describe("ReadonlyContent task prefix issue chip", () => {
     );
     expect(collapsed).toHaveLength(1);
     expect(collapsed[0]?.textContent).toBe("MUL-1");
+  });
+});
+
+describe("checklist alignment styles", () => {
+  it("centers editor task checkboxes inside 1lh and styles both tight and loose readonly task items", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const proseCss = fs.readFileSync(
+      path.resolve(__dirname, "./styles/prose.css"),
+      "utf8",
+    );
+    const transcriptCss = fs.readFileSync(
+      path.resolve(__dirname, "../common/task-transcript/task-transcript.css"),
+      "utf8",
+    );
+
+    // Editor checkbox column uses a 1lh flex box with zero margin instead of a
+    // fixed top margin over an inline line box.
+    expect(proseCss).toMatch(
+      /\.rich-text-editor ul\[data-type="taskList"\] > li > label\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*height:\s*1lh;[^}]*margin:\s*0;/s,
+    );
+
+    // Readonly task lists cover both tight (`li > input`) and loose
+    // (`li > p:first-child > input`) remark-gfm DOM structures.
+    expect(proseCss).toContain(
+      '.rich-text-editor li.task-list-item > p:first-child > input[type="checkbox"]',
+    );
+    expect(proseCss).toContain(
+      ".rich-text-editor li.task-list-item:has(> p:first-child > input:checked)",
+    );
+
+    // Transcript prose resets padding on task lists and scales checkbox size.
+    expect(transcriptCss).toMatch(
+      /\.rich-text-editor\.transcript-prose ul\.contains-task-list\s*\{[^}]*padding-inline:\s*0;/s,
+    );
+  });
+
+  it("renders loose task lists with inputs under p:first-child", () => {
+    const { container } = render(
+      <ReadonlyContent content={"- [ ] Loose unchecked\n\n- [x] Loose checked"} />,
+    );
+
+    const inputs = container.querySelectorAll(
+      '.rich-text-editor li.task-list-item > p:first-child > input[type="checkbox"]',
+    );
+    expect(inputs).toHaveLength(2);
+    expect((inputs[0] as HTMLInputElement).checked).toBe(false);
+    expect((inputs[1] as HTMLInputElement).checked).toBe(true);
   });
 });

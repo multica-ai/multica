@@ -12,7 +12,7 @@ Um app do Slack corresponde a um agente do Multica. Para conectar vários agente
 
 ## Antes de começar
 
-A conexão deve ser concluída por um proprietário ou administrador do espaço de trabalho e termina com duas credenciais coladas no Multica:
+O proprietário do agente ou um proprietário/administrador do espaço de trabalho pode concluir a conexão, que termina com duas credenciais coladas no Multica:
 
 - um Bot User OAuth Token, que começa com `xoxb-`;
 - um App-level Token, que começa com `xapp-`.
@@ -126,7 +126,7 @@ Ambos os tokens são armazenados criptografados no servidor do Multica. Tokens s
 
 ## Primeiro uso
 
-Na primeira vez que um membro enviar uma DM ou mencionar o bot com `@`, ele receberá um link de vínculo de conta. Entre com a conta do Multica correspondente àquele espaço de trabalho, volte ao Slack e envie a mensagem novamente.
+Na primeira vez que um membro enviar uma DM ou mencionar o bot com `@`, ele receberá um link de vínculo de conta. Em canais e grupos, o link é entregue em privado como uma mensagem efêmera visível apenas para o remetente (se o Slack recusar a mensagem efêmera, o bot publica um aviso sem link pedindo para enviar uma DM). Entre com a conta do Multica correspondente àquele espaço de trabalho, volte ao Slack e envie a mensagem novamente.
 
 O link é de uso único e expira após 15 minutos. Se expirar, envie outra mensagem ao bot para receber um novo link. Vários bots no mesmo espaço de trabalho do Multica geralmente conseguem reutilizar um vínculo existente se vierem do mesmo workspace do Slack.
 
@@ -186,7 +186,7 @@ Em um canal ou thread, envie `@Multica /clear [message]` na thread desejada para
 
 ## Gerenciar conexões
 
-Abra **Configurações → Mensageria** para ver os agentes conectados agrupados por plataforma. Selecione um agente para abrir sua seção **Mensageria**. Proprietários e administradores do espaço de trabalho podem desconectar o bot pelo menu de gerenciamento nesse local.
+Abra **Configurações → Mensageria** para ver os agentes conectados agrupados por plataforma. Selecione um agente para abrir sua seção **Mensageria**. O proprietário do agente e os proprietários/administradores do espaço de trabalho podem desconectar o bot pelo menu de gerenciamento nesse local.
 
 Após a desconexão, a conexão Socket Mode é encerrada e o bot deixa de receber novas mensagens. Conversas existentes e registros de auditoria não são excluídos.
 

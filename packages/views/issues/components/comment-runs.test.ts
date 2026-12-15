@@ -15,6 +15,35 @@ function comment(id: string, overrides: Partial<TimelineEntry> = {}): TimelineEn
 }
 
 describe("groupCommentRuns", () => {
+  it("links earlier agent comments to their transcript under the projected thread", () => {
+    const run = task("run", { trigger_comment_id: "input", status: "failed" });
+    const output = { actor_type: "agent", source_task_id: run.id } as const;
+    const view = buildCommentRunView([run], [
+      comment("input"),
+      comment("early", output),
+      comment("nested", { ...output, parent_id: "early" }),
+      comment("deleted", { ...output, deleted_at: "2026-09-07T00:02:00Z" }),
+      comment("notice", { ...output, comment_type: "system" }),
+      comment("member", { source_task_id: run.id }),
+      comment("last", { ...output, created_at: "2026-09-07T01:00:00Z" }),
+    ]);
+    expect([...view.earlierLogs.get("input")!.entries()]).toEqual([["early", { task: run }], ["nested", { task: run }]]);
+    expect(view.runs.get("input")?.map((row) => row.commentId)).toEqual(["last"]);
+    expect(view.standaloneRuns).toHaveLength(0);
+  });
+
+  it("keeps an unchanged thread's earlier-log map when another thread changes", () => {
+    const run = task("run", { trigger_comment_id: "input", status: "completed" });
+    const output = { actor_type: "agent", source_task_id: run.id } as const;
+    const timeline = [comment("input"), comment("early", output), comment("last", { ...output, created_at: "2026-09-07T01:00:00Z" })];
+    const before = buildCommentRunView([run], timeline);
+    const after = buildCommentRunView([run], [...timeline, comment("other")], before.runs, undefined, before.earlierLogs);
+    expect(after.earlierLogs.get("input")).toBe(before.earlierLogs.get("input"));
+    const changed = { ...run, status: "failed" as const };
+    expect(buildCommentRunView([changed], timeline, before.runs, undefined, before.earlierLogs).earlierLogs.get("input"))
+      .not.toBe(before.earlierLogs.get("input"));
+  });
+
   it("moves one run after each accepted supplement and keeps the final answer in that block", () => {
     const root = comment("root");
     const supplement = comment("supplement", {
@@ -365,6 +394,14 @@ describe("run steers", () => {
     ]);
   });
 
+  it("gives an earlier comment's log the same delivered messages as the run's latest comment", () => {
+    const output = { actor_type: "agent", source_task_id: run.id, parent_id: root.id } as const;
+    const view = buildCommentRunView([run], [root, steer("first"), comment("early", output),
+      comment("last", { ...output, created_at: "2026-09-07T01:00:00Z" })]);
+    expect(view.earlierLogs.get(root.id)?.get("early")?.steers).toEqual(view.runs.get(root.id)?.[0]?.steers);
+    expect(view.earlierLogs.get(root.id)?.get("early")?.steers).toHaveLength(1);
+  });
+
   it("keeps a thread's runs when its steers are unchanged and replaces them when one is edited", () => {
     const first = steer("first");
     const previous = groupCommentRuns([run], [root, first]);
@@ -373,6 +410,15 @@ describe("run steers", () => {
     const edited = groupCommentRuns([run], [root, { ...first, content: "edited" }], previous).get(root.id);
     expect(edited).not.toBe(previous.get(root.id));
     expect(edited?.[0]?.steers?.[0]?.content).toBe("edited");
+  });
+
+  it("removes a delivered message when its comment is deleted", () => {
+    const first = steer("first");
+    const previous = groupCommentRuns([run], [root, first]);
+    const deleted = { ...first, deleted_at: "2026-09-07T00:02:00Z" };
+    const next = groupCommentRuns([run], [root, deleted], previous).get(root.id);
+    expect(next).not.toBe(previous.get(root.id));
+    expect(next?.[0]?.steers).toBeUndefined();
   });
 });
 

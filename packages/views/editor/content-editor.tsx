@@ -263,6 +263,8 @@ interface ContentEditorBaseProps {
    * available (NodeView buttons fall back to opening the raw URL).
    */
   attachments?: Attachment[];
+  /** True while the caller's attachment inventory is still being fetched. */
+  attachmentsLoading?: boolean;
   /**
    * Flush a pending debounced `onUpdate` when the editor unmounts instead of
    * dropping it. Default false ON PURPOSE: most composers clear their draft
@@ -453,6 +455,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       showBlockHandles = false,
       quickActionMenu,
       attachments,
+      attachmentsLoading = false,
       flushPendingOnUnmount = false,
       onReady,
       collaboration,
@@ -1163,7 +1166,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     if (!editor) return null;
 
     return (
-      <AttachmentDownloadProvider attachments={providerAttachments}>
+      <AttachmentDownloadProvider attachments={providerAttachments} loading={attachmentsLoading}>
         <div
           ref={wrapperRef}
           className="relative flex min-w-0 flex-1 min-h-full flex-col"

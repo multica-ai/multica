@@ -76,6 +76,8 @@ const makeFolder = (id: string, title: string, parentId: string | null, position
   parentId,
   position,
   workspaceId: "review-ws",
+  visibility: "workspace" as const,
+  ownerId: null,
   createdByType: "member" as const,
   createdById: "reviewer",
   createdAt: "2026-11-18T00:00:00Z",
@@ -90,6 +92,8 @@ const makeDoc = (id: string, title: string, folderId: string | null, position: n
   workspaceId: "review-ws",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace" as const,
+  ownerId: null,
   createdByType: "member" as const,
   createdById: "reviewer",
   updatedByType: "member" as const,
@@ -125,7 +129,13 @@ describe("doc-tree-dnd intent resolution & reorder math", () => {
         overFolderExpanded: false,
         folders: tree.folders,
       }),
-    ).toEqual({ kind: "before", targetKind: "folder", targetId: "parent", parentId: null });
+    ).toEqual({
+      kind: "before",
+      targetKind: "folder",
+      targetId: "parent",
+      parentId: null,
+      targetVisibility: "workspace",
+    });
 
     expect(
       resolveDocDropIntent({
@@ -136,7 +146,7 @@ describe("doc-tree-dnd intent resolution & reorder math", () => {
         overFolderExpanded: false,
         folders: tree.folders,
       }),
-    ).toEqual({ kind: "into", folderId: "parent" });
+    ).toEqual({ kind: "into", folderId: "parent", targetVisibility: "workspace" });
 
     expect(
       resolveDocDropIntent({
@@ -147,7 +157,13 @@ describe("doc-tree-dnd intent resolution & reorder math", () => {
         overFolderExpanded: false,
         folders: tree.folders,
       }),
-    ).toEqual({ kind: "after", targetKind: "folder", targetId: "parent", parentId: null });
+    ).toEqual({
+      kind: "after",
+      targetKind: "folder",
+      targetId: "parent",
+      parentId: null,
+      targetVisibility: "workspace",
+    });
   });
 
   it("refuses dropping a folder into its own descendant or a doc into its current folder", () => {
@@ -279,6 +295,7 @@ describe("DocTree DnD mutations", () => {
       expect(apiMock.reorderDocTree).toHaveBeenCalledWith({
         kind: "folder",
         parentId: null,
+        visibility: "workspace",
         orderedIds: ["other", "parent"],
       }),
     );
@@ -295,6 +312,7 @@ describe("DocTree DnD mutations", () => {
       expect(apiMock.reorderDocTree).toHaveBeenCalledWith({
         kind: "doc",
         parentId: null,
+        visibility: "workspace",
         orderedIds: ["runbook", "root1", "root2"],
       }),
     );

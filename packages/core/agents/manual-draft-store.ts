@@ -51,14 +51,14 @@ export function manualDraftOwner(duplicateId: string | null): string {
  * *other* field is also set. The first version of this listed six fields and
  * dropped a model-only or access-only edit on the floor.
  *
- * The runtime is the one thing that must not count, and it is already outside
- * this comparison: the form seeds it on every visit, so counting it would store
- * a draft for a form nobody touched and grow a dead slot for every agent ever
- * opened for duplication. It lives on the entry, not in the draft, for exactly
- * that reason.
+ * The form seeds the runtime and avatar suggestion automatically. Neither
+ * should create a draft for a form nobody touched.
  */
 export function manualDraftEntryHasContent(entry: ManualDraftEntry): boolean {
-  return !storedAgentDraftsEqual(entry.draft, EMPTY_MANUAL_DRAFT_ENTRY.draft);
+  return !storedAgentDraftsEqual(
+    { ...entry.draft, default_avatar_url: undefined },
+    EMPTY_MANUAL_DRAFT_ENTRY.draft,
+  );
 }
 
 /**

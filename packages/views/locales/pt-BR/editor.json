@@ -114,6 +114,8 @@
   },
   "mention": {
     "group_users": "Membros",
+    "group_agents": "Agentes",
+    "group_recent_mentions": "Recentes",
     "group_issues": "Tarefas",
     "group_projects": "Projetos",
     "group_docs": "Documentos",

@@ -21,6 +21,8 @@ const (
 
 // CLIConfig holds persistent CLI settings.
 type CLIConfig struct {
+	unknownFields map[string]json.RawMessage
+
 	ServerURL   string `json:"server_url,omitempty"`
 	AppURL      string `json:"app_url,omitempty"`
 	WorkspaceID string `json:"workspace_id,omitempty"`
@@ -159,6 +161,14 @@ type CLIConfig struct {
 	// field, default (enabled).
 	DisableAutoReload bool `json:"disable_auto_reload,omitempty"`
 
+	// DisableTLSMLKEM, when true, leaves the post-quantum (ML-KEM) key share
+	// out of TLS handshakes, for networks that drop the larger ClientHello
+	// (GH #11239). Every command applies it at startup as GODEBUG=tlsmlkem=0
+	// (see httptransport.DisableMLKEM), so a daemon started at login honors it
+	// without an environment variable. Resolution precedence: a GODEBUG that
+	// already sets tlsmlkem, this field, Go's default (key share on).
+	DisableTLSMLKEM bool `json:"disable_tls_mlkem,omitempty"`
+
 	// Backends contains per-backend overrides for users who want to point
 	// the daemon at non-default tool installations (e.g. an OpenClaw bundled
 	// inside another desktop app, or multiple isolated profiles on the same
@@ -183,10 +193,10 @@ type CLIConfig struct {
 // BackendOverrides holds per-backend configuration overrides. Each field is
 // optional; nil means "no override for this backend". Keep new fields additive
 // and tagged with `json:",omitempty"` so empty values do not change the saved
-// config shape. Unknown-key preservation is a separate forward-compat concern:
-// Go's encoding/json drops fields that are not represented in this struct on
-// load/save round-trip (see TestCLIConfig_UnknownFieldsArePreserved).
+// config shape. Unknown fields survive a load/save round trip.
 type BackendOverrides struct {
+	unknownFields map[string]json.RawMessage
+
 	OpenClaw *OpenClawOverride `json:"openclaw,omitempty"`
 }
 
@@ -220,6 +230,8 @@ type BackendOverrides struct {
 // for GUI-launched daemons. With this field, those workarounds become
 // unnecessary.
 type OpenClawOverride struct {
+	unknownFields map[string]json.RawMessage
+
 	BinaryPath string `json:"binary_path,omitempty"`
 	StateDir   string `json:"state_dir,omitempty"`
 	// CLITimeout raises (or lowers) the per-invocation deadline the daemon

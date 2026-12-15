@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useState, type ReactNode } from "react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import {
   CornerDownRight,
   Ellipsis,
@@ -21,7 +21,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
@@ -39,6 +39,44 @@ interface ChatQueueProps {
   onEdit: (taskId: string) => Promise<void> | void;
   onRemove: (taskId: string) => Promise<void> | void;
   onClear: () => Promise<void> | void;
+}
+
+function ChatQueueRow({
+  prefersReducedMotion,
+  children,
+}: {
+  prefersReducedMotion: boolean;
+  children: ReactNode;
+}) {
+  const isPresent = useIsPresent();
+  return (
+    <motion.div
+      data-slot="chat-queue-row"
+      inert={!isPresent}
+      initial={prefersReducedMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
+      animate={{
+        opacity: 1,
+        height: "auto",
+        transition: { duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+        transitionEnd: { overflow: "visible" },
+      }}
+      exit={
+        prefersReducedMotion
+          ? { opacity: 0, transition: { duration: 0 } }
+          : {
+              opacity: 0,
+              height: 0,
+              overflow: "hidden",
+              transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+            }
+      }
+      className="flex min-w-0 items-center"
+    >
+      <div className="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-caption">
+        {children}
+      </div>
+    </motion.div>
+  );
 }
 
 export function ChatQueue({
@@ -129,17 +167,9 @@ export function ChatQueue({
                     const removeKey = `remove:${task.task_id}`;
                     const clearKey = `clear:${task.task_id}`;
                     return (
-                      <motion.div
+                      <ChatQueueRow
                         key={task.task_id}
-                        data-slot="chat-queue-row"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        transition={{
-                          duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.fast,
-                          ease: UI_EASE_OUT,
-                        }}
-                        className="flex min-h-7 min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-caption"
+                        prefersReducedMotion={prefersReducedMotion}
                       >
                         <ListEnd
                           data-slot="chat-queue-item-icon"
@@ -228,7 +258,7 @@ export function ChatQueue({
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>
-                      </motion.div>
+                      </ChatQueueRow>
                     );
                   })}
                 </AnimatePresence>

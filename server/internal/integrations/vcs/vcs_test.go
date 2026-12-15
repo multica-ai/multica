@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -356,6 +357,31 @@ func TestForgejoStatusTimestamp(t *testing.T) {
 	}
 }
 
+// Gitea/Forgejo report "skipped" for an Actions job skipped by its `if:`.
+// It must count as a pass, like GitHub's skipped check runs and GitLab's
+// skipped pipelines; as pending it holds checks_finished open forever.
+func TestForgejoStatusStateNormalization(t *testing.T) {
+	p, _ := For("forgejo")
+	cases := map[string]string{
+		"success": "passed",
+		"warning": "passed",
+		"skipped": "passed",
+		"failure": "failed",
+		"error":   "failed",
+		"pending": "pending",
+		"":        "pending",
+	}
+	for in, want := range cases {
+		st, err := p.ParseCIStatus([]byte(`{"sha":"abc","context":"ci","state":"` + in + `"}`))
+		if err != nil {
+			t.Fatalf("ParseCIStatus(%q): %v", in, err)
+		}
+		if st.State != want {
+			t.Errorf("state %q -> %q, want %q", in, st.State, want)
+		}
+	}
+}
+
 func TestGitlabRepositoryReadable(t *testing.T) {
 	cases := []struct {
 		status int
@@ -416,6 +442,29 @@ func TestGitlabPullRequestStats(t *testing.T) {
 	got, err := (gitlabProvider{}).PullRequestStats(context.Background(), srv.URL, "group/sub", "repo", 7, "tok")
 	if err != nil || got != (PullRequestStats{Additions: 26, Deletions: 2, ChangedFiles: 3}) {
 		t.Fatalf("got=%+v err=%v", got, err)
+	}
+}
+
+// A stalled stats lookup gives up at its own cap, well before the shared HTTP
+// client's timeout, even when the caller has no deadline.
+func TestGitlabPullRequestStatsTimesOut(t *testing.T) {
+	previous := gitlabStatsTimeout
+	gitlabStatsTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { gitlabStatsTimeout = previous })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read the body first: the server only notices the client giving up
+		// once the request body is consumed.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	started := time.Now()
+	_, err := (gitlabProvider{}).PullRequestStats(context.Background(), srv.URL, "group", "repo", 7, "tok")
+	if err == nil {
+		t.Fatal("stalled lookup returned no error")
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("stalled lookup ignored its cap: %s", elapsed)
 	}
 }
 

@@ -2,6 +2,8 @@ package daemon
 
 import "strings"
 
+const supersededGCTaskBatchSize = 100
+
 type issueGCRequestBatch struct {
 	issueIDs []string
 	taskIDs  []string
@@ -9,7 +11,11 @@ type issueGCRequestBatch struct {
 
 // Issue-only callers retain the existing deduplication. Superseded checks also
 // bound task IDs per request, even when one issue has thousands of old runs.
-func issueGCRequestBatches(candidates []issueGCCandidate, includeTasks bool) []issueGCRequestBatch {
+func issueGCRequestBatches(candidates []gcCandidate, includeTasks bool) []issueGCRequestBatch {
+	limit := issueGCBatchSize
+	if includeTasks {
+		limit = supersededGCTaskBatchSize
+	}
 	var batches []issueGCRequestBatch
 	var batch issueGCRequestBatch
 	seen := make(map[string]bool)
@@ -38,7 +44,7 @@ func issueGCRequestBatches(candidates []issueGCCandidate, includeTasks bool) []i
 		} else {
 			count = len(batch.issueIDs)
 		}
-		if count == issueGCBatchSize {
+		if count == limit {
 			flush()
 			count = 0
 		}

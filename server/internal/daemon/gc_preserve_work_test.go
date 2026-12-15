@@ -199,7 +199,7 @@ func TestRunGCSupersededTasksAcrossBatchBoundary(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			t.Error(err)
 		}
-		if len(input.IssueIDs) != 1 || len(input.TaskIDs) == 0 || len(input.TaskIDs) > issueGCBatchSize {
+		if len(input.IssueIDs) != 1 || len(input.TaskIDs) == 0 || len(input.TaskIDs) > 100 {
 			t.Errorf("unbounded or incorrect GC batch: %+v", input)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -208,7 +208,7 @@ func TestRunGCSupersededTasksAcrossBatchBoundary(t *testing.T) {
 	d.cfg.GCSupersededTaskTTL = time.Hour
 	d.cfg.GCArtifactTTL = 0
 	var first, last string
-	for i := 0; i <= issueGCBatchSize; i++ {
+	for i := 0; i <= 100; i++ {
 		taskID := fmt.Sprintf("task%04d", i)
 		dir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", taskID, &execenv.GCMeta{Kind: execenv.GCKindIssue, IssueID: "issue1", TaskID: taskID, WorkspaceID: "ws1", CompletedAt: time.Now().Add(-48 * time.Hour)})
 		if i == 0 {

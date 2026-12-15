@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 )
 
 // Local worktree mode gives every task on a local_directory resource its own
@@ -526,6 +528,25 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// over the worktree before Finalize, so the sidecars are simply gone by the
 	// time the daemon commits. ProtectRuntimeConfig separately hides tracked
 	// instruction files from commits the agent makes while the brief is present.
+
+	// Materialize configured gitignored dependencies/caches (`.multica/worktree.toml`
+	// or `.worktreeinclude`) from the user's gitRoot using CoW or controlled
+	// shared links. Runs after the baseline commit so only gitignored paths are
+	// populated and git status stays clean.
+	if matRes, matErr := worktreemat.Materialize(context.Background(), worktreemat.MaterializeOptions{
+		WorktreeDir:     worktreePath,
+		CowSourceDir:    gitRoot,
+		SharedSourceDir: gitRoot,
+		Logger:          logger,
+	}); matErr == nil && logger != nil && (len(matRes.Cloned) > 0 || len(matRes.Copied) > 0 || len(matRes.Linked) > 0 || len(matRes.BudgetExceeded) > 0) {
+		logger.Info("execenv: materialized worktree paths",
+			"path", worktreePath,
+			"cloned", len(matRes.Cloned),
+			"copied", len(matRes.Copied),
+			"linked", len(matRes.Linked),
+			"budget_exceeded", len(matRes.BudgetExceeded),
+		)
+	}
 
 	if logger != nil {
 		logger.Info("execenv: local worktree ready",
@@ -1102,6 +1123,11 @@ func removeLocalWorktreeDir(gitRoot, worktreePath string, logger *slog.Logger) e
 const worktreeRemoveMaxAttempts = 5
 
 func removeLocalWorktreeDirOnce(gitRoot, worktreePath string, logger *slog.Logger) error {
+	// Safely unlink any materialized shared symlinks/junctions before git
+	// worktree remove or os.RemoveAll so link targets in gitRoot are never touched.
+	if _, unlinkErr := worktreemat.UnlinkMaterializedLinks(worktreePath); unlinkErr != nil && logger != nil {
+		logger.Warn("execenv: unlink materialized worktree links failed", "path", worktreePath, "error", unlinkErr)
+	}
 	out, gitErr := runGit(gitRoot, "worktree", "remove", "--force", worktreePath)
 	if gitErr == nil {
 		// Git for Windows can unregister a worktree and exit successfully

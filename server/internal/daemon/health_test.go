@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -535,7 +536,7 @@ func TestRepoCheckoutRejectsMissingTaskCredential(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("unauthorized checkout reached repo cache: %+v", got)
 	}
 	for _, want := range []string{
@@ -587,7 +588,7 @@ func TestRepoCheckoutRejectsUnknownTaskCredential(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("unauthorized checkout reached repo cache: %+v", got)
 	}
 	if !strings.Contains(rec.Body.String(), "not bound to a task running in this daemon") {
@@ -673,7 +674,7 @@ func TestRepoCheckoutRejectsAnotherTaskWorkdir(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("cross-task workdir checkout reached repo cache: %+v", got)
 	}
 	// #8946: a bare "not owned" with nothing in daemon.log hid that the real
@@ -708,7 +709,7 @@ func TestRepoCheckoutRejectsUnresolvableWorkdirWithTheReason(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("unresolvable workdir checkout reached repo cache: %+v", got)
 	}
 	if !strings.Contains(rec.Body.String(), "resolve requested workdir") {
@@ -995,7 +996,7 @@ func TestRepoCheckoutRejectsUnknownMode(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("invalid checkout mode reached repo cache: %+v", got)
 	}
 }
@@ -1250,4 +1251,100 @@ func TestHealthHandlerReportsProfileIdentity(t *testing.T) {
 			t.Errorf("launched_by should be omitted for a standalone daemon, got %v", raw["launched_by"])
 		}
 	})
+}
+
+func TestHealthHandlerTaskSummaries(t *testing.T) {
+	t.Parallel()
+
+	d := &Daemon{
+		cfg:        Config{DaemonID: "d-1", DeviceName: "MacBook"},
+		workspaces: map[string]*workspaceState{},
+		logger:     slog.Default(),
+	}
+	d.ready.Store(true)
+
+	// Issue task with identifier + title.
+	d.beginActiveTaskSummary(Task{
+		ID:              "task-issue",
+		IssueID:         "issue-1",
+		IssueIdentifier: "MUL-10894",
+		ThreadName:      "Optimize   menu bar   app",
+		WorkspaceSlug:   "multica-ai",
+		Agent:           &AgentData{Name: "Lambda"},
+	}, "claude")
+
+	// Untitled chat task where ThreadName fell back to ChatMessage: raw message
+	// text must NOT leak on /health.
+	d.beginActiveTaskSummary(Task{
+		ID:            "task-chat-untitled",
+		ChatSessionID: "chat-1",
+		ThreadName:    "secret prompt body",
+		ChatMessage:   "secret prompt body",
+		WorkspaceSlug: "multica-ai",
+		Agent:         &AgentData{Name: "Xeon"},
+	}, "codex")
+
+	// Quick-create task: raw prompt must NOT leak on /health.
+	d.beginActiveTaskSummary(Task{
+		ID:                "task-qc",
+		QuickCreatePrompt: "private quick create prompt",
+		WorkspaceSlug:     "multica-ai",
+		Agent:             &AgentData{Name: "Emacs"},
+	}, "claude")
+
+	d.setActiveTaskPhase("task-issue", healthTaskPhaseWaitingDir)
+
+	rec := httptest.NewRecorder()
+	d.healthHandler(time.Now()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var resp HealthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.ActiveTasks) != 3 {
+		t.Fatalf("active_tasks len = %d, want 3", len(resp.ActiveTasks))
+	}
+	byID := map[string]HealthTaskSummary{}
+	for _, item := range resp.ActiveTasks {
+		byID[item.TaskID] = item
+	}
+	issueTask := byID["task-issue"]
+	if issueTask.Kind != "issue" || issueTask.IssueIdentifier != "MUL-10894" || issueTask.Title != "Optimize menu bar app" || issueTask.Phase != healthTaskPhaseWaitingDir || issueTask.Provider != "claude" {
+		t.Errorf("unexpected issue summary: %+v", issueTask)
+	}
+	if got := byID["task-chat-untitled"].Title; got != "" {
+		t.Errorf("untitled chat task leaked raw message as title: %q", got)
+	}
+	if got := byID["task-qc"].Title; got != "" {
+		t.Errorf("quick_create task leaked raw prompt as title: %q", got)
+	}
+
+	// Finish more than maxRecentHealthTasks to verify ring cap & newest-first order.
+	d.finishActiveTaskSummary("task-issue", "completed")
+	d.finishActiveTaskSummary("task-chat-untitled", "failed")
+	d.finishActiveTaskSummary("task-qc", "") // rejected claim should not enter recent list
+
+	for i := 0; i < maxRecentHealthTasks+2; i++ {
+		id := fmt.Sprintf("task-extra-%d", i)
+		d.beginActiveTaskSummary(Task{
+			ID:         id,
+			IssueID:    "i",
+			ThreadName: id,
+			Agent:      &AgentData{Name: "Lambda"},
+		}, "claude")
+		d.finishActiveTaskSummary(id, "completed")
+	}
+
+	active, recent := d.snapshotTaskSummaries()
+	if len(active) != 0 {
+		t.Errorf("expected 0 active after finish, got %d", len(active))
+	}
+	if len(recent) != maxRecentHealthTasks {
+		t.Fatalf("expected %d recent tasks, got %d", maxRecentHealthTasks, len(recent))
+	}
+	if recent[0].TaskID != fmt.Sprintf("task-extra-%d", maxRecentHealthTasks+1) {
+		t.Errorf("newest recent task = %q, want %q", recent[0].TaskID, fmt.Sprintf("task-extra-%d", maxRecentHealthTasks+1))
+	}
 }

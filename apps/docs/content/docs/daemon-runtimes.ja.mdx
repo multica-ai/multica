@@ -36,7 +36,9 @@ Multica Desktop はデーモンを自動的に起動するため、追加のコ�
 </Tab>
 <Tab value="CLI">
 
-Web、リモートのコンピュータ、ヘッドレス環境では、先に [Multica CLI をインストール](/cli)してから実行します。
+[CLI をインストール](/cli)したら、Multica Cloud には `multica setup`、セルフホスト環境には `multica setup self-host` で接続します。どちらもログイン後にデーモンを起動します。ブラウザがない場合は `--remote` を付けます。
+
+ログイン済みでデーモンが停止している場合は、次のコマンドで起動します。
 
 ```bash
 multica daemon start
@@ -141,18 +143,17 @@ Claude Code と Codex のランタイムのページには**利用上限**も表
 
 1. エージェントの **MCP** タブで Multica が管理しているサーバー、またはワークスペースの MCP ライブラリから割り当てたサーバー
 2. ツールのユーザーレベルの設定ファイル
-3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json` の `enabledPlugins` から決まり、各プラグインの `.mcp.json` とマニフェストで宣言された MCP ファイルを読みます。
+3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json`（または `$CLAUDE_CONFIG_DIR/settings.json`）の `enabledPlugins` から決まり、各プラグイン内では Claude Code と同じ順序で読みます。まずプラグインの `.mcp.json`、次にマニフェストの `mcpServers` が宣言するソース（MCP ファイルまたはインラインのサーバー定義）を順に読み、同じ名前は後の定義が前の定義を丸ごと置き換えます。`${CLAUDE_PLUGIN_ROOT}` はプラグインのインストール先に置き換えられ、その他の相対パスはそのまま残ります。
 
 | ツール | 読み込むユーザーレベルの設定 |
 |---|---|
-| Claude Code | `~/.claude.json` の `mcpServers` と、有効なプラグインの MCP サーバー |
+| Claude Code | `~/.claude.json`（デーモンの環境またはエージェントの `custom_env` で `CLAUDE_CONFIG_DIR` が設定されている場合は `$CLAUDE_CONFIG_DIR/.claude.json`。相対パスの `CLAUDE_CONFIG_DIR` は読み込みません）の `mcpServers` と、有効なプラグインの MCP サーバー |
 | Codex | `$CODEX_HOME/config.toml`（既定は `~/.codex/config.toml`）の `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json` の `mcpServers` |
-| OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json` と、同じディレクトリの `opencode.jsonc` の `mcp`（既定は `~/.config/opencode/`）。JSONC ファイルが優先されます。 |
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`、または `$OPENCLAW_STATE_DIR/openclaw.json`（既定は `~/.openclaw/openclaw.json`）の `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` または `codearts_cli.jsonc` の `mcp` |
 
-CodeBuddy、Kimi CLI、Pi は起動時に自分でユーザーレベルの設定を読み込み、Multica が渡す設定と組み合わせます。デーモンが先に統合すると同じサーバーが 2 回起動するため、これらのツールでは統合しません。CodeBuddy は名前が重なった場合 Multica が渡した方を使います。表にないほかのツールは、エージェントの設定だけを受け取ります。
+CodeBuddy、Kimi CLI、OpenCode、Pi は起動時に自分でユーザーレベルの設定を読み込み、Multica が渡す設定と組み合わせます。デーモンが先に統合すると同じサーバーが 2 回起動するため、これらのツールでは統合しません。CodeBuddy は名前が重なった場合 Multica が渡した方を使います。表にないほかのツールは、エージェントの設定だけを受け取ります。
 
 統合はランタイムのコンピューター上で行われ、ローカルのサーバーのコマンド、URL、ヘッダー、環境変数はアップロードされません。エージェントの **MCP** タブの「ランタイムから継承」には、サーバー名、トランスポート、取得元、有効かどうかだけが表示されます。エージェント側の同名サーバーに上書きされたものには「Multica で上書き」と表示されます。ローカルの設定ファイルを解析できない場合、デーモンは警告をログに残し、その実行はエージェントの設定だけを使います。
 
@@ -219,11 +220,14 @@ Multica が管理する作業ディレクトリを使う未アーカイブのチ
 
 キャッシュが削除されるのは、どのワークスペースやプロジェクトからもリポジトリが参照されず、worktree が残っておらず、30 日間どの実行もそこからチェックアウトしていない、という 3 つがそろったときだけです。必要になれば再びクローンされます。新規キャッシュは既定で `--filter=blob:none` の部分クローンを使い（`MULTICA_REPO_PARTIAL_CLONE`、非対応リモートでは自動的にフルクローンへフォールバック）、フェッチ時は `git fetch --prune origin` で削除済みリモートブランチを整理します。古いエージェントブランチを消したあと、デーモンはそのリポジトリにアクティブな worktree やローカル環境がないときにリポジトリ単位で `git reflog expire --expire=7.days --all` と `git gc --prune=7.days`（`MULTICA_GC_REPO_PRUNE_AGE` で変更可能）を実行し、フォアグラウンド操作が来ると自動で中断します。
 
+リポジトリに `.multica/worktree.toml`（`cow`、`shared`、任意の `copy_budget`）または `.worktreeinclude` を置くと、`.gitignore` 対象の依存ディレクトリを新しい worktree で再利用でき、毎回の再インストールを避けられます。`cow` はコピーオンライト（macOS APFS の `clonefile`、Linux Btrfs/XFS の `FICLONE`）で複製し、非対応時は上限付きコピー（既定 `2 GiB` / `50,000` 項目）へフォールバックします。`shared` はシンボリックリンク（Windows ではディレクトリジャンクション）で共有し、worktree 削除前に安全にリンク解除されます。対象はリポジトリ相対かつ `.gitignore` 済みの未追跡パスに限られます。
+
 ### セッション、メモリ、一時ディレクトリ
 
 | データ | 場所 | 保持 |
 |---|---|---|
-| Codex のセッション記録（エージェントとタスクごとに 1 つ） | Codex のホーム（既定は `~/.codex`）の `multica-sessions/` | 14 日間使われないと削除。以後、そのタスクの実行は以前の Codex セッションを再開できません |
+| Codex のセッション記録（エージェントのスレッド・割り当てレーン・チャット・ドキュメントごとに 1 つ） | Codex のホーム（既定は `~/.codex`）の `multica-sessions/` | 14 日間使われないと削除。以後、その会話の実行は以前の Codex セッションを再開できません |
+| Claude Code の孤立プロジェクト記録 | Claude 設定ディレクトリ（`$CLAUDE_CONFIG_DIR` または `~/.claude`）の `projects/` | このデーモンのワークスペースルート配下に厳密一致し、対応するタスクディレクトリが既に存在しない記録を 14 日間未使用で削除（`MULTICA_GC_CLAUDE_SESSION_TTL`、`0` で保持） |
 | Hermes のセッション記録 | Multica の設定ディレクトリ（既定は `~/.multica`、名前付きプロファイルは `~/.multica/profiles/<name>`）の `hermes-sessions/` | 14 日間使われないと削除 |
 | Hermes のメモリ（エージェントごとに 1 つ） | 同じディレクトリの `hermes-state/` | 90 日間使われないと削除 |
 | Cursor の MCP ログイン（エージェントごとに 1 つ） | 同じディレクトリの `cursor-mcp-auth/` | 保持 |
@@ -246,6 +250,10 @@ Codex のネイティブサブエージェントも既定でオフです。Multi
 ランタイムを**公開**に変更できるのは所有者だけです。ワークスペースの管理者はランタイムの名前変更や削除はできますが、共有するかどうかは所有者が決めます。公開すると、ワークスペースの他のメンバーもこのランタイムを選び、エージェントの実行をこのコンピュータにルーティングできるようになります。基盤の AI コーディングツールのログイン認証情報は共有されません。
 
 マシンページの**ランタイム**一覧では、各行に現在の公開範囲が表示されます。所有者は行の公開範囲メニューから直接、またはランタイムの詳細ページから**非公開**・**公開**・**指定メンバー**を切り替えられます。一部のメンバーにだけ共有するには、一覧で**指定メンバー…**（詳細ページでは**メンバー**）を選び、ワークスペースのメンバーを 1 人以上選んで**保存**します。選ばれたメンバーはこのランタイムを選択し、その上でエージェントを作成できます。リストを変更できるのは所有者だけで、リストに入っていても名前変更・削除・管理の権限は得られません。
+
+<Callout type="info">
+**Multica Cloud**：**指定メンバー**との共有には Business プランが必要です。Business でない場合、既存のリストは引き続き動作し、メンバーを外したりランタイムを**非公開**または**公開**にしたりできますが、メンバーの追加はできません。[プランと請求](/billing#business-features)を参照してください。
+</Callout>
 
 トップの**ランタイム**ページからも、マシン行の **⋯** メニュー（または行の右クリック）を開いて**新しいタブで開く**を選ぶか、**ランタイム設定**グループから各ランタイムの設定ページへ直接移動できます（まだ設定ページがない登録待ちのカスタムランタイムは表示されません。接続済みの Qoder Cloud Agents 行には**新しいタブで開く**のみが表示されます）。
 

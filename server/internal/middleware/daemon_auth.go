@@ -225,12 +225,22 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 			if strings.HasPrefix(tokenString, "mul_") {
 				hash := auth.HashToken(tokenString)
 
-				if userID, ok := patCache.Get(r.Context(), hash); ok {
-					if rejectDeniedUser(w, r, userID, "", DaemonAuthPathPAT) {
+				if entry, ok := patCache.GetEntry(r.Context(), hash); ok {
+					if rejectDeniedUser(w, r, entry.UserID, "", DaemonAuthPathPAT) {
 						return
 					}
-					r.Header.Set("X-User-ID", userID)
+					if !auth.PATAllowsREST(entry.Scopes) {
+						writeError(w, http.StatusForbidden, "token scope does not allow daemon access")
+						return
+					}
+					r.Header.Set("X-User-ID", entry.UserID)
 					ctx := context.WithValue(r.Context(), ctxKeyDaemonAuthPath, DaemonAuthPathPAT)
+					ctx = WithPersonalAccessToken(ctx, PATAuth{
+						UserID:      entry.UserID,
+						TokenPrefix: entry.TokenPrefix,
+						Scopes:      entry.Scopes,
+						WorkspaceID: entry.WorkspaceID,
+					})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -254,19 +264,39 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				if rejectDeniedUser(w, r, userID, "", DaemonAuthPathPAT) {
 					return
 				}
-				r.Header.Set("X-User-ID", userID)
-
+				wsID := ""
+				if pat.WorkspaceID.Valid {
+					wsID = uuidToString(pat.WorkspaceID)
+				}
+				entry := auth.CachedPAT{
+					UserID:      userID,
+					TokenPrefix: pat.TokenPrefix,
+					Scopes:      pat.Scopes,
+					WorkspaceID: wsID,
+				}
 				var expiresAt time.Time
 				if pat.ExpiresAt.Valid {
 					expiresAt = pat.ExpiresAt.Time
 				}
-				patCache.Set(r.Context(), hash, userID, auth.TTLForExpiry(time.Now(), expiresAt))
+				patCache.SetEntry(r.Context(), hash, entry, auth.TTLForExpiry(time.Now(), expiresAt))
+
+				if !auth.PATAllowsREST(pat.Scopes) {
+					writeError(w, http.StatusForbidden, "token scope does not allow daemon access")
+					return
+				}
+				r.Header.Set("X-User-ID", userID)
 
 				// Cache miss = first request in this TTL window. Refresh
 				// last_used_at; subsequent hits skip the write entirely.
 				go queries.UpdatePersonalAccessTokenLastUsed(context.Background(), pat.ID)
 
 				ctx := context.WithValue(r.Context(), ctxKeyDaemonAuthPath, DaemonAuthPathPAT)
+				ctx = WithPersonalAccessToken(ctx, PATAuth{
+					UserID:      userID,
+					TokenPrefix: pat.TokenPrefix,
+					Scopes:      pat.Scopes,
+					WorkspaceID: wsID,
+				})
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
