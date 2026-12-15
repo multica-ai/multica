@@ -10,6 +10,10 @@ import (
 
 const daemonShutdownLockWait = 40 * time.Second
 
+// daemonProfileLockWait is how long a starting daemon waits for the profile
+// lock before giving up. Tests shorten it.
+var daemonProfileLockWait = 5 * time.Second
+
 // A fallback port no longer acts as the profile's single-instance guard.
 // Keep this OS lock for the daemon's entire lifetime. A successor spawned by
 // self-update may wait briefly for its predecessor to release it.
@@ -22,7 +26,7 @@ func acquireDaemonProfileLock(profile string, handoff bool) (*os.File, error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, "daemon.lock")
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(daemonProfileLockWait)
 	if handoff {
 		deadline = deadline.Add(30 * time.Second)
 	}
