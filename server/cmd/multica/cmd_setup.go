@@ -29,9 +29,8 @@ If a configuration already exists, you will be prompted before overwriting.
 
 Use 'multica setup self-host' to connect to a self-hosted server instead.
 
-Over SSH, use --remote or follow the printed localhost tunnel hint. Use
---callback-host <host-or-ip> only if the browser can reach this CLI directly on
-the private network.
+Over SSH, use --remote or follow the printed localhost tunnel hint. Use a
+private IP with --callback-host only if the browser can reach this CLI directly.
 
 Use --profile to create an isolated configuration for a separate environment:
   multica setup self-host --profile staging --server-url https://api-staging.co`,
@@ -43,9 +42,8 @@ var setupCloudCmd = &cobra.Command{
 	Short: "Configure the CLI for Multica Cloud (multica.ai)",
 	Long: `Explicitly configures the CLI to connect to Multica Cloud (multica.ai).
 
-Over SSH, use --remote or follow the printed localhost tunnel hint. Use
---callback-host <host-or-ip> only if the browser can reach this CLI directly on
-the private network.
+Over SSH, use --remote or follow the printed localhost tunnel hint. Use a
+private IP with --callback-host only if the browser can reach this CLI directly.
 
 This is equivalent to running 'multica setup' without a subcommand.`,
 	RunE: runSetupCloud,
