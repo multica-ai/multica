@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -1959,6 +1960,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only an agent run can ask a question")
 		return
 	}
+	if !h.screenContent(w, r, contentscreen.KindComment, uuidToString(issue.WorkspaceID), authorType, authorID, &req.Content) {
+		return
+	}
 	if h.refuseGuestMention(w, r, uuidToString(issue.WorkspaceID), userID, authorType, req.Content) {
 		return
 	}
@@ -3875,6 +3879,11 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	// A comment stored before the limit existed can still be cut down.
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(req.Content, existing.Content)) {
+		return
+	}
+	// The base is screened with the content: it is compared with the stored
+	// text, which was screened when it was written.
+	if !h.screenContent(w, r, contentscreen.KindComment, workspaceID, actorType, actorID, &req.Content, req.ContentBase) {
 		return
 	}
 	// The same mention rule as CreateComment: an edit must not add what a

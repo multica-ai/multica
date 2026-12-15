@@ -258,6 +258,24 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 
 配置步驟見 [GitHub 整合](/github-integration#自託管配置)、[飛書 Bot](/lark-bot-integration#自託管配置)、[Slack Bot](/slack-bot-integration#自託管配置)和 [Telegram Bot](/telegram-bot-integration#自託管配置)。
 
+## 內容篩查 [#content-screening]
+
+內容篩查會在服務端儲存之前，替換 issue 描述和聊天訊息中的憑證，讓資料庫永遠不會保存有人貼上的權杖或密碼。它使用與敏感資訊掃描相同的偵測器和佔位符（例如 `[REDACTED GITHUB TOKEN]`）。預設關閉。
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_CONTENT_SCREEN_ENABLED` | `false` | 開啟內建篩查，替換敏感資訊掃描能辨識的憑證。替換後的文字不會比原文更長 |
+| `MULTICA_CONTENT_SCREEN_URL` | 空 | 外部篩查服務，在內建篩查之後呼叫；設定後也會開啟篩查 |
+| `MULTICA_CONTENT_SCREEN_TOKEN` | 空 | 作為 bearer 權杖傳送給外部篩查服務 |
+| `MULTICA_CONTENT_SCREEN_TIMEOUT` | `5s` | 每次寫入等待外部篩查的最長時間 |
+| `MULTICA_CONTENT_SCREEN_FAIL_OPEN` | `false` | 外部篩查失敗時儲存內建篩查的結果，而不是拒絕寫入 |
+
+外部篩查服務接收 `POST` 請求，內容為 `{"texts": [...], "kind": ..., "workspace_id": ..., "author_type": ..., "author_id": ...}`，其中 `kind` 為 `issue_description`、`comment` 或 `chat_message`；它需回傳 `200` 和 `{"texts": [...]}`，每筆請求文字對應一筆結果，順序一致。可選的 `"redactions"` 計數會寫入服務端日誌。外部篩查出錯、逾時或回傳其他內容時，這次寫入會以 `503`、錯誤碼 `content_screen_unavailable` 被拒絕，不會儲存任何內容。設定無法解析時同樣會拒絕這些寫入，並在啟動日誌中說明原因。
+
+留言由敏感資訊掃描（設定 → 安全）處理，是提醒還是遮蔽由工作區設定決定，因此內建篩查不會修改留言。設定了外部篩查服務時，它仍會在敏感資訊掃描之前收到留言，`kind` 為 `comment`。
+
+篩查作用於新的寫入和編輯。開啟之前已儲存的文字維持不變，直到有人編輯它。透過聊天應用整合進入的訊息和工作區文件不在篩查範圍內。
+
 ## 服務端 LLM
 
 這組配置用於服務端的輔助生成能力，例如對話標題；它不是 AI 代理執行時使用的 AI 程式設計工具憑據。
