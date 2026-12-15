@@ -11279,10 +11279,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		model = entry.Model
 	}
 
+	runPreset := ""
+	if task.Agent != nil {
+		runPreset = task.Agent.RunPreset
+	}
 	taskLog.Info("starting agent",
 		"provider", provider,
 		"workdir", env.WorkDir,
 		"model", model,
+		"run_preset", runPreset,
 		"resume_reachable", resumeReachable,
 	)
 	if task.PriorSessionID != "" {

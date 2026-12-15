@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS agent_preset_workspace_name_unique;
