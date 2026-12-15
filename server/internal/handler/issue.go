@@ -1024,10 +1024,14 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// ranking/snippet tied to one comment.
 	//
 	// Each comment row is reduced to its LIKE flags inside comment_rows, so only
-	// issue_id, id, created_at, and booleans reach the aggregation. The ordered
-	// snippet aggregate sorts every scanned comment by (issue_id, created_at,
-	// id); when the aggregates read the lowered body directly, that sort carried
-	// a full copy of every comment and spilled to temp files (MUL-11239).
+	// issue_id, id, created_at, and booleans reach the aggregation, and rows
+	// matching no pattern are dropped before it. The ordered snippet aggregate
+	// sorts its input by (issue_id, created_at, id); when the aggregates read the
+	// lowered body of every scanned comment, that sort carried a full copy of
+	// each one and spilled to temp files (MUL-11239). A row with every flag
+	// FALSE cannot change any BOOL_OR or pass the snippet FILTER, and an issue
+	// with no matching row was never a candidate, so filtering first is
+	// equivalent.
 	const loweredCommentContent = "lowered_comment.lowered"
 	commentRowColumns := []string{
 		"c.issue_id",
@@ -1039,20 +1043,18 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		"comment_rows.issue_id",
 		"BOOL_OR(comment_rows.phrase) AS comment_phrase",
 	}
-	commentCandidateFlags := []string{"aggregated_comments.comment_phrase"}
 	commentTerms := make([]string, 0, len(termContainsParams))
 	for index, termParam := range termContainsParams {
 		column := fmt.Sprintf("term_%d", index)
-		alias := "comment_" + column
 		commentRowColumns = append(commentRowColumns,
 			fmt.Sprintf("%s LIKE %s AS %s", loweredCommentContent, termParam, column),
 		)
 		commentFlagColumns = append(commentFlagColumns,
-			fmt.Sprintf("BOOL_OR(comment_rows.%s) AS %s", column, alias),
+			fmt.Sprintf("BOOL_OR(comment_rows.%s) AS comment_%s", column, column),
 		)
-		commentCandidateFlags = append(commentCandidateFlags, "aggregated_comments."+alias)
 		commentTerms = append(commentTerms, "comment_rows."+column)
 	}
+	commentRowMatch := strings.Join(append([]string{"comment_rows.phrase"}, commentTerms...), " OR ")
 
 	commentSnippetPredicate := "comment_rows.phrase"
 	if len(commentTerms) > 1 {
@@ -1089,30 +1091,28 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// text predicates must stay outside this projection-only fence so an index on
 	// LOWER(c.content) can still match them. The second OFFSET 0 keeps
 	// comment_rows from being flattened into the aggregation, which would turn
-	// its flags back into aggregate arguments over the lowered body and put
-	// that body into the sort again.
+	// its flags back into expressions over the lowered body and put that body
+	// into the sort again; it also keeps the row filter on the computed flags
+	// instead of pushing it down as repeated LIKE predicates.
 	commentMatchesCTE := fmt.Sprintf(`comment_matches AS MATERIALIZED (
-		SELECT *
+		SELECT %s
 		FROM (
 			SELECT %s
-			FROM (
-				SELECT %s
-				FROM comment c
-				CROSS JOIN LATERAL (
-					SELECT LOWER(c.content) AS lowered
-					OFFSET 0
-				) lowered_comment
-				WHERE %s
+			FROM comment c
+			CROSS JOIN LATERAL (
+				SELECT LOWER(c.content) AS lowered
 				OFFSET 0
-			) comment_rows
-			GROUP BY comment_rows.issue_id
-		) aggregated_comments
+			) lowered_comment
+			WHERE %s
+			OFFSET 0
+		) comment_rows
 		WHERE %s
+		GROUP BY comment_rows.issue_id
 	)`,
 		strings.Join(commentFlagColumns, ",\n\t\t\t"),
-		strings.Join(commentRowColumns, ",\n\t\t\t\t\t"),
+		strings.Join(commentRowColumns, ",\n\t\t\t\t"),
 		commentWhere,
-		strings.Join(commentCandidateFlags, " OR "),
+		commentRowMatch,
 	)
 	// A digits-only query never scans comments. The empty stand-in carries the
 	// columns stage two reads (a digits-only query is always a single term), so

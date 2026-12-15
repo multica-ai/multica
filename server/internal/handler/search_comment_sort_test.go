@@ -13,7 +13,8 @@ import (
 // (issue_id, created_at, id). When the aggregates read the lowered comment body,
 // PostgreSQL carried that body into the sort, and a large workspace spilled
 // about one copy of all its comment text to temp files on every search. This
-// asserts on the real plan that only narrow columns reach the aggregation.
+// asserts on the real plan that only narrow columns of matching comments reach
+// the aggregation.
 func TestBuildSearchQuery_CommentAggregationInputExcludesLoweredContent(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -53,12 +54,23 @@ func TestBuildSearchQuery_CommentAggregationInputExcludesLoweredContent(t *testi
 			if agg == nil || len(agg.Plans) == 0 {
 				t.Fatalf("comment_matches has no aggregate input:\n%s", raw)
 			}
-			for _, input := range agg.Plans {
+			filtered := false
+			for i := range agg.Plans {
+				input := &agg.Plans[i]
 				for _, column := range input.Output {
-					if strings.Contains(strings.ToLower(column), "lower") {
+					lowered := strings.ToLower(column)
+					if strings.Contains(lowered, "lower") || strings.Contains(lowered, "content") {
 						t.Fatalf("comment aggregation input %s carries %q; only narrow per-comment flags may reach it:\n%s", input.NodeType, column, raw)
 					}
 				}
+				// Comments matching no pattern are dropped below the aggregate, so
+				// the sort scales with matches rather than all workspace comments.
+				if input.find(func(n *searchPlanNode) bool { return strings.Contains(n.Filter, "comment_rows.phrase") }) != nil {
+					filtered = true
+				}
+			}
+			if !filtered {
+				t.Fatalf("comment aggregation input is not filtered to matching comments:\n%s", raw)
 			}
 		})
 	}
@@ -67,6 +79,7 @@ func TestBuildSearchQuery_CommentAggregationInputExcludesLoweredContent(t *testi
 type searchPlanNode struct {
 	NodeType    string           `json:"Node Type"`
 	SubplanName string           `json:"Subplan Name"`
+	Filter      string           `json:"Filter"`
 	Output      []string         `json:"Output"`
 	Plans       []searchPlanNode `json:"Plans"`
 }
