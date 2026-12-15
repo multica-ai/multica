@@ -30,6 +30,7 @@ import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useFeatureEnabled } from "@multica/core/config";
 import { useCurrentMember } from "@multica/core/permissions";
+import { isImeComposing } from "@multica/core/utils";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   PLUGINS_V1_FLAG,
@@ -531,7 +532,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               setActiveResult(0);
             }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
+              if (isImeComposing(event)) return;
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 setActiveResult((current) =>
