@@ -26,7 +26,7 @@ func BuildNewCommentsHint(issueID, triggerCommentID, triggerThreadID, newComment
 		"%d new comment(s) on this issue since your last run, across all threads — "+
 			"the server computed this delta, and reading it is the scan workflow step 2 requires. "+
 			"Run `multica issue comment list %s --since %s --compact --output json`. "+
-			"It returns every comment after the anchor, including the triggering comment and your own replies, which the count excludes.",
+			"Read all returned rows (up to 2,000). The triggering comment and your own replies may appear but are excluded from the count.",
 		newCommentCount, issueID, newCommentsSince,
 	)
 	// Defensive: comment triggers always carry a trigger id, but if one is
