@@ -36,7 +36,6 @@ import {
   ScrollText,
   Search,
   Server,
-  Sparkles,
   Square,
   Trash2,
   Users,
@@ -1110,11 +1109,8 @@ function BillingPlansArt() {
         </div>
       </Surface>
       <Menu className="top-[6.125rem] left-[5.5rem] w-[16.5rem] p-2">
-        <div className="flex items-center gap-2">
-          <span className="grid size-5 shrink-0 place-items-center rounded-full bg-brand/10 text-brand">
-            <Sparkles className="size-3" />
-          </span>
-          <span className="truncate text-label font-medium">{t(($) => $.launch.card_title)}</span>
+        <div className="flex h-5 items-center">
+          <span className="truncate px-0.5 text-label font-medium">{t(($) => $.launch.card_title)}</span>
         </div>
         <span className="mt-1.5 flex h-6 items-center justify-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
           {t(($) => $.launch.start)}
