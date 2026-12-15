@@ -47,13 +47,6 @@ SELECT * FROM runtime_profile
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
--- name: ListEnabledRuntimeProfilesForWorkspace :many
--- Daemon-facing list: only enabled profiles are candidates for a daemon to
--- resolve on PATH and register. Ordered for stable output.
-SELECT * FROM runtime_profile
-WHERE workspace_id = $1 AND enabled = true
-ORDER BY created_at ASC;
-
 -- name: ListEnabledRuntimeProfilesForDaemon :many
 -- Legacy profiles may refresh existing instances, but cannot spread further.
 SELECT p.* FROM runtime_profile p

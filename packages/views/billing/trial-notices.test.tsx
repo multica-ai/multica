@@ -38,6 +38,7 @@ const h = vi.hoisted(() => {
     /** The member and storage limit actions; undefined means not answered. */
     limitAction: "observe" as "off" | "observe" | "enforce" | undefined,
     startWorkspaceTrial: vi.fn(),
+    captureLaunchOfferAction: vi.fn(),
     push: vi.fn(),
     toast: vi.fn(),
     toastSuccess: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock("@multica/core/billing", async () => {
     ...actual,
     useWorkspaceTrial: () => h.trial,
     useStartWorkspaceTrial: () => ({ mutateAsync: h.startWorkspaceTrial, isPending: false }),
+    captureLaunchOfferAction: (...args: unknown[]) => h.captureLaunchOfferAction(...args),
   };
 });
 vi.mock("@multica/core/config", () => ({ useFeatureEnabled: () => h.flag }));
@@ -145,6 +147,7 @@ beforeEach(() => {
   h.launchDiscount = null;
   h.limitAction = "observe";
   h.startWorkspaceTrial.mockReset();
+  h.captureLaunchOfferAction.mockReset();
   h.push.mockReset();
   h.toast.mockReset();
   h.toastSuccess.mockReset();
@@ -424,15 +427,26 @@ describe("LaunchOfferDialog", () => {
     const { unmount } = renderWithI18n(<WorkspaceTrialNotices />);
 
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent("Pay per member. Unlimited agents and runtimes.");
-    expect(dialog).toHaveTextContent("Acme Labs can try Business free for 14 days");
-    expect(dialog).toHaveTextContent("Nothing changes today");
-    expect(dialog).toHaveTextContent("Launch offer: 20% off the first year");
+    expect(dialog).toHaveTextContent("Introducing Multica plans");
+    expect(dialog).toHaveTextContent("Your workspace is on Free — agents and runtimes stay unlimited.");
+    expect(dialog).toHaveTextContent("Free · Pro · Business");
+    expect(dialog).toHaveTextContent("Try Business free for 14 days");
+    expect(dialog).toHaveAccessibleDescription(
+      "No card needed. Includes private projects and member-level access.",
+    );
+    expect(dialog).toHaveTextContent("No limits enforced yet");
+    expect(dialog).toHaveTextContent("20% off the first year");
     // It spends the session's one interruption.
     expect(useSessionPromptStore.getState().prompted).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Later" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(h.captureLaunchOfferAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "shown", workspaceId: "ws-1" }),
+    );
+    expect(h.captureLaunchOfferAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "dismiss", workspaceId: "ws-1" }),
+    );
     unmount();
 
     useSessionPromptStore.setState({ prompted: false });
@@ -446,7 +460,7 @@ describe("LaunchOfferDialog", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Free limits apply");
-    expect(dialog).not.toHaveTextContent("Nothing changes today");
+    expect(dialog).not.toHaveTextContent("No limits enforced yet");
   });
 
   it("promises nothing about the limits until every one has answered", () => {
@@ -454,14 +468,14 @@ describe("LaunchOfferDialog", () => {
     renderWithI18n(<WorkspaceTrialNotices />);
 
     const dialog = screen.getByRole("dialog");
-    expect(dialog).not.toHaveTextContent("Nothing changes today");
+    expect(dialog).not.toHaveTextContent("No limits enforced yet");
     expect(dialog).not.toHaveTextContent("Free limits apply");
   });
 
   it("leaves the discount out when there is none or it has ended", () => {
     h.launchDiscount = { ...discount, endsAt: new Date(Date.now() - DAY).toISOString() };
     renderWithI18n(<WorkspaceTrialNotices />);
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("Launch offer");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("off the first year");
   });
 
   it("is for owners and admins of a workspace Cloud lets start a trial", () => {
@@ -505,6 +519,9 @@ describe("LaunchOfferDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start Business trial" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(h.startWorkspaceTrial).toHaveBeenCalledTimes(1);
+    expect(h.captureLaunchOfferAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "start_trial", workspaceId: "ws-1" }),
+    );
     expect(h.toastSuccess).toHaveBeenCalledWith("Your 14-day Business trial has started");
   });
 
@@ -527,7 +544,10 @@ describe("LaunchOfferDialog", () => {
   it("opens Billing from View plans", () => {
     renderWithI18n(<WorkspaceTrialNotices />);
     fireEvent.click(screen.getByRole("button", { name: "View plans" }));
-    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing");
+    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&from=launch_offer");
+    expect(h.captureLaunchOfferAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "view_plans", workspaceId: "ws-1" }),
+    );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

@@ -80,26 +80,31 @@ vi.mock("@multica/core/projects/mutations", () => ({
   useCreateProject: () => ({ mutateAsync: createProjectMock }),
 }));
 
-vi.mock("@multica/core/projects", () => ({
-  useProjectDraftStore: (selector: (state: unknown) => unknown) =>
-    selector({
-      draft: {
-        title: "Game Client",
-        description: "",
-        status: "planned",
-        priority: "none",
-        icon: "📁",
-        leadId: null,
-        leadType: null,
-        startDate: null,
-        dueDate: null,
-        repos: [],
-      },
-      setDraft: vi.fn(),
-      clearDraft: vi.fn(),
-      resetDraft: vi.fn(),
-    }),
-}));
+vi.mock("@multica/core/projects", () => {
+  const state = {
+    draft: {
+      title: "Game Client",
+      description: "",
+      status: "planned",
+      priority: "none",
+      icon: "📁",
+      leadId: null,
+      leadType: null,
+      startDate: null,
+      dueDate: null,
+      repos: [],
+    },
+    setDraft: vi.fn(),
+    clearDraft: vi.fn(),
+    resetDraft: vi.fn(),
+  };
+  return {
+    useProjectDraftStore: Object.assign(
+      (selector: (s: typeof state) => unknown) => selector(state),
+      { getState: () => state },
+    ),
+  };
+});
 
 // Whether the connected server validates execution_mode at all. Absent on every
 // release before the worktree save gate.

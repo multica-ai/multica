@@ -240,6 +240,12 @@ func TestOneShotSharedRuntimeKeepsClaimEventsPrivate(t *testing.T) {
 		t.Fatalf("shared runtime did not claim the submitted run: %+v", claimed)
 	}
 	testutil.Call(t, testHandler.StartTask, daemonTaskRequest(t, "/start", accepted.TaskID, nil)).Want(http.StatusOK)
+	testutil.Call(t, testHandler.ReportTaskUsage, daemonTaskRequest(t, "/usage", accepted.TaskID, map[string]any{
+		"usage": []TaskUsagePayload{{Provider: "codex", Model: "fixture-model", InputTokens: 10, OutputTokens: 2}},
+	})).Want(http.StatusOK)
+	testutil.Call(t, testHandler.ReportTaskMessages, daemonTaskRequest(t, "/messages", accepted.TaskID, TaskMessageBatchRequest{Messages: []TaskMessageRequest{
+		{Seq: 1, Type: "text", Content: "Private review progress."},
+	}})).Want(http.StatusOK)
 	testutil.Call(t, testHandler.CompleteTask, daemonTaskRequest(t, "/complete", accepted.TaskID, TaskCompleteRequest{Output: "Reviewed."})).Want(http.StatusOK)
 
 	runtimePrivacyRequest(t, runtimeID, testUserID, map[string]any{
@@ -265,7 +271,7 @@ func TestOneShotSharedRuntimeKeepsClaimEventsPrivate(t *testing.T) {
 			}
 		}
 	}
-	for _, kind := range []string{protocol.EventTaskDispatch, protocol.EventTaskCompleted} {
+	for _, kind := range []string{protocol.EventTaskDispatch, protocol.EventTaskUsage, protocol.EventTaskMessage, protocol.EventTaskCompleted} {
 		if !seen[kind] {
 			t.Errorf("missing run lifecycle event %s", kind)
 		}
@@ -363,9 +369,10 @@ func TestOneShotConcurrentSubmissionsKeepTheirConfiguration(t *testing.T) {
 			results <- outcome{model: model, response: response}
 		}()
 	}
+	// Drain both handlers before assertions can trigger fixture cleanup.
+	submitted := []outcome{<-results, <-results}
 	carriers := map[string]bool{}
-	for range 2 {
-		result := <-results
+	for _, result := range submitted {
 		if result.response.Code != 202 {
 			t.Fatalf("submit %s: %d %s", result.model, result.response.Code, result.response.Body.String())
 		}

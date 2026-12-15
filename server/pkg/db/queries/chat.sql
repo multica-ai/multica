@@ -19,6 +19,14 @@ WHERE id = $1;
 SELECT * FROM chat_session
 WHERE id = $1 AND workspace_id = $2;
 
+-- name: ListChatSessionGCStatuses :many
+-- Daemon GC batch lookup. Scoped to the workspace so IDs owned by another
+-- workspace read the same as deleted rows.
+SELECT id, status, updated_at
+FROM chat_session
+WHERE workspace_id = sqlc.arg('workspace_id')
+  AND id = ANY(sqlc.arg('session_ids')::uuid[]);
+
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
@@ -670,11 +678,6 @@ WHERE id = sqlc.arg(id)
   AND chat_session_id = sqlc.arg(chat_session_id)
   AND role = 'user'
   AND channel_ingested;
-
--- name: LinkChatMessageToTask :exec
-UPDATE chat_message
-SET task_id = $2
-WHERE id = $1 AND role = 'user';
 
 -- name: LinkUnownedChannelChatMessagesToTask :exec
 -- Seals the trailing channel-message batch to its task. The task row and these

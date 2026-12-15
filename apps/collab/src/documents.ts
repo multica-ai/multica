@@ -16,21 +16,21 @@ export const RESET_CLOSE_CODE = 4409;
  *  The client does; the API only mints one for someone still allowed in. */
 export const REAUTHENTICATE_REASON = "reauthenticate";
 export const REAUTHENTICATE_CLOSE_CODE = 4401;
-/** Refusal reason for joining a document that grew past what the API stores.
- *  The client stays out and its page saves without live editing, where the
- *  API says the doc is too large. */
+/** Refusal reason for joining a document that grew past what the API stores,
+ *  or a doc the API keeps out of live editing for its length. The client
+ *  stays out and its page saves without live editing, where the API says
+ *  whether the doc is too large. */
 export const TOO_LARGE_REASON = "content-too-large";
 /** How long joins to such a document are refused. Unloaded, it comes back as
  *  last stored. */
 export const OVERSIZED_REFUSE_MS = 10 * 60_000;
 const EPOCH_KEY = "epoch";
-/** The API refuses to store a doc with more Markdown than this
- *  (docContentMaxSize). */
-export const MAX_CONTENT_BYTES = 2 << 20;
-/** The API refuses an issue description longer than this many characters
- *  (fieldlimit.IssueDescriptionMaxChars), unless it is no longer than the
- *  stored one: a description from before the limit can still be cut down. */
-export const MAX_ISSUE_DESCRIPTION_CHARS = 65_536;
+/** The API refuses to store a doc or an issue description longer than this
+ *  many characters (fieldlimit.DocContentMaxChars, IssueDescriptionMaxChars),
+ *  unless it is no longer than the stored one: an issue description from
+ *  before the limit can still be cut down. A doc from before it that is
+ *  longer never loads here: the API writes it directly. */
+export const MAX_CONTENT_CHARS = 65_536;
 const META_MAP = "meta";
 /** A saved Yjs state keeps the id of everything ever typed, so it outgrows
  *  the Markdown it holds. Past both limits it is rebuilt from the Markdown on
@@ -146,7 +146,18 @@ export class DocumentStore {
   async load(name: string): Promise<Uint8Array> {
     const parsed = parseDocumentName(name);
     if (!parsed) throw new Error(`unknown document ${name}`);
-    const stored = await this.api.load(parsed.type, parsed.id);
+    let stored;
+    try {
+      stored = await this.api.load(parsed.type, parsed.id);
+    } catch (error) {
+      // A doc over the length limit, saved before the limit existed. Its
+      // writes go straight to the API, so no live copy may exist.
+      if (error instanceof ApiError && error.status === 413) {
+        this.log.info("refused to load a document over the length limit", { [parsed.type]: parsed.id });
+        throw Object.assign(new Error(`${parsed.type} ${parsed.id} is too large to edit live`), { reason: TOO_LARGE_REASON });
+      }
+      throw error;
+    }
     if (!stored) throw new GoneError(`${parsed.type} ${parsed.id} not found`);
 
     let ydoc: Y.Doc | null = null;
@@ -301,11 +312,11 @@ export class DocumentStore {
   edit(name: string, req: EditRequest): Promise<WriteResult> {
     return this.withDocument(name, req.actor, async (document, state) => {
       const current = this.codec.ydocToMarkdown(document);
-      let result = applyTextEdits(current, req.edits, MAX_CONTENT_BYTES);
+      let result = applyTextEdits(current, req.edits, editBound(current));
       // Nothing changed since load, and the agent quoted the stored text
       // verbatim where it differs from the canonical form.
       if (!result.ok && state.loadedRaw !== null && current === state.persisted) {
-        const raw = applyTextEdits(state.loadedRaw, req.edits, MAX_CONTENT_BYTES);
+        const raw = applyTextEdits(state.loadedRaw, req.edits, editBound(state.loadedRaw));
         if (raw.ok) result = raw;
       }
       if (!result.ok && result.reason === "too_large") return { status: "too_large", revision: state.revision };
@@ -534,14 +545,19 @@ export class DocumentStore {
 }
 
 /** Whether the API would refuse to store `markdown` as this document. */
-export function tooLarge(state: { type: DocumentType; persisted: string }, markdown: string): boolean {
-  if (state.type === "doc") return Buffer.byteLength(markdown, "utf8") > MAX_CONTENT_BYTES;
+export function tooLarge(state: { persisted: string }, markdown: string): boolean {
   // UTF-16 length is at least the character count, so this skips the count
   // for nearly every write.
-  if (markdown.length <= MAX_ISSUE_DESCRIPTION_CHARS) return false;
+  if (markdown.length <= MAX_CONTENT_CHARS) return false;
   const chars = codePoints(markdown);
-  return chars > MAX_ISSUE_DESCRIPTION_CHARS && chars > codePoints(state.persisted);
+  return chars > MAX_CONTENT_CHARS && chars > codePoints(state.persisted);
 }
+
+/** The most UTF-8 an edit of `text` may build before its result is measured:
+ *  four bytes for each character a save over it may have. It only stops a
+ *  replace-all from building a huge string; a description from before the
+ *  limit may keep its length in wider characters. */
+const editBound = (text: string) => 4 * Math.max(MAX_CONTENT_CHARS, codePoints(text));
 
 /** Characters as the API counts them: Unicode code points, not UTF-16 units. */
 function codePoints(text: string): number {

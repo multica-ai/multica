@@ -23,16 +23,20 @@ export type CommentImageLayout = "thumbnails" | "full";
  * `sticky` pins the bottom comment bar to the scroll viewport so it stays
  * reachable while reading a long timeline. `runningAgentReply` picks the
  * default for a reply to a running agent. `imageLayout` picks how comment
- * images lay out. All are personal habits (like theme), so they persist
- * globally via `defaultStorage` rather than per-workspace storage.
+ * images lay out. `autoFoldLongComments` controls whether older long comments
+ * automatically fold in the timeline (off by default). All are personal habits
+ * (like theme), so they persist globally via `defaultStorage` rather than
+ * per-workspace storage.
  */
 interface CommentComposerStore {
   sticky: boolean;
   runningAgentReply: RunningAgentReply;
   imageLayout: CommentImageLayout;
+  autoFoldLongComments: boolean;
   toggleSticky: () => void;
   setRunningAgentReply: (value: RunningAgentReply) => void;
   setImageLayout: (value: CommentImageLayout) => void;
+  setAutoFoldLongComments: (value: boolean) => void;
 }
 
 export const useCommentComposerStore = create<CommentComposerStore>()(
@@ -41,9 +45,11 @@ export const useCommentComposerStore = create<CommentComposerStore>()(
       sticky: true,
       runningAgentReply: "steer",
       imageLayout: "thumbnails",
+      autoFoldLongComments: false,
       toggleSticky: () => set((s) => ({ sticky: !s.sticky })),
       setRunningAgentReply: (runningAgentReply) => set({ runningAgentReply }),
       setImageLayout: (imageLayout) => set({ imageLayout }),
+      setAutoFoldLongComments: (autoFoldLongComments) => set({ autoFoldLongComments }),
     }),
     {
       name: "multica_comment_composer",

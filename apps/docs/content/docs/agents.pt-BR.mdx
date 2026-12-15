@@ -55,7 +55,9 @@ Todo agente tem um proprietário e uma configuração de **Acesso**. O **Acesso*
 | **Todo o espaço de trabalho** | Membros com a função `owner`, `admin` ou `member`. |
 | **Pessoas específicas** | O proprietário do agente e os membros selecionados. |
 
-Novos agentes começam como **Somente eu** por padrão. A demonstração abaixo inicia em Somente eu, alterna para as outras duas opções em sequência e mostra o que cada membro passa a ver no seletor de responsável e no menu de menção com `@`.
+Novos agentes começam como **Somente eu** por padrão. No Multica Cloud, **Pessoas específicas** exige o plano Business; sem ele, as listas existentes continuam funcionando e podem ser reduzidas, mas você não pode escolher **Pessoas específicas** nem adicionar pessoas a uma lista. Veja [Planos e faturamento](/billing#business-features).
+
+A demonstração abaixo inicia em Somente eu, alterna para as outras duas opções em sequência e mostra o que cada membro passa a ver no seletor de responsável e no menu de menção com `@`.
 
 <AgentAccessDemo />
 
@@ -94,6 +96,8 @@ Arquivar cancela todas as execuções não concluídas do agente, incluindo as q
 </Callout>
 
 O proprietário do agente e os `owner` e `admin` do espaço de trabalho podem arquivar ou restaurar um agente.
+
+Arquivar libera o nome do agente, então um novo agente pode reutilizá-lo. Se um agente não arquivado estiver usando esse nome quando você restaurar, renomeie um dos dois primeiro.
 
 ## Próximos passos
 
