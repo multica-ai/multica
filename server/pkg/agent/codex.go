@@ -1210,7 +1210,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
-	sleep := &codexSleep{changed: math.MinInt64, deadlines: make(map[string]time.Duration)}
+	sleep := newCodexSleep(nil)
 	semanticActivityCh := make(chan codexWatchdogEvent, 256)
 	guardianRateLimitTrip := make(chan struct{}, 1)
 	var guardianRateLimitTripped atomic.Bool
@@ -1653,8 +1653,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			case <-semanticTimer.C:
 				// A host suspend fires this timer early in awake time. An
 				// announced sleep with budget left re-arms instead of failing.
-				remaining, sleeping := sleep.remaining(semanticInactivityTimeout)
-				if sleeping && remaining > 0 {
+				remaining, waited, sleeping := sleep.expiry(semanticInactivityTimeout)
+				if remaining > 0 {
 					semanticTimer.Reset(remaining)
 					break
 				}
@@ -1672,7 +1672,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					Model:         opts.Model,
 				}
 				if sleeping {
-					timeoutDiagnostic.Timeout = sleep.sinceChange()
+					timeoutDiagnostic.Timeout = waited
 					timeoutDiagnostic.SleepExpired = true
 				}
 				b.cfg.Logger.Warn(CodexSemanticInactivityMarker,
@@ -2285,6 +2285,11 @@ type codexSleep struct {
 	now func() time.Duration
 }
 
+// newCodexSleep starts with no sleep transition; now == nil uses awakeclock.
+func newCodexSleep(now func() time.Duration) *codexSleep {
+	return &codexSleep{changed: math.MinInt64, deadlines: make(map[string]time.Duration), now: now}
+}
+
 func (s *codexSleep) awakeNow() time.Duration {
 	if s.now != nil {
 		return s.now()
@@ -2343,10 +2348,23 @@ func (s *codexSleep) remaining(normal time.Duration) (time.Duration, bool) {
 	return max(0, max(changed+normal, deadline+min(normal, time.Minute))-s.awakeNow()), true
 }
 
-// sinceChange is the awake time since the last sleep start or completion.
-func (s *codexSleep) sinceChange() time.Duration {
-	changed, _, _ := s.snapshot()
-	return s.awakeNow() - changed
+// expiry decides a fired semantic timer from one snapshot. remaining > 0
+// means re-arm for that long. Otherwise sleeping reports whether an announced
+// sleep was still open, and waited is the awake time since its last event.
+func (s *codexSleep) expiry(normal time.Duration) (remaining, waited time.Duration, sleeping bool) {
+	changed, deadline, active := s.snapshot()
+	if changed == math.MinInt64 {
+		return 0, 0, false
+	}
+	now := s.awakeNow()
+	waited = now - changed
+	if active {
+		return max(0, max(changed+normal, deadline+min(normal, time.Minute))-now), waited, true
+	}
+	// The reader records a completion before its semantic notification
+	// reaches the loop. A timer that fires in between (for example right
+	// after a host suspend) still owes the turn a normal window.
+	return max(0, normal-waited), waited, false
 }
 
 // codexWatchdogEvent is one observation for the turn watchdogs. Exactly one

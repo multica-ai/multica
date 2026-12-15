@@ -7243,7 +7243,7 @@ func TestCodexSleepBudgetSurvivesHostSuspend(t *testing.T) {
 			}
 			return awakeclock.Now() - slept
 		}
-		sleep := &codexSleep{deadlines: make(map[string]time.Duration), now: awake}
+		sleep := newCodexSleep(awake)
 		c := &codexClient{sleep: sleep}
 		const normal = 2 * time.Hour
 		item := map[string]any{"item": map[string]any{"type": "sleep", "id": "s", "durationMs": float64((3 * time.Hour).Milliseconds())}}
@@ -7261,22 +7261,19 @@ func TestCodexSleepBudgetSurvivesHostSuspend(t *testing.T) {
 		default:
 			t.Fatal("wall-clock timer should have fired during the suspend")
 		}
-		remaining, sleeping := sleep.remaining(normal)
+		remaining, _, sleeping := sleep.expiry(normal)
 		if !sleeping || remaining != 3*time.Hour+time.Minute-10*time.Minute {
 			t.Fatalf("after suspend: remaining %v sleeping %v", remaining, sleeping)
 		}
 		timer.Reset(remaining)
 		<-timer.C
-		remaining, sleeping = sleep.remaining(normal)
-		if !sleeping || remaining != 0 {
-			t.Fatalf("after awake budget spent: remaining %v sleeping %v", remaining, sleeping)
-		}
-		if got := sleep.sinceChange(); got != 3*time.Hour+time.Minute {
-			t.Fatalf("awake wait %v", got)
+		remaining, waited, sleeping := sleep.expiry(normal)
+		if !sleeping || remaining != 0 || waited != 3*time.Hour+time.Minute {
+			t.Fatalf("after awake budget spent: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
 		}
 		msg := buildCodexTimeoutDiagnosticError(codexTimeoutDiagnostic{
 			Kind:         codexTimeoutSemanticInactivity,
-			Timeout:      sleep.sinceChange(),
+			Timeout:      waited,
 			SleepExpired: true,
 			LastActivity: "item/started:sleep:s",
 		}, "")
@@ -7284,4 +7281,61 @@ func TestCodexSleepBudgetSurvivesHostSuspend(t *testing.T) {
 			t.Fatalf("unexpected error %q", msg)
 		}
 	})
+}
+
+// The reader records item/completed before the loop consumes its semantic
+// notification. A timer that fired across a suspend and is handled in
+// between must re-arm for the normal window, and still time out once that
+// window is really spent.
+func TestCodexSleepCompletionRacesStaleTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var slept, frozen time.Duration
+		asleep := false
+		awake := func() time.Duration {
+			if asleep {
+				return frozen
+			}
+			return awakeclock.Now() - slept
+		}
+		sleep := newCodexSleep(awake)
+		c := &codexClient{sleep: sleep}
+		const normal = 2 * time.Hour
+		item := map[string]any{"item": map[string]any{"type": "sleep", "id": "s", "durationMs": float64((3 * time.Hour).Milliseconds())}}
+		c.handleItemNotification("item/started", item)
+		timer := time.NewTimer(sleep.semanticBudget(normal))
+		defer timer.Stop()
+
+		time.Sleep(10 * time.Minute)
+		frozen, asleep = awake(), true
+		time.Sleep(4 * time.Hour)
+		slept, asleep = slept+4*time.Hour, false
+
+		// 1. The reader records the completion (early wake on resume).
+		c.handleItemNotification("item/completed", item)
+		// 2. The loop handles the stale timer before the notification.
+		<-timer.C
+		remaining, _, sleeping := sleep.expiry(normal)
+		if sleeping || remaining != normal {
+			t.Fatalf("stale timer after completion: remaining %v sleeping %v", remaining, sleeping)
+		}
+		timer.Reset(remaining)
+		// 3. The loop then consumes the completion notification.
+		time.Sleep(time.Minute)
+		resetTimer(timer, sleep.semanticBudget(normal))
+		if remaining, _, _ := sleep.expiry(normal); remaining != normal-time.Minute {
+			t.Fatalf("budget before window spent %v", remaining)
+		}
+		<-timer.C
+		remaining, waited, sleeping := sleep.expiry(normal)
+		if sleeping || remaining != 0 || waited != normal+time.Minute {
+			t.Fatalf("after normal window: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
+		}
+	})
+}
+
+func TestCodexSleepExpiryWithoutSleep(t *testing.T) {
+	remaining, waited, sleeping := newCodexSleep(nil).expiry(time.Hour)
+	if remaining != 0 || waited != 0 || sleeping {
+		t.Fatalf("no sleep: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
+	}
 }
