@@ -57,9 +57,12 @@ multica inbox unsnooze --issue MUL-123 [--discard]
 
 Ids are full notification UUIDs from `list --output json`, never issue keys;
 pass an issue key or UUID to `--issue` instead, which `read`, `snooze` and
-`unsnooze` take. Every id is checked before the first request; after that, a failure on one id does not stop the others.
+`unsnooze` take. When passing notification ids, every id is checked before
+the first request; after that, a failure on one id does not stop the others.
 The JSON result lists `items` that succeeded, each with its own `count`, and
 `failed` with each server error; the command exits non-zero when any failed.
+With `--issue`, read the top-level `count` and `issue_id`; there is no `items`
+array.
 Reading or archiving one notification also reads or archives every other
 notification on its issue, as opening or archiving it in the app does. So
 `count` is the number of notifications actually changed, whole issues
@@ -69,8 +72,7 @@ place, counts 0.
 Snoozing takes the whole issue out of the inbox until the time. It comes back
 early when someone mentions the owner by name, assigns it to them, a run
 fails, an app asks for their action, or all its sub-issues finish. A day or more chosen between 22:00 and
-6:00 comes back at 9:00, as in the app. Notifications that arrive on a snoozed
-issue join the snooze.
+6:00 comes back at 9:00, as in the app.
 
 `snooze --issue` also works on an issue with no notifications in the inbox: it
 creates a standalone reminder that appears at that time. `unsnooze --discard`

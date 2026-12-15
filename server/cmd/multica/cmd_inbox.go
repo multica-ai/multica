@@ -84,7 +84,7 @@ var inboxSnoozeCmd = &cobra.Command{
 	Use:   "snooze [<id>... | --issue <issue>] --until <time>",
 	Short: "Snooze issues until a time",
 	Long: "Snooze the issue of each notification id (a UUID from `inbox list --output json`) — or any visible issue passed via --issue <key-or-UUID>, even when it is not in your inbox — until a time, as Snooze does in the app. Snoozing a snoozed issue changes its time.\n\n" +
-		"An issue with no notifications in your inbox gets a standalone reminder that appears at that time. Notifications that arrive on a snoozed issue join the snooze.\n\n" +
+		"An issue with no notifications in your inbox gets a standalone reminder that appears at that time. Ordinary updates wait until the snooze ends. A direct mention or assignment to you can bring the issue back early.\n\n" +
 		"--until takes an RFC 3339 time, a duration from now (30m, 3h, 1d, 1w), or \"tomorrow\" (9:00 local time). Like the app, a snooze of a day or more made between 22:00 and 6:00 comes back at 9:00. The time must be within a year.\n\n" +
 		inboxAccessNote,
 	RunE: runInboxSnooze,
