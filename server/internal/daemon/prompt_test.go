@@ -1265,8 +1265,9 @@ func TestBuildPromptResumedNoDeltaDoesNotForceThreadRead(t *testing.T) {
 
 	for _, want := range []string{
 		"triggering comment is already included above",
+		"Server check complete.",
 		"No other new comments on this issue since your last run",
-		"issue-wide delta is empty",
+		"which answers the scan workflow step 2 requires",
 		"if resumed memory is not enough",
 		"multica issue comment list " + issueID + " --thread thread-root-1 --tail 30 --compact --output json",
 	} {
@@ -1417,6 +1418,7 @@ func TestBuildPromptResumedDeltaUnavailableStillRequiresScan(t *testing.T) {
 			t.Errorf("resumed prompt with no delta must hand over the scan\n--- output ---\n%s", out)
 		}
 		for _, banned := range []string{
+			"Server check complete.",
 			"No other new comments on this issue since your last run",
 			"which answers the scan workflow step 2 requires",
 		} {
@@ -1432,6 +1434,7 @@ func TestBuildPromptResumedDeltaUnavailableStillRequiresScan(t *testing.T) {
 		out := BuildPrompt(task, "claude")
 
 		for _, want := range []string{
+			"Server check complete.",
 			"No other new comments on this issue since your last run",
 			"which answers the scan workflow step 2 requires",
 		} {
