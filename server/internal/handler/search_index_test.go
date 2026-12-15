@@ -381,11 +381,21 @@ func TestRequireLocalSearchIndexHonorsKillSwitch(t *testing.T) {
 	testutil.Call(t, guarded.ServeHTTP, newRequest(http.MethodGet, "/api/search-index/manifest", nil)).Want(http.StatusNotFound)
 }
 
+// withSearchIndexSlotWait shortens how long a request waits for a slot, for a
+// test that holds every slot and expects the request to be shed.
+func withSearchIndexSlotWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+	previous := searchIndexSlotWait
+	searchIndexSlotWait = wait
+	t.Cleanup(func() { searchIndexSlotWait = previous })
+}
+
 func TestSearchIndexBootstrapReadsShedLoadWhenSaturated(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	wsID := searchIndexWorkspace(t, "SIS")
+	withSearchIndexSlotWait(t, 100*time.Millisecond)
 	// Occupy every slot, as a fleet of clients bootstrapping at once would.
 	for i := 0; i < cap(searchIndexBootstrapSlots); i++ {
 		searchIndexBootstrapSlots <- struct{}{}
@@ -508,6 +518,7 @@ func TestSearchIndexChangesShedLoadWhenSaturated(t *testing.T) {
 	}
 	wsID := searchIndexWorkspace(t, "SIQ")
 	cursor := searchIndexManifest(t, wsID).Cursor
+	withSearchIndexSlotWait(t, 100*time.Millisecond)
 	for i := 0; i < cap(searchIndexChangesSlots); i++ {
 		searchIndexChangesSlots <- struct{}{}
 	}

@@ -199,6 +199,8 @@
   },
   "stage": {
     "none": "无阶段",
+    "placeholder": "输入阶段号...",
+    "invalid": "请输入 1 到 {{max}} 之间的整数。",
     "value": "阶段 {{n}}"
   },
   "scope": {

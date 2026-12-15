@@ -202,6 +202,8 @@
   },
   "stage": {
     "none": "No stage",
+    "placeholder": "Enter a stage number...",
+    "invalid": "Enter a whole number from 1 to {{max}}.",
     "value": "Stage {{n}}"
   },
   "scope": {

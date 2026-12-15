@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { issueSystemWakeupsOptions, useUpdateIssueSystemWakeup } from "@multica/core/issues";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { SystemWakeup } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -256,7 +257,7 @@ function InstructionEditor({
           setError("");
         }}
         onKeyDown={(event) => {
-          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !isImeComposing(event)) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }

@@ -141,7 +141,7 @@ Once an agent has an MCP configuration (even an empty one), Multica generates a 
 
 1. Servers managed by Multica or assigned from the workspace MCP library on the agent's **MCP** tab;
 2. The tool's user-level configuration file;
-3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); the daemon reads each plugin's `.mcp.json` and any MCP files its manifest declares.
+3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); within each plugin, the daemon follows Claude Code's order: it reads the plugin's `.mcp.json` first, then each source the manifest's `mcpServers` declares (an MCP file or inline server definitions), and a later definition of a name replaces an earlier one. `${CLAUDE_PLUGIN_ROOT}` is replaced with the plugin's install folder; other relative paths are kept as written.
 
 | Tool | User-level configuration read |
 |---|---|
@@ -246,6 +246,10 @@ A local runtime is **private** by default: only the runtime owner can create age
 Only the owner can make it **public**. Workspace admins can rename or delete a runtime, but sharing one is the owner's decision. Once it is public, other workspace members can select this runtime and route their agents' runs to this computer; the underlying AI coding tool's login credentials are not shared.
 
 On a machine's page, every row in its **Runtimes** list shows its current visibility. The owner can switch between **Private**, **Public**, and **Specific members** directly from the visibility control on that row, or from the runtime's detail page. To share with selected people, choose **Specific members…** from the list (or **Members** on the detail page), pick one or more workspace members, and **Save**. Those members can select the runtime and create agents on it. Only the owner can change the list, and being on it does not let anyone rename, delete, or administer the runtime.
+
+<Callout type="info">
+**Multica Cloud**: sharing with **Specific members** requires the Business plan. Without Business, existing lists keep working and you can remove members or make the runtime **Private** or **Public**, but you can't add members. See [Plans and billing](/billing#business-features).
+</Callout>
 
 From the **Runtimes** page itself, open a machine row's **⋯** menu (or right-click the row) to **Open in new tab** or jump straight to any runtime's settings page under **Runtime settings** without going through the machine page first (pending custom runtimes without a settings page yet are omitted; connected Qoder Cloud Agents rows offer only **Open in new tab**).
 

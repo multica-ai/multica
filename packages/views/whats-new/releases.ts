@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,98 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.16.0",
+    date: "2026-12-15",
+    highlights: [
+      {
+        id: "workspace-plans",
+        icon: CreditCard,
+        hero: BILLING_HERO,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=billing` },
+        copy: {
+          en: {
+            title: "Choose a plan for your workspace",
+            body: "On Multica Cloud, owners and admins can open Settings → Billing to try Business free for 14 days, upgrade, or buy more autopilot runs. Agents and runtimes are unlimited on every plan.",
+          },
+          "zh-Hans": {
+            title: "为工作区选择套餐",
+            body: "在 Multica Cloud 上，所有者和管理员可以在「设置 → 账单与套餐」免费试用 Business 14 天、升级套餐或加购自动化运行次数。所有套餐的智能体与运行时均不限量。",
+          },
+          "zh-Hant": {
+            title: "為工作區選擇方案",
+            body: "在 Multica Cloud 上，所有者和管理員可以在「設定 → 帳單與套餐」免費試用 Business 14 天、升級方案或加購自動化執行次數。所有方案的 AI 代理與執行環境均不限量。",
+          },
+          ja: {
+            title: "ワークスペースのプランを選ぶ",
+            body: "Multica Cloud では、オーナーと管理者が「設定 → 請求とプラン」で Business を 14 日間無料で試したり、アップグレードしたり、自動化の実行回数を追加購入したりできます。エージェントとランタイムはどのプランでも無制限です。",
+          },
+          ko: {
+            title: "워크스페이스 요금제 고르기",
+            body: "Multica Cloud에서는 소유자와 관리자가 '설정 → 결제 및 요금제'에서 Business를 14일 동안 무료로 체험하거나, 업그레이드하거나, 자동화 실행 횟수를 추가 구매할 수 있습니다. 에이전트와 런타임은 모든 요금제에서 무제한입니다.",
+          },
+          fr: {
+            title: "Choisissez le forfait de votre espace",
+            body: "Sur Multica Cloud, les propriétaires et administrateurs peuvent ouvrir Paramètres → Facturation pour essayer Business gratuitement pendant 14 jours, changer de forfait ou acheter des exécutions d'automatisation. Agents et environnements d'exécution sont illimités sur tous les forfaits.",
+          },
+          es: {
+            title: "Elige el plan de tu espacio",
+            body: "En Multica Cloud, los propietarios y administradores pueden abrir Configuración → Facturación para probar Business gratis durante 14 días, actualizar el plan o comprar más ejecuciones de automatización. Los agentes y entornos de ejecución son ilimitados en todos los planes.",
+          },
+          ru: {
+            title: "Выберите тариф для пространства",
+            body: "В Multica Cloud владельцы и администраторы могут в разделе «Настройки → Оплата» бесплатно попробовать Business 14 дней, повысить тариф или купить дополнительные запуски автоматизации. Агенты и среды выполнения не ограничены ни на одном тарифе.",
+          },
+          "pt-BR": {
+            title: "Escolha o plano do seu espaço",
+            body: "No Multica Cloud, proprietários e administradores podem abrir Configurações → Faturamento para testar o Business grátis por 14 dias, fazer upgrade ou comprar mais execuções de automação. Agentes e runtimes são ilimitados em todos os planos.",
+          },
+        },
+      },
+      {
+        id: "cli-remote-login",
+        icon: Terminal,
+        copy: {
+          en: {
+            title: "Sign in to the CLI without a browser",
+            body: "In an SSH session, container, or cloud machine, run multica login --remote. Open the link on any device, click Authorize, and paste the code into the terminal.",
+          },
+          "zh-Hans": {
+            title: "无需浏览器即可登录 CLI",
+            body: "在 SSH 会话、容器或云主机上运行 multica login --remote。在任意设备上打开链接并点击「授权」，再把登录码粘贴回终端即可。",
+          },
+          "zh-Hant": {
+            title: "無需瀏覽器即可登入 CLI",
+            body: "在 SSH 工作階段、容器或雲端主機上執行 multica login --remote。在任意裝置上開啟連結並點選「授權」，再把登入碼貼回終端機即可。",
+          },
+          ja: {
+            title: "ブラウザーなしで CLI にサインイン",
+            body: "SSH セッション、コンテナ、クラウドのマシンで multica login --remote を実行します。任意の端末でリンクを開いて「承認」をクリックし、表示されたコードをターミナルに貼り付けます。",
+          },
+          ko: {
+            title: "브라우저 없이 CLI에 로그인",
+            body: "SSH 세션, 컨테이너, 클라우드 머신에서 multica login --remote를 실행하세요. 아무 기기에서 링크를 열고 '승인'을 누른 뒤, 표시된 코드를 터미널에 붙여 넣으면 됩니다.",
+          },
+          fr: {
+            title: "Connectez le CLI sans navigateur",
+            body: "Dans une session SSH, un conteneur ou une machine cloud, lancez multica login --remote. Ouvrez le lien sur n'importe quel appareil, cliquez sur Autoriser, puis collez le code dans le terminal.",
+          },
+          es: {
+            title: "Inicia sesión en la CLI sin navegador",
+            body: "En una sesión SSH, un contenedor o una máquina en la nube, ejecuta multica login --remote. Abre el enlace en cualquier dispositivo, haz clic en Autorizar y pega el código en la terminal.",
+          },
+          ru: {
+            title: "Вход в CLI без браузера",
+            body: "В SSH-сессии, контейнере или на облачной машине запустите multica login --remote. Откройте ссылку на любом устройстве, нажмите «Авторизовать» и вставьте код в терминал.",
+          },
+          "pt-BR": {
+            title: "Entre na CLI sem navegador",
+            body: "Em uma sessão SSH, um contêiner ou uma máquina na nuvem, execute multica login --remote. Abra o link em qualquer dispositivo, clique em Autorizar e cole o código no terminal.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.15.1",
     date: "2026-12-14",

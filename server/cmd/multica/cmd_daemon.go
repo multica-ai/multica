@@ -753,6 +753,10 @@ func runDaemonBackground(cmd *cobra.Command) error {
 	return nil
 }
 
+// daemonStartupPollInterval spaces the launcher's health probes while a newly
+// spawned daemon starts. Tests shorten it.
+var daemonStartupPollInterval = 500 * time.Millisecond
+
 func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupTimeout time.Duration, logs daemonStartupLogs, serverURL string) (bool, error) {
 	// Poll the health endpoint until the daemon reports ready ("running") or we
 	// time out. The daemon binds the health port almost immediately but reports
@@ -766,7 +770,7 @@ func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupT
 		select {
 		case waitErr := <-waitCh:
 			return false, daemonStartupFailureError(logs, waitErr, profile, serverURL)
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(daemonStartupPollInterval):
 		}
 		// The child publishes the port only after it has bound the listener.
 		// Ignore a stale record from a previous daemon, even if its port works.

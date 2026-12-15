@@ -192,6 +192,8 @@
   },
   "stage": {
     "none": "Sin etapa",
+    "placeholder": "Número de etapa...",
+    "invalid": "Introduce un número entero entre 1 y {{max}}.",
     "value": "Etapa {{n}}"
   },
   "scope": {

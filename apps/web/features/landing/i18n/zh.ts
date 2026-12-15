@@ -27,6 +27,11 @@ export function createZhDict(): LandingDict {
           "两者都有。你可以用 Docker Compose 或 Kubernetes 在自己的基础设施上自托管 Multica，也可以使用我们的托管云版本。你的数据，你选择。",
       },
       {
+        question: "Multica Cloud 如何收费？",
+        answer:
+          "Multica Cloud 按人类团队成员（席位）收费，所有套餐的智能体、运行时、Squad 与 Skill 均不限量。免费版支持最多 2 位成员，并可体验 14 天免卡 Business 试用；Pro（$15/人·月）与 Business（$30/人·月）提供不限成员、更高自动化额度与团队权限管理，年付省 20%。组织内部自托管保持免费。详见[定价页](/pricing)。",
+      },
+      {
         question: "可以商用吗？",
         answer:
           "可以。在你自己的组织内部使用 Multica 是免费的，包括用官方 Docker 镜像为整个团队自托管，目前镜像里的全部功能都包括在内。只有两种情况需要商业授权：把 Multica 提供给组织外部的人使用（比如作为托管服务或代运维服务），或者把它嵌入你销售或分发的产品中。常见场景见[许可协议](/licensing)。",
@@ -293,6 +298,36 @@ export function createZhDict(): LandingDict {
       fixes: "问题修复",
     },
     entries: [
+      {
+        version: "0.16.0",
+        date: "2026-12-15",
+        title: "Multica Cloud 推出套餐与账单，可免费试用 Business，CLI 支持无浏览器登录",
+        changes: [],
+        features: [
+          "Multica Cloud 推出 Free、Pro 和 Business 套餐，按人类成员计费，智能体和运行时在所有套餐中均不限量。",
+          "可免绑卡试用 Business 14 天，并在「设置 → 账单与套餐」中升级和管理账单。",
+          "年付省 20%；2027 年 1 月 31 日前新订年付套餐，首年 7 折。",
+          "在没有浏览器的机器上运行 multica login --remote，在任意设备上授权后把登录码粘贴回终端即可。",
+          "在已启用 Connected Apps 的工作区，运行时会按需下载飞书 / Lark CLI，并在应用中显示安装状态。如设置了 MULTICA_LARK_CLI_PATH，请让它指向 1.0.46 或更高版本的 lark-cli。",
+          "GitHub App 允许时，使用 multica[bot] 的智能体可以重新运行或取消 GitHub Actions 运行。",
+        ],
+        improvements: [
+          "表格视图的创建和更新时间显示为「5 分钟前」这类相对时间，悬停即可查看精确时间。",
+          "Issue 动态不再重复显示其他位置已有的运行结果，每次唤醒签到只显示一次。",
+          "大型工作区里的搜索和收件箱「已归档」响应更快。",
+          "一次创建多个 Issue 或 PR 集中更新时，已打开的页面发出的请求大幅减少。",
+          "智能体指令优化：智能体读取的内置说明和 CLI 帮助文案更清晰、更一致。",
+        ],
+        fixes: [
+          "Codex 的 Persistent 思考级别显示正确，使用它的运行可以等待数小时，不会被当作空闲而中止。",
+          "归档智能体后会释放它的名称，新建或重命名智能体时可以再次使用。",
+          "使用中文或日文输入法选词时，按 Enter 或 Esc 不再误保存或取消输入。",
+          "子 Issue 的阶段选择器不再因阶段号过大而卡住，也可以直接输入任意阶段号。",
+          "Antigravity 运行在启动时或中途与服务商的连接断开后会自动重试。",
+          "Claude Code 插件自带的 MCP 服务器在智能体运行中能像在 Claude Code 里一样正常启动。",
+          "导入技能时支持协议名为大写的链接，例如 HTTPS://。",
+        ],
+      },
       {
         version: "0.15.1",
         date: "2026-12-14",
