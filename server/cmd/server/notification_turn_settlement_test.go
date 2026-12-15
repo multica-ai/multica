@@ -891,6 +891,12 @@ func TestIssueHasActiveWorkReusesGenericPlan(t *testing.T) {
 	if mode != "auto" {
 		t.Fatalf("plan_cache_mode leaked past the transaction: %q", mode)
 	}
+	if err := conn.QueryRow(ctx, `SHOW transaction_isolation`).Scan(&mode); err != nil {
+		t.Fatalf("show transaction_isolation: %v", err)
+	}
+	if mode != "read committed" {
+		t.Fatalf("isolation level leaked past the transaction: %q", mode)
+	}
 }
 
 // IssueHasActiveWork leaves the runtime check to AnyAgentRuntimeOnline
@@ -969,4 +975,20 @@ func TestIssueHasActiveWorkRuntimeStatus(t *testing.T) {
 			})
 		}
 	}
+
+	// Once some work is definitely active the runtime list is not needed, and
+	// collecting it would read every child's and blocker's tasks.
+	t.Run("definitely active work skips the runtime list", func(t *testing.T) {
+		parentID, childID := places[1].setup(t)
+		fx.f.Task(t, fx.workerA, testutil.Cols{"issue_id": parentID, "status": "running", "runtime_id": fx.onlineRuntime})
+		fx.f.Task(t, fx.workerB, testutil.Cols{"issue_id": childID, "status": "queued", "runtime_id": fx.onlineRuntime})
+
+		row, err := db.New(testPool).IssueHasActiveWork(t.Context(), db.IssueHasActiveWorkParams{IssueID: parseUUID(parentID)})
+		if err != nil {
+			t.Fatalf("IssueHasActiveWork: %v", err)
+		}
+		if !row.DefinitelyActive || len(row.PendingRuntimeIds) != 0 {
+			t.Fatalf("got definitely_active=%v pending_runtime_ids=%v, want true and empty", row.DefinitelyActive, row.PendingRuntimeIds)
+		}
+	})
 }

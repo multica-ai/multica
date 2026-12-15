@@ -106,9 +106,9 @@ WITH work AS (
             AND s.category IN ('done', 'closed')
       )
       AND bt.status IN ('running', 'waiting_local_directory', 'queued', 'dispatched', 'deferred')
-)
-SELECT
-    (
+),
+def AS MATERIALIZED (
+    SELECT (
         EXISTS (
             SELECT 1 FROM work
             WHERE work.status IN ('running', 'waiting_local_directory')
@@ -124,12 +124,19 @@ SELECT
               AND w.expires_at IS NOT NULL
               AND w.expires_at > now()
         )
-    )::boolean AS definitely_active,
-    ARRAY(
-        SELECT DISTINCT work.runtime_id FROM work
-        WHERE work.status IN ('queued', 'dispatched', 'deferred')
-          AND work.runtime_id IS NOT NULL
-    )::uuid[] AS pending_runtime_ids
+    ) AS active
+)
+SELECT
+    def.active::boolean AS definitely_active,
+    CASE
+        WHEN def.active THEN '{}'::uuid[]
+        ELSE ARRAY(
+            SELECT DISTINCT work.runtime_id FROM work
+            WHERE work.status IN ('queued', 'dispatched', 'deferred')
+              AND work.runtime_id IS NOT NULL
+        )
+    END::uuid[] AS pending_runtime_ids
+FROM def
 `
 
 type IssueHasActiveWorkParams struct {
@@ -168,10 +175,15 @@ type IssueHasActiveWorkRow struct {
 // check to the caller instead:
 //   - definitely_active: work that counts whatever its runtime's status;
 //   - pending_runtime_ids: runtimes of the queued / dispatched / deferred tasks
-//     that count only while their runtime is online.
+//     that count only while their runtime is online; empty when
+//     definitely_active is true.
 //
 // The issue has active work when definitely_active is true or
 // AnyAgentRuntimeOnline reports one of pending_runtime_ids online.
+// MATERIALIZED keeps the check in one place, so the two references below
+// evaluate it once.
+// Once some work is definitely active, the EXISTS above has stopped reading
+// work; skipping the runtime list keeps the rest of it unread.
 func (q *Queries) IssueHasActiveWork(ctx context.Context, arg IssueHasActiveWorkParams) (IssueHasActiveWorkRow, error) {
 	row := q.db.QueryRow(ctx, issueHasActiveWork, arg.IssueID, arg.ExcludeTaskID)
 	var i IssueHasActiveWorkRow
