@@ -259,11 +259,12 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			"For a `not connected` account, call `apps_request_connection` on `multica_apps` and end your turn.\n")
 	}
 	if hasCLI {
-		b.WriteString("For CLI apps (`lark-cli`), run the CLI directly in your shell — Multica pre-configures sidecar authentication and enforces workspace policies automatically (inspect built-in usage guides with `lark-cli skills list` / `lark-cli skills read <skill>`). " +
-			"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`. " +
-			"If the account shows `not connected`, sign-in expired, or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
 		if hasMissingCLIBinary {
-			b.WriteString("Note: `lark-cli` was not detected on this runtime host. If `lark-cli` is unavailable or exits because it was not built with `-tags authsidecar`, inform the user to install a `-tags authsidecar` build of `lark-cli` (or set `MULTICA_LARK_CLI_PATH`).\n")
+			b.WriteString("Note: a compatible official `lark-cli` (`>= v1.0.46`) was not detected and could not be downloaded automatically on this runtime host (network may be restricted). Do NOT invoke an unverified `lark-cli` from `PATH`. Ask the user to retry installation from the Feishu app / Runtime page, run `multica daemon ensure-lark-cli` (optionally with `MULTICA_LARK_CLI_DOWNLOAD_BASE_URL`), or set `MULTICA_LARK_CLI_PATH` to a compatible `>= v1.0.46` binary.\n")
+		} else {
+			b.WriteString("For CLI apps (`lark-cli`), invoke `\"$LARK_CLI_PATH\"` in your shell (always using the verified `$LARK_CLI_PATH` instead of `PATH`) — Multica pre-configures proxy authentication and enforces workspace policies automatically (inspect built-in usage guides with `\"$LARK_CLI_PATH\" skills list` / `\"$LARK_CLI_PATH\" skills read <skill>`). " +
+				"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`. " +
+				"If the account shows `not connected`, sign-in expired, or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
 		}
 	}
 	b.WriteString("\n")

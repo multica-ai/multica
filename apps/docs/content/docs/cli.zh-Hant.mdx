@@ -200,7 +200,7 @@ multica issue delete MUL-123 MUL-124 --dry-run --output json
 
 ### 時間線
 
-`issue get` 給出任務現在的狀態；`issue timeline` 按時間順序列出狀態、優先順序、負責人、標題、日期的改動和執行結果，並混排評論，用來回答"什麼時候進入 in_review""卡在當前狀態多久了"：
+`issue get` 給出任務現在的狀態；`issue timeline` 按時間順序列出狀態、優先順序、負責人、標題、日期與關聯關係的改動、喚醒事件和人工執行干預，並混排評論，用來回答"什麼時候進入 in_review""卡在當前狀態多久了"（查看執行歷史與結果請使用 `issue runs`）：
 
 ```bash
 multica issue timeline MUL-123 --action status_changed

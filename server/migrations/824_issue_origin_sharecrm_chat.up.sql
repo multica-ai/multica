@@ -3,7 +3,7 @@
 -- Older releases used these full ledger keys for the same logical change.
 -- The runner does not delete them, and the files must not come back: a
 -- database that never recorded that exact string would execute them again,
--- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780/781/782/783/784/785/786/787/788/789/790/791/792/793/794/795/796/797/798/799/800/801/802/803/804/805/806/807/808/809/814/815/816/817/818/819
+-- and 649/657/661/665/673/674/681/682/683/684/685/686/695/696/697/698/703/704/711/712/732/733/735/736/743/744/754/755/756/757/758/762/763/764/765/766/767/768/769/770/771/772/773/774/775/776/777/778/779/780/781/782/783/784/785/786/787/788/789/790/791/792/793/794/795/796/797/798/799/800/801/802/803/804/805/806/807/808/809/814/815/816/817/818/819/820/821
 -- are now different migrations.
 --   649_issue_origin_sharecrm_chat / 650_issue_origin_sharecrm_chat_validate
 --   657_issue_origin_sharecrm_chat / 658_issue_origin_sharecrm_chat_validate
@@ -38,6 +38,7 @@
 --   814_issue_origin_sharecrm_chat / 815_issue_origin_sharecrm_chat_validate
 --   816_issue_origin_sharecrm_chat / 817_issue_origin_sharecrm_chat_validate
 --   819_issue_origin_sharecrm_chat / 820_issue_origin_sharecrm_chat_validate
+--   820_issue_origin_sharecrm_chat / 821_issue_origin_sharecrm_chat_validate
 --
 -- 681/682 on upstream are project_folder and its name index. 683/684 are
 -- entitlement_feature_attempt and its scope index. 685-694 are the docs
@@ -131,9 +132,11 @@
 -- 814_issue_origin_sharecrm_chat /
 -- 815_issue_origin_sharecrm_chat_validate,
 -- 816_issue_origin_sharecrm_chat /
--- 817_issue_origin_sharecrm_chat_validate, or
+-- 817_issue_origin_sharecrm_chat_validate,
 -- 819_issue_origin_sharecrm_chat /
--- 820_issue_origin_sharecrm_chat_validate.
+-- 820_issue_origin_sharecrm_chat_validate, or
+-- 820_issue_origin_sharecrm_chat /
+-- 821_issue_origin_sharecrm_chat_validate.
 -- A database that already recorded the ShareCRM filenames above still runs
 -- this file, and it still runs 732-778 plus 779_comment_pinned_at,
 -- 780_comment_issue_pinned_idx, 781_comment_pinned_at_validate,
@@ -159,7 +162,7 @@
 -- 812_mcp_oauth_grant_user_id_idx, and
 -- 813_mcp_call_log_user_idx: the ledger key is the whole
 -- filename, not the numeric prefix. The retired 779/780, 781/782, 782/783,
--- 783/784, 786/787, 791/792, 795/796, 807/808, 808/809, 814/815, 816/817, and 819/820 ShareCRM files are not on disk, so they do not run
+-- 783/784, 786/787, 791/792, 795/796, 807/808, 808/809, 814/815, 816/817, 819/820, and 820/821 ShareCRM files are not on disk, so they do not run
 -- again.
 -- 782_doc_position adds doc.position and doc_folder.position.
 -- 783_project_folder_parent adds project_folder.parent_id.
@@ -204,9 +207,11 @@
 -- 814_issue_origin_sharecrm_chat /
 -- 815_issue_origin_sharecrm_chat_validate,
 -- 816_issue_origin_sharecrm_chat /
--- 817_issue_origin_sharecrm_chat_validate, or
+-- 817_issue_origin_sharecrm_chat_validate,
 -- 819_issue_origin_sharecrm_chat /
--- 820_issue_origin_sharecrm_chat_validate.
+-- 820_issue_origin_sharecrm_chat_validate, or
+-- 820_issue_origin_sharecrm_chat /
+-- 821_issue_origin_sharecrm_chat_validate.
 -- 814 creates lark_app_connection (814_lark_app_connection). 815 builds
 -- uq_lark_app_connection_owner_ws concurrently
 -- (815_lark_app_connection_owner_ws_idx). 816 builds
@@ -216,19 +221,28 @@
 -- (817_lark_app_connection_workspace_idx). 818 adds
 -- lark_app_connection.auth_version
 -- (818_lark_app_connection_auth_version). 819 creates cli_login_code
--- (819_cli_login_code). Those filenames are not
+-- (819_cli_login_code). 820 builds idx_issue_wakeup_pr_conflicts_issue
+-- (820_issue_wakeup_pr_conflicts_index). 821 replaces
+-- rollup_task_usage_hourly_window so each dirty hour is read from that
+-- hour's task_usage rows
+-- (821_task_usage_hourly_rollup_hour_range). 822 builds
+-- idx_github_pull_request_open_draft (822_github_pr_open_draft_idx).
+-- 823 builds idx_github_pull_request_check_run_incomplete
+-- (823_github_pr_check_run_incomplete_idx). Those filenames are not
 -- 814_issue_origin_sharecrm_chat /
 -- 815_issue_origin_sharecrm_chat_validate,
 -- 816_issue_origin_sharecrm_chat /
--- 817_issue_origin_sharecrm_chat_validate, or
+-- 817_issue_origin_sharecrm_chat_validate,
 -- 819_issue_origin_sharecrm_chat /
--- 820_issue_origin_sharecrm_chat_validate. A database that already recorded
+-- 820_issue_origin_sharecrm_chat_validate, or
+-- 820_issue_origin_sharecrm_chat /
+-- 821_issue_origin_sharecrm_chat_validate. A database that already recorded
 -- the retired ShareCRM filenames still runs the Lark files, the
--- channel-binding index, and 819_cli_login_code: the ledger key is the whole
--- filename, not the numeric prefix.
+-- channel-binding index, 819_cli_login_code, and 820-823: the ledger key
+-- is the whole filename, not the numeric prefix.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a
 -- retired widen left the check NOT VALID, this file returns without another
--- catalog swap. Migration 821 validates.
+-- catalog swap. Migration 825 validates.
 --
 -- 667/668 on this fork already union sharecrm_chat in, including on a
 -- database whose 667 committed before that repair existed (668 reads the
