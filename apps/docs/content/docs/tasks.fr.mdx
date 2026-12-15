@@ -163,6 +163,8 @@ L’ancienne commande `multica issue rerun <issue-id>` est obsolète et masquée
 
 `completed` signifie seulement que cette exécution précise s'est terminée normalement ; cela ne confirme pas que l'objectif de la tâche est atteint. Une fois l'exécution finie, vous pouvez toujours examiner le résultat, poursuivre la discussion, ajouter des exigences ou déclencher à nouveau l'agent. C'est le statut de la tâche qui indique si elle est terminée.
 
+Une exécution `completed` peut tout de même porter un avertissement. Lorsque le classifieur de sécurité du modèle interrompt une réponse de Claude Code en cours de route, les appels d'outils inachevés de cette réponse sont abandonnés et l'agent reprend une fois, si bien que l'exécution se termine normalement. Le journal d'exécution, la boîte de dialogue des exécutions et `multica issue runs` affichent alors un avertissement, et le rapport publié pour l'exécution commence par une note. Vérifiez que le travail a réellement été fait ; il peut nécessiter un agent sur un autre runtime.
+
 ## Référence rapide des états et délais
 
 Les valeurs ci-dessous sont celles de la configuration par défaut du serveur.

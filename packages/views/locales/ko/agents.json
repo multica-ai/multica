@@ -867,6 +867,11 @@
       "codex_semantic_inactivity": "Codex의 작업 진행이 중단됨",
       "manual": "사용자가 취소함",
       "user_cancelled": "사용자가 취소함"
+    },
+    "run_warnings": {
+      "safeguards_interrupted": "모델 안전 분류기에 의해 중단됨, 결과가 불완전할 수 있음",
+      "safeguards_interrupted_category": "모델 안전 분류기에 의해 중단됨({{category}}), 결과가 불완전할 수 있음",
+      "unknown": "경고와 함께 완료됨"
     }
   },
   "last_active": {

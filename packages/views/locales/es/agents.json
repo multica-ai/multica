@@ -1013,6 +1013,11 @@
       "codex_semantic_inactivity": "Codex dejó de avanzar",
       "manual": "Cancelada por el usuario",
       "user_cancelled": "Cancelada por el usuario"
+    },
+    "run_warnings": {
+      "safeguards_interrupted": "Detenido por el clasificador de seguridad del modelo; el resultado puede estar incompleto",
+      "safeguards_interrupted_category": "Detenido por el clasificador de seguridad del modelo ({{category}}); el resultado puede estar incompleto",
+      "unknown": "Completado con una advertencia"
     }
   },
   "last_active": {

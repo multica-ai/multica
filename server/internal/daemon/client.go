@@ -699,8 +699,11 @@ func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, s
 	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, defaultTerminalRetrySchedule)
 }
 
-func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, schedule []time.Duration) error {
+func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, schedule []time.Duration, warnings ...protocol.TaskRunWarning) error {
 	body := map[string]any{"output": output}
+	if len(warnings) > 0 {
+		body["warnings"] = warnings
+	}
 	if branchName != "" {
 		body["branch_name"] = branchName
 	}

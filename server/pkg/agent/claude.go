@@ -263,6 +263,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		assistantEventCount := turn.assistantEventCount
 		toolUseCount := turn.toolUseCount
 		unreadableAssistantCount := turn.unreadableAssistantCount
+		runWarnings := turn.safeguards.warnings()
 		turn.mu.Unlock()
 
 		// writeDone is buffered (cap 1) and the writer always sends — by now
@@ -404,6 +405,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			SessionID:      reportedSessionID,
 			Usage:          usage,
 			ResumeRejected: resumeRejected,
+			Warnings:       runWarnings,
 		}
 	}()
 
@@ -471,6 +473,9 @@ type claudeTurn struct {
 	assistantEventCount      int
 	toolUseCount             int
 	unreadableAssistantCount int
+
+	// Classifier stops the turn recovered from.
+	safeguards claudeSafeguardsTracker
 }
 
 func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
@@ -480,6 +485,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	case "stream_event":
 		if msg.ParentToolUseID == "" {
 			t.coalescer.handleEvent(msg.Event)
+			t.safeguards.observeStreamEvent(msg.APIMessageID, msg.Event)
 		}
 		t.mu.Unlock()
 	case "assistant":
@@ -493,6 +499,9 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "user":
 		t.coalescer.flushAll()
+		if msg.ParentToolUseID == "" {
+			t.safeguards.observeUser(msg)
+		}
 		if t.backend.handleUser(msg, t.msgCh) {
 			t.sawAsyncLaunch = true
 		}
@@ -513,6 +522,9 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		if msg.Subtype == claudeSubtypeModelRefusalNoFallback && msg.ParentToolUseID == "" {
 			t.sawRefusalNoFallback = true
 		}
+		if msg.ParentToolUseID == "" {
+			t.safeguards.observeSystem(msg.Subtype)
+		}
 		sid := t.sessionID
 		t.mu.Unlock()
 		trySend(t.msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sid})
@@ -527,6 +539,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 				// turn's fallback output.
 				t.coalescer.flushAll()
 				t.lastAssistantText = ""
+				t.safeguards.reset()
 			} else {
 				t.otherCommandStarted = true
 			}
@@ -1071,6 +1084,15 @@ type claudeSDKMessage struct {
 
 	// stream_event fields (--include-partial-messages)
 	Event json.RawMessage `json:"event,omitempty"`
+
+	// Optional fields Claude Code sets around a
+	// response the safety classifier stopped; see claudeSafeguardsTracker.
+	// Kept raw and read leniently there, so an unexpected shape can never
+	// fail the decode of the frame that carries them.
+	RefusalRetry     json.RawMessage `json:"refusal_retry,omitempty"`
+	RefusedMessageID json.RawMessage `json:"refused_message_id,omitempty"`
+	ToolResultMeta   json.RawMessage `json:"tool_result_meta,omitempty"`
+	APIMessageID     json.RawMessage `json:"api_message_id,omitempty"`
 
 	// command_lifecycle fields
 	CommandUUID string `json:"command_uuid,omitempty"`

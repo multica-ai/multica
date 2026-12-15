@@ -1009,6 +1009,11 @@
       "codex_semantic_inactivity": "Codex 已停止推進進度",
       "manual": "使用者取消",
       "user_cancelled": "使用者取消"
+    },
+    "run_warnings": {
+      "safeguards_interrupted": "被模型安全分類器攔截，結果可能不完整",
+      "safeguards_interrupted_category": "被模型安全分類器攔截（{{category}}），結果可能不完整",
+      "unknown": "完成，但有警告"
     }
   },
   "last_active": {

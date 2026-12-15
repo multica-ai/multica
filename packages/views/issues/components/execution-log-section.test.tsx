@@ -492,6 +492,29 @@ describe("execution log failure reasons", () => {
   });
 });
 
+// A completed run the safety classifier interrupted
+// explains itself like a failed one, without reading as a failure.
+describe("execution log run warnings", () => {
+  it("shows a completed run's safeguards warning", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), [
+      makeTask({
+        status: "completed",
+        completed_at: "2026-06-08T08:04:00Z",
+        result: { warnings: [{ code: "safeguards_interrupted", category: "frontier_llm", stops: 1 }] },
+      }),
+    ]);
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection issueId="issue-1" />
+      </QueryClientProvider>,
+      { locale: "zh-Hans" },
+    );
+    const reason = screen.getByText("被模型安全分类器拦截（frontier_llm），结果可能不完整");
+    expect(reason).toHaveClass("text-warning");
+  });
+});
+
 // claude-opus-5 at 5 / 25 / 0.50 / 6.25 per million.
 function usageSlice(overrides: Partial<TaskUsage> = {}): TaskUsage {
   return {
