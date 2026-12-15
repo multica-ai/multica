@@ -1091,15 +1091,15 @@ function BillingPlansArt() {
   ];
   return (
     <>
-      <Surface className="top-4 left-6 w-[21rem]">
-        <div className="px-4 pt-3.5 pb-10">
+      <Surface className="top-3 left-6 w-[21rem]">
+        <div className="px-4 pt-3 pb-10">
           <div className="flex items-center gap-2">
             <span className="text-body font-semibold">{t(($) => $.workspace.plan.business)}</span>
             <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-primary px-1.5 text-micro font-medium text-primary-foreground">
               {t(($) => $.workspace.upgrade.recommended)}
             </span>
           </div>
-          <ul className="mt-2.5 space-y-1.5">
+          <ul className="mt-2 space-y-1">
             {features.map((feature) => (
               <li key={feature} className="flex items-center gap-2 text-caption">
                 <Check className="size-3.5 shrink-0 text-muted-foreground" />
@@ -1109,14 +1109,14 @@ function BillingPlansArt() {
           </ul>
         </div>
       </Surface>
-      <Menu className="top-[6.4rem] left-[6.5rem] w-[16.5rem] p-2.5">
+      <Menu className="top-[6.125rem] left-[5.5rem] w-[16.5rem] p-2">
         <div className="flex items-center gap-2">
           <span className="grid size-5 shrink-0 place-items-center rounded-full bg-brand/10 text-brand">
             <Sparkles className="size-3" />
           </span>
           <span className="truncate text-label font-medium">{t(($) => $.launch.card_title)}</span>
         </div>
-        <span className="mt-2 flex h-7 items-center justify-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
+        <span className="mt-1.5 flex h-6 items-center justify-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
           {t(($) => $.launch.start)}
         </span>
       </Menu>

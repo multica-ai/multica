@@ -335,6 +335,7 @@ export function createEnDict(): LandingDict {
           "An Issue's Activity no longer repeats run results shown elsewhere, and each wakeup check-in appears once.",
           "Search and the Inbox's Archived tab respond faster in large workspaces.",
           "Open tabs send far fewer requests when many Issues are created at once or PRs update in bursts.",
+          "Agent instructions are optimized: the built-in guidance and CLI help that agents read are clearer and more consistent.",
         ],
         fixes: [
           "Codex's Persistent reasoning effort is labeled correctly, and runs using it can wait for hours without being stopped as idle.",
