@@ -1632,7 +1632,8 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	toolSlug, class := ClassifyLarkProxyRequest(rawMethod, rawPath)
+	toolSlug, classes := classifyLarkProxyRequestClasses(rawMethod, rawPath, body)
+	class := classes[0]
 	call := toolCall{
 		workspaceID: rn.workspaceID, taskID: rn.task.ID, agentID: rn.agent.ID,
 		issueID: rn.task.IssueID, chatSessionID: rn.task.ChatSessionID, triggeredBy: rn.triggeredBy,
@@ -1653,11 +1654,20 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	policy, _, err := s.policyFor(r.Context(), rn, agentApp, class)
-	if err != nil {
-		writeLarkProxyError(w, http.StatusPreconditionFailed, "account_not_connected",
-			"Feishu / Lark account is not connected. Call apps_request_connection on multica_apps with app=\"feishu\" and end your turn.")
-		return
+	policy := PolicyAllow
+	for _, c := range classes {
+		p, _, err := s.policyFor(r.Context(), rn, agentApp, c)
+		if err != nil {
+			writeLarkProxyError(w, http.StatusPreconditionFailed, "account_not_connected",
+				"Feishu / Lark account is not connected. Call apps_request_connection on multica_apps with app=\"feishu\" and end your turn.")
+			return
+		}
+		if p != PolicyAllow {
+			policy = p
+			class = c
+			call.class = c
+			break
+		}
 	}
 	if refusal := s.refuseCall(r.Context(), rn, agentApp, &call, policy); refusal != nil {
 		status := http.StatusForbidden

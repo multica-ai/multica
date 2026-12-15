@@ -1,6 +1,7 @@
 package connectedapps
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,6 +134,25 @@ func hasUnsafeLarkPathChars(s string) bool {
 // ClassifyLarkProxyRequest maps an upstream Feishu/Lark OpenAPI HTTP method
 // and path to a human-readable tool slug and Multica action class.
 func ClassifyLarkProxyRequest(method, pathAndQuery string) (toolSlug string, actionClass string) {
+	slug, classes := classifyLarkProxyRequestClasses(method, pathAndQuery, nil)
+	return slug, classes[0]
+}
+
+// ClassifyLarkProxyRequestWithBody extends ClassifyLarkProxyRequest by
+// inspecting the JSON request body on reused Lark OpenAPI routes where the
+// payload distinguishes ordinary writes from permission/ownership changes or
+// member invitations (im.chats.update, im.chats.create, task.tasklists.patch,
+// task.tasklists.create).
+func ClassifyLarkProxyRequestWithBody(method, pathAndQuery string, body []byte) (toolSlug string, actionClass string) {
+	slug, classes := classifyLarkProxyRequestClasses(method, pathAndQuery, body)
+	return slug, classes[0]
+}
+
+// classifyLarkProxyRequestClasses returns the derived tool slug and all
+// Multica action classes required by the request (normally one; two only when
+// a single request both modifies sharing/ownership and sends invitations, or
+// carries unparseable JSON on a route that can do both).
+func classifyLarkProxyRequestClasses(method, pathAndQuery string, body []byte) (toolSlug string, actionClasses []string) {
 	method = strings.ToUpper(strings.TrimSpace(method))
 	pathOnly := pathAndQuery
 	if idx := strings.IndexByte(pathOnly, '?'); idx >= 0 {
@@ -153,9 +173,126 @@ func ClassifyLarkProxyRequest(method, pathAndQuery string) (toolSlug string, act
 		lastSeg = strings.ToLower(segments[len(segments)-1])
 	}
 
-	actionClass = classifyLarkActionClass(method, pathOnly, lastSeg)
+	actionClass := classifyLarkActionClass(method, pathOnly, lastSeg)
+	classes := []string{actionClass}
+	if actionClass == ClassWrite {
+		if bodyClasses := classifyLarkBodyActionClasses(method, segments, body); len(bodyClasses) > 0 {
+			classes = bodyClasses
+			actionClass = bodyClasses[0]
+		}
+	}
 	actionName := deriveLarkActionName(method, domain, pathOnly, lastSeg, actionClass)
-	return "feishu_" + domain + "_" + actionName, actionClass
+	return "feishu_" + domain + "_" + actionName, classes
+}
+
+// imChatShareFields lists body fields on PUT /open-apis/im/v1/chats/{chat_id}
+// (and POST /open-apis/im/v1/chats) that transfer ownership or change group
+// access, visibility, or permission settings.
+var imChatShareFields = []string{
+	"owner_id",
+	"add_member_permission",
+	"share_card_permission",
+	"at_all_permission",
+	"edit_permission",
+	"membership_approval",
+	"join_message_visibility",
+	"leave_message_visibility",
+	"hide_member_count_setting",
+	"pin_manage_setting",
+	"urgent_setting",
+	"video_conference_setting",
+	"restricted_mode_setting",
+	"external",
+}
+
+func classifyLarkBodyActionClasses(method string, segments []string, body []byte) []string {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil
+	}
+	isIMChatUpdate := method == http.MethodPut && len(segments) == 4 && segments[0] == "im" && segments[2] == "chats"
+	isIMChatCreate := method == http.MethodPost && len(segments) == 3 && segments[0] == "im" && segments[2] == "chats"
+	isTasklistPatch := method == http.MethodPatch && len(segments) == 4 && segments[0] == "task" && segments[2] == "tasklists"
+	isTasklistCreate := method == http.MethodPost && len(segments) == 3 && segments[0] == "task" && segments[2] == "tasklists"
+	if !isIMChatUpdate && !isIMChatCreate && !isTasklistPatch && !isTasklistCreate {
+		return nil
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+		// Fail closed on malformed JSON on reused permission/invite routes.
+		if isIMChatCreate {
+			return []string{ClassShare, ClassSend}
+		}
+		return []string{ClassShare}
+	}
+
+	switch {
+	case isIMChatUpdate:
+		if larkJSONHasAnyNonEmpty(payload, imChatShareFields...) || larkJSONHasNonEmpty(payload["chat_type"]) {
+			return []string{ClassShare}
+		}
+	case isIMChatCreate:
+		hasShare := larkJSONHasAnyNonEmpty(payload, imChatShareFields...)
+		if ct, ok := payload["chat_type"].(string); ok {
+			if norm := strings.ToLower(strings.TrimSpace(ct)); norm != "" && norm != "private" {
+				hasShare = true
+			}
+		}
+		hasInvite := larkJSONHasNonEmpty(payload["user_id_list"]) || larkJSONHasNonEmpty(payload["bot_id_list"])
+		switch {
+		case hasShare && hasInvite:
+			return []string{ClassShare, ClassSend}
+		case hasShare:
+			return []string{ClassShare}
+		case hasInvite:
+			return []string{ClassSend}
+		}
+	case isTasklistPatch:
+		if larkJSONHasNonEmpty(payload["origin_owner_to_role"]) {
+			return []string{ClassShare}
+		}
+		if fields, ok := payload["update_fields"].([]any); ok {
+			for _, f := range fields {
+				if s, ok := f.(string); ok && strings.EqualFold(strings.TrimSpace(s), "owner") {
+					return []string{ClassShare}
+				}
+			}
+		}
+		if tl, ok := payload["tasklist"].(map[string]any); ok && larkJSONHasNonEmpty(tl["owner"]) {
+			return []string{ClassShare}
+		}
+	case isTasklistCreate:
+		if larkJSONHasNonEmpty(payload["members"]) {
+			return []string{ClassShare}
+		}
+	}
+	return nil
+}
+
+func larkJSONHasAnyNonEmpty(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if larkJSONHasNonEmpty(m[k]) {
+			return true
+		}
+	}
+	return false
+}
+
+func larkJSONHasNonEmpty(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(x) != ""
+	case bool:
+		return x
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	default:
+		return true
+	}
 }
 
 func normalizeLarkDomainSegment(seg string) string {

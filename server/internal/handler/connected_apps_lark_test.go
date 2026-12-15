@@ -1067,21 +1067,142 @@ func TestLarkCLIApp_ProxyBlocksShareMutationsWithZeroForward(t *testing.T) {
 
 	// Ordinary writes and read-only queries on the same domains still pass.
 	for _, tc := range []struct {
-		method, path string
+		method, path, body string
 	}{
-		{http.MethodGet, "/open-apis/base/v3/bases/b1/tables/t1/forms/f1/share"},
-		{http.MethodGet, "/open-apis/base/v3/bases/b1/roles"},
-		{http.MethodPost, "/open-apis/base/v3/bases/b1/tables/t1/records"},
-		{http.MethodPatch, "/open-apis/task/v2/tasklists/tl1"},
-		{http.MethodPut, "/open-apis/im/v1/chats/c1"},
-		{http.MethodPatch, "/open-apis/calendar/v4/calendars/primary/events/e1"},
+		{http.MethodGet, "/open-apis/base/v3/bases/b1/tables/t1/forms/f1/share", `{}`},
+		{http.MethodGet, "/open-apis/base/v3/bases/b1/roles", `{}`},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/tables/t1/records", `{"fields":{"Name":"ok"}}`},
+		{http.MethodPatch, "/open-apis/task/v2/tasklists/tl1", `{"tasklist":{"name":"Renamed"},"update_fields":["name"]}`},
+		{http.MethodPost, "/open-apis/task/v2/tasklists", `{"name":"Personal"}`},
+		{http.MethodPut, "/open-apis/im/v1/chats/c1", `{"name":"Renamed Chat"}`},
+		{http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Solo","chat_type":"private","chat_mode":"group"}`},
+		{http.MethodPatch, "/open-apis/calendar/v4/calendars/primary/events/e1", `{"summary":"Updated"}`},
 	} {
-		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(`{}`))
+		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(tc.body))
 		if res.Code != http.StatusOK {
 			t.Fatalf("allowed endpoint %s %s = %d: %s, want 200", tc.method, tc.path, res.Code, res.Body.String())
 		}
 	}
-	if len(f.up.proxyCalls) != 6 {
-		t.Fatalf("allowed calls forwarded = %d (%v), want 6", len(f.up.proxyCalls), f.up.proxyCalls)
+	if len(f.up.proxyCalls) != 8 {
+		t.Fatalf("allowed calls forwarded = %d (%v), want 8", len(f.up.proxyCalls), f.up.proxyCalls)
+	}
+}
+
+// MUL-11262: reused chat and tasklist routes inspect the JSON request body so
+// ownership transfers, permission edits, and member grants obey ClassShare,
+// while group creation with member invitations obeys ClassSend — all returning
+// 403 with zero upstream forwards while plain renames and solo creates pass.
+func TestLarkCLIApp_ProxyEnforcesBodyPermissionAndInviteRules(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_body_guard")
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("connect = %q, want connected", got)
+	}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "write"}}); w.Code != http.StatusOK {
+		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
+	}
+	w := httptest.NewRecorder()
+	f.h.UpdateAppRules(w, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/rules?toolkit_slug=feishu&scope=personal", map[string]any{
+		"rules": []map[string]string{
+			{"action_class": connectedapps.ClassWrite, "policy": connectedapps.PolicyAllow},
+			{"action_class": connectedapps.ClassShare, "policy": connectedapps.PolicyBlock},
+			{"action_class": connectedapps.ClassSend, "policy": connectedapps.PolicyBlock},
+		},
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("save rules: %d %s", w.Code, w.Body.String())
+	}
+	runToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const open = "https://open.feishu.cn"
+
+	for _, tc := range []struct {
+		name, method, path, body, wantClass string
+	}{
+		{
+			"im chat transfer owner",
+			http.MethodPut, "/open-apis/im/v1/chats/oc_1",
+			`{"owner_id":"ou_2"}`, connectedapps.ClassShare,
+		},
+		{
+			"im chat update group permissions",
+			http.MethodPut, "/open-apis/im/v1/chats/oc_1",
+			`{"add_member_permission":"all_members","share_card_permission":"allowed"}`, connectedapps.ClassShare,
+		},
+		{
+			"tasklist patch transfer owner",
+			http.MethodPatch, "/open-apis/task/v2/tasklists/tl_1",
+			`{"tasklist":{"owner":{"id":"ou_2","type":"user"}},"update_fields":["owner"]}`, connectedapps.ClassShare,
+		},
+		{
+			"tasklist create with members",
+			http.MethodPost, "/open-apis/task/v2/tasklists",
+			`{"name":"Shared List","members":[{"id":"ou_2","type":"user","role":"editor"}]}`, connectedapps.ClassShare,
+		},
+		{
+			"im chat create with invited members",
+			http.MethodPost, "/open-apis/im/v1/chats",
+			`{"name":"Team","chat_type":"private","chat_mode":"group","user_id_list":["ou_2"]}`, connectedapps.ClassSend,
+		},
+		{
+			"im chat create public with invited members",
+			http.MethodPost, "/open-apis/im/v1/chats",
+			`{"name":"Public Team","chat_type":"public","chat_mode":"group","user_id_list":["ou_2"]}`, connectedapps.ClassShare,
+		},
+		{
+			"im chat update malformed json fails closed",
+			http.MethodPut, "/open-apis/im/v1/chats/oc_1",
+			`{bad-json`, connectedapps.ClassShare,
+		},
+	} {
+		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(tc.body))
+		if res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "policy_blocked") || !strings.Contains(res.Body.String(), tc.wantClass+" calls") {
+			t.Fatalf("%s (%s %s) = %d: %s, want 403 %s policy_blocked", tc.name, tc.method, tc.path, res.Code, res.Body.String(), tc.wantClass)
+		}
+	}
+	if len(f.up.proxyCalls) != 0 {
+		t.Fatalf("blocked body-classified calls reached upstream: %v", f.up.proxyCalls)
+	}
+
+	// Plain renames and memberless creates still succeed.
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"im chat rename", http.MethodPut, "/open-apis/im/v1/chats/oc_1", `{"name":"Renamed"}`},
+		{"tasklist rename", http.MethodPatch, "/open-apis/task/v2/tasklists/tl_1", `{"tasklist":{"name":"Renamed"},"update_fields":["name"]}`},
+		{"tasklist create solo", http.MethodPost, "/open-apis/task/v2/tasklists", `{"name":"Solo List"}`},
+		{"im chat create solo", http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Solo Chat","chat_type":"private","chat_mode":"group"}`},
+	} {
+		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(tc.body))
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s (%s %s) = %d: %s, want 200", tc.name, tc.method, tc.path, res.Code, res.Body.String())
+		}
+	}
+	if len(f.up.proxyCalls) != 4 {
+		t.Fatalf("allowed writes forwarded = %d (%v), want 4", len(f.up.proxyCalls), f.up.proxyCalls)
+	}
+
+	// Asymmetric rules: when share=allow and send=block, creating a public chat
+	// that also invites members is still blocked on ClassSend with zero forward.
+	w = httptest.NewRecorder()
+	f.h.UpdateAppRules(w, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/rules?toolkit_slug=feishu&scope=personal", map[string]any{
+		"rules": []map[string]string{
+			{"action_class": connectedapps.ClassWrite, "policy": connectedapps.PolicyAllow},
+			{"action_class": connectedapps.ClassShare, "policy": connectedapps.PolicyAllow},
+			{"action_class": connectedapps.ClassSend, "policy": connectedapps.PolicyBlock},
+		},
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("save asymmetric rules: %d %s", w.Code, w.Body.String())
+	}
+	res := f.proxyCall(t, runToken, open, http.MethodPost, "/open-apis/im/v1/chats",
+		[]byte(`{"name":"Public Team","chat_type":"public","chat_mode":"group","user_id_list":["ou_2"]}`))
+	if res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "send calls") {
+		t.Fatalf("public chat with invite under share=allow,send=block = %d: %s, want 403 send calls", res.Code, res.Body.String())
+	}
+	if len(f.up.proxyCalls) != 4 {
+		t.Fatalf("blocked asymmetric call reached upstream: %v", f.up.proxyCalls)
 	}
 }

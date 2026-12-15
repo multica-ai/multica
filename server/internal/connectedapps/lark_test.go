@@ -185,6 +185,58 @@ func TestClassifyLarkProxyRequest(t *testing.T) {
 	}
 }
 
+func TestClassifyLarkProxyRequestWithBody(t *testing.T) {
+	cases := []struct {
+		name        string
+		method      string
+		path        string
+		body        string
+		wantClasses []string
+	}{
+		// PUT /open-apis/im/v1/chats/{id}: ordinary rename vs owner/permission changes.
+		{"im chat rename", http.MethodPut, "/open-apis/im/v1/chats/oc_1", `{"name":"New Name","description":"desc"}`, []string{ClassWrite}},
+		{"im chat transfer owner", http.MethodPut, "/open-apis/im/v1/chats/oc_1", `{"owner_id":"ou_2"}`, []string{ClassShare}},
+		{"im chat change add_member_permission", http.MethodPut, "/open-apis/im/v1/chats/oc_1", `{"add_member_permission":"all_members","share_card_permission":"allowed"}`, []string{ClassShare}},
+		{"im chat change chat_type", http.MethodPut, "/open-apis/im/v1/chats/oc_1", `{"chat_type":"public"}`, []string{ClassShare}},
+		{"im chat change restricted_mode_setting", http.MethodPut, "/open-apis/im/v1/chats/oc_1", `{"restricted_mode_setting":{"status":false}}`, []string{ClassShare}},
+		{"im chat update malformed json fails closed", http.MethodPut, "/open-apis/im/v1/chats/oc_1", `{not-json`, []string{ClassShare}},
+
+		// POST /open-apis/im/v1/chats: solo private chat vs inviting members / public / owner.
+		{"im chat create solo private", http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Solo","chat_type":"private","chat_mode":"group"}`, []string{ClassWrite}},
+		{"im chat create invite users", http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Team","chat_type":"private","chat_mode":"group","user_id_list":["ou_1"]}`, []string{ClassSend}},
+		{"im chat create invite bots", http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Bots","chat_type":"private","bot_id_list":["cli_1"]}`, []string{ClassSend}},
+		{"im chat create public", http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Public","chat_type":"public","chat_mode":"group"}`, []string{ClassShare}},
+		{"im chat create public with invite", http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Public","chat_type":"public","user_id_list":["ou_1"]}`, []string{ClassShare, ClassSend}},
+		{"im chat create with owner", http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Delegated","chat_type":"private","owner_id":"ou_2"}`, []string{ClassShare}},
+		{"im chat create malformed json fails closed", http.MethodPost, "/open-apis/im/v1/chats", `{not-json`, []string{ClassShare, ClassSend}},
+
+		// PATCH /open-apis/task/v2/tasklists/{id}: rename vs ownership transfer.
+		{"tasklist rename", http.MethodPatch, "/open-apis/task/v2/tasklists/tl_1", `{"tasklist":{"name":"Renamed"},"update_fields":["name"]}`, []string{ClassWrite}},
+		{"tasklist transfer owner via update_fields", http.MethodPatch, "/open-apis/task/v2/tasklists/tl_1", `{"tasklist":{"owner":{"id":"ou_2","type":"user"}},"update_fields":["owner"]}`, []string{ClassShare}},
+		{"tasklist transfer owner via origin_owner_to_role", http.MethodPatch, "/open-apis/task/v2/tasklists/tl_1", `{"tasklist":{"name":"X"},"update_fields":["name"],"origin_owner_to_role":"editor"}`, []string{ClassShare}},
+		{"tasklist patch malformed json fails closed", http.MethodPatch, "/open-apis/task/v2/tasklists/tl_1", `{not-json`, []string{ClassShare}},
+
+		// POST /open-apis/task/v2/tasklists: without members vs granting member roles.
+		{"tasklist create without members", http.MethodPost, "/open-apis/task/v2/tasklists", `{"name":"Personal"}`, []string{ClassWrite}},
+		{"tasklist create empty members", http.MethodPost, "/open-apis/task/v2/tasklists", `{"name":"Personal","members":[]}`, []string{ClassWrite}},
+		{"tasklist create with members", http.MethodPost, "/open-apis/task/v2/tasklists", `{"name":"Shared","members":[{"id":"ou_2","type":"user","role":"editor"}]}`, []string{ClassShare}},
+		{"tasklist create malformed json fails closed", http.MethodPost, "/open-apis/task/v2/tasklists", `{not-json`, []string{ClassShare}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, got := classifyLarkProxyRequestClasses(tc.method, tc.path, []byte(tc.body))
+			if strings.Join(got, ",") != strings.Join(tc.wantClasses, ",") {
+				t.Fatalf("classifyLarkProxyRequestClasses(%s, %s, %s) = %v, want %v",
+					tc.method, tc.path, tc.body, got, tc.wantClasses)
+			}
+			_, primary := ClassifyLarkProxyRequestWithBody(tc.method, tc.path, []byte(tc.body))
+			if primary != tc.wantClasses[0] {
+				t.Fatalf("ClassifyLarkProxyRequestWithBody primary = %q, want %q", primary, tc.wantClasses[0])
+			}
+		})
+	}
+}
+
 func TestResolveLarkScopesAndDomains(t *testing.T) {
 	def := ResolveLarkScopes(nil, nil, "")
 	for _, want := range []string{
