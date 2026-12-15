@@ -91,12 +91,17 @@ export function parseTarget(raw, defaultRepo = "") {
   );
 }
 
+const EMAIL_IN_NAME_PATTERN = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+
 export function sanitizeDisplayName(name, fallbackLogin) {
   const cleaned = (typeof name === "string" ? name : "")
     .replace(/[\x00-\x1f\x7f<>]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return cleaned || fallbackLogin;
+  if (!cleaned || EMAIL_IN_NAME_PATTERN.test(cleaned)) {
+    return fallbackLogin;
+  }
+  return cleaned;
 }
 
 export function formatCoAuthor(user) {
@@ -187,9 +192,12 @@ function resolveLogin(gh, target) {
 }
 
 function existingCoAuthorEmails(git, headMessage) {
-  const trailerBlock = checked(git, "git", ["interpret-trailers", "--only-trailers", "--only-input"], {
-    input: headMessage,
-  });
+  const trailerBlock = checked(
+    git,
+    "git",
+    ["interpret-trailers", "--no-divider", "--only-trailers", "--only-input"],
+    { input: headMessage },
+  );
   const emails = new Set();
   for (const line of trailerBlock.split(/\r?\n/)) {
     const match = line.match(/^co-authored-by:\s*.*<([^>]+)>\s*$/i);
@@ -236,7 +244,7 @@ export function runCoAuthor(
     const entries = [...resolvedById.values()];
 
     if (options.amend) {
-      const headMessage = checked(git, "git", ["log", "-1", "--format=%B", "HEAD"]);
+      const headMessage = checked(git, "git", ["log", "-1", "--format=format:%B", "HEAD"]);
       const existingEmails = existingCoAuthorEmails(git, headMessage);
       const missing = entries.filter((entry) => !existingEmails.has(entry.email.toLowerCase()));
       if (!missing.length) {
@@ -247,6 +255,7 @@ export function runCoAuthor(
         writeFileSync(msgFile, headMessage, { mode: 0o600 });
         checked(git, "git", [
           "interpret-trailers",
+          "--no-divider",
           "--in-place",
           ...missing.flatMap((entry) => ["--trailer", entry.line]),
           msgFile,

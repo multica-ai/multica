@@ -148,8 +148,12 @@ test("uses {owner}/{repo} placeholder when --repo is omitted for bare issue numb
   assert.equal(calls[0][1], "repos/{owner}/{repo}/issues/123");
 });
 
-test("sanitizes display names to prevent trailer injection and delimiter corruption", () => {
-  assert.equal(sanitizeDisplayName("Alice\nCo-authored-by: Evil <e@x.com>", "alice"), "Alice Co-authored-by: Evil e@x.com");
+test("sanitizes display names to prevent trailer injection, delimiter corruption, and embedded emails", () => {
+  assert.equal(sanitizeDisplayName("Alice\nCo-authored-by: Evil <e@x.com>", "alice"), "alice");
+  assert.equal(sanitizeDisplayName("Dev <dev@example.org>", "devuser"), "devuser");
+  assert.equal(sanitizeDisplayName("dev@example.org", "devuser"), "devuser");
+  assert.equal(sanitizeDisplayName("Alice\nCo-authored-by: Evil", "alice"), "Alice Co-authored-by: Evil");
+  assert.equal(sanitizeDisplayName("Alice @ Acme", "alice"), "Alice @ Acme");
   assert.equal(sanitizeDisplayName("  <>\r\n\t ", "alice"), "alice");
   const entry = formatCoAuthor({
     id: 99,
@@ -305,4 +309,81 @@ git interpret-trailers --in-place --trailer "$TRAILER" "$COMMIT_MSG_FILE"
   const externalMatches = headMsg.match(/18409951\+YOMXXX@users\.noreply\.github\.com/g) ?? [];
   assert.equal(triggererMatches.length, 1);
   assert.equal(externalMatches.length, 1);
+});
+
+test("--amend appends to the final trailer block even when body contains a standalone --- divider", (t) => {
+  const { dir, git } = createTempRepo(t);
+  writeFileSync(join(dir, "a.txt"), "a\n");
+  assert.equal(git(["add", "a.txt"]).status, 0);
+  assert.equal(
+    git([
+      "commit",
+      "-m",
+      [
+        "fix(docs): handle divider lines",
+        "",
+        "First paragraph.",
+        "",
+        "---",
+        "",
+        "Second paragraph after a Markdown horizontal rule.",
+        "",
+        "Co-authored-by: Jiayuan <7857126+forrestchang@users.noreply.github.com>",
+      ].join("\n"),
+    ]).status,
+    0,
+  );
+
+  const { gh } = createFakeGh({
+    "users/YOMXXX": { id: 18409951, login: "YOMXXX", name: "YOMXXX", type: "User" },
+    "users/ADanMan": { id: 56929384, login: "ADanMan", name: "ADanMan", type: "User" },
+  });
+
+  const first = runWith(["--amend", "@YOMXXX"], { gh, git });
+  assert.equal(first.status, 0, first.stderr);
+
+  const trailers = git(["log", "-1", "--format=%(trailers:only)", "HEAD"]).stdout;
+  assert.match(trailers, /^Co-authored-by: Jiayuan <7857126\+forrestchang@users\.noreply\.github\.com>$/m);
+  assert.match(trailers, /^Co-authored-by: YOMXXX <18409951\+YOMXXX@users\.noreply\.github\.com>$/m);
+
+  // Re-running with the same user must be a no-op.
+  const shaAfterFirst = git(["rev-parse", "HEAD"]).stdout.trim();
+  const repeat = runWith(["--amend", "@YOMXXX"], { gh, git });
+  assert.equal(repeat.status, 0, repeat.stderr);
+  assert.equal(git(["rev-parse", "HEAD"]).stdout.trim(), shaAfterFirst);
+
+  // Appending another co-author must not accumulate extra trailing blank lines.
+  const second = runWith(["--amend", "@ADanMan"], { gh, git });
+  assert.equal(second.status, 0, second.stderr);
+  const fullBody = git(["log", "-1", "--format=format:%B", "HEAD"]).stdout;
+  assert.ok(!fullBody.endsWith("\n\n"), `unexpected trailing blank line:\n${JSON.stringify(fullBody)}`);
+  const trailersAfterSecond = git(["log", "-1", "--format=%(trailers:only)", "HEAD"]).stdout;
+  assert.match(trailersAfterSecond, /^Co-authored-by: ADanMan <56929384\+ADanMan@users\.noreply\.github\.com>$/m);
+});
+
+test("falls back to login in both stdout and --amend commit body when public display name contains an email", (t) => {
+  const { dir, git } = createTempRepo(t);
+  writeFileSync(join(dir, "a.txt"), "a\n");
+  assert.equal(git(["add", "a.txt"]).status, 0);
+  assert.equal(git(["commit", "-m", "feat: initial"]).status, 0);
+
+  const { gh } = createFakeGh({
+    "users/devuser": {
+      id: 4242,
+      login: "devuser",
+      name: "Dev <dev@example.org>",
+      email: null,
+      type: "User",
+    },
+  });
+
+  const res = runWith(["--amend", "@devuser"], { gh, git });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, "Co-authored-by: devuser <4242+devuser@users.noreply.github.com>\n");
+  assert.doesNotMatch(res.stdout, /dev@example\.org/);
+
+  const headBody = git(["log", "-1", "--format=format:%B", "HEAD"]).stdout;
+  assert.doesNotMatch(headBody, /dev@example\.org/);
+  const trailers = git(["log", "-1", "--format=%(trailers:only)", "HEAD"]).stdout;
+  assert.match(trailers, /^Co-authored-by: devuser <4242\+devuser@users\.noreply\.github\.com>$/m);
 });
