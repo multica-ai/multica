@@ -46,6 +46,8 @@ func TestRepoCheckoutIsolationModeArgv(t *testing.T) {
 		args                 []string
 		wantFresh            bool
 		wantRef              string
+		wantSparse           []string
+		wantNoSparse         bool
 	}{
 		{name: "default"},
 		{name: "managed hint", hint: " isolated ", wantMode: "isolated"},
@@ -53,6 +55,9 @@ func TestRepoCheckoutIsolationModeArgv(t *testing.T) {
 		{name: "explicit overrides hint", hint: "unsupported-hint", args: []string{"--isolated"}, wantMode: "isolated"},
 		{name: "false preserves managed hint", hint: "isolated", args: []string{"--isolated=false"}, wantMode: "isolated"},
 		{name: "ref and fresh", args: []string{"--isolated", "--ref", "release/v2", "--fresh"}, wantMode: "isolated", wantRef: "release/v2", wantFresh: true},
+		{name: "isolated sparse checkout", args: []string{"--isolated", "--sparse-paths", "packages/ui,apps/web"}, wantMode: "isolated", wantSparse: []string{"packages/ui", "apps/web"}},
+		{name: "isolated full checkout", args: []string{"--isolated", "--no-sparse"}, wantMode: "isolated", wantNoSparse: true},
+		{name: "false preserves sparse checkout", args: []string{"--isolated=false", "--sparse-paths", "src"}, wantSparse: []string{"src"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests := make(chan map[string]any, 1)
@@ -93,6 +98,11 @@ func TestRepoCheckoutIsolationModeArgv(t *testing.T) {
 			case body := <-requests:
 				if body["checkout_mode"] != tc.wantMode || body["fresh"] != tc.wantFresh || body["ref"] != tc.wantRef {
 					t.Errorf("mode/fresh/ref = %v/%v/%v, want %q/%v/%q", body["checkout_mode"], body["fresh"], body["ref"], tc.wantMode, tc.wantFresh, tc.wantRef)
+				}
+				sparseJSON, _ := json.Marshal(body["sparse_paths"])
+				wantSparseJSON, _ := json.Marshal(tc.wantSparse)
+				if string(sparseJSON) != string(wantSparseJSON) || (body["no_sparse"] == true) != tc.wantNoSparse {
+					t.Errorf("sparse/no_sparse = %s/%v, want %s/%v", sparseJSON, body["no_sparse"], wantSparseJSON, tc.wantNoSparse)
 				}
 				if body["retry_busy"] != true || body["task_id"] != "22222222-2222-4222-8222-222222222222" || body["workspace_id"] != "11111111-1111-4111-8111-111111111111" {
 					t.Errorf("checkout lost task context: %+v", body)

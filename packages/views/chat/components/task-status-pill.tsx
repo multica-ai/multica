@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import { formatElapsedSecs } from "../lib/format";
@@ -172,6 +175,7 @@ export function TaskStatusPill({
   availability,
 }: Props) {
   const resolveStage = useResolveStage();
+  const reduceMotion = useReducedMotion();
   // Anchor: locked on first render. Once set we never reassign — otherwise
   // the timer would visibly snap backwards when an optimistic-seeded
   // `Date.now()` anchor is later replaced by a server-side created_at that
@@ -215,11 +219,29 @@ export function TaskStatusPill({
       {!stage.static && (
         <MulticaIcon mode="think" size={16} />
       )}
-      <span className="truncate">
-        <ShimmerText active={!stage.static}>
-          {stage.label}
-        </ShimmerText>
-        <span className="opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
+      <span className="inline-flex min-w-0 items-center truncate">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span
+            key={stage.label}
+            initial={reduceMotion ? false : { opacity: 0, y: 4 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              y: reduceMotion ? 0 : -4,
+              transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+            }}
+            className="inline-flex min-w-0 truncate"
+          >
+            <ShimmerText active={!stage.static}>
+              {stage.label}
+            </ShimmerText>
+          </motion.span>
+        </AnimatePresence>
+        <span className="shrink-0 opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
       </span>
     </div>
   );

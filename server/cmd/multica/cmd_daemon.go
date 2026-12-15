@@ -27,6 +27,8 @@ import (
 	logger_pkg "github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var daemonCmd = &cobra.Command{
@@ -63,6 +65,12 @@ var daemonProbeRuntimesCmd = &cobra.Command{
 	RunE:   runDaemonProbeRuntimes,
 }
 
+var daemonEnsureLarkCLICmd = &cobra.Command{
+	Use:   "ensure-lark-cli",
+	Short: "Install or verify the official lark-cli binary for Feishu / Lark apps",
+	RunE:  runDaemonEnsureLarkCLI,
+}
+
 var daemonRestartCmd = &cobra.Command{
 	Use:   "restart",
 	Short: "Restart the running daemon (stop + start)",
@@ -85,7 +93,8 @@ var daemonDiskUsageCmd = &cobra.Command{
 		"root — the default root plus each ~/.multica/profiles/* root, including the Desktop app's dedicated\n" +
 		"`desktop-<host>` root — and prints a per-root breakdown with a combined grand total. In that mode --top\n" +
 		"applies within each root and --workspaces-root is not allowed.\n\n" +
-		"Bytes are split into total and the artifact-cleanable subset (node_modules, .next, .turbo by default,\n" +
+		"Bytes are split into total and the artifact-cleanable subset (regenerable build and dependency caches\n" +
+		"such as node_modules, .next, .turbo, target, .venv, dist, build, Pods, etc. by default,\n" +
 		"overridable via MULTICA_GC_ARTIFACT_PATTERNS) so the report stays in sync with what the GC reclaims.\n" +
 		"A .git directory counts toward the total but never toward the artifact subset — the GC frees it only\n" +
 		"when it removes the whole run directory. Symlinks are never followed.\n\n" +
@@ -158,6 +167,27 @@ func init() {
 	daemonCmd.AddCommand(daemonProbeRuntimesCmd)
 	daemonCmd.AddCommand(daemonLogsCmd)
 	daemonCmd.AddCommand(daemonDiskUsageCmd)
+	daemonCmd.AddCommand(daemonGCCmd)
+	daemonCmd.AddCommand(daemonEnsureLarkCLICmd)
+}
+
+func runDaemonEnsureLarkCLI(cmd *cobra.Command, _ []string) error {
+	if err := requireHumanLocalDaemonCommand(cmd, "daemon ensure-lark-cli"); err != nil {
+		return err
+	}
+	path, version, err := daemon.EnsureLarkCLI(cmd.Context(), func(st protocol.CLIToolStatus) {
+		switch st.Status {
+		case protocol.CLIToolStatusDownloading:
+			fmt.Fprintf(cmd.ErrOrStderr(), "Downloading official lark-cli %s (%s)...\n", st.Version, st.Step)
+		case protocol.CLIToolStatusVerifying:
+			fmt.Fprintf(cmd.ErrOrStderr(), "Verifying SHA256 checksum...\n")
+		}
+	}, slog.Default())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "lark-cli ready: %s (%s)\n", path, version)
+	return nil
 }
 
 type daemonRuntimeProbe struct {
@@ -654,7 +684,10 @@ func runDaemonBackground(cmd *cobra.Command) error {
 		errLogOffset = info.Size()
 	}
 
+	// The child re-reads disable_tls_mlkem from the profile itself.
+	childEnv := httptransport.EnvWithoutInjectedMLKEM(os.Environ())
 	child := exec.Command(exePath, args...)
+	child.Env = childEnv
 	child.Stdout = logFile
 	child.Stderr = logFile
 	// On Windows we want to break the child out of the parent shell's Job
@@ -669,6 +702,7 @@ func runDaemonBackground(cmd *cobra.Command) error {
 			// Retry without breakaway. Reset the cmd state — exec.Cmd is
 			// not safe to Start() twice, so build a fresh one.
 			child = exec.Command(exePath, args...)
+			child.Env = childEnv
 			child.Stdout = logFile
 			child.Stderr = logFile
 			child.SysProcAttr = daemonSysProcAttr(false)
@@ -719,6 +753,10 @@ func runDaemonBackground(cmd *cobra.Command) error {
 	return nil
 }
 
+// daemonStartupPollInterval spaces the launcher's health probes while a newly
+// spawned daemon starts. Tests shorten it.
+var daemonStartupPollInterval = 500 * time.Millisecond
+
 func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupTimeout time.Duration, logs daemonStartupLogs, serverURL string) (bool, error) {
 	// Poll the health endpoint until the daemon reports ready ("running") or we
 	// time out. The daemon binds the health port almost immediately but reports
@@ -732,7 +770,7 @@ func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupT
 		select {
 		case waitErr := <-waitCh:
 			return false, daemonStartupFailureError(logs, waitErr, profile, serverURL)
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(daemonStartupPollInterval):
 		}
 		// The child publishes the port only after it has bound the listener.
 		// Ignore a stale record from a previous daemon, even if its port works.
@@ -809,6 +847,8 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		strings.Contains(joined, "returned 401") ||
 		strings.Contains(joined, "not authenticated"):
 		return fmt.Errorf("daemon failed to start: the server rejected your login token (it may have expired or been revoked).\nRun '%s' to sign in again, then rerun 'multica daemon start'.\nFull log: %s", loginHint, logs.logPath)
+	case strings.Contains(strings.ToLower(daemonStartupExitReason(lines, crashLines)), "tls handshake timeout"):
+		return fmt.Errorf("daemon failed to start: %s\nFull log: %s", cli.TLSHandshakeTimeoutMessage(), logs.logPath)
 	case strings.Contains(joined, "connection refused") ||
 		strings.Contains(joined, "no such host") ||
 		strings.Contains(joined, "i/o timeout") ||
@@ -844,6 +884,26 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		fmt.Fprintf(&b, "\nCrash output: %s", logs.errLogPath)
 	}
 	return errors.New(b.String())
+}
+
+// daemonStartupExitReason returns the text that describes why the child
+// exited. The child prints its final error (already formatted, with no
+// "Error: " prefix) to raw stderr, so whatever this attempt wrote to the
+// crash sink is the exit cause. Only when the crash sink is empty does it
+// fall back to the structured log, minus DBG lines: startup logs failures it
+// survives at debug level (the opening token renewal does), and matching a
+// network symptom there could blame a hiccup that was not the exit cause.
+func daemonStartupExitReason(lines, crashLines []string) string {
+	if len(crashLines) > 0 {
+		return strings.Join(crashLines, "\n")
+	}
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if !strings.Contains(line, " DBG ") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 // filterDaemonLogNoise drops DBG/INF log lines from an excerpt, keeping
@@ -1237,7 +1297,9 @@ func runDaemonForeground(cmd *cobra.Command) error {
 
 		args := buildDaemonStartArgs(cmd)
 		child := exec.Command(restartBin, args...)
-		child.Env = append(os.Environ(), "MULTICA_DAEMON_HANDOFF=1")
+		// The successor re-reads disable_tls_mlkem, so a change made while
+		// this daemon ran takes effect across the update.
+		child.Env = append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
 
 		// The successor is a fresh foreground daemon that will open daemon.log
 		// through its own rotating writer; hand it the raw-stderr sink so its
@@ -1263,7 +1325,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 			// duplicate cleanup here.
 			if isAccessDeniedSpawnErr(err) {
 				child = exec.Command(restartBin, args...)
-				child.Env = append(os.Environ(), "MULTICA_DAEMON_HANDOFF=1")
+				child.Env = append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
 				child.Stdout = logFile
 				child.Stderr = logFile
 				child.SysProcAttr = daemonSysProcAttr(false)
@@ -2215,8 +2277,8 @@ func runDaemonDiskUsageAggregate(cmd *cobra.Command, byWorkspace bool, top int, 
 
 // enumerateDiskUsageRoots returns the ordered, de-duplicated set of workspace
 // roots to scan in --all-profiles mode: the default root first (always, for
-// orientation even when empty), then each ~/.multica/profiles/* root that
-// exists on disk, sorted by profile name. Roots that resolve to the same path
+// orientation even when empty), then each configured or legacy flat profile
+// root that exists on disk, sorted by profile name. Roots that resolve to the same path
 // (e.g. when MULTICA_WORKSPACES_ROOT pins every profile to one directory) are
 // collapsed to a single entry.
 func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
@@ -2226,18 +2288,32 @@ func enumerateDiskUsageRoots() ([]daemon.DiskUsageRoot, error) {
 		out = append(out, daemon.DiskUsageRoot{Profile: "", Root: root})
 	}
 
-	profilesRoot, err := profilesRootDir()
+	// Use the same configured profile names as daemon status. A directory
+	// like "team" may just contain profiles such as "team/dev", not be a
+	// profile itself.
+	names, err := knownProfiles()
 	if err != nil {
 		return out, nil
 	}
-	entries, err := os.ReadDir(profilesRoot)
-	if err != nil {
-		return out, nil
+	// Keep finding pre-existing flat roots even if their profile config
+	// is missing. A bare parent of a configured nested profile is a
+	// namespace, unless it is also itself a configured profile.
+	configured := make(map[string]bool, len(names))
+	namespaces := make(map[string]bool)
+	for _, name := range names {
+		configured[name] = true
+		if top, _, nested := strings.Cut(name, "/"); nested {
+			namespaces[top] = true
+		}
 	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			names = append(names, entry.Name())
+	if profilesRoot, err := profilesRootDir(); err == nil {
+		if entries, err := os.ReadDir(profilesRoot); err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if entry.IsDir() && !configured[name] && !namespaces[name] {
+					names = append(names, name)
+				}
+			}
 		}
 	}
 	sort.Strings(names)

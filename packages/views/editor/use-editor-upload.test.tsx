@@ -119,7 +119,7 @@ describe("useEditorUpload", () => {
       "design-v3.fig wasn't uploaded",
       expect.objectContaining({
         description:
-          "Attachment storage is full. Ask an admin to upgrade the plan, or delete attachments you no longer need.",
+          "Attachment storage is full. Ask an admin for more storage.",
       }),
     );
     expect(result.current.storageRefusal).toBeNull();

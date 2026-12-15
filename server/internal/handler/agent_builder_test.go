@@ -1116,7 +1116,6 @@ func TestDeleteBuilderSessionLocksAgentBeforeTasks(t *testing.T) {
 		AgentID:          agent.ID,
 		RuntimeID:        agent.RuntimeID,
 		PrepareLeaseSecs: 30,
-		RuntimeStaleSecs: service.RuntimeClaimFreshnessSeconds,
 	})
 	if err != nil {
 		t.Fatalf("claim while delete waits for agent lock: %v", err)

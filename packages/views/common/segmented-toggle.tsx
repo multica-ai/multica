@@ -52,7 +52,7 @@ export function SegmentedToggle<T extends string>({
                 transition={transition}
                 aria-hidden="true"
                 data-slot="segmented-toggle-indicator"
-                className="pointer-events-none absolute inset-0 rounded-sm bg-background shadow-sm"
+                className="pointer-events-none absolute inset-0 rounded-sm bg-background shadow-surface"
               />
             )}
             <span className="relative z-10 inline-flex items-center justify-center gap-1.5">

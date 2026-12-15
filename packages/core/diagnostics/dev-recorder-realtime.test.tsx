@@ -46,7 +46,11 @@ class FakeSocket {
   constructor() {
     FakeSocket.last = this;
   }
-  send() {}
+  send(frame?: string) {
+    if (frame && JSON.parse(frame).type === "ping") {
+      this.onmessage?.({ data: JSON.stringify({ type: "pong" }) });
+    }
+  }
   close() {
     this.onclose?.();
   }

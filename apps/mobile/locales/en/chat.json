@@ -36,7 +36,6 @@
   },
   "picker": {
     "title": "Choose an agent",
-    "placeholder": "Search agents...",
     "empty": "No agents available.",
     "needs_runtime": "Needs runtime"
   },

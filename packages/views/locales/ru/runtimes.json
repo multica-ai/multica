@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "Совпадений нет",
       "with_query": "Нет сред выполнения по запросу «{{query}}»{{filterSuffix}}.",
-      "with_query_filter_suffix": " в этом фильтре",
-      "no_query": "Нет сред выполнения, соответствующих этому фильтру.",
-      "try_widening": " Попробуйте расширить область или сбросить фильтры."
+      "with_query_filter_suffix": " в этом фильтре"
     },
     "bootstrapping": {
       "title": "Запуск локальной среды выполнения…",

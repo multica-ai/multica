@@ -1566,22 +1566,6 @@ func (q *Queries) InitializeChatSessionTitle(ctx context.Context, arg Initialize
 	return i, err
 }
 
-const linkChatMessageToTask = `-- name: LinkChatMessageToTask :exec
-UPDATE chat_message
-SET task_id = $2
-WHERE id = $1 AND role = 'user'
-`
-
-type LinkChatMessageToTaskParams struct {
-	ID     pgtype.UUID `json:"id"`
-	TaskID pgtype.UUID `json:"task_id"`
-}
-
-func (q *Queries) LinkChatMessageToTask(ctx context.Context, arg LinkChatMessageToTaskParams) error {
-	_, err := q.db.Exec(ctx, linkChatMessageToTask, arg.ID, arg.TaskID)
-	return err
-}
-
 const linkUnownedChannelChatMessagesToTask = `-- name: LinkUnownedChannelChatMessagesToTask :exec
 UPDATE chat_message AS message
 SET task_id = $1
@@ -2373,6 +2357,46 @@ func (q *Queries) ListChatSessionCreators(ctx context.Context, ids []pgtype.UUID
 	for rows.Next() {
 		var i ListChatSessionCreatorsRow
 		if err := rows.Scan(&i.ID, &i.CreatorID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatSessionGCStatuses = `-- name: ListChatSessionGCStatuses :many
+SELECT id, status, updated_at
+FROM chat_session
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+`
+
+type ListChatSessionGCStatusesParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	SessionIds  []pgtype.UUID `json:"session_ids"`
+}
+
+type ListChatSessionGCStatusesRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	Status    string             `json:"status"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+// Daemon GC batch lookup. Scoped to the workspace so IDs owned by another
+// workspace read the same as deleted rows.
+func (q *Queries) ListChatSessionGCStatuses(ctx context.Context, arg ListChatSessionGCStatusesParams) ([]ListChatSessionGCStatusesRow, error) {
+	rows, err := q.db.Query(ctx, listChatSessionGCStatuses, arg.WorkspaceID, arg.SessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatSessionGCStatusesRow{}
+	for rows.Next() {
+		var i ListChatSessionGCStatusesRow
+		if err := rows.Scan(&i.ID, &i.Status, &i.UpdatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

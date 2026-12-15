@@ -25,8 +25,7 @@
       "title": "일치하는 결과 없음",
       "with_query": "\"{{query}}\"와 일치하는 스킬이 없습니다{{filterSuffix}}.",
       "with_query_filter_suffix": " (이 필터 기준)",
-      "filter_only": "이 필터와 일치하는 스킬이 없습니다.",
-      "try_different": " 다른 검색어를 시도해 보세요."
+      "filter_only": "이 필터와 일치하는 스킬이 없습니다."
     },
     "list_error": {
       "title": "스킬을 불러오지 못했습니다",

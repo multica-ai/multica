@@ -241,6 +241,9 @@ type Session struct {
 	// The timestamp is an awakeclock reading (see package awakeclock), the same
 	// clock the idle watchdog measures, so host sleep never counts as silence.
 	ToolActivity func() (int32, time.Duration)
+	// SleepActivity reports explicit backend sleep in awakeclock units.
+	// The last transition remains visible even after an early wake.
+	SleepActivity func() (changed, deadline time.Duration, active bool)
 	// InterruptBackgroundTools stops owned background tools at the daemon's
 	// tool watchdog boundary without cancelling the agent. True means at least
 	// one tool completed/was stopped and released from accounting; the watchdog
@@ -501,6 +504,8 @@ func IsSupportedType(agentType string) bool {
 // no fallback — rather than silently inheriting a guess-based retry. Remove an
 // entry as soon as its backend learns to report rejections.
 var resumeRejectionUndetectable = map[string]bool{
+	// antigravity sets ResumeRejected when the resumed conversation is gone.
+	// Every other startup failure still has no rejection signal.
 	"antigravity": true,
 	"copilot":     true,
 	"cursor":      true,

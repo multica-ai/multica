@@ -109,7 +109,7 @@ backend コンテナは起動のたびにデータベースの migration を実�
 <Tabs items={["ローカルアクセス", "リモートアクセス"]}>
 <Tab value="ローカルアクセス">
 
-[http://localhost:3000](http://localhost:3000) をそのまま開きます。後で `multica setup self-host` を実行するときも、URL を渡す必要はありません。
+[http://localhost:3000](http://localhost:3000) を開きます。保存済みの接続先や URL の指定がなければ、`multica setup self-host` はローカルのサービスに接続します。別のサーバーを使ったことがある場合は、確定前に接続先を確認してください。
 
 </Tab>
 <Tab value="リモートアクセス" id="remote-access">
@@ -299,7 +299,9 @@ multica setup self-host \
 </Tab>
 </Tabs>
 
-別のマシンの場合は、先ほど設定した 2 つの URL を渡します。このコマンドはまず `<server-url>/health` を確認し、次にブラウザを開いてログインを完了します。ログイン後はローカルに認証情報を保存し、デーモンを起動します。このステップで `Server not reachable` エラーが出る場合、`/health` のプローブが 200 を取得できていません。考えられる原因は 3 つです。プロキシがすべてのトラフィックをこのパスを転送しない古い frontend に向けている、プロキシが `/health` を backend にルーティングしていない、あるいは DNS・TLS・ファイアウォール・タイムアウト・backend からの 5xx といったより下位の障害です。詳細は[トラブルシューティング](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)を参照してください。
+リモートのサービスには、上で設定した 2 つの URL を指定します。CLI は `<server-url>/health` を確認してから接続先を保存します。確認に失敗しても既存の設定は変わりません。[トラブルシューティング](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)を参照してください。
+
+通常はブラウザが開きます。SSH 経由なら `multica setup self-host` に `--remote` を付けます。Web アプリにアクセスできる端末で表示された URL を開き、ログインを承認してコードを元のターミナルに貼り付けます。ログイン後にデーモンが起動します。
 
 接続状態を確認します。
 
@@ -464,8 +466,8 @@ Helm には独自のアップグレード経路があります。values ファ�
 | 症状 | まず確認すること |
 |---|---|
 | `/readyz` が `ok` を返さない | `docker compose -f docker-compose.selfhost.yml logs backend postgres` を実行する。 |
-| 認証コードが届かない | コードを一度リクエストし、backend のログで `Verification code` を探す。 |
-| `setup self-host` が server に到達できないと報告する | 実行用コンピュータから `https://api.example.com/health` をリクエストし、DNS、TLS、リバースプロキシがすべて到達可能か確認する。404 が返る場合、プロキシが `/health` をこのパスを転送しない古い web リリースに向けているため、backend へ直接ルーティングすること（[トラブルシューティング](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)）。 |
+| 認証コードが届かない | SMTP または Resend を設定している場合はメールの配信状況を確認します。どちらも未設定の場合のみ、バックエンドのログで `Verification code` を検索します。 |
+| `setup self-host` が server に到達できないと報告する | CLI を実行するコンピュータから `<server-url>/health` にアクセスし、HTTP 200 と `"status":"ok"` を含む JSON が返ることを確認します。[トラブルシューティング](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)を参照してください。 |
 | デーモンが `Agents` を表示しない | AI コーディングツールが `PATH` にありログイン済みであることを確認し、`multica daemon restart` を実行する。 |
 | タスクがキューにとどまり続ける | `multica daemon status` を実行し、デーモンが起動していてワークスペースに接続していることを確認する。 |
 

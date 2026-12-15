@@ -188,15 +188,6 @@ func (q *Queries) CreateLabel(ctx context.Context, arg CreateLabelParams) (Issue
 	return i, err
 }
 
-const deleteAgentLabelAssignmentsByAgent = `-- name: DeleteAgentLabelAssignmentsByAgent :exec
-DELETE FROM agent_to_label WHERE agent_id = $1
-`
-
-func (q *Queries) DeleteAgentLabelAssignmentsByAgent(ctx context.Context, agentID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteAgentLabelAssignmentsByAgent, agentID)
-	return err
-}
-
 const deleteAgentLabelAssignmentsByLabel = `-- name: DeleteAgentLabelAssignmentsByLabel :exec
 DELETE FROM agent_to_label WHERE label_id = $1
 `
@@ -588,63 +579,6 @@ func (q *Queries) ListLabelsBySkill(ctx context.Context, arg ListLabelsBySkillPa
 	for rows.Next() {
 		var i IssueLabel
 		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Name,
-			&i.Color,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ResourceType,
-			&i.Description,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLabelsForAgents = `-- name: ListLabelsForAgents :many
-SELECT atl.agent_id, l.id, l.workspace_id, l.name, l.color, l.created_at, l.updated_at, l.resource_type, l.description
-FROM issue_label l
-JOIN agent_to_label atl ON atl.label_id = l.id
-WHERE atl.agent_id = ANY($1::uuid[])
-  AND l.workspace_id = $2::uuid
-  AND l.resource_type = 'agent'
-ORDER BY atl.agent_id, LOWER(l.name) ASC
-`
-
-type ListLabelsForAgentsParams struct {
-	AgentIds    []pgtype.UUID `json:"agent_ids"`
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-}
-
-type ListLabelsForAgentsRow struct {
-	AgentID      pgtype.UUID        `json:"agent_id"`
-	ID           pgtype.UUID        `json:"id"`
-	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
-	Name         string             `json:"name"`
-	Color        string             `json:"color"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
-	ResourceType string             `json:"resource_type"`
-	Description  string             `json:"description"`
-}
-
-func (q *Queries) ListLabelsForAgents(ctx context.Context, arg ListLabelsForAgentsParams) ([]ListLabelsForAgentsRow, error) {
-	rows, err := q.db.Query(ctx, listLabelsForAgents, arg.AgentIds, arg.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListLabelsForAgentsRow{}
-	for rows.Next() {
-		var i ListLabelsForAgentsRow
-		if err := rows.Scan(
-			&i.AgentID,
 			&i.ID,
 			&i.WorkspaceID,
 			&i.Name,

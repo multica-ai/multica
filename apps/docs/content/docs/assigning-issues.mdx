@@ -83,7 +83,7 @@ Workspace owners and admins can manage agents, but being able to see one doesn't
 Switching the assignee to another agent starts a new run for the new assignee; picking a member only changes the assignee and doesn't invoke any AI coding tool. Removing the assignee doesn't create a run either.
 
 <Callout type="warning">
-Changing or removing an assignee does not normally stop a run already underway. Stop it in the execution log when needed. During a [workflow handoff](/workflows), the confirmation also lets you stop or cancel the previous agent’s run as you move the issue.
+Changing or removing an assignee does not normally stop a run already underway. Stop it in the execution log when needed. During a [workflow handoff](/workflows), the confirmation also lets you stop or cancel the previous agent’s run as you move the issue. A run that is still waiting to start is different: when the issue goes to someone else, or leaves `in_review`, the previous agent’s waiting run is cancelled, because it was queued for work the issue no longer needs. In a workflow handoff, the confirmation’s choice decides instead. Otherwise a waiting run moves with the issue to its new status. Runs answering a comment are always kept.
 </Callout>
 
 ## Use the CLI

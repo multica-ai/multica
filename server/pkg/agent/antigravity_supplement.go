@@ -25,6 +25,9 @@ import (
 // expects.
 const AntigravityHookHelperArg = "__multica_antigravity_hook"
 
+// AntigravityHooksFile is the managed hooks file, relative to the run's cwd.
+const AntigravityHooksFile = ".agents/hooks.json"
+
 const (
 	antigravityHookURLEnv   = "MULTICA_ANTIGRAVITY_HOOK_URL"
 	antigravityHookTokenEnv = "MULTICA_ANTIGRAVITY_HOOK_TOKEN"
@@ -112,7 +115,7 @@ func startAntigravitySupplementSession(ctx context.Context, cwd string, hookComm
 		ctx:       ctx,
 		logger:    logger,
 		token:     token,
-		hooksPath: filepath.Join(cwd, ".agents", "hooks.json"),
+		hooksPath: filepath.Join(cwd, filepath.FromSlash(AntigravityHooksFile)),
 		hooksData: hooksData,
 	}
 	if err := s.writeHooksFile(); err != nil {
