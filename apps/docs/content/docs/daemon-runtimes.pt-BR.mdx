@@ -141,7 +141,7 @@ Assim que um agente possui uma configuração de MCP (mesmo que vazia), o Multic
 
 1. Servidores gerenciados pelo Multica ou atribuídos da biblioteca de MCP do espaço de trabalho na aba **MCP** do agente;
 2. O arquivo de configuração em nível de usuário da ferramenta;
-3. Somente Claude Code: servidores MCP incluídos em plugins habilitados do Claude Code. Os plugins vêm de `enabledPlugins` em `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`); o daemon lê o `.mcp.json` de cada plugin e quaisquer arquivos MCP declarados no manifesto dele.
+3. Somente Claude Code: servidores MCP incluídos em plugins habilitados do Claude Code. Os plugins vêm de `enabledPlugins` em `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`); dentro de cada plugin, o daemon segue a ordem do Claude Code: lê primeiro o `.mcp.json` do plugin e depois cada fonte declarada em `mcpServers` no manifesto (um arquivo MCP ou definições de servidor inline), e uma definição posterior de um mesmo nome substitui a anterior por inteiro. `${CLAUDE_PLUGIN_ROOT}` é substituído pela pasta de instalação do plugin; os demais caminhos relativos são mantidos como estão.
 
 | Ferramenta | Configuração em nível de usuário lida |
 |---|---|

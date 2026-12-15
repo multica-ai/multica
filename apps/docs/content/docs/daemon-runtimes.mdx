@@ -141,7 +141,7 @@ Once an agent has an MCP configuration (even an empty one), Multica generates a 
 
 1. Servers managed by Multica or assigned from the workspace MCP library on the agent's **MCP** tab;
 2. The tool's user-level configuration file;
-3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); the daemon reads each plugin's `.mcp.json` and any MCP files its manifest declares.
+3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); within each plugin, the daemon follows Claude Code's order: it reads the plugin's `.mcp.json` first, then each source the manifest's `mcpServers` declares (an MCP file or inline server definitions), and a later definition of a name replaces an earlier one. `${CLAUDE_PLUGIN_ROOT}` is replaced with the plugin's install folder; other relative paths are kept as written.
 
 | Tool | User-level configuration read |
 |---|---|
