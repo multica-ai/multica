@@ -3457,6 +3457,9 @@ func readRuntimeCLIVersion(metadata []byte) string {
 }
 
 type CreateIssueRequest struct {
+	// RunPreset selects a run preset (ID or name) for the issue's runs. The
+	// assigned agent must allow it.
+	RunPreset     *string  `json:"run_preset,omitempty"`
 	BlockedBy     []string `json:"blocked_by,omitempty"`
 	Title         string   `json:"title"`
 	Description   *string  `json:"description"`
@@ -3919,7 +3922,12 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
 	}
+	runPresetID, ok := h.resolveRunPresetForAssignee(w, r, wsUUID, req.RunPreset, assigneeType, assigneeID)
+	if !ok {
+		return
+	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
+		RunPresetID:            runPresetID,
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
 		Title:                  req.Title,
@@ -4076,6 +4084,9 @@ func (h *Handler) createIssueRunOutcome(
 // UpdateIssueRequest leaves out blocked_by and remove_blocked_by: they are
 // read only through parseIssueBlockerEdit.
 type UpdateIssueRequest struct {
+	// RunPreset selects (ID or name) or, with null or "", clears the run
+	// preset for the issue's runs. The resulting assignee must allow it.
+	RunPreset        *string `json:"run_preset,omitempty"`
 	ExpectedRevision *int64  `json:"expected_revision,omitempty"`
 	Title            *string `json:"title"`
 	// TitleBase is the title adopted by the editor before producing Title. It
@@ -4718,6 +4729,15 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		// The service is unreachable; there is no session to tell.
 		liveClient = nil
+	}
+
+	// A run preset change is written before the update, so a run this update
+	// starts already uses it. It is checked against the assignee the update
+	// leaves in place.
+	if _, ok := rawFields["run_preset"]; ok {
+		if !h.applyIssueRunPresetUpdate(w, r, prevIssue, req.RunPreset, params.AssigneeType, params.AssigneeID) {
+			return
+		}
 	}
 
 	// The agent this write hands the issue to gets the change as its own run,
