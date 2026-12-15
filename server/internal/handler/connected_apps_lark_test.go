@@ -32,6 +32,12 @@ type larkFakeUpstream struct {
 	onForward func(token string)
 	// rejectAllTokens answers every proxied call with an expired-token error.
 	rejectAllTokens bool
+	// lastAuthScope records the most recent scope string sent to BeginDeviceAuth.
+	lastAuthScope string
+	// pollGrantScope overrides the granted scope returned by PollDeviceToken
+	// (when empty, returns the fixture default or echoes lastAuthScope if echoRequestedScope is set).
+	pollGrantScope     string
+	echoRequestedScope bool
 }
 
 func (f *larkFakeUpstream) BeginAppRegistration(_ context.Context, brand string) (connectedapps.LarkRegistrationBegin, error) {
@@ -66,6 +72,9 @@ func (f *larkFakeUpstream) PollAppRegistration(_ context.Context, brand, deviceC
 }
 
 func (f *larkFakeUpstream) BeginDeviceAuth(_ context.Context, brand, appID, appSecret, scope string) (connectedapps.LarkDeviceAuthBegin, error) {
+	f.mu.Lock()
+	f.lastAuthScope = scope
+	f.mu.Unlock()
 	return connectedapps.LarkDeviceAuthBegin{
 		DeviceCode:              "auth-dev-1",
 		UserCode:                "WXYZ-9999",
@@ -97,7 +106,13 @@ func (f *larkFakeUpstream) PollDeviceToken(_ context.Context, brand, appID, appS
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.authPolls++
-	return f.issueToken("offline_access docx:document im:message calendar:calendar:readonly"), nil
+	scope := "offline_access docx:document im:message calendar:calendar:readonly"
+	if f.pollGrantScope != "" {
+		scope = f.pollGrantScope
+	} else if f.echoRequestedScope && f.lastAuthScope != "" {
+		scope = f.lastAuthScope
+	}
+	return f.issueToken(scope), nil
 }
 
 func (f *larkFakeUpstream) RefreshUserToken(_ context.Context, brand, appID, appSecret, refreshToken string) (connectedapps.LarkTokenResponse, error) {
@@ -771,5 +786,137 @@ func TestLarkCLIApp_ConnectMountProxyRefreshAndDisconnect(t *testing.T) {
 	}
 	if status != "revoked" || len(leftSecret) != 0 || len(leftAccess) != 0 || len(leftRefresh) != 0 {
 		t.Fatalf("revoked row still holds secrets: status=%q secret=%d access=%d refresh=%d", status, len(leftSecret), len(leftAccess), len(leftRefresh))
+	}
+}
+
+// MUL-11262: existing connections granted legacy coarse scopes (including the
+// old 2-scope mail preset) retain their domains in ListLarkAppDomains and pick
+// up newly added field-level mail & fine-grained domain scopes when
+// re-authorizing via "Manage domains", while replace_scopes=true drops legacy
+// coarse scopes cleanly.
+func TestLarkCLIApp_LegacyUpgradeReauthAndMailPolicy(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_legacy_upgrade")
+
+	// 1. Activate connection with pre-MUL-11262 legacy coarse scopes + old 2-scope mail.
+	f.up.pollGrantScope = strings.Join([]string{
+		"offline_access",
+		"docx:document",
+		"drive:drive",
+		"calendar:calendar",
+		"im:message",
+		"im:chat:readonly",
+		"bitable:app",
+		"sheets:spreadsheet",
+		"task:task:read",
+		"wiki:wiki",
+		"contact:user.base:readonly",
+		"mail:user_mailbox.message:readonly",
+		"mail:user_mailbox.message:send",
+	}, " ")
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("initial legacy connect = %q, want connected", got)
+	}
+	f.up.pollGrantScope = ""
+	f.up.echoRequestedScope = true
+
+	// 2. ListLarkAppDomains still recognizes all 10 previously granted domains.
+	w := httptest.NewRecorder()
+	f.h.ListLarkAppDomains(w, appsReqAs(t, testUserID, http.MethodGet, "/api/apps/lark/domains", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list domains = %d: %s", w.Code, w.Body.String())
+	}
+	var domResp struct {
+		ExistingApp struct {
+			GrantedDomains []string `json:"granted_domains"`
+			GrantedScopes  []string `json:"granted_scopes"`
+		} `json:"existing_app"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &domResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(domResp.ExistingApp.GrantedDomains) != 10 {
+		t.Fatalf("legacy granted_domains = %v (%d), want 10", domResp.ExistingApp.GrantedDomains, len(domResp.ExistingApp.GrantedDomains))
+	}
+
+	// 3. Re-auth via "Manage domains" (replace_scopes=false) merges existing
+	// grants with the new preset scopes, pulling in the 3 mail field read scopes
+	// and fine-grained scopes for the remaining 9 domains.
+	w = httptest.NewRecorder()
+	f.h.BeginLarkAppAuth(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/lark/auth/begin", map[string]any{
+		"domains": domResp.ExistingApp.GrantedDomains,
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("reauth begin = %d: %s", w.Code, w.Body.String())
+	}
+	var beginRes connectedapps.LarkAuthBeginResult
+	if err := json.Unmarshal(w.Body.Bytes(), &beginRes); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"mail:user_mailbox.message.subject:read",
+		"mail:user_mailbox.message.address:read",
+		"mail:user_mailbox.message.body:read",
+		"mail:user_mailbox.message:modify",
+		"mail:user_mailbox:readonly",
+		"base:record:read",
+		"contact:user:search",
+		"search:docs:read",
+		"search:message",
+	} {
+		if !strings.Contains(f.up.lastAuthScope, want) {
+			t.Errorf("BeginDeviceAuth scope missing %q", want)
+		}
+	}
+	if got := f.pollAuth(t, beginRes.SessionToken); got != "connected" {
+		t.Fatalf("reauth poll = %q, want connected", got)
+	}
+
+	// 4. Verify upgraded scopes are persisted on the connection.
+	w = httptest.NewRecorder()
+	f.h.ListLarkAppDomains(w, appsReqAs(t, testUserID, http.MethodGet, "/api/apps/lark/domains", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list domains after upgrade = %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "mail:user_mailbox.message.body:read") {
+		t.Fatalf("upgraded connection missing mail:user_mailbox.message.body:read: %s", w.Body.String())
+	}
+
+	// 5. Toggling domains (replace_scopes=true) replaces with clean new scopes
+	// and does not bleed cross-domain helpers into unrelated domains.
+	w = httptest.NewRecorder()
+	f.h.BeginLarkAppAuth(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/lark/auth/begin", map[string]any{
+		"domains":        []string{"docs", "mail"},
+		"replace_scopes": true,
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("replace auth begin = %d: %s", w.Code, w.Body.String())
+	}
+	var replaceRes connectedapps.LarkAuthBeginResult
+	if err := json.Unmarshal(w.Body.Bytes(), &replaceRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(replaceRes.Domains) != 2 || replaceRes.Domains[0] != "docs" || replaceRes.Domains[1] != "mail" {
+		t.Fatalf("replace domains = %v, want [docs mail]", replaceRes.Domains)
+	}
+	if strings.Contains(f.up.lastAuthScope, "bitable:app") || strings.Contains(f.up.lastAuthScope, "calendar:calendar") {
+		t.Fatalf("replace_scopes=true unexpectedly retained legacy scopes: %q", f.up.lastAuthScope)
+	}
+
+	// 6. Verify updated proxy classification: mail batch_trash is ClassDelete
+	// (blocked by delete rule even when writes are allowed), and contact
+	// batch_query is ClassRead (allowed even under read-only agent level).
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "read"}}); w.Code != http.StatusOK {
+		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
+	}
+	runToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := f.proxyCall(t, runToken, "https://open.feishu.cn", http.MethodPost, "/open-apis/contact/v3/user_profiles/batch_query", []byte(`{}`)); w.Code != http.StatusOK {
+		t.Fatalf("read-only POST batch_query under read level = %d: %s", w.Code, w.Body.String())
+	}
+	if w := f.proxyCall(t, runToken, "https://open.feishu.cn", http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/messages/batch_trash", []byte(`{}`)); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "delete calls") {
+		t.Fatalf("mail batch_trash under read level = %d: %s, want delete policy_blocked", w.Code, w.Body.String())
 	}
 }

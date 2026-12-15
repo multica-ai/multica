@@ -128,6 +128,22 @@ func TestClassifyLarkProxyRequest(t *testing.T) {
 		{http.MethodPost, "/open-apis/im/v1/messages/merge_forward", "feishu_im_send_message", ClassSend},
 		{http.MethodPost, "/open-apis/message/v4/batch_send", "feishu_im_send_message", ClassSend},
 		{http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/messages/send", "feishu_mail_send_mail", ClassSend},
+		{http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/drafts/d1/send", "feishu_mail_send_mail", ClassSend},
+		{http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/drafts", "feishu_mail_create", ClassWrite},
+		{http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/messages/batch_get", "feishu_mail_read", ClassRead},
+		{http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/messages/batch_trash", "feishu_mail_delete", ClassDelete},
+		{http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/threads/batch_trash", "feishu_mail_delete", ClassDelete},
+		{http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/messages/m1/recall", "feishu_mail_delete", ClassDelete},
+		{http.MethodPost, "/open-apis/contact/v3/user_profiles/batch_query", "feishu_contact_read", ClassRead},
+		{http.MethodPost, "/open-apis/drive/v1/metas/batch_query", "feishu_drive_read", ClassRead},
+		{http.MethodPost, "/open-apis/calendar/v4/calendars/primary", "feishu_calendar_read", ClassRead},
+		{http.MethodPost, "/open-apis/calendar/v4/calendars/c1/events/search_event", "feishu_calendar_search", ClassRead},
+		{http.MethodPost, "/open-apis/calendar/v4/calendars/c1/events/e1/share_info", "feishu_calendar_read", ClassRead},
+		{http.MethodPost, "/open-apis/approval/v4/approvals/search_launchable", "feishu_approval_search", ClassRead},
+		{http.MethodPost, "/open-apis/approval/v4/instances/recall", "feishu_approval_delete", ClassDelete},
+		{http.MethodPost, "/open-apis/im/v1/messages/read_status", "feishu_im_read", ClassRead},
+		// Non-calendar /primary stays fail-closed as ClassWrite.
+		{http.MethodPost, "/open-apis/docx/v1/documents/primary", "feishu_docs_create", ClassWrite},
 		{http.MethodDelete, "/open-apis/task/v2/tasks/t1", "feishu_task_delete", ClassDelete},
 		{http.MethodPost, "/open-apis/docx/v1/documents/d1/blocks/b1/children/batch_delete", "feishu_docs_delete", ClassDelete},
 		{http.MethodPost, "/open-apis/drive/v1/permissions/doc1/members", "feishu_drive_update_permissions", ClassShare},
@@ -144,8 +160,19 @@ func TestClassifyLarkProxyRequest(t *testing.T) {
 
 func TestResolveLarkScopesAndDomains(t *testing.T) {
 	def := ResolveLarkScopes(nil, nil, "")
-	if !strings.Contains(def, "offline_access") || !strings.Contains(def, "docx:document") {
-		t.Fatalf("default scopes missing expected entries: %q", def)
+	for _, want := range []string{
+		"offline_access",
+		"docx:document:create",
+		"docx:document:readonly",
+		"search:docs:read",
+		"base:record:read",
+		"contact:user:search",
+		"search:message",
+		"im:message.group_msg:get_as_user",
+	} {
+		if !strings.Contains(def, want) {
+			t.Fatalf("default scopes missing %q: %q", want, def)
+		}
 	}
 	domains := DomainsFromScopes(def)
 	if len(domains) != 9 {
@@ -153,12 +180,191 @@ func TestResolveLarkScopesAndDomains(t *testing.T) {
 	}
 
 	merged := ResolveLarkScopes([]string{"mail"}, []string{"okr:okr:readonly"}, def)
-	if !strings.Contains(merged, "mail:user_mailbox.message:readonly") || !strings.Contains(merged, "okr:okr:readonly") || !strings.Contains(merged, "docx:document") {
-		t.Fatalf("merged scopes = %q, missing incremental scopes", merged)
+	for _, want := range []string{
+		"mail:user_mailbox.message:readonly",
+		"mail:user_mailbox.message.subject:read",
+		"mail:user_mailbox.message.address:read",
+		"mail:user_mailbox.message.body:read",
+		"mail:user_mailbox.message:modify",
+		"mail:user_mailbox:readonly",
+		"okr:okr:readonly",
+		"docx:document:create",
+	} {
+		if !strings.Contains(merged, want) {
+			t.Fatalf("merged scopes missing %q: %q", want, merged)
+		}
 	}
 	mergedDomains := DomainsFromScopes(merged)
 	if len(mergedDomains) != 11 {
 		t.Fatalf("merged domains = %v, want 11", mergedDomains)
+	}
+}
+
+func TestLarkDomainPresetsInvariants(t *testing.T) {
+	seenKeys := map[string]bool{}
+	allPresetScopes := map[string]bool{}
+	byKey := map[string]map[string]bool{}
+
+	for _, preset := range LarkDomainPresets {
+		if preset.Key == "" {
+			t.Fatal("preset has empty key")
+		}
+		if seenKeys[preset.Key] {
+			t.Fatalf("duplicate preset key %q", preset.Key)
+		}
+		seenKeys[preset.Key] = true
+		if len(preset.Scopes) == 0 {
+			t.Fatalf("preset %q has no scopes", preset.Key)
+		}
+		set := map[string]bool{}
+		for i, sc := range preset.Scopes {
+			if sc == "" || strings.ContainsAny(sc, " \t\r\n") || !strings.Contains(sc, ":") {
+				t.Fatalf("preset %q has malformed scope %q", preset.Key, sc)
+			}
+			if set[sc] {
+				t.Fatalf("preset %q has duplicate scope %q", preset.Key, sc)
+			}
+			if i > 0 && preset.Scopes[i-1] > sc {
+				t.Fatalf("preset %q scopes not sorted: %q before %q", preset.Key, preset.Scopes[i-1], sc)
+			}
+			set[sc] = true
+			allPresetScopes[sc] = true
+		}
+		byKey[preset.Key] = set
+
+		// Every domain authorized on its own must round-trip to itself only,
+		// proving cross-domain helper scopes never falsely match another domain.
+		resolved := ResolveLarkScopes([]string{preset.Key}, nil, "")
+		got := DomainsFromScopes(resolved)
+		if len(got) != 1 || got[0] != preset.Key {
+			t.Fatalf("DomainsFromScopes(ResolveLarkScopes([%q])) = %v, want [%q]", preset.Key, got, preset.Key)
+		}
+	}
+
+	// Mail preset must carry all 4 field-level read scopes required by
+	// mail.user_mailbox.messages.get/batch_get plus draft/folder/contact/profile
+	// scopes, while excluding proxy-unsupported, cross-domain, and rule:write.
+	for _, want := range []string{
+		"mail:user_mailbox:readonly",
+		"mail:user_mailbox.message:readonly",
+		"mail:user_mailbox.message.subject:read",
+		"mail:user_mailbox.message.address:read",
+		"mail:user_mailbox.message.body:read",
+		"mail:user_mailbox.message:modify",
+		"mail:user_mailbox.message:send",
+		"mail:user_mailbox.folder:read",
+		"mail:user_mailbox.folder:write",
+		"mail:user_mailbox.mail_contact:read",
+		"mail:user_mailbox.mail_contact:write",
+		"mail:user_mailbox.rule:read",
+	} {
+		if !byKey["mail"][want] {
+			t.Errorf("mail preset missing %q", want)
+		}
+	}
+	for _, forbid := range []string{
+		"mail:user_mailbox.rule:write",
+		"mail:event",
+		"mail:user_mailbox.event.mail_address:read",
+		"im:message",
+	} {
+		if byKey["mail"][forbid] {
+			t.Errorf("mail preset must not include %q", forbid)
+		}
+	}
+
+	// IM must never batch-request im:message.send_as_user (upstream batch exclusion).
+	if byKey["im"]["im:message.send_as_user"] {
+		t.Error("im preset must not include im:message.send_as_user")
+	}
+
+	// Previously read-only optional domains stay read-only by default.
+	for domain, forbidden := range map[string][]string{
+		"approval": {"approval:instance:write", "approval:task:write"},
+		"minutes":  {"minutes:minutes:update", "minutes:minutes.upload:write", "minutes:permission:apply", "vc:meeting.interaction:write", "vc:meeting.message:write"},
+		"okr":      {"okr:okr.content:writeonly", "okr:okr.comment.writeonly", "okr:okr.comment.delete", "okr:okr.progress:writeonly", "okr:okr.progress:delete", "okr:okr.progress.file:upload"},
+	} {
+		for _, sc := range forbidden {
+			if byKey[domain][sc] {
+				t.Errorf("read-only preset %q must not include write scope %q", domain, sc)
+			}
+		}
+	}
+
+	// Legacy scopes stay disjoint from current presets and across domains.
+	seenLegacy := map[string]string{}
+	for domain, scopes := range larkLegacyDomainScopes {
+		if !seenKeys[domain] {
+			t.Fatalf("legacy scopes reference unknown domain %q", domain)
+		}
+		for _, sc := range scopes {
+			if allPresetScopes[sc] {
+				t.Errorf("legacy scope %q for %q overlaps with current LarkDomainPresets", sc, domain)
+			}
+			if prev, dup := seenLegacy[sc]; dup {
+				t.Errorf("legacy scope %q listed under both %q and %q", sc, prev, domain)
+			}
+			seenLegacy[sc] = domain
+		}
+	}
+}
+
+func TestLarkLegacyScopesCompatibilityAndUpgrade(t *testing.T) {
+	legacyAll := strings.Join([]string{
+		"offline_access",
+		"docx:document",
+		"drive:drive",
+		"calendar:calendar",
+		"im:message",
+		"im:chat:readonly",
+		"bitable:app",
+		"sheets:spreadsheet",
+		"task:task:read",
+		"wiki:wiki",
+		"contact:user.base:readonly",
+		"mail:user_mailbox.message:readonly",
+		"mail:user_mailbox.message:send",
+		"approval:approval:readonly",
+		"minutes:minutes:readonly",
+		"vc:meeting:readonly",
+		"okr:okr:readonly",
+	}, " ")
+
+	gotDomains := DomainsFromScopes(legacyAll)
+	if len(gotDomains) != len(LarkDomainPresets) {
+		t.Fatalf("legacy DomainsFromScopes = %v (%d), want all %d domains", gotDomains, len(gotDomains), len(LarkDomainPresets))
+	}
+
+	// Re-authorizing via "Manage domains" (replaceScopes=false) keeps existing
+	// grants and merges in every newly added scope for the selected domains.
+	upgraded := ResolveLarkScopes(gotDomains, nil, legacyAll)
+	for _, want := range []string{
+		"mail:user_mailbox.message.subject:read",
+		"mail:user_mailbox.message.address:read",
+		"mail:user_mailbox.message.body:read",
+		"mail:user_mailbox.message:modify",
+		"mail:user_mailbox:readonly",
+		"approval:approval:read",
+		"approval:instance:read",
+		"approval:task:read",
+		"okr:okr.content:readonly",
+		"contact:user:search",
+		"base:record:read",
+		"search:docs:read",
+		"search:message",
+	} {
+		if !strings.Contains(upgraded, want) {
+			t.Errorf("upgraded scopes missing %q", want)
+		}
+	}
+
+	// Replacing scopes (toggle in "Manage domains") drops legacy coarse scopes.
+	replaced := ResolveLarkScopes([]string{"mail", "approval"}, nil, "")
+	if strings.Contains(replaced, "approval:approval:readonly") {
+		t.Errorf("replaceScopes=true unexpectedly retained legacy scope: %q", replaced)
+	}
+	if got := DomainsFromScopes(replaced); len(got) != 2 || got[0] != "mail" || got[1] != "approval" {
+		t.Fatalf("replaced DomainsFromScopes = %v, want [mail approval]", got)
 	}
 }
 

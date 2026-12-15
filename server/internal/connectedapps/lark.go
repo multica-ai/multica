@@ -100,20 +100,322 @@ type LarkDomainPreset struct {
 
 // LarkDomainPresets is the ordered catalog of Feishu/Lark domains presented in
 // the connect and manage-scopes dialogs (9 recommended + 4 optional).
+//
+// Scopes are aligned with upstream larksuite/cli's published scopes.json
+// user_scopes so every built-in shortcut works out of the box, with two
+// intentional guardrails:
+//   - Previously read-only optional domains (approval, minutes, okr) stay
+//     read-only by default; callers can still request write scopes on demand.
+//   - High-risk or proxy-unsupported scopes are omitted from batch presets
+//     (e.g. im:message.send_as_user, mail:user_mailbox.rule:write, mail:event).
 var LarkDomainPresets = []LarkDomainPreset{
-	{Key: "docs", Recommended: true, Scopes: []string{"docx:document", "docx:document:readonly", "docs:doc:readonly"}},
-	{Key: "drive", Recommended: true, Scopes: []string{"drive:drive", "drive:drive:readonly", "drive:file:upload"}},
-	{Key: "calendar", Recommended: true, Scopes: []string{"calendar:calendar", "calendar:calendar:readonly"}},
-	{Key: "im", Recommended: true, Scopes: []string{"im:message", "im:message:readonly", "im:chat:readonly"}},
-	{Key: "base", Recommended: true, Scopes: []string{"bitable:app", "bitable:app:readonly"}},
-	{Key: "sheets", Recommended: true, Scopes: []string{"sheets:spreadsheet", "sheets:spreadsheet:readonly"}},
-	{Key: "task", Recommended: true, Scopes: []string{"task:task:read", "task:task:write"}},
-	{Key: "wiki", Recommended: true, Scopes: []string{"wiki:wiki", "wiki:wiki:readonly"}},
-	{Key: "contact", Recommended: true, Scopes: []string{"contact:user.base:readonly", "contact:contact.base:readonly"}},
-	{Key: "mail", Recommended: false, Scopes: []string{"mail:user_mailbox.message:readonly", "mail:user_mailbox.message:send"}},
-	{Key: "approval", Recommended: false, Scopes: []string{"approval:approval:readonly"}},
-	{Key: "minutes", Recommended: false, Scopes: []string{"minutes:minutes:readonly", "vc:meeting:readonly"}},
-	{Key: "okr", Recommended: false, Scopes: []string{"okr:okr:readonly"}},
+	{
+		Key:         "docs",
+		Recommended: true,
+		Scopes: []string{
+			"board:whiteboard:node:create",
+			"board:whiteboard:node:read",
+			"docs:document.media:download",
+			"docs:document.media:upload",
+			"docs:permission.member:auth",
+			"docx:document:create",
+			"docx:document:readonly",
+			"docx:document:write_only",
+			"search:docs:read",
+			"wiki:node:retrieve",
+		},
+	},
+	{
+		Key:         "drive",
+		Recommended: true,
+		Scopes: []string{
+			"base:app:update",
+			"docs:document.comment:create",
+			"docs:document.comment:delete",
+			"docs:document.comment:read",
+			"docs:document.comment:update",
+			"docs:document.comment:write_only",
+			"docs:document.content:read",
+			"docs:document.media:upload",
+			"docs:document:copy",
+			"docs:document:export",
+			"docs:document:import",
+			"docs:permission.member:apply",
+			"docs:permission.member:auth",
+			"docs:permission.member:create",
+			"docs:permission.member:delete",
+			"docs:permission.member:retrieve",
+			"docs:permission.member:transfer",
+			"docs:permission.setting:read",
+			"docs:permission.setting:write_only",
+			"docs:secure_label:readonly",
+			"docs:secure_label:write_only",
+			"docx:document:readonly",
+			"drive:drive.metadata:readonly",
+			"drive:file:download",
+			"drive:file:upload",
+			"drive:file:view_record:readonly",
+			"drive:quota_detail:read_one",
+			"search:docs:read",
+			"space:document:delete",
+			"space:document:move",
+			"space:document:retrieve",
+			"space:document:shortcut",
+			"space:folder:create",
+			"wiki:node:read",
+			"wiki:node:retrieve",
+		},
+	},
+	{
+		Key:         "calendar",
+		Recommended: true,
+		Scopes: []string{
+			"calendar:calendar.event:create",
+			"calendar:calendar.event:delete",
+			"calendar:calendar.event:join",
+			"calendar:calendar.event:read",
+			"calendar:calendar.event:reply",
+			"calendar:calendar.event:transfer",
+			"calendar:calendar.event:update",
+			"calendar:calendar.free_busy:read",
+			"calendar:calendar:create",
+			"calendar:calendar:delete",
+			"calendar:calendar:read",
+			"calendar:calendar:update",
+		},
+	},
+	{
+		Key:         "im",
+		Recommended: true,
+		Scopes: []string{
+			"im:chat.managers:write_only",
+			"im:chat.members:read",
+			"im:chat.members:write_only",
+			"im:chat.membership_application:read",
+			"im:chat.membership_application:write",
+			"im:chat.moderation:read",
+			"im:chat.nickname:read",
+			"im:chat.nickname:write",
+			"im:chat.user_setting:read",
+			"im:chat.user_setting:write",
+			"im:chat:create_by_user",
+			"im:chat:moderation:write_only",
+			"im:chat:read",
+			"im:chat:update",
+			"im:feed.flag:read",
+			"im:feed.flag:write",
+			"im:feed.shortcut:read",
+			"im:feed.shortcut:write",
+			"im:feed_group_v1:read",
+			"im:feed_group_v1:write",
+			"im:message",
+			"im:message.group_msg:get_as_user",
+			"im:message.p2p_msg:get_as_user",
+			"im:message.pins:read",
+			"im:message.pins:write_only",
+			"im:message.reactions:read",
+			"im:message.reactions:write_only",
+			"im:message:readonly",
+			"im:message:recall",
+			"im:message:update",
+			"im:resource",
+			"search:message",
+		},
+	},
+	{
+		Key:         "base",
+		Recommended: true,
+		Scopes: []string{
+			"base:app:copy",
+			"base:app:create",
+			"base:app:read",
+			"base:app:update",
+			"base:appmode:create",
+			"base:appmode:read",
+			"base:appmode_block:create",
+			"base:appmode_block:read",
+			"base:appmode_block:update",
+			"base:appmode_page:create",
+			"base:appmode_page:delete",
+			"base:appmode_page:read",
+			"base:appmode_page:update",
+			"base:block:create",
+			"base:block:delete",
+			"base:block:read",
+			"base:block:update",
+			"base:dashboard:create",
+			"base:dashboard:delete",
+			"base:dashboard:read",
+			"base:dashboard:update",
+			"base:field:create",
+			"base:field:delete",
+			"base:field:read",
+			"base:field:update",
+			"base:form:create",
+			"base:form:delete",
+			"base:form:read",
+			"base:form:update",
+			"base:history:read",
+			"base:record:create",
+			"base:record:delete",
+			"base:record:read",
+			"base:record:update",
+			"base:role:create",
+			"base:role:delete",
+			"base:role:read",
+			"base:role:update",
+			"base:table:create",
+			"base:table:delete",
+			"base:table:read",
+			"base:table:update",
+			"base:template:read",
+			"base:view:read",
+			"base:view:write_only",
+			"base:workflow:create",
+			"base:workflow:read",
+			"base:workflow:update",
+			"base:workspace:create",
+			"base:workspace:read",
+			"base:workspace:update",
+			"docs:document.media:download",
+			"docs:document.media:upload",
+			"search:docs:read",
+			"wiki:node:retrieve",
+		},
+	},
+	{
+		Key:         "sheets",
+		Recommended: true,
+		Scopes: []string{
+			"docs:document.media:upload",
+			"docs:document:export",
+			"docs:document:import",
+			"drive:drive.metadata:readonly",
+			"drive:file:upload",
+			"sheets:spreadsheet.meta:read",
+			"sheets:spreadsheet.meta:write_only",
+			"sheets:spreadsheet:create",
+			"sheets:spreadsheet:read",
+			"sheets:spreadsheet:write_only",
+		},
+	},
+	{
+		Key:         "task",
+		Recommended: true,
+		Scopes: []string{
+			"task:attachment:write",
+			"task:comment:read",
+			"task:comment:write",
+			"task:custom_field:read",
+			"task:custom_field:write",
+			"task:section:read",
+			"task:section:write",
+			"task:task:read",
+			"task:task:write",
+			"task:tasklist:read",
+			"task:tasklist:write",
+		},
+	},
+	{
+		Key:         "wiki",
+		Recommended: true,
+		Scopes: []string{
+			"space:document:move",
+			"wiki:member:create",
+			"wiki:member:retrieve",
+			"wiki:member:update",
+			"wiki:node:copy",
+			"wiki:node:create",
+			"wiki:node:move",
+			"wiki:node:read",
+			"wiki:node:retrieve",
+			"wiki:space:read",
+			"wiki:space:retrieve",
+			"wiki:space:write_only",
+		},
+	},
+	{
+		Key:         "contact",
+		Recommended: true,
+		Scopes: []string{
+			"contact:user.basic_profile:readonly",
+			"contact:user:search",
+			"profile:user_profile:read",
+			"search:bot",
+		},
+	},
+	{
+		Key:         "mail",
+		Recommended: false,
+		Scopes: []string{
+			"mail:user_mailbox.folder:read",
+			"mail:user_mailbox.folder:write",
+			"mail:user_mailbox.mail_contact:read",
+			"mail:user_mailbox.mail_contact:write",
+			"mail:user_mailbox.message.address:read",
+			"mail:user_mailbox.message.body:read",
+			"mail:user_mailbox.message.subject:read",
+			"mail:user_mailbox.message:modify",
+			"mail:user_mailbox.message:readonly",
+			"mail:user_mailbox.message:send",
+			"mail:user_mailbox.rule:read",
+			"mail:user_mailbox:readonly",
+		},
+	},
+	{
+		Key:         "approval",
+		Recommended: false,
+		Scopes: []string{
+			"approval:approval:read",
+			"approval:instance:read",
+			"approval:task:read",
+		},
+	},
+	{
+		Key:         "minutes",
+		Recommended: false,
+		Scopes: []string{
+			"minutes:minutes.artifacts:read",
+			"minutes:minutes.basic:read",
+			"minutes:minutes.media:export",
+			"minutes:minutes.search:read",
+			"minutes:minutes:readonly",
+			"vc:meeting.meetingevent:read",
+			"vc:meeting.realtime:read",
+			"vc:meeting.search:read",
+			"vc:note:read",
+			"vc:record:readonly",
+		},
+	},
+	{
+		Key:         "okr",
+		Recommended: false,
+		Scopes: []string{
+			"okr:okr.comment.readonly",
+			"okr:okr.content:readonly",
+			"okr:okr.period:readonly",
+			"okr:okr.progress:readonly",
+			"okr:okr.setting:read",
+		},
+	},
+}
+
+// larkLegacyDomainScopes maps each domain preset to the coarse scopes used by
+// earlier versions of LarkDomainPresets. These are never requested for new
+// authorizations, but DomainsFromScopes still recognizes them so existing
+// connections keep their selected domains when upgrading via "Manage domains".
+var larkLegacyDomainScopes = map[string][]string{
+	"docs":     {"docx:document", "docs:doc:readonly"},
+	"drive":    {"drive:drive", "drive:drive:readonly"},
+	"calendar": {"calendar:calendar", "calendar:calendar:readonly"},
+	"im":       {"im:chat:readonly"},
+	"base":     {"bitable:app", "bitable:app:readonly"},
+	"sheets":   {"sheets:spreadsheet", "sheets:spreadsheet:readonly"},
+	"wiki":     {"wiki:wiki", "wiki:wiki:readonly"},
+	"contact":  {"contact:user.base:readonly", "contact:contact.base:readonly"},
+	"approval": {"approval:approval:readonly"},
+	"minutes":  {"vc:meeting:readonly"},
+	"okr":      {"okr:okr:readonly"},
 }
 
 // NormalizeLarkBrand normalizes a brand string to "feishu" or "lark".
@@ -188,8 +490,11 @@ func ResolveLarkScopes(domains, extraScopes []string, existingScopeStr string) s
 	return strings.Join(out, " ")
 }
 
-// DomainsFromScopes returns the domain preset keys that have at least one
-// scope granted in scopeStr, preserving catalog order.
+// DomainsFromScopes returns the domain preset keys represented by scopeStr,
+// preserving catalog order. A preset matches when scopeStr contains at least
+// one scope exclusive to that preset (so cross-domain helper scopes such as
+// wiki:node:retrieve or search:docs:read never falsely enable unrelated
+// domains) or one of its legacy coarse scopes from earlier releases.
 func DomainsFromScopes(scopeStr string) []string {
 	granted := map[string]bool{}
 	for _, tok := range strings.Fields(scopeStr) {
@@ -198,13 +503,27 @@ func DomainsFromScopes(scopeStr string) []string {
 	if len(granted) == 0 {
 		return nil
 	}
+	scopeFreq := map[string]int{}
+	for _, preset := range LarkDomainPresets {
+		for _, sc := range preset.Scopes {
+			scopeFreq[sc]++
+		}
+	}
 	var out []string
 	for _, preset := range LarkDomainPresets {
 		matched := false
 		for _, sc := range preset.Scopes {
-			if granted[sc] {
+			if scopeFreq[sc] == 1 && granted[sc] {
 				matched = true
 				break
+			}
+		}
+		if !matched {
+			for _, sc := range larkLegacyDomainScopes[preset.Key] {
+				if granted[sc] {
+					matched = true
+					break
+				}
 			}
 		}
 		if matched {

@@ -217,21 +217,30 @@ func classifyLarkActionClass(method, pathOnly, lastSeg string) string {
 	}
 
 	// Read-only POST endpoints used across Feishu OpenAPI (docs_ai fetch,
-	// search, bitable record search, calendar freebusy, contact batch_get_id).
+	// search, bitable record search, calendar freebusy/primary/search_event,
+	// contact batch_get_id/batch_query, approval search_launchable, im read_status).
 	if method == http.MethodPost {
 		switch lastSeg {
 		case "fetch", "search", "query", "list", "mget", "batch_get", "batch_get_id",
-			"freebusy", "instance_view", "check", "preview", "find":
+			"batch_query", "freebusy", "instance_view", "check", "preview", "find",
+			"search_event", "search_launchable":
 			return ClassRead
 		}
 		if strings.Contains(lowerPath, "/search/") || strings.HasSuffix(lowerPath, "/search") {
+			return ClassRead
+		}
+		if strings.HasPrefix(lowerPath, "/open-apis/calendar/") &&
+			(lastSeg == "primary" || lastSeg == "share_info") {
+			return ClassRead
+		}
+		if strings.HasPrefix(lowerPath, "/open-apis/im/") && lastSeg == "read_status" {
 			return ClassRead
 		}
 	}
 
 	// Destructive POST endpoints.
 	switch lastSeg {
-	case "batch_delete", "delete", "trash", "remove", "cancel", "archive", "revert":
+	case "batch_delete", "batch_trash", "delete", "trash", "remove", "cancel", "archive", "revert", "recall":
 		return ClassDelete
 	}
 
