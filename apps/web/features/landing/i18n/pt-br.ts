@@ -314,6 +314,36 @@ export function createPtBrDict(): LandingDict {
     },
     entries: [
       {
+        version: "0.16.0",
+        date: "2026-12-15",
+        title: "Planos e faturamento do Multica Cloud com teste grátis do Business e login na CLI sem navegador",
+        changes: [],
+        features: [
+          "O Multica Cloud lança os planos Free, Pro e Business, com cobrança por membro humano e agentes e runtimes ilimitados em todos os planos.",
+          "Teste o Business grátis por 14 dias sem cartão de crédito. Depois, mude de plano e gerencie o faturamento em Configurações → Faturamento.",
+          "A cobrança anual dá 20% de desconto. Até 31 de janeiro de 2027, novos planos anuais têm 30% de desconto no primeiro ano.",
+          "Em uma máquina sem navegador, execute multica login --remote, autorize o login em qualquer dispositivo e cole o código no terminal.",
+          "Onde Aplicativos conectados está habilitado, os runtimes baixam a CLI do Feishu ou do Lark quando necessário e mostram o status da configuração. Se você definir MULTICA_LARK_CLI_PATH, indique o caminho para o lark-cli 1.0.46 ou posterior.",
+          "Agentes que usam multica[bot] podem repetir ou cancelar execuções do GitHub Actions quando o aplicativo do GitHub permite.",
+        ],
+        improvements: [
+          "Na visualização em tabela, as colunas de criação e atualização mostram tempos relativos, como há 5 min. Passe o mouse para ver o horário exato.",
+          "A seção Atividade de uma tarefa deixa de repetir resultados de execuções exibidos em outros lugares e mostra cada check-in de despertar uma única vez.",
+          "A busca e a aba Arquivadas da caixa de entrada respondem mais rápido em espaços de trabalho grandes.",
+          "As abas abertas enviam muito menos solicitações quando várias tarefas são criadas de uma vez ou quando muitos PRs são atualizados em sequência.",
+          "As orientações integradas e a ajuda da CLI que os agentes leem estão mais claras e consistentes.",
+        ],
+        fixes: [
+          "O nível de esforço de raciocínio Persistente do Codex aparece com o rótulo correto. Execuções com esse nível podem esperar por horas sem serem interrompidas por inatividade.",
+          "Arquivar um agente libera seu nome para criar ou renomear outro agente.",
+          "Enter e Esc deixam de salvar ou cancelar a edição de um campo enquanto você seleciona uma opção no método de entrada em chinês ou japonês.",
+          "Números altos deixam de travar o seletor de etapas de subtarefas, e você pode digitar qualquer número de etapa.",
+          "As execuções do Antigravity são repetidas automaticamente quando a conexão com o provedor cai no início ou durante o turno.",
+          "Os servidores MCP de plugins do Claude Code iniciam nas execuções de agentes da mesma forma que no Claude Code.",
+          "A importação de skills aceita links com o esquema em maiúsculas, como HTTPS://.",
+        ],
+      },
+      {
         version: "0.15.1",
         date: "2026-12-14",
         title: "Busca mais rápida, etapas de fluxo de trabalho guiadas por instruções e correções no Telegram",
