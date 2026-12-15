@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useState } from "react";
+import { type ReactNode, forwardRef, useImperativeHandle, useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -33,6 +33,9 @@ vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../../common/shortcut-keycaps", () => ({ ActionShortcutKeycaps: () => null }));
 vi.mock("../../issues/components/composer-frame", () => ({ QUIET_SEND_CLASS: "" }));
 vi.mock("./doc-thread-runs", () => ({ docThreadRuns: () => [], DocThreadRun: () => null }));
+vi.mock("../../issues/components/comment-selection-bubble", () => ({
+  CommentSelectionBubble: ({ children }: { children: ReactNode }) => <div data-testid="selection-action">{children}</div>,
+}));
 vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
   ContentEditor: forwardRef<unknown, { placeholder: string; onUpdate: (md: string) => void }>(
@@ -180,4 +183,24 @@ it("does not clip thread card shadows or focus rings with overflow: hidden at re
   const thread = screen.getByRole("group", { name: QUOTE });
   const presenceSlot = thread.parentElement as HTMLElement;
   expect(presenceSlot.style.overflow).not.toBe("hidden");
+});
+
+it("quotes a passage from an existing reply and submits its actual source", async () => {
+  createMock.mockResolvedValue({ id: "c3" });
+  mount({ activeId: "c1" });
+  const text = screen.getByText("body of c2").firstChild!;
+  const range = document.createRange();
+  range.setStart(text, 0);
+  range.setEnd(text, 4);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+  fireEvent.click((await screen.findByTestId("selection-action")).querySelector("button")!);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Check this." } });
+  fireEvent.click(screen.getByRole("button", { name: /^Reply$/ }));
+  await waitFor(() => expect(createMock).toHaveBeenCalledWith({
+    content: "Check this.", parentId: "c2", anchorQuote: "body",
+    anchorPrefix: "", anchorSuffix: expect.stringContaining(" of c2"),
+  }));
 });

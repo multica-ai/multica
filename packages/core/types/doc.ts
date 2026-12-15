@@ -29,6 +29,7 @@ export interface DocComment {
   authorType: DocAuthorType;
   authorId: string;
   content: string;
+  quoteSourceId?: string | null;
   anchorQuote: string;
   anchorPrefix: string;
   anchorSuffix: string;
