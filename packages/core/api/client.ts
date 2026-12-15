@@ -5226,6 +5226,32 @@ export class ApiClient {
     };
   }
 
+  // Fetches the raw bytes of an allowlisted client-parsed binary attachment
+  // (XLSX, DOCX, ZIP, TAR/TGZ/TAR.GZ) through the authenticated binary-preview
+  // proxy. Mirrors getAttachmentTextContent so 413 / 415 translate to the same
+  // typed Preview*Error fallbacks.
+  async getAttachmentBinaryContent(
+    id: string,
+    workspace?: WorkspaceScope,
+  ): Promise<{ data: ArrayBuffer; originalContentType: string }> {
+    let res: Response;
+    try {
+      res = await this.fetchRaw(`/api/attachments/${id}/preview-binary`, {
+        headers: workspaceHeader(workspace),
+      });
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 413) throw new PreviewTooLargeError();
+        if (err.status === 415) throw new PreviewUnsupportedError();
+      }
+      throw err;
+    }
+    return {
+      data: await res.arrayBuffer(),
+      originalContentType: res.headers.get("X-Original-Content-Type") ?? "",
+    };
+  }
+
   // Fetches the raw bytes of an attachment through the unified download
   // endpoint.
   //

@@ -100,7 +100,20 @@
     "table_columns_other": "{{count}} 列",
     "address": "アドレス",
     "address_hint": "?パラメータ",
-    "reload": "再読み込み"
+    "reload": "再読み込み",
+    "view_diff": "差分",
+    "view_notebook": "ノートブック",
+    "spreadsheet_sheets": "シート",
+    "spreadsheet_truncated": "先頭 {{max}} 行を表示",
+    "docx_empty": "このドキュメントは空です。",
+    "archive_empty": "このアーカイブは空です。",
+    "archive_filter": "ファイルを絞り込み...",
+    "archive_no_matches": "一致するファイルがありません",
+    "archive_select_file": "プレビューするファイルを選択",
+    "archive_truncated": "省略あり",
+    "archive_files_other": "{{count}} 件のファイル",
+    "diff_files_other": "{{count}} 件の変更ファイル",
+    "notebook_cells_other": "{{count}} 個のセル"
   },
   "link_hover": {
     "copy_link": "リンクをコピー",
