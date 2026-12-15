@@ -175,6 +175,7 @@
     "description_placeholder": "Adicionar descrição...",
     "more_options_aria": "Mais opções",
     "title_required": "Digite um título para criar",
+    "project_required": "Escolha um projeto para criar",
     "submit": "Criar tarefa",
     "submitting": "Criando...",
     "toast_created": "Tarefa criada",

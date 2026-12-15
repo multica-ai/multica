@@ -1180,6 +1180,8 @@
     "slug_label": "工作区标识（Slug）",
     "issue_prefix_label": "任务前缀",
     "issue_prefix_hint": "用于任务编号，例如 {{example}}。",
+    "require_issue_project_label": "新建任务必须选择项目",
+    "require_issue_project_hint": "新任务必须建在某个项目里。已经不属于任何项目的任务保持不变。",
     "save": "保存",
     "saving": "保存中...",
     "toast_save_failed": "保存工作区设置失败",

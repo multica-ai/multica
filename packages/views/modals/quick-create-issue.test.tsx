@@ -12,6 +12,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 
 const mockQuickCreateIssue = vi.hoisted(() => vi.fn());
+const mockWorkspaceSettings = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 type VoiceOptions = { insert: (text: string) => boolean; submit?: () => void };
 const voiceOptions = vi.hoisted(() => ({ last: null as VoiceOptions | null }));
 
@@ -211,7 +212,7 @@ vi.mock("@multica/core/hooks", () => ({
 }));
 
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ name: "Test Workspace" }),
+  useCurrentWorkspace: () => ({ name: "Test Workspace", settings: mockWorkspaceSettings.value }),
   useWorkspacePaths: () => ({
     settings: () => "/ws-test/settings",
   }),
@@ -593,6 +594,7 @@ describe("AgentCreatePanel", () => {
     });
     mockProjectsQuery.data = [];
     mockProjectsQuery.isSuccess = true;
+    mockWorkspaceSettings.value = {};
     mockSquadsData.list = [];
     mockRuntimesData.list = [{ id: "runtime-1", metadata: { cli_version: "1.2.3" } }];
     mockQuickCreateIssue.mockResolvedValue(undefined);
@@ -716,6 +718,32 @@ describe("AgentCreatePanel", () => {
     expect(mockClearDraft).toHaveBeenCalled();
     expect(mockSetLastMode).toHaveBeenCalledWith("agent");
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("waits for a project when the workspace requires one", async () => {
+    const user = userEvent.setup();
+    mockWorkspaceSettings.value = { require_issue_project: true };
+    mockProjectsQuery.data = [{ id: "proj-1", title: "Web", icon: null }];
+    mockCreateSettingsStore.quickCreateFields = [];
+
+    renderPanel({ onClose: vi.fn(), isExpanded: false, setIsExpanded: vi.fn() });
+
+    const create = screen.getByRole("button", { name: /^Create$/i });
+    expect(create).toHaveAttribute("aria-disabled", "true");
+    await user.click(create);
+    // Voice can't send it either.
+    expect(voiceOptions.last?.submit).toBeUndefined();
+    expect(mockQuickCreateIssue).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId("project-picker"));
+    // The button leaves its tooltip once ready, so query it again.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Create$/i })).not.toHaveAttribute("aria-disabled"),
+    );
+    await user.click(screen.getByRole("button", { name: /^Create$/i }));
+    await waitFor(() =>
+      expect(mockQuickCreateIssue).toHaveBeenCalledWith(expect.objectContaining({ project_id: "proj-1" })),
+    );
   });
 
   it("dictates into the prompt and lets voice send it to the agent", async () => {
@@ -1024,6 +1052,7 @@ describe("AgentCreatePanel", () => {
     mockIssueDraftStore.draft.shared.projectId = "deleted-proj";
     mockProjectsQuery.data = [];
     mockProjectsQuery.isSuccess = true;
+    mockWorkspaceSettings.value = {};
 
     renderPanel({ onClose: vi.fn(), isExpanded: false, setIsExpanded: vi.fn() });
 

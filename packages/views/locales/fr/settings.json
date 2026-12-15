@@ -1190,6 +1190,8 @@
     "slug_label": "Identifiant d'URL",
     "issue_prefix_label": "Préfixe des tâches",
     "issue_prefix_hint": "Utilisé dans les numéros de tâches, par exemple {{example}}.",
+    "require_issue_project_label": "Exiger un projet pour les nouvelles tâches",
+    "require_issue_project_hint": "Les nouvelles tâches doivent être créées dans un projet. Celles qui sont déjà hors projet restent telles quelles.",
     "save": "Enregistrer",
     "saving": "Enregistrement...",
     "toast_save_failed": "Échec de l'enregistrement des paramètres de l'espace de travail",

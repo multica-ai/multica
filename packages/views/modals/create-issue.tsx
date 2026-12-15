@@ -62,6 +62,7 @@ import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
 import { CreateRunHint } from "../issues/components/create-run-hint";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { deriveRequireIssueProject } from "@multica/core/workspace/settings";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useProjectWithWorkflow, useProjectWorkflow, workflowAllowsStatus, workflowStep } from "@multica/core/issue-workflows";
@@ -179,7 +180,9 @@ export function ManualCreatePanel({
   const { t: tProjects } = useT("projects");
   const router = useNavigation();
   const p = useWorkspacePaths();
-  const workspaceName = useCurrentWorkspace()?.name;
+  const currentWorkspace = useCurrentWorkspace();
+  const workspaceName = currentWorkspace?.name;
+  const requireProject = deriveRequireIssueProject(currentWorkspace);
   const anchorCommentId = typeof data?.anchor_comment_id === "string" ? data.anchor_comment_id : null;
   const sourcePreview = data?.source_context_preview as SourceContextPreview | undefined;
   const sourceContextLoading = data?.source_context_loading === true;
@@ -423,7 +426,7 @@ export function ManualCreatePanel({
     priority: manualFields.includes("priority") || priority !== "none" || fieldPickerOpen === "priority",
     assignee: manualFields.includes("assignee") || assigneeId != null || fieldPickerOpen === "assignee",
     labels: manualFields.includes("labels") || labelIds.length > 0 || fieldPickerOpen === "labels",
-    project: manualFields.includes("project") || projectId != null || fieldPickerOpen === "project",
+    project: manualFields.includes("project") || projectId != null || fieldPickerOpen === "project" || requireProject,
     due_date: manualFields.includes("due_date") || dueDate !== null || dueDatePickerOpen,
     start_date: manualFields.includes("start_date") || startDate !== null || startDatePickerOpen,
   };
@@ -841,10 +844,17 @@ export function ManualCreatePanel({
   // button tooltip (shortcuts bypass the button), so focus the title to point
   // at the fix; otherwise hand off to the composer (single-flight + gate live
   // there).
+  // A workspace can require a project on new issues. A sub-issue takes its
+  // parent's project, so the server decides that case.
+  const missingProject = requireProject && !projectId && !parentIssueId;
   const handleSubmit = () => {
     if (anchorCommentId && !sourcePreview) return;
     if (!titleRef.current.trim()) {
       titleEditorRef.current?.focus();
+      return;
+    }
+    if (missingProject) {
+      setFieldPickerOpen("project");
       return;
     }
     void composer.submit();
@@ -905,7 +915,13 @@ export function ManualCreatePanel({
 
   // One state for the button and the keyboard paths, so a rendered affordance
   // can never disagree with what `handleSubmit` will actually do.
-  const submitState: "submitting" | "uploading" | "missing_title" | "source_unavailable" | "ready" =
+  const submitState:
+    | "submitting"
+    | "uploading"
+    | "missing_title"
+    | "missing_project"
+    | "source_unavailable"
+    | "ready" =
     submitting
       ? "submitting"
       : gate.uploading
@@ -914,7 +930,9 @@ export function ManualCreatePanel({
           ? "source_unavailable"
           : !hasTitle
             ? "missing_title"
-            : "ready";
+            : missingProject
+              ? "missing_project"
+              : "ready";
   const submitBusy = submitState === "submitting" || submitState === "uploading";
 
   // Built once and reused by both footer branches: rendering a separate Button
@@ -928,7 +946,12 @@ export function ManualCreatePanel({
       // keyboard and screen-reader users could never reach the tooltip that
       // explains why nothing happens. `handleSubmit` is the real gate either way.
       disabled={submitBusy}
-      aria-disabled={submitState === "missing_title" || submitState === "source_unavailable" || undefined}
+      aria-disabled={
+        submitState === "missing_title" ||
+        submitState === "missing_project" ||
+        submitState === "source_unavailable" ||
+        undefined
+      }
       aria-busy={submitBusy || undefined}
       // The Button base only dims/blocks on native `disabled`, so aria-disabled
       // would otherwise stay a fully lit, pressable-looking primary button.
@@ -1553,13 +1576,17 @@ export function ManualCreatePanel({
                   />
                   {t(($) => $.create_issue.create_another)}
                 </label>
-                {submitState === "missing_title" ? (
+                {submitState === "missing_title" || submitState === "missing_project" ? (
                   <Tooltip>
                     {/* No `<span>` wrapper needed now: aria-disabled leaves the
                         button focusable and hoverable, so it can anchor its own
                         tooltip. */}
                     <TooltipTrigger render={createButton} />
-                    <TooltipContent side="top">{t(($) => $.create_issue.title_required)}</TooltipContent>
+                    <TooltipContent side="top">
+                      {submitState === "missing_title"
+                        ? t(($) => $.create_issue.title_required)
+                        : t(($) => $.create_issue.project_required)}
+                    </TooltipContent>
                   </Tooltip>
                 ) : (
                   createButton
