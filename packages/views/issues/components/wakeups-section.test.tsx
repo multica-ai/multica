@@ -506,6 +506,19 @@ describe("turned-off rules", () => {
     expect(screen.queryByText(/Turned off (by|when|at)/)).toBeNull();
   });
 
+  it("says the agent can no longer run, without blaming the creator", async () => {
+    Object.assign(wakeup, {
+      kind: "at", mode: "once", interval_seconds: null, next_fire_at: "2026-12-04T01:00:00Z",
+      enabled: false, disabled_at: "2026-12-03T06:27:58Z", disabled_reason: "access_lost",
+    });
+    status = "completed";
+    renderWithI18n(<WakeupsSection issueId="issue" />);
+    fireEvent.click(screen.getByRole("button", { name: "Wakeup history · 1" }));
+    fireEvent.click(screen.getByRole("button", { name: /Wake Emacs/ }));
+    expect(await screen.findByText(/Turned off at \S.*: the agent can no longer run here/)).toBeVisible();
+    expect(screen.queryByText(/creator/i)).toBeNull();
+  });
+
   it("names who turned off a rule the platform had paused at its cap", async () => {
     Object.assign(wakeup, {
       kind: "event", mode: "continuous", event_types: ["comment.created"], interval_seconds: null,

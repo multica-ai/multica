@@ -1723,7 +1723,7 @@
     "disabled_agent_unknown": "агент",
     "disabled_issue_closed": "Отключено при завершении задачи, {{time}}",
     "disabled_creator_left": "Отключено, когда создатель покинул рабочее пространство, {{time}}",
-    "disabled_access_lost": "Отключено {{time}}: создатель больше не может запускать этого агента здесь",
+    "disabled_access_lost": "Отключено {{time}}: агент больше не может работать здесь",
     "timeout_then_wake": "Затем разбудить {{agent}} для обработки",
     "timeout_then_end": "Затем завершить без запуска",
     "create": {

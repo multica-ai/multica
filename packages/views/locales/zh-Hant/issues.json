@@ -1511,7 +1511,7 @@
     "disabled_agent_unknown": "AI 代理",
     "disabled_issue_closed": "任務結束，已於 {{time}} 關閉",
     "disabled_creator_left": "建立者離開工作區，已於 {{time}} 關閉",
-    "disabled_access_lost": "建立者已無權在此執行該 AI 代理，已於 {{time}} 關閉",
+    "disabled_access_lost": "AI 代理已無法在此執行，已於 {{time}} 關閉",
     "timeout_then_wake": "超時後喚醒 {{agent}} 處理",
     "timeout_then_end": "超時後直接結束",
     "create": {

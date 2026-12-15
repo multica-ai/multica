@@ -1492,7 +1492,7 @@
     "disabled_agent_unknown": "un agente",
     "disabled_issue_closed": "Desactivada al terminar la tarea a las {{time}}",
     "disabled_creator_left": "Desactivada cuando su creador salió del espacio de trabajo a las {{time}}",
-    "disabled_access_lost": "Desactivada a las {{time}}: su creador ya no puede ejecutar este agente aquí",
+    "disabled_access_lost": "Desactivada a las {{time}}: el agente ya no puede ejecutarse aquí",
     "timeout_then_wake": "Luego activa a {{agent}} para gestionarlo",
     "timeout_then_end": "Luego termina sin ejecutar",
     "create": {
