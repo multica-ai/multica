@@ -243,7 +243,7 @@
     },
     "plan_change": {
       "upgrade_description": "Prend effet immédiatement. La différence pour le reste de la période de facturation est facturée maintenant.",
-      "downgrade_description": "Prend effet immédiatement. La différence non utilisée est créditée sur votre prochaine facture. Les paramètres Business déjà configurés continuent de fonctionner, mais passent en lecture seule.",
+      "downgrade_description": "Prend effet immédiatement. La différence non utilisée est créditée sur votre prochaine facture. Les paramètres Business déjà configurés continuent de fonctionner ; vous pouvez toujours en retirer des éléments, mais en ajouter nécessite Business.",
       "seats": "Sièges",
       "charge_today": "Montant facturé aujourd'hui",
       "credit": "Crédit sur la prochaine facture",
@@ -299,7 +299,7 @@
     "go_to_app": "Aller sur Multica"
   },
   "paid_feature": {
-    "read_only": "Lecture seule. Passez à un forfait supérieur pour modifier.",
+    "read_only": "Vous pouvez toujours retirer, mais ajouter nécessite une mise à niveau.",
     "unavailable": "Non inclus dans le forfait de cet espace de travail.",
     "view_plans": "Voir les forfaits",
     "locked_error": "Non inclus dans le forfait de l'espace de travail. Les réglages existants restent actifs ; changez de forfait pour en ajouter.",
@@ -355,7 +355,7 @@
       "description": "{{workspace}} est maintenant sur Free. Rien n'a été supprimé.",
       "description_without_name": "Cet espace de travail est maintenant sur Free. Rien n'a été supprimé.",
       "kept": "Les membres, projets et paramètres existants restent tels quels.",
-      "private_projects": "Les projets privés restent privés. Leurs listes d'accès sont en lecture seule jusqu'à la mise à niveau.",
+      "private_projects": "Les projets privés restent privés. Vous pouvez toujours retirer des personnes ou les rendre publics ; ajouter des personnes nécessite une mise à niveau.",
       "autopilot": "Les automatisations ont {{limit}} exécutions par mois ; {{used}} utilisées ce mois-ci.",
       "autopilot_paused": "Les automatisations ont {{limit}} exécutions par mois et {{used}} ont été utilisées ce mois-ci : elles sont en pause jusqu'au {{date}}.",
       "keep_free": "Rester sur Free",
@@ -378,10 +378,10 @@
     },
     "features": {
       "title": "Fonctionnalités Business de votre essai",
-      "description": "À la fin de l'essai, rien n'est supprimé ni désactivé — les paramètres existants restent actifs en lecture seule, et vous ne pouvez pas en ajouter de nouveaux.",
+      "description": "À la fin de l'essai, rien n'est supprimé ni désactivé — les paramètres existants continuent de fonctionner et peuvent toujours être retirés, mais vous ne pouvez pas en ajouter de nouveaux.",
       "private_projects": {
         "name": "Projets privés",
-        "after": "Restent privés après l'essai. Leurs listes d'accès passent en lecture seule."
+        "after": "Restent privés après l'essai. Vous pouvez retirer des personnes, mais pas en ajouter."
       },
       "guests": {
         "name": "Invités",
