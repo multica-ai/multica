@@ -46,20 +46,9 @@ func (d *slowBatchClaimDB) QueryRow(ctx context.Context, query string, args ...a
 	return d.DBTX.QueryRow(ctx, query, args...)
 }
 
-// batchClaimTestTimeout shortens the batch claim budget for tests that wait
-// out its build deadline. The deadlines derive from it exactly as from the
-// installed five-second budget (build 1.3s, response 1.8s), leaving the build
-// over a second for its database round trips on a loaded runner.
-const batchClaimTestTimeout = 2 * time.Second
-
-// wsClaimTestReadDeadline is the installed daemon's WS read deadline for a
-// claim sent with batchClaimTestTimeout: the budget plus its two-second grace.
-const wsClaimTestReadDeadline = batchClaimTestTimeout + 2*time.Second
-
 // A builds successfully, B exhausts the build deadline, and recovery remains
-// slow. A must still reach clients that wait the claim budget over HTTP and the
-// budget plus the WS grace over WS. Under the installed five-second budget, the
-// previous independent five-second recovery budget made this take about 8s.
+// slow. A must still reach installed WS (7s) and HTTP (5s) clients. This failed
+// at about 8s with the previous independent five-second recovery budget.
 func TestClaimTasksByRuntime_PartialSuccessFitsClientDeadlines(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -76,7 +65,6 @@ func TestClaimTasksByRuntime_PartialSuccessFitsClientDeadlines(t *testing.T) {
 				dbfx.Exec(t, `UPDATE agent_task_queue SET priority = 100 WHERE id = $1`, taskA)
 
 				h := *testHandler
-				h.batchClaimRequestTimeout = batchClaimTestTimeout
 				h.Queries = db.New(&slowBatchClaimDB{DBTX: testPool, failingAgent: parseUUID(agentB)})
 				hub := daemonws.NewHub()
 				var recoveryBase db.DBTX = testPool
@@ -124,7 +112,7 @@ func TestClaimTasksByRuntime_PartialSuccessFitsClientDeadlines(t *testing.T) {
 					}
 					defer conn.Close()
 					payload, err := json.Marshal(protocol.RPCRequestPayload{
-						RequestID: "partial", Method: "tasks.claim", TimeoutMs: batchClaimTestTimeout.Milliseconds(), Body: body,
+						RequestID: "partial", Method: "tasks.claim", TimeoutMs: 5000, Body: body,
 					})
 					if err != nil {
 						t.Fatal(err)
@@ -132,7 +120,7 @@ func TestClaimTasksByRuntime_PartialSuccessFitsClientDeadlines(t *testing.T) {
 					if err := conn.WriteJSON(protocol.Message{Type: protocol.EventDaemonRPCRequest, Payload: payload}); err != nil {
 						t.Fatal(err)
 					}
-					if err := conn.SetReadDeadline(start.Add(wsClaimTestReadDeadline)); err != nil {
+					if err := conn.SetReadDeadline(start.Add(7 * time.Second)); err != nil {
 						t.Fatal(err)
 					}
 					for {
@@ -155,7 +143,7 @@ func TestClaimTasksByRuntime_PartialSuccessFitsClientDeadlines(t *testing.T) {
 						break
 					}
 				} else {
-					client := &http.Client{Timeout: batchClaimTestTimeout}
+					client := &http.Client{Timeout: 5 * time.Second}
 					resp, err := client.Post(server.URL, "application/json", bytes.NewReader(body))
 					readErr = err
 					if err == nil {
@@ -176,8 +164,8 @@ func TestClaimTasksByRuntime_PartialSuccessFitsClientDeadlines(t *testing.T) {
 				if readErr != nil {
 					t.Fatalf("successful task missed %s client deadline after %s: %v", transport, elapsed, readErr)
 				}
-				if elapsed >= batchClaimTestTimeout {
-					t.Fatalf("claim took %s; must leave response time inside the %s budget", elapsed, batchClaimTestTimeout)
+				if elapsed >= 5*time.Second {
+					t.Fatalf("claim took %s; must leave response time inside the existing 5s budget", elapsed)
 				}
 				if len(response.Tasks) != 1 || response.Tasks[0].ID != taskA || response.Tasks[0].AuthToken == "" || response.ClaimPollHintSupported {
 					t.Fatalf("partial response lost A or enabled long polling: %+v", response)
@@ -204,7 +192,7 @@ func TestBatchClaimDeadlines(t *testing.T) {
 	start := time.Now()
 	for _, tt := range []struct {
 		name            string
-		caller, request time.Duration
+		caller          time.Duration
 		build, response time.Duration
 	}{
 		{name: "HTTP without deadline", build: 3750 * time.Millisecond, response: 4750 * time.Millisecond},
@@ -212,8 +200,6 @@ func TestBatchClaimDeadlines(t *testing.T) {
 		{name: "shorter caller", caller: 2 * time.Second, build: 1300 * time.Millisecond, response: 1800 * time.Millisecond},
 		{name: "longer caller", caller: 30 * time.Second, build: 3750 * time.Millisecond, response: 4750 * time.Millisecond},
 		{name: "expired caller", caller: -time.Second, build: -time.Second, response: -time.Second},
-		{name: "shorter request budget", request: 2 * time.Second, build: 1300 * time.Millisecond, response: 1800 * time.Millisecond},
-		{name: "caller inside shorter budget", caller: time.Second, request: 2 * time.Second, build: 650 * time.Millisecond, response: 900 * time.Millisecond},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -222,7 +208,7 @@ func TestBatchClaimDeadlines(t *testing.T) {
 				ctx, cancel = context.WithDeadline(ctx, start.Add(tt.caller))
 				defer cancel()
 			}
-			build, response := batchClaimDeadlines(ctx, start, tt.request)
+			build, response := batchClaimDeadlines(ctx, start)
 			if build.Sub(start) != tt.build || response.Sub(start) != tt.response {
 				t.Fatalf("build=%s response=%s, want %s/%s", build.Sub(start), response.Sub(start), tt.build, tt.response)
 			}

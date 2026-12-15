@@ -2258,7 +2258,7 @@ const claimBatchMaxTasksCap = 32
 // it self-heals via the heartbeat path).
 func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	buildDeadline, responseDeadline := batchClaimDeadlines(r.Context(), start, h.batchClaimRequestTimeout)
+	buildDeadline, responseDeadline := batchClaimDeadlines(r.Context(), start)
 	buildCtx, cancelBuild := context.WithDeadline(r.Context(), buildDeadline)
 	defer cancelBuild()
 	r = r.WithContext(buildCtx)
@@ -2629,13 +2629,9 @@ const (
 // Reserve recovery and response time INSIDE the installed HTTP client's budget.
 // The WS response grace is for transport, not additional database work. Shorter
 // caller deadlines get proportionally smaller reserves; longer ones cannot
-// extend the HTTP-compatible batch budget. A zero requestTimeout selects
-// protocol.DaemonBatchClaimRequestTimeout.
-func batchClaimDeadlines(ctx context.Context, start time.Time, requestTimeout time.Duration) (build, response time.Time) {
-	if requestTimeout <= 0 {
-		requestTimeout = protocol.DaemonBatchClaimRequestTimeout
-	}
-	deadline := start.Add(requestTimeout)
+// extend the HTTP-compatible batch budget.
+func batchClaimDeadlines(ctx context.Context, start time.Time) (build, response time.Time) {
+	deadline := start.Add(protocol.DaemonBatchClaimRequestTimeout)
 	if caller, ok := ctx.Deadline(); ok && caller.Before(deadline) {
 		deadline = caller
 	}

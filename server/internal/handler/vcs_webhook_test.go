@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -546,21 +547,25 @@ func TestVCSWebhook_SystemHookAuthorizationFailure(t *testing.T) {
 			ctx := context.Background()
 			box := withVCSBox(t)
 			var lookups atomic.Int32
+			// A stalled GitLab ends the webhook's request once the lookup has
+			// reached it, rather than waiting out the lookup budget: a short
+			// budget would also have to cover the workspace read before the
+			// lookup. The diff stats timeout case covers the budget itself.
+			lookupReached := make(chan struct{})
+			reachLookup := sync.OnceFunc(func() { close(lookupReached) })
 			gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				lookups.Add(1)
 				if r.URL.EscapedPath() != "/api/v4/projects/acme%2Fwidget" || r.Header.Get("PRIVATE-TOKEN") != "tok" {
 					t.Error("project lookup must use the connection token and exact repository")
 				}
 				if tc.status == 0 {
+					reachLookup()
 					<-r.Context().Done()
 					return
 				}
 				w.WriteHeader(tc.status)
 			}))
 			defer gitlab.Close()
-			if tc.status == 0 {
-				withVCSWebhookLookupBudget(t, 200*time.Millisecond)
-			}
 			connID := seedVCSConnection(t, ctx, box, "gitlab", gitlab.URL)
 			issueID := dbfx.Issue(t, "Denied system hook", testutil.Cols{"status": "in_progress"})
 			t.Cleanup(func() { cleanupVCS(ctx, "") })
@@ -578,12 +583,22 @@ func TestVCSWebhook_SystemHookAuthorizationFailure(t *testing.T) {
 			h.Bus.SubscribeAll(func(events.Event) { broadcasts++ })
 			identifier := issueToResponse(issue, h.getIssuePrefix(ctx, issue.WorkspaceID)).Identifier
 			raw := gitlabSystemHookPayload(t, "Fix "+identifier, "acme/widget")
-			started := time.Now()
-			testutil.Call(t, h.HandleVCSWebhook, vcsWebhookReq(connID, map[string]string{
+			req := vcsWebhookReq(connID, map[string]string{
 				"X-Gitlab-Event": "System Hook", "X-Gitlab-Token": vcsTestSecret,
-			}, raw)).Want(tc.want)
-			if tc.status == 0 && time.Since(started) > vcsWebhookLookupBudget+2*time.Second {
-				t.Fatalf("authorization lookup exceeded its %s budget: %s", vcsWebhookLookupBudget, time.Since(started))
+			}, raw)
+			webhookCtx, endWebhook := context.WithCancel(req.Context())
+			defer endWebhook()
+			go func() {
+				select {
+				case <-lookupReached:
+					endWebhook()
+				case <-webhookCtx.Done():
+				}
+			}()
+			started := time.Now()
+			testutil.Call(t, h.HandleVCSWebhook, req.WithContext(webhookCtx)).Want(tc.want)
+			if tc.status == 0 && time.Since(started) > 7*time.Second {
+				t.Fatalf("authorization lookup exceeded its five-second budget: %s", time.Since(started))
 			}
 			if !tc.badToken && lookups.Load() != 1 {
 				t.Fatalf("project lookups = %d, want 1", lookups.Load())

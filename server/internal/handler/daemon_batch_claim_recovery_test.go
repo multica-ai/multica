@@ -120,7 +120,7 @@ func TestClaimTasksByRuntime_DeadlineRecoveryOverWebSocket(t *testing.T) {
 	defer conn.Close()
 
 	woke := false
-	claim := func(requestID string, timeout time.Duration) batchClaimResponse {
+	claim := func(requestID string) batchClaimResponse {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{
 			"daemon_id": batchClaimTestDaemonID, "runtime_ids": []string{runtimeID}, "max_tasks": 2,
@@ -129,7 +129,7 @@ func TestClaimTasksByRuntime_DeadlineRecoveryOverWebSocket(t *testing.T) {
 			t.Fatal(err)
 		}
 		payload, err := json.Marshal(protocol.RPCRequestPayload{
-			RequestID: requestID, Method: "tasks.claim", TimeoutMs: timeout.Milliseconds(), Body: body,
+			RequestID: requestID, Method: "tasks.claim", TimeoutMs: 5000, Body: body,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -137,8 +137,8 @@ func TestClaimTasksByRuntime_DeadlineRecoveryOverWebSocket(t *testing.T) {
 		if err := conn.WriteJSON(protocol.Message{Type: protocol.EventDaemonRPCRequest, Payload: payload}); err != nil {
 			t.Fatal(err)
 		}
-		// Match the installed daemon's budget plus two-second grace.
-		if err := conn.SetReadDeadline(time.Now().Add(timeout + 2*time.Second)); err != nil {
+		// Match the installed daemon's five-second budget plus two-second grace.
+		if err := conn.SetReadDeadline(time.Now().Add(protocol.DaemonBatchClaimRequestTimeout + 2*time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		for {
@@ -168,9 +168,7 @@ func TestClaimTasksByRuntime_DeadlineRecoveryOverWebSocket(t *testing.T) {
 		}
 	}
 
-	// The expiring claim sends a shorter budget, which the server honors as a
-	// shorter caller deadline, so its build deadline passes sooner.
-	failed := claim("expired-build", batchClaimTestTimeout)
+	failed := claim("expired-build")
 	if len(failed.Tasks) != 0 || failed.ClaimPollHintSupported {
 		t.Fatalf("failed build returned tasks or enabled the long poll: %+v", failed)
 	}
@@ -193,11 +191,11 @@ func TestClaimTasksByRuntime_DeadlineRecoveryOverWebSocket(t *testing.T) {
 		}
 		woke = msg.Type == protocol.EventDaemonTaskAvailable
 	}
-	retried := claim("retry", protocol.DaemonBatchClaimRequestTimeout)
+	retried := claim("retry")
 	if len(retried.Tasks) != 1 || retried.Tasks[0].ID != taskID || retried.Tasks[0].AuthToken == "" {
 		t.Fatalf("immediate retry did not deliver the task: %+v", retried)
 	}
-	if duplicate := claim("no-duplicate", protocol.DaemonBatchClaimRequestTimeout); len(duplicate.Tasks) != 0 {
+	if duplicate := claim("no-duplicate"); len(duplicate.Tasks) != 0 {
 		t.Fatalf("successful delivery was requeued: %+v", duplicate)
 	}
 }

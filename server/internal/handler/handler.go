@@ -310,10 +310,7 @@ type Handler struct {
 	CloudClient                  cloudProxy
 	// Test-only HTTP override; nil uses the default client in production.
 	googleOAuthHTTPClient *http.Client
-	// Test-only budget overrides; zero selects the production values
-	// (protocol.DaemonBatchClaimRequestTimeout and the attempt recorder's
-	// default timeout).
-	batchClaimRequestTimeout    time.Duration
+	// Test-only override; zero selects the attempt recorder's default timeout.
 	featureAttemptRecordTimeout time.Duration
 	// Optional overrides for per-email verification code lockout policy. Zero
 	// values select the production defaults (10 consecutive failures → 15m).

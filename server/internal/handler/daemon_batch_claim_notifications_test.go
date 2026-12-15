@@ -122,7 +122,6 @@ func TestClaimTasksByRuntime_HTTPFollowupDoesNotWaitForRecovery(t *testing.T) {
 	h := *testHandler
 	h.TaskService = service.NewTaskService(db.New(&instantRecoveryDB{DBTX: testPool}), testPool, testHandler.TaskService.Hub, bus)
 	firstHandler := h
-	firstHandler.batchClaimRequestTimeout = batchClaimTestTimeout
 	firstHandler.Queries = db.New(&slowBatchClaimDB{DBTX: testPool, failingAgent: parseUUID(agentB)})
 	var requests atomic.Int64
 	firstCompleted := make(chan struct{})
@@ -228,7 +227,6 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 			taskB := seedQueuedIssueTask(t, ctx, agentB, runtimeID, issueB)
 			dbfx.Exec(t, `UPDATE agent_task_queue SET priority = 100 WHERE id = $1`, taskA)
 			h := *testHandler
-			h.batchClaimRequestTimeout = batchClaimTestTimeout
 			h.Queries = db.New(&slowBatchClaimDB{DBTX: testPool, failingAgent: parseUUID(agentB)})
 			hub := daemonws.NewHub()
 			eventEntered, eventRelease := make(chan struct{}), make(chan struct{})
@@ -277,7 +275,7 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 			var clientErr error
 			var conn *websocket.Conn
 			if transport == "http" {
-				client := &http.Client{Timeout: batchClaimTestTimeout}
+				client := &http.Client{Timeout: 5 * time.Second}
 				resp, err := client.Post(server.URL, "application/json", bytes.NewReader(body))
 				clientErr = err
 				if resp != nil {
@@ -290,14 +288,14 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 					t.Fatal(err)
 				}
 				defer conn.Close()
-				payload, err := json.Marshal(protocol.RPCRequestPayload{RequestID: "notifications", Method: "tasks.claim", TimeoutMs: batchClaimTestTimeout.Milliseconds(), Body: body})
+				payload, err := json.Marshal(protocol.RPCRequestPayload{RequestID: "notifications", Method: "tasks.claim", TimeoutMs: 5000, Body: body})
 				if err != nil {
 					t.Fatal(err)
 				}
 				if err := conn.WriteJSON(protocol.Message{Type: protocol.EventDaemonRPCRequest, Payload: payload}); err != nil {
 					t.Fatal(err)
 				}
-				if err := conn.SetReadDeadline(start.Add(wsClaimTestReadDeadline)); err != nil {
+				if err := conn.SetReadDeadline(start.Add(7 * time.Second)); err != nil {
 					t.Fatal(err)
 				}
 				var msg protocol.Message
@@ -323,7 +321,7 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 			}
 			releaseEvent()
 			<-completed
-			if clientErr != nil || elapsed >= batchClaimTestTimeout {
+			if clientErr != nil || elapsed >= 5*time.Second {
 				t.Fatalf("%s payload waited for recovery notifications: elapsed=%s error=%v", transport, elapsed, clientErr)
 			}
 			if len(response.Tasks) != 1 || response.Tasks[0].ID != taskA || response.Tasks[0].AuthToken == "" {
@@ -340,7 +338,7 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 			}
 			if conn != nil {
 				// The local wakeup was queued during recovery, which has finished.
-				if err := conn.SetReadDeadline(time.Now().Add(wsClaimTestReadDeadline)); err != nil {
+				if err := conn.SetReadDeadline(time.Now().Add(protocol.DaemonBatchClaimRequestTimeout + 2*time.Second)); err != nil {
 					t.Fatal(err)
 				}
 				var wakeup protocol.Message
