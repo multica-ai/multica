@@ -305,12 +305,8 @@ export function createZhDict(): LandingDict {
         changes: [],
         features: [
           "Multica Cloud 推出 Free、Pro 和 Business 套餐，按人类成员计费，智能体和运行时在所有套餐中均不限量。",
-          "全新定价页对比各套餐，可从官网顶栏、手机端菜单或「账单与套餐」进入。",
-          "新工作区可免绑卡试用 Business 14 天，已有工作区也能在「账单与套餐」里开始试用。",
-          "「设置 → 账单与套餐」展示套餐、席位和用量；所有者和管理员可通过 Stripe 升级和管理账单。",
+          "可免绑卡试用 Business 14 天，并在「设置 → 账单与套餐」中升级和管理账单。",
           "年付省 20%；2027 年 1 月 31 日前新订年付套餐，首年 7 折。",
-          "可在「账单与套餐」加购当月的自动化运行次数，并查看应用调用和附件存储用量。",
-          "Business 试用结束后不会删除任何内容：已有的 Business 设置照常生效，新增则需升级。",
           "在没有浏览器的机器上运行 multica login --remote，在任意设备上授权后把登录码粘贴回终端即可。",
           "在已启用 Connected Apps 的工作区，运行时会按需下载飞书 / Lark CLI，并在应用中显示安装状态。如设置了 MULTICA_LARK_CLI_PATH，请让它指向 1.0.46 或更高版本的 lark-cli。",
           "GitHub App 允许时，使用 multica[bot] 的智能体可以重新运行或取消 GitHub Actions 运行。",
