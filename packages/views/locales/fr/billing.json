@@ -421,7 +421,7 @@
     "copy_title": "Le sous-ticket n'a pas été créé : ses pièces jointes sources n'ont pas pu être copiées",
     "admin_body": "Le stockage des pièces jointes est plein ({{used}} / {{limit}}). Les pièces jointes existantes ne sont pas affectées.",
     "admin_body_no_figures": "Le stockage des pièces jointes est plein. Les pièces jointes existantes ne sont pas affectées.",
-    "member_body": "Le stockage des pièces jointes est plein. Demandez à un administrateur de changer de forfait, ou supprimez les pièces jointes dont vous n'avez plus besoin.",
+    "member_body": "Le stockage des pièces jointes est plein. Demandez à un administrateur de changer de forfait.",
     "dismiss": "Fermer"
   },
   "autopilot_addon": {

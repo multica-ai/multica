@@ -421,7 +421,7 @@
     "copy_title": "No se creó la subincidencia: no se pudieron copiar sus adjuntos de origen",
     "admin_body": "El almacenamiento de adjuntos está lleno ({{used}} / {{limit}}). Los adjuntos existentes no se ven afectados.",
     "admin_body_no_figures": "El almacenamiento de adjuntos está lleno. Los adjuntos existentes no se ven afectados.",
-    "member_body": "El almacenamiento de adjuntos está lleno. Pide a un administrador que actualice el plan o elimina los adjuntos que ya no necesites.",
+    "member_body": "El almacenamiento de adjuntos está lleno. Pide a un administrador que actualice el plan.",
     "dismiss": "Cerrar"
   },
   "autopilot_addon": {
