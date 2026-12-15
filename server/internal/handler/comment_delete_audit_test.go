@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestDeleteCommentAuditSurvivesRemoval(t *testing.T) {
@@ -176,4 +178,121 @@ func TestDeleteCommentAuditInsertFailureRollsBackDelete(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An open client needs the committed audit event as well as the comment's
+// removal/tombstone event. Failed transactions must publish neither an audit
+// record nor an event that claims one exists.
+func TestDeleteCommentAuditPublishesOnlyCommittedActivity(t *testing.T) {
+	for _, tombstone := range []bool{false, true} {
+		for _, failure := range []string{"none", "audit", "commit"} {
+			name := "leaf/" + failure
+			if tombstone {
+				name = "tombstone/" + failure
+			}
+			t.Run(name, func(t *testing.T) {
+				issueID := dbfx.Issue(t, "synthetic live deletion audit")
+				commentID := dbfx.Comment(t, issueID, "synthetic deleted body")
+				if tombstone {
+					dbfx.Comment(t, issueID, "synthetic retained reply", testutil.Cols{"parent_id": commentID})
+				}
+				h := *testHandler
+				h.Bus = events.New()
+				if failure == "commit" {
+					h.TxStarter = rollbackOnCommitTxStarter{pool: testPool}
+				}
+				if failure == "audit" {
+					h.TxStarter = privacyBeginHook(func(ctx context.Context) (pgx.Tx, error) {
+						tx, err := testPool.Begin(ctx)
+						if err != nil {
+							return nil, err
+						}
+						return failCommentDeletionAuditTx{Tx: tx}, nil
+					})
+				}
+				type auditPayload struct {
+					IssueID string `json:"issue_id"`
+					Entry   struct {
+						ID        string         `json:"id"`
+						Action    string         `json:"action"`
+						Type      string         `json:"type"`
+						ActorType string         `json:"actor_type"`
+						ActorID   string         `json:"actor_id"`
+						CreatedAt string         `json:"created_at"`
+						Details   map[string]any `json:"details"`
+					} `json:"entry"`
+				}
+				var received []auditPayload
+				var callbackErr error
+				var visibleAtPublish bool
+				h.Bus.Subscribe(protocol.EventActivityCreated, func(event events.Event) {
+					raw, err := json.Marshal(event.Payload)
+					if err != nil {
+						callbackErr = err
+						return
+					}
+					var payload auditPayload
+					if err = json.Unmarshal(raw, &payload); err != nil {
+						callbackErr = err
+						return
+					}
+					received = append(received, payload)
+					var count int
+					callbackErr = testPool.QueryRow(t.Context(), `SELECT count(*) FROM activity_log WHERE id=$1 AND issue_id=$2 AND action='comment_deleted'`, payload.Entry.ID, issueID).Scan(&count)
+					visibleAtPublish = count == 1
+				})
+				req := withURLParam(newRequest(http.MethodDelete, "/api/comments/"+commentID, nil), "commentId", commentID)
+				status := http.StatusNoContent
+				if failure != "none" {
+					status = http.StatusInternalServerError
+				}
+				testutil.Call(t, h.DeleteComment, req).Want(status)
+				if failure != "none" {
+					if len(received) != 0 {
+						t.Fatalf("failed transaction published %d audit events", len(received))
+					}
+					if count := dbfx.Count(t, `SELECT count(*) FROM activity_log WHERE issue_id=$1 AND action='comment_deleted'`, issueID); count != 0 {
+						t.Fatalf("failed transaction stored %d audits", count)
+					}
+					if state := loadCommentRowState(t, commentID); !state.exists || state.deleted || state.content != "synthetic deleted body" {
+						t.Fatalf("failed transaction changed comment: %+v", state)
+					}
+					return
+				}
+				if callbackErr != nil {
+					t.Fatal(callbackErr)
+				}
+				if len(received) != 1 {
+					t.Fatalf("got %d audit events, want exactly one", len(received))
+				}
+				payload := received[0]
+				if !visibleAtPublish {
+					t.Fatal("published activity before its database commit was visible")
+				}
+				if payload.IssueID != issueID || payload.Entry.Type != "activity" || payload.Entry.Action != "comment_deleted" || payload.Entry.ActorType != "member" || payload.Entry.ActorID != testUserID || payload.Entry.CreatedAt == "" {
+					t.Fatalf("invalid activity event: %+v", payload)
+				}
+				if len(payload.Entry.Details) != 6 || payload.Entry.Details["comment_id"] != commentID || payload.Entry.Details["tombstoned"] != tombstone {
+					t.Fatalf("invalid audit metadata: %+v", payload.Entry.Details)
+				}
+				if strings.Contains(string(mustAuditEventJSON(t, payload)), "synthetic deleted body") {
+					t.Fatal("activity exposed deleted body")
+				}
+				repeat := withURLParam(newRequest(http.MethodDelete, "/api/comments/"+commentID, nil), "commentId", commentID)
+				testutil.Call(t, h.DeleteComment, repeat).Want(http.StatusNotFound)
+				if len(received) != 1 {
+					t.Fatal("repeat deletion published a duplicate audit event")
+				}
+			})
+		}
+	}
+}
+
+func mustAuditEventJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

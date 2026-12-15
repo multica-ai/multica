@@ -4167,6 +4167,20 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		}
 		h.publish(protocol.EventCommentDeleted, workspaceID, actorType, actorID, eventPayload)
 	}
+	// Publish the committed audit so an already-open client can refresh its
+	// timeline without waiting for navigation or reconnect.
+	h.publish(protocol.EventActivityCreated, workspaceID, actorType, actorID, map[string]any{
+		"issue_id": uuidToString(comment.IssueID),
+		"entry": map[string]any{
+			"type":       "activity",
+			"id":         uuidToString(deleted.Activity.ID),
+			"actor_type": actorType,
+			"actor_id":   actorID,
+			"action":     deleted.Activity.Action,
+			"details":    json.RawMessage(deleted.Activity.Details),
+			"created_at": timestampToString(deleted.Activity.CreatedAt),
+		},
+	})
 	if hasIssue {
 		h.retriggerCancelledTaskSurvivors(r.Context(), issue, cancelled, comment.ID)
 	}
@@ -4175,6 +4189,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 
 // commentDeletion is the committed outcome of deleteComment.
 type commentDeletion struct {
+	Activity db.ActivityLog
 	// Tombstone is the cleared row when the comment still had replies.
 	Tombstone *db.Comment
 	// RemovedIDs lists every row removed outright: the comment itself when it
@@ -4397,7 +4412,7 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		"tombstoned":     out.Tombstone != nil,
 	})
 	actor, _ := ctx.Value(wakeupActorKey{}).(wakeupActor)
-	if _, err := qtx.CreateActivity(ctx, db.CreateActivityParams{
+	out.Activity, err = qtx.CreateActivity(ctx, db.CreateActivityParams{
 		ID:          dbid.NewV7(),
 		WorkspaceID: target.WorkspaceID,
 		IssueID:     target.IssueID,
@@ -4405,7 +4420,8 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		ActorID:     optionalActorUUID(actor.id),
 		Action:      "comment_deleted",
 		Details:     details,
-	}); err != nil {
+	})
+	if err != nil {
 		return out, err
 	}
 
