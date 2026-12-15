@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -132,25 +130,35 @@ func TestIssueRevisionSerializesMetadataAndFieldWriters(t *testing.T) {
 	}
 }
 
-type advanceBeforeMetadataRead struct {
-	db.DBTX
-	advance func()
+type advanceAfterMetadataRollback struct {
+	pgx.Tx
+	advance func(context.Context) error
 }
 
-func (d advanceBeforeMetadataRead) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
-	if strings.Contains(query, "-- name: GetIssueMetadataInWorkspace") {
-		d.advance()
+func (tx advanceAfterMetadataRollback) Rollback(ctx context.Context) error {
+	if err := tx.Tx.Rollback(ctx); err != nil {
+		return err
 	}
-	return d.DBTX.QueryRow(ctx, query, args...)
+	return tx.advance(ctx)
 }
 
 func TestConditionalMetadataDoesNotMistakeLaterRevisionForNoop(t *testing.T) {
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
 		t.Run(method, func(t *testing.T) {
 			id := dbfx.Issue(t, "future revision metadata", testutil.Cols{"revision": 7, "metadata": testutil.Raw(`'{"state":"before"}'::jsonb`)})
+			reached := false
+			var advanceErr error
 			h := *testHandler
-			h.Queries = db.New(advanceBeforeMetadataRead{DBTX: testPool, advance: func() { dbfx.Exec(t, `UPDATE issue SET revision=8 WHERE id=$1`, id) }})
-			req := mutationRequest(method, id, "state", map[string]any{"value": "after"})
+			h.TxStarter = issueRevisionFaultStarter{txStarter: h.TxStarter, wrap: func(tx pgx.Tx) pgx.Tx {
+				return advanceAfterMetadataRollback{Tx: tx, advance: func(ctx context.Context) error {
+					// The request has already rejected revision 8 against row 7.
+					// A later writer must not turn that refusal into a false no-op.
+					reached = true
+					_, advanceErr = testPool.Exec(ctx, `UPDATE issue SET revision=8 WHERE id=$1`, id)
+					return advanceErr
+				}}
+			}}
+			req := testutil.WithURLParams(mutationRequest(method, id, "state", map[string]any{"value": "after"}).WithContext(t.Context()), "id", id, "key", "state")
 			req.URL.RawQuery = "expected_revision=8"
 			response := httptest.NewRecorder()
 			if method == http.MethodPut {
@@ -158,8 +166,29 @@ func TestConditionalMetadataDoesNotMistakeLaterRevisionForNoop(t *testing.T) {
 			} else {
 				h.DeleteIssueMetadataKey(response, req)
 			}
-			if response.Code != 409 {
+			if !reached {
+				t.Fatal("post-rollback competing writer was not reached")
+			}
+			if advanceErr != nil {
+				t.Fatal(advanceErr)
+			}
+			var result struct {
+				Code           string `json:"code"`
+				ActualRevision int64  `json:"actual_revision"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != 409 || result.Code != "revision_conflict" || result.ActualRevision != 7 {
 				t.Fatalf("unperformed mutation reported success: status=%d body=%s", response.Code, response.Body)
+			}
+			var revision int64
+			var state string
+			if err := testPool.QueryRow(t.Context(), `SELECT revision,metadata->>'state' FROM issue WHERE id=$1`, id).Scan(&revision, &state); err != nil {
+				t.Fatal(err)
+			}
+			if revision != 8 || state != "before" {
+				t.Fatalf("unexpected stored metadata: revision=%d state=%q", revision, state)
 			}
 		})
 	}

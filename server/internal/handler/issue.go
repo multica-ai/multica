@@ -4205,6 +4205,11 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 		blockers.appliedAdded = nil
 		blockers.appliedRemoved = nil
 		for _, blocker := range blockers.remove {
+			// A guarded remove followed by re-adding the same edge has no net
+			// effect. Keep the existing edge instead of consuming a revision.
+			if params.ExpectedRevision.Valid && slices.Contains(blockers.add, blocker) {
+				continue
+			}
 			if err = qtx.RemoveIssueBlocker(ctx, db.RemoveIssueBlockerParams{WorkspaceID: workspaceID, IssueID: issue.ID, BlockerIssueID: blocker}); err != nil {
 				return db.Issue{}, current, false, err
 			}
@@ -4226,12 +4231,15 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 				blockers.appliedAdded = append(blockers.appliedAdded, uuidToString(blocker))
 			}
 		}
-		if _, err = tx.Exec(ctx, "UPDATE issue SET revision=revision+1,updated_at=clock_timestamp(),last_activity_at=clock_timestamp() WHERE id=$1 AND workspace_id=$2", issue.ID, workspaceID); err != nil {
-			return db.Issue{}, current, false, err
-		}
-		issue, err = qtx.GetIssue(ctx, issue.ID)
-		if err != nil {
-			return db.Issue{}, current, false, err
+		blockersChanged := len(blockers.appliedAdded)+len(blockers.appliedRemoved) > 0
+		if !params.ExpectedRevision.Valid || (blockersChanged && issue.Revision == current.Revision) {
+			if _, err = tx.Exec(ctx, "UPDATE issue SET revision=revision+1,updated_at=clock_timestamp(),last_activity_at=clock_timestamp() WHERE id=$1 AND workspace_id=$2", issue.ID, workspaceID); err != nil {
+				return db.Issue{}, current, false, err
+			}
+			issue, err = qtx.GetIssue(ctx, issue.ID)
+			if err != nil {
+				return db.Issue{}, current, false, err
+			}
 		}
 	}
 	attachmentsChanged := false

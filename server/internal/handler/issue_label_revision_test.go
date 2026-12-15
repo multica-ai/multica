@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/jackc/pgx/v5/pgtype"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,13 +79,32 @@ func TestIssueLabelRevisionPrecondition(t *testing.T) {
 	}
 }
 
-type failIssueLabelReadback struct{ db.DBTX }
+// Wrap the actual transaction so Queries.WithTx cannot discard the fault seam.
+type issueRevisionFaultStarter struct {
+	txStarter
+	wrap func(pgx.Tx) pgx.Tx
+}
+
+func (s issueRevisionFaultStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.txStarter.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.wrap(tx), nil
+}
+
+type failIssueLabelReadback struct {
+	pgx.Tx
+	issueID pgtype.UUID
+	reached *bool
+}
 
 func (f failIssueLabelReadback) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(sql, "ListLabelsByIssue") {
+	if strings.Contains(sql, "-- name: ListLabelsByIssue") && len(args) > 0 && args[0] == f.issueID {
+		*f.reached = true
 		return nil, errors.New("injected label readback failure")
 	}
-	return f.DBTX.Query(ctx, sql, args...)
+	return f.Tx.Query(ctx, sql, args...)
 }
 
 func TestConditionalLabelWriteReturnsRevisionWhenReadbackFails(t *testing.T) {
@@ -93,19 +112,25 @@ func TestConditionalLabelWriteReturnsRevisionWhenReadbackFails(t *testing.T) {
 	for _, method := range []string{http.MethodPost, http.MethodDelete} {
 		t.Run(method, func(t *testing.T) {
 			id := dbfx.Issue(t, "conditional label readback", testutil.Cols{"revision": 7})
-			t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM issue_to_label WHERE issue_id=$1`, id) })
+			dbfx.Cleanup(t, `DELETE FROM issue_to_label WHERE issue_id=$1`, id)
 			if method == http.MethodDelete {
 				dbfx.Exec(t, `INSERT INTO issue_to_label(issue_id,label_id) VALUES($1,$2)`, id, labelID)
 			}
+			reached := false
 			h := *testHandler
-			h.Queries = db.New(failIssueLabelReadback{DBTX: testPool})
-			req := testutil.WithURLParams(newRequest(method, "/api/issues/"+id+"/labels", map[string]any{"label_id": labelID}), "id", id, "labelId", labelID)
+			h.TxStarter = issueRevisionFaultStarter{txStarter: h.TxStarter, wrap: func(tx pgx.Tx) pgx.Tx {
+				return failIssueLabelReadback{Tx: tx, issueID: parseUUID(id), reached: &reached}
+			}}
+			req := testutil.WithURLParams(newRequest(method, "/api/issues/"+id+"/labels", map[string]any{"label_id": labelID}).WithContext(t.Context()), "id", id, "labelId", labelID)
 			req.URL.RawQuery = "expected_revision=7"
 			response := httptest.NewRecorder()
 			if method == http.MethodPost {
 				h.AttachLabel(response, req)
 			} else {
 				h.DetachLabel(response, req)
+			}
+			if !reached {
+				t.Fatal("label readback failure hook was not reached")
 			}
 			if response.Code != http.StatusOK {
 				t.Fatalf("status=%d body=%s", response.Code, response.Body)
@@ -116,8 +141,13 @@ func TestConditionalLabelWriteReturnsRevisionWhenReadbackFails(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 				t.Fatal(err)
 			}
-			if result.IssueRevision != 8 {
-				t.Fatalf("committed write lost its revision: %s", response.Body)
+			var revision int64
+			var attached bool
+			if err := testPool.QueryRow(t.Context(), `SELECT revision,EXISTS(SELECT 1 FROM issue_to_label WHERE issue_id=$1 AND label_id=$2) FROM issue WHERE id=$1`, id, labelID).Scan(&revision, &attached); err != nil {
+				t.Fatal(err)
+			}
+			if result.IssueRevision != 8 || revision != 8 || attached != (method == http.MethodPost) {
+				t.Fatalf("committed write lost its result: revision=%d attached=%t response=%s", revision, attached, response.Body)
 			}
 		})
 	}
@@ -155,16 +185,16 @@ func TestIssueRevisionSerializesConcurrentLabelWriters(t *testing.T) {
 	}
 }
 
-type mutateBeforeLabelRead struct {
-	db.DBTX
-	mutate func()
+type mutateAfterLabelCommit struct {
+	pgx.Tx
+	mutate func(context.Context) error
 }
 
-func (d mutateBeforeLabelRead) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(query, "-- name: ListLabelsByIssue") {
-		d.mutate()
+func (tx mutateAfterLabelCommit) Commit(ctx context.Context) error {
+	if err := tx.Tx.Commit(ctx); err != nil {
+		return err
 	}
-	return d.DBTX.Query(ctx, query, args...)
+	return tx.mutate(ctx)
 }
 
 func TestConditionalLabelSnapshotMatchesMutationRevision(t *testing.T) {
@@ -172,26 +202,46 @@ func TestConditionalLabelSnapshotMatchesMutationRevision(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			labelID := dbfx.Insert(t, "issue_label", testutil.Cols{"workspace_id": testWorkspaceID, "name": "snapshot label", "color": "#aabbcc", "resource_type": "issue"})
 			id := dbfx.Issue(t, "label snapshot", testutil.Cols{"revision": 7})
-			t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM issue_to_label WHERE issue_id=$1`, id) })
+			dbfx.Cleanup(t, `DELETE FROM issue_to_label WHERE issue_id=$1`, id)
 			if method == http.MethodDelete {
 				dbfx.Exec(t, `INSERT INTO issue_to_label(issue_id,label_id) VALUES($1,$2)`, id, labelID)
 			}
+			reached := false
 			h := *testHandler
-			h.Queries = db.New(mutateBeforeLabelRead{DBTX: testPool, mutate: func() {
-				if method == http.MethodPost {
-					dbfx.Exec(t, `DELETE FROM issue_to_label WHERE issue_id=$1`, id)
-				} else {
-					dbfx.Exec(t, `INSERT INTO issue_to_label(issue_id,label_id) VALUES($1,$2)`, id, labelID)
-				}
-				dbfx.Exec(t, `UPDATE issue SET revision=9 WHERE id=$1`, id)
-			}})
-			req := testutil.WithURLParams(newRequest(method, "/api/issues/"+id+"/labels", map[string]any{"label_id": labelID}), "id", id, "labelId", labelID)
+			h.TxStarter = issueRevisionFaultStarter{txStarter: h.TxStarter, wrap: func(tx pgx.Tx) pgx.Tx {
+				return mutateAfterLabelCommit{Tx: tx, mutate: func(ctx context.Context) error {
+					// A different writer changes the same fixture only after the
+					// owner lock is released, before the HTTP response is rendered.
+					reached = true
+					next, err := testPool.Begin(ctx)
+					if err != nil {
+						return err
+					}
+					defer next.Rollback(ctx)
+					if _, err = next.Exec(ctx, `UPDATE issue SET revision=9 WHERE id=$1`, id); err != nil {
+						return err
+					}
+					if method == http.MethodPost {
+						_, err = next.Exec(ctx, `DELETE FROM issue_to_label WHERE issue_id=$1 AND label_id=$2`, id, labelID)
+					} else {
+						_, err = next.Exec(ctx, `INSERT INTO issue_to_label(issue_id,label_id) VALUES($1,$2)`, id, labelID)
+					}
+					if err != nil {
+						return err
+					}
+					return next.Commit(ctx)
+				}}
+			}}
+			req := testutil.WithURLParams(newRequest(method, "/api/issues/"+id+"/labels", map[string]any{"label_id": labelID}).WithContext(t.Context()), "id", id, "labelId", labelID)
 			req.URL.RawQuery = "expected_revision=7"
 			response := httptest.NewRecorder()
 			if method == http.MethodPost {
 				h.AttachLabel(response, req)
 			} else {
 				h.DetachLabel(response, req)
+			}
+			if !reached {
+				t.Fatal("post-commit competing writer was not reached")
 			}
 			var result struct {
 				Labels   []LabelResponse `json:"labels"`
@@ -202,6 +252,14 @@ func TestConditionalLabelSnapshotMatchesMutationRevision(t *testing.T) {
 			}
 			if response.Code != 200 || result.Revision != 8 || (len(result.Labels) == 1) != (method == http.MethodPost) {
 				t.Fatalf("inconsistent mutation snapshot: status=%d body=%s", response.Code, response.Body)
+			}
+			var revision int64
+			var attached bool
+			if err := testPool.QueryRow(t.Context(), `SELECT revision,EXISTS(SELECT 1 FROM issue_to_label WHERE issue_id=$1 AND label_id=$2) FROM issue WHERE id=$1`, id, labelID).Scan(&revision, &attached); err != nil {
+				t.Fatal(err)
+			}
+			if revision != 9 || attached != (method == http.MethodDelete) {
+				t.Fatalf("competing write missing: revision=%d attached=%t", revision, attached)
 			}
 		})
 	}
