@@ -48,3 +48,19 @@ export function windowTitleBarStyle(titleBar: WindowTitleBar): CSSProperties {
     paddingLeft: titleBar.leadingInset,
   } as CSSProperties;
 }
+
+/**
+ * Room the native window controls take at the end of the top row when the
+ * host draws them over the page through Window Controls Overlay: the Desktop
+ * app on Windows, or an installed web app. `useImmersiveMode` can hide macOS
+ * traffic lights, but these buttons stay up, so a full-window view whose top
+ * row reaches the right edge has to end before them. Resolves to 0 where no
+ * overlay is drawn (browser tabs, macOS, Linux, Windows fullscreen).
+ */
+export const WINDOW_CONTROLS_TRAILING_INSET =
+  "max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)))";
+
+/** `padding-right` for a full-window top row: its own pad plus that room. */
+export function windowControlsPaddingRight(ownPadding: string): string {
+  return `calc(${ownPadding} + ${WINDOW_CONTROLS_TRAILING_INSET})`;
+}

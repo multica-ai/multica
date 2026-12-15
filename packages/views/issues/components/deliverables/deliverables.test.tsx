@@ -262,6 +262,14 @@ describe("DeliverablesOverview", () => {
     return { onClose, onLocate };
   }
 
+  // MUL-11286: same window-controls clearance as the attachment viewer.
+  it("keeps the header's controls clear of window controls drawn over the page", () => {
+    renderOverview();
+    const header = screen.getByRole("dialog").querySelector("header");
+    expect(header).not.toBeNull();
+    expect(header!.style.paddingRight).toContain("titlebar-area-width");
+  });
+
   it("shows every uploaded image version as a separate selectable thumbnail", () => {
     const older = { ...SHOT, id: "shot-old", created_at: "2026-09-19T10:00:00Z" };
     const files = collectDeliverableFiles([comment("older-comment", [older]), ...TIMELINE]);

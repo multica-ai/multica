@@ -6,6 +6,8 @@ export {
   useWindowTitleBar,
   WINDOW_TITLE_BAR_CLASS,
   windowTitleBarStyle,
+  WINDOW_CONTROLS_TRAILING_INSET,
+  windowControlsPaddingRight,
   type WindowTitleBar,
 } from "./window-title-bar";
 export { openExternal } from "./open-external";

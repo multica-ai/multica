@@ -832,6 +832,19 @@ describe("AttachmentPreviewModal — controls", () => {
     }
   });
 
+  // MUL-11286: on Windows the desktop draws its native minimize / maximize /
+  // close buttons over the page's top-right corner, which immersive mode can't
+  // hide. The viewer's top bar has to end before them, or its Close sits under
+  // the window's own close button.
+  it("keeps the top bar's controls clear of window controls drawn over the page", () => {
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+    const header = screen.getByRole("button", { name: "Close" }).closest("header");
+    expect(header).not.toBeNull();
+    expect(header!.style.paddingRight).toContain("titlebar-area-width");
+    expect(header!.style.paddingRight).toContain("titlebar-area-x");
+  });
+
   it("clicking the backdrop closes the modal", () => {
     const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });

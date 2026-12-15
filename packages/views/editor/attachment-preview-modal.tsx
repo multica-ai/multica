@@ -95,6 +95,7 @@ import { openExternal } from "../platform";
 import { isDesktopShell } from "../platform/local-directory";
 import { useIsIosStandalonePwa } from "../platform/standalone";
 import { useImmersiveMode } from "../platform/use-immersive-mode";
+import { windowControlsPaddingRight } from "../platform/window-title-bar";
 import { ReadonlyContent } from "./readonly-content";
 import {
   canOpenPreview,
@@ -454,6 +455,13 @@ export function PreviewImagePrefetch({ source }: { source: PreviewSource }) {
 // Chromium-only CSS; browsers ignore it.
 const NO_DRAG = { WebkitAppRegion: "no-drag" } as CSSProperties;
 const DRAG = { WebkitAppRegion: "drag" } as CSSProperties;
+// The viewer's top bar is the window's top row: it drags the window, and on
+// Windows it ends before the native caption buttons drawn over its right end
+// (MUL-11286). `0.5rem` keeps the header's own `pr-2`.
+const VIEWER_HEADER_STYLE = {
+  ...DRAG,
+  paddingRight: windowControlsPaddingRight("0.5rem"),
+} as CSSProperties;
 
 // A focused player or field owns its arrow keys (seek, caret) — the sequence
 // only takes them when nothing else would.
@@ -999,7 +1007,7 @@ function PreviewPanel({
     <>
       <header
         className="dark @container grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 pl-3 pr-2 text-foreground"
-        style={surface === "viewer" ? DRAG : undefined}
+        style={surface === "viewer" ? VIEWER_HEADER_STYLE : undefined}
       >
         <div className="flex min-w-0 items-center gap-2.5">
           {onBack && (

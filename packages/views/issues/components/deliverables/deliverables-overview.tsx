@@ -15,6 +15,7 @@ import { SegmentedToggle } from "../../../common/segmented-toggle";
 import { usePreviewSequence } from "../../../editor";
 import { fileTypeLabel } from "../../../editor/utils/preview";
 import { useImmersiveMode } from "../../../platform";
+import { windowControlsPaddingRight } from "../../../platform/window-title-bar";
 import type { DeliverableOrigin } from "./deliverable-details";
 import {
   DELIVERABLE_CATEGORIES,
@@ -33,7 +34,12 @@ type Filter = "all" | DeliverableCategory;
 // covers the title bar's drag region, so it is `no-drag` itself, its header
 // drags the window, and the header's controls opt back out.
 const NO_DRAG = { WebkitAppRegion: "no-drag" } as CSSProperties;
-const DRAG = { WebkitAppRegion: "drag" } as CSSProperties;
+// The header ends before window controls drawn over the page (Windows
+// desktop, MUL-11286); `0.5rem` keeps its own `pr-2`.
+const HEADER_STYLE = {
+  WebkitAppRegion: "drag",
+  paddingRight: windowControlsPaddingRight("0.5rem"),
+} as CSSProperties;
 
 interface FileGroup {
   commentId: string;
@@ -217,7 +223,7 @@ function OverviewBody({
           they drop to a row of their own under the title. */}
       <header
         className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-2 pl-3 pr-2 sm:h-14 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:py-0"
-        style={DRAG}
+        style={HEADER_STYLE}
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
