@@ -1153,14 +1153,27 @@ func runAgentSkillsRemove(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	var result json.RawMessage
-	for _, skillID := range cleanIDs {
+	for i, skillID := range cleanIDs {
 		path := "/api/agents/" + url.PathEscape(args[0]) + "/skills/" + url.PathEscape(skillID)
 		if err := client.DeleteJSONResponse(ctx, path, &result); err != nil {
-			return fmt.Errorf("remove skill %s from agent: %w", skillID, err)
+			return agentSkillsRemoveError(args[0], cleanIDs[:i], skillID, err)
 		}
 	}
 
 	return printAgentSkillsMutationResult(cmd, args[0], result)
+}
+
+// agentSkillsRemoveError names the skill that failed and the ones already
+// removed before it. Without the user message, FormatError rebuilds the text
+// from the underlying HTTP or network error alone and the user cannot tell
+// where the loop stopped. Unwrap is kept, so the exit code is unchanged.
+func agentSkillsRemoveError(agentID string, removed []string, failed string, err error) error {
+	msg := fmt.Sprintf("remove skill %s from agent: %s", failed, cli.UserMessage(err))
+	if len(removed) > 0 {
+		msg += fmt.Sprintf("\nAlready removed (not rolled back): %s.", strings.Join(removed, ", "))
+	}
+	msg += fmt.Sprintf("\nCheck the current list with `multica agent skills list %s` before retrying.", agentID)
+	return cli.WithUserMessage(msg, err)
 }
 
 func cleanSkillIDsFlag(cmd *cobra.Command) []string {

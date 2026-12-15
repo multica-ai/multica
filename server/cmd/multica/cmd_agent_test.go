@@ -1493,6 +1493,59 @@ func TestAgentSkillsRemoveStopsOnError(t *testing.T) {
 	}
 }
 
+// TestAgentSkillsRemoveErrorNamesFailedSkill pins what a user sees by default
+// when a later skill fails: FormatError rebuilds the message from the typed
+// HTTP error, so the failing skill and the already-removed ones must survive
+// that, along with the server's own refusal text and the exit code.
+func TestAgentSkillsRemoveErrorNamesFailedSkill(t *testing.T) {
+	var gotPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPaths = append(gotPaths, r.URL.Path)
+		if strings.HasSuffix(r.URL.Path, "/skill-b") {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid skill_id"})
+			return
+		}
+		json.NewEncoder(w).Encode([]map[string]any{})
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("LC_ALL", "en_US.UTF-8")
+	t.Setenv("MULTICA_DEBUG", "")
+
+	cmd := &cobra.Command{Use: "remove"}
+	cmd.Flags().StringSlice("skill-ids", nil, "")
+	cmd.Flags().String("output", "json", "")
+	cmd.Flags().String("profile", "", "")
+	if err := cmd.Flags().Set("skill-ids", "skill-a,skill-b,skill-c"); err != nil {
+		t.Fatal(err)
+	}
+
+	err := runAgentSkillsRemove(cmd, []string{"agent-123"})
+	if err == nil {
+		t.Fatal("expected an error for skill-b")
+	}
+	wantPaths := []string{
+		"/api/agents/agent-123/skills/skill-a",
+		"/api/agents/agent-123/skills/skill-b",
+	}
+	if !reflect.DeepEqual(gotPaths, wantPaths) {
+		t.Fatalf("paths = %v, want %v (skill-c must not be requested)", gotPaths, wantPaths)
+	}
+	msg := cli.FormatError(err, false)
+	for _, want := range []string{"skill-b", "invalid skill_id", "skill-a", "not rolled back", "multica agent skills list agent-123"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("FormatError output %q does not contain %q", msg, want)
+		}
+	}
+	if got, want := cli.ExitCodeFor(err), cli.ExitCodeFor(&cli.HTTPError{StatusCode: http.StatusBadRequest}); got != want {
+		t.Errorf("exit code = %d, want %d (same as the underlying 400)", got, want)
+	}
+}
+
 func TestAgentSkillsRemoveRequiresSkillIDs(t *testing.T) {
 	t.Setenv("MULTICA_SERVER_URL", "http://127.0.0.1:0")
 	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
