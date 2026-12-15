@@ -2179,8 +2179,8 @@ func TestMultiThreadReplyInstructionsFanOut(t *testing.T) {
 
 	for _, want := range []string{
 		"3 DISTINCT threads",
-		"Post ONE reply per thread",
-		"OVERRIDES",
+		"Post ONE reply per thread — 3 in total.",
+		"Do NOT merge separate threads into one comment or post twice in the same thread",
 		// The one-per-thread cap keeps the corrected-mention exception (MUL-11229).
 		"except the one corrected-mention follow-up `## Output` allows",
 		"--parent c1", "--parent c2", "--parent c3",
@@ -2218,6 +2218,18 @@ func TestMultiThreadReplyInstructionsFanOut(t *testing.T) {
 	} {
 		if strings.Contains(out, banned) {
 			t.Errorf("fan-out block re-grew retired cookbook text %q (mechanism lives in ## Comment Formatting — MUL-5825), got:\n%s", banned, out)
+		}
+	}
+
+	// MUL-11245: the brief retired the "post exactly one comment per run" cap
+	// in MUL-9092, so the obsolete override sentence must not return.
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(out, retired) {
+			t.Errorf("fan-out block re-grew retired override text %q (MUL-11245), got:\n%s", retired, out)
 		}
 	}
 }
