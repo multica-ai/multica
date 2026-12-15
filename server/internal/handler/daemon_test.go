@@ -5577,3 +5577,155 @@ func TestDaemonRegister_LegacyMergeMigratesOnlyOneCaseVariant(t *testing.T) {
 		t.Fatalf("local_directory rows = %d, want 2", n)
 	}
 }
+
+// TestDaemonRegister_LegacyMergeSerializesLocalDirectoryMigration covers the
+// race where one project holds bindings for two distinct legacy daemon ids and
+// both are folded into the same stable daemon id by concurrent merges. The
+// runtime FOR UPDATE locks only cover each merge's own provider pair, so the
+// two runtimes never serialize on those rows. Without a per-target lock the
+// two UPDATE statements each read the other's old state, rewrite a different
+// binding, and commit two local_directory rows for the stable daemon — which
+// the claim path rejects with "multiple local_directory resources for this
+// daemon". The merge must serialize on workspace + stable daemon id so the
+// second statement sees the first commit and leaves the stale row untouched.
+func TestDaemonRegister_LegacyMergeSerializesLocalDirectoryMigration(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+
+	ctx := context.Background()
+	const legacyDaemonA = "RaceHost"
+	const legacyDaemonB = "RaceHost.local"
+	const stableDaemonID = "0192a7c0-0005-7ee9-9c21-30a5bcf86ab5"
+	const pathA = "/srv/race-one"
+	const pathB = "/srv/race-two"
+
+	oldRuntimeA := dbfx.Runtime(t, "legacy-race-runtime-a", testutil.Cols{
+		"daemon_id":    legacyDaemonA,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"status":       "offline",
+		"last_seen_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+	oldRuntimeB := dbfx.Runtime(t, "legacy-race-runtime-b", testutil.Cols{
+		"daemon_id":    legacyDaemonB,
+		"runtime_mode": "local",
+		"provider":     "codex",
+		"status":       "offline",
+		"last_seen_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+	newRuntimeA := dbfx.Runtime(t, "new-race-runtime-a", testutil.Cols{
+		"daemon_id":    stableDaemonID,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"status":       "online",
+	})
+	newRuntimeB := dbfx.Runtime(t, "new-race-runtime-b", testutil.Cols{
+		"daemon_id":    stableDaemonID,
+		"runtime_mode": "local",
+		"provider":     "codex",
+		"status":       "online",
+	})
+
+	projectID := dbfx.Project(t, "Concurrent local_directory merge project", testutil.Cols{"description": ""})
+	resourceA := dbfx.Insert(t, "project_resource", testutil.Cols{
+		"project_id":    projectID,
+		"workspace_id":  testWorkspaceID,
+		"resource_type": "local_directory",
+		"resource_ref":  testutil.Raw("'" + localDirectoryRefFixture(legacyDaemonA, pathA, "race-one", "in_place") + "'::jsonb"),
+		"label":         "race-one",
+		"position":      0,
+	})
+	resourceB := dbfx.Insert(t, "project_resource", testutil.Cols{
+		"project_id":    projectID,
+		"workspace_id":  testWorkspaceID,
+		"resource_type": "local_directory",
+		"resource_ref":  testutil.Raw("'" + localDirectoryRefFixture(legacyDaemonB, pathB, "race-two", "worktree") + "'::jsonb"),
+		"label":         "race-two",
+		"position":      1,
+	})
+
+	var refBeforeB string
+	dbfx.QueryRow(t, `SELECT resource_ref::text FROM project_resource WHERE id = $1`, resourceB).Scan(&refBeforeB)
+
+	// Hold the first binding's row lock so the first merge parks inside its
+	// UPDATE, leaving the advisory lock held while it waits.
+	holderTx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin holder: %v", err)
+	}
+	defer holderTx.Rollback(context.Background())
+	holderPID := holderBackendPID(t, ctx, holderTx)
+	if _, err := holderTx.Exec(ctx, `SELECT id FROM project_resource WHERE id = $1 FOR UPDATE`, resourceA); err != nil {
+		t.Fatalf("hold first local_directory row: %v", err)
+	}
+
+	owner := parseUUID(testUserID)
+	mergeADone := make(chan error, 1)
+	go func() {
+		mergeADone <- testHandler.mergeLegacyRuntime(ctx, parseUUID(newRuntimeA), parseUUID(oldRuntimeA), legacyDaemonA, "claude", owner)
+	}()
+	firstPID := waitForWaiterPIDBlockedBy(t, holderPID, 5*time.Second)
+	if firstPID == 0 {
+		t.Fatal("first merge never blocked on the held local_directory row")
+	}
+
+	mergeBDone := make(chan error, 1)
+	go func() {
+		mergeBDone <- testHandler.mergeLegacyRuntime(ctx, parseUUID(newRuntimeB), parseUUID(oldRuntimeB), legacyDaemonB, "codex", owner)
+	}()
+	blockedOnAdvisory := waitForWaiterBlockedBy(t, firstPID, 3*time.Second)
+
+	if err := holderTx.Rollback(ctx); err != nil {
+		t.Fatalf("release first local_directory row: %v", err)
+	}
+	for name, done := range map[string]chan error{"first": mergeADone, "second": mergeBDone} {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("%s merge failed: %v", name, err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("%s merge did not finish", name)
+		}
+	}
+
+	var newIDBindings int
+	dbfx.QueryRow(t, `
+		SELECT count(*) FROM project_resource
+		WHERE project_id = $1 AND resource_type = 'local_directory'
+		  AND resource_ref->>'daemon_id' = $2
+	`, projectID, stableDaemonID).Scan(&newIDBindings)
+	if newIDBindings != 1 {
+		t.Fatalf("local_directory bindings for the stable daemon = %d, want exactly 1 (concurrent merges left duplicates)", newIDBindings)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM project_resource WHERE project_id = $1 AND resource_type = 'local_directory'`, projectID); n != 2 {
+		t.Fatalf("local_directory rows = %d, want 2 (one migrated, one stale)", n)
+	}
+	if !blockedOnAdvisory {
+		t.Fatal("second merge never waited on the local_directory migration lock")
+	}
+
+	assertLocalDirectoryRefForRow(t, resourceA, stableDaemonID, pathA, "race-one", "in_place")
+	var refAfterB string
+	dbfx.QueryRow(t, `SELECT resource_ref::text FROM project_resource WHERE id = $1`, resourceB).Scan(&refAfterB)
+	if refAfterB != refBeforeB {
+		t.Fatalf("stale local_directory binding changed:\n before: %s\n after:  %s", refBeforeB, refAfterB)
+	}
+}
+
+// assertLocalDirectoryRefForRow checks one local_directory row's ref fields
+// verbatim, for tests that assert per-row behavior rather than a single row.
+func assertLocalDirectoryRefForRow(t *testing.T, resourceID, wantDaemonID, wantPath, wantLabel, wantMode string) {
+	t.Helper()
+	var daemonID, localPath, label, executionMode string
+	dbfx.QueryRow(t, `
+		SELECT resource_ref->>'daemon_id', resource_ref->>'local_path',
+		       resource_ref->>'label', resource_ref->>'execution_mode'
+		FROM project_resource WHERE id = $1
+	`, resourceID).Scan(&daemonID, &localPath, &label, &executionMode)
+	if daemonID != wantDaemonID || localPath != wantPath || label != wantLabel || executionMode != wantMode {
+		t.Fatalf("local_directory ref = daemon_id=%q local_path=%q label=%q execution_mode=%q, want %q/%q/%q/%q",
+			daemonID, localPath, label, executionMode, wantDaemonID, wantPath, wantLabel, wantMode)
+	}
+}

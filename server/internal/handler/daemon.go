@@ -1392,6 +1392,20 @@ func (h *Handler) mergeLegacyRuntime(ctx context.Context, newRuntimeID, oldRunti
 	}
 	if newRuntime.WorkspaceID.Valid && newRuntime.DaemonID.Valid &&
 		newRuntime.DaemonID.String != "" && !strings.EqualFold(newRuntime.DaemonID.String, legacyID) {
+		// Serialize every merge that targets the same stable daemon id in this
+		// workspace. The runtime FOR UPDATE locks above only cover this merge's
+		// own provider pair, so two merges carrying different historical ids (and
+		// different providers) can run side by side. Each UPDATE checks NOT EXISTS
+		// against its own snapshot; without this lock both see no binding for the
+		// new id, rewrite a different row, and commit two bindings for one daemon.
+		// Take the lock as its own statement: inside a CTE the UPDATE snapshot is
+		// taken before the lock wait, so it would still miss the other commit.
+		// The distinct namespace keeps this lock out of the registration path's
+		// advisory-lock ordering.
+		lockKey := "local_directory_merge:" + uuidToString(newRuntime.WorkspaceID) + "/" + newRuntime.DaemonID.String
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+			return fmt.Errorf("lock local_directory migration: %w", err)
+		}
 		n, err := qtx.MigrateLocalDirectoryDaemonID(ctx, db.MigrateLocalDirectoryDaemonIDParams{
 			WorkspaceID:   newRuntime.WorkspaceID,
 			OldDaemonID:   legacyID,
