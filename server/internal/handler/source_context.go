@@ -565,16 +565,24 @@ func (h *Handler) CreateCommentSubIssue(w http.ResponseWriter, r *http.Request) 
 		}
 		// The sub-issue inherits the source issue's project when it names
 		// none; refuse before queueing a run whose create would be refused.
-		subIssueProject := preparedAgent.projectID
-		if !subIssueProject.Valid {
-			subIssueProject, err = h.Queries.GetIssueProjectID(r.Context(), tokenIssueID)
+		// The source issue is only read when the workspace asks for this.
+		if !preparedAgent.projectID.Valid {
+			required, err := service.IssueProjectRequired(r.Context(), h.Queries, wsUUID)
 			if err != nil {
 				h.writeSourceContextError(w, err, service.SourceContextLimitUsage{})
 				return
 			}
-		}
-		if !h.requireIssueProjectAllowed(w, r, wsUUID, subIssueProject) {
-			return
+			if required {
+				sourceProject, err := h.Queries.GetIssueProjectID(r.Context(), tokenIssueID)
+				if err != nil {
+					h.writeSourceContextError(w, err, service.SourceContextLimitUsage{})
+					return
+				}
+				if !sourceProject.Valid {
+					writeProjectRequired(w)
+					return
+				}
+			}
 		}
 	default:
 		writeError(w, http.StatusBadRequest, "mode must be manual or agent")
