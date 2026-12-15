@@ -27,6 +27,11 @@ export function createZhDict(): LandingDict {
           "两者都有。你可以用 Docker Compose 或 Kubernetes 在自己的基础设施上自托管 Multica，也可以使用我们的托管云版本。你的数据，你选择。",
       },
       {
+        question: "Multica Cloud 如何收费？",
+        answer:
+          "Multica Cloud 按人类团队成员（席位）收费，所有套餐的智能体、运行时、Squad 与 Skill 均不限量。免费版支持最多 2 位成员，并可体验 14 天免卡 Business 试用；Pro（$15/人·月）与 Business（$30/人·月）提供不限成员、更高自动化额度与团队权限管理，年付享额外优惠。组织内部自托管保持免费。详见[定价页](/pricing)。",
+      },
+      {
         question: "可以商用吗？",
         answer:
           "可以。在你自己的组织内部使用 Multica 是免费的，包括用官方 Docker 镜像为整个团队自托管，目前镜像里的全部功能都包括在内。只有两种情况需要商业授权：把 Multica 提供给组织外部的人使用（比如作为托管服务或代运维服务），或者把它嵌入你销售或分发的产品中。常见场景见[许可协议](/licensing)。",

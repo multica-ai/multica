@@ -85,6 +85,8 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     header: {
       home: "Multica 首页",
+      navigation: "主导航",
+      docs: "文档",
       githubStars: "GitHub，{count} 颗星",
       logIn: "登录",
       getStarted: "开始使用",
@@ -144,9 +146,9 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       title: "为研发团队的 Coding Agent 而生",
       items: {
         runtimes: {
-          title: "跑在你的机器上，也能跑在我们的云上",
-          body: "一条命令接入笔记本或服务器，自动识别 Antigravity、Claude Code、Codex 等编码工具；也可以直接在托管云沙箱里运行。",
-          alt: "运行时页面：列出两台机器和 Multica Cloud，以及每台上找到的编码工具",
+          title: "接入团队的每一台电脑与服务器",
+          body: "一条命令接入笔记本或团队服务器，自动识别 Antigravity、Claude Code、Codex 等编码工具；托管云沙箱即将推出。",
+          alt: "运行时页面：列出两台团队机器及其自动识别的编码工具，以及标注即将推出的 Multica Cloud",
         },
         workflows: {
           title: "工作流把每一步交接好",

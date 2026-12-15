@@ -38,7 +38,8 @@
       "continue_to_stripe": "Stripe に進む",
       "check_status": "状態を確認",
       "billing_and_invoices": "請求と領収書",
-      "compare_plans": "プランを比較"
+      "compare_plans": "プランを比較",
+      "compare_all_plans": "すべてのプランを比較"
     },
     "errors": {
       "action_title": "請求操作に失敗しました",

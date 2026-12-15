@@ -38,7 +38,8 @@
       "continue_to_stripe": "Continue to Stripe",
       "check_status": "Check status",
       "billing_and_invoices": "Billing & invoices",
-      "compare_plans": "Compare plans"
+      "compare_plans": "Compare plans",
+      "compare_all_plans": "Compare all plans"
     },
     "errors": {
       "action_title": "Billing action failed",

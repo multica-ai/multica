@@ -86,6 +86,8 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     header: {
       home: "Multica ホーム",
+      navigation: "メインナビゲーション",
+      docs: "ドキュメント",
       githubStars: "GitHub、スター {count}",
       logIn: "ログイン",
       getStarted: "始める",
@@ -145,9 +147,9 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       title: "コーディングエージェントで開発するチームのために",
       items: {
         runtimes: {
-          title: "自分のマシンでも、クラウドでも",
-          body: "コマンドひとつでノート PC やサーバーをつなぐと、Antigravity、Claude Code、Codex などのツールを自動検出。マネージドなクラウドサンドボックスでも動かせます。",
-          alt: "ランタイムのページ。2 台のマシンと Multica Cloud、それぞれで見つかったコーディングツールが並んでいる",
+          title: "チームのマシンやサーバーをそのまま接続",
+          body: "コマンドひとつでノート PC やチームサーバーをつなぐと、Antigravity、Claude Code、Codex などのツールを自動検出。マネージドなクラウドサンドボックスも近日公開予定です。",
+          alt: "ランタイムのページ。2 台のチームマシンと自動検出されたコーディングツール、近日公開の Multica Cloud が並んでいる",
         },
         workflows: {
           title: "ワークフローが、すべてのステップを引き継ぐ",
