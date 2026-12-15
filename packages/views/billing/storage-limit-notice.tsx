@@ -34,13 +34,16 @@ export function storageLimitRefusal(error: unknown, filename: string): StorageLi
 }
 
 type UpgradeAction =
-  | { kind: "upgrade_pro" | "upgrade_business" | "manage" | "view_plans"; href: string }
+  | { kind: "upgrade_pro" | "manage" | "view_plans"; href: string }
+  // Pro's per-seat storage, when the caller could add seats instead.
+  | { kind: "upgrade_business"; href: string; bytesPerSeat: number | null }
   | { kind: "add_seats"; href: string; bytesPerSeat: number };
 
 /**
  * What an admin can do about a full workspace (MUL-9489). Storage grows with
- * seats, so a Business workspace adds seats in billing; a lower plan upgrades.
- * Members, and anyone outside a workspace, get no action: they ask an admin.
+ * seats, so a Business workspace adds seats in billing; Pro upgrades, and is
+ * also told what a seat adds; Free upgrades. Members, and anyone outside a
+ * workspace, get no action: they ask an admin.
  */
 function storageLimitAction(
   workspaceSlug: string | null,
@@ -53,20 +56,33 @@ function storageLimitAction(
     case "free":
       return { kind: "upgrade_pro", href: `${billing}&upgrade=pro` };
     case "pro":
-      return { kind: "upgrade_business", href: `${billing}&upgrade=business` };
+      return {
+        kind: "upgrade_business",
+        href: `${billing}&upgrade=business`,
+        bytesPerSeat: purchasableBytesPerSeat(summary),
+      };
     case "business": {
-      // Trial workspaces also report Business. Only purchased seats scale
-      // paid storage, and the caller must be allowed to add them now.
-      const seats = summary.seatCapacity?.purchased ?? 0;
-      const limit = summary.entitlement.limits.storageBytes?.limit;
-      if (summary.availableActions.purchaseSeats && seats > 0 && limit != null && limit > 0) {
-        return { kind: "add_seats", href: `${billing}&upgrade=seats`, bytesPerSeat: limit / seats };
+      // Trial workspaces also report Business; they have no purchased seats.
+      const bytesPerSeat = purchasableBytesPerSeat(summary);
+      if (bytesPerSeat !== null) {
+        return { kind: "add_seats", href: `${billing}&upgrade=seats`, bytesPerSeat };
       }
       return { kind: "manage", href: billing };
     }
     default:
       return { kind: "view_plans", href: billing };
   }
+}
+
+/**
+ * The storage one more seat adds, when the caller may add seats now. Only
+ * purchased seats scale paid storage, so the limit divides by them.
+ */
+function purchasableBytesPerSeat(summary: WorkspaceSubscriptionSummary): number | null {
+  const seats = summary.seatCapacity?.purchased ?? 0;
+  const limit = summary.entitlement.limits.storageBytes?.limit;
+  if (!summary.availableActions.purchaseSeats || seats <= 0 || limit == null || limit <= 0) return null;
+  return limit / seats;
 }
 
 function useStorageLimitCopy() {
@@ -91,6 +107,10 @@ function useStorageLimitCopy() {
       }
       if (action?.kind === "add_seats") {
         body += " " + t(($) => $.storage_limit.business_seats, {
+          storage: formatStorageBytes(action.bytesPerSeat, locale),
+        });
+      } else if (action?.kind === "upgrade_business" && action.bytesPerSeat !== null) {
+        body += " " + t(($) => $.storage_limit.pro_seats, {
           storage: formatStorageBytes(action.bytesPerSeat, locale),
         });
       }

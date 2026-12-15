@@ -110,9 +110,19 @@ describe("StorageLimitNotice", () => {
     h.purchased = 2;
     h.canAddSeats = true;
     renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, usedBytes: null }} onDismiss={() => {}} />);
-    expect(screen.getByText(/Each paid seat adds 25 GB.*Unused seats/)).toBeTruthy();
+    expect(screen.getByText(/Each paid seat adds 25 GB.*extra storage ends at renewal/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Add seats" }));
     expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=seats");
+  });
+
+  it("tells a Pro admin who can add seats what a seat adds, keeping Business as the action", () => {
+    h.plan = "pro";
+    h.purchased = 2;
+    h.canAddSeats = true;
+    renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, usedBytes: null }} onDismiss={() => {}} />);
+    expect(screen.getByText(/You can also add seats instead: each paid seat adds 25 GB/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Business" }));
+    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=business");
   });
 
   it("keeps the billing fallback when a Business subscription cannot add seats", () => {
