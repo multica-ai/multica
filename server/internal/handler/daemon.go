@@ -23,9 +23,9 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
-	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -1215,6 +1215,13 @@ func (h *Handler) mergeLegacyRuntimes(r *http.Request, registered db.AgentRuntim
 			slog.Warn("legacy runtime merge: lookup failed", "legacy_daemon_id", legacyID, "error", err)
 			continue
 		}
+		if len(matches) == 0 {
+			// Nothing to fold in. Most of the time that is just a legacy id the
+			// machine never used here, but it is also what a machine upgrading
+			// after runtime GC looks like — see the helper.
+			h.warnStaleLocalDirectoryBindings(r.Context(), registered, legacyID)
+			continue
+		}
 		for _, old := range matches {
 			oldID := uuidToString(old.ID)
 			if oldID == newID {
@@ -1231,6 +1238,41 @@ func (h *Handler) mergeLegacyRuntimes(r *http.Request, registered db.AgentRuntim
 			}
 		}
 	}
+}
+
+// warnStaleLocalDirectoryBindings reports the one case the merge cannot fix: a
+// legacy daemon_id with no runtime row left to fold in while project bindings
+// still name it. Runtime GC deletes rows that stayed offline for a week and
+// project_resource has no foreign key to agent_runtime, so this is permanent —
+// the machine can register forever and never reach the rewrite above. Migrating
+// here is not an option either: with the runtime row gone there is no
+// trustworthy "this binding was mine" evidence, only the client's hint, and
+// rewriting someone else's binding off a hint is exactly what the ownership
+// fence in MigrateLocalDirectoryDaemonID refuses to do.
+//
+// Count only, scoped to the workspace: the handler has no project id here, and
+// a count is the cheap way to tell "this legacy id is dead but nothing
+// references it" apart from "bindings are stranded". This is a log-only path,
+// so a failed count degrades to silence rather than failing registration.
+func (h *Handler) warnStaleLocalDirectoryBindings(ctx context.Context, registered db.AgentRuntime, legacyID string) {
+	stale, err := h.Queries.CountStaleLocalDirectoryBindingsByDaemonID(ctx, db.CountStaleLocalDirectoryBindingsByDaemonIDParams{
+		WorkspaceID: registered.WorkspaceID,
+		DaemonID:    legacyID,
+	})
+	if err != nil {
+		slog.Warn("legacy runtime merge: stale binding count failed",
+			"legacy_daemon_id", legacyID, "workspace_id", uuidToString(registered.WorkspaceID), "error", err)
+		return
+	}
+	if stale == 0 {
+		return
+	}
+	slog.Warn("legacy runtime merge skipped: no runtime row, local_directory bindings left stale",
+		"legacy_daemon_id", legacyID,
+		"stale_bindings", stale,
+		"workspace_id", uuidToString(registered.WorkspaceID),
+		"new_runtime_id", uuidToString(registered.ID),
+	)
 }
 
 // errRuntimeMergeFenced reports that the task-write fence refused the
@@ -1329,6 +1371,38 @@ func (h *Handler) mergeLegacyRuntime(ctx context.Context, newRuntimeID, oldRunti
 	if err != nil {
 		return fmt.Errorf("reassign agents: %w", err)
 	}
+	// Local-directory bindings name the daemon they belong to, and the daemon
+	// resolves them at claim time by exact daemon_id match. A binding that still
+	// names this legacy id would never resolve again, so the task would quietly
+	// fall back to an Agent Host scratch workspace instead of the user's project
+	// directory. Re-point those refs in the same transaction — only the identity
+	// field moves; the path, label and execution mode stay byte-identical.
+	//
+	// callerOwnerID is the ownership fence for that rewrite. The legacy id is a
+	// client-supplied hint, and only the pair of runtime rows we hold FOR UPDATE
+	// above is proven to belong to the caller; a same-workspace runtime row of
+	// someone else's can carry a case variant of the same id (the unique index is
+	// case-sensitive) and the LOWER() lookup straddles that. Passing the owner
+	// through makes the statement skip such workspaces instead of re-pointing
+	// another user's project at this caller's daemon.
+	migratedDirectories := int64(0)
+	newRuntime, err := qtx.GetAgentRuntime(ctx, newRuntimeID)
+	if err != nil {
+		return fmt.Errorf("load runtime for local_directory migration: %w", err)
+	}
+	if newRuntime.WorkspaceID.Valid && newRuntime.DaemonID.Valid &&
+		newRuntime.DaemonID.String != "" && !strings.EqualFold(newRuntime.DaemonID.String, legacyID) {
+		n, err := qtx.MigrateLocalDirectoryDaemonID(ctx, db.MigrateLocalDirectoryDaemonIDParams{
+			WorkspaceID:   newRuntime.WorkspaceID,
+			OldDaemonID:   legacyID,
+			NewDaemonID:   newRuntime.DaemonID.String,
+			CallerOwnerID: callerOwnerID,
+		})
+		if err != nil {
+			return fmt.Errorf("migrate local_directory daemon_id: %w", err)
+		}
+		migratedDirectories = n
+	}
 
 	// Inside the transaction this can no longer be best-effort: a failed statement
 	// poisons the transaction, so it either lands with the rest of the merge or the
@@ -1355,6 +1429,7 @@ func (h *Handler) mergeLegacyRuntime(ctx context.Context, newRuntimeID, oldRunti
 		"provider", provider,
 		"agents_reassigned", agents,
 		"tasks_reassigned", reassignment.ReassignedTasks,
+		"directories_migrated", migratedDirectories,
 	)
 	return nil
 }

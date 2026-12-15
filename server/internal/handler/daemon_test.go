@@ -5211,3 +5211,369 @@ func TestDaemonRegister_ProfileUsesStoredRuntimeIdentity(t *testing.T) {
 		t.Fatalf("provider = %q, want stored omp identity", provider)
 	}
 }
+
+// localDirectoryRefFixture builds the JSONB the project-resource validator
+// would store for a local_directory binding. The test keeps every field it
+// wants to see preserved after the merge in the ref itself, so a rewrite that
+// dropped one of them fails loudly instead of only breaking the daemon later.
+func localDirectoryRefFixture(daemonID, localPath, label, executionMode string) string {
+	return `{"local_path":"` + localPath + `","daemon_id":"` + daemonID +
+		`","label":"` + label + `","execution_mode":"` + executionMode + `"}`
+}
+
+// TestDaemonRegister_MergesLegacyRuntimeMigratesLocalDirectory covers the
+// half of the legacy daemon_id migration that the runtime merge used to miss:
+// project resources of type local_directory carry the daemon_id in their ref,
+// and the daemon resolves a binding at claim time by exact daemon_id match.
+// Without the rewrite the binding keeps naming a daemon_id that no longer
+// exists and tasks silently fall back to an Agent Host scratch workspace, and
+// the session lands under Chats instead of the project. The merge must
+// re-point only the identity field and leave local_path / label /
+// execution_mode byte-identical.
+func TestDaemonRegister_MergesLegacyRuntimeMigratesLocalDirectory(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	const legacyDaemonID = "TestMachine.local"
+	const newDaemonID = "0192a7c0-0001-7ee9-9c21-30a5bcf86ab1"
+	const localPath = "/srv/test-project"
+	const label = "Test project checkout"
+	const executionMode = "worktree"
+
+	legacyRuntimeID := dbfx.Runtime(t, "legacy-runtime-localdir", testutil.Cols{
+		"daemon_id":    legacyDaemonID,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"status":       "offline",
+		"last_seen_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+
+	projectID := dbfx.Project(t, "Legacy local_directory project", testutil.Cols{
+		"description": "",
+	})
+	dbfx.Insert(t, "project_resource", testutil.Cols{
+		"project_id":    projectID,
+		"workspace_id":  testWorkspaceID,
+		"resource_type": "local_directory",
+		"resource_ref":  testutil.Raw("'" + localDirectoryRefFixture(legacyDaemonID, localPath, label, executionMode) + "'::jsonb"),
+		"label":         label,
+		"position":      0,
+	})
+
+	req := newRequest("POST", "/api/daemon/register", map[string]any{
+		"workspace_id":      testWorkspaceID,
+		"daemon_id":         newDaemonID,
+		"legacy_daemon_ids": []string{legacyDaemonID},
+		"device_name":       "TestMachine",
+		"runtimes": []map[string]any{
+			{"name": "localdir-runtime", "type": "claude", "version": "1.0.0", "status": "online"},
+		},
+	})
+	w := testutil.Call(t, testHandler.DaemonRegister, req).Want(http.StatusOK)
+
+	var resp map[string]any
+	json.NewDecoder(w.Body).Decode(&resp)
+	newRuntimeID := resp["runtimes"].([]any)[0].(map[string]any)["id"].(string)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, newRuntimeID)
+	})
+
+	// The stale runtime row must be gone, so the rewrite below is the only
+	// thing that can still make the binding resolvable.
+	var legacyCount int
+	dbfx.QueryRow(t, `SELECT count(*) FROM agent_runtime WHERE id = $1`, legacyRuntimeID).Scan(&legacyCount)
+	if legacyCount != 0 {
+		t.Fatalf("expected legacy runtime row to be merged and deleted, still present")
+	}
+
+	assertLocalDirectoryRef(t, projectID, newDaemonID, localPath, label, executionMode)
+}
+
+// TestDaemonRegister_MergeKeepsNewerLocalDirectoryBinding covers the
+// daemon-scoped uniqueness rule the rewrite must respect: a project holds at
+// most one local_directory per daemon, so when the project already carries a
+// binding for the new daemon_id the user chose after re-registering, that row
+// is the newest choice. The stale legacy row must be left untouched rather
+// than rewritten onto a path the user deliberately moved away from.
+func TestDaemonRegister_MergeKeepsNewerLocalDirectoryBinding(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	const legacyDaemonID = "TestMachine.local"
+	const newDaemonID = "0192a7c0-0002-7ee9-9c21-30a5bcf86ab2"
+	const legacyPath = "/srv/old-checkout"
+	const newPath = "/srv/new-checkout"
+
+	legacyRuntimeID := dbfx.Runtime(t, "legacy-runtime-localdir-newer", testutil.Cols{
+		"daemon_id":    legacyDaemonID,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"status":       "offline",
+		"last_seen_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+
+	projectID := dbfx.Project(t, "Newer local_directory project", testutil.Cols{
+		"description": "",
+	})
+	legacyResourceID := dbfx.Insert(t, "project_resource", testutil.Cols{
+		"project_id":    projectID,
+		"workspace_id":  testWorkspaceID,
+		"resource_type": "local_directory",
+		"resource_ref":  testutil.Raw("'" + localDirectoryRefFixture(legacyDaemonID, legacyPath, "old", "in_place") + "'::jsonb"),
+		"label":         "old",
+		"position":      0,
+	})
+	dbfx.Insert(t, "project_resource", testutil.Cols{
+		"project_id":    projectID,
+		"workspace_id":  testWorkspaceID,
+		"resource_type": "local_directory",
+		"resource_ref":  testutil.Raw("'" + localDirectoryRefFixture(newDaemonID, newPath, "new", "worktree") + "'::jsonb"),
+		"label":         "new",
+		"position":      1,
+	})
+
+	req := newRequest("POST", "/api/daemon/register", map[string]any{
+		"workspace_id":      testWorkspaceID,
+		"daemon_id":         newDaemonID,
+		"legacy_daemon_ids": []string{legacyDaemonID},
+		"device_name":       "TestMachine",
+		"runtimes": []map[string]any{
+			{"name": "localdir-runtime-newer", "type": "claude", "version": "1.0.0", "status": "online"},
+		},
+	})
+	w := testutil.Call(t, testHandler.DaemonRegister, req).Want(http.StatusOK)
+
+	var resp map[string]any
+	json.NewDecoder(w.Body).Decode(&resp)
+	newRuntimeID := resp["runtimes"].([]any)[0].(map[string]any)["id"].(string)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, newRuntimeID)
+	})
+
+	var legacyCount int
+	dbfx.QueryRow(t, `SELECT count(*) FROM agent_runtime WHERE id = $1`, legacyRuntimeID).Scan(&legacyCount)
+	if legacyCount != 0 {
+		t.Fatalf("expected legacy runtime row to be merged and deleted, still present")
+	}
+
+	// The stale row stays exactly as the user left it.
+	var daemonID, localPath, label, executionMode string
+	dbfx.QueryRow(t, `
+		SELECT resource_ref->>'daemon_id', resource_ref->>'local_path',
+		       resource_ref->>'label', resource_ref->>'execution_mode'
+		FROM project_resource WHERE id = $1
+	`, legacyResourceID).Scan(&daemonID, &localPath, &label, &executionMode)
+	if daemonID != legacyDaemonID || localPath != legacyPath || label != "old" || executionMode != "in_place" {
+		t.Fatalf("stale local_directory rewritten (daemon_id=%q local_path=%q label=%q execution_mode=%q), want it untouched",
+			daemonID, localPath, label, executionMode)
+	}
+
+	// The project keeps exactly one binding per daemon: the newer one for the
+	// new id, and the untouched stale row for the old one.
+	if n := dbfx.Count(t, `SELECT count(*) FROM project_resource WHERE project_id = $1 AND resource_type = 'local_directory'`, projectID); n != 2 {
+		t.Fatalf("local_directory rows = %d, want 2 (stale kept, newer kept)", n)
+	}
+	var newRowPath string
+	dbfx.QueryRow(t, `
+		SELECT resource_ref->>'local_path' FROM project_resource
+		WHERE project_id = $1 AND resource_ref->>'daemon_id' = $2
+	`, projectID, newDaemonID).Scan(&newRowPath)
+	if newRowPath != newPath {
+		t.Fatalf("new-daemon binding lost: local_path = %q, want %q", newRowPath, newPath)
+	}
+}
+
+// assertLocalDirectoryRef checks that the project's single local_directory
+// binding now names wantDaemonID while keeping every other field verbatim.
+func assertLocalDirectoryRef(t *testing.T, projectID, wantDaemonID, wantPath, wantLabel, wantMode string) {
+	t.Helper()
+	var daemonID, localPath, label, executionMode string
+	dbfx.QueryRow(t, `
+		SELECT resource_ref->>'daemon_id', resource_ref->>'local_path',
+		       resource_ref->>'label', resource_ref->>'execution_mode'
+		FROM project_resource
+		WHERE project_id = $1 AND resource_type = 'local_directory'
+	`, projectID).Scan(&daemonID, &localPath, &label, &executionMode)
+	if daemonID != wantDaemonID {
+		t.Fatalf("local_directory daemon_id = %q, want %q (merge must re-point the binding)", daemonID, wantDaemonID)
+	}
+	if localPath != wantPath || label != wantLabel || executionMode != wantMode {
+		t.Fatalf("local_directory ref fields changed by the merge: local_path=%q label=%q execution_mode=%q, want %q/%q/%q",
+			localPath, label, executionMode, wantPath, wantLabel, wantMode)
+	}
+}
+
+// registerDaemonWithLegacyIDs drives the register endpoint the way a CLI does
+// after its identity changed: one runtime for daemonID plus the prior ids it
+// asks the server to fold in. Cleanup removes the created runtime row.
+func registerDaemonWithLegacyIDs(t *testing.T, daemonID string, legacyIDs []string, runtimeName string) string {
+	t.Helper()
+	req := newRequest("POST", "/api/daemon/register", map[string]any{
+		"workspace_id":      testWorkspaceID,
+		"daemon_id":         daemonID,
+		"legacy_daemon_ids": legacyIDs,
+		"device_name":       "TestMachine",
+		"runtimes": []map[string]any{
+			{"name": runtimeName, "type": "claude", "version": "1.0.0", "status": "online"},
+		},
+	})
+	w := testutil.Call(t, testHandler.DaemonRegister, req).Want(http.StatusOK)
+
+	var resp map[string]any
+	json.NewDecoder(w.Body).Decode(&resp)
+	newRuntimeID := resp["runtimes"].([]any)[0].(map[string]any)["id"].(string)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, newRuntimeID)
+	})
+	return newRuntimeID
+}
+
+// TestDaemonRegister_LegacyMergeSkipsOtherOwnersLocalDirectory covers the
+// ownership fence on the local_directory rewrite. legacy_daemon_ids are
+// client-supplied, so the merge only proves the runtime row it folds in is the
+// caller's — it says nothing about the bindings that happen to name the same
+// id. Because the runtime unique index is case-sensitive, a workspace can hold
+// another user's row under a case variant of that id, and the case-insensitive
+// lookup used to find merge candidates straddles that boundary. Re-pointing a
+// binding there would let any member mint a runtime in a case variant of a
+// machine id they read off a shared project and then claim its bindings.
+func TestDaemonRegister_LegacyMergeSkipsOtherOwnersLocalDirectory(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	const victimDaemonID = "VictimMachine.local"
+	const attackerLegacyID = "VICTIMMACHINE.LOCAL"
+	const newDaemonID = "0192a7c0-0003-7ee9-9c21-30a5bcf86ab3"
+	const victimPath = "/srv/victim-project"
+
+	victimID := dbfx.User(t, "Victim daemon owner", "legacy-merge-victim-"+uuid.NewString()[:8]+"@example.test")
+
+	// Another user's runtime for the same machine id, differing only in casing:
+	// exactly what the case-sensitive unique index permits.
+	dbfx.Runtime(t, "victim-runtime", testutil.Cols{
+		"daemon_id":    victimDaemonID,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"status":       "offline",
+		"owner_id":     victimID,
+		"last_seen_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+
+	// The caller's own runtime under the id it will ask the server to merge.
+	dbfx.Runtime(t, "attacker-runtime", testutil.Cols{
+		"daemon_id":    attackerLegacyID,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"status":       "offline",
+		"last_seen_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+
+	projectID := dbfx.Project(t, "Victim local_directory project", testutil.Cols{"description": ""})
+	victimResourceID := dbfx.Insert(t, "project_resource", testutil.Cols{
+		"project_id":    projectID,
+		"workspace_id":  testWorkspaceID,
+		"resource_type": "local_directory",
+		"resource_ref":  testutil.Raw("'" + localDirectoryRefFixture(victimDaemonID, victimPath, "victim", "in_place") + "'::jsonb"),
+		"label":         "victim",
+		"position":      0,
+	})
+
+	var refBefore string
+	dbfx.QueryRow(t, `SELECT resource_ref::text FROM project_resource WHERE id = $1`, victimResourceID).Scan(&refBefore)
+
+	registerDaemonWithLegacyIDs(t, newDaemonID, []string{attackerLegacyID}, "localdir-fence-runtime")
+
+	// The victim's binding must be byte-identical: not only the daemon_id, but
+	// every other field as well, so a rewrite that reordered or dropped one
+	// fails here too.
+	var refAfter string
+	dbfx.QueryRow(t, `SELECT resource_ref::text FROM project_resource WHERE id = $1`, victimResourceID).Scan(&refAfter)
+	if refAfter != refBefore {
+		t.Fatalf("another owner's local_directory binding was rewritten by a client-supplied legacy id:\n before: %s\n after:  %s", refBefore, refAfter)
+	}
+}
+
+// TestDaemonRegister_LegacyMergeMigratesOnlyOneCaseVariant covers the
+// case-variant tie-break. The server's uniqueness rule compares daemon_id
+// exactly (findLocalDirectoryConflict), so `DuplicateHost` and `duplicatehost`
+// may legitimately coexist in one project. Rewriting both onto the same new id
+// would make the claim path see two assignments for one daemon and fail the
+// whole project with "multiple local_directory resources for this daemon",
+// which is worse than the stale binding the merge exists to fix. Exactly one
+// row moves — any one of them, since the tie-break is by id — and re-running
+// the merge cannot move the second because of the new-id guard.
+func TestDaemonRegister_LegacyMergeMigratesOnlyOneCaseVariant(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	const legacyDaemonID = "DuplicateHost"
+	const variantDaemonID = "duplicatehost"
+	const newDaemonID = "0192a7c0-0004-7ee9-9c21-30a5bcf86ab4"
+
+	dbfx.Runtime(t, "legacy-runtime-localdir-dup", testutil.Cols{
+		"daemon_id":    legacyDaemonID,
+		"runtime_mode": "local",
+		"provider":     "claude",
+		"status":       "offline",
+		"last_seen_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+
+	projectID := dbfx.Project(t, "Case-variant local_directory project", testutil.Cols{"description": ""})
+	resourceIDs := []string{
+		dbfx.Insert(t, "project_resource", testutil.Cols{
+			"project_id":    projectID,
+			"workspace_id":  testWorkspaceID,
+			"resource_type": "local_directory",
+			"resource_ref":  testutil.Raw("'" + localDirectoryRefFixture(legacyDaemonID, "/srv/dup-one", "one", "in_place") + "'::jsonb"),
+			"label":         "one",
+			"position":      0,
+		}),
+		dbfx.Insert(t, "project_resource", testutil.Cols{
+			"project_id":    projectID,
+			"workspace_id":  testWorkspaceID,
+			"resource_type": "local_directory",
+			"resource_ref":  testutil.Raw("'" + localDirectoryRefFixture(variantDaemonID, "/srv/dup-two", "two", "worktree") + "'::jsonb"),
+			"label":         "two",
+			"position":      1,
+		}),
+	}
+
+	refBefore := make(map[string]string, len(resourceIDs))
+	for _, id := range resourceIDs {
+		var ref string
+		dbfx.QueryRow(t, `SELECT resource_ref::text FROM project_resource WHERE id = $1`, id).Scan(&ref)
+		refBefore[id] = ref
+	}
+
+	registerDaemonWithLegacyIDs(t, newDaemonID, []string{legacyDaemonID}, "localdir-case-variant-runtime")
+
+	var migrated []string
+	for _, id := range resourceIDs {
+		var ref, daemonID string
+		dbfx.QueryRow(t, `
+			SELECT resource_ref::text, resource_ref->>'daemon_id'
+			FROM project_resource WHERE id = $1
+		`, id).Scan(&ref, &daemonID)
+		if daemonID == newDaemonID {
+			migrated = append(migrated, id)
+			continue
+		}
+		// Everything not migrated must be untouched, casing included.
+		if ref != refBefore[id] {
+			t.Fatalf("binding %s was rewritten without becoming the new id:\n before: %s\n after:  %s", id, refBefore[id], ref)
+		}
+	}
+	if len(migrated) != 1 {
+		t.Fatalf("local_directory bindings moved to the new daemon id = %d, want exactly 1 (two rows on the same id make the claim path fail the project)", len(migrated))
+	}
+
+	// One migrated row, one stale row: the project keeps a single assignment
+	// for the new daemon, which is what the claim path requires.
+	if n := dbfx.Count(t, `SELECT count(*) FROM project_resource WHERE project_id = $1 AND resource_type = 'local_directory'`, projectID); n != 2 {
+		t.Fatalf("local_directory rows = %d, want 2", n)
+	}
+}
