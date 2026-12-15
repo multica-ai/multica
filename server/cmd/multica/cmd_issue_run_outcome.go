@@ -17,11 +17,23 @@ type issueRunOutcome struct {
 }
 
 // issueRunOutcomeNote says why an issue write started no new run, or returns
-// "" when there is nothing to say: a run started, the server sent no outcome,
-// or the caller passed --no-start and so already knows. An agent that assigned
-// or promoted an issue reads this instead of assuming its run started.
+// "" when there is nothing to say: a run started or the server sent no
+// outcome. An agent that assigned or promoted an issue reads this instead of
+// assuming its run started.
+//
+// Under --no-start it reports only a run the flag actually held back. A caller
+// that moves an issue into a handoff step with --no-start may not know that
+// write was the one meant to start the step's agent. Other outcomes stay
+// quiet: the caller asked for no run, and servers before run_suppressed send
+// plain deferred for a suppressed run too, which reads like backlog parking.
 func issueRunOutcomeNote(o *issueRunOutcome, noStart bool) string {
-	if o == nil || noStart {
+	if o == nil {
+		return ""
+	}
+	if noStart {
+		if o.ReasonCode == "run_suppressed" {
+			return "no run started: --no-start suppressed the run this change would have started"
+		}
 		return ""
 	}
 	switch o.Status {

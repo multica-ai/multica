@@ -135,7 +135,7 @@
   },
   "delegate": {
     "row": "交給 AI 代理：「{{prompt}}」",
-    "hint": "快速建立"
+    "hint": "透過 AI 代理建立"
   },
   "best": {
     "assign": "把 {{subject}} 指派給 {{name}}",
@@ -148,7 +148,10 @@
     "agent": "AI 代理",
     "autopilot": "自動化",
     "squad": "小隊",
-    "member": "成員"
+    "member": "成員",
+    "doc": "文件",
+    "chat": "對話",
+    "view": "檢視"
   },
   "footer": {
     "navigate": "選擇",

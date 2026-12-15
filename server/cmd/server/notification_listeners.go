@@ -3,11 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -35,6 +34,26 @@ func parseMentions(content string) []mention {
 		result[i] = mention{Type: m.Type, ID: m.ID}
 	}
 	return result
+}
+
+// previousDescriptionMentions keys the mentions an issue:updated description
+// change does not newly introduce: those of the previous description, plus
+// those a live editing session already stored. A mention typed live is saved
+// by autosave while half written, and an editor may delete and retype it;
+// either way it notifies once per session.
+func previousDescriptionMentions(payload map[string]any) map[string]bool {
+	prev := map[string]bool{}
+	if prevDescription, _ := payload["prev_description"].(*string); prevDescription != nil {
+		for _, m := range parseMentions(*prevDescription) {
+			prev[m.Type+":"+m.ID] = true
+		}
+	}
+	if seen, _ := payload["description_seen_mentions"].([]string); seen != nil {
+		for _, key := range seen {
+			prev[key] = true
+		}
+	}
+	return prev
 }
 
 // parentBubbleNotifTypes is the allowlist of inbox notification types that
@@ -228,6 +247,10 @@ func (b *bystanderTier) isSomeoneElses(userID string) bool {
 	return b.ownerErr == nil && b.owner.IsSomeoneElses(userID)
 }
 
+func (b *bystanderTier) isSquadIssue() bool {
+	return b.ownerLoaded && b.ownerErr == nil && b.owner.IsSquad()
+}
+
 func (b *bystanderTier) deliver(userID, notifType string, statusIsHandoff bool) bool {
 	participant := false
 	if notifType == "new_comment" {
@@ -331,78 +354,23 @@ func archiveStaleTaskFailedInbox(
 		"row_count", len(rows), "recipient_count", count)
 }
 
-// autoArchiveCompletedPref is the preference key for archiving your own
-// notifications when you move an issue to a done or closed status. It is on
-// unless set to "muted".
-const autoArchiveCompletedPref = "auto_archive_completed"
-
-// archiveTerminalIssueInbox archives the actor's own notifications for an
-// issue they moved to a done or closed status, read or not, the same set
-// "Archive completed" clears by hand. Other recipients keep theirs: someone
-// else finishing an issue is news they have not seen yet.
-func archiveTerminalIssueInbox(
-	ctx context.Context,
-	queries *db.Queries,
-	bus *events.Bus,
-	workspaceID string,
-	issueID string,
-	actorType string,
-	actorID string,
-) {
-	if actorType != "member" || actorID == "" {
-		return
-	}
-
-	// FAIL CLOSED: archiving on a guess hides notifications the user wanted.
-	pref, err := queries.GetNotificationPreference(ctx, db.GetNotificationPreferenceParams{
-		WorkspaceID: parseUUID(workspaceID),
-		UserID:      parseUUID(actorID),
-	})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		slog.Warn("auto-archive terminal issue inbox: load preference failed; keeping rows",
-			"workspace_id", workspaceID, "issue_id", issueID, "error", err)
-		return
-	default:
-		var prefs map[string]string
-		if err := json.Unmarshal(pref.Preferences, &prefs); err != nil {
-			slog.Warn("auto-archive terminal issue inbox: bad preference JSON; keeping rows",
-				"workspace_id", workspaceID, "issue_id", issueID, "error", err)
-			return
-		}
-		if prefs[autoArchiveCompletedPref] == "muted" {
-			return
+// issueFieldActions lists the auto-archive actions an issue:updated payload
+// took on fields other than status, which depends on the status category.
+// Title, description and parent edits archive nothing.
+func issueFieldActions(payload map[string]any) []string {
+	var actions []string
+	for _, field := range []struct{ changed, action string }{
+		{"assignee_changed", inbox.AutoArchiveAssigneePref},
+		{"priority_changed", inbox.AutoArchivePriorityPref},
+		{"project_changed", inbox.AutoArchiveProjectPref},
+		{"start_date_changed", inbox.AutoArchiveDatesPref},
+		{"due_date_changed", inbox.AutoArchiveDatesPref},
+	} {
+		if changed, _ := payload[field.changed].(bool); changed {
+			actions = append(actions, field.action)
 		}
 	}
-
-	count, err := queries.ArchiveInboxByIssue(ctx, db.ArchiveInboxByIssueParams{
-		WorkspaceID:   parseUUID(workspaceID),
-		RecipientType: "member",
-		RecipientID:   parseUUID(actorID),
-		IssueID:       parseUUID(issueID),
-	})
-	if err != nil {
-		slog.Error("auto-archive terminal issue inbox: query failed",
-			"workspace_id", workspaceID, "issue_id", issueID, "error", err)
-		return
-	}
-	if count == 0 {
-		return
-	}
-	bus.Publish(events.Event{
-		Type:        protocol.EventInboxBatchArchived,
-		WorkspaceID: workspaceID,
-		Payload: map[string]any{
-			"recipient_id": actorID,
-			"count":        count,
-			"issue_id":     issueID,
-			"reason":       "issue_status_terminal",
-		},
-	})
-
-	slog.Info("auto-archive terminal issue inbox: archived rows",
-		"workspace_id", workspaceID, "issue_id", issueID, "row_count", count)
+	return actions
 }
 
 type inboxArchivedRecipient struct {
@@ -719,7 +687,15 @@ func notifyIssueSubscribers(
 			// Not added to tierSuppressed: the parent bubble judges the
 			// parent's own subscription, and the parent may well be this
 			// member's issue.
-			if !bystander.deliver(subID, notifType, statusIsHandoff) {
+			//
+			// A squad issue has no single human owner, so its creator falls
+			// into DeliveryKeyUpdates under default others_issues=key_updates.
+			// Never drop the settled final report or an unrecovered failure
+			// for the person who filed that squad issue (MUL-10815).
+			creatorSquadDeliverable := sub.Reason == "creator" &&
+				bystander.isSquadIssue() &&
+				(isSquadResult(details) || notifType == "task_failed")
+			if !creatorSquadDeliverable && !bystander.deliver(subID, notifType, statusIsHandoff) {
 				continue
 			}
 		}
@@ -906,8 +882,9 @@ func notifyMentionedMembers(
 // NOTE: uses context.Background() because the event bus dispatches synchronously
 // within the HTTP request goroutine. Adding per-handler timeouts is a bus-level
 // concern — see events.Bus for future improvements.
-func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
+func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 	ctx := context.Background()
+	queries := db.New(pool)
 
 	// issue:created — Direct notification to assignee if assignee != actor
 	bus.Subscribe(protocol.EventIssueCreated, func(e events.Event) {
@@ -969,7 +946,7 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		descriptionChanged, _ := payload["description_changed"].(bool)
 		prevAssigneeType, _ := payload["prev_assignee_type"].(*string)
 		prevAssigneeID, _ := payload["prev_assignee_id"].(*string)
-		prevDescription, _ := payload["prev_description"].(*string)
+		archiveActions := issueFieldActions(payload)
 
 		if assigneeChanged {
 			// Build structured details for assignee change.
@@ -1070,16 +1047,18 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 				archiveStaleTaskFailedInbox(ctx, queries, bus, e.WorkspaceID, issue.ID)
 			}
 
-			// After the status_changed rows above, so "moved to Done" leaves
-			// the actor's inbox together with the rest of the issue's
-			// notifications.
+			// Archived at the end of this listener, after the status_changed
+			// rows above, so "moved to Done" leaves the actor's inbox together
+			// with the rest of the issue's notifications.
 			category, categoryErr := issuestatus.CategoryWithError(ctx, queries, parseUUID(e.WorkspaceID), issue.Status)
 			switch {
 			case categoryErr != nil:
-				slog.Warn("resolve issue status category for terminal-issue inbox archive; keeping rows",
+				slog.Warn("resolve issue status category for actor issue inbox archive; keeping rows",
 					"issue_id", issue.ID, "status", issue.Status, "error", categoryErr)
 			case category == issuestatus.CategoryDone, category == issuestatus.CategoryClosed:
-				archiveTerminalIssueInbox(ctx, queries, bus, e.WorkspaceID, issue.ID, e.ActorType, e.ActorID)
+				archiveActions = append(archiveActions, inbox.AutoArchiveCompletedPref)
+			case category == issuestatus.CategoryStarted:
+				archiveActions = append(archiveActions, inbox.AutoArchiveStatusPref)
 			}
 		}
 
@@ -1137,12 +1116,7 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		if descriptionChanged && issue.Description != nil {
 			newMentions := parseMentions(*issue.Description)
 			if len(newMentions) > 0 {
-				prevMentioned := map[string]bool{}
-				if prevDescription != nil {
-					for _, m := range parseMentions(*prevDescription) {
-						prevMentioned[m.Type+":"+m.ID] = true
-					}
-				}
+				prevMentioned := previousDescriptionMentions(payload)
 				var added []mention
 				for _, m := range newMentions {
 					if !prevMentioned[m.Type+":"+m.ID] {
@@ -1150,10 +1124,26 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 					}
 				}
 				skip := map[string]bool{e.ActorID: true}
+				if editors, ok := payload["description_live_editors"].([]handler.DocContributor); ok {
+					for _, editor := range editors {
+						skip[editor.ID] = true
+					}
+				}
 				notifyMentionedMembers(bus, queries, e, added, issue.ID, issue.Title, issue.Status,
 					issue.Title, "", skip, emptyDetails)
 			}
 		}
+
+		inbox.ArchiveActorIssueInbox(ctx, queries, bus, e.WorkspaceID, issue.ID, e.ActorType, e.ActorID, archiveActions...)
+	})
+
+	bus.Subscribe(protocol.EventIssueLabelsChanged, func(e events.Event) {
+		payload, ok := e.Payload.(map[string]any)
+		if !ok {
+			return
+		}
+		issueID, _ := payload["issue_id"].(string)
+		inbox.ArchiveActorIssueInbox(ctx, queries, bus, e.WorkspaceID, issueID, e.ActorType, e.ActorID, inbox.AutoArchiveLabelsPref)
 	})
 
 	// comment:created — notify all subscribers except the commenter
@@ -1166,32 +1156,54 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		// The comment payload can come as handler.CommentResponse from the
 		// HTTP handler, or as map[string]any from the agent comment path in
 		// task.go. Handle both.
-		var issueID, commentID, commentContent, authorType string
+		var issueID, commentID, commentContent, authorType, commentType, sourceTaskID string
 		switch c := payload["comment"].(type) {
 		case handler.CommentResponse:
 			issueID = c.IssueID
 			commentID = c.ID
 			commentContent = c.Content
 			authorType = c.AuthorType
+			commentType = c.Type
+			if c.SourceTaskID != nil {
+				sourceTaskID = *c.SourceTaskID
+			}
 		case map[string]any:
 			issueID, _ = c["issue_id"].(string)
 			commentID, _ = c["id"].(string)
 			commentContent, _ = c["content"].(string)
 			authorType, _ = c["author_type"].(string)
+			commentType, _ = c["type"].(string)
+			switch st := c["source_task_id"].(type) {
+			case string:
+				sourceTaskID = st
+			case *string:
+				if st != nil {
+					sourceTaskID = *st
+				}
+			}
 		default:
 			return
 		}
 
 		// Platform-authored system comments (MUL-2538 child-done parent
-		// notify) must NOT create inbox rows or parse mentions from their
-		// body — the comment is a controlled platform signal, not a human
-		// commenter. Mention parsing is the dangerous bit: if the body
-		// transcluded a child title containing `mention://member/<uuid>`,
-		// the parent's assignee inbox would light up via the generic path.
+		// notify) and system-typed diagnostic comments (FailTask's redacted
+		// error summary, which pairs with EventTaskFailed) must NOT create
+		// new_comment inbox rows or parse mentions from their body.
 		// Skip the listener entirely; the WS broadcast still delivers the
 		// comment to the issue timeline.
-		if authorType == "system" {
+		if authorType == "system" || commentType == "system" {
 			return
+		}
+
+		// When an agent comment payload omits source_task_id, read it from the
+		// stored row so turn-settlement eligibility matches DB truth.
+		if authorType == "agent" && sourceTaskID == "" && commentID != "" {
+			if cRow, err := queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+				ID:          parseUUID(commentID),
+				WorkspaceID: parseUUID(e.WorkspaceID),
+			}); err == nil && cRow.SourceTaskID.Valid {
+				sourceTaskID = util.UUIDToString(cRow.SourceTaskID)
+			}
 		}
 
 		issueTitle, _ := payload["issue_title"].(string)
@@ -1207,17 +1219,50 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		// Mentions first: a member who gets a `mentioned` row for this comment
 		// does not also get its `new_comment`, so one comment is one
 		// notification. A member who muted mentions still gets the comment.
+		mentions := parseMentions(commentContent)
 		mentioned := map[string]bool{}
-		if mentions := parseMentions(commentContent); len(mentions) > 0 {
+		if len(mentions) > 0 {
 			skip := map[string]bool{e.ActorID: true}
 			mentioned = notifyMentionedMembers(bus, queries, e, mentions, issueID, issueTitle, issueStatus,
 				issueTitle, commentContent, skip, commentDetails)
 		}
 
+		// Turn-Boundary delivery (MUL-10815):
+		//   - Agent comments with @member/@all cross the human boundary
+		//     immediately; mark the cursor settled so task completion does not
+		//     re-deliver the same comment.
+		//   - Agent comments outside any task (source_task_id IS NULL) deliver
+		//     immediately because no task completion will ever settle them.
+		//   - Task-authored agent comments without a human mention are marked
+		//     as intermediate handoffs (quiet by default; delivered live only
+		//     to members who explicitly opted into squad_handoffs="all") and
+		//     held on issue_notify_cursor for one-shot settlement when the
+		//     issue's autonomous work finishes.
+		newCommentDetails := commentDetails
+		if authorType == "agent" {
+			switch {
+			case hasHumanMention(mentions):
+				if commentID != "" {
+					markIssueCommentSettled(ctx, pool, queries, e.WorkspaceID, issueID, commentID)
+				}
+			case sourceTaskID != "":
+				newCommentDetails = withDetail(commentDetails, inbox.SquadHandoffDetail, "true")
+				if commentID != "" {
+					recordPendingAgentComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID)
+				}
+			}
+		}
+
 		notifySubscribers(ctx, queries, bus, issueID, issueStatus, e.WorkspaceID, e,
 			mentioned, "new_comment", "info",
 			issueTitle, commentContent,
-			commentDetails)
+			newCommentDetails)
+
+		// A quick action posts its prompt as the member's own comment, so
+		// running one counts the same as replying.
+		if authorType == "member" {
+			inbox.ArchiveActorIssueInbox(ctx, queries, bus, e.WorkspaceID, issueID, e.ActorType, e.ActorID, inbox.AutoArchiveCommentPref)
+		}
 	})
 
 	// issue_reaction:added — notify the issue creator
@@ -1295,12 +1340,23 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		)
 	})
 
-	// task:completed — no inbox notification (completion is visible from status change)
+	// task:completed — settle the issue's agent turn once no autonomous work
+	// remains in flight (MUL-10815).
+	bus.Subscribe(protocol.EventTaskCompleted, func(e events.Event) {
+		settleCompletedTask(ctx, pool, queries, bus, e)
+	})
 
-	// task:failed — notify all subscribers except the agent
+	// task:failed — notify subscribers except the agent.
+	// Intermediate failures with an automatic retry pending are skipped;
+	// delegated worker failures already handed to a coordinator/squad leader
+	// for automatic recovery are marked as handoffs (silent by default until
+	// recovery exhausts or the coordinator escalates).
 	bus.Subscribe(protocol.EventTaskFailed, func(e events.Event) {
 		payload, ok := e.Payload.(map[string]any)
 		if !ok {
+			return
+		}
+		if retryPending, _ := payload["retry_pending"].(bool); retryPending {
 			return
 		}
 		agentID, _ := payload["agent_id"].(string)
@@ -1325,7 +1381,13 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		// in the issue's timeline.
 		details := emptyDetails
 		if taskID != "" {
-			details, _ = json.Marshal(map[string]string{"task_id": taskID})
+			detailsMap := map[string]string{"task_id": taskID}
+			if taskUUID, parseErr := util.ParseUUID(taskID); parseErr == nil {
+				if hasRecovery, recErr := queries.TaskHasActiveDelegatedRecovery(ctx, taskUUID); recErr == nil && hasRecovery {
+					detailsMap[inbox.SquadHandoffDetail] = "true"
+				}
+			}
+			details, _ = json.Marshal(detailsMap)
 		}
 
 		notifySubscribers(ctx, queries, bus, issueID, issue.Status, e.WorkspaceID,

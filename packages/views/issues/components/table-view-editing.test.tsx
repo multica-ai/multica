@@ -8,6 +8,7 @@
  * the column defs' render closures — flexRender treats those as component
  * TYPES, so React remounted every cell and the just-opened picker closed.
  */
+import { useMemo, useState } from "react";
 import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import { IssuePeekActionsContext } from "../surface/peek-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -209,15 +210,17 @@ function Harness({
   surfaceKey,
   onCreateIssue = () => {},
   canCreate = true,
+  selectionOverride,
 }: {
   childProgressMap: Map<string, ChildProgress>;
   surfaceKey: string;
   onCreateIssue?: (defaults: IssueCreateDefaults) => void;
   canCreate?: boolean;
+  selectionOverride?: IssueSurfaceSelection;
 }) {
   return (
     <ViewStoreProvider store={getIssueSurfaceViewStore(surfaceKey)}>
-      <IssueSurfaceSelectionProvider selection={selection}>
+      <IssueSurfaceSelectionProvider selection={selectionOverride ?? selection}>
         <TableView
           serverQuery={serverQuery}
           childProgressMap={childProgressMap}
@@ -475,10 +478,10 @@ describe("TableView cell editors under data refresh", () => {
     expect(navigationMocks.push).not.toHaveBeenCalled();
     // In preview mode Shift+Click opens the other target: the full page, in place.
     fireEvent.click(title, { shiftKey: true });
-    expect(navigationMocks.push).toHaveBeenCalledWith("/test/issues/a");
+    expect(navigationMocks.push).toHaveBeenCalledWith("/test/issues/MUL-a");
     expect(peek.toggle).not.toHaveBeenCalled();
     fireEvent.click(row, { metaKey: true });
-    expect(navigationMocks.openInNewTab).toHaveBeenCalledWith("/test/issues/a", "MUL-a");
+    expect(navigationMocks.openInNewTab).toHaveBeenCalledWith("/test/issues/MUL-a", "MUL-a");
     expect(peek.open).toHaveBeenCalledTimes(2);
   });
 
@@ -499,25 +502,25 @@ describe("TableView cell editors under data refresh", () => {
     const title = within(row).getByRole("button", { name: "Alpha task" });
 
     await user.click(title);
-    expect(navigationMocks.push).toHaveBeenCalledWith("/test/issues/a");
+    expect(navigationMocks.push).toHaveBeenCalledWith("/test/issues/MUL-a");
     expect(navigationMocks.openInNewTab).not.toHaveBeenCalled();
 
     navigationMocks.push.mockClear();
     await user.click(row);
-    expect(navigationMocks.push).toHaveBeenCalledWith("/test/issues/a");
+    expect(navigationMocks.push).toHaveBeenCalledWith("/test/issues/MUL-a");
     expect(navigationMocks.openInNewTab).not.toHaveBeenCalled();
 
     navigationMocks.push.mockClear();
     fireEvent.click(title, { metaKey: true });
     expect(navigationMocks.openInNewTab).toHaveBeenCalledWith(
-      "/test/issues/a",
+      "/test/issues/MUL-a",
       "MUL-a",
     );
 
     navigationMocks.openInNewTab.mockClear();
     fireEvent.click(row, { metaKey: true, shiftKey: true });
     expect(navigationMocks.openInNewTab).toHaveBeenCalledWith(
-      "/test/issues/a",
+      "/test/issues/MUL-a",
       "MUL-a",
       { activate: true },
     );
@@ -554,9 +557,82 @@ describe("TableView cell editors under data refresh", () => {
     // Dead space on the row still opens a background tab on middle click.
     auxClick(row);
     expect(navigationMocks.openInNewTab).toHaveBeenCalledWith(
-      "/test/issues/a",
+      "/test/issues/MUL-a",
       "MUL-a",
     );
+  });
+
+  it("clicking a row checkbox toggles selection (including Shift+click range) without triggering row navigation", async () => {
+    serverIssues = [
+      makeIssue("a", "Alpha task", "todo"),
+      makeIssue("b", "Beta task", "todo"),
+      makeIssue("c", "Gamma task", "todo"),
+    ];
+
+    function StatefulHarness() {
+      const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+      const statefulSelection = useMemo<IssueSurfaceSelection>(
+        () => ({
+          selectedIds,
+          toggle: (id) =>
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              if (next.has(id)) next.delete(id);
+              else next.add(id);
+              return next;
+            }),
+          select: (ids) =>
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              for (const id of ids) next.add(id);
+              return next;
+            }),
+          deselect: (ids) =>
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              for (const id of ids) next.delete(id);
+              return next;
+            }),
+          clear: () => setSelectedIds(new Set()),
+        }),
+        [selectedIds],
+      );
+      return (
+        <Harness
+          childProgressMap={new Map()}
+          surfaceKey={`test-checkbox-nav-${Math.floor(Math.random() * 1e9)}`}
+          selectionOverride={statefulSelection}
+        />
+      );
+    }
+
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <StatefulHarness />
+      </QueryClientProvider>,
+    );
+
+    const rowA = (await screen.findByText("MUL-a")).closest("tr")!;
+    const rowB = screen.getByText("MUL-b").closest("tr")!;
+    const rowC = screen.getByText("MUL-c").closest("tr")!;
+
+    const cbA = within(rowA).getByRole("checkbox");
+    const cbB = within(rowB).getByRole("checkbox");
+    const cbC = within(rowC).getByRole("checkbox");
+
+    // Plain click selects row A without navigating.
+    fireEvent.click(cbA);
+    expect(cbA).toHaveAttribute("aria-checked", "true");
+    expect(navigationMocks.push).not.toHaveBeenCalled();
+    expect(navigationMocks.openInNewTab).not.toHaveBeenCalled();
+
+    // Shift+click on row C range-selects rows A..C without navigating.
+    fireEvent.click(cbC, { shiftKey: true });
+    expect(cbA).toHaveAttribute("aria-checked", "true");
+    expect(cbB).toHaveAttribute("aria-checked", "true");
+    expect(cbC).toHaveAttribute("aria-checked", "true");
+    expect(navigationMocks.push).not.toHaveBeenCalled();
+    expect(navigationMocks.openInNewTab).not.toHaveBeenCalled();
   });
 
   it("without a tab adapter (web), plain click pushes and a modifier click opens a browser tab", async () => {
@@ -579,15 +655,15 @@ describe("TableView cell editors under data refresh", () => {
     const title = within(row).getByRole("button", { name: "Alpha task" });
 
     await user.click(title);
-    expect(navigationMocks.push).toHaveBeenCalledWith("/test/issues/a");
+    expect(navigationMocks.push).toHaveBeenCalledWith("/test/issues/MUL-a");
     expect(windowOpen).not.toHaveBeenCalled();
 
     fireEvent.click(title, { metaKey: true });
     expect(navigationMocks.getShareableUrl).toHaveBeenCalledWith(
-      "/test/issues/a",
+      "/test/issues/MUL-a",
     );
     expect(windowOpen).toHaveBeenCalledWith(
-      "https://app.example/test/issues/a",
+      "https://app.example/test/issues/MUL-a",
       "_blank",
       "noopener,noreferrer",
     );

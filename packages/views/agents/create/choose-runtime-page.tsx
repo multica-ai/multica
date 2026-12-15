@@ -11,8 +11,10 @@ import { qoderOptions } from "@multica/core/runtimes/qoder";
 import { runtimeKeys, runtimeListOptions } from "@multica/core/runtimes/queries";
 import { useWSEvent } from "@multica/core/realtime";
 import { memberListOptions } from "@multica/core/workspace/queries";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { Kbd } from "@multica/ui/components/ui/kbd";
 import { useBackOrReplace, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { ConnectRemoteDialog } from "../../runtimes/components/connect-remote-dialog";
@@ -220,15 +222,16 @@ export function ChooseRuntimePage({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
+                  if (isImeComposing(event)) return;
                   if (event.key === "Escape") setQuery("");
                 }}
                 placeholder={t(($) => $.creation_studio.runtime_step.search_placeholder)}
                 aria-label={t(($) => $.creation_studio.runtime_step.search_placeholder)}
                 className="h-8 pl-8 pr-8"
               />
-              <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded-xs border bg-muted px-1 text-micro text-muted-foreground">
+              <Kbd aria-hidden="true" compact className="absolute right-2 top-1/2 -translate-y-1/2">
                 /
-              </kbd>
+              </Kbd>
             </div>
           </div>
 

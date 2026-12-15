@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # zip, CI용 JSON 출력
 pnpm theme:preview path/to/paper --out preview   # preview/light.png와 preview/dark.png
 ```
 
-`theme:check`는 매니페스트 오류, 차단된 CSS, 공개되지 않은 변수, 일반 글꼴 계열, 두 모드의 대비를 `theme.css` 줄 번호와 함께 보고하고, 오류가 있으면 상태 코드 1로 종료합니다. 해석할 수 없는 색상 같은 경고로는 실패하지 않습니다.
+`theme:check`는 매니페스트 오류, 차단된 CSS, 공개되지 않은 변수, 일반 글꼴 계열, 두 모드의 대비를 `theme.css` 줄 번호와 함께 보고하고, 오류가 있으면 상태 코드 1로 종료합니다. 해석할 수 없는 색상이나, `--popover`와 너무 비슷해 선택기에서 선택된 행이 보이지 않는 `--accent` 같은 경고로는 실패하지 않습니다.
 
 `theme:preview`는 테마 스토어가 보여 주는 스크린샷을 렌더링합니다. 앱 자체 스타일로 만든 태스크 목록과 열린 태스크를, 옵션을 기본값으로 둔 테마로 보여 줍니다.
 

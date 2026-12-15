@@ -11,9 +11,13 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
 import enOnboarding from "../locales/en/onboarding.json";
 import enWorkspace from "../locales/en/workspace.json";
+import ruCommon from "../locales/ru/common.json";
+import ruOnboarding from "../locales/ru/onboarding.json";
+import ruWorkspace from "../locales/ru/workspace.json";
 
 const TEST_RESOURCES = {
   en: { common: enCommon, onboarding: enOnboarding, workspace: enWorkspace },
+  ru: { common: ruCommon, onboarding: ruOnboarding, workspace: ruWorkspace },
 };
 
 const { mockCreateIssue, mockCompleteOnboarding, mockToastError } = vi.hoisted(
@@ -88,10 +92,10 @@ vi.mock("./steps/step-runtime-connect", () => ({
 
 import { OnboardingFlow } from "./onboarding-flow";
 
-function renderAtRuntimeStep() {
+function renderAtRuntimeStep(locale: "en" | "ru" = "en") {
   const onComplete = vi.fn();
   render(
-    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+    <I18nProvider locale={locale} resources={TEST_RESOURCES}>
       <OnboardingFlow
         mode="new_workspace"
         onCancel={vi.fn()}
@@ -127,8 +131,27 @@ beforeEach(() => {
 });
 
 describe("OnboardingFlow — skipping runtime setup", () => {
+  it("creates the first-run guide in the active Russian interface language", async () => {
+    mockCreateIssue.mockResolvedValueOnce({ id: "issue-guide", identifier: "NEW-2" });
+    mockCompleteOnboarding.mockResolvedValueOnce(undefined);
+    const { onComplete, skip } = renderAtRuntimeStep("ru");
+
+    fireEvent.click(skip);
+
+    await waitFor(() => expect(onComplete).toHaveBeenCalled());
+    expect(mockCreateIssue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Подключите среду выполнения, чтобы начать работу с Mika",
+        description: expect.stringContaining("Добро пожаловать в Multica."),
+        assignee_type: "member",
+        assignee_id: "u-1",
+      }),
+      "new-ws",
+    );
+  });
+
   it("creates the guide issue in the new workspace, then opens it", async () => {
-    mockCreateIssue.mockResolvedValueOnce({ id: "issue-guide" });
+    mockCreateIssue.mockResolvedValueOnce({ id: "issue-guide", identifier: "NEW-2" });
     mockCompleteOnboarding.mockResolvedValueOnce(undefined);
     const { onComplete, skip } = renderAtRuntimeStep();
 
@@ -137,7 +160,7 @@ describe("OnboardingFlow — skipping runtime setup", () => {
     await waitFor(() => {
       expect(onComplete).toHaveBeenCalledWith(NEW_WORKSPACE, {
         kind: "issue",
-        issueId: "issue-guide",
+        issueRef: "NEW-2",
       });
     });
     const [body, workspaceSlug] = mockCreateIssue.mock.calls[0]!;
@@ -162,7 +185,7 @@ describe("OnboardingFlow — skipping runtime setup", () => {
   it("stays on the step when the guide cannot be created", async () => {
     mockCreateIssue
       .mockRejectedValueOnce(new Error("network down"))
-      .mockResolvedValueOnce({ id: "issue-guide" });
+      .mockResolvedValueOnce({ id: "issue-guide", identifier: "NEW-2" });
     mockCompleteOnboarding.mockResolvedValue(undefined);
     const { onComplete, skip } = renderAtRuntimeStep();
 
@@ -175,13 +198,13 @@ describe("OnboardingFlow — skipping runtime setup", () => {
     await waitFor(() => {
       expect(onComplete).toHaveBeenCalledWith(NEW_WORKSPACE, {
         kind: "issue",
-        issueId: "issue-guide",
+        issueRef: "NEW-2",
       });
     });
   });
 
   it("reuses the guide issue when only completing onboarding failed", async () => {
-    mockCreateIssue.mockResolvedValueOnce({ id: "issue-guide" });
+    mockCreateIssue.mockResolvedValueOnce({ id: "issue-guide", identifier: "NEW-2" });
     mockCompleteOnboarding
       .mockRejectedValueOnce(new Error("network down"))
       .mockResolvedValueOnce(undefined);
@@ -195,7 +218,7 @@ describe("OnboardingFlow — skipping runtime setup", () => {
     await waitFor(() => {
       expect(onComplete).toHaveBeenCalledWith(NEW_WORKSPACE, {
         kind: "issue",
-        issueId: "issue-guide",
+        issueRef: "NEW-2",
       });
     });
     expect(mockCreateIssue).toHaveBeenCalledTimes(1);
@@ -205,7 +228,7 @@ describe("OnboardingFlow — skipping runtime setup", () => {
   // incomplete, so the next Skip hits the server's duplicate guard.
   it("opens the existing guide after a reload between creating it and completing onboarding", async () => {
     mockCreateIssue
-      .mockResolvedValueOnce({ id: "issue-existing" })
+      .mockResolvedValueOnce({ id: "issue-existing", identifier: "NEW-1" })
       .mockRejectedValueOnce(duplicateGuideConflict());
     mockCompleteOnboarding
       .mockRejectedValueOnce(new Error("network down"))
@@ -221,7 +244,7 @@ describe("OnboardingFlow — skipping runtime setup", () => {
     await waitFor(() => {
       expect(reloaded.onComplete).toHaveBeenCalledWith(NEW_WORKSPACE, {
         kind: "issue",
-        issueId: "issue-existing",
+        issueRef: "NEW-1",
       });
     });
     expect(mockCompleteOnboarding).toHaveBeenCalledTimes(2);
@@ -243,7 +266,7 @@ describe("OnboardingFlow — skipping runtime setup", () => {
     await waitFor(() => {
       expect(onComplete).toHaveBeenCalledWith(NEW_WORKSPACE, {
         kind: "issue",
-        issueId: "issue-existing",
+        issueRef: "NEW-1",
       });
     });
   });

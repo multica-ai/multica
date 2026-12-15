@@ -132,7 +132,7 @@ func (f *teamConnectSDK) ListConnectedAccounts(_ context.Context, req sdk.ListCo
 		id = req.ConnectedAccountIDs[0]
 	}
 	return &sdk.ListConnectedAccountsResponse{Items: []sdk.ConnectedAccount{{
-		ID: id, UserID: composio.TeamComposioUserID(parseUUID(testWorkspaceID)), AuthConfigID: "ac_notion",
+		ID: id, UserID: composio.TeamComposioUserID(parseUUID(testWorkspaceID)), AuthConfig: sdk.AuthConfigRef{ID: "ac_notion"},
 	}}}, nil
 }
 
@@ -202,7 +202,7 @@ func TestTeamAppAccountsCallbackRechecksBeforeWriting(t *testing.T) {
 	svc, fake := newTeamConnectService(t, &h)
 	begin := func(t *testing.T) string {
 		t.Helper()
-		if _, err := svc.BeginTeamConnect(ctx, workspaceID, parseUUID(testUserID), "notion", ""); err != nil {
+		if _, err := svc.BeginTeamConnect(ctx, workspaceID, parseUUID(testUserID), "notion", "", false); err != nil {
 			t.Fatalf("BeginTeamConnect: %v", err)
 		}
 		return fake.state(t)

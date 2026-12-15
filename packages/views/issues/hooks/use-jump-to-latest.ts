@@ -33,7 +33,31 @@ export function useJumpToLatest(
 ) {
   const [state, setState] = useState(HIDDEN);
   const awayRef = useRef(false);
+  const userInteractedRef = useRef(false);
   const cancelJumpRef = useRef<(() => void) | null>(null);
+
+  // Initial layout / Virtuoso measurement on a newly opened long issue should
+  // place the button silently; only animate entrance after the reader has
+  // started interacting with the page.
+  useEffect(() => {
+    userInteractedRef.current = false;
+    if (!scrollContainerEl) return;
+    const markInteracted = () => {
+      userInteractedRef.current = true;
+    };
+    const scrollerEvents = ["wheel", "touchstart", "pointerdown"] as const;
+    for (const type of scrollerEvents) {
+      scrollContainerEl.addEventListener(type, markInteracted, { passive: true, once: true });
+    }
+    const doc = scrollContainerEl.ownerDocument;
+    doc.addEventListener("keydown", markInteracted, { passive: true, once: true });
+    return () => {
+      for (const type of scrollerEvents) {
+        scrollContainerEl.removeEventListener(type, markInteracted);
+      }
+      doc.removeEventListener("keydown", markInteracted);
+    };
+  }, [scrollContainerEl]);
 
   useEffect(() => {
     if (!scrollContainerEl) {
@@ -47,7 +71,12 @@ export function useJumpToLatest(
       const away = tailPending || isAway(scrollContainerEl, awayRef.current);
       awayRef.current = away;
       const visible = away && (!nearTopOnly || isNearTop(scrollContainerEl));
-      setState((prev) => (prev.away === away && prev.visible === visible ? prev : { away, visible }));
+      setState((prev) => {
+        if (prev.away === away && prev.visible === visible) return prev;
+        const animateEnter =
+          visible && !prev.visible ? userInteractedRef.current : prev.animateEnter;
+        return { away, visible, animateEnter };
+      });
     };
     const schedule = () => {
       if (frame === 0) frame = requestAnimationFrame(measure);
@@ -114,10 +143,10 @@ export function useJumpToLatest(
     frame = requestAnimationFrame(tick);
   }, [scrollContainerEl]);
 
-  return { visible: state.visible, away: state.away, jump };
+  return { visible: state.visible, away: state.away, animateEnter: state.animateEnter, jump };
 }
 
-const HIDDEN = { away: false, visible: false };
+const HIDDEN = { away: false, visible: false, animateEnter: false };
 
 /**
  * Away once more than a screen is left below; short pages never are. Once

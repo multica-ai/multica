@@ -138,9 +138,14 @@ Multica 使用 `amp --execute --stream-json --executor local`，通过标准输�
 守护进程只有在 `dsh --profile multica --probe` 成功后才注册 DeepSeek Harness。`/health` 诊断会区分 profile 缺失、已确认需要手动修复、协议不兼容和探测暂时不可用。启动失败时，诊断会包含检测到的 CLI 版本、配置文件位置，以及可用的脱敏输出。
 
 </Accordion>
+<Accordion title="Devin CLI" id="devin-cli">
+
+Devin 通过 `devin acp` 在本机运行，不是云端 Devin VM。先运行 `devin auth login`。Multica 检查的是二进制文件的版本，不是 ACP 的 `agentInfo.version`（它可能是 `0.0.0-dev`）。
+
+</Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
-安装受支持的 Node.js 版本（`>=22.19 <23` 或 `>=24 <27`），并运行 `npm install --global @minimax-ai/code@latest`。全局 npm 安装会把 `mcode` 放进 npm 的全局可执行目录；`command -v mcode` 或 `Get-Command mcode` 找不到它时，把该目录加入 `PATH`。然后运行 `mcode login`。模型由 MiniMax Code 管理，Multica 无法通过 ACP 覆盖。
+安装受支持的 Node.js 版本（`>=22.19 <23` 或 `>=24 <27`），并运行 `npm install --global @minimax-ai/code@latest`。全局 npm 安装会把 `mcode` 放进 npm 的全局可执行目录；`command -v mcode` 或 `Get-Command mcode` 找不到它时，把该目录加入 `PATH`。然后运行 `mcode login`。模型选择器列出本机 MCode CLI 上报的模型和思考强度（thinking effort）级别，Multica 会把选择应用到会话。该选择器在 0.7.4 上验证过；不上报这些选项的 CLI 会让列表保持为空，而注册该运行时仍然只需要 0.1.2。
 
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">
@@ -162,7 +167,7 @@ Muse Code 需要 1.4.10 或更高版本。按[官方安装和登录指南](https
 
 如果 Qoder 桌面应用可以正常使用，但 Multica 本地运行报告身份验证错误，请在守护进程所在的主机上，用运行守护进程的系统账号通过 Qoder CLI 测试同一个模型。检测到可执行文件只说明守护进程能找到它。CLI 启动时会使用守护进程的环境和为智能体配置的环境变量。只有 Qoder 桌面应用能访问的凭据，CLI 可能无法使用。如果 CLI 也失败，请先完成 CLI 登录或模型提供商配置，再重试 Multica 运行。
 
-即使终端测试成功，shell 加载的凭据也可能没有传给守护进程。如果模型提供商需要从环境变量读取密钥或令牌，请在守护进程的启动环境中设置该变量，然后重启守护进程。权限有限的凭据也可以在智能体的 **环境变量** 标签页中设置。Multica 会将这里设置的值[以明文存储在服务器的数据库中](/agents-create#环境变量与凭据)。
+即使终端测试成功，shell 加载的凭据也可能没有传给守护进程。如果模型提供商需要从环境变量读取密钥或令牌，请在守护进程的启动环境中设置该变量，然后重启守护进程。权限有限的凭据也可以在智能体的 **环境变量** 标签页中设置。Multica 会将这里设置的值[存储在服务器的数据库中](/agents-create#环境变量与凭据)（配置 KMS 加密时静态加密，自托管默认明文存储）。
 
 </Accordion>
 </Accordions>

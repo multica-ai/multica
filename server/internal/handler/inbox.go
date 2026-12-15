@@ -3,21 +3,23 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/logger"
-	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
+// InboxItemResponse.Title is a snapshot written when the notification was
+// raised. For issue-backed rows, IssueTitle carries the issue's CURRENT title
+// so a rename shows up without waiting for the next notification; clients
+// prefer it when present.
 type InboxItemResponse struct {
 	ID            string  `json:"id"`
 	WorkspaceID   string  `json:"workspace_id"`
@@ -38,6 +40,7 @@ type InboxItemResponse struct {
 	CreatedAt       string  `json:"created_at"`
 	IssueStatus     *string `json:"issue_status"`
 	IssuePriority   *string `json:"issue_priority"`
+	IssueTitle      *string `json:"issue_title"`
 	// Issue fields the inbox filters match on. List rows always carry them
 	// (an empty label list included), which is how a client tells a server
 	// that supports those filters from an older one.
@@ -163,6 +166,7 @@ func inboxRowToResponse(r db.ListInboxItemsRow, issuePrefix string) InboxItemRes
 		CreatedAt:         timestampToString(r.CreatedAt),
 		IssueStatus:       textToPtr(r.IssueStatus),
 		IssuePriority:     textToPtr(r.IssuePriority),
+		IssueTitle:        textToPtr(r.IssueTitle),
 		IssueProjectID:    uuidToPtr(r.IssueProjectID),
 		IssueAssigneeType: textToPtr(r.IssueAssigneeType),
 		IssueAssigneeID:   uuidToPtr(r.IssueAssigneeID),
@@ -202,6 +206,8 @@ func (h *Handler) enrichInboxResponse(ctx context.Context, resp InboxItemRespons
 		resp.IssueStatus = &s
 		p := issue.Priority
 		resp.IssuePriority = &p
+		title := issue.Title
+		resp.IssueTitle = &title
 		resp.IssueProjectID = uuidToPtr(issue.ProjectID)
 		resp.IssueAssigneeType = textToPtr(issue.AssigneeType)
 		resp.IssueAssigneeID = uuidToPtr(issue.AssigneeID)
@@ -241,7 +247,11 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := runInboxRead(r.Context(), h, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
+	// The active list is the inbox's heaviest read, so it runs on the read
+	// replica when one is configured. A refetch that reaches the replica before
+	// it replays the change that prompted it returns the list without that
+	// change until the next inbox event refetches it.
+	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
 		return q.ListInboxItems(ctx, db.ListInboxItemsParams{
 			WorkspaceID:      wsUUID,
 			RecipientType:    "member",
@@ -274,47 +284,15 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 // that same human upstream; every inbox endpoint goes through this gate. Auth
 // strips client identity headers and stamps the task/agent from the token.
 func (h *Handler) requireInboxOwnerAccess(w http.ResponseWriter, r *http.Request, userID string, workspaceID pgtype.UUID) bool {
-	source := r.Header.Get("X-Actor-Source")
-	if source == "" {
-		return true
-	}
-	deny := func() bool {
-		writeError(w, http.StatusForbidden, "inbox access requires the runtime owner's verified human trigger")
-		return false
-	}
-	queryFailure := func(err error) bool {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return deny()
-		}
+	ok, err := h.requestRepresentsUser(r, userID, workspaceID)
+	if err != nil {
 		slog.Warn("resolve inbox access failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeInboxReadError(w, err, "failed to resolve inbox access")
 		return false
 	}
-	// A cloud-node PAT has no authenticated task binding or human trigger.
-	if source != "task_token" {
-		return deny()
-	}
-	taskID, err := util.ParseUUID(r.Header.Get("X-Task-ID"))
-	if err != nil {
-		return deny()
-	}
-	task, err := h.Queries.GetAgentTask(r.Context(), taskID)
-	if err != nil {
-		return queryFailure(err)
-	}
-	if isTerminalTaskStatus(task.Status) ||
-		!task.OriginatorUserID.Valid || uuidToString(task.OriginatorUserID) != userID ||
-		uuidToString(task.AgentID) != r.Header.Get("X-Agent-ID") {
-		return deny()
-	}
-	runtime, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
-		ID: task.RuntimeID, WorkspaceID: workspaceID,
-	})
-	if err != nil {
-		return queryFailure(err)
-	}
-	if !runtime.OwnerID.Valid || uuidToString(runtime.OwnerID) != userID {
-		return deny()
+	if !ok {
+		writeError(w, http.StatusForbidden, "inbox access requires the runtime owner's verified human trigger")
+		return false
 	}
 	return true
 }
@@ -641,7 +619,9 @@ func (h *Handler) UnreadInboxSummary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	value, err := h.inboxReadGuard().Summary(r.Context(), userID, func(ctx context.Context) (any, error) {
-		return runInboxRead(ctx, h, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
+		// Reads the replica like the inbox list it counts. A refetch fired by
+		// an inbox event can then keep the previous count until the next one.
+		return runInboxReplicaRead(ctx, h, dbreader.BusinessInboxUnreadSummary, "summary", func(ctx context.Context, q *db.Queries) ([]db.CountUnreadInboxByWorkspaceRow, error) {
 			return q.CountUnreadInboxByWorkspace(ctx, parseUUID(userID))
 		})
 	})

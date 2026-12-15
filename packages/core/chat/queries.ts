@@ -1,8 +1,15 @@
-import { infiniteQueryOptions, queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  queryOptions,
+  useQuery,
+  type InfiniteData,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { api } from "../api";
 import type { TaskMessagePayload } from "../types/events";
 import type {
+  ChatMessagesPage,
   ChatQuickActionsFailureState,
   ChatQuickActionsPendingState,
   ChatSession,
@@ -32,7 +39,6 @@ export const chatKeys = {
   all: (wsId: string) => ["chat", wsId] as const,
   /** Full sessions list (active + archived); the dropdown splits locally. */
   sessions: (wsId: string) => [...chatKeys.all(wsId), "sessions"] as const,
-  session: (wsId: string, id: string) => [...chatKeys.all(wsId), "session", id] as const,
   messagesAll: () => ["chat", "messages"] as const,
   messages: (sessionId: string) => [...chatKeys.messagesAll(), sessionId] as const,
   messagesPageAll: () => ["chat", "messages-page"] as const,
@@ -133,15 +139,6 @@ export function chatPinnedAgentsOptions(wsId: string) {
   });
 }
 
-export function chatSessionOptions(wsId: string, id: string) {
-  return queryOptions({
-    queryKey: chatKeys.session(wsId, id),
-    queryFn: () => api.getChatSession(id),
-    enabled: !!id,
-    staleTime: Infinity,
-  });
-}
-
 export function chatMessagesOptions(sessionId: string) {
   return queryOptions({
     queryKey: chatKeys.messages(sessionId),
@@ -208,6 +205,50 @@ export function chatWakeupsOptions(sessionId: string) {
   });
 }
 
+/**
+ * How many trailing assistant turns' task timelines to warm after prefetching
+ * a session's newest message page. Keeps the visible tail from expanding
+ * asynchronously when `AssistantMessage` upgrades from plain text to its
+ * collapsible `TimelineView`, while capping cache entries for MUL-6396.
+ */
+const PREFETCH_TAIL_TASK_LIMIT = 2;
+
+/**
+ * Warms a chat session's conversation queries in parallel so archiving and
+ * advancing to the next thread — or clicking an adjacent row — renders from
+ * cache without flashing the skeleton or asynchronously popping in bottom
+ * strips (wakeups). All warmed queries use `staleTime: Infinity`, so an
+ * already-warm session costs nothing.
+ */
+export async function prefetchChatSession(
+  qc: QueryClient,
+  sessionId: string,
+): Promise<void> {
+  if (!sessionId) return;
+  await Promise.all([
+    qc.prefetchInfiniteQuery(chatMessagesPageOptions(sessionId)),
+    qc.prefetchQuery(pendingChatTaskOptions(sessionId)),
+    qc.prefetchQuery(chatWakeupsOptions(sessionId)),
+  ]);
+
+  const newestMessages =
+    qc.getQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId))
+      ?.pages?.[0]?.messages ?? [];
+  const tailTaskIds: string[] = [];
+  const seen = new Set<string>();
+  for (let i = newestMessages.length - 1; i >= 0 && tailTaskIds.length < PREFETCH_TAIL_TASK_LIMIT; i--) {
+    const m = newestMessages[i];
+    if (!m || m.role !== "assistant" || !isTaskMessageTaskId(m.task_id) || seen.has(m.task_id)) {
+      continue;
+    }
+    seen.add(m.task_id);
+    tailTaskIds.push(m.task_id);
+  }
+  if (tailTaskIds.length > 0) {
+    await Promise.all(tailTaskIds.map((taskId) => qc.prefetchQuery(taskMessagesOptions(taskId))));
+  }
+}
+
 export function myChatWakeupsOptions(wsId: string) {
   return queryOptions({
     queryKey: chatKeys.myWakeups(wsId),
@@ -266,6 +307,11 @@ export function useTaskMessages(taskId: string, isLive: boolean, enabled = true)
  * conflict, and the original array reference is preserved when nothing new
  * arrives so React Query observers don't re-render on duplicate events.
  *
+ * The one exception is a tool call the server sent twice: an agent that
+ * restricts its tool details streams the call to the whole workspace without
+ * them, and to the people allowed them a second time whole. Whichever copy
+ * lands first, the whole one is what a reader keeps.
+ *
  * Both the realtime `task:message` handler (a single payload) and the
  * transcript backfill (a full refetch) write this cache. Routing both through
  * one helper keeps a forced backfill from blind-replacing a seq the WebSocket
@@ -277,10 +323,17 @@ export function mergeTaskMessagesBySeq(
   incoming: readonly TaskMessagePayload[],
 ): TaskMessagePayload[] {
   if (incoming.length === 0) return existing as TaskMessagePayload[];
-  const knownSeqs = new Set(existing.map((m) => m.seq));
-  const fresh = incoming.filter((m) => !knownSeqs.has(m.seq));
-  if (fresh.length === 0) return existing as TaskMessagePayload[];
-  return [...existing, ...fresh].sort((a, b) => a.seq - b.seq);
+  const bySeq = new Map(existing.map((m) => [m.seq, m]));
+  let changed = false;
+  for (const msg of incoming) {
+    const known = bySeq.get(msg.seq);
+    if (!known || (known.details_hidden && !msg.details_hidden)) {
+      bySeq.set(msg.seq, msg);
+      changed = true;
+    }
+  }
+  if (!changed) return existing as TaskMessagePayload[];
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
 /**

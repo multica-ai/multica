@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const context = vi.hoisted(() => ({
+  fetch: vi.fn(),
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   beforeQuit: null as null | ((event: { preventDefault: () => void }) => void),
   quit: vi.fn(), emit: vi.fn(), dialog: vi.fn(), exec: vi.fn(), health: vi.fn(), readPort: vi.fn(), exists: vi.fn(), install: vi.fn(),
   pid: null as number | null,
-  token: undefined as string | undefined,
   autoStart: false, autoStop: true, locale: "en", holdStart: false,
   windows: [] as Array<{
     isDestroyed: () => boolean; isVisible: () => boolean;
@@ -16,6 +16,7 @@ const context = vi.hoisted(() => ({
   finishStop: null as null | ((error?: Error) => void),
 }));
 vi.mock("electron", () => ({
+  net: { fetch: context.fetch },
   app: {
     getAppPath: () => "/test/desktop", getPreferredSystemLanguages: () => [context.locale],
     on: (_event: string, handler: (event: { preventDefault: () => void }) => void) => { context.beforeQuit = handler; },
@@ -39,7 +40,7 @@ vi.mock("fs/promises", async (original) => ({
     }
     return path.endsWith("desktop_prefs.json")
       ? JSON.stringify({ autoStart: context.autoStart, autoStop: context.autoStop })
-      : JSON.stringify({ server_url: "https://example.test", token: context.token });
+      : JSON.stringify({ server_url: "https://example.test", token: "test-token" });
   }),
   writeFile: vi.fn(), mkdir: vi.fn(),
 }));
@@ -78,12 +79,12 @@ function addWindow(initiallyVisible = true) {
   return window;
 }
 
-describe("desktop quit uses the CLI lifecycle", () => {
+describe("desktop daemon lifecycle", () => {
   beforeEach(() => {
-    vi.resetModules(); vi.clearAllMocks(); vi.useFakeTimers(); context.handlers.clear();
+    vi.resetModules(); vi.clearAllMocks(); context.fetch.mockReset(); vi.useFakeTimers(); context.handlers.clear();
     context.autoStart = false; context.autoStop = true; context.locale = "en"; context.holdStart = false;
     context.windows = [];
-    context.pid = null; context.token = undefined; context.readPort.mockResolvedValue(null);
+    context.pid = null; context.readPort.mockResolvedValue(null);
     context.exists.mockReturnValue(true); context.install.mockReset();
     context.finishStart = null; context.finishStop = null;
     context.health.mockResolvedValue({ status: "running", active_task_count: 1 });
@@ -230,6 +231,21 @@ describe("desktop quit uses the CLI lifecycle", () => {
     expect(context.exec).not.toHaveBeenCalled();
   });
 
+  it("clears the auth probe timeout when the network fails during startup", async () => {
+    await setup();
+    context.pid = process.pid;
+    context.health.mockResolvedValue(null);
+    context.fetch.mockRejectedValueOnce(new Error("offline"));
+    await context.handlers.get("daemon:start")!({});
+    vi.setSystemTime(Date.now() + 10_000);
+
+    const timers = vi.getTimerCount();
+    const status = await context.handlers.get("daemon:get-status")!({});
+    expect(context.fetch).toHaveBeenCalledOnce();
+    expect(status).toMatchObject({ state: "starting" });
+    expect(vi.getTimerCount()).toBe(timers);
+  });
+
   it("queues the final stop behind an earlier CLI start", async () => {
     await setup(); context.holdStart = true; context.health.mockResolvedValue(null);
     const started = context.handlers.get("daemon:start")!({});
@@ -305,21 +321,21 @@ describe("desktop quit uses the CLI lifecycle", () => {
     expect(context.exec).not.toHaveBeenCalled();
     expect(context.quit).not.toHaveBeenCalled();
   });
-  it("recovers a daemon that disappears after the CLI returns during startup", async () => {
-    context.token = "test-profile-token";
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 200 }));
+  it.each(["PID file", "port record"])("recovers a daemon that disappears after the CLI returns during startup (%s)", async (evidence) => {
+    context.fetch.mockResolvedValue(new Response(null, { status: 200 }));
     context.health.mockResolvedValue(null);
     await setup();
     await expect(context.handlers.get("daemon:start")!({})).resolves.toEqual({ success: true });
     context.health.mockResolvedValue({ status: "starting" });
-    context.pid = process.pid;
+    if (evidence === "PID file") context.pid = process.pid;
+    else context.readPort.mockResolvedValue({ port: 19515, pid: process.pid });
     await vi.advanceTimersByTimeAsync(5_000);
 
     context.health.mockResolvedValue(null);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(context.exec.mock.calls.filter(([, args]) => args[1] === "start")).toHaveLength(1);
 
-    context.pid = null;
+    context.pid = null; context.readPort.mockResolvedValue(null);
     await vi.advanceTimersByTimeAsync(15_000);
     const starts = context.exec.mock.calls.filter(([, args]) => args[1] === "start");
     expect(starts).toHaveLength(2);
