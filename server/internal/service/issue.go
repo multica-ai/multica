@@ -400,6 +400,12 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		if project.ArchivedAt.Valid && projectID != parentProjectID {
 			return IssueCreateResult{}, ErrProjectArchived
 		}
+	} else if required, err := IssueProjectRequired(ctx, qtx, p.WorkspaceID); err != nil {
+		return IssueCreateResult{}, err
+	} else if required {
+		// Checked here, after the parent's project is inherited, so every
+		// create entry shares the workspace's rule.
+		return IssueCreateResult{}, ErrProjectRequired
 	}
 
 	// Validate labels before we increment the issue counter so a stale or

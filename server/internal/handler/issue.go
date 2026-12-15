@@ -3198,7 +3198,7 @@ func (h *Handler) QuickCreateIssue(w http.ResponseWriter, r *http.Request) {
 	// the regular CreateIssue path. Frontend seeds this from the "Add sub
 	// issue" entry, but the handler re-checks so a forged request can't
 	// smuggle a foreign parent UUID through.
-	var parentIssueUUID pgtype.UUID
+	var parentIssueUUID, parentProjectUUID pgtype.UUID
 	if strings.TrimSpace(req.ParentIssueID) != "" {
 		pid, ok := parseUUIDOrBadRequest(w, req.ParentIssueID, "parent_issue_id")
 		if !ok {
@@ -3216,6 +3216,16 @@ func (h *Handler) QuickCreateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		parentIssueUUID = pid
+		parentProjectUUID = parent.ProjectID
+	}
+	// The agent files the issue later through POST /api/issues, which would
+	// refuse it there. Refuse here instead of queueing a run bound to fail.
+	effectiveProjectUUID := projectUUID
+	if !effectiveProjectUUID.Valid {
+		effectiveProjectUUID = parentProjectUUID
+	}
+	if !h.requireIssueProjectAllowed(w, r, wsUUID, effectiveProjectUUID) {
+		return
 	}
 
 	task, err := h.TaskService.EnqueueQuickCreateTask(r.Context(), wsUUID, requesterUUID, agentUUID, squadUUID, prompt, priority, dueDate, projectUUID, parentIssueUUID, attachmentIDs)
@@ -3874,6 +3884,10 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		writeProjectArchived(w)
 		return
 	}
+	if errors.Is(err, service.ErrProjectRequired) {
+		writeProjectRequired(w)
+		return
+	}
 	if errors.Is(err, service.ErrIssueLabelNotFound) {
 		writeError(w, http.StatusBadRequest, "one or more labels not found in this workspace")
 		return
@@ -4470,6 +4484,11 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			}
 			params.ProjectID = projectUUID
 		} else {
+			// Taking an issue out of its project leaves it in none. An issue
+			// that was already outside any project only re-sends that.
+			if prevIssue.ProjectID.Valid && !h.requireIssueProjectAllowed(w, r, prevIssue.WorkspaceID, pgtype.UUID{}) {
+				return
+			}
 			params.ProjectID = pgtype.UUID{Valid: false}
 		}
 	}
@@ -5262,7 +5281,8 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	// per issue, and rejected instead of skipped like the per-item guards in
 	// the loop: a foreign project invalidates the whole request.
 	batchProjectID := pgtype.UUID{Valid: false}
-	if _, ok := rawUpdates["project_id"]; ok && req.Updates.ProjectID != nil {
+	_, batchProjectTouched := rawUpdates["project_id"]
+	if batchProjectTouched && req.Updates.ProjectID != nil {
 		projectUUID, ok := parseUUIDOrBadRequest(w, *req.Updates.ProjectID, "project_id")
 		if !ok {
 			return
@@ -5289,6 +5309,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		batchProjectID = projectUUID
+	} else if batchProjectTouched && !h.requireIssueProjectAllowed(w, r, wsUUID, pgtype.UUID{}) {
+		// An explicit null takes every selected issue out of its project.
+		return
 	}
 	labelPlan, ok := h.resolveBatchLabelPlan(w, r, wsUUID, req.Labels)
 	if !ok {

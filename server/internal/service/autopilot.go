@@ -821,6 +821,18 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 		return fmt.Errorf("refresh autopilot: %w", err)
 	}
 	projectID := currentAutopilot.ProjectID
+	if !projectID.Valid {
+		required, err := IssueProjectRequired(ctx, qtx, ap.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if required {
+			return &errDispatchSkipped{
+				reason: "this workspace requires a project on new issues; set a project on the autopilot",
+				code:   dispatch.ReasonProjectRequired,
+			}
+		}
+	}
 
 	if run.WebhookDeliveryID.Valid {
 		// A reclaimed delivery can overlap its previous worker. Serialize on
