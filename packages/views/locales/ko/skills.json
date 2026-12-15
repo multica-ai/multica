@@ -25,8 +25,7 @@
       "title": "일치하는 결과 없음",
       "with_query": "\"{{query}}\"와 일치하는 스킬이 없습니다{{filterSuffix}}.",
       "with_query_filter_suffix": " (이 필터 기준)",
-      "filter_only": "이 필터와 일치하는 스킬이 없습니다.",
-      "try_different": " 다른 검색어를 시도해 보세요."
+      "filter_only": "이 필터와 일치하는 스킬이 없습니다."
     },
     "list_error": {
       "title": "스킬을 불러오지 못했습니다",
@@ -44,7 +43,6 @@
     "created": "생성일",
     "lock_tooltip": "읽기 전용 — 생성자 또는 관리자만 수정할 수 있습니다",
     "unused": "— 미사용",
-    "by_creator": "{{name}}님",
     "source_manual": "직접 생성",
     "source_runtime_named": "{{name}}에서 가져옴",
     "source_runtime_provider": "{{provider}} 런타임에서 가져옴",
@@ -180,7 +178,7 @@
       "permissions_owner": "이 스킬을 편집하고 삭제할 수 있습니다. 변경 사항은 다음 에이전트 실행부터 적용됩니다.",
       "permissions_locked_creator": "작성자({{name}}) 또는 워크스페이스 관리자만 이 스킬을 편집할 수 있습니다.",
       "permissions_locked": "작성자 또는 워크스페이스 관리자만 이 스킬을 편집할 수 있습니다.",
-      "character_count": "{{count}}자"
+      "character_count_other": "{{count}}자"
     },
     "files": {
       "list_aria": "스킬 파일",
@@ -277,8 +275,6 @@
     "local": {
       "choose_folder": "폴더 선택",
       "choose_archive": ".skill / .zip 선택",
-      "folder_label": "폴더",
-      "archive_label": "아카이브",
       "files_other": "파일 {{count}}개",
       "missing_skill_md": "이 폴더는 스킬이 아닙니다. SKILL.md가 없습니다.",
       "too_large": "이 스킬은 너무 커서 가져올 수 없습니다.",
@@ -342,8 +338,6 @@
     "toast_imported": "스킬을 가져왔습니다",
     "toast_import_failed": "스킬을 가져오지 못했습니다",
     "select_all": "전체 선택({{count}})",
-    "bulk_ready": "스킬 {{count}}개 선택됨",
-    "bulk_import_button": "스킬 {{count}}개 가져오기",
     "bulk_progress": "가져오는 중 {{completed}} / {{total}}...",
     "bulk_cancel_button": "취소",
     "bulk_complete_hint": "가져오기가 완료되었습니다.",
@@ -355,7 +349,6 @@
     "bulk_summary_skipped": "건너뜀",
     "bulk_summary_failed": "실패",
     "conflict_single_title": "이 이름의 스킬이 이미 있습니다",
-    "conflict_bulk_title": "{{count}}개의 스킬에 결정이 필요합니다",
     "conflict_hint": "기존 워크스페이스 스킬을 덮어쓸지, 새 이름으로 가져올지, 건너뛸지 선택하세요.",
     "conflict_locked_creator": "이 스킬은 {{creator}}님이 만들었습니다. 로컬 가져오기에서 덮어쓰기는 생성자만 할 수 있습니다. 변경이 필요하면 스킬 상세 페이지에서 편집하세요.",
     "conflict_locked": "로컬 가져오기에서 이 스킬은 생성자만 덮어쓸 수 있습니다. 변경이 필요하면 스킬 상세 페이지에서 편집하세요.",
@@ -366,10 +359,13 @@
     "conflict_overwrite_all": "모두 덮어쓰기",
     "conflict_skip_all": "모두 건너뛰기",
     "conflict_rename_label": "새 스킬 이름",
-    "conflict_footer": "{{count}}개의 충돌 결정이 남아 있습니다.",
     "conflict_apply_button": "결정 적용",
     "conflict_missing_resolution": "이 충돌을 처리할 방법을 선택하세요.",
-    "conflict_name_still_exists": "해당 이름이 이미 있습니다. 다른 이름을 선택하거나 건너뛰세요."
+    "conflict_name_still_exists": "해당 이름이 이미 있습니다. 다른 이름을 선택하거나 건너뛰세요.",
+    "bulk_ready_other": "스킬 {{count}}개 선택됨",
+    "bulk_import_button_other": "스킬 {{count}}개 가져오기",
+    "conflict_bulk_title_other": "{{count}}개의 스킬에 결정이 필요합니다",
+    "conflict_footer_other": "{{count}}개의 충돌 결정이 남아 있습니다."
   },
   "file_tree": {
     "no_files": "파일 없음",

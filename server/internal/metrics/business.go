@@ -76,6 +76,9 @@ type BusinessMetrics struct {
 	entitlementDecision            *prometheus.CounterVec
 	entitlementVersionRegression   prometheus.Counter
 	autopilotQuotaDecision         *prometheus.CounterVec
+	storageQuotaSum                *prometheus.CounterVec
+	storageQuotaSumDuration        *prometheus.HistogramVec
+	storageQuotaDecision           *prometheus.CounterVec
 
 	// agentRuntimeLookup counts logical agent_runtime lookups by product
 	// source — one increment per requested runtime id, whether that id was
@@ -88,6 +91,10 @@ type BusinessMetrics struct {
 	agentRuntimeLookup            *prometheus.CounterVec
 	issueMetadataMutation         *prometheus.CounterVec
 	issueMetadataMutationDuration *prometheus.HistogramVec
+	// taskSupplementClaim counts daemon supplement claims by how they were
+	// answered, so the share served without a database read is visible
+	// (MUL-10995).
+	taskSupplementClaim *prometheus.CounterVec
 
 	activeMu    sync.Mutex
 	activeTasks map[string]activeTaskLabels
@@ -297,6 +304,18 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Namespace: "multica", Subsystem: "autopilot_quota", Name: "decision_total",
 			Help: "Total autopilot quota admission outcomes.",
 		}, metricLabels("multica_autopilot_quota_decision_total")),
+		storageQuotaSum: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "storage_quota", Name: "sum_total",
+			Help: "Total attachment storage usage sums by source and result (ok, timeout, error).",
+		}, metricLabels("multica_storage_quota_sum_total")),
+		storageQuotaSumDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica", Subsystem: "storage_quota", Name: "sum_duration_seconds",
+			Help: "Duration of attachment storage usage sums.", Buckets: chatClaimResumeQueryDurationBuckets,
+		}, metricLabels("multica_storage_quota_sum_duration_seconds")),
+		storageQuotaDecision: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "storage_quota", Name: "decision_total",
+			Help: "Total attachment storage limit outcomes.",
+		}, metricLabels("multica_storage_quota_decision_total")),
 		agentRuntimeLookup: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "multica", Subsystem: "agent_runtime", Name: "lookup_total",
 			Help: "Total logical agent_runtime lookups by product source and outcome (one per requested id, not per SQL query).",
@@ -309,6 +328,10 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Namespace: "multica", Subsystem: "issue_metadata", Name: "mutation_duration_seconds",
 			Help: "Duration of issue metadata database work by operation and bounded result, including fallback reads after conditional no-ops.", Buckets: chatClaimResumeQueryDurationBuckets,
 		}, metricLabels("multica_issue_metadata_mutation_duration_seconds")),
+		taskSupplementClaim: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "task_supplement", Name: "claim_total",
+			Help: "Total daemon supplement claims by result: gate_hit (answered without a database read), empty (read found nothing), claimed.",
+		}, metricLabels("multica_task_supplement_claim_total")),
 		activeTasks: map[string]activeTaskLabels{},
 		events:      newBusinessEventMetrics(),
 	}
@@ -325,6 +348,9 @@ func NewBusinessMetrics() *BusinessMetrics {
 		for _, result := range AllRuntimeLookupResults() {
 			m.agentRuntimeLookup.WithLabelValues(source, result).Add(0)
 		}
+	}
+	for _, result := range []string{TaskSupplementClaimGateHit, TaskSupplementClaimEmpty, TaskSupplementClaimClaimed} {
+		m.taskSupplementClaim.WithLabelValues(result).Add(0)
 	}
 	return m
 }
@@ -365,9 +391,13 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.entitlementDecision,
 		m.entitlementVersionRegression,
 		m.autopilotQuotaDecision,
+		m.storageQuotaSum,
+		m.storageQuotaSumDuration,
+		m.storageQuotaDecision,
 		m.agentRuntimeLookup,
 		m.issueMetadataMutation,
 		m.issueMetadataMutationDuration,
+		m.taskSupplementClaim,
 	}, m.events.collectors()...)
 }
 
@@ -391,6 +421,28 @@ func (m *BusinessMetrics) RecordIssueMetadataMutation(op, result string, duratio
 	}
 	m.issueMetadataMutation.WithLabelValues(op, result).Inc()
 	m.issueMetadataMutationDuration.WithLabelValues(op, result).Observe(duration.Seconds())
+}
+
+// Results of RecordTaskSupplementClaim.
+const (
+	TaskSupplementClaimGateHit = "gate_hit"
+	TaskSupplementClaimEmpty   = "empty"
+	TaskSupplementClaimClaimed = "claimed"
+)
+
+// RecordTaskSupplementClaim counts one successful supplement claim response.
+// gate_hit was answered without a database read; empty read the database and
+// found nothing; claimed handed the daemon a message.
+func (m *BusinessMetrics) RecordTaskSupplementClaim(result string) {
+	if m == nil {
+		return
+	}
+	switch result {
+	case TaskSupplementClaimGateHit, TaskSupplementClaimEmpty, TaskSupplementClaimClaimed:
+	default:
+		return
+	}
+	m.taskSupplementClaim.WithLabelValues(result).Inc()
 }
 
 func (m *BusinessMetrics) RecordEntitlementConfigError() {
@@ -465,6 +517,49 @@ func (m *BusinessMetrics) RecordAutopilotQuotaDecision(action, source, result st
 		source = "other"
 	}
 	m.autopilotQuotaDecision.WithLabelValues(action, source, result).Inc()
+}
+
+func normalizeStorageQuotaSource(source string) string {
+	switch source {
+	case "upload", "sub_issue", "channel", "usage":
+		return source
+	default:
+		return "other"
+	}
+}
+
+// RecordStorageQuotaSum records one attachment storage usage sum.
+func (m *BusinessMetrics) RecordStorageQuotaSum(source, result string, durationSeconds float64) {
+	if m == nil {
+		return
+	}
+	switch result {
+	case "ok", "timeout", "error":
+	default:
+		result = "error"
+	}
+	source = normalizeStorageQuotaSource(source)
+	m.storageQuotaSum.WithLabelValues(source, result).Inc()
+	m.storageQuotaSumDuration.WithLabelValues(source).Observe(durationSeconds)
+}
+
+// RecordStorageQuotaDecision records one storage limit outcome: admitted,
+// observed, rejected, or fail_open.
+func (m *BusinessMetrics) RecordStorageQuotaDecision(action, source, result string) {
+	if m == nil {
+		return
+	}
+	switch action {
+	case "observe", "enforce":
+	default:
+		action = "other"
+	}
+	switch result {
+	case "admitted", "observed", "rejected", "fail_open":
+	default:
+		result = "other"
+	}
+	m.storageQuotaDecision.WithLabelValues(action, normalizeStorageQuotaSource(source), result).Inc()
 }
 
 func (m *BusinessMetrics) RecordRuntimeGCDeleted() {

@@ -16,7 +16,11 @@ const selection = vi.hoisted(() => ({
 }));
 const deletionPolicy = vi.hoisted(() => ({ allowed: true }));
 vi.mock("@multica/core/issues/use-issue-deletion", () => ({
-  useIssueDeletion: () => ({ canDelete: () => deletionPolicy.allowed }),
+  useIssueDeletion: () => ({ canDelete: () => deletionPolicy.allowed, offersDelete: true }),
+}));
+vi.mock("@multica/core/permissions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/permissions")>()),
+  useIsGuest: () => false,
 }));
 
 vi.mock("@multica/core/issues/stores/selection-store", () => ({
@@ -145,6 +149,21 @@ beforeEach(() => {
   selection.clear.mockClear();
   toast.success.mockClear();
   toast.warning.mockClear();
+});
+
+it("offers bounded stage choices for a mixed selection of sub-issues", async () => {
+  const issues = [
+    makeIssue({ id: "a", parent_issue_id: "parent", stage: 2 }),
+    makeIssue({ id: "b", parent_issue_id: "parent", stage: 3_000_001 }),
+  ];
+  selection.selectedIds = new Set(["a", "b"]);
+  render(<BatchActionToolbar issues={issues} />);
+  fireEvent.click(screen.getByRole("button", { name: "batch.more" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "batch.stage" }));
+  const options = await screen.findAllByRole("menuitem", { name: "stage.value" });
+  expect(options).toHaveLength(12);
+  fireEvent.click(options[11]!);
+  expect(batchUpdate).toHaveBeenCalledWith({ ids: ["a", "b"], updates: { stage: 3_000_002 } });
 });
 
 describe("BatchActionToolbar status routing (MUL-4155)", () => {

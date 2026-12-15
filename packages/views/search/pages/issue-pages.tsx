@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, CalendarX, FolderMinus, Lock, Network, UserMinus, Zap } from "@multica/ui/icons";
+import { CalendarClock, CalendarX, Clock, FolderMinus, Lock, Network, Undo2, UserMinus, X, Zap } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
@@ -16,6 +16,9 @@ import {
 } from "@multica/core/issue-workflows";
 import { issueLabelsOptions, labelListOptions } from "@multica/core/labels/queries";
 import { useAttachLabelToIssue, useDetachLabel } from "@multica/core/labels/mutations";
+import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
+import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
+import { inboxSnoozeOptions } from "@multica/core/inbox/snooze";
 import { useModalStore } from "@multica/core/modals";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { selectableProjects } from "@multica/core/projects";
@@ -26,9 +29,12 @@ import { PriorityIcon } from "../../issues/components/priority-icon";
 import { useQuickActionRunner } from "../../issues/hooks/use-quick-action-runner";
 import { useIssueStatusOptions } from "../../issues/utils/status-options";
 import { ProjectIcon } from "../../projects/components/project-icon";
-import { useT } from "../../i18n";
+import { useSnoozePresetLabel } from "../../inbox/components/inbox-snooze-menu";
+import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
+import { useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
+import { useLocale, useT } from "../../i18n";
 import { HighlightText } from "../highlight-text";
-import { useIssueTargetWriter, targetIssues } from "../issue-target";
+import { noteInboxBarActionFromPalette, useIssueTargetWriter, targetIssues } from "../issue-target";
 import { scoreRow, scoreText } from "../matching";
 import { usePalette } from "../palette-context";
 import { PaletteGroup, ROW_CLASS, ROW_ICON_CLASS, RowCheck, RowHint } from "../rows";
@@ -110,6 +116,7 @@ export function IssueStatusPage({ target, query }: { target: IssueTarget; query:
       });
       return;
     }
+    if (single) noteInboxBarActionFromPalette(single.id, { type: "status", status });
     writer.apply({ status });
   };
 
@@ -189,23 +196,32 @@ export function IssueAssigneePage({ target, query }: { target: IssueTarget; quer
   const isCurrent = (type: string, id: string) => currentType === type && currentId === id;
   const q = query.trim().toLowerCase();
 
-  // Agents ordered: assignable before not, online before offline. Search
-  // keeps that order inside each match tier.
+  // Only actors that can take the issue are listed; agents ordered online
+  // before offline. Search keeps that order inside each match tier.
   const availabilityRank: Record<string, number> = { online: 0, unstable: 1, offline: 2 };
-  const sortedAgents = [...agents].sort((a, b) => {
-    if (a.assignable !== b.assignable) return a.assignable ? -1 : 1;
+  const sortedAgents = agents.filter((entry) => entry.assignable).sort((a, b) => {
     const ra = a.availability ? (availabilityRank[a.availability] ?? 3) : 3;
     const rb = b.availability ? (availabilityRank[b.availability] ?? 3) : 3;
     return ra - rb;
   });
   const visibleAgents = filterByLabel(sortedAgents, q, (e) => e.agent.name);
-  const visibleSquads = filterByLabel(squads, q, (e) => e.squad.name);
+  const visibleSquads = filterByLabel(
+    squads.filter((entry) => entry.assignable),
+    q,
+    (e) => e.squad.name,
+  );
   const visibleMembers = filterByLabel(members, q, (m) => m.name, (m) => [m.email.toLowerCase()]);
   const unassignedLabel = tIssues(($) => $.pickers.assignee.trigger_unassigned);
   const showUnassigned = !q || scoreText(unassignedLabel, q) > 0;
 
   const select = (type: "member" | "agent" | "squad" | null, id: string | null) => {
     palette.close();
+    if (target.kind === "single") {
+      noteInboxBarActionFromPalette(target.issue.id, {
+        type: "assignee",
+        assignee: type && id ? { type, id } : null,
+      });
+    }
     writer.assign(type, id);
   };
 
@@ -237,17 +253,8 @@ export function IssueAssigneePage({ target, query }: { target: IssueTarget; quer
               name={entry.agent.name}
               query={query}
               showStatusDot
-              disabled={!entry.assignable}
               onSelect={() => select("agent", entry.agent.id)}
-              detail={
-                entry.assignable ? (
-                  <AgentPresenceText availability={entry.availability} runtimeLabel={entry.runtimeLabel} />
-                ) : (
-                  <span className="text-caption text-muted-foreground">
-                    {entry.deniedReason ?? tIssues(($) => $.pickers.assignee.agent_runtime_required)}
-                  </span>
-                )
-              }
+              detail={<AgentPresenceText availability={entry.availability} runtimeLabel={entry.runtimeLabel} />}
               trailing={
                 isCurrent("agent", entry.agent.id) ? (
                   <RowCheck label={t(($) => $.pages.current)} />
@@ -269,15 +276,7 @@ export function IssueAssigneePage({ target, query }: { target: IssueTarget; quer
               actorId={entry.squad.id}
               name={entry.squad.name}
               query={query}
-              disabled={!entry.runnable}
               onSelect={() => select("squad", entry.squad.id)}
-              detail={
-                entry.runnable ? undefined : (
-                  <span className="text-caption text-muted-foreground">
-                    {tIssues(($) => $.pickers.assignee.squad_runtime_required)}
-                  </span>
-                )
-              }
               trailing={isCurrent("squad", entry.squad.id) ? <RowCheck label={t(($) => $.pages.current)} /> : null}
             />
           ))}
@@ -570,7 +569,8 @@ export function IssueQuickActionPage({ issue, query }: { issue: Issue; query: st
             value={`quick-action:${action.id}`}
             onSelect={() => {
               palette.close();
-              run(action);
+              noteInboxBarActionFromPalette(issue.id, { type: "quick_action", name: action.name });
+              void run(action).then((posted) => posted || takeInboxBarAction(issue.id));
             }}
             className={ROW_CLASS}
           >
@@ -582,6 +582,95 @@ export function IssueQuickActionPage({ issue, query }: { issue: Issue; query: st
           </CommandPrimitive.Item>
         );
       })}
+    </PaletteGroup>
+  );
+}
+
+export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string }) {
+  const { t } = useT("inbox");
+  const locale = useLocale();
+  const wsId = useWorkspaceId();
+  const palette = usePalette();
+  const presetLabel = useSnoozePresetLabel();
+  const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
+  const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
+  const snoozed = findSnoozedInboxIssue(snoozedList, issue.id);
+  const now = useMemo(() => new Date(), []);
+
+  type SnoozeEntry = {
+    id: string;
+    label: string;
+    hint?: string;
+    keywords: string[];
+    icon: "cancel" | "unsnooze" | "preset";
+    run: () => void;
+  };
+
+  const entries: SnoozeEntry[] = [];
+  if (snoozed?.standalone) {
+    entries.push({
+      id: "cancel",
+      label: t(($) => $.snooze.cancel),
+      keywords: ["cancel", "clear", "remove", "取消"],
+      icon: "cancel",
+      run: () => unsnoozeIssue(issue.id, { discard: true }),
+    });
+  }
+  if (snoozed) {
+    entries.push({
+      id: "unsnooze",
+      label: t(($) => $.snooze.unsnooze),
+      keywords: ["unsnooze", "bring back", "inbox", "移回", "恢复"],
+      icon: "unsnooze",
+      run: () => unsnoozeIssue(issue.id),
+    });
+  }
+  for (const option of inboxSnoozeOptions(now)) {
+    const label = presetLabel(option.preset);
+    entries.push({
+      id: option.preset,
+      label,
+      hint: formatSnoozeTime(option.until, now, locale),
+      keywords: [option.preset.replace(/_/g, " ")],
+      icon: "preset",
+      run: () => snoozeIssue(issue, option.until),
+    });
+  }
+
+  const visible = filterByLabel(
+    entries,
+    query,
+    (entry) => entry.label,
+    (entry) => entry.keywords,
+  );
+
+  return (
+    <PaletteGroup heading={snoozed ? t(($) => $.snooze.change_time) : t(($) => $.snooze.menu_title)}>
+      {visible.map((entry) => (
+        <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
+          key={entry.id}
+          value={`snooze:${entry.id}`}
+          onSelect={() => {
+            palette.close();
+            entry.run();
+          }}
+          className={ROW_CLASS}
+        >
+          {entry.icon === "cancel" ? (
+            <X className={ROW_ICON_CLASS} />
+          ) : entry.icon === "unsnooze" ? (
+            <Undo2 className={ROW_ICON_CLASS} />
+          ) : (
+            <Clock className={ROW_ICON_CLASS} />
+          )}
+          <span className="min-w-0 flex-1 truncate">
+            <HighlightText text={entry.label} query={query} />
+          </span>
+          {entry.hint && <RowHint>{entry.hint}</RowHint>}
+        </CommandPrimitive.Item>
+      ))}
     </PaletteGroup>
   );
 }

@@ -162,6 +162,51 @@ These are observed local measurements, not latency thresholds. Stop other
 run-owned builds/tests before measuring; the report also records system load.
 Destroy the API environment after the comparison with `make destroy ARGS="--yes"`.
 
+## One huge comment
+
+`huge-comment.spec.ts` covers what the history scenarios above do not: one
+comment body that is large on its own (#11547). Their datasets grow the number
+of comments, and none of their bodies passes ~2,000 characters. Here each
+dataset is an ordinary issue whose first comment is the large one, followed by
+six short replies:
+
+| Dataset | First comment |
+| --- | --- |
+| `control` | a short comment |
+| `prose-30k`, `prose-100k` | a design note: headings, lists, code, tables, links |
+| `log-300k` | a pasted server log, one entry per line |
+| `json-100k`, `json-2mb` | a pasted JSON export on a single line |
+
+The prose and log datasets measure plain size. The JSON ones also exercise a
+superlinear parse: in one long paragraph that opens with an unclosed `[`, GFM's
+autolink-literal extension walks back to that bracket at every word
+(micromark/micromark-extension-gfm-autolink-literal#13), so the cost grows with
+the square of the paragraph's length.
+
+Each sample opens the issue by URL (`direct`) or from its Inbox notification
+(`inbox`) and ends when the large comment is on screen. It reports the time
+until then, long tasks, DOM nodes, heap and the comment's rendered height. A
+page that does not show the comment within `PERF_READY_TIMEOUT_MS` (default
+60 s) and also stops answering is recorded as `frozen`, and the dataset's
+remaining samples for that entry are skipped. A page that still answers fails
+the test instead, because then the scenario, not the page, is broken. The
+deadline is kept outside the page, since Playwright's own timeouts run inside
+it and never fire while its main thread is blocked.
+
+Setup is the same as the issue-history scenario (isolated API, production
+build served with `REMOTE_API_URL`). Then:
+
+```bash
+PERF_SCENARIO=huge-comment PERF_REPEATS=3 \
+  PLAYWRIGHT_BASE_URL=http://localhost:<production-web-port> \
+  PERF_REPORT_PATH=<absolute-report-path> \
+  make env-exec ARGS="-- pnpm exec playwright test --config=playwright.perf.config.ts huge-comment.spec.ts"
+```
+
+`PERF_DATASET` (comma-separated names) and `PERF_ENTRY=direct|inbox` narrow
+the run. A full run takes about four minutes, two of which are the frozen
+`json-2mb` samples waiting out their deadline.
+
 ## Core paths: big issues and Inbox switching
 
 `core-paths.spec.ts` is the benchmark the performance work (MUL-9539) is
@@ -189,10 +234,11 @@ fails rather than reporting a fast time.
 
 The dataset (`lib/core-dataset.ts`) takes its sizes from production
 aggregates: ~1,000 issues, ~1,800 notifications of which ~950 unread, and the
-issues above. Text, structure and image bytes are deterministic; the report
-carries a digest, and `scripts/perf-core-report.mjs` refuses to compare
-reports from different datasets. The first run seeds a `perf-core` workspace
-(about a minute) and later runs reuse it.
+issues above. Text, structure and image bytes are deterministic. The report
+carries a digest of the generator's source and the image bytes, so any edit to
+`lib/core-dataset.ts` gives a new digest, and both comparison scripts refuse
+to compare reports from different datasets. The first run seeds a `perf-core`
+workspace (about a minute); later runs reuse it until the digest changes.
 
 ```bash
 make up C=api ARGS="--ephemeral"
@@ -211,8 +257,156 @@ absorbs work that a mid-range laptop shows as stalls, and a fix that only
 helps there (#10767's left-nav toggle) is invisible unthrottled. Sidebar
 toggles also report main-thread work per toggle, the most stable of the
 numbers.
-To compare refs, build each ref in its own worktree and run the spec from one
-checkout against each server in turn, never two at once.
+To compare two refs, run `perf-compare.mjs` inside the API's environment. It
+builds each ref in its own worktree, serves it against the local API, runs the
+spec from this checkout, then stops it before the next side starts:
+
+```bash
+make up C=api ARGS="--ephemeral"
+make env-exec ARGS="-- node scripts/perf-compare.mjs --scenario core-paths --base origin/main --head HEAD --out perf-report"
+```
+
+`--scenario core-issue` or `core-inbox` measures one path. The `PERF_*`
+settings above pass through. It writes `base.json`, `head.json` and
+`comparison.md`, whose table is the one `perf-core-report.mjs` prints; attach
+it to the PR. The **UI performance report** workflow does not offer these
+scenarios, because a GitHub runner has no local API to run them against.
+
+## Desktop: tab switches and Inbox clicks
+
+`desktop-tabs.spec.ts` measures what only Desktop has, in the real Electron
+app (production renderer from `electron-vite build`) on the core-path
+dataset (MUL-9609). Desktop mounts one tab at a time, so a tab switch
+unmounts the outgoing page and mounts the incoming one from the Query cache.
+
+- **tabs**: open six tabs (issue list, Inbox, the `large` issue read down to
+  its notified comment, `p99`, a 120-comment and a small issue), then click
+  through the tab strip twice.
+- **inbox**: the core-path Inbox scenario inside Desktop: click twenty Work
+  panel Inbox rows, then go back and forth between the first five.
+
+Each step reports the time from the click until the content is in view, the
+next paint (Event Timing), main-thread task time and Long Animation Frames,
+plus mounted DOM nodes. Every launch gets a fresh app-data directory and a
+temporary HOME with daemon auto-start off, so it never touches an installed
+Multica, its CLI profiles or its daemon, and hands the `multica://` handler
+back on exit.
+
+```bash
+make up C=api ARGS="--ephemeral"
+# Build each ref's Desktop against the API and keep its output under apps/desktop.
+(cd apps/desktop && VITE_API_URL=http://localhost:<api-port> VITE_WS_URL=ws://localhost:<api-port>/ws \
+  pnpm exec electron-vite build && rm -rf .perf-builds/head && cp -R out .perf-builds/head)
+PERF_SCENARIO=desktop PERF_REPORT_PATH=$PWD/perf/desktop.json \
+  PERF_DESKTOP_TARGETS=main=apps/desktop/.perf-builds/main,head=apps/desktop/.perf-builds/head \
+  make env-exec ARGS="-- pnpm exec playwright test --config=playwright.perf.config.ts desktop-tabs.spec.ts"
+```
+
+`PERF_SCENARIO=desktop-tabs` or `desktop-inbox` runs one scenario. Rounds
+alternate between the `PERF_DESKTOP_TARGETS` builds (default: this
+checkout's `apps/desktop/out`); `PERF_REPEATS`, `PERF_WARMUP` and
+`PERF_CPU_THROTTLE` work as in the core-path benchmark. `PERF_TRACE_DIR`
+writes a Chrome trace and CPU profile of the last round's last tab cycle.
+The renderer bundle is not minified, so profiles carry real function names.
+
+For a network comparison run both builds together twice, once with
+`PERF_LATENCY_MS=0` and once with `PERF_LATENCY_MS=150`. CDP applies the
+delay to renderer traffic before loading the benchmark workspace, including
+prefetch. The API is real. Bandwidth is unlimited. Each round reports median
+API header time. Each issue open also reports the timeline request start
+and end relative to navigation when observed in Resource Timing. A null
+entry alone cannot distinguish a warm cache from an unfinished request.
+
+Inbox and the long tab restore require the specific target comment to be
+visible, including opacity. Older reports accepting any body use a different
+endpoint. Use `PERF_TAB_PAIR=1` for just the issue list and the long issue.
+`PERF_DWELL_MS` sets the post-visibility observation window (default 1000).
+Keep it identical across builds. `PERF_SCREENSHOT_DIR` optionally captures
+the settled long-issue Inbox landing in the first measured round.
+The final renderer JS heap sample follows a forced GC after the last timed
+interaction in each round. Use the resource scenarios below for RSS growth.
+
+## Core paths on Desktop, idle CPU and memory growth
+
+The same core paths run in the Electron app, plus two scenarios only Desktop
+has (MUL-9612). `scripts/perf-desktop.mjs` builds Desktop for production
+against the environment's API, starts that build with a DevTools port, runs
+the specs over CDP with `PERF_PLATFORM=desktop`, and stops the app:
+
+```bash
+make up C=api ARGS="--ephemeral"
+make env-exec ARGS="-- node scripts/perf-desktop.mjs --out $PWD/perf/desktop"
+node scripts/perf-core-report.mjs web=perf/main.json \
+  desktop=perf/desktop/core-paths.json desktop=perf/desktop/desktop-resources.json
+```
+
+It writes `core-paths.json`, `desktop-resources.json`, `desktop.log` (the
+app's output) and `report.md`. `--scenarios` picks a subset (`core-issue`,
+`core-inbox`, `desktop-idle`, `desktop-memory`); `--skip-build` reuses
+`apps/desktop/out`, which must have been built against the same API port.
+`PERF_*` variables pass through. A full run takes about 35 minutes.
+
+- **Core paths** are the steps above, on the same dataset, with the same
+  clock and the same report. Each sample clears the renderer's storage and
+  HTTP cache, writes a tab layout holding only the measured route and
+  reloads: the app boots onto that tab as it does on launch. That is the
+  Desktop counterpart of opening a URL in a fresh browser context.
+  Every boot also writes English as the language choice, as the web
+  context's `locale: "en-US"` does; the specs match English labels, and
+  Desktop would otherwise follow the OS language.
+- **`desktop-idle`** opens the big issue (300 comments, 70 runs), waits 15 s,
+  then touches nothing for `PERF_IDLE_SECONDS` (300). CPU is sampled every
+  second per process role: main, renderer, GPU, utility (network, storage).
+  100% is one core. The renderer's own main-thread busy time and any stalls
+  are reported beside it.
+- **`desktop-memory`** clicks through the Work panel's twenty Inbox rows,
+  round and round, for `PERF_MEMORY_SECONDS` (600), sampling resident memory
+  every 5 s. It reports the growth slope over the whole window and over its
+  second half (the first minutes include caches filling), the first and last
+  minute, the JS heap at the end before and after GC, and whether switches
+  got slower.
+
+CPU and memory come from `ps` (`lib/process-tree.ts`): cumulative CPU time
+and RSS of the Electron main process and its descendants, read from outside
+the app. Processes without an Electron `--type` under it (the local daemon
+Desktop starts, and its agents) are reported as `other` and left out of the
+app total. Memory is RSS, not macOS's "memory footprint" in Activity Monitor;
+compare it run to run, not with that number.
+
+The app runs unpackaged from `apps/desktop/out` with a production renderer
+bundle; packaging, signing and auto-update are not part of it. It gets its own
+userData directory (`Multica Canary Perf <env>`) and starts signed out; the
+specs sign in as the dataset's user. Keep its window visible: Chromium
+throttles a hidden window, so `desktop-idle` fails rather than report one.
+
+`--attach` measures the development Desktop of `make up C=desktop
+ARGS="--cdp"` instead and leaves it running. Its React is the development
+build: slower, and it records profiling data, so use it only for problems
+that exist only there, such as the User Timing leak of MUL-8781:
+
+```bash
+make up C=api,desktop ARGS="--ephemeral --cdp"
+make env-exec ARGS="-- node scripts/perf-desktop.mjs --attach --scenarios desktop-memory --out $PWD/perf/dev"
+```
+
+## Retained memory while switching Inbox rows
+
+`desktop-memory` says whether the app grows; `inbox-heap.spec.ts` says what
+is kept. It drives the same Work-panel switches on the web build (or the
+Desktop renderer with `PERF_PLATFORM=desktop`) and, at each switch count in
+`PERF_HEAP_CHECKPOINTS` (default `0,40,80,160,320`), forces GC and records
+the JS heap, DOM nodes and event listeners. A count that keeps rising with
+the switches is a leak; caches level off. `PERF_HEAP_SNAPSHOT_DIR` also writes
+a heap snapshot at each checkpoint, to diff two counts in DevTools.
+
+```bash
+PERF_SCENARIO=inbox-heap PLAYWRIGHT_BASE_URL=http://localhost:3000 \
+  make env-exec ARGS="-- pnpm exec playwright test --config=playwright.perf.config.ts inbox-heap.spec.ts"
+```
+
+MUL-9634 found this way that every editor's Markdown tokenizers stayed on the
+global `marked`, with the unmounted issue behind them: ~1,000 DOM nodes per
+switch, until each editor got its own instance.
 
 ## Inbox jump
 
@@ -257,6 +451,29 @@ only when set: `PERF_BUDGET_WARM_MS`, `PERF_BUDGET_WARM_LONGEST_TASK_MS`,
 targets are 100, 50, 300 and none. Machine load moves these numbers, and the
 report records it, so compare builds from one alternating run, not across
 runs.
+
+## Navigation timing in a local environment
+
+`scripts/web-nav-timing.mjs` times a hover-then-click navigation under added
+latency, from the click to the target content on screen, with each request
+and each frame's page state relative to the click (MUL-9796). By default it
+opens a doc; `--from`, `--link` and `--until` time any other link.
+`make web-prod` serves the environment's web port from a production build for
+the length of one command, then starts the dev server again:
+
+```bash
+make up ARGS="--ephemeral"
+make env-exec ARGS="-- node scripts/web-nav-timing.mjs --label dev"
+make web-prod ARGS="-- node scripts/web-nav-timing.mjs --label prod"
+make destroy ARGS="--yes"
+```
+
+Judge navigation on the production build. `next dev` does not prefetch routes
+on hover and serves every module unbundled: MUL-9781 measured "open a doc" at
+0.66 s there, and only the production build showed the doc page's JS chunk
+waiting on the route's RSC payload. The build is same-origin and must use the
+environment's own web port, because the API accepts realtime WebSockets only
+from `FRONTEND_ORIGIN`; the header of `scripts/web-prod.mjs` has the rest.
 
 ## When to run the typing scenarios
 

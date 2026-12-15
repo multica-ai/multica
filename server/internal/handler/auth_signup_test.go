@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -56,7 +57,9 @@ func TestEmailCodeAllowlistErrors(t *testing.T) {
 			email := path + "-allowlist-regression@example.com"
 			h := newTestHandler(Config{AllowSignup: true, AllowedEmailDomains: []string{"company.com"}})
 			h.Queries = testHandler.Queries
+			h.EmailService = testHandler.EmailService
 			dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+			dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 			body := map[string]string{"email": email}
 			handler := h.SendCode
 			if path == "verify-code" {
@@ -64,7 +67,8 @@ func TestEmailCodeAllowlistErrors(t *testing.T) {
 				body["code"] = "123456"
 				dbfx.Insert(t, "verification_code", testutil.Cols{
 					"email":      email,
-					"code":       body["code"],
+					"code":       "",
+					"code_hash":  auth.HashVerificationCode(email, body["code"]),
 					"expires_at": testutil.Raw("now() + interval '10 minutes'"),
 				})
 				handler = h.VerifyCode

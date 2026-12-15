@@ -1,10 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { configStore } from "@multica/core/config";
 import { paths } from "@multica/core/paths";
 import { RESOURCES } from "@multica/views/locales";
 import { ApiError } from "@multica/core/api";
+import {
+  createGoogleOAuthState,
+  type GoogleOAuthStateMetadata,
+} from "@multica/views/auth";
 
 const {
   mockPush,
@@ -48,6 +53,7 @@ vi.mock("@multica/core/logger", async () => {
 
 const makeUser = (
   overrides: Partial<{
+    email: string;
     onboarded_at: string | null;
     onboarding_questionnaire: Record<string, unknown>;
   }> = {},
@@ -117,9 +123,20 @@ function renderCallback(locale: SupportedLocale = "en") {
   );
 }
 
+function seedOAuthState(metadata: GoogleOAuthStateMetadata = {}): string {
+  const state = createGoogleOAuthState(metadata);
+  mockSearchParams.set("state", state);
+  return state;
+}
+
 describe("CallbackPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.sessionStorage.clear();
+    configStore.setState({
+      configStatus: "ready",
+      allowPrivateCliCallback: false,
+    });
     // Reset the source-backfill dismiss counter so a test that writes
     // it doesn't leak state into the next test (and the next test
     // doesn't inherit a cap-reached state from a previous run).
@@ -135,10 +152,47 @@ describe("CallbackPage", () => {
       mockSearchParams.delete(k),
     );
     mockSearchParams.set("code", "test-code");
+    seedOAuthState();
     mockLoginWithGoogle.mockResolvedValue(makeUser());
     mockListWorkspaces.mockResolvedValue([]);
     mockListMyInvitations.mockResolvedValue([]);
   });
+
+  it("rejects callback when state is missing without calling /auth/google", async () => {
+    const { api: mockedApi } = await import("@multica/core/api");
+    mockSearchParams.delete("state");
+
+    renderCallback("en");
+
+    expect(
+      await screen.findByText(/session state is missing or expired/i),
+    ).toBeInTheDocument();
+    expect(mockLoginWithGoogle).not.toHaveBeenCalled();
+    expect(mockedApi.googleLogin).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "forged-random-state",
+    "cli_callback:http://10.evil.com/",
+    "cli_callback:http://127.0.0.1:46233/callback,cli_state:abc",
+    "platform:desktop",
+  ])(
+    "rejects callback when state does not match sessionStorage (%s) without calling /auth/google",
+    async (forgedState) => {
+      const { api: mockedApi } = await import("@multica/core/api");
+      mockSearchParams.set("state", forgedState);
+
+      renderCallback("zh-Hans");
+
+      expect(
+        await screen.findByText(/登录状态校验失败/),
+      ).toBeInTheDocument();
+      expect(mockLoginWithGoogle).not.toHaveBeenCalled();
+      expect(mockedApi.googleLogin).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+    },
+  );
 
   it("renders callback errors in the selected locale", async () => {
     mockSearchParams.delete("code");
@@ -238,26 +292,39 @@ describe("CallbackPage", () => {
     expect(screen.queryByText("internal provider detail")).not.toBeInTheDocument();
   });
 
-  it.each([
-    ["Desktop", "platform:desktop"],
-    ["CLI", "cli_callback:http://127.0.0.1:46233/callback,cli_state:test"],
-  ])("uses the same localized error handling for the %s callback", async (_flow, state) => {
-    const { api: mockedApi } = await import("@multica/core/api");
-    vi.mocked(mockedApi.googleLogin).mockRejectedValue(
-      new ApiError("English fallback", 403, "Forbidden", { code: "signup_prohibited" }),
-    );
-    mockSearchParams.set("state", state);
+  it.each<[string, GoogleOAuthStateMetadata]>([
+    ["Desktop", { platform: "desktop", desktopNonce: "nonce-1" }],
+    [
+      "CLI",
+      {
+        cliCallback: "http://127.0.0.1:46233/callback",
+        cliState: "test",
+      },
+    ],
+  ])(
+    "uses the same localized error handling for the %s callback",
+    async (_flow, metadata) => {
+      const { api: mockedApi } = await import("@multica/core/api");
+      vi.mocked(mockedApi.googleLogin).mockRejectedValue(
+        new ApiError("English fallback", 403, "Forbidden", {
+          code: "signup_prohibited",
+        }),
+      );
+      seedOAuthState(metadata);
 
-    renderCallback("zh-Hans");
+      renderCallback("zh-Hans");
 
-    expect(await screen.findByText("此自托管实例已禁止用户注册。")).toBeInTheDocument();
-    expect(mockedApi.googleLogin).toHaveBeenCalledTimes(1);
-    expect(mockLoginWithGoogle).not.toHaveBeenCalled();
-    expect(mockPush).not.toHaveBeenCalled();
-  });
+      expect(
+        await screen.findByText("此自托管实例已禁止用户注册。"),
+      ).toBeInTheDocument();
+      expect(mockedApi.googleLogin).toHaveBeenCalledTimes(1);
+      expect(mockLoginWithGoogle).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+    },
+  );
 
   it("unonboarded user honors a safe next= (e.g. /invite/{id}) so invitees aren't trapped", async () => {
-    mockSearchParams.set("state", "next:/invite/abc123");
+    seedOAuthState({ next: "/invite/abc123" });
     renderCallback();
     await waitFor(() => {
       expect(mockPush).toHaveBeenCalledWith("/invite/abc123");
@@ -324,7 +391,7 @@ describe("CallbackPage", () => {
     mockLoginWithGoogle.mockResolvedValue(
       makeUser({ onboarded_at: "2026-01-01T00:00:00Z" }),
     );
-    mockSearchParams.set("state", "next:https://evil.example");
+    seedOAuthState({ next: "https://evil.example" });
 
     renderCallback();
 
@@ -338,7 +405,7 @@ describe("CallbackPage", () => {
     mockLoginWithGoogle.mockResolvedValue(
       makeUser({ onboarded_at: "2026-01-01T00:00:00Z" }),
     );
-    mockSearchParams.set("state", "next:/invite/abc123");
+    seedOAuthState({ next: "/invite/abc123" });
 
     renderCallback();
 
@@ -355,7 +422,7 @@ describe("CallbackPage", () => {
     });
   });
 
-  it("redirects to CLI callback with token when state contains valid cli_callback", async () => {
+  it("shows CLI confirmation with target host after Google OAuth and only redirects on click", async () => {
     const { api: mockedApi } = await import("@multica/core/api");
     const mockGoogleLogin = mockedApi.googleLogin as ReturnType<typeof vi.fn>;
 
@@ -364,15 +431,23 @@ describe("CallbackPage", () => {
     Object.defineProperty(window, "location", {
       configurable: true,
       writable: true,
-      value: { ...originalLocation, set href(value: string) { hrefSetter(value); } },
+      value: {
+        ...originalLocation,
+        set href(value: string) {
+          hrefSetter(value);
+        },
+      },
     });
 
     try {
-      mockSearchParams.set(
-        "state",
-        "cli_callback:http://127.0.0.1:46233/callback,cli_state:abc123",
-      );
-      mockGoogleLogin.mockResolvedValue({ token: "cli-jwt-token" });
+      seedOAuthState({
+        cliCallback: "http://127.0.0.1:46233/callback",
+        cliState: "abc123",
+      });
+      mockGoogleLogin.mockResolvedValue({
+        token: "cli-jwt-token",
+        user: makeUser({ email: "cli-user@multica.ai" }),
+      });
 
       renderCallback();
 
@@ -383,9 +458,98 @@ describe("CallbackPage", () => {
         );
       });
 
+      expect(await screen.findByText("Authorize CLI")).toBeInTheDocument();
+      expect(screen.getByText(/cli-user@multica\.ai/)).toBeInTheDocument();
+      expect(screen.getByTestId("cli-callback-host")).toHaveTextContent(
+        "127.0.0.1:46233",
+      );
+      // Must NOT auto-redirect before user confirmation!
+      expect(hrefSetter).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Authorize" }));
+
+      expect(hrefSetter).toHaveBeenCalledWith(
+        "http://127.0.0.1:46233/callback?token=cli-jwt-token&state=abc123",
+      );
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
+
+  it("cancelling CLI confirmation after Google OAuth returns to login without sending token", async () => {
+    const { api: mockedApi } = await import("@multica/core/api");
+    const mockGoogleLogin = mockedApi.googleLogin as ReturnType<typeof vi.fn>;
+    const hrefSetter = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: {
+        ...originalLocation,
+        set href(value: string) {
+          hrefSetter(value);
+        },
+      },
+    });
+
+    try {
+      seedOAuthState({
+        cliCallback: "http://127.0.0.1:46233/callback",
+        cliState: "abc123",
+      });
+      mockGoogleLogin.mockResolvedValue({
+        token: "cli-jwt-token",
+        user: makeUser({ email: "cli-user@multica.ai" }),
+      });
+
+      renderCallback();
+      expect(await screen.findByText("Authorize CLI")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      expect(hrefSetter).not.toHaveBeenCalled();
+      expect(mockPush).toHaveBeenCalledWith(paths.login());
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
+
+  it("includes desktopNonce in multica:// deep link for Desktop Google OAuth", async () => {
+    const { api: mockedApi } = await import("@multica/core/api");
+    const mockGoogleLogin = mockedApi.googleLogin as ReturnType<typeof vi.fn>;
+    const hrefSetter = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: {
+        ...originalLocation,
+        set href(value: string) {
+          hrefSetter(value);
+        },
+      },
+    });
+
+    try {
+      seedOAuthState({
+        platform: "desktop",
+        desktopNonce: "desktop-nonce-999",
+      });
+      mockGoogleLogin.mockResolvedValue({
+        token: "desktop-jwt",
+        user: makeUser(),
+      });
+
+      renderCallback();
+
       await waitFor(() => {
         expect(hrefSetter).toHaveBeenCalledWith(
-          "http://127.0.0.1:46233/callback?token=cli-jwt-token&state=abc123",
+          "multica://auth/callback?token=desktop-jwt&nonce=desktop-nonce-999",
         );
       });
     } finally {
@@ -397,23 +561,88 @@ describe("CallbackPage", () => {
   });
 
   it.each([
-    "cli_callback:https://evil.com/callback",
-    "cli_callback:http://198.18.0.1:46233/callback",
-    "platform:desktop,cli_callback:http://198.18.0.1:46233/callback",
-    "cli_callback:",
-    "cli_callback:%broken",
-    "cli_callback:http://localhost:46233/callback,cli_state:%broken",
-  ])("blocks an invalid CLI OAuth handoff without logging into the web: %s", async (state) => {
+    "https://evil.com/callback",
+    "http://10.evil.com/callback",
+    "http://192.168.attacker.net/callback",
+    "http://172.16.x.evil.com/callback",
+    "http://192.168.1.10:46233/callback",
+    "http://198.18.0.1:46233/callback",
+    "",
+  ])(
+    "blocks an invalid CLI callback stored in OAuth state without calling /auth/google: %s",
+    async (cliCallback) => {
+      const { api: mockedApi } = await import("@multica/core/api");
+      seedOAuthState({ cliCallback, cliState: "abc" });
+      renderCallback();
+      expect(
+        await screen.findByText("CLI authorization incomplete"),
+      ).toBeInTheDocument();
+      expect(mockLoginWithGoogle).not.toHaveBeenCalled();
+      expect(mockedApi.googleLogin).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+    },
+  );
+
+  it("waits while configStatus is idle without consuming OAuth state, then succeeds once allowPrivateCliCallback loads", async () => {
     const { api: mockedApi } = await import("@multica/core/api");
-    mockSearchParams.set("state", state);
+    const mockGoogleLogin = mockedApi.googleLogin as ReturnType<typeof vi.fn>;
+    configStore.setState({
+      configStatus: "idle",
+      allowPrivateCliCallback: false,
+    });
+    seedOAuthState({
+      cliCallback: "http://192.168.1.50:46233/callback",
+      cliState: "lan-state",
+    });
+    mockGoogleLogin.mockResolvedValue({
+      token: "lan-jwt",
+      user: makeUser({ email: "lan@multica.ai" }),
+    });
+
     renderCallback();
-    expect(await screen.findByText("CLI authorization incomplete")).toBeInTheDocument();
-    expect(mockLoginWithGoogle).not.toHaveBeenCalled();
-    expect(mockedApi.googleLogin).not.toHaveBeenCalled();
-    expect(mockPush).not.toHaveBeenCalled();
+    expect(screen.queryByText("CLI authorization incomplete")).not.toBeInTheDocument();
+    expect(mockGoogleLogin).not.toHaveBeenCalled();
+
+    act(() => {
+      configStore.setState({
+        configStatus: "ready",
+        allowPrivateCliCallback: true,
+      });
+    });
+
+    expect(await screen.findByText("Authorize CLI")).toBeInTheDocument();
+    expect(screen.getByTestId("cli-callback-host")).toHaveTextContent(
+      "192.168.1.50:46233",
+    );
   });
 
-  it("redirects to CLI callback even when state also contains platform:desktop", async () => {
+  it("allows an RFC 1918 CLI callback when allowPrivateCliCallback is enabled", async () => {
+    const { api: mockedApi } = await import("@multica/core/api");
+    const mockGoogleLogin = mockedApi.googleLogin as ReturnType<typeof vi.fn>;
+    act(() => {
+      configStore.setState({
+        configStatus: "ready",
+        allowPrivateCliCallback: true,
+      });
+    });
+    seedOAuthState({
+      cliCallback: "http://192.168.1.50:46233/callback",
+      cliState: "lan-state",
+    });
+    mockGoogleLogin.mockResolvedValue({
+      token: "lan-jwt",
+      user: makeUser({ email: "lan@multica.ai" }),
+    });
+
+    renderCallback();
+
+    expect(await screen.findByText("Authorize CLI")).toBeInTheDocument();
+    expect(screen.getByTestId("cli-callback-host")).toHaveTextContent(
+      "192.168.1.50:46233",
+    );
+  });
+
+  it("shows CLI confirmation even when state also contains platform:desktop", async () => {
     // cli_callback takes precedence over platform:desktop — the CLI flow
     // is a specific user intent that should not be derailed by desktop flag.
     const { api: mockedApi } = await import("@multica/core/api");
@@ -424,27 +653,38 @@ describe("CallbackPage", () => {
     Object.defineProperty(window, "location", {
       configurable: true,
       writable: true,
-      value: { ...originalLocation, set href(value: string) { hrefSetter(value); } },
+      value: {
+        ...originalLocation,
+        set href(value: string) {
+          hrefSetter(value);
+        },
+      },
     });
 
     try {
-      mockSearchParams.set(
-        "state",
-        "platform:desktop,cli_callback:http://localhost:12345/callback,cli_state:mystate",
-      );
-      mockGoogleLogin.mockResolvedValue({ token: "mixed-jwt" });
+      seedOAuthState({
+        platform: "desktop",
+        cliCallback: "http://localhost:12345/callback",
+        cliState: "mystate",
+      });
+      mockGoogleLogin.mockResolvedValue({
+        token: "mixed-jwt",
+        user: makeUser({ email: "mixed@multica.ai" }),
+      });
 
       renderCallback();
 
-      await waitFor(() => {
-        expect(mockGoogleLogin).toHaveBeenCalled();
-      });
+      expect(await screen.findByText("Authorize CLI")).toBeInTheDocument();
+      expect(screen.getByTestId("cli-callback-host")).toHaveTextContent(
+        "localhost:12345",
+      );
+      expect(hrefSetter).not.toHaveBeenCalled();
 
-      await waitFor(() => {
-        expect(hrefSetter).toHaveBeenCalledWith(
-          "http://localhost:12345/callback?token=mixed-jwt&state=mystate",
-        );
-      });
+      fireEvent.click(screen.getByRole("button", { name: "Authorize" }));
+
+      expect(hrefSetter).toHaveBeenCalledWith(
+        "http://localhost:12345/callback?token=mixed-jwt&state=mystate",
+      );
     } finally {
       Object.defineProperty(window, "location", {
         configurable: true,

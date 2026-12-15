@@ -55,10 +55,11 @@ func TestScanDiskUsage_AggregatesAndCategorizes(t *testing.T) {
 	taskA2 := filepath.Join(root, wsA, "bbbbbbbb")
 	writeFile(t, filepath.Join(taskA2, "workdir/notes.md"), 500)
 	mustWriteMeta(t, taskA2, execenv.GCMeta{
-		Kind:          execenv.GCKindChat,
-		ChatSessionID: "chat-1",
-		WorkspaceID:   wsA,
-		CompletedAt:   time.Now().Add(-1 * time.Hour),
+		Kind:           execenv.GCKindChat,
+		ChatSessionID:  "chat-1",
+		WorkspaceID:    wsA,
+		CompletedAt:    time.Now().Add(-1 * time.Hour),
+		LocalDirectory: true,
 	})
 
 	taskB1 := filepath.Join(root, wsB, "cccccccc")
@@ -189,6 +190,9 @@ func TestScanDiskUsage_AggregatesAndCategorizes(t *testing.T) {
 	raw, err := json.Marshal(report)
 	if err != nil {
 		t.Fatalf("marshal report: %v", err)
+	}
+	if got := strings.Count(string(raw), `"local_directory":true`); got != 1 {
+		t.Fatalf("expected exactly one in-place run, got %d: %s", got, raw)
 	}
 	for _, want := range []string{
 		`"kind"`,
@@ -819,5 +823,34 @@ func TestScanDiskUsage_SkipsDaemonInternalDotDirs(t *testing.T) {
 	}
 	if report.TotalSizeBytes != 1000 {
 		t.Errorf("total_size_bytes = %d, want 1000 (skill cache excluded)", report.TotalSizeBytes)
+	}
+}
+
+func TestScanDiskUsageRootsCountsDeepNestedProfileOnlyOnce(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	child := filepath.Join(parent, "group", "subgroup", "nested")
+	for path, content := range map[string]string{
+		filepath.Join(parent, "ws1", "task1", "payload"): "parent",
+		filepath.Join(child, "ws2", "task2", "payload"):  "child",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := ScanDiskUsageRoots([]DiskUsageRoot{{Profile: "team", Root: parent}, {Profile: "team/group/subgroup/nested", Root: child}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.TotalTaskCount != 2 || report.TotalSizeBytes != 11 {
+		t.Fatalf("counted %d runs and %d bytes, want 2 runs and 11 bytes", report.TotalTaskCount, report.TotalSizeBytes)
+	}
+	for i, want := range []int64{6, 5} {
+		if root := report.Roots[i].Report; root.TotalTaskCount != 1 || root.TotalSizeBytes != want {
+			t.Errorf("root %d counted %d runs and %d bytes, want 1 run and %d bytes", i, root.TotalTaskCount, root.TotalSizeBytes, want)
+		}
 	}
 }
