@@ -854,7 +854,16 @@ func (q *Queries) InboxReturnsSettled(ctx context.Context, arg InboxReturnsSettl
 }
 
 const listArchivedInboxItems = `-- name: ListArchivedInboxItems :many
-WITH eligible_archived AS MATERIALIZED (
+WITH active_issue AS MATERIALIZED (
+    -- See ListArchivedInboxPage: read once, probed as a hash.
+    SELECT DISTINCT active.issue_id
+    FROM inbox_item active
+    WHERE active.workspace_id = $1
+      AND active.recipient_type = $2
+      AND active.recipient_id = $3
+      AND active.archived = false
+      AND active.issue_id IS NOT NULL
+), eligible_archived AS MATERIALIZED (
     SELECT i.id,
            COALESCE(i.issue_id, i.id) AS group_id,
            i.created_at,
@@ -870,15 +879,7 @@ WITH eligible_archived AS MATERIALIZED (
       AND ($4::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1
-          FROM inbox_item active
-          WHERE active.workspace_id = i.workspace_id
-            AND active.recipient_type = i.recipient_type
-            AND active.recipient_id = i.recipient_id
-            AND active.issue_id = i.issue_id
-            AND active.archived = false
-      ))
+      AND (i.issue_id IS NULL OR i.issue_id NOT IN (SELECT issue_id FROM active_issue))
 ), newest_groups AS (
     SELECT DISTINCT ON (group_id)
            group_id,
