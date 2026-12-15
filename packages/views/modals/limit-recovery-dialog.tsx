@@ -136,6 +136,10 @@ export function LimitRecoveryDialog() {
     autopilotAddon: recoveryReason === "autopilot_quota",
     adminAsk: autopilotQuotaAdminAsk(summary),
     upgradeToBusiness: canUpgradeToBusinessFromAddon(summary),
+    // Cloud restarts the month's usage when a workspace first pays, so a
+    // trial is told subscribing resumes runs, not to upgrade to Pro: on a
+    // trial, Pro is a lower limit than the one just used up.
+    onTrial: summary?.trial?.state === "active",
     copy,
     openBilling,
     openPortal,
@@ -235,6 +239,8 @@ interface RecoveryCopy {
   contactDescription: string;
   contactAddonDescription: string;
   contactAddonOrUpgradeDescription: string;
+  trialDescription: string;
+  contactTrialDescription: string;
   addonDescription: string;
   billingDescription: string;
   billingUnavailableDescription: string;
@@ -274,6 +280,12 @@ function getRecoveryCopy(
           ($) =>
             $.create_issue.autopilot_quota_limit
               .contact_addon_or_upgrade_description,
+        ),
+        trialDescription: t(
+          ($) => $.create_issue.autopilot_quota_limit.trial_description,
+        ),
+        contactTrialDescription: t(
+          ($) => $.create_issue.autopilot_quota_limit.contact_trial_description,
         ),
         addonDescription: t(
           ($) => $.create_issue.autopilot_quota_limit.addon_description,
@@ -315,6 +327,7 @@ function resolveRecoveryPresentation({
   autopilotAddon,
   adminAsk,
   upgradeToBusiness,
+  onTrial,
   copy,
   openBilling,
   openPortal,
@@ -327,6 +340,7 @@ function resolveRecoveryPresentation({
   autopilotAddon: boolean;
   adminAsk: AutopilotQuotaAdminAsk;
   upgradeToBusiness: boolean;
+  onTrial: boolean;
   copy: RecoveryCopy;
   openBilling: () => void;
   openPortal: () => Promise<void>;
@@ -347,9 +361,9 @@ function resolveRecoveryPresentation({
       };
     case "checkout":
       return {
-        description: copy.upgradeDescription,
+        description: onTrial ? copy.trialDescription : copy.upgradeDescription,
         action: {
-          label: copy.upgradeAction,
+          label: onTrial ? copy.upgradeBusinessAction : copy.upgradeAction,
           onClick: openBilling,
         },
       };
@@ -389,8 +403,9 @@ function resolveRecoveryPresentation({
       };
     case "contact_admin":
       return {
-        description:
-          adminAsk === "addon"
+        description: onTrial
+          ? copy.contactTrialDescription
+          : adminAsk === "addon"
             ? copy.contactAddonDescription
             : adminAsk === "addon_or_upgrade"
               ? copy.contactAddonOrUpgradeDescription
