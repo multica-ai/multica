@@ -17,7 +17,9 @@
     ".github/workflows/ci.yml",
     ".github/ci-paths.json",
     "scripts/ci-scope.mjs",
-    "scripts/ci-scope.test.mjs"
+    "scripts/ci-scope.test.mjs",
+    "scripts/prune-turbo-cache.mjs",
+    "scripts/prune-turbo-cache.test.mjs"
   ],
   "docs": [
     "apps/docs/**",

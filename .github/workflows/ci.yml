@@ -137,14 +137,19 @@ jobs:
         id: runtime
         run: echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
 
-      # Cache entries are immutable, so the key carries the commit SHA to make
-      # every run publish a fresh one and `restore-keys` falls back to the most
-      # recent prefix match. Each frontend worker runs a disjoint task set, so
-      # it gets its own prefix rather than racing to save one key.
-      # GitHub scopes caches by branch: a PR reads main's entries (so unchanged
-      # tasks hit on the first push) and writes its own (so re-pushes hit too).
+      # Cache entries are immutable, so the key carries the commit SHA and
+      # `restore-keys` falls back to the most recent prefix match. Each
+      # frontend worker runs a disjoint task set, so it gets its own prefix
+      # rather than racing to save one key.
+      # Only pushes to main publish an entry; a PR restores main's newest one,
+      # so its unchanged tasks hit. PRs used to publish their own too, but a
+      # build entry is ~1.5 GB: they filled the repository's cache storage
+      # and evicted main's entries, so PRs mostly started cold. Before saving,
+      # the cache is pruned to the tasks this run used (scripts/
+      # prune-turbo-cache.mjs); a restored entry plus new outputs otherwise
+      # only grows, the way the Go build cache did (MUL-7547).
       - name: Restore turbo cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .turbo/cache
           key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
@@ -152,15 +157,27 @@ jobs:
             turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
       - name: Build, type check, and lint
+        id: turbo
         # Mobile lives in a parallel mobile-verify workflow (path-filtered
         # to apps/mobile/** + packages/core/**) so it doesn't add
         # ~50s of expo-lint + tsc to every web/desktop PR. Keep this
         # filter in sync with the root package.json scripts, which also
         # exclude @multica/mobile.
-        run: pnpm exec turbo build typecheck lint --filter='!@multica/docs' --filter='!@multica/mobile'
+        run: pnpm exec turbo build typecheck lint --summarize --filter='!@multica/docs' --filter='!@multica/mobile'
 
       - name: Check frontend quality
         uses: ./.github/actions/frontend-quality
+
+      - name: Prune turbo cache to this run's tasks
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turbo.outcome == 'success' }}
+        run: node scripts/prune-turbo-cache.mjs .turbo/cache .turbo/runs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turbo.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo/cache
+          key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   frontend-test:
     needs: changes
@@ -193,7 +210,7 @@ jobs:
       # logs rather than artifacts -- yet a hit still skips the whole suite,
       # which is the single most expensive task in the graph.
       - name: Restore turbo cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .turbo/cache
           key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
@@ -201,11 +218,24 @@ jobs:
             turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
       - name: Test web, core, and desktop
+        id: turbo
         # Same filter rationale as frontend-build. Type errors are not this
         # job's responsibility -- frontend-build owns the `typecheck` task.
         # `test` reaches dependency sources through the hash-only
         # `^cache-inputs` edge (see turbo.json), so no `tsc` runs here.
-        run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views'
+        run: pnpm exec turbo test --summarize --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views'
+
+      # See frontend-build: only main publishes, pruned to this run's tasks.
+      - name: Prune turbo cache to this run's tasks
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turbo.outcome == 'success' }}
+        run: node scripts/prune-turbo-cache.mjs .turbo/cache .turbo/runs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turbo.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo/cache
+          key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   # Split views across two runners. GitHub reports the matrix job's combined
   # result, so the aggregate gate can continue depending on this one job ID.
@@ -254,7 +284,7 @@ jobs:
       # argument in the task hash, while dependency sources still flow through
       # turbo.json's hash-only `^cache-inputs` edge.
       - name: Restore turbo cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .turbo/cache
           key: turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
@@ -262,7 +292,20 @@ jobs:
             turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
-        run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+        id: turbo
+        run: pnpm exec turbo test --summarize --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+
+      # See frontend-build: only main publishes, pruned to this run's tasks.
+      - name: Prune turbo cache to this run's tasks
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turbo.outcome == 'success' }}
+        run: node scripts/prune-turbo-cache.mjs .turbo/cache .turbo/runs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turbo.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo/cache
+          key: turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   # The jobs above exclude docs because a per-PR `next build` of the docs site
   # was too heavy (#1279). Its Vitest suite is not: it guards content such as
