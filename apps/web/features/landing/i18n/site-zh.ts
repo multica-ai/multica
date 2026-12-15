@@ -87,6 +87,7 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       home: "Multica 首页",
       navigation: "主导航",
       docs: "文档",
+      menu: "菜单",
       githubStars: "GitHub，{count} 颗星",
       logIn: "登录",
       getStarted: "开始使用",

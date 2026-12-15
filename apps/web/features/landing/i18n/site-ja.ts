@@ -88,6 +88,7 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       home: "Multica ホーム",
       navigation: "メインナビゲーション",
       docs: "ドキュメント",
+      menu: "メニュー",
       githubStars: "GitHub、スター {count}",
       logIn: "ログイン",
       getStarted: "始める",
