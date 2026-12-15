@@ -120,6 +120,150 @@ func TestClaudeExecuteThinking(t *testing.T) {
 	}
 }
 
+func TestClaudeHandleAssistantRedactedThinking(t *testing.T) {
+	t.Parallel()
+
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+
+	t.Run("text plus redacted_thinking stays understood", func(t *testing.T) {
+		t.Parallel()
+		ch := make(chan Message, 10)
+		msg := claudeSDKMessage{
+			Type: "assistant",
+			Message: mustMarshal(t, claudeMessageContent{
+				Role: "assistant",
+				Content: []claudeContentBlock{
+					{Type: "redacted_thinking"},
+					{Type: "text", Text: "Hello from the model."},
+				},
+			}),
+		}
+		turn := b.handleAssistant(msg, ch, make(map[string]TokenUsage), make(map[string]struct{}))
+		if !turn.understood {
+			t.Fatal("redacted_thinking must not mark the event unreadable")
+		}
+		if turn.text != "Hello from the model." {
+			t.Fatalf("text = %q, want the sibling text block", turn.text)
+		}
+		if got := turn.resolveFallback("PRIOR"); got != "Hello from the model." {
+			t.Fatalf("resolveFallback = %q, want the sibling text", got)
+		}
+		select {
+		case m := <-ch:
+			if m.Type != MessageText || m.Content != "Hello from the model." {
+				t.Fatalf("unexpected message: %+v", m)
+			}
+		default:
+			t.Fatal("expected text message")
+		}
+		select {
+		case m := <-ch:
+			t.Fatalf("redacted_thinking should be silent, got %+v", m)
+		default:
+		}
+	})
+
+	t.Run("redacted_thinking only is a silent understood turn", func(t *testing.T) {
+		t.Parallel()
+		ch := make(chan Message, 10)
+		msg := claudeSDKMessage{
+			Type: "assistant",
+			Message: mustMarshal(t, claudeMessageContent{
+				Role: "assistant",
+				Content: []claudeContentBlock{
+					{Type: "redacted_thinking"},
+				},
+			}),
+		}
+		turn := b.handleAssistant(msg, ch, make(map[string]TokenUsage), make(map[string]struct{}))
+		if !turn.understood {
+			t.Fatal("redacted_thinking must not mark the event unreadable")
+		}
+		if turn.text != "" || turn.toolUses != 0 {
+			t.Fatalf("turn = %+v, want empty silent text", turn)
+		}
+		if got := turn.resolveFallback("PRIOR ANSWER"); got != "PRIOR ANSWER" {
+			t.Fatalf("resolveFallback = %q, want to keep the prior answer", got)
+		}
+		select {
+		case m := <-ch:
+			t.Fatalf("redacted_thinking should be silent, got %+v", m)
+		default:
+		}
+	})
+}
+
+func TestClaudeEmptyResultKeepsReplyWhenRedactedThinkingPresent(t *testing.T) {
+	t.Parallel()
+
+	sameEventContent := "[{\"type\":\"redacted_thinking\",\"data\":\"fixture-redacted-thinking\"},{\"type\":\"text\",\"text\":\"Hello from the model.\"}]"
+	textOnlyContent := "[{\"type\":\"text\",\"text\":\"Hello from the model.\"}]"
+	redactedOnlyContent := "[{\"type\":\"redacted_thinking\",\"data\":\"fixture-redacted-thinking\"}]"
+
+	for _, tt := range []struct {
+		name   string
+		events []json.RawMessage
+	}{
+		{
+			name: "same event carries text and redacted_thinking",
+			events: []json.RawMessage{mustMarshal(t, map[string]any{
+				"type": "assistant",
+				"message": map[string]any{
+					"id":      "msg_redacted",
+					"role":    "assistant",
+					"content": json.RawMessage(sameEventContent),
+				},
+			})},
+		},
+		{
+			name: "trailing redacted_thinking preserves the earlier answer",
+			events: []json.RawMessage{
+				mustMarshal(t, map[string]any{
+					"type": "assistant",
+					"message": map[string]any{
+						"id":      "msg_text",
+						"role":    "assistant",
+						"content": json.RawMessage(textOnlyContent),
+					},
+				}),
+				mustMarshal(t, map[string]any{
+					"type": "assistant",
+					"message": map[string]any{
+						"id":      "msg_redacted",
+						"role":    "assistant",
+						"content": json.RawMessage(redactedOnlyContent),
+					},
+				}),
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			terminal := json.RawMessage("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"sess-redacted\",\"result\":\"\"}")
+			backend := claudeUsageFixtureBackend(t, tt.events, terminal, false)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, "fixture", ExecOptions{Timeout: 5 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotText []string
+			for message := range session.Messages {
+				if message.Type == MessageText {
+					gotText = append(gotText, message.Content)
+				}
+			}
+			if want := []string{"Hello from the model."}; !reflect.DeepEqual(gotText, want) {
+				t.Errorf("text messages = %#v, want %#v", gotText, want)
+			}
+			result, ok := <-session.Result
+			if !ok || result.Status != "completed" || result.Output != "Hello from the model." {
+				t.Fatalf("result = %+v (present=%v), want completed with the text reply", result, ok)
+			}
+		})
+	}
+}
+
 func TestClaudeHandleAssistantToolUse(t *testing.T) {
 	t.Parallel()
 
@@ -630,7 +774,7 @@ func TestBuildClaudeArgsFiltersBlockedCustomArgs(t *testing.T) {
 func TestBuildClaudeInputEncodesUserMessage(t *testing.T) {
 	t.Parallel()
 
-	data, err := buildClaudeInput("say pong")
+	data, err := buildClaudeInput("", "say pong")
 	if err != nil {
 		t.Fatalf("buildClaudeInput: %v", err)
 	}

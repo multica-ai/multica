@@ -1,6 +1,5 @@
 "use client";
 
-import type { ReactNode } from "react";
 import { Archive, ArrowDown, Undo2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -15,12 +14,12 @@ import type { IssueAgentState } from "../../issues/surface/use-issue-agent-state
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { formatSnoozeTime } from "./inbox-snooze-time";
 import { getInboxDisplayTitle, isQuotaNotice } from "./inbox-display";
-import { InboxBar, InboxBarKeycaps, InboxBarSeparator, InboxBarStatus } from "./inbox-bar";
+import { InboxBar, InboxBarStatus } from "./inbox-bar";
 import { useInboxUndoShortcut } from "./use-inbox-shortcut";
 
 /**
  * How a kept row (`keepOpenInboxRow`) says why it is settled: `line` in its
- * place in the list, `status` in the open notification's floating group.
+ * place in the list, `status` in the open notification's header controls.
  */
 export function useKeptInboxRowText(wsId: string) {
   const { t } = useT("inbox");
@@ -81,67 +80,85 @@ export function useKeptInboxRowText(wsId: string) {
       return `${why} · ${t(($) => $.kept.leaves)}`;
     },
     /**
-     * The floating group's word for a kept row, and what its tooltip adds:
-     * why it was archived, when known, and that it comes back on new activity.
-     * `cause` is the group action that archived it, `agentTriggered` that an
-     * agent started on it (both from `useAutoArchiveCause`).
+     * The header group's word for a kept row, what undoing it is called, and
+     * what the undo's tooltip adds: why it was archived, when known, and that
+     * it comes back on new activity. `cause` is the header action that archived
+     * it, `agentTriggered` that an agent started on it (both from
+     * `useAutoArchiveCause`).
      */
     status: (kept: KeptInboxRow, cause?: InboxBarAction | null, agentTriggered = false) => {
-      if (kept.reason === "snoozed") return { label: backAt(kept.item), hint: undefined };
+      if (kept.reason === "snoozed") {
+        return { label: backAt(kept.item), hint: undefined, undo: t(($) => $.toasts.undo) };
+      }
       const why =
         (cause && kept.reason === "archived" ? did(cause) : null) ??
         finished(kept.item) ??
         (agentTriggered ? t(($) => $.kept.agent_triggered) : null);
       const returns = t(($) => $.kept.returns_on_activity);
-      return { label: t(($) => $.kept.archived), hint: why ? `${why} · ${returns}` : returns };
+      return {
+        label: t(($) => $.kept.archived),
+        hint: why ? `${why} · ${returns}` : returns,
+        undo: t(($) => $.kept.undo_archive),
+      };
     },
   };
 }
 
 /**
- * What the open notification's group offers once it has left the Inbox on its
- * own (its issue reached Done, another window archived it) and stays on
- * screen until the user moves on: the issue's own actions when it was
- * archived, so the next change needs no trip to its properties, what
- * happened, then the way to undo it (Z) and the next notification.
+ * What the open notification's header controls offer once it has left the
+ * Inbox on its own (its issue reached Done, another window archived it) and
+ * stays on screen until the user moves on: the way to undo it (Z) and the next
+ * notification (E).
+ *
+ * What happened is not a word of its own between the buttons: the undo names
+ * it ("Undo archive"), its tooltip says why, and a screen reader hears both
+ * from the group's status.
  */
 export function InboxKeptActions({
   label,
   hint,
-  icon,
-  issueActions,
+  undoLabel,
   onUndo,
   next,
   onNext,
 }: {
-  /** What happened, in a word ("Archived"); `hint` says the rest on hover. */
-  label: ReactNode;
-  hint?: ReactNode;
-  /** Defaults to the archive icon. */
-  icon?: ReactNode;
-  issueActions?: ReactNode;
+  /** What happened, in a word ("Archived"); `hint` says the rest. */
+  label: string;
+  hint?: string;
+  /** Names what the undo takes back ("Undo archive"). */
+  undoLabel: string;
   onUndo?: () => void;
   /** The notification `onNext` opens; without one there is nothing to move on to. */
   next: InboxItem | null;
   onNext: () => void;
 }) {
-  const { t } = useT("inbox");
   useInboxUndoShortcut(onUndo ?? null);
-  const undoLabel = t(($) => $.toasts.undo);
+  const note = hint ?? label;
 
   return (
     <InboxBar settled>
-      {issueActions}
-      {issueActions && <InboxBarSeparator />}
-      <InboxBarStatus icon={icon ?? <Archive />} label={label} hint={hint} />
-      {onUndo && (
-        <TooltipHint label={undoLabel} shortcut={<ActionShortcutKeycaps action="undoInboxAction" />} side="top">
-          <Button size="sm" variant="ghost" aria-label={undoLabel} className="shrink-0 text-muted-foreground" onClick={onUndo}>
-            <Undo2 />
-            <span className="@max-[32rem]/inbox-bar:hidden">{undoLabel}</span>
-            <InboxBarKeycaps action="undoInboxAction" />
-          </Button>
-        </TooltipHint>
+      {onUndo ? (
+        <>
+          <span className="sr-only">{label}</span>
+          {hint && <span className="sr-only">{hint}</span>}
+          <TooltipHint
+            label={
+              <span className="flex flex-col">
+                <span>{undoLabel}</span>
+                <span className="text-muted-foreground">{note}</span>
+              </span>
+            }
+            shortcut={<ActionShortcutKeycaps action="undoInboxAction" />}
+            side="bottom"
+          >
+            <Button size="sm" variant="ghost" aria-label={undoLabel} className="shrink-0 text-muted-foreground" onClick={onUndo}>
+              <Undo2 />
+              <span className="@max-[46rem]/issue-header:hidden">{undoLabel}</span>
+            </Button>
+          </TooltipHint>
+        </>
+      ) : (
+        <InboxBarStatus icon={<Archive />} label={label} hint={hint} />
       )}
       {next && <InboxNextButton next={next} onNext={onNext} />}
     </InboxBar>
@@ -156,12 +173,11 @@ export function InboxNextButton({ next, onNext }: { next: InboxItem; onNext: () 
     <TooltipHint
       label={t(($) => $.kept.next_tooltip, { title })}
       shortcut={<ActionShortcutKeycaps action="archiveInboxItem" />}
-      side="top"
+      side="bottom"
     >
-      <Button size="sm" className="shrink-0" onClick={onNext}>
-        {t(($) => $.kept.next)}
+      <Button size="sm" aria-label={t(($) => $.kept.next)} className="shrink-0" onClick={onNext}>
+        <span className="@max-[28rem]/issue-header:hidden">{t(($) => $.kept.next)}</span>
         <ArrowDown />
-        <InboxBarKeycaps action="archiveInboxItem" />
       </Button>
     </TooltipHint>
   );

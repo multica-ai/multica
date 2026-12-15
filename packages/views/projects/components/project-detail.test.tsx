@@ -11,7 +11,7 @@ import type { Project } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { useProjectTabStore } from "@multica/core/projects/tab-store";
-import { getIssueSurfaceViewStore, useIssuesScopeStore } from "@multica/core/issues/stores";
+import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
 import { ProjectDetail } from "./project-detail";
 
 const mocks = vi.hoisted(() => ({
@@ -160,7 +160,12 @@ vi.mock("../../editor", () => ({
   TitleEditor: ({ defaultValue }: { defaultValue: string }) => (
     <div>{defaultValue}</div>
   ),
-  ContentEditor: () => null,
+  ContentEditor: ({ flushPendingOnUnmount }: { flushPendingOnUnmount?: boolean }) => (
+    <div
+      data-testid="project-description"
+      data-flush-on-unmount={flushPendingOnUnmount ? "true" : undefined}
+    />
+  ),
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
@@ -346,6 +351,13 @@ describe("ProjectDetail tabs", () => {
     expect(within(screen.getByRole("complementary")).queryByText("Description")).not.toBeInTheDocument();
   });
 
+  it("saves a pending description edit when the tab or page closes", () => {
+    renderProjectDetail();
+    // Switching tabs unmounts the editor, so a still-debounced edit has to
+    // flush then; ContentEditor's own tests cover the flush itself.
+    expect(screen.getByTestId("project-description")).toHaveAttribute("data-flush-on-unmount", "true");
+  });
+
   it("opens the panel with the properties, above the insights", () => {
     renderProjectDetail();
     const sidebar = screen.getByRole("complementary");
@@ -374,13 +386,12 @@ describe("ProjectDetail tabs", () => {
 
   it("opens the Issues tab filtered to a breakdown row", async () => {
     const store = getIssueSurfaceViewStore("project:project-1");
-    store.setState({ statusFilters: ["todo"] });
-    useIssuesScopeStore.getState().setScope("project:project-1", "members");
+    store.setState({ statusFilters: ["todo"], assigneeTypeFilter: "members" });
     renderProjectDetail();
     await userEvent.click(screen.getByRole("button", { name: "Filter by Design" }));
     expect(store.getState().labelFilters).toEqual(["label-1"]);
     expect(store.getState().statusFilters).toEqual([]);
-    expect(useIssuesScopeStore.getState().scopes["project:project-1"]).toBe("all");
+    expect(store.getState().assigneeTypeFilter).toBe("all");
     expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=issues");
     store.getState().clearFilters();
   });

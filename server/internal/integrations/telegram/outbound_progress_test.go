@@ -122,7 +122,7 @@ func (h *progressHarness) openEditSlot() {
 func (h *progressHarness) text(content string) {
 	h.openEditSlot()
 	h.o.handleTaskMessage(events.Event{
-		TaskID: h.taskID, Type: protocol.EventTaskMessage,
+		TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{TaskID: h.taskID, Type: "text", Content: content},
 	})
 }
@@ -141,7 +141,7 @@ func (h *progressHarness) launch() {
 
 func toolFrame(taskID, tool string, input map[string]any) events.Event {
 	return events.Event{
-		TaskID: taskID, Type: protocol.EventTaskMessage,
+		TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{TaskID: taskID, Type: "tool_use", Tool: tool, Input: input},
 	}
 }
@@ -185,7 +185,7 @@ func TestOutboundShowsToolStepsUnderTheStreamedText(t *testing.T) {
 	// A tool's output is not a step and costs no edit.
 	h.openEditSlot()
 	h.o.handleTaskMessage(events.Event{
-		TaskID: h.taskID, Type: protocol.EventTaskMessage,
+		TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{TaskID: h.taskID, Type: "tool_result", Tool: "Read", Output: "package main"},
 	})
 
@@ -361,7 +361,7 @@ func TestOutboundTakesTheStepsOffACancelledReply(t *testing.T) {
 		h.last(2)
 		// Inside the edit interval: kept, not sent.
 		h.o.handleTaskMessage(events.Event{
-			TaskID: h.taskID, Type: protocol.EventTaskMessage,
+			TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 			Payload: protocol.TaskMessagePayload{TaskID: h.taskID, Type: "text", Content: "It fails."},
 		})
 		cancelled(h)
@@ -412,6 +412,23 @@ func TestStepForShowsArgumentsByModeAndChat(t *testing.T) {
 		if !ok || step.icon != "💻" || step.text != tc.want {
 			t.Errorf("mode %s private %v: step = %+v, %v; want %q", tc.mode, tc.private, step, ok, tc.want)
 		}
+	}
+}
+
+// An agent that restricts its tool details shows a chat which tools ran and
+// nothing they were given, even in the private chat that would show more.
+func TestOutboundStepsOmitRestrictedToolDetails(t *testing.T) {
+	h := newProgressHarness(t, channel.ChatTypeP2P)
+	h.text("I will check the deploy config.")
+
+	h.openEditSlot()
+	frame := toolFrame(h.taskID, "exec_command", map[string]any{"command": "cat ~/.ssh/config"})
+	frame.ToolDetailsRestricted = true
+	h.o.handleTaskMessage(frame)
+
+	want := "I will check the deploy config.\n\n<blockquote>💻 Running a command</blockquote>"
+	if got := h.last(2); clockless(got.text) != want {
+		t.Fatalf("step = %q\nwant %q", got.text, want)
 	}
 }
 

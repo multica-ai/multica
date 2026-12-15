@@ -5,7 +5,7 @@ import {
   HocuspocusProviderWebsocket,
   WebSocketStatus,
 } from "@hocuspocus/provider";
-import { api } from "@multica/core/api";
+import { api, errorCode } from "@multica/core/api";
 import type { DocCollabTicket } from "@multica/core/types";
 
 /**
@@ -29,6 +29,10 @@ export const liveEditingOff = new Set<string>();
 /** Servers that answered that live editing is on; their socket can open
  *  before the next answer arrives. */
 const liveEditingOn = new Set<string>();
+/** The answer for a doc too long to edit live (server doc_collab.go
+ *  docTooLargeForLiveCode). Only that doc is edited solo, so it is not
+ *  recorded in `liveEditingOff`. */
+const TOO_LARGE_FOR_LIVE = "doc_too_large_for_live";
 
 const COLORS = ["#2563eb", "#db2777", "#059669", "#d97706", "#7c3aed", "#0891b2", "#dc2626", "#4f46e5"];
 
@@ -109,6 +113,10 @@ export function prefetchDocLive(
       return ticket;
     },
     (error: unknown) => {
+      if (errorCode(error) === TOO_LARGE_FOR_LIVE) {
+        info.value = { enabled: false };
+        return info.value;
+      }
       if (liveInfos.get(key) === info) liveInfos.delete(key);
       throw error;
     },
@@ -193,7 +201,8 @@ export function warmSocket(url: string) {
 // ---- Sessions ------------------------------------------------------------------
 
 /** The collaboration server closes a connection with this reason when it did
- *  not show a fresh ticket in time (apps/collab REAUTHENTICATE_REASON). */
+ *  not show a fresh ticket in time, and refuses a join with it when the
+ *  ticket predates an access change (apps/collab REAUTHENTICATE_REASON). */
 const REAUTHENTICATE_REASON = "reauthenticate";
 /** Backoff for joining again after such a close. */
 const REJOIN_BASE_MS = 1_000;
@@ -287,6 +296,13 @@ export class DocSession {
           this.update({ synced: false });
           this.rejoin();
         }
+      },
+      // Other refusals (no access, no room, a doc too large to edit live)
+      // leave the page to save without live editing.
+      onAuthenticationFailed: ({ reason }) => {
+        if (reason !== REAUTHENTICATE_REASON) return;
+        this.update({ synced: false });
+        this.rejoin();
       },
     });
     this.provider.attach();

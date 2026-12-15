@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useId, useRef, type RefObject } from "react";
+import { createContext, useContext, useId, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ChevronDown } from "@multica/ui/icons";
@@ -98,20 +98,32 @@ export function PanelBody({
       style={fade ? fadeStyle : undefined}
       onClickCapture={onClickCapture}
       onAuxClickCapture={onAuxClickCapture}
-      className="scrollbar-slim min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4 [&>section:first-child]:mt-0"
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4 [&>section:first-child]:mt-0"
     >
       <PanelScrollContext.Provider value={ref}>{children}</PanelScrollContext.Provider>
     </div>
   );
 }
 
+const PanelDisclosureSettledContext = createContext(true);
+
+/**
+ * False while an enclosing `PanelDisclosure` is still opening, when the rows
+ * inside are not at their final position and scrolling to one would miss it.
+ */
+export function usePanelDisclosureSettled() {
+  return useContext(PanelDisclosureSettledContext);
+}
+
 function PanelDisclosureInner({
   id,
   className,
+  onOpened,
   children,
 }: {
   id?: string;
   className?: string;
+  onOpened: () => void;
   children: React.ReactNode;
 }) {
   const isPresent = useIsPresent();
@@ -133,6 +145,9 @@ function PanelDisclosureInner({
         opacity: 0,
         overflow: "hidden",
         transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+      }}
+      onAnimationComplete={() => {
+        if (isPresent) onOpened();
       }}
       className={cn(!isPresent && "pointer-events-none", className)}
     >
@@ -158,6 +173,9 @@ export function PanelDisclosure({
   children: React.ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
+  const parentSettled = usePanelDisclosureSettled();
+  const [settled, setSettled] = useState(open);
+  if (settled !== open && (!open || reduceMotion)) setSettled(open);
   if (reduceMotion) {
     return open ? (
       <div id={id} className={className}>
@@ -166,18 +184,21 @@ export function PanelDisclosure({
     ) : null;
   }
   return (
-    <AnimatePresence initial={false}>
-      {open && (
-        <PanelDisclosureInner key="disclosure" id={id} className={className}>
-          {children}
-        </PanelDisclosureInner>
-      )}
-    </AnimatePresence>
+    <PanelDisclosureSettledContext.Provider value={parentSettled && settled}>
+      <AnimatePresence initial={false}>
+        {open && (
+          <PanelDisclosureInner key="disclosure" id={id} className={className} onOpened={() => setSettled(true)}>
+            {children}
+          </PanelDisclosureInner>
+        )}
+      </AnimatePresence>
+    </PanelDisclosureSettledContext.Provider>
   );
 }
 
 export function PanelSection({
   label,
+  icon,
   heading,
   action,
   collapsed,
@@ -186,6 +207,8 @@ export function PanelSection({
   ...props
 }: Omit<React.ComponentProps<"section">, "children" | "className"> & {
   label: string;
+  /** Optional leading icon rendered inline before `label` when `heading` is not set. */
+  icon?: React.ReactNode;
   /**
    * Shown in place of the label (the Inbox's tabs), which then only names the
    * section for assistive tech. With `onCollapsedChange`, a chevron after it
@@ -207,7 +230,7 @@ export function PanelSection({
     <ChevronDown
       aria-hidden
       className={cn(
-        "size-3.5 shrink-0 transition-[rotate,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+        "size-3.5 shrink-0 transition-[rotate,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
         collapsed
           ? "-rotate-90"
           : "opacity-0 group-hover/section:opacity-100 group-focus-within/section:opacity-100",
@@ -251,11 +274,17 @@ export function PanelSection({
                 aria-expanded={!collapsed}
                 aria-controls={collapsed ? undefined : contentId}
                 onClick={() => onCollapsedChange(!collapsed)}
-                className="-mx-1 flex max-w-full items-center gap-0.5 rounded-md px-1 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                className="-mx-1 flex max-w-full items-center gap-1 rounded-md px-1 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
               >
+                {icon}
                 <span className="truncate">{label}</span>
                 {chevron}
               </button>
+            ) : icon ? (
+              <span className="flex items-center gap-1">
+                {icon}
+                <span className="truncate">{label}</span>
+              </span>
             ) : (
               label
             )}

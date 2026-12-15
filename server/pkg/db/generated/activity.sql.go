@@ -11,53 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countAssigneeChangesByActor = `-- name: CountAssigneeChangesByActor :many
-SELECT
-  details->>'to_type' as assignee_type,
-  details->>'to_id' as assignee_id,
-  COUNT(*)::bigint as frequency
-FROM activity_log
-WHERE workspace_id = $1
-  AND actor_id = $2
-  AND actor_type = 'member'
-  AND action = 'assignee_changed'
-  AND details->>'to_type' IS NOT NULL
-  AND details->>'to_id' IS NOT NULL
-GROUP BY details->>'to_type', details->>'to_id'
-`
-
-type CountAssigneeChangesByActorParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	ActorID     pgtype.UUID `json:"actor_id"`
-}
-
-type CountAssigneeChangesByActorRow struct {
-	AssigneeType interface{} `json:"assignee_type"`
-	AssigneeID   interface{} `json:"assignee_id"`
-	Frequency    int64       `json:"frequency"`
-}
-
-// Count how many times a user assigned each target via assignee_changed activities.
-func (q *Queries) CountAssigneeChangesByActor(ctx context.Context, arg CountAssigneeChangesByActorParams) ([]CountAssigneeChangesByActorRow, error) {
-	rows, err := q.db.Query(ctx, countAssigneeChangesByActor, arg.WorkspaceID, arg.ActorID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []CountAssigneeChangesByActorRow{}
-	for rows.Next() {
-		var i CountAssigneeChangesByActorRow
-		if err := rows.Scan(&i.AssigneeType, &i.AssigneeID, &i.Frequency); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const countSquadMemberHandoffsSince = `-- name: CountSquadMemberHandoffsSince :one
 SELECT count(*) FROM activity_log
 WHERE issue_id = $1
@@ -105,27 +58,6 @@ func (q *Queries) CreateActivity(ctx context.Context, arg CreateActivityParams) 
 		arg.Details,
 		arg.ID,
 	)
-	var i ActivityLog
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.IssueID,
-		&i.ActorType,
-		&i.ActorID,
-		&i.Action,
-		&i.Details,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const getActivity = `-- name: GetActivity :one
-SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM activity_log
-WHERE id = $1
-`
-
-func (q *Queries) GetActivity(ctx context.Context, id pgtype.UUID) (ActivityLog, error) {
-	row := q.db.QueryRow(ctx, getActivity, id)
 	var i ActivityLog
 	err := row.Scan(
 		&i.ID,
@@ -191,6 +123,7 @@ const listActivitiesForIssue = `-- name: ListActivitiesForIssue :many
 SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM (
     SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM activity_log
     WHERE issue_id = $1
+      AND action NOT IN ('task_completed', 'task_failed')
     ORDER BY created_at DESC, id DESC
     LIMIT $2
 ) AS recent
@@ -217,6 +150,9 @@ type ListActivitiesForIssueParams struct {
 // indication anything was missing. Activity is machine-paced (description
 // autosave, every agent run, status/assignee changes), so this was reachable in
 // normal use, not only on pathological issues (MUL-5492).
+// Legacy task_completed / task_failed rows are excluded at read time so
+// historical rows no longer consume the 2000-row cap or render redundant
+// empty-detail lines alongside first-class run blocks (MUL-11181).
 func (q *Queries) ListActivitiesForIssue(ctx context.Context, arg ListActivitiesForIssueParams) ([]ActivityLog, error) {
 	rows, err := q.db.Query(ctx, listActivitiesForIssue, arg.IssueID, arg.Limit)
 	if err != nil {

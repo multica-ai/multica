@@ -9,6 +9,7 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { Issue, QuickAction, UpdateIssueRequest } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 import { useStatusLabel } from "../utils/status-label";
 import { AssigneePicker } from "./pickers/assignee-picker";
@@ -64,7 +65,12 @@ export function IssueBarActions({
         isDuplicate={isDuplicate}
         align="start"
         side={side}
-        tooltip={t(($) => $.detail.prop_status)}
+        tooltip={
+          <>
+            {t(($) => $.detail.prop_status)}
+            <ActionShortcutKeycaps action="setIssueStatus" />
+          </>
+        }
         triggerRender={chip}
         trigger={
           <>
@@ -85,7 +91,12 @@ export function IssueBarActions({
         onUpdate={onUpdate}
         align="start"
         side={side}
-        tooltip={t(($) => $.detail.prop_assignee)}
+        tooltip={
+          <>
+            {t(($) => $.detail.prop_assignee)}
+            <ActionShortcutKeycaps action="assignIssue" />
+          </>
+        }
         triggerRender={chip}
         trigger={
           assigned ? (
@@ -109,9 +120,9 @@ export function IssueBarActions({
 }
 
 /**
- * The issue's actions in the Inbox's floating group, the ones that resolve most
- * notifications. Each of them archives the notification, so each is recorded
- * for the settled bar to name.
+ * The issue's actions in the Inbox page header, the ones that resolve most
+ * notifications. Each of them can auto-archive the notification, so each is
+ * recorded for the settled header tooltip to name.
  */
 export function InboxIssueActions({ issue, onUpdate, ...props }: IssueBarActionsProps) {
   const update = (updates: Partial<UpdateIssueRequest>) => {
@@ -129,8 +140,8 @@ export function InboxIssueActions({ issue, onUpdate, ...props }: IssueBarActions
       {...props}
       issue={issue}
       onUpdate={update}
-      container="inbox-bar"
-      side="top"
+      container="issue-header"
+      side="bottom"
       onQuickActionRun={(action, ran) => {
         noteInboxBarAction(issue.id, { type: "quick_action", name: action.name });
         void ran.then((posted) => posted || takeInboxBarAction(issue.id));

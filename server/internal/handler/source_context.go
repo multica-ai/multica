@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -946,7 +947,11 @@ func (h *Handler) writeSourceContextError(w http.ResponseWriter, err error, limi
 	code := "source_context_capture_failed"
 	message := "failed to capture source context"
 	var propertyErr *service.IssuePropertyValidationError
+	var tooLong *fieldlimit.TooLongError
 	switch {
+	case errors.As(err, &tooLong):
+		writeFieldTooLong(w, tooLong)
+		return
 	case errors.Is(err, service.ErrSourceContextChanged):
 		status, code = http.StatusConflict, "source_context_changed"
 		message = err.Error()

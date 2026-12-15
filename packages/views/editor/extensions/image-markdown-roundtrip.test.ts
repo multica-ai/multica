@@ -87,7 +87,7 @@ describe("ImageExtension markdown round-trip", () => {
     expect(findParagraphTexts(reparsed)).toEqual(["after"]);
   });
 
-  it("keeps the src of an HTML <img> through preprocessing and save", () => {
+  it("keeps the src and width of an HTML <img> through preprocessing and save", () => {
     const editor = makeEditor();
     const input = `Text\n\n<img src="${IMAGE_URL}" width="400" />\n\nEnd`;
     editor.commands.setContent(preprocessMarkdown(input, { cdnDomain: "" }), {
@@ -95,9 +95,25 @@ describe("ImageExtension markdown round-trip", () => {
     });
 
     const image = editor.getJSON().content?.find((n) => n.type === "image");
-    expect(image?.attrs).toMatchObject({ src: IMAGE_URL, width: 400 });
+    expect(image?.attrs).toMatchObject({ src: IMAGE_URL, width: 400, displayWidth: 400 });
     expect(editor.getMarkdown().trimEnd()).toBe(
-      `Text\n\n![](${IMAGE_URL})\n\nEnd`,
+      `Text\n\n<img src="${IMAGE_URL}" alt="" width="400" />\n\nEnd`,
     );
+  });
+
+  it("round-trips resized image with caption and keeps unresized image in plain Markdown", () => {
+    const resizedWithCaption = `<img src="${IMAGE_URL}" alt="screen" title="Frame timing" width="480" />`;
+    expect(roundTripMany(resizedWithCaption, 3)).toEqual([
+      resizedWithCaption,
+      resizedWithCaption,
+      resizedWithCaption,
+    ]);
+
+    const plainWithCaption = `![screen](${IMAGE_URL} "Frame timing")`;
+    expect(roundTripMany(plainWithCaption, 3)).toEqual([
+      plainWithCaption,
+      plainWithCaption,
+      plainWithCaption,
+    ]);
   });
 });

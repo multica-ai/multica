@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -174,7 +175,7 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 	if !params.ParentID.Valid {
 		root = comment
 	}
-	h.publish(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, map[string]any{
+	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(comment.ID),
 	})
 	service.NotifyDocComment(r.Context(), h.Queries, h.Bus, doc, root, comment, actorType, actorID)
@@ -228,7 +229,7 @@ func (h *Handler) setDocCommentResolution(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to update comment")
 		return
 	}
-	h.publish(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, map[string]any{
+	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(updated.ID),
 	})
 	writeJSON(w, http.StatusOK, docCommentToResponse(updated))
@@ -268,7 +269,14 @@ func (h *Handler) DeleteDocComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete comment")
 		return
 	}
-	h.publish(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, map[string]any{
+	// Runs answering a deleted discussion have nothing left to answer. A run
+	// triggered by a deleted reply still has the discussion to read.
+	if !comment.ParentID.Valid {
+		if err := h.TaskService.CancelTasksForDocThread(r.Context(), doc.ID, comment.ID); err != nil {
+			slog.Warn("delete doc discussion: cancel runs failed", "doc_id", uuidToString(doc.ID), "thread_id", uuidToString(comment.ID), "error", err)
+		}
+	}
+	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(comment.ID),
 	})
 	w.WriteHeader(http.StatusNoContent)

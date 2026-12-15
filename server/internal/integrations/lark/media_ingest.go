@@ -244,7 +244,7 @@ func mediaResourcesFromMessage(lm InboundMessage) []larkMediaResource {
 		if media.MessageID == "" || media.ResourceKey == "" || media.Placeholder == "" || media.Occurrences < 1 {
 			continue
 		}
-		if (media.Type == channel.MsgTypeImage && media.FetchType != "image") ||
+		if (media.Type == channel.MsgTypeImage && media.FetchType != "image" && media.FetchType != larkFetchTypeBotImage) ||
 			((media.Type == channel.MsgTypeFile || media.Type == channel.MsgTypeAudio || media.Type == channel.MsgTypeVideo) && media.FetchType != "file") {
 			continue
 		}

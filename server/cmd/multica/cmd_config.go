@@ -51,6 +51,7 @@ var configSetSupportedKeys = []string{
 	"disable_auto_update",
 	"auto_update_check_interval",
 	"disable_auto_reload",
+	"disable_tls_mlkem",
 }
 
 var configSetCmd = &cobra.Command{
@@ -62,7 +63,7 @@ var configSetCmd = &cobra.Command{
 		"daemon_log_max_size_mb, daemon_log_max_backups, daemon_log_max_age_days, " +
 		"heartbeat_interval, agent_timeout, agent_idle_watchdog, agent_tool_watchdog, " +
 		"codex_semantic_inactivity_timeout, codex_handshake_timeout, " +
-		"disable_auto_update, auto_update_check_interval, disable_auto_reload, log_level.\n\n" +
+		"disable_auto_update, auto_update_check_interval, disable_auto_reload, disable_tls_mlkem, log_level.\n\n" +
 		"The daemon keys (device_name, runtime_name, workspaces_root, max_concurrent_tasks, " +
 		"poll_interval, ws_claim_poll_interval, heartbeat_interval, agent_timeout, agent_idle_watchdog, agent_tool_watchdog, " +
 		"codex_semantic_inactivity_timeout, codex_handshake_timeout, " +
@@ -81,6 +82,9 @@ var configSetCmd = &cobra.Command{
 		"'false' clears the override so env/default decides). Pass an empty " +
 		"string to clear a persisted " +
 		"value (e.g. `config set poll_interval \"\"`). " +
+		"disable_tls_mlkem 'true' leaves the post-quantum key share out of TLS handshakes " +
+		"for every command and the daemon, including one started at login, for networks " +
+		"that drop large TLS handshakes; a GODEBUG that sets tlsmlkem overrides it. " +
 		"log_level controls daemon logs (debug, info, warn, error). LOG_LEVEL overrides it.",
 	Args: exactArgs(2),
 	RunE: runConfigSet,
@@ -128,6 +132,7 @@ func runConfigShow(cmd *cobra.Command, _ []string) error {
 	fmt.Fprintf(os.Stdout, "%-34s %t\n", "disable_auto_update:", cfg.DisableAutoUpdate)
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "auto_update_check_interval:", valueOrDefault(cfg.AutoUpdateCheckInterval, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %t\n", "disable_auto_reload:", cfg.DisableAutoReload)
+	fmt.Fprintf(os.Stdout, "%-34s %t\n", "disable_tls_mlkem:", cfg.DisableTLSMLKEM)
 	return nil
 }
 
@@ -292,6 +297,10 @@ func applyConfigSet(cfg *cli.CLIConfig, key, value string) error {
 		}
 	case "disable_auto_reload":
 		if err := assignBool(&cfg.DisableAutoReload, key, value); err != nil {
+			return err
+		}
+	case "disable_tls_mlkem":
+		if err := assignBool(&cfg.DisableTLSMLKEM, key, value); err != nil {
 			return err
 		}
 	default:

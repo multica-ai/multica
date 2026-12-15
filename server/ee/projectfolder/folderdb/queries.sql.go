@@ -11,32 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const clearProjectFolder = `-- name: ClearProjectFolder :exec
-
-UPDATE project SET folder_id = NULL
-WHERE workspace_id = $1 AND folder_id = $2
-`
-
-type ClearProjectFolderParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	FolderID    pgtype.UUID `json:"folder_id"`
-}
-
-// Filing a project is not an edit of the project, so neither query touches
-// updated_at (and with it the project's last activity).
-func (q *Queries) ClearProjectFolder(ctx context.Context, arg ClearProjectFolderParams) error {
-	_, err := q.db.Exec(ctx, clearProjectFolder, arg.WorkspaceID, arg.FolderID)
-	return err
-}
-
 const createProjectFolder = `-- name: CreateProjectFolder :one
-INSERT INTO project_folder (workspace_id, name, creator_type, creator_id)
-VALUES ($1, $2, $3, $4)
-RETURNING id, workspace_id, name, creator_type, creator_id, created_at, updated_at
+INSERT INTO project_folder (workspace_id, parent_id, name, creator_type, creator_id)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, workspace_id, name, creator_type, creator_id, created_at, updated_at, parent_id
 `
 
 type CreateProjectFolderParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ParentID    pgtype.UUID `json:"parent_id"`
 	Name        string      `json:"name"`
 	CreatorType pgtype.Text `json:"creator_type"`
 	CreatorID   pgtype.UUID `json:"creator_id"`
@@ -45,6 +28,7 @@ type CreateProjectFolderParams struct {
 func (q *Queries) CreateProjectFolder(ctx context.Context, arg CreateProjectFolderParams) (ProjectFolder, error) {
 	row := q.db.QueryRow(ctx, createProjectFolder,
 		arg.WorkspaceID,
+		arg.ParentID,
 		arg.Name,
 		arg.CreatorType,
 		arg.CreatorID,
@@ -58,6 +42,7 @@ func (q *Queries) CreateProjectFolder(ctx context.Context, arg CreateProjectFold
 		&i.CreatorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ParentID,
 	)
 	return i, err
 }
@@ -65,7 +50,7 @@ func (q *Queries) CreateProjectFolder(ctx context.Context, arg CreateProjectFold
 const deleteProjectFolder = `-- name: DeleteProjectFolder :one
 DELETE FROM project_folder
 WHERE id = $1 AND workspace_id = $2
-RETURNING id
+RETURNING parent_id
 `
 
 type DeleteProjectFolderParams struct {
@@ -73,11 +58,12 @@ type DeleteProjectFolderParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
+// Returns the folder's parent, where its contents move.
 func (q *Queries) DeleteProjectFolder(ctx context.Context, arg DeleteProjectFolderParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, deleteProjectFolder, arg.ID, arg.WorkspaceID)
-	var id pgtype.UUID
-	err := row.Scan(&id)
-	return id, err
+	var parent_id pgtype.UUID
+	err := row.Scan(&parent_id)
+	return parent_id, err
 }
 
 const fileProject = `-- name: FileProject :execrows
@@ -102,6 +88,32 @@ func (q *Queries) FileProject(ctx context.Context, arg FileProjectParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getProjectFolder = `-- name: GetProjectFolder :one
+SELECT id, workspace_id, name, creator_type, creator_id, created_at, updated_at, parent_id FROM project_folder
+WHERE id = $1 AND workspace_id = $2
+`
+
+type GetProjectFolderParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) GetProjectFolder(ctx context.Context, arg GetProjectFolderParams) (ProjectFolder, error) {
+	row := q.db.QueryRow(ctx, getProjectFolder, arg.ID, arg.WorkspaceID)
+	var i ProjectFolder
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ParentID,
+	)
+	return i, err
 }
 
 const listFiledProjects = `-- name: ListFiledProjects :many
@@ -135,7 +147,7 @@ func (q *Queries) ListFiledProjects(ctx context.Context, workspaceID pgtype.UUID
 }
 
 const listProjectFolders = `-- name: ListProjectFolders :many
-SELECT id, workspace_id, name, creator_type, creator_id, created_at, updated_at FROM project_folder
+SELECT id, workspace_id, name, creator_type, creator_id, created_at, updated_at, parent_id FROM project_folder
 WHERE workspace_id = $1
 ORDER BY LOWER(name), created_at
 `
@@ -157,6 +169,7 @@ func (q *Queries) ListProjectFolders(ctx context.Context, workspaceID pgtype.UUI
 			&i.CreatorID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ParentID,
 		); err != nil {
 			return nil, err
 		}
@@ -168,12 +181,73 @@ func (q *Queries) ListProjectFolders(ctx context.Context, workspaceID pgtype.UUI
 	return items, nil
 }
 
+const lockProjectFolderTree = `-- name: LockProjectFolderTree :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':project_folder_tree', 0))
+`
+
+// Serializes creating, moving and deleting folders within one workspace, so
+// a parent cannot vanish under a new child and two moves cannot together make
+// a cycle the check of each one misses.
+func (q *Queries) LockProjectFolderTree(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockProjectFolderTree, workspaceID)
+	return err
+}
+
+const moveProjectFolder = `-- name: MoveProjectFolder :one
+UPDATE project_folder SET
+    parent_id = $1,
+    updated_at = now()
+WHERE id = $2 AND workspace_id = $3
+RETURNING id, workspace_id, name, creator_type, creator_id, created_at, updated_at, parent_id
+`
+
+type MoveProjectFolderParams struct {
+	ParentID    pgtype.UUID `json:"parent_id"`
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) MoveProjectFolder(ctx context.Context, arg MoveProjectFolderParams) (ProjectFolder, error) {
+	row := q.db.QueryRow(ctx, moveProjectFolder, arg.ParentID, arg.ID, arg.WorkspaceID)
+	var i ProjectFolder
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ParentID,
+	)
+	return i, err
+}
+
+const refileFolderProjects = `-- name: RefileFolderProjects :exec
+
+UPDATE project SET folder_id = $1
+WHERE workspace_id = $2 AND folder_id = $3
+`
+
+type RefileFolderProjectsParams struct {
+	ToFolderID   pgtype.UUID `json:"to_folder_id"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	FromFolderID pgtype.UUID `json:"from_folder_id"`
+}
+
+// Filing a project is not an edit of the project, so none of these queries
+// touches updated_at (and with it the project's last activity).
+func (q *Queries) RefileFolderProjects(ctx context.Context, arg RefileFolderProjectsParams) error {
+	_, err := q.db.Exec(ctx, refileFolderProjects, arg.ToFolderID, arg.WorkspaceID, arg.FromFolderID)
+	return err
+}
+
 const renameProjectFolder = `-- name: RenameProjectFolder :one
 UPDATE project_folder SET
     name = $3,
     updated_at = now()
 WHERE id = $1 AND workspace_id = $2
-RETURNING id, workspace_id, name, creator_type, creator_id, created_at, updated_at
+RETURNING id, workspace_id, name, creator_type, creator_id, created_at, updated_at, parent_id
 `
 
 type RenameProjectFolderParams struct {
@@ -193,8 +267,27 @@ func (q *Queries) RenameProjectFolder(ctx context.Context, arg RenameProjectFold
 		&i.CreatorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ParentID,
 	)
 	return i, err
+}
+
+const reparentProjectFolders = `-- name: ReparentProjectFolders :exec
+UPDATE project_folder SET
+    parent_id = $1,
+    updated_at = now()
+WHERE workspace_id = $2 AND parent_id = $3
+`
+
+type ReparentProjectFoldersParams struct {
+	ToParentID   pgtype.UUID `json:"to_parent_id"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	FromParentID pgtype.UUID `json:"from_parent_id"`
+}
+
+func (q *Queries) ReparentProjectFolders(ctx context.Context, arg ReparentProjectFoldersParams) error {
+	_, err := q.db.Exec(ctx, reparentProjectFolders, arg.ToParentID, arg.WorkspaceID, arg.FromParentID)
+	return err
 }
 
 const unfileProject = `-- name: UnfileProject :exec

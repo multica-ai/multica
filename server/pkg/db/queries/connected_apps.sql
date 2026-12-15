@@ -50,18 +50,6 @@ WHERE id = $1 AND workspace_id = $2;
 UPDATE user_composio_connection SET last_used_at = now()
 WHERE id = $1 AND user_id = $2;
 
--- name: SetComposioConnectionStatusByAccount :exec
--- Webhook path: Composio names only the connected account. Applies to either
--- kind of row; revoked rows stay revoked.
-WITH personal AS (
-    UPDATE user_composio_connection
-    SET status = sqlc.arg('status')::text, updated_at = now()
-    WHERE connected_account_id = sqlc.arg('connected_account_id')::text AND status <> 'revoked'
-)
-UPDATE workspace_composio_connection
-SET status = sqlc.arg('status')::text, updated_at = now()
-WHERE connected_account_id = sqlc.arg('connected_account_id')::text AND status <> 'revoked';
-
 -- name: ListUserComposioConnectionsAnyStatus :many
 -- A member's personal accounts in one workspace for the app list: active and
 -- expired.
@@ -376,6 +364,13 @@ WHERE workspace_id = $1 AND type = 'app_connect_requested' AND archived = false
   AND details->>'request_id' = sqlc.arg('request_id')::text
   AND recipient_id IS DISTINCT FROM sqlc.narg('keep_recipient_id')::uuid
 RETURNING recipient_type, recipient_id;
+
+-- name: ListAppRequestInboxHolders :many
+-- The members holding an open notification for any of the requests.
+SELECT DISTINCT recipient_id FROM inbox_item
+WHERE workspace_id = $1 AND type = 'app_connect_requested' AND NOT archived
+  AND recipient_type = 'member'
+  AND details->>'request_id' = ANY(sqlc.arg('request_ids')::text[]);
 
 -- name: ListTeamConnectNotifiedRecipients :many
 -- Of recipient_ids, the members who already hold an open notification for a
