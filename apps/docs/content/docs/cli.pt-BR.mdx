@@ -312,7 +312,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - As flags `--custom-env` existem apenas em `agent create`. Altere variáveis depois com `agent env set`, que substitui todo o conjunto; chaves cujo valor é `****` mantêm o valor existente. `agent env get` e `agent env set` imprimem valores mascarados como `****`; adicione `--show-values` para vê-los, por exemplo para copiar variáveis para outro agente.
 - `agent update --mcp-config null` limpa a configuração MCP.
 - `--custom-args` é um array JSON colocado ao final dos argumentos de inicialização. Escolha o modelo com `--model`; algumas ferramentas rejeitam `--model` dentro dos argumentos personalizados.
-- `--permission-mode` controla quem pode acionar o agente: `private` apenas para o proprietário, ou `public_to` com `--public-to-workspace` ou `--public-to-member <user-id>`. `--visibility private|workspace` é a forma antiga e mapeia para `--permission-mode`; quando ambos são informados, `--permission-mode` prevalece.
+- `--permission-mode` controla quem pode acionar o agente: `private` apenas para o proprietário, ou `public_to` com `--public-to-workspace` ou `--public-to-member <user-id>`. `--visibility private|workspace` é a forma antiga e mapeia para `--permission-mode`; quando ambos são informados, `--permission-mode` prevalece. No Multica Cloud, `--public-to-member` exige o plano Business; veja [Planos e faturamento](/billing#business-features).
 
 ### Histórico de execuções de agentes
 
@@ -541,7 +541,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `usage <issue-id>` | Ver uso agregado de tokens | |
 | | `rerun-task <run-id>` | Repetir uma execução específica com seu agente e contexto de disparo originais | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Cancelar uma execução em andamento ou na fila | `--issue` |
-| `project` | `get/create/update/delete` | Gerenciar projetos | `create`: `--title` (obrigatório), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repetível), `--visibility` (`workspace` ou `private`), `--member` (repetível, com `--visibility private`); `update`: `--visibility`, `--member` (adiciona os membros esteja o projeto se tornando privado ou já sendo privado) |
+| `project` | `get/create/update/delete` | Gerenciar projetos | `create`: `--title` (obrigatório), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repetível), `--visibility` (`workspace` ou `private`), `--member` (repetível, com `--visibility private`); `update`: `--visibility`, `--member` (adiciona os membros esteja o projeto se tornando privado ou já sendo privado). No Multica Cloud, tornar um projeto privado ou adicionar membros exige o plano Business |
 | | `list` | Listar e filtrar projetos | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Retornar o projeto, seu progresso, recursos, agentes em execução e atividade recente em uma única leitura | `--output` (`json` por padrão, ou `table`) |
 | | `progress <id>` | Exibir progresso do projeto, histórico semanal, previsão e detalhamento | `--history`, `--by` (`assignee` ou `label`), `--output` (`table` ou `json`) |
