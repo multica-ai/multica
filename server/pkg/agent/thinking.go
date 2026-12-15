@@ -260,14 +260,15 @@ func claudeThinkingLevels(values []string) []ThinkingLevel {
 // value, matching Codex's own TUI (`Extra high`, `Minimal`, …) so
 // users see the same labels across our picker and `codex /model`.
 var codexEffortLabel = map[string]string{
-	"none":    "None",
-	"minimal": "Minimal",
-	"low":     "Low",
-	"medium":  "Medium",
-	"high":    "High",
-	"xhigh":   "Extra high",
-	"max":     "Max",
-	"ultra":   "Ultra",
+	"none":       "None",
+	"minimal":    "Minimal",
+	"low":        "Low",
+	"medium":     "Medium",
+	"high":       "High",
+	"xhigh":      "Extra high",
+	"max":        "Max",
+	"ultra":      "Ultra",
+	"persistent": "Persistent",
 }
 
 const (

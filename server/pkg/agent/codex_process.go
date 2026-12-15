@@ -44,6 +44,7 @@ type codexTurnHooks struct {
 	onAgentMessage           func(text, phase string)
 	onFinalAnswer            func(text string)
 	onToolActivity           func(callID string, started bool)
+	sleep                    *codexSleep
 	onSemanticActivity       func(description string)
 	onReconnect              func(reason string)
 	onTurnDone               func(aborted bool)
@@ -66,6 +67,7 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 	c.onFinalAnswer = h.onFinalAnswer
 	c.onToolActivity = h.onToolActivity
 	c.legacyTurnID = ""
+	c.sleep = h.sleep
 	c.onSemanticActivity = h.onSemanticActivity
 	c.onReconnect = h.onReconnect
 	c.onTurnDone = h.onTurnDone
@@ -104,6 +106,7 @@ func (c *codexClient) detachTurnHooks() {
 	c.onFinalAnswer = nil
 	c.onToolActivity = nil
 	c.legacyTurnID = ""
+	c.sleep = nil
 	c.onSemanticActivity = nil
 	c.onReconnect = nil
 	c.onTurnDone = nil
