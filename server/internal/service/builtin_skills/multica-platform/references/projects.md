@@ -20,11 +20,7 @@ display metadata; it is context later injected into task briefs and
 Projects are durable context containers. Resources attached to a project can
 affect future agent tasks.
 
-```bash
-multica project list --output json
-multica project get <project-id> --output json
-multica project resource list <project-id> --output json
-```
+For inspection commands, see **CLI** below.
 
 Project progress counts issues: `scope` leaves out cancelled issues, `completed`
 is the done category, and `started` issues are tracked separately without adding
