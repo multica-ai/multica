@@ -293,6 +293,74 @@ func TestCheckoutIdentityEnabledWithSharedConfigLocked(t *testing.T) {
 	}
 }
 
+func assertUsableWorktree(t *testing.T, path string) {
+	t.Helper()
+	if out, err := runGitCombinedOutput("-C", path, "status", "--porcelain"); err != nil {
+		t.Fatalf("worktree %s is not usable: %s: %v", path, out, err)
+	}
+}
+
+// installTopLevelHook models lefthook/husky: Git runs post-checkout inside the
+// new worktree during `git worktree add`, and the hook needs a work tree.
+func installTopLevelHook(t *testing.T, bare string) {
+	t.Helper()
+	hook := filepath.Join(bare, "hooks", "post-checkout")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ngit rev-parse --show-toplevel >/dev/null\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertWorktreeKeysMigrated(t *testing.T, bare string) {
+	t.Helper()
+	if out, err := runGitCombinedOutput("config", "--file", filepath.Join(bare, "config"), "--get-regexp", `^core\.(bare|worktree)$`); err == nil {
+		t.Fatalf("common config still holds worktree keys: %s", out)
+	}
+	if got := gitIdentityCommand(t, "-C", bare, "rev-parse", "--is-bare-repository"); got != "true" {
+		t.Fatalf("cache stopped being bare: %s", got)
+	}
+}
+
+// GitHub #12831: extensions.worktreeConfig can be turned on by something other
+// than the daemon (sparse-checkout, a manual git config), and core.bare can be
+// written back to the common config later. Either way the common core.bare=true
+// applies to every linked worktree; every checkout must repair that first.
+func TestCheckoutRepairsCommonWorktreeKeys(t *testing.T) {
+	identityTestEnvironment(t)
+	t.Run("enabled by another writer", func(t *testing.T) {
+		f := newExistingCheckoutFixture(t, false)
+		bare := f.cache.Lookup("ws-1", f.source)
+		other := filepath.Join(t.TempDir(), "other")
+		gitIdentityCommand(t, "-C", bare, "worktree", "add", "-b", "other-task", other)
+		gitIdentityCommand(t, "-C", bare, "config", "extensions.worktreeConfig", "true")
+		if _, err := runGitCombinedOutput("-C", other, "status"); err == nil {
+			t.Fatal("precondition: expected the sibling worktree to be bare")
+		}
+		installTopLevelHook(t, bare)
+
+		result := f.checkout(t, firstTaskID, false)
+		assertUsableWorktree(t, result.Path)
+		assertUsableWorktree(t, other)
+		assertWorktreeKeysMigrated(t, bare)
+	})
+	t.Run("written back after migration", func(t *testing.T) {
+		f := newExistingCheckoutFixture(t, false)
+		bare := f.cache.Lookup("ws-1", f.source)
+		first := f.checkout(t, firstTaskID, false)
+		gitIdentityCommand(t, "config", "--file", filepath.Join(bare, "config"), "core.bare", "true")
+		if _, err := runGitCombinedOutput("-C", first.Path, "status"); err == nil {
+			t.Fatal("precondition: expected the worktree to be bare")
+		}
+
+		// Reusing the broken worktree must repair the cache before touching it.
+		again := f.checkout(t, secondTaskID, false)
+		assertUsableWorktree(t, again.Path)
+		assertWorktreeKeysMigrated(t, bare)
+	})
+}
+
 func TestEditGitConfigFilePreservesNextWriterLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config")
 	lockPath := path + ".lock"

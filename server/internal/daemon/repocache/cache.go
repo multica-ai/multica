@@ -1047,6 +1047,12 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	if !isBareRepo(barePath) {
 		return nil, fmt.Errorf("repo not found in cache: %s (workspace: %s)", params.RepoURL, params.WorkspaceID)
 	}
+	// Repair before any git command runs in a worktree of this cache: with
+	// core.bare in the common config, reset/status in a reused worktree and
+	// post-checkout hooks in a new one fail as "must be run in a work tree".
+	if err := repairWorktreeConfigContext(ctx, barePath); err != nil {
+		return nil, fmt.Errorf("repair worktree config: %w", err)
+	}
 
 	// Stamp before doing the work, not after: a task asking for a worktree is
 	// what "this cache is still wanted" means, whether or not the checkout
