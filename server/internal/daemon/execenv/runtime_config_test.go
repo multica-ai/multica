@@ -357,9 +357,10 @@ func TestCommentHintsCarryNoModality(t *testing.T) {
 	t.Parallel()
 	const issueID = "55555555-6666-7777-8888-999999999999"
 	hints := map[string]string{
-		"cold":    BuildColdCommentsHint(issueID, "trigger-1", "thread-root-1"),
-		"warm":    BuildNewCommentsHint(issueID, "trigger-1", "thread-root-1", "2026-05-28T11:00:00Z", 4),
-		"resumed": BuildResumedCommentsHint(issueID, "trigger-1", "thread-root-1"),
+		"cold":            BuildColdCommentsHint(issueID, "trigger-1", "thread-root-1"),
+		"warm":            BuildNewCommentsHint(issueID, "trigger-1", "thread-root-1", "2026-05-28T11:00:00Z", 4),
+		"resumed":         BuildResumedCommentsHint(issueID, "trigger-1", "thread-root-1"),
+		"resumed-unknown": BuildResumedUnknownDeltaCommentsHint(issueID, "trigger-1", "thread-root-1"),
 	}
 	for name, hint := range hints {
 		if hint == "" {
@@ -389,8 +390,29 @@ func TestCommentHintsCarryNoModality(t *testing.T) {
 	if strings.Contains(hints["warm"], "--roots-only --summary") {
 		t.Errorf("warm hint must not also hand over the scan the delta read answers:\n%s", hints["warm"])
 	}
-	if !strings.Contains(hints["resumed"], "issue-wide delta is empty") {
-		t.Errorf("resumed hint must report the empty delta as the scan's answer:\n%s", hints["resumed"])
+	for _, want := range []string{
+		"Server check complete.",
+		"No other new comments on this issue since your last run",
+		"which answers the scan workflow step 2 requires",
+	} {
+		if !strings.Contains(hints["resumed"], want) {
+			t.Errorf("resumed hint must report the server-checked empty delta as the scan's answer (missing %q):\n%s", want, hints["resumed"])
+		}
+	}
+	if strings.Contains(hints["resumed"], "--roots-only --summary") {
+		t.Errorf("resumed hint must not also hand over the scan the empty delta answers:\n%s", hints["resumed"])
+	}
+	if !strings.Contains(hints["resumed-unknown"], "--roots-only --summary") {
+		t.Errorf("resumed-unknown hint must hand over the scan step 2 requires:\n%s", hints["resumed-unknown"])
+	}
+	for _, banned := range []string{
+		"Server check complete.",
+		"No other new comments on this issue since your last run",
+		"which answers the scan workflow step 2 requires",
+	} {
+		if strings.Contains(hints["resumed-unknown"], banned) {
+			t.Errorf("resumed-unknown hint must not waive the scan (%q):\n%s", banned, hints["resumed-unknown"])
+		}
 	}
 }
 
@@ -419,9 +441,10 @@ func TestResumedCommentsHintSkipsDefaultThreadRead(t *testing.T) {
 
 	for _, want := range []string{
 		"triggering comment is already included above",
+		"Server check complete.",
 		"No other new comments on this issue since your last run",
-		"issue-wide delta is empty",
-		"if resumed memory is not enough",
+		"which answers the scan workflow step 2 requires",
+		"For the triggering thread, if resumed memory is not enough",
 		"multica issue comment list " + issueID + " --thread thread-root-1 --tail 30 --compact --output json",
 	} {
 		if !strings.Contains(hint, want) {

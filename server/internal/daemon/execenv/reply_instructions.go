@@ -72,10 +72,10 @@ func BuildResumedCommentsHint(issueID, triggerCommentID, triggerThreadID string)
 	// command below already carries the thread anchor, and the trigger comment
 	// id reaches the agent as the reply cookbook's `--parent` value.
 	return fmt.Sprintf(
-		"You're resuming the prior session, and the triggering comment is already included above. "+
-			"No other new comments on this issue since your last run — this turn's issue-wide delta is empty, "+
+		"You're resuming the prior session. The triggering comment is already included above. "+
+			"Server check complete. No other new comments on this issue since your last run, "+
 			"which answers the scan workflow step 2 requires. "+
-			"Triggering thread in full, if resumed memory is not enough for the reply: "+
+			"For the triggering thread, if resumed memory is not enough, run "+
 			"`multica issue comment list %s --thread %s --tail 30 --compact --output json`.\n\n",
 		issueID, threadID,
 	)
