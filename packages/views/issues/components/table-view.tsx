@@ -128,6 +128,7 @@ import {
 import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
+import { RelativeTime } from "../../common/relative-time";
 import { LabelChip } from "../../labels/label-chip";
 import { resolveClickIntent, useIntentNavigate } from "../../navigation";
 import { useRestoredScrollOffset, useRestoredScrollRef } from "../../platform";
@@ -559,7 +560,7 @@ export function TableColumnPicker({
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Escape") event.stopPropagation();
+              if (isImeComposing(event) || event.key !== "Escape") event.stopPropagation();
             }}
             placeholder={t(($) => $.table.columns.search_placeholder)}
             className="h-7"
@@ -1156,7 +1157,7 @@ function IssueTableBodyCell({
   table,
 }: CellContext<IssueTableDisplayRow, unknown>) {
   const meta = getTableViewMeta(table);
-  const { t, i18n } = useT("issues");
+  const { t } = useT("issues");
   // Computed (and the unmount responder registered) before the early return so
   // the hook order is stable across issue/group rows.
   const cellKey =
@@ -1306,13 +1307,10 @@ function IssueTableBodyCell({
     case "created_at":
     case "updated_at":
       return (
-        <span className="text-caption text-muted-foreground">
-          {new Intl.DateTimeFormat(i18n.language, {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-          }).format(new Date(issue[key]))}
-        </span>
+        <RelativeTime
+          value={issue[key]}
+          className="truncate text-caption text-muted-foreground"
+        />
       );
     case "child_progress": {
       const progress = meta.childProgressMap.get(issue.id);

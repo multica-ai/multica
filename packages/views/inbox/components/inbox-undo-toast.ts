@@ -4,7 +4,7 @@ import { isInboxShortcut } from "./inbox-shortcut";
 /** Long enough to read the toast and reach for its undo. */
 export const INBOX_UNDO_TOAST_DURATION = 10_000;
 
-let pending: { id: string | number; undo: () => void } | null = null;
+let pending: { id: string | number; undo: () => void; scope?: string } | null = null;
 
 const clear = (id: string | number) => {
   if (pending?.id !== id) return;
@@ -27,7 +27,7 @@ function onKeyDown(event: KeyboardEvent) {
  */
 export function toastInboxUndo(
   message: string,
-  { label, undo, description }: { label: string; undo: () => void; description?: string },
+  { label, undo, description, scope }: { label: string; undo: () => void; description?: string; scope?: string },
 ) {
   if (pending) clear(pending.id);
   const id = toast.success(message, {
@@ -43,7 +43,7 @@ export function toastInboxUndo(
     onDismiss: () => clear(id),
     onAutoClose: () => clear(id),
   });
-  pending = { id, undo };
+  pending = { id, undo, scope };
   document.addEventListener("keydown", onKeyDown);
 }
 
@@ -59,4 +59,18 @@ export function takeInboxUndo(): (() => void) | null {
   clear(id);
   toast.dismiss(id);
   return undo;
+}
+
+/**
+ * Dismiss any showing undo toast without running its undo callback. When
+ * `scope` is provided, only dismiss if the showing toast matches that scope
+ * (e.g. a snooze undo for the same workspace and issue), leaving unrelated
+ * undo toasts (such as archiving another issue) intact.
+ */
+export function dismissInboxUndo(scope?: string) {
+  if (!pending) return;
+  if (scope !== undefined && pending.scope !== scope) return;
+  const { id } = pending;
+  clear(id);
+  toast.dismiss(id);
 }

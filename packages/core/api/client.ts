@@ -377,6 +377,7 @@ import {
   AgentBuilderRuntimeSwitchSchema,
   AgentBuilderSessionSchema,
   AgentBuilderSessionListSchema,
+  AgentAvatarSuggestionSchema,
   EMPTY_AGENT_BUILDER_SESSION_LIST,
   agentBuilderRuntimeSwitchFallback,
   DashboardAgentRunTimeListSchema,
@@ -419,6 +420,9 @@ import {
   type RefreshSessionResponse,
   RefreshSessionResponseSchema,
   EMPTY_REFRESH_SESSION_RESPONSE,
+  type CliLoginCodeResponse,
+  CliLoginCodeResponseSchema,
+  EMPTY_CLI_LOGIN_CODE_RESPONSE,
   IssueTableFacetsResponseSchema,
   IssueTableGroupsResponseSchema,
   IssueTableRowsResponseSchema,
@@ -572,6 +576,9 @@ import {
   InboxDeleteSchema,
   InboxItemListSchema,
   SnoozedInboxListSchema,
+  SnoozeInboxIssueSchema,
+  UnsnoozeInboxItemSchema,
+  UnsnoozeInboxIssueSchema,
   ArchivedInboxPageSchema,
   ArchivedInboxFacetsSchema,
   EMPTY_INBOX_ITEMS,
@@ -1555,6 +1562,23 @@ export class ApiClient {
   }
 
   /**
+   * Mint the one-time code `multica login --remote` asks the user to paste,
+   * bound to the CLI's PKCE S256 challenge.
+   */
+  async createCliLoginCode(codeChallenge: string): Promise<CliLoginCodeResponse> {
+    const raw = await this.fetch<unknown>("/api/cli-login-code", {
+      method: "POST",
+      body: JSON.stringify({ code_challenge: codeChallenge }),
+    });
+    return parseWithFallback<CliLoginCodeResponse>(
+      raw,
+      CliLoginCodeResponseSchema,
+      EMPTY_CLI_LOGIN_CODE_RESPONSE,
+      { endpoint: "POST /api/cli-login-code" },
+    );
+  }
+
+  /**
    * Ask the server to extend this session if it has entered its renewal
    * window. The server owns that decision — no client reads `exp` or
    * compares it against a local clock, which is what keeps clock skew out of
@@ -2507,6 +2531,23 @@ export class ApiClient {
     return this.fetch(`/api/agents/${id}`);
   }
 
+  async suggestAgentAvatar(): Promise<string | null> {
+    const path = "/api/agent-avatars/suggestion";
+    try {
+      const raw = await this.fetch<unknown>(path);
+      return parseWithFallback<{ avatar_url: string } | null>(
+        raw,
+        AgentAvatarSuggestionSchema,
+        null,
+        { endpoint: path },
+      )?.avatar_url ?? null;
+    } catch (err) {
+      // Older servers still assign their own default on create.
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
   async createAgent(data: CreateAgentRequest): Promise<Agent> {
     assertAgentConversationStartersWriteSupported(data);
     return this.fetch("/api/agents", {
@@ -2963,6 +3004,9 @@ export class ApiClient {
           ...(data.additionalSeats
             ? { additional_seats: data.additionalSeats }
             : {}),
+          ...(data.triggerSource
+            ? { trigger_source: data.triggerSource }
+            : {}),
         }),
         extraHeaders: {
           "Content-Type": "application/json",
@@ -3137,6 +3181,9 @@ export class ApiClient {
           expected_unit_amount: data.expectedUnitAmount,
           currency: data.currency,
           idempotency_key: data.idempotencyKey,
+          ...(data.triggerSource
+            ? { trigger_source: data.triggerSource }
+            : {}),
         }),
         extraHeaders: {
           "Content-Type": "application/json",
@@ -3470,6 +3517,16 @@ export class ApiClient {
       body: JSON.stringify({ target_version: targetVersion, queue_when_busy: true }),
     });
     return parseRuntimeUpdate(raw, "POST /api/runtimes/:id/update");
+  }
+
+  async ensureRuntimeCLITool(
+    runtimeId: string,
+    tool: string = "lark-cli",
+  ): Promise<{ status: string }> {
+    return this.fetch<{ status: string }>(
+      `/api/runtimes/${encodeURIComponent(runtimeId)}/cli-tools/${encodeURIComponent(tool)}/ensure`,
+      { method: "POST" },
+    );
   }
 
   async getUpdateResult(
@@ -3841,10 +3898,63 @@ export class ApiClient {
     return this.fetch(`/api/inbox/${id}/snooze`, { method: "POST", body: JSON.stringify({ until }) });
   }
 
-  // End the snooze on the item's issue. `read` restores it as read: undoing a
-  // snooze puts back the state it had.
-  async unsnoozeInbox(id: string, options: { read?: boolean } = {}): Promise<{ issue_id: string }> {
-    return this.fetch(`/api/inbox/${id}/unsnooze`, { method: "POST", body: JSON.stringify({ read: options.read ?? false }) });
+  // End the snooze on the item's issue. `read` restores it as read; `discard`
+  // removes a standalone snooze reminder without moving it into the inbox.
+  async unsnoozeInbox(
+    id: string,
+    options: { read?: boolean; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count?: number; discarded?: number }> {
+    const body: { read: boolean; discard?: boolean } = { read: options.read ?? false };
+    if (options.discard) body.discard = true;
+    const raw = await this.fetch<unknown>(`/api/inbox/${id}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback(
+      raw,
+      UnsnoozeInboxItemSchema,
+      { issue_id: "", count: 0, discarded: 0 },
+      { endpoint: "POST /api/inbox/{id}/unsnooze" },
+    );
+  }
+
+  // Snooze any visible issue until `until` (an ISO time), even when the caller
+  // has no active inbox notification on it (MUL-11141).
+  async snoozeInboxIssue(
+    issueId: string,
+    until: string,
+  ): Promise<{ issue_id: string; item_id: string; snoozed_until: string; count: number; created: boolean }> {
+    const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/snooze`, {
+      method: "POST",
+      body: JSON.stringify({ until }),
+    });
+    return parseWithFallback(
+      raw,
+      SnoozeInboxIssueSchema,
+      { issue_id: issueId, item_id: "", snoozed_until: until, count: 0, created: false },
+      { endpoint: "POST /api/inbox/issues/{issueId}/snooze" },
+    );
+  }
+
+  // End or discard the caller's snooze on an issue by issue ID (MUL-11141).
+  async unsnoozeInboxIssue(
+    issueId: string,
+    options: { read?: boolean; readItemId?: string; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count: number; discarded: number }> {
+    const body: { read?: boolean; read_item_id?: string; discard?: boolean } = {};
+    if (options.read) body.read = true;
+    if (options.readItemId) body.read_item_id = options.readItemId;
+    if (options.discard) body.discard = true;
+    const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback(
+      raw,
+      UnsnoozeInboxIssueSchema,
+      { issue_id: issueId, count: 0, discarded: 0 },
+      { endpoint: "POST /api/inbox/issues/{issueId}/unsnooze" },
+    );
   }
 
   // Cross-workspace unread summary: one entry per workspace the user belongs
@@ -5459,7 +5569,12 @@ export class ApiClient {
    */
   async previewWorkflowBrief(
     workflowId: string,
-    data: SetWorkflowHandoffRequest & { status_key: string; project_id?: string },
+    data: SetWorkflowHandoffRequest & {
+      status_key: string;
+      project_id?: string;
+      /** The editor's unsaved steps, so the preview's map matches the draft. */
+      steps?: (SetWorkflowHandoffRequest & { status_key: string })[];
+    },
   ): Promise<string> {
     const raw = await this.fetch<unknown>(`/api/issue-workflows/${workflowId}/brief`, {
       method: "POST",

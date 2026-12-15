@@ -1,10 +1,39 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
+import { summarizeProcessGroup } from "../utils/process-timeline";
 import { issueTimelineIndex } from "./issue-timeline-index";
 
 function comment(id: string, parent_id?: string): TimelineEntry {
   return { id, type: "comment", actor_type: "member", actor_id: "user", created_at: "2026-09-07T00:00:00Z", parent_id };
+}
+
+function activity(
+  id: string,
+  action: string,
+  created_at: string,
+  details: Record<string, unknown> = {},
+  actor_id = "agent-1",
+): TimelineEntry {
+  return { id, type: "activity", actor_type: "agent", actor_id, action, details, created_at };
+}
+
+function completedTask(id: string, completed_at: string, overrides: Partial<AgentTask> = {}): AgentTask {
+  return {
+    id,
+    agent_id: "agent-1",
+    runtime_id: "runtime",
+    issue_id: "issue",
+    status: "completed",
+    priority: 0,
+    created_at: completed_at,
+    started_at: completed_at,
+    dispatched_at: completed_at,
+    completed_at,
+    result: null,
+    error: null,
+    ...overrides,
+  };
 }
 
 describe("issueTimelineIndex", () => {
@@ -39,5 +68,121 @@ describe("issueTimelineIndex", () => {
     expect(issueTimelineIndex(timeline, updating, member).commentRuns.get("a")).toHaveLength(1);
     expect(issueTimelineIndex(timeline, [], member).commentRuns.size).toBe(0);
     expect(issueTimelineIndex(timeline, undefined, member).commentRuns.size).toBe(0);
+  });
+
+  it("drops legacy task_completed and task_failed activities so consecutive quiet runs fold cleanly", () => {
+    const timeline = [
+      activity("act-1", "task_completed", "2026-09-07T00:01:00Z"),
+      activity("act-2", "task_failed", "2026-09-07T00:02:00Z"),
+      activity("act-3", "task_completed", "2026-09-07T00:03:00Z"),
+    ];
+    const tasks = [
+      completedTask("quiet-1", "2026-09-07T00:01:00Z"),
+      completedTask("quiet-2", "2026-09-07T00:03:00Z"),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    expect(index.timelineView.groups).toHaveLength(1);
+    const group = index.timelineView.groups[0]!;
+    expect(group.type).toBe("activities");
+    if (group.type === "activities") {
+      expect(group.events.map((e) => (e.kind === "quiet-run" ? e.run.task.id : e.entry.id))).toEqual([
+        "quiet-1",
+        "quiet-2",
+      ]);
+      expect(summarizeProcessGroup(group.events).allQuietRuns).toBe(true);
+    }
+  });
+
+  it("deduplicates quiet runs covered by wakeup_checkin so consecutive check-ins for the same rule coalesce", () => {
+    const timeline = [
+      activity("chk-1", "wakeup_checkin", "2026-09-07T00:01:00Z", {
+        task_id: "t1",
+        note: "CI running",
+        wakeup: { id: "rule-ci" },
+      }),
+      activity("chk-2", "wakeup_checkin", "2026-09-07T00:16:00Z", {
+        task_id: "t2",
+        note: "Still running",
+        wakeup: { id: "rule-ci" },
+      }),
+    ];
+    const tasks = [
+      completedTask("t1", "2026-09-07T00:01:05Z"),
+      completedTask("t2", "2026-09-07T00:16:05Z"),
+      // Unrelated quiet run without a check-in still appears.
+      completedTask("t3", "2026-09-07T00:30:00Z"),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    expect(index.timelineView.groups).toHaveLength(1);
+    const group = index.timelineView.groups[0]!;
+    expect(group.type).toBe("activities");
+    if (group.type === "activities") {
+      expect(group.events).toHaveLength(2);
+      expect(group.events[0]!.kind).toBe("activity");
+      if (group.events[0]!.kind === "activity") {
+        expect(group.events[0]!.entry.id).toBe("chk-2");
+        expect(group.events[0]!.entry.coalesced_count).toBe(2);
+      }
+      expect(group.events[1]!.kind).toBe("quiet-run");
+      if (group.events[1]!.kind === "quiet-run") {
+        expect(group.events[1]!.run.task.id).toBe("t3");
+      }
+    }
+  });
+
+  it("does not coalesce wakeup_checkin activities from different wakeup rules within or outside 2 minutes", () => {
+    const timeline = [
+      activity("chk-a1", "wakeup_checkin", "2026-09-07T00:00:00Z", {
+        task_id: "ta1",
+        note: "CI green",
+        wakeup: { id: "rule-ci" },
+      }),
+      activity("chk-b1", "wakeup_checkin", "2026-09-07T00:01:00Z", {
+        task_id: "tb1",
+        note: "Inbox clear",
+        wakeup: { id: "rule-inbox" },
+      }),
+      activity("chk-a2", "wakeup_checkin", "2026-09-07T00:06:00Z", {
+        task_id: "ta2",
+        note: "CI still green",
+        wakeup: { id: "rule-ci" },
+      }),
+    ];
+    const tasks = [
+      completedTask("ta1", "2026-09-07T00:00:05Z"),
+      completedTask("tb1", "2026-09-07T00:01:05Z"),
+      completedTask("ta2", "2026-09-07T00:06:05Z"),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    expect(index.timelineView.groups).toHaveLength(1);
+    const group = index.timelineView.groups[0]!;
+    expect(group.type).toBe("activities");
+    if (group.type === "activities") {
+      expect(group.events.map((e) => (e.kind === "activity" ? e.entry.id : e.run.task.id))).toEqual([
+        "chk-a1",
+        "chk-b1",
+        "chk-a2",
+      ]);
+      for (const e of group.events) {
+        if (e.kind === "activity") {
+          expect(e.entry.coalesced_count).toBeUndefined();
+        }
+      }
+    }
+  });
+
+  it("keeps non-quiet runs (e.g. failed runs) even when a wakeup_checkin references the same task", () => {
+    const timeline = [
+      activity("chk-1", "wakeup_checkin", "2026-09-07T00:01:00Z", { task_id: "t-fail", note: "Checking" }),
+    ];
+    const tasks = [
+      completedTask("t-fail", "2026-09-07T00:01:05Z", { status: "failed", error: "timeout" }),
+    ];
+
+    const index = issueTimelineIndex(timeline, tasks, null);
+    expect(index.timelineView.groups.map((g) => g.type)).toEqual(["activities", "run"]);
   });
 });

@@ -21,9 +21,35 @@ const (
 	larkErrNoPermission     = 99991672
 )
 
-// AllowedLarkTarget validates that rawTarget is an exact HTTPS origin for the
-// given brand ("feishu" or "lark"). Rejects every other host, scheme, port,
-// path, or credential to prevent SSRF via the auth sidecar proxy.
+// IsLarkMCPRequest reports whether a proxied request targets Feishu / Lark
+// MCP: the MCP host, the /mcp endpoint, or an MCP auth header. MCP carries
+// every tool call in one JSON-RPC POST, so its action class cannot be derived
+// from the method and path. The proxy applies per-class account rules to
+// OpenAPI calls and refuses MCP until each MCP tool has its own
+// classification (MUL-11143).
+func IsLarkMCPRequest(rawTarget, rawPath, authHeader string) bool {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(authHeader)), "x-lark-mcp-") {
+		return true
+	}
+	if u, err := url.Parse(strings.TrimSpace(rawTarget)); err == nil &&
+		strings.HasPrefix(strings.ToLower(u.Hostname()), "mcp.") {
+		return true
+	}
+	pathOnly := rawPath
+	if idx := strings.IndexAny(pathOnly, "?#"); idx >= 0 {
+		pathOnly = pathOnly[:idx]
+	}
+	if decoded, err := url.PathUnescape(pathOnly); err == nil {
+		pathOnly = decoded
+	}
+	cleaned := strings.ToLower(path.Clean("/" + pathOnly))
+	return cleaned == "/mcp" || strings.HasPrefix(cleaned, "/mcp/")
+}
+
+// AllowedLarkTarget validates that rawTarget is the exact HTTPS OpenAPI origin
+// for the given brand ("feishu" or "lark"). Rejects every other host, scheme,
+// port, path, or credential to prevent SSRF via the auth sidecar proxy. The
+// MCP hosts are not allowed; see IsLarkMCPRequest.
 func AllowedLarkTarget(brand, rawTarget string) (string, error) {
 	rawTarget = strings.TrimSpace(rawTarget)
 	u, err := url.Parse(rawTarget)
@@ -39,21 +65,21 @@ func AllowedLarkTarget(brand, rawTarget string) (string, error) {
 	host := strings.ToLower(u.Host)
 	switch brand {
 	case LarkBrandFeishu:
-		if host == "open.feishu.cn" || host == "mcp.feishu.cn" {
+		if host == "open.feishu.cn" {
 			return "https://" + host, nil
 		}
 	case LarkBrandLark:
-		if host == "open.larksuite.com" || host == "mcp.larksuite.com" {
+		if host == "open.larksuite.com" {
 			return "https://" + host, nil
 		}
 	}
 	return "", fmt.Errorf("connectedapps: lark proxy target %q is not allowed for brand %q", rawTarget, brand)
 }
 
-// ValidateLarkProxyPath checks that a proxied path targets an allowed OpenAPI
-// or MCP endpoint and does not attempt path traversal, percent-encoding or
-// case bypasses, fragment/scheme smuggling, or raw token minting under
-// /open-apis/auth/.
+// ValidateLarkProxyPath checks that a proxied path targets an OpenAPI endpoint
+// and does not attempt path traversal, percent-encoding or case bypasses,
+// fragment/scheme smuggling, or raw token minting under /open-apis/auth/. MCP
+// paths are not allowed; see IsLarkMCPRequest.
 func ValidateLarkProxyPath(rawPath string) error {
 	if rawPath == "" {
 		return errors.New("connectedapps: empty lark proxy path")
@@ -85,7 +111,7 @@ func ValidateLarkProxyPath(rawPath string) error {
 		return errors.New("connectedapps: path traversal is not allowed")
 	}
 	cleaned := strings.ToLower(path.Clean(decoded))
-	if cleaned != "/mcp" && !strings.HasPrefix(cleaned, "/mcp/") && !strings.HasPrefix(cleaned, "/open-apis/") {
+	if !strings.HasPrefix(cleaned, "/open-apis/") {
 		return fmt.Errorf("connectedapps: unsupported lark proxy path %q", pathOnly)
 	}
 	if cleaned == "/open-apis/auth" || strings.HasPrefix(cleaned, "/open-apis/auth/") {
@@ -166,8 +192,6 @@ func normalizeLarkDomainSegment(seg string) string {
 		return "whiteboard"
 	case "search":
 		return "search"
-	case "mcp":
-		return "mcp"
 	default:
 		clean := strings.Map(func(r rune) rune {
 			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {

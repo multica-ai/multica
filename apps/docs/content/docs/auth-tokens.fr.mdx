@@ -44,7 +44,9 @@ Lorsque vous exécutez `multica login`, le CLI ouvre le navigateur sur une étap
 
 Le daemon se connecte à Multica avec ce même PAT. Un PAT `mul_` doté d'une date d'expiration est renouvelé automatiquement lorsqu'il lui reste moins de 7 jours, ce qui le prolonge jusqu'à 90 jours à compter de ce moment. Un renouvellement en échec laisse le jeton inchangé ; une fois un jeton expiré ou révoqué, exécutez de nouveau `multica login`.
 
-Sur une machine sans navigateur, créez d'abord un PAT sur le web, puis laissez le CLI vous le demander de manière sécurisée :
+Sur une machine dont le navigateur ne peut pas atteindre ce callback, comme une session SSH, un conteneur ou une VM cloud, exécutez `multica login --remote`. Le CLI affiche une URL ; autorisez la demande dans un navigateur sur n'importe quel appareil, collez dans le terminal le code à usage unique affiché par la page, et le CLI crée le même PAT valable 90 jours. Le code est lié à un challenge PKCE généré par cette exécution du CLI ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)) : seul le CLI qui a affiché l'URL peut l'utiliser. Il ne fonctionne qu'une fois et expire après 5 minutes. Une fois la connexion réussie, l'URL ne sert plus : l'autoriser à nouveau indique que le lien a déjà été utilisé au lieu d'afficher un nouveau code. N'autorisez que les demandes que vous avez lancées vous-même.
+
+Vous pouvez aussi créer d'abord un PAT sur le web, puis laisser le CLI vous le demander de manière sécurisée :
 
 ```bash
 multica login --token

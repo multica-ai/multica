@@ -51,7 +51,16 @@ LIMIT sqlc.arg('row_limit');
 -- comment landing without sending every historical notification in the group.
 -- Keep the materialized working set narrow: full row data is joined only for
 -- the final selected ids, not copied for every archived notification scanned.
-WITH eligible_archived AS MATERIALIZED (
+WITH active_issue AS MATERIALIZED (
+    -- See ListArchivedInboxPage: read once, probed as a hash.
+    SELECT DISTINCT active.issue_id
+    FROM inbox_item active
+    WHERE active.workspace_id = $1
+      AND active.recipient_type = $2
+      AND active.recipient_id = $3
+      AND active.archived = false
+      AND active.issue_id IS NOT NULL
+), eligible_archived AS MATERIALIZED (
     SELECT i.id,
            COALESCE(i.issue_id, i.id) AS group_id,
            i.created_at,
@@ -67,15 +76,7 @@ WITH eligible_archived AS MATERIALIZED (
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1
-          FROM inbox_item active
-          WHERE active.workspace_id = i.workspace_id
-            AND active.recipient_type = i.recipient_type
-            AND active.recipient_id = i.recipient_id
-            AND active.issue_id = i.issue_id
-            AND active.archived = false
-      ))
+      AND (i.issue_id IS NULL OR i.issue_id NOT IN (SELECT issue_id FROM active_issue))
 ), newest_groups AS (
     SELECT DISTINCT ON (group_id)
            group_id,
@@ -431,6 +432,130 @@ WHERE item.workspace_id = target.workspace_id
   AND item.archived = false
 RETURNING item.*;
 
+-- name: SnoozeInboxByIssue :many
+-- Issue-level snooze when starting from an issue rather than an inbox row
+-- (MUL-11141). Mirrors SnoozeInboxGroup for every active row the recipient
+-- already has on the issue; returns 0 rows when the issue has none, so the
+-- caller can create a standalone reminder row instead.
+WITH newest AS (
+    SELECT n.id
+    FROM inbox_item n
+    WHERE n.workspace_id = sqlc.arg('workspace_id')
+      AND n.recipient_type = sqlc.arg('recipient_type')
+      AND n.recipient_id = sqlc.arg('recipient_id')
+      AND n.issue_id = sqlc.arg('issue_id')
+      AND n.archived = false
+    ORDER BY n.created_at DESC, n.id DESC
+    LIMIT 1
+)
+UPDATE inbox_item item
+SET snoozed_until = sqlc.arg('snoozed_until')::timestamptz,
+    snoozed_at = CASE WHEN item.snoozed_until > now() AND item.snoozed_at IS NOT NULL THEN item.snoozed_at ELSE now() END,
+    read = CASE WHEN item.id = (SELECT id FROM newest) THEN false ELSE item.read END,
+    returned_at = CASE WHEN item.id = (SELECT id FROM newest) THEN sqlc.arg('snoozed_until')::timestamptz END
+WHERE item.workspace_id = sqlc.arg('workspace_id')
+  AND item.recipient_type = sqlc.arg('recipient_type')
+  AND item.recipient_id = sqlc.arg('recipient_id')
+  AND item.issue_id = sqlc.arg('issue_id')
+  AND item.archived = false
+RETURNING item.*;
+
+-- name: CreateSnoozedInboxItem :one
+-- Inserts a standalone personal snooze reminder for an issue that currently has
+-- no active inbox rows for the caller (MUL-11141). Guarded by NOT EXISTS so
+-- concurrent snooze requests cannot insert duplicates; a caller receiving
+-- pgx.ErrNoRows retries SnoozeInboxByIssue. created_at = snoozed_at = now()
+-- keeps the initial updates-while-snoozed count at 0.
+INSERT INTO inbox_item (
+    workspace_id, recipient_type, recipient_id,
+    type, severity, issue_id, title,
+    actor_type, read, archived,
+    created_at, snoozed_until, snoozed_at, returned_at
+)
+SELECT sqlc.arg('workspace_id'), 'member', sqlc.arg('recipient_id'),
+       'issue_snoozed', 'info', sqlc.arg('issue_id'), sqlc.arg('title'),
+       'system', false, false,
+       now(), sqlc.arg('snoozed_until')::timestamptz, now(), sqlc.arg('snoozed_until')::timestamptz
+WHERE NOT EXISTS (
+    SELECT 1 FROM inbox_item active
+    WHERE active.workspace_id = sqlc.arg('workspace_id')
+      AND active.recipient_type = 'member'
+      AND active.recipient_id = sqlc.arg('recipient_id')
+      AND active.issue_id = sqlc.arg('issue_id')
+      AND active.archived = false
+)
+RETURNING *;
+
+-- name: LockInboxIssueSnooze :exec
+-- Serializes snooze/unsnooze mutations per (workspace, recipient, issue) inside
+-- a transaction so concurrent snooze requests cannot create duplicate
+-- standalone reminder rows (MUL-11141).
+SELECT pg_advisory_xact_lock(
+    hashtextextended(
+        sqlc.arg('workspace_id')::text || ':' || sqlc.arg('recipient_id')::text || ':' || sqlc.arg('issue_id')::text,
+        0
+    )
+);
+
+-- name: DeleteSnoozedReminderByIssue :execrows
+-- Removes active standalone snooze reminder row(s) that are STILL snoozed
+-- (snoozed_until > now()). Once a reminder has returned to the inbox — either
+-- by expiring or via explicit unsnooze — discard leaves it alone so a stale
+-- Undo cannot delete an active inbox row (MUL-11141).
+DELETE FROM inbox_item
+WHERE workspace_id = $1
+  AND recipient_type = $2
+  AND recipient_id = $3
+  AND issue_id = $4
+  AND archived = false
+  AND type = 'issue_snoozed'
+  AND snoozed_until > now();
+
+-- name: UnsnoozeActiveSnoozedGroup :many
+-- Ends an active (not yet expired) snooze on one issue. Used by discard so
+-- real notifications that joined a snooze return to the inbox while already
+-- expired snoozes are left untouched (MUL-11141).
+WITH newest AS (
+    SELECT n.id FROM inbox_item n
+    WHERE n.workspace_id = $1 AND n.recipient_type = $2 AND n.recipient_id = $3 AND n.issue_id = $4
+      AND n.archived = false
+    ORDER BY n.created_at DESC, n.id DESC
+    LIMIT 1
+)
+UPDATE inbox_item AS item SET snoozed_until = NULL, snoozed_at = NULL,
+    returned_at = CASE WHEN item.id = (SELECT id FROM newest) THEN now() END
+WHERE item.workspace_id = $1 AND item.recipient_type = $2 AND item.recipient_id = $3 AND item.issue_id = $4
+  AND item.archived = false AND item.snoozed_until > now()
+RETURNING item.*;
+
+-- name: GetNewestPreSnoozeInboxRowID :one
+-- Returns the newest active row on an issue that already existed when the
+-- snooze began (created_at <= snoozed_at), so undoing a snooze with read=true
+-- restores only that row and leaves notifications that arrived during the
+-- snooze unread (MUL-11141).
+SELECT id FROM inbox_item
+WHERE workspace_id = $1
+  AND recipient_type = $2
+  AND recipient_id = $3
+  AND issue_id = $4
+  AND archived = false
+  AND snoozed_until IS NOT NULL
+  AND (snoozed_at IS NULL OR created_at <= snoozed_at)
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: MarkSingleInboxRowRead :exec
+-- Marks only one specific active inbox row read without touching siblings on
+-- the same issue, preserving unread state on notifications that arrived during
+-- a snooze (MUL-11141).
+UPDATE inbox_item SET read = true
+WHERE id = $1
+  AND workspace_id = $2
+  AND recipient_type = $3
+  AND recipient_id = $4
+  AND issue_id = $5
+  AND archived = false;
+
 -- name: UnsnoozeInboxGroup :many
 -- Ends a snooze on one issue: back in the inbox now. Also clears the time a
 -- snooze that already ran out left on the rows. The issue's newest row ranks
@@ -460,6 +585,7 @@ SELECT g.issue_id::uuid AS issue_id,
        g.snoozed_until::timestamptz AS snoozed_until,
        g.snoozed_at::timestamptz AS snoozed_at,
        g.updates::bigint AS updates,
+       g.standalone::boolean AS standalone,
        iss.number AS issue_number,
        iss.title AS issue_title,
        iss.status AS issue_status
@@ -467,7 +593,8 @@ FROM (
     SELECT i.issue_id,
            max(i.snoozed_until) AS snoozed_until,
            min(i.snoozed_at) AS snoozed_at,
-           count(*) FILTER (WHERE i.snoozed_at IS NOT NULL AND i.created_at > i.snoozed_at) AS updates
+           count(*) FILTER (WHERE i.snoozed_at IS NOT NULL AND i.created_at > i.snoozed_at) AS updates,
+           bool_and(i.type = 'issue_snoozed') AS standalone
     FROM inbox_item i
     WHERE i.workspace_id = sqlc.arg('workspace_id')
       AND i.recipient_type = 'member'

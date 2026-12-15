@@ -31,6 +31,8 @@ export interface AgentDraft {
   instructions: string;
   conversationStarters: AgentConversationStarter[];
   avatarUrl: string | null;
+  /** Stable across edits, even while an explicit avatar overrides it. */
+  defaultAvatarUrl?: string;
   runtimeId: string;
   qoderAgentId: string;
   model: string;
@@ -257,7 +259,7 @@ export function buildCreateAgentRequest(options: {
           })),
         }
       : {}),
-    avatar_url: draft.avatarUrl ?? undefined,
+    avatar_url: draft.avatarUrl ?? draft.defaultAvatarUrl,
     runtime_id: runtimeId,
     ...(draft.qoderAgentId ? { runtime_config: { qoder_agent_id: draft.qoderAgentId } } : {}),
     model: draft.model.trim() || undefined,

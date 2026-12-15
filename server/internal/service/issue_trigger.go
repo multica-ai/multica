@@ -107,10 +107,11 @@ func allowAllAgents(db.Agent) bool { return true }
 //     already claimed for this pair and will still run, so queueing a second one
 //     would make it start as soon as the first finishes, without a new trigger.
 //     Both dedup checks are head_sha-keyed (TEN-356).
-//   - a step entered under the agent's own run queues behind it; one already
-//     queued (pre-claim) covers the new step too. A run that is already
-//     dispatched/waiting has its claim response built and does not, so only
-//     the pre-claim dedup applies to a handoff step.
+//   - a step entered under an agent's own run queues behind it. Its admission
+//     reuses an unclaimed run of the agent only by moving it to the step in
+//     the same transaction; a claimed run has its brief built and a comment
+//     or squad run keeps its own binding, so none of them absorbs the step
+//     (MUL-10597).
 //   - assign source (create / assignee change) skips the check: a create
 //     targets a fresh issue with no prior task, and a reassignment no longer
 //     cancels existing tasks (#4963 / MUL-4113) — in the rare case the new
@@ -197,16 +198,16 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if source == RunSourceStatus && s.hasUnstartedRun(ctx, issue.ID, issue.AssigneeID) {
 			return declineRun(dispatch.ReasonCoalesced)
 		}
-		// A step entered under the agent's own run queues behind it; one
-		// already queued (pre-claim) covers the new step too.
-		if in.EnteredHandoffStep && s.hasPendingRun(ctx, issue.ID, issue.AssigneeID) {
-			return declineRun(dispatch.ReasonCoalesced)
-		}
+		// A handoff step is not decided here: its admission moves the agent's
+		// unclaimed run to the step and counts it as the handoff's run only
+		// when that succeeds, in one transaction, and queues a run otherwise
+		// (MUL-10597).
 		return IssueRunTrigger{
-			IssueID:      issue.ID,
-			AgentID:      issue.AssigneeID,
-			AssigneeType: "agent",
-			Source:       source,
+			IssueID:         issue.ID,
+			AgentID:         issue.AssigneeID,
+			AssigneeType:    "agent",
+			Source:          source,
+			WorkflowHandoff: in.EnteredHandoffStep,
 		}, true
 
 	case "squad":

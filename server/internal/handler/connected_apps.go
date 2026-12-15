@@ -1276,6 +1276,9 @@ func (h *Handler) UpdateAgentApps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	admission.admitted(ctx)
+	if seen[connectedapps.LarkAppSlug] && agent.RuntimeID.Valid {
+		h.nudgeLarkCLIWarmupForRuntime(ctx, agent.WorkspaceID, agent.RuntimeID)
+	}
 	h.ListAgentApps(w, r)
 }
 

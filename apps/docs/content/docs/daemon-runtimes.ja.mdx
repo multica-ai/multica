@@ -141,7 +141,7 @@ Claude Code と Codex のランタイムのページには**利用上限**も表
 
 1. エージェントの **MCP** タブで Multica が管理しているサーバー、またはワークスペースの MCP ライブラリから割り当てたサーバー
 2. ツールのユーザーレベルの設定ファイル
-3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json`（または `$CLAUDE_CONFIG_DIR/settings.json`）の `enabledPlugins` から決まり、各プラグインの `.mcp.json` とマニフェストで宣言された MCP ファイルを読みます。
+3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json`（または `$CLAUDE_CONFIG_DIR/settings.json`）の `enabledPlugins` から決まり、各プラグイン内では Claude Code と同じ順序で読みます。まずプラグインの `.mcp.json`、次にマニフェストの `mcpServers` が宣言するソース（MCP ファイルまたはインラインのサーバー定義）を順に読み、同じ名前は後の定義が前の定義を丸ごと置き換えます。`${CLAUDE_PLUGIN_ROOT}` はプラグインのインストール先に置き換えられ、その他の相対パスはそのまま残ります。
 
 | ツール | 読み込むユーザーレベルの設定 |
 |---|---|
@@ -187,7 +187,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 ### 実行ディレクトリ
 
-実行ごとに作業ディレクトリのルート（既定は `~/multica_workspaces`）の下にディレクトリが作られ、チェックアウトしたコード、出力、ログが入ります。同じコメントスレッド（または割り当てライン）の後続の実行はこれを引き続き使い、同じタスク内の別スレッドは並列実行できるよう独立したディレクトリを使用します。
+実行ごとに作業ディレクトリのルート（既定は `~/multica_workspaces`）の下にディレクトリが作られ、チェックアウトしたコード、出力、ログが入ります。同じタスクの後続の実行はこれを引き続き使います。
 
 この表は Multica が管理するディレクトリ全体の削除条件を示します。プロジェクトのローカルディレクトリを直接使って実行した場合は、以下で説明する別個の記録ディレクトリが残ります。
 

@@ -230,7 +230,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityWorkflowStatusMapV1,
 		protocol.DaemonCapabilityCLICommentSteerV1,
 		protocol.DaemonCapabilityDocCommentV1,
-		protocol.DaemonCapabilityThreadConcurrencyV1,
+		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
 	}
 }
 
@@ -929,6 +929,14 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID string) (*Heartbea
 // ReportUpdateResult sends the CLI update result back to the server.
 func (c *Client) ReportUpdateResult(ctx context.Context, runtimeID, updateID string, result map[string]any) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/update/%s/result", runtimeID, updateID), result, nil)
+}
+
+// ReportCLITools reports companion CLI tool readiness (e.g. lark-cli) for this
+// daemon's runtimes so the web/desktop UI reflects install progress live.
+func (c *Client) ReportCLITools(ctx context.Context, runtimeID string, tools map[string]protocol.CLIToolStatus) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/cli-tools", runtimeID), map[string]any{
+		"cli_tools": tools,
+	}, nil)
 }
 
 // ReportModelListResult sends the model-discovery result back to the server.

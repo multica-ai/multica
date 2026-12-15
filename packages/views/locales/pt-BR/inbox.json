@@ -123,7 +123,8 @@
     "app_action_result": "Resultado da ação do app",
     "doc_comment": "Novo comentário em um documento",
     "doc_mentioned": "Mencionado em um documento",
-    "blockers_done": "Tarefas aguardadas concluídas"
+    "blockers_done": "Tarefas aguardadas concluídas",
+    "issue_snoozed": "Lembrete adiado"
   },
   "labels": {
     "set_status_to": "Definiu o status para",
@@ -238,7 +239,9 @@
     "failed": "Falha ao adiar",
     "unsnooze_failed": "Falha ao trazer de volta",
     "view_empty": "Nada adiado",
-    "view_empty_description": "Adie uma tarefa na caixa de entrada e ela aguardará aqui até chegar a hora de voltar."
+    "view_empty_description": "Adie uma tarefa na caixa de entrada e ela aguardará aqui até chegar a hora de voltar.",
+    "cancel": "Cancelar adiamento",
+    "toast_cancelled": "Adiamento cancelado"
   },
   "auto_archive_prompt": {
     "title": "Arquive notificações assim que cuidar delas",

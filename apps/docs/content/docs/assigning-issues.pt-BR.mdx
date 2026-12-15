@@ -83,7 +83,7 @@ Proprietários e administradores do espaço de trabalho podem gerenciar agentes,
 Trocar o responsável para outro agente inicia uma nova execução para o novo responsável; escolher um membro apenas altera o responsável e não aciona nenhuma ferramenta de código com IA. Remover o responsável também não cria execução.
 
 <Callout type="warning">
-Alterar ou remover um responsável normalmente não interrompe uma execução já em andamento. Pare-a no log de execução quando necessário. Durante um [repasse de fluxo de trabalho](/workflows), a caixa de confirmação também permite parar ou cancelar a execução do agente anterior ao mover a tarefa.
+Alterar ou remover um responsável normalmente não interrompe uma execução já em andamento. Pare-a no log de execução quando necessário. Durante um [repasse de fluxo de trabalho](/workflows), a caixa de confirmação também permite parar ou cancelar a execução do agente anterior ao mover a tarefa. Uma execução que ainda aguarda para começar é diferente: quando a tarefa passa para outra pessoa ou sai de `in_review`, a execução em espera do agente anterior é cancelada, porque estava na fila para um trabalho de que a tarefa não precisa mais. Em uma passagem de fluxo de trabalho, vale a escolha feita na confirmação. Nos outros casos, a execução em espera acompanha a tarefa para o novo status. Execuções que respondem a um comentário são sempre mantidas.
 </Callout>
 
 ## Usar pela CLI

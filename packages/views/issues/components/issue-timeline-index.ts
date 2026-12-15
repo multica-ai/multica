@@ -2,8 +2,21 @@ import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegate
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { groupTimelineWithProcess } from "../utils/process-timeline";
 import { activityLabels } from "./activity-text";
-import { buildCommentRunView, orderTimelineWithRuns, type CommentRun, type CommentRunLog } from "./comment-runs";
+import { buildCommentRunView, isQuietRun, orderTimelineWithRuns, type CommentRun, type CommentRunLog } from "./comment-runs";
 import { collectThreadReplies } from "./thread-utils";
+
+function wakeupCheckinRuleId(entry: TimelineEntry): string | undefined {
+  const wakeup = entry.details?.wakeup;
+  if (!wakeup || typeof wakeup !== "object") return undefined;
+  const id = (wakeup as { id?: unknown }).id;
+  return typeof id === "string" && id ? id : undefined;
+}
+
+function canCoalesceWakeupCheckin(prev: TimelineEntry, next: TimelineEntry): boolean {
+  const prevId = wakeupCheckinRuleId(prev);
+  const nextId = wakeupCheckinRuleId(next);
+  return Boolean(prevId && nextId && prevId === nextId);
+}
 
 // Shallow array equality by element identity. Used to reuse the previous
 // render's per-thread reply slice when nothing in *this* thread changed,
@@ -60,12 +73,17 @@ function buildIndex(
   const { runs: commentRuns, timeline: displayTimeline, standaloneRuns, earlierLogs } = buildCommentRunView(
     tasks, normalizedTimeline, previous?.commentRuns, anchorRedirects, previous?.earlierLogs,
   );
+  // Legacy run-terminal activities carry no details and duplicate first-class
+  // comment/run surfaces (MUL-11181). Filtered server-side too; dropping them
+  // here keeps mixed-version rollouts and in-flight WS events consistent.
+  const HIDDEN_ACTIVITY_ACTIONS = new Set(["task_completed", "task_failed"]);
+
   // Group entries: top-level = activities + root comments; replies are
   // bucketed under their parent's id and rendered nested inside CommentCard.
   // No orphan rescue needed: the timeline is fetched in full, so every
   // reply's parent is always in the same array.
   const topLevel = displayTimeline.filter(
-    (e) => e.type === "activity" || !e.parent_id,
+    (e) => (e.type === "activity" ? !HIDDEN_ACTIVITY_ACTIONS.has(e.action ?? "") : !e.parent_id),
   );
   const repliesByParent = new Map<string, TimelineEntry[]>();
   for (const e of displayTimeline) {
@@ -91,11 +109,11 @@ function buildIndex(
   }
 
   // Coalesce consecutive activities from the same actor + action.
-  // - task_completed / task_failed: no time limit (these repeat across runs)
+  // - wakeup_checkin: no time limit (scheduled checks repeat across runs)
   // - all other actions: within a 2-minute window
   // - squad_leader_evaluated: never coalesce; outcome/reason are audit data
   const COALESCE_MS = 2 * 60 * 1000;
-  const NO_TIME_LIMIT_ACTIONS = new Set(["task_completed", "task_failed", "wakeup_checkin"]);
+  const NO_TIME_LIMIT_ACTIONS = new Set(["wakeup_checkin"]);
   // Actions that name a distinct target or audit trail item must not overwrite each other.
   const NEVER_COALESCE_ACTIONS = new Set([
     "squad_leader_evaluated",
@@ -123,10 +141,23 @@ function buildIndex(
     "task_rerun",
     "task_reassigned",
   ]);
+  // A scheduled check-in already records the run with its note in activity_log;
+  // omit its duplicate quiet-run row so consecutive check-ins coalesce cleanly
+  // instead of alternating with "ran without commenting" rows (MUL-11181).
+  const checkinTaskIds = new Set<string>();
+  for (const entry of topLevel) {
+    if (entry.type !== "activity" || entry.action !== "wakeup_checkin") continue;
+    const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+    if (taskId) checkinTaskIds.add(taskId);
+  }
+  const visibleStandaloneRuns = checkinTaskIds.size > 0
+    ? standaloneRuns.filter((run) => !(isQuietRun(run) && checkinTaskIds.has(run.task.id)))
+    : standaloneRuns;
+
   // Unanchored runs keep their enqueue-time slot while working, then use
   // the published reply's time or the run's end time.
   const entryById = new Map(displayTimeline.map((entry) => [entry.id, entry]));
-  const chronological = orderTimelineWithRuns(topLevel, standaloneRuns, entryById);
+  const chronological = orderTimelineWithRuns(topLevel, visibleStandaloneRuns, entryById);
   const coalesced: (TimelineEntry | CommentRun)[] = [];
   for (const entry of chronological) {
     if ("task" in entry) {
@@ -141,6 +172,7 @@ function buildIndex(
         prev.action === entry.action &&
         prev.actor_type === entry.actor_type &&
         prev.actor_id === entry.actor_id &&
+        (entry.action !== "wakeup_checkin" || canCoalesceWakeupCheckin(prev, entry)) &&
         (NO_TIME_LIMIT_ACTIONS.has(entry.action!) ||
           Math.abs(new Date(entry.created_at).getTime() - new Date(prev.created_at).getTime()) <= COALESCE_MS)
       ) {

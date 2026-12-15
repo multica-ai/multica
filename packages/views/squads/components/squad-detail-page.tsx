@@ -1304,12 +1304,13 @@ function SquadDescriptionEditor({
         }}
         onBlur={finish}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === "Escape") {
             discardRef.current = true;
             e.currentTarget.blur();
             return;
           }
-          if (e.defaultPrevented || e.repeat || isImeComposing(e)) return;
+          if (e.defaultPrevented || e.repeat) return;
           if (shortcutMatchesEvent(getShortcut("send"), e.nativeEvent)) {
             e.preventDefault();
             e.currentTarget.blur();

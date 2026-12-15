@@ -16,9 +16,7 @@ func TestAllowedLarkTarget(t *testing.T) {
 		want   string
 	}{
 		{LarkBrandFeishu, "https://open.feishu.cn", "https://open.feishu.cn"},
-		{LarkBrandFeishu, "https://mcp.feishu.cn", "https://mcp.feishu.cn"},
 		{LarkBrandLark, "https://open.larksuite.com", "https://open.larksuite.com"},
-		{LarkBrandLark, "https://mcp.larksuite.com", "https://mcp.larksuite.com"},
 	}
 	for _, tc := range okCases {
 		got, err := AllowedLarkTarget(tc.brand, tc.target)
@@ -36,6 +34,9 @@ func TestAllowedLarkTarget(t *testing.T) {
 		{LarkBrandFeishu, "https://user:pass@open.feishu.cn"},
 		{LarkBrandFeishu, "https://open.feishu.cn/open-apis/im/v1/messages"},
 		{LarkBrandFeishu, "https://open.feishu.cn?x=1"},
+		// MCP is refused until each MCP tool can be classified (MUL-11143).
+		{LarkBrandFeishu, "https://mcp.feishu.cn"},
+		{LarkBrandLark, "https://mcp.larksuite.com"},
 	}
 	for _, tc := range badCases {
 		if got, err := AllowedLarkTarget(tc[0], tc[1]); err == nil {
@@ -49,8 +50,6 @@ func TestValidateLarkProxyPath(t *testing.T) {
 		"/open-apis/calendar/v4/calendars?page_size=20",
 		"/open-apis/docs_ai/v1/documents/doc123/fetch",
 		"/open-apis/im/v1/messages",
-		"/mcp",
-		"/mcp/v1",
 	} {
 		if err := ValidateLarkProxyPath(good); err != nil {
 			t.Fatalf("ValidateLarkProxyPath(%q) unexpected error: %v", good, err)
@@ -72,9 +71,43 @@ func TestValidateLarkProxyPath(t *testing.T) {
 		"//open.feishu.cn/open-apis/im/v1/messages",
 		"/oauth/v3/token",
 		"/open-apis/im/v1/messages\r\nX-Injected: 1",
+		"/mcp",
+		"/mcp/v1",
+		"/MCP",
 	} {
 		if err := ValidateLarkProxyPath(bad); err == nil {
 			t.Fatalf("ValidateLarkProxyPath(%q) expected error, got nil", bad)
+		}
+	}
+}
+
+func TestIsLarkMCPRequest(t *testing.T) {
+	const open, auth = "https://open.feishu.cn", "Authorization"
+	for _, tc := range []struct {
+		target, path, header string
+	}{
+		{"https://mcp.feishu.cn", "/mcp", "X-Lark-MCP-UAT"},
+		{"https://mcp.feishu.cn", "/open-apis/im/v1/messages", auth},
+		{"https://MCP.larksuite.com", "/open-apis/im/v1/messages", auth},
+		{open, "/mcp", auth},
+		{open, "/mcp/v1/tools/call", auth},
+		{open, "/MCP?x=1", auth},
+		{open, "/%6dcp", auth},
+		{open, "//mcp", auth},
+		{open, "/open-apis/im/v1/messages", "X-Lark-MCP-UAT"},
+		{open, "/open-apis/im/v1/messages", "x-lark-mcp-tat"},
+	} {
+		if !IsLarkMCPRequest(tc.target, tc.path, tc.header) {
+			t.Errorf("IsLarkMCPRequest(%q, %q, %q) = false, want true", tc.target, tc.path, tc.header)
+		}
+	}
+	for _, tc := range [][3]string{
+		{open, "/open-apis/im/v1/messages", auth},
+		{open, "/open-apis/mcp/v1/x", auth},
+		{"https://open.larksuite.com", "/open-apis/docx/v1/documents?mcp=1", auth},
+	} {
+		if IsLarkMCPRequest(tc[0], tc[1], tc[2]) {
+			t.Errorf("IsLarkMCPRequest(%q, %q, %q) = true, want false", tc[0], tc[1], tc[2])
 		}
 	}
 }
@@ -186,5 +219,20 @@ func TestLarkRefreshTerminalReasonAndJSONEncoding(t *testing.T) {
 	}
 	if tok.Code != 20037 || tok.ErrorDesc != "refresh token expired" {
 		t.Fatalf("parsed token response = %+v, want code=20037", tok)
+	}
+}
+
+// The gateway cannot see whether the daemon's sidecar and verified binary are
+// ready, so its hint defers to Connected Apps and never sends the agent to
+// `lark-cli` on PATH (MUL-11230).
+func TestCLIAppHintDefersToVerifiedBinary(t *testing.T) {
+	text := cliAppHint()["content"].([]map[string]any)[0]["text"].(string)
+	for _, want := range []string{"LARK_CLI_PATH", "never `lark-cli` from `PATH`", "apps_request_connection", "unavailable"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %q", want, text)
+		}
+	}
+	if strings.Contains(text, "directly in your shell") || strings.Contains(text, "`lark-cli skills list`") {
+		t.Errorf("hint must not point at an unverified lark-cli: %q", text)
 	}
 }

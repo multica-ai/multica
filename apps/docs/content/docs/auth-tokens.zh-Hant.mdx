@@ -44,7 +44,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 守護程序使用同一個 PAT 連線 Multica。帶過期時間的 `mul_` PAT 在剩餘有效期不足 7 天時自動續期，延長到當時起 90 天後。續期失敗不會改變令牌本身；令牌已經過期或被吊銷時，需要重新執行 `multica login`。
 
-無瀏覽器環境可以先在 Web 中建立 PAT，再讓 CLI 安全地提示輸入：
+如果瀏覽器無法存取這個回呼地址（例如 SSH 工作階段、容器或雲端主機），執行 `multica login --remote`。CLI 會印出一個 URL；在任意裝置的瀏覽器中授權後，把頁面顯示的一次性登入碼貼回終端，CLI 會建立同樣有效期 90 天的 PAT。登入碼綁定了這次 CLI 執行產生的 PKCE challenge（[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)），只有印出該 URL 的 CLI 才能兌換；它只能使用一次，5 分鐘後失效。登入成功後這個 URL 即作廢，再次授權只會提示連結已使用，不會再產生新的登入碼。只授權你自己發起的登入請求。
+
+也可以先在 Web 中建立 PAT，再讓 CLI 安全地提示輸入：
 
 ```bash
 multica login --token

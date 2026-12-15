@@ -151,6 +151,8 @@ Criar uma subtarefa a partir da tarefa pai já preenche o projeto e, quando defi
 
 Subtarefas podem receber uma **etapa** para avançar em lotes — 1, 2, 3. Uma etapa posterior aguarda automaticamente até que todas as subtarefas de todas as etapas anteriores cheguem a `done` (Concluído) ou `cancelled` (Cancelado): subtarefas criadas em `todo` (A fazer) começam automaticamente assim que as etapas anteriores terminam, enquanto subtarefas estacionadas em `backlog` (Backlog) permanecem estacionadas e despertam o responsável da tarefa pai para revisá-las e promovê-las. A tarefa pai também é despertada quando todas as subtarefas são encerradas (subtarefas sem etapa contam como um único lote e notificam uma vez quando todas terminam). Consulte [Relações](#relations) e [Despertar de tarefas](/issue-wakeups) para ver as regras completas.
 
+Ao criar ou editar uma subtarefa, abra **Etapa** e escolha de 1 a 10 ou digite um número inteiro de 1 a 2147483647 e pressione Enter. A lista se expande conforme as etapas usadas e pula grandes intervalos. Em ações em lote, só é possível escolher entre as opções da lista.
+
 ## Visualizações e configurações de exibição [#switch-views]
 
 A página Tarefas oferece cinco layouts — lista, quadro, tabela, Gantt e raias — filtráveis por status, responsável, projeto e outras propriedades. Todos exibem as mesmas tarefas.
