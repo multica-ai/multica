@@ -12,10 +12,13 @@ func TestAttachmentBinaryPreviewWhitelist(t *testing.T) {
 	}{
 		{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "report.xlsx"},
 		{"application/octet-stream", "report.XLSX"},
+		{"application/vnd.ms-excel", "legacy.xls"},
+		{"application/octet-stream", "legacy.XLS"},
 		{"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "spec.docx"},
 		{"application/octet-stream", "nested/spec.docx"},
 		{"application/zip", "bundle.zip"},
 		{"application/x-zip-compressed", "payload"},
+		{"application/x-tar", "payload"},
 		{"application/octet-stream", "release.tar"},
 		{"application/octet-stream", "release.tgz"},
 		{"application/gzip", "release.tar.gz"},
@@ -40,7 +43,9 @@ func TestAttachmentBinaryPreviewWhitelist(t *testing.T) {
 		{"application/octet-stream", ".tar.gz"},
 		{"application/pdf", "doc.pdf"},
 		{"text/html", "page.html"},
-		{"application/vnd.ms-excel", "legacy.xls"},
+		{"application/zip", "slides.pptx"},
+		{"application/zip", "document.odt"},
+		{"application/zip", "book.epub"},
 		{"application/msword", "legacy.doc"},
 	}
 	for _, tc := range rejected {

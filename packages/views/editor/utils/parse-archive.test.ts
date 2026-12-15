@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import { gzipSync, strToU8, zipSync } from "fflate";
 import {
   buildArchiveTree,
+  gunzipBounded,
   normalizeArchivePath,
   parseArchive,
+  parsePaxHeader,
 } from "./parse-archive";
+import { PreviewBudgetExceededError } from "./zip-budget";
 
 function buildMinimalTar(files: Array<{ name: string; content: string }>): Uint8Array {
   const blocks: Uint8Array[] = [];
@@ -88,5 +91,35 @@ describe("parseArchive", () => {
     const parsedTgz = await parseArchive(toArrayBuffer(tgz), "targz");
     expect(parsedTgz.entries.map((e) => e.path)).toEqual(["docs/guide.md", "data.json"]);
     expect(new TextDecoder().decode(await parsedTgz.entries[0]!.readBytes())).toBe("# Guide");
+  });
+
+  it("slices POSIX PAX headers by UTF-8 byte length so CJK paths never bleed", () => {
+    const encoder = new TextEncoder();
+    const makePaxRecord = (key: string, value: string): Uint8Array => {
+      const body = encoder.encode(` ${key}=${value}\n`);
+      let len = body.length + String(body.length).length;
+      if (String(len).length !== String(body.length).length) {
+        len = body.length + String(len).length;
+      }
+      return encoder.encode(`${len} ${key}=${value}\n`);
+    };
+    const r1 = makePaxRecord("path", "文档/指南.md");
+    const r2 = makePaxRecord("mtime", "1700000000");
+    const combined = new Uint8Array(r1.length + r2.length);
+    combined.set(r1, 0);
+    combined.set(r2, r1.length);
+
+    const pax = parsePaxHeader(combined);
+    expect(pax.path).toBe("文档/指南.md");
+    expect(pax.mtime).toBe("1700000000");
+  });
+
+  it("aborts chunked gunzip early when inflated output exceeds budget", async () => {
+    // 256 KiB of zeros compresses to a tiny gzip payload.
+    const big = new Uint8Array(256 * 1024);
+    const gz = gzipSync(big);
+    await expect(gunzipBounded(gz, 64 * 1024)).rejects.toBeInstanceOf(
+      PreviewBudgetExceededError,
+    );
   });
 });

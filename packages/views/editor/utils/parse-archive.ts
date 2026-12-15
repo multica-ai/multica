@@ -5,19 +5,23 @@
  *   - ZIP files are indexed without decompressing any file body (`filter: () => false`),
  *     and individual files are inflated on demand only when the user selects them
  *     and their declared/actual size fits within MAX_ENTRY_EXTRACT_BYTES.
- *   - `.tar.gz` / `.tgz` streams abort immediately if inflated bytes exceed
- *     MAX_TAR_INFLATE_BYTES.
+ *   - `.tar.gz` / `.tgz` streams are fed in fixed 64 KiB chunks and abort
+ *     immediately if cumulative inflated bytes exceed MAX_TAR_INFLATE_BYTES.
+ *   - PAX extended headers slice record lengths in UTF-8 bytes (per POSIX spec)
+ *     so multi-byte CJK/Unicode filenames never bleed into adjacent headers.
  *   - Entry paths are normalized to drop traversal segments (`..`), leading
  *     slashes, and macOS `__MACOSX/` metadata clutter.
  */
 
 import type { ArchiveFormat } from "./preview";
+import { PreviewBudgetExceededError } from "./zip-budget";
 
 export const MAX_ARCHIVE_ENTRIES = 2_000;
 export const MAX_TAR_INFLATE_BYTES = 64 * 1024 * 1024;
 export const MAX_ENTRY_EXTRACT_BYTES = 16 * 1024 * 1024;
 export const MAX_TEXT_ENTRY_PREVIEW_BYTES = 2 * 1024 * 1024;
 export const MAX_IMAGE_ENTRY_PREVIEW_BYTES = 10 * 1024 * 1024;
+const GUNZIP_INPUT_CHUNK_BYTES = 64 * 1024;
 
 export interface ArchiveEntry {
   /** Normalized slash-separated path without leading slash. */
@@ -78,22 +82,44 @@ function readTarString(bytes: Uint8Array, offset: number, length: number): strin
   return new TextDecoder("utf-8").decode(bytes.subarray(offset, end));
 }
 
-function parsePaxHeader(payload: Uint8Array): Record<string, string> {
-  const text = new TextDecoder("utf-8").decode(payload);
+/**
+ * Parses POSIX PAX extended header records strictly by UTF-8 byte length.
+ * Each record has the form `<byteLen> <key>=<value>\n` where `<byteLen>`
+ * counts raw bytes (including the length digits, space, and trailing newline).
+ */
+export function parsePaxHeader(payload: Uint8Array): Record<string, string> {
+  const decoder = new TextDecoder("utf-8");
   const out: Record<string, string> = {};
   let cursor = 0;
-  while (cursor < text.length) {
-    const space = text.indexOf(" ", cursor);
-    if (space < 0) break;
-    const len = Number.parseInt(text.slice(cursor, space), 10);
-    if (!Number.isFinite(len) || len <= 0) break;
-    const record = text.slice(space + 1, cursor + len).replace(/\n$/, "");
-    const eq = record.indexOf("=");
-    if (eq > 0) {
-      out[record.slice(0, eq)] = record.slice(eq + 1);
+
+  while (cursor < payload.length) {
+    let space = cursor;
+    while (space < payload.length && payload[space] !== 0x20) {
+      space += 1;
     }
-    cursor += len;
+    if (space >= payload.length) break;
+
+    let lenStr = "";
+    for (let i = cursor; i < space; i++) {
+      lenStr += String.fromCharCode(payload[i]!);
+    }
+    const byteLen = Number.parseInt(lenStr, 10);
+    if (!Number.isFinite(byteLen) || byteLen <= space - cursor + 1) break;
+    const recordEnd = cursor + byteLen;
+    if (recordEnd > payload.length) break;
+
+    let contentEnd = recordEnd;
+    if (contentEnd > space + 1 && payload[contentEnd - 1] === 0x0a) {
+      contentEnd -= 1;
+    }
+    const recordText = decoder.decode(payload.subarray(space + 1, contentEnd));
+    const eq = recordText.indexOf("=");
+    if (eq > 0) {
+      out[recordText.slice(0, eq)] = recordText.slice(eq + 1);
+    }
+    cursor = recordEnd;
   }
+
   return out;
 }
 
@@ -178,24 +204,35 @@ export function parseTarBytes(bytes: Uint8Array): ParsedArchive {
   return { entries, truncated, totalBytes };
 }
 
-async function gunzipBounded(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array> {
+/**
+ * Streams compressed bytes into fflate's `Gunzip` in fixed 64 KiB chunks so
+ * decompression aborts as soon as cumulative output crosses `maxBytes`,
+ * preventing full-member memory spikes on gzip bombs.
+ */
+export async function gunzipBounded(
+  compressed: Uint8Array,
+  maxBytes: number,
+): Promise<Uint8Array> {
   const { Gunzip } = await import("fflate");
   const chunks: Uint8Array[] = [];
   let total = 0;
-  let overflow = false;
 
   const gunzip = new Gunzip((chunk) => {
     total += chunk.length;
     if (total > maxBytes) {
-      overflow = true;
-      throw new Error("Archive exceeds safe decompression limit");
+      chunks.length = 0;
+      throw new PreviewBudgetExceededError("Archive exceeds safe decompression limit");
     }
     chunks.push(chunk);
   });
 
-  gunzip.push(compressed, true);
-  if (overflow) {
-    throw new Error("Archive exceeds safe decompression limit");
+  for (let offset = 0; offset < compressed.length; offset += GUNZIP_INPUT_CHUNK_BYTES) {
+    const end = Math.min(offset + GUNZIP_INPUT_CHUNK_BYTES, compressed.length);
+    const isFinal = end >= compressed.length;
+    gunzip.push(compressed.subarray(offset, end), isFinal);
+  }
+  if (compressed.length === 0) {
+    gunzip.push(compressed, true);
   }
 
   const out = new Uint8Array(total);
@@ -245,7 +282,7 @@ export async function parseArchive(
         size: declaredSize,
         readBytes: async () => {
           if (declaredSize > MAX_ENTRY_EXTRACT_BYTES) {
-            throw new Error("Entry exceeds safe decompression limit");
+            throw new PreviewBudgetExceededError("Entry exceeds safe decompression limit");
           }
           const extracted = unzipSync(bytes, {
             filter: (candidate) => candidate.name === rawName,
@@ -253,7 +290,7 @@ export async function parseArchive(
           const content = extracted[rawName];
           if (!content) throw new Error("Archive entry not found");
           if (content.byteLength > MAX_ENTRY_EXTRACT_BYTES) {
-            throw new Error("Entry exceeds safe decompression limit");
+            throw new PreviewBudgetExceededError("Entry exceeds safe decompression limit");
           }
           return content;
         },

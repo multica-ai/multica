@@ -49,7 +49,7 @@ function SanitizedNotebookHtml({ html }: { html: string }) {
   if (safeHtml === null) return null;
   return (
     <div
-      className="overflow-x-auto text-xs [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:bg-muted/50 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-medium"
+      className="overflow-x-auto text-caption [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:bg-muted/50 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-medium"
       dangerouslySetInnerHTML={{ __html: safeHtml }}
     />
   );
@@ -61,7 +61,7 @@ function NotebookOutputView({ output }: { output: NotebookOutput }) {
       return (
         <pre
           className={cn(
-            "overflow-x-auto rounded-md px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap",
+            "overflow-x-auto rounded-md px-3 py-2 font-mono text-caption leading-5 whitespace-pre-wrap",
             output.name === "stderr"
               ? "bg-destructive/10 text-destructive"
               : "bg-muted/40 text-foreground",
@@ -72,7 +72,7 @@ function NotebookOutputView({ output }: { output: NotebookOutput }) {
       );
     case "error":
       return (
-        <pre className="overflow-x-auto rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap text-destructive">
+        <pre className="overflow-x-auto rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 font-mono text-caption leading-5 whitespace-pre-wrap text-destructive">
           {output.traceback || `${output.ename}: ${output.evalue}`}
         </pre>
       );
@@ -92,7 +92,7 @@ function NotebookOutputView({ output }: { output: NotebookOutput }) {
       return <ReadonlyContent content={output.markdown} />;
     case "text":
       return (
-        <pre className="overflow-x-auto rounded-md bg-muted/40 px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap text-foreground">
+        <pre className="overflow-x-auto rounded-md bg-muted/40 px-3 py-2 font-mono text-caption leading-5 whitespace-pre-wrap text-foreground">
           {output.text}
         </pre>
       );
@@ -122,7 +122,7 @@ export function NotebookPreview({ notebook }: { notebook: ParsedNotebook }) {
           return (
             <pre
               key={index}
-              className="overflow-x-auto rounded-md border border-border bg-muted/30 px-4 py-3 font-mono text-xs leading-5 whitespace-pre-wrap text-muted-foreground"
+              className="overflow-x-auto rounded-md border border-border bg-muted/30 px-4 py-3 font-mono text-caption leading-5 whitespace-pre-wrap text-muted-foreground"
             >
               {cell.source}
             </pre>

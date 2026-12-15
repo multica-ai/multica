@@ -217,6 +217,7 @@ const STRUCTURED_CONTENT_TYPE_FORMATS: Record<string, StructuredFormat> = {
 
 const XLSX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const XLS_CONTENT_TYPE = "application/vnd.ms-excel";
 const DOCX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const ZIP_CONTENT_TYPES = new Set<string>([
@@ -277,6 +278,11 @@ export function archiveFormat(
   if (ext === "tar") return "tar";
   if (ext === "zip") return "zip";
 
+  // ZIP-based container formats (.pptx, .odt, .epub, .apk, etc.) are often
+  // sniffed as `application/zip`; only fall back to container MIME matching
+  // when the filename carries no extension.
+  if (ext !== "") return null;
+
   const ct = normalizeContentType(contentType);
   if (ZIP_CONTENT_TYPES.has(ct)) return "zip";
   if (TAR_CONTENT_TYPES.has(ct)) return "tar";
@@ -320,7 +326,9 @@ export function getPreviewKind(
   if (isImageAttachment(contentType, filename)) return "image";
 
   // Client-parsed binary formats — fetched through `/preview-binary`.
-  if (ct === XLSX_CONTENT_TYPE || ext === "xlsx") return "spreadsheet";
+  if (ct === XLSX_CONTENT_TYPE || ct === XLS_CONTENT_TYPE || ext === "xlsx" || ext === "xls") {
+    return "spreadsheet";
+  }
   if (ct === DOCX_CONTENT_TYPE || ext === "docx") return "docx";
   if (archiveFormat(contentType, filename) !== null) return "archive";
 

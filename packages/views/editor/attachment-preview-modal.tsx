@@ -2041,6 +2041,13 @@ function PreviewContent({
             <SpreadsheetPreview
               key={state.attachmentId}
               data={data}
+              onTooLargeFallback={() => (
+                <UnsupportedFallback
+                  message={t(($) => $.attachment.preview_too_large)}
+                  onDownload={onDownload}
+                  downloading={downloading}
+                />
+              )}
               onErrorFallback={() => (
                 <UnsupportedFallback
                   message={t(($) => $.attachment.preview_failed)}
@@ -2064,6 +2071,13 @@ function PreviewContent({
               key={state.attachmentId}
               data={data}
               onBackdropClick={onBackdropClick}
+              onTooLargeFallback={() => (
+                <UnsupportedFallback
+                  message={t(($) => $.attachment.preview_too_large)}
+                  onDownload={onDownload}
+                  downloading={downloading}
+                />
+              )}
               onErrorFallback={() => (
                 <UnsupportedFallback
                   message={t(($) => $.attachment.preview_failed)}
@@ -2088,6 +2102,14 @@ function PreviewContent({
               key={state.attachmentId}
               data={data}
               format={fmt}
+              onDownloadArchive={onDownload}
+              onTooLargeFallback={() => (
+                <UnsupportedFallback
+                  message={t(($) => $.attachment.preview_too_large)}
+                  onDownload={onDownload}
+                  downloading={downloading}
+                />
+              )}
               onErrorFallback={() => (
                 <UnsupportedFallback
                   message={t(($) => $.attachment.preview_failed)}

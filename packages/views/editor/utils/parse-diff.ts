@@ -1,5 +1,9 @@
 /**
  * Unified diff / git patch parser for `.diff` and `.patch` attachment previews.
+ *
+ * Tracks each hunk's declared old/new line counts (`@@ -a,b +c,d @@`) so
+ * multi-file `diff -u` patches without `diff --git` separators, pure renames,
+ * and `git format-patch` trailers (`-- `) never bleed into diff line counts.
  */
 
 export type DiffLineKind = "hunk" | "add" | "del" | "context" | "meta";
@@ -28,7 +32,7 @@ export interface ParsedDiff {
   totalDeletions: number;
 }
 
-const HUNK_HEADER_RE = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/;
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
 const GIT_DIFF_RE = /^diff --git a\/(.+) b\/(.+)$/;
 
 function stripDiffPrefix(raw: string): string {
@@ -63,6 +67,8 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
   let current: DiffFile | null = null;
   let oldLine = 0;
   let newLine = 0;
+  let oldRemaining = 0;
+  let newRemaining = 0;
   let inHunk = false;
 
   const finalizeFile = (file: DiffFile | null) => {
@@ -79,27 +85,55 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
     } else {
       file.displayPath = file.newPath || file.oldPath || "patch";
     }
-    if (file.lines.length > 0 || file.binary) {
+
+    const hasMetadataChange =
+      (file.status === "renamed" || file.status === "added" || file.status === "deleted") &&
+      Boolean(file.oldPath || file.newPath);
+
+    if (file.lines.length > 0 || file.binary || hasMetadataChange) {
       files.push(file);
     }
   };
 
   for (let i = 0; i < rawLines.length; i++) {
     const line = rawLines[i]!;
+    const nextLine = rawLines[i + 1];
+
+    // If a hunk has consumed all declared old and new lines, leave hunk state
+    // unless the very next line is a `\ No newline at end of file` marker.
+    if (inHunk && oldRemaining <= 0 && newRemaining <= 0 && !line.startsWith("\\")) {
+      inHunk = false;
+    }
 
     const gitMatch = GIT_DIFF_RE.exec(line);
     if (gitMatch) {
       finalizeFile(current);
       current = createEmptyFile(gitMatch[1]!, gitMatch[2]!);
       inHunk = false;
+      oldRemaining = 0;
+      newRemaining = 0;
       continue;
     }
 
-    if (line.startsWith("--- ") && !inHunk) {
+    // A `--- ` line followed by `+++ ` always begins a file header (handles
+    // multi-file `diff -u` output without `diff --git` separators).
+    const isFileHeaderPair = line.startsWith("--- ") && typeof nextLine === "string" && nextLine.startsWith("+++ ");
+    if (isFileHeaderPair || (line.startsWith("--- ") && !inHunk)) {
+      inHunk = false;
+      oldRemaining = 0;
+      newRemaining = 0;
       const oldPath = stripDiffPrefix(line.slice(4));
-      if (!current || (current.lines.length > 0 && !current.oldPath)) {
-        finalizeFile(current);
-        current = createEmptyFile(oldPath, "");
+      if (!current || current.lines.length > 0 || current.binary || current.newPath) {
+        // Only start a new file if `current` already has content or wasn't just
+        // opened by `diff --git` waiting for its `---`/`+++` header.
+        const currentIsFreshGitHeader =
+          current !== null && current.lines.length === 0 && !current.binary && current.oldPath !== "";
+        if (currentIsFreshGitHeader && current) {
+          current.oldPath = oldPath;
+        } else {
+          finalizeFile(current);
+          current = createEmptyFile(oldPath, "");
+        }
       } else {
         current.oldPath = oldPath;
       }
@@ -117,6 +151,10 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
     }
 
     if (!inHunk && current) {
+      if (line === "-- ") {
+        // `git format-patch` signature separator ends the patch body.
+        break;
+      }
       if (line.startsWith("new file mode")) {
         current.status = "added";
         continue;
@@ -148,7 +186,9 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
         current = createEmptyFile("", "");
       }
       oldLine = Number.parseInt(hunkMatch[1]!, 10);
-      newLine = Number.parseInt(hunkMatch[2]!, 10);
+      oldRemaining = hunkMatch[2] !== undefined ? Number.parseInt(hunkMatch[2], 10) : 1;
+      newLine = Number.parseInt(hunkMatch[3]!, 10);
+      newRemaining = hunkMatch[4] !== undefined ? Number.parseInt(hunkMatch[4], 10) : 1;
       inHunk = true;
       current.lines.push({
         kind: "hunk",
@@ -162,6 +202,7 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
     if (inHunk && current) {
       if (line.startsWith("+")) {
         current.additions++;
+        newRemaining = Math.max(0, newRemaining - 1);
         current.lines.push({
           kind: "add",
           content: line.slice(1),
@@ -170,6 +211,7 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
         });
       } else if (line.startsWith("-")) {
         current.deletions++;
+        oldRemaining = Math.max(0, oldRemaining - 1);
         current.lines.push({
           kind: "del",
           content: line.slice(1),
@@ -184,6 +226,8 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
           newLine: null,
         });
       } else if (line.startsWith(" ") || line === "") {
+        oldRemaining = Math.max(0, oldRemaining - 1);
+        newRemaining = Math.max(0, newRemaining - 1);
         current.lines.push({
           kind: "context",
           content: line.startsWith(" ") ? line.slice(1) : "",
@@ -191,8 +235,9 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
           newLine: newLine++,
         });
       } else {
-        // Non-diff trailing metadata (e.g. git format-patch footer) ends the hunk.
         inHunk = false;
+        oldRemaining = 0;
+        newRemaining = 0;
       }
     }
   }

@@ -9,6 +9,8 @@ import { ArchivePreview } from "./archive-preview";
 import { DiffPreview } from "./diff-preview";
 import { NotebookPreview } from "./notebook-preview";
 import { parseNotebook } from "./utils/parse-notebook";
+import { buildSampleBiff8Xls } from "./utils/parse-xls.test";
+import * as zipBudget from "./utils/zip-budget";
 
 vi.mock("../i18n", () => ({
   useT: () => ({
@@ -19,6 +21,8 @@ vi.mock("../i18n", () => ({
           preview_failed: "Couldn't load preview",
           preview_too_large: "Too large",
           preview_unsupported: "Unsupported",
+          download_failed: "Download failed",
+          back: "Back",
           table_empty: "No rows",
           table_rows: `${params?.count ?? 0} rows`,
           table_columns: `${params?.count ?? 0} columns`,
@@ -249,5 +253,66 @@ describe("new attachment preview renderers (MUL-11302)", () => {
       expect(screen.getByText("safe_cell")).toBeTruthy();
     });
     expect(container.querySelector("script")).toBeNull();
+  });
+
+  it("SpreadsheetPreview renders a real multi-sheet BIFF8 .xls workbook", async () => {
+    const xls = buildSampleBiff8Xls();
+    render(<SpreadsheetPreview data={xls} onErrorFallback={() => <div>err</div>} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("spreadsheet-preview")).toBeTruthy();
+    });
+    expect(screen.getByRole("tab", { name: "Summary" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "中文表" })).toBeTruthy();
+    expect(screen.getByText("Metric")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "中文表" }));
+    await waitFor(() => {
+      expect(screen.getByText("Region")).toBeTruthy();
+    });
+  });
+
+  it("SpreadsheetPreview invokes onTooLargeFallback when ZIP unpack budget is exceeded", async () => {
+    vi.spyOn(zipBudget, "assertZipUnpackBudget").mockRejectedValueOnce(
+      new zipBudget.PreviewBudgetExceededError(),
+    );
+    const data = buildMinimalXlsx();
+    render(
+      <SpreadsheetPreview
+        data={data}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>budget-exceeded</div>}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("budget-exceeded")).toBeTruthy();
+    });
+  });
+
+  it("ArchivePreview guides oversized ZIP entries to download the full archive instead of failing silently", async () => {
+    // 17 MiB of zeros compresses to ~17 KB in ZIP, declaring originalSize > 16 MiB.
+    const hugeZeros = new Uint8Array(17 * 1024 * 1024);
+    const data = toArrayBuffer(zipSync({ "dump.log": hugeZeros }));
+    const onDownloadArchive = vi.fn();
+    render(
+      wrapQuery(
+        <ArchivePreview
+          data={data}
+          format="zip"
+          onErrorFallback={() => <div>err</div>}
+          onDownloadArchive={onDownloadArchive}
+        />,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Too large")).toBeTruthy();
+    });
+    // Only the full-archive Download button is shown (not the broken per-entry header button).
+    const buttons = screen.getAllByRole("button", { name: "Download" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]!);
+    expect(onDownloadArchive).toHaveBeenCalledTimes(1);
   });
 });

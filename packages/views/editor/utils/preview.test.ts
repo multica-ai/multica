@@ -70,9 +70,12 @@ describe("getPreviewKind", () => {
     // Newly supported office, archive, and engineering formats (MUL-11302)
     ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "report.xlsx", "spreadsheet"],
     ["application/octet-stream", "report.xlsx", "spreadsheet"],
+    ["application/vnd.ms-excel", "legacy.xls", "spreadsheet"],
+    ["application/octet-stream", "legacy.xls", "spreadsheet"],
     ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "report.docx", "docx"],
     ["application/octet-stream", "spec.docx", "docx"],
     ["application/zip", "archive.zip", "archive"],
+    ["application/zip", "payload", "archive"],
     ["application/octet-stream", "release.tar.gz", "archive"],
     ["application/octet-stream", "release.tgz", "archive"],
     ["application/x-tar", "backup.tar", "archive"],
@@ -85,9 +88,10 @@ describe("getPreviewKind", () => {
     ["application/octet-stream", "doc.mdx", "markdown"],
     ["image/svg+xml", "diagram.svg", "image"],
 
-    // Out of scope
+    // Out of scope (including ZIP-container formats sniffed as application/zip)
     ["application/octet-stream", "blob.bin", null],
-    ["application/octet-stream", "legacy.xls", null],
+    ["application/zip", "slides.pptx", null],
+    ["application/zip", "document.odt", null],
     ["application/gzip", "dump.sql.gz", null],
     ["application/x-rar-compressed", "archive.rar", null],
   ];
@@ -151,6 +155,8 @@ describe("isPreviewable", () => {
 
   it("recognizes archive formats, SVG attachments, and compound labels", () => {
     expect(archiveFormat("application/zip", "a.zip")).toBe("zip");
+    expect(archiveFormat("application/zip", "payload")).toBe("zip");
+    expect(archiveFormat("application/zip", "deck.pptx")).toBeNull();
     expect(archiveFormat("application/octet-stream", "a.tar.gz")).toBe("targz");
     expect(archiveFormat("application/octet-stream", "a.tgz")).toBe("targz");
     expect(archiveFormat("application/x-tar", "a.tar")).toBe("tar");

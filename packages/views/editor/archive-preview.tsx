@@ -3,15 +3,15 @@
 /**
  * ArchivePreview — interactive `.zip` / `.tar` / `.tar.gz` / `.tgz` browser.
  *
- * Left pane: collapsible directory tree with file icons, sizes, and instant
- * path filtering for large archives.
- * Right pane: on-demand preview of the selected entry (code, Markdown, CSV/TSV,
- * JSON/YAML, unified diff, Jupyter Notebook, or raster images) plus single-file
- * download.
+ * Desktop (`md:` and up): side-by-side directory tree and entry preview.
+ * Narrow viewports (`< md`, e.g. 320–390px): stepped navigation between full-
+ * width directory list and full-width entry preview with a back button.
  */
 
 import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
   Download,
@@ -33,6 +33,7 @@ import { TablePreview } from "./table-preview";
 import { fileIcon } from "./utils/file-icon";
 import {
   buildArchiveTree,
+  MAX_ENTRY_EXTRACT_BYTES,
   MAX_IMAGE_ENTRY_PREVIEW_BYTES,
   MAX_TEXT_ENTRY_PREVIEW_BYTES,
   parseArchive,
@@ -51,6 +52,7 @@ import {
   wrapsByDefault,
   type ArchiveFormat,
 } from "./utils/preview";
+import { PreviewBudgetExceededError } from "./utils/zip-budget";
 
 const RASTER_IMAGE_MIMES: Record<string, string> = {
   png: "image/png",
@@ -117,18 +119,24 @@ export function ArchivePreview({
   data,
   format,
   onErrorFallback,
+  onTooLargeFallback,
+  onDownloadArchive,
 }: {
   data: ArrayBuffer;
   format: ArchiveFormat;
   onErrorFallback: () => React.ReactNode;
+  onTooLargeFallback?: () => React.ReactNode;
+  onDownloadArchive?: () => void;
 }) {
   const { t } = useT("editor");
   const [state, setState] = useState<
     | { status: "loading" }
     | { status: "ready"; archive: ParsedArchive }
+    | { status: "too_large" }
     | { status: "error" }
   >({ status: "loading" });
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [mobilePane, setMobilePane] = useState<"tree" | "preview">("tree");
   const [filter, setFilter] = useState("");
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
 
@@ -136,6 +144,7 @@ export function ArchivePreview({
     let cancelled = false;
     setState({ status: "loading" });
     setSelectedPath(null);
+    setMobilePane("tree");
     setFilter("");
     parseArchive(data, format).then(
       (archive) => {
@@ -143,7 +152,7 @@ export function ArchivePreview({
         setState({ status: "ready", archive });
         const initial = pickInitialEntry(archive.entries);
         setSelectedPath(initial?.path ?? null);
-        // Auto-expand ancestor folders of the initial selection and top-level dirs.
+        // Auto-expand ancestor folders of the initial selection.
         const open: Record<string, boolean> = {};
         if (initial) {
           const parts = initial.path.split("/");
@@ -153,8 +162,13 @@ export function ArchivePreview({
         }
         setExpandedDirs(open);
       },
-      () => {
-        if (!cancelled) setState({ status: "error" });
+      (error: unknown) => {
+        if (cancelled) return;
+        if (error instanceof PreviewBudgetExceededError) {
+          setState({ status: "too_large" });
+        } else {
+          setState({ status: "error" });
+        }
       },
     );
     return () => {
@@ -187,6 +201,10 @@ export function ArchivePreview({
     );
   }
 
+  if (state.status === "too_large") {
+    return <>{onTooLargeFallback ? onTooLargeFallback() : onErrorFallback()}</>;
+  }
+
   if (state.status === "error" || !archive) {
     return <>{onErrorFallback()}</>;
   }
@@ -203,13 +221,23 @@ export function ArchivePreview({
   const toggleDir = (path: string) =>
     setExpandedDirs((prev) => ({ ...prev, [path]: !prev[path] }));
 
+  const handleSelectFile = (path: string) => {
+    setSelectedPath(path);
+    setMobilePane("preview");
+  };
+
   return (
     <div className="flex h-full flex-col pb-4">
       <div
         className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 overflow-hidden rounded-lg border border-border bg-background text-foreground"
         data-testid="archive-preview"
       >
-        <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-muted/20">
+        <aside
+          className={cn(
+            "w-full shrink-0 flex-col border-border bg-muted/20 md:flex md:w-64 md:border-r",
+            mobilePane === "preview" ? "hidden" : "flex",
+          )}
+        >
           {archive.entries.length > 15 && (
             <div className="border-b border-border p-2">
               <div className="relative flex items-center">
@@ -238,7 +266,7 @@ export function ArchivePreview({
                 expandedDirs={expandedDirs}
                 forceExpand={filter.trim().length > 0}
                 onToggleDir={toggleDir}
-                onSelectFile={setSelectedPath}
+                onSelectFile={handleSelectFile}
               />
             )}
           </div>
@@ -248,9 +276,19 @@ export function ArchivePreview({
             {archive.truncated && ` · ${t(($) => $.attachment.archive_truncated)}`}
           </div>
         </aside>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          className={cn(
+            "min-h-0 min-w-0 flex-1 flex-col md:flex",
+            mobilePane === "tree" ? "hidden" : "flex",
+          )}
+        >
           {selectedEntry ? (
-            <ArchiveEntryPane key={selectedEntry.path} entry={selectedEntry} />
+            <ArchiveEntryPane
+              key={selectedEntry.path}
+              entry={selectedEntry}
+              onBack={() => setMobilePane("tree")}
+              onDownloadArchive={onDownloadArchive}
+            />
           ) : (
             <div className="flex h-full items-center justify-center text-body text-muted-foreground">
               {t(($) => $.attachment.archive_select_file)}
@@ -349,7 +387,15 @@ function ArchiveTreeList({
   );
 }
 
-function ArchiveEntryPane({ entry }: { entry: ArchiveEntry }) {
+function ArchiveEntryPane({
+  entry,
+  onBack,
+  onDownloadArchive,
+}: {
+  entry: ArchiveEntry;
+  onBack: () => void;
+  onDownloadArchive?: () => void;
+}) {
   const { t } = useT("editor");
   const [loadState, setLoadState] = useState<
     | { status: "loading" }
@@ -365,10 +411,16 @@ function ArchiveEntryPane({ entry }: { entry: ArchiveEntry }) {
   const ext = extOf(entry.name);
   const rasterMime = RASTER_IMAGE_MIMES[ext];
   const isSvg = isSvgAttachment("", entry.name);
+  const exceedsExtractLimit = entry.size > MAX_ENTRY_EXTRACT_BYTES;
 
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | null = null;
+
+    if (exceedsExtractLimit) {
+      setLoadState({ status: "too_large" });
+      return;
+    }
 
     if (!kind) {
       setLoadState({ status: "unsupported" });
@@ -416,8 +468,13 @@ function ArchiveEntryPane({ entry }: { entry: ArchiveEntry }) {
           setLoadState({ status: "text", text, bytes });
         }
       },
-      () => {
-        if (!cancelled) setLoadState({ status: "error" });
+      (error: unknown) => {
+        if (cancelled) return;
+        if (error instanceof PreviewBudgetExceededError) {
+          setLoadState({ status: "too_large" });
+        } else {
+          setLoadState({ status: "error" });
+        }
       },
     );
 
@@ -425,9 +482,13 @@ function ArchiveEntryPane({ entry }: { entry: ArchiveEntry }) {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [entry, kind, isSvg, rasterMime]);
+  }, [entry, kind, isSvg, rasterMime, exceedsExtractLimit]);
 
   const handleDownloadEntry = async () => {
+    if (exceedsExtractLimit) {
+      onDownloadArchive?.();
+      return;
+    }
     setDownloading(true);
     try {
       const bytes =
@@ -435,6 +496,8 @@ function ArchiveEntryPane({ entry }: { entry: ArchiveEntry }) {
           ? loadState.bytes
           : await entry.readBytes();
       triggerBlobDownload(bytes, entry.name);
+    } catch {
+      toast.error(t(($) => $.attachment.download_failed));
     } finally {
       setDownloading(false);
     }
@@ -442,8 +505,16 @@ function ArchiveEntryPane({ entry }: { entry: ArchiveEntry }) {
 
   return (
     <>
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-2">
-        <div className="min-w-0 flex-1">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-2 md:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label={t(($) => $.attachment.back)}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
           <p className="truncate font-mono text-caption font-medium text-foreground">
             {entry.path}
           </p>
@@ -454,19 +525,21 @@ function ArchiveEntryPane({ entry }: { entry: ArchiveEntry }) {
               {formatBytes(entry.size)}
             </span>
           )}
-          <button
-            type="button"
-            onClick={() => void handleDownloadEntry()}
-            disabled={downloading}
-            className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-2.5 py-1 text-caption text-foreground transition-colors hover:bg-muted disabled:opacity-50"
-          >
-            {downloading ? (
-              <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
-            ) : (
-              <Download className="size-3.5" />
-            )}
-            {t(($) => $.image.download)}
-          </button>
+          {!exceedsExtractLimit && (
+            <button
+              type="button"
+              onClick={() => void handleDownloadEntry()}
+              disabled={downloading}
+              className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-2.5 py-1 text-caption text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+            >
+              {downloading ? (
+                <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+              ) : (
+                <Download className="size-3.5" />
+              )}
+              {t(($) => $.image.download)}
+            </button>
+          )}
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -477,8 +550,18 @@ function ArchiveEntryPane({ entry }: { entry: ArchiveEntry }) {
           </div>
         )}
         {loadState.status === "too_large" && (
-          <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-body text-muted-foreground">
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-body text-muted-foreground">
             <p>{t(($) => $.attachment.preview_too_large)}</p>
+            {exceedsExtractLimit && onDownloadArchive && (
+              <button
+                type="button"
+                onClick={onDownloadArchive}
+                className="inline-flex items-center gap-1.5 rounded-md border border-input bg-secondary px-3 py-1.5 text-caption text-foreground transition-colors hover:bg-muted"
+              >
+                <Download className="size-3.5" />
+                {t(($) => $.image.download)}
+              </button>
+            )}
           </div>
         )}
         {loadState.status === "unsupported" && (

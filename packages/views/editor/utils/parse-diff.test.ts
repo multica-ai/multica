@@ -75,4 +75,65 @@ describe("parseUnifiedDiff", () => {
   it("returns empty files for non-diff text", () => {
     expect(parseUnifiedDiff("just plain text\nno hunks here").files).toHaveLength(0);
   });
+
+  it("parses multi-file standard unified diff without diff --git headers", () => {
+    const plainUnified = [
+      "--- a/first.ts\t2026-12-15 10:00:00",
+      "+++ b/first.ts\t2026-12-15 10:01:00",
+      "@@ -1,2 +1,2 @@",
+      " keep",
+      "-old1",
+      "+new1",
+      "--- a/second.ts\t2026-12-15 10:00:00",
+      "+++ b/second.ts\t2026-12-15 10:01:00",
+      "@@ -1,2 +1,2 @@",
+      " stay",
+      "-old2",
+      "+new2",
+    ].join("\n");
+
+    const parsed = parseUnifiedDiff(plainUnified);
+    expect(parsed.files).toHaveLength(2);
+    expect(parsed.totalAdditions).toBe(2);
+    expect(parsed.totalDeletions).toBe(2);
+    expect(parsed.files[0]?.displayPath).toBe("first.ts");
+    expect(parsed.files[1]?.displayPath).toBe("second.ts");
+  });
+
+  it("preserves pure renames with zero hunks and ignores git format-patch trailers", () => {
+    const patch = [
+      "From 1234567890abcdef Mon Sep 17 00:00:00 2001",
+      "Subject: [PATCH] rename file and update config",
+      "",
+      "---",
+      "diff --git a/old-name.ts b/new-name.ts",
+      "similarity index 100%",
+      "rename from old-name.ts",
+      "rename to new-name.ts",
+      "diff --git a/config.json b/config.json",
+      "--- a/config.json",
+      "+++ b/config.json",
+      "@@ -1 +1 @@",
+      '-{"v":1}',
+      '+{"v":2}',
+      "-- ",
+      "2.45.0",
+    ].join("\n");
+
+    const parsed = parseUnifiedDiff(patch);
+    expect(parsed.files).toHaveLength(2);
+    expect(parsed.files[0]).toMatchObject({
+      status: "renamed",
+      displayPath: "old-name.ts → new-name.ts",
+      additions: 0,
+      deletions: 0,
+    });
+    expect(parsed.files[1]).toMatchObject({
+      displayPath: "config.json",
+      additions: 1,
+      deletions: 1,
+    });
+    expect(parsed.totalAdditions).toBe(1);
+    expect(parsed.totalDeletions).toBe(1);
+  });
 });

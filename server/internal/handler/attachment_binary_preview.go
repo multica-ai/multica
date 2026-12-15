@@ -9,6 +9,7 @@ import (
 // served by GET /api/attachments/{id}/preview-binary.
 var binaryPreviewExtensions = map[string]struct{}{
 	"xlsx": {},
+	"xls":  {},
 	"docx": {},
 	"zip":  {},
 	"tar":  {},
@@ -21,11 +22,19 @@ var binaryPreviewCompoundSuffixes = []string{
 	".tar.gz",
 }
 
-// binaryPreviewContentTypes allows well-typed Office/archive attachments even
-// when their filename carries no extension.
-var binaryPreviewContentTypes = map[string]struct{}{
+// binaryPreviewExactContentTypes are unambiguous Office MIME types that can be
+// matched regardless of filename extension.
+var binaryPreviewExactContentTypes = map[string]struct{}{
 	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":       {},
+	"application/vnd.ms-excel":                                                {},
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
+}
+
+// binaryPreviewContainerContentTypes are generic archive MIME types (ZIP/TAR).
+// Because OOXML/ZIP-based formats like `.pptx`, `.odt`, `.epub`, and `.apk`
+// are often sniffed as `application/zip`, these MIME types only match when the
+// filename carries no extension.
+var binaryPreviewContainerContentTypes = map[string]struct{}{
 	"application/zip":              {},
 	"application/x-zip-compressed": {},
 	"application/x-tar":            {},
@@ -37,7 +46,7 @@ func isBinaryPreviewable(contentType, filename string) bool {
 	if idx := strings.Index(ct, ";"); idx >= 0 {
 		ct = strings.TrimSpace(ct[:idx])
 	}
-	if _, ok := binaryPreviewContentTypes[ct]; ok {
+	if _, ok := binaryPreviewExactContentTypes[ct]; ok {
 		return true
 	}
 
@@ -49,9 +58,9 @@ func isBinaryPreviewable(contentType, filename string) bool {
 	}
 	ext := strings.TrimPrefix(path.Ext(base), ".")
 	if ext != "" {
-		if _, ok := binaryPreviewExtensions[ext]; ok {
-			return true
-		}
+		_, ok := binaryPreviewExtensions[ext]
+		return ok
 	}
-	return false
+	_, ok := binaryPreviewContainerContentTypes[ct]
+	return ok
 }

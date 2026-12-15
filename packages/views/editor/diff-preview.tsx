@@ -42,10 +42,10 @@ export function DiffPreview({
     <div className="space-y-4 p-4" data-testid="diff-preview">
       <div className="flex flex-wrap items-center gap-3 border-b border-border pb-3 text-caption text-muted-foreground">
         <span>{t(($) => $.attachment.diff_files, { count: parsed.files.length })}</span>
-        <span className="font-mono font-medium text-emerald-600 dark:text-emerald-400">
+        <span className="font-mono font-medium text-success">
           +{parsed.totalAdditions}
         </span>
-        <span className="font-mono font-medium text-rose-600 dark:text-rose-400">
+        <span className="font-mono font-medium text-destructive">
           -{parsed.totalDeletions}
         </span>
       </div>
@@ -91,18 +91,18 @@ function DiffFileCard({
           {file.displayPath}
         </span>
         {file.additions > 0 && (
-          <span className="shrink-0 font-mono text-emerald-600 dark:text-emerald-400">
+          <span className="shrink-0 font-mono text-success">
             +{file.additions}
           </span>
         )}
         {file.deletions > 0 && (
-          <span className="shrink-0 font-mono text-rose-600 dark:text-rose-400">
+          <span className="shrink-0 font-mono text-destructive">
             -{file.deletions}
           </span>
         )}
       </button>
       {!collapsed && (
-        <div className="overflow-x-auto font-mono text-xs leading-5">
+        <div className="overflow-x-auto font-mono text-caption leading-5">
           <table className="w-full border-collapse">
             <tbody>
               {file.lines.map((line, i) => {
@@ -120,17 +120,17 @@ function DiffFileCard({
                 }
                 const rowClass =
                   line.kind === "add"
-                    ? "bg-emerald-500/12 text-foreground"
+                    ? "bg-success/10 text-foreground"
                     : line.kind === "del"
-                      ? "bg-rose-500/12 text-foreground"
+                      ? "bg-destructive/10 text-foreground"
                       : line.kind === "meta"
                         ? "bg-muted/30 text-muted-foreground italic"
                         : "text-foreground";
                 const gutterClass =
                   line.kind === "add"
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    ? "bg-success/15 text-success"
                     : line.kind === "del"
-                      ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                      ? "bg-destructive/15 text-destructive"
                       : "text-muted-foreground";
                 const marker = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ";
                 return (
