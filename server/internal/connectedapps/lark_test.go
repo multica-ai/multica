@@ -142,6 +142,33 @@ func TestClassifyLarkProxyRequest(t *testing.T) {
 		{http.MethodPost, "/open-apis/approval/v4/approvals/search_launchable", "feishu_approval_search", ClassRead},
 		{http.MethodPost, "/open-apis/approval/v4/instances/recall", "feishu_approval_delete", ClassDelete},
 		{http.MethodPost, "/open-apis/im/v1/messages/read_status", "feishu_im_read", ClassRead},
+		// Sharing, permission, role, membership, and organizer-transfer mutations -> ClassShare.
+		{http.MethodPatch, "/open-apis/base/v3/bases/b1/tables/t1/forms/f1/share", "feishu_base_update_permissions", ClassShare},
+		{http.MethodPatch, "/open-apis/base/v3/bases/b1/dashboards/d1/share", "feishu_base_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/tables/t1/records/share_links/batch", "feishu_base_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/roles", "feishu_base_update_permissions", ClassShare},
+		{http.MethodPut, "/open-apis/base/v3/bases/b1/roles/r1", "feishu_base_update_permissions", ClassShare},
+		{http.MethodPut, "/open-apis/base/v3/bases/b1/advperm/enable?enable=true", "feishu_base_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/managers/add_managers", "feishu_im_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/managers/delete_managers", "feishu_im_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/membership_applications/handle", "feishu_im_update_permissions", ClassShare},
+		{http.MethodPut, "/open-apis/im/v1/chats/c1/moderation", "feishu_im_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/link", "feishu_im_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/task/v2/tasklists/tl1/add_members", "feishu_task_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/task/v2/tasklists/tl1/remove_members", "feishu_task_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/task/v2/tasks/t1/add_members", "feishu_task_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/task/v2/tasks/t1/remove_members", "feishu_task_update_permissions", ClassShare},
+		{http.MethodPost, "/open-apis/calendar/v4/calendars/primary/events/e1/transfer", "feishu_calendar_update_permissions", ClassShare},
+		// Read-only GETs and ordinary writes on those resources remain ClassRead / ClassWrite.
+		{http.MethodGet, "/open-apis/base/v3/bases/b1/tables/t1/forms/f1/share", "feishu_base_read", ClassRead},
+		{http.MethodGet, "/open-apis/base/v3/bases/b1/dashboards/d1/share", "feishu_base_read", ClassRead},
+		{http.MethodGet, "/open-apis/base/v3/bases/b1/roles", "feishu_base_read", ClassRead},
+		{http.MethodDelete, "/open-apis/base/v3/bases/b1/roles/r1", "feishu_base_delete", ClassDelete},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/tables/t1/records", "feishu_base_create", ClassWrite},
+		{http.MethodPatch, "/open-apis/base/v3/bases/b1/tables/t1/forms/f1", "feishu_base_update", ClassWrite},
+		{http.MethodPatch, "/open-apis/task/v2/tasklists/tl1", "feishu_task_update", ClassWrite},
+		{http.MethodPut, "/open-apis/im/v1/chats/c1", "feishu_im_update", ClassWrite},
+		{http.MethodPatch, "/open-apis/calendar/v4/calendars/primary/events/e1", "feishu_calendar_update", ClassWrite},
 		// Non-calendar /primary stays fail-closed as ClassWrite.
 		{http.MethodPost, "/open-apis/docx/v1/documents/primary", "feishu_docs_create", ClassWrite},
 		{http.MethodDelete, "/open-apis/task/v2/tasks/t1", "feishu_task_delete", ClassDelete},
@@ -365,6 +392,29 @@ func TestLarkLegacyScopesCompatibilityAndUpgrade(t *testing.T) {
 	}
 	if got := DomainsFromScopes(replaced); len(got) != 2 || got[0] != "mail" || got[1] != "approval" {
 		t.Fatalf("replaced DomainsFromScopes = %v, want [mail approval]", got)
+	}
+
+	// Legacy single-scope connections whose scope is now also shared as a helper
+	// by another preset (docx:document:readonly in docs+drive, drive:file:upload
+	// in drive+sheets) must still resolve to their original owner domain so
+	// "Manage domains" does not fall back to all 9 recommended domains.
+	for _, tc := range []struct {
+		scopes string
+		want   []string
+	}{
+		{"offline_access docx:document:readonly", []string{"docs"}},
+		{"offline_access drive:file:upload", []string{"drive"}},
+		{"offline_access docx:document:readonly drive:file:upload", []string{"docs", "drive"}},
+		{"offline_access docx:document:readonly mail:user_mailbox.message:readonly", []string{"docs", "mail"}},
+		{"offline_access drive:file:upload im:message", []string{"drive", "im"}},
+		// New presets that carry those scopes as cross-domain helpers must NOT bleed.
+		{ResolveLarkScopes([]string{"drive"}, nil, ""), []string{"drive"}},
+		{ResolveLarkScopes([]string{"sheets"}, nil, ""), []string{"sheets"}},
+	} {
+		got := DomainsFromScopes(tc.scopes)
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("DomainsFromScopes(%q) = %v, want %v", tc.scopes, got, tc.want)
+		}
 	}
 }
 

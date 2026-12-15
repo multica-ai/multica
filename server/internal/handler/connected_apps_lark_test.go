@@ -872,14 +872,40 @@ func TestLarkCLIApp_LegacyUpgradeReauthAndMailPolicy(t *testing.T) {
 		t.Fatalf("reauth poll = %q, want connected", got)
 	}
 
-	// 4. Verify upgraded scopes are persisted on the connection.
+	// 4. Verify upgraded scopes are persisted on existing_app.granted_scopes
+	// (parsed directly so assertions cannot accidentally match the static catalog).
 	w = httptest.NewRecorder()
 	f.h.ListLarkAppDomains(w, appsReqAs(t, testUserID, http.MethodGet, "/api/apps/lark/domains", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("list domains after upgrade = %d: %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "mail:user_mailbox.message.body:read") {
-		t.Fatalf("upgraded connection missing mail:user_mailbox.message.body:read: %s", w.Body.String())
+	var afterUpgrade struct {
+		ExistingApp struct {
+			GrantedDomains []string `json:"granted_domains"`
+			GrantedScopes  []string `json:"granted_scopes"`
+		} `json:"existing_app"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &afterUpgrade); err != nil {
+		t.Fatal(err)
+	}
+	grantedSet := map[string]bool{}
+	for _, sc := range afterUpgrade.ExistingApp.GrantedScopes {
+		grantedSet[sc] = true
+	}
+	for _, want := range []string{
+		"mail:user_mailbox.message.subject:read",
+		"mail:user_mailbox.message.address:read",
+		"mail:user_mailbox.message.body:read",
+		"mail:user_mailbox.message:modify",
+		"mail:user_mailbox:readonly",
+		"base:record:read",
+		"contact:user:search",
+		"search:docs:read",
+		"search:message",
+	} {
+		if !grantedSet[want] {
+			t.Errorf("upgraded existing_app.granted_scopes missing %q (got %v)", want, afterUpgrade.ExistingApp.GrantedScopes)
+		}
 	}
 
 	// 5. Toggling domains (replace_scopes=true) replaces with clean new scopes
@@ -918,5 +944,144 @@ func TestLarkCLIApp_LegacyUpgradeReauthAndMailPolicy(t *testing.T) {
 	}
 	if w := f.proxyCall(t, runToken, "https://open.feishu.cn", http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/messages/batch_trash", []byte(`{}`)); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "delete calls") {
 		t.Fatalf("mail batch_trash under read level = %d: %s, want delete policy_blocked", w.Code, w.Body.String())
+	}
+}
+
+// MUL-11262: legacy connections holding only docx:document:readonly or only
+// drive:file:upload (both now also shared as helper scopes in another preset)
+// still resolve to their original domain in ListLarkAppDomains so "Manage
+// domains" re-authorizes only that domain instead of falling back to all 9
+// recommended domains.
+func TestLarkCLIApp_LegacySharedSingleScopeDoesNotExpandToRecommended(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		legacyScope string
+		wantDomain  string
+	}{
+		{"docs readonly only", "offline_access docx:document:readonly", "docs"},
+		{"drive upload only", "offline_access drive:file:upload", "drive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLarkAppsFixture(t)
+			f.saveManualApp(t, "cli_legacy_single")
+			f.up.pollGrantScope = tc.legacyScope
+			if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+				t.Fatalf("connect = %q, want connected", got)
+			}
+			f.up.pollGrantScope = ""
+
+			w := httptest.NewRecorder()
+			f.h.ListLarkAppDomains(w, appsReqAs(t, testUserID, http.MethodGet, "/api/apps/lark/domains", nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("list domains = %d: %s", w.Code, w.Body.String())
+			}
+			var domResp struct {
+				ExistingApp struct {
+					GrantedDomains []string `json:"granted_domains"`
+				} `json:"existing_app"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &domResp); err != nil {
+				t.Fatal(err)
+			}
+			if len(domResp.ExistingApp.GrantedDomains) != 1 || domResp.ExistingApp.GrantedDomains[0] != tc.wantDomain {
+				t.Fatalf("granted_domains = %v, want [%s]", domResp.ExistingApp.GrantedDomains, tc.wantDomain)
+			}
+
+			w = httptest.NewRecorder()
+			f.h.BeginLarkAppAuth(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/lark/auth/begin", map[string]any{
+				"domains": domResp.ExistingApp.GrantedDomains,
+			}))
+			if w.Code != http.StatusOK {
+				t.Fatalf("reauth begin = %d: %s", w.Code, w.Body.String())
+			}
+			var beginRes connectedapps.LarkAuthBeginResult
+			if err := json.Unmarshal(w.Body.Bytes(), &beginRes); err != nil {
+				t.Fatal(err)
+			}
+			if len(beginRes.Domains) != 1 || beginRes.Domains[0] != tc.wantDomain {
+				t.Fatalf("reauth domains = %v, want [%s]", beginRes.Domains, tc.wantDomain)
+			}
+		})
+	}
+}
+
+// MUL-11262: with writes allowed and sharing blocked, newly authorized sharing,
+// role, manager, task-member, and organizer-transfer endpoints are all refused
+// with 403 and zero upstream forwards while ordinary writes and read-only
+// queries continue to succeed.
+func TestLarkCLIApp_ProxyBlocksShareMutationsWithZeroForward(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_share_guard")
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("connect = %q, want connected", got)
+	}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "write"}}); w.Code != http.StatusOK {
+		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
+	}
+	w := httptest.NewRecorder()
+	f.h.UpdateAppRules(w, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/rules?toolkit_slug=feishu&scope=personal", map[string]any{
+		"rules": []map[string]string{
+			{"action_class": connectedapps.ClassWrite, "policy": connectedapps.PolicyAllow},
+			{"action_class": connectedapps.ClassShare, "policy": connectedapps.PolicyBlock},
+		},
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("save rules: %d %s", w.Code, w.Body.String())
+	}
+	runToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const open = "https://open.feishu.cn"
+
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodPatch, "/open-apis/base/v3/bases/b1/tables/t1/forms/f1/share"},
+		{http.MethodPatch, "/open-apis/base/v3/bases/b1/dashboards/d1/share"},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/tables/t1/records/share_links/batch"},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/roles"},
+		{http.MethodPut, "/open-apis/base/v3/bases/b1/roles/r1"},
+		{http.MethodPut, "/open-apis/base/v3/bases/b1/advperm/enable?enable=true"},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/managers/add_managers"},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/managers/delete_managers"},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/membership_applications/handle"},
+		{http.MethodPut, "/open-apis/im/v1/chats/c1/moderation"},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/link"},
+		{http.MethodPost, "/open-apis/task/v2/tasklists/tl1/add_members"},
+		{http.MethodPost, "/open-apis/task/v2/tasklists/tl1/remove_members"},
+		{http.MethodPost, "/open-apis/task/v2/tasks/t1/add_members"},
+		{http.MethodPost, "/open-apis/task/v2/tasks/t1/remove_members"},
+		{http.MethodPost, "/open-apis/calendar/v4/calendars/primary/events/e1/transfer"},
+		// Control case: existing Drive sharing endpoint.
+		{http.MethodPost, "/open-apis/drive/v1/permissions/doc1/members?type=docx"},
+	} {
+		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(`{}`))
+		if res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "policy_blocked") || !strings.Contains(res.Body.String(), "share calls") {
+			t.Fatalf("share endpoint %s %s = %d: %s, want 403 share policy_blocked", tc.method, tc.path, res.Code, res.Body.String())
+		}
+	}
+	if len(f.up.proxyCalls) != 0 {
+		t.Fatalf("blocked share calls reached upstream: %v", f.up.proxyCalls)
+	}
+
+	// Ordinary writes and read-only queries on the same domains still pass.
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodGet, "/open-apis/base/v3/bases/b1/tables/t1/forms/f1/share"},
+		{http.MethodGet, "/open-apis/base/v3/bases/b1/roles"},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/tables/t1/records"},
+		{http.MethodPatch, "/open-apis/task/v2/tasklists/tl1"},
+		{http.MethodPut, "/open-apis/im/v1/chats/c1"},
+		{http.MethodPatch, "/open-apis/calendar/v4/calendars/primary/events/e1"},
+	} {
+		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(`{}`))
+		if res.Code != http.StatusOK {
+			t.Fatalf("allowed endpoint %s %s = %d: %s, want 200", tc.method, tc.path, res.Code, res.Body.String())
+		}
+	}
+	if len(f.up.proxyCalls) != 6 {
+		t.Fatalf("allowed calls forwarded = %d (%v), want 6", len(f.up.proxyCalls), f.up.proxyCalls)
 	}
 }

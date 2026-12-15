@@ -418,6 +418,18 @@ var larkLegacyDomainScopes = map[string][]string{
 	"okr":      {"okr:okr:readonly"},
 }
 
+// larkLegacySharedDomainOwners maps scopes that were exclusive to one domain in
+// earlier LarkDomainPresets but are now also shared as helper scopes by another
+// preset (docx:document:readonly in docs+drive; drive:file:upload in
+// drive+sheets). When such a scope is present on an existing connection without
+// any preset containing it already matched via exclusive/legacy scopes, it
+// still resolves to its original owner domain so "Manage domains" does not fall
+// back to all 9 recommended domains.
+var larkLegacySharedDomainOwners = map[string]string{
+	"docx:document:readonly": "docs",
+	"drive:file:upload":      "drive",
+}
+
 // NormalizeLarkBrand normalizes a brand string to "feishu" or "lark".
 func NormalizeLarkBrand(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -491,10 +503,13 @@ func ResolveLarkScopes(domains, extraScopes []string, existingScopeStr string) s
 }
 
 // DomainsFromScopes returns the domain preset keys represented by scopeStr,
-// preserving catalog order. A preset matches when scopeStr contains at least
-// one scope exclusive to that preset (so cross-domain helper scopes such as
-// wiki:node:retrieve or search:docs:read never falsely enable unrelated
-// domains) or one of its legacy coarse scopes from earlier releases.
+// preserving catalog order. A preset matches in pass 1 when scopeStr contains
+// at least one scope exclusive to that preset (so cross-domain helper scopes
+// such as wiki:node:retrieve or search:docs:read never falsely enable unrelated
+// domains) or one of its legacy coarse scopes from earlier releases. Pass 2
+// resolves any remaining legacy single-scope grants whose scope is now shared
+// (e.g. docx:document:readonly or drive:file:upload) to their original owner
+// domain whenever no preset containing that scope already matched in pass 1.
 func DomainsFromScopes(scopeStr string) []string {
 	granted := map[string]bool{}
 	for _, tok := range strings.Fields(scopeStr) {
@@ -503,17 +518,17 @@ func DomainsFromScopes(scopeStr string) []string {
 	if len(granted) == 0 {
 		return nil
 	}
-	scopeFreq := map[string]int{}
+	scopeDomains := map[string][]string{}
 	for _, preset := range LarkDomainPresets {
 		for _, sc := range preset.Scopes {
-			scopeFreq[sc]++
+			scopeDomains[sc] = append(scopeDomains[sc], preset.Key)
 		}
 	}
-	var out []string
+	pass1 := map[string]bool{}
 	for _, preset := range LarkDomainPresets {
 		matched := false
 		for _, sc := range preset.Scopes {
-			if scopeFreq[sc] == 1 && granted[sc] {
+			if len(scopeDomains[sc]) == 1 && granted[sc] {
 				matched = true
 				break
 			}
@@ -527,6 +542,31 @@ func DomainsFromScopes(scopeStr string) []string {
 			}
 		}
 		if matched {
+			pass1[preset.Key] = true
+		}
+	}
+	matched := make(map[string]bool, len(pass1))
+	for k := range pass1 {
+		matched[k] = true
+	}
+	for sc, owner := range larkLegacySharedDomainOwners {
+		if !granted[sc] {
+			continue
+		}
+		explained := false
+		for _, dom := range scopeDomains[sc] {
+			if pass1[dom] {
+				explained = true
+				break
+			}
+		}
+		if !explained {
+			matched[owner] = true
+		}
+	}
+	var out []string
+	for _, preset := range LarkDomainPresets {
+		if matched[preset.Key] {
 			out = append(out, preset.Key)
 		}
 	}

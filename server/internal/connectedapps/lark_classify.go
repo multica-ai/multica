@@ -162,7 +162,7 @@ func normalizeLarkDomainSegment(seg string) string {
 	switch strings.ToLower(seg) {
 	case "docx", "docs_ai", "doc":
 		return "docs"
-	case "bitable":
+	case "bitable", "base":
 		return "base"
 	case "sheets":
 		return "sheets"
@@ -252,6 +252,27 @@ func classifyLarkActionClass(method, pathOnly, lastSeg string) string {
 		strings.Contains(lowerPath, "/public") {
 		return ClassShare
 	}
+	if (strings.HasPrefix(lowerPath, "/open-apis/base/") || strings.HasPrefix(lowerPath, "/open-apis/bitable/")) &&
+		(lastSeg == "share" ||
+			hasPathSegment(lowerPath, "share_links") ||
+			hasPathSegment(lowerPath, "roles") ||
+			hasPathSegment(lowerPath, "advperm")) {
+		return ClassShare
+	}
+	if strings.HasPrefix(lowerPath, "/open-apis/im/") &&
+		(hasPathSegment(lowerPath, "managers") ||
+			hasPathSegment(lowerPath, "membership_applications") ||
+			lastSeg == "moderation" ||
+			lastSeg == "link") {
+		return ClassShare
+	}
+	if strings.HasPrefix(lowerPath, "/open-apis/task/") &&
+		(lastSeg == "add_members" || lastSeg == "remove_members") {
+		return ClassShare
+	}
+	if strings.HasPrefix(lowerPath, "/open-apis/calendar/") && lastSeg == "transfer" {
+		return ClassShare
+	}
 
 	// Outward messaging, mail sending, calendar invites.
 	if strings.HasPrefix(lowerPath, "/open-apis/im/") &&
@@ -274,6 +295,10 @@ func classifyLarkActionClass(method, pathOnly, lastSeg string) string {
 	}
 
 	return ClassWrite
+}
+
+func hasPathSegment(lowerPath, seg string) bool {
+	return strings.HasSuffix(lowerPath, "/"+seg) || strings.Contains(lowerPath, "/"+seg+"/")
 }
 
 func deriveLarkActionName(method, domain, pathOnly, lastSeg, class string) string {
