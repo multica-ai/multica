@@ -656,6 +656,9 @@ async function fetchHealth(): Promise<DaemonStatus> {
     if (
       currentState === "starting" &&
       (lifecycleOperations.inProgress ||
+        // Keep the startup auth grace window: reporting stopped before its
+        // probe would let recovery reset the window without detecting expiry.
+        (!authProbeDone && startingSince !== null) ||
         !(await daemonProcessIsConfirmedAbsent(active.name)))
     ) {
       return { state: "starting", profile: active.name };

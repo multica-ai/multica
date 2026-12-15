@@ -321,6 +321,18 @@ describe("desktop daemon lifecycle", () => {
     expect(context.exec).not.toHaveBeenCalled();
     expect(context.quit).not.toHaveBeenCalled();
   });
+  it("detects expired authentication before recovering a daemon that exits immediately", async () => {
+    context.health.mockResolvedValue(null);
+    context.fetch.mockResolvedValue(new Response(null, { status: 401 }));
+    await setup();
+    await expect(context.handlers.get("daemon:start")!({})).resolves.toEqual({ success: true });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(context.handlers.get("daemon:get-status")!({})).resolves.toMatchObject({ state: "auth_expired" });
+    expect(context.fetch).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(context.exec.mock.calls.filter(([, args]) => args[1] === "start")).toHaveLength(1);
+  });
+
   it.each(["PID file", "port record"])("recovers a daemon that disappears after the CLI returns during startup (%s)", async (evidence) => {
     context.fetch.mockResolvedValue(new Response(null, { status: 200 }));
     context.health.mockResolvedValue(null);
