@@ -444,7 +444,7 @@ func TestResumedCommentsHintSkipsDefaultThreadRead(t *testing.T) {
 		"Server check complete.",
 		"No other new comments on this issue since your last run",
 		"which answers the scan workflow step 2 requires",
-		"if resumed memory is not enough",
+		"For the triggering thread, if resumed memory is not enough",
 		"multica issue comment list " + issueID + " --thread thread-root-1 --tail 30 --compact --output json",
 	} {
 		if !strings.Contains(hint, want) {

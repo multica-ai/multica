@@ -75,7 +75,7 @@ func BuildResumedCommentsHint(issueID, triggerCommentID, triggerThreadID string)
 		"You're resuming the prior session. The triggering comment is already included above. "+
 			"Server check complete. No other new comments on this issue since your last run, "+
 			"which answers the scan workflow step 2 requires. "+
-			"For the thread, if resumed memory is not enough, run "+
+			"For the triggering thread, if resumed memory is not enough, run "+
 			"`multica issue comment list %s --thread %s --tail 30 --compact --output json`.\n\n",
 		issueID, threadID,
 	)
