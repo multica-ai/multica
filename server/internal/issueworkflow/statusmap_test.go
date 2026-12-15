@@ -272,6 +272,11 @@ func TestNormalizeHandoffKeepsRoutingOnlyForAgents(t *testing.T) {
 	if member.RouteByInstructions {
 		t.Fatalf("member handoff = %+v, want no routing", member)
 	}
+	for _, typ := range []string{HandlerProjectLead, HandlerCreator, HandlerNone} {
+		if got := NormalizeHandoff(Step{StatusKey: "a", Handler: Handler{Type: typ}, RouteByInstructions: true}); got.RouteByInstructions {
+			t.Fatalf("%s handoff = %+v, want no routing", typ, got)
+		}
+	}
 	raw, err := EncodeSteps([]Step{agent, member})
 	if err != nil {
 		t.Fatal(err)
