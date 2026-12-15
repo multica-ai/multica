@@ -42,9 +42,11 @@ A última aba aberta é lembrada por projeto neste dispositivo; projetos ainda s
 
 A barra lateral direita fica disponível em todas as abas: **Propriedades**, **Progresso** (contagem de concluídas em relação às tarefas no escopo, barra segmentada de concluídas e em andamento, gráfico de progresso semanal e previsão de conclusão baseada no ritmo das últimas 4 semanas assim que houver histórico suficiente), **Detalhamento** (alterne entre **Responsável** e **Etiqueta**; selecionar uma linha abre **Tarefas** filtrada por aquele recorte) e **Atividade recente**, com **Ver tudo** abrindo a aba **Atividade**.
 
-## Projetos e tarefas
+## Projetos e tarefas [#projects-and-issues]
 
 Um projeto pode conter qualquer número de tarefas; uma tarefa pertence a no máximo um projeto. Crie tarefas diretamente dentro do projeto ou escolha e altere o projeto nas propriedades da tarefa.
+
+`owner` (Proprietário) e `admin` (Administrador) do espaço de trabalho podem ativar **Exigir um projeto em novas tarefas** nas configurações do espaço. Enquanto estiver ativo, toda nova tarefa, criada no app, pela CLI, por um agente, por um canal de chat ou por um autopilot, precisa ficar em um projeto; uma subtarefa herda o projeto da tarefa pai. Tirar uma tarefa do seu projeto também é recusado. As tarefas que já estão fora de um projeto continuam como estão, e ainda podem ser editadas ou movidas para um projeto.
 
 O progresso do projeto é calculado automaticamente a partir das tarefas vinculadas:
 
