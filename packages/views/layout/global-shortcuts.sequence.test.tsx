@@ -1,5 +1,6 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { useModalStore } from "@multica/core/modals";
 import { configureShortcutPlatform, createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
@@ -43,7 +44,9 @@ const adapter: NavigationAdapter = {
 
 function press(key: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
-  target.dispatchEvent(event);
+  act(() => {
+    target.dispatchEvent(event);
+  });
   return event;
 }
 
@@ -71,6 +74,7 @@ describe("GlobalShortcuts sequences", () => {
     configureShortcutPlatform(null);
     vi.useRealTimers();
     act(() => {
+      useAppearanceStore.setState(DEFAULT_APPEARANCE);
       useShortcutStore.getState().resetAll();
       useModalStore.getState().close();
     });
@@ -220,5 +224,35 @@ describe("GlobalShortcuts sequences", () => {
     const event = press("?", { shiftKey: true });
     expect(event.defaultPrevented).toBe(true);
     expect(useModalStore.getState().modal).toBe("keyboard-shortcuts");
+  });
+
+  it("shows a restrained G … HUD while waiting for the second key and clears on completion or timeout", () => {
+    // Reduced motion makes AnimatePresence remove the HUD in the same frame.
+    act(() => useAppearanceStore.setState({ reduceMotion: true }));
+    vi.useFakeTimers();
+
+    expect(screen.queryByRole("status", { name: "G …" })).not.toBeInTheDocument();
+    act(() => {
+      press("g");
+    });
+    const hud = screen.getByRole("status", { name: "G …" });
+    expect(hud).toHaveAttribute("data-slot", "shortcut-sequence-hud");
+    expect(hud).toHaveTextContent("G…");
+
+    // Completing the sequence dismisses the HUD immediately.
+    act(() => {
+      press("i");
+    });
+    expect(screen.queryByRole("status", { name: "G …" })).not.toBeInTheDocument();
+
+    // Waiting past the timeout also dismisses the HUD.
+    act(() => {
+      press("g");
+    });
+    expect(screen.getByRole("status", { name: "G …" })).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(SHORTCUT_SEQUENCE_TIMEOUT_MS + 1);
+    });
+    expect(screen.queryByRole("status", { name: "G …" })).not.toBeInTheDocument();
   });
 });

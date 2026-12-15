@@ -80,7 +80,11 @@ A primeira linha vira o título e o restante vira a descrição. Enviar `/issue`
 
 ## Imagens e arquivos enviados pelo agente
 
-Quando a entrega de arquivos está ativada, texto e imagens suportadas anexadas à resposta de um agente aparecem juntos em uma única mensagem do Feishu. As imagens atualizam essa mensagem conforme terminam de ser enviadas; arquivos chegam separadamente na mesma conversa. Uma resposta somente com imagem pode usar uma mensagem de imagem. Imagens suportadas são limitadas a 10 MB; imagens não suportadas, maiores ou rejeitadas explicitamente são enviadas como arquivos, até 30 MB. Isso exige armazenamento de objetos e a permissão de upload de recursos do aplicativo. Se a entrega falhar ou não puder ser confirmada, os anexos continuam disponíveis na resposta no Multica. Verifique a conversa antes de solicitar o reenvio.
+Quando a entrega de arquivos está ativada, o texto da resposta e as imagens compatíveis geralmente aparecem na mesma mensagem do Feishu. As imagens são adicionadas à mensagem à medida que o carregamento termina. Os arquivos chegam separadamente na mesma conversa.
+
+Se a resposta tiver mais de quatro tabelas, o Multica exibe todas elas em blocos de texto e coloca as imagens das tabelas no fim do cartão. Se o Feishu não conseguir criar o cartão ou recusá-lo por exceder o limite de tamanho, o Multica tenta reenviar a resposta uma vez em texto simples. Se o envio der certo, as imagens chegam separadamente.
+
+Uma resposta somente com imagem pode usar uma mensagem de imagem. Imagens suportadas são limitadas a 10 MB; imagens não suportadas, maiores ou rejeitadas explicitamente são enviadas como arquivos, até 30 MB. Isso exige armazenamento de objetos e a permissão de upload de recursos do aplicativo. Se a entrega falhar ou não puder ser confirmada, os anexos continuam disponíveis na resposta no Multica. Verifique a conversa antes de solicitar o reenvio.
 
 ## Gerenciar conexões
 
@@ -105,6 +109,8 @@ openssl rand -base64 32
 Reinicie o servidor de API e depois conecte o bot na seção **Mensageria** do agente. Guarde essa chave de forma permanente: se ela for perdida ou substituída diretamente, as credenciais existentes não poderão mais ser descriptografadas e o bot precisará ser reconectado. Para rotacioná-la sem reconectar, configure a chave antiga em `MULTICA_LARK_SECRET_KEY_PREVIOUS` e recriptografe os registros salvos com `server/cmd/rekey_secrets`; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
 
 `MULTICA_LARK_HTTP_BASE_URL` e `MULTICA_LARK_CALLBACK_BASE_URL` existem apenas para implantações especiais, como proxies e testes; deixe-as sem valor em operação normal.
+
+Se o handshake WebSocket da conexão longa do bot precisar passar por um proxy HTTP específico, defina `MULTICA_LARK_WS_PROXY_URL` com a URL desse proxy. Essa variável vale apenas para o handshake WebSocket; se ela não for definida, o handshake segue as variáveis padrão `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`. A obtenção do endereço da conexão longa, o vínculo por QR code e todas as demais requisições HTTP à plataforma aberta do Feishu/Lark sempre usam essas variáveis padrão, então um servidor sem acesso direto à internet também precisa defini-las; consulte [Variáveis de ambiente](/environment-variables#external-integrations).
 
 ## Solução de problemas
 

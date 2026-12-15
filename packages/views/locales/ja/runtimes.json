@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "一致する結果なし",
       "with_query": "「{{query}}」に一致するランタイムがありません{{filterSuffix}}。",
-      "with_query_filter_suffix": "(このフィルター内)",
-      "no_query": "このフィルターに一致するランタイムがありません。",
-      "try_widening": " 範囲を広げるか、フィルターをクリアしてみてください。"
+      "with_query_filter_suffix": "(このフィルター内)"
     },
     "bootstrapping": {
       "title": "ローカルランタイムを起動中…",
@@ -56,6 +54,7 @@
       "view_commands": "コマンドを表示",
       "owner_you": "あなた",
       "connect": "接続",
+      "runtime_settings": "ランタイム設定",
       "not_connected": "未接続",
       "provided_by": "{{vendor}} 提供",
       "no_matches": "一致するマシンやクラウドサービスはありません"

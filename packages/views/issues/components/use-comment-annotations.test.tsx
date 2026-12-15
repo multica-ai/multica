@@ -344,6 +344,42 @@ describe("selection to reply", () => {
     expect(await screen.findByRole("button", { name: "Add to reply" })).toBeInTheDocument();
   });
 
+  it.each(["on the padding", "outside the card"])("quotes through the last character when the drag ends %s", async (release) => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source);
+    window.getSelection()!.setBaseAndExtent(text, 9, text, text.textContent!.length);
+    fireEvent.pointerUp(release === "on the padding" ? source.parentElement! : document.body);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Comment" }), { target: { value: "A note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add annotation" }));
+    expect(useCommentDraftStore.getState().getAnnotations(key)).toMatchObject([{ sourceCommentId: "root", quote: "text" }]);
+  });
+
+  it("ignores unrelated releases and stops listening after a cancelled selection", () => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source, { pointerId: 1 });
+    window.getSelection()!.setBaseAndExtent(text, 0, text, text.textContent!.length);
+    fireEvent.pointerUp(document.body, { pointerId: 2 });
+    fireEvent.pointerCancel(document.body, { pointerId: 1 });
+    fireEvent.pointerUp(document.body, { pointerId: 1 });
+    expect(document.querySelector("[data-reply-annotation-overlay]")).toBeNull();
+  });
+
+  it("still captures a backwards drag from the padding into the text", async () => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source.parentElement!);
+    window.getSelection()!.setBaseAndExtent(text, text.textContent!.length, text, 0);
+    fireEvent.pointerUp(source);
+    expect(await screen.findByRole("button", { name: "Add to reply" })).toBeVisible();
+  });
+
   it("keeps the action open through the mouseup and click that finish a drag", async () => {
     const { container } = renderWithI18n(<Fixture />);
     selectText(container);

@@ -79,3 +79,23 @@ func printIssuePRAutoComplete(autoComplete map[string]any) {
 		prAutoCompleteValue(disabled), prAutoCompleteValue(!workspaceEnabled),
 		strVal(autoComplete, "target_status"), strVal(autoComplete, "state"))
 }
+
+// printIssuePRAutoLink speaks only when PRs cannot link to the workspace's
+// issues, which the auto-complete line alone cannot show: it reports the rule,
+// not whether any PR event can arrive. Older servers omit auto_link and print
+// nothing here.
+func printIssuePRAutoLink(autoLink map[string]any) {
+	if active, ok := autoLink["active"].(bool); !ok || active {
+		return
+	}
+	switch reason := strVal(autoLink, "reason"); reason {
+	case "no_integration":
+		fmt.Fprintln(os.Stdout, "Auto-link: inactive (no GitHub App or Git host is connected to this workspace); PRs will not link to issues or complete them on merge.")
+	case "disabled":
+		fmt.Fprintln(os.Stdout, "Auto-link: off in workspace settings; new PRs will not link to issues automatically. Link one with `multica issue pull-requests link`.")
+	case "":
+		fmt.Fprintln(os.Stdout, "Auto-link: inactive.")
+	default:
+		fmt.Fprintf(os.Stdout, "Auto-link: inactive (%s).\n", reason)
+	}
+}

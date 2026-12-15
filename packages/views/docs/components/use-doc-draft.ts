@@ -6,6 +6,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { getCurrentWsId } from "@multica/core/platform";
 import {
+  docContentTooLong,
   docKeys,
   isDocNotFound,
   isDocRevisionConflict,
@@ -33,8 +34,10 @@ export function useDocDraft(doc: Doc, enabled = true) {
   const draft = useDocDraftStore((s) => s.draft.entries[key]);
   const qc = useQueryClient();
   const [status, setStatus] = useState<
-    "saved" | "saving" | "error" | "conflict"
+    "saved" | "saving" | "error" | "conflict" | "too_long"
   >("saved");
+  /** The limit and length the server gave for a save refused as too long. */
+  const [tooLong, setTooLong] = useState<{ max: number; actual?: number } | null>(null);
   const saving = useRef(false);
   const alive = useRef(true);
   const ownerId = useRef(useAuthStore.getState().user?.id).current;
@@ -141,7 +144,22 @@ export function useDocDraft(doc: Doc, enabled = true) {
         updateStatus("saved");
         return;
       }
-      updateStatus(isDocRevisionConflict(error) ? "conflict" : "error");
+      const refused = docContentTooLong(error);
+      // Changed while the save was in flight, perhaps shortened: the refusal
+      // is about text that is gone, so what is there now is saved next.
+      const outdated =
+        refused !== null &&
+        useDocDraftStore.getState().draft.entries[key]?.content !== sent.content;
+      if (refused && !outdated && alive.current) setTooLong(refused);
+      updateStatus(
+        isDocRevisionConflict(error)
+          ? "conflict"
+          : outdated
+            ? "saved"
+            : refused
+              ? "too_long"
+              : "error",
+      );
       // A doc deleted elsewhere answers 404: refetch so the page says so.
       if (isDocRevisionConflict(error) || isDocNotFound(error))
         void qc.invalidateQueries({ queryKey: docKeys.detail(wsId, doc.id) });
@@ -165,6 +183,8 @@ export function useDocDraft(doc: Doc, enabled = true) {
       useDocDraftStore.getState().draft.entries[key] ?? fromDoc(latestDoc);
     if (patch.title !== undefined) typedTitle.current = null;
     setDocDraft(key, { ...current, ...patch });
+    // Saving resumes with the next edit, which may have shortened the doc.
+    if (statusRef.current === "too_long") updateStatus("saved");
   };
   const reload = async () => {
     try {
@@ -194,5 +214,5 @@ export function useDocDraft(doc: Doc, enabled = true) {
       backup: { title: current.title, content: current.content },
     });
   };
-  return { draft: value, status, dirty, change, retry: save, reload, setAside };
+  return { draft: value, status, tooLong, dirty, change, retry: save, reload, setAside };
 }

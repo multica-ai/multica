@@ -1039,6 +1039,60 @@ func linkedPRCountForTest(t *testing.T, issueID string) int {
 type issuePullRequestsBodyForTest struct {
 	PullRequests []GitHubPullRequestResponse `json:"pull_requests"`
 	AutoComplete prAutoCompleteResponse      `json:"auto_complete"`
+	AutoLink     *prAutoLinkResponse         `json:"auto_link"`
+}
+
+// TestListPullRequestsForIssueReportsAutoLink pins when the PR list reports
+// auto-link as active. PRs only arrive through a GitHub App installation or a
+// Git host connection, so with neither the list must not read as "waiting for
+// a PR".
+func TestListPullRequestsForIssueReportsAutoLink(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	wantAutoLink := func(t *testing.T, issueID string, want prAutoLinkResponse) {
+		t.Helper()
+		got := listIssuePRsForTest(t, issueID).AutoLink
+		if got == nil || *got != want {
+			t.Fatalf("auto_link = %+v, want %+v", got, want)
+		}
+	}
+	restoreSettings := func(t *testing.T) {
+		t.Helper()
+		var previous []byte
+		dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous)
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `UPDATE workspace SET settings = $1 WHERE id = $2`, previous, testWorkspaceID)
+		})
+	}
+
+	t.Run("no integration", func(t *testing.T) {
+		issue := prAutoCompleteTestIssue(t, "auto-link status: no integration", 0)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Reason: prAutoLinkReasonNoIntegration})
+	})
+
+	t.Run("GitHub App installation", func(t *testing.T) {
+		issue := prAutoCompleteTestIssue(t, "auto-link status: GitHub", 88_120_161)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Active: true})
+	})
+
+	t.Run("GitHub auto-link turned off in settings", func(t *testing.T) {
+		restoreSettings(t)
+		issue := prAutoCompleteTestIssue(t, "auto-link status: GitHub off", 88_120_162)
+		dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_auto_link_prs_enabled": false}'::jsonb WHERE id = $1`, testWorkspaceID)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Reason: prAutoLinkReasonDisabled})
+	})
+
+	t.Run("Git host connection links regardless of GitHub settings", func(t *testing.T) {
+		restoreSettings(t)
+		box := withVCSBox(t)
+		seedVCSConnection(t, ctx, box, "gitea", "https://gitea.auto-link-status.test")
+		t.Cleanup(func() { cleanupVCS(context.Background(), "") })
+		issue := prAutoCompleteTestIssue(t, "auto-link status: Git host", 0)
+		dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_enabled": false}'::jsonb WHERE id = $1`, testWorkspaceID)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Active: true})
+	})
 }
 
 func listIssuePRsForTest(t *testing.T, issueID string) issuePullRequestsBodyForTest {
@@ -3682,5 +3736,30 @@ func TestParseCIEventTargets(t *testing.T) {
 				t.Fatalf("numbers=%v sha=%q, want numbers=%v sha=%q", numbers, sha, tc.wantNumbers, tc.wantSHA)
 			}
 		})
+	}
+}
+
+func TestIssueNumberForPrefixRejectsOutOfRangeNumbers(t *testing.T) {
+	cases := []struct {
+		identifier string
+		want       int32
+		wantOK     bool
+	}{
+		{"MUL-42", 42, true},
+		{"mul-2147483647", 2147483647, true},
+		// 2^32+1 would wrap to 1 and 2^31 to a negative number.
+		{"MUL-4294967297", 0, false},
+		{"MUL-2147483648", 0, false},
+		{"MUL-99999999999999999999", 0, false},
+		{"ABC-1", 0, false},
+		{"MUL-0", 0, false},
+		{"MUL-", 0, false},
+		{"MUL-+5", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := issueNumberForPrefix(tc.identifier, "MUL")
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("issueNumberForPrefix(%q) = (%d, %v), want (%d, %v)", tc.identifier, got, ok, tc.want, tc.wantOK)
+		}
 	}
 }

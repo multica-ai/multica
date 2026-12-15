@@ -100,8 +100,8 @@ func TestInboundFromUpdateGroupAddressing(t *testing.T) {
 	if !ok || !msg.AddressedToBot {
 		t.Errorf("reply-to-bot must be addressed: ok=%v addressed=%v", ok, msg.AddressedToBot)
 	}
-	if msg.Text != "follow-up" || msg.CommandText != "follow-up" {
-		t.Fatalf("reply-to-bot text/command = %q/%q", msg.Text, msg.CommandText)
+	if msg.CommandText != "follow-up" {
+		t.Fatalf("reply-to-bot command = %q", msg.CommandText)
 	}
 }
 
@@ -412,7 +412,7 @@ func TestGetUpdates409IsErrConflict(t *testing.T) {
 	}))
 	defer srv.Close()
 	api := newBotAPI(srv.URL, "123:abc", srv.Client())
-	if _, err := api.GetUpdates(context.Background(), 0); err != ErrConflict {
+	if _, err := api.GetUpdates(context.Background(), 0, longPollTimeoutSecs); err != ErrConflict {
 		t.Fatalf("expected ErrConflict, got %v", err)
 	}
 }

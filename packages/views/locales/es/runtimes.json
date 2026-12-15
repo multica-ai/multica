@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "Sin resultados",
       "with_query": "Ningún runtime coincide con \"{{query}}\"{{filterSuffix}}.",
-      "with_query_filter_suffix": " en este filtro",
-      "no_query": "Ningún runtime coincide con este filtro.",
-      "try_widening": " Prueba a ampliar el alcance o a limpiar los filtros."
+      "with_query_filter_suffix": " en este filtro"
     },
     "bootstrapping": {
       "title": "Iniciando runtime local…",
@@ -56,6 +54,7 @@
       "view_commands": "Ver comandos",
       "owner_you": "Tú",
       "connect": "Conectar",
+      "runtime_settings": "Ajustes del runtime",
       "not_connected": "Sin conectar",
       "provided_by": "Por {{vendor}}",
       "no_matches": "Ninguna máquina ni servicio en la nube coincide"

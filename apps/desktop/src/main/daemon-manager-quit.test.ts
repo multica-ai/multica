@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const context = vi.hoisted(() => ({
+  fetch: vi.fn(),
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   beforeQuit: null as null | ((event: { preventDefault: () => void }) => void),
   quit: vi.fn(), emit: vi.fn(), dialog: vi.fn(), exec: vi.fn(), health: vi.fn(), readPort: vi.fn(), exists: vi.fn(), install: vi.fn(),
@@ -15,6 +16,7 @@ const context = vi.hoisted(() => ({
   finishStop: null as null | ((error?: Error) => void),
 }));
 vi.mock("electron", () => ({
+  net: { fetch: context.fetch },
   app: {
     getAppPath: () => "/test/desktop", getPreferredSystemLanguages: () => [context.locale],
     on: (_event: string, handler: (event: { preventDefault: () => void }) => void) => { context.beforeQuit = handler; },
@@ -38,7 +40,7 @@ vi.mock("fs/promises", async (original) => ({
     }
     return path.endsWith("desktop_prefs.json")
       ? JSON.stringify({ autoStart: context.autoStart, autoStop: context.autoStop })
-      : JSON.stringify({ server_url: "https://example.test" });
+      : JSON.stringify({ server_url: "https://example.test", token: "test-token" });
   }),
   writeFile: vi.fn(), mkdir: vi.fn(),
 }));
@@ -77,7 +79,7 @@ function addWindow(initiallyVisible = true) {
   return window;
 }
 
-describe("desktop quit uses the CLI lifecycle", () => {
+describe("desktop daemon lifecycle", () => {
   beforeEach(() => {
     vi.resetModules(); vi.clearAllMocks(); vi.useFakeTimers(); context.handlers.clear();
     context.autoStart = false; context.autoStop = true; context.locale = "en"; context.holdStart = false;
@@ -227,6 +229,20 @@ describe("desktop quit uses the CLI lifecycle", () => {
       message: "Could not confirm whether any runs are active on this device.",
     })));
     expect(context.exec).not.toHaveBeenCalled();
+  });
+
+  it("clears the auth probe timeout when the network fails during startup", async () => {
+    await setup();
+    context.health.mockResolvedValue(null);
+    context.fetch.mockRejectedValueOnce(new Error("offline"));
+    await context.handlers.get("daemon:start")!({});
+    vi.setSystemTime(Date.now() + 10_000);
+
+    const timers = vi.getTimerCount();
+    const status = await context.handlers.get("daemon:get-status")!({});
+    expect(context.fetch).toHaveBeenCalledOnce();
+    expect(status).toMatchObject({ state: "starting" });
+    expect(vi.getTimerCount()).toBe(timers);
   });
 
   it("queues the final stop behind an earlier CLI start", async () => {
