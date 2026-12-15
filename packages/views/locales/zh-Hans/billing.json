@@ -406,7 +406,9 @@
     "copy_title": "无法创建子任务：源附件复制失败",
     "admin_body": "附件存储已满（{{used}} / {{limit}}），已有附件不受影响。",
     "admin_body_no_figures": "附件存储已满，已有附件不受影响。",
-    "member_body": "附件存储已满。请联系管理员升级套餐。",
+    "business_seats": "每增加一个付费席位可扩容 {{storage}}。没人使用的席位不会续费，续费时这部分容量会随之减少。",
+    "pro_seats": "也可以改为增加席位：每个付费席位扩容 {{storage}}，没人使用的席位不会续费。",
+    "member_body": "附件存储已满。请联系管理员扩容。",
     "dismiss": "关闭"
   },
   "autopilot_addon": {

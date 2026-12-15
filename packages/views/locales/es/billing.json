@@ -421,7 +421,9 @@
     "copy_title": "No se creó la subincidencia: no se pudieron copiar sus adjuntos de origen",
     "admin_body": "El almacenamiento de adjuntos está lleno ({{used}} / {{limit}}). Los adjuntos existentes no se ven afectados.",
     "admin_body_no_figures": "El almacenamiento de adjuntos está lleno. Los adjuntos existentes no se ven afectados.",
-    "member_body": "El almacenamiento de adjuntos está lleno. Pide a un administrador que actualice el plan.",
+    "business_seats": "Cada puesto de pago añade {{storage}}. Los puestos que nadie usa no se renuevan, así que ese espacio extra termina en la renovación.",
+    "pro_seats": "También puedes añadir puestos: cada puesto de pago añade {{storage}}, y los que nadie usa no se renuevan.",
+    "member_body": "El almacenamiento de adjuntos está lleno. Pide más espacio a un administrador.",
     "dismiss": "Cerrar"
   },
   "autopilot_addon": {

@@ -421,7 +421,9 @@
     "copy_title": "Le sous-ticket n'a pas été créé : ses pièces jointes sources n'ont pas pu être copiées",
     "admin_body": "Le stockage des pièces jointes est plein ({{used}} / {{limit}}). Les pièces jointes existantes ne sont pas affectées.",
     "admin_body_no_figures": "Le stockage des pièces jointes est plein. Les pièces jointes existantes ne sont pas affectées.",
-    "member_body": "Le stockage des pièces jointes est plein. Demandez à un administrateur de changer de forfait.",
+    "business_seats": "Chaque siège payant ajoute {{storage}}. Les sièges inutilisés ne sont pas renouvelés : cet espace supplémentaire prend fin au renouvellement.",
+    "pro_seats": "Vous pouvez aussi ajouter des sièges : chaque siège payant ajoute {{storage}}, et les sièges inutilisés ne sont pas renouvelés.",
+    "member_body": "Le stockage des pièces jointes est plein. Demandez plus d’espace à un administrateur.",
     "dismiss": "Fermer"
   },
   "autopilot_addon": {
