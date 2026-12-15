@@ -314,6 +314,36 @@ export function createEnDict(): LandingDict {
     },
     entries: [
       {
+        version: "0.16.0",
+        date: "2026-12-15",
+        title: "Multica Cloud plans and billing with a free Business trial, plus CLI sign-in without a browser",
+        changes: [],
+        features: [
+          "Multica Cloud launches Free, Pro, and Business plans, priced per human member, with unlimited agents and runtimes on every plan.",
+          "Try Business free for 14 days with no card, then upgrade and manage billing in Settings → Billing.",
+          "Yearly billing saves 20%, and until January 31, 2027, a new yearly plan is 30% off its first year.",
+          "On a machine without a browser, run multica login --remote, approve on any device, and paste the code back.",
+          "Where Connected Apps is enabled, runtimes download the Feishu / Lark CLI when needed and show its setup status. If you set MULTICA_LARK_CLI_PATH, point it to lark-cli 1.0.46 or later.",
+          "Agents using multica[bot] can re-run or cancel GitHub Actions runs when the GitHub App allows it.",
+        ],
+        improvements: [
+          "In table view, Created and Updated show relative times such as 5m ago, with the exact time on hover.",
+          "An Issue's Activity no longer repeats run results shown elsewhere, and each wakeup check-in appears once.",
+          "Search and the Inbox's Archived tab respond faster in large workspaces.",
+          "Open tabs send far fewer requests when many Issues are created at once or PRs update in bursts.",
+          "Agent instructions are optimized: the built-in guidance and CLI help that agents read are clearer and more consistent.",
+        ],
+        fixes: [
+          "Codex's Persistent reasoning effort is labeled correctly, and runs using it can wait for hours without being stopped as idle.",
+          "Archiving an agent frees its name for a new agent or a rename.",
+          "Enter and Escape no longer save or cancel a field while you're picking a Chinese or Japanese input candidate.",
+          "A large stage number no longer freezes the sub-Issue stage picker, and you can type any stage number.",
+          "Antigravity runs retry automatically when the provider connection drops at startup or mid-turn.",
+          "MCP servers from Claude Code plugins start in agent runs the same way they do in Claude Code.",
+          "Skill imports accept links with an uppercase scheme, such as HTTPS://.",
+        ],
+      },
+      {
         version: "0.15.1",
         date: "2026-12-14",
         title: "Faster search everywhere, workflow steps routed by their instructions, and a round of Telegram fixes",
