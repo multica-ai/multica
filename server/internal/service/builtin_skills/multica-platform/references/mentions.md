@@ -15,10 +15,16 @@ Use your runtime brief's Mentions section to decide who needs to act next.
 
 ## Choosing the next agent
 
-A workflow handoff (entering a status that hands off), an assignment to an
-agent, a squad rule, or a wakeup already starts the next run. When one of them
-covers the next step, do not also mention that agent: assignment-triggered and
-comment-triggered runs queue separately, so the step can run twice.
+A workflow handoff (entering a status that hands off) or an assignment to an
+agent can start that agent's run; a squad rule or a wakeup can also cover the
+next step. Read `run_outcome` in the `--output json` result of the status or
+assign write: `queued` or `coalesced` means a run is arranged, and `deferred`
+means it runs later (the issue is in backlog, or the assignee's active run
+covers it). When the next step is arranged this way, do not also mention that
+agent: assignment-triggered and comment-triggered runs queue separately, so
+the step can run twice. A `blocked` status, or the `run_suppressed` reason that
+`--no-start` produces, arranges nothing: report the reason instead of using a
+mention to get around it.
 
 Suppose the tests passed and none of these covers the next step.
 
@@ -177,8 +183,9 @@ Only investigate a missed handoff if someone still needs to act. Check
 whether a wakeup already covers the step. Editing the body is a new trigger:
 it cancels in-flight runs this comment started and re-enqueues every agent
 the body still routes to, including those whose runs already finished. So if
-the comment reached any other agent, leave it and post a follow-up that
-mentions only the missed target. If the missed target was its only agent
+the comment reached any other agent, leave it and post one follow-up in the
+same thread that mentions only the missed target; your brief's Output rule
+allows this one extra comment. If the missed target was its only agent
 recipient, correct the mention in place with `issue comment update` (see
 `--help` for the revision check). Updates omit `no_agent_route`. Either way,
 use `--output json` and check the corrected target in `trigger_outcomes`.

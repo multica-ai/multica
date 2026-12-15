@@ -681,6 +681,9 @@ func TestOutputForbidsMidRunProgressComments(t *testing.T) {
 	wantPhrases := []string{
 		"Post only your final result, before this turn exits",
 		"one reply per thread when the per-turn message lists several threads",
+		// MUL-11229: fixing a missed handoff without editing a shared
+		// comment needs one narrow follow-up, scoped to the missed agent.
+		"post one follow-up in the same thread that mentions only that agent",
 		"Do NOT post progress updates",
 	}
 	issueCtxs := map[string]TaskContextForEnv{
@@ -2092,6 +2095,8 @@ func TestMultiThreadReplyInstructionsFanOut(t *testing.T) {
 		"3 DISTINCT threads",
 		"Post ONE reply per thread",
 		"OVERRIDES",
+		// The one-per-thread cap keeps the missed-handoff exception (MUL-11229).
+		"except the one missed-handoff follow-up `## Output` allows",
 		"--parent c1", "--parent c2", "--parent c3",
 		"OLDEST thread first",
 		// MUL-5825: the posting mechanism is a pointer at the brief's
