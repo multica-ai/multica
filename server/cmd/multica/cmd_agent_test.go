@@ -1408,6 +1408,123 @@ func TestAgentSkillsAddRequiresSkillIDs(t *testing.T) {
 	}
 }
 
+func TestAgentSkillsRemoveCallsPerSkillDeleteEndpoint(t *testing.T) {
+	var gotMethods []string
+	var gotPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethods = append(gotMethods, r.Method)
+		gotPaths = append(gotPaths, r.URL.Path)
+		// The server answers each DELETE with the remaining assignments.
+		remaining := []map[string]any{
+			{"id": "skill-b", "name": "Skill B", "description": ""},
+			{"id": "skill-c", "name": "Skill C", "description": ""},
+		}
+		if len(gotPaths) == 2 {
+			remaining = remaining[1:]
+		}
+		json.NewEncoder(w).Encode(remaining)
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	cmd := &cobra.Command{Use: "remove"}
+	cmd.Flags().StringSlice("skill-ids", nil, "")
+	cmd.Flags().String("output", "json", "")
+	cmd.Flags().String("profile", "", "")
+	if err := cmd.Flags().Set("skill-ids", "skill-a, ,skill-b"); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := captureStdout(t, func() error {
+		return runAgentSkillsRemove(cmd, []string{"agent-123"})
+	})
+	if err != nil {
+		t.Fatalf("runAgentSkillsRemove: %v", err)
+	}
+	if !reflect.DeepEqual(gotMethods, []string{http.MethodDelete, http.MethodDelete}) {
+		t.Fatalf("methods = %v, want two DELETEs", gotMethods)
+	}
+	wantPaths := []string{
+		"/api/agents/agent-123/skills/skill-a",
+		"/api/agents/agent-123/skills/skill-b",
+	}
+	if !reflect.DeepEqual(gotPaths, wantPaths) {
+		t.Fatalf("paths = %v, want %v", gotPaths, wantPaths)
+	}
+	var printed []map[string]any
+	if err := json.Unmarshal([]byte(out), &printed); err != nil {
+		t.Fatalf("decode output %q: %v", out, err)
+	}
+	if len(printed) != 1 || printed[0]["id"] != "skill-c" {
+		t.Fatalf("output = %v, want the list after the last removal", printed)
+	}
+}
+
+func TestAgentSkillsRemoveStopsOnError(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(map[string]string{"error": "forbidden"})
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	cmd := &cobra.Command{Use: "remove"}
+	cmd.Flags().StringSlice("skill-ids", nil, "")
+	cmd.Flags().String("output", "json", "")
+	cmd.Flags().String("profile", "", "")
+	if err := cmd.Flags().Set("skill-ids", "skill-a,skill-b"); err != nil {
+		t.Fatal(err)
+	}
+
+	err := runAgentSkillsRemove(cmd, []string{"agent-123"})
+	if err == nil || !strings.Contains(err.Error(), "remove skill skill-a from agent") {
+		t.Fatalf("expected error naming skill-a, got %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (stop at the first failure)", calls)
+	}
+}
+
+func TestAgentSkillsRemoveRequiresSkillIDs(t *testing.T) {
+	t.Setenv("MULTICA_SERVER_URL", "http://127.0.0.1:0")
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	for _, tc := range []struct {
+		name  string
+		set   bool
+		value string
+		want  string
+	}{
+		{name: "flag missing", want: "--skill-ids is required"},
+		{name: "flag empty", set: true, value: " , ", want: "at least one skill ID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &cobra.Command{Use: "remove"}
+			cmd.Flags().StringSlice("skill-ids", nil, "")
+			cmd.Flags().String("output", "json", "")
+			cmd.Flags().String("profile", "", "")
+			if tc.set {
+				if err := cmd.Flags().Set("skill-ids", tc.value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := runAgentSkillsRemove(cmd, []string{"agent-123"})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q error, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 // TestAgentAvatarHappyPath verifies the full flow: agent pre-check, file upload,
 // and avatar update all succeed.
 func TestAgentAvatarHappyPath(t *testing.T) {

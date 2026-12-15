@@ -131,6 +131,13 @@ var agentSkillsAddCmd = &cobra.Command{
 	RunE:  runAgentSkillsAdd,
 }
 
+var agentSkillsRemoveCmd = &cobra.Command{
+	Use:   "remove <agent-id>",
+	Short: "Remove skills from an agent without touching its other assignments",
+	Args:  exactArgs(1),
+	RunE:  runAgentSkillsRemove,
+}
+
 func init() {
 	agentCmd.AddCommand(agentListCmd)
 	agentCmd.AddCommand(agentGetCmd)
@@ -146,6 +153,7 @@ func init() {
 	agentSkillsCmd.AddCommand(agentSkillsListCmd)
 	agentSkillsCmd.AddCommand(agentSkillsSetCmd)
 	agentSkillsCmd.AddCommand(agentSkillsAddCmd)
+	agentSkillsCmd.AddCommand(agentSkillsRemoveCmd)
 
 	agentEnvCmd.AddCommand(agentEnvGetCmd)
 	agentEnvCmd.AddCommand(agentEnvSetCmd)
@@ -237,6 +245,10 @@ func init() {
 	// agent skills add
 	agentSkillsAddCmd.Flags().StringSlice("skill-ids", nil, "Skill IDs to add (comma-separated)")
 	agentSkillsAddCmd.Flags().String("output", "json", "Output format: table or json")
+
+	// agent skills remove
+	agentSkillsRemoveCmd.Flags().StringSlice("skill-ids", nil, "Skill IDs to remove (comma-separated)")
+	agentSkillsRemoveCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// agent env get
 	agentEnvGetCmd.Flags().String("output", "json", "Output format: json or table")
@@ -1113,6 +1125,39 @@ func runAgentSkillsAdd(cmd *cobra.Command, args []string) error {
 	var result json.RawMessage
 	if err := client.PostJSON(ctx, "/api/agents/"+args[0]+"/skills/add", body, &result); err != nil {
 		return fmt.Errorf("add agent skills: %w", err)
+	}
+
+	return printAgentSkillsMutationResult(cmd, args[0], result)
+}
+
+// runAgentSkillsRemove unbinds each given skill through the per-skill DELETE
+// endpoint, so assignments not named on the command line are left alone (unlike
+// `set`, which replaces the whole list). Removing a skill that is not assigned
+// is a no-op on the server. The output is the agent's skill list after the
+// last removal.
+func runAgentSkillsRemove(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	if !cmd.Flags().Changed("skill-ids") {
+		return fmt.Errorf("--skill-ids is required (comma-separated skill IDs)")
+	}
+	cleanIDs := cleanSkillIDsFlag(cmd)
+	if len(cleanIDs) == 0 {
+		return fmt.Errorf("--skill-ids must include at least one skill ID")
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	var result json.RawMessage
+	for _, skillID := range cleanIDs {
+		path := "/api/agents/" + url.PathEscape(args[0]) + "/skills/" + url.PathEscape(skillID)
+		if err := client.DeleteJSONResponse(ctx, path, &result); err != nil {
+			return fmt.Errorf("remove skill %s from agent: %w", skillID, err)
+		}
 	}
 
 	return printAgentSkillsMutationResult(cmd, args[0], result)
