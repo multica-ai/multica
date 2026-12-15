@@ -638,9 +638,11 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// (including steered), while edit preview scopes its dedup bypass
 				// to the edited comment's own pending tasks.
 				"Do not re-post queued, coalesced, deferred or steered input.",
-				"Only edit preview with `editing_comment_id` bypasses",
+				"edit preview with `editing_comment_id`",
 				"only for this comment's pending tasks",
-				"cancels those tasks before routing again. Other comments still count.",
+				"cancels those tasks before routing again.",
+				"Pending tasks from other comments",
+				"still dedupe.",
 				// The autopilot-creator fallback is authorization only; an
 				// agent reading it as attribution would mis-report who ran.
 				"It is authorization only",

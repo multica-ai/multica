@@ -224,7 +224,8 @@ target in `trigger_outcomes`.
   execute serially. Stopping or retrying one thread does not cancel another
   thread's queue. Only edit preview with `editing_comment_id` bypasses
   deduplication, and only for this comment's pending tasks (see above). Saving
-  cancels those tasks before routing again. Other comments still count.
+  cancels those tasks before routing again. Pending tasks from other comments
+  still dedupe.
 - **A hand-off to the issue assignee because your target is busy.** A reply
   already routed to an agent stays with that agent; an offline or queued target
   is waited for, never swapped for the issue assignee. Mention whoever else you
