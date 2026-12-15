@@ -87,6 +87,17 @@ A lista de agentes exibe dois tipos de status lado a lado:
 
 "Offline" não significa que o agente foi excluído. Execuções já enfileiradas aguardam a recuperação do runtime; apenas "arquivado" significa que ele não pode mais receber novo trabalho.
 
+## Presets: configurações compartilhadas e configurações por issue
+
+Um preset é um conjunto nomeado de configurações de agente: modelo, nível de raciocínio, instruções e argumentos de CLI. Um preset pode estender outro.
+
+- **Preset base.** Um agente pode herdar de um preset base e definir só o que muda. Quando o preset base muda, todos os agentes que herdam dele acompanham, exceto nos campos que o próprio agente define.
+- **Presets de execução.** O dono de um agente pode permitir presets de execução. Uma issue ou um chat com esse agente pode então escolher um deles para suas execuções, por exemplo um nível de raciocínio maior para uma issue difícil, sem criar uma cópia do agente.
+
+Cada execução combina a cadeia do preset base, depois as configurações do próprio agente, depois o preset de execução escolhido. Modelo e nível de raciocínio vêm da última camada que os define. Instruções e argumentos de CLI são somados nessa ordem, a menos que um preset esteja configurado para substituir o que veio antes.
+
+Só `owner`s e `admin`s do workspace podem criar, editar ou excluir presets. O dono do agente, ou um `owner` ou `admin` do workspace, escolhe o preset base e os presets de execução permitidos. Presets não podem guardar credenciais; mantenha-as nas variáveis de ambiente do agente. Veja [`multica agent preset`](/cli) para os comandos.
+
 ## Arquivar e restaurar
 
 Agentes que você não usa mais podem ser arquivados. Um agente arquivado deixa de aparecer nos seletores e não pode ser atribuído nem mencionado com `@`; seu histórico é preservado e ele pode ser restaurado mais tarde.

@@ -87,6 +87,17 @@ The agent list shows two kinds of status side by side:
 
 "Offline" does not mean the agent was deleted. Already-enqueued runs wait for the runtime to recover; only "archived" means it can no longer take new work.
 
+## Presets: shared settings and per-issue run settings
+
+A preset is a named set of agent settings: model, thinking level, instructions, and CLI arguments. A preset can extend another preset.
+
+- **Base preset.** An agent can inherit from one base preset and set only what differs. When the base preset changes, every agent that inherits from it follows, except for the fields the agent sets itself.
+- **Run presets.** An agent's owner can allow run presets. An issue or a chat with that agent can then pick one of them for its runs, for example a deeper thinking level for one hard issue, without a second copy of the agent.
+
+Each run combines the base preset chain, then the agent's own settings, then the selected run preset. Model and thinking level come from the last layer that sets them. Instructions and CLI arguments are added in that order, unless a preset is set to replace what came before.
+
+Only workspace `owner`s and `admin`s can create, edit, or delete presets. The agent owner, or a workspace `owner` or `admin`, chooses an agent's base preset and allowed run presets. Presets can't hold credentials; keep those in the agent's environment variables. See [`multica agent preset`](/cli) for the commands.
+
 ## Archive and restore
 
 Agents you no longer use can be archived. An archived agent no longer appears in pickers and can't be assigned or @-mentioned; its history is preserved and it can be restored later.
