@@ -386,11 +386,12 @@ jobs:
           go run ./cmd/migrate up
 
       # next build otherwise starts cold every run ("No build cache found").
-      # Same key strategy as the turbo caches above: one immutable entry per
-      # commit, restored from the newest prefix match, so a PR reads main's
-      # entry on its first push and its own on later ones.
+      # Each run restores the newest entry with this prefix. The entry is
+      # ~350 MB and the repository's cache storage is already at its limit,
+      # so only pushes to main publish one, the same policy as the Go build
+      # cache: a PR reads the latest main entry and recompiles what it changed.
       - name: Restore Next.js build cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: apps/web/.next/cache
           key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
@@ -404,6 +405,13 @@ jobs:
           NEXT_PUBLIC_WS_URL: ""
           REMOTE_API_URL: ""
         run: pnpm --filter @multica/web build
+
+      - name: Save Next.js build cache
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/cache/save@v6
+        with:
+          path: apps/web/.next/cache
+          key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
       - name: Start the API and the web app
         run: |
