@@ -86,6 +86,9 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     header: {
       home: "Multica 홈",
+      navigation: "기본 탐색",
+      docs: "문서",
+      menu: "메뉴",
       githubStars: "GitHub, 스타 {count}개",
       logIn: "로그인",
       getStarted: "시작하기",
@@ -145,9 +148,9 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       title: "코딩 에이전트로 개발하는 팀을 위해",
       items: {
         runtimes: {
-          title: "내 컴퓨터에서도, 클라우드에서도",
-          body: "명령어 하나로 노트북이나 서버를 연결하면 Antigravity, Claude Code, Codex 등을 자동으로 찾습니다. 관리형 클라우드 샌드박스에서 실행할 수도 있습니다.",
-          alt: "런타임 페이지. 컴퓨터 두 대와 Multica Cloud, 그리고 각각에서 찾은 코딩 도구가 표시되어 있다",
+          title: "팀의 모든 컴퓨터와 서버에서 실행",
+          body: "명령어 하나로 노트북이나 팀 서버를 연결하면 Antigravity, Claude Code, Codex 등을 자동으로 찾습니다. 관리형 클라우드 샌드박스도 곧 출시됩니다.",
+          alt: "런타임 페이지. 팀 머신 두 대와 각각에서 찾은 코딩 도구, 출시 예정인 Multica Cloud가 표시되어 있다",
         },
         workflows: {
           title: "워크플로가 단계마다 일을 넘겨줍니다",

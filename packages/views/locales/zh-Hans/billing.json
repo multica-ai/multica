@@ -38,7 +38,8 @@
       "continue_to_stripe": "前往 Stripe",
       "check_status": "检查状态",
       "billing_and_invoices": "账单与发票",
-      "compare_plans": "对比套餐"
+      "compare_plans": "对比套餐",
+      "compare_all_plans": "对比全部套餐"
     },
     "errors": {
       "action_title": "账单操作失败",
@@ -405,7 +406,7 @@
     "copy_title": "无法创建子任务：源附件复制失败",
     "admin_body": "附件存储已满（{{used}} / {{limit}}），已有附件不受影响。",
     "admin_body_no_figures": "附件存储已满，已有附件不受影响。",
-    "member_body": "附件存储已满。请联系管理员升级套餐，或删除不需要的附件。",
+    "member_body": "附件存储已满。请联系管理员升级套餐。",
     "dismiss": "关闭"
   },
   "autopilot_addon": {
