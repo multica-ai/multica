@@ -69,6 +69,7 @@ func gitEnvWithConfig(extra [][2]string) []string {
 
 	idx := strconv.Itoa(existing)
 	env := append(base,
+		"LC_ALL=C",
 		"GIT_TERMINAL_PROMPT=0",
 		"GCM_INTERACTIVE=never",
 		"GIT_CONFIG_COUNT="+strconv.Itoa(existing+1+len(extra)),

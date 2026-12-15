@@ -3158,3 +3158,16 @@ func BenchmarkRefreshForCheckoutCachedCommit(b *testing.B) {
 		}
 	})
 }
+
+func TestGitEnvForcesCLocale(t *testing.T) {
+	t.Setenv("LC_ALL", "pt_BR.UTF-8")
+	effective := ""
+	for _, entry := range gitEnv() {
+		if strings.HasPrefix(entry, "LC_ALL=") {
+			effective = entry
+		}
+	}
+	if effective != "LC_ALL=C" {
+		t.Fatalf("last LC_ALL entry = %q, want LC_ALL=C", effective)
+	}
+}
