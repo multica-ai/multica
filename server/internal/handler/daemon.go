@@ -2172,6 +2172,30 @@ func requestHasClientCapability(r *http.Request, capability string) bool {
 	return false
 }
 
+// runtimeRejectsMCPOverlay reports whether the claiming runtime's provider
+// fails to start when the per-task MCP overlay is merged into mcp_config.
+func runtimeRejectsMCPOverlay(provider string) bool {
+	return agent.ProviderRejectsManagedMcpConfig(provider)
+}
+
+// connectedAppsWithoutMCP keeps only the connected apps a run can reach
+// without an MCP server (native CLI apps such as Feishu / Lark).
+func connectedAppsWithoutMCP(apps []runtimeapps.ConnectedApp) []runtimeapps.ConnectedApp {
+	if len(apps) == 0 {
+		return apps
+	}
+	kept := make([]runtimeapps.ConnectedApp, 0, len(apps))
+	for _, app := range apps {
+		if app.Provider == connectedapps.CLIProvider {
+			kept = append(kept, app)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
 func parseRuntimeConnectedAppsForClaim(raw []byte, taskID pgtype.UUID) []runtimeapps.ConnectedApp {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -3432,11 +3456,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 		}
-		if merged, err := mergeMCPOverlay(mcpConfig, overlay); err != nil {
+		if runtimeRejectsMCPOverlay(runtime.Provider) {
+			// Droid and Amp refuse any Multica-managed MCP set, so merging
+			// the gateway here would fail every run before the CLI starts.
+			slog.Info("daemon claim: provider cannot load MCP; skipping runtime_mcp_overlay", "task_id", uuidToString(task.ID), "provider", runtime.Provider)
+		} else if merged, err := mergeMCPOverlay(mcpConfig, overlay); err != nil {
 			slog.Warn("daemon claim: merge runtime_mcp_overlay failed; falling back to agent mcp_config", "task_id", uuidToString(task.ID), "error", err)
 		} else {
 			mcpConfig = merged
 		}
+	}
+	if runtimeRejectsMCPOverlay(runtime.Provider) {
+		// Without the overlay these apps are unreachable; listing them would
+		// point the agent at MCP tools it does not have.
+		resp.ConnectedApps = connectedAppsWithoutMCP(resp.ConnectedApps)
 	}
 	// runtime_config is stored as JSONB and may legitimately be the
 	// empty object `{}` for agents that haven't opted into any
