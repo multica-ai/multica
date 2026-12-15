@@ -315,10 +315,11 @@ type ThreadReplyTarget struct {
 
 // BuildMultiThreadCommentReplyInstructions is the reply fan-out block for a run
 // whose coalesced comments span MORE THAN ONE root thread (MUL-4348). It
-// deliberately overrides the general "post exactly one comment per run"
-// guidance for this specific run: three unrelated questions raised in three
-// separate threads must land as three in-thread answers, not one merged blob
-// posted under a single thread (or as a stray root comment).
+// supplies the per-thread reply plan paired with the brief's multi-thread
+// output rule (`writeWorkflowIssue` / `writeOutput`, MUL-9092): three unrelated
+// questions raised in three separate threads must land as three in-thread
+// answers, not one merged blob posted under a single thread (or as a stray root
+// comment).
 //
 // The grouping is computed server-side, so same-thread follow-ups never reach
 // here — they collapse to a single target upstream and take the ordinary
@@ -328,8 +329,9 @@ type ThreadReplyTarget struct {
 // before this instruction is emitted, so a per-thread fan-out cannot split it.
 //
 // The block carries only what is multi-thread-SPECIFIC: the fan-out
-// announcement + override, the posting order, the per-thread `--parent`
-// targets, and the one mechanical delta (a DISTINCT body file per thread).
+// announcement and anti-merge constraint, the posting order, the per-thread
+// `--parent` targets, and the one mechanical delta (a DISTINCT body file per
+// thread).
 // The posting mechanism itself — body file → `--content-file` → cleanup, the
 // inline/`--content-stdin` bans, the `\n`-escape rule, and the OS-specific
 // cleanup command — lives once in the brief's `## Comment Formatting`; this
@@ -353,16 +355,16 @@ func BuildMultiThreadCommentReplyInstructions(issueID string, targets []ThreadRe
 	// Same carve-out as the single-thread cookbook (MUL-5442 #6493 review):
 	// the leader's no_action exit must not be contradicted by this later
 	// imperative, and the scope sentence must govern the ENTIRE fan-out
-	// block — every obligation below ("multiple replies are required", the
-	// posting order, the per-thread file rule) sits under the "Otherwise" —
-	// not just the first verb. Ordinary agents keep the unconditional form
-	// byte-for-byte.
+	// block — every obligation below (the per-thread reply count and
+	// anti-merge constraint, the posting order, the per-thread file rule)
+	// sits under the "Otherwise" — not just the first verb. Ordinary agents
+	// keep the unconditional form byte-for-byte.
 	lead := "This run coalesced comments from %d DISTINCT threads. Post ONE reply per thread"
 	if squadLeader {
 		lead = "This run coalesced comments from %d DISTINCT threads. **If your outcome is `no_action`, skip this ENTIRE fan-out block — post no replies at all and exit via `multica squad activity` as your leader rules direct; everything below applies only otherwise.** Otherwise, post ONE reply per thread"
 	}
 	return fmt.Sprintf(
-		lead+" — %d in total. This OVERRIDES the \"post exactly one comment per run\" rule: for THIS run multiple replies are required and correct. Do NOT merge separate threads into one comment or post twice in the same thread, except the one corrected-mention follow-up `## Output` allows.\n\n"+
+		lead+" — %d in total. Do NOT merge separate threads into one comment or post twice in the same thread, except the one corrected-mention follow-up `## Output` allows.\n\n"+
 			"Reply targets, in posting order — OLDEST thread first, the newest (triggering) thread LAST. Use the exact `--parent` for each; never reuse a `--parent` from an earlier turn:\n"+
 			"%s\n"+
 			"Write and post each reply exactly as `## Comment Formatting` above directs, with ONE multi-thread delta: use a DISTINCT body file per thread (./reply-1.md, ./reply-2.md, …) so one reply's content can never leak into another's.\n",

@@ -1780,9 +1780,8 @@ func TestCommentReplyThreadsGrouping(t *testing.T) {
 
 // TestBuildCommentPromptCrossThreadFansOutReplies is the end-to-end prompt
 // assertion for the screenshot scenario: three separate root comments coalesced
-// into one run must produce a per-thread reply plan (one reply per thread),
-// explicitly overriding the "one comment per run" rule, instead of the single
-// --parent cookbook.
+// into one run must produce a per-thread reply plan (one reply per thread)
+// instead of the single --parent cookbook.
 func TestBuildCommentPromptCrossThreadFansOutReplies(t *testing.T) {
 	task := Task{
 		IssueID:               "issue-xthread-2",
@@ -1800,14 +1799,25 @@ func TestBuildCommentPromptCrossThreadFansOutReplies(t *testing.T) {
 
 	for _, want := range []string{
 		"3 DISTINCT threads",
-		"Post ONE reply per thread",
-		"OVERRIDES",
+		"Post ONE reply per thread — 3 in total.",
+		"Do NOT merge separate threads into one comment or post twice in the same thread",
+		"except the one corrected-mention follow-up `## Output` allows",
 		"--parent c1",
 		"--parent c2",
 		"--parent c3",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("cross-thread prompt must contain %q, got:\n%s", want, out)
+		}
+	}
+	// MUL-11245: the retired "post exactly one comment per run" override must not creep back.
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(out, retired) {
+			t.Errorf("cross-thread prompt must not contain retired override text %q, got:\n%s", retired, out)
 		}
 	}
 	// The single-parent cookbook must NOT be used when fanning out.
