@@ -197,6 +197,17 @@ func classifyAgentErrorText(lower string) Reason {
 	case isTokenQuotaRejection(lower) && !explicitContextOverflow(lower):
 		return ReasonAgentProviderCapacityOrRateLimit
 
+	// Claude Code ends the run when its sign-in reaches its time limit:
+	// "Failed to authenticate: this login reached its time limit and cannot be
+	// renewed. Run `claude auth login` to sign in again, or use `claude
+	// setup-token` ...". That text carries "limit" and "token", so rule 1
+	// below reported a context overflow for an expired login (GH #12753).
+	// The sign-in has to be renewed, which is an auth failure. Checked before
+	// rule 1, and matched on the expiry sentence rather than the generic
+	// "failed to authenticate" prefix, which 403 quota rejections share.
+	case isClaudeLoginExpired(lower):
+		return ReasonAgentProviderAuthOrAccess
+
 	// 1. Context / token window overflow. Checked early so "token
 	//    limit" doesn't get swallowed by the broader "limit" / "quota"
 	//    rule below.
@@ -847,6 +858,16 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		isTokenQuotaRejection(rawLower) && !explicitContextOverflow(rawLower) {
 		return ReasonAgentProviderCapacityOrRateLimit
 	}
+	// GH #12753: an older daemon reports the Claude Code sign-in expiry as
+	// context_overflow (its rule 1 matched "time limit" and "setup-token"),
+	// and the stale label survives on the server unless it is relabelled
+	// here. Relabel only when this server's classifier lands on the auth
+	// reason, so a text that also carries explicit overflow wording keeps
+	// whatever the current rules decide.
+	if reason == ReasonAgentContextOverflow.String() && isClaudeLoginExpired(strings.ToLower(rawError)) &&
+		Classify(rawError) == ReasonAgentProviderAuthOrAccess {
+		return ReasonAgentProviderAuthOrAccess
+	}
 	if legacySkillBundleReasons[reason] &&
 		strings.HasPrefix(strings.TrimSpace(rawError), legacySkillBundlePrefix) {
 		return ReasonSkillBundleUnavailable
@@ -998,4 +1019,11 @@ func containsAny(s string, subs ...string) bool {
 		}
 	}
 	return false
+}
+
+// isClaudeLoginExpired reports whether lower is Claude Code's terminal error
+// for a sign-in that reached its time limit and cannot be renewed.
+func isClaudeLoginExpired(lower string) bool {
+	return strings.Contains(lower, "login reached its time limit") &&
+		strings.Contains(lower, "cannot be renewed")
 }
