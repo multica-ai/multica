@@ -8843,6 +8843,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 
+	// Droid and Amp cannot load the MCP servers Multica adds to a run (see
+	// platform_mcp.go). Keep the claimed app list to recognise those servers
+	// in the merged config, and brief the agent only on apps it can reach.
+	rejectsManagedMcp := providerRejectsManagedMcp(provider)
+	claimedConnectedApps := task.ConnectedApps
+	if rejectsManagedMcp {
+		task.ConnectedApps = connectedAppsWithoutMCP(task.ConnectedApps)
+	}
+
 	// Refuse to spawn an agent without a workspace. An empty workspace_id
 	// here would make MULTICA_WORKSPACE_ID empty in the agent env, and the
 	// CLI would otherwise silently fall back to the user-global config — a
@@ -9119,8 +9128,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// failing the task: an agent that cannot reach a plugin should still work
 	// on the issue, which is the same rule that makes a failing tool call a
 	// tool error rather than a task error.
+	pluginHookTools := task.PluginHookTools
+	if rejectsManagedMcp && len(pluginHookTools) > 0 {
+		taskLog.Info("plugin hook tools skipped: provider cannot load Multica-managed MCP", "provider", provider)
+		pluginHookTools = nil
+	}
 	pluginHookConfig, pluginHookServer, pluginHookErr := startTaskPluginHookMCP(
-		ctx, task.ID, task.PluginHookTools,
+		ctx, task.ID, pluginHookTools,
 		func(callCtx context.Context, taskID, installationID, hookKey string, input json.RawMessage) (json.RawMessage, error) {
 			return d.client.InvokeAgentPluginHook(callCtx, task.RemoteMCPDaemonToken, taskID, installationID, hookKey, input)
 		},
@@ -9175,6 +9189,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				return TaskResult{}, fmt.Errorf("merge Remote MCP broker configuration: %w", mergeErr)
 			}
 			effectiveMcpConfig = merged
+		}
+		if rejectsManagedMcp {
+			stripped, removed, stripErr := stripPlatformMcpServers(effectiveMcpConfig, claimedConnectedApps)
+			if stripErr != nil {
+				taskLog.Warn("mcp_config: could not remove Multica-added MCP servers", "provider", provider, "error", stripErr)
+			} else if len(removed) > 0 {
+				taskLog.Info("mcp_config: removed Multica-added MCP servers the provider cannot load", "provider", provider, "servers", removed)
+				effectiveMcpConfig = stripped
+			}
 		}
 		if provider == "cursor" {
 			cursorMcpAuthSource = strings.TrimSpace(task.Agent.CustomEnv[execenv.CursorMcpAuthSourceEnv])

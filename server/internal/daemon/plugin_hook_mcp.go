@@ -119,7 +119,7 @@ func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []
 	}()
 
 	raw, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
-		"multica-plugins": map[string]any{
+		pluginHookMCPServerName: map[string]any{
 			"type": "http",
 			"url":  "http://" + listener.Addr().String() + handler.path,
 		},
