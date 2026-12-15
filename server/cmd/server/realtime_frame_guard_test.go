@@ -247,3 +247,76 @@ func TestRealtimeTaskMessageGuard_RestrictedToolAndSmallPassThrough(t *testing.T
 		t.Fatalf("TaskMessageTruncatedTotal = %d, want 1 (stripped frame must not count)", got)
 	}
 }
+
+func TestRealtimeTaskMessageGuard_OversizedMetadataAndHashedCallID(t *testing.T) {
+	realtime.M.Reset()
+	t.Cleanup(realtime.M.Reset)
+
+	// 30 KiB Tool name + empty Input/Content/Output must NOT bypass fast path.
+	sharedPrefix := strings.Repeat("c", 30*1024)
+	callIDA := sharedPrefix + "-call-A"
+	callIDB := sharedPrefix + "-call-B"
+
+	useA := guardOutboundTaskMessage(protocol.TaskMessagePayload{
+		TaskID: "task-meta",
+		Seq:    1,
+		Type:   "tool_use",
+		Tool:   strings.Repeat("t", 30*1024),
+		CallID: callIDA,
+	})
+	resA := guardOutboundTaskMessage(protocol.TaskMessagePayload{
+		TaskID: "task-meta",
+		Seq:    2,
+		Type:   "tool_result",
+		Tool:   strings.Repeat("t", 30*1024),
+		CallID: callIDA,
+	})
+	useB := guardOutboundTaskMessage(protocol.TaskMessagePayload{
+		TaskID: "task-meta",
+		Seq:    3,
+		Type:   "tool_use",
+		Tool:   strings.Repeat("t", 30*1024),
+		CallID: callIDB,
+	})
+
+	for name, payload := range map[string]protocol.TaskMessagePayload{"useA": useA, "resA": resA, "useB": useB} {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", name, err)
+		}
+		if len(raw) > taskMessageFrameTargetMax {
+			t.Fatalf("%s bytes = %d, want <= %d", name, len(raw), taskMessageFrameTargetMax)
+		}
+		if len(payload.Tool) > taskMessageMetadataMaxBytes {
+			t.Fatalf("%s Tool len = %d, want <= %d", name, len(payload.Tool), taskMessageMetadataMaxBytes)
+		}
+		if !strings.HasPrefix(payload.CallID, "sha256:") {
+			t.Fatalf("%s CallID = %q, want sha256: digest", name, payload.CallID)
+		}
+	}
+	if useA.CallID != resA.CallID {
+		t.Fatalf("matching oversized CallIDs diverged: %q vs %q", useA.CallID, resA.CallID)
+	}
+	if useA.CallID == useB.CallID {
+		t.Fatalf("distinct oversized CallIDs with identical prefix collided: %q", useA.CallID)
+	}
+
+	// Map payload with oversized metadata is also bounded <= 24 KiB.
+	guardedMap := guardOutboundTaskMessageMap(map[string]any{
+		"task_id": "task-map",
+		"seq":     4,
+		"type":    "tool_use",
+		"tool":    strings.Repeat("m", 30*1024),
+		"call_id": callIDA,
+	})
+	mapRaw, err := json.Marshal(guardedMap)
+	if err != nil {
+		t.Fatalf("marshal guarded map: %v", err)
+	}
+	if len(mapRaw) > taskMessageFrameTargetMax {
+		t.Fatalf("guarded map bytes = %d, want <= %d", len(mapRaw), taskMessageFrameTargetMax)
+	}
+	if guardedMap["call_id"] != useA.CallID {
+		t.Fatalf("map CallID = %v, want deterministic %q", guardedMap["call_id"], useA.CallID)
+	}
+}

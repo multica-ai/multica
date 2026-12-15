@@ -301,13 +301,22 @@ func (r *RedisRelay) publish(scopeType, scopeID, exclude string, frame []byte) {
 }
 
 func (r *RedisRelay) publishWithID(scopeType, scopeID, exclude string, frame []byte, id string) error {
-	if !allowRelayFrameSize(scopeType, scopeID, frame, r.retention.MaxFrameBytes) {
-		return nil
+	controlScope := isControlOrChannelScope(scopeType)
+	var ok bool
+	if !controlScope {
+		frame, ok = prepareRelayFrame(scopeType, scopeID, frame, r.retention.MaxFrameBytes)
+		if !ok {
+			return nil
+		}
 	}
 	stream := StreamKey(scopeType, scopeID)
-	allowed, isProbe := allowRelayWrite(r.writeBreaker, "realtime/redis", scopeType, scopeID, stream)
-	if !allowed {
-		return redisresilience.ErrCircuitOpen
+	var isProbe bool
+	if !controlScope {
+		var allowed bool
+		allowed, isProbe = allowRelayWrite(r.writeBreaker, "realtime/redis", scopeType, scopeID, stream)
+		if !allowed {
+			return redisresilience.ErrCircuitOpen
+		}
 	}
 	ev := newEnvelope(r.nodeID, scopeType, scopeID, exclude, frame, id)
 	args := &redis.XAddArgs{
@@ -317,13 +326,25 @@ func (r *RedisRelay) publishWithID(scopeType, scopeID, exclude string, frame []b
 		Values: envelopeRedisValues(ev),
 	}
 	start := time.Now()
-	ctx, cancel := relayWriteContext()
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if controlScope {
+		ctx, cancel = controlRelayWriteContext()
+	} else {
+		ctx, cancel = relayWriteContext()
+	}
 	defer cancel()
 	if err := r.writeRDB.XAdd(ctx, args).Err(); err != nil {
-		observeRelayWriteError(r.writeBreaker, isProbe, "realtime/redis", "realtime/redis: XADD failed", err, "scope", scopeType, "scope_id", scopeID)
+		if controlScope {
+			observeRelayWriteError(nil, false, "realtime/redis", "realtime/redis: XADD failed", err, "scope", scopeType, "scope_id", scopeID)
+		} else {
+			observeRelayWriteError(r.writeBreaker, isProbe, "realtime/redis", "realtime/redis: XADD failed", err, "scope", scopeType, "scope_id", scopeID)
+		}
 		return err
 	}
-	r.writeBreaker.RecordSuccess(isProbe)
+	if !controlScope {
+		r.writeBreaker.RecordSuccess(isProbe)
+	}
 	M.RedisXAddTotal.Add(1)
 	M.RedisLastXAddLagMicros.Store(time.Since(start).Microseconds())
 	if r.retention.StreamTTLEnabled {

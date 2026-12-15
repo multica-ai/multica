@@ -23,11 +23,11 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
-	"github.com/multica-ai/multica/server/internal/featureflags"
-	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -35,6 +35,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -429,8 +430,8 @@ type DaemonRegisterRequest struct {
 	// may have registered under before switching to a persistent UUID. The
 	// handler merges any matching runtime rows into the new row so agents
 	// and tasks keep working without manual intervention.
-	LegacyDaemonIDs []string `json:"legacy_daemon_ids"`
-	DeviceName      string   `json:"device_name"`
+	LegacyDaemonIDs []string                          `json:"legacy_daemon_ids"`
+	DeviceName      string                            `json:"device_name"`
 	CLIVersion      string                            `json:"cli_version"` // multica CLI version
 	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
 	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
@@ -2105,8 +2106,16 @@ func (h *Handler) recordHeartbeatState(
 			// this beat. The sweeper falls back to its DB threshold the
 			// same way when IsAliveBatch fails, so end-to-end correctness
 			// is preserved.
-			slog.Warn("liveness touch failed; falling back to DB heartbeat",
-				"runtime_id", runtimeID, "error", err)
+			if errors.Is(err, redisresilience.ErrCircuitOpen) {
+				redisresilience.DefaultLogLimiter().Warn(
+					"heartbeat:liveness_circuit_open",
+					"liveness touch skipped while Redis breaker is open; falling back to DB heartbeat",
+					"runtime_id", runtimeID, "error", err,
+				)
+			} else {
+				slog.Warn("liveness touch failed; falling back to DB heartbeat",
+					"runtime_id", runtimeID, "error", err)
+			}
 			needDBWrite = true
 		}
 	}
@@ -2199,7 +2208,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 			}
 		}
 	case probeUpdateErr != nil:
-		if errors.Is(probeUpdateErr, context.DeadlineExceeded) || errors.Is(probeUpdateErr, context.Canceled) {
+		if errors.Is(probeUpdateErr, redisresilience.ErrCircuitOpen) {
+			redisresilience.DefaultLogLimiter().Warn("heartbeat:update_probe_circuit_open", "update HasPending skipped while Redis breaker is open", "runtime_id", runtimeID, "error", probeUpdateErr)
+		} else if errors.Is(probeUpdateErr, context.DeadlineExceeded) || errors.Is(probeUpdateErr, context.Canceled) {
 			slog.Warn("update HasPending timed out", "runtime_id", runtimeID)
 		} else {
 			slog.Warn("update HasPending failed", "error", probeUpdateErr, "runtime_id", runtimeID)
@@ -2224,7 +2235,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 			ack.PendingModelList = &protocol.DaemonHeartbeatPendingModelList{ID: pendingModel.ID}
 		}
 	case probeModelErr != nil:
-		if errors.Is(probeModelErr, context.DeadlineExceeded) || errors.Is(probeModelErr, context.Canceled) {
+		if errors.Is(probeModelErr, redisresilience.ErrCircuitOpen) {
+			redisresilience.DefaultLogLimiter().Warn("heartbeat:model_probe_circuit_open", "model list HasPending skipped while Redis breaker is open", "runtime_id", runtimeID, "error", probeModelErr)
+		} else if errors.Is(probeModelErr, context.DeadlineExceeded) || errors.Is(probeModelErr, context.Canceled) {
 			m.ProbeModelTimedOut = true
 			slog.Warn("model list HasPending timed out", "runtime_id", runtimeID, "elapsed_ms", m.ProbeModelMs)
 		} else {
@@ -2250,7 +2263,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 			ack.PendingLocalSkills = &protocol.DaemonHeartbeatPendingLocalSkills{ID: pendingSkills.ID}
 		}
 	case probeErr != nil:
-		if errors.Is(probeErr, context.DeadlineExceeded) || errors.Is(probeErr, context.Canceled) {
+		if errors.Is(probeErr, redisresilience.ErrCircuitOpen) {
+			redisresilience.DefaultLogLimiter().Warn("heartbeat:skills_probe_circuit_open", "local skill list HasPending skipped while Redis breaker is open", "runtime_id", runtimeID, "error", probeErr)
+		} else if errors.Is(probeErr, context.DeadlineExceeded) || errors.Is(probeErr, context.Canceled) {
 			m.ProbeSkillsTimedOut = true
 			slog.Warn("local skill list HasPending timed out", "runtime_id", runtimeID, "elapsed_ms", m.ProbeSkillsMs)
 		} else {
@@ -2303,7 +2318,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 			}
 		}
 	case probeErr != nil:
-		if errors.Is(probeErr, context.DeadlineExceeded) || errors.Is(probeErr, context.Canceled) {
+		if errors.Is(probeErr, redisresilience.ErrCircuitOpen) {
+			redisresilience.DefaultLogLimiter().Warn("heartbeat:import_probe_circuit_open", "local skill import HasPending skipped while Redis breaker is open", "runtime_id", runtimeID, "error", probeErr)
+		} else if errors.Is(probeErr, context.DeadlineExceeded) || errors.Is(probeErr, context.Canceled) {
 			m.ProbeImportTimedOut = true
 			slog.Warn("local skill import HasPending timed out", "runtime_id", runtimeID, "elapsed_ms", m.ProbeImportMs)
 		} else {

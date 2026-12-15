@@ -72,11 +72,19 @@ func localSkillImportPendingKey(runtimeID string) string {
 // RedisLocalSkillListStore stores pending / running / completed list requests
 // in Redis so every API node agrees on the same state.
 type RedisLocalSkillListStore struct {
-	rdb redis.UniversalClient
+	rdb               redis.UniversalClient
+	heartbeatProbeRDB redis.UniversalClient
 }
 
 func NewRedisLocalSkillListStore(rdb redis.UniversalClient) *RedisLocalSkillListStore {
 	return &RedisLocalSkillListStore{rdb: rdb}
+}
+
+// SetHeartbeatProbeClient binds read-only heartbeat ZCARD probes to a bounded
+// cache Redis client pointing at the same cluster so heartbeats retain a single
+// pipeline round trip while transactional PopPending/Create stay on rdb.
+func (s *RedisLocalSkillListStore) SetHeartbeatProbeClient(rdb redis.UniversalClient) {
+	s.heartbeatProbeRDB = rdb
 }
 
 func (s *RedisLocalSkillListStore) Create(ctx context.Context, runtimeID string) (*RuntimeLocalSkillListRequest, error) {
@@ -266,11 +274,19 @@ func (s *RedisLocalSkillListStore) Fail(ctx context.Context, id string, errMsg s
 // request shape carries import-specific fields (skill_key, optional rename,
 // creator id) and Go generics don't buy us much for two concrete impls.
 type RedisLocalSkillImportStore struct {
-	rdb redis.UniversalClient
+	rdb               redis.UniversalClient
+	heartbeatProbeRDB redis.UniversalClient
 }
 
 func NewRedisLocalSkillImportStore(rdb redis.UniversalClient) *RedisLocalSkillImportStore {
 	return &RedisLocalSkillImportStore{rdb: rdb}
+}
+
+// SetHeartbeatProbeClient binds read-only heartbeat ZCARD probes to a bounded
+// cache Redis client pointing at the same cluster so heartbeats retain a single
+// pipeline round trip while transactional PopPending/Create stay on rdb.
+func (s *RedisLocalSkillImportStore) SetHeartbeatProbeClient(rdb redis.UniversalClient) {
+	s.heartbeatProbeRDB = rdb
 }
 
 func (s *RedisLocalSkillImportStore) Create(ctx context.Context, input LocalSkillImportRequestInput) (*RuntimeLocalSkillImportRequest, error) {

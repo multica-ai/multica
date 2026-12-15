@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"unicode/utf8"
 
@@ -25,8 +27,18 @@ const (
 	// Reserve headroom for the outer WS envelope:
 	// {"type":"task:message","payload":...,"actor_id":"...","actor_type":"...","event_id":"..."}
 	taskMessageEnvelopeHeadroom = 512
+	taskMessageMetadataMaxBytes = 256
 	taskMessageTruncatedSuffix  = "... [truncated]"
 )
+
+// hashOversizedIdentifier deterministically hashes an oversized opaque
+// identifier (such as CallID) into a bounded ASCII token so distinct tool
+// calls never collide under prefix truncation while tool_use/tool_result pairs
+// with the same oversized CallID still correlate.
+func hashOversizedIdentifier(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
 
 func guardOutboundTaskMessagePayload(payload any) any {
 	switch p := payload.(type) {
@@ -50,11 +62,12 @@ func guardOutboundTaskMessage(p protocol.TaskMessagePayload) protocol.TaskMessag
 
 	// Fast path for ordinary small frames: avoid extra marshaling when clearly
 	// within every field budget and well below the frame ceiling (even under
-	// worst-case JSON escaping).
+	// worst-case 6x JSON escaping), including all metadata fields.
+	metaBytes := len(p.CallID) + len(p.TaskID) + len(p.IssueID) + len(p.Type) + len(p.Tool) + len(p.CreatedAt)
 	if len(p.Content) <= taskMessageContentMaxBytes &&
 		len(p.Output) <= taskMessageOutputMaxBytes &&
 		len(p.Input) == 0 &&
-		(len(p.Content)+len(p.Output))*6 <= payloadBudget-512 {
+		(len(p.Content)+len(p.Output)+metaBytes)*6 <= payloadBudget-512 {
 		return p
 	}
 
@@ -142,10 +155,30 @@ func tightenTaskMessageToBudget(p protocol.TaskMessagePayload, payloadBudget int
 			if len(p.Input) > 0 {
 				p.Input = map[string]any{"_truncated": true}
 			}
+			p = boundTaskMessageMetadata(p)
 			return p, outputTruncated
 		}
 	}
+	if raw, err := json.Marshal(p); err == nil && len(raw) > payloadBudget {
+		p = boundTaskMessageMetadata(p)
+	}
 	return p, outputTruncated
+}
+
+func boundTaskMessageMetadata(p protocol.TaskMessagePayload) protocol.TaskMessagePayload {
+	if len(p.Tool) > taskMessageMetadataMaxBytes {
+		p.Tool = truncateUTF8Bytes(p.Tool, taskMessageMetadataMaxBytes)
+	}
+	if len(p.CallID) > taskMessageMetadataMaxBytes {
+		p.CallID = hashOversizedIdentifier(p.CallID)
+	}
+	if len(p.CreatedAt) > taskMessageMetadataMaxBytes {
+		p.CreatedAt = truncateUTF8Bytes(p.CreatedAt, taskMessageMetadataMaxBytes)
+	}
+	if len(p.Type) > taskMessageMetadataMaxBytes {
+		p.Type = truncateUTF8Bytes(p.Type, taskMessageMetadataMaxBytes)
+	}
+	return p
 }
 
 func guardOutboundTaskMessageMap(m map[string]any) map[string]any {
@@ -210,10 +243,12 @@ func guardOutboundTaskMessageMap(m map[string]any) map[string]any {
 					next = 0
 				}
 				cloned["content"] = truncateUTF8Bytes(s, next)
-			} else if im, ok := cloned["input"].(map[string]any); ok && len(im) > 0 {
+			} else if im, ok := cloned["input"].(map[string]any); ok && len(im) > 0 && !isMinimalTruncatedMap(im) {
 				cloned["input"] = map[string]any{"_truncated": true}
 			} else {
-				break
+				if !boundTaskMessageMapMetadata(cloned) {
+					break
+				}
 			}
 			truncated = true
 			if outputTruncated {
@@ -233,6 +268,37 @@ func guardOutboundTaskMessageMap(m map[string]any) map[string]any {
 	}
 	realtime.M.TaskMessageTruncatedTotal.Add(1)
 	return cloned
+}
+
+func isMinimalTruncatedMap(m map[string]any) bool {
+	if len(m) != 1 {
+		return false
+	}
+	v, ok := m["_truncated"].(bool)
+	return ok && v
+}
+
+func boundTaskMessageMapMetadata(m map[string]any) bool {
+	changed := false
+	if s, ok := m["tool"].(string); ok && len(s) > taskMessageMetadataMaxBytes {
+		m["tool"] = truncateUTF8Bytes(s, taskMessageMetadataMaxBytes)
+		changed = true
+	}
+	if s, ok := m["call_id"].(string); ok && len(s) > taskMessageMetadataMaxBytes {
+		m["call_id"] = hashOversizedIdentifier(s)
+		changed = true
+	}
+	for k, v := range m {
+		switch k {
+		case "task_id", "issue_id", "seq", "type", "tool", "call_id", "content", "output", "input", "output_truncated", "details_hidden":
+			continue
+		}
+		if s, ok := v.(string); ok && len(s) > taskMessageMetadataMaxBytes {
+			m[k] = truncateUTF8Bytes(s, taskMessageMetadataMaxBytes)
+			changed = true
+		}
+	}
+	return changed
 }
 
 // truncateJSONMap returns a non-mutating copy of input bounded to maxBytes

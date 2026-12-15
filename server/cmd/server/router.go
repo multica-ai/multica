@@ -621,13 +621,23 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		h.LivenessStore = handler.NewRedisLivenessStore(cacheRDB)
 	}
 	if rdb != nil {
-		h.UpdateStore = handler.NewRedisUpdateStore(rdb)
-		h.ModelListStore = handler.NewRedisModelListStore(rdb)
+		updateStore := handler.NewRedisUpdateStore(rdb)
+		modelListStore := handler.NewRedisModelListStore(rdb)
+		localSkillListStore := handler.NewRedisLocalSkillListStore(rdb)
+		localSkillImportStore := handler.NewRedisLocalSkillImportStore(rdb)
+		if cacheRDB != nil && cacheRDB != rdb {
+			updateStore.SetHeartbeatProbeClient(cacheRDB)
+			modelListStore.SetHeartbeatProbeClient(cacheRDB)
+			localSkillListStore.SetHeartbeatProbeClient(cacheRDB)
+			localSkillImportStore.SetHeartbeatProbeClient(cacheRDB)
+		}
+		h.UpdateStore = updateStore
+		h.ModelListStore = modelListStore
 		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(rdb)
 		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(rdb)
 		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(rdb)
-		h.LocalSkillListStore = handler.NewRedisLocalSkillListStore(rdb)
-		h.LocalSkillImportStore = handler.NewRedisLocalSkillImportStore(rdb)
+		h.LocalSkillListStore = localSkillListStore
+		h.LocalSkillImportStore = localSkillImportStore
 		h.QoderRateLimiter = handler.NewRedisWebhookRateLimiter(rdb, handler.WebhookRateLimit{Limit: 6, Window: time.Minute})
 		h.WebhookRateLimiter = handler.NewRedisWebhookRateLimiter(rdb, handler.DefaultWebhookRateLimit())
 		h.WebhookIPRateLimiter = handler.NewRedisWebhookIPRateLimiter(rdb, handler.DefaultWebhookIPRateLimit())

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -90,11 +91,27 @@ func (r *MirroredRelay) PublishWithID(scopeType, scopeID, exclude string, frame 
 
 	if primaryErr != nil {
 		M.RedisMirrorPrimaryErrors.Add(1)
-		slog.Warn("realtime/redis mirror: primary publish failed", "error", primaryErr, "scope", scopeType, "scope_id", scopeID, "event_id", id)
+		if errors.Is(primaryErr, redisresilience.ErrCircuitOpen) {
+			redisresilience.DefaultLogLimiter().Warn(
+				"realtime/mirror:primary_circuit_open",
+				"realtime/redis mirror: primary publish skipped while write circuit breaker is open",
+				"error", primaryErr, "scope", scopeType, "scope_id", scopeID, "event_id", id,
+			)
+		} else {
+			slog.Warn("realtime/redis mirror: primary publish failed", "error", primaryErr, "scope", scopeType, "scope_id", scopeID, "event_id", id)
+		}
 	}
 	if mirrorErr != nil {
 		M.RedisMirrorSecondaryErrors.Add(1)
-		slog.Warn("realtime/redis mirror: secondary publish failed", "error", mirrorErr, "scope", scopeType, "scope_id", scopeID, "event_id", id)
+		if errors.Is(mirrorErr, redisresilience.ErrCircuitOpen) {
+			redisresilience.DefaultLogLimiter().Warn(
+				"realtime/mirror:secondary_circuit_open",
+				"realtime/redis mirror: secondary publish skipped while write circuit breaker is open",
+				"error", mirrorErr, "scope", scopeType, "scope_id", scopeID, "event_id", id,
+			)
+		} else {
+			slog.Warn("realtime/redis mirror: secondary publish failed", "error", mirrorErr, "scope", scopeType, "scope_id", scopeID, "event_id", id)
+		}
 	}
 	if (primaryErr == nil) != (mirrorErr == nil) {
 		M.RedisMirrorDivergenceTotal.Add(1)

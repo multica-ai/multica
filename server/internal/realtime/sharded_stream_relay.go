@@ -17,8 +17,8 @@ import (
 
 const (
 	defaultShardedRelayShards = 8
-	// At the measured baseline of roughly 1 KiB per relay entry, 2000 entries
-	// across each of eight shards estimates about 16 MiB instead of the former
+	// At the measured baseline of roughly 1 KiB per relay entry, 1000 entries
+	// across each of eight shards estimates about 8 MiB instead of the former
 	// ~800 MiB default. Operators can tune this from observed entry sizes.
 	defaultShardedRelayStreamMaxLen = 1000
 	defaultShardedRelayReadCount    = 64
@@ -277,14 +277,23 @@ func (r *ShardedStreamRelay) Broadcast(message []byte) {
 }
 
 func (r *ShardedStreamRelay) PublishWithID(scopeType, scopeID, exclude string, frame []byte, id string) error {
-	if !allowRelayFrameSize(scopeType, scopeID, frame, r.config.MaxFrameBytes) {
-		return nil
+	controlScope := isControlOrChannelScope(scopeType)
+	var ok bool
+	if !controlScope {
+		frame, ok = prepareRelayFrame(scopeType, scopeID, frame, r.config.MaxFrameBytes)
+		if !ok {
+			return nil
+		}
 	}
 	shard := r.shardFor(scopeType, scopeID)
 	stream := ShardedStreamKey(shard)
-	allowed, isProbe := allowRelayWrite(r.writeBreaker, "realtime/sharded-redis", scopeType, scopeID, stream)
-	if !allowed {
-		return redisresilience.ErrCircuitOpen
+	var isProbe bool
+	if !controlScope {
+		var allowed bool
+		allowed, isProbe = allowRelayWrite(r.writeBreaker, "realtime/sharded-redis", scopeType, scopeID, stream)
+		if !allowed {
+			return redisresilience.ErrCircuitOpen
+		}
 	}
 	ev := newEnvelope(r.nodeID, scopeType, scopeID, exclude, frame, id)
 	args := &redis.XAddArgs{
@@ -295,13 +304,25 @@ func (r *ShardedStreamRelay) PublishWithID(scopeType, scopeID, exclude string, f
 	}
 
 	start := time.Now()
-	ctx, cancel := relayWriteContext()
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if controlScope {
+		ctx, cancel = controlRelayWriteContext()
+	} else {
+		ctx, cancel = relayWriteContext()
+	}
 	defer cancel()
 	if err := r.writeRDB.XAdd(ctx, args).Err(); err != nil {
-		observeRelayWriteError(r.writeBreaker, isProbe, "realtime/sharded-redis", "realtime/sharded-redis: XADD failed", err, "scope", scopeType, "scope_id", scopeID, "stream", stream)
+		if controlScope {
+			observeRelayWriteError(nil, false, "realtime/sharded-redis", "realtime/sharded-redis: XADD failed", err, "scope", scopeType, "scope_id", scopeID, "stream", stream)
+		} else {
+			observeRelayWriteError(r.writeBreaker, isProbe, "realtime/sharded-redis", "realtime/sharded-redis: XADD failed", err, "scope", scopeType, "scope_id", scopeID, "stream", stream)
+		}
 		return err
 	}
-	r.writeBreaker.RecordSuccess(isProbe)
+	if !controlScope {
+		r.writeBreaker.RecordSuccess(isProbe)
+	}
 	M.RedisXAddTotal.Add(1)
 	M.RedisLastXAddLagMicros.Store(time.Since(start).Microseconds())
 	r.streamSeen[shard].Store(true)

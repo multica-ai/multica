@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -98,11 +99,31 @@ func (h *Handler) runHeartbeatRedisRound(ctx context.Context, livenessID, pendin
 	if rdb == nil {
 		return nil
 	}
+	var (
+		breaker *redisresilience.CircuitBreaker
+		isProbe bool
+		opCtx   = ctx
+		cancel  context.CancelFunc
+	)
+	if liveness, ok := h.LivenessStore.(*RedisLivenessStore); ok {
+		breaker = liveness.breaker
+		allowed, probe := redisresilience.AllowDegradable(ctx, breaker)
+		if !allowed {
+			return circuitOpenHeartbeatRound()
+		}
+		isProbe = probe
+		opCtx, cancel = redisresilience.WithTimeout(ctx, redisresilience.DefaultBatchCacheTimeout)
+		defer cancel()
+	}
+
 	pipe := rdb.Pipeline()
-	queued := h.queueHeartbeatRedisRound(ctx, pipe, livenessID, pendingID)
+	queued := h.queueHeartbeatRedisRound(opCtx, pipe, livenessID, pendingID)
 	// Exec reports only the first failure; every command carries its own
 	// error, which is what each consumer acts on below.
-	_, _ = pipe.Exec(ctx)
+	_, execErr := pipe.Exec(opCtx)
+	if breaker != nil {
+		redisresilience.Observe(ctx, breaker, isProbe, execErr)
+	}
 	return queued.result()
 }
 
@@ -117,17 +138,51 @@ func (h *Handler) runHeartbeatRedisRounds(ctx context.Context, runtimeIDs []stri
 	if rdb == nil || len(runtimeIDs) == 0 {
 		return nil
 	}
+	var (
+		breaker *redisresilience.CircuitBreaker
+		isProbe bool
+		opCtx   = ctx
+		cancel  context.CancelFunc
+	)
+	if liveness, ok := h.LivenessStore.(*RedisLivenessStore); ok {
+		breaker = liveness.breaker
+		allowed, probe := redisresilience.AllowDegradable(ctx, breaker)
+		if !allowed {
+			rounds := make([]*heartbeatRedisRound, len(runtimeIDs))
+			for i := range rounds {
+				rounds[i] = circuitOpenHeartbeatRound()
+			}
+			return rounds
+		}
+		isProbe = probe
+		opCtx, cancel = redisresilience.WithTimeout(ctx, redisresilience.DefaultBatchCacheTimeout)
+		defer cancel()
+	}
 	pipe := rdb.Pipeline()
 	queued := make([]queuedHeartbeatRedisRound, len(runtimeIDs))
 	for i, runtimeID := range runtimeIDs {
-		queued[i] = h.queueHeartbeatRedisRound(ctx, pipe, runtimeID, runtimeID)
+		queued[i] = h.queueHeartbeatRedisRound(opCtx, pipe, runtimeID, runtimeID)
 	}
-	_, _ = pipe.Exec(ctx)
+	_, execErr := pipe.Exec(opCtx)
+	if breaker != nil {
+		redisresilience.Observe(ctx, breaker, isProbe, execErr)
+	}
 	rounds := make([]*heartbeatRedisRound, len(queued))
 	for i := range queued {
 		rounds[i] = queued[i].result()
 	}
 	return rounds
+}
+
+func circuitOpenHeartbeatRound() *heartbeatRedisRound {
+	err := redisresilience.ErrCircuitOpen
+	return &heartbeatRedisRound{
+		TouchErr:         fmt.Errorf("liveness touch: %w", err),
+		Update:           heartbeatProbe{Err: fmt.Errorf("zcard pending: %w", err)},
+		ModelList:        heartbeatProbe{Err: fmt.Errorf("zcard pending: %w", err)},
+		LocalSkillList:   heartbeatProbe{Err: fmt.Errorf("zcard pending: %w", err)},
+		LocalSkillImport: heartbeatProbe{Err: fmt.Errorf("zcard pending: %w", err)},
+	}
 }
 
 // queuedHeartbeatRedisRound holds one runtime's commands on a shared pipeline
@@ -195,25 +250,45 @@ func (s *RedisLivenessStore) queueTouch(ctx context.Context, pipe redis.Pipeline
 	return pipe.Set(ctx, runtimeLivenessKey(runtimeID), "1", ttl)
 }
 
-func (s *RedisUpdateStore) heartbeatRedisClient() redis.UniversalClient { return s.rdb }
+func (s *RedisUpdateStore) heartbeatRedisClient() redis.UniversalClient {
+	if s.heartbeatProbeRDB != nil {
+		return s.heartbeatProbeRDB
+	}
+	return s.rdb
+}
 
 func (s *RedisUpdateStore) queueHasPending(ctx context.Context, pipe redis.Pipeliner, runtimeID string) *redis.IntCmd {
 	return pipe.ZCard(ctx, updatePendingKey(runtimeID))
 }
 
-func (s *RedisModelListStore) heartbeatRedisClient() redis.UniversalClient { return s.rdb }
+func (s *RedisModelListStore) heartbeatRedisClient() redis.UniversalClient {
+	if s.heartbeatProbeRDB != nil {
+		return s.heartbeatProbeRDB
+	}
+	return s.rdb
+}
 
 func (s *RedisModelListStore) queueHasPending(ctx context.Context, pipe redis.Pipeliner, runtimeID string) *redis.IntCmd {
 	return pipe.ZCard(ctx, modelListPendingKey(runtimeID))
 }
 
-func (s *RedisLocalSkillListStore) heartbeatRedisClient() redis.UniversalClient { return s.rdb }
+func (s *RedisLocalSkillListStore) heartbeatRedisClient() redis.UniversalClient {
+	if s.heartbeatProbeRDB != nil {
+		return s.heartbeatProbeRDB
+	}
+	return s.rdb
+}
 
 func (s *RedisLocalSkillListStore) queueHasPending(ctx context.Context, pipe redis.Pipeliner, runtimeID string) *redis.IntCmd {
 	return pipe.ZCard(ctx, localSkillListPendingKey(runtimeID))
 }
 
-func (s *RedisLocalSkillImportStore) heartbeatRedisClient() redis.UniversalClient { return s.rdb }
+func (s *RedisLocalSkillImportStore) heartbeatRedisClient() redis.UniversalClient {
+	if s.heartbeatProbeRDB != nil {
+		return s.heartbeatProbeRDB
+	}
+	return s.rdb
+}
 
 func (s *RedisLocalSkillImportStore) queueHasPending(ctx context.Context, pipe redis.Pipeliner, runtimeID string) *redis.IntCmd {
 	return pipe.ZCard(ctx, localSkillImportPendingKey(runtimeID))

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	redismock "github.com/go-redis/redismock/v9"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/redisresilience"
 	"github.com/redis/go-redis/v9"
@@ -210,4 +211,93 @@ func readLivenessRESPCommand(r *bufio.Reader) ([]string, error) {
 		args = append(args, string(buf[:sz]))
 	}
 	return args, nil
+}
+
+func TestHeartbeatRedisPipeline_TwoClientWiringAndOpenBreaker(t *testing.T) {
+	redisresilience.ResetDefaults()
+	t.Cleanup(redisresilience.ResetDefaults)
+
+	cacheDB, cacheMock := redismock.NewClientMock()
+	storeDB, storeMock := redismock.NewClientMock()
+
+	liveness := NewRedisLivenessStore(cacheDB)
+	breaker := redisresilience.NewCircuitBreaker(redisresilience.BreakerConfig{
+		FailureThreshold: 2,
+		OpenDuration:     10 * time.Second,
+	})
+	liveness.breaker = breaker
+
+	updateStore := NewRedisUpdateStore(storeDB)
+	modelListStore := NewRedisModelListStore(storeDB)
+	localSkillListStore := NewRedisLocalSkillListStore(storeDB)
+	localSkillImportStore := NewRedisLocalSkillImportStore(storeDB)
+	updateStore.SetHeartbeatProbeClient(cacheDB)
+	modelListStore.SetHeartbeatProbeClient(cacheDB)
+	localSkillListStore.SetHeartbeatProbeClient(cacheDB)
+	localSkillImportStore.SetHeartbeatProbeClient(cacheDB)
+
+	h := &Handler{
+		LivenessStore:         liveness,
+		UpdateStore:           updateStore,
+		ModelListStore:        modelListStore,
+		LocalSkillListStore:   localSkillListStore,
+		LocalSkillImportStore: localSkillImportStore,
+	}
+
+	if got := h.heartbeatRedisPipeline(); got != cacheDB {
+		t.Fatalf("heartbeatRedisPipeline() = %v, want cacheDB (%v)", got, cacheDB)
+	}
+
+	// Healthy path: single 5-command pipeline executes on cacheDB; storeDB sees zero calls.
+	const rtID = "rt-pipe-1"
+	cacheMock.ExpectSet(runtimeLivenessKey(rtID), "1", runtimeLivenessTTL).SetVal("OK")
+	cacheMock.ExpectZCard(updatePendingKey(rtID)).SetVal(1)
+	cacheMock.ExpectZCard(modelListPendingKey(rtID)).SetVal(0)
+	cacheMock.ExpectZCard(localSkillListPendingKey(rtID)).SetVal(2)
+	cacheMock.ExpectZCard(localSkillImportPendingKey(rtID)).SetVal(0)
+
+	round := h.runHeartbeatRedisRound(context.Background(), rtID, rtID)
+	if round == nil {
+		t.Fatal("expected non-nil heartbeatRedisRound")
+	}
+	if round.TouchErr != nil {
+		t.Fatalf("TouchErr = %v, want nil", round.TouchErr)
+	}
+	if !round.Update.Has || round.ModelList.Has || !round.LocalSkillList.Has || round.LocalSkillImport.Has {
+		t.Fatalf("unexpected probe results: %+v", round)
+	}
+	if err := cacheMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("cacheMock expectations: %v", err)
+	}
+	if err := storeMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("storeMock should not receive steady-state heartbeat probes: %v", err)
+	}
+
+	// Open the breaker and verify runHeartbeatRedisRound skips Redis in 0ms and
+	// returns ErrCircuitOpen on TouchErr (triggering PG fallback) and all probes.
+	breaker.RecordFailure(false)
+	breaker.RecordFailure(false)
+	if !breaker.IsOpen() {
+		t.Fatal("breaker should be open after 2 failures")
+	}
+
+	openRound := h.runHeartbeatRedisRound(context.Background(), rtID, rtID)
+	if openRound == nil {
+		t.Fatal("expected non-nil heartbeatRedisRound while breaker is open")
+	}
+	if !errors.Is(openRound.TouchErr, redisresilience.ErrCircuitOpen) {
+		t.Fatalf("open TouchErr = %v, want ErrCircuitOpen", openRound.TouchErr)
+	}
+	if !errors.Is(openRound.Update.Err, redisresilience.ErrCircuitOpen) ||
+		!errors.Is(openRound.ModelList.Err, redisresilience.ErrCircuitOpen) ||
+		!errors.Is(openRound.LocalSkillList.Err, redisresilience.ErrCircuitOpen) ||
+		!errors.Is(openRound.LocalSkillImport.Err, redisresilience.ErrCircuitOpen) {
+		t.Fatalf("expected all open probes to carry ErrCircuitOpen, got %+v", openRound)
+	}
+	if err := cacheMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("open breaker must not touch cacheDB: %v", err)
+	}
+	if err := storeMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("open breaker must not touch storeDB: %v", err)
+	}
 }

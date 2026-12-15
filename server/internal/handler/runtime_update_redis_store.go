@@ -62,11 +62,19 @@ return 1
 `)
 
 type RedisUpdateStore struct {
-	rdb redis.UniversalClient
+	rdb               redis.UniversalClient
+	heartbeatProbeRDB redis.UniversalClient
 }
 
 func NewRedisUpdateStore(rdb redis.UniversalClient) *RedisUpdateStore {
 	return &RedisUpdateStore{rdb: rdb}
+}
+
+// SetHeartbeatProbeClient binds read-only heartbeat ZCARD probes to a bounded
+// cache Redis client pointing at the same cluster so heartbeats retain a single
+// pipeline round trip while transactional PopPending/Create stay on rdb.
+func (s *RedisUpdateStore) SetHeartbeatProbeClient(rdb redis.UniversalClient) {
+	s.heartbeatProbeRDB = rdb
 }
 
 func (s *RedisUpdateStore) Create(ctx context.Context, runtimeID, machineKey, targetVersion, initiatorUserID string, queueWhenBusy bool) (*UpdateRequest, error) {

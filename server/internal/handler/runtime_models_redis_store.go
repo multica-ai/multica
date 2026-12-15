@@ -42,11 +42,19 @@ func modelListPendingKey(runtimeID string) string { return modelListPendingPrefi
 // RedisModelListStore stores model list requests in Redis so every API node
 // agrees on the same pending / running / terminal state.
 type RedisModelListStore struct {
-	rdb redis.UniversalClient
+	rdb               redis.UniversalClient
+	heartbeatProbeRDB redis.UniversalClient
 }
 
 func NewRedisModelListStore(rdb redis.UniversalClient) *RedisModelListStore {
 	return &RedisModelListStore{rdb: rdb}
+}
+
+// SetHeartbeatProbeClient binds read-only heartbeat ZCARD probes to a bounded
+// cache Redis client pointing at the same cluster so heartbeats retain a single
+// pipeline round trip while transactional PopPending/Create stay on rdb.
+func (s *RedisModelListStore) SetHeartbeatProbeClient(rdb redis.UniversalClient) {
+	s.heartbeatProbeRDB = rdb
 }
 
 func (s *RedisModelListStore) Create(ctx context.Context, runtimeID string) (*ModelListRequest, error) {
