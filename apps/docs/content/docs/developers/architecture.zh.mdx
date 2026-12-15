@@ -132,7 +132,9 @@ provider 适配层统一了不同 AI 编程工具的启动、流式事件、取�
 
 ## 单次运行
 
-成员凭证可以通过 `POST /api/tasks/oneshot` 和 `X-Workspace-ID` 提交运行，无需创建 Issue、Chat、Autopilot 或可复用 Agent。访客和任务凭证不能提交。运行时必须在线、属于当前工作区且调用者有权使用；所选技能必须属于同一工作区。模型与推理强度沿用运行时的校验。
+成员凭证可以通过 `POST /api/tasks/oneshot` 和 `X-Workspace-ID` 提交运行，无需创建 任务、聊天、自动化或可复用智能体。访客和运行凭证不能提交。运行时必须在线、属于当前工作区且调用者有权使用；所选 skill 必须属于同一工作区。模型与推理强度沿用运行时的校验。
+
+`runtime_id` 和 `user_prompt` 为必填字段，其余字段均可省略。请选择守护进程管理的运行时；Qoder Cloud Agents 桥接器不支持单次运行。
 
 ```json
 {

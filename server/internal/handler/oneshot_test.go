@@ -137,6 +137,34 @@ func TestOneShotSubmissionClaimAndCompletion(t *testing.T) {
 	}
 }
 
+func TestOneShotRejectsUnsupportedCloudRuntime(t *testing.T) {
+	runtimeID := oneShotRuntime(t)
+	dbfx.Exec(t, `UPDATE agent_runtime SET provider='qoder_cloud', runtime_mode='cloud' WHERE id=$1`, runtimeID)
+	// Clean up even when the regression control wrongly accepts the run.
+	dbfx.Cleanup(t, `DELETE FROM agent WHERE runtime_id=$1 AND system_key LIKE 'oneshot:%'`, runtimeID)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE runtime_id=$1 AND context->>'type'='oneshot'`, runtimeID)
+	response := httptest.NewRecorder()
+	testHandler.CreateOneShotTask(response, newRequest("POST", "/api/tasks/oneshot", service.OneShotRunInput{
+		RuntimeID: runtimeID, UserPrompt: "Review the patch.",
+	}))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported runtime response = %d %s, want 400", response.Code, response.Body.String())
+	}
+	var problem map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem["error"] != "Qoder Cloud Agents does not support one-shot runs" {
+		t.Fatalf("unexpected rejection: %+v", problem)
+	}
+	if count := dbfx.Count(t, `SELECT count(*) FROM agent WHERE runtime_id=$1 AND system_key LIKE 'oneshot:%'`, runtimeID); count != 0 {
+		t.Fatalf("unsupported runtime left %d execution carriers", count)
+	}
+	if count := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE runtime_id=$1 AND context->>'type'='oneshot'`, runtimeID); count != 0 {
+		t.Fatalf("unsupported runtime left %d queued runs", count)
+	}
+}
+
 func TestOneShotRejectsUnauthorizedAndInvalidSubmission(t *testing.T) {
 	runtimeID := oneShotRuntime(t)
 	base := service.OneShotRunInput{RuntimeID: runtimeID, UserPrompt: "Review the patch."}

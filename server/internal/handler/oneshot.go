@@ -96,10 +96,10 @@ func (h *Handler) CreateOneShotTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if runtime.Provider == "qoder_cloud" {
-		if err := (qoderOverrides{skills: len(ctx.Skills), model: ctx.ModelID, thinkingLevel: ctx.Effort}).validate(); err != nil {
-			writeError(w, 400, err.Error())
-			return
-		}
+		// This bridge requires a reusable remote agent binding and does not
+		// implement the daemon's one-shot execution capability.
+		writeError(w, http.StatusBadRequest, "Qoder Cloud Agents does not support one-shot runs")
+		return
 	}
 	if !agent.IsKnownThinkingValue(runtime.Provider, ctx.Effort) {
 		writeError(w, 400, thinkingLevelRejection(runtime.Provider, ctx.Effort))

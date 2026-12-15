@@ -134,6 +134,8 @@ O responsável de uma tarefa é polimórfico e pode apontar para um membro, um a
 
 Uma credencial de membro pode enviar `POST /api/tasks/oneshot` com `X-Workspace-ID`. Isso inicia uma Execução sem criar uma Tarefa, um Chat, uma Automação ou um Agente reutilizável. Convidados e tokens de execução não podem enviar execuções. O runtime precisa estar online, pertencer ao espaço de trabalho e ser acessível a quem faz a solicitação. As skills selecionadas devem pertencer ao mesmo espaço de trabalho. O modelo e o esforço seguem a validação normal do runtime.
 
+`runtime_id` e `user_prompt` são obrigatórios; os demais campos são opcionais. Escolha um runtime gerenciado por um daemon; a ponte do Qoder Cloud Agents não oferece suporte a execuções únicas.
+
 ```json
 {
   "runtime_id": "00000000-0000-4000-8000-000000000001",

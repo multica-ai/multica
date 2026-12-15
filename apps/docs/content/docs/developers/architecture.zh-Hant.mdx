@@ -132,7 +132,9 @@ provider 適配層統一了不同 AI 程式設計工具的啟動、流式事件�
 
 ## 單次執行
 
-成員憑證可透過 `POST /api/tasks/oneshot` 和 `X-Workspace-ID` 提交執行，無需建立 Issue、Chat、Autopilot 或可重用 Agent。訪客與任務憑證不能提交。執行環境必須在線上、屬於目前工作區且呼叫者有權使用；所選技能必須屬於同一工作區。模型與推理強度沿用執行環境的驗證。
+成員憑證可透過 `POST /api/tasks/oneshot` 和 `X-Workspace-ID` 提交執行，無需建立 任務、聊天、自動化或可重用 AI 代理。訪客與執行憑證不能提交。執行環境必須在線上、屬於目前工作區且呼叫者有權使用；所選 skill 必須屬於同一工作區。模型與推理強度沿用執行環境的驗證。
+
+`runtime_id` 與 `user_prompt` 為必填欄位，其餘欄位均可省略。請選擇守護行程管理的執行環境；Qoder Cloud Agents 橋接器不支援單次執行。
 
 ```json
 {

@@ -134,6 +134,8 @@ L'assigné d'une tâche est polymorphe et peut désigner un membre, un agent ou 
 
 Un identifiant de membre peut appeler `POST /api/tasks/oneshot` avec `X-Workspace-ID`, sans créer d’Issue, de Chat, d’Autopilot ni d’Agent réutilisable. Les invités et les identifiants de tâche sont exclus. Le runtime doit être en ligne, appartenir à l’espace et être accessible à l’appelant. Les skills doivent appartenir au même espace. Le modèle et l’effort suivent la validation habituelle du runtime.
 
+`runtime_id` et `user_prompt` sont obligatoires ; tous les autres champs sont facultatifs. Choisissez un runtime géré par un daemon ; le bridge Qoder Cloud Agents ne prend pas en charge les exécutions ponctuelles.
+
 ```json
 {
   "runtime_id": "00000000-0000-4000-8000-000000000001",

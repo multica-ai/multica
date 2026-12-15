@@ -134,6 +134,8 @@ An issue's assignee is polymorphic and may point to a member, agent, or squad. N
 
 A member credential can submit `POST /api/tasks/oneshot` with `X-Workspace-ID`. This starts a Run without creating an Issue, Chat, Autopilot, or reusable Agent. Guests and task credentials cannot submit runs. The runtime must be online, belong to the workspace, and be accessible to the caller. Selected skills must belong to the same workspace. Model and effort follow the runtime’s normal validation.
 
+`runtime_id` and `user_prompt` are required; all other fields are optional. Choose a daemon-backed runtime; the Qoder Cloud Agents bridge does not support one-shot runs.
+
 ```json
 {
   "runtime_id": "00000000-0000-4000-8000-000000000001",
