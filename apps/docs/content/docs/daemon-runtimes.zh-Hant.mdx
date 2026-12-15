@@ -142,7 +142,7 @@ AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行�
 
 1. AI 代理 **MCP** 標籤頁中由 Multica 管理或從工作區 MCP 庫分配的伺服器；
 2. 工具的使用者級配置檔案；
-3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，讀取外掛目錄下的 `.mcp.json` 和外掛清單裡宣告的 MCP 檔案。
+3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，每個外掛內依 Claude Code 的順序讀取：先讀外掛目錄下的 `.mcp.json`，再依外掛清單 `mcpServers` 的宣告順序讀取 MCP 檔案或內嵌的伺服器定義，同名時後讀到的定義整條取代先讀到的。`${CLAUDE_PLUGIN_ROOT}` 會替換為外掛的安裝目錄，其他相對路徑保持原樣。
 
 | 工具 | 讀取的使用者級配置 |
 |---|---|

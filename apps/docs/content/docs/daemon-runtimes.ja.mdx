@@ -141,7 +141,7 @@ Claude Code と Codex のランタイムのページには**利用上限**も表
 
 1. エージェントの **MCP** タブで Multica が管理しているサーバー、またはワークスペースの MCP ライブラリから割り当てたサーバー
 2. ツールのユーザーレベルの設定ファイル
-3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json`（または `$CLAUDE_CONFIG_DIR/settings.json`）の `enabledPlugins` から決まり、各プラグインの `.mcp.json` とマニフェストで宣言された MCP ファイルを読みます。
+3. Claude Code のみ：有効な Claude Code プラグインに含まれる MCP サーバー。プラグインは `~/.claude/settings.json`（または `$CLAUDE_CONFIG_DIR/settings.json`）の `enabledPlugins` から決まり、各プラグイン内では Claude Code と同じ順序で読みます。まずプラグインの `.mcp.json`、次にマニフェストの `mcpServers` が宣言するソース（MCP ファイルまたはインラインのサーバー定義）を順に読み、同じ名前は後の定義が前の定義を丸ごと置き換えます。`${CLAUDE_PLUGIN_ROOT}` はプラグインのインストール先に置き換えられ、その他の相対パスはそのまま残ります。
 
 | ツール | 読み込むユーザーレベルの設定 |
 |---|---|
