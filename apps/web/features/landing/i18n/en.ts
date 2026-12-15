@@ -29,7 +29,7 @@ export function createEnDict(): LandingDict {
       {
         question: "How does Multica Cloud pricing work?",
         answer:
-          "Multica Cloud is priced per human team member — agents, runtimes, squads, and skills are unlimited on every plan. Start free with up to 2 members (or try Business free for 14 days with no card), then upgrade to Pro ($15/member/month) or Business ($30/member/month) for unlimited members, higher automation pools, and team access controls. Self-hosting inside your own organization remains free. See the [pricing page](/pricing) for full details.",
+          "Multica Cloud is priced per human team member — agents, runtimes, squads, and skills are unlimited on every plan. Start free with up to 2 members (or try Business free for 14 days with no card), then upgrade to Pro ($15/member/month) or Business ($30/member/month) for unlimited members, higher automation pools, and team access controls. Yearly billing saves 20%. Self-hosting inside your own organization remains free. See the [pricing page](/pricing) for full details.",
       },
       {
         question: "Can I use Multica commercially?",

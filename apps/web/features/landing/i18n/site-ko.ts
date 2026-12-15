@@ -88,6 +88,7 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       home: "Multica 홈",
       navigation: "기본 탐색",
       docs: "문서",
+      menu: "메뉴",
       githubStars: "GitHub, 스타 {count}개",
       logIn: "로그인",
       getStarted: "시작하기",
