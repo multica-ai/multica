@@ -606,6 +606,12 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica workspace member list --output json",
 				"mention the coordinator",
 				"mention the release agent",
+				// MUL-11229: a workflow handoff or assignment already starts the
+				// next agent, and an edit re-triggers every recipient, so a missed
+				// handoff on a shared comment gets its own follow-up.
+				"do not also mention that agent",
+				"including those whose runs already finished",
+				"post a follow-up that",
 				"without an agent mention",
 				"trigger_outcomes",
 				"delegated by another agent",

@@ -15,10 +15,15 @@ Use your runtime brief's Mentions section to decide who needs to act next.
 
 ## Choosing the next agent
 
-Suppose the tests passed and no squad rule or wakeup covers the next step.
+A workflow handoff (entering a status that hands off), an assignment to an
+agent, a squad rule, or a wakeup already starts the next run. When one of them
+covers the next step, do not also mention that agent: assignment-triggered and
+comment-triggered runs queue separately, so the step can run twice.
+
+Suppose the tests passed and none of these covers the next step.
 
 - If the coordinator needs to decide whether to ship, mention the coordinator, e.g. `[@Lead](mention://agent/<lead-id>) Tests passed. Should we ship?`
-- If the release agent already owns the next step, mention the release agent, e.g. `[@Release](mention://agent/<release-id>) Tests passed. Publish the build.`
+- If publishing is the release agent's job, mention the release agent, e.g. `[@Release](mention://agent/<release-id>) Tests passed. Publish the build.`
 - If the report completes the request, post it without an agent mention. Skip courtesy replies.
 
 ## A mention link is built from a real UUID
@@ -169,11 +174,14 @@ stderr that no mention or squad rule triggered an agent. An absent field
 proves nothing. Leave a finished report alone.
 
 Only investigate a missed handoff if someone still needs to act. Check
-whether a wakeup already covers the step. If needed, correct the mention
-on your saved comment with `issue comment update` (see `--help` for the
-revision check). Editing the body triggers routing again. Updates omit
-`no_agent_route`. Use `--output json` and check the corrected target in
-`trigger_outcomes`.
+whether a wakeup already covers the step. Editing the body is a new trigger:
+it cancels in-flight runs this comment started and re-enqueues every agent
+the body still routes to, including those whose runs already finished. So if
+the comment reached any other agent, leave it and post a follow-up that
+mentions only the missed target. If the missed target was its only agent
+recipient, correct the mention in place with `issue comment update` (see
+`--help` for the revision check). Updates omit `no_agent_route`. Either way,
+use `--output json` and check the corrected target in `trigger_outcomes`.
 
 - **A name where a UUID belongs.** `mention://member/Alice` is dead. The id
   group accepts only hex+dashes or `all`; the non-hex letters in a typical name
