@@ -103,9 +103,9 @@ var workspaceSwitchCmd = &cobra.Command{
 var workspaceMcpCmd = &cobra.Command{
 	Use:   "mcp",
 	Short: "Manage the workspace's MCP server library",
-	Long: "Manages the workspace's library of MCP servers. A server added here " +
-		"is given to NO agent: it reaches an agent only when someone assigns it " +
-		"to that agent ('multica agent mcp add'), which also carries a per-agent " +
+	Long: "Manages the workspace's library of MCP servers. A server reaches an " +
+		"agent only when assigned with --agent or 'multica agent mcp add', " +
+		"which also carries a per-agent " +
 		"on/off toggle. Same shape as workspace skills.\n\n" +
 		"The stored configuration is write-only: reads return the server names " +
 		"and transports, never the urls, commands, headers, or env.",
@@ -125,21 +125,23 @@ var workspaceMcpListCmd = &cobra.Command{
 var workspaceMcpAddCmd = &cobra.Command{
 	Use:   "add <server-name> [workspace-id|slug|prefix]",
 	Short: "Add an MCP server to the workspace library (admin/owner only)",
-	Long: "Adds an MCP server to the workspace library. It is assigned to no " +
-		"agent — use 'multica agent mcp add <agent-id> <server-id>' to give it to " +
-		"one.\n\n" +
+	Long: "Adds an MCP server to the workspace library. Use --agent to assign " +
+		"it to one or more agents, or assign it later with 'multica agent mcp add'.\n\n" +
 		"The payload is a single server entry, the same object shape that sits " +
 		"under a name in \"mcpServers\". Prefer --server-config-file or " +
 		"--server-config-stdin: MCP entries routinely carry API tokens, and an " +
-		"inline value ends up in shell history and 'ps'.",
-	Example: "  multica workspace mcp add linear --server-config-file ./linear.json\n" +
+		"inline value ends up in shell history and 'ps'. Use --header-env for " +
+		"secret headers with shortcut flags. Repeat --args for each stdio argument.",
+	Example: "  multica workspace mcp add example --workspace my-workspace --url https://mcp.example --header-env Authorization=MCP_TOKEN --agent assistant\n" +
+		"  multica workspace mcp add local --transport stdio --command npx --args=-y --args=mcp-server\n" +
+		"  multica workspace mcp add linear --server-config-file ./linear.json\n" +
 		"  echo '{\"url\":\"https://mcp.example\"}' | multica workspace mcp add example --server-config-stdin",
 	Args: cobra.RangeArgs(1, 2),
 	RunE: runWorkspaceMcpAdd,
 }
 
 var workspaceMcpUpdateCmd = &cobra.Command{
-	Use:   "update <server-id> [workspace-id|slug|prefix]",
+	Use:   "update <server-name|id> [workspace-id|slug|prefix]",
 	Short: "Rename or replace a workspace MCP server (admin/owner only)",
 	Long: "Renames a server, replaces its configuration, or both. Agents keep " +
 		"their assignment across a rename because assignments key off the server " +
@@ -149,7 +151,7 @@ var workspaceMcpUpdateCmd = &cobra.Command{
 }
 
 var workspaceMcpRemoveCmd = &cobra.Command{
-	Use:   "remove <server-id> [workspace-id|slug|prefix]",
+	Use:   "remove <server-name|id> [workspace-id|slug|prefix]",
 	Short: "Remove an MCP server from the workspace library (admin/owner only)",
 	Long: "Removes the server from the library and from every agent it was " +
 		"assigned to.",
@@ -202,13 +204,22 @@ func init() {
 	workspaceMcpAddCmd.Flags().String("server-config", "", "Server entry as JSON (avoid: lands in shell history)")
 	workspaceMcpAddCmd.Flags().Bool("server-config-stdin", false, "Read the server entry JSON from stdin")
 	workspaceMcpAddCmd.Flags().String("server-config-file", "", "Read the server entry JSON from a file")
+	workspaceMcpAddCmd.Flags().String("url", "", "Remote MCP server URL")
+	workspaceMcpAddCmd.Flags().String("transport", "", "Transport: http, sse, or stdio (inferred from --url or --command)")
+	workspaceMcpAddCmd.Flags().StringArray("header", nil, "HTTP header as Key:Value (repeatable; visible in shell history)")
+	workspaceMcpAddCmd.Flags().StringArray("header-env", nil, "HTTP header from environment as Header=ENV_VAR (repeatable)")
+	workspaceMcpAddCmd.Flags().String("command", "", "Command for a stdio MCP server")
+	workspaceMcpAddCmd.Flags().StringArray("args", nil, "One stdio command argument (repeatable)")
+	workspaceMcpAddCmd.Flags().StringArray("env", nil, "Stdio environment variable as KEY=VALUE (repeatable; visible in shell history)")
+	workspaceMcpAddCmd.Flags().StringArray("agent", nil, "Assign to an agent by name or ID (repeatable)")
 	workspaceMcpAddCmd.Flags().String("output", "json", "Output format: table or json")
 	workspaceMcpUpdateCmd.Flags().String("name", "", "New server name")
 	workspaceMcpUpdateCmd.Flags().String("server-config", "", "Replacement server entry as JSON (avoid: lands in shell history)")
 	workspaceMcpUpdateCmd.Flags().Bool("server-config-stdin", false, "Read the replacement server entry JSON from stdin")
 	workspaceMcpUpdateCmd.Flags().String("server-config-file", "", "Read the replacement server entry JSON from a file")
 	workspaceMcpUpdateCmd.Flags().String("output", "json", "Output format: table or json")
-	workspaceMcpRemoveCmd.Flags().String("output", "json", "Output format: table or json")
+	workspaceMcpRemoveCmd.Flags().String("output", "table", "Output format: table or json")
+	workspaceMcpCmd.PersistentFlags().String("workspace", "", "Target workspace ID, slug, or ID prefix")
 }
 
 // workspaceSummary is the subset of fields the CLI needs from /api/workspaces
@@ -604,25 +615,22 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 }
 
 func runWorkspaceMcpList(cmd *cobra.Command, args []string) error {
-	wsID, err := resolveWorkspaceArg(cmd, args)
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	ws, err := resolveMcpWorkspace(ctx, cmd, args)
 	if err != nil {
 		return err
-	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
 	}
 
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
+	client.WorkspaceID = ws.ID
 
 	var servers []workspaceMcpServer
-	if err := client.GetJSON(ctx, "/api/workspaces/"+wsID+"/mcp-servers", &servers); err != nil {
-		return fmt.Errorf("list workspace mcp servers: %w", err)
+	if err := client.GetJSON(ctx, "/api/workspaces/"+url.PathEscape(ws.ID)+"/mcp-servers", &servers); err != nil {
+		return mcpWorkspaceError(ws, fmt.Errorf("list workspace mcp servers: %w", err))
 	}
 
 	return printWorkspaceMcpServers(cmd, servers)
@@ -633,36 +641,70 @@ func runWorkspaceMcpAdd(cmd *cobra.Command, args []string) error {
 	if serverName == "" {
 		return fmt.Errorf("server name must not be empty")
 	}
-	wsID, err := resolveWorkspaceArg(cmd, args[1:])
+	if len(args) > 1 && (strings.HasPrefix(strings.ToLower(strings.TrimSpace(args[1])), "http://") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(args[1])), "https://")) {
+		return fmt.Errorf("the second argument is a workspace, not a URL; pass the server URL with --url or use --server-config-stdin")
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	ws, err := resolveMcpWorkspace(ctx, cmd, args[1:])
 	if err != nil {
 		return err
 	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
-	}
 
-	entry, ok, err := resolveMcpJSONObject(cmd, "server-config", false)
+	entry, ok, err := mcpShortcutConfig(cmd)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("one of --server-config, --server-config-stdin, or --server-config-file is required")
+		entry, ok, err = resolveMcpJSONObject(cmd, "server-config", false)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("pass --url or --command, or one of --server-config, --server-config-stdin, or --server-config-file")
+		}
 	}
 
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
 	}
+	client.WorkspaceID = ws.ID
 
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
+	agentRefs, _ := cmd.Flags().GetStringArray("agent")
+	agentIDs := make([]string, 0, len(agentRefs))
+	seen := make(map[string]bool, len(agentRefs))
+	for _, ref := range agentRefs {
+		id, err := resolveAgent(ctx, client, strings.TrimSpace(ref))
+		if err != nil {
+			return mcpWorkspaceError(ws, err)
+		}
+		if !seen[id] {
+			seen[id] = true
+			agentIDs = append(agentIDs, id)
+		}
+	}
 
 	var server workspaceMcpServer
 	body := map[string]any{"name": serverName, "config": entry}
-	if err := client.PostJSON(ctx, "/api/workspaces/"+wsID+"/mcp-servers", body, &server); err != nil {
-		return fmt.Errorf("add workspace mcp server: %w", err)
+	if err := client.PostJSON(ctx, "/api/workspaces/"+url.PathEscape(ws.ID)+"/mcp-servers", body, &server); err != nil {
+		return mcpWorkspaceError(ws, fmt.Errorf("add workspace mcp server: %w", redactMcpSecretError(err, cmd)))
 	}
-
+	if len(agentIDs) > 0 && server.ID == "" {
+		return fmt.Errorf("MCP server %q was registered in workspace %s, but the response did not include its ID; run 'multica workspace mcp list' before assigning it", serverName, ws.Label)
+	}
+	for i, agentID := range agentIDs {
+		var assigned []workspaceMcpServer
+		if err := client.PostJSON(ctx, agentMcpPath(agentID), map[string]any{"server_id": server.ID}, &assigned); err != nil {
+			message := fmt.Sprintf("MCP server %q (%s) was registered in workspace %s, but assignment to agent %s failed; retry with 'multica agent mcp add %s %s --workspace-id %s'", serverName, server.ID, ws.Label, agentID, agentID, server.ID, ws.ID)
+			if i+1 < len(agentIDs) {
+				message += "; remaining agents were not attempted: " + strings.Join(agentIDs[i+1:], ", ")
+			}
+			message += ": " + cli.FormatError(err, false)
+			return cli.WithUserMessage(message, err)
+		}
+	}
+	printMcpWorkspace(cmd, ws)
 	return printWorkspaceMcpServers(cmd, []workspaceMcpServer{server})
 }
 
@@ -671,12 +713,11 @@ func runWorkspaceMcpUpdate(cmd *cobra.Command, args []string) error {
 	if serverID == "" {
 		return fmt.Errorf("server ID must not be empty")
 	}
-	wsID, err := resolveWorkspaceArg(cmd, args[1:])
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	ws, err := resolveMcpWorkspace(ctx, cmd, args[1:])
 	if err != nil {
 		return err
-	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
 	}
 
 	body := map[string]any{}
@@ -699,16 +740,19 @@ func runWorkspaceMcpUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
-
-	var server workspaceMcpServer
-	path := "/api/workspaces/" + wsID + "/mcp-servers/" + url.PathEscape(serverID)
-	if err := client.PutJSON(ctx, path, body, &server); err != nil {
-		return fmt.Errorf("update workspace mcp server: %w", err)
+	client.WorkspaceID = ws.ID
+	serverID, err = resolveMcpServer(ctx, client, serverID)
+	if err != nil {
+		return mcpWorkspaceError(ws, err)
 	}
 
+	var server workspaceMcpServer
+	path := "/api/workspaces/" + url.PathEscape(ws.ID) + "/mcp-servers/" + url.PathEscape(serverID)
+	if err := client.PutJSON(ctx, path, body, &server); err != nil {
+		return mcpWorkspaceError(ws, fmt.Errorf("update workspace mcp server: %w", err))
+	}
+
+	printMcpWorkspace(cmd, ws)
 	return printWorkspaceMcpServers(cmd, []workspaceMcpServer{server})
 }
 
@@ -717,12 +761,11 @@ func runWorkspaceMcpRemove(cmd *cobra.Command, args []string) error {
 	if serverID == "" {
 		return fmt.Errorf("server ID must not be empty")
 	}
-	wsID, err := resolveWorkspaceArg(cmd, args[1:])
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	ws, err := resolveMcpWorkspace(ctx, cmd, args[1:])
 	if err != nil {
 		return err
-	}
-	if wsID == "" {
-		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
 	}
 
 	client, err := newAPIClient(cmd)
@@ -730,14 +773,21 @@ func runWorkspaceMcpRemove(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
-
-	path := "/api/workspaces/" + wsID + "/mcp-servers/" + url.PathEscape(serverID)
-	if err := client.DeleteJSON(ctx, path); err != nil {
-		return fmt.Errorf("remove workspace mcp server: %w", err)
+	client.WorkspaceID = ws.ID
+	serverID, err = resolveMcpServer(ctx, client, serverID)
+	if err != nil {
+		return mcpWorkspaceError(ws, err)
 	}
 
+	path := "/api/workspaces/" + url.PathEscape(ws.ID) + "/mcp-servers/" + url.PathEscape(serverID)
+	if err := client.DeleteJSON(ctx, path); err != nil {
+		return mcpWorkspaceError(ws, fmt.Errorf("remove workspace mcp server: %w", err))
+	}
+
+	if output, _ := cmd.Flags().GetString("output"); output == "json" {
+		return cli.PrintJSON(os.Stdout, map[string]any{"id": serverID, "removed": true})
+	}
+	printMcpWorkspace(cmd, ws)
 	fmt.Fprintf(os.Stdout, "removed MCP server %s\n", serverID)
 	return nil
 }

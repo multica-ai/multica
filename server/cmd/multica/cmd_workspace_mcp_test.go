@@ -23,12 +23,27 @@ func newWorkspaceMcpTestCmd(use string) *cobra.Command {
 	cmd.Flags().String("workspace-id", "", "")
 	cmd.Flags().String("profile", "", "")
 	cmd.Flags().String("server-url", "", "")
-	cmd.Flags().String("output", "json", "")
+	output := "json"
+	if use == "remove" {
+		output = "table"
+	}
+	cmd.Flags().String("output", output, "")
+	cmd.Flags().String("workspace", "", "")
 	switch use {
 	case "add", "update":
 		cmd.Flags().String("server-config", "", "")
 		cmd.Flags().Bool("server-config-stdin", false, "")
 		cmd.Flags().String("server-config-file", "", "")
+		if use == "add" {
+			cmd.Flags().String("url", "", "")
+			cmd.Flags().String("transport", "", "")
+			cmd.Flags().StringArray("header", nil, "")
+			cmd.Flags().StringArray("header-env", nil, "")
+			cmd.Flags().String("command", "", "")
+			cmd.Flags().StringArray("args", nil, "")
+			cmd.Flags().StringArray("env", nil, "")
+			cmd.Flags().StringArray("agent", nil, "")
+		}
 		if use == "update" {
 			cmd.Flags().String("name", "", "")
 		}
@@ -326,6 +341,7 @@ func newAgentMcpTestCmd() *cobra.Command {
 	cmd.Flags().String("profile", "", "")
 	cmd.Flags().String("server-url", "", "")
 	cmd.Flags().String("output", "table", "")
+	cmd.Flags().String("workspace", "", "")
 	return cmd
 }
 
