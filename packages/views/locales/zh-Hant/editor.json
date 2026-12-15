@@ -110,6 +110,8 @@
   },
   "mention": {
     "group_users": "成員",
+    "group_agents": "AI 代理",
+    "group_recent_mentions": "最近",
     "group_issues": "任務",
     "group_projects": "專案",
     "group_docs": "文件",
