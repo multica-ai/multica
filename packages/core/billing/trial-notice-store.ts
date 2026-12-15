@@ -47,7 +47,9 @@ export function launchOfferNoticeKey(
 
 /**
  * Matches either the user-scoped key or the legacy unscoped key written before
- * user scoping existed, so existing dismissals are never re-shown.
+ * user scoping existed, so existing dismissals are never re-shown. Only newly
+ * recorded dismissals are isolated per user; legacy entries carry no userId and
+ * therefore match any account on the same device.
  */
 export function hasSeenTrialNotice(
   seen: readonly string[],
@@ -62,6 +64,8 @@ export function hasSeenTrialNotice(
 
 /**
  * Matches either the user-scoped launch-offer key or the legacy unscoped key.
+ * Only newly recorded dismissals are isolated per user; legacy entries carry
+ * no userId and match any account on the same device.
  */
 export function hasSeenLaunchOffer(
   seen: readonly string[],

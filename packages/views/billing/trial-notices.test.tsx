@@ -158,7 +158,12 @@ beforeEach(() => {
   h.chat.setState({ isOpen: false, floatingChatEnabled: true });
   useTrialNoticeStore.setState({ seen: [] });
   useModalStore.setState({ modal: null, data: null, limitRecoveryWorkspaceId: null });
-  useSessionPromptStore.setState({ corner: null, prompted: false, surveyPending: false });
+  useSessionPromptStore.setState({
+    corner: null,
+    prompted: false,
+    surveyPending: false,
+    activeDialogs: [],
+  });
 });
 
 describe("WorkspaceTrialNotices", () => {

@@ -134,7 +134,9 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
   const markSeenKey = useTrialNoticeStore((s) => s.markSeen);
   const markSeen = () => markSeenKey(launchOfferNoticeKey(wsId, userId));
   const surveyPending = useSessionPromptStore((s) => s.surveyPending);
+  const sessionDialogOpen = useSessionPromptStore((s) => s.activeDialogs.length > 0);
   const modalOpen = useModalStore((s) => s.modal !== null || s.limitRecoveryWorkspaceId !== null);
+  const blocked = surveyPending || sessionDialogOpen || modalOpen;
   const { data: summary } = useQuery(workspaceSubscriptionSummaryOptions(wsId));
   const eligible = summary?.availableActions.startTrial === true;
   const [open, setOpen] = useState(false);
@@ -142,11 +144,16 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
   const { start, isPending } = useStartTrialAction(wsId);
 
   useEffect(() => {
-    if (open || seen || !eligible || surveyPending || modalOpen) return;
-    setOpen(true);
-  }, [eligible, modalOpen, open, seen, surveyPending]);
+    if (seen || !eligible || blocked) {
+      if (open && !isPending) setOpen(false);
+      return;
+    }
+    if (!open) setOpen(true);
+  }, [blocked, eligible, isPending, open, seen]);
 
-  const { data: prices } = useQuery({ ...workspaceSubscriptionPricesOptions(wsId), enabled: open && !seen });
+  const visible = open && !seen && (!blocked || isPending);
+
+  const { data: prices } = useQuery({ ...workspaceSubscriptionPricesOptions(wsId), enabled: visible });
   // Whether Free's limits block yet decides what the dialog promises about
   // them (MUL-10573): the rollout starts with every limit observed. Read from
   // eligibility on, so the row is usually there when the dialog opens.
@@ -162,7 +169,7 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
   const humanMembers = summary?.humanMembers ?? null;
 
   useEffect(() => {
-    if (!open || seen || shownTrackedRef.current === wsId) return;
+    if (!visible || shownTrackedRef.current === wsId) return;
     shownTrackedRef.current = wsId;
     captureLaunchOfferAction({
       workspaceId: wsId,
@@ -171,9 +178,9 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
       hasLaunchDiscount: showDiscount,
       humanMembers,
     });
-  }, [humanMembers, limitsMode, open, seen, showDiscount, wsId]);
+  }, [humanMembers, limitsMode, showDiscount, visible, wsId]);
 
-  if (!open || seen) return null;
+  if (!visible) return null;
   const rows: { icon: IconComponent; title: string; body: string }[] = [
     {
       icon: Sparkles,
