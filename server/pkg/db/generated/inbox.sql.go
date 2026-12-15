@@ -357,7 +357,7 @@ const countUnreadInboxByWorkspace = `-- name: CountUnreadInboxByWorkspace :many
 SELECT newest.workspace_id, count(*) AS count
 FROM (
     SELECT DISTINCT ON (i.workspace_id, COALESCE(i.issue_id, i.id))
-        i.workspace_id, i.read
+        i.workspace_id, i.issue_id, i.recipient_id, i.read, m.role
     FROM inbox_item i
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
@@ -366,28 +366,28 @@ FROM (
       AND i.archived = false
       -- MUL-9333: a snoozed issue does not count until it comes back.
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
-      -- MUL-8472: issues in private projects the recipient is not a member
-      -- of do not count.
-      AND NOT EXISTS (
-          SELECT 1 FROM issue private_issue
-          JOIN project private_project ON private_project.id = private_issue.project_id
-          WHERE private_issue.id = i.issue_id
-            AND private_project.visibility = 'private'
-            AND NOT EXISTS (
-                SELECT 1 FROM project_member pm
-                WHERE pm.project_id = private_project.id AND pm.user_id = i.recipient_id
-            )
-      )
-      -- MUL-9420: a guest counts only issues in its own projects, so nothing
-      -- outside a project and nothing in a project it is not a member of.
-      AND (m.role <> 'guest' OR EXISTS (
-          SELECT 1 FROM issue guest_issue
-          JOIN project_member gpm ON gpm.project_id = guest_issue.project_id AND gpm.user_id = i.recipient_id
-          WHERE guest_issue.id = i.issue_id
-      ))
     ORDER BY i.workspace_id, COALESCE(i.issue_id, i.id), i.created_at DESC
 ) newest
 WHERE newest.read = false
+  -- MUL-8472: issues in private projects the recipient is not a member of do
+  -- not count.
+  AND NOT EXISTS (
+      SELECT 1 FROM issue private_issue
+      JOIN project private_project ON private_project.id = private_issue.project_id
+      WHERE private_issue.id = newest.issue_id
+        AND private_project.visibility = 'private'
+        AND NOT EXISTS (
+            SELECT 1 FROM project_member pm
+            WHERE pm.project_id = private_project.id AND pm.user_id = newest.recipient_id
+        )
+  )
+  -- MUL-9420: a guest counts only issues in its own projects, so nothing
+  -- outside a project and nothing in a project it is not a member of.
+  AND (newest.role <> 'guest' OR EXISTS (
+      SELECT 1 FROM issue guest_issue
+      JOIN project_member gpm ON gpm.project_id = guest_issue.project_id AND gpm.user_id = newest.recipient_id
+      WHERE guest_issue.id = newest.issue_id
+  ))
 GROUP BY newest.workspace_id
 `
 
@@ -407,6 +407,14 @@ type CountUnreadInboxByWorkspaceRow struct {
 // member join keeps counts scoped to workspaces the user still belongs to,
 // so a stale item left behind in a workspace the user has since left, or holds
 // a role this build does not know in, cannot light the dot.
+//
+// The visibility checks run after the grouping, on each unread group's newest
+// row, so the issue and project lookups are paid per unread group instead of
+// per active row. That gives the same result only because visibility depends
+// on nothing but the issue, the recipient and the recipient's role in the
+// workspace, which are the same for every row of a group (member is unique per
+// workspace and user). A future check on a per-row column, such as the item's
+// type, has to filter inside the subquery, before DISTINCT ON picks a row.
 func (q *Queries) CountUnreadInboxByWorkspace(ctx context.Context, recipientID pgtype.UUID) ([]CountUnreadInboxByWorkspaceRow, error) {
 	rows, err := q.db.Query(ctx, countUnreadInboxByWorkspace, recipientID)
 	if err != nil {
