@@ -6,9 +6,9 @@ import type { TimelineEntry } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 
 // Comment "more actions" menu layout, in four groups: respond (Reply, Add
-// reaction, Edit), act on the thread (Resolve, Create sub-issue), share (Open
-// in reading mode, Copy, Copy link), and Delete alone at the bottom. Edit and
-// Delete only show on comments the viewer may change.
+// reaction, Edit), act on the thread (Resolve, Create sub-issue), share (Copy,
+// Copy link), and Delete alone at the bottom. Edit and Delete only show on
+// comments the viewer may change.
 
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
@@ -138,7 +138,6 @@ describe("CommentCard — actions menu layout", () => {
       "Resolve thread",
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
       SEPARATOR,
@@ -158,7 +157,6 @@ describe("CommentCard — actions menu layout", () => {
       "Resolve thread with comment",
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
       SEPARATOR,
@@ -176,7 +174,6 @@ describe("CommentCard — actions menu layout", () => {
       "Resolve thread",
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
     ]);
@@ -194,7 +191,6 @@ describe("CommentCard — actions menu layout", () => {
       SEPARATOR,
       "Resolve thread",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
       SEPARATOR,
@@ -213,7 +209,6 @@ describe("CommentCard — actions menu layout", () => {
       SEPARATOR,
       "Resolve thread",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
     ]);
@@ -228,7 +223,6 @@ describe("CommentCard — actions menu layout", () => {
       SEPARATOR,
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
     ]);
@@ -251,7 +245,6 @@ describe("CommentCard — right-click", () => {
       "Edit",
       "Resolve thread",
       "Create sub-issue from here",
-      "Open in reading mode",
       "Copy",
       "Copy link",
       "Delete",
@@ -280,7 +273,6 @@ describe("CommentCard — menus opened inside a comment", () => {
       "Edit",
       "Resolve thread with comment",
       "Create sub-issue from here",
-      "Open in reading mode",
       "Copy",
       "Copy link",
       "Delete",
@@ -306,7 +298,6 @@ describe("CommentCard — pinning", () => {
       "Pin to top",
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
       SEPARATOR,

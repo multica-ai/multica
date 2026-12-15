@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -8,7 +8,13 @@ import { Check, CheckCircle2, MessageSquare, RotateCcw, Trash2, X } from "@multi
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
-import { UI_EASE_OUT } from "@multica/ui/lib/motion";
+import {
+  UI_EASE_IN,
+  UI_EASE_OUT,
+  UI_INDICATOR_SPRING,
+  UI_MOTION_DURATION,
+  UI_SPRING_GENTLE,
+} from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useAuthStore } from "@multica/core/auth";
 import {
@@ -408,6 +414,40 @@ const NO_RUNS: DocTaskRun[] = [];
  * on separate tabs; a discussion being started from a selection appears on
  * top until it is sent or cancelled. Only the selected discussion unfolds.
  */
+function ThreadPresenceSlot({
+  children,
+  reduceMotion,
+}: {
+  children: ReactNode;
+  reduceMotion: boolean;
+}) {
+  const isPresent = useIsPresent();
+  return (
+    <motion.div
+      inert={!isPresent || undefined}
+      initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
+      animate={{
+        opacity: 1,
+        height: "auto",
+        transitionEnd: { overflow: "visible" },
+      }}
+      exit={
+        reduceMotion
+          ? undefined
+          : {
+              opacity: 0,
+              height: 0,
+              overflow: "hidden",
+              transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_IN },
+            }
+      }
+      transition={reduceMotion ? { duration: 0 } : UI_SPRING_GENTLE}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 export function DocCommentsPanel({
   docId,
   threads,
@@ -430,6 +470,8 @@ export function DocCommentsPanel({
   onClose: () => void;
 }) {
   const { t } = useT("docs");
+  const reduceMotion = useReducedMotion();
+  const tabIndicatorId = useId();
   const create = useCreateDocComment(docId);
   const wsId = useWorkspaceId();
   const { data: runs = NO_RUNS } = useQuery(docTaskRunsOptions(wsId, docId));
@@ -453,71 +495,89 @@ export function DocCommentsPanel({
         <MessageSquare className="size-4 text-muted-foreground" />
         <span className="text-body font-medium">{t(($) => $.comments.title)}</span>
         <div role="tablist" className="ml-auto flex gap-0.5 text-caption">
-          {(["open", "resolved"] as const).map((key) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={tab === key}
-              onClick={() => setTab(key)}
-              className={cn(
-                "rounded-md px-2 py-1 transition-colors",
-                tab === key ? "bg-surface-selected text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {key === "open"
-                ? t(($) => $.comments.open, { count: open.length })
-                : t(($) => $.comments.resolved, { count: resolved.length })}
-            </button>
-          ))}
+          {(["open", "resolved"] as const).map((key) => {
+            const active = tab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(key)}
+                className={cn(
+                  "relative rounded-md px-2 py-1 transition-colors",
+                  active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {active && (
+                  <motion.span
+                    aria-hidden="true"
+                    layoutId={`doc-comments-tab-${tabIndicatorId}`}
+                    transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
+                    className="pointer-events-none absolute inset-0 rounded-md bg-surface-selected"
+                  />
+                )}
+                <span className="relative z-10">
+                  {key === "open"
+                    ? t(($) => $.comments.open, { count: open.length })
+                    : t(($) => $.comments.resolved, { count: resolved.length })}
+                </span>
+              </button>
+            );
+          })}
         </div>
         <IconButton size="icon-xs" variant="ghost" label={t(($) => $.comments.close)} onClick={onClose}>
           <X />
         </IconButton>
       </div>
       <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
-        {draft && tab === "open" && (
-          <div className="rounded-lg border border-input bg-card px-3 py-2.5 shadow-menu">
-            <Quote text={draft.quote} />
-            <Composer
-              autoFocus
-              placeholder={t(($) => $.comments.new_placeholder)}
-              submitLabel={t(($) => $.comments.submit)}
-              onCancel={() => onDraftDone(null)}
-              onSubmit={(content) =>
-                create
-                  .mutateAsync({
-                    content,
-                    anchorQuote: draft.quote,
-                    anchorPrefix: draft.prefix,
-                    anchorSuffix: draft.suffix,
-                  })
-                  .then((c) => onDraftDone(c.id))
-              }
-            />
-          </div>
-        )}
-        {shown.map((thread) => (
-          <ThreadCard
-            key={thread.root.id}
-            docId={docId}
-            thread={thread}
-            runs={docThreadRuns(runs, thread.root.id)}
-            active={thread.root.id === activeId}
-            missing={missing.has(thread.root.id)}
-            onActivate={() => onActivate(thread.root.id)}
-            onResolvedChange={(resolved) => {
-              // Resolving keeps you on the open list for the next discussion;
-              // reopening brings the discussion back to it.
-              if (!resolved) {
-                setTab("open");
-                onActivate(thread.root.id);
-              } else if (thread.root.id === activeId) {
-                onDeactivate();
-              }
-            }}
-          />
-        ))}
+        <AnimatePresence initial={false}>
+          {draft && tab === "open" && (
+            <ThreadPresenceSlot key="doc-comment-draft" reduceMotion={reduceMotion}>
+              <div className="rounded-lg border border-input bg-card px-3 py-2.5 shadow-menu">
+                <Quote text={draft.quote} />
+                <Composer
+                  autoFocus
+                  placeholder={t(($) => $.comments.new_placeholder)}
+                  submitLabel={t(($) => $.comments.submit)}
+                  onCancel={() => onDraftDone(null)}
+                  onSubmit={(content) =>
+                    create
+                      .mutateAsync({
+                        content,
+                        anchorQuote: draft.quote,
+                        anchorPrefix: draft.prefix,
+                        anchorSuffix: draft.suffix,
+                      })
+                      .then((c) => onDraftDone(c.id))
+                  }
+                />
+              </div>
+            </ThreadPresenceSlot>
+          )}
+          {shown.map((thread) => (
+            <ThreadPresenceSlot key={thread.root.id} reduceMotion={reduceMotion}>
+              <ThreadCard
+                docId={docId}
+                thread={thread}
+                runs={docThreadRuns(runs, thread.root.id)}
+                active={thread.root.id === activeId}
+                missing={missing.has(thread.root.id)}
+                onActivate={() => onActivate(thread.root.id)}
+                onResolvedChange={(resolved) => {
+                  // Resolving keeps you on the open list for the next discussion;
+                  // reopening brings the discussion back to it.
+                  if (!resolved) {
+                    setTab("open");
+                    onActivate(thread.root.id);
+                  } else if (thread.root.id === activeId) {
+                    onDeactivate();
+                  }
+                }}
+              />
+            </ThreadPresenceSlot>
+          ))}
+        </AnimatePresence>
         {!draft && shown.length === 0 && (
           <p className="px-1 py-6 text-center text-caption text-muted-foreground">
             {tab === "open" ? t(($) => $.comments.empty_open) : t(($) => $.comments.empty_resolved)}

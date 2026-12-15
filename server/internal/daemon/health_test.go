@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -535,7 +536,7 @@ func TestRepoCheckoutRejectsMissingTaskCredential(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("unauthorized checkout reached repo cache: %+v", got)
 	}
 	for _, want := range []string{
@@ -587,7 +588,7 @@ func TestRepoCheckoutRejectsUnknownTaskCredential(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("unauthorized checkout reached repo cache: %+v", got)
 	}
 	if !strings.Contains(rec.Body.String(), "not bound to a task running in this daemon") {
@@ -673,7 +674,7 @@ func TestRepoCheckoutRejectsAnotherTaskWorkdir(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("cross-task workdir checkout reached repo cache: %+v", got)
 	}
 	// #8946: a bare "not owned" with nothing in daemon.log hid that the real
@@ -708,7 +709,7 @@ func TestRepoCheckoutRejectsUnresolvableWorkdirWithTheReason(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("unresolvable workdir checkout reached repo cache: %+v", got)
 	}
 	if !strings.Contains(rec.Body.String(), "resolve requested workdir") {
@@ -995,7 +996,7 @@ func TestRepoCheckoutRejectsUnknownMode(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := cache.lastCreateParams(); got != (repocache.WorktreeParams{}) {
+	if got := cache.lastCreateParams(); !reflect.DeepEqual(got, repocache.WorktreeParams{}) {
 		t.Fatalf("invalid checkout mode reached repo cache: %+v", got)
 	}
 }

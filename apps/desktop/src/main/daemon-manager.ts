@@ -14,7 +14,7 @@ import {
   unwatchFile,
   type StatsListener,
 } from "fs";
-import { join } from "path";
+import { isAbsolute, join, relative, resolve } from "path";
 import { homedir, hostname } from "os";
 import type {
   DaemonStatus,
@@ -23,6 +23,12 @@ import type {
   DaemonTaskPhase,
   DaemonTaskSummary,
   LocalRuntimeProbe,
+  StorageCleanRequest,
+  StorageCleanResponse,
+  StorageCleanResult,
+  StorageFetchResult,
+  StorageReport,
+  StorageRevealResult,
 } from "../shared/daemon-types";
 import { daemonStatusAlive } from "../shared/daemon-types";
 import { ensureManagedCli, managedCliPath } from "./cli-bootstrap";
@@ -101,6 +107,8 @@ interface ActiveProfile {
 
 let statusPollTimer: ReturnType<typeof setInterval> | null = null;
 let logTailWatcher: { path: string; listener: StatsListener } | null = null;
+let logTailRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let logTailGeneration = 0;
 let logTailOwner: Electron.WebContents | null = null;
 let currentState: DaemonStatus["state"] = "installing_cli";
 let getMainWindow: () => BrowserWindow | null = () => null;
@@ -354,6 +362,129 @@ async function focusEnvironment(key: unknown): Promise<FocusEnvironmentResult> {
   return focusEnvironmentAt(health.port, key);
 }
 
+let lastObservedWorkspacesRoot: string | null = null;
+
+async function resolveRunningDaemonPort(): Promise<number | null> {
+  const active = await ensureActiveProfile();
+  if (!active) return null;
+  const health = await probeProfileHealth(active.name, async (port) => {
+    const payload = await fetchHealthAtPort(port);
+    return payload ? { ...payload, port } : null;
+  });
+  if (!health || health.status !== "running") return null;
+  return health.port;
+}
+
+async function fetchStorageReport(opts?: {
+  includeGit?: boolean;
+  refresh?: boolean;
+}): Promise<StorageFetchResult> {
+  const includeGit = opts?.includeGit !== false;
+  const refresh = opts?.refresh === true;
+
+  const port = await resolveRunningDaemonPort();
+  if (port !== null) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const qs = new URLSearchParams({
+        include_git: includeGit ? "true" : "false",
+        refresh: refresh ? "true" : "false",
+      });
+      const res = await fetch(`http://127.0.0.1:${port}/disk-usage?${qs.toString()}`, {
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        return { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
+      }
+      const report = (await res.json()) as StorageReport;
+      if (report.workspaces_root) {
+        lastObservedWorkspacesRoot = report.workspaces_root;
+      }
+      return { ok: true, report, source: "daemon" };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Fallback when the daemon is stopped: run bundled CLI read-only disk-usage scan.
+  const active = await ensureActiveProfile();
+  const bin = await resolveCliBinary();
+  if (!active || !bin) {
+    return {
+      ok: false,
+      code: "daemon_unavailable",
+      error: "Local daemon is not running and CLI is unavailable.",
+    };
+  }
+  try {
+    const stdout = await new Promise<string>((res, rej) => {
+      execFile(
+        bin,
+        ["daemon", "disk-usage", "--profile", active.name, "--output", "json"],
+        { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+        (err, out) => (err ? rej(err) : res(out)),
+      );
+    });
+    const report = JSON.parse(stdout) as StorageReport;
+    if (report.workspaces_root) {
+      lastObservedWorkspacesRoot = report.workspaces_root;
+    }
+    return { ok: true, report, source: "cli" };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanResult> {
+  const port = await resolveRunningDaemonPort();
+  if (port === null) {
+    return {
+      ok: false,
+      code: "daemon_stopped",
+      error: "Start the local daemon to clean workspace directories.",
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/storage/clean`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
+    }
+    const result = (await res.json()) as StorageCleanResponse;
+    return { ok: true, result };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function revealStoragePath(targetPath: unknown): Promise<StorageRevealResult> {
+  if (typeof targetPath !== "string" || targetPath.trim() === "") {
+    return { ok: false, code: "reveal_rejected", error: "Invalid path" };
+  }
+  if (!lastObservedWorkspacesRoot) {
+    return { ok: false, code: "reveal_rejected", error: "Storage root not loaded yet" };
+  }
+  const resolvedRoot = resolve(lastObservedWorkspacesRoot);
+  const resolvedTarget = resolve(targetPath);
+  const rel = relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    return { ok: false, code: "reveal_rejected", error: "Path is outside managed workspaces root" };
+  }
+  shell.showItemInFolder(resolvedTarget);
+  return { ok: true };
+}
+
 /**
  * Validates the daemon profile's token against the backend to find out whether
  * a stuck start is an auth problem. Hits the same endpoint `multica auth status`
@@ -370,17 +501,18 @@ async function probeTokenValidity(profile: string): Promise<AuthProbeResult> {
   const cfg = await readProfileConfig(profile);
   const token = typeof cfg.token === "string" ? cfg.token : "";
   if (!token) return classifyAuthProbe({ noToken: true });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4_000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4_000);
     const res = await net.fetch(`${targetApiBaseUrl.replace(/\/+$/, "")}/api/me`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     });
-    clearTimeout(timeout);
     return classifyAuthProbe({ status: res.status });
   } catch {
     return classifyAuthProbe({ networkError: true });
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -1478,47 +1610,56 @@ function sendLines(win: BrowserWindow, text: string): void {
 // poll its stat with fs.watchFile and forward any new bytes since the last
 // known offset. watchFile works on macOS, Linux, and Windows; spawn("tail")
 // would silently fail on Windows.
-function startLogTail(win: BrowserWindow, retryCount = 0): void {
+function startLogTail(win: BrowserWindow): void {
   stopLogTail();
+  void attachLogTail(win, logTailGeneration);
+}
 
-  void ensureActiveProfile().then(async (active) => {
+async function attachLogTail(
+  win: BrowserWindow,
+  generation: number,
+  retryCount = 0,
+): Promise<void> {
+  const isCurrent = () => generation === logTailGeneration && !win.isDestroyed();
+  try {
+    const active = await ensureActiveProfile();
+    if (!isCurrent()) return;
     // Before the renderer reports its apiUrl there is no Desktop-owned profile
     // yet, and therefore no log file of ours to tail. Retry rather than reach
     // for the default profile's log.
     const logPath = active ? profileLogPath(active.name) : null;
     if (!logPath || !existsSync(logPath)) {
       if (retryCount < LOG_TAIL_MAX_RETRIES) {
-        setTimeout(() => startLogTail(win, retryCount + 1), LOG_TAIL_RETRY_MS);
+        logTailRetryTimer = setTimeout(() => {
+          logTailRetryTimer = undefined;
+          if (isCurrent()) void attachLogTail(win, generation, retryCount + 1);
+        }, LOG_TAIL_RETRY_MS);
       }
       return;
     }
 
-    let position = 0;
-    try {
-      const initialStats = await stat(logPath);
-      const windowBytes = Math.min(
-        initialStats.size,
-        LOG_TAIL_INITIAL_WINDOW_BYTES,
-      );
-      const startAt = initialStats.size - windowBytes;
-      if (windowBytes > 0) {
-        const text = await readLogRange(logPath, startAt, windowBytes);
-        if (win.isDestroyed()) return;
-        const lines = text
-          .split("\n")
-          .filter((line) => line.length > 0)
-          .slice(-LOG_TAIL_INITIAL_LINES);
-        for (const line of lines) {
-          win.webContents.send("daemon:log-line", line);
-        }
+    const initialStats = await stat(logPath);
+    if (!isCurrent()) return;
+    let position = initialStats.size;
+    const windowBytes = Math.min(
+      initialStats.size,
+      LOG_TAIL_INITIAL_WINDOW_BYTES,
+    );
+    const startAt = initialStats.size - windowBytes;
+    if (windowBytes > 0) {
+      const text = await readLogRange(logPath, startAt, windowBytes);
+      if (!isCurrent()) return;
+      const lines = text
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .slice(-LOG_TAIL_INITIAL_LINES);
+      for (const line of lines) {
+        win.webContents.send("daemon:log-line", line);
       }
-      position = initialStats.size;
-    } catch (err) {
-      console.warn("[daemon] log tail initial read failed:", err);
-      return;
     }
 
     const listener: StatsListener = (curr) => {
+      if (generation !== logTailGeneration) return;
       if (win.isDestroyed()) {
         stopLogTail();
         return;
@@ -1530,7 +1671,9 @@ function startLogTail(win: BrowserWindow, retryCount = 0): void {
       const length = curr.size - from;
       position = curr.size;
       readLogRange(logPath, from, length)
-        .then((text) => sendLines(win, text))
+        .then((text) => {
+          if (isCurrent()) sendLines(win, text);
+        })
         .catch((err) => {
           console.warn("[daemon] log tail read failed:", err);
         });
@@ -1538,10 +1681,15 @@ function startLogTail(win: BrowserWindow, retryCount = 0): void {
 
     watchFile(logPath, { interval: LOG_TAIL_POLL_MS }, listener);
     logTailWatcher = { path: logPath, listener };
-  });
+  } catch (err) {
+    if (isCurrent()) console.warn("[daemon] log tail initial read failed:", err);
+  }
 }
 
 function stopLogTail(): void {
+  logTailGeneration++;
+  clearTimeout(logTailRetryTimer);
+  logTailRetryTimer = undefined;
   if (logTailWatcher) {
     unwatchFile(logTailWatcher.path, logTailWatcher.listener);
     logTailWatcher = null;
@@ -1649,6 +1797,13 @@ export function setupDaemonManager(
   ipcMain.handle("daemon:get-status", () => fetchHealth());
   ipcMain.handle("daemon:probe-runtimes", () => probeLocalRuntimes());
   ipcMain.handle("daemon:focus-environment", (_e, key: unknown) => focusEnvironment(key));
+  ipcMain.handle("daemon:get-storage", (_e, opts?: { includeGit?: boolean; refresh?: boolean }) =>
+    fetchStorageReport(opts),
+  );
+  ipcMain.handle("daemon:clean-storage", (_e, req: StorageCleanRequest) => runStorageClean(req));
+  ipcMain.handle("daemon:reveal-storage-path", (_e, targetPath: unknown) =>
+    revealStoragePath(targetPath),
+  );
   // The host's OS name, available regardless of daemon state. The Runtimes
   // page uses it as a fallback identity for "this machine" when no
   // app-managed daemon is reporting a device name (e.g. the daemon runs

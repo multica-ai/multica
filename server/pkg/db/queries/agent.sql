@@ -3,6 +3,10 @@ SELECT * FROM agent
 WHERE workspace_id = $1 AND archived_at IS NULL AND kind = 'user'
 ORDER BY created_at ASC;
 
+-- name: ListActiveAgentAvatars :many
+SELECT avatar_url FROM agent
+WHERE workspace_id = $1 AND archived_at IS NULL AND kind = 'user';
+
 -- name: ListAllAgents :many
 SELECT * FROM agent
 WHERE workspace_id = $1 AND kind = 'user'
@@ -792,6 +796,17 @@ RETURNING *;
 SELECT * FROM agent_task_queue
 WHERE id = $1;
 
+-- name: ListTaskGCStatuses :many
+-- Daemon GC batch lookup. Tasks are authorized through the runtime they ran
+-- on (MUL-8154), so the runtime must belong to the workspace and the caller
+-- checks its binding. A task with no runtime has no provable executor and
+-- reads as not found, matching the single-task gc-check endpoint.
+SELECT t.id, t.status, t.completed_at, rt.daemon_id, rt.owner_id
+FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+WHERE rt.workspace_id = sqlc.arg('workspace_id')
+  AND t.id = ANY(sqlc.arg('task_ids')::uuid[]);
+
 -- name: GetAgentTaskStatus :one
 -- Hot-path status polling needs only the task status and the owning agent's
 -- workspace for authorization. Keep this independent of optional source links
@@ -875,8 +890,6 @@ WHERE id = (
                 OR r.visibility = 'private'
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue active
@@ -1031,8 +1044,6 @@ WHERE id = (
                 )
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT 1
@@ -1084,8 +1095,6 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT @max_tasks::int
@@ -1137,8 +1146,6 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT @max_tasks::int
@@ -1173,11 +1180,7 @@ WHERE status = 'dispatched'
   -- A scalar subquery, unlike EXISTS, cannot become a hashed SubPlan, so
   -- generic plans also look the runtime up by primary key.
   AND COALESCE((
-    SELECT (
-        r.status = 'online'
-        AND COALESCE(r.last_seen_at, r.updated_at) >=
-            now() - make_interval(secs => @runtime_stale_secs::double precision)
-      )
+    SELECT r.status = 'online'
       OR COALESCE(r.last_seen_at, r.updated_at) <
          now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
     FROM agent_runtime r
@@ -1471,15 +1474,19 @@ RETURNING *;
 --   * Dispatched: `prepare_lease_expires_at` is refreshed every 15s by the
 --     daemon between claim and StartTask (see startTaskPrepareLeaseExtender).
 --     A live lease excludes the row. An expired lease may fail immediately on
---     a healthy runtime, but a disconnected runtime gets the same reconnect
+--     an online runtime, but a disconnected runtime gets the same reconnect
 --     grace as a running task.
 --
 --   * Running: no per-task lease is renewed once StartTask fires, so we key
---     off the daemon-wide heartbeat instead — `agent_runtime.last_seen_at`,
---     which the daemon bumps every ~15s while it is up. A running task is not
---     killed until that heartbeat has been absent for the full reconnect
---     grace, even when its own wall-clock timeout elapsed earlier. This keeps
+--     off the runtime instead. An online runtime is alive; an offline one is
+--     given the full reconnect grace counted from `agent_runtime.last_seen_at`,
+--     which every offline transition stamps with the last moment the runtime
+--     was known alive. A running task is not killed until that grace has
+--     elapsed, even when its own wall-clock timeout elapsed earlier. This keeps
 --     healthy multi-hour work alive through a network partition.
+--
+-- Liveness is agent_runtime.status, never heartbeat age: last_seen_at is not
+-- a heartbeat clock for online rows (MUL-10946).
 --
 -- The daemon-dead case is recovered immediately when that daemon restarts via
 -- RecoverOrphanedTasksForRuntime. Until then, this query and
@@ -1510,11 +1517,7 @@ WHERE (
     AND dispatched_at < now() - make_interval(secs => @dispatch_timeout_secs::double precision)
     AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
     AND COALESCE((
-      SELECT (
-          r.status = 'online'
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => @runtime_stale_secs::double precision)
-        )
+      SELECT r.status = 'online'
         OR COALESCE(r.last_seen_at, r.updated_at) <
            now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
       FROM agent_runtime r
@@ -1525,7 +1528,8 @@ WHERE (
     status = 'running'
     AND started_at < now() - make_interval(secs => @running_timeout_secs::double precision)
     AND NOT COALESCE((
-      SELECT COALESCE(r.last_seen_at, r.updated_at) >=
+      SELECT r.status = 'online'
+           OR COALESCE(r.last_seen_at, r.updated_at) >=
              now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
       FROM agent_runtime r
       WHERE r.id = agent_task_queue.runtime_id
@@ -1534,10 +1538,11 @@ WHERE (
 RETURNING *;
 
 -- name: ExpireStaleQueuedTasks :many
--- Expire queued work only when both the task's waiting age and the runtime's
--- heartbeat age exceed reconnect grace. Busy but heartbeating runtimes keep their
--- queues regardless of length. Read heartbeat age directly so a stale online
--- status cannot strand tasks. Missing runtime references are handled defensively.
+-- Expire queued work only when the task has waited beyond reconnect grace AND
+-- its runtime has been offline for longer than that grace (last_seen_at on an
+-- offline row is the last moment it was known alive). Online runtimes keep
+-- their queues regardless of length. Missing runtime references are handled
+-- defensively.
 --
 -- runtime_offline retries have a separate reconnect expiry policy and are exempt.
 -- Select bounded victims with SKIP LOCKED, then re-check status and liveness in
@@ -1554,6 +1559,7 @@ WITH victims AS (
           OR EXISTS (
               SELECT 1 FROM agent_runtime r
               WHERE r.id = agent_task_queue.runtime_id
+                AND r.status <> 'online'
                 AND COALESCE(r.last_seen_at, r.updated_at) <
                     now() - make_interval(secs => @reconnect_grace_secs::double precision)
           )
@@ -1583,6 +1589,7 @@ WHERE t.id = v.id
       OR EXISTS (
           SELECT 1 FROM agent_runtime r
           WHERE r.id = t.runtime_id
+            AND r.status <> 'online'
             AND COALESCE(r.last_seen_at, r.updated_at) <
                 now() - make_interval(secs => @reconnect_grace_secs::double precision)
       )
@@ -1613,8 +1620,6 @@ WITH victims AS (
           SELECT 1 FROM agent_runtime runtime
           WHERE runtime.id = retry.runtime_id
             AND runtime.status = 'online'
-            AND COALESCE(runtime.last_seen_at, runtime.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY retry.fire_at, retry.created_at
     LIMIT @max_per_tick::int
@@ -1640,8 +1645,6 @@ WHERE retry.id = victims.id
       SELECT 1 FROM agent_runtime runtime
       WHERE runtime.id = retry.runtime_id
         AND runtime.status = 'online'
-        AND COALESCE(runtime.last_seen_at, runtime.updated_at) >=
-            now() - make_interval(secs => @runtime_stale_secs::double precision)
   )
 RETURNING retry.*;
 
@@ -1912,6 +1915,27 @@ SELECT count(*) > 0 AS has_pending FROM agent_task_queue
 WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
   AND (
     status IN ('queued', 'dispatched')
+    OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+  )
+  AND (
+    COALESCE(sqlc.narg('head_sha')::text, '') = ''
+    OR context->>'head_sha' = sqlc.narg('head_sha')::text
+  );
+
+-- name: HasUnstartedTaskForIssueAndAgent :one
+-- Returns true when the agent already holds a run for the issue that has not
+-- started executing: queued, dispatched, or parked in waiting_local_directory
+-- behind a busy local directory (plus the explicitly-marked channel-media
+-- deferred task). Status promotion (backlog -> active) uses this to reuse an
+-- existing run instead of queueing a second one that would start as soon as the
+-- first finishes (#12644). Unlike HasPendingTaskForIssueAndAgent it includes
+-- waiting_local_directory, because that run is already claimed and will still
+-- execute for this (issue, agent); it keeps the same TEN-356 head_sha keying and
+-- ignores wakeup-owned rows.
+SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
+WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
+  AND (
+    status IN ('queued', 'dispatched', 'waiting_local_directory')
     OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
   )
   AND (
@@ -2488,8 +2512,6 @@ WITH due AS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id
           AND r.status = 'online'
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
       AND NOT EXISTS (
         SELECT 1 FROM agent_task_queue occupant
@@ -2540,7 +2562,7 @@ ORDER BY atq.priority DESC, atq.created_at ASC;
 -- name: NextDeferredTaskFireAtForRuntimes :one
 -- Returns the next future deferred task for a daemon's authorized runtime set,
 -- or an eligible task that crossed fire_at during this claim. Overdue tasks
--- whose runtime is offline/stale or that are blocked by an existing issue+agent
+-- whose runtime is offline or that are blocked by an existing issue+agent
 -- occupant are omitted so they cannot cause a tight poll loop. Keep both fences
 -- in sync with PromoteDueDeferredTasksForRuntimes: a task that cannot be
 -- promoted must not advertise an immediate follow-up claim. The response
@@ -2554,8 +2576,6 @@ WHERE t.runtime_id = ANY(@runtime_ids::uuid[])
     SELECT 1 FROM agent_runtime r
     WHERE r.id = t.runtime_id
       AND r.status = 'online'
-      AND COALESCE(r.last_seen_at, r.updated_at) >=
-          now() - make_interval(secs => @runtime_stale_secs::double precision)
   )
   AND (
     t.fire_at > now()
@@ -2591,8 +2611,6 @@ WITH due AS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id
           AND r.status = 'online'
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
       AND NOT EXISTS (
         SELECT 1 FROM agent_task_queue occupant
@@ -2951,8 +2969,8 @@ RETURNING a.*;
 -- nothing server-side may key off it.
 --
 -- Archived rows are included (an active row wins): an archived Mika still holds
--- the workspace's slot and her name, so callers must see it to refuse a second
--- one rather than insert past it.
+-- the workspace's slot, so callers must see it to refuse a second one rather
+-- than insert past it.
 SELECT * FROM agent
 WHERE workspace_id = $1 AND system_key = $2
 ORDER BY (archived_at IS NOT NULL) ASC, created_at ASC, id ASC

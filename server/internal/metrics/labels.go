@@ -36,6 +36,8 @@ const (
 	labelOutcome      = "outcome"
 	labelStage        = "stage"
 	labelClaimPath    = "claim_path"
+	labelPlan         = "plan"
+	labelInterval     = "interval"
 )
 
 var businessMetricLabels = map[string][]string{
@@ -66,6 +68,7 @@ var businessMetricLabels = map[string][]string{
 	"multica_agent_runtime_lookup_total":               {labelSource, labelResult},
 	"multica_issue_metadata_mutation_total":            {labelOp, labelResult},
 	"multica_issue_metadata_mutation_duration_seconds": {labelOp, labelResult},
+	"multica_task_supplement_claim_total":              {labelResult},
 
 	// PR3 funnel / community / commercial.
 	"multica_signup_total":                             {labelSignupSource},
@@ -112,6 +115,9 @@ var businessMetricLabels = map[string][]string{
 	"multica_storage_quota_sum_total":                  {labelSource, labelResult},
 	"multica_storage_quota_sum_duration_seconds":       {labelSource},
 	"multica_storage_quota_decision_total":             {labelAction, labelSource, labelResult},
+	"multica_billing_trial_started_total":              {labelSource},
+	"multica_billing_checkout_started_total":           {labelKind, labelPlan, labelInterval},
+	"multica_billing_checkout_completed_total":         {labelKind, labelPlan, labelInterval},
 }
 
 var forbiddenMetricLabels = map[string]struct{}{

@@ -473,7 +473,7 @@ func (d *Daemon) cleanWorkdirCheckouts(ctx context.Context, taskDir string, shou
 			continue
 		}
 		if !dryRun {
-			if rmErr := os.RemoveAll(absCheckout); rmErr != nil {
+			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {
 				d.logger.Warn("gc: remove workdir checkout failed", "path", absCheckout, "state", c.State.String(), "error", rmErr)
 				continue
 			}

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import { useReducedMotion } from "@multica/core/appearance";
 import { ChevronRight, PanelRight, type IconComponent } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -282,6 +283,17 @@ export function ObjectSection({
 }) {
   const [stateOpen, setOpen] = useState(defaultOpen);
   const open = !collapsible || stateOpen;
+  // Clip only while closed or mid-transition so focus rings on interactive
+  // descendants (inputs, editors, buttons) stay whole at rest (motion.md).
+  const [settledOpen, setSettledOpen] = useState(open);
+  const reduceMotion = useReducedMotion();
+  const isSettledOpen = open && (reduceMotion || settledOpen);
+
+  const toggleOpen = () => {
+    const next = !stateOpen;
+    if (!next) setSettledOpen(false);
+    setOpen(next);
+  };
   return (
     <section className={cn(!collapsible && "space-y-2", className)}>
       <div className="flex h-7 items-center gap-2">
@@ -294,7 +306,7 @@ export function ObjectSection({
                 "-ml-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-accent/70",
                 !open && "text-muted-foreground hover:text-foreground",
               )}
-              onClick={() => setOpen(!open)}
+              onClick={toggleOpen}
             >
               {title}
               <ChevronRight
@@ -320,12 +332,17 @@ export function ObjectSection({
           aria-hidden={!open}
           inert={!open}
           style={{ visibility: open ? "visible" : "hidden" }}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && event.propertyName === "grid-template-rows" && open) {
+              setSettledOpen(true);
+            }
+          }}
           className={cn(
             "grid transition-[grid-template-rows,opacity,visibility] duration-150 ease-ui-out motion-reduce:transition-none",
             open ? "visible grid-rows-[1fr] opacity-100" : "invisible grid-rows-[0fr] opacity-0",
           )}
         >
-          <div className="overflow-hidden">
+          <div className={cn(!isSettledOpen && "overflow-hidden")}>
             <div className="pt-2">{children}</div>
           </div>
         </div>

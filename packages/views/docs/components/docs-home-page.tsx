@@ -9,6 +9,7 @@ import {
   FileQuestion,
   FileText,
   Folder,
+  Lock,
   Plus,
 } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
@@ -41,6 +42,19 @@ export function DocsHomePage({
     tree.data?.docs.filter((d) => d.folderId === folderId) ?? [],
     "manual",
   );
+  const workspaceFolders = folderId
+    ? folders
+    : folders.filter((f) => f.visibility !== "private");
+  const workspaceDocs = folderId
+    ? docs
+    : docs.filter((d) => d.visibility !== "private");
+  const privateFolders = folderId
+    ? []
+    : folders.filter((f) => f.visibility === "private");
+  const privateDocs = folderId
+    ? []
+    : docs.filter((d) => d.visibility === "private");
+
   useWarmDocPage(docs[0]?.id ?? tree.data?.docs[0]?.id);
   const folder = folderId
     ? tree.data?.folders.find((f) => f.id === folderId)
@@ -48,6 +62,44 @@ export function DocsHomePage({
   const missingFolder = !!folderId && !!tree.data && !folder;
   const empty = !!tree.data && !folders.length && !docs.length;
   const headerTitle = folder?.title ?? t(($) => $.kb);
+
+  const renderList = (
+    listFolders: typeof folders,
+    listDocs: typeof docs,
+  ) => (
+    <ul>
+      {listFolders.map((f) => (
+        <li key={f.id}>
+          <TruncatedTooltip content={f.title}>
+            <AppLink
+              href={p.docFolder(f.id)}
+              className="flex items-center gap-3 rounded-md p-3 text-body hover:bg-surface-hover"
+            >
+              <Folder className="size-4 shrink-0" />
+              <span className="min-w-0 truncate">{f.title}</span>
+            </AppLink>
+          </TruncatedTooltip>
+        </li>
+      ))}
+      {listDocs.map((d) => {
+        const title = d.title || t(($) => $.untitled);
+        return (
+          <li key={d.id}>
+            <TruncatedTooltip content={title}>
+              <AppLink
+                href={p.docDetail(d.id)}
+                {...prefetchDoc(d.id)}
+                className="flex items-center gap-3 rounded-md p-3 text-body hover:bg-surface-hover"
+              >
+                <FileText className="size-4 shrink-0" />
+                <span className="min-w-0 truncate">{title}</span>
+              </AppLink>
+            </TruncatedTooltip>
+          </li>
+        );
+      })}
+    </ul>
+  );
 
   let body: ReactNode;
   if (tree.isError) {
@@ -106,7 +158,7 @@ export function DocsHomePage({
               type="button"
               size="sm"
               disabled={creatingDoc}
-              onClick={() => void newDoc(folder.id)}
+              onClick={() => void newDoc(folder.id, folder.visibility)}
             >
               <Plus aria-hidden="true" />
               {t(($) => $.actions.new_doc)}
@@ -115,7 +167,13 @@ export function DocsHomePage({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setForm({ kind: "folder", parentId: folder.id })}
+              onClick={() =>
+                setForm({
+                  kind: "folder",
+                  parentId: folder.id,
+                  visibility: folder.visibility,
+                })
+              }
             >
               <Folder aria-hidden="true" />
               {t(($) => $.actions.new_folder)}
@@ -129,52 +187,48 @@ export function DocsHomePage({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader>
-        <TruncatedTooltip content={headerTitle} side="bottom" focusable>
-          <h1 className="min-w-0 truncate text-body font-medium">
-            {headerTitle}
-          </h1>
-        </TruncatedTooltip>
+        <div className="flex min-w-0 items-center gap-2">
+          {folder?.visibility === "private" && (
+            <Lock className="size-3.5 shrink-0 text-faint-foreground" />
+          )}
+          <TruncatedTooltip content={headerTitle} side="bottom" focusable>
+            <h1 className="min-w-0 truncate text-body font-medium">
+              {headerTitle}
+            </h1>
+          </TruncatedTooltip>
+        </div>
       </PageHeader>
       {body ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-auto">{body}</div>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto p-6">
-          <div className="mx-auto max-w-3xl">
+          <div className="mx-auto max-w-3xl space-y-6">
             {tree.isPending ? (
               t(($) => $.history.loading)
+            ) : folderId ? (
+              renderList(folders, docs)
             ) : (
-              <ul>
-                {folders.map((f) => (
-                  <li key={f.id}>
-                    <TruncatedTooltip content={f.title}>
-                      <AppLink
-                        href={p.docFolder(f.id)}
-                        className="flex items-center gap-3 rounded-md p-3 text-body hover:bg-surface-hover"
-                      >
-                        <Folder className="size-4 shrink-0" />
-                        <span className="min-w-0 truncate">{f.title}</span>
-                      </AppLink>
-                    </TruncatedTooltip>
-                  </li>
-                ))}
-                {docs.map((d) => {
-                  const title = d.title || t(($) => $.untitled);
-                  return (
-                    <li key={d.id}>
-                      <TruncatedTooltip content={title}>
-                        <AppLink
-                          href={p.docDetail(d.id)}
-                          {...prefetchDoc(d.id)}
-                          className="flex items-center gap-3 rounded-md p-3 text-body hover:bg-surface-hover"
-                        >
-                          <FileText className="size-4 shrink-0" />
-                          <span className="min-w-0 truncate">{title}</span>
-                        </AppLink>
-                      </TruncatedTooltip>
-                    </li>
-                  );
-                })}
-              </ul>
+              <>
+                {(workspaceFolders.length > 0 || workspaceDocs.length > 0) && (
+                  <section>
+                    {privateFolders.length + privateDocs.length > 0 && (
+                      <h2 className="mb-1 px-3 text-caption font-medium text-muted-foreground">
+                        {t(($) => $.tree.section_workspace)}
+                      </h2>
+                    )}
+                    {renderList(workspaceFolders, workspaceDocs)}
+                  </section>
+                )}
+                {(privateFolders.length > 0 || privateDocs.length > 0) && (
+                  <section>
+                    <h2 className="mb-1 flex items-center gap-1.5 px-3 text-caption font-medium text-muted-foreground">
+                      <Lock className="size-3 text-faint-foreground" />
+                      <span>{t(($) => $.tree.section_private)}</span>
+                    </h2>
+                    {renderList(privateFolders, privateDocs)}
+                  </section>
+                )}
+              </>
             )}
           </div>
         </div>

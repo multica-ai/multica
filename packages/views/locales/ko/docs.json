@@ -25,7 +25,13 @@
     "destination": "대상 위치",
     "root": "문서(최상위)",
     "current": "현재",
-    "confirm": "이동"
+    "confirm": "이동",
+    "workspace_root": "워크스페이스 (최상위)",
+    "private_root": "나만 보기 (최상위)",
+    "confirm_publish": "이동하고 공개",
+    "confirm_private": "나만 보기로 이동",
+    "hint_publish": "이동하면 워크스페이스의 모든 멤버가 보고 편집할 수 있습니다.",
+    "hint_private": "이동하면 나만 볼 수 있으며 다른 실시간 편집자는 연결이 해제됩니다."
   },
   "delete": {
     "title": "이 문서를 삭제할까요?",
@@ -48,7 +54,11 @@
     "show_count": "문서 수 표시",
     "collapse_all": "모두 접기",
     "expand_all": "모두 펼치기",
-    "folder_name_placeholder": "폴더 이름..."
+    "folder_name_placeholder": "폴더 이름...",
+    "section_workspace": "워크스페이스",
+    "section_private": "나만 보기",
+    "private_empty": "나만 볼 수 있는 개인 문서",
+    "new_in_section": "'{{section}}'에 새로 만들기"
   },
   "editor": {
     "placeholder": "입력하거나 /로 명령어...",
@@ -156,5 +166,27 @@
       "change": "운영 매뉴얼 · 4단계 추가",
       "from_comment": "댓글에서"
     }
+  },
+  "visibility": {
+    "workspace": "워크스페이스",
+    "private": "나만 보기",
+    "private_title": "나만 볼 수 있음",
+    "private_description": "본인과 본인이 실행한 에이전트만 이 문서를 보고 댓글을 달고 편집할 수 있습니다.",
+    "publish_to_workspace": "워크스페이스에 공개",
+    "publish_destination": "워크스페이스 공개 위치",
+    "publish_confirm_button": "워크스페이스에 공개",
+    "publish_confirm_into": "\"{{folder}}\"(으)로 공개",
+    "publish_note": "공개하면 워크스페이스의 모든 멤버가 보고 편집할 수 있습니다. 링크와 버전 기록은 그대로 유지됩니다.",
+    "publish_dialog_title": "\"{{title}}\" 문서를 워크스페이스에 공개할까요?",
+    "publish_folder_dialog_title": "\"{{title}}\" 폴더를 워크스페이스에 공개할까요?",
+    "publish_folder_note": "이 폴더와 안의 모든 문서가 워크스페이스의 모든 멤버에게 공개됩니다.",
+    "make_private": "나만 보기로 이동",
+    "make_private_title": "\"{{title}}\" 문서를 비공개로 전환할까요?",
+    "make_private_description": "본인만 보고 편집할 수 있으며, 현재 공동 편집 중인 다른 멤버는 즉시 연결이 해제됩니다.",
+    "make_private_folder_title": "\"{{title}}\" 폴더를 비공개로 전환할까요?",
+    "make_private_folder_description": "이 폴더와 안의 모든 문서가 본인만 볼 수 있게 되며, 현재 공동 편집 중인 다른 멤버는 즉시 연결이 해제됩니다.",
+    "make_private_confirm": "나만 보기로 이동",
+    "published_toast": "워크스페이스에 공개됨",
+    "made_private_toast": "나만 보기로 이동됨"
   }
 }

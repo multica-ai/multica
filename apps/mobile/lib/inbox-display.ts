@@ -81,6 +81,14 @@ export function stripQuickCreatePrefix(
   return normalized.replace(/^Created\s+[A-Z][A-Z0-9]*-\d+:\s*/i, "").trim();
 }
 
+const QUICK_CREATE_TITLE_MAX = 80;
+
+function truncateTitle(value: string): string {
+  const chars = Array.from(value);
+  if (chars.length <= QUICK_CREATE_TITLE_MAX) return value;
+  return `${chars.slice(0, QUICK_CREATE_TITLE_MAX).join("").trimEnd()}…`;
+}
+
 export function getInboxDisplayTitle(item: InboxItem): string {
   const details = item.details ?? {};
   // Resolve system-notice titles through the selected UI locale. Mirror
@@ -105,7 +113,8 @@ export function getInboxDisplayTitle(item: InboxItem): string {
   // as the row title. Mirrors isQuickCreateOutcome in
   // packages/views/inbox/components/inbox-display.ts.
   if (item.type === "quick_create_failed" || item.type === "quick_create_unconfirmed") {
-    const prompt = singleLine(details.original_prompt);
+    // Capped like the web title (QUICK_CREATE_TITLE_MAX).
+    const prompt = truncateTitle(singleLine(details.original_prompt));
     if (prompt) return prompt;
   }
   // Prefer the issue's current title: `title` is the snapshot written with the

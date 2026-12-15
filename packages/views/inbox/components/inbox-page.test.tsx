@@ -293,6 +293,7 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
 function reset() {
   useInboxSelectionStore.setState({
     lastResolvedKeyByWorkspace: {},
+    transitionByWorkspace: {},
     heldRows: {},
     leftRowKeyByWorkspace: {},
     lastClearedByWorkspace: {},
@@ -421,7 +422,9 @@ describe("InboxPage", () => {
     useInboxFilterStore.getState().toggleFilterValue("workspace-1", "type", "mentions");
     render(<InboxPage />);
     expect(replace).not.toHaveBeenCalledWith("/acme/inbox");
-    expect(screen.getByText("Review quick-create failure")).toBeInTheDocument();
+    // A failed quick-create's heading is fixed copy, so its
+    // own recovery action is what shows this notification's detail is open.
+    expect(screen.getByTestId("quick-create-resubmit")).toBeInTheDocument();
   });
 
   it("replays the comment landing, and holds the detail's memento off, until the issue lands", () => {
@@ -987,6 +990,57 @@ describe("InboxPage", () => {
     expect(toast.success).toHaveBeenCalledTimes(1);
   });
 
+  // A plain failure is resubmitted through the dialog; one with
+  // a source context keeps the in-place retry instead of losing that context.
+  it("offers resubmit for a plain failed quick-create, filling the prompt back in", () => {
+    reset();
+    modalState.open.mockReset();
+    const prompt = "Login page is blank on Safari 18 ".repeat(10).trim();
+    listData.active = [
+      item({
+        id: "plain-failure",
+        issue_id: null,
+        type: "quick_create_failed",
+        body: "codex app-server no progress timeout after 1m0s; codex stderr: ERROR codex_app_server: boom",
+        details: { task_id: "task-1", agent_id: "agent-1", original_prompt: prompt, source_context_id: "" },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+
+    expect(screen.queryByTestId("retry-source-context")).toBeNull();
+    // The heading is fixed copy, not the prompt.
+    expect(screen.getByRole("heading", { level: 2 }).textContent).not.toContain("Safari");
+    // The raw error is folded away, not printed as the body.
+    expect(screen.queryByText(/no progress timeout/)).toBeNull();
+
+    fireEvent.click(screen.getByTestId("quick-create-resubmit"));
+    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+      isolated_draft: true,
+      prompt,
+      agent_id: "agent-1",
+    });
+  });
+
+  it("keeps only the in-place retry for a failure with a source context", () => {
+    reset();
+    listData.active = [
+      item({
+        id: "source-context-failure",
+        issue_id: null,
+        type: "quick_create_failed",
+        details: { task_id: "task-1", source_context_id: "context-1", original_prompt: "make a child" },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+
+    expect(screen.getByTestId("retry-source-context")).toBeTruthy();
+    expect(screen.queryByTestId("quick-create-resubmit")).toBeNull();
+  });
+
   it("opens quota-specific recovery from an autopilot quota notice", () => {
     reset();
     listData.active = [
@@ -1400,14 +1454,15 @@ describe("InboxPage", () => {
     fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a");
 
-    // J advances to the next row; K moves back to the previous row.
+    // J advances to the next row; K moves back to the previous row — instant,
+    // without queuing directional slide transitions (motion.md).
     fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-b");
-    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]?.direction).toBe("next");
+    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]).toBeUndefined();
 
     fireEvent.keyDown(document, { key: "k", code: "KeyK" });
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a");
-    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]?.direction).toBe("prev");
+    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]).toBeUndefined();
 
     // Clamps at the start of the list.
     replace.mockClear();

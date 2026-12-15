@@ -123,9 +123,12 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 
 | 需求 | 使用 | 位置 |
 | --- | --- | --- |
-| 时长和曲线 | `UI_MOTION_DURATION`、`UI_EASE_OUT`、`UI_EASE_IN`、`UI_INDICATOR_SPRING`（选中态指示器） | `packages/ui/lib/motion.ts` |
+| 时长和曲线 | `UI_MOTION_DURATION`、`UI_EASE_OUT`、`UI_EASE_IN`、`UI_INDICATOR_SPRING`、`UI_SPRING_SNAPPY`、`UI_SPRING_PANEL`、`UI_SPRING_GENTLE` | `packages/ui/lib/motion.ts` |
+| `@multica/ui` 内的减少动态效果 | `ReducedMotionProvider`、`useUIReducedMotion`（由 `MotionProvider` 注入） | `packages/ui/lib/reduced-motion.tsx` |
 | 浮层进退场 | 浮层组件；Dialog 的 `--dialog-*` token | `packages/ui/components/ui/`、`packages/ui/styles/tokens.css` |
 | `Collapsible` 中的展开折叠 | `CollapsibleContent` | `packages/ui/components/ui/collapsible.tsx` |
+| `Accordion` 中的展开折叠 | `AccordionPanel`（虚拟列表传 `animated={false}`） | `packages/ui/components/ui/accordion.tsx` |
+| 平滑容器高度（多步弹窗、异步提示条） | `AnimatedHeight` | `packages/ui/components/ui/animated-height.tsx` |
 | 由 `open` prop 控制的展开折叠（面板区块、树节点、对象页分组） | `PanelDisclosure` | `packages/views/layout/panel-nav.tsx` |
 | Issue 拖拽抬起和放下落位（看板、列表、泳道） | `ISSUE_DRAG_OVERLAY_CLASS`、`createIssueDropAnimation` | `packages/views/issues/components/drag-drop-animation.ts` |
 | 只在尺寸变化期间裁切、退场时不接受输入的 motion 容器 | `PanelDisclosure`、`ChatBarChip` | `packages/views/layout/panel-nav.tsx`、`packages/views/chat/components/chat-bar.tsx` |
@@ -139,6 +142,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 | 详情的上一项和下一项 | `.animate-inbox-enter-next`、`-prev`、`-fade` | `packages/ui/styles/base.css` |
 | 虚拟列表中的实时到达 | `useNewRunIds`、`useRunCommentMotion`、`useRunDisclosureMotion` | `packages/views/issues/components/use-run-comment-motion.ts` |
 | 变化的数字 | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
+| 环形进度 | `ProgressRing` | `packages/ui/components/ui/progress-ring.tsx` |
 | 复制确认 | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
 | 转圈图标 | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | 加载占位 | `.animate-skeleton` | `packages/ui/styles/base.css` |

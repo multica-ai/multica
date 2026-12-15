@@ -197,6 +197,8 @@
       "addon_description": "Achetez des exécutions pour reprendre les exécutions d'autopilot ce mois-ci, ou attendez la réinitialisation de l'allocation.",
       "contact_addon_description": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions, ou attendez la réinitialisation de l'allocation.",
       "contact_addon_or_upgrade_description": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait, ou attendez la réinitialisation de l'allocation.",
+      "trial_description": "S'abonner remet à zéro l'allocation de ce mois, et les exécutions d'autopilot reprennent aussitôt. Vous pouvez aussi attendre la réinitialisation de l'allocation.",
+      "contact_trial_description": "Demandez à un propriétaire ou administrateur de l'espace de travail de s'abonner : l'allocation de ce mois repartira de zéro. Vous pouvez aussi attendre sa réinitialisation.",
       "addon_action": "Acheter des exécutions",
       "upgrade_business_action": "Passer à Business"
     },

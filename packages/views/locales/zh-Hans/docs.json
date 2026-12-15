@@ -25,7 +25,13 @@
     "destination": "目标位置",
     "root": "知识库（顶层）",
     "current": "当前",
-    "confirm": "移动"
+    "confirm": "移动",
+    "workspace_root": "工作区（顶层）",
+    "private_root": "仅自己（顶层）",
+    "confirm_publish": "移动并发布到工作区",
+    "confirm_private": "移至仅自己",
+    "hint_publish": "移动后将对工作区所有成员可见并可编辑。",
+    "hint_private": "移动后将仅自己可见，其他在线协作者将立即断开连接。"
   },
   "delete": {
     "title": "删除这篇文档？",
@@ -48,7 +54,11 @@
     "show_count": "显示文档数量",
     "collapse_all": "全部折叠",
     "expand_all": "全部展开",
-    "folder_name_placeholder": "文件夹名称..."
+    "folder_name_placeholder": "文件夹名称...",
+    "section_workspace": "工作区",
+    "section_private": "仅自己",
+    "private_empty": "仅自己可见的私密文档",
+    "new_in_section": "在\"{{section}}\"中新建"
   },
   "editor": {
     "placeholder": "开始写，或输入 / 调出命令...",
@@ -156,5 +166,27 @@
       "change": "运维手册 · 新增 4 个步骤",
       "from_comment": "来自评论"
     }
+  },
+  "visibility": {
+    "workspace": "工作区",
+    "private": "仅自己",
+    "private_title": "仅自己可见",
+    "private_description": "仅你本人及你授权运行的智能体可查看、评论与编辑此文档。",
+    "publish_to_workspace": "发布到工作区",
+    "publish_destination": "发布到工作区位置",
+    "publish_confirm_button": "发布到工作区",
+    "publish_confirm_into": "发布到\"{{folder}}\"",
+    "publish_note": "发布后工作区所有成员均可查看与编辑，原文档链接与历史记录将完整保留。",
+    "publish_dialog_title": "将\"{{title}}\"发布到工作区？",
+    "publish_folder_dialog_title": "将文件夹\"{{title}}\"发布到工作区？",
+    "publish_folder_note": "此文件夹及其中的全部文档都将对工作区所有成员可见并可编辑。",
+    "make_private": "移至仅自己",
+    "make_private_title": "将\"{{title}}\"转为仅自己可见？",
+    "make_private_description": "转为私密后仅你本人可查看与编辑，其他正在协作的成员将立即断开连接。",
+    "make_private_folder_title": "将文件夹\"{{title}}\"转为仅自己可见？",
+    "make_private_folder_description": "此文件夹及其中的全部文档都将转为仅自己可见，其他正在协作的成员将立即断开连接。",
+    "make_private_confirm": "移至仅自己",
+    "published_toast": "已发布到工作区",
+    "made_private_toast": "已转为仅自己可见"
   }
 }

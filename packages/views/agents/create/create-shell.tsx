@@ -1,9 +1,12 @@
 "use client";
 
 import { Fragment, type ReactNode } from "react";
+import { motion } from "motion/react";
 import { Check, X } from "@multica/ui/icons";
+import { useReducedMotion } from "@multica/core/appearance";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Separator } from "@multica/ui/components/ui/separator";
+import { UI_SPRING_SNAPPY } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { useVisualViewportKeyboard } from "../../chat/components/use-visual-viewport-keyboard";
@@ -99,6 +102,7 @@ export function AgentCreateChip({ children }: { children: ReactNode }) {
 
 function CreateStepper({ active }: { active: AgentCreateStep }) {
   const { t } = useT("agents");
+  const reduceMotion = useReducedMotion();
   const labels = [
     t(($) => $.creation_studio.steps.runtime),
     t(($) => $.creation_studio.steps.configure),
@@ -113,26 +117,50 @@ function CreateStepper({ active }: { active: AgentCreateStep }) {
         const number = index + 1;
         const done = number < active;
         const current = number === active;
+        const connectorFilled = number <= active;
         return (
           <Fragment key={label}>
             {index > 0 ? (
-              <li aria-hidden="true" className="hidden h-px w-8 bg-border md:block" />
+              <li
+                aria-hidden="true"
+                className="relative hidden h-px w-8 overflow-hidden bg-border md:block"
+              >
+                <span
+                  data-slot="create-stepper-connector-fill"
+                  className={cn(
+                    "block h-full w-full origin-left bg-success/50 transition-[scale] duration-200 ease-ui-out motion-reduce:transition-none",
+                    connectorFilled ? "scale-x-100" : "scale-x-0",
+                  )}
+                />
+              </li>
             ) : null}
             <li
               aria-current={current ? "step" : undefined}
               className={cn(
-                "flex min-w-0 items-center gap-1.5",
+                "flex min-w-0 items-center gap-1.5 transition-colors duration-150 ease-ui-out motion-reduce:transition-none",
                 current ? "font-medium text-foreground" : "hidden md:flex",
               )}
             >
               <span
                 className={cn(
-                  "flex size-[18px] shrink-0 items-center justify-center rounded-full border text-micro tabular-nums",
+                  "flex size-[18px] shrink-0 items-center justify-center rounded-full border text-micro tabular-nums transition-colors duration-150 ease-ui-out motion-reduce:transition-none",
                   current && "border-primary bg-primary text-primary-foreground",
                   done && "border-success/30 bg-success/10 text-success",
                 )}
               >
-                {done ? <Check className="size-3" aria-hidden="true" /> : number}
+                {done ? (
+                  <motion.span
+                    key="done"
+                    initial={reduceMotion ? false : { scale: 0.5, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={reduceMotion ? { duration: 0 } : UI_SPRING_SNAPPY}
+                    className="inline-flex items-center justify-center"
+                  >
+                    <Check className="size-3" aria-hidden="true" />
+                  </motion.span>
+                ) : (
+                  number
+                )}
               </span>
               <span className="truncate">{label}</span>
             </li>

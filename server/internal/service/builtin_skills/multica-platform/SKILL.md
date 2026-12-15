@@ -81,7 +81,7 @@ busy issue costs more than the answer is worth and still buries the reply
 bodies where triggers and instructions actually live. One exception, and it is
 narrower than it looks: when the per-turn message hands you a `--since` delta
 read, that read is the bounded scan — the server already computed which
-comments are new, so running it returns exactly those and nothing else.
+comments are new, so it returns only comments after that anchor (up to 2,000).
 
 ## When behavior looks wrong
 

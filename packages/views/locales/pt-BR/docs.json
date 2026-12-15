@@ -25,7 +25,13 @@
     "destination": "Destino",
     "root": "Documentos (nível superior)",
     "current": "Atual",
-    "confirm": "Mover"
+    "confirm": "Mover",
+    "workspace_root": "Espaço de trabalho (nível superior)",
+    "private_root": "Somente eu (nível superior)",
+    "confirm_publish": "Mover e publicar",
+    "confirm_private": "Mover para Somente eu",
+    "hint_publish": "Ficará visível e editável para todos os membros do espaço.",
+    "hint_private": "Ficará visível somente para você e desconectará outros editores ao vivo."
   },
   "delete": {
     "title": "Excluir este documento?",
@@ -48,7 +54,11 @@
     "show_count": "Mostrar quantidade",
     "collapse_all": "Recolher tudo",
     "expand_all": "Expandir tudo",
-    "folder_name_placeholder": "Nome da pasta..."
+    "folder_name_placeholder": "Nome da pasta...",
+    "section_workspace": "Espaço de trabalho",
+    "section_private": "Somente eu",
+    "private_empty": "Documentos privados que só você pode ver",
+    "new_in_section": "Novo em {{section}}"
   },
   "editor": {
     "placeholder": "Escreva ou digite / para ver os comandos...",
@@ -157,5 +167,27 @@
       "change": "Runbook · 4 passos adicionados",
       "from_comment": "De um comentário"
     }
+  },
+  "visibility": {
+    "workspace": "Espaço de trabalho",
+    "private": "Somente eu",
+    "private_title": "Visível somente para você",
+    "private_description": "Somente você e os agentes que você executa podem visualizar, comentar e editar este documento.",
+    "publish_to_workspace": "Publicar no espaço",
+    "publish_destination": "Publicar no espaço de trabalho",
+    "publish_confirm_button": "Publicar no espaço",
+    "publish_confirm_into": "Publicar em \"{{folder}}\"",
+    "publish_note": "Todos no espaço de trabalho poderão visualizar e editar. O link e o histórico de versões permanecem os mesmos.",
+    "publish_dialog_title": "Publicar \"{{title}}\" no espaço?",
+    "publish_folder_dialog_title": "Publicar a pasta \"{{title}}\" no espaço?",
+    "publish_folder_note": "Esta pasta e todos os documentos dentro dela ficarão visíveis e editáveis para todos os membros do espaço.",
+    "make_private": "Mover para Somente eu",
+    "make_private_title": "Tornar \"{{title}}\" privado?",
+    "make_private_description": "Somente você poderá visualizar e editar este documento. Outros editores ativos serão desconectados imediatamente.",
+    "make_private_folder_title": "Tornar a pasta \"{{title}}\" privada?",
+    "make_private_folder_description": "Esta pasta e todos os documentos dentro dela ficarão visíveis somente para você. Outros editores ativos serão desconectados imediatamente.",
+    "make_private_confirm": "Mover para Somente eu",
+    "published_toast": "Publicado no espaço de trabalho",
+    "made_private_toast": "Movido para Somente eu"
   }
 }
