@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -7112,4 +7113,98 @@ func TestCodexResumeOverflowError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCodexSleepDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sleep := &codexSleep{deadlines: make(map[string]time.Duration)}
+		c := &codexClient{sleep: sleep}
+		const normal = 2 * time.Hour
+		c.handleItemNotification("item/started", map[string]any{"item": map[string]any{"type": "sleep", "id": "zero", "durationMs": float64(0)}})
+		if _, _, active := sleep.snapshot(); active {
+			t.Fatal("zero-duration sleep should be ignored")
+		}
+		item := map[string]any{"item": map[string]any{"type": "sleep", "id": "s", "durationMs": 1e100}}
+		c.handleItemNotification("item/started", item)
+		time.Sleep(11 * time.Hour)
+		c.handleItemNotification("item/started", item)
+		if got := sleep.semanticBudget(normal); got != time.Hour+time.Minute {
+			t.Fatalf("remaining budget %v", got)
+		}
+		timer := time.NewTimer(sleep.semanticBudget(normal))
+		<-timer.C
+		time.Sleep(time.Minute)
+		if got := sleep.semanticBudget(normal); got != 0 {
+			t.Fatalf("budget past expiry %v", got)
+		}
+		c.handleItemNotification("item/completed", item)
+		if got := sleep.semanticBudget(normal); got != normal {
+			t.Fatalf("budget after completion %v", got)
+		}
+	})
+}
+
+func TestCodexExecuteSleep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	const script = `
+read line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read line
+read line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr"}}}'
+read line
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr","turn":{"id":"turn"}}}'
+echo '{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"thr","turnId":"turn","item":{"type":"sleep","id":"s","durationMs":%d}}}'
+%s
+echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr","turnId":"turn","item":{"type":"sleep","id":"s","durationMs":%d}}}'
+%s
+`
+	const done = `echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr","turn":{"id":"turn","status":"completed"}}}'`
+	opts := ExecOptions{Timeout: 4 * time.Second, SemanticInactivityTimeout: 200 * time.Millisecond}
+	t.Run("long sleep", func(t *testing.T) {
+		path := writeFakeCodexAppServer(t, fmt.Sprintf(script, 500, "sleep 0.5", 500, done))
+		result, msgs := executeFakeCodexCollectingMessages(t, path, opts, 5*time.Second)
+		if result.Status != "completed" {
+			t.Fatalf("unexpected result %+v", result)
+		}
+		for _, msg := range msgs {
+			if msg.Type == MessageToolUse || msg.Type == MessageToolResult {
+				t.Fatalf("sleep leaked into transcript: %+v", msg)
+			}
+		}
+	})
+	t.Run("steer wakes early", func(t *testing.T) {
+		path := writeFakeCodexAppServer(t, fmt.Sprintf(script, 43200000, `read line
+case "$line" in *turn/steer*) echo '{"jsonrpc":"2.0","id":4,"result":{}}';; *) exit 1;; esac`, 43200000, "read line"))
+		backend, err := New("codex", Config{ExecutablePath: path, Logger: slog.Default()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		session, err := backend.Execute(ctx, "prompt", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for {
+			if _, _, active := session.SleepActivity(); active {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("sleep did not start")
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		if err := session.Supplement(ctx, "wake up"); err != nil {
+			t.Fatal(err)
+		}
+		result := <-session.Result
+		if result.Status != "timeout" || !strings.Contains(result.Error, CodexSemanticInactivityMarker) {
+			t.Fatalf("unexpected result %+v", result)
+		}
+	})
 }

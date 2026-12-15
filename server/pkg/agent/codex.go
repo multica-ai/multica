@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/multica-ai/multica/server/pkg/awakeclock"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
@@ -1079,7 +1081,15 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		}
 	}()
 
-	return &Session{Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
+	sleepActivity := func() (time.Duration, time.Duration, bool) {
+		sessionMu.RLock()
+		defer sessionMu.RUnlock()
+		if currentSession == nil {
+			return math.MinInt64, 0, false
+		}
+		return currentSession.SleepActivity()
+	}
+	return &Session{SleepActivity: sleepActivity, Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
 }
 
 func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts ExecOptions, attempt int) (*Session, error) {
@@ -1196,6 +1206,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
+	sleep := &codexSleep{changed: math.MinInt64, deadlines: make(map[string]time.Duration)}
 	semanticActivityCh := make(chan codexWatchdogEvent, 256)
 	guardianRateLimitTrip := make(chan struct{}, 1)
 	var guardianRateLimitTripped atomic.Bool
@@ -1228,6 +1239,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	}
 
 	c.attachTurnHooks(codexTurnHooks{
+		sleep:                    sleep,
 		cfg:                      b.cfg,
 		acceptNotification:       turnNotificationGate.accept,
 		guardianRateLimitCircuit: &codexGuardianRateLimitCircuit{},
@@ -1597,7 +1609,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				activity := event.activity
 				lastSemanticActivity = time.Now()
 				lastSemanticActivityDescription = activity
-				resetTimer(semanticTimer, semanticInactivityTimeout)
+				resetTimer(semanticTimer, sleep.semanticBudget(semanticInactivityTimeout))
 				if activity == "status:running" {
 					firstItemWait.start(time.Now(), c.activeTurnID())
 				} else if isCodexFirstTurnProgressActivity(activity) {
@@ -1825,7 +1837,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	supplementReady := func() bool {
 		return c.getThreadID() != "" && c.activeTurnID() != ""
 	}
-	return &Session{Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
+	return &Session{SleepActivity: sleep.snapshot, Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
 }
 
 func supplementCodexTurn(ctx context.Context, c *codexClient, instruction string) error {
@@ -2239,6 +2251,56 @@ func detectCodexVersionForDiagnostics(ctx context.Context, runtimeCmd Command, e
 	return version
 }
 
+// codexSleep belongs to one Execute, even when the process is reused.
+// The reader publishes transitions before signaling semantic activity.
+type codexSleep struct {
+	mu        sync.Mutex
+	changed   time.Duration
+	deadlines map[string]time.Duration
+}
+
+func (s *codexSleep) observe(method, id string, ms float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, exists := s.deadlines[id]
+	switch method {
+	case "item/started":
+		if exists || ms <= 0 {
+			return
+		}
+		// Clamp in JSON's numeric domain before converting to nanoseconds.
+		ms = min(ms, float64((12 * time.Hour).Milliseconds()))
+		s.changed = awakeclock.Now()
+		s.deadlines[id] = s.changed + time.Duration(ms)*time.Millisecond
+	case "item/completed":
+		if exists {
+			delete(s.deadlines, id)
+			s.changed = awakeclock.Now()
+		}
+	}
+}
+
+func (s *codexSleep) snapshot() (changed, deadline time.Duration, active bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, end := range s.deadlines {
+		if !active || end > deadline {
+			deadline, active = end, true
+		}
+	}
+	return s.changed, deadline, active
+}
+
+func (s *codexSleep) semanticBudget(normal time.Duration) time.Duration {
+	changed, deadline, active := s.snapshot()
+	if !active {
+		return normal
+	}
+	// Anchor both budgets to sleep events so unrelated notifications
+	// cannot renew a missing completion indefinitely.
+	return max(0, max(changed+normal, deadline+min(normal, time.Minute))-awakeclock.Now())
+}
+
 // codexWatchdogEvent is one observation for the turn watchdogs. Exactly one
 // field is set: activity describes semantic activity, reconnect carries the
 // reason of a retrying error notification.
@@ -2408,6 +2470,7 @@ type codexClient struct {
 	// onAgentMessageChunk may deliver that text incrementally, so
 	// Result.Output fallbacks must use this callback rather than the last chunk.
 	onAgentMessage     func(text, phase string)
+	sleep              *codexSleep
 	onSemanticActivity func(description string)
 	// onReconnect receives the reason of each retrying error notification.
 	// A reconnect proves the app-server is alive, not that the model made
@@ -3804,6 +3867,10 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		// schema is flat: {threadId, turnId, itemId, delta}.
 		itemType = "agentMessage"
 		itemID, _ = params["itemId"].(string)
+	}
+	if itemType == "sleep" && c.sleep != nil {
+		ms, _ := item["durationMs"].(float64)
+		c.sleep.observe(method, itemID, ms)
 	}
 	if isCodexItemProgressActivity(method, itemType) && c.onSemanticActivity != nil {
 		c.onSemanticActivity(describeCodexItemProgressActivity(method, itemType, itemID))
