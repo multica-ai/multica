@@ -241,6 +241,10 @@ func TestPrivateProjectStaleDecisionsAreRecordedByOrigin(t *testing.T) {
 // result is returned either way: the committed create for observe, the
 // refusal for enforce.
 func TestPrivateProjectAttemptRecordCannotHoldTheResponse(t *testing.T) {
+	// The record is expected to time out on the held row; shorten the wait.
+	prior := testHandler.featureAttemptRecordTimeout
+	testHandler.featureAttemptRecordTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { testHandler.featureAttemptRecordTimeout = prior })
 	for _, tc := range []struct {
 		action entitlement.Action
 		want   int

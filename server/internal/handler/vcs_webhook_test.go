@@ -93,6 +93,24 @@ func newVCSIssue(t *testing.T, title string) IssueResponse {
 	return created
 }
 
+// withVCSWebhookLookupBudget shortens the provider lookup budget for a test
+// whose provider stalls, so the lookup times out without the full wait.
+func withVCSWebhookLookupBudget(t *testing.T, budget time.Duration) {
+	t.Helper()
+	previous := vcsWebhookLookupBudget
+	vcsWebhookLookupBudget = budget
+	t.Cleanup(func() { vcsWebhookLookupBudget = previous })
+}
+
+// gitlabWithoutStats stands in for a GitLab instance that has no diff stats
+// for the merge request, so the stats lookup stays off the network.
+func gitlabWithoutStats(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
 func vcsWebhookReq(connID string, headers map[string]string, raw []byte) *http.Request {
 	req := httptest.NewRequest("POST", "/api/webhooks/vcs/"+connID, bytes.NewReader(raw))
 	for k, v := range headers {
@@ -540,6 +558,9 @@ func TestVCSWebhook_SystemHookAuthorizationFailure(t *testing.T) {
 				w.WriteHeader(tc.status)
 			}))
 			defer gitlab.Close()
+			if tc.status == 0 {
+				withVCSWebhookLookupBudget(t, 200*time.Millisecond)
+			}
 			connID := seedVCSConnection(t, ctx, box, "gitlab", gitlab.URL)
 			issueID := dbfx.Issue(t, "Denied system hook", testutil.Cols{"status": "in_progress"})
 			t.Cleanup(func() { cleanupVCS(ctx, "") })
@@ -561,8 +582,8 @@ func TestVCSWebhook_SystemHookAuthorizationFailure(t *testing.T) {
 			testutil.Call(t, h.HandleVCSWebhook, vcsWebhookReq(connID, map[string]string{
 				"X-Gitlab-Event": "System Hook", "X-Gitlab-Token": vcsTestSecret,
 			}, raw)).Want(tc.want)
-			if tc.status == 0 && time.Since(started) > 7*time.Second {
-				t.Fatalf("authorization lookup exceeded its five-second budget: %s", time.Since(started))
+			if tc.status == 0 && time.Since(started) > vcsWebhookLookupBudget+2*time.Second {
+				t.Fatalf("authorization lookup exceeded its %s budget: %s", vcsWebhookLookupBudget, time.Since(started))
 			}
 			if !tc.badToken && lookups.Load() != 1 {
 				t.Fatalf("project lookups = %d, want 1", lookups.Load())
@@ -695,7 +716,7 @@ func TestVCSWebhook_SystemHookOnlyMirrorsConfiguredRepos(t *testing.T) {
 func TestVCSWebhook_GitlabMergeRequest(t *testing.T) {
 	ctx := context.Background()
 	box := withVCSBox(t)
-	connID := seedVCSConnection(t, ctx, box, "gitlab", "https://gitlab.test")
+	connID := seedVCSConnection(t, ctx, box, "gitlab", gitlabWithoutStats(t))
 	issue := newVCSIssue(t, "GitLab MR test")
 	t.Cleanup(func() { cleanupVCS(ctx, issue.ID) })
 
@@ -738,7 +759,7 @@ func TestVCSWebhook_GitlabMergeRequest(t *testing.T) {
 func TestVCSWebhook_GitlabPipelineWithSystemHook(t *testing.T) {
 	ctx := context.Background()
 	box := withVCSBox(t)
-	connID := seedVCSConnection(t, ctx, box, "gitlab", "https://gitlab.test")
+	connID := seedVCSConnection(t, ctx, box, "gitlab", gitlabWithoutStats(t))
 	issueID := dbfx.Issue(t, "GitLab pipeline coexistence")
 	t.Cleanup(func() { cleanupVCS(ctx, "") })
 	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
