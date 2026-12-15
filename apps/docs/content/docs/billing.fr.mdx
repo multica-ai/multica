@@ -21,7 +21,7 @@ La facturation se trouve dans **Paramètres → Facturation**. Les membres peuve
 
 Pro et Business sont facturés par siège, et un siège correspond à une personne :
 
-- Chaque membre ayant le rôle `owner`, `admin` ou `member` occupe un siège, de même que chaque invitation en attente pour l'un de ces rôles, jusqu'à ce qu'elle soit acceptée ou expire.
+- Chaque membre ayant le rôle `owner`, `admin` ou `member` occupe un siège, de même que chaque invitation `admin` ou `member` en attente, jusqu'à ce qu'elle soit acceptée ou expire.
 - Les agents, runtimes, squads et skills n'occupent jamais de siège.
 - Sur Business, les [invités](/members-roles#invités) n'occupent pas de siège.
 
@@ -55,11 +55,11 @@ Les remboursements suivent la politique indiquée dans la [FAQ des tarifs](https
 
 ## Limites d'utilisation [#usage-limits]
 
-Les limites ne bloquent que les nouveaux ajouts. Rien de ce que vous avez déjà n'est supprimé ni masqué lorsque vous en atteignez une.
+Les limites ne bloquent que les nouveaux ajouts. Rien de ce que vous avez déjà n'est supprimé ni masqué lorsque vous en atteignez une. Si une limite commence à s'appliquer en cours de mois, l'utilisation déjà enregistrée ce mois-là continue de compter.
 
 ### Membres [#members]
 
-- **Free** : une invitation ou un lien de partage ne peut plus être utilisé une fois que les membres et les invitations en attente atteignent la limite de Free. Une invitation en attente ne peut pas non plus être acceptée tant que l'espace de travail est déjà complet ; elle reste en attente jusqu'à ce qu'une place se libère ou qu'elle expire.
+- **Free** : une fois que les membres et les invitations en attente atteignent la limite de Free, plus aucune invitation ne peut être envoyée et les liens de partage ne permettent plus de rejoindre l'espace de travail. Une invitation en attente peut encore être acceptée, sauf si l'espace de travail compte déjà autant de membres que la limite de Free le permet ; elle reste alors en attente jusqu'à ce qu'une place se libère ou qu'elle expire.
 - **Pro et Business** : les membres sont limités aux sièges que vous avez achetés. Une invitation en attente occupe déjà son siège et peut donc toujours être acceptée. Quand tous les sièges sont pris, les nouvelles invitations sont bloquées, et Multica propose à `owner` et `admin` d'acheter un siège et d'envoyer l'invitation en une seule étape.
 
 Les membres existants restent toujours.
@@ -74,14 +74,14 @@ Les membres existants restent toujours.
 
 ### Appels d'apps [#app-calls]
 
-- Les appels que les agents font dans les apps connectées sont comptés par espace de travail et réinitialisés chaque mois. Sur Pro et Business, l'allocation augmente avec le nombre de sièges.
+- Les appels que les agents font dans les apps connectées sont comptés par espace de travail et réinitialisés au début de chaque mois civil UTC. Sur Pro et Business, l'allocation augmente avec le nombre de sièges.
 - Un appel compte dès que l'agent l'effectue, même si l'app le fait ensuite échouer.
-- Au-delà de la limite, les appels d'apps de l'agent sont refusés jusqu'au mois suivant. La première fois qu'un appel est refusé à cause de cette limite, `owner` et `admin` reçoivent une notification dans leur boîte de réception.
+- Au-delà de la limite, les appels d'apps de l'agent sont refusés. Si un premier abonnement, un passage à un forfait supérieur ou l'ajout de sièges laisse des appels disponibles, ils fonctionnent de nouveau immédiatement ; sinon, ils reprennent lorsque le compteur est réinitialisé le mois suivant. La première fois qu'un appel est refusé à cause de cette limite, `owner` et `admin` reçoivent une notification dans leur boîte de réception.
 
 ### Stockage de fichiers [#file-storage]
 
 - Les pièces jointes comptent dans une limite de stockage qui n'est pas réinitialisée. Sur Pro et Business, elle augmente avec le nombre de sièges.
-- Au-delà de la limite, l'envoi de nouveaux fichiers est bloqué. Les pièces jointes existantes restent consultables, téléchargeables et supprimables.
+- Au-delà de la limite, l'envoi de nouveaux fichiers est bloqué. Les pièces jointes existantes restent consultables et téléchargeables.
 - Il n'est pas possible d'acheter du stockage supplémentaire ; ajoutez des sièges ou passez à un forfait supérieur.
 
 ### Historique des statistiques [#analytics-history]
@@ -90,7 +90,7 @@ Les périodes proposées sur la page [Statistiques](/analytics) dépendent du fo
 
 ### Invités [#guests]
 
-Les invités sont une fonctionnalité Business, avec jusqu'à 50 invités par espace de travail. Ajouter des sièges ne relève pas cette limite.
+Les invités sont une fonctionnalité Business, avec jusqu'à 50 invités par espace de travail. Les invitations d'invités en attente comptent aussi dans ces 50. Ajouter des sièges ne relève pas cette limite.
 
 ## Fonctionnalités Business [#business-features]
 
