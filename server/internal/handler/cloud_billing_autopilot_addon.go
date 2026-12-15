@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/multica-ai/multica/server/internal/cloudruntime"
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/util"
 )
@@ -30,6 +30,7 @@ type cloudSubscriptionAutopilotAddonCheckoutRequest struct {
 	ExpectedUnitAmount int64  `json:"expected_unit_amount"`
 	Currency           string `json:"currency"`
 	IdempotencyKey     string `json:"idempotency_key,omitempty"`
+	TriggerSource      string `json:"trigger_source,omitempty"`
 }
 
 // cloudSubscriptionAutopilotAddonSessionStatus is the one field Multica reads
@@ -47,7 +48,7 @@ func (h *Handler) CreateCloudWorkspaceAutopilotAddonCheckout(w http.ResponseWrit
 	if !ok {
 		return
 	}
-	body, ok := readCloudRuntimeJSONBody(w, r)
+	body, ok := readCloudJSONBody(w, r)
 	if !ok {
 		return
 	}
@@ -70,14 +71,26 @@ func (h *Handler) CreateCloudWorkspaceAutopilotAddonCheckout(w http.ResponseWrit
 	}
 	in.Currency = strings.ToLower(in.Currency)
 	in.IdempotencyKey = key
-	upstreamBody, err := json.Marshal(in)
+	upstreamBody, err := json.Marshal(struct {
+		Packs              int    `json:"packs"`
+		ExpectedUnitAmount int64  `json:"expected_unit_amount"`
+		Currency           string `json:"currency"`
+		IdempotencyKey     string `json:"idempotency_key,omitempty"`
+	}{
+		Packs:              in.Packs,
+		ExpectedUnitAmount: in.ExpectedUnitAmount,
+		Currency:           in.Currency,
+		IdempotencyKey:     in.IdempotencyKey,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to build autopilot add-on purchase")
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost,
+	if resp := h.proxyCloudSubscription(w, r, http.MethodPost,
 		"/api/v1/subscriptions/"+workspaceID+"/autopilot-addon/checkout-sessions", userID, upstreamBody,
-		http.Header{idempotencyKeyHeader: []string{key}})
+		http.Header{idempotencyKeyHeader: []string{key}}); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordAutopilotAddonCheckoutStarted(r.Context(), r, workspaceID, userID, in)
+	}
 }
 
 // GetCloudWorkspaceAutopilotAddonCheckout forwards a Checkout Session status
@@ -104,21 +117,21 @@ func (h *Handler) proxyCloudAutopilotAddonPurchase(
 	body []byte,
 	headers http.Header,
 ) {
-	if h.CloudRuntime == nil || !h.CloudRuntime.Enabled() {
-		writeFeatureDisabled(w, "cloud_runtime_not_configured", "cloud runtime is not configured")
+	if h.CloudClient == nil || !h.CloudClient.Enabled() {
+		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
 		return
 	}
-	resp, err := h.CloudRuntime.Do(r.Context(), cloudruntime.Request{
+	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
 		Method:    method,
 		Path:      path,
 		Body:      body,
 		UserID:    userID,
-		RequestID: cloudRuntimeRequestID(r),
+		RequestID: cloudRequestID(r),
 		Op:        "billing",
 		Headers:   headers,
 	})
 	if err != nil {
-		writeCloudRuntimeError(w, r, err)
+		writeCloudError(w, r, err)
 		return
 	}
 	if resp.StatusCode == http.StatusOK {
@@ -127,7 +140,7 @@ func (h *Handler) proxyCloudAutopilotAddonPurchase(
 			h.recordAutopilotAddonPaid(r, workspaceID)
 		}
 	}
-	writeCloudRuntimeResponse(w, resp)
+	writeCloudUserResponse(w, r, resp)
 }
 
 // recordAutopilotAddonPaid refreshes this instance's cached policy so the

@@ -1,0 +1,116 @@
+---
+title: Multica MCP
+description: Connectez vos outils de codage IA et clients MCP externes à votre espace de travail Multica avec OAuth 2.1, des outils dédiés, des ressources en lecture seule et un journal d'audit.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Multica expose un **serveur MCP Streamable HTTP** public permettant aux outils externes — notamment OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline et tout client MCP personnalisé — de lire et d'agir sur les tickets, documents, projets, agents et équipes de votre espace de travail.
+
+## URL du point de terminaison
+
+Ouvrez **Paramètres → Multica MCP** dans votre espace de travail pour copier votre URL dédiée :
+
+```text
+https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+- `/w/<workspace-slug>/mcp` verrouille la connexion sur un seul espace de travail (recommandé).
+- `/mcp` vous permet de choisir l'espace de travail lors de l'autorisation dans le navigateur.
+- Sur une instance auto-hébergée, remplacez `https://api.multica.ai` par votre URL publique (`MULTICA_PUBLIC_URL` ou votre origine web mono-domaine).
+
+## Connexion avec OAuth 2.1 (recommandé)
+
+Multica implémente le standard MCP **OAuth 2.1** — RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration (prenant en charge HTTPS, la boucle locale `http://127.0.0.1` / `localhost` et les schémas natifs RFC 8252), PKCE `S256` et rotation des jetons de rafraîchissement avec détection de réutilisation. Lors de la première connexion, votre client ouvre Multica dans le navigateur pour approuver l'accès sans clé statique à copier.
+
+### JSON MCP générique (OpenCode, Windsurf, Cline, Cursor, clients personnalisés)
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp"
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport http multica https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+Exécutez `/mcp` dans Claude Code pour ouvrir la page d'autorisation dans votre navigateur.
+
+### Codex
+
+Ajoutez dans `~/.codex/config.toml` :
+
+```toml
+[mcp_servers.multica]
+url = "https://api.multica.ai/w/<workspace-slug>/mcp"
+```
+
+### Cursor et Claude.ai
+
+- **Cursor** : cliquez sur **Ajouter à Cursor** dans **Paramètres → Multica MCP** ou collez le JSON générique dans `mcp.json`.
+- **Claude.ai** : ouvrez **Settings → Connectors → Add custom connector** et collez l'URL du point de terminaison.
+
+### CLI locale (stdio)
+
+Si vous êtes déjà connecté avec `multica login`, tout client MCP stdio peut se connecter sans configurer OAuth ni clé statique :
+
+```bash
+multica mcp --workspace <workspace-slug>
+```
+
+## Solution de secours par jeton statique (scripts ou sans navigateur)
+
+Pour les pipelines CI, scripts ou clients sans OAuth navigateur, développez la section de jeton statique dans **Paramètres → Multica MCP**. Multica génère un jeton `mul_` limité à cet espace de travail avec la portée `mcp:read` (lecture seule) ou `mcp:read` + `mcp:write` (lecture et écriture). Ce jeton ne peut ni appeler l'API REST générale ni accéder à un autre espace de travail.
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp",
+      "headers": {
+        "Authorization": "Bearer mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+<Callout type="warning">
+Un jeton MCP statique n'est affiché qu'une seule fois. Ne le validez jamais dans un dépôt et ne l'exposez pas dans des journaux. Révoquez immédiatement tout jeton compromis depuis **Paramètres → Multica MCP**.
+</Callout>
+
+## Outils et ressources MCP en lecture seule
+
+### 13 outils sélectionnés
+
+Outils de lecture (`mcp:read`) : `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+
+Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+
+Chaque appel applique vos droits de membre, les ACL des projets/documents privés et les garde-fous des identifiants machine. Les autorisations en lecture seule masquent les outils d'écriture et les refusent côté serveur.
+
+### Ressources MCP en lecture seule
+
+Les clients prenant en charge les mentions `@` ou le parcours de ressources peuvent lire directement en Markdown via `resources/templates/list`, `resources/list` (20 éléments actifs récents) et `resources/read` :
+
+- `multica://w/{slug}/issues/{identifier}` — métadonnées du ticket, description, commentaires épinglés et résumés des discussions récentes
+- `multica://w/{slug}/docs/{id}` — métadonnées et contenu Markdown complet du document
+- `multica://w/{slug}/projects/{id}` — aperçu du projet, documents liés et tickets actifs
+
+## Clients connectés et journaux
+
+- **Clients connectés** : **Paramètres → Multica MCP → Connexions** regroupe les autorisations OAuth 2.1 et les jetons statiques MCP. Cliquer sur **Déconnecter** révoque immédiatement l'autorisation et tous les jetons associés.
+- **Journaux** : **Paramètres → Multica MCP → Journaux** conserve les 30 derniers jours d'appels d'outils et lectures de ressources MCP externes. Chaque membre consulte ses propres appels et peut filtrer par **Tous**, **Écritures** ou **Échecs** (incluant les appels refusés et en erreur) ainsi que par client ; les **Owners** et **Admins** peuvent en plus basculer entre **Mes appels** et **Espace de travail**. Cliquez sur une ligne pour voir les métadonnées diagnostiques et de courts résumés (titres ou extraits de commentaires) ; les charges utiles complètes des requêtes, réponses et identifiants ne sont jamais stockés. Les commentaires publiés via `add_comment` affichent aussi un badge `via MCP` (ou `via MCP · <client>`) dans la chronologie, avec un lien direct vers l'entrée du journal pour l'auteur non invité.
+
+## Étapes suivantes
+
+- [Authentification et jetons](/auth-tokens) — fonctionnement des sessions, PAT et jetons machine.
+- [Utiliser la CLI](/cli) — connexion locale et utilisation de `multica mcp`.
+- [Modèle de sécurité](/security-model) — isolation des espaces de travail et contrôle d'accès.

@@ -1,0 +1,72 @@
+---
+title: Conceitos principais
+description: Todos os objetos principais do Multica e como eles se relacionam, em uma única página.
+---
+
+import { ConceptMapDemo } from "@/components/demos/concept-map-demo";
+
+<ConceptMapDemo />
+
+## Objetos básicos
+
+### Espaço de trabalho
+
+O escopo autônomo onde uma equipe trabalha em conjunto; todo o trabalho e toda a configuração acontecem dentro dele. Humanos e agentes colaboram no mesmo espaço de trabalho. Consulte [Espaços de trabalho](/workspaces).
+
+### Tarefa
+
+Uma unidade de trabalho a ser realizada, além da descrição, discussão, status e histórico acumulados ao redor dela. As tarefas são a unidade básica do trabalho diário no Multica; o responsável pode ser um membro, um agente ou um squad. Consulte [Tarefas](/issues).
+
+### Projeto
+
+Organiza tarefas relacionadas sob um mesmo objetivo, acompanha o progresso geral e pode vincular recursos como repositórios e diretórios para uso durante a execução. Consulte [Projetos](/projects).
+
+## Agentes e execução
+
+### Agente
+
+Um colaborador de IA no espaço de trabalho — uma configuração reutilizável composta por nome, instruções, modelo, skills, Acesso e runtime. Um agente não é um processo de execução contínua; ele só executa quando é acionado. Consulte [Agentes](/agents).
+
+### Skill
+
+Um pacote de capacidade reutilizável. As instruções definem quem um agente é; uma skill descreve como um tipo de trabalho é feito e pode ser anexada a vários agentes. Consulte [Skills](/skills).
+
+### Runtime
+
+Onde a execução realmente acontece: um computador conectado ao Multica e as ferramentas de código com IA instaladas nele. O agente é a identidade; o runtime é o computador que o executa. Consulte [Daemon e runtimes](/daemon-runtimes).
+
+### Execução
+
+Um registro concreto de execução de um agente. Cada acionamento produz uma execução, que um runtime conclui antes de gravar os resultados de volta. Uma mesma tarefa pode gerar várias execuções ao longo do tempo; uma execução finalizada não significa que a tarefa foi concluída. Consulte [Execuções](/tasks).
+
+## Colaboração e automação
+
+### Squad
+
+Um grupo de agentes e membros liderado por um agente líder. Atribua uma tarefa a um squad e o líder coordena o trabalho. Consulte [Squads](/squads).
+
+### Chat
+
+Uma forma de conversar sem vínculo com uma tarefa — ideal para perguntas e experimentos rápidos. Cada mensagem aciona uma execução. Consulte [Chat com agentes](/chat).
+
+### Caixa de entrada
+
+A central de notificações de um membro: atividades em tarefas acompanhadas, menções e atribuições chegam todas aqui. Os agentes recebem execuções diretamente; ler notificações ativas ou arquivadas do proprietário do runtime exige uma execução acionada por esse proprietário. Consulte [Caixa de entrada e assinaturas](/inbox).
+
+### Automação
+
+Aciona execuções de agentes automaticamente por agendamento ou por eventos externos; você também pode executar manualmente. Consulte [Automações](/autopilots).
+
+## Como os objetos se relacionam
+
+- O **espaço de trabalho** é o contêiner de tudo; humanos e **agentes** colaboram dentro dele.
+- Uma **tarefa** registra um item de trabalho; tarefas relacionadas são organizadas em **projetos**.
+- Atribuir, mencionar com `@`, usar o **chat** ou uma **Automação** aciona um agente, gerando uma **execução**.
+- A execução é concluída em um **runtime**, e os resultados são gravados de volta no local em que ela foi acionada.
+- As **skills** são anexadas aos agentes para reaproveitar o que funciona entre vários deles; os **squads** permitem que vários agentes trabalhem juntos.
+- Todas as notificações para humanos ao longo do caminho vão para a **caixa de entrada**.
+
+## Próximos passos
+
+- [Coloque agentes para trabalhar](/triggering-agents) — escolha uma forma de iniciar um agente de acordo com a sua necessidade.
+- [Como o Multica funciona](/how-multica-works) — o caminho completo de uma execução.

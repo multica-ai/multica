@@ -10,9 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
@@ -128,7 +126,9 @@ func TestNextDeferredTaskFireAtForRuntimes_OmitsIneligibleOverdueTasks(t *testin
 		{name: "eligible", wantHint: true},
 		{name: "occupied", occupied: true},
 		{name: "runtime offline", runtimeCols: testutil.Cols{"status": "offline"}},
-		{name: "runtime stale", runtimeCols: testutil.Cols{
+		// Status is the only liveness input (MUL-10946): an online runtime
+		// with an old last_seen_at is still eligible.
+		{name: "runtime online with old last_seen_at", wantHint: true, runtimeCols: testutil.Cols{
 			"last_seen_at": testutil.Raw("now() - interval '10 minutes'"),
 			"updated_at":   testutil.Raw("now() - interval '10 minutes'"),
 		}},
@@ -153,10 +153,7 @@ func TestNextDeferredTaskFireAtForRuntimes_OmitsIneligibleOverdueTasks(t *testin
 				})
 			}
 
-			next, err := testHandler.Queries.NextDeferredTaskFireAtForRuntimes(t.Context(), db.NextDeferredTaskFireAtForRuntimesParams{
-				RuntimeIds:       []pgtype.UUID{parseUUID(runtimeID)},
-				RuntimeStaleSecs: service.RuntimeClaimFreshnessSeconds,
-			})
+			next, err := testHandler.Queries.NextDeferredTaskFireAtForRuntimes(t.Context(), []pgtype.UUID{parseUUID(runtimeID)})
 			if err != nil {
 				t.Fatalf("NextDeferredTaskFireAtForRuntimes: %v", err)
 			}

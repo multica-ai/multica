@@ -1,0 +1,93 @@
+---
+title: Ações rápidas
+description: Salve um pedido frequente e use-o diretamente em uma tarefa sem precisar escrevê-lo novamente.
+---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { QuickActionDemo } from "@/components/demos/quick-action-demo";
+
+As Ações rápidas transformam pedidos que você usa com frequência em botões dentro de uma tarefa. Salve uma única vez quem acionar e o que pedir e reutilize em outras tarefas com um clique.
+
+Por exemplo, crie **Revisão de código** para o seu agente revisor com este prompt:
+
+> Revise as alterações vinculadas a esta tarefa. Verifique possíveis erros e testes faltando e publique seus achados aqui.
+
+O agente já tem o contexto da tarefa, então você não precisa copiar a descrição dela no pedido.
+
+## Usar uma ação rápida
+
+No app web ou desktop, há duas formas de usar uma ação:
+
+| Onde | O que acontece |
+|---|---|
+| **Ações rápidas** na barra lateral da tarefa | Clique em uma ação para publicar imediatamente o pedido salvo. Se ela tiver um agente ou squad, solicita que eles trabalhem nesta tarefa. |
+| Digite `/` na caixa de comentários | Escolha uma ação para inserir o pedido como rascunho. Edite para esta tarefa e envie quando estiver pronto. Nada é publicado só por selecioná-la. |
+
+Quando a barra lateral da tarefa estiver fechada, o cabeçalho da tarefa mostra o status, o responsável e um menu **Ações rápidas**, permitindo usar uma ação sem precisar reabrir a barra lateral.
+
+<QuickActionDemo />
+
+Usar uma ação rápida não altera o responsável nem o status da tarefa. Acompanhe a resposta na discussão da tarefa e confira o [log de execução](/tasks) para ver o progresso do agente.
+
+Uma ação com **Sem destino** publica a mensagem salva sem @-mencionar ninguém. Use-a para uma lista de verificação ou uma resposta que você escreve com frequência.
+
+## Criar uma ação rápida
+
+<Steps>
+<Step>
+
+Abra **Configurações → Ações rápidas** e escolha **Nova ação rápida**.
+
+</Step>
+<Step>
+
+Dê um nome curto que descreva o pedido, como **Revisão de código** ou **Resumir progresso**.
+
+</Step>
+<Step>
+
+Escolha **Somente eu** para uso próprio, ou **Equipe** para compartilhar com o espaço de trabalho. Criar e gerenciar ações de Equipe exige permissão de `owner` (Proprietário) ou `admin` (Administrador); membros devem escolher **Somente eu**.
+
+</Step>
+<Step>
+
+Escolha um agente ou squad em **Executa como**, ou escolha **Sem destino** para salvar uma mensagem sem menção.
+
+</Step>
+<Step>
+
+Escreva o **Prompt** exatamente como quer que seja enviado e salve. Ele é enviado tal como escrito; variáveis não são compatíveis.
+
+</Step>
+</Steps>
+
+Ações de Equipe que acionam um agente precisam usar um agente que todos no espaço de trabalho possam executar. No caso de um squad, essa regra vale para o líder dele. Ações pessoais podem usar qualquer agente que você tenha permissão para executar.
+
+"Somente eu" controla quem pode ver e usar a ação salva. Depois que você a usa em uma tarefa, o comentário publicado fica visível para todos que têm acesso àquela tarefa. Durante uma execução de agente, ações pessoais só ficam acessíveis quando você iniciou a execução em um runtime que ainda é seu; execuções iniciadas por outro membro veem apenas ações de Equipe.
+
+## Gerenciar ações salvas
+
+Em **Configurações → Ações rápidas**, você pode editar uma ação, arquivá-la ou restaurar uma ação arquivada. Arquive uma ação que você não precisa agora, mas pode querer usar depois. Excluí-la remove a ação salva; comentários anteriores e registros de execução permanecem intactos.
+
+Quando não houver nenhuma ação pessoal ou de Equipe visível para você, a barra lateral da tarefa não mostra a seção Ações rápidas. A lista da barra lateral não filtra por quem pode executar cada ação; a permissão é verificada quando você clica em uma delas.
+
+Se clicar em uma ação informar que ela não pode ser executada, peça a um administrador para verificar o agente da ação e quem tem permissão para executá-lo. Se o computador do agente estiver offline, o trabalho começa assim que ele voltar a ficar online; consulte [Solução de problemas](/troubleshooting).
+
+## Usar pela CLI
+
+Gerencie e execute ações rápidas salvas com `multica quick-action`:
+
+```bash
+multica quick-action list
+multica quick-action create --name "Code Review" --agent Reviewer --prompt-file ./review.md
+multica quick-action run "Code Review" MUL-123 --dry-run
+multica quick-action run "Code Review" MUL-123
+```
+
+As ações podem ser referenciadas por UUID, prefixo único de UUID ou nome exato (sem diferenciação entre maiúsculas e minúsculas). `--dry-run` pré-visualiza o comentário renderizado sem publicá-lo. Criar, atualizar, arquivar, restaurar e excluir ações rápidas exige um membro humano (`--visibility` usa `private` por padrão; `public` exige `owner` ou `admin` do espaço de trabalho). Consulte [Usando a CLI](/cli) para ver a lista completa de subcomandos e flags.
+
+## Guias relacionados
+
+- [Comentários](/comments) — discuta o trabalho e acompanhe respostas em uma tarefa.
+- [@-mencionar agentes](/mentioning-agents) — escreva um pedido pontual por conta própria.
+- [Fluxos de trabalho](/workflows) — organize quem assume em cada etapa de um projeto.

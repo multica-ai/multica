@@ -131,7 +131,7 @@ export function RuntimePicker({
               onClick={() => handleFilterChange("mine")}
               className={`rounded-xs px-2 py-0.5 text-caption font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${
                 filter === "mine"
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "bg-background text-foreground shadow-surface"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -143,7 +143,7 @@ export function RuntimePicker({
               onClick={() => handleFilterChange("all")}
               className={`rounded-xs px-2 py-0.5 text-caption font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${
                 filter === "all"
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "bg-background text-foreground shadow-surface"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -165,7 +165,7 @@ export function RuntimePicker({
           className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 mt-1.5 text-left text-body transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
         >
           {runtimesLoading ? (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground" />
           ) : selectedRuntime ? (
             <ProviderLogo
               provider={selectedRuntime.provider}

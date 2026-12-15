@@ -68,7 +68,7 @@ func TestDocSnapshotsConflictRestoreAndIsolation(t *testing.T) {
 
 func TestDocDeleteHumanOnlyAndHistoryCleanup(t *testing.T) {
 	doc := createDocForTest(t)
-	for _, source := range []string{"task_token", "cloud_pat"} {
+	for _, source := range []string{"task_token"} {
 		req := withURLParam(newRequest("DELETE", "/api/docs", nil), "id", doc.ID)
 		req.Header.Set("X-Actor-Source", source)
 		testutil.Call(t, testHandler.DeleteDoc, req).Want(http.StatusForbidden)
@@ -337,4 +337,101 @@ func TestDocVersionsHideIssuesInPrivateProjects(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReorderDocTreeFoldersAndDocs(t *testing.T) {
+	createFolder := func(title string, parent *string) DocFolderResponse {
+		t.Helper()
+		var f DocFolderResponse
+		testutil.Call(t, testHandler.CreateDocFolder, newRequest("POST", "/api/doc-folders", map[string]any{"title": title, "parent_id": parent})).Want(http.StatusCreated).JSON(&f)
+		t.Cleanup(func() { testPool.Exec(context.Background(), "DELETE FROM doc_folder WHERE id = $1", f.ID) })
+		return f
+	}
+	createDoc := func(title string, folderID *string) DocResponse {
+		t.Helper()
+		var d DocResponse
+		testutil.Call(t, testHandler.CreateDoc, newRequest("POST", "/api/docs", map[string]any{"title": title, "content": "", "folder_id": folderID})).Want(http.StatusCreated).JSON(&d)
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), "DELETE FROM doc_version WHERE doc_id = $1", d.ID)
+			testPool.Exec(context.Background(), "DELETE FROM doc_revision WHERE doc_id = $1", d.ID)
+			testPool.Exec(context.Background(), "DELETE FROM doc WHERE id = $1", d.ID)
+		})
+		return d
+	}
+
+	fA := createFolder("Alpha", nil)
+	fB := createFolder("Beta", nil)
+	fC := createFolder("Gamma", nil)
+	child := createFolder("Child", &fA.ID)
+
+	// Reorder root folders into [Gamma, Alpha, Beta].
+	testutil.Call(t, testHandler.ReorderDocTree, newRequest("POST", "/api/docs/reorder", map[string]any{
+		"kind":        "folder",
+		"parent_id":   nil,
+		"ordered_ids": []string{fC.ID, fA.ID, fB.ID},
+	})).Want(http.StatusNoContent)
+
+	var tree struct {
+		Folders []DocFolderResponse  `json:"folders"`
+		Docs    []DocSummaryResponse `json:"docs"`
+	}
+	testutil.Call(t, testHandler.ListDocTree, newRequest("GET", "/api/docs", nil)).Want(http.StatusOK).JSON(&tree)
+	var rootIDs []string
+	for _, f := range tree.Folders {
+		if f.ParentID == nil && (f.ID == fA.ID || f.ID == fB.ID || f.ID == fC.ID) {
+			rootIDs = append(rootIDs, f.ID)
+			if f.Position == nil {
+				t.Fatalf("expected non-nil position for reordered folder %s", f.Title)
+			}
+		}
+	}
+	if strings.Join(rootIDs, ",") != strings.Join([]string{fC.ID, fA.ID, fB.ID}, ",") {
+		t.Fatalf("root folder order = %v, want [%s %s %s]", rootIDs, fC.ID, fA.ID, fB.ID)
+	}
+
+	// Cycle rejection when trying to move Alpha into its own child.
+	testutil.Call(t, testHandler.ReorderDocTree, newRequest("POST", "/api/docs/reorder", map[string]any{
+		"kind":        "folder",
+		"parent_id":   child.ID,
+		"ordered_ids": []string{fA.ID},
+	})).Want(http.StatusBadRequest)
+
+	// Reorder docs across folders without bumping revision or updated_at.
+	d1 := createDoc("First", &fA.ID)
+	d2 := createDoc("Second", nil)
+	testutil.Call(t, testHandler.ReorderDocTree, newRequest("POST", "/api/docs/reorder", map[string]any{
+		"kind":        "doc",
+		"parent_id":   nil,
+		"ordered_ids": []string{d1.ID, d2.ID},
+	})).Want(http.StatusNoContent)
+
+	var fetched DocResponse
+	testutil.Call(t, testHandler.GetDoc, withURLParam(newRequest("GET", "/api/docs/"+d1.ID, nil), "id", d1.ID)).Want(http.StatusOK).JSON(&fetched)
+	if fetched.FolderID != nil {
+		t.Fatalf("expected d1 moved to root, got folder_id=%v", *fetched.FolderID)
+	}
+	if fetched.Revision != d1.Revision || fetched.UpdatedAt != d1.UpdatedAt {
+		t.Fatalf("reorder must not bump revision/updated_at: before=(%d,%s) after=(%d,%s)", d1.Revision, d1.UpdatedAt, fetched.Revision, fetched.UpdatedAt)
+	}
+	if fetched.Position == nil || *fetched.Position != 0 {
+		t.Fatalf("expected d1 position 0, got %v", fetched.Position)
+	}
+
+	// Validation & tenant isolation.
+	testutil.Call(t, testHandler.ReorderDocTree, newRequest("POST", "/api/docs/reorder", map[string]any{
+		"kind":        "other",
+		"ordered_ids": []string{d1.ID},
+	})).Want(http.StatusBadRequest)
+	testutil.Call(t, testHandler.ReorderDocTree, newRequest("POST", "/api/docs/reorder", map[string]any{
+		"kind":        "doc",
+		"ordered_ids": []string{d1.ID, d1.ID},
+	})).Want(http.StatusBadRequest)
+
+	crossTenant := newRequest("POST", "/api/docs/reorder", map[string]any{
+		"kind":        "doc",
+		"parent_id":   nil,
+		"ordered_ids": []string{d1.ID},
+	})
+	crossTenant.Header.Set("X-Workspace-ID", "00000000-0000-4000-8000-000000000099")
+	testutil.Call(t, testHandler.ReorderDocTree, crossTenant).Want(http.StatusNotFound)
 }

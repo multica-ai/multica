@@ -189,6 +189,31 @@ const copy = {
       inbox: { code: "INBOX", name: "Boîte", desc: "Centre de notifications des membres pour mentions, assignations et abonnements.", page: "Boîte de réception", href: "/inbox" },
     } as Record<NodeId, NodeCopy>,
   },
+  "pt-BR": {
+    kicker: "ARQUITETURA",
+    title: "Objetos principais e fluxo de execução",
+    cols: ["01 · TRABALHO E GATILHOS", "02 · ORQUESTRAÇÃO", "03 · EXECUÇÃO LOCAL"],
+    edgeLabels: {
+      trigger: "atribuir / @",
+      create: "cria",
+      claim: "assume",
+      writeback: "logs, comentários e PRs de volta",
+      notify: "notifica",
+    },
+    hint: "Clique em qualquer objeto para inspecionar seu papel e os caminhos conectados.",
+    seeDoc: "Ler",
+    nodes: {
+      project: { code: "PROJECT", name: "Projeto", desc: "Agrupa tarefas relacionadas sob um único objetivo e vincula repositórios, diretórios e fluxos de trabalho compartilhados.", page: "Projetos", href: "/projects" },
+      issue: { code: "ISSUE", name: "Tarefa", desc: "Unidade de trabalho que reúne descrição, status, comentários, PRs e histórico de execuções.", page: "Tarefas", href: "/issues" },
+      triggers: { code: "TRIGGER", name: "Chat / Auto", desc: "Gatilhos alternativos fora de uma tarefa: chats 1:1, agendamentos e webhooks externos.", page: "Acionar agentes", href: "/triggering-agents" },
+      skills: { code: "SKILL", name: "Skills", desc: "Pacotes de capacidades reutilizáveis sincronizados aos runtimes para escalar métodos comprovados entre agentes.", page: "Skills", href: "/skills" },
+      squad: { code: "SQUAD", name: "Squad", desc: "Grupo de agentes e humanos coordenado por um líder, atribuível como um único responsável.", page: "Squads", href: "/squads" },
+      agent: { code: "AGENT", name: "Agente", desc: "Configuração reutilizável de colaborador de IA: instruções, modelo, skills, acesso e runtime.", page: "Agentes", href: "/agents" },
+      run: { code: "RUN", name: "Execução", desc: "Uma tentativa concreta de execução de um agente. Uma tarefa pode gerar várias execuções ao longo do tempo.", page: "Execuções", href: "/tasks" },
+      runtime: { code: "DAEMON", name: "Runtime", desc: "Um computador conectado e suas ferramentas locais de código com IA onde a execução realmente roda.", page: "Daemon e runtimes", href: "/daemon-runtimes" },
+      inbox: { code: "INBOX", name: "Entrada", desc: "Caixa de entrada e central de notificações do membro para menções, atribuições e atividades de tarefas acompanhadas.", page: "Caixa de entrada", href: "/inbox" },
+    } as Record<NodeId, NodeCopy>,
+  },
 };
 
 export function ConceptMapDemo() {

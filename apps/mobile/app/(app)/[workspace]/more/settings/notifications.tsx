@@ -4,7 +4,7 @@
  *
  * Copy mirrors packages/views/settings/components/notifications-tab.tsx.
  * Group labels describe the same server-side semantics as web; divergent
- * labels would violate behavioral parity (apps/mobile/CLAUDE.md).
+ * labels would break web/mobile behavioral parity.
  */
 import { ActivityIndicator, ScrollView, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";

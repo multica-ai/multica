@@ -79,6 +79,8 @@ services:
       METRICS_ADDR: ${METRICS_ADDR:-}
       REALTIME_METRICS_TOKEN: ${REALTIME_METRICS_TOKEN:-}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a strong random value — generate one with 'openssl rand -hex 32'}
+      MULTICA_VERIFICATION_CODE_SECRET: ${MULTICA_VERIFICATION_CODE_SECRET:-}
+      MULTICA_DATA_KEY_KMS_KEY_ID: ${MULTICA_DATA_KEY_KMS_KEY_ID:-}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
@@ -121,12 +123,15 @@ services:
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-true}
       ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
       ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:-}
+      ALLOW_PRIVATE_CLI_CALLBACK: ${ALLOW_PRIVATE_CLI_CALLBACK:-}
       DISABLE_WORKSPACE_CREATION: ${DISABLE_WORKSPACE_CREATION:-}
       WORKSPACE_CREATION_ALLOWED_EMAILS: ${WORKSPACE_CREATION_ALLOWED_EMAILS:-}
+      ACCESS_ALLOWED_EMAILS: ${ACCESS_ALLOWED_EMAILS:-}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       # Managed Cloud stays off for self-hosting. All managed Cloud clients use
       # this single URL when it is configured.
       MULTICA_CLOUD_URL: ${MULTICA_CLOUD_URL:-}
+      MULTICA_CLOUD_SERVICE_TOKEN: ${MULTICA_CLOUD_SERVICE_TOKEN:-}
       GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       # Required for new connections: verify the installing user's access.
@@ -257,10 +262,9 @@ services:
       MULTICA_TELEGRAM_TOOL_PROGRESS: ${MULTICA_TELEGRAM_TOOL_PROGRESS:-}
       # Feature flags, documented in .env.example. Each is passed only when
       # set: an empty FF_ value would pin the flag off instead of leaving the
-      # default. Workspace Docs is off until FF_DOCS_V1=true and live issue
-      # descriptions until FF_ISSUE_DESCRIPTION_LIVE=true; the other two are
-      # kill switches for features that are on by default.
-      FF_DOCS_V1:
+      # default. Live issue descriptions are off until
+      # FF_ISSUE_DESCRIPTION_LIVE=true; the other two are kill switches for
+      # features that are on by default.
       FF_ISSUE_DESCRIPTION_LIVE:
       FF_LOCAL_SEARCH_INDEX:
       FF_DASHBOARD_HISTORY_365D:
@@ -269,6 +273,10 @@ services:
       # that service; enable the service with COMPOSE_PROFILES=collab.
       COLLAB_SECRET: ${COLLAB_SECRET:-}
       COLLAB_INTERNAL_URL: ${COLLAB_INTERNAL_URL:-${COLLAB_SECRET:+http://collab:8095}}
+      # The collab service loads and stores docs on this listener (default
+      # :8096), not the published port; leave it unpublished.
+      COLLAB_CALLBACK_ADDR: ${COLLAB_CALLBACK_ADDR:-}
+      COLLAB_MAX_SOCKETS_PER_CLIENT: ${COLLAB_MAX_SOCKETS_PER_CLIENT:-}
     restart: unless-stopped
 
   # Optional: started only with COMPOSE_PROFILES=collab (or --profile collab),
@@ -282,7 +290,7 @@ services:
       - backend
     environment:
       COLLAB_SECRET: ${COLLAB_SECRET:-}
-      MULTICA_API_URL: http://backend:8080
+      MULTICA_API_URL: http://backend:8096
       COLLAB_PORT: "8095"
       # Must match the CDN domain the backend reports: CLOUDFRONT_DOMAIN with
       # S3 storage; with local uploads, the host of LOCAL_UPLOAD_BASE_URL, or

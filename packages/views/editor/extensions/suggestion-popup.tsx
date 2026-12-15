@@ -228,7 +228,7 @@ export function createSuggestionPopupRender<
         const doc = props.editor.view.dom.ownerDocument;
         popup = doc.createElement("div");
         popup.style.position = "fixed";
-        popup.style.zIndex = "50";
+        popup.style.zIndex = "var(--z-popover)";
         if (typeof popup.animate === "function" && !prefersReducedMotion()) {
           popup.style.opacity = "0";
         }

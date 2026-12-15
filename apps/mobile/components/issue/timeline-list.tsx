@@ -22,6 +22,7 @@ import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import type { Issue, TimelineEntry } from "@multica/core/types";
+import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegated-failure";
 import { Text } from "@/components/ui/text";
 import { IssueHeaderCard } from "./issue-header-card";
 import { IssueDescription } from "./issue-description";
@@ -97,7 +98,8 @@ export function TimelineList({
   //      flat-list interpretation of web's recursive reply tree.
   const data = useMemo<TimelineRow[]>(() => {
     if (!entries) return [];
-    return buildTimelineRows(coalesceTimeline(entries));
+    const { entries: normalized } = normalizeDelegatedFailureTimeline(entries);
+    return buildTimelineRows(coalesceTimeline(normalized));
   }, [entries]);
 
   // Every image on this screen, in render order: the description first, then

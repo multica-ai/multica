@@ -151,6 +151,21 @@ beforeEach(() => {
   toast.warning.mockClear();
 });
 
+it("offers bounded stage choices for a mixed selection of sub-issues", async () => {
+  const issues = [
+    makeIssue({ id: "a", parent_issue_id: "parent", stage: 2 }),
+    makeIssue({ id: "b", parent_issue_id: "parent", stage: 3_000_001 }),
+  ];
+  selection.selectedIds = new Set(["a", "b"]);
+  render(<BatchActionToolbar issues={issues} />);
+  fireEvent.click(screen.getByRole("button", { name: "batch.more" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "batch.stage" }));
+  const options = await screen.findAllByRole("menuitem", { name: "stage.value" });
+  expect(options).toHaveLength(12);
+  fireEvent.click(options[11]!);
+  expect(batchUpdate).toHaveBeenCalledWith({ ids: ["a", "b"], updates: { stage: 3_000_002 } });
+});
+
 describe("BatchActionToolbar status routing (MUL-4155)", () => {
   it("applies every status target directly, never opening the run-confirm modal", () => {
     for (const status of [...ACTIVE_STATUSES, ...TERMINAL_STATUSES, "backlog"]) {
