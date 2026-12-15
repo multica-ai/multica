@@ -36,7 +36,9 @@ Multica Desktop은 데몬을 자동으로 시작하므로 별도 명령을 실�
 </Tab>
 <Tab value="CLI">
 
-Web, 원격 컴퓨터, 화면 없는 환경에서는 먼저 [Multica CLI를 설치](/cli)한 뒤 다음을 실행합니다.
+[CLI를 설치](/cli)한 다음 Multica Cloud에 연결하려면 `multica setup`을, 자체 호스팅 서버에 연결하려면 `multica setup self-host`를 실행합니다. 두 명령 모두 로그인 후 데몬을 시작합니다. 브라우저가 없는 컴퓨터에서는 `--remote`를 추가하세요.
+
+이미 로그인했고 데몬이 중지된 상태라면 다음 명령으로 시작합니다.
 
 ```bash
 multica daemon start

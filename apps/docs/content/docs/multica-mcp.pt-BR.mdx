@@ -65,6 +65,8 @@ Se você já fez login com `multica login`, qualquer cliente MCP baseado em stdi
 multica mcp --workspace <workspace-slug>
 ```
 
+Um slug restringe a conexão a um único espaço de trabalho. Um UUID apenas define o espaço padrão. O argumento `workspace` de uma ferramenta pode selecionar outro espaço se o token permitir. Um token vinculado a um espaço de trabalho continua restrito a ele.
+
 ## Alternativa com token estático (headless ou scripts)
 
 Para CI, scripts ou clientes sem suporte a OAuth via navegador, expanda a opção de token estático em **Configurações → Multica MCP**. O Multica emite um token `mul_` restrito ao workspace atual com escopo `mcp:read` (somente leitura) ou `mcp:read` + `mcp:write` (leitura e escrita). Esse token não acessa a API REST geral nem outros workspaces.

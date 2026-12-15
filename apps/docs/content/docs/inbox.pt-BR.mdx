@@ -81,8 +81,10 @@ multica inbox read <id>...                      # unread <id>... desfaz
 multica inbox read --issue MUL-123              # todas as notificações de uma tarefa
 multica inbox archive <id>...                   # unarchive <id>... restaura
 multica inbox snooze <id>... --until tomorrow           # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... encerra
-multica inbox snooze --issue MUL-123 --until tomorrow   # adia qualquer tarefa visível; unsnooze --issue MUL-123 --discard cancela um lembrete avulso
+multica inbox snooze --issue MUL-123 --until tomorrow
 ```
+
+Use `--issue` para adiar qualquer tarefa visível, mesmo fora da caixa de entrada. Se não houver notificações da tarefa na caixa de entrada, o Multica cria um lembrete avulso. `multica inbox unsnooze --issue MUL-123 --discard` cancela esse lembrete e devolve as demais notificações adiadas da tarefa à caixa de entrada.
 
 Assim como no app, marcar como lida, arquivar ou adiar uma notificação de uma tarefa se aplica à tarefa inteira, enquanto marcar como não lida altera apenas aquela notificação. Uma falha em um ID não interrompe os demais; o comando informa quais falharam e sai com código diferente de zero.
 

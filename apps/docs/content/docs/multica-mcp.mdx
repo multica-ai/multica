@@ -65,6 +65,8 @@ If you already signed in with `multica login`, any stdio-based MCP client can co
 multica mcp --workspace <workspace-slug>
 ```
 
+Use a slug to lock the connection to one workspace. A UUID only sets the default workspace. A tool can select another workspace with its `workspace` argument if the token allows it. A workspace-scoped token stays bound to its workspace.
+
 ## Static token fallback (headless or scripts)
 
 For CI jobs, scripts, or clients without browser OAuth support, expand **Headless or script environment? Use a static token** under **Settings → Multica MCP**. Multica mints a workspace-scoped `mul_` token limited to `mcp:read` (read-only) or `mcp:read` + `mcp:write` (read & write). The token cannot access general REST APIs or other workspaces.

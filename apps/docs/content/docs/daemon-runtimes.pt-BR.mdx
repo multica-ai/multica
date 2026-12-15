@@ -36,7 +36,9 @@ O Multica Desktop inicia o daemon automaticamente; nenhum comando extra é neces
 </Tab>
 <Tab value="CLI">
 
-Na web, em um computador remoto ou em um ambiente sem interface gráfica, [instale a CLI do Multica](/cli) primeiro e depois execute:
+Após [instalar a CLI](/cli), execute `multica setup` para o Multica Cloud ou `multica setup self-host` para um servidor próprio. Os dois comandos fazem login e iniciam o daemon. Se o computador não tiver navegador, adicione `--remote`.
+
+Se você já fez login e o daemon está parado, inicie-o com o comando abaixo.
 
 ```bash
 multica daemon start

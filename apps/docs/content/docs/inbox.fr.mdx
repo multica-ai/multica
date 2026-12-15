@@ -81,7 +81,10 @@ multica inbox read <id>...                      # unread <id>... annule
 multica inbox read --issue MUL-123              # toutes les notifications d'une tâche
 multica inbox archive <id>...                   # unarchive <id>... restaure
 multica inbox snooze <id>... --until tomorrow   # RFC 3339, 30m, 3h, 1d, 1w ; unsnooze <id>... y met fin
+multica inbox snooze --issue MUL-123 --until tomorrow
 ```
+
+Avec `--issue`, vous pouvez reporter toute tâche visible, même hors de votre boîte de réception. Si celle-ci ne contient aucune notification pour la tâche, Multica crée un rappel indépendant. `multica inbox unsnooze --issue MUL-123 --discard` annule ce rappel et remet les autres notifications reportées de la tâche dans votre boîte de réception.
 
 Comme dans l'application, marquer comme lue, archiver ou reporter une notification de tâche s'applique à toute la tâche, tandis que marquer une notification comme non lue ne change qu'elle. L'échec d'un ID n'arrête pas les autres ; la commande indique lesquels ont échoué et se termine avec un code non nul.
 
