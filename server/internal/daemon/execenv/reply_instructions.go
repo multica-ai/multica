@@ -206,10 +206,10 @@ func buildCommentReplyInstructionsSlim(provider, issueID, triggerCommentID strin
 	}
 	return lead +
 		"do NOT reuse --parent values from previous turns in this session.\n\n" +
-		"Write the body file first (rules: ## Comment Formatting above — MUL-2904 / #4182):\n\n" +
+		"Write the body file first (## Comment Formatting, #4182).\n\n" +
 		gatedReplyPost(post) +
-		"Keep the `&&`: as two separate statements a failed post is masked by the cleanup's success, and the body file is deleted.\n\n" +
-		"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n"
+		"Keep the `&&` so cleanup runs only on success.\n\n" +
+		"Do NOT write literal `\\n` escapes to simulate line breaks.\n"
 }
 
 // BuildTopLevelCommentReplyInstructions formats a top-level reply command for
@@ -233,10 +233,10 @@ func BuildTopLevelCommentReplyInstructions(issueID string, squadLeader bool) str
 			"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n"
 	}
 	return lead +
-		"Write the body file first (rules: ## Comment Formatting above — MUL-2904 / #4182):\n\n" +
+		"Write the body file first (## Comment Formatting, #4182).\n\n" +
 		gatedReplyPost(post) +
-		"Keep the `&&`: as two separate statements a failed post is masked by the cleanup's success, and the body file is deleted.\n\n" +
-		"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n"
+		"Keep the `&&` so cleanup runs only on success.\n\n" +
+		"Do NOT write literal `\\n` escapes to simulate line breaks.\n"
 }
 
 // BuildWakeupReplyInstructions is the delivery step of an issue wakeup run
