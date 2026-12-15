@@ -1660,7 +1660,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		AllowedHeaders:   corsAllowedHeaders,
 		ExposedHeaders:   corsExposedHeaders,
 		AllowCredentials: true,
-		MaxAge:           300,
+		// Seconds a browser may reuse a preflight result for the same
+		// (origin, URL, method/headers). 7200 is Chromium's cap (Firefox caps
+		// at 86400, WebKit at 600); anything shorter re-preflights URLs the
+		// web app revisits every few minutes, e.g. 60s fallback polls.
+		MaxAge: 7200,
 	}))
 
 	// Health / readiness checks
