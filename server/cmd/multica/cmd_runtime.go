@@ -366,6 +366,10 @@ func runRuntimeConcurrency(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// runtimeUpdatePollInterval spaces the status checks of `runtime update --wait`.
+// Tests shorten it.
+var runtimeUpdatePollInterval = 2 * time.Second
+
 func runRuntimeUpdate(cmd *cobra.Command, args []string) error {
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -405,7 +409,7 @@ func runRuntimeUpdate(cmd *cobra.Command, args []string) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("timed out waiting for update (last status: %s)", strVal(update, "status"))
-		case <-time.After(2 * time.Second):
+		case <-time.After(runtimeUpdatePollInterval):
 		}
 
 		if err := client.GetJSON(ctx, "/api/runtimes/"+args[0]+"/update/"+updateID, &update); err != nil {

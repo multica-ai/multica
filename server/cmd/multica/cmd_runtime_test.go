@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/spf13/cobra"
@@ -358,6 +359,9 @@ func isolateRuntimeUpdateTest(t *testing.T) {
 	clearDaemonTaskEnv(t)
 	redirectTestHome(t, t.TempDir())
 	t.Setenv("MULTICA_TOKEN", "test-token")
+	interval := runtimeUpdatePollInterval
+	runtimeUpdatePollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { runtimeUpdatePollInterval = interval })
 }
 
 func TestRuntimeUpdateWaitFailedReturnsError(t *testing.T) {
