@@ -19,9 +19,12 @@ func oneShotRuntime(t *testing.T) string {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	_, runtimeID, _ := createRuntimeGuardAgent(t, t.Context())
-	dbfx.Exec(t, `UPDATE agent_runtime SET provider = 'codex' WHERE id = $1`, runtimeID)
-	return runtimeID
+	return dbfx.Runtime(t, "One-shot runtime", testutil.Cols{
+		"daemon_id":    testutil.Raw("'oneshot-' || gen_random_uuid()::text"),
+		"runtime_mode": "local",
+		"provider":     "codex",
+		"status":       "online",
+	})
 }
 
 func submitOneShot(t *testing.T, input service.OneShotRunInput) string {
