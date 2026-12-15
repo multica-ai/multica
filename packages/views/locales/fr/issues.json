@@ -202,6 +202,8 @@
   },
   "stage": {
     "none": "Aucune étape",
+    "placeholder": "Numéro d’étape...",
+    "invalid": "Saisissez un entier entre 1 et {{max}}.",
     "value": "Étape {{n}}"
   },
   "scope": {
