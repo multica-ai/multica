@@ -182,6 +182,7 @@ var concurrentIndexCleanups = map[string]string{
 	"851_runtime_rate_limit_workspace_idx":                      "idx_runtime_rate_limit_workspace_id",
 	"850_comment_delivery_obligation_due_idx":                   "idx_comment_delivery_obligation_due",
 	"849_comment_delivery_obligation_unique_idx":                "uq_comment_delivery_obligation_target",
+	"842_agent_preset_name_unique_idx":                          "agent_preset_workspace_name_unique",
 	"847_autopilot_run_triggered_at_idx":                        "idx_autopilot_run_triggered_at",
 	"840_comment_delegated_failure_unsettled_task_idx":          "idx_comment_delegated_failure_unsettled_task",
 	"838_task_usage_task_covering_idx":                          "idx_task_usage_task_covering",

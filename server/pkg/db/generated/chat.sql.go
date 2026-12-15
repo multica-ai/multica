@@ -784,7 +784,13 @@ func (q *Queries) DeleteChatMessagesBySession(ctx context.Context, chatSessionID
 }
 
 const deleteChatSession = `-- name: DeleteChatSession :exec
-DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2
+WITH target AS (
+    SELECT chat_session.id FROM chat_session WHERE chat_session.id = $1 AND chat_session.workspace_id = $2
+),
+cleared_run_preset AS (
+    DELETE FROM chat_session_run_preset WHERE chat_session_id IN (SELECT target.id FROM target)
+)
+DELETE FROM chat_session WHERE chat_session.id IN (SELECT target.id FROM target)
 `
 
 type DeleteChatSessionParams struct {
@@ -800,6 +806,7 @@ type DeleteChatSessionParams struct {
 // DetachTasksFromChatSession and DeleteLegacyLarkChatSessionRows replace the
 // legacy foreign keys' delete actions (MUL-11572). workspace_id in the WHERE
 // clause is a SQL-layer tenant guard; see DeleteIssue.
+// The session's run preset selection goes with it.
 func (q *Queries) DeleteChatSession(ctx context.Context, arg DeleteChatSessionParams) error {
 	_, err := q.db.Exec(ctx, deleteChatSession, arg.ID, arg.WorkspaceID)
 	return err
