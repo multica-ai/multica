@@ -133,6 +133,29 @@ describe("AvatarUploadControl", () => {
     );
   });
 
+  // The saved pixel robot new agents get (#12624) is shown as is; if it
+  // cannot load, the editor falls back to the same generated picture.
+  it("shows the saved default robot and falls back when it fails", () => {
+    const { container } = renderWithI18n(
+      <AvatarUploadControl
+        variant="agent"
+        value="/api/agent-avatars/v1/407.png"
+        name="Atlas"
+        seed="0b8f5a52-6f0e-4c2f-9b0c-2f7d7f3c1a01"
+        onUploaded={vi.fn()}
+      />,
+    );
+
+    const image = container.querySelector("img")!;
+    expect(image.getAttribute("src")).toMatch(/\/api\/agent-avatars\/v1\/407\.png$/);
+
+    fireEvent.error(image);
+
+    expect(container.querySelector("img")?.getAttribute("src")).toMatch(
+      /^data:image\/svg\+xml/,
+    );
+  });
+
   it("keeps the agent icon when there is no id to draw from", () => {
     const { container } = renderWithI18n(
       <AvatarUploadControl variant="agent" value={null} name="Atlas" onUploaded={vi.fn()} />,

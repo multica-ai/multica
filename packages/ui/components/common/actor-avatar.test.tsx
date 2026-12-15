@@ -79,6 +79,39 @@ describe("ActorAvatar generated fallback", () => {
     expect(avatarImage(container)?.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
   });
 
+  // New agents get a saved pixel robot from the server (#12624). It is an
+  // ordinary image URL, so it wins while it loads and the generated picture
+  // only steps in if it fails.
+  it("shows the saved default robot while it loads", () => {
+    const { container } = render(
+      <ActorAvatar
+        name="Atlas"
+        initials="A"
+        isAgent
+        seed={AGENT_A}
+        avatarUrl="/api/agent-avatars/v1/407.png"
+      />,
+    );
+
+    expect(avatarImage(container)?.getAttribute("src")).toBe("/api/agent-avatars/v1/407.png");
+  });
+
+  it("falls back to the generated picture when the saved default robot fails", () => {
+    const { container } = render(
+      <ActorAvatar
+        name="Atlas"
+        initials="A"
+        isAgent
+        seed={AGENT_A}
+        avatarUrl="/api/agent-avatars/v1/407.png"
+      />,
+    );
+
+    fireEvent.error(avatarImage(container)!);
+
+    expect(avatarImage(container)?.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
+  });
+
   it("keeps the built-in icon when no seed is given", () => {
     const { container } = render(<ActorAvatar name="Atlas" initials="A" isAgent />);
 
