@@ -293,6 +293,21 @@ describe("DeliverablesOverview", () => {
     expect(within(groups[1]!).getByTitle("report.md")).toHaveTextContent("v2");
   });
 
+  it("sorts list rows across comments by the displayed upload time", () => {
+    renderOverview();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const list = within(screen.getByRole("table").querySelector("tbody")!);
+    const filenames = () => list.getAllByRole("button").map((row) => row.textContent);
+    expect(filenames()).toEqual(["latency.csv", "report.md", "settings.png"]);
+    fireEvent.click(screen.getByRole("button", { name: "Created" }));
+    expect(screen.getByRole("columnheader", { name: "Created" })).toHaveAttribute("aria-sort", "ascending");
+    expect(filenames()).toEqual(["settings.png", "report.md", "latency.csv"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Documents/ }));
+    expect(filenames()).toEqual(["report.md"]);
+    fireEvent.click(list.getByRole("button", { name: /report.md/ }));
+    expect(openAtMock).toHaveBeenCalledWith("report-2");
+  });
+
   it("filters by kind", () => {
     renderOverview();
     fireEvent.click(screen.getByRole("button", { name: /^Images\s*1$/ }));
