@@ -261,7 +261,7 @@ describe("JoinPage", () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByText("This workspace has reached its guest limit. Ask an admin to add seats."),
+        screen.getByText("This workspace has reached its guest limit. Ask an admin to remove a guest or revoke a pending guest invitation."),
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText("server fallback")).not.toBeInTheDocument();

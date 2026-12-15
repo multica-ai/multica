@@ -237,7 +237,7 @@
     },
     "plan_change": {
       "upgrade_description": "立即生效。本计费周期剩余时间的差价现在扣款。",
-      "downgrade_description": "立即生效。未用完的差价会抵扣下一期账单。已经配置好的 Business 设置继续生效，但变为只读。",
+      "downgrade_description": "立即生效。未用完的差价会抵扣下一期账单。已经配置好的 Business 设置继续生效，仍可移除，但新增需要 Business。",
       "seats": "席位",
       "charge_today": "今天扣款",
       "credit": "抵扣下期账单",
@@ -293,7 +293,7 @@
     "go_to_app": "前往 Multica"
   },
   "paid_feature": {
-    "read_only": "只读，升级后可编辑",
+    "read_only": "仍可移除，新增需要升级",
     "unavailable": "当前工作区的套餐不包含此功能。",
     "view_plans": "查看套餐",
     "locked_error": "当前工作区的套餐不包含此功能。已有设置继续生效，升级后可以新增。",
@@ -344,7 +344,7 @@
       "description": "{{workspace}} 已切换到 Free。没有任何数据被删除。",
       "description_without_name": "工作区已切换到 Free。没有任何数据被删除。",
       "kept": "已有的成员、项目和设置都保留。",
-      "private_projects": "私有项目保持私有，访问名单在升级前只读。",
+      "private_projects": "私有项目保持私有。仍可移除成员或改为公开，添加成员需要升级。",
       "autopilot": "自动化每月 {{limit}} 次，本月已用 {{used}} 次。",
       "autopilot_paused": "自动化每月 {{limit}} 次，本月已用 {{used}} 次，自动化已暂停到 {{date}}。",
       "keep_free": "继续使用 Free",
@@ -366,10 +366,10 @@
     },
     "features": {
       "title": "试用中的 Business 功能",
-      "description": "试用结束后不会被删除或关闭，只是不能新建和修改。",
+      "description": "试用结束后不会被删除或关闭，已有设置继续生效、仍可移除，只是不能新增。",
       "private_projects": {
         "name": "私有项目",
-        "after": "到期后保持私有，访问名单只读。"
+        "after": "到期后保持私有，可以移除成员，不能添加。"
       },
       "guests": {
         "name": "访客",

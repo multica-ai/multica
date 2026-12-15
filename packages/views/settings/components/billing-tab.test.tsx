@@ -2558,7 +2558,7 @@ describe("BillingTab", () => {
       expect(mocks.refetchSummary).toHaveBeenCalled();
     });
 
-    it("shows a downgrade credit and warns that Business settings become read-only", async () => {
+    it("shows a downgrade credit and says Business settings keep working but take no additions", async () => {
       const user = userEvent.setup();
       setPaidPlan("business");
       mocks.previewPlanChange.mockResolvedValue({
@@ -2587,7 +2587,7 @@ describe("BillingTab", () => {
       await user.click(screen.getByRole("button", { name: "Switch to Pro" }));
       const dialog = await screen.findByRole("dialog");
       expect(
-        within(dialog).getByText(/become read-only/),
+        within(dialog).getByText(/you can still remove from them, but adding needs Business/),
       ).toBeInTheDocument();
       expect(
         await within(dialog).findByText("Credit on next invoice"),
@@ -2912,7 +2912,7 @@ describe("BillingTab", () => {
 
       expect(screen.getByText("Private projects")).toBeInTheDocument();
       expect(
-        screen.getByText("Stay private after the trial. Their access lists become read-only."),
+        screen.getByText("Stay private after the trial. You can remove people but not add them."),
       ).toBeInTheDocument();
       // A trialling manager subscribes through the same plan cards.
       expect(screen.getByRole("button", { name: "Upgrade to Business" })).toBeInTheDocument();
