@@ -83,7 +83,7 @@ func TestDaemonForegroundLockConflictExitsOne(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestDaemonForegroundLockConflictCLIHelper$", "--",
 		"daemon", "start", "--foreground", "--profile", profile)
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(environWithoutMultica(),
 		"MULTICA_TEST_DAEMON_LOCK_CONFLICT_HELPER=1",
 		"MULTICA_TEST_DAEMON_LOCK_CONFLICT_HOME="+home,
 		"PATH="+fakeBin,
@@ -124,6 +124,19 @@ func TestDaemonForegroundLockConflictExitsOne(t *testing.T) {
 	if !strings.Contains(output, want) {
 		t.Fatalf("daemon start output = %q, want lock conflict %q", output, want)
 	}
+}
+
+// environWithoutMultica drops inherited MULTICA_* variables: a host-pinned
+// MULTICA_*_PATH would otherwise take precedence over the fake agent on PATH.
+func environWithoutMultica() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(strings.ToUpper(kv), "MULTICA_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
 }
 
 func copyTestBinary(t *testing.T) string {
