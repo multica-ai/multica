@@ -385,6 +385,18 @@ jobs:
           go build -o bin/server ./cmd/server
           go run ./cmd/migrate up
 
+      # next build otherwise starts cold every run ("No build cache found").
+      # Same key strategy as the turbo caches above: one immutable entry per
+      # commit, restored from the newest prefix match, so a PR reads main's
+      # entry on its first push and its own on later ones.
+      - name: Restore Next.js build cache
+        uses: actions/cache@v6
+        with:
+          path: apps/web/.next/cache
+          key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
       # REMOTE_API_URL is a runtime setting; at build time it breaks prerendering.
       - name: Build the web app
         env:
