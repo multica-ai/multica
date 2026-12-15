@@ -452,10 +452,7 @@ multica issue wakeup create <issue> --until-pr checks --expires-in 2h --on-timeo
 multica issue wakeup create <issue> --until-pr merged --instruction-file ./instruction.md
 multica issue wakeup create <issue> --until-pr conflicts --mode continuous --instruction-file ./instruction.md
 multica issue wakeup create <issue> --until-children-done --instruction-file ./instruction.md
-multica issue wakeup create <issue> --until-children-done --stage 2 --instruction-file ./instruction.md
-multica issue wakeup create <issue> --until-issue <other-issue-id> --until-issue-state done --instruction-file ./instruction.md
 multica issue wakeup create <issue> --until-issue <delegated-issue-id> --until-issue-state settled --instruction-file ./instruction.md
-multica issue wakeup create <issue> --until-run <run-id> --instruction-file ./instruction.md
 ```
 
 - `--until-status KEY` — this issue's status is that key (built-in or one of the workspace's statuses).
