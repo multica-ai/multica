@@ -404,6 +404,9 @@ type AgentTaskResponse struct {
 	// Restricted marks a run on an issue in a private project the caller
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
+	// ManualRerun marks a rerun a person requested explicitly. It crosses an
+	// unconfirmed process-cleanup fence, so the daemon must not hold it back.
+	ManualRerun bool `json:"manual_rerun,omitempty"`
 
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`

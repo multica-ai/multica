@@ -3469,6 +3469,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.DispatchedAt = &generation
 		resp.StartClaimSupported = true
 	}
+	// Same definition as the manual crossing in TaskBlockedByProcessCleanup.
+	resp.ManualRerun = task.RerunOfTaskID.Valid && !task.RetryOfTaskID.Valid
 	var issueNumber, parentIssueNumber int32
 	// Claim-only capability: this server resolves the squad-leader role on the
 	// wire (is_leader_task / squad_id), so the daemon must not re-derive it
@@ -5549,6 +5551,39 @@ func (h *Handler) MarkTaskWaitingLocalDirectory(w http.ResponseWriter, r *http.R
 	}
 
 	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+}
+
+// ConfirmTaskProcessCleanup records that the daemon which ran a Pi/omp task
+// verified, after the run ended, that every process the run left behind has
+// exited. It lifts only that run's process-cleanup fence; the run keeps its
+// terminal outcome. 409 asks the daemon to retry once its terminal report has
+// landed; 200 with confirmed=false means there was nothing to confirm.
+func (h *Handler) ConfirmTaskProcessCleanup(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "taskId")
+	task, ok := h.requireDaemonTaskAccess(w, r, taskID)
+	if !ok {
+		return
+	}
+	confirmed, err := h.Queries.ConfirmTaskProcessCleanup(r.Context(), task.ID)
+	if err != nil {
+		slog.Warn("confirm task process cleanup failed", "task_id", taskID, "error", err)
+		writeError(w, http.StatusInternalServerError, "could not record process cleanup")
+		return
+	}
+	if confirmed == 0 {
+		switch task.Status {
+		case "queued", "dispatched", "running", "waiting_local_directory", "deferred":
+			writeError(w, http.StatusConflict, "task has not finished")
+			return
+		}
+	} else {
+		slog.Info("task process cleanup confirmed after the run ended",
+			"task_id", taskID,
+			"agent_id", uuidToString(task.AgentID),
+			"runtime_id", uuidToString(task.RuntimeID),
+		)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"confirmed": confirmed > 0})
 }
 
 // ReportTaskProgress broadcasts a progress update.

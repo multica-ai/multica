@@ -2,7 +2,9 @@
 -- A cleanup failure fences this agent on this runtime, including already queued
 -- work and future scheduled runs. Only a NEW explicit manual rerun can cross
 -- the fence; its successful completion allows later automated work again.
--- Existing failure and result fields are the durable safety markers.
+-- Existing failure and result fields are the durable safety markers. A run
+-- whose leftover processes the daemon later verified as exited no longer
+-- fences (process_cleanup_confirmed); every other unsafe run still does.
 SELECT EXISTS (
     SELECT 1
     FROM agent_task_queue candidate
@@ -18,6 +20,7 @@ SELECT EXISTS (
           AND (unsafe.failure_reason = 'cleanup_unconfirmed'
             OR (unsafe.status = 'cancelled' AND unsafe.result->>'process_cleanup_pending' = 'true'
                 AND unsafe.completed_at <= now() - interval '30 seconds'))
+          AND unsafe.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
         ORDER BY unsafe.completed_at DESC, unsafe.id DESC
         LIMIT 1
     ) unsafe ON true
@@ -33,6 +36,20 @@ SELECT EXISTS (
             AND (manual.id = candidate.id OR manual.status = 'completed')
       )
 );
+
+-- name: ConfirmTaskProcessCleanup :execrows
+-- The daemon that ran a Pi/omp task later verified that every process the run
+-- left behind has exited. The run keeps its terminal status and failure; only
+-- its fence lifts. A cancelled run still awaiting its acknowledgement stops
+-- holding new work too, and keeps the marker if a late acknowledgement later
+-- turns it into a cleanup failure. Replays match no row.
+UPDATE agent_task_queue
+SET result = (result - 'process_cleanup_pending') || '{"process_cleanup_confirmed":true}'::jsonb
+WHERE id = @id
+  AND result->>'process_cleanup_capability' = 'pi-process-cleanup-v1'
+  AND result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+  AND ((status = 'failed' AND failure_reason = 'cleanup_unconfirmed')
+    OR (status = 'cancelled' AND result->>'process_cleanup_pending' = 'true'));
 
 -- name: FailCancelledTaskProcessCleanup :one
 -- The daemon's cancellation acknowledgement can discover that local work did
