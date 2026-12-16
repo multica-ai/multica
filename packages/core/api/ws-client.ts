@@ -27,6 +27,12 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 const HEARTBEAT_TIMEOUT_MS = 10_000;
 const PROBE_MIN_IDLE_MS = 5_000;
 
+// A task subscription the server could not authorize because its lookup
+// failed (not because it was refused) is asked for again after this long, so a
+// database blip does not leave an open transcript frozen until the next
+// reconnect.
+const TASK_SUBSCRIBE_RETRY_MS = 5_000;
+
 function summarizeUnparseable(data: unknown): string {
   const text = typeof data === "string" ? data : String(data);
   if (text.length <= UNPARSEABLE_LOG_MAX_CHARS) return text;
@@ -72,6 +78,14 @@ export class WSClient {
   private status: WSConnectionStatus = "connecting";
   private statusListeners = new Set<() => void>();
   private logger: Logger;
+  // Runs whose `task:message` frames this connection asks for, each with the
+  // callbacks of the views that hold it open (MUL-11279). The server sends an
+  // issue run's frames to this client only while it is subscribed to the run,
+  // so every (re)authenticated connection asks again for all of them.
+  private taskSubscriptions = new Map<string, Set<{ onSubscribed?: () => void }>>();
+  // A hidden page asks for no runs; the views keep their subscriptions and
+  // get them back, with an `onSubscribed` refetch, when the page shows again.
+  private taskSubscriptionsPaused = false;
 
   /**
    * Reads the current token at connect time. A reconnect can happen long
@@ -124,6 +138,9 @@ export class WSClient {
       url.searchParams.set("client_version", this.identity.version);
     if (this.identity?.os)
       url.searchParams.set("client_os", this.identity.os);
+    // Tells the server this client subscribes to the runs it shows, so it can
+    // stop receiving every other run's transcript frames (MUL-11279).
+    url.searchParams.set("task_messages", "subscribed");
 
     const ws = new WebSocket(url.toString());
     this.ws = ws;
@@ -179,6 +196,14 @@ export class WSClient {
         return;
       }
       if (frameType === "pong") {
+        return;
+      }
+      if (
+        frameType === "subscribe_ack" ||
+        frameType === "subscribe_error" ||
+        frameType === "unsubscribe_ack"
+      ) {
+        this.onScopeFrame(frameType, msg.payload);
         return;
       }
       this.logger.debug("received", msg.type);
@@ -253,6 +278,10 @@ export class WSClient {
     this.lastActivityAt = Date.now();
     this.setStatus("connected");
     this.startHeartbeat();
+    // A new connection starts with no subscriptions on the server.
+    for (const taskId of this.taskSubscriptions.keys()) {
+      this.sendTaskScopeFrame("subscribe", taskId);
+    }
     if (recoveredConnection) {
       const runCallbacks = () => {
         for (const cb of this.onReconnectCallbacks) {
@@ -408,6 +437,7 @@ export class WSClient {
     this.anyHandlers.clear();
     this.onReconnectCallbacks.clear();
     this.statusListeners.clear();
+    this.taskSubscriptions.clear();
   }
 
   getStatus(): WSConnectionStatus {
@@ -454,6 +484,85 @@ export class WSClient {
   send(message: WSMessage) {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(message));
+    }
+  }
+
+  /**
+   * Receive this run's `task:message` frames while the returned function has
+   * not been called. Calls are counted per run, so several views can show the
+   * same run. `onSubscribed` runs each time the server confirms the
+   * subscription — after every reconnect and every return from a hidden page
+   * too — and should refetch the transcript: frames written before that
+   * moment were not sent to this client.
+   */
+  subscribeTask(taskId: string, onSubscribed?: () => void): () => void {
+    const entry = { onSubscribed };
+    let entries = this.taskSubscriptions.get(taskId);
+    if (!entries) {
+      entries = new Set();
+      this.taskSubscriptions.set(taskId, entries);
+      this.sendTaskScopeFrame("subscribe", taskId);
+    }
+    entries.add(entry);
+    return () => {
+      const current = this.taskSubscriptions.get(taskId);
+      if (!current?.delete(entry) || current.size > 0) return;
+      this.taskSubscriptions.delete(taskId);
+      this.sendTaskScopeFrame("unsubscribe", taskId);
+    };
+  }
+
+  /** Stop asking for run transcripts while the page is hidden. */
+  setTaskSubscriptionsPaused(paused: boolean) {
+    if (this.taskSubscriptionsPaused === paused) return;
+    this.taskSubscriptionsPaused = paused;
+    // Send the change itself, not through sendTaskScopeFrame, which drops
+    // every frame while paused.
+    if (!this.canSendScopeFrame()) return;
+    for (const taskId of this.taskSubscriptions.keys()) {
+      this.ws!.send(
+        JSON.stringify({
+          type: paused ? "unsubscribe" : "subscribe",
+          payload: { scope: "task", id: taskId },
+        }),
+      );
+    }
+  }
+
+  private canSendScopeFrame() {
+    // Before auth_ack the server reads a frame as the auth frame.
+    return this.status === "connected" && this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  private sendTaskScopeFrame(type: "subscribe" | "unsubscribe", taskId: string) {
+    if (this.taskSubscriptionsPaused || !this.canSendScopeFrame()) return;
+    this.ws!.send(JSON.stringify({ type, payload: { scope: "task", id: taskId } }));
+  }
+
+  private onScopeFrame(type: string, payload: unknown) {
+    const { scope, id, error } = (payload ?? {}) as {
+      scope?: string;
+      id?: string;
+      error?: string;
+    };
+    if (scope !== "task" || !id) return;
+    if (type === "subscribe_ack") {
+      // A run released before its ack arrived has no entries left to notify.
+      for (const entry of this.taskSubscriptions.get(id) ?? []) {
+        try {
+          entry.onSubscribed?.();
+        } catch {
+          // ignore subscriber callback errors
+        }
+      }
+      return;
+    }
+    if (type === "subscribe_error") {
+      this.logger.warn("ws: task subscription refused", id, error);
+      if (error !== "lookup_failed") return;
+      setTimeout(() => {
+        if (this.taskSubscriptions.has(id)) this.sendTaskScopeFrame("subscribe", id);
+      }, TASK_SUBSCRIBE_RETRY_MS);
     }
   }
 }
