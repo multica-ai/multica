@@ -9,6 +9,7 @@
 // whether a run gets Multica's own MCP servers (Connected Apps, plugin hooks);
 // a Go test fails when the two drift apart.
 const MCP_SUPPORTED_PROVIDERS = new Set([
+  "antigravity",
   "claude",
   "codebuddy",
   "codearts",
