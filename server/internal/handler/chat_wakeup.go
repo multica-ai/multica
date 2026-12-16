@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/internal/wakeupcallback"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -48,6 +49,9 @@ type ChatWakeupResponse struct {
 	SourceTaskID     *string                     `json:"source_task_id"`
 	CreatedAt        string                      `json:"created_at"`
 	UpdatedAt        string                      `json:"updated_at"`
+	// CallbackToken is set only in the response that creates a callback
+	// wakeup: the token is single-use and the server keeps only its hash.
+	CallbackToken string `json:"callback_token,omitempty"`
 }
 
 func chatWakeupToResponse(w db.ChatWakeup) ChatWakeupResponse {
@@ -242,13 +246,25 @@ func (h *Handler) CreateChatTurnWakeup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var callbackToken string
+	if service.IsCallbackCondition(in.Condition) {
+		token, hash, err := wakeupcallback.NewToken()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not save chat wakeup")
+			return
+		}
+		callbackToken = token
+		in.SetCallbackHash(hash)
+	}
 	created, err := h.chatWakeups().Create(r.Context(), task, in)
 	if err != nil {
 		chatWakeupError(w, err)
 		return
 	}
 	h.maybeRefreshPRForChatWakeup(r.Context(), created.WorkspaceID, created.Condition)
-	writeJSON(w, http.StatusCreated, chatWakeupToResponse(created))
+	resp := chatWakeupToResponse(created)
+	resp.CallbackToken = callbackToken
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (h *Handler) chatTurnWakeupID(w http.ResponseWriter, r *http.Request) (db.AgentTaskQueue, pgtype.UUID, bool) {
