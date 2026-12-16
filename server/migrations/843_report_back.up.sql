@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS report_back (
     watchdog_extensions INTEGER NOT NULL DEFAULT 0,
     watchdog_wakes INTEGER NOT NULL DEFAULT 0,
     watchdog_log JSONB NOT NULL DEFAULT '[]'::jsonb,
+    -- A watchdog wake that has not reached its waiter yet: its fingerprint and
+    -- facts, kept until the waiter's turn (chat) or durable input (issue) is
+    -- committed, so a failed enqueue retries the notice instead of losing it.
+    watchdog_notice JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

@@ -199,3 +199,50 @@ func TestWakeupCallbackWakesChatOnce(t *testing.T) {
 		t.Fatal("a callback wakeup must not be edited")
 	}
 }
+
+// A delivered callback stays on its row, and a chat wakeup that fires keeps
+// its old condition state, so a failed enqueue does not lose the outcome: the
+// next pass starts the turn, once.
+func TestWakeupCallbackChatSurvivesAFailedEnqueue(t *testing.T) {
+	ctx := context.Background()
+	f := newChatWakeupFixture(t)
+	f.fx.Exec(t, "DELETE FROM wakeup_callback WHERE workspace_id=$1", f.fx.WorkspaceID)
+	t.Cleanup(func() { f.fx.Exec(t, "DELETE FROM wakeup_callback WHERE workspace_id=$1", f.fx.WorkspaceID) })
+	_, hash, _ := wakeupcallback.NewToken()
+	cond, _ := json.Marshal(map[string]any{"type": "callback", "label": "deploy"})
+	in := ChatWakeupInput{Condition: cond, ExpiresInSeconds: 3600}
+	in.SetCallbackHash(hash)
+	w := f.create(t, in)
+	// The outcome is recorded; the immediate dispatch is left to the tick.
+	f.fx.Exec(t, `UPDATE wakeup_callback SET used_at=now(), outcome='{"status":"exited","exit_code":0}' WHERE wakeup_id=$1`, w.ID)
+	due := func() {
+		f.fx.Exec(t, "UPDATE chat_wakeup SET next_eval_at=now()-interval '1 second' WHERE id=$1", w.ID)
+		f.at(time.Now())
+	}
+	due()
+	starter := f.svc.Tasks.TxStarter
+	f.svc.Tasks.TxStarter = &failNthBeginTxStarter{inner: starter, failOn: 2}
+	err := f.svc.process(ctx, w.ID)
+	f.svc.Tasks.TxStarter = starter
+	if err == nil || !strings.Contains(err.Error(), "injected begin failure #2") {
+		t.Fatalf("enqueue failure = %v", err)
+	}
+	if got, err := f.q.GetChatWakeup(ctx, w.ID); err != nil || got.LastTaskID.Valid || got.Status != "active" {
+		t.Fatalf("after the failed enqueue: %+v (%v)", got, err)
+	}
+	due()
+	got := f.process(t, w.ID)
+	if !got.LastTaskID.Valid || got.Status != "fired" {
+		t.Fatalf("after the retry: %+v", got)
+	}
+	if _, input := f.turn(t, got); !strings.Contains(input.Content, `"exit_code":0`) {
+		t.Fatalf("turn input:\n%s", input.Content)
+	}
+	var n int
+	if err := sharedTestPool(t).QueryRow(ctx, "SELECT count(*) FROM agent_task_queue WHERE chat_session_id=$1 AND id<>$2", f.session, f.source.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("callback queued %d turns, want 1", n)
+	}
+}

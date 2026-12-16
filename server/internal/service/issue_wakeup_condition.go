@@ -859,6 +859,13 @@ func pollReport(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup,
 			}
 		}
 		state = st.fingerprint
+		if st.noticeID.Valid {
+			// The input recorded in this transaction carries the watchdog
+			// notice durably until dispatch enqueues the run.
+			if err = clearReportNotice(ctx, tx, st.noticeID, st.fingerprint); err != nil {
+				return w.NextFireAt, err
+			}
+		}
 	}
 	next := pgtype.Timestamptz{Time: st.next, Valid: true}
 	return next, q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state, NextFireAt: next})
