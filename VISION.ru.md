@@ -6,6 +6,8 @@
   <img alt="Multica" src="docs/assets/logo-light.svg" width="160">
 </picture>
 
+<a id="vision"></a>
+
 # Наше видение
 
 **Люди и ИИ-агенты работают над результатом как одна команда.**
