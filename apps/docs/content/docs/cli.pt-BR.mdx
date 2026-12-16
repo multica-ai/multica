@@ -225,6 +225,10 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` retorna os N tópicos com atividade mais recente junto com todas as respostas, o que pode ser extenso.
 - Tópicos resolvidos são recolhidos para a raiz e a conclusão por padrão; adicione `--full` para obter o texto completo.
 
+As respostas de recuperação ocultas entram no cálculo de `reply_count` e `last_activity_at`. Uma conversa com duas respostas visíveis e uma resposta de recuperação oculta mostra três respostas no resumo.
+
+Cada página consulta os dados separadamente. Novas respostas podem alterar a ordem das conversas entre páginas. `--since` filtra pela data de criação e não detecta edições ou exclusões de comentários antigos. Com `--roots-only`, só a data de criação do comentário raiz conta, mesmo que haja respostas recentes.
+
 Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. A filtragem acontece na CLI, portanto reduz a saída e o contexto, não a requisição.
 
 Para listar tarefas pela data da última atualização, passe tanto `--updated-since` quanto `--updated-until` como timestamps RFC3339. O servidor retorna tarefas cujo `updated_at` atual é maior ou igual a `since` e menor que `until`: `[since, until)`. Essas flags funcionam com os filtros, ordenação e paginação existentes. Mantenha os mesmos limites entre páginas; atualizações simultâneas podem alterar o conjunto de resultados porque a paginação não oferece snapshot.

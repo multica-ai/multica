@@ -225,6 +225,10 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` 返回最近活躍的 N 個執行緒，每個執行緒帶上全部回覆，回覆多時輸出可能很長。
 - 已解決的執行緒預設摺疊成首條評論和結論，需要原文時加 `--full`。
 
+隱藏的復原回覆也會計入 `reply_count` 和 `last_activity_at`。例如，討論串有兩則可見回覆和一則隱藏的復原回覆，摘要會顯示三則回覆。
+
+每頁都獨立讀取資料，新回覆可能改變討論串的順序。`--since` 依建立時間篩選，無法追蹤舊評論的修改和刪除。搭配 `--roots-only` 時，只看頂層評論的建立時間，即使後來有新回覆也一樣。
+
 列表也可以只取需要的欄位：`multica issue list --output json --fields id,identifier,title,status`。篩選在 CLI 本地完成，減少的是輸出和上下文，不是請求量。
 
 ### 喚醒
