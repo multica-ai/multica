@@ -32,7 +32,8 @@ export function useConsumeChatDraftRestore() {
   return useMutation({
     mutationFn: ({ sessionId, restoreId }: { sessionId: string; restoreId: string }) =>
       api.consumeChatDraftRestore(sessionId, restoreId),
-    retry: 3,
+    // Not past a rate limit: retrying would only spend more of it.
+    retry: (failureCount, error) => failureCount < 3 && (error as { status?: unknown }).status !== 429,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
     onMutate: ({ sessionId, restoreId }) => {
       qc.setQueryData<ChatDraftRestoresResponse>(
