@@ -49,6 +49,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 執行時離線後可重新連線且不終止在途執行的寬限時間；低於 `150s` 時按 `150s` 處理 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 為每個工作區維護本地搜尋索引。評論總量超過 16 MiB 的任務只索引任務本身，本地搜尋搜不到這些評論裡的內容。設為 `off` 可切回由服務端搜尋 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在資料統計頁開啟 365 天時間範圍；如果整年統計查詢對資料庫壓力過大可設為 `off` |
+| `FF_AGENT_QUESTIONS` | `on` | 允許智能體用 `multica issue question ask` 送出提問卡片；設為 `off` 後新的智能體指令不再包含這項說明（已送出的提問仍可回答） |
 
 在 Kubernetes 中設定 shutdown hold 時，`terminationGracePeriodSeconds` 要大於 hold 與實際退出所需時間之和。
 
