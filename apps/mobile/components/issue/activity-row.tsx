@@ -133,7 +133,8 @@ export function ActivityRow({ entry }: { entry: TimelineEntry }) {
   const showCoalesceBadge =
     (entry.coalesced_count ?? 1) > 1 &&
     entry.action !== "task_completed" &&
-    entry.action !== "task_failed";
+    entry.action !== "task_failed" &&
+    entry.action !== "wakeup_checkin";
 
   return (
     <View className="flex-row items-center px-4 gap-2">

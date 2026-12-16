@@ -32,11 +32,6 @@ SELECT * FROM attachment
 WHERE issue_id = $1 AND workspace_id = $2
 ORDER BY created_at ASC;
 
--- name: ListAttachmentsByComment :many
-SELECT * FROM attachment
-WHERE comment_id = $1 AND workspace_id = $2
-ORDER BY created_at ASC;
-
 -- name: GetAttachment :one
 SELECT * FROM attachment
 WHERE id = $1 AND workspace_id = $2;
@@ -81,10 +76,6 @@ ORDER BY created_at ASC, id ASC;
 SELECT a.url FROM attachment a
 WHERE a.issue_id = $1
    OR a.comment_id IN (SELECT c.id FROM comment c WHERE c.issue_id = $1);
-
--- name: ListAttachmentURLsByCommentID :many
-SELECT url FROM attachment
-WHERE comment_id = $1;
 
 -- name: DeleteCommentAttachments :many
 -- Part of the comment delete transaction: removes the deleted comment's
@@ -382,3 +373,8 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 SELECT COALESCE(SUM(size_bytes), 0)::bigint AS used_bytes
 FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id);
+
+-- name: ListAttachmentsByComment :many
+SELECT * FROM attachment
+WHERE comment_id = $1 AND workspace_id = $2
+ORDER BY created_at ASC;

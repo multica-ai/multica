@@ -407,6 +407,12 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
+	// A workspace-bound PAT uploads only into its own workspace: not into
+	// another one, and not as a user-level file outside any workspace.
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		writeError(w, http.StatusForbidden, "token is bound to a different workspace")
+		return
+	}
 
 	err := parseUploadForm(w, r)
 	if r.MultipartForm != nil {
@@ -902,7 +908,15 @@ func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Reques
 		WorkspaceID: wsUUID,
 	})
 	if err != nil {
-		writeError(w, http.StatusNotFound, "attachment not found")
+		// Only a missing row (absent, or in another workspace) is a 404. A
+		// failed query is not proof the file is gone: callers such as Quick
+		// Create recovery drop a 404 attachment for good, but retry a 5xx.
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "attachment not found")
+		} else {
+			slog.Error("failed to load attachment", "id", attachmentID, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to load attachment")
+		}
 		return db.Attachment{}, false
 	}
 	if !h.requireAttachmentVisible(w, r, workspaceID, att) {
@@ -955,6 +969,11 @@ func (h *Handler) loadAttachmentForDownload(w http.ResponseWriter, r *http.Reque
 	// that workspace into X-Workspace-ID. Membership alone is not enough:
 	// the task's user may belong to the attachment's other workspace too.
 	if r.Header.Get("X-Actor-Source") == "task_token" && r.Header.Get("X-Workspace-ID") != workspaceID {
+		writeError(w, http.StatusNotFound, "attachment not found")
+		return db.Attachment{}, false
+	}
+	// A workspace-bound PAT likewise reads only its own workspace's files.
+	if patBoundToOtherWorkspace(r, workspaceID) {
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return db.Attachment{}, false
 	}

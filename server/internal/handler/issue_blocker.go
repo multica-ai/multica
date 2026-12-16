@@ -234,7 +234,9 @@ func (h *Handler) validateBlockerVisibility(w http.ResponseWriter, r *http.Reque
 // and the transaction writes these parsed IDs: the IDs that pass the checks
 // are the IDs written.
 type issueBlockerEdit struct {
-	add, remove []pgtype.UUID
+	add, remove    []pgtype.UUID
+	appliedAdded   []string
+	appliedRemoved []string
 }
 
 func (e issueBlockerEdit) changes() bool {

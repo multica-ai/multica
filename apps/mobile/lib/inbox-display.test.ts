@@ -102,6 +102,18 @@ describe("getInboxDisplayTitle", () => {
     expect(getInboxDisplayTitle(item(quickCreate))).toBe("Old");
   });
 
+  it("caps a long quick-create prompt title like web", () => {
+    const title = getInboxDisplayTitle(
+      item({ type: "quick_create_failed", issue_id: null, details: { original_prompt: "a".repeat(200) } }),
+    );
+    expect(title).toBe(`${"a".repeat(80)}…`);
+    expect(
+      getInboxDisplayTitle(
+        item({ type: "quick_create_failed", issue_id: null, details: { original_prompt: "Fix login" } }),
+      ),
+    ).toBe("Fix login");
+  });
+
   it("uses the same stable quota title as web instead of backend fallback copy", () => {
     expect(
       getInboxDisplayTitle(

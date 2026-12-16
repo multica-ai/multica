@@ -7,6 +7,7 @@ export {
   toLandingDictionaryLocale,
 } from "./types";
 export type {
+  DocumentBlocks,
   DocumentSection,
   LandingDict,
   LandingDictionaryLocale,

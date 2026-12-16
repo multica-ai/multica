@@ -68,6 +68,10 @@
     "original_input": "原始输入",
     "retry_with_context": "保留上下文重试",
     "edit_advanced": "在完整表单中编辑",
+    "quick_create_failed_title": "创建任务失败",
+    "quick_create_failed_body": "智能体这次没把任务建出来，内容没丢，可以重新提交。",
+    "technical_details": "技术详情",
+    "resubmit": "重新提交",
     "autopilot_quota_exceeded_body": "当前周期的 {{limit}} 次自动化执行额度已用完。在 {{resetAt}} 重置、升级套餐或加购之前，后续自动化执行将不会启动。",
     "app_tool_calls_quota_exceeded_body": "本工作区本月的 {{limit}} 次应用调用已用完。在 {{resetAt}} 重置、升级套餐或增加席位之前，智能体无法调用应用工具。",
     "app_tool_calls_quota_action": "管理账单",
@@ -117,7 +121,8 @@
     "app_action_result": "应用操作结果",
     "doc_comment": "文档有新评论",
     "doc_mentioned": "在文档中提到了你",
-    "blockers_done": "等待的任务已结束"
+    "blockers_done": "等待的任务已结束",
+    "issue_snoozed": "延后提醒"
   },
   "labels": {
     "set_status_to": "状态设为",
@@ -131,7 +136,6 @@
     "reacted_to_comment": "用 {{emoji}} 回应了你的评论",
     "commented": "评论了",
     "created_with_agent": "通过智能体创建：{{identifier}}",
-    "failed_with_detail": "失败：{{detail}}",
     "autopilot_quota_blocked": "执行已被阻止：额度已用完",
     "app_tool_calls_quota_blocked": "本月智能体无法再调用应用工具",
     "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束"
@@ -179,7 +183,8 @@
     "filters_load_failed": "无法加载筛选项",
     "delete_failed": "无法删除通知，请重试。",
     "unsubscribe_archive_failed": "取消订阅失败",
-    "undo_unsubscribe_failed": "撤销失败"
+    "undo_unsubscribe_failed": "撤销失败",
+    "quick_create_recovery_failed": "无法恢复原始附件，请重试。"
   },
   "delete_dialog": {
     "title": "删除通知？",
@@ -229,7 +234,9 @@
     "failed": "延后失败",
     "unsnooze_failed": "恢复失败",
     "view_empty": "没有延后的事项",
-    "view_empty_description": "在收件箱里延后一个任务，它会在这里等到时间再回来。"
+    "view_empty_description": "在收件箱里延后一个任务，它会在这里等到时间再回来。",
+    "cancel": "取消延后",
+    "toast_cancelled": "已取消延后"
   },
   "auto_archive_prompt": {
     "title": "处理完的通知，可以自动归档",

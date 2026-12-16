@@ -4,7 +4,10 @@
 // silently ignore. Keep this list in sync with the backends in
 // `server/pkg/agent/` that read `ExecOptions.McpConfig`, plus providers whose
 // per-task preparers in `server/internal/daemon/execenv/` materialise MCP
-// config for CLIs that do not receive it through ExecOptions.
+// config for CLIs that do not receive it through ExecOptions. The daemon
+// keeps the same list in `server/pkg/agent/managed_mcp_support.go` to decide
+// whether a run gets Multica's own MCP servers (Connected Apps, plugin hooks);
+// a Go test fails when the two drift apart.
 const MCP_SUPPORTED_PROVIDERS = new Set([
   "claude",
   "codebuddy",

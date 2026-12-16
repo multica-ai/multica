@@ -148,7 +148,10 @@
     "agent": "AI 代理",
     "autopilot": "自動化",
     "squad": "小隊",
-    "member": "成員"
+    "member": "成員",
+    "doc": "文件",
+    "chat": "對話",
+    "view": "檢視"
   },
   "footer": {
     "navigate": "選擇",

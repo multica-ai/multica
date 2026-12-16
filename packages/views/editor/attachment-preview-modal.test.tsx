@@ -832,6 +832,16 @@ describe("AttachmentPreviewModal — controls", () => {
     }
   });
 
+  it("keeps the viewer toolbar clear of the host's window controls", () => {
+    // Windows desktop draws its native caption buttons over the top-right
+    // corner of the window; the host publishes their width as
+    // --window-controls-inset-end (unset, so 0, everywhere else).
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+    const header = screen.getByRole("dialog").querySelector("header");
+    expect(header?.className).toContain("var(--window-controls-inset-end,0px)");
+  });
+
   it("clicking the backdrop closes the modal", () => {
     const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });

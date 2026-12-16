@@ -565,17 +565,6 @@ func (q *Queries) DeleteAutopilotCollaboratorsByMember(ctx context.Context, arg 
 	return err
 }
 
-const deleteAutopilotCollaboratorsForAutopilot = `-- name: DeleteAutopilotCollaboratorsForAutopilot :exec
-DELETE FROM autopilot_collaborator
-WHERE autopilot_id = $1
-`
-
-// Application-layer cleanup run inside the autopilot delete transaction.
-func (q *Queries) DeleteAutopilotCollaboratorsForAutopilot(ctx context.Context, autopilotID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteAutopilotCollaboratorsForAutopilot, autopilotID)
-	return err
-}
-
 const deleteAutopilotSubscribersByMember = `-- name: DeleteAutopilotSubscribersByMember :exec
 DELETE FROM autopilot_subscriber AS s
 USING autopilot AS a
@@ -1385,6 +1374,47 @@ func (q *Queries) ListAutopilotIDsForCollaborator(ctx context.Context, userID pg
 			return nil, err
 		}
 		items = append(items, autopilot_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAutopilotRunGCStatuses = `-- name: ListAutopilotRunGCStatuses :many
+SELECT ar.id, ar.status, ar.completed_at
+FROM autopilot_run ar
+JOIN autopilot a ON a.id = ar.autopilot_id
+WHERE a.workspace_id = $1
+  AND ar.id = ANY($2::uuid[])
+`
+
+type ListAutopilotRunGCStatusesParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	RunIds      []pgtype.UUID `json:"run_ids"`
+}
+
+type ListAutopilotRunGCStatusesRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Status      string             `json:"status"`
+	CompletedAt pgtype.Timestamptz `json:"completed_at"`
+}
+
+// Daemon GC batch lookup. A run's workspace is its parent autopilot's, so a
+// run whose autopilot is gone reads the same as a deleted run.
+func (q *Queries) ListAutopilotRunGCStatuses(ctx context.Context, arg ListAutopilotRunGCStatusesParams) ([]ListAutopilotRunGCStatusesRow, error) {
+	rows, err := q.db.Query(ctx, listAutopilotRunGCStatuses, arg.WorkspaceID, arg.RunIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAutopilotRunGCStatusesRow{}
+	for rows.Next() {
+		var i ListAutopilotRunGCStatusesRow
+		if err := rows.Scan(&i.ID, &i.Status, &i.CompletedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2354,51 +2384,6 @@ type SetAutopilotTriggerSigningSecretParams struct {
 // webhook triggers to avoid corrupting unrelated state.
 func (q *Queries) SetAutopilotTriggerSigningSecret(ctx context.Context, arg SetAutopilotTriggerSigningSecretParams) (AutopilotTrigger, error) {
 	row := q.db.QueryRow(ctx, setAutopilotTriggerSigningSecret, arg.ID, arg.SigningSecret)
-	var i AutopilotTrigger
-	err := row.Scan(
-		&i.ID,
-		&i.AutopilotID,
-		&i.Kind,
-		&i.Enabled,
-		&i.CronExpression,
-		&i.Timezone,
-		&i.NextRunAt,
-		&i.WebhookToken,
-		&i.Label,
-		&i.LastFiredAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Provider,
-		&i.SigningSecret,
-		&i.EventFilters,
-		&i.PublishedByType,
-		&i.PublishedByID,
-		&i.CreatedByType,
-		&i.CreatedByID,
-	)
-	return i, err
-}
-
-const setAutopilotTriggerWebhookToken = `-- name: SetAutopilotTriggerWebhookToken :one
-UPDATE autopilot_trigger
-SET webhook_token = $2,
-    updated_at = now()
-WHERE id = $1
-RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id
-`
-
-type SetAutopilotTriggerWebhookTokenParams struct {
-	ID           pgtype.UUID `json:"id"`
-	WebhookToken pgtype.Text `json:"webhook_token"`
-}
-
-// Sets the webhook token at creation time. CreateAutopilotTrigger inserts the
-// row first (using its full 8-arg signature), then this query attaches the
-// token. Splitting the create + token-set keeps the existing CreateAutopilotTrigger
-// query usable by the schedule path without forcing every caller to think
-// about webhook_token.
-func (q *Queries) SetAutopilotTriggerWebhookToken(ctx context.Context, arg SetAutopilotTriggerWebhookTokenParams) (AutopilotTrigger, error) {
-	row := q.db.QueryRow(ctx, setAutopilotTriggerWebhookToken, arg.ID, arg.WebhookToken)
 	var i AutopilotTrigger
 	err := row.Scan(
 		&i.ID,

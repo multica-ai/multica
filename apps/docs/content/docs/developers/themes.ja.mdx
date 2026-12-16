@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # zip、CI 向けに JSON で出力
 pnpm theme:preview path/to/paper --out preview   # preview/light.png と preview/dark.png
 ```
 
-`theme:check` はマニフェストのエラー、ブロックされた CSS、公開されていない変数、汎用フォントファミリー、両モードのコントラストを `theme.css` の行番号付きで報告し、エラーがあれば終了コード 1 で終わります。解決できない色などの警告では失敗しません。
+`theme:check` はマニフェストのエラー、ブロックされた CSS、公開されていない変数、汎用フォントファミリー、両モードのコントラストを `theme.css` の行番号付きで報告し、エラーがあれば終了コード 1 で終わります。解決できない色や、`--popover` に近すぎてピッカーで選択中の行が見分けられない `--accent` などの警告では失敗しません。
 
 `theme:preview` はテーマストアに表示されるスクリーンショットを描画します。アプリ自身のスタイルで作ったタスク一覧と開いたタスクを、オプションを既定値にしたテーマで表示します。
 

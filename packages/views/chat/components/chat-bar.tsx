@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
-import { Loader2, X } from "@multica/ui/icons";
+import { X } from "@multica/ui/icons";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useChatStore } from "@multica/core/chat";
 import { chatSessionsOptions, pendingChatTasksOptions } from "@multica/core/chat/queries";
@@ -19,6 +19,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { STAR_STROKE, starPath } from "@multica/ui/lib/multica-brand";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 import { BOTTOM_BAR_ITEM_CLASS } from "../../layout/bottom-bar-styles";
@@ -73,7 +74,7 @@ function SessionMark({ item }: { item: ChatBarSession }) {
   return (
     <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
       {item.running ? (
-        <Loader2 className="animate-spin" />
+        <Spinner aria-hidden className="size-3.5" />
       ) : (
         <span
           className={cn("size-1.5 rounded-full", item.unread ? "bg-brand" : "bg-faint-foreground")}

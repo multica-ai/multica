@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "No matches",
       "with_query": "No runtimes match \"{{query}}\"{{filterSuffix}}.",
-      "with_query_filter_suffix": " in this filter",
-      "no_query": "No runtimes match this filter.",
-      "try_widening": " Try widening the scope or clearing filters."
+      "with_query_filter_suffix": " in this filter"
     },
     "bootstrapping": {
       "title": "Starting local runtime...",

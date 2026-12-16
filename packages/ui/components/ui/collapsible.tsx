@@ -63,7 +63,7 @@ function CollapsibleContent({
       data-slot="collapsible-content"
       className={cn(
         // `flow-root` keeps child margins inside the panel once it stops clipping.
-        "flow-root h-(--collapsible-panel-height) overflow-hidden transition-[height,opacity] duration-[180ms] ease-[cubic-bezier(0.23,1,0.32,1)] data-settled:overflow-visible data-starting-style:h-0 data-starting-style:opacity-0 data-ending-style:h-0 data-ending-style:opacity-0 motion-reduce:transition-none",
+        "flow-root h-(--collapsible-panel-height) overflow-hidden transition-[height,opacity] duration-[180ms] ease-ui-out data-settled:overflow-visible data-starting-style:h-0 data-starting-style:opacity-0 data-ending-style:h-0 data-ending-style:opacity-0 motion-reduce:transition-none",
         className
       )}
       // Rows in a closing panel take no clicks or focus.

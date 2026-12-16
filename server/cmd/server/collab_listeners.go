@@ -86,6 +86,37 @@ func registerCollabListeners(bus *events.Bus, client collabRevalidator) {
 		revalidate(collab.RevalidateRequest{WorkspaceID: e.WorkspaceID, Document: collab.IssueDocumentName(issue.ID)})
 	})
 
+	// A doc (or folder of docs) whose visibility changed from workspace to
+	// private must disconnect live editors who no longer have access.
+	bus.Subscribe(protocol.EventDocUpdated, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		if changed, _ := payload["visibility_changed"].(bool); !changed {
+			return
+		}
+		docID, _ := payload["doc_id"].(string)
+		if docID == "" {
+			if doc, ok := payload["doc"].(handler.DocSummaryResponse); ok {
+				docID = doc.ID
+			}
+		}
+		if docID != "" {
+			revalidate(collab.RevalidateRequest{WorkspaceID: e.WorkspaceID, Document: collab.DocumentName(docID)})
+		}
+	})
+	bus.Subscribe(protocol.EventDocFolderUpdated, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		if changed, _ := payload["visibility_changed"].(bool); !changed {
+			return
+		}
+		if ids, ok := payload["doc_ids"].([]string); ok {
+			for _, id := range ids {
+				if id != "" {
+					revalidate(collab.RevalidateRequest{WorkspaceID: e.WorkspaceID, Document: collab.DocumentName(id)})
+				}
+			}
+		}
+	})
+
 	// A deleted account's editors are closed at once in every workspace it
 	// belonged to: no ticket can keep them, so the usual grace period would
 	// only let them keep editing, and the memberships go later, with the
