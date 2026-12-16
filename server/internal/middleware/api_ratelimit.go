@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-redis/redis_rate/v10"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -351,13 +353,13 @@ func (l *APIRateLimiter) bucket(r *http.Request) (apiBucket, bool) {
 	}
 
 	// A PAT bound to one workspace counts there; anything else names its
-	// workspace with X-Workspace-ID, which counts only for a member.
+	// workspace by ID, which counts only for a member.
 	workspaceID := ""
 	if pat, ok := PersonalAccessTokenFromContext(ctx); ok && pat.WorkspaceID != "" {
 		workspaceID = pat.WorkspaceID
 	} else {
 		var ok bool
-		if workspaceID, ok = l.memberWorkspace(ctx, userID, r.Header.Get("X-Workspace-ID")); !ok {
+		if workspaceID, ok = l.memberWorkspace(ctx, userID, bucketWorkspace(r, class)); !ok {
 			// Redis is failing: counting would fail too, and the database
 			// must not take every membership check instead.
 			l.record(apiBucket{class: class}, APIRateLimitFailOpen)
@@ -388,15 +390,36 @@ func (l *APIRateLimiter) bucket(r *http.Request) (apiBucket, bool) {
 	}, true
 }
 
-// memberWorkspace returns the workspace named by header when the user is a
-// member of it, so a made-up workspace ID cannot open a fresh bucket. Anything
-// else, "", counts in the user's own bucket. ok=false means the membership
-// cache's Redis failed, and the request should be admitted uncounted.
-func (l *APIRateLimiter) memberWorkspace(ctx context.Context, userID, header string) (string, bool) {
-	if header == "" || l.queries == nil {
+// bucketWorkspace is the workspace ID a request is counted under, before the
+// membership check; "" counts it in the person's own bucket. The server acts
+// on a slug before an ID, and on ?workspace_id or X-Workspace-ID depending on
+// the route, so an ID counts only where it cannot disagree with the workspace
+// acted on: two different IDs count in the person's bucket, and so does a PAT
+// request that names a slug. The app's sessions send their slug with the
+// matching X-Workspace-ID, which keeps them in the workspace's bucket.
+func bucketWorkspace(r *http.Request, class APIRateLimitClass) string {
+	query := r.URL.Query()
+	id, queryID := r.Header.Get("X-Workspace-ID"), query.Get("workspace_id")
+	if id == "" {
+		id = queryID
+	} else if queryID != "" && !strings.EqualFold(id, queryID) {
+		return ""
+	}
+	if class == APIRateLimitPAT && (r.Header.Get("X-Workspace-Slug") != "" || query.Get("workspace_slug") != "") {
+		return ""
+	}
+	return id
+}
+
+// memberWorkspace returns the workspace named by id when the user is a member
+// of it, so a made-up workspace ID cannot open a fresh bucket. Anything else,
+// "", counts in the user's own bucket. ok=false means the membership cache's
+// Redis failed, and the request should be admitted uncounted.
+func (l *APIRateLimiter) memberWorkspace(ctx context.Context, userID, id string) (string, bool) {
+	if id == "" || l.queries == nil {
 		return "", true
 	}
-	wsUUID, err := util.ParseUUID(header)
+	wsUUID, err := util.ParseUUID(id)
 	if err != nil {
 		return "", true
 	}
@@ -407,20 +430,29 @@ func (l *APIRateLimiter) memberWorkspace(ctx context.Context, userID, header str
 	workspaceID := util.UUIDToString(wsUUID)
 	cacheCtx, cancel := context.WithTimeout(ctx, apiRateLimitTimeout)
 	defer cancel()
-	member, err := l.memberships.Lookup(cacheCtx, userID, workspaceID)
+	cached, err := l.memberships.Lookup(cacheCtx, userID, workspaceID)
 	if err != nil {
 		slog.Debug("api rate limit: membership cache unavailable; admitting request", "error", err)
 		return "", false
 	}
-	if member {
+	if cached {
 		return workspaceID, true
 	}
-	if _, err := l.queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+	member, err := l.queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID: userUUID, WorkspaceID: wsUUID,
-	}); err != nil {
+	})
+	if err != nil {
 		return "", true
 	}
-	l.memberships.Set(cacheCtx, userID, workspaceID)
+	// Every reader takes a cached entry for a member who is not a guest, and
+	// some skip the guest checks on a hit. A guest still counts in the
+	// workspace, but is looked up each time, as the handlers do.
+	if !projectaccess.IsGuestRole(member.Role) {
+		// Its own budget: the lookup and the query may have spent the first.
+		setCtx, cancelSet := context.WithTimeout(context.WithoutCancel(ctx), apiRateLimitTimeout)
+		defer cancelSet()
+		l.memberships.Set(setCtx, userID, workspaceID)
+	}
 	return workspaceID, true
 }
 

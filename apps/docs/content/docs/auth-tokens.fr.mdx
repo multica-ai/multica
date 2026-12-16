@@ -77,7 +77,7 @@ Dans les scripts, récupérez le jeton depuis un gestionnaire de secrets ou une 
 
 Les requêtes API sont limitées par appelant selon un seau percé : un seau contient l'allocation d'une heure et se remplit régulièrement au fil de l'heure, si bien qu'un client qui étale ses requêtes n'est pas refusé. Ces appelants sont comptés séparément :
 
-- **Jetons d'accès personnels** : un seau par personne et par espace de travail, partagé par tous les jetons de cette personne. L'espace de travail est celui de l'en-tête `X-Workspace-ID`, ou celui auquel le jeton est lié ; les requêtes sans espace de travail partagent un seau de plus par personne.
+- **Jetons d'accès personnels** : un seau par personne et par espace de travail, partagé par tous les jetons de cette personne. L'espace de travail est celui auquel le jeton est lié, ou celui que nomme l'en-tête `X-Workspace-ID` ou le paramètre de requête `workspace_id`. Les requêtes sans espace de travail partagent un seau de plus par personne, tout comme celles qui nomment leur espace de travail par son slug ou nomment deux ID différents.
 - **Sessions de connexion** sur le web, Desktop et mobile, comptées à part des jetons : un script qui épuise sa limite ne vous empêche pas d'utiliser l'application.
 - **Exécutions d'agents** : le jeton temporaire de chaque exécution a son propre seau.
 - **Échecs d'authentification**, par adresse IP.

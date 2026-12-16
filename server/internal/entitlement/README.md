@@ -236,7 +236,9 @@ invitations only).
 tokens in a workspace. It is a rate, not a budget: a `limit` and no period.
 `middleware.APIRateLimiter` (`server/internal/middleware/api_ratelimit.go`)
 counts it in a Redis leaky bucket per person and workspace, where the
-workspace is the token's bound workspace or a verified `X-Workspace-ID`.
+workspace is the token's bound workspace or a verified `X-Workspace-ID` /
+`?workspace_id`; a request naming its workspace by slug, or naming two
+different IDs, counts per person.
 Requests without a workspace, sessions and agent-run tokens follow the
 deployment's `RATE_LIMIT_API_*` settings instead.
 

@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -26,6 +27,7 @@ type apiRateLimitFixture struct {
 	alice, bob     string
 	ws1, ws2, ws3  string // alice is in ws1 and ws2, bob in ws1; nobody in ws3
 	queries        *db.Queries
+	pool           *pgxpool.Pool
 	rdb            *redis.Client
 	metrics        *recordedAPIRateLimitMetrics
 	defaultTimeout time.Duration
@@ -36,7 +38,7 @@ func newAPIRateLimitFixture(t *testing.T) *apiRateLimitFixture {
 	rdb := newRedisTestClient(t)
 	pool := openPool(t)
 	t.Cleanup(pool.Close)
-	f := &apiRateLimitFixture{queries: db.New(pool), rdb: rdb, metrics: &recordedAPIRateLimitMetrics{}}
+	f := &apiRateLimitFixture{queries: db.New(pool), pool: pool, rdb: rdb, metrics: &recordedAPIRateLimitMetrics{}}
 	f.alice = insertRateLimitUser(t, pool)
 	f.bob = insertRateLimitUser(t, pool)
 	f.ws1 = insertRateLimitWorkspace(t, pool, f.alice, f.bob)
@@ -177,6 +179,84 @@ func TestAPIRateLimitPATBucketsPerPersonAndWorkspace(t *testing.T) {
 	wantStatus(t, serveLimited(l, patRequest(f.alice, "token-1", "", uuid.NewString())), http.StatusTooManyRequests, "alice with a random workspace")
 	if f.metrics.count(APIRateLimitPAT, APIRateLimitReject) != 3 {
 		t.Fatalf("metrics = %+v, want three rejections", f.metrics.calls)
+	}
+}
+
+// The bucket follows the workspace a request acts on. The server reads a slug
+// before an ID, and ?workspace_id as well as X-Workspace-ID, so an ID that may
+// disagree with the workspace acted on counts in the person's own bucket: a
+// person in several workspaces cannot multiply one workspace's limit.
+func TestAPIRateLimitBucketFollowsWorkspaceActedOn(t *testing.T) {
+	withQuery := func(r *http.Request, query string) *http.Request {
+		r.URL.RawQuery = query
+		return r
+	}
+	withSlug := func(r *http.Request) *http.Request {
+		r.Header.Set("X-Workspace-Slug", "acme")
+		return r
+	}
+
+	t.Run("a workspace_id query counts in its workspace", func(t *testing.T) {
+		f := newAPIRateLimitFixture(t)
+		l := f.limiter(t, enforce(2), nil)
+		for i := 0; i < 2; i++ {
+			wantStatus(t, serveLimited(l, withQuery(patRequest(f.alice, "t", "", ""), "workspace_id="+f.ws1)), http.StatusOK, "query names ws1")
+		}
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusTooManyRequests, "header names ws1")
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", "")), http.StatusOK, "alice's own bucket")
+	})
+
+	t.Run("two different IDs count in the person's bucket", func(t *testing.T) {
+		f := newAPIRateLimitFixture(t)
+		l := f.limiter(t, enforce(2), nil)
+		wantStatus(t, serveLimited(l, withQuery(patRequest(f.alice, "t", "", f.ws2), "workspace_id="+f.ws1)), http.StatusOK, "header ws2, query ws1")
+		wantStatus(t, serveLimited(l, withQuery(patRequest(f.alice, "t", "", f.ws1), "workspace_id="+f.ws2)), http.StatusOK, "header ws1, query ws2")
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", "")), http.StatusTooManyRequests, "alice's own bucket")
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "ws1 untouched")
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws2)), http.StatusOK, "ws2 untouched")
+	})
+
+	t.Run("a PAT request naming a slug counts in the person's bucket", func(t *testing.T) {
+		f := newAPIRateLimitFixture(t)
+		l := f.limiter(t, enforce(2), nil)
+		wantStatus(t, serveLimited(l, withSlug(patRequest(f.alice, "t", "", f.ws1))), http.StatusOK, "slug header and ws1")
+		wantStatus(t, serveLimited(l, withQuery(patRequest(f.alice, "t", "", f.ws1), "workspace_slug=acme")), http.StatusOK, "slug query and ws1")
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", "")), http.StatusTooManyRequests, "alice's own bucket")
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "ws1 untouched")
+	})
+
+	t.Run("the app's sessions send a slug with its ID and keep the workspace bucket", func(t *testing.T) {
+		f := newAPIRateLimitFixture(t)
+		l := f.limiter(t, APIRateLimitConfig{Action: entitlement.ActionEnforce, SessionPerHour: 2}, nil)
+		for i := 0; i < 2; i++ {
+			wantStatus(t, serveLimited(l, withSlug(sessionRequest(f.alice, f.ws1))), http.StatusOK, "session in ws1")
+		}
+		wantStatus(t, serveLimited(l, withSlug(sessionRequest(f.alice, f.ws1))), http.StatusTooManyRequests, "session's ws1 bucket")
+		wantStatus(t, serveLimited(l, sessionRequest(f.alice, "")), http.StatusOK, "session's own bucket")
+	})
+}
+
+// A guest counts in its workspace's bucket but never enters the membership
+// cache, which every other reader takes for a member who is not a guest.
+func TestAPIRateLimitNeverCachesAGuest(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	guestOf := insertRateLimitWorkspace(t, f.pool)
+	if _, err := f.pool.Exec(context.Background(),
+		`INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'guest')`, guestOf, f.bob); err != nil {
+		t.Fatalf("insert guest: %v", err)
+	}
+	l := f.limiter(t, enforce(1), nil)
+	wantStatus(t, serveLimited(l, patRequest(f.bob, "t", "", guestOf)), http.StatusOK, "guest in its workspace")
+	wantStatus(t, serveLimited(l, patRequest(f.bob, "t", "", guestOf)), http.StatusTooManyRequests, "the guest's workspace bucket")
+	wantStatus(t, serveLimited(l, patRequest(f.bob, "t", "", "")), http.StatusOK, "the guest's own bucket")
+
+	cache := auth.NewMembershipCache(f.rdb)
+	if cached, err := cache.Lookup(context.Background(), f.bob, guestOf); err != nil || cached {
+		t.Fatalf("guest cached = %v, err = %v; the limiter must not cache a guest", cached, err)
+	}
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "member in ws1")
+	if cached, err := cache.Lookup(context.Background(), f.alice, f.ws1); err != nil || !cached {
+		t.Fatalf("member cached = %v, err = %v; want cached", cached, err)
 	}
 }
 
