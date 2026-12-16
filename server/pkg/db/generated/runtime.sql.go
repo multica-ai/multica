@@ -421,6 +421,25 @@ func (q *Queries) CountUndrainedTasksByRuntimeOrAgent(ctx context.Context, arg C
 	return count, err
 }
 
+const countUnfinishedSystemAgentTasksElsewhere = `-- name: CountUnfinishedSystemAgentTasksElsewhere :one
+SELECT count(*) FROM agent_task_queue t
+WHERE t.agent_id IN (
+    SELECT a.id FROM agent a WHERE a.runtime_id = $1 AND a.kind = 'system'
+)
+  AND t.runtime_id IS DISTINCT FROM $1
+  AND t.completed_at IS NULL
+`
+
+// Read-only companion to LockRuntimeRetirementTasks for refusal guidance: an
+// unfinished run of one of this runtime's system agents that is pinned to a
+// different runtime blocks retirement, yet GC's drain count cannot see it.
+func (q *Queries) CountUnfinishedSystemAgentTasksElsewhere(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countUnfinishedSystemAgentTasksElsewhere, runtimeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteAgentRuntime = `-- name: DeleteAgentRuntime :exec
 WITH deleted_rate_limit AS (
     DELETE FROM runtime_rate_limit WHERE runtime_id = $1

@@ -97,6 +97,17 @@ WITH locked_tasks AS (
 SELECT count(*) FILTER (WHERE pending_elsewhere)
 FROM locked_tasks;
 
+-- name: CountUnfinishedSystemAgentTasksElsewhere :one
+-- Read-only companion to LockRuntimeRetirementTasks for refusal guidance: an
+-- unfinished run of one of this runtime's system agents that is pinned to a
+-- different runtime blocks retirement, yet GC's drain count cannot see it.
+SELECT count(*) FROM agent_task_queue t
+WHERE t.agent_id IN (
+    SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
+)
+  AND t.runtime_id IS DISTINCT FROM @runtime_id
+  AND t.completed_at IS NULL;
+
 -- name: LockAgentRuntimeForClaimDelivery :one
 -- The claim delivery gate's lock on the runtime it re-reads owner_id and
 -- visibility from. FOR NO KEY UPDATE still blocks every UPDATE and DELETE of

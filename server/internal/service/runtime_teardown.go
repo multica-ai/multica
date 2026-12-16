@@ -33,11 +33,18 @@ var (
 	ErrRuntimeWorkspaceMismatch = errors.New("runtime agent workspace mismatch")
 )
 
-// RuntimeTeardownOptions controls the only intentional semantic difference
-// between destructive teardown and retirement of a drained instance.
-// Both retention GC and on-demand profile-instance retirement require drain.
+// RuntimeTeardownOptions controls how destructive teardown differs from
+// retiring a drained instance. Both retention GC and on-demand
+// profile-instance retirement require drain and keep Builder conversations.
 type RuntimeTeardownOptions struct {
 	CancelNonTerminalTasks bool
+	// KeepBuilderConversations unbinds the carrier of every Builder
+	// conversation its creator can still return to instead of deleting it with
+	// the runtime's other system agents. Retirement and GC remove a machine
+	// nobody chose to give up on, so they must not take a colleague's unfinished
+	// agent draft with it; the creator later picks a runtime they can use.
+	// Explicit deletes of a whole runtime or profile keep their existing scope.
+	KeepBuilderConversations bool
 }
 
 // RuntimeTeardownResult reports committed business-object changes so callers
@@ -46,6 +53,9 @@ type RuntimeTeardownResult struct {
 	UnboundAgents    []db.Agent
 	CancelledTasks   []db.AgentTaskQueue
 	PausedAutopilots []db.Autopilot
+	// KeptBuilderConversations counts Builder carriers left unbound by
+	// KeepBuilderConversations.
+	KeptBuilderConversations int64
 }
 
 // ValidateRuntimeAgentWorkspaces refuses to mutate cross-workspace bindings.
@@ -68,7 +78,8 @@ func ValidateRuntimeAgentWorkspaces(runtime db.AgentRuntime, agents []db.Agent) 
 // User agents are persistent business objects and survive unbound. System
 // agents are runtime-local infrastructure and are deleted only after their
 // non-FK dependencies are pruned; their runtime-local builder drafts and chat
-// draft restores are deleted with them. Task history is detached before runtime
+// draft restores are deleted with them unless KeepBuilderConversations keeps a
+// Builder conversation by unbinding its carrier. Task history is detached before runtime
 // deletion so the legacy ON DELETE CASCADE cannot erase it.
 func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID, opts RuntimeTeardownOptions) (RuntimeTeardownResult, error) {
 	var out RuntimeTeardownResult
@@ -145,6 +156,20 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 	}
 	if remaining != 0 {
 		return out, fmt.Errorf("task history still references runtime after detach: %d", remaining)
+	}
+
+	if opts.KeepBuilderConversations {
+		// Session before carrier, the order Builder sends and runtime switches
+		// use. An unbound carrier no longer matches the runtime-scoped cleanup
+		// below, so its session, draft, receipts and wakeups all stay.
+		if _, err := qtx.LockChatSessionsBySystemRuntimeAgents(ctx, runtimeID); err != nil {
+			return out, fmt.Errorf("lock builder sessions: %w", err)
+		}
+		kept, err := qtx.UnbindAgentBuilderCarriersWithWorkByRuntime(ctx, runtimeID)
+		if err != nil {
+			return out, fmt.Errorf("keep builder conversations: %w", err)
+		}
+		out.KeptBuilderConversations = kept
 	}
 
 	// These tables intentionally lack agent foreign keys, so they must be

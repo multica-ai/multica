@@ -976,10 +976,13 @@ func runtimeLiveProfile(ctx context.Context, q *db.Queries, rt db.AgentRuntime) 
 	return profile, true, nil
 }
 
-// Report the same GC blockers for strict and confirmed instance refusals.
-// The strict path uses its transaction so the guidance describes the state
-// that actually blocked retirement.
-func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Context, q *db.Queries, rt db.AgentRuntime, profile db.RuntimeProfile) {
+// writeProfileInstanceDeleteRefusal explains why one instance of a live custom
+// runtime profile was not removed, and what would remove it. cascade reports
+// which request was refused: a confirmed cascade (or a CLI --cascade preflight)
+// is never available for these instances, while the strict delete retires the
+// instance once it is offline and drained. The strict path passes its
+// transaction so the guidance describes the state that actually blocked it.
+func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Context, q *db.Queries, rt db.AgentRuntime, profile db.RuntimeProfile, cascade bool) {
 	blockers := profileInstanceRefusalBlockers(ctx, q, rt.ID)
 	known := blockers.known
 	ttlDays := service.OfflineRuntimeTTLDays()
@@ -988,33 +991,40 @@ func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Contex
 	if rt.CustomName.Valid && strings.TrimSpace(rt.CustomName.String) != "" {
 		name = rt.CustomName.String
 	}
+	retireCmd := "multica runtime delete " + uuidToString(rt.ID)
 
-	lead := fmt.Sprintf(
-		"cannot delete %q on its own: it is registered from the custom runtime profile %q.",
-		name, profile.DisplayName,
-	)
+	var lead string
+	if cascade {
+		lead = fmt.Sprintf(
+			"cascade deletion is unavailable for %q: it is registered from the custom runtime profile %q, so its agents are never unbound and its tasks never cancelled through it.",
+			name, profile.DisplayName,
+		)
+	} else {
+		lead = fmt.Sprintf(
+			"cannot delete %q yet: it is registered from the custom runtime profile %q.",
+			name, profile.DisplayName,
+		)
+	}
 	scope := "Deleting the profile instead would remove this runtime on every machine that registered it, not just this one."
+	whenDrained := fmt.Sprintf(
+		"Once it is offline with no active agents and no unfinished tasks, a workspace owner or admin can retire it with %s; otherwise Multica removes it automatically after %d days offline.",
+		retireCmd, ttlDays,
+	)
 
 	parts := []string{lead}
 	switch {
 	case keepsLegacyAnchor:
 		parts = append(parts, "Edit this custom runtime and choose the machine that should keep it. Unused copies on other machines are removed when the binding is saved; move or archive their agents and finish pending tasks first. Until then, this legacy instance is kept so the machine can reconnect.")
 	case rt.Status == "online":
-		parts = append(parts, fmt.Sprintf(
-			"It is still online, so its daemon would register it again. Stop that daemon first; Multica then removes the runtime automatically after %d days offline, once no agent is bound to it and nothing is still running on it.",
-			ttlDays,
-		))
+		parts = append(parts, "It is still online, so its daemon would register it again. Stop that daemon first.", whenDrained)
 	case !known:
 		// Blocker set unavailable; promise only what holds regardless of it.
-		parts = append(parts, fmt.Sprintf(
-			"It is offline, and Multica removes offline runtimes automatically after %d days, once no agent is bound to them and nothing is still running on them.",
-			ttlDays,
-		))
-	case len(blockers.agents) > 0 || blockers.undrainedTasks > 0:
-		// GC needs BOTH gone. Naming only the agents would send a user who
-		// clears them straight back here a week later, still waiting on a task
-		// nothing told them about — a deferred run left behind when its agent
-		// was rebound elsewhere is the ordinary way this happens.
+		parts = append(parts, "It is offline.", whenDrained)
+	case len(blockers.agents) > 0 || blockers.undrainedTasks > 0 || blockers.systemTasksElsewhere > 0:
+		// Name every blocker. Naming only the agents would send a user who
+		// clears them straight back here, still waiting on a task nothing told
+		// them about — a deferred run left behind when its agent was rebound
+		// elsewhere is the ordinary way this happens.
 		var holds []string
 		if n := len(blockers.agents); n > 0 {
 			holds = append(holds, fmt.Sprintf("%d agent(s) are still bound to it", n))
@@ -1022,19 +1032,26 @@ func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Contex
 		if n := blockers.undrainedTasks; n > 0 {
 			holds = append(holds, fmt.Sprintf("%d unfinished task(s) belong to it or to agents bound to it", n))
 		}
-		parts = append(parts, fmt.Sprintf(
-			"It is offline, but %s, which holds it in place; Multica removes the runtime automatically after %d days offline once that is cleared.",
-			strings.Join(holds, " and "), ttlDays,
-		))
+		if n := blockers.systemTasksElsewhere; n > 0 {
+			holds = append(holds, fmt.Sprintf("%d unfinished task(s) of its built-in agents are pinned to another runtime", n))
+		}
+		parts = append(parts, fmt.Sprintf("It is offline, but %s, which holds it in place.", strings.Join(holds, " and ")))
 		parts = append(parts, blockingAgentRemedies(blockingAgentClassesFromAgents(blockers.agents), blockingAgentScopeInstance)...)
-		if blockers.undrainedTasks > 0 {
+		if blockers.undrainedTasks > 0 || blockers.systemTasksElsewhere > 0 {
 			parts = append(parts, "Let those tasks finish, or cancel them — one can be running on a different machine if its agent was moved there.")
 		}
-	default:
-		parts[0] = fmt.Sprintf("Cascade deletion is unavailable for %q from the custom runtime profile %q.", name, profile.DisplayName)
+		parts = append(parts, whenDrained)
+	case cascade:
 		parts = append(parts, fmt.Sprintf(
-			"A workspace owner or admin can request immediate retirement with multica runtime delete %s. It will also be cleaned up automatically after %d days offline if it stays drained.",
-			uuidToString(rt.ID), ttlDays,
+			"It is offline with nothing holding it, so a workspace owner or admin can retire it now with %s (without --cascade); otherwise Multica removes it automatically after %d days offline.",
+			retireCmd, ttlDays,
+		))
+	default:
+		// The strict delete saw a blocker that is gone by the time this
+		// guidance re-read the state, for example a task that just finished.
+		parts = append(parts, fmt.Sprintf(
+			"It was busy when Multica checked it and nothing holds it now, so run %s again.",
+			retireCmd,
 		))
 	}
 	parts = append(parts, scope)
@@ -1059,7 +1076,7 @@ func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Contex
 	}
 	if known {
 		resp["active_agent_count"] = len(blockers.agents)
-		resp["undrained_task_count"] = blockers.undrainedTasks
+		resp["undrained_task_count"] = blockers.undrainedTasks + blockers.systemTasksElsewhere
 	}
 	writeJSON(w, http.StatusConflict, resp)
 }
@@ -1073,7 +1090,11 @@ func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Contex
 type profileInstanceBlockers struct {
 	agents         []db.Agent
 	undrainedTasks int64
-	known          bool
+	// systemTasksElsewhere counts unfinished runs of this runtime's system
+	// agents pinned to another runtime. GC does not count them, but retirement
+	// refuses on them (LockRuntimeRetirementTasks), so the guidance must too.
+	systemTasksElsewhere int64
+	known                bool
 }
 
 // profileInstanceRefusalBlockers reads what would stop retention GC from
@@ -1112,7 +1133,13 @@ func profileInstanceRefusalBlockers(ctx context.Context, q *db.Queries, runtimeI
 			"runtime_id", uuidToString(runtimeID), "error", err)
 		return profileInstanceBlockers{}
 	}
-	return profileInstanceBlockers{agents: agents, undrainedTasks: tasks, known: true}
+	elsewhere, err := q.CountUnfinishedSystemAgentTasksElsewhere(ctx, runtimeID)
+	if err != nil {
+		slog.Warn("profile instance refusal: system task lookup failed",
+			"runtime_id", uuidToString(runtimeID), "error", err)
+		return profileInstanceBlockers{}
+	}
+	return profileInstanceBlockers{agents: agents, undrainedTasks: tasks, systemTasksElsewhere: elsewhere, known: true}
 }
 
 // canUseRuntimeForAgent checks runtime-owner consent after workspace membership.
@@ -1444,8 +1471,15 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hasLiveProfile {
-		if rt.Status != "offline" || r.URL.Query().Get("cascade_preflight") == "true" {
-			writeProfileInstanceDeleteRefusal(w, r.Context(), h.Queries, rt, profile)
+		cascade := r.URL.Query().Get("cascade_preflight") == "true"
+		if rt.Status != "offline" || cascade {
+			writeProfileInstanceDeleteRefusal(w, r.Context(), h.Queries, rt, profile, cascade)
+			return
+		}
+		// Retirement is a workspace-admin action, like deleting the profile:
+		// a task or daemon credential must not borrow its owner's role.
+		if isMachineCredentialActor(r) {
+			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 			return
 		}
 		if !roleAllowed(member.Role, "owner", "admin") {
@@ -1493,6 +1527,11 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	// after this check and then be silently unbound by the teardown.
 	locked, err := qtx.LockAgentRuntime(r.Context(), rt.ID)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Another delete or the sweeper removed it after the preflight.
+			writeError(w, http.StatusNotFound, "runtime not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to lock runtime")
 		return
 	}
@@ -1506,7 +1545,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeError(w, http.StatusConflict, "runtime profile or workspace permissions changed. Refresh and retry")
 			} else if errors.Is(err, service.ErrRuntimeNotDrained) {
-				writeError(w, http.StatusConflict, "a system agent on this runtime still has unfinished work on another runtime")
+				writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile, false)
 			} else if isRetryableLockFailure(err) {
 				writeError(w, http.StatusConflict, "retry when runtime work is idle")
 			} else {
@@ -1523,7 +1562,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !eligible {
-			writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile)
+			writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile, false)
 			return
 		}
 	} else {
@@ -1553,11 +1592,14 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	teardown, err := service.TeardownRuntime(r.Context(), qtx, locked.ID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: !hasLiveProfile})
+	teardown, err := service.TeardownRuntime(r.Context(), qtx, locked.ID, service.RuntimeTeardownOptions{
+		CancelNonTerminalTasks:   !hasLiveProfile,
+		KeepBuilderConversations: hasLiveProfile,
+	})
 	if err != nil {
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			if hasLiveProfile {
-				writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile)
+				writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile, false)
 				return
 			}
 			slog.Error("runtime delete aborted: tasks not drained",
@@ -1711,7 +1753,7 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if hasLiveProfile {
-		writeProfileInstanceDeleteRefusal(w, r.Context(), h.Queries, rt, profile)
+		writeProfileInstanceDeleteRefusal(w, r.Context(), h.Queries, rt, profile, true)
 		return
 	}
 	if rt.ProfileID.Valid {

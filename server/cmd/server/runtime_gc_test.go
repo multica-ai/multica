@@ -299,6 +299,73 @@ func TestRuntimeGC_DeletesSystemAgentAndRuntime(t *testing.T) {
 	}
 }
 
+// Retention GC removes a machine nobody chose to give up on, so it keeps every
+// Builder conversation its creator can return to (a message or a saved
+// configuration) by unbinding the carrier, and still removes untouched ones.
+func TestRuntimeGC_KeepsBuilderConversationsUnbound(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+	ctx := context.Background()
+	runtimeID := createRuntimeGCFixtureRuntime(t, ctx, "builder-conversations")
+	newCarrier := func(suffix string) (string, string) {
+		t.Helper()
+		agentID := createRuntimeGCFixtureAgent(t, ctx, runtimeID, suffix)
+		if _, err := testPool.Exec(ctx, `
+			UPDATE agent SET kind = 'system', system_key = 'agent_builder:' || $2 WHERE id = $1
+		`, agentID, uuid.NewString()); err != nil {
+			t.Fatalf("convert fixture to builder carrier: %v", err)
+		}
+		var sessionID string
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id)
+			VALUES ($1, $2, $3, 'Create an agent', $4)
+			RETURNING id
+		`, testWorkspaceID, agentID, testUserID, runtimeID).Scan(&sessionID); err != nil {
+			t.Fatalf("insert builder session: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_builder_draft WHERE chat_session_id = $1`, sessionID)
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+		})
+		return agentID, sessionID
+	}
+	keptAgent, keptSession := newCarrier("builder-with-draft")
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO agent_builder_draft (chat_session_id, workspace_id, draft)
+		VALUES ($1, $2, '{"name":"Kept"}'::jsonb)
+	`, keptSession, testWorkspaceID); err != nil {
+		t.Fatalf("insert builder draft: %v", err)
+	}
+	blankAgent, blankSession := newCarrier("builder-untouched")
+
+	result, err := gcRuntime(ctx, testPool, db.New(testPool), parseUUID(runtimeID))
+	if err != nil {
+		t.Fatalf("gcRuntime: %v", err)
+	}
+	if !result.deleted || result.skipReason != "" {
+		t.Fatalf("gc result deleted=%v skip_reason=%q, want deleted", result.deleted, result.skipReason)
+	}
+	var keptUnbound bool
+	var keptDrafts, keptSessions, blankAgents, blankSessions int
+	if err := testPool.QueryRow(ctx, `
+		SELECT
+			(SELECT runtime_id IS NULL FROM agent WHERE id = $1),
+			(SELECT count(*) FROM agent_builder_draft WHERE chat_session_id = $2),
+			(SELECT count(*) FROM chat_session WHERE id = $2),
+			(SELECT count(*) FROM agent WHERE id = $3),
+			(SELECT count(*) FROM chat_session WHERE id = $4)
+	`, keptAgent, keptSession, blankAgent, blankSession).Scan(&keptUnbound, &keptDrafts, &keptSessions, &blankAgents, &blankSessions); err != nil {
+		t.Fatalf("inspect builder rows: %v", err)
+	}
+	if !keptUnbound || keptDrafts != 1 || keptSessions != 1 {
+		t.Fatalf("kept conversation: unbound=%v drafts=%d sessions=%d", keptUnbound, keptDrafts, keptSessions)
+	}
+	if blankAgents != 0 || blankSessions != 0 {
+		t.Fatalf("untouched conversation left behind: agents=%d sessions=%d", blankAgents, blankSessions)
+	}
+}
+
 func TestRuntimeGC_ProfileBackedInstanceKeepsProfile(t *testing.T) {
 	if testPool == nil {
 		t.Skip("no database connection")
