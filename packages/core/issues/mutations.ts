@@ -56,8 +56,9 @@ import type {
   BatchIssueLabelOps,
   BatchIssuePropertyOps,
 } from "../types";
-import type { Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
+import type { AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
 import { sortTimelineEntriesAsc } from "./timeline-sort";
+import { commentToTimelineEntry } from "./comment-thread";
 import { applyCommentDeletion, removeCommentSubtree } from "./comment-deletion";
 import { configStore } from "../config";
 import {
@@ -1255,6 +1256,43 @@ function collectThreadCommentIds(
     }
   }
   return ids;
+}
+
+/**
+ * Answer an agent question card (MUL-7067). The server answers with the
+ * question, now marked answered, and the member's answer comment; both go
+ * into the timeline cache in place, deduped against the WS broadcasts that
+ * carry the same rows. A failure (including 409, someone else answered
+ * first) refetches the timeline so the card shows the accepted answer.
+ */
+export function useAnswerCommentQuestion(issueId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
+      api.answerCommentQuestion(commentId, answers),
+    onSuccess: ({ question, answer }) => {
+      if (!question.id || !answer.id) {
+        qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+        return;
+      }
+      const questionEntry = commentToTimelineEntry(question);
+      const answerEntry = commentToTimelineEntry(answer);
+      qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) => {
+        if (!old) return old;
+        const next = old.map((e) =>
+          e.id === questionEntry.id
+            ? { ...questionEntry, actor_name: e.actor_name, actor_avatar_url: e.actor_avatar_url }
+            : e,
+        );
+        return next.some((e) => e.id === answerEntry.id) ? next : sortTimelineEntriesAsc([...next, answerEntry]);
+      });
+      // The answer starts the asking agent's next run.
+      qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+    },
+    onError: () => {
+      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+    },
+  });
 }
 
 export function useResolveComment(issueId: string) {

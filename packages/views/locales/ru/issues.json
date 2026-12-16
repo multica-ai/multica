@@ -855,6 +855,23 @@
     "replied_preview": "ответил: {{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "Можно выбрать несколько.",
+      "other": "Другое",
+      "other_placeholder": "Напишите свой ответ",
+      "recommended": "Рекомендуется",
+      "continues": "{{name}} продолжит после вашего ответа",
+      "previous": "Назад",
+      "next": "Далее",
+      "submit": "Отправить ответ",
+      "submit_failed": "Не удалось отправить ответ. Попробуйте ещё раз.",
+      "already_answered": "На этот вопрос уже ответили.",
+      "answered": "Отвечено",
+      "answered_by": "Ответил(а) {{name}}",
+      "answered_question_of": "Ответ на вопрос {{name}}",
+      "list_separator": ", ",
+      "header_chip": "Ждёт ответа · {{count}}"
+    },
     "add_reaction": "Добавить реакцию",
     "collapse_thread": "Свернуть тред",
     "expand_thread": "Развернуть тред",

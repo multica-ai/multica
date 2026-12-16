@@ -812,6 +812,23 @@
     "replied_preview": "replied: {{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "Choose one or more.",
+      "other": "Other",
+      "other_placeholder": "Write your answer",
+      "recommended": "Recommended",
+      "continues": "{{name}} continues once you answer",
+      "previous": "Back",
+      "next": "Next",
+      "submit": "Submit answer",
+      "submit_failed": "Couldn't send your answer. Try again.",
+      "already_answered": "This question was already answered.",
+      "answered": "Answered",
+      "answered_by": "Answered by {{name}}",
+      "answered_question_of": "Answered {{name}}'s question",
+      "list_separator": ", ",
+      "header_chip": "Waiting for answer · {{count}}"
+    },
     "add_reaction": "Add reaction",
     "collapse_thread": "Collapse thread",
     "expand_thread": "Expand thread",
