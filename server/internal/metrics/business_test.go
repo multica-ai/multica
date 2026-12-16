@@ -157,6 +157,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.ObserveChatClaimRolloutMissingQuery(0.01)
 	m.RecordIssueMetadataMutation("set", "changed", 10*time.Millisecond)
 	m.RecordTaskMessageBatch("v0.16.0", 150, 1)
+	m.RecordDaemonHTTPHeartbeat("ws_disconnected", 4)
 	m.RecordLLMUsage("issue", "local", "codex", "gpt-5.4", 1, 1, 1, 1, 0)
 	m.RecordLLMUsage("issue", "local", "custom-provider", "custom-model", 1, 0, 0, 0, 0)
 
@@ -531,6 +532,33 @@ func TestBusinessMetricsTaskMessageBatch(t *testing.T) {
 	}
 	var disabled *BusinessMetrics
 	disabled.RecordTaskMessageBatch("v0.16.2", 150, 1)
+}
+
+func TestBusinessMetricsDaemonHTTPHeartbeat(t *testing.T) {
+	m := NewBusinessMetrics()
+	m.RecordDaemonHTTPHeartbeat("ws_disconnected", 12)
+	m.RecordDaemonHTTPHeartbeat("ws_disconnected", 3)
+	m.RecordDaemonHTTPHeartbeat("ws_ack_stale", 1)
+	m.RecordDaemonHTTPHeartbeat("pending_work_hint", 1)
+	m.RecordDaemonHTTPHeartbeat("", 1)
+	m.RecordDaemonHTTPHeartbeat("spoofed-reason-123", 1)
+
+	if got := testutil.CollectAndCount(m.daemonHTTPHeartbeatRuntimes); got != 5 {
+		t.Fatalf("http heartbeat series = %d, want 5 (three reasons, unknown, other)", got)
+	}
+	for raw, want := range map[string]string{
+		"ws_disconnected":    "ws_disconnected",
+		"ws_ack_stale":       "ws_ack_stale",
+		"pending_work_hint":  "pending_work_hint",
+		"":                   "unknown",
+		"spoofed-reason-123": "other",
+	} {
+		if got := daemonHTTPHeartbeatReasonLabel(raw); got != want {
+			t.Errorf("daemonHTTPHeartbeatReasonLabel(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	var disabled *BusinessMetrics
+	disabled.RecordDaemonHTTPHeartbeat("ws_disconnected", 1)
 }
 
 func TestFlushTierLabel(t *testing.T) {

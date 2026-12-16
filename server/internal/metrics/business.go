@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -109,6 +110,11 @@ type BusinessMetrics struct {
 	// daemon used (MUL-11279). Its _count is the report rate, which that
 	// interval drives; _sum / _count is how many messages each report carries.
 	taskMessageBatchRows *prometheus.HistogramVec
+	// daemonHTTPHeartbeatRuntimes is the runtime count of each HTTP heartbeat
+	// request, by the reason the daemon gave for not using its WebSocket
+	// heartbeat (MUL-11328). Its _count is the request rate, its _sum the
+	// runtime beats those requests carry.
+	daemonHTTPHeartbeatRuntimes *prometheus.HistogramVec
 
 	activeMu    sync.Mutex
 	activeTasks map[string]activeTaskLabels
@@ -363,6 +369,11 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Help:    "Messages per transcript batch a run reports, by the reporting daemon's major.minor version and flush tier.",
 			Buckets: taskMessageBatchRowBuckets,
 		}, metricLabels("multica_task_message_batch_rows")),
+		daemonHTTPHeartbeatRuntimes: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica", Subsystem: "daemon", Name: "http_heartbeat_runtimes",
+			Help:    "Runtimes per HTTP heartbeat request, by the reason the daemon gave for using HTTP instead of its WebSocket heartbeat (unknown for daemons that do not report one).",
+			Buckets: daemonHTTPHeartbeatRuntimeBuckets,
+		}, metricLabels("multica_daemon_http_heartbeat_runtimes")),
 		activeTasks: map[string]activeTaskLabels{},
 		events:      newBusinessEventMetrics(),
 	}
@@ -439,6 +450,7 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.githubPRSnapshotViewRefresh,
 		m.githubPRSnapshotRefresh,
 		m.taskMessageBatchRows,
+		m.daemonHTTPHeartbeatRuntimes,
 	}, m.events.collectors()...)
 }
 
@@ -578,6 +590,30 @@ func (m *BusinessMetrics) RecordTaskMessageBatch(clientVersion string, flushInte
 		return
 	}
 	m.taskMessageBatchRows.WithLabelValues(daemonVersionLabel(clientVersion), flushTierLabel(flushIntervalMs)).Observe(float64(rows))
+}
+
+var daemonHTTPHeartbeatRuntimeBuckets = []float64{1, 2, 5, 10, 20, 50, 100, 200}
+
+// daemonHTTPHeartbeatReasonLabel bounds the client-sent HTTP heartbeat reason
+// to the values daemons send: "unknown" when absent, "other" when unrecognized.
+func daemonHTTPHeartbeatReasonLabel(reason string) string {
+	switch reason {
+	case protocol.HeartbeatReasonWSDisconnected, protocol.HeartbeatReasonWSAckStale, protocol.HeartbeatReasonPendingWorkHint:
+		return reason
+	case "":
+		return "unknown"
+	default:
+		return "other"
+	}
+}
+
+// RecordDaemonHTTPHeartbeat observes one HTTP heartbeat request covering
+// runtimes runtimes, sent for reason.
+func (m *BusinessMetrics) RecordDaemonHTTPHeartbeat(reason string, runtimes int) {
+	if m == nil {
+		return
+	}
+	m.daemonHTTPHeartbeatRuntimes.WithLabelValues(daemonHTTPHeartbeatReasonLabel(reason)).Observe(float64(runtimes))
 }
 
 func (m *BusinessMetrics) RecordEntitlementConfigError() {
