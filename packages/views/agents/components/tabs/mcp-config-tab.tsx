@@ -478,11 +478,6 @@ export function McpConfigTab({
             </Button>
           )}
         </div>
-        {runtimeWinsNameClash && (
-          <p className="text-caption text-muted-foreground">
-            {t(($) => $.tab_body.mcp_config.runtime_always_loaded_hint)}
-          </p>
-        )}
         {!runtime ? (
           <McpNotice text={t(($) => $.tab_body.mcp_config.runtime_missing)} />
         ) : !canReadRuntime ? (
@@ -510,21 +505,28 @@ export function McpConfigTab({
         ) : runtimeQuery.data.mcpServers.length === 0 ? (
           <McpNotice text={t(($) => $.tab_body.mcp_config.runtime_empty)} />
         ) : (
-          <McpServerList
-            servers={runtimeQuery.data.mcpServers.map((server) => ({
-              name: server.name,
-              transport: server.transport || "unknown",
-              enabled: server.enabled,
-              source: server.source,
-              overridden: effectiveNames.has(server.name),
-            }))}
-            disabledLabel={t(($) => $.tab_body.mcp_config.runtime_disabled_badge)}
-            overriddenLabel={
-              runtimeWinsNameClash
-                ? t(($) => $.tab_body.mcp_config.runtime_conflict_badge)
-                : t(($) => $.tab_body.mcp_config.runtime_overridden_badge)
-            }
-          />
+          <>
+            {runtimeWinsNameClash && (
+              <p className="text-caption text-muted-foreground">
+                {t(($) => $.tab_body.mcp_config.runtime_always_loaded_hint)}
+              </p>
+            )}
+            <McpServerList
+              servers={runtimeQuery.data.mcpServers.map((server) => ({
+                name: server.name,
+                transport: server.transport || "unknown",
+                enabled: server.enabled,
+                source: server.source,
+                overridden: effectiveNames.has(server.name),
+              }))}
+              disabledLabel={t(($) => $.tab_body.mcp_config.runtime_disabled_badge)}
+              overriddenLabel={
+                runtimeWinsNameClash
+                  ? t(($) => $.tab_body.mcp_config.runtime_conflict_badge)
+                  : t(($) => $.tab_body.mcp_config.runtime_overridden_badge)
+              }
+            />
+          </>
         )}
       </section>
 
