@@ -1134,7 +1134,20 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// shape even if a later task comes from an older CLI or a different runtime
 	// that omits the mode hint. This also makes provider transitions on a reused
 	// workdir backward compatible.
-	if params.IsolatedGitMetadata || isIsolatedCheckoutContext(ctx, worktreePath) {
+	isolated := params.IsolatedGitMetadata || isIsolatedCheckoutContext(ctx, worktreePath)
+
+	// Repair before any git command runs in a linked worktree of this cache:
+	// with core.bare in the common config, reset/status in a reused worktree
+	// and post-checkout hooks in a new one fail as "must be run in a work
+	// tree". An isolated clone has its own config and does not need it, unless
+	// it is about to replace a linked worktree whose state must be inspected.
+	if !isolated || isGitWorktree(worktreePath) {
+		if err := repairWorktreeConfigContext(ctx, barePath); err != nil {
+			return nil, fmt.Errorf("repair worktree config: %w", err)
+		}
+	}
+
+	if isolated {
 		result, err := c.createOrUpdateIsolatedCheckoutWithSparseContext(
 			ctx,
 			barePath,
