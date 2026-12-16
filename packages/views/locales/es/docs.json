@@ -118,7 +118,8 @@
     "errors": {
       "save": "No se pudo publicar el comentario",
       "delete": "No se pudo eliminar el comentario",
-      "resolve": "No se pudo actualizar el comentario"
+      "resolve": "No se pudo actualizar el comentario",
+      "quote_limit": "Selecciona como máximo {{count}} caracteres cada vez."
     },
     "run_waiting_retry": "Esperando para reintentar"
   },
