@@ -7,6 +7,9 @@ describe("providerSupportsMcpConfig", () => {
     expect(providerSupportsMcpConfig("claude")).toBe(true);
     expect(providerSupportsMcpConfig("devin")).toBe(true);
     expect(providerSupportsMcpConfig("zcode")).toBe(true);
+    // FreeHand's ACP server binds client-supplied stdio + HTTP servers per
+    // session (session/new and session/load both consume `mcpServers`).
+    expect(providerSupportsMcpConfig("freehand")).toBe(true);
   });
   it("rejects providers whose runtime ignores mcp_config", () => {
     expect(providerSupportsMcpConfig("antigravity")).toBe(false);

@@ -179,6 +179,7 @@ var (
 		"mcode":         "mcode",
 		"muse":          "muse",
 		"zeroclaw":      "zeroclaw",
+		"freehand":      "freehand",
 		"museapp":       "museapp",
 		"zcode":         "zcode",
 		"multica_agent": "multica_agent",

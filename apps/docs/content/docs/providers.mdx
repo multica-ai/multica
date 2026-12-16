@@ -52,6 +52,7 @@ Install steps are in [Install AI coding tools](/install-agent-runtime).
 | Dim | `dim` | ✓ | ✓ | ✓ | — |
 | ZeroClaw | `zeroclaw` | ✓ | — | — | — |
 | ZCode | `zcode` / ZCode Desktop | ✓ | ✓ | ✓ | `.zcode/skills/` |
+| FreeHand (Experimental) | `freehand` | ✓ | ✓ | — | project `AGENTS.md` |
 
 <Callout type="info">
 Gemini CLI is not supported. It was removed from the built-in tools, so a page that lists Gemini among the tools Multica runs is out of date.
@@ -66,6 +67,8 @@ Amp also requires `AMP_API_KEY` in the daemon or agent environment; a saved inte
 "Multica-managed MCP" means you can define MCP servers in the agent configuration and Multica passes them to the tool before a run. The column only says whether Multica can configure it for you, not whether the tool has other ways to configure MCP.
 
 Tools with — under "Model picked in Multica" take their model from their own configuration; see [Model sources](#model-sources).
+
+FreeHand (Experimental) runs [microsoft/FreeHand](https://github.com/microsoft/FreeHand), a minimalist harness — one `bash` tool, a ~200-word runtime prompt, and a context the model manages itself. It requires FreeHand 0.1.4+ (`pip install freehand-ai`, then `freehand login`) and runs commands with your full user permissions: it has no sandbox and asks no approvals, on Multica runs exactly as in its own terminal. FreeHand only reads a project's `AGENTS.md` and project skills once that project folder is trusted in FreeHand itself — run `freehand` once interactively in the project and answer the trust prompt, or the run still works but starts without the project instructions file. Multica's runtime brief is prepended to the task prompt, so it reaches the model either way.
 
 Devin supports stdio MCP servers; HTTP/SSE entries are passed only if the CLI advertises support. Devin skills are imported from `$XDG_CONFIG_HOME/devin/skills` (default `~/.config/devin/skills`) or `%APPDATA%\devin\skills` on Windows, then the legacy `cognition/skills` root, then `~/.codeium/<channel>/skills` (`windsurf`, `windsurf-next`, `windsurf-insiders`, in that order), and finally `~/.agents/skills`. On duplicate skill keys, the first root wins for both listing and import.
 

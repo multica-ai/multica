@@ -349,6 +349,16 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	if e, ok := probe("MULTICA_ZEROCLAW_PATH", "zeroclaw", ""); ok {
 		agents["zeroclaw"] = e
 	}
+	// FreeHand (`freehand`, microsoft/FreeHand, PyPI `freehand-ai`) is a
+	// minimalist agent harness driven over ACP via `freehand acp` (added in
+	// 0.1.4). It takes no model env var: its ACP server has no
+	// session/set_model and no handler reads a model param, so the model
+	// comes from `freehand login` / ~/.freehand config and ExecOptions.Model
+	// can never be applied — see ModelSelectionSupported. Reading one here
+	// would only advertise a knob that silently does nothing.
+	if e, ok := probe("MULTICA_FREEHAND_PATH", "freehand", ""); ok {
+		agents["freehand"] = e
+	}
 	// museapp (muse.ai) is not a CLI: there is no binary to discover. The
 	// daemon advertises a museapp runtime exactly when
 	// MULTICA_MUSEAPP_ENDPOINT points at a Muse receptionist; reachability and
