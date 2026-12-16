@@ -89,6 +89,21 @@ func (p *claudeProcess) dispatch(deliver func(*claudeTurn)) {
 	}
 }
 
+// attach makes t the active turn of a process taken from the warm pool. It
+// fails when the process was tainted after the pool checked it: taint and
+// attach both happen under turnMu, so an event either reached the process
+// before the turn was attached, and the process is not used, or it reaches the
+// turn.
+func (p *claudeProcess) attach(t *claudeTurn) bool {
+	p.turnMu.Lock()
+	defer p.turnMu.Unlock()
+	if p.tainted.Load() {
+		return false
+	}
+	p.activeTurn = t
+	return true
+}
+
 // route hands an event to the active turn, or answers it for the process when
 // no turn is attached.
 //

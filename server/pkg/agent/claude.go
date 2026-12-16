@@ -151,8 +151,29 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	turn.coldStart = !warmHit
 	if warmHit {
 		turn.sessionID = proc.sessionID
+		if !proc.attach(turn) {
+			// The parked process started work on its own after the pool handed
+			// it out, so handleDetached is stopping it. Resume on a fresh one.
+			b.cfg.Logger.Info("claude warm session stopped before reuse; spawning a fresh process",
+				"session_id", proc.sessionID,
+			)
+			warmHit = false
+			var err error
+			proc, usageSnapshot, err = b.spawnClaudeProcess(context.Background(), execPath, opts, pooled, fingerprint)
+			if err != nil {
+				cancel()
+				return nil, err
+			}
+			turn.proc = proc
+			turn.usageSnapshot = usageSnapshot
+			turn.baselineUsage = nil
+			turn.coldStart = true
+			turn.sessionID = ""
+		}
 	}
-	proc.setActiveTurn(turn)
+	if !warmHit {
+		proc.setActiveTurn(turn)
+	}
 	if warmHit {
 		b.cfg.Logger.Info("claude warm session reused",
 			"pid", proc.cmd.Process.Pid,

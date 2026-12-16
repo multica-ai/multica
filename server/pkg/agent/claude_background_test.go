@@ -800,3 +800,19 @@ func TestClaudeEventsAfterDoneDoNotChangeOutcome(t *testing.T) {
 		}
 	}
 }
+
+// A process tainted after the warm pool handed it out is not attached: the
+// run resumes on a fresh process instead of one that is being stopped.
+func TestClaudeAttachRefusesTaintedProcess(t *testing.T) {
+	t.Parallel()
+	p := &claudeProcess{}
+	turn := &claudeTurn{}
+	if !p.attach(turn) || p.activeTurn != turn {
+		t.Fatal("a clean process must take the turn")
+	}
+	p.setActiveTurn(nil)
+	p.tainted.Store(true)
+	if p.attach(turn) || p.activeTurn != nil {
+		t.Fatal("a tainted process must not take the turn")
+	}
+}
