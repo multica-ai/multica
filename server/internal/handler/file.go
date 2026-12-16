@@ -1533,6 +1533,70 @@ func isTextPreviewable(contentType, filename string) bool {
 	return attachmentTextPreview.allows(contentType, filename)
 }
 
+// GetAttachmentBinaryPreview — GET /api/attachments/{id}/preview-binary
+//
+// Streams the raw bytes of an allowlisted client-parsed binary attachment
+// (XLSX, DOCX, ZIP, TAR/TGZ/TAR.GZ) back to the browser. Exists for the same
+// reason as GetAttachmentContent: CloudFront does not send CORS headers for
+// script-driven ArrayBuffer fetches.
+//
+// Always replies as application/octet-stream with Content-Disposition:
+// attachment and nosniff so the browser never interprets the response as an
+// active document. Files above the binary preview limit return 413; anything
+// outside the binary whitelist returns 415.
+func (h *Handler) GetAttachmentBinaryPreview(w http.ResponseWriter, r *http.Request) {
+	att, ok := h.loadAttachmentForRequest(w, r)
+	if !ok {
+		return
+	}
+	attachmentID := uuidToString(att.ID)
+
+	if !isBinaryPreviewable(att.ContentType, att.Filename) {
+		writeError(w, http.StatusUnsupportedMediaType, "binary preview not supported for this file type")
+		return
+	}
+
+	if h.Storage == nil {
+		writeFeatureDisabled(w, "storage_not_configured", "storage not configured")
+		return
+	}
+	limit := h.maxBinaryPreviewSizeBytes()
+	if att.SizeBytes > limit {
+		writeError(w, http.StatusRequestEntityTooLarge, "file too large for inline preview")
+		return
+	}
+	key := h.Storage.KeyFromURL(att.Url)
+	reader, err := h.Storage.GetReader(r.Context(), key)
+	if err != nil {
+		slog.Error("failed to open attachment for binary preview", "id", attachmentID, "key", key, "error", err)
+		writeError(w, http.StatusNotFound, "attachment object not found")
+		return
+	}
+	defer reader.Close()
+
+	body, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		slog.Error("failed to read attachment body for binary preview", "id", attachmentID, "error", err)
+		writeError(w, http.StatusBadGateway, "failed to read attachment body")
+		return
+	}
+	if int64(len(body)) > limit {
+		writeError(w, http.StatusRequestEntityTooLarge, "file too large for inline preview")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", storage.AttachmentContentDisposition(att.Filename))
+	w.Header().Set("X-Original-Content-Type", att.ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	h.setAttachmentPreviewSecurityHeaders(w)
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
+	if _, err := w.Write(body); err != nil {
+		slog.Error("failed to write attachment binary preview body", "id", attachmentID, "error", err)
+	}
+}
+
 // DeleteAttachment — DELETE /api/attachments/{id}
 
 func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
