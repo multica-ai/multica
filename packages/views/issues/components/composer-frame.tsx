@@ -20,6 +20,11 @@ const IDLE_TOOLS = "data-composer-idle-tools";
 /**
  * Whether focus is inside the box. Focus on the resting attach and mic does
  * not count: expanding would unmount the button before its click lands.
+ *
+ * The page losing focus (a native file dialog, another window) is not focus
+ * leaving the box: the browser keeps the box's element active and returns
+ * focus to it. Folding then would unmount the file input the open dialog
+ * belongs to and drop the chosen file.
  */
 export function useComposerFocus() {
   const [focused, setFocused] = useState(false);
@@ -30,7 +35,10 @@ export function useComposerFocus() {
         if (!(event.target as HTMLElement).closest(`[${IDLE_TOOLS}]`)) setFocused(true);
       },
       onBlur: (event: FocusEvent<HTMLElement>) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+        const box = event.currentTarget;
+        if (box.contains(event.relatedTarget as Node | null)) return;
+        if (!document.hasFocus() && box.contains(document.activeElement)) return;
+        setFocused(false);
       },
     },
   };
