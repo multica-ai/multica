@@ -726,7 +726,7 @@ export function AgentCreatePanel({
       className={cn(
         "justify-self-end min-w-28",
         versionBlocked && "aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
-        justSent && "!bg-emerald-600 !text-white",
+        justSent && "!bg-success !text-brand-foreground",
       )}
     >
       {submitting ? t(($) => $.create_issue.agent.sending) : gate.uploading ? t(($) => $.create_issue.agent.uploading) : justSent ? (
@@ -814,7 +814,7 @@ export function AgentCreatePanel({
         </div>
 
         {selectedAgent && versionBlocked && (
-          <div className="mx-5 mb-2 shrink-0 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-caption text-amber-700 dark:text-amber-300">
+          <div className="mx-5 mb-2 shrink-0 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground">
             {versionCheck.state === "missing"
               ? t(($) => $.create_issue.agent.version_missing, { min: versionCheck.min })
               : t(($) => $.create_issue.agent.version_below, {
@@ -825,7 +825,7 @@ export function AgentCreatePanel({
         )}
 
         {selectedAgent && qoderAttachmentBlocked && (
-          <div className="mx-5 mb-2 shrink-0 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-caption text-amber-700 dark:text-amber-300">
+          <div className="mx-5 mb-2 shrink-0 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground">
             {t(($) => $.create_issue.agent.qoder_attachments_unsupported)}
           </div>
         )}
@@ -1034,7 +1034,7 @@ export function AgentCreatePanel({
               />
               <VoiceMicButton voice={voice} />
               {keepOpen && sentCount > 0 && (
-                <span className="text-caption text-emerald-600 dark:text-emerald-400">
+                <span className="text-caption text-success">
                   {t(($) => $.create_issue.agent.sent_count, { count: sentCount })}
                 </span>
               )}

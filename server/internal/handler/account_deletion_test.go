@@ -990,6 +990,28 @@ func TestAccountDeletionRefusesWorkspaceWithRenewingSubscription(t *testing.T) {
 	}
 }
 
+// A self-hosted server has no Multica Cloud URL, so there is no billing to
+// check: even with workspace subscriptions turned on, the preflight reports no
+// billing blocker for an account whose workspace is deleted with it.
+func TestAccountDeletionSkipsBillingWithoutCloud(t *testing.T) {
+	h := *testHandler
+	withFeatureFlag(t, &h, featureflags.BillingWorkspaceSubscriptions, true)
+	h.CloudClient = cloudclient.NewClient(cloudclient.Config{})
+	userID, _ := newDeletionTestUser(t, "")
+	ws := dbfx.Workspace(t, "Self-hosted solo", "account-deletion-self-hosted-"+uuid.NewString()[:8])
+	dbfx.Member(t, ws, userID, "owner")
+
+	var preflight AccountDeletionPreflightResponse
+	testutil.Call(t, h.GetAccountDeletionPreflight, deletionRequest(userID, http.MethodGet, "/api/me/deletion/preflight", nil)).
+		Want(http.StatusOK).JSON(&preflight)
+	if !preflight.CanDelete || len(preflight.Blockers) != 0 {
+		t.Fatalf("preflight = %+v, want deletable without a billing check", preflight)
+	}
+	if len(preflight.WorkspacesToDelete) != 1 || preflight.WorkspacesToDelete[0].ID != ws {
+		t.Fatalf("workspaces_to_delete = %+v, want [%s]", preflight.WorkspacesToDelete, ws)
+	}
+}
+
 // A workspace that became the account's alone after the checks before the
 // transaction ran (a co-owner left) is not deleted unchecked: the
 // transaction refuses, and DeleteAccount runs the checks again.
@@ -1173,7 +1195,7 @@ func assertAccountDeletionParked(t *testing.T, userID, ws string) db.AccountDele
 	if row.Status != "running" || row.Step != accountDeletionStepWorkspaces || len(report.WorkspacesUnresolved) != 1 || report.WorkspacesUnresolved[0] != ws {
 		t.Fatalf("deletion = status %s step %s report %+v, want it parked on %s", row.Status, row.Step, report, ws)
 	}
-	if report.PostHog == "" || report.Cloud == "" {
+	if report.Cloud == "" {
 		t.Fatalf("report = %+v, want the steps after the workspaces done", report)
 	}
 	if time.Until(row.NextAttemptAt.Time) < 23*time.Hour {

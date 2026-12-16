@@ -108,7 +108,7 @@ WITH locked_task AS MATERIALIZED (
           OR (t.is_leader_task AND t.squad_id = $5::uuid)
       )
       AND cap.capability = 'task-supplement-v1'
-      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes')
+      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
       AND ($6::text <> 'agent' OR (
           (SELECT count(*) FROM task_supplement s
            JOIN comment c ON c.id = s.comment_id
@@ -299,7 +299,7 @@ WITH locked_task AS MATERIALIZED (
       AND r.workspace_id = $3
       AND t.status = 'running'
       AND cap.capability = 'task-supplement-v1'
-      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes')
+      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
     FOR UPDATE OF t
 ), touched_issue AS (
     UPDATE issue i SET
@@ -308,7 +308,7 @@ WITH locked_task AS MATERIALIZED (
         last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
     FROM locked_task t
     WHERE i.id = t.issue_id AND i.workspace_id = $3
-    RETURNING i.id, i.workspace_id, i.revision
+    RETURNING i.id, i.workspace_id, i.revision, i.updated_at, i.last_activity_at
 ), inserted_comment AS (
     INSERT INTO comment (
         issue_id, workspace_id, author_type, author_id, content, type, parent_id
@@ -316,7 +316,7 @@ WITH locked_task AS MATERIALIZED (
     SELECT i.id, i.workspace_id, 'member', $4, $5, 'comment', t.trigger_comment_id
     FROM touched_issue i
     JOIN locked_task t ON t.issue_id = i.id
-    RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids
+    RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label
 ), inserted_supplement AS (
     INSERT INTO task_supplement (
         task_id, workspace_id, issue_id, comment_id, author_id,
@@ -330,7 +330,8 @@ WITH locked_task AS MATERIALIZED (
     JOIN inserted_comment c ON c.issue_id = i.id
     RETURNING task_id, workspace_id, issue_id, comment_id, author_id, client_request_id, status, failure_reason, attempt_count, created_at, updated_at, delivered_at
 )
-SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, i.revision AS issue_revision,
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, i.revision AS issue_revision,
+       i.updated_at AS issue_updated_at, i.last_activity_at AS issue_last_activity_at,
        s.task_id AS supplement_task_id, s.status AS supplement_status,
        s.failure_reason AS supplement_failure_reason,
        s.delivered_at AS supplement_delivered_at
@@ -369,7 +370,14 @@ type CreateTaskSupplementRow struct {
 	RecoverySettledAt       pgtype.Timestamptz `json:"recovery_settled_at"`
 	DeletedAt               pgtype.Timestamptz `json:"deleted_at"`
 	SuppressedAgentIds      []pgtype.UUID      `json:"suppressed_agent_ids"`
+	PinnedAt                pgtype.Timestamptz `json:"pinned_at"`
+	PinnedByType            pgtype.Text        `json:"pinned_by_type"`
+	PinnedByID              pgtype.UUID        `json:"pinned_by_id"`
+	ActorSource             pgtype.Text        `json:"actor_source"`
+	ActorSourceLabel        pgtype.Text        `json:"actor_source_label"`
 	IssueRevision           int64              `json:"issue_revision"`
+	IssueUpdatedAt          pgtype.Timestamptz `json:"issue_updated_at"`
+	IssueLastActivityAt     pgtype.Timestamptz `json:"issue_last_activity_at"`
 	SupplementTaskID        pgtype.UUID        `json:"supplement_task_id"`
 	SupplementStatus        string             `json:"supplement_status"`
 	SupplementFailureReason pgtype.Text        `json:"supplement_failure_reason"`
@@ -410,7 +418,14 @@ func (q *Queries) CreateTaskSupplement(ctx context.Context, arg CreateTaskSupple
 		&i.RecoverySettledAt,
 		&i.DeletedAt,
 		&i.SuppressedAgentIds,
+		&i.PinnedAt,
+		&i.PinnedByType,
+		&i.PinnedByID,
+		&i.ActorSource,
+		&i.ActorSourceLabel,
 		&i.IssueRevision,
+		&i.IssueUpdatedAt,
+		&i.IssueLastActivityAt,
 		&i.SupplementTaskID,
 		&i.SupplementStatus,
 		&i.SupplementFailureReason,
@@ -456,9 +471,13 @@ func (q *Queries) DeleteUndeliveredTaskSupplementForRun(ctx context.Context, arg
 }
 
 const getRunningTaskForAgentOnIssue = `-- name: GetRunningTaskForAgentOnIssue :one
-SELECT id FROM agent_task_queue
-WHERE issue_id = $1 AND agent_id = $2 AND status = 'running'
-ORDER BY started_at DESC NULLS LAST, id DESC
+SELECT t.id FROM agent_task_queue t
+WHERE t.issue_id = $1 AND t.agent_id = $2 AND t.status = 'running'
+  AND EXISTS (
+      SELECT 1 FROM task_supplement_capability cap
+      WHERE cap.task_id = t.id AND cap.capability = 'task-supplement-v1'
+  )
+ORDER BY t.started_at DESC NULLS LAST, t.id DESC
 LIMIT 1
 `
 
@@ -467,8 +486,11 @@ type GetRunningTaskForAgentOnIssueParams struct {
 	AgentID pgtype.UUID `json:"agent_id"`
 }
 
-// The turn a comment sent with steer=true is added to for one recipient. The
-// bind re-checks that it is still running and can take additional input.
+// The turn a comment sent with steer=true is added to for one recipient. It
+// must still be running AND have negotiated the supplement capability: a turn
+// that cannot take additional input (capabilities: [] at start) is not a steer
+// target. Filtering here — not only in the bind statement — keeps turn
+// discovery consistent with what the bind would decide.
 func (q *Queries) GetRunningTaskForAgentOnIssue(ctx context.Context, arg GetRunningTaskForAgentOnIssueParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, getRunningTaskForAgentOnIssue, arg.IssueID, arg.AgentID)
 	var id pgtype.UUID
@@ -530,6 +552,81 @@ func (q *Queries) GetTaskSupplementCapability(ctx context.Context, taskID pgtype
 		&i.IssueID,
 		&i.Capability,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getTaskSupplementClaimState = `-- name: GetTaskSupplementClaimState :one
+SELECT atq.status,
+       atq.issue_id,
+       atq.chat_session_id,
+       atq.runtime_id,
+       COALESCE(i.workspace_id, cs.workspace_id) AS scope_workspace_id,
+       rt.workspace_id AS runtime_workspace_id,
+       rt.daemon_id AS runtime_daemon_id,
+       rt.owner_id AS runtime_owner_id,
+       (atq.status = 'running' AND CASE
+           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN EXISTS (
+               SELECT 1 FROM chat_task_supplement s
+               WHERE s.task_id = atq.id AND s.status = 'pending'
+           )
+           ELSE EXISTS (
+               SELECT 1 FROM task_supplement s
+               JOIN task_supplement_capability cap ON cap.task_id = s.task_id
+               WHERE s.task_id = atq.id
+                 AND s.status = 'pending'
+                 AND cap.capability = 'task-supplement-v1'
+                 AND ($1::bool OR NOT EXISTS (
+                     SELECT 1 FROM comment ac WHERE ac.id = s.comment_id AND ac.author_type = 'agent'
+                 ))
+           )
+       END)::bool AS has_claimable
+FROM agent_task_queue atq
+LEFT JOIN issue i ON i.id = atq.issue_id
+LEFT JOIN chat_session cs ON cs.id = atq.chat_session_id
+LEFT JOIN agent_runtime rt ON rt.id = atq.runtime_id
+WHERE atq.id = $2
+`
+
+type GetTaskSupplementClaimStateParams struct {
+	IncludeAgentAuthored bool        `json:"include_agent_authored"`
+	TaskID               pgtype.UUID `json:"task_id"`
+}
+
+type GetTaskSupplementClaimStateRow struct {
+	Status             string      `json:"status"`
+	IssueID            pgtype.UUID `json:"issue_id"`
+	ChatSessionID      pgtype.UUID `json:"chat_session_id"`
+	RuntimeID          pgtype.UUID `json:"runtime_id"`
+	ScopeWorkspaceID   pgtype.UUID `json:"scope_workspace_id"`
+	RuntimeWorkspaceID pgtype.UUID `json:"runtime_workspace_id"`
+	RuntimeDaemonID    pgtype.Text `json:"runtime_daemon_id"`
+	RuntimeOwnerID     pgtype.UUID `json:"runtime_owner_id"`
+	HasClaimable       bool        `json:"has_claimable"`
+}
+
+// Every running task polls the claim route, and almost every poll finds
+// nothing (MUL-10995). This one read answers both questions the route asks
+// before it writes: may this caller claim for the task, and is there anything
+// to claim. The scope workspace follows ResolveTaskScopeChecked for the two
+// task kinds that can carry supplements: the issue's workspace, else the chat
+// session's. Any other task resolves no scope here, and the handler falls
+// back to the full resolver. has_claimable applies the claim queries' own
+// filters without taking row locks, so a row held by a concurrent claim still
+// counts as claimable.
+func (q *Queries) GetTaskSupplementClaimState(ctx context.Context, arg GetTaskSupplementClaimStateParams) (GetTaskSupplementClaimStateRow, error) {
+	row := q.db.QueryRow(ctx, getTaskSupplementClaimState, arg.IncludeAgentAuthored, arg.TaskID)
+	var i GetTaskSupplementClaimStateRow
+	err := row.Scan(
+		&i.Status,
+		&i.IssueID,
+		&i.ChatSessionID,
+		&i.RuntimeID,
+		&i.ScopeWorkspaceID,
+		&i.RuntimeWorkspaceID,
+		&i.RuntimeDaemonID,
+		&i.RuntimeOwnerID,
+		&i.HasClaimable,
 	)
 	return i, err
 }
@@ -860,7 +957,7 @@ WITH candidate AS MATERIALIZED (
     SELECT id, workspace_id, issue_id, 'task-supplement-v1'
     FROM candidate
     WHERE $3::boolean
-      AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes')
+      AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
       AND (issue_id IS NOT NULL OR chat_session_id IS NOT NULL)
     ON CONFLICT DO NOTHING
     RETURNING task_id
@@ -880,7 +977,7 @@ WHERE t.id = candidate.id
   -- Reference the data-modifying CTE explicitly: capability persistence and
   -- the returned running row are one indivisible statement.
   AND (SELECT count(*) FROM capability) >= 0
-RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by
+RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at
 `
 
 type StartAgentTaskWithSupplementParams struct {
@@ -962,6 +1059,7 @@ func (q *Queries) StartAgentTaskWithSupplement(ctx context.Context, arg StartAge
 		&i.DocCommentID,
 		&i.TranscriptPurgedAt,
 		&i.TranscriptPurgedBy,
+		&i.FirstDispatchedAt,
 	)
 	return i, err
 }

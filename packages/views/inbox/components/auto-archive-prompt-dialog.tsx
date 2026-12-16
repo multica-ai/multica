@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import { useResolveAutoArchivePrompt } from "@multica/core/notification-preferences/mutations";
@@ -9,6 +9,7 @@ import {
   autoArchivePreferences,
   type AutoArchivePreset,
 } from "@multica/core/notification-preferences/auto-archive-presets";
+import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { NotificationPreferences } from "@multica/core/types";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
@@ -25,6 +26,7 @@ import { toast } from "sonner";
 import { useT } from "../../i18n";
 
 const PROMPT_ORDER: readonly AutoArchivePreset[] = ["handled", "completed", "never"];
+const AUTO_ARCHIVE_DIALOG_ID = "auto-archive-prompt";
 
 /**
  * Asks a member who archived notifications before auto-archive changed which
@@ -52,11 +54,21 @@ export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active
     });
   };
 
+  const open = active && !answered && data?.auto_archive_prompt === true;
+
+  useEffect(() => {
+    useSessionPromptStore.getState().setDialogOpen(AUTO_ARCHIVE_DIALOG_ID, open);
+  }, [open]);
+  useEffect(
+    () => () => useSessionPromptStore.getState().setDialogOpen(AUTO_ARCHIVE_DIALOG_ID, false),
+    [],
+  );
+
   return (
     <Dialog
-      open={active && !answered && data?.auto_archive_prompt === true}
-      onOpenChange={(open) => {
-        if (!open) answer({});
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) answer({});
       }}
     >
       <DialogContent className="sm:max-w-md">

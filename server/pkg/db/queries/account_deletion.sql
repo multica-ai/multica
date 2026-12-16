@@ -12,9 +12,9 @@ SELECT * FROM account_deletion
 WHERE user_id = $1;
 
 -- name: ClaimAccountDeletion :one
--- Claims one running deletion by pushing next_attempt_at past the lease, so
--- no other runner picks it up while this one works on it. A runner that dies
--- loses the claim when the lease runs out.
+-- Claims the longest-due running deletion by pushing next_attempt_at past the
+-- lease, so no other runner picks it up while this one works on it. A runner
+-- that dies loses the claim when the lease runs out.
 UPDATE account_deletion SET
     attempts = attempts + 1,
     next_attempt_at = now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision),
@@ -23,9 +23,25 @@ WHERE id = (
     SELECT d.id FROM account_deletion AS d
     WHERE d.status = 'running'
       AND d.next_attempt_at <= now()
-      AND (sqlc.narg(only_id)::uuid IS NULL OR d.id = sqlc.narg(only_id)::uuid)
     ORDER BY d.next_attempt_at
     LIMIT 1
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING *;
+
+-- name: ClaimAccountDeletionByID :one
+-- ClaimAccountDeletion for one deletion, found by its primary key. A separate
+-- query because an optional id filter cannot use the key under a generic plan
+-- and walks the whole due queue instead.
+UPDATE account_deletion SET
+    attempts = attempts + 1,
+    next_attempt_at = now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision),
+    updated_at = now()
+WHERE id = (
+    SELECT d.id FROM account_deletion AS d
+    WHERE d.id = sqlc.arg(id)
+      AND d.status = 'running'
+      AND d.next_attempt_at <= now()
     FOR UPDATE SKIP LOCKED
 )
 RETURNING *;
@@ -108,6 +124,23 @@ DELETE FROM personal_access_token
 WHERE user_id = $1
 RETURNING token_hash;
 
+-- name: DeleteMCPOAuthDataByUser :exec
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.user_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.user_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.user_id = $1;
+
+-- name: DeleteMCPCallLogsByUser :exec
+DELETE FROM mcp_call_log
+WHERE user_id = $1;
+
 -- name: DeleteTaskTokensByUser :exec
 DELETE FROM task_token
 WHERE user_id = $1;
@@ -154,11 +187,9 @@ RETURNING url;
 -- name: DeletePersonalDataByUser :exec
 -- Rows that only ever belonged to the account, in every workspace it ever
 -- joined: leaving a workspace keeps pins, unread markers and preferences, so
--- the current memberships do not find them all. Pins, unread markers,
--- notification preferences, search markers and plugin storage are matched by
--- user alone (their indexes lead with the workspace); this runs once per
--- deleted account, in the background. cancelled_by_name is matched through
--- idx_agent_task_queue_cancelled_by.
+-- the current memberships do not find them all, so every table is matched by
+-- user alone, each through an index that leads with the user (MUL-10631).
+-- cancelled_by_name is matched through idx_agent_task_queue_cancelled_by.
 WITH pins AS (
     DELETE FROM pinned_item AS p WHERE p.user_id = $1
 ),
@@ -183,11 +214,35 @@ pinned_agents AS (
 remote_apps AS (
     DELETE FROM remote_app_connection WHERE scope = 'personal' AND owner_id = $1
 ),
+lark_apps AS (
+    DELETE FROM lark_app_connection WHERE scope = 'personal' AND owner_id = $1
+),
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1
 ),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
+),
+private_doc_ids AS (
+    SELECT id FROM doc WHERE owner_id = $1 AND visibility = 'private'
+),
+private_doc_versions AS (
+    DELETE FROM doc_version WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_comments AS (
+    DELETE FROM doc_comment WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_collab AS (
+    DELETE FROM doc_collab_state WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_revisions AS (
+    DELETE FROM doc_revision WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_folders AS (
+    DELETE FROM doc_folder WHERE owner_id = $1 AND visibility = 'private'
+),
+private_docs AS (
+    DELETE FROM doc WHERE owner_id = $1 AND visibility = 'private'
 )
 UPDATE agent_task_queue SET cancelled_by_name = NULL
 WHERE cancelled_by_id = $1

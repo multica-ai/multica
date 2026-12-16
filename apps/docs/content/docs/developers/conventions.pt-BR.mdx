@@ -37,7 +37,7 @@ O monorepo impõe fronteiras rígidas entre pacotes:
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | outros aplicativos |
 | `apps/mobile/` | tipos e funções puras de `@multica/core`, por meio do subcaminho próprio de cada módulo | Páginas React de Web/Desktop, stores e implementações de plataforma, incluindo barrels do core que os reexportam |
 
-O `AGENTS.md` da raiz é a fonte para essas fronteiras e suas exceções restritas; altere ambos juntos. O lint impõe a linha de `packages/core` (`packages/core/eslint.config.mjs`), a regra de stores de `packages/views` (`packages/views/eslint.config.mjs`) e os imports do core no mobile (`apps/mobile/eslint.config.js`).
+O `AGENTS.md` da raiz é a fonte para essas fronteiras e suas exceções restritas; altere ambos juntos. O lint impõe `packages/core` (`packages/core/eslint.config.mjs`), `packages/ui` (`packages/ui/eslint.config.mjs`), as regras de stores e roteadores de `packages/views` (`packages/views/eslint.config.mjs`) e os imports do core no mobile (`apps/mobile/eslint.config.js`).
 
 Se alguma lógica aparece em ambos os aplicativos, ela DEVE ser extraída para um pacote compartilhado. Não há exceções para duplicação "pequena". O Mobile mantém uma interface, camada de dados e processo de publicação separados; ele compartilha apenas tipos e funções puras.
 

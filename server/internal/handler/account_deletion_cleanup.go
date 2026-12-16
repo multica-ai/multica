@@ -63,7 +63,6 @@ type accountDeletionReport struct {
 	OwnersPromoted       []string `json:"owners_promoted,omitempty"`
 	ChatSessionsDeleted  int      `json:"chat_sessions_deleted,omitempty"`
 	ObjectsDeleted       int      `json:"objects_deleted,omitempty"`
-	PostHog              string   `json:"posthog,omitempty"`
 	Cloud                string   `json:"cloud,omitempty"`
 }
 
@@ -74,10 +73,7 @@ type accountDeletionReport struct {
 func (h *Handler) RunAccountDeletionCleanup(ctx context.Context, only pgtype.UUID) int {
 	claimed := 0
 	for claimed < accountDeletionMaxPerRun {
-		row, err := h.Queries.ClaimAccountDeletion(ctx, db.ClaimAccountDeletionParams{
-			LeaseSeconds: accountDeletionLease.Seconds(),
-			OnlyID:       only,
-		})
+		row, err := h.claimAccountDeletion(ctx, only)
 		if isNotFound(err) {
 			return claimed
 		}
@@ -92,6 +88,16 @@ func (h *Handler) RunAccountDeletionCleanup(ctx context.Context, only pgtype.UUI
 		}
 	}
 	return claimed
+}
+
+func (h *Handler) claimAccountDeletion(ctx context.Context, only pgtype.UUID) (db.AccountDeletion, error) {
+	if only.Valid {
+		return h.Queries.ClaimAccountDeletionByID(ctx, db.ClaimAccountDeletionByIDParams{
+			LeaseSeconds: accountDeletionLease.Seconds(),
+			ID:           only,
+		})
+	}
+	return h.Queries.ClaimAccountDeletion(ctx, accountDeletionLease.Seconds())
 }
 
 func (h *Handler) processAccountDeletion(ctx context.Context, row db.AccountDeletion) {
@@ -566,25 +572,10 @@ func (h *Handler) deleteAccountAvatar(ctx context.Context, userID pgtype.UUID, a
 	return err
 }
 
-// accountDeletionExternal tells the systems outside this database. Both are
-// skipped when not configured, which the report records.
+// accountDeletionExternal tells multica-cloud. It is skipped when not
+// configured, which the report records.
 func (h *Handler) accountDeletionExternal(ctx context.Context, userID pgtype.UUID, report *accountDeletionReport) error {
 	id := uuidToString(userID)
-	if report.PostHog == "" || report.PostHog == "failed" {
-		deleted, err := false, error(nil)
-		if h.AnalyticsPersonDeleter != nil {
-			deleted, err = h.AnalyticsPersonDeleter.DeletePerson(ctx, id)
-		}
-		switch {
-		case err != nil:
-			report.PostHog = "failed"
-			return fmt.Errorf("posthog: %w", err)
-		case deleted:
-			report.PostHog = "deleted"
-		default:
-			report.PostHog = "skipped"
-		}
-	}
 	if report.Cloud == "" || report.Cloud == "failed" {
 		if h.CloudClient == nil || !h.CloudClient.Enabled() {
 			report.Cloud = "skipped"

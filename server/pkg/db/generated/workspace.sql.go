@@ -217,22 +217,35 @@ func (q *Queries) DeleteWorkspace(ctx context.Context, id pgtype.UUID) error {
 }
 
 const getDaemonWorkspace = `-- name: GetDaemonWorkspace :one
-SELECT id, name
-FROM workspace
-WHERE id = $1
+SELECT w.id, w.name, w.updated_at,
+       COALESCE((
+           SELECT md5(COALESCE(string_agg(p.id::text || '@' || extract(epoch FROM p.updated_at)::text, ',' ORDER BY p.id), ''))
+           FROM runtime_profile p
+           WHERE p.workspace_id = w.id
+       ), '')::text AS runtime_profiles_version
+FROM workspace w
+WHERE w.id = $1
 `
 
 type GetDaemonWorkspaceRow struct {
-	ID   pgtype.UUID `json:"id"`
-	Name string      `json:"name"`
+	ID                     pgtype.UUID        `json:"id"`
+	Name                   string             `json:"name"`
+	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+	RuntimeProfilesVersion string             `json:"runtime_profiles_version"`
 }
 
 // Workspace-scoped daemon tokens do not carry a user ID. This narrow lookup
-// lets them use the same endpoint without widening their token scope.
+// lets them use the same endpoint without widening their token scope. Returns
+// the same versions as ListDaemonWorkspaces.
 func (q *Queries) GetDaemonWorkspace(ctx context.Context, id pgtype.UUID) (GetDaemonWorkspaceRow, error) {
 	row := q.db.QueryRow(ctx, getDaemonWorkspace, id)
 	var i GetDaemonWorkspaceRow
-	err := row.Scan(&i.ID, &i.Name)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.UpdatedAt,
+		&i.RuntimeProfilesVersion,
+	)
 	return i, err
 }
 
@@ -358,7 +371,12 @@ func (q *Queries) IncrementIssueCounter(ctx context.Context, id pgtype.UUID) (in
 }
 
 const listDaemonWorkspaces = `-- name: ListDaemonWorkspaces :many
-SELECT w.id, w.name
+SELECT w.id, w.name, w.updated_at,
+       COALESCE((
+           SELECT md5(COALESCE(string_agg(p.id::text || '@' || extract(epoch FROM p.updated_at)::text, ',' ORDER BY p.id), ''))
+           FROM runtime_profile p
+           WHERE p.workspace_id = w.id
+       ), '')::text AS runtime_profiles_version
 FROM member m
 JOIN workspace w ON w.id = m.workspace_id
 WHERE m.user_id = $1
@@ -367,8 +385,10 @@ ORDER BY w.id ASC
 `
 
 type ListDaemonWorkspacesRow struct {
-	ID   pgtype.UUID `json:"id"`
-	Name string      `json:"name"`
+	ID                     pgtype.UUID        `json:"id"`
+	Name                   string             `json:"name"`
+	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+	RuntimeProfilesVersion string             `json:"runtime_profiles_version"`
 }
 
 // Daemons only need the membership set and display name to discover which
@@ -376,6 +396,12 @@ type ListDaemonWorkspacesRow struct {
 // narrow so the periodic consistency check never reads UI-only JSON/text
 // columns such as settings, repos, or context. A role this build does not
 // know is no membership (see GetMemberByUserAndWorkspace).
+//
+// updated_at and runtime_profiles_version let a reconnecting daemon skip
+// re-reading repos/settings and runtime profiles that have not changed
+// (MUL-11124). Every write to settings or repos bumps updated_at, and every
+// runtime profile write bumps its own updated_at. An empty profile set still
+// has a version (the md5 of ”).
 func (q *Queries) ListDaemonWorkspaces(ctx context.Context, userID pgtype.UUID) ([]ListDaemonWorkspacesRow, error) {
 	rows, err := q.db.Query(ctx, listDaemonWorkspaces, userID)
 	if err != nil {
@@ -385,7 +411,12 @@ func (q *Queries) ListDaemonWorkspaces(ctx context.Context, userID pgtype.UUID) 
 	items := []ListDaemonWorkspacesRow{}
 	for rows.Next() {
 		var i ListDaemonWorkspacesRow
-		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.UpdatedAt,
+			&i.RuntimeProfilesVersion,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

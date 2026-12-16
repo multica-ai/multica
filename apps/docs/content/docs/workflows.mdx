@@ -37,12 +37,19 @@ Name the workflow and choose its status columns. Drag the middle columns into th
 </Step>
 <Step>
 
-Select a column and choose what happens when an issue enters it: **No handoff**, **Hand to an agent**, or **Hand to a member**. You can also choose the **Project lead** from the member picker.
+Select a column and choose in **On entering, hand to** who takes the issue when it enters: keep the assignee, an agent or squad, a member, or the **Project lead**. The picker shows what entering the step does, such as starting a run right away.
 
 </Step>
 <Step>
 
-For an agent step, write what it should do. Then set **When done, move to** (if you leave it unset, the next column, skipping closed columns such as Won't Fix; a Done or Closed column moves nowhere by default) and **If rejected, send back to** (used when this step finds the work it received unacceptable and it needs rework). Use **Blocked**, not send-back, when the step cannot continue for an outside reason; the step sends the issue back instead only when the workflow has no Blocked column, or at a Done or Closed column.
+For an agent step, write in **What this step does** what it should do. To name a step the work goes to, type `#` or choose **# Reference a step**, for example "send UI changes to #QA". A reference shows as that step's status, follows a rename, and lists who entering it hands off to.
+
+Then choose the **Next step**:
+
+- **By instructions**, the default for a new agent step: the agent decides where the issue goes from the instructions and the issue's context. Referenced steps are suggestions; the agent can pick another step when the issue calls for it.
+- **Set routes**: set **When done, move to** (if you leave it unset, the next column, skipping closed columns such as Won't Fix; a Done or Closed column moves nowhere by default) and **If rejected, send back to** (used when this step finds the work it received unacceptable and it needs rework). Use **Blocked**, not send-back, when the step cannot continue for an outside reason; the step sends the issue back instead only when the workflow has no Blocked column, or at a Done or Closed column.
+
+Removing a step that other instructions reference marks those references, so you can fix the sentences before saving.
 
 </Step>
 <Step>
@@ -54,7 +61,7 @@ Preview the agent's brief, then save.
 
 If you added a new status, save the workflow before setting up that status's handoff.
 
-**No handoff** keeps the current assignee. Handing to a member assigns the work without starting an agent. Handing to an agent asks it to start this step; it still needs to be available to you, and its computer needs to be online to run.
+**Keep assignee** hands nothing off. Handing to a member assigns the work without starting an agent. Handing to an agent asks it to start this step; it still needs to be available to you, and its computer needs to be online to run.
 
 ## Use it in a project
 
@@ -76,7 +83,7 @@ If the step's agent, squad, or squad leader was archived, or its member left the
 
 When the previous assignee is an agent with a run underway or waiting to start, the confirmation adds an option to stop or cancel it, selected by default. Leave it selected unless you want both agents working at once; the comments and work it already saved are kept.
 
-**When done, move to** and **If rejected, send back to** tell the agent where to move the issue next. A run finishing does not move the issue by itself: the member or agent handling the step updates its status. When an agent moves the issue into the next step, that step's handoff runs just as it would for a member.
+The step's instructions, or its **When done, move to** and **If rejected, send back to**, tell the agent where to move the issue next. A run finishing does not move the issue by itself: the member or agent handling the step updates its status. When an agent moves the issue into the next step, that step's handoff runs just as it would for a member.
 
 You can see the handoff and its instructions in the issue's timeline. Open the workflow menu on the project board to view the full flow.
 

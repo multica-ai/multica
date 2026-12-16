@@ -13,8 +13,8 @@ export interface AccountDeletionWorkspace {
  * Why the account cannot be deleted yet.
  * - `sole_owner`: the only owner of a workspace that has other members;
  *   transfer ownership or delete the workspace first.
- * - `billing_payer`: pays for a workspace subscription; cancel it or change
- *   the payer first.
+ * - `billing_payer`: pays for a workspace subscription that still renews;
+ *   cancel it first. One already set to cancel does not block.
  * - `subscription_active`: a workspace that would be deleted with the account
  *   has a subscription that renews; cancel it first.
  * - `billing_check_failed`: a billing check could not run; try again later.

@@ -66,7 +66,8 @@ type AccountDeletionWorkspaceResponse struct {
 
 type AccountDeletionBlockerResponse struct {
 	// sole_owner: the account is the only owner of a workspace that has other
-	// members. billing_payer: the account pays for a workspace subscription.
+	// members. billing_payer: the account pays for a workspace subscription
+	// that still renews (Multica Cloud decides; one set to cancel does not).
 	// subscription_active: a workspace deleted with the account has a
 	// subscription that renews. billing_check_failed: a billing check could
 	// not run; retry later.
@@ -737,6 +738,15 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		return out, err
 	}
 	if out.patHashes, err = qtx.DeletePersonalAccessTokensByUser(ctx, userID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteMCPOAuthDataByUser(ctx, userID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteCLILoginCodesByUser(ctx, userID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteMCPCallLogsByUser(ctx, userID); err != nil {
 		return out, err
 	}
 	if err := qtx.DeleteTaskTokensByUser(ctx, userID); err != nil {

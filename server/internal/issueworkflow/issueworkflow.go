@@ -158,6 +158,10 @@ type Step struct {
 	Instructions  string  `json:"instructions"`
 	NextStatusKey string  `json:"next_status_key,omitempty"`
 	BackStatusKey string  `json:"back_status_key,omitempty"`
+	// RouteByInstructions leaves where the issue goes next to the handler,
+	// reading the step's instructions: the step names no next or send-back
+	// status, and nothing defaults to the next column (MUL-11131).
+	RouteByInstructions bool `json:"route_by_instructions,omitempty"`
 }
 
 // Definition is a decoded workflow.
@@ -177,6 +181,12 @@ func (s Step) HandsOff() bool {
 	return false
 }
 
+// RoutesWork reports whether the step's handler runs and so picks where the
+// issue goes next: an agent, or a squad's leader.
+func (s Step) RoutesWork() bool {
+	return s.Handler.Type == HandlerAgent || s.Handler.Type == HandlerSquad
+}
+
 // storedStep is a step as the workflow row stores it; a step without a
 // handoff is just its status key.
 type storedStep struct {
@@ -185,6 +195,8 @@ type storedStep struct {
 	Instructions  string   `json:"instructions,omitempty"`
 	NextStatusKey string   `json:"next_status_key,omitempty"`
 	BackStatusKey string   `json:"back_status_key,omitempty"`
+	// RouteByInstructions is stored only with a handoff that runs an agent.
+	RouteByInstructions bool `json:"route_by_instructions,omitempty"`
 }
 
 // Decode parses a stored workflow row.
@@ -209,11 +221,12 @@ func DecodeSteps(raw []byte) ([]Step, error) {
 	steps := make([]Step, len(stored))
 	for i, s := range stored {
 		steps[i] = Step{
-			StatusKey:     s.StatusKey,
-			Handler:       Handler{Type: HandlerNone},
-			Instructions:  s.Instructions,
-			NextStatusKey: s.NextStatusKey,
-			BackStatusKey: s.BackStatusKey,
+			StatusKey:           s.StatusKey,
+			Handler:             Handler{Type: HandlerNone},
+			Instructions:        s.Instructions,
+			NextStatusKey:       s.NextStatusKey,
+			BackStatusKey:       s.BackStatusKey,
+			RouteByInstructions: s.RouteByInstructions,
 		}
 		if s.Handler != nil && s.Handler.Type != "" {
 			steps[i].Handler = *s.Handler
@@ -240,6 +253,7 @@ func EncodeSteps(steps []Step) ([]byte, error) {
 			h := s.Handler
 			stored[i].Handler = &h
 			stored[i].Instructions = s.Instructions
+			stored[i].RouteByInstructions = s.RouteByInstructions
 		}
 	}
 	return json.Marshal(stored)
@@ -298,7 +312,8 @@ func (d Definition) HandsOffAnywhere() bool {
 }
 
 // NextStatus is where a step's handler moves the issue when done: the step's
-// own choice, or else the next status on the board that is not blocked.
+// own choice, or else the next status on the board that is not blocked. A
+// step that routes by its instructions names none.
 func (d Definition) NextStatus(key string) string {
 	return d.nextStatus(key, nil)
 }
@@ -315,6 +330,9 @@ func (d Definition) nextStatus(key string, effective func(string) string) string
 	}
 	if step.NextStatusKey != "" {
 		return step.NextStatusKey
+	}
+	if step.RouteByInstructions && step.RoutesWork() {
+		return ""
 	}
 	for i, s := range d.Steps {
 		if s.StatusKey != key {
@@ -503,6 +521,15 @@ func NormalizeHandoff(s Step) Step {
 	}
 	s.NextStatusKey = strings.TrimSpace(s.NextStatusKey)
 	s.BackStatusKey = strings.TrimSpace(s.BackStatusKey)
+	switch {
+	case !s.RoutesWork():
+		s.RouteByInstructions = false
+	case s.RouteByInstructions:
+		// The instructions say where the work goes; a next or send-back
+		// status beside them would be a second, conflicting answer.
+		s.NextStatusKey = ""
+		s.BackStatusKey = ""
+	}
 	return s
 }
 
@@ -532,6 +559,13 @@ func ValidateHandoff(s Step, def Definition) error {
 	for _, ref := range []string{s.NextStatusKey, s.BackStatusKey} {
 		if ref != "" && (ref == s.StatusKey || !def.Has(ref)) {
 			return invalid("%q is not another status of this workflow", ref)
+		}
+	}
+	// A reference to a status the workflow does not list would send the
+	// agent somewhere it cannot go; the editor marks it for the author to fix.
+	for _, ref := range StepRefs(s.Instructions) {
+		if !def.Has(ref) {
+			return invalid("the instructions of %q reference %q, which is not a status of this workflow", s.StatusKey, ref)
 		}
 	}
 	return nil
@@ -845,7 +879,7 @@ func Brief(in BriefInput) string {
 		} else {
 			fmt.Fprintf(&b, "You are handling the %q step of %s.\n", name(in.StatusKey), in.IssueIdentifier)
 		}
-		writeStepInstructions(&b, step)
+		writeStepInstructions(&b, in, step)
 	}
 	b.WriteString("\nStatuses in this workflow:\n")
 	for _, s := range in.Workflow.Steps {
@@ -890,8 +924,11 @@ func Brief(in BriefInput) string {
 		if !terminal {
 			next = in.Workflow.nextStatus(in.StatusKey, in.EffectiveStatus)
 		}
-		if next != "" {
+		switch {
+		case next != "":
 			fmt.Fprintf(&b, "Step done      → multica issue status %s %s%s\n", in.IssueIdentifier, next, handsOffTo(next))
+		case !terminal && step.RouteByInstructions && step.RoutesWork():
+			fmt.Fprintf(&b, "Step done      → multica issue status %s <status>. %s\n", in.IssueIdentifier, routeByInstructionsRule)
 		}
 	}
 	if step.BackStatusKey != "" {
@@ -950,8 +987,8 @@ func writeTerminalIntro(b *strings.Builder, in BriefInput) {
 		in.IssueIdentifier, statusLabel(in.statusName(in.StatusKey), in.StatusKey))
 }
 
-func writeStepInstructions(b *strings.Builder, step Step) {
-	instructions := briefText(step.Instructions)
+func writeStepInstructions(b *strings.Builder, in BriefInput, step Step) {
+	instructions := briefText(in.resolveStepRefs(step.Instructions))
 	if instructions == "" {
 		return
 	}

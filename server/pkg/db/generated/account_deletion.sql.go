@@ -62,7 +62,6 @@ WHERE id = (
     SELECT d.id FROM account_deletion AS d
     WHERE d.status = 'running'
       AND d.next_attempt_at <= now()
-      AND ($2::uuid IS NULL OR d.id = $2::uuid)
     ORDER BY d.next_attempt_at
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -70,16 +69,55 @@ WHERE id = (
 RETURNING id, user_id, status, step, report, pending_object_keys, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at
 `
 
-type ClaimAccountDeletionParams struct {
-	LeaseSeconds float64     `json:"lease_seconds"`
-	OnlyID       pgtype.UUID `json:"only_id"`
+// Claims the longest-due running deletion by pushing next_attempt_at past the
+// lease, so no other runner picks it up while this one works on it. A runner
+// that dies loses the claim when the lease runs out.
+func (q *Queries) ClaimAccountDeletion(ctx context.Context, leaseSeconds float64) (AccountDeletion, error) {
+	row := q.db.QueryRow(ctx, claimAccountDeletion, leaseSeconds)
+	var i AccountDeletion
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Status,
+		&i.Step,
+		&i.Report,
+		&i.PendingObjectKeys,
+		&i.RequestedVia,
+		&i.Attempts,
+		&i.LastError,
+		&i.NextAttemptAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+	)
+	return i, err
 }
 
-// Claims one running deletion by pushing next_attempt_at past the lease, so
-// no other runner picks it up while this one works on it. A runner that dies
-// loses the claim when the lease runs out.
-func (q *Queries) ClaimAccountDeletion(ctx context.Context, arg ClaimAccountDeletionParams) (AccountDeletion, error) {
-	row := q.db.QueryRow(ctx, claimAccountDeletion, arg.LeaseSeconds, arg.OnlyID)
+const claimAccountDeletionByID = `-- name: ClaimAccountDeletionByID :one
+UPDATE account_deletion SET
+    attempts = attempts + 1,
+    next_attempt_at = now() + make_interval(secs => $1::double precision),
+    updated_at = now()
+WHERE id = (
+    SELECT d.id FROM account_deletion AS d
+    WHERE d.id = $2
+      AND d.status = 'running'
+      AND d.next_attempt_at <= now()
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, user_id, status, step, report, pending_object_keys, requested_via, attempts, last_error, next_attempt_at, created_at, updated_at, completed_at
+`
+
+type ClaimAccountDeletionByIDParams struct {
+	LeaseSeconds float64     `json:"lease_seconds"`
+	ID           pgtype.UUID `json:"id"`
+}
+
+// ClaimAccountDeletion for one deletion, found by its primary key. A separate
+// query because an optional id filter cannot use the key under a generic plan
+// and walks the whole due queue instead.
+func (q *Queries) ClaimAccountDeletionByID(ctx context.Context, arg ClaimAccountDeletionByIDParams) (AccountDeletion, error) {
+	row := q.db.QueryRow(ctx, claimAccountDeletionByID, arg.LeaseSeconds, arg.ID)
 	var i AccountDeletion
 	err := row.Scan(
 		&i.ID,
@@ -281,6 +319,35 @@ func (q *Queries) DeleteDrainedCloudAgentConnectionsByOwner(ctx context.Context,
 	return result.RowsAffected(), nil
 }
 
+const deleteMCPCallLogsByUser = `-- name: DeleteMCPCallLogsByUser :exec
+DELETE FROM mcp_call_log
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteMCPCallLogsByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMCPCallLogsByUser, userID)
+	return err
+}
+
+const deleteMCPOAuthDataByUser = `-- name: DeleteMCPOAuthDataByUser :exec
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.user_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.user_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.user_id = $1
+`
+
+func (q *Queries) DeleteMCPOAuthDataByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMCPOAuthDataByUser, userID)
+	return err
+}
+
 const deletePersonalAccessTokensByUser = `-- name: DeletePersonalAccessTokensByUser :many
 DELETE FROM personal_access_token
 WHERE user_id = $1
@@ -332,11 +399,35 @@ pinned_agents AS (
 remote_apps AS (
     DELETE FROM remote_app_connection WHERE scope = 'personal' AND owner_id = $1
 ),
+lark_apps AS (
+    DELETE FROM lark_app_connection WHERE scope = 'personal' AND owner_id = $1
+),
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1
 ),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
+),
+private_doc_ids AS (
+    SELECT id FROM doc WHERE owner_id = $1 AND visibility = 'private'
+),
+private_doc_versions AS (
+    DELETE FROM doc_version WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_comments AS (
+    DELETE FROM doc_comment WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_collab AS (
+    DELETE FROM doc_collab_state WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_revisions AS (
+    DELETE FROM doc_revision WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_folders AS (
+    DELETE FROM doc_folder WHERE owner_id = $1 AND visibility = 'private'
+),
+private_docs AS (
+    DELETE FROM doc WHERE owner_id = $1 AND visibility = 'private'
 )
 UPDATE agent_task_queue SET cancelled_by_name = NULL
 WHERE cancelled_by_id = $1
@@ -345,11 +436,9 @@ WHERE cancelled_by_id = $1
 
 // Rows that only ever belonged to the account, in every workspace it ever
 // joined: leaving a workspace keeps pins, unread markers and preferences, so
-// the current memberships do not find them all. Pins, unread markers,
-// notification preferences, search markers and plugin storage are matched by
-// user alone (their indexes lead with the workspace); this runs once per
-// deleted account, in the background. cancelled_by_name is matched through
-// idx_agent_task_queue_cancelled_by.
+// the current memberships do not find them all, so every table is matched by
+// user alone, each through an index that leads with the user (MUL-10631).
+// cancelled_by_name is matched through idx_agent_task_queue_cancelled_by.
 func (q *Queries) DeletePersonalDataByUser(ctx context.Context, cancelledByID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deletePersonalDataByUser, cancelledByID)
 	return err

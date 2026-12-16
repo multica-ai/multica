@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -139,5 +140,54 @@ func TestFailTaskPublishesDeliverableChannelFailure(t *testing.T) {
 	}
 	if payload["failure_reason"] != "agent_error" || payload["retry_pending"] != false {
 		t.Fatalf("failure metadata = reason %v retry %v", payload["failure_reason"], payload["retry_pending"])
+	}
+}
+
+// A terminal task event carries the issue revision read after the run's last
+// write to the issue — here the failure comment — so a client whose cached
+// issue already reached it can skip its reconcile refetch (MUL-11004).
+func TestFailTaskEventCarriesIssueRevisionAfterFailureComment(t *testing.T) {
+	pool := newResolveOriginatorPool(t)
+	ctx := context.Background()
+	q := db.New(pool)
+	_, _, agentID, issueID := seedAttributionFixture(t, pool)
+
+	var taskID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, attempt, max_attempts)
+		SELECT id, runtime_id, $2, 'running', 0, 1, 1 FROM agent WHERE id = $1
+		RETURNING id`, agentID, issueID).Scan(&taskID); err != nil {
+		t.Fatalf("seed running issue task: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+	})
+
+	bus := events.New()
+	var failed, commented events.Event
+	bus.Subscribe(protocol.EventTaskFailed, func(e events.Event) { failed = e })
+	bus.Subscribe(protocol.EventCommentCreated, func(e events.Event) { commented = e })
+	svc := &TaskService{Queries: q, TxStarter: pool, Bus: bus}
+	if _, err := svc.FailTask(ctx, util.MustParseUUID(taskID), "provider failed", "", "", "", "agent_error", false, "", ""); err != nil {
+		t.Fatalf("FailTask: %v", err)
+	}
+
+	var revision int64
+	var updatedAt, lastActivityAt pgtype.Timestamptz
+	if err := pool.QueryRow(ctx, `SELECT revision, updated_at, last_activity_at FROM issue WHERE id = $1`, issueID).
+		Scan(&revision, &updatedAt, &lastActivityAt); err != nil {
+		t.Fatalf("read issue: %v", err)
+	}
+	commentPayload, _ := commented.Payload.(map[string]any)
+	if commentPayload["issue_revision"] != revision ||
+		commentPayload["issue_updated_at"] != util.TimestampToString(updatedAt) ||
+		commentPayload["issue_last_activity_at"] != *util.TimestampToNanoPtr(lastActivityAt) {
+		t.Fatalf("failure comment event = %#v, want the issue at revision %d", commentPayload, revision)
+	}
+	failedPayload, _ := failed.Payload.(map[string]any)
+	if failedPayload["issue_revision"] != revision {
+		t.Fatalf("task:failed issue_revision = %#v, want %d (after the failure comment)", failedPayload["issue_revision"], revision)
 	}
 }

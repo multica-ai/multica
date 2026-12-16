@@ -16,9 +16,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
+	"github.com/multica-ai/multica/server/pkg/awakeclock"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
@@ -3322,6 +3324,73 @@ func TestCodexHandshakeTimeoutFor(t *testing.T) {
 	}
 }
 
+func TestCodexExecuteQuotaRefusalBeforeModelWork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	const handshake = `read -r line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read -r line
+read -r line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thread"}}}'
+read -r line
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"turn"}}}'
+echo '{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"userMessage","id":"input"}}}'
+`
+	const errorNotification = `cat <<'END_ERROR'
+{"method":"error","params":{"threadId":"thread","turnId":"turn","willRetry":false,"error":{"codexErrorInfo":"usageLimitExceeded","message":"You've hit your usage limit"}}}
+END_ERROR
+`
+	const terminal = `cat <<'END_TURN'
+{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded","message":"You've hit your usage limit"}}}}
+END_TURN
+`
+	for _, tc := range []struct {
+		name, events, want string
+	}{
+		{"refusal", errorNotification + terminal, "test-model"},
+		{"terminal only", terminal, "test-model"},
+		{"reported usage", `echo '{"method":"thread/tokenUsage/updated","params":{"threadId":"thread","turnId":"turn","tokenUsage":{"total":{"inputTokens":42},"last":{"inputTokens":42}}}}'` + "\n" + terminal, ""},
+		{"reasoning before refusal", `echo '{"method":"item/started","params":{"threadId":"thread","turnId":"turn","item":{"type":"reasoning","id":"reasoning"}}}'` + "\n" + errorNotification + terminal, ""},
+		{"plan update before refusal", `echo '{"method":"turn/plan/updated","params":{"threadId":"thread","turnId":"turn"}}'` + "\n" + errorNotification + terminal, ""},
+		{"permissions request before refusal", `echo '{"jsonrpc":"2.0","id":77,"method":"item/permissions/requestApproval","params":{"threadId":"thread","turnId":"turn","itemId":"tool","permissions":{}}}'
+read -r line
+` + errorNotification + terminal, ""},
+		{"retry before refusal", `echo '{"method":"error","params":{"threadId":"thread","turnId":"turn","willRetry":true}}'` + "\n" + errorNotification + terminal, ""},
+		{"stream lost before terminal", errorNotification, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakePath := writeFakeCodexAppServer(t, handshake+tc.events)
+			result := executeFakeCodex(t, fakePath, ExecOptions{Timeout: 5 * time.Second, Model: "test-model"})
+			if result.Status != "failed" || result.QuotaRefusedModel != tc.want {
+				t.Fatalf("result = %+v, want failed with quota-refused model %q", result, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexQuotaRefusalIsTurnScoped(t *testing.T) {
+	c, _, _ := newTestCodexClient(t)
+	hooks := codexTurnHooks{cfg: c.cfg}
+	c.attachTurnHooks(hooks)
+	c.handleRawNotification("item/started", map[string]any{"item": map[string]any{"type": "reasoning"}})
+	c.detachTurnHooks()
+	c.attachTurnHooks(hooks)
+	c.handleRawNotification("turn/completed", map[string]any{"turn": map[string]any{
+		"status": "failed", "error": map[string]any{"codexErrorInfo": "usageLimitExceeded"},
+	}})
+	if !c.quotaRefusedBeforeWork.Load() {
+		t.Fatal("a previous turn's work hid this turn's refusal")
+	}
+	c.detachTurnHooks()
+	c.attachTurnHooks(hooks)
+	c.handleRawNotification("turn/completed", map[string]any{"turn": map[string]any{"status": "failed"}})
+	if c.quotaRefusedBeforeWork.Load() {
+		t.Fatal("a previous refusal carried into an unrelated failure")
+	}
+}
+
 func TestCodexExecuteThreadStartResponseRequiresThreadID(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fixture is POSIX-only")
@@ -3443,6 +3512,22 @@ func TestSanitizeCodexDiagnosticRedactsSecrets(t *testing.T) {
 		if strings.Contains(got, secret) {
 			t.Fatalf("sanitized diagnostic leaked %q: %q", secret, got)
 		}
+	}
+}
+
+func TestSanitizeCodexDiagnosticStripsANSISequences(t *testing.T) {
+	got := sanitizeCodexDiagnostic("\x1b[2m2026-12-10T02:03:22Z\x1b[0m \x1b[31mERROR\x1b[0m " +
+		"`[features].multi_agent` is deprecated; retry in [5m]\n\x1b]8;;https://example.com\x07link\x1b]8;;\x07")
+	want := "2026-12-10T02:03:22Z ERROR `[features].multi_agent` is deprecated; retry in [5m]\nlink"
+	if got != want {
+		t.Fatalf("sanitizeCodexDiagnostic() = %q, want %q", got, want)
+	}
+
+	// OSC sequences ended by ST (ESC \) must not swallow the text between them.
+	got = sanitizeCodexDiagnostic("\x1b]0;codex\x1b\\Error: auth failed \x1b]8;;https://example.com\x1b\\docs\x1b]8;;\x1b\\")
+	want = "Error: auth failed docs"
+	if got != want {
+		t.Fatalf("sanitizeCodexDiagnostic() with ST-terminated OSC = %q, want %q", got, want)
 	}
 }
 
@@ -7095,5 +7180,229 @@ func TestCodexResumeOverflowError(t *testing.T) {
 				t.Fatalf("CodexResumeOverflowError(%q) = %v, want %v", tc.errText, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCodexSleepDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sleep := &codexSleep{deadlines: make(map[string]time.Duration)}
+		c := &codexClient{sleep: sleep}
+		const normal = 2 * time.Hour
+		c.handleItemNotification("item/started", map[string]any{"item": map[string]any{"type": "sleep", "id": "zero", "durationMs": float64(0)}})
+		if _, _, active := sleep.snapshot(); active {
+			t.Fatal("zero-duration sleep should be ignored")
+		}
+		item := map[string]any{"item": map[string]any{"type": "sleep", "id": "s", "durationMs": 1e100}}
+		c.handleItemNotification("item/started", item)
+		time.Sleep(11 * time.Hour)
+		c.handleItemNotification("item/started", item)
+		if got := sleep.semanticBudget(normal); got != time.Hour+time.Minute {
+			t.Fatalf("remaining budget %v", got)
+		}
+		timer := time.NewTimer(sleep.semanticBudget(normal))
+		<-timer.C
+		time.Sleep(time.Minute)
+		if got := sleep.semanticBudget(normal); got != 0 {
+			t.Fatalf("budget past expiry %v", got)
+		}
+		c.handleItemNotification("item/completed", item)
+		if got := sleep.semanticBudget(normal); got != normal {
+			t.Fatalf("budget after completion %v", got)
+		}
+	})
+}
+
+func TestCodexExecuteSleep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	const script = `
+read line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read line
+read line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr"}}}'
+read line
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr","turn":{"id":"turn"}}}'
+echo '{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"thr","turnId":"turn","item":{"type":"sleep","id":"s","durationMs":%d}}}'
+%s
+echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr","turnId":"turn","item":{"type":"sleep","id":"s","durationMs":%d}}}'
+%s
+`
+	const done = `echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr","turn":{"id":"turn","status":"completed"}}}'`
+	opts := ExecOptions{Timeout: 4 * time.Second, SemanticInactivityTimeout: 200 * time.Millisecond}
+	t.Run("long sleep", func(t *testing.T) {
+		path := writeFakeCodexAppServer(t, fmt.Sprintf(script, 500, "sleep 0.5", 500, done))
+		result, msgs := executeFakeCodexCollectingMessages(t, path, opts, 5*time.Second)
+		if result.Status != "completed" {
+			t.Fatalf("unexpected result %+v", result)
+		}
+		for _, msg := range msgs {
+			if msg.Type == MessageToolUse || msg.Type == MessageToolResult {
+				t.Fatalf("sleep leaked into transcript: %+v", msg)
+			}
+		}
+	})
+	t.Run("missing completion", func(t *testing.T) {
+		path := writeFakeCodexAppServer(t, `
+read line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read line
+read line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr"}}}'
+read line
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr","turn":{"id":"turn"}}}'
+echo '{"jsonrpc":"2.0","method":"item/started","params":{"threadId":"thr","turnId":"turn","item":{"type":"sleep","id":"s","durationMs":300}}}'
+read line
+`)
+		result, _ := executeFakeCodexCollectingMessages(t, path, opts, 5*time.Second)
+		if result.Status != "timeout" ||
+			!strings.Contains(result.Error, CodexSemanticInactivityMarker+" after ") ||
+			!strings.Contains(result.Error, "Codex announced a sleep that ended without an item/completed event") {
+			t.Fatalf("unexpected result %+v", result)
+		}
+	})
+	t.Run("steer wakes early", func(t *testing.T) {
+		path := writeFakeCodexAppServer(t, fmt.Sprintf(script, 43200000, `read line
+case "$line" in *turn/steer*) echo '{"jsonrpc":"2.0","id":4,"result":{}}';; *) exit 1;; esac`, 43200000, "read line"))
+		backend, err := New("codex", Config{ExecutablePath: path, Logger: slog.Default()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		session, err := backend.Execute(ctx, "prompt", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for {
+			if _, _, active := session.SleepActivity(); active {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("sleep did not start")
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		if err := session.Supplement(ctx, "wake up"); err != nil {
+			t.Fatal(err)
+		}
+		result := <-session.Result
+		if result.Status != "timeout" || !strings.Contains(result.Error, CodexSemanticInactivityMarker) {
+			t.Fatalf("unexpected result %+v", result)
+		}
+	})
+}
+
+// A Go timer keeps running while the host is suspended, but the sleep budget
+// is awake time. A timer that fires after a suspend must re-arm with the
+// awake budget left, and still time out once that budget is really spent.
+func TestCodexSleepBudgetSurvivesHostSuspend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var slept, frozen time.Duration
+		asleep := false
+		awake := func() time.Duration {
+			if asleep {
+				return frozen
+			}
+			return awakeclock.Now() - slept
+		}
+		sleep := newCodexSleep(awake)
+		c := &codexClient{sleep: sleep}
+		const normal = 2 * time.Hour
+		item := map[string]any{"item": map[string]any{"type": "sleep", "id": "s", "durationMs": float64((3 * time.Hour).Milliseconds())}}
+		c.handleItemNotification("item/started", item)
+		timer := time.NewTimer(sleep.semanticBudget(normal))
+		defer timer.Stop()
+
+		time.Sleep(10 * time.Minute)
+		frozen, asleep = awake(), true
+		time.Sleep(4 * time.Hour)
+		slept, asleep = slept+4*time.Hour, false
+
+		select {
+		case <-timer.C:
+		default:
+			t.Fatal("wall-clock timer should have fired during the suspend")
+		}
+		remaining, _, sleeping := sleep.expiry(normal)
+		if !sleeping || remaining != 3*time.Hour+time.Minute-10*time.Minute {
+			t.Fatalf("after suspend: remaining %v sleeping %v", remaining, sleeping)
+		}
+		timer.Reset(remaining)
+		<-timer.C
+		remaining, waited, sleeping := sleep.expiry(normal)
+		if !sleeping || remaining != 0 || waited != 3*time.Hour+time.Minute {
+			t.Fatalf("after awake budget spent: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
+		}
+		msg := buildCodexTimeoutDiagnosticError(codexTimeoutDiagnostic{
+			Kind:         codexTimeoutSemanticInactivity,
+			Timeout:      waited,
+			SleepExpired: true,
+			LastActivity: "item/started:sleep:s",
+		}, "")
+		if !strings.HasPrefix(msg, CodexSemanticInactivityMarker+" after 3h1m0s: Codex announced a sleep that ended without an item/completed event") {
+			t.Fatalf("unexpected error %q", msg)
+		}
+	})
+}
+
+// The reader records item/completed before the loop consumes its semantic
+// notification. A timer that fired across a suspend and is handled in
+// between must re-arm for the normal window, and still time out once that
+// window is really spent.
+func TestCodexSleepCompletionRacesStaleTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var slept, frozen time.Duration
+		asleep := false
+		awake := func() time.Duration {
+			if asleep {
+				return frozen
+			}
+			return awakeclock.Now() - slept
+		}
+		sleep := newCodexSleep(awake)
+		c := &codexClient{sleep: sleep}
+		const normal = 2 * time.Hour
+		item := map[string]any{"item": map[string]any{"type": "sleep", "id": "s", "durationMs": float64((3 * time.Hour).Milliseconds())}}
+		c.handleItemNotification("item/started", item)
+		timer := time.NewTimer(sleep.semanticBudget(normal))
+		defer timer.Stop()
+
+		time.Sleep(10 * time.Minute)
+		frozen, asleep = awake(), true
+		time.Sleep(4 * time.Hour)
+		slept, asleep = slept+4*time.Hour, false
+
+		// 1. The reader records the completion (early wake on resume).
+		c.handleItemNotification("item/completed", item)
+		// 2. The loop handles the stale timer before the notification.
+		<-timer.C
+		remaining, _, sleeping := sleep.expiry(normal)
+		if sleeping || remaining != normal {
+			t.Fatalf("stale timer after completion: remaining %v sleeping %v", remaining, sleeping)
+		}
+		timer.Reset(remaining)
+		// 3. The loop then consumes the completion notification.
+		time.Sleep(time.Minute)
+		resetTimer(timer, sleep.semanticBudget(normal))
+		if remaining, _, _ := sleep.expiry(normal); remaining != normal-time.Minute {
+			t.Fatalf("budget before window spent %v", remaining)
+		}
+		<-timer.C
+		remaining, waited, sleeping := sleep.expiry(normal)
+		if sleeping || remaining != 0 || waited != normal+time.Minute {
+			t.Fatalf("after normal window: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
+		}
+	})
+}
+
+func TestCodexSleepExpiryWithoutSleep(t *testing.T) {
+	remaining, waited, sleeping := newCodexSleep(nil).expiry(time.Hour)
+	if remaining != 0 || waited != 0 || sleeping {
+		t.Fatalf("no sleep: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
 	}
 }

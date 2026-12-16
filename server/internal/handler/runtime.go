@@ -65,6 +65,7 @@ func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
+	normalizeRuntimeCLIToolsMetadata(metadata, time.Now())
 
 	return AgentRuntimeResponse{
 		ID:                 uuidToString(rt.ID),

@@ -29,10 +29,12 @@
   cursor: default;
 }
 
-/* Mention NodeView inline layout fix */
+/* Inline NodeView layout. Wrappers stay on the text baseline so plain-text
+   NodeViews (@member, /command) line up with the prose around them; chips
+   that need centering (issue / project / doc mentions, inline math) set
+   their own vertical-align. */
 .rich-text-editor [data-node-view-wrapper] {
   display: inline;
-  vertical-align: middle;
 }
 
 /* Block-level NodeViews (fileCard) need to override the inline default above */

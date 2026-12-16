@@ -2,6 +2,7 @@ package ghsnapshot
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math/rand"
 	"sync"
@@ -56,6 +57,32 @@ var (
 	queueBuffer             = 2048
 )
 
+// StaleThreshold is how old an open PR's last successful fetch may be before
+// the card greys it out as stale. Healthy pipelines refresh open PRs at least
+// every sweep interval (~10m), so crossing 30m means refreshes are not landing
+// (GitHub outage, revoked key) and the shown data is last-known.
+const StaleThreshold = 30 * time.Minute
+
+// Refresh results passed to Recorder. Bounded label values.
+const (
+	// RefreshChanged: a PR row's stored snapshot was replaced with new content.
+	RefreshChanged = "changed"
+	// RefreshUnchanged: the fetch matched a PR row's stored snapshot; only its
+	// fetch time advanced.
+	RefreshUnchanged = "unchanged"
+	// RefreshHeadMismatch: the PR row's head moved past the fetched head, so
+	// the response was discarded for that row.
+	RefreshHeadMismatch = "head_mismatch"
+	// RefreshFailed: the fetch, the row lookup, or a row write failed.
+	RefreshFailed = "failed"
+)
+
+// Recorder receives one result per PR row a fetched snapshot was applied to,
+// and one RefreshFailed for a fetch or row lookup that failed.
+type Recorder interface {
+	RecordGitHubPRSnapshotRefresh(result string)
+}
+
 // Manager owns the outbound GitHub API refresh pipeline. A Manager whose client
 // is nil/disabled is inert: every trigger method is a no-op, so a deployment
 // without a GitHub App private key degrades the feature off without touching
@@ -67,6 +94,7 @@ type Manager struct {
 	readSelector *dbreader.Selector
 	pool         TxBeginner
 	onApplied    func(ctx context.Context, prID pgtype.UUID)
+	recorder     Recorder
 
 	concurrency    int
 	viewTTL        time.Duration
@@ -106,9 +134,12 @@ type Manager struct {
 	started bool
 }
 
-// NewManager wires the pipeline. onApplied is called once per PR row whose
-// snapshot was actually written (guard passed), so the handler can broadcast a
-// realtime PR update. Passing a nil client yields a disabled (no-op) manager.
+// NewManager wires the pipeline. onApplied is called for a PR row when a
+// refresh changed what its card shows: new snapshot content, a first snapshot
+// for the current head, or a fresh fetch after the stored one went stale. The
+// handler broadcasts a realtime PR update from it, so a refresh that found
+// nothing new stays silent. Passing a nil client yields a disabled (no-op)
+// manager.
 func NewManager(client *Client, queries *db.Queries, pool TxBeginner, onApplied func(ctx context.Context, prID pgtype.UUID)) *Manager {
 	return &Manager{
 		client:         client,
@@ -144,6 +175,17 @@ func NewManager(client *Client, queries *db.Queries, pool TxBeginner, onApplied 
 func (m *Manager) SetReadSelector(selector *dbreader.Selector) {
 	if selector != nil {
 		m.readSelector = selector
+	}
+}
+
+// SetRecorder reports refresh results to r. It must be called before Start.
+func (m *Manager) SetRecorder(r Recorder) {
+	m.recorder = r
+}
+
+func (m *Manager) record(result string) {
+	if m.recorder != nil {
+		m.recorder.RecordGitHubPRSnapshotRefresh(result)
 	}
 }
 
@@ -211,17 +253,54 @@ func (m *Manager) Enqueue(installationID int64, owner, repo string, number int32
 	}
 }
 
-// MaybeEnqueueOnView is the page-visit trigger: refresh only when the snapshot
-// is missing or older than the view TTL, so opening a card that already has
-// fresh data costs nothing.
-func (m *Manager) MaybeEnqueueOnView(installationID int64, owner, repo string, number int32, fetchedAt time.Time, hasFetched bool) {
-	if !m.Enabled() {
+// EnqueueIfConsumed is the gated entry point for event-driven triggers (the
+// pull_request webhook and CI events), which fire for every PR the
+// installation can see. It enqueues only when the snapshot has a consumer: a
+// PR linked to an issue (which renders a snapshot card) or one watched by an
+// active chat "checks finished" wakeup (which matches by address, with no
+// issue link). Refreshing any other PR is pure installation quota spend.
+//
+// Triggers whose candidates are already consumer-scoped (page visit, wakeup
+// saves, the TTL and watch sweeps) keep calling Enqueue directly, so they do
+// not pay for this lookup.
+//
+// The gate reads primary: the pull_request webhook creates auto-links just
+// before calling it. On a gate-query failure the refresh is dropped, not
+// enqueued, so a database hiccup cannot release every unconsumed PR onto the
+// GitHub API; the sweeps re-arm consumed PRs on their next pass.
+func (m *Manager) EnqueueIfConsumed(ctx context.Context, installationID int64, owner, repo string, number int32) {
+	if !m.Enabled() || m.queries == nil {
 		return
 	}
-	if hasFetched && m.now().Sub(fetchedAt) < m.viewTTL {
+	consumed, err := m.queries.HasGitHubPRSnapshotConsumer(ctx, db.HasGitHubPRSnapshotConsumerParams{
+		InstallationID: installationID,
+		RepoOwner:      owner,
+		RepoName:       repo,
+		PrNumber:       number,
+	})
+	if err != nil {
+		slog.Warn("ghsnapshot: consumer gate query failed; dropping snapshot refresh",
+			"installation_id", installationID, "owner", owner, "repo", repo, "number", number, "err", err.Error())
+		return
+	}
+	if !consumed {
 		return
 	}
 	m.Enqueue(installationID, owner, repo, number)
+}
+
+// MaybeEnqueueOnView is the page-visit trigger: refresh only when the snapshot
+// is missing or older than the view TTL, so opening a card that already has
+// fresh data costs nothing. Reports whether it asked for a refresh.
+func (m *Manager) MaybeEnqueueOnView(installationID int64, owner, repo string, number int32, fetchedAt time.Time, hasFetched bool) bool {
+	if !m.Enabled() {
+		return false
+	}
+	if hasFetched && m.now().Sub(fetchedAt) < m.viewTTL {
+		return false
+	}
+	m.Enqueue(installationID, owner, repo, number)
+	return true
 }
 
 func (m *Manager) worker(ctx context.Context) {
@@ -257,6 +336,7 @@ func (m *Manager) process(ctx context.Context, addr address) {
 
 	snap, err := m.fetch(ctx, m.client, addr.InstallationID, addr.Owner, addr.Repo, addr.Number)
 	if err != nil {
+		m.record(RefreshFailed)
 		var rl *RateLimitError
 		if asRateLimit(err, &rl) {
 			m.extendRateLimit(addr.InstallationID, rl.RetryAfter)
@@ -279,6 +359,7 @@ func (m *Manager) process(ctx context.Context, addr address) {
 		PrNumber:       addr.Number,
 	})
 	if err != nil {
+		m.record(RefreshFailed)
 		slog.Warn("ghsnapshot: list rows failed", "err", err.Error())
 		return
 	}
@@ -287,12 +368,14 @@ func (m *Manager) process(ctx context.Context, addr address) {
 	anyOpenApplied := false
 	anyOpenUnapplied := false
 	for _, row := range rows {
-		applied, err := m.applySnapshot(ctx, row.ID, snap)
+		outcome, err := m.applySnapshot(ctx, row.ID, snap)
 		if err != nil {
+			m.record(RefreshFailed)
 			slog.Warn("ghsnapshot: apply snapshot failed", "err", err.Error())
 			continue
 		}
-		if !applied {
+		m.record(outcome.result())
+		if outcome == applyDiscarded {
 			if row.State == "open" || row.State == "draft" {
 				anyOpenUnapplied = true
 			}
@@ -302,7 +385,9 @@ func (m *Manager) process(ctx context.Context, addr address) {
 		if row.State == "open" || row.State == "draft" {
 			anyOpenApplied = true
 		}
-		if m.onApplied != nil {
+		// Every broadcast makes each open client re-read the PR list, so a
+		// refresh that changed nothing a card shows stays silent (MUL-11316).
+		if outcome.notify() && m.onApplied != nil {
 			m.onApplied(ctx, row.ID)
 		}
 	}
@@ -419,41 +504,122 @@ func (m *Manager) finish(addr address) {
 	}
 }
 
+// applyOutcome is what applySnapshot did to one PR row.
+type applyOutcome int
+
+const (
+	// applyDiscarded: the row's head moved past the snapshot's head, or the
+	// row is gone. Nothing was written.
+	applyDiscarded applyOutcome = iota
+	// applyChanged: the row had no snapshot for this head, or a different one;
+	// the snapshot columns and the per-check rows were replaced.
+	applyChanged
+	// applyUnchanged: the row already held this snapshot; only
+	// snapshot_fetched_at advanced.
+	applyUnchanged
+	// applyUnchangedWasStale: as applyUnchanged, but the previous fetch was
+	// older than StaleThreshold, so a card may be showing it as stale.
+	applyUnchangedWasStale
+)
+
+// notify reports whether readers must hear about the write: the content
+// changed, or a card shown as stale should learn the data is current again.
+func (o applyOutcome) notify() bool {
+	return o == applyChanged || o == applyUnchangedWasStale
+}
+
+func (o applyOutcome) result() string {
+	switch o {
+	case applyChanged:
+		return RefreshChanged
+	case applyUnchanged, applyUnchangedWasStale:
+		return RefreshUnchanged
+	default:
+		return RefreshHeadMismatch
+	}
+}
+
 // applySnapshot performs the head-SHA-guarded atomic batch replace for one PR
 // row: guarded UPDATE of the snapshot columns, then a full DELETE + INSERT of
-// the per-check rows — all in one transaction. Returns applied=false (and
-// writes nothing) when the row's head has advanced past the snapshot's head
-// (acceptance criterion 1).
-func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRSnapshot) (bool, error) {
+// the per-check rows — all in one transaction. Nothing is written when the
+// row's head has advanced past the snapshot's head (acceptance criterion 1).
+// When the row already holds exactly this snapshot, only snapshot_fetched_at
+// advances and the per-check rows are left alone.
+func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRSnapshot) (applyOutcome, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
-		return false, err
+		return applyDiscarded, err
 	}
 	defer tx.Rollback(ctx)
 	q := m.queries.WithTx(tx)
 
+	stored, err := q.GetGitHubPRSnapshotForUpdate(ctx, prID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return applyDiscarded, nil
+	}
+	if err != nil {
+		return applyDiscarded, err
+	}
+	if stored.HeadSha != snap.HeadSHA {
+		// Head advanced — discard the entire response, including the per-check
+		// rows. Nothing is written.
+		return applyDiscarded, nil
+	}
+
+	now := m.now()
+	mergeable := textOrNull(snap.Mergeable)
+	mergeState := textOrNull(snap.MergeStateStatus)
 	rollup := pgtype.Text{}
 	if snap.HasChecks {
 		rollup = textOrNull(snap.RollupState)
 	}
+
+	if stored.SnapshotFetchedAt.Valid && stored.SnapshotHeadSha == snap.HeadSHA &&
+		stored.ApiMergeable == mergeable &&
+		stored.ApiMergeStateStatus == mergeState &&
+		stored.ChecksRollupState == rollup {
+		runs, err := q.ListGitHubPRCheckRunsForCompare(ctx, prID)
+		if err != nil {
+			return applyDiscarded, err
+		}
+		if sameCheckRuns(runs, snap) {
+			n, err := q.TouchGitHubPRSnapshot(ctx, db.TouchGitHubPRSnapshotParams{
+				FetchedAt: tsFromTime(now),
+				PrID:      prID,
+				HeadSha:   snap.HeadSHA,
+			})
+			if err != nil {
+				return applyDiscarded, err
+			}
+			if n == 0 {
+				return applyDiscarded, nil
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return applyDiscarded, err
+			}
+			if now.Sub(stored.SnapshotFetchedAt.Time) > StaleThreshold {
+				return applyUnchangedWasStale, nil
+			}
+			return applyUnchanged, nil
+		}
+	}
+
 	n, err := q.UpdateGitHubPRSnapshot(ctx, db.UpdateGitHubPRSnapshotParams{
-		ApiMergeable:        textOrNull(snap.Mergeable),
-		ApiMergeStateStatus: textOrNull(snap.MergeStateStatus),
+		ApiMergeable:        mergeable,
+		ApiMergeStateStatus: mergeState,
 		ChecksRollupState:   rollup,
 		HeadSha:             snap.HeadSHA,
-		FetchedAt:           tsFromTime(m.now()),
+		FetchedAt:           tsFromTime(now),
 		PrID:                prID,
 	})
 	if err != nil {
-		return false, err
+		return applyDiscarded, err
 	}
 	if n == 0 {
-		// Head advanced — discard the entire response, including the per-check
-		// rows. Nothing is written.
-		return false, nil
+		return applyDiscarded, nil
 	}
 	if err := q.DeleteGitHubPRCheckRuns(ctx, prID); err != nil {
-		return false, err
+		return applyDiscarded, err
 	}
 	for i, c := range snap.Contexts {
 		if err := q.InsertGitHubPRCheckRun(ctx, db.InsertGitHubPRCheckRunParams{
@@ -466,13 +632,41 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 			DetailsUrl:      textOrNull(c.DetailsURL),
 			IsStatusContext: c.IsStatusContext,
 		}); err != nil {
-			return false, err
+			return applyDiscarded, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return false, err
+		return applyDiscarded, err
 	}
-	return true, nil
+	return applyChanged, nil
+}
+
+// sameCheckRuns reports whether the stored per-check rows hold exactly the
+// snapshot's contexts, in any order: the write would change nothing but the
+// ordinals.
+func sameCheckRuns(stored []db.ListGitHubPRCheckRunsForCompareRow, snap *PRSnapshot) bool {
+	if len(stored) != len(snap.Contexts) {
+		return false
+	}
+	remaining := make(map[db.ListGitHubPRCheckRunsForCompareRow]int, len(stored))
+	for _, r := range stored {
+		remaining[r]++
+	}
+	for _, c := range snap.Contexts {
+		key := db.ListGitHubPRCheckRunsForCompareRow{
+			HeadSha:         snap.HeadSHA,
+			Name:            c.Name,
+			Status:          c.Status,
+			Conclusion:      textOrNull(c.Conclusion),
+			DetailsUrl:      textOrNull(c.DetailsURL),
+			IsStatusContext: c.IsStatusContext,
+		}
+		if remaining[key] == 0 {
+			return false
+		}
+		remaining[key]--
+	}
+	return true
 }
 
 // scheduleChase re-enqueues the address after the current backoff step. Bounded
@@ -639,14 +833,23 @@ func (m *Manager) sweepChecksWatched(ctx context.Context) {
 	after := m.checksWatchAfter
 	m.mu.Unlock()
 
-	rows, err := m.queries.ListStaleChecksWatchedGitHubPRs(ctx, db.ListStaleChecksWatchedGitHubPRsParams{
+	// The sweep only nominates PRs to refresh, so it may lag primary. A lagging
+	// replica can nominate a PR refreshed moments ago, costing one extra fetch,
+	// or omit a newly watched PR until a sweep after the replica replays the
+	// watch. Each refresh writes its snapshot on primary against the current
+	// head SHA.
+	params := db.ListStaleChecksWatchedGitHubPRsParams{
 		OlderThan:           tsFromTime(m.now().Add(-m.checksWatchTTL)),
 		AfterInstallationID: after.InstallationID,
 		AfterRepoOwner:      after.Owner,
 		AfterRepoName:       after.Repo,
 		AfterPrNumber:       after.Number,
 		MaxRows:             m.sweepMaxRows,
-	})
+	}
+	rows, err := dbreader.Read(ctx, m.readSelector, dbreader.BusinessGitHubPRChecksSweep, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListStaleChecksWatchedGitHubPRsRow, error) {
+			return q.ListStaleChecksWatchedGitHubPRs(ctx, params)
+		})
 	if err != nil {
 		slog.Warn("ghsnapshot: checks-watch sweep query failed", "err", err.Error())
 		return

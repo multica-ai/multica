@@ -14,6 +14,15 @@ export interface DocAnchor {
 
 const CONTEXT = 64;
 
+/** The longest quote the server keeps for a discussion. */
+export const DOC_COMMENT_MAX_QUOTE = 4000;
+
+/** Whether the server would refuse `anchor`'s quote as too long. The server
+ *  counts code points, so a character outside the BMP counts once. */
+export function docAnchorTooLong(anchor: DocAnchor): boolean {
+  return Array.from(anchor.quote).length > DOC_COMMENT_MAX_QUOTE;
+}
+
 /** The anchor for the current selection inside `root`, or null. */
 export function captureDocAnchor(root: HTMLElement, selection: Selection | null): DocAnchor | null {
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;

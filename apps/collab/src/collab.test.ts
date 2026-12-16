@@ -5,15 +5,16 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createHmac } from "node:crypto";
 import * as Y from "yjs";
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
-import { HocuspocusProvider } from "@hocuspocus/provider";
+import { HocuspocusProvider, type onCloseParameters } from "@hocuspocus/provider";
 import { COLLAB_FIELD, createDocumentCodec } from "@multica/views/editor/schema/codec";
 import { loadConfig, type CollabConfig } from "./config";
-import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_BYTES, MAX_ISSUE_DESCRIPTION_CHARS, tooLarge } from "./documents";
+import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_CHARS, tooLarge } from "./documents";
 import { applyTextEdits } from "./edits";
 import { BUSY_REASON, createCollabServer, REAUTHENTICATE_REASON, TOO_LARGE_REASON } from "./server";
 import { signTicket, verifyTicket, type Actor } from "./ticket";
 
 const SECRET = "test-secret";
+const DETACH_ID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e";
 const DOC_ID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const NAME = `doc:${DOC_ID}`;
 const ada: Actor = { type: "member", id: "11111111-1111-1111-1111-111111111111", name: "Ada" };
@@ -29,6 +30,8 @@ interface FakeDoc {
   stores: { contributors: string[]; content: string; message?: string; live?: boolean; seen?: string[] }[];
   /** Answer content stores with 413, as the API does for content over its limit. */
   refuseStores?: boolean;
+  /** Answer loads with 413, as the API does for a doc over the length limit. */
+  refuseLoads?: boolean;
 }
 let fake: FakeDoc;
 const ISSUE_ID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
@@ -63,12 +66,13 @@ beforeAll(async () => {
     };
     const route = /^\/internal\/collab\/(docs|issues)\/([^/]+)(\/store)?$/.exec(req.url ?? "");
     const issue = route?.[1] === "issues";
-    const target = route && route[2] === (issue ? ISSUE_ID : DOC_ID) ? (issue ? fakeIssue : fake) : null;
+    const target = route && (issue ? route[2] === ISSUE_ID : [DOC_ID, DETACH_ID].includes(route[2]!)) ? (issue ? fakeIssue : fake) : null;
     if (!route || !target) return send(404, {});
     // Issues have no title; their stores answer with the mentions stored.
     const stored = () =>
       issue ? { revision: target.revision, mentions: mentionsIn(target.content) } : { revision: target.revision, title: "T" };
     if (req.method === "GET" && !route[3]) {
+      if (target.refuseLoads) return send(413, { error: "content is too long", code: "field_too_long" });
       if (loadGate) {
         loadGate.requested += 1;
         await loadGate.release;
@@ -187,7 +191,7 @@ function typeInto(doc: Y.Doc, block: number, offset: number, text: string) {
   (element.get(0) as Y.XmlText).insert(offset, text);
 }
 
-async function internal(path: "write" | "edit" | "flush", body: unknown, name = NAME) {
+async function internal(path: "write" | "edit" | "flush" | "detach", body: unknown, name = NAME) {
   const res = await fetch(`http://127.0.0.1:${collab.server.address.port}/internal/documents/${name}/${path}`, {
     method: "POST",
     headers: { "X-Collab-Secret": SECRET, "Content-Type": "application/json" },
@@ -267,31 +271,96 @@ describe("collaboration server", () => {
     expect(fake.stores).toEqual([]);
   });
 
-  it("measures docs in bytes and issue descriptions in characters", () => {
-    const max = MAX_ISSUE_DESCRIPTION_CHARS;
-    const doc = { type: "doc" as const, persisted: "" };
-    expect(tooLarge(doc, "界".repeat(max + 1))).toBe(false);
-    expect(tooLarge(doc, "x".repeat(MAX_CONTENT_BYTES + 1))).toBe(true);
+  it("hands a long edit to the API without parsing it or changing the live copy", async () => {
+    resetDoc("Short");
+    const a = await connect(ada);
+    const parse = vi.spyOn(codec, "parse");
+    try {
+      const result = await internal("edit", {
+        actor: agent,
+        edits: [{ old_text: "Short", new_text: "x".repeat(MAX_CONTENT_CHARS + 1) }],
+      });
+      expect(result.body.status).toBe("solo");
+      expect(parse).not.toHaveBeenCalled();
+      expect(markdown(a.document)).toBe("Short");
+      expect(fake.stores).toEqual([]);
+    } finally {
+      parse.mockRestore();
+    }
+  });
 
-    const issue = { type: "issue" as const, persisted: "" };
-    expect(tooLarge(issue, "x".repeat(max))).toBe(false);
-    expect(tooLarge(issue, "x".repeat(max + 1))).toBe(true);
+  it("keeps editing live if another change arrives during detach", async () => {
+    resetDoc("First");
+    const a = await connect(ada);
+    const b = await connect(bob);
+    let release!: () => void;
+    storeGate = { requested: 0, release: new Promise<void>((resolve) => (release = resolve)) };
+    const gate = storeGate;
+    typeInto(a.document, 0, 5, " A");
+    await waitFor(() => markdown(b.document) === "First A");
+    const detaching = internal("detach", {});
+    try {
+      await waitFor(() => gate.requested === 1);
+      typeInto(b.document, 0, 7, " B");
+      await waitFor(() => markdown(a.document) === "First A B");
+    } finally {
+      release();
+    }
+    expect((await detaching).status).toBe(500);
+    expect(collab.store.isOversized(NAME)).toBe(false);
+    await waitFor(() => fake.content === "First A B");
+  });
+
+  it("flushes a live doc before detaching and blocks stale joins and direct writes", async () => {
+    resetDoc("Hello");
+    const name = `doc:${DETACH_ID}`;
+    const a = await connect(ada, { name });
+    const b = await connect(bob, { name });
+    const closed: string[] = [];
+    for (const { provider } of [a, b]) {
+      provider.on("close", ({ event }: onCloseParameters) => closed.push(event.reason));
+    }
+    typeInto(a.document, 0, 5, " world");
+    await waitFor(() => markdown(b.document) === "Hello world");
+    const result = await internal("detach", {}, name);
+    expect(result.body.status).toBe("detached");
+    // Older clients carry their local text into an API save on reauth.
+    // The flushed copy must be discarded before the API replaces it.
+    await waitFor(() => closed.length === 2);
+    expect(closed).toEqual(["document-reset", "document-reset"]);
+    expect(fake.content).toBe("Hello world");
+    expect(fake.stores).toHaveLength(1);
+    expect(collab.store.isOversized(name)).toBe(true);
+    expect((await internal("write", { actor: agent, content: "Stale" }, name)).body.status).toBe("solo");
+    expect((await internal("detach", {}, ISSUE_NAME)).status).toBe(400);
+    await waitFor(() => !collab.store.holds(name));
+    expect(fake.content).toBe("Hello world");
+  });
+
+  it("measures content in characters", () => {
+    const max = MAX_CONTENT_CHARS;
+    const fresh = { persisted: "" };
+    expect(tooLarge(fresh, "x".repeat(max))).toBe(false);
+    expect(tooLarge(fresh, "x".repeat(max + 1))).toBe(true);
+    // CJK text at the limit is three times the bytes and still fits.
+    expect(tooLarge(fresh, "界".repeat(max))).toBe(false);
+    expect(tooLarge(fresh, "界".repeat(max + 1))).toBe(true);
     // An emoji is one character, two UTF-16 units.
-    expect(tooLarge(issue, "🙂".repeat(max))).toBe(false);
-    expect(tooLarge(issue, "🙂".repeat(max + 1))).toBe(true);
+    expect(tooLarge(fresh, "🙂".repeat(max))).toBe(false);
+    expect(tooLarge(fresh, "🙂".repeat(max + 1))).toBe(true);
     // A description stored before the limit may shrink or stay, not grow.
-    const stored = { type: "issue" as const, persisted: "x".repeat(max + 10) };
+    const stored = { persisted: "x".repeat(max + 10) };
     expect(tooLarge(stored, "y".repeat(max + 10))).toBe(false);
     expect(tooLarge(stored, "y".repeat(max + 11))).toBe(true);
   });
 
   it("stops a replace-all that would grow past the limit before building the text", () => {
     const huge = { old_text: "a", new_text: "b".repeat(1 << 20), replace_all: true };
-    expect(applyTextEdits("a".repeat(1000), [huge], MAX_CONTENT_BYTES)).toEqual({ ok: false, reason: "too_large", index: 0 });
+    expect(applyTextEdits("a".repeat(1000), [huge], 4 * MAX_CONTENT_CHARS)).toEqual({ ok: false, reason: "too_large", index: 0 });
     expect(applyTextEdits("aaaaaaaaaaaa", [{ old_text: "aaaaaaaaaaaa", new_text: "b" }], 10)).toEqual({ ok: true, text: "b" });
   });
 
-  it("ends the live session of a doc typed past what the API stores", async () => {
+  it("keeps unsaved text recoverable when typing past the live limit", async () => {
     resetDoc("Short");
     const closed: string[] = [];
     const denied: string[] = [];
@@ -305,7 +374,7 @@ describe("collaboration server", () => {
     });
     providers.push(provider);
     await waitFor(() => provider.isSynced);
-    typeInto(document, 0, 5, "x".repeat(MAX_CONTENT_BYTES));
+    typeInto(document, 0, 5, "x".repeat(MAX_CONTENT_CHARS));
     await waitFor(() => closed.includes(REAUTHENTICATE_REASON), 5000);
     expect(fake.stores).toEqual([]);
 
@@ -331,6 +400,31 @@ describe("collaboration server", () => {
     expect(collab.store.isOversized(NAME)).toBe(true);
     // Let later tests join the doc again.
     expect(collab.store.isOversized(NAME, Date.now() + 60 * 60_000)).toBe(false);
+  });
+
+  // A doc saved over the length limit before it existed: the API writes it
+  // directly and answers its load with 413.
+  it("keeps a doc the API will not load for its length out of live editing", async () => {
+    resetDoc("Long");
+    fake.refuseLoads = true;
+    const denied: string[] = [];
+    const provider = new HocuspocusProvider({
+      url: collabUrl,
+      name: NAME,
+      document: new Y.Doc(),
+      token: () => ticket(ada),
+      onAuthenticationFailed: ({ reason }) => denied.push(reason),
+    });
+    providers.push(provider);
+    await waitFor(() => denied.includes(TOO_LARGE_REASON));
+    expect(provider.isSynced).toBe(false);
+    expect(collab.store.holds(NAME)).toBe(false);
+
+    // A failure, not a refusal: an API instance that predates the limit
+    // writes the doc directly instead.
+    const write = await internal("write", { actor: agent, content: "Shorter" });
+    expect(write.status).toBe(500);
+    expect(fake.stores).toEqual([]);
   });
 
   it("shows editors as their tickets name them and keeps each one's presence their own", async () => {
@@ -751,14 +845,14 @@ describe("issue descriptions", () => {
     // CJK text: well under the doc byte limit, over the description's characters.
     const write = await internal(
       "write",
-      { actor: agent, content: "界".repeat(MAX_ISSUE_DESCRIPTION_CHARS + 1) },
+      { actor: agent, content: "界".repeat(MAX_CONTENT_CHARS + 1) },
       ISSUE_NAME,
     );
     expect(write.status).toBe(413);
     expect(write.body.status).toBe("too_large");
     const edit = await internal(
       "edit",
-      { actor: agent, edits: [{ old_text: "Short", new_text: "x".repeat(MAX_ISSUE_DESCRIPTION_CHARS + 1) }] },
+      { actor: agent, edits: [{ old_text: "Short", new_text: "x".repeat(MAX_CONTENT_CHARS + 1) }] },
       ISSUE_NAME,
     );
     expect(edit.status).toBe(413);
@@ -766,7 +860,7 @@ describe("issue descriptions", () => {
     expect(markdown(a.document)).toBe("Short");
     expect(fakeIssue.stores).toEqual([]);
 
-    const fits = await internal("write", { actor: agent, content: "界".repeat(MAX_ISSUE_DESCRIPTION_CHARS) }, ISSUE_NAME);
+    const fits = await internal("write", { actor: agent, content: "界".repeat(MAX_CONTENT_CHARS) }, ISSUE_NAME);
     expect(fits.status).toBe(200);
   });
 
@@ -785,6 +879,19 @@ describe("issue descriptions", () => {
     // Refused for a while after, like a live session typed past the limit.
     const edit = await internal("edit", { actor: agent, edits: [{ old_text: "draft", new_text: "ready" }] }, ISSUE_NAME);
     expect(edit.status).toBe(413);
+  });
+
+  // A description from before the limit may be rewritten at the same length
+  // in characters that take more bytes.
+  it("edits a description from before the limit at its length in wider characters", async () => {
+    resetIssue("a".repeat(100_000));
+    const edit = await internal(
+      "edit",
+      { actor: agent, edits: [{ old_text: "a", new_text: "🙂", replace_all: true }] },
+      ISSUE_NAME,
+    );
+    expect(edit.status).toBe(200);
+    expect(fakeIssue.content).toBe("🙂".repeat(100_000));
   });
 
   it("reports an issue that no longer exists as gone", async () => {

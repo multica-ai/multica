@@ -122,17 +122,29 @@ type Client struct {
 	legacyWorkspaceEndpointEnabled bool
 	issueGCBatchMu                 sync.Mutex
 	legacyIssueGCBatchEnabled      bool
+	workspaceGCBatchMu             sync.Mutex
+	legacyWorkspaceGCBatchEnabled  bool
 }
 
 // NewClient creates a new daemon API client.
 func NewClient(baseURL string) *Client {
 	return &Client{
 		baseURL:      baseURL,
-		client:       &http.Client{Timeout: 30 * time.Second, Transport: httptransport.CloneDefault()},
-		bundleClient: &http.Client{Transport: httptransport.CloneDefault()},
+		client:       &http.Client{Timeout: 30 * time.Second, Transport: newAPITransport()},
+		bundleClient: &http.Client{Transport: newAPITransport()},
 		platform:     "daemon",
 		os:           normalizeGOOS(runtime.GOOS),
 	}
+}
+
+// newAPITransport clones the default transport and adds any extra trust roots
+// from MULTICA_CA_BUNDLE / SSL_CERT_FILE (see httptransport.RootCAs).
+func newAPITransport() http.RoundTripper {
+	rt := httptransport.CloneDefault()
+	if t, ok := rt.(*http.Transport); ok {
+		httptransport.ApplyRootCAs(t)
+	}
+	return rt
 }
 
 // CloseIdleConnections drops pooled daemon HTTP connections. The
@@ -218,6 +230,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityWorkflowStatusMapV1,
 		protocol.DaemonCapabilityCLICommentSteerV1,
 		protocol.DaemonCapabilityDocCommentV1,
+		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
 	}
 }
 
@@ -322,10 +335,16 @@ func (c *Client) ClaimTasks(ctx context.Context, daemonID string, runtimeIDs []s
 // woken since the last claim; they ride along in the request body so the server
 // bypasses their cached "empty" verdict for exactly this claim.
 func (c *Client) claimTasksWithHints(ctx context.Context, daemonID string, runtimeIDs []string, maxTasks int, forceRecheckIDs ...string) (claimTasksResult, error) {
+	return c.claimTasksWithBody(ctx, claimTasksBody(daemonID, runtimeIDs, maxTasks, forceRecheckIDs...))
+}
+
+// claimTasksWithBody posts an already-built batch-claim body, so the WS-first
+// policy can send the same body (including held_task_ids) over HTTP.
+func (c *Client) claimTasksWithBody(ctx context.Context, body map[string]any) (claimTasksResult, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, batchClaimRequestTimeout)
 	defer cancel()
 	var resp claimTasksResult
-	if err := c.postJSON(reqCtx, "/api/daemon/tasks/claim", claimTasksBody(daemonID, runtimeIDs, maxTasks, forceRecheckIDs...), &resp); err != nil {
+	if err := c.postJSON(reqCtx, "/api/daemon/tasks/claim", body, &resp); err != nil {
 		return claimTasksResult{}, err
 	}
 	return resp, nil
@@ -477,6 +496,10 @@ type TaskSupplement struct {
 	AuthorType string `json:"author_type"`
 	AuthorName string `json:"author_name"`
 	Content    string `json:"content"`
+	// Attachments bound to the steered comment or message. Older servers
+	// omit the field; the references inlined into the content stay the only
+	// attachment signal then.
+	Attachments []TaskSupplementAttachment `json:"attachments,omitempty"`
 }
 
 func (c *Client) ClaimTaskSupplement(ctx context.Context, taskID string) (*TaskSupplement, error) {
@@ -664,12 +687,39 @@ type TaskMessageData struct {
 	// which an older installed daemon talking to a newer server cannot say any
 	// other way, and which the server must not record as "complete".
 	OutputTruncated *bool `json:"output_truncated,omitempty"`
+	// IdempotencyKey lets a batch be sent again after a failure whose outcome
+	// the daemon cannot see (a timeout after the server committed) without
+	// storing its messages twice.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
-func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData) error {
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/messages", taskID), map[string]any{
-		"messages": messages,
-	}, nil)
+// ReportTaskMessages posts one transcript batch. flushInterval is the report
+// interval the batch was collected over (0 to omit it). The returned interval
+// is how often the server wants this run reported from now on, 0 when it does
+// not say: older servers never do.
+func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData, flushInterval time.Duration) (time.Duration, error) {
+	body := map[string]any{"messages": messages}
+	if flushInterval > 0 {
+		body["flush_interval_ms"] = flushInterval.Milliseconds()
+	}
+	var resp struct {
+		FlushIntervalMs int64 `json:"flush_interval_ms"`
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/messages", taskID), body, responseDecoder(func(r io.Reader) error {
+		// A 2xx means the batch is stored. An unreadable body only means
+		// the server gave no interval, so it must not turn into a retry.
+		_ = json.NewDecoder(r).Decode(&resp)
+		return nil
+	}))
+	if err != nil {
+		return 0, err
+	}
+	if resp.FlushIntervalMs <= 0 {
+		return 0, nil
+	}
+	// Capped before the conversion so no value can overflow a Duration; the
+	// caller applies the real bounds.
+	return time.Duration(min(resp.FlushIntervalMs, maxTaskMessageFlushInterval.Milliseconds())) * time.Millisecond, nil
 }
 
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {
@@ -891,13 +941,51 @@ type (
 	PendingLocalSkillImport = protocol.DaemonHeartbeatPendingLocalSkillImport
 )
 
-func (c *Client) SendHeartbeat(ctx context.Context, runtimeID string) (*HeartbeatResponse, error) {
-	var resp HeartbeatResponse
-	if err := c.postJSON(ctx, "/api/daemon/heartbeat", map[string]any{
+// HeartbeatBatchResponse aliases the wire type of the batch HTTP heartbeat.
+type HeartbeatBatchResponse = protocol.DaemonHeartbeatBatchResponse
+
+// SendHeartbeat sends the single-runtime HTTP heartbeat. reason
+// (protocol.HeartbeatReason*) says why HTTP is used; a server that predates
+// the field ignores it.
+func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*HeartbeatResponse, error) {
+	body := map[string]any{
 		"runtime_id":             runtimeID,
 		"supports_batch_import":  true,
 		"supports_queued_update": true,
-	}, &resp); err != nil {
+	}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	var resp HeartbeatResponse
+	if err := c.postJSON(ctx, "/api/daemon/heartbeat", body, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// errHeartbeatBatchUnsupported reports a server that predates the batch
+// heartbeat form (MUL-11328).
+var errHeartbeatBatchUnsupported = errors.New("server does not accept batch heartbeats")
+
+// SendHeartbeatBatch heartbeats several runtimes in one request (MUL-11328).
+// It returns errHeartbeatBatchUnsupported when the server predates the batch
+// form: such a server reads the body as a single-runtime heartbeat without a
+// runtime_id and answers 400 "runtime_id is required", which a current server
+// never does for a non-empty batch.
+func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
+	var resp HeartbeatBatchResponse
+	err := c.postJSON(ctx, "/api/daemon/heartbeat", protocol.DaemonHeartbeatBatchRequest{
+		RuntimeIDs:           runtimeIDs,
+		Reason:               reason,
+		SupportsBatchImport:  true,
+		SupportsQueuedUpdate: true,
+	}, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && reqErr.StatusCode == http.StatusBadRequest &&
+			strings.Contains(reqErr.Body, "runtime_id is required") {
+			return nil, errHeartbeatBatchUnsupported
+		}
 		return nil, err
 	}
 	return &resp, nil
@@ -906,6 +994,14 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID string) (*Heartbea
 // ReportUpdateResult sends the CLI update result back to the server.
 func (c *Client) ReportUpdateResult(ctx context.Context, runtimeID, updateID string, result map[string]any) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/update/%s/result", runtimeID, updateID), result, nil)
+}
+
+// ReportCLITools reports companion CLI tool readiness (e.g. lark-cli) for this
+// daemon's runtimes so the web/desktop UI reflects install progress live.
+func (c *Client) ReportCLITools(ctx context.Context, runtimeID string, tools map[string]protocol.CLIToolStatus) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/cli-tools", runtimeID), map[string]any{
+		"cli_tools": tools,
+	}, nil)
 }
 
 // ReportModelListResult sends the model-discovery result back to the server.
@@ -927,6 +1023,12 @@ func (c *Client) ReportLocalSkillImportResult(ctx context.Context, runtimeID, re
 type WorkspaceInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// ConfigVersion and RuntimeProfilesVersion change whenever the workspace's
+	// repos endpoint or runtime-profiles endpoint may answer differently.
+	// Empty from servers that predate them (and from the legacy endpoint),
+	// which means "unknown — always re-read" (MUL-11124).
+	ConfigVersion          string `json:"config_version,omitempty"`
+	RuntimeProfilesVersion string `json:"runtime_profiles_version,omitempty"`
 }
 
 // RenewTokenResponse mirrors handler.RenewPATResponse — kept loose (string +
@@ -1053,12 +1155,12 @@ type issueGCBatchResponse struct {
 	Issues []IssueGCCheckResult `json:"issues"`
 }
 
-// isIssueGCBatchUnsupported distinguishes chi's unmatched-route response on an
+// isGCBatchUnsupported distinguishes chi's unmatched-route response on an
 // older server from the JSON 404 returned by a current server when the caller
 // cannot access the requested workspace. Only the former is a compatibility
 // signal; falling back on an authorization 404 would turn one denied request
 // into hundreds of legacy probes.
-func isIssueGCBatchUnsupported(err error) bool {
+func isGCBatchUnsupported(err error) bool {
 	var reqErr *requestError
 	return errors.As(err, &reqErr) &&
 		reqErr.StatusCode == http.StatusNotFound &&
@@ -1082,7 +1184,7 @@ func (c *Client) GetIssueGCChecks(ctx context.Context, workspaceID string, issue
 	var resp issueGCBatchResponse
 	err := c.postJSON(ctx, path, map[string]any{"issue_ids": issueIDs}, &resp)
 	if err != nil {
-		if !isIssueGCBatchUnsupported(err) {
+		if !isGCBatchUnsupported(err) {
 			return nil, err
 		}
 		c.legacyIssueGCBatchEnabled = true
@@ -1183,6 +1285,131 @@ func (c *Client) GetTaskGCCheck(ctx context.Context, taskID string) (*TaskGCStat
 	return &resp, nil
 }
 
+// WorkspaceGCCheckRequest lists the chat sessions, autopilot runs, and
+// quick-create tasks of one workspace that a GC batch reconciles. The server
+// caps each list at workspaceGCBatchSize IDs.
+type WorkspaceGCCheckRequest struct {
+	ChatSessionIDs  []string `json:"chat_session_ids,omitempty"`
+	AutopilotRunIDs []string `json:"autopilot_run_ids,omitempty"`
+	TaskIDs         []string `json:"task_ids,omitempty"`
+}
+
+// GCCheckResult is one explicit result of the workspace gc-check batch.
+// Found=false covers a deleted row and one outside the workspace alike, which
+// is what a 404 from the per-ID endpoints meant. Chat sessions carry
+// UpdatedAt; autopilot runs and tasks carry CompletedAt. Err is only
+// populated by the legacy per-ID fallback.
+type GCCheckResult struct {
+	ID          string    `json:"id"`
+	Found       bool      `json:"found"`
+	Status      string    `json:"status,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at,omitempty"`
+	CompletedAt time.Time `json:"completed_at,omitempty"`
+	Err         error     `json:"-"`
+}
+
+// WorkspaceGCCheckResults holds the batch results keyed by requested ID.
+type WorkspaceGCCheckResults struct {
+	ChatSessions  map[string]GCCheckResult
+	AutopilotRuns map[string]GCCheckResult
+	Tasks         map[string]GCCheckResult
+}
+
+type workspaceGCBatchResponse struct {
+	ChatSessions  []GCCheckResult `json:"chat_sessions"`
+	AutopilotRuns []GCCheckResult `json:"autopilot_runs"`
+	Tasks         []GCCheckResult `json:"tasks"`
+}
+
+// GetWorkspaceGCChecks reconciles a workspace's chat session, autopilot run,
+// and quick-create task IDs in one request. It follows GetIssueGCChecks: only
+// an older server's unmatched-route 404 permanently switches this client
+// process to the per-ID endpoints, and any other batch failure is returned
+// without fan-out.
+func (c *Client) GetWorkspaceGCChecks(ctx context.Context, workspaceID string, req WorkspaceGCCheckRequest) (WorkspaceGCCheckResults, error) {
+	c.workspaceGCBatchMu.Lock()
+	defer c.workspaceGCBatchMu.Unlock()
+
+	if c.legacyWorkspaceGCBatchEnabled {
+		return c.getLegacyWorkspaceGCChecks(ctx, req), nil
+	}
+
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/gc-check", workspaceID)
+	var resp workspaceGCBatchResponse
+	if err := c.postJSON(ctx, path, req, &resp); err != nil {
+		if !isGCBatchUnsupported(err) {
+			return WorkspaceGCCheckResults{}, err
+		}
+		c.legacyWorkspaceGCBatchEnabled = true
+		return c.getLegacyWorkspaceGCChecks(ctx, req), nil
+	}
+	return WorkspaceGCCheckResults{
+		ChatSessions:  gcCheckResultsByID(resp.ChatSessions),
+		AutopilotRuns: gcCheckResultsByID(resp.AutopilotRuns),
+		Tasks:         gcCheckResultsByID(resp.Tasks),
+	}, nil
+}
+
+func gcCheckResultsByID(results []GCCheckResult) map[string]GCCheckResult {
+	byID := make(map[string]GCCheckResult, len(results))
+	for _, result := range results {
+		byID[result.ID] = result
+	}
+	return byID
+}
+
+func (c *Client) getLegacyWorkspaceGCChecks(ctx context.Context, req WorkspaceGCCheckRequest) WorkspaceGCCheckResults {
+	results := WorkspaceGCCheckResults{
+		ChatSessions:  make(map[string]GCCheckResult, len(req.ChatSessionIDs)),
+		AutopilotRuns: make(map[string]GCCheckResult, len(req.AutopilotRunIDs)),
+		Tasks:         make(map[string]GCCheckResult, len(req.TaskIDs)),
+	}
+	for _, id := range req.ChatSessionIDs {
+		results.ChatSessions[id] = c.chatSessionGCCheckResult(ctx, id)
+	}
+	for _, id := range req.AutopilotRunIDs {
+		results.AutopilotRuns[id] = c.autopilotRunGCCheckResult(ctx, id)
+	}
+	for _, id := range req.TaskIDs {
+		results.Tasks[id] = c.taskGCCheckResult(ctx, id)
+	}
+	return results
+}
+
+// chatSessionGCCheckResult, autopilotRunGCCheckResult, and taskGCCheckResult
+// ask a per-ID endpoint and fold its 404 into Found=false, the shape the
+// batch endpoint returns.
+func (c *Client) chatSessionGCCheckResult(ctx context.Context, id string) GCCheckResult {
+	status, err := c.GetChatSessionGCCheck(ctx, id)
+	if err != nil {
+		return gcCheckErrorResult(id, err)
+	}
+	return GCCheckResult{ID: id, Found: true, Status: status.Status, UpdatedAt: status.UpdatedAt}
+}
+
+func (c *Client) autopilotRunGCCheckResult(ctx context.Context, id string) GCCheckResult {
+	status, err := c.GetAutopilotRunGCCheck(ctx, id)
+	if err != nil {
+		return gcCheckErrorResult(id, err)
+	}
+	return GCCheckResult{ID: id, Found: true, Status: status.Status, CompletedAt: status.CompletedAt}
+}
+
+func (c *Client) taskGCCheckResult(ctx context.Context, id string) GCCheckResult {
+	status, err := c.GetTaskGCCheck(ctx, id)
+	if err != nil {
+		return gcCheckErrorResult(id, err)
+	}
+	return GCCheckResult{ID: id, Found: true, Status: status.Status, CompletedAt: status.CompletedAt}
+}
+
+func gcCheckErrorResult(id string, err error) GCCheckResult {
+	if isAccessNotFound(err) {
+		return GCCheckResult{ID: id}
+	}
+	return GCCheckResult{ID: id, Err: err}
+}
+
 // RuntimeOfflineCodeNotExecutable marks a runtime taken offline because the OS
 // refuses to execute its agent CLI. It is the one deregistration cause that no
 // amount of waiting fixes, which is what the server needs to know: work for an
@@ -1259,6 +1486,45 @@ type WorkspaceReposResponse struct {
 func (c *Client) GetWorkspaceRepos(ctx context.Context, workspaceID string) (*WorkspaceReposResponse, error) {
 	var resp WorkspaceReposResponse
 	if err := c.getJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/repos", workspaceID), &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// GitHubRepoTokenResponse mirrors POST /api/daemon/workspaces/{workspaceId}/github/repo-token.
+type GitHubRepoTokenResponse struct {
+	Managed            bool   `json:"managed"`
+	PermissionsMissing bool   `json:"permissions_missing,omitempty"`
+	Token              string `json:"token,omitempty"`
+	BotLogin           string `json:"bot_login,omitempty"`
+	BotEmail           string `json:"bot_email,omitempty"`
+	Owner              string `json:"owner,omitempty"`
+	Repo               string `json:"repo,omitempty"`
+}
+
+// IssueGitHubRepoToken requests a short-lived single-repository GitHub App
+// installation token for Managed Bot Git identity. Older servers that predate
+// the endpoint return 404/405, which degrades cleanly to Managed=false.
+func (c *Client) IssueGitHubRepoToken(ctx context.Context, workspaceID, repoURL string) (*GitHubRepoTokenResponse, error) {
+	return c.IssueGitHubReposToken(ctx, workspaceID, []string{repoURL})
+}
+
+// IssueGitHubReposToken requests a short-lived GitHub App installation token
+// scoped to one or more repositories sharing the same workspace installation.
+func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID string, repoURLs []string) (*GitHubRepoTokenResponse, error) {
+	var resp GitHubRepoTokenResponse
+	body := map[string]any{}
+	if len(repoURLs) == 1 {
+		body["repo_url"] = repoURLs[0]
+	} else {
+		body["repo_urls"] = repoURLs
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-token", workspaceID), body, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return &GitHubRepoTokenResponse{Managed: false}, nil
+		}
 		return nil, err
 	}
 	return &resp, nil
