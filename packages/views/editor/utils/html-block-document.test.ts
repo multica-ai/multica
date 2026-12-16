@@ -19,22 +19,47 @@ import { __FRAGMENT_NAV_SHIM__ } from "./iframe-fragment-nav";
 const THEME = { declarations: "--foreground:black;--chart-1:blue", colorScheme: "dark" as const };
 
 describe("HTML block bridge", () => {
-  it("repeats an unchanged height only when its parent requests a measurement", () => {
+  function bridge(initial = 200) {
+    let bottom = initial;
+    const frames: Array<() => void> = [];
     const listeners = new Map<string, (event?: unknown) => void>();
     const parent = { postMessage: vi.fn() };
+    const window = {
+      innerWidth: 640,
+      addEventListener: (type: string, listener: (event?: unknown) => void) => listeners.set(type, listener),
+    };
+    let measure!: () => void;
     runInNewContext(__HTML_BLOCK_BRIDGE__, {
       parent,
-      window: { addEventListener: (type: string, listener: (event?: unknown) => void) => listeners.set(type, listener) },
+      window,
+      requestAnimationFrame: (fn: () => void) => frames.push(fn),
+      cancelAnimationFrame: vi.fn(),
+      ResizeObserver: class {
+        constructor(callback: () => void) { measure = callback; }
+        observe() {}
+      },
       document: {
         readyState: "complete",
         body: { children: [] },
         createRange: () => ({
           selectNodeContents: () => {},
-          getBoundingClientRect: () => ({ width: 100, height: 200, bottom: 200 }),
+          getBoundingClientRect: () => ({ width: 100, height: bottom, bottom }),
         }),
       },
       getComputedStyle: () => ({}),
     });
+    return {
+      listeners,
+      parent,
+      window,
+      layout(height: number) { bottom = height; },
+      resize(height: number) { bottom = height; measure(); },
+      flush() { while (frames.length) frames.shift()!(); },
+    };
+  }
+
+  it("repeats an unchanged height only when its parent requests a measurement", () => {
+    const { listeners, parent } = bridge();
     const height = { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "height", height: 200 };
     expect(parent.postMessage).toHaveBeenLastCalledWith(height, "*");
     listeners.get("load")!();
@@ -51,6 +76,62 @@ describe("HTML block bridge", () => {
     expect(parent.postMessage).toHaveBeenLastCalledWith(height, "*");
     listeners.get("load")!();
     expect(parent.postMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([[512, 440], [464, 536], [592, 520]])(
+    "holds a hover resize from %i to %i until exit, independent of the clamp",
+    (initial, transient) => {
+      const { listeners, parent, resize, flush } = bridge(initial);
+      listeners.get("pointerover")!({ pointerType: "mouse" });
+      resize(transient);
+      flush();
+      resize(transient);
+      listeners.get("pointerout")!({ relatedTarget: {} });
+      expect(parent.postMessage).toHaveBeenCalledTimes(1);
+      listeners.get("pointerout")!({ relatedTarget: null });
+      resize(initial);
+      flush();
+      expect(parent.postMessage).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("separates a fast click from its hover before the first observer delivery", () => {
+    const { listeners, parent, layout, resize } = bridge(512);
+    listeners.get("pointerover")!({ pointerType: "mouse" });
+    layout(440);
+    listeners.get("pointerdown")!({ isTrusted: true });
+    listeners.get("click")!({ isTrusted: true });
+    resize(440);
+    expect(parent.postMessage).toHaveBeenCalledTimes(1);
+    // A real filter passes through. Only its first resize resets the guard.
+    listeners.get("keydown")!({ isTrusted: true });
+    resize(160);
+    expect(parent.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ height: 160, interaction: true }), "*",
+    );
+    resize(200);
+    expect(parent.postMessage).toHaveBeenLastCalledWith(
+      { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "height", height: 200 }, "*",
+    );
+  });
+
+  it("keeps measuring touch, delayed content under a parked mouse and width changes", () => {
+    const { listeners, parent, window, resize, flush } = bridge();
+    listeners.get("pointerover")!({ pointerType: "touch" });
+    resize(240);
+    listeners.get("pointerover")!({ pointerType: "mouse" });
+    flush();
+    resize(320);
+    listeners.get("pointerover")!({ pointerType: "mouse" });
+    resize(380);
+    flush();
+    resize(380);
+    resize(400);
+    listeners.get("pointerover")!({ pointerType: "mouse" });
+    resize(410);
+    window.innerWidth = 400;
+    resize(420);
+    expect(parent.postMessage.mock.calls.map(([data]) => data.height)).toEqual([200, 240, 320, 400, 420]);
   });
 });
 
@@ -153,6 +234,14 @@ describe("readHtmlBlockMessage", () => {
   });
 
   it("clamps what the sandbox sends", () => {
+    expect(readHtmlBlockMessage(msg({ type: "height", height: 1e9, interaction: true }))).toEqual({
+      type: "height",
+      height: HTML_BLOCK_MAX_CONTENT_PX,
+      interaction: true,
+    });
+    expect(readHtmlBlockMessage(msg({ type: "height", height: 240, interaction: "true" }))).toEqual({
+      type: "height", height: 240,
+    });
     expect(readHtmlBlockMessage(msg({ type: "height", height: 1e9 }))).toEqual({
       type: "height",
       height: HTML_BLOCK_MAX_CONTENT_PX,

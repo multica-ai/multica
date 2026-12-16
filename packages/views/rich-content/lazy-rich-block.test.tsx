@@ -12,6 +12,7 @@ import { renderToString } from "react-dom/server";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { LazyRichBlock } from "./lazy-rich-block";
+import { usePreviewReady } from "../editor/hooks/use-preview-ready";
 import { RichContentScrollRootProvider } from "./scroll-root";
 import { resetMountedBlocks } from "./mounted-block-registry";
 
@@ -107,23 +108,34 @@ describe("LazyRichBlock", () => {
     expect(screen.getByTestId("expensive")).toBeInTheDocument();
   });
 
-  // Howard's stated risk: lazy mounting must not disturb Virtuoso's height
-  // measurement. The shell therefore reserves the same space before and after.
-  it("reserves the same height before and after mount", () => {
-    const { container } = render(
+  it.each([
+    { bottom: -40, expectedScroll: 640 },
+    { bottom: 100, expectedScroll: 800 },
+  ])("releases only on readiness and anchors an offscreen preview (bottom $bottom)", ({
+    bottom, expectedScroll,
+  }) => {
+    function Preview({ ready }: { ready: boolean }) {
+      usePreviewReady(ready);
+      return <div style={{ height: ready ? 320 : 480 }} />;
+    }
+    const block = (ready: boolean) => (
       <LazyRichBlock reservedHeightPx={480}>
-        <Expensive />
-      </LazyRichBlock>,
+        <Preview ready={ready} />
+      </LazyRichBlock>
     );
+    const { container, rerender } = render(block(false));
     const shell = container.querySelector("[data-rich-block-shell]") as HTMLElement;
-
-    expect(shell.style.minHeight).toBe("480px");
-    expect(shell.hasAttribute("data-mounted")).toBe(false);
-
+    container.scrollTop = 800;
+    vi.spyOn(shell, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, bottom - 480, 400, shell.style.minHeight ? 480 : 320),
+    );
     enterViewport();
-
-    expect(shell.style.minHeight).toBe("480px");
     expect(shell.hasAttribute("data-mounted")).toBe(true);
+    expect(shell.style.minHeight).toBe("480px");
+
+    rerender(block(true));
+    expect(shell.style.minHeight).toBe("");
+    expect(container.scrollTop).toBe(expectedScroll);
   });
 
   it("watches an area larger than the viewport so blocks are ready on arrival", () => {

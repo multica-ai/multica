@@ -40,7 +40,28 @@ const BRIDGE_SCRIPT = [
   `var K=${JSON.stringify(HTML_BLOCK_MESSAGE_KEY)};`,
   "function post(m){m[K]=1;try{parent.postMessage(m,'*')}catch(_){}}",
   "function px(v){return parseFloat(v)||0}",
-  "var last=-1;",
+  "var last=-1,hover=false,held=-1,input=false,width=window.innerWidth;",
+  // A :hover rule can move the frame out from under the pointer, which
+  // cancels the rule and puts it right back. Keep the last stable measurement
+  // through that hover, even after Show all. ResizeObserver runs after rAF:
+  // allow one full rendering turn, extending through a CSS transition. Once
+  // settled, ignore only the held size so a parked mouse can't block new data.
+  "var timer=0;",
+  "function arm(){hover=true;cancelAnimationFrame(timer);",
+  "timer=requestAnimationFrame(function(){",
+  "timer=requestAnimationFrame(function(){hover=false})})}",
+  "window.addEventListener('pointerover',function(e){",
+  "if(e.pointerType!=='touch'&&!e.buttons)arm()},true);",
+  "window.addEventListener('pointerout',function(e){if(e.relatedTarget)return;",
+  "hover=false;if(held>=0){held=-1;requestAnimationFrame(measure)}},true);",
+  "window.addEventListener('load',function(){hover=false},true);",
+  // Treat one size change after an explicit action as a fresh baseline.
+  // A fast click may arrive before ResizeObserver saw the hover. Sample it
+  // in capture, before the author's handler can change the document.
+  // Subsequent resizes of a viewport-relative document still hit the guard.
+  "function interact(e){if(!e.isTrusted)return;if(hover)measure();input=true;hover=false}",
+  "['pointerdown','click','keydown','input'].forEach(function(type){",
+  "window.addEventListener(type,interact,true)});",
   "function measure(){var b=document.body;if(!b)return;var bs=getComputedStyle(b);",
   "var range=document.createRange();range.selectNodeContents(b);var rr=range.getBoundingClientRect();",
   "var bottom=(rr.width||rr.height)?rr.bottom:0;var kids=b.children;",
@@ -48,16 +69,21 @@ const BRIDGE_SCRIPT = [
   "if(ks.display==='none'||ks.position==='fixed')continue;var r=k.getBoundingClientRect();",
   "if(r.width||r.height)bottom=Math.max(bottom,r.bottom+px(ks.marginBottom))}",
   "var h=bottom?Math.ceil(bottom+(window.scrollY||0)+px(bs.paddingBottom)+px(bs.borderBottomWidth)+px(bs.marginBottom)):0;",
-  "if(h!==last){last=h;post({type:'height',height:h})}}",
+  "if(width!==window.innerWidth){width=window.innerWidth;hover=false;held=-1}",
+  "if(h===last){held=-1;return}",
+  "if(h===held)return;",
+  "if(last>=0&&hover){held=h;arm();return}",
+  "var m={type:'height',height:h};if(input)m.interaction=true;",
+  "input=false;held=-1;last=h;post(m)}",
   "window.addEventListener('message',function(e){var m=e.data;",
-  "if(e.source!==parent||!m||m[K]!==1||m.type!=='measure')return;last=-1;measure()});",
+  "if(e.source!==parent||!m||m[K]!==1||m.type!=='measure')return;held=last=-1;measure()});",
   "var failed=false;",
   "window.addEventListener('error',function(e){if(failed)return;var t=e.target;",
   "if(t&&t!==window&&t.tagName){if(t.tagName!=='SCRIPT')return;failed=true;",
   "post({type:'error',message:'Failed to load '+(t.getAttribute('src')||'a script'),line:0});return}",
   "failed=true;post({type:'error',message:String(e.message||'Script error'),line:e.lineno||0})},true);",
   "function watch(){measure();if(typeof ResizeObserver==='function'){var o=new ResizeObserver(measure);",
-  "o.observe(document.documentElement);if(document.body)o.observe(document.body)}}",
+  "o.observe(document.documentElement);if(document.body)o.observe(document.body,{box:'border-box'})}}",
   "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',watch);else watch();",
   "window.addEventListener('load',measure)",
   "})();",
@@ -131,7 +157,7 @@ export function buildHtmlBlockDocument(html: string, theme: HtmlBlockTheme): str
 }
 
 export type HtmlBlockMessage =
-  | { type: "height"; height: number }
+  | { type: "height"; height: number; interaction?: boolean }
   | { type: "error"; message: string; line: number };
 
 /** Upper bound on any reported height; a runaway document stops here. */
@@ -152,6 +178,7 @@ export function readHtmlBlockMessage(data: unknown): HtmlBlockMessage | null {
     return {
       type: "height",
       height: Math.min(Math.max(Math.ceil(height), 0), HTML_BLOCK_MAX_CONTENT_PX),
+      ...(record.interaction === true && { interaction: true }),
     };
   }
   if (record.type === "error") {
