@@ -18,6 +18,7 @@ import {
   CardTitle,
 } from "@multica/ui/components/ui/card";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -328,20 +329,19 @@ export function McpOAuthAuthorizePage({
               </div>
             ) : (
               <div className="flex flex-col gap-2">
-                <label className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2 text-caption">
-                  <input
-                    type="checkbox"
+                <div className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2 text-caption">
+                  <Checkbox
                     checked={allWorkspaces}
-                    onChange={(event) => {
-                      const checked = event.target.checked;
+                    aria-label={t(($) => $.mcp_oauth.all_workspaces)}
+                    onCheckedChange={(checked) => {
                       setAllWorkspaces(checked);
                       if (checked) {
                         setSelectedWorkspaceIds(workspaces.map((ws) => ws.id));
                       }
                     }}
                   />
-                  <span>All workspaces, including future workspaces</span>
-                </label>
+                  <span>{t(($) => $.mcp_oauth.all_workspaces)}</span>
+                </div>
                 {!allWorkspaces ? (
                   <Select
                     value={selectedWorkspaceId}

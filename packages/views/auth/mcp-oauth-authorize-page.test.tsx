@@ -137,7 +137,8 @@ describe("McpOAuthAuthorizePage", () => {
     renderPage({ resource: "https://api.multica.ai/mcp" });
     await screen.findByText("Authorize Gemini to access Multica");
 
-    fireEvent.click(screen.getByLabelText("Beta"));
+    fireEvent.click(screen.getByRole("combobox", { name: "Workspace" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Beta" }));
     fireEvent.click(screen.getByRole("button", { name: "Allow access" }));
 
     await waitFor(() => {
