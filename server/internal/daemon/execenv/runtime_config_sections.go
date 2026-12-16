@@ -317,9 +317,9 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 				b.WriteString("These invocations use PowerShell; in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments. ")
 			}
 			if noGateway {
-				b.WriteString("If sign-in has expired or a call reports missing scopes, tell the person who triggered this run that the Feishu / Lark account needs to be reconnected in Multica (naming the missing scopes), and end your turn.\n")
+				b.WriteString("If a call reports that the account is not connected, that sign-in has expired, or that scopes are missing, tell the person who triggered this run that the Feishu / Lark account needs to be reconnected in Multica (naming the missing scopes), and end your turn.\n")
 			} else {
-				b.WriteString("If sign-in has expired or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
+				b.WriteString("If a call reports that the account is not connected, that sign-in has expired, or that scopes are missing, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
 			}
 		}
 		b.WriteString("Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.\n")

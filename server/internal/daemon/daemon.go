@@ -8939,7 +8939,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		Env:            mcpProbeEnv,
 		BuiltinRuntime: !usesCustomProfileCommand,
 	}, agent.ExecOptions{CustomArgs: mcpProbeArgs})
-	claimedConnectedApps := task.ConnectedApps
 	if !loadsManagedMcp {
 		task.ConnectedApps = markAppsWithoutManagedMcp(task.ConnectedApps)
 	}
@@ -9186,16 +9185,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if task.Agent != nil {
 		agentMcpConfig = task.Agent.McpConfig
-		if !loadsManagedMcp {
+		if !loadsManagedMcp && task.Agent.AppsOverlayMerged {
 			// Before the runtime merge: with nothing of the user's left, the
 			// run must inherit the runtime's own configuration untouched.
-			stripped, removed, stripErr := stripConnectedAppMcpServers(agentMcpConfig, claimedConnectedApps)
-			if stripErr != nil {
-				taskLog.Warn("mcp_config: could not remove Connected Apps servers", "provider", provider, "error", stripErr)
-			} else if len(removed) > 0 {
-				taskLog.Info("mcp_config: removed Connected Apps servers the runtime cannot load", "provider", provider, "servers", removed)
-				agentMcpConfig = stripped
-			}
+			agentMcpConfig = task.Agent.McpConfigWithoutApps
+			taskLog.Info("mcp_config: left out the Connected Apps servers; the runtime cannot load them", "provider", provider)
 		}
 		effectiveMcpConfig = agentMcpConfig
 		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {

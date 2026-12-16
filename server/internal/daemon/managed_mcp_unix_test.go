@@ -22,15 +22,24 @@ import (
 // Connected Apps and plugin hooks, used to fail before the CLI started
 // because droid refuses any managed MCP set (MUL-11297). It must now start,
 // with a brief that does not send it to `multica_apps`; a server the user
-// configured must still fail it loudly.
+// configured must still fail it loudly, even one named like the gateway.
 func TestRunTaskDroidWithoutManagedMcp(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		mcpConfig  string
-		wantStatus string
+		name          string
+		mcpConfig     string
+		overlayMerged bool
+		withoutApps   string
+		wantStatus    string
 	}{
-		{name: "gateway only", mcpConfig: `{"mcpServers":{"multica_apps":{"type":"http","url":"https://example.test/mcp"}}}`, wantStatus: "completed"},
-		{name: "user server", mcpConfig: `{"mcpServers":{"multica_apps":{"type":"http"},"mine":{"command":"example"}}}`, wantStatus: "blocked"},
+		{name: "gateway only", mcpConfig: `{"mcpServers":{"multica_apps":{"type":"http","url":"https://example.test/mcp"}}}`, overlayMerged: true, wantStatus: "completed"},
+		{
+			name:          "user server beside the gateway",
+			mcpConfig:     `{"mcpServers":{"multica_apps":{"type":"http"},"mine":{"command":"example"}}}`,
+			overlayMerged: true,
+			withoutApps:   `{"mcpServers":{"mine":{"command":"example"}}}`,
+			wantStatus:    "blocked",
+		},
+		{name: "user server named like the gateway", mcpConfig: `{"mcpServers":{"multica_apps":{"command":"mine"}}}`, wantStatus: "blocked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			redirectTestHome(t, t.TempDir())
@@ -58,14 +67,18 @@ printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-1"}' '{"type":"
 				AgentID: "agent-droid", AuthToken: "mat_droid_fixture",
 				Agent: &AgentData{
 					ID: "agent-droid", Name: "droid-agent",
-					CustomEnv: map[string]string{"DROID_PROMPT": promptFile},
-					McpConfig: json.RawMessage(tc.mcpConfig),
+					CustomEnv:         map[string]string{"DROID_PROMPT": promptFile},
+					McpConfig:         json.RawMessage(tc.mcpConfig),
+					AppsOverlayMerged: tc.overlayMerged,
 				},
 				ConnectedApps: []ConnectedAppData{{
 					Provider: connectedapps.Provider, ServerName: connectedapps.GatewayServerName,
 					ToolkitSlug: "gmail", ToolkitName: "Gmail", AccountStatus: "connected",
 				}},
 				PluginHookTools: testHookTools(),
+			}
+			if tc.withoutApps != "" {
+				task.Agent.McpConfigWithoutApps = json.RawMessage(tc.withoutApps)
 			}
 			result, err := d.runTask(context.Background(), task, "droid", 0, logger)
 			if tc.wantStatus == "blocked" {
@@ -94,7 +107,7 @@ printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-1"}' '{"type":"
 			if strings.Contains(string(prompt), "multica_apps") {
 				t.Fatalf("prompt still points at multica_apps:\n%s", prompt)
 			}
-			for _, want := range []string{"removed Connected Apps servers the runtime cannot load", "plugin hook tools skipped"} {
+			for _, want := range []string{"left out the Connected Apps servers", "plugin hook tools skipped"} {
 				if !strings.Contains(logs.String(), want) {
 					t.Fatalf("logs missing %q:\n%s", want, logs.String())
 				}

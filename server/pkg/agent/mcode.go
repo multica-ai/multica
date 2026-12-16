@@ -297,7 +297,8 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			return
 		}
 
-		mcpServers = filterACPMcpServersByCapability(
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(
 			mcpServers,
 			extractACPMcpCapabilities(initResult),
 			"mcode",
@@ -437,7 +438,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": prompt},
+				{"type": "text", "text": prompt + mcpDropNotice},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {
