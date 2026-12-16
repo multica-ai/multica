@@ -321,6 +321,8 @@
     "badge_custom": "自定義",
     "badge_registering": "註冊中",
     "badge_disabled": "已禁用",
+    "enabled_toggle_aria": "啟用此執行環境參與模型發現",
+    "enabled_toggle_hint": "關閉後該執行環境不參與模型發現，預設為啟用。",
     "pending_health": "正在向守護程序註冊",
     "pending_health_warning": "等待守護程序同步",
     "pending_health_error": "註冊錯誤",

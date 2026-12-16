@@ -344,6 +344,8 @@
     "badge_custom": "Пользовательская",
     "badge_registering": "Регистрация",
     "badge_disabled": "Отключена",
+    "enabled_toggle_aria": "Включить этот рантайм для обнаружения моделей",
+    "enabled_toggle_hint": "Отключённые рантаймы исключаются из обнаружения моделей. Включено по умолчанию.",
     "pending_health": "Регистрация в демоне",
     "pending_health_warning": "Ожидание синхронизации с демоном",
     "pending_health_error": "Ошибка регистрации",

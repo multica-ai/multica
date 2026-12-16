@@ -330,6 +330,8 @@
     "badge_custom": "Personalizado",
     "badge_registering": "Registrando",
     "badge_disabled": "Desactivado",
+    "enabled_toggle_aria": "Activar este runtime para el descubrimiento de modelos",
+    "enabled_toggle_hint": "Los runtimes desactivados se excluyen del descubrimiento de modelos. Activado por defecto.",
     "pending_health": "Registrando con el daemon",
     "pending_health_warning": "Esperando la sincronización del daemon",
     "pending_health_error": "Error de registro",
