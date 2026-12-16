@@ -151,6 +151,18 @@ jobs:
           restore-keys: |
             turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
+      # turbo's build outputs leave out .next/cache, so on a turbo miss `next
+      # build` used to start cold and finish last, after every typecheck and
+      # lint. Read the Next.js cache e2e publishes from main (same app, same
+      # path); this job never saves one, so it adds no cache storage.
+      - name: Restore Next.js build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/web/.next/cache
+          key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
       - name: Build, type check, and lint
         # Mobile lives in a parallel mobile-verify workflow (path-filtered
         # to apps/mobile/** + packages/core/**) so it doesn't add
