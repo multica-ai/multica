@@ -71,6 +71,7 @@ func init() {
 	skillCmd.GroupID = groupCore
 	squadCmd.GroupID = groupCore
 	chatCmd.GroupID = groupCore
+	delegateCmd.GroupID = groupCore
 
 	// Runtime commands
 	daemonCmd.GroupID = groupRuntime
@@ -78,6 +79,7 @@ func init() {
 	environmentCmd.GroupID = groupRuntime
 	mcpCmd.GroupID = groupRuntime
 	modelsCmd.GroupID = groupRuntime
+	dynamicAgentCmd.GroupID = groupRuntime
 
 	// Additional commands
 	authCmd.GroupID = groupAdditional
@@ -111,6 +113,8 @@ func init() {
 	rootCmd.AddCommand(runtimeCmd)
 	rootCmd.AddCommand(mcpCmd)
 	rootCmd.AddCommand(modelsCmd)
+	rootCmd.AddCommand(dynamicAgentCmd)
+	rootCmd.AddCommand(delegateCmd)
 	rootCmd.AddCommand(authCmd)
 	rootCmd.AddCommand(userCmd)
 	rootCmd.AddCommand(loginCmd)
