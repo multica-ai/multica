@@ -75,10 +75,21 @@ func (s *RedisTaskTranscriptWatch) Watched(ctx context.Context, taskID string) (
 	return n > 0, nil
 }
 
-// watchTaskTranscript marks a running task as read. A finished task reports
-// nothing more, so reading its transcript needs no mark.
+// taskMessageSlowFlushInterval is the report interval for runs nobody is
+// reading.
+func (h *Handler) taskMessageSlowFlushInterval() time.Duration {
+	if h.TaskMessageSlowFlushInterval > 0 {
+		return h.TaskMessageSlowFlushInterval
+	}
+	return DefaultTaskMessageSlowFlushInterval
+}
+
+// watchTaskTranscript marks a running task as read. Nothing reads the mark of
+// a finished run (it reports nothing more), of a chat run (always live), or of
+// any run while the slow interval is set no longer than the live one.
 func (h *Handler) watchTaskTranscript(ctx context.Context, task db.AgentTaskQueue) {
-	if h.TaskTranscriptWatch == nil || isTerminalTaskStatus(task.Status) {
+	if h.TaskTranscriptWatch == nil || isTerminalTaskStatus(task.Status) || task.ChatSessionID.Valid ||
+		h.taskMessageSlowFlushInterval() <= taskMessageFastFlushInterval {
 		return
 	}
 	watchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskTranscriptWatchWriteTimeout)
@@ -97,8 +108,11 @@ func (h *Handler) taskMessageFlushInterval(ctx context.Context, task db.GetTaskM
 	if h.TaskTranscriptWatch == nil {
 		return 0, false
 	}
-	// A chat reply streams to someone waiting for it.
-	if task.ChatSessionID.Valid {
+	slow := h.taskMessageSlowFlushInterval()
+	// A chat reply streams to someone waiting for it. A slow interval no
+	// longer than the live one turns the slow tier off; that is the rollback
+	// setting, so it must not depend on Redis either.
+	if task.ChatSessionID.Valid || slow <= taskMessageFastFlushInterval {
 		return taskMessageFastFlushInterval, true
 	}
 	loadCtx, cancel := context.WithTimeout(ctx, taskTranscriptWatchLoadTimeout)
@@ -113,10 +127,7 @@ func (h *Handler) taskMessageFlushInterval(ctx context.Context, task db.GetTaskM
 	if watched {
 		return taskMessageFastFlushInterval, true
 	}
-	if h.TaskMessageSlowFlushInterval > 0 {
-		return h.TaskMessageSlowFlushInterval, true
-	}
-	return DefaultTaskMessageSlowFlushInterval, true
+	return slow, true
 }
 
 // taskMessageID derives the id of a message its reporter keyed. The key is

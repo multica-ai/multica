@@ -714,6 +714,9 @@ func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages
 	if err != nil {
 		return 0, err
 	}
+	if resp.FlushIntervalMs <= 0 {
+		return 0, nil
+	}
 	// Capped before the conversion so no value can overflow a Duration; the
 	// caller applies the real bounds.
 	return time.Duration(min(resp.FlushIntervalMs, maxTaskMessageFlushInterval.Milliseconds())) * time.Millisecond, nil

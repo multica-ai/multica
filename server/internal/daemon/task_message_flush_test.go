@@ -183,6 +183,7 @@ func TestReportTaskMessagesReadsServerInterval(t *testing.T) {
 		{``, 0},
 		{`not json`, 0},
 		{`{"flush_interval_ms":9223372036854775807}`, maxTaskMessageFlushInterval},
+		{`{"flush_interval_ms":-9223372036855}`, 0},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprint(w, tc.body)

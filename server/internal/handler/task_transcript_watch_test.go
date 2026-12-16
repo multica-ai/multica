@@ -26,11 +26,19 @@ type memoryTaskTranscriptWatch struct {
 	mu      sync.Mutex
 	watched map[string]bool
 	err     error
+	calls   int
+}
+
+func (m *memoryTaskTranscriptWatch) callCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls
 }
 
 func (m *memoryTaskTranscriptWatch) Watch(_ context.Context, taskID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.calls++
 	if m.err != nil {
 		return m.err
 	}
@@ -41,6 +49,7 @@ func (m *memoryTaskTranscriptWatch) Watch(_ context.Context, taskID string) erro
 func (m *memoryTaskTranscriptWatch) Watched(_ context.Context, taskID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.calls++
 	if m.err != nil {
 		return false, m.err
 	}
@@ -92,8 +101,12 @@ func TestReportTaskMessagesSetsFlushInterval(t *testing.T) {
 	if got := reportInterval(t, h, issueTask, 2); got != 5000 {
 		t.Fatalf("unwatched issue run interval = %dms, want the configured 5000ms", got)
 	}
+	calls := watch.callCount()
 	if got := reportInterval(t, h, chatTask, 1); got != 150 {
 		t.Fatalf("chat run interval = %dms, want 150ms", got)
+	}
+	if watch.callCount() != calls {
+		t.Fatal("a chat run's report read the watch store")
 	}
 
 	// Opening the run moves it to the live interval on its next report.
@@ -111,14 +124,25 @@ func TestReportTaskMessagesSetsFlushInterval(t *testing.T) {
 		t.Fatalf("interval with an unreadable watch = %dms, want 150ms", got)
 	}
 
+	// The rollback setting keeps every run live without touching Redis, so
+	// it still works when Redis is what is failing.
+	h.TaskMessageSlowFlushInterval = 150 * time.Millisecond
+	calls = watch.callCount()
+	if got := reportInterval(t, h, other, 2); got != 150 {
+		t.Fatalf("interval with the slow tier off = %dms, want 150ms", got)
+	}
+	if watch.callCount() != calls {
+		t.Fatal("a report read the watch store with the slow tier off")
+	}
+
 	// Without a watch store the server has no say and the daemon keeps its
 	// own interval.
-	if got := reportInterval(t, handlerWithWatch(nil), other, 2); got != 0 {
+	if got := reportInterval(t, handlerWithWatch(nil), other, 3); got != 0 {
 		t.Fatalf("interval without a watch store = %dms, want none", got)
 	}
 }
 
-func TestListTaskMessagesByUserWatchesOnlyUnfinishedRuns(t *testing.T) {
+func TestListTaskMessagesByUserWatchesOnlyRunsThatNeedIt(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -131,19 +155,37 @@ func TestListTaskMessagesByUserWatchesOnlyUnfinishedRuns(t *testing.T) {
 		})
 	}
 	runningTask, completedTask := task("running"), task("completed")
+	chatTask := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "status": "running", "started_at": testutil.Raw("now()"),
+		"chat_session_id": dbfx.ChatSession(t, agentID),
+	})
 
 	watch := &memoryTaskTranscriptWatch{watched: map[string]bool{}}
 	h := handlerWithWatch(watch)
-	for _, taskID := range []string{runningTask, completedTask} {
+	read := func(taskID string) {
+		t.Helper()
 		req := withURLParam(newRequest(http.MethodGet, "/api/tasks/"+taskID+"/messages", nil), "taskId", taskID)
 		req = req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, db.Member{}))
 		testutil.Call(t, h.ListTaskMessagesByUser, req).Want(http.StatusOK)
+	}
+	for _, taskID := range []string{runningTask, completedTask} {
+		read(taskID)
 	}
 	if !watch.watched[runningTask] {
 		t.Fatal("reading a running task did not watch it")
 	}
 	if watch.watched[completedTask] {
 		t.Fatal("reading a finished task watched it")
+	}
+
+	// A chat run is always live, and so is every run with the slow tier off:
+	// neither read writes a mark nothing would read.
+	calls := watch.callCount()
+	read(chatTask)
+	h.TaskMessageSlowFlushInterval = 150 * time.Millisecond
+	read(runningTask)
+	if watch.callCount() != calls {
+		t.Fatal("a read wrote a watch mark no report reads")
 	}
 }
 
