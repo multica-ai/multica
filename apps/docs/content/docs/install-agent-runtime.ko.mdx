@@ -48,6 +48,7 @@ Multica는 현재 다음 명령을 감지합니다.
 | QwenPaw | `qwenpaw` | [QwenPaw](https://github.com/agentscope-ai/QwenPaw) |
 | Amp | `amp` | [Amp CLI](https://ampcode.com/docs/cli) |
 | Factory Droid | `droid` | [Factory Droid](https://docs.factory.com/droid-exec/overview) |
+| Tomcat | `tomcat` | [Tomcat CLI 릴리스](https://github.com/teisun/tomcat-agent/releases/tag/cli-v0.1.97) |
 | Reasonix | `reasonix` | [Reasonix](https://github.com/esengine/DeepSeek-Reasonix) |
 | TRAE CLI | `traecli` | [TRAE 공식 사이트](https://www.trae.cn/) |
 | Dim | `dim` | [DimCode](https://dimagent.cn/en/docs/cli) |
@@ -75,6 +76,7 @@ Multica는 현재 다음 명령을 감지합니다.
 | Grok | 0.2.89 |
 | Qwen Code | 0.20.0 |
 | Factory Droid | 1.8.0 |
+| Tomcat | 0.1.97 |
 | MiniMax Code | 0.1.2 |
 | Muse Code | 1.4.10 |
 | OpenCode | 1.1.54 |
@@ -82,6 +84,8 @@ Multica는 현재 다음 명령을 감지합니다.
 | Devin CLI | 3000.3.22 |
 | ZeroClaw | 0.8.0 |
 | ZCode | 0.16.0 |
+
+Windows에서 Multica는 `tomcat acp`를 시작할 때 `=C:` 같은 숨겨진 드라이브 변수를 제외합니다. 시스템 환경을 변경할 필요는 없습니다. Windows x64에서는 Tomcat CLI 0.2.24로 읽기 전용 작업 한 건을 확인했습니다. 로컬 테스트 모델을 사용한 전체 검증은 macOS x86_64에서만 진행했으며 Linux에서는 실제 CLI로 테스트하지 않았습니다.
 
 다음 도구는 로그인 외에 추가 설정이 필요합니다.
 

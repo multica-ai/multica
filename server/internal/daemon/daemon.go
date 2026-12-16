@@ -8643,6 +8643,7 @@ func skillRefFromBundle(bundle SkillData) SkillRefData {
 // taskModelSelection is what a task actually launches with: the model
 // selector plus the capability overrides that survived validation.
 type taskModelSelection struct {
+	DeferThinkingCheck   bool
 	Model                string
 	ThinkingLevel        string
 	ServiceTier          string
@@ -8736,7 +8737,7 @@ func resolveTaskModelSelection(
 	// drop a level: on a lookup error or a fallback/empty catalog we keep the
 	// persisted level and let the CLI object, unless the binary itself has no
 	// such effort flag (MUL-7691).
-	if sel.ThinkingLevel != "" {
+	if sel.ThinkingLevel != "" && !sel.DeferThinkingCheck {
 		check, err := agent.CheckThinkingLevelWith(loadCatalog, provider, sel.Model, sel.ThinkingLevel)
 		if err != nil {
 			taskLog.Warn("thinking_level: catalog cannot validate; passing through",
@@ -10175,7 +10176,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		serviceTier = task.Agent.ServiceTier
 	}
 	selection := resolveTaskModelSelection(ctx, provider, agent.NewCommand(entry.Path, profileFixedArgs),
-		taskModelSelection{Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier}, taskLog)
+		taskModelSelection{
+			Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier,
+			DeferThinkingCheck: agent.DeferThinkingLevelCheck(backend, task.PriorSessionID != "", model),
+		}, taskLog)
 	model, thinkingLevel, serviceTier = selection.Model, selection.ThinkingLevel, selection.ServiceTier
 
 	var idleWatchdogTimeout time.Duration

@@ -769,6 +769,16 @@ func ValidateThinkingLevelWith(loadCatalog func() (Catalog, error), providerType
 	return check.Valid, err
 }
 
+// DeferThinkingLevelCheck reports whether the backend will validate effort
+// against the session before prompting instead of using the launch catalog.
+// Backends without this optional capability keep the normal catalog check.
+func DeferThinkingLevelCheck(backend Backend, resume bool, model string) bool {
+	policy, ok := backend.(interface {
+		deferThinkingLevelCheck(resume bool, model string) bool
+	})
+	return ok && policy.deferThinkingLevelCheck(resume, model)
+}
+
 // ThinkingLevelCheck distinguishes a confirmed rejection from a capability
 // lookup that failed. Reason describes only confirmed rejections; lookup errors
 // leave the saved level for the CLI to resolve.
@@ -1065,6 +1075,8 @@ var providerThinkingEnums = map[string]map[string]bool{
 // server accepts any well-formed token for them and lets the daemon's
 // per-model check decide before execution.
 var thinkingDynamicCatalogProviders = map[string]bool{
+	"tomcat": true, // serve models owns the tiers; ACP setup confirms effort before prompting.
+
 	"codex": true,
 	"dsh":   true,
 	// Grok advertises each model's effort catalog through session/new, so the
