@@ -13,6 +13,7 @@ import { hasInboxUndo, takeInboxUndo, toastInboxUndo } from "./inbox-undo-toast"
 const spies = vi.hoisted(() => ({
   restoreInbox: vi.fn((..._args: unknown[]) => Promise.resolve(true)),
   unsnoozeAsync: vi.fn(() => Promise.resolve()),
+  undoMarkDone: vi.fn((..._args: unknown[]) => Promise.resolve()),
   undoUnsubscribe: vi.fn((..._args: unknown[]) => Promise.resolve()),
   undoBatch: vi.fn((..._args: unknown[]) => Promise.resolve()),
 }));
@@ -25,6 +26,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/inbox/mutations")>()),
   useUnsnoozeInbox: () => ({ mutateAsync: spies.unsnoozeAsync }),
+  undoMarkDoneArchiveInbox: (...args: unknown[]) => spies.undoMarkDone(...args),
   undoUnsubscribeArchiveInbox: (...args: unknown[]) => spies.undoUnsubscribe(...args),
   undoArchiveInboxBatch: (...args: unknown[]) => spies.undoBatch(...args),
 }));
@@ -223,6 +225,35 @@ describe("InboxEmptyState", () => {
     expect(nav.push).not.toHaveBeenCalled();
     expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeDefined();
     expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+
+  it("undoes a done_archived entry by restoring both status and inbox notification", async () => {
+    useInboxSelectionStore.setState({
+      lastClearedByWorkspace: {
+        ws: {
+          kind: "done_archived",
+          itemId: "n-9",
+          issueId: "issue-9",
+          prevStatus: "in_review",
+          key: "issue-9",
+          label: "MUL-9",
+          href: "/acme/inbox?issue=issue-9",
+          clearedAt: Date.now(),
+        },
+      },
+    });
+    const { nav, qc } = renderEmpty();
+    expect(screen.getByText("Marked MUL-9 as done and archived")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    });
+    expect(spies.undoMarkDone).toHaveBeenCalledWith(qc, "ws", {
+      id: "n-9",
+      issueId: "issue-9",
+      prevStatus: "in_review",
+    });
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-9");
   });
 
   it("undoes with Z once the toast is gone, and shows the shortcut beside the undo", async () => {

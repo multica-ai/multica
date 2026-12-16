@@ -70,6 +70,8 @@ vi.mock("@multica/core/inbox/mutations", () => ({
   useMarkInboxRead: () => ({ mutate: state.markRead }),
   useMarkInboxUnread: () => ({ mutate: state.markUnread }),
   useDeleteInbox: () => ({ mutateAsync: state.deleteInbox, isPending: false }),
+  useMarkDoneArchiveInbox: () => ({ mutate: vi.fn() }),
+  undoMarkDoneArchiveInbox: vi.fn(),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
   useSnoozeInbox: () => ({ mutateAsync: state.snooze }),

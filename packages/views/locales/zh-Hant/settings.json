@@ -435,6 +435,10 @@
         "label": "歸檔通知",
         "description": "歸檔當前開啟的收件箱通知；在歸檔列表中則取消歸檔。"
       },
+      "markDoneArchiveInboxItem": {
+        "label": "標為完成並封存",
+        "description": "將目前開啟通知對應的任務設為已完成，並封存進入下一則。"
+      },
       "unsubscribeArchiveInboxItem": {
         "label": "取消訂閱並歸檔",
         "description": "退訂當前通知所在的任務並歸檔它。僅在不屬於你或你的智能體的任務上可用。"

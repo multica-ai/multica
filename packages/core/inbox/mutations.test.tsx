@@ -8,18 +8,20 @@ import type { ReactNode } from "react";
 
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
-import type { InboxItem, InboxWorkspaceUnread, IssueStatusEntry, SnoozedInboxIssue } from "../types";
+import type { InboxItem, InboxWorkspaceUnread, Issue, IssueStatusEntry, SnoozedInboxIssue } from "../types";
 import {
   useArchiveAllInbox,
   useArchiveAllReadInbox,
   useArchiveCompletedInbox,
   useDeleteInbox,
+  useMarkDoneArchiveInbox,
   useMarkInboxRead,
   useMarkInboxUnread,
   useMarkIssueInboxRead,
   useSnoozeInboxIssue,
   useUnarchiveInbox,
   useUnsnoozeInboxIssue,
+  undoMarkDoneArchiveInbox,
   undoUnsubscribeArchiveInbox,
   useUnsubscribeArchiveInbox,
 } from "./mutations";
@@ -1015,5 +1017,189 @@ describe("useSnoozeInboxIssue", () => {
         standalone: true,
       }),
     ]);
+  });
+});
+
+describe("useMarkDoneArchiveInbox & undoMarkDoneArchiveInbox", () => {
+  const sampleIssue = (status: Issue["status"] = "in_review"): Issue =>
+    ({
+      id: "issue-1",
+      workspace_id: WORKSPACE_ID,
+      identifier: "MUL-1",
+      number: 1,
+      title: "Fix inbox badge",
+      status,
+      priority: "none",
+      position: 0,
+      revision: 3,
+      created_at: "2026-06-15T08:00:00Z",
+      updated_at: "2026-06-15T08:00:00Z",
+    }) as Issue;
+
+  it("updates issue status to done first, archives inbox optimistically, and calls onSuccess", async () => {
+    const callOrder: string[] = [];
+    const updateIssue = vi.fn(async () => {
+      callOrder.push("updateIssue");
+      return { ...sampleIssue("done"), revision: 4 };
+    });
+    const archiveInbox = vi.fn(async () => {
+      callOrder.push("archiveInbox");
+      return { item: item({ id: "inbox-1", issue_id: "issue-1", archived: true }), count: 1 };
+    });
+    setApiInstance({
+      updateIssue,
+      archiveInbox,
+      listInbox: vi.fn(async () => []),
+      getInboxUnreadSummary: vi.fn(async () => []),
+    } as unknown as ApiClient);
+
+    const qc = createQueryClient();
+    qc.setQueryData(issueKeys.detail(WORKSPACE_ID, "issue-1"), sampleIssue("in_review"));
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
+      item({ id: "inbox-1", issue_id: "issue-1", issue_status: "in_review", read: false, archived: false }),
+      item({ id: "inbox-2", issue_id: "issue-2", issue_status: "todo", read: false, archived: false }),
+    ]);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), [
+      { workspace_id: WORKSPACE_ID, count: 2 },
+    ]);
+
+    const onSuccess = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useMarkDoneArchiveInbox({ onSuccess }), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({
+        id: "inbox-1",
+        issueId: "issue-1",
+        prevStatus: "in_review",
+        label: "MUL-1",
+      });
+    });
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    expect(callOrder).toEqual(["updateIssue", "archiveInbox"]);
+    expect(updateIssue).toHaveBeenCalledWith("issue-1", { status: "done" });
+    expect(archiveInbox).toHaveBeenCalledWith("inbox-1");
+    expect(qc.getQueryData<Issue>(issueKeys.detail(WORKSPACE_ID, "issue-1"))?.status).toBe("done");
+    expect(
+      qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())?.find(
+        (e) => e.workspace_id === WORKSPACE_ID,
+      )?.count,
+    ).toBe(1);
+  });
+
+  it("never archives and rolls back both caches when updateIssue fails", async () => {
+    const updateIssue = vi.fn(async () => {
+      throw new Error("forbidden");
+    });
+    const archiveInbox = vi.fn();
+    setApiInstance({
+      updateIssue,
+      archiveInbox,
+      listInbox: vi.fn(async () => [
+        item({ id: "inbox-1", issue_id: "issue-1", issue_status: "in_review", read: false, archived: false }),
+      ]),
+      getInboxUnreadSummary: vi.fn(async () => [{ workspace_id: WORKSPACE_ID, count: 1 }]),
+    } as unknown as ApiClient);
+
+    const qc = createQueryClient();
+    qc.setQueryData(issueKeys.detail(WORKSPACE_ID, "issue-1"), sampleIssue("in_review"));
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
+      item({ id: "inbox-1", issue_id: "issue-1", issue_status: "in_review", read: false, archived: false }),
+    ]);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), [
+      { workspace_id: WORKSPACE_ID, count: 1 },
+    ]);
+
+    const onError = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useMarkDoneArchiveInbox({ onError }), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({
+        id: "inbox-1",
+        issueId: "issue-1",
+        prevStatus: "in_review",
+        label: "MUL-1",
+      });
+    });
+
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    expect(archiveInbox).not.toHaveBeenCalled();
+    expect(qc.getQueryData<Issue>(issueKeys.detail(WORKSPACE_ID, "issue-1"))?.status).toBe("in_review");
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID))?.[0]?.archived).toBe(false);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())?.[0]?.count).toBe(1);
+  });
+
+  it("keeps the issue reconciled to Done when updateIssue succeeds but archiveInbox fails", async () => {
+    const updateIssue = vi.fn(async () => ({ ...sampleIssue("done"), revision: 4 }));
+    const archiveInbox = vi.fn(async () => {
+      throw new Error("archive unavailable");
+    });
+    setApiInstance({
+      updateIssue,
+      archiveInbox,
+      listInbox: vi.fn(async () => [
+        item({ id: "inbox-1", issue_id: "issue-1", issue_status: "done", read: false, archived: false }),
+      ]),
+      getInboxUnreadSummary: vi.fn(async () => [{ workspace_id: WORKSPACE_ID, count: 1 }]),
+    } as unknown as ApiClient);
+
+    const qc = createQueryClient();
+    qc.setQueryData(issueKeys.detail(WORKSPACE_ID, "issue-1"), sampleIssue("in_review"));
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID), [
+      item({ id: "inbox-1", issue_id: "issue-1", issue_status: "in_review", read: false, archived: false }),
+    ]);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), [
+      { workspace_id: WORKSPACE_ID, count: 1 },
+    ]);
+
+    const onError = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useMarkDoneArchiveInbox({ onError }), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({
+        id: "inbox-1",
+        issueId: "issue-1",
+        prevStatus: "in_review",
+        label: "MUL-1",
+      });
+    });
+
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    expect(qc.getQueryData<Issue>(issueKeys.detail(WORKSPACE_ID, "issue-1"))?.status).toBe("done");
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID))?.[0]?.archived).toBe(false);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WORKSPACE_ID))?.[0]?.issue_status).toBe("done");
+  });
+
+  it("undoMarkDoneArchiveInbox restores previous status with suppress_run and unarchives", async () => {
+    const updateIssue = vi.fn(async () => ({ ...sampleIssue("in_review"), revision: 5 }));
+    const unarchiveInbox = vi.fn(async () => ({ item: item({ id: "inbox-1", archived: false }), count: 1 }));
+    setApiInstance({
+      updateIssue,
+      unarchiveInbox,
+      listInbox: vi.fn(async () => []),
+      getInboxUnreadSummary: vi.fn(async () => []),
+    } as unknown as ApiClient);
+
+    const qc = createQueryClient();
+    qc.setQueryData(issueKeys.detail(WORKSPACE_ID, "issue-1"), sampleIssue("done"));
+
+    await undoMarkDoneArchiveInbox(qc, WORKSPACE_ID, {
+      id: "inbox-1",
+      issueId: "issue-1",
+      prevStatus: "in_review",
+    });
+
+    expect(updateIssue).toHaveBeenCalledWith("issue-1", { status: "in_review", suppress_run: true });
+    expect(unarchiveInbox).toHaveBeenCalledWith("inbox-1");
+    expect(qc.getQueryData<Issue>(issueKeys.detail(WORKSPACE_ID, "issue-1"))?.status).toBe("in_review");
   });
 });

@@ -133,6 +133,8 @@ vi.mock("@multica/core/inbox/mutations", () => {
     useArchiveAllInbox: mutation,
     useArchiveAllReadInbox: mutation,
     useArchiveCompletedInbox: mutation,
+    useMarkDoneArchiveInbox: mutation,
+    undoMarkDoneArchiveInbox: vi.fn(),
     useUnsubscribeArchiveInbox: mutation,
     undoUnsubscribeArchiveInbox: vi.fn(),
     useRetrySourceContextQuickCreate: () => ({

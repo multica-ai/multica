@@ -17,6 +17,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { MulticaBleedMark } from "@multica/ui/components/common/multica-graphics";
 import {
   undoArchiveInboxBatch,
+  undoMarkDoneArchiveInbox,
   undoUnsubscribeArchiveInbox,
   useUnsnoozeInbox,
 } from "@multica/core/inbox/mutations";
@@ -95,6 +96,15 @@ export function InboxEmptyState({
     switch (entry.kind) {
       case "archived":
         return restoreInbox(entry.itemId, { quiet: true });
+      case "done_archived":
+        return undoMarkDoneArchiveInbox(qc, wsId, {
+          id: entry.itemId,
+          issueId: entry.issueId,
+          prevStatus: entry.prevStatus,
+        }).then(
+          () => true,
+          failed(t(($) => $.errors.undo_done_archive_failed)),
+        );
       case "snoozed":
         return unsnoozeAsync({ id: entry.itemId, read: entry.wasRead }).then(
           () => true,
@@ -144,6 +154,7 @@ export function InboxEmptyState({
 
   const clearedSummary = (entry: LastInboxCleared): string => {
     if (entry.kind === "archived") return t(($) => $.zero.just_archived, { label: entry.label });
+    if (entry.kind === "done_archived") return t(($) => $.zero.just_done_archived, { label: entry.label });
     if (entry.kind === "snoozed") {
       return t(($) => $.zero.just_snoozed, {
         label: entry.label,

@@ -441,6 +441,10 @@
         "label": "Archivar notificación",
         "description": "Archiva la notificación de la bandeja abierta, o restaúrala mientras lees el archivo."
       },
+      "markDoneArchiveInboxItem": {
+        "label": "Marcar como completado y archivar",
+        "description": "Marca el asunto de la notificación abierta como completado y la archiva."
+      },
       "unsubscribeArchiveInboxItem": {
         "label": "Darse de baja y archivar",
         "description": "Date de baja de la tarea de la notificación abierta y archívala. Disponible en tareas que no son tuyas ni de tus agentes."
