@@ -96,6 +96,38 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
+	b.WriteString(buildPendingReportsBlock(task))
+	return b.String()
+}
+
+// buildPendingReportsBlock tells a delegate that someone waits for its
+// result on this issue and how to hand it back. The waiter is woken only by
+// the report call (or the issue closing without one), never by this run
+// ending or a status change, so the run must make the call itself.
+func buildPendingReportsBlock(task Task) string {
+	if len(task.PendingReports) == 0 || task.IssueID == "" || task.ChatSessionID != "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("[Report-back pending]\n")
+	b.WriteString("Someone delegated this issue to you and is waiting for the result:\n")
+	for _, p := range task.PendingReports {
+		fmt.Fprintf(&b, "- report ID `%s`: %s", p.ID, p.Waiter)
+		if p.Title != "" {
+			fmt.Fprintf(&b, ", waiting for \"%s\"", p.Title)
+		}
+		if p.Progress > 0 {
+			fmt.Fprintf(&b, " (%d progress notes so far)", p.Progress)
+		}
+		b.WriteString("\n")
+	}
+	id := task.PendingReports[0].ID
+	if len(task.PendingReports) > 1 {
+		id = "<report-id>"
+	}
+	b.WriteString("Ending a run does not report back, and neither does a status change or a comment. When the work is finished, blocked, or needs a decision from them, write a short summary to a file in your working directory and run, once per report ID:\n")
+	fmt.Fprintf(&b, "`multica report-back %s --status done|blocked|needs-decision --summary-file <file>`\n", id)
+	b.WriteString("That wakes them at once with your status and summary, and ends the report. Report before you hand the issue to a person or close it. For a progress note that wakes nobody, use `--status progress`. If you stop with no run, wakeup or comment of your own on this issue, the waiter is told it looks stalled.\n\n")
 	return b.String()
 }
 

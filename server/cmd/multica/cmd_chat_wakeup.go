@@ -32,11 +32,17 @@ Kinds (pick exactly one):
                        (--timeout stops it; default 1h)
   --until-callback     a hook outside the run (CI, a script) reports back with
                        the single-use token in --callback-token-file
+  --until-report ISSUE the agent you delegated ISSUE to reports back by the
+                       printed report ID; you wake at once with its status
+                       and summary, or if ISSUE closes without a report, or if
+                       its stall watchdog finds the delegate idle (--watchdog,
+                       --activity-window). No timer, and no deadline unless
+                       you set one
   --at / --after       a single reminder at a time
   --every              a periodic check; quiet check-ins send nothing
 
 Every wakeup ends. Conditions and checks run until --expires-in/--expires-at
-(default 24h, at most 7 days); if the deadline comes first you are woken once
+(default 24h, at most 7 days; a report wait defaults to and may last a year); if the deadline comes first you are woken once
 more to tell the user where things stand. Tell the user what you are waiting
 for and until when. A conversation holds at most 10 active wakeups.
 
@@ -50,6 +56,7 @@ func newChatWakeupCommand() *cobra.Command {
 	create := &cobra.Command{Use: "create [-- <command> [args...]]", Args: callbackArgs(0), Short: "Create a wakeup for this conversation", Long: chatWakeupLong,
 		RunE: func(cmd *cobra.Command, args []string) error { return runChatWakeupWrite(cmd, "", args) }}
 	addCallbackFlags(create)
+	addReportFlags(create)
 	update := &cobra.Command{Use: "update <wakeup-id>", Args: cobra.ExactArgs(1), Short: "Replace a wakeup's configuration (deadlines restart from now)",
 		RunE: func(cmd *cobra.Command, args []string) error { return runChatWakeupWrite(cmd, args[0], nil) }}
 	for _, c := range []*cobra.Command{create, update} {
@@ -225,6 +232,7 @@ func runChatWakeupWrite(cmd *cobra.Command, id string, args []string) error {
 			return err
 		}
 	}
+	noteReportID(row)
 	return printChatWakeups(cmd, row)
 }
 
@@ -298,6 +306,15 @@ func chatWakeupConditionFromFlags(ctx context.Context, cmd *cobra.Command, clien
 		conditions = append(conditions, c)
 	} else if from != "" {
 		return nil, fmt.Errorf("--from requires --until-reply")
+	}
+	if cmd.Flags().Lookup("until-report") != nil {
+		report, err := reportConditionFromFlags(ctx, cmd, client)
+		if err != nil {
+			return nil, err
+		}
+		if report != nil {
+			conditions = append(conditions, report)
+		}
 	}
 	switch len(conditions) {
 	case 0:

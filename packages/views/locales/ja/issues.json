@@ -1615,7 +1615,8 @@
       "checked": "オン",
       "unchecked": "オフ",
       "callback": "{{what}} から報告が届いたとき",
-      "callback_default": "外部の処理"
+      "callback_default": "外部の処理",
+      "report": "{{issue}} のエージェントから報告が届いたとき"
     },
     "wait": {
       "reply_from": "{{name}} の返信待ち",
@@ -1639,7 +1640,8 @@
       "header": "{{agent}}：{{what}}",
       "paused": "起動を一時停止中",
       "open": "起動を表示",
-      "callback": "{{what}} からの報告を待っています"
+      "callback": "{{what}} からの報告を待っています",
+      "report": "{{issue}} のエージェントからの報告を待っています"
     },
     "paused": {
       "max_fires": "{{count}} 回起動して上限に達したため停止",

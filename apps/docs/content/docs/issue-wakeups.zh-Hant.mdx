@@ -158,6 +158,7 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "檢�
 - **事件**：`--event` 後面寫事件名，多個用逗號分隔，`multica issue wakeup events` 列出全部事件和過濾引數。`--mode continuous` 改成重複喚醒。
 - **條件**：`--until-status`、`--until-assignee`、`--until-label`、`--until-property`、`--until-children-done [--stage N]`、`--until-pr checks|merged|conflicts`、`--until-issue <任務> --until-issue-state done|ended|in_review|blocked`。一條喚醒只能用一個 `--until-*`，不能和 `--event` 同時用。
 - **在執行之外結束的工作**：`--until-exit -- <命令>` 讓守護程序在目前的執行結束後繼續執行一個長命令（建置、測試、部署），命令結束時喚醒代理，並附上結束代碼、使它停止的訊號或 `--timeout`、日誌末尾和日誌路徑。`--until-callback --callback-token-file <檔案>` 為執行之外的鉤子（CI 步驟、腳本）提供一個一次性權杖，用 `multica wakeup callback` 回報。兩者都只喚醒代理一次，無需定時回來檢查。
+- **交給另一個代理的工作**：`--until-report <任務>` 等待負責另一個任務的代理回報。建立喚醒規則時會印出一個回報 ID，該代理在此任務上的執行會被告知有回報待交。代理用 `multica report-back <id> --status done|blocked|needs-decision --summary-file <檔案>` 回報；只有負責該任務的代理可以回報，`--status progress` 只記錄進度，不喚醒任何人。等待沒有期限：收到最終回報，或任務未回報就關閉時，喚醒一次後結束。看門狗每小時檢查一次（`--watchdog <時長>`，或 `off`）。只要受託代理在 `--activity-window`（預設為間隔的兩倍）內有活動（執行中或排隊中的執行、它在該任務上的喚醒規則、最近的執行或評論、子任務上的工作），看門狗就安靜延長，不啟動執行。否則它會附上任務狀態喚醒代理一次，可用 `multica report-back watchdog <id>` 重新設定。安靜延長滿 14 天後，喚醒代理一次。`multica report-back get <id>` 顯示回報內容，聊天也能用 `multica chat wakeup create --until-report <任務>` 以同樣方式等待。
 - **結束方式**：CLI 不會自動給等待加期限，用 `--expires-in 72h` 或 `--expires-at <RFC3339 時間>` 設結束時間；`--on-timeout wake` 讓事件規則在超時時再喚醒一次。`--max-fires N`（1–1000）限制重複規則最多執行幾次。
 - **結果放在哪**：`--parent <評論 ID>` 讓喚醒後的回覆留在原來的評論串裡。
 

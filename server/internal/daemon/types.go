@@ -199,6 +199,9 @@ type Task struct {
 	// old servers and for issues without a parent, and then no parent block is
 	// rendered.
 	ParentIssue *ParentIssueData `json:"parent_issue,omitempty"`
+	// PendingReports are report-backs someone waits for from this run's agent
+	// on this issue. Absent on old servers and when nobody waits.
+	PendingReports []PendingReportData `json:"pending_reports,omitempty"`
 	// RequestingUserName + RequestingUserProfileDescription describe the human
 	// the agent is working on behalf of. v1 sources them from the runtime
 	// owner (the user who registered the daemon). Empty when the runtime has
@@ -278,6 +281,16 @@ type ParentIssueData struct {
 	Identifier string `json:"identifier,omitempty"`
 	Title      string `json:"title"`
 	Status     string `json:"status"`
+}
+
+// PendingReportData mirrors service.PendingReport.
+type PendingReportData struct {
+	ID         string `json:"id"`
+	Waiter     string `json:"waiter"`
+	Title      string `json:"title,omitempty"`
+	CreatedAt  string `json:"created_at"`
+	Progress   int    `json:"progress_notes"`
+	WatchdogAt string `json:"watchdog_at,omitempty"`
 }
 
 // AgentData holds agent details returned by the claim endpoint.

@@ -3070,6 +3070,14 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/api/chat/thread", h.GetChatThread)
 			// Agent-facing chat wakeups: like history, scoped to the calling
 			// turn's own conversation through its task token.
+			// Report-backs: a delegate's run reports to whoever waits on its
+			// issue; the waiting side reads a report and re-arms its watchdog.
+			// The task token, not the request, says which run calls.
+			r.Route("/api/report-backs/{reportID}", func(r chi.Router) {
+				r.Get("/", h.GetReportBack)
+				r.Post("/", h.ReportBack)
+				r.Post("/watchdog", h.RearmReportBackWatchdog)
+			})
 			r.Route("/api/chat/wakeups", func(r chi.Router) {
 				r.Get("/", h.ListChatTurnWakeups)
 				r.Post("/", h.CreateChatTurnWakeup)

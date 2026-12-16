@@ -457,6 +457,15 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	if callback && (enable != nil || existingID.Valid) {
 		return out, fmt.Errorf("%w: a callback wakeup cannot be turned on again or edited; its token is single-use, so create a new one", ErrWakeupInput)
 	}
+	report := isReportCondition(in.Condition)
+	if report && (enable != nil || existingID.Valid) {
+		return out, fmt.Errorf("%w: a report wakeup cannot be turned on again or edited; create a new one for a new report ID (re-arm its watchdog with `multica report-back watchdog`)", ErrWakeupInput)
+	}
+	if report {
+		// A report rule stays open through watchdog wakes and ends with its
+		// final wake, so it is stored as repeating whatever mode was asked.
+		in.Mode = "continuous"
+	}
 	next, err := s.Validate(&in, now)
 	if err != nil {
 		return out, err
@@ -558,6 +567,9 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		if isCallbackCondition(old.Condition) {
 			return out, fmt.Errorf("%w: a callback wakeup cannot be edited; its token is single-use, so create a new one", ErrWakeupInput)
 		}
+		if isReportCondition(old.Condition) {
+			return out, fmt.Errorf("%w: a report wakeup cannot be edited; create a new one for a new report ID", ErrWakeupInput)
+		}
 		membership, e := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: member, WorkspaceID: issue.WorkspaceID})
 		if e != nil {
 			return out, ErrWakeupForbidden
@@ -605,6 +617,16 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	}
 	if callback {
 		condition, err = insertWakeupCallback(ctx, tx, out.WorkspaceID, "issue", out.ID, in.callbackHash, out.Condition)
+		if err != nil {
+			return out, err
+		}
+		if _, err = tx.Exec(ctx, "UPDATE issue_wakeup SET condition=$2 WHERE id=$1", out.ID, condition); err != nil {
+			return out, err
+		}
+		out.Condition = condition
+	}
+	if report {
+		condition, err = insertReportBack(ctx, tx, out.WorkspaceID, "issue", out.ID, out.Condition)
 		if err != nil {
 			return out, err
 		}
@@ -1199,6 +1221,18 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 		} else if _, _, _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
 			return err
+		}
+		// A report rule repeats for watchdog wakes; the wake that ends its
+		// wait (the final report, or the issue closing without one) ends the
+		// rule like a one-shot.
+		if isReportCondition(w.Condition) && w.Mode != "once" {
+			ended, err := reportWaitEnded(ctx, tx, w.ID)
+			if err != nil {
+				return err
+			}
+			if ended {
+				w.Mode = "once"
+			}
 		}
 	}
 	if w.Enabled && !timedOut && w.Kind != "event" && next.Valid && !next.Time.After(now) {

@@ -1594,7 +1594,8 @@
       "pr_conflicts": "Cuando un PR enlazado tiene conflictos de fusión",
       "other_blocked": "Cuando {{issue}} pase a Bloqueado",
       "callback": "Cuando {{what}} informe",
-      "callback_default": "el trabajo externo"
+      "callback_default": "el trabajo externo",
+      "report": "Cuando el agente de {{issue}} informe"
     },
     "wait": {
       "reply_from": "Esperando la respuesta de {{name}}",
@@ -1618,7 +1619,8 @@
       "open": "Mostrar activaciones",
       "pr_conflicts": "Vigilando conflictos de fusión",
       "other_blocked": "Esperando a que {{issue}} pase a Bloqueado",
-      "callback": "Esperando a que {{what}} informe"
+      "callback": "Esperando a que {{what}} informe",
+      "report": "Esperando a que el agente de {{issue}} informe"
     },
     "paused": {
       "max_fires": "Detenida tras alcanzar {{count}} ejecuciones",
