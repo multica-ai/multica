@@ -174,14 +174,14 @@ func formatLine(line string) string {
 }
 
 func formatInline(s string) string {
-	if !strings.ContainsAny(s, "`[*~") {
+	if !strings.ContainsAny(s, "`[*~_") {
 		return html.EscapeString(s)
 	}
 	return renderInline(s, true)
 }
 
 func renderInline(s string, allowLink bool) string {
-	if !strings.ContainsAny(s, "`[*~") {
+	if !strings.ContainsAny(s, "`[*~_") {
 		return html.EscapeString(s)
 	}
 	idx := newInlineIndex(s, allowLink)
@@ -405,6 +405,7 @@ type inlineIndex struct {
 	nextGT           []int
 	parenClose       map[int]int
 	strikeCloses     []int
+	underscoreClose  map[int]int
 	stars            []starRun
 	hasClose1        bool
 	hasClose2        bool
@@ -492,9 +493,10 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 		}
 	}
 
-	// 3. Collect emphasis star runs and closing strikethrough runs outside code
-	// spans (and outside valid links when allowLink is true).
-	if strings.IndexByte(s, '*') >= 0 || strings.IndexByte(s, '~') >= 0 {
+	// 3. Collect emphasis star runs, closing strikethrough runs and underscore
+	// pairs outside code spans (and outside valid links when allowLink is true).
+	if strings.ContainsAny(s, "*~_") {
+		var underscores []int
 		for i := 0; i < len(s); {
 			switch s[i] {
 			case '`':
@@ -542,6 +544,26 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 				}
 				if runEnd-i == 2 && i > 0 && !endsWithSpace(s[:i]) {
 					idx.strikeCloses = append(idx.strikeCloses, i)
+				}
+				i = runEnd
+				continue
+			case '_':
+				runEnd := i + 1
+				for runEnd < len(s) && s[runEnd] == '_' {
+					runEnd++
+				}
+				// A longer run stays as text: `__x__` may be a name such as
+				// __init__, and agents write bold with stars.
+				if runEnd-i == 1 {
+					if n := len(underscores); n > 0 && underscoreCanClose(s, i) {
+						if idx.underscoreClose == nil {
+							idx.underscoreClose = make(map[int]int)
+						}
+						idx.underscoreClose[underscores[n-1]] = i
+						underscores = underscores[:n-1]
+					} else if underscoreCanOpen(s, i) {
+						underscores = append(underscores, i)
+					}
 				}
 				i = runEnd
 				continue
@@ -663,33 +685,26 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 			}
 			if runEnd-i == 2 && !startsWithSpace(s[runEnd:end]) {
 				if closeIdx, ok := idx.findStrikeClose(runEnd, end); ok {
-					for starCur < endStarIdx && int(idx.stars[starCur].pos) < runEnd {
-						starCur++
-					}
-					subEndStarIdx := starCur
-					if starCur < endStarIdx {
-						subEndStarIdx = starCur + sort.Search(endStarIdx-starCur, func(k int) bool {
-							r := idx.stars[starCur+k]
-							return int(r.pos)+int(r.k) > closeIdx
-						})
-					}
-					out.WriteString("<s>")
-					idx.render(out, runEnd, closeIdx, starCur, subEndStarIdx)
-					out.WriteString("</s>")
+					starCur = idx.renderTag(out, "s", runEnd, closeIdx, starCur, endStarIdx)
 					i = closeIdx + 2
-					starCur = subEndStarIdx
 					continue
 				}
 			}
 			out.WriteString(s[i:runEnd])
 			i = runEnd
 			continue
+		case '_':
+			if closeIdx, ok := idx.underscoreClose[i]; ok && closeIdx < end {
+				starCur = idx.renderTag(out, "i", i+1, closeIdx, starCur, endStarIdx)
+				i = closeIdx + 1
+				continue
+			}
 		}
 		plainStart := i
 		needsEscape := false
 		for i < end {
 			c := s[i]
-			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~' || c == '!') {
+			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~' || c == '_' || c == '!') {
 				break
 			}
 			if c == '&' || c == '<' || c == '>' || c == '"' || c == '\'' {
@@ -703,6 +718,22 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 			out.WriteString(s[plainStart:i])
 		}
 	}
+}
+
+// renderTag renders s[start:end] inside tag and returns the index of the first
+// star run after it.
+func (idx *inlineIndex) renderTag(out *strings.Builder, tag string, start, end, starCur, endStarIdx int) int {
+	for starCur < endStarIdx && int(idx.stars[starCur].pos) < start {
+		starCur++
+	}
+	subEndStarIdx := starCur + sort.Search(endStarIdx-starCur, func(k int) bool {
+		r := idx.stars[starCur+k]
+		return int(r.pos)+int(r.k) > end
+	})
+	out.WriteString("<" + tag + ">")
+	idx.render(out, start, end, starCur, subEndStarIdx)
+	out.WriteString("</" + tag + ">")
+	return subEndStarIdx
 }
 
 func (idx *inlineIndex) parseCodeSpan(start, end int) (string, int, bool) {
@@ -848,6 +879,40 @@ func (idx *inlineIndex) findStrikeClose(from, end int) (int, bool) {
 		return idx.strikeCloses[pos], true
 	}
 	return 0, false
+}
+
+// underscoreCanOpen reports whether the underscore at i can start italics. It
+// must follow a space, an opening mark or the start of the line, so names and
+// paths such as snake_case and /_next/ keep theirs.
+func underscoreCanOpen(s string, i int) bool {
+	if startsWithSpace(s[i+1:]) {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:i])
+	return endsWithSpace(s[:i]) || strings.ContainsRune("([{\"'*~", r) || isWidePunct(r)
+}
+
+// underscoreCanClose reports whether the underscore at i can end italics: the
+// text after it must not continue a name, as in _x_.py or _x_/y.
+func underscoreCanClose(s string, i int) bool {
+	if endsWithSpace(s[:i]) || s[i-1] == '\\' {
+		return false
+	}
+	rest := s[i+1:]
+	if startsWithSpace(rest) {
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(rest)
+	if strings.ContainsRune(".,:;!?", r) {
+		next, _ := utf8.DecodeRuneInString(rest[size:])
+		return !unicode.IsLetter(next) && !unicode.IsDigit(next)
+	}
+	return strings.ContainsRune(")]}\"'*~", r) || isWidePunct(r)
+}
+
+// isWidePunct reports punctuation outside ASCII, such as the Chinese comma.
+func isWidePunct(r rune) bool {
+	return r > unicode.MaxASCII && unicode.IsPunct(r)
 }
 
 func startsWithSpace(s string) bool {
