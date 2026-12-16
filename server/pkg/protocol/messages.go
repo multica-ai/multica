@@ -568,6 +568,59 @@ type DaemonHeartbeatAckPayload struct {
 // longer exists server-side. Companion to DaemonHeartbeatAckPayload.RuntimeGone.
 const HeartbeatStatusRuntimeGone = "runtime_gone"
 
+// Per-runtime statuses of an HTTP heartbeat batch entry besides "ok" and
+// HeartbeatStatusRuntimeGone. They match the single-runtime answers a daemon
+// only logs: denied is the workspace-access refusal (404 "not found" / 403),
+// error a failed liveness write (500).
+const (
+	HeartbeatStatusDenied = "denied"
+	HeartbeatStatusError  = "error"
+)
+
+// Reasons a daemon gives for sending a heartbeat over HTTP rather than its
+// WebSocket (MUL-11328). The server only counts them.
+const (
+	// HeartbeatReasonWSDisconnected: no WebSocket connection is attached.
+	HeartbeatReasonWSDisconnected = "ws_disconnected"
+	// HeartbeatReasonWSAckStale: the WebSocket is attached but the runtime's
+	// heartbeat ack is older than the freshness window.
+	HeartbeatReasonWSAckStale = "ws_ack_stale"
+	// HeartbeatReasonPendingWorkHint: an immediate pull after a
+	// daemon:pending_work hint.
+	HeartbeatReasonPendingWorkHint = "pending_work_hint"
+)
+
+// DaemonHeartbeatMaxBatchRuntimes caps runtime_ids in one HTTP heartbeat
+// batch. A daemon with more runtimes splits them across requests.
+const DaemonHeartbeatMaxBatchRuntimes = 200
+
+// DaemonHeartbeatBatchRequest is the batch form of POST /api/daemon/heartbeat
+// (MUL-11328): one request for every runtime whose WebSocket heartbeat is not
+// being acknowledged, instead of one request per runtime. A server that
+// predates it answers 400 "runtime_id is required", and the daemon then falls
+// back to the single-runtime form.
+type DaemonHeartbeatBatchRequest struct {
+	RuntimeIDs           []string `json:"runtime_ids"`
+	Reason               string   `json:"reason,omitempty"`
+	SupportsBatchImport  bool     `json:"supports_batch_import,omitempty"`
+	SupportsQueuedUpdate bool     `json:"supports_queued_update,omitempty"`
+}
+
+// DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one
+// entry per distinct requested runtime, each shaped like a WebSocket heartbeat
+// ack: Status "ok" with the runtime's pending actions, RuntimeGone for a
+// runtime that does not exist or is not this caller's, or one of the
+// HeartbeatStatus* values above. One runtime never fails the whole batch.
+//
+// NextHeartbeatMs is how long the daemon should wait before its next HTTP
+// heartbeat round, so the server sets the fallback cadence without a daemon
+// release.
+type DaemonHeartbeatBatchResponse struct {
+	Status          string                      `json:"status"`
+	Runtimes        []DaemonHeartbeatAckPayload `json:"runtimes"`
+	NextHeartbeatMs int64                       `json:"next_heartbeat_ms,omitempty"`
+}
+
 // DaemonHeartbeatPendingUpdate describes a CLI-update action the daemon
 // should run for the runtime.
 type DaemonHeartbeatPendingUpdate struct {

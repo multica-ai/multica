@@ -56,6 +56,30 @@ SELECT (
     )
 )::boolean AS has_consumer;
 
+-- name: GetGitHubPRSnapshotForUpdate :one
+-- Reads the stored snapshot inside the write transaction so an identical
+-- fetch can skip the rewrite and the broadcast (MUL-11316). The lock is the
+-- one UpdateGitHubPRSnapshot takes anyway, taken earlier so the comparison
+-- and the write see the same row.
+SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
+       api_mergeable, api_merge_state_status, checks_rollup_state
+FROM github_pull_request
+WHERE id = $1
+FOR NO KEY UPDATE;
+
+-- name: ListGitHubPRCheckRunsForCompare :many
+SELECT head_sha, name, status, conclusion, details_url, is_status_context
+FROM github_pull_request_check_run
+WHERE pr_id = $1;
+
+-- name: TouchGitHubPRSnapshot :execrows
+-- The fetch matched the stored snapshot: only record when it was fetched.
+UPDATE github_pull_request
+SET snapshot_fetched_at = sqlc.arg('fetched_at')
+WHERE id = sqlc.arg('pr_id')
+  AND head_sha = sqlc.arg('head_sha')
+  AND snapshot_head_sha = sqlc.arg('head_sha');
+
 -- name: UpdateGitHubPRSnapshot :execrows
 -- Head-SHA anti-stale write (acceptance criterion 1): the snapshot is written
 -- only when the row's current head_sha still equals the head the snapshot was

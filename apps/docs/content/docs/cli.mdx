@@ -284,9 +284,12 @@ multica agent update <agent-id> --help
 multica skill list
 multica skill get <skill-id>
 multica skill import --url <skill-url>
+multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
+
+To detach several skills, pass comma-separated IDs to `remove`. It stops at the first error and keeps earlier removals. Check `multica agent skills list <agent-id>` before retrying.
 
 When an import hits a skill with the same name, the default is to stop without modifying existing content. Pick by intent:
 
@@ -355,7 +358,7 @@ multica runtime profile create --display-name "Internal Claude wrapper" \
 
 `daemon autostart` registers the current profile to start at login; see [Start at login](/daemon-runtimes#autostart) for platform details. `runtime usage` covers 90 days by default, and `--days` goes up to 365. `runtime update` asks the daemon on that computer to update its CLI to the given version. Unlike clicking **Update** on the **Runtimes** page (which [queues while busy](/daemon-runtimes#updating-cli)), this request is not queued: if the machine is running tasks, the update fails instead of waiting. `--wait` waits for completion and exits non-zero if the update fails or times out, or if the wait itself times out. `runtime profile create` takes the compatible tool through `--runtime-type` (the older `--protocol-family` still works). `--command-name` is the executable only; set fixed arguments with `--fixed-args`, a JSON array of strings like `--custom-args`. On `update`, each flag changes only its own field: changing `--command-name` keeps the existing fixed arguments, and `--fixed-args '[]'` clears them. `runtime profile create` binds the profile to this machine by default; use `--daemon-id <id>` to select another registered local machine. Bind an older, unscoped profile with `multica runtime profile update <profile-id> --daemon-id <id>`.
 
-Deleting a runtime that still has active agents bound to it is refused by default. `multica runtime delete <id> --cascade` unbinds those agents, preserves their configuration and history, and cancels their active runs.
+Deleting a runtime that still has active agents bound to it is refused by default. `multica runtime delete <id> --cascade` unbinds those agents, preserves their configuration and history, and cancels their active runs. An instance of an existing custom runtime profile never cascades: once it is offline with no active agents or unfinished runs, a workspace owner or admin retires it with `multica runtime delete <id>` instead.
 
 See [Daemon and runtimes](/daemon-runtimes) for how it works and for custom profiles.
 
@@ -525,7 +528,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | Command | Subcommand | Purpose | Key flags |
 | --- | --- | --- | --- |
 | `issue` | `list` | List issues | `--status`, `--include-closed` (also list cancelled issues, which are hidden by default), `--priority`, `--assignee`, `--project`, `--blocked` (only issues waiting on unfinished blockers or earlier stages), `--updated-since` / `--updated-until` (paired RFC3339 bounds), `--metadata` (repeatable), `--property` (repeatable, `"Name=Value"` or a comparison such as `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`; `__none__` matches unset), `--limit`, `--offset`, `--sort` (incl. `property:<name-or-id>`), `--full-id`, `--fields` (JSON only; comma-separated fields to keep), `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
-| | `get <id>` | Show a single issue (includes `pinned_comments`) | `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
+| | `get <id>` | Show one issue (`pinned_comments` in JSON only) | `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
 | | `create` | Create an issue | `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate` (create even when an open issue with the same title exists) |
 | | `update <id>` | Update issue fields | Same fields as `create`, plus `--remove-blocked-by` (repeatable; removes a manual blocker), `--description-base-revision` (from `issue get`; refuses stale description overwrites), `--position`, `--no-start`, `--duplicate-of` |
 | | `edit-description <id>` | Replace exact text in an issue's description without rewriting the whole body | `--old` / `--old-file` (required), `--new` / `--new-file` (required), `--replace-all` |

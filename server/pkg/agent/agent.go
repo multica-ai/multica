@@ -285,6 +285,7 @@ const (
 	MessageStatus     MessageType = "status"
 	MessageError      MessageType = "error"
 	MessageLog        MessageType = "log"
+	MessageNotice     MessageType = "notice" // Transcript guidance, never model output.
 )
 
 // Message is a unified event emitted by an agent during execution.
@@ -338,6 +339,10 @@ type Result struct {
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool
+
+	// QuotaRefusedModel identifies the model when the provider refused the
+	// first request before any model work. Empty leaves usage undetermined.
+	QuotaRefusedModel string
 	// ResumeRejected is positive evidence that this run's requested resume
 	// was permanently refused — the transcript is gone, the session belongs to
 	// another provider account, OR the session still exists but its history
@@ -396,6 +401,8 @@ type Config struct {
 	RuntimeID      string
 	DaemonVersion  string
 	CodexVersion   string
+	// CodexInheritUserHooks requests diagnostics for daemon-managed user hooks.
+	CodexInheritUserHooks bool
 	// BuiltinRuntime reports that ExecutablePath is the provider's own
 	// discovered binary rather than a custom runtime profile's command. A
 	// custom profile keeps its protocol family as the provider, so the

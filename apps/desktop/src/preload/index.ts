@@ -46,6 +46,7 @@ import {
   type ThemeFolderWriteResult,
 } from "../shared/theme-folder";
 import type {
+  CodexHookSetting,
   DaemonStatus,
   LocalRuntimeProbe,
   StorageCleanRequest,
@@ -547,6 +548,8 @@ const daemonAPI = {
     ipcRenderer.invoke("daemon:stop"),
   restart: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("daemon:restart"),
+  codexHooks: (profile: string, enabled?: boolean): Promise<CodexHookSetting> =>
+    ipcRenderer.invoke("daemon:codex-hooks", profile, enabled),
   getStatus: (): Promise<DaemonStatus> =>
     ipcRenderer.invoke("daemon:get-status"),
   probeRuntimes: (): Promise<LocalRuntimeProbe> =>

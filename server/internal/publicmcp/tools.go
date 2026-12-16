@@ -2,7 +2,7 @@ package publicmcp
 
 import "github.com/multica-ai/multica/server/internal/auth"
 
-// Public MCP tool names (13 semantic tools for M1).
+// Public MCP tool names (14 semantic tools).
 const (
 	toolListWorkspaces      = "list_workspaces"
 	toolSearch              = "search"
@@ -12,6 +12,7 @@ const (
 	toolListDocs            = "list_docs"
 	toolGetDoc              = "get_doc"
 	toolListAgentsAndSquads = "list_agents_and_squads"
+	toolListMembers         = "list_members"
 	toolCreateIssue         = "create_issue"
 	toolUpdateIssue         = "update_issue"
 	toolAddComment          = "add_comment"
@@ -145,7 +146,7 @@ func init() {
 						"project_id":  strProp("Filter by project UUID."),
 						"status":      strProp("Comma-separated status keys (e.g. todo,in_progress,in_review)."),
 						"priority":    strProp("Comma-separated priorities (urgent,high,medium,low,none)."),
-						"assignee_id": strProp("Filter by assignee UUID (member, agent, or squad)."),
+						"assignee_id": strProp("Filter by assignee UUID. For members, use user_id from list_members; for agents or squads, use id from list_agents_and_squads."),
 						"open_only":   boolProp("Only return non-closed issues (default false)."),
 						"limit":       intProp("Page size (default 25, max 50)."),
 						"offset":      intProp("Pagination offset (default 0)."),
@@ -222,6 +223,23 @@ func init() {
 			},
 		},
 		{
+			name:  toolListMembers,
+			write: false,
+			definition: map[string]any{
+				"name":        toolListMembers,
+				"description": "List visible workspace members and identify the current user. Use a member's user_id to assign issues (assignee_type: member with assignee_id), filter list_issues (assignee_id), or mention people in comments ([@Name](mention://member/<user_id>)).",
+				"annotations": readAnnotations,
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"workspace": wsProp,
+						"query":     strProp("Optional case-insensitive substring match against a member's name or email."),
+						"limit":     intProp("Maximum number of members to return (default 50, max 100)."),
+					},
+				},
+			},
+		},
+		{
 			name:  toolCreateIssue,
 			write: true,
 			definition: map[string]any{
@@ -239,7 +257,7 @@ func init() {
 						"project_id":      strProp("Optional project UUID."),
 						"parent_issue_id": strProp("Optional parent issue UUID."),
 						"assignee_type":   strProp("Assignee kind: member, agent, or squad (required when assignee_id is set)."),
-						"assignee_id":     strProp("Assignee UUID (from list_agents_and_squads or member ID)."),
+						"assignee_id":     strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads."),
 						"due_date":        strProp("Optional due date in YYYY-MM-DD format."),
 					},
 					"required": []string{"title"},
@@ -264,7 +282,7 @@ func init() {
 						"project_id":                strProp("Project UUID (pass empty string to clear)."),
 						"parent_issue_id":           strProp("Parent issue UUID (pass empty string to clear)."),
 						"assignee_type":             strProp("Assignee kind: member, agent, or squad (pass empty string to unassign)."),
-						"assignee_id":               strProp("Assignee UUID (pass empty string to unassign)."),
+						"assignee_id":               strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads. Pass empty string to unassign."),
 						"description":               strProp("Full replacement Markdown description (prefer description_edits for partial edits)."),
 						"description_base_revision": intProp("description_revision read from get_issue when replacing description."),
 						"description_edits":         textEditsProp("Targeted find-and-replace edits to apply to the description safely during concurrent editing."),
@@ -279,7 +297,7 @@ func init() {
 			write: true,
 			definition: map[string]any{
 				"name":        toolAddComment,
-				"description": "Post a comment to a Multica issue (top-level or replying in a thread via parent_comment_id). Mentions like [@Name](mention://agent/<id>) can trigger agents.",
+				"description": "Post a comment to a Multica issue (top-level or replying in a thread via parent_comment_id). Mentions like [@Name](mention://agent/<id>) trigger agents, and [@Name](mention://member/<user_id>) notify workspace members.",
 				"annotations": writeAnnotations(false),
 				"inputSchema": map[string]any{
 					"type": "object",

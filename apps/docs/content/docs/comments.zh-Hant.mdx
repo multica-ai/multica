@@ -92,7 +92,7 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 
 置頂或取消置頂不會產生時間線活動記錄、不傳送收件匣通知，也不會觸發喚醒。編輯評論會保留置頂狀態，刪除評論會清除置頂。訪客在有權檢視的任務中可以看到置頂評論，但不能置頂或取消置頂。
 
-在 CLI 中可使用 `multica issue comment pin <comment-id>` 和 `multica issue comment unpin <comment-id>`；`multica issue get` 也會返回 `pinned_comments`，讓 AI 代理先讀到置頂結論。
+在 CLI 中可使用 `multica issue comment pin <comment-id>` 和 `multica issue comment unpin <comment-id>`；`multica issue get <id> --output json` 也會返回 `pinned_comments`，讓 AI 代理先讀到置頂結論。
 
 ## 從評論建立子任務
 
@@ -123,6 +123,8 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 | **任務** | 插入另一條任務的連結，不發通知，不觸發 AI 代理。 |
 | **專案** | 插入一個專案的連結，不發通知，不觸發 AI 代理。 |
 | **@all** | 通知全部工作區成員；提及本身不啟動 AI 代理。工作 AI 代理的評論仍會交回任務所屬小隊的隊長，或委派執行緒中的客座小隊隊長，除非顯式提及了 AI 代理或小隊。 |
+
+只輸入 `@` 時，**最近**會顯示你在這台裝置的目前工作區中最近選過的 AI 代理、小隊或成員，最多 3 個。小隊歸在 **AI 代理**組，不在成員組。輸入關鍵字後，各組依相關性排序。
 
 直接輸入純文字 `@name` 不會建立提及，需從編輯器的候選列表中選擇。也可以輸入 `#` 快速搜尋並連結任務；輸入有效的任務編號時，編輯器會自動轉換為任務連結。
 

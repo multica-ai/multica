@@ -17,6 +17,7 @@ import type {
   UpdaterPreferences,
 } from "../shared/updater-types";
 import type {
+  CodexHookSetting,
   DaemonStatus,
   DaemonPrefs,
   LocalRuntimeProbe,
@@ -261,6 +262,7 @@ interface DaemonAPI {
   start: () => Promise<{ success: boolean; error?: string }>;
   stop: () => Promise<{ success: boolean; error?: string }>;
   restart: () => Promise<{ success: boolean; error?: string }>;
+  codexHooks: (profile: string, enabled?: boolean) => Promise<CodexHookSetting>;
   getStatus: () => Promise<DaemonStatus>;
   probeRuntimes: () => Promise<LocalRuntimeProbe>;
   getHostName: () => Promise<string>;

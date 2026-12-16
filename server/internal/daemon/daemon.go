@@ -182,8 +182,36 @@ func taskScopedAuthToken(task Task) (string, error) {
 }
 
 // taskMessageFlushInterval bounds how often live transcript chunks are batched
-// to the server. First visible output still flushes immediately via firstVisible.
+// to the server. First visible output still flushes immediately. It is the
+// interval every run starts with and keeps against a server that does not set
+// one; a newer server answers each batch with the interval it wants for the
+// run, longer for a run nobody is reading (MUL-11279).
 var taskMessageFlushInterval = 150 * time.Millisecond
+
+const (
+	// The bounds on a server-set interval: a misconfigured server can make a
+	// daemon neither report faster than its own default nor hold a transcript
+	// back for long.
+	minTaskMessageFlushInterval = 150 * time.Millisecond
+	maxTaskMessageFlushInterval = 10 * time.Second
+	// taskMessageFrameMaxBytes seals a text or thinking frame and flushes it
+	// early, so a long interval cannot grow one row or one request without
+	// bound.
+	taskMessageFrameMaxBytes = 32 << 10
+	// taskMessageReportAttempts is how many flushes in a row may fail with a
+	// retryable error before their messages are dropped. Each flush carries
+	// everything the failed ones did, under the same idempotency keys.
+	taskMessageReportAttempts = 3
+)
+
+// clampTaskMessageFlushInterval bounds a server-set interval; a server that
+// sets none (0) leaves the current one in place.
+func clampTaskMessageFlushInterval(next, current time.Duration) time.Duration {
+	if next <= 0 {
+		return current
+	}
+	return min(max(next, minTaskMessageFlushInterval), maxTaskMessageFlushInterval)
+}
 
 func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, workspacesRoot, serverURL string, healthPort, slot int, tempDir string) map[string]string {
 	env := map[string]string{
@@ -1470,10 +1498,10 @@ const reregisterFailureBackoff = 60 * time.Second
 // flood with a daemon-side register flood. workspaceSyncLoop will retry
 // independently every DefaultWorkspaceSyncInterval as a safety net.
 //
-// The recovery HTTP call uses the daemon root context, not the caller's. The
-// heartbeat path's per-runtime ctx is cancelled by notifyRuntimeSetChanged the
-// moment we prune the dead UUID, and if we forwarded that ctx the in-flight
-// register would self-cancel mid-flight.
+// The recovery HTTP call uses the daemon root context, not the caller's: a
+// caller's ctx may be scoped to the runtime set or connection that is being
+// torn down the moment we prune the dead UUID, and if we forwarded that ctx
+// the in-flight register would self-cancel mid-flight.
 func (d *Daemon) handleRuntimeGone(runtimeID string) {
 	if runtimeID == "" {
 		return
@@ -1717,7 +1745,7 @@ func (d *Daemon) applyRegisterResponseInPlace(workspaceID string, resp *Register
 	// Response is authoritative — replace, do not append. Replacing also
 	// catches the rare case where UpsertAgentRuntime returns a different ID
 	// for a surviving provider (e.g. schema change); the daemon converges on
-	// what the server says without leaving stale heartbeat goroutines.
+	// what the server says without heartbeating stale runtime IDs.
 	ws.runtimeIDs = kept
 	if resp.ReposVersion != "" {
 		ws.reposVersion = resp.ReposVersion
@@ -2267,6 +2295,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		logFields = append(logFields, "profile", d.cfg.Profile)
 	}
 	d.logger.Info("starting daemon", logFields...)
+	if d.cfg.CodexInheritUserHooks {
+		d.logger.Info("Codex user hook inheritance enabled for all Codex tasks; scripts and dependencies must be accessible to the daemon, hooks/ is not copied")
+	}
 	// Sweep orphaned ZCode provider credential snapshots left by a prior
 	// crash/SIGKILL (prepareZcodeRuntimeEnv writes 0600 files under
 	// $TMPDIR/multica-zcode-providers-*; normal exits remove them in defer).
@@ -4976,130 +5007,183 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) erro
 	return nil
 }
 
-// heartbeatLoop supervises per-runtime HTTP heartbeat goroutines. Each runtime
-// gets an independent ticker so a slow heartbeat for one runtime cannot block
-// heartbeats for any other runtime — this matters when a single daemon serves
-// multiple workspaces, because the previous shared loop would serialize an
-// up-to-30s HTTP timeout across every runtime in the set.
-func (d *Daemon) heartbeatLoop(ctx context.Context) {
-	runtimeSetCh, unsub := d.runtimeSet.Subscribe()
-	defer unsub()
+// The HTTP heartbeat round (MUL-11328) is the fallback for runtimes whose
+// WebSocket heartbeat is not being acknowledged. It used to be one request per
+// runtime every HeartbeatInterval, so a machine that could not keep its
+// WebSocket multiplied its server load by its runtime count. Each round is now
+// one request for all of them, and the server sets the wait until the next.
+var (
+	// minHTTPHeartbeatInterval and maxHTTPHeartbeatInterval bound the
+	// server's next_heartbeat_ms. The floor is the default HeartbeatInterval;
+	// the ceiling keeps a beat well inside the server's 90s liveness TTL.
+	minHTTPHeartbeatInterval = 15 * time.Second
+	maxHTTPHeartbeatInterval = 60 * time.Second
+	// heartbeatBatchReprobeInterval is how long the daemon keeps sending one
+	// request per runtime after a server rejected the batch form, before
+	// trying it again: the server can be upgraded under a running daemon.
+	heartbeatBatchReprobeInterval = 10 * time.Minute
+)
 
-	cancels := make(map[string]context.CancelFunc)
-	defer func() {
-		for _, cancel := range cancels {
-			cancel()
-		}
-	}()
-
-	sync := func() {
-		want := make(map[string]struct{})
-		for _, rid := range d.allRuntimeIDs() {
-			want[rid] = struct{}{}
-		}
-		for rid, cancel := range cancels {
-			if _, ok := want[rid]; !ok {
-				cancel()
-				delete(cancels, rid)
-			}
-		}
-		for rid := range want {
-			if _, ok := cancels[rid]; ok {
-				continue
-			}
-			rctx, rcancel := context.WithCancel(ctx)
-			cancels[rid] = rcancel
-			go d.runRuntimeHeartbeat(rctx, rid)
-		}
+// clampHTTPHeartbeatInterval reads a server-set next_heartbeat_ms, bounded to
+// [minHTTPHeartbeatInterval, maxHTTPHeartbeatInterval]. It never shortens the
+// configured interval (MULTICA_DAEMON_HEARTBEAT_INTERVAL): the server says how
+// long to wait at least. A response without the field keeps configured.
+func clampHTTPHeartbeatInterval(nextMs int64, configured time.Duration) time.Duration {
+	if nextMs <= 0 {
+		return configured
 	}
-
-	sync()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-runtimeSetCh:
-			sync()
-		}
-	}
+	next := min(max(time.Duration(nextMs)*time.Millisecond, minHTTPHeartbeatInterval), maxHTTPHeartbeatInterval)
+	return max(next, configured)
 }
 
-// runRuntimeHeartbeat owns the HTTP heartbeat schedule for a single runtime.
-// The first tick fires after a small jittered delay (up to one full interval)
-// to avoid a thundering herd when the daemon registers many runtimes at once.
-func (d *Daemon) runRuntimeHeartbeat(ctx context.Context, rid string) {
+// heartbeatLoop runs the HTTP heartbeat rounds. The first round waits a
+// jittered delay (up to one interval) so daemons that start together do not
+// beat together; each later round waits what the previous one decided.
+func (d *Daemon) heartbeatLoop(ctx context.Context) {
 	interval := d.cfg.HeartbeatInterval
 	if interval <= 0 {
 		interval = 15 * time.Second
 	}
-	// Jittered initial delay; cap at the interval so the first beat still
-	// happens within one period.
-	if jitter := time.Duration(rand.Int63n(int64(interval))); jitter > 0 {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(jitter):
-		}
-	}
+	state := &heartbeatRoundState{interval: interval}
+	timer := time.NewTimer(time.Duration(rand.Int63n(int64(interval))))
+	defer timer.Stop()
 
 	consecutiveTransientFailures := 0
-	tick := func() {
-		if d.runHeartbeatTick(ctx, rid) {
-			consecutiveTransientFailures++
-			if consecutiveTransientFailures == 2 {
-				d.client.CloseIdleConnections()
-			}
-			return
-		}
-		consecutiveTransientFailures = 0
-	}
-
-	tick()
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			tick()
+		case <-timer.C:
+		}
+		next, transient := d.runHeartbeatRound(ctx, state)
+		if transient {
+			consecutiveTransientFailures++
+			if consecutiveTransientFailures == 2 {
+				d.client.CloseIdleConnections()
+			}
+		} else {
+			consecutiveTransientFailures = 0
+		}
+		timer.Reset(next)
+	}
+}
+
+// heartbeatRoundState is what heartbeatLoop carries between rounds.
+type heartbeatRoundState struct {
+	// interval is the wait between rounds when the server sets none.
+	interval time.Duration
+	// batchUnsupportedUntil: the server rejected the batch form, so rounds
+	// send one request per runtime until then.
+	batchUnsupportedUntil time.Time
+}
+
+// runHeartbeatRound sends the HTTP heartbeat for every runtime without a
+// fresh WebSocket heartbeat ack, as one request per
+// protocol.DaemonHeartbeatMaxBatchRuntimes runtimes. It returns the wait
+// before the next round, and whether a request failed transiently.
+func (d *Daemon) runHeartbeatRound(ctx context.Context, state *heartbeatRoundState) (time.Duration, bool) {
+	// Runtimes with a recent WebSocket ack are skipped: the WS path keeps
+	// last_seen_at fresh and delivers actions, so the HTTP write would be a
+	// duplicate. If the WS heartbeat goes silent the freshness window expires
+	// and the runtime rejoins the next round — that is the fallback the WS
+	// path relies on.
+	//
+	// No log line for an all-fresh round on purpose. It is the steady state of
+	// a healthy daemon, taken every interval forever, even when idle; logging
+	// it once dominated daemon.log (~97% of its bytes) for a condition that
+	// needs no attention. The transition that matters — the WS heartbeat
+	// going quiet and HTTP taking over — is logged below.
+	var stale []string
+	for _, rid := range d.allRuntimeIDs() {
+		if !d.wsHeartbeatRecentlyAcked(rid) {
+			stale = append(stale, rid)
+		}
+	}
+	if len(stale) == 0 {
+		return state.interval, false
+	}
+	reason := protocol.HeartbeatReasonWSAckStale
+	if !d.wsRPC.connected() {
+		reason = protocol.HeartbeatReasonWSDisconnected
+	}
+	d.logger.Debug("heartbeat: HTTP round", "runtimes", len(stale), "reason", reason)
+
+	if time.Now().Before(state.batchUnsupportedUntil) {
+		return state.interval, d.sendRuntimeHeartbeats(ctx, stale, reason)
+	}
+	next := state.interval
+	transient := false
+	for len(stale) > 0 {
+		batch := stale[:min(len(stale), protocol.DaemonHeartbeatMaxBatchRuntimes)]
+		resp, err := d.client.SendHeartbeatBatch(ctx, batch, reason)
+		if errors.Is(err, errHeartbeatBatchUnsupported) {
+			state.batchUnsupportedUntil = time.Now().Add(heartbeatBatchReprobeInterval)
+			d.logger.Info("heartbeat: server does not accept batch heartbeats; sending one request per runtime")
+			return state.interval, d.sendRuntimeHeartbeats(ctx, stale, reason) || transient
+		}
+		stale = stale[len(batch):]
+		if err != nil {
+			if ctx.Err() == nil {
+				d.logger.Warn("heartbeat failed", "runtimes", len(batch), "error", err)
+				transient = transient || isTransientError(err)
+			}
+			continue
+		}
+		next = clampHTTPHeartbeatInterval(resp.NextHeartbeatMs, state.interval)
+		d.handleHeartbeatBatchResponse(ctx, resp)
+	}
+	return next, transient
+}
+
+// handleHeartbeatBatchResponse applies each runtime's answer in a batch
+// heartbeat response the way a single-runtime answer is applied.
+func (d *Daemon) handleHeartbeatBatchResponse(ctx context.Context, resp *HeartbeatBatchResponse) {
+	for i := range resp.Runtimes {
+		ack := &resp.Runtimes[i]
+		switch {
+		case ack.RuntimeID == "":
+		case ack.RuntimeGone:
+			// The server no longer has this runtime (or it is not ours):
+			// recover instead of beating the dead UUID. handleRuntimeGone
+			// coalesces callers and uses the daemon root context.
+			go d.handleRuntimeGone(ack.RuntimeID)
+		case ack.Status == "ok":
+			d.handleHeartbeatActions(ctx, ack.RuntimeID, ack)
+		default:
+			d.logger.Warn("heartbeat refused", "runtime_id", ack.RuntimeID, "status", ack.Status)
 		}
 	}
 }
 
-// runHeartbeatTick returns true when the HTTP heartbeat hit a transient
-// failure that should count toward stale idle-connection cleanup.
-func (d *Daemon) runHeartbeatTick(ctx context.Context, rid string) bool {
-	// Skip HTTP heartbeat for runtimes that successfully acked a recent
-	// WebSocket heartbeat. The WS path keeps last_seen_at fresh and delivers
-	// actions, so the HTTP write would be a duplicate DB update. If the WS
-	// heartbeat goes silent the freshness window expires and HTTP resumes
-	// automatically on the next tick — that is the fallback the WS path
-	// relies on.
-	if d.wsHeartbeatRecentlyAcked(rid) {
-		// No log line here on purpose. This is the steady state for a healthy
-		// daemon: every registered runtime takes this branch on every tick, so
-		// logging it costs one line per runtime per interval — forever, and even
-		// when the daemon is idle. With the handful of provider CLIs a typical
-		// developer machine has installed that is a continuous ~1 line/s into
-		// daemon.log, which dominated the file (~97% of its bytes) and kept
-		// writing to disk around the clock for a condition that needs no
-		// attention. The transition that actually matters — WS heartbeat going
-		// quiet and HTTP taking over — is still observable via the "HTTP tick"
-		// line below.
-		return false
+// sendRuntimeHeartbeats is the round for a server without the batch form:
+// one request per runtime, sent concurrently so a slow one does not hold the
+// others back. It reports whether any failed transiently.
+func (d *Daemon) sendRuntimeHeartbeats(ctx context.Context, runtimeIDs []string, reason string) bool {
+	var wg sync.WaitGroup
+	var transient atomic.Bool
+	for _, rid := range runtimeIDs {
+		wg.Go(func() {
+			if d.sendRuntimeHeartbeat(ctx, rid, reason) {
+				transient.Store(true)
+			}
+		})
 	}
-	d.logger.Debug("heartbeat: HTTP tick", "runtime_id", rid)
-	resp, err := d.client.SendHeartbeat(ctx, rid)
+	wg.Wait()
+	return transient.Load()
+}
+
+// sendRuntimeHeartbeat sends the single-runtime HTTP heartbeat and applies
+// its answer. It returns true when the request hit a transient failure that
+// should count toward stale idle-connection cleanup.
+func (d *Daemon) sendRuntimeHeartbeat(ctx context.Context, rid, reason string) bool {
+	resp, err := d.client.SendHeartbeat(ctx, rid, reason)
 	if err != nil {
 		if ctx.Err() == nil {
 			if isRuntimeNotFoundError(err) {
 				// Server says this runtime is gone — recover instead of
 				// looping on the dead UUID. handleRuntimeGone coalesces
 				// concurrent callers and runs the recovery HTTP call under
-				// the daemon root context so notifyRuntimeSetChanged
-				// tearing down this heartbeat goroutine cannot abort it.
+				// the daemon root context.
 				go d.handleRuntimeGone(rid)
 				return false
 			}
@@ -5250,7 +5334,7 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 		return
 	}
 	hbCtx, cancel := context.WithTimeout(ctx, pendingWorkHeartbeatTimeout)
-	resp, err := d.client.SendHeartbeat(hbCtx, runtimeID)
+	resp, err := d.client.SendHeartbeat(hbCtx, runtimeID, protocol.HeartbeatReasonPendingWorkHint)
 	cancel()
 	if err != nil {
 		if isRuntimeNotFoundError(err) {
@@ -8780,7 +8864,7 @@ func (d *Daemon) reportTaskNotice(ctx context.Context, taskID, notice string, ms
 	}
 	reportCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := d.client.ReportTaskMessages(reportCtx, taskID, []TaskMessageData{message}); err != nil {
+	if _, err := d.client.ReportTaskMessages(reportCtx, taskID, []TaskMessageData{message}, 0); err != nil {
 		taskLog.Warn("failed to report task notice", "error", err)
 	}
 }
@@ -8924,6 +9008,26 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if !ok {
 		return TaskResult{}, fmt.Errorf("no agent configured for provider %q", provider)
+	}
+
+	// Multica's own MCP servers (Connected Apps, plugin hooks) go only to a
+	// runtime that can load them; see managed_mcp.go. Decided here, before the
+	// brief is written, with the launch facts the backend itself decides on.
+	var mcpProbeEnv map[string]string
+	var mcpProbeArgs []string
+	if task.Agent != nil {
+		mcpProbeEnv = sanitizeAgentEnv(task.Agent.CustomEnv)
+		mcpProbeArgs = task.Agent.CustomArgs
+	}
+	loadsManagedMcp := agent.LoadsManagedMcp(provider, agent.Config{
+		ExecutablePath: entry.Path,
+		LaunchPrefix:   profileFixedArgs,
+		CLIVersion:     resolvedVersion,
+		Env:            mcpProbeEnv,
+		BuiltinRuntime: !usesCustomProfileCommand,
+	}, agent.ExecOptions{CustomArgs: mcpProbeArgs})
+	if !loadsManagedMcp {
+		task.ConnectedApps = markAppsWithoutManagedMcp(task.ConnectedApps)
 	}
 
 	stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
@@ -9122,8 +9226,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// failing the task: an agent that cannot reach a plugin should still work
 	// on the issue, which is the same rule that makes a failing tool call a
 	// tool error rather than a task error.
+	pluginHookTools := task.PluginHookTools
+	if !loadsManagedMcp && len(pluginHookTools) > 0 {
+		taskLog.Info("plugin hook tools skipped: runtime cannot load Multica-managed MCP", "provider", provider)
+		pluginHookTools = nil
+	}
 	pluginHookConfig, pluginHookServer, pluginHookErr := startTaskPluginHookMCP(
-		ctx, task.ID, task.PluginHookTools,
+		ctx, task.ID, pluginHookTools,
 		func(callCtx context.Context, taskID, installationID, hookKey string, input json.RawMessage) (json.RawMessage, error) {
 			return d.client.InvokeAgentPluginHook(callCtx, task.RemoteMCPDaemonToken, taskID, installationID, hookKey, input)
 		},
@@ -9163,6 +9272,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if task.Agent != nil {
 		agentMcpConfig = task.Agent.McpConfig
+		if !loadsManagedMcp && task.Agent.AppsOverlayMerged {
+			// Before the runtime merge: with nothing of the user's left, the
+			// run must inherit the runtime's own configuration untouched.
+			agentMcpConfig = task.Agent.McpConfigWithoutApps
+			taskLog.Info("mcp_config: left out the Connected Apps servers; the runtime cannot load them", "provider", provider)
+		}
 		effectiveMcpConfig = agentMcpConfig
 		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {
 			taskLog.Warn("mcp_config: runtime merge failed; using agent configuration only",
@@ -9329,6 +9444,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			WorkDir:               priorWorkDir,
 			Provider:              provider,
 			CodexVersion:          codexVersion,
+			CodexInheritUserHooks: d.cfg.CodexInheritUserHooks,
 			ResumeSessionID:       task.PriorSessionID,
 			OpenclawBin:           openclawBin,
 			McpConfig:             effectiveMcpConfig,
@@ -9382,6 +9498,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			EnvRootPreclaimed:     true,
 			Provider:              provider,
 			CodexVersion:          codexVersion,
+			CodexInheritUserHooks: d.cfg.CodexInheritUserHooks,
 			OpenclawBin:           openclawBin,
 			McpConfig:             effectiveMcpConfig,
 			CursorMcpAuthSource:   cursorMcpAuthSource,
@@ -10046,6 +10163,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		CodexVersion:   codexVersion,
 		BuiltinRuntime: !usesCustomProfileCommand,
 		WarmPool:       taskWarmPool,
+
+		CodexInheritUserHooks: d.cfg.CodexInheritUserHooks && env.CodexHooksFallback == "",
 	}
 	if hermesOverlayActive {
 		// Retire an owner left by a crashed/interrupted daemon before it can
@@ -10311,6 +10430,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// keep ascending seq values for the same task.
 	var msgSeq atomic.Int32
 	d.reportThinkingLevelWarning(ctx, task.ID, selection.ThinkingLevelWarning, &msgSeq, taskLog)
+	if env.CodexHooksFallback != "" {
+		// Successful isolated preparation does not forward helper stderr.
+		taskLog.Warn(env.CodexHooksFallback)
+		d.reportTaskNotice(ctx, task.ID, "Multica: This run continued without inherited Codex hooks. The runtime owner can check the daemon log. The next run will retry inheritance.", &msgSeq, taskLog)
+	}
 	var pendingCursorLoginCheck *cursorMcpLoginCheck
 	if provider == "cursor" && (env.CursorDataDir != "" || env.CursorUserDataDir != "") {
 		check := cursorMcpLoginCheck{
@@ -10724,6 +10848,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// mutually exclusive by provider, so they cannot stack.
 		errMsg = annotateHermesProviderUnconfigured(errMsg, provider, env.HermesHome != "")
 		errMsg = annotateCodexRetiredCompaction(errMsg, provider)
+		if result.QuotaRefusedModel != "" && len(usageEntries) == 0 && tools == 0 && failureReason == taskfailure.ReasonAgentProviderQuotaLimit.String() {
+			usageEntries = []TaskUsageEntry{{Provider: provider, Model: result.QuotaRefusedModel, QuotaRefused: true}}
+		}
 		return TaskResult{
 			Status:             "blocked",
 			Comment:            errMsg,
@@ -10934,6 +11061,9 @@ func mergeWorktreeRepairResult(original agent.Result, originalTools int32, repai
 }
 
 func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.TokenUsage, firstTools int32, retry agent.Result, retryTools int32, retryErr error) (agent.Result, int32) {
+	// Evidence from one attempt cannot establish zero usage for the whole run.
+	first.QuotaRefusedModel = ""
+	retry.QuotaRefusedModel = ""
 	switch {
 	case retryErr != nil:
 		first.Usage = firstUsage
@@ -11264,6 +11394,17 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			pendingAt = time.Time{}
 		}
 
+		// flushSoon asks the reporter for a flush ahead of the next tick. It is
+		// buffered and never blocks, so the drain loop keeps going while the
+		// reporter is busy; requests made meanwhile collapse into one flush.
+		flushSoon := make(chan struct{}, 1)
+		requestFlush := func() {
+			select {
+			case flushSoon <- struct{}{}:
+			default:
+			}
+		}
+
 		appendPending := func(messageType, content string, observedAt time.Time) {
 			if content == "" {
 				return
@@ -11278,54 +11419,87 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				pendingAt = observedAt
 			}
 			pendingContent.WriteString(content)
+			if pendingContent.Len() >= taskMessageFrameMaxBytes {
+				sealPendingLocked()
+				requestFlush()
+			}
 		}
 
+		// Only one flush runs at a time: the reporter goroutine below runs
+		// them until done, and the final one waits for it to exit. So these
+		// need no lock.
+		flushInterval := taskMessageFlushInterval
+		failedFlushes := 0
 		flush := func() {
 			mu.Lock()
 			sealPendingLocked()
 			toSend := batch
 			batch = nil
 			mu.Unlock()
-
-			if len(toSend) > 0 {
-				sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				if err := d.client.ReportTaskMessages(sendCtx, taskID, toSend); err != nil {
-					taskLog.Debug("failed to report task messages", "error", err)
-				} else {
-					taskLog.Debug("reported task messages", "count", len(toSend), "last_seq", toSend[len(toSend)-1].Seq)
-				}
-				cancel()
+			if len(toSend) == 0 {
+				return
 			}
+			for i := range toSend {
+				if toSend[i].IdempotencyKey == "" {
+					// UUIDv7, so the server's ids for these rows stay time
+					// ordered.
+					toSend[i].IdempotencyKey = uuid.Must(uuid.NewV7()).String()
+				}
+			}
+
+			sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			next, err := d.client.ReportTaskMessages(sendCtx, taskID, toSend, flushInterval)
+			cancel()
+			if err != nil {
+				failedFlushes++
+				if isTransientError(err) && failedFlushes < taskMessageReportAttempts {
+					// Put them back ahead of anything sealed since: their seqs
+					// are lower, and their keys keep a batch the server did
+					// commit from being stored twice.
+					mu.Lock()
+					batch = append(toSend, batch...)
+					mu.Unlock()
+					taskLog.Debug("failed to report task messages; retrying with the next flush", "error", err, "count", len(toSend))
+					return
+				}
+				failedFlushes = 0
+				taskLog.Warn("dropped task messages the server did not accept", "error", err, "count", len(toSend))
+				return
+			}
+			failedFlushes = 0
+			flushInterval = clampTaskMessageFlushInterval(next, flushInterval)
+			taskLog.Debug("reported task messages", "count", len(toSend), "last_seq", toSend[len(toSend)-1].Seq)
 		}
 
-		ticker := time.NewTicker(taskMessageFlushInterval)
+		ticker := time.NewTicker(flushInterval)
 		defer ticker.Stop()
 
 		done := make(chan struct{})
 		tickerDone := make(chan struct{})
-		firstVisible := make(chan struct{}, 1)
 		go func() {
 			defer close(tickerDone)
+			current := flushInterval
 			for {
 				select {
 				case <-ticker.C:
-					flush()
-				case <-firstVisible:
-					flush()
+				case <-flushSoon:
 				case <-done:
 					return
+				}
+				flush()
+				if flushInterval != current {
+					current = flushInterval
+					ticker.Reset(current)
+					taskLog.Debug("task message flush interval changed", "interval", current)
 				}
 			}
 		}()
 		// The periodic flush bounds request rate for the rest of the transcript,
-		// but making the first visible event wait for its next 500 ms edge adds
-		// pure presentation latency. Signal at most once per execution; a buffered
-		// channel keeps the drain loop non-blocking while the reporter is busy.
+		// but making the first visible event wait for its next tick adds pure
+		// presentation latency. Signal at most once per execution.
 		var firstVisibleOnce sync.Once
 		flushFirstVisible := func() {
-			firstVisibleOnce.Do(func() {
-				firstVisible <- struct{}{}
-			})
+			firstVisibleOnce.Do(requestFlush)
 		}
 
 		var sessionPinned atomic.Bool
@@ -11334,6 +11508,14 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			case msg, ok := <-session.Messages:
 				if !ok {
 					goto drainDone
+				}
+				// A runtime notice is not model output or evidence of progress.
+				if msg.Type == agent.MessageNotice {
+					mu.Lock()
+					sealPendingLocked()
+					batch = append(batch, TaskMessageData{Seq: int(msgSeq.Add(1)), Type: "text", Content: msg.Content + "\n\n", CreatedAt: time.Now().UTC()})
+					mu.Unlock()
+					continue
 				}
 				if isTaskOutputReceived(msg) {
 					phaseRecorder.Mark(taskPhaseFirstOutputReceived)
@@ -11489,6 +11671,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// signalled that the transcript tail was persisted.
 		<-tickerDone
 		flush()
+		mu.Lock()
+		if len(batch) > 0 {
+			// The last flush failed with a retryable error and nothing
+			// follows it.
+			taskLog.Warn("dropped task messages the server did not accept before the run ended", "count", len(batch))
+		}
+		mu.Unlock()
 	}()
 
 	// waitForDrain blocks until the drain goroutine has flushed the transcript
@@ -12236,13 +12425,14 @@ func ensureTaskTempDir(envRoot string, workspaceID string, taskID string) (strin
 // dirs on Linux and macOS. The daemon operator can relocate it with
 // MULTICA_AGENT_TEMP_BASE, which must be an absolute path to an existing,
 // writable directory; an invalid value fails task startup instead of silently
-// falling back. Windows ignores the variable. Unset keeps the platform default
-// exactly as before, down to the syscalls made.
+// falling back. Windows ignores the variable and uses the canonical spelling
+// of the host temp dir (see util.CanonicalTempDir). Elsewhere, unset keeps the
+// platform default exactly as before, down to the syscalls made.
 // Operators should pick a short path: child tools may bind AF_UNIX sockets
 // under $TMPDIR (sun_path is 108 bytes on Linux, 104 on macOS).
 func taskTempBaseDir() (string, bool, error) {
 	if runtime.GOOS == "windows" {
-		return socketSafeTempBaseDir(), false, nil
+		return util.CanonicalTempDir(), false, nil
 	}
 	base := strings.TrimSpace(os.Getenv("MULTICA_AGENT_TEMP_BASE"))
 	if base == "" {

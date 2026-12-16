@@ -1682,24 +1682,28 @@ func (q *Queries) ListReconcilableCommentsForIssueSince(ctx context.Context, arg
 }
 
 const listRootCommentsForIssue = `-- name: ListRootCommentsForIssue :many
-WITH RECURSIVE selected_roots AS (
-    SELECT c.id, c.created_at
+WITH RECURSIVE issue_comments AS MATERIALIZED (
+    SELECT c.id, c.parent_id, c.created_at, c.resolved_at,
+           c.workspace_id = $1 AS in_workspace
     FROM comment c
-    WHERE c.issue_id = $1
-      AND c.workspace_id = $2
-      AND c.parent_id IS NULL
-    ORDER BY c.created_at DESC, c.id DESC
+    WHERE c.issue_id = $2
+),
+selected_roots AS (
+    SELECT ic.id, ic.created_at, ic.resolved_at
+    FROM issue_comments ic
+    WHERE ic.in_workspace
+      AND ic.parent_id IS NULL
+    ORDER BY ic.created_at DESC, ic.id DESC
     LIMIT $3
 ),
-membership(id, root_id, comment_created_at) AS (
-    SELECT sr.id, sr.id AS root_id, sr.created_at
+membership(id, root_id, comment_created_at, resolved_at) AS (
+    SELECT sr.id, sr.id AS root_id, sr.created_at, sr.resolved_at
     FROM selected_roots sr
     UNION ALL
-    SELECT c.id, m.root_id, c.created_at
-    FROM comment c
-    JOIN membership m ON c.parent_id = m.id
-    WHERE c.issue_id = $1
-      AND c.workspace_id = $2
+    SELECT ic.id, m.root_id, ic.created_at, ic.resolved_at
+    FROM issue_comments ic
+    JOIN membership m ON ic.parent_id = m.id
+    WHERE ic.in_workspace
 ),
 thread_stats AS (
     SELECT root_id,
@@ -1711,13 +1715,11 @@ thread_stats AS (
 thread_resolutions AS (
     SELECT DISTINCT ON (m.root_id)
            m.root_id,
-           c.id AS resolution_id,
-           c.content AS resolution_content
+           m.id AS resolution_id
     FROM membership m
-    JOIN comment c ON c.id = m.id
     WHERE m.id <> m.root_id
-      AND c.resolved_at IS NOT NULL
-    ORDER BY m.root_id, c.resolved_at DESC, c.created_at ASC, c.id ASC
+      AND m.resolved_at IS NOT NULL
+    ORDER BY m.root_id, m.resolved_at DESC, m.comment_created_at ASC, m.id ASC
 )
 SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
        c.created_at, c.updated_at, c.parent_id, c.workspace_id,
@@ -1726,17 +1728,18 @@ SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
        ts.reply_count AS reply_count,
        ts.last_activity_at AS last_activity_at,
        tr.resolution_id AS resolution_id,
-       tr.resolution_content AS resolution_content
+       rc.content AS resolution_content
 FROM selected_roots sr
 JOIN comment c ON c.id = sr.id
 JOIN thread_stats ts ON ts.root_id = sr.id
 LEFT JOIN thread_resolutions tr ON tr.root_id = sr.id
+LEFT JOIN comment rc ON rc.id = tr.resolution_id
 ORDER BY c.created_at ASC, c.id ASC
 `
 
 type ListRootCommentsForIssueParams struct {
-	IssueID     pgtype.UUID `json:"issue_id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
 	RowLimit    int32       `json:"row_limit"`
 }
 
@@ -1781,8 +1784,20 @@ type ListRootCommentsForIssueRow struct {
 // changing the wire order. The recursive `membership` walk only expands those
 // selected threads rather than every thread in the issue, and labels every
 // descendant with its root so the stats stay correct at any reply depth.
+//
+// Plan shape (MUL-11290): `issue_comments` reads the issue's comments once,
+// through an issue_id index and with narrow columns only, and the walk joins
+// those in-memory rows instead of re-fetching the issue's replies from
+// `comment` at every depth. Only the returned roots and each thread's winning
+// resolution go back to `comment`. The CTE is MATERIALIZED so it is never
+// inlined back into the walk. The workspace check is projected as the
+// in_workspace column rather than filtered on `comment`: a workspace_id
+// predicate there lets generic plans BitmapAnd the whole-workspace
+// idx_comment_workspace, and filtering workspace_id on the CTE makes the
+// planner assume almost no rows survive, which turns the walk into a nested
+// loop that rescans the work table once per comment at every depth.
 func (q *Queries) ListRootCommentsForIssue(ctx context.Context, arg ListRootCommentsForIssueParams) ([]ListRootCommentsForIssueRow, error) {
-	rows, err := q.db.Query(ctx, listRootCommentsForIssue, arg.IssueID, arg.WorkspaceID, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listRootCommentsForIssue, arg.WorkspaceID, arg.IssueID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -1829,25 +1844,29 @@ func (q *Queries) ListRootCommentsForIssue(ctx context.Context, arg ListRootComm
 }
 
 const listRootCommentsSinceForIssue = `-- name: ListRootCommentsSinceForIssue :many
-WITH RECURSIVE selected_roots AS (
-    SELECT c.id, c.created_at
+WITH RECURSIVE issue_comments AS MATERIALIZED (
+    SELECT c.id, c.parent_id, c.created_at, c.resolved_at,
+           c.workspace_id = $1 AS in_workspace
     FROM comment c
-    WHERE c.issue_id = $1
-      AND c.workspace_id = $2
-      AND c.parent_id IS NULL
-      AND c.created_at > $3
-    ORDER BY c.created_at ASC, c.id ASC
+    WHERE c.issue_id = $2
+),
+selected_roots AS (
+    SELECT ic.id, ic.created_at, ic.resolved_at
+    FROM issue_comments ic
+    WHERE ic.in_workspace
+      AND ic.parent_id IS NULL
+      AND ic.created_at > $3::timestamptz
+    ORDER BY ic.created_at ASC, ic.id ASC
     LIMIT $4
 ),
-membership(id, root_id, comment_created_at) AS (
-    SELECT sr.id, sr.id AS root_id, sr.created_at
+membership(id, root_id, comment_created_at, resolved_at) AS (
+    SELECT sr.id, sr.id AS root_id, sr.created_at, sr.resolved_at
     FROM selected_roots sr
     UNION ALL
-    SELECT c.id, m.root_id, c.created_at
-    FROM comment c
-    JOIN membership m ON c.parent_id = m.id
-    WHERE c.issue_id = $1
-      AND c.workspace_id = $2
+    SELECT ic.id, m.root_id, ic.created_at, ic.resolved_at
+    FROM issue_comments ic
+    JOIN membership m ON ic.parent_id = m.id
+    WHERE ic.in_workspace
 ),
 thread_stats AS (
     SELECT root_id,
@@ -1859,13 +1878,11 @@ thread_stats AS (
 thread_resolutions AS (
     SELECT DISTINCT ON (m.root_id)
            m.root_id,
-           c.id AS resolution_id,
-           c.content AS resolution_content
+           m.id AS resolution_id
     FROM membership m
-    JOIN comment c ON c.id = m.id
     WHERE m.id <> m.root_id
-      AND c.resolved_at IS NOT NULL
-    ORDER BY m.root_id, c.resolved_at DESC, c.created_at ASC, c.id ASC
+      AND m.resolved_at IS NOT NULL
+    ORDER BY m.root_id, m.resolved_at DESC, m.comment_created_at ASC, m.id ASC
 )
 SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
        c.created_at, c.updated_at, c.parent_id, c.workspace_id,
@@ -1874,17 +1891,18 @@ SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
        ts.reply_count AS reply_count,
        ts.last_activity_at AS last_activity_at,
        tr.resolution_id AS resolution_id,
-       tr.resolution_content AS resolution_content
+       rc.content AS resolution_content
 FROM selected_roots sr
 JOIN comment c ON c.id = sr.id
 JOIN thread_stats ts ON ts.root_id = sr.id
 LEFT JOIN thread_resolutions tr ON tr.root_id = sr.id
+LEFT JOIN comment rc ON rc.id = tr.resolution_id
 ORDER BY c.created_at ASC, c.id ASC
 `
 
 type ListRootCommentsSinceForIssueParams struct {
-	IssueID     pgtype.UUID        `json:"issue_id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
 	Since       pgtype.Timestamptz `json:"since"`
 	RowLimit    int32              `json:"row_limit"`
 }
@@ -1925,10 +1943,11 @@ type ListRootCommentsSinceForIssueRow struct {
 // replies reports reply_count 0 and last_activity_at = its own created_at).
 // selected_roots applies the @since + @row_limit cut up front so the recursive
 // membership walk only touches the subtrees of the roots we actually return.
+// Same plan shape as ListRootCommentsForIssue (MUL-11290).
 func (q *Queries) ListRootCommentsSinceForIssue(ctx context.Context, arg ListRootCommentsSinceForIssueParams) ([]ListRootCommentsSinceForIssueRow, error) {
 	rows, err := q.db.Query(ctx, listRootCommentsSinceForIssue,
-		arg.IssueID,
 		arg.WorkspaceID,
+		arg.IssueID,
 		arg.Since,
 		arg.RowLimit,
 	)
