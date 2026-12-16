@@ -634,12 +634,9 @@ export function AttachmentPreviewModal({
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
           className="fixed inset-0 z-50 flex flex-col bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl"
-          // Only a click that lands on the backdrop itself closes. A pan that
-          // starts on the zoom canvas and releases out here retargets its
-          // click through pointer capture, but this makes the intent explicit
-          // instead of relying on that.
+          // A text selection can start in the Markdown sheet and end on the backdrop.
           onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
+            if (kind !== "markdown" && e.target === e.currentTarget) onClose();
           }}
           role="dialog"
           aria-modal="true"
@@ -1009,10 +1006,9 @@ function PreviewPanel({
   ].filter(Boolean);
   const KindIcon = kind ? KIND_ICONS[kind] : File;
 
-  // The stage's own padding — the gutters around the content — counts as
-  // backdrop: clicking there closes, clicking the content never does.
+  // The stage and document gutters follow the viewer's backdrop behavior.
   const closeOnBackdrop = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onClose?.();
+    if (kind !== "markdown" && e.target === e.currentTarget) onClose?.();
   };
 
   const wrapButton = (enabled: boolean) => (

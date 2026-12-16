@@ -858,6 +858,29 @@ describe("AttachmentPreviewModal — controls", () => {
     expect(header?.className).toContain("var(--window-controls-inset-end,0px)");
   });
 
+  it("keeps Markdown open on background clicks", async () => {
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "report.md", content_type: "text/markdown" });
+    getAttachmentTextContentMock.mockResolvedValueOnce({
+      text: "| Sample | Result |",
+      originalContentType: "text/markdown",
+    });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+
+    const content = await screen.findByTestId("readonly-content");
+    const sheetGutter = content.parentElement!.parentElement!;
+    const stage = sheetGutter.parentElement!;
+    fireEvent.click(sheetGutter);
+    fireEvent.click(stage);
+    fireEvent.click(screen.getByRole("dialog"));
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
   it("clicking the backdrop closes the modal", () => {
     const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
