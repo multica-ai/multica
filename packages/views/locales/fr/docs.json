@@ -68,6 +68,7 @@
     "save_failed": "Non enregistré · Réessayer",
     "retry": "Réessayer",
     "conflict": "{{name}} a modifié le document. Votre brouillon est conservé. Rechargez pour continuer.",
+    "solo_long": "La co-édition en direct est désactivée au-delà de {{max}} caractères. Vous pouvez toujours modifier et enregistrer ce document.",
     "too_long": "Un document peut contenir jusqu’à {{max}} caractères ; celui-ci en a {{actual}}. Les modifications ne sont pas enregistrées tant que vous ne l’avez pas raccourci.",
     "too_long_uncounted": "Un document peut contenir jusqu’à {{max}} caractères. Les modifications ne sont pas enregistrées tant que vous n’avez pas raccourci celui-ci.",
     "reload": "Recharger la dernière version",

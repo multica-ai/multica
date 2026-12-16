@@ -230,6 +230,23 @@ describe("prefetchDocLive", () => {
 });
 
 describe("doc sessions", () => {
+  it("ends a synced session when its replacement ticket requires solo editing", async () => {
+    vi.useFakeTimers();
+    const { ApiError } = await import("@multica/core/api");
+    const { url, docId } = ids();
+    const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    const provider = providers.at(-1)!;
+    provider.config.onSynced({ state: true });
+    apiMock.createDocCollabTicket.mockRejectedValueOnce(
+      new ApiError("too long", 409, "Conflict", { code: "doc_too_large_for_live" }),
+    );
+    provider.config.onClose({ event: { reason: "reauthenticate" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(session.getState()).toMatchObject({ synced: false, solo: true });
+    expect(findDocSession(url, docId, "u1")).toBeUndefined();
+    releaseDocSession(session, { discard: true });
+  });
+
   it("shows the saved state before syncing and joins with the prefetched ticket once", async () => {
     const { url, docId } = ids();
     apiMock.createDocCollabTicket.mockResolvedValueOnce(ticket(docId, { state: savedState("hello") }));

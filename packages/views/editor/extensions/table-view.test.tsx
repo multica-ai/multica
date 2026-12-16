@@ -62,11 +62,12 @@ const TABLE = [
 
 let current: Editor | null = null;
 
-function TestEditor({ content = TABLE }: { content?: string }) {
+function TestEditor({ content = TABLE, compactTables }: { content?: string; compactTables?: boolean }) {
   const editor = useEditor({
     extensions: createEditorExtensions({
       placeholder: "",
       disableMentions: true,
+      compactTables,
       onUploadFileRef: { current: undefined },
     }),
     content,
@@ -115,6 +116,14 @@ afterEach(() => {
 });
 
 describe("editor TableView", () => {
+  it("saves solo doc tables without multiplying a wide cell across rows", async () => {
+    const wide = "x".repeat(500);
+    const source = "| Name | Relation |\n| --- | --- |\n| **A** | " + wide + " |\n| B | see `code` |";
+    render(<TestEditor content={source} compactTables />);
+    await screen.findByRole("separator", { name: "Resize Name column" });
+    expect(current!.getMarkdown().trim()).toBe(source);
+  });
+
   it("puts ProseMirror's rows inside the shared table frame", async () => {
     const { table } = await renderEditor();
     expect(table.firstElementChild?.tagName).toBe("COLGROUP");
