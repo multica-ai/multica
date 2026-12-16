@@ -1,9 +1,15 @@
 package handler
 
 import (
+	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -459,5 +465,151 @@ func TestChatPurgeKeepsProcessCleanupMarkers(t *testing.T) {
 		Scan(&output, &capability, &checkUntil)
 	if output || !capability || !checkUntil {
 		t.Fatalf("purge kept output=%v capability=%v check_until=%v", output, capability, checkUntil)
+	}
+}
+
+// A channel task claimed after its media bound still carries the
+// media-pending marker. Deferring it must drop the marker, or the deferred row
+// would collide with the newer task in the pending-slot index.
+func TestProcessCleanupHoldDefersChannelMediaWaiter(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("PostgreSQL is required")
+	}
+	runtimeID := dbfx.Runtime(t, "media waiter runtime")
+	agentID := dbfx.Agent(t, "media waiter agent", runtimeID)
+	failed := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": dbfx.Issue(t, "earlier"), "status": "running", "result": piCleanupResult,
+		"started_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+	failWithCleanupCheck(t, failed)
+	issue := dbfx.Issue(t, "channel media")
+	waiter := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": issue, "status": "waiting_local_directory",
+		"dispatched_at": testutil.Raw("now()"), "context": `{"channel_issue_media_pending":true}`,
+	})
+	dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issue, "status": "queued"})
+	testutil.Call(t, testHandler.StartTask, withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+waiter+"/start", nil), "taskId", waiter)).Want(http.StatusConflict)
+	var status string
+	var marker bool
+	dbfx.QueryRow(t, `SELECT status, context ? 'channel_issue_media_pending' FROM agent_task_queue WHERE id=$1`, waiter).Scan(&status, &marker)
+	if status != "deferred" || marker {
+		t.Fatalf("media waiter = %s (marker kept: %v)", status, marker)
+	}
+}
+
+// The wait for a fresh cancellation's acknowledgement returns a task parked
+// for its local directory to the queue too.
+func TestProcessCleanupPendingRequeuesLocalDirectoryWaiter(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("PostgreSQL is required")
+	}
+	runtimeID := dbfx.Runtime(t, "pending waiter runtime")
+	agentID := dbfx.Agent(t, "pending waiter agent", runtimeID)
+	dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": dbfx.Issue(t, "stopping"), "status": "cancelled",
+		"started_at": testutil.Raw("now() - interval '1 minute'"), "completed_at": testutil.Raw("now()"),
+		"result": `{"process_cleanup_capability":"pi-process-cleanup-v1","process_cleanup_pending":true}`,
+	})
+	waiter := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": dbfx.Issue(t, "waiting"), "status": "waiting_local_directory",
+		"dispatched_at": testutil.Raw("now()"), "wait_reason": "project",
+	})
+	testutil.Call(t, testHandler.StartTask, withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+waiter+"/start", nil), "taskId", waiter)).Want(http.StatusConflict)
+	var status string
+	dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id=$1`, waiter).Scan(&status)
+	if status != "queued" {
+		t.Fatalf("waiter = %s, want queued", status)
+	}
+}
+
+// A task enqueued while the requeue runs can take the pending slot after the
+// requeue's snapshot. The requeue retries once and defers instead of failing.
+func TestProcessCleanupRequeueRetriesAConcurrentEnqueue(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Fatal("PostgreSQL is required")
+	}
+	ctx := t.Context()
+	runtimeID := dbfx.Runtime(t, "racing waiter runtime")
+	agentID := dbfx.Agent(t, "racing waiter agent", runtimeID)
+	failed := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": dbfx.Issue(t, "earlier"), "status": "running", "result": piCleanupResult,
+		"started_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+	failWithCleanupCheck(t, failed)
+	issue := dbfx.Issue(t, "racing slot")
+	waiter := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": issue, "status": "waiting_local_directory", "dispatched_at": testutil.Raw("now()"),
+	})
+
+	// Park the first requeue attempt on an advisory lock the test holds.
+	key := time.Now().UnixNano()
+	gate, err := testPool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Release()
+	if _, err := gate.Exec(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+		t.Fatal(err)
+	}
+	unlocked := false
+	unlock := func() {
+		if !unlocked {
+			unlocked = true
+			_, _ = gate.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, key)
+		}
+	}
+	defer unlock()
+	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")
+	functionName, triggerName := "mul11115_requeue_race_"+suffix, "mul11115_requeue_race_trg_"+suffix
+	t.Cleanup(func() {
+		if err := testutil.ExecDDL(context.Background(), testPool, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON agent_task_queue", triggerName)); err != nil {
+			t.Errorf("drop race trigger: %v", err)
+		}
+		testPool.Exec(context.Background(), fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", functionName))
+	})
+	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
+CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+	PERFORM pg_advisory_xact_lock(%d);
+	RETURN NEW;
+END
+$fn$;`, functionName, key)); err != nil {
+		t.Fatal(err)
+	}
+	if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`
+CREATE TRIGGER %s BEFORE UPDATE ON agent_task_queue
+FOR EACH ROW WHEN (OLD.id = '%s'::uuid AND NEW.status = 'queued')
+EXECUTE FUNCTION %s();`, triggerName, waiter, functionName)); err != nil {
+		t.Fatal(err)
+	}
+
+	code := make(chan int, 1)
+	go func() {
+		req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+waiter+"/start", nil), "taskId", waiter)
+		rec := httptest.NewRecorder()
+		testHandler.StartTask(rec, req)
+		code <- rec.Code
+	}()
+	for {
+		var parked int
+		dbfx.QueryRow(t, `SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'advisory' AND query LIKE '%name: RequeueTaskForProcessCleanup %'`).Scan(&parked)
+		if parked > 0 {
+			break
+		}
+		select {
+		case c := <-code:
+			t.Fatalf("start finished (%d) before the requeue reached the race", c)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issue, "status": "queued"})
+	unlock()
+	if c := <-code; c != http.StatusConflict {
+		t.Fatalf("start = %d, want 409", c)
+	}
+	var status string
+	dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id=$1`, waiter).Scan(&status)
+	if status != "deferred" {
+		t.Fatalf("waiter = %s, want deferred", status)
 	}
 }

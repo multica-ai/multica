@@ -4521,24 +4521,33 @@ func (s *TaskService) RequeueTaskAfterClaimFailure(ctx context.Context, task db.
 	return &requeued, nil
 }
 
-// RequeueTaskForProcessCleanupHold returns an exact, never-started claim held
-// by an earlier run's pending process-cleanup check to the queue, where claims
-// skip it until the check ends. A task parked for its local directory whose
-// pending slot was taken meanwhile is deferred instead. Not a fresh enqueue,
-// and no wakeup: the claim filter would only hold it again.
-func (s *TaskService) RequeueTaskForProcessCleanupHold(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
-	requeued, err := s.Queries.RequeueTaskForProcessCleanupHold(ctx, db.RequeueTaskForProcessCleanupHoldParams{
+// RequeueTaskForProcessCleanup returns an exact, never-started claim that an
+// earlier run's process cleanup holds to the queue. A task parked for its
+// local directory whose pending slot was taken meanwhile is deferred instead.
+// Not a fresh enqueue: no queued analytics.
+func (s *TaskService) RequeueTaskForProcessCleanup(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
+	params := db.RequeueTaskForProcessCleanupParams{
 		TaskID:       task.ID,
 		RuntimeID:    task.RuntimeID,
 		DispatchedAt: task.DispatchedAt,
-	})
+	}
+	requeued, err := s.Queries.RequeueTaskForProcessCleanup(ctx, params)
+	if isDuplicatePendingTaskErr(err) {
+		// A task enqueued concurrently took the pending slot after the
+		// statement's snapshot. Once it has committed, the same claim defers.
+		requeued, err = s.Queries.RequeueTaskForProcessCleanup(ctx, params)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("requeue task for process cleanup hold: %w", err)
+		return nil, fmt.Errorf("requeue task for process cleanup: %w", err)
 	}
 	s.forgetTaskReclaim(requeued)
 	s.ReconcileAgentStatus(ctx, requeued.AgentID)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, requeued)
-	slog.Info("task held until an earlier run's process cleanup is checked",
+	if requeued.Status == "queued" {
+		// Clear a cached empty verdict; a held task is skipped by the claim.
+		s.notifyTaskAvailable(requeued)
+	}
+	slog.Info("task returned to the queue until an earlier run's process cleanup settles",
 		"task_id", util.UUIDToString(requeued.ID),
 		"runtime_id", util.UUIDToString(requeued.RuntimeID),
 		"status", requeued.Status,

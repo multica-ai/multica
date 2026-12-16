@@ -70,15 +70,16 @@ SELECT EXISTS (
       )
 );
 
--- name: RequeueTaskForProcessCleanupHold :one
--- Returns an exact, never-started claim that TaskHeldByProcessCleanupCheck
--- holds to the queue, where claims skip it without counting it against any
--- capacity. Same agent-first lock order, binding follow-up and dispatched_at
--- CAS as RequeueAgentTaskAfterClaimFailure, but it also takes a task parked
--- for its local directory. Such a task gave up its (issue, agent, thread)
--- pending slot; when a newer task took that slot it is deferred instead, and
--- deferred promotion queues it once the slot frees (it is then held again
--- while the check lasts).
+-- name: RequeueTaskForProcessCleanup :one
+-- Returns an exact, never-started claim that an earlier run's process cleanup
+-- holds (TaskWaitingForProcessCleanup, TaskHeldByProcessCleanupCheck) to the
+-- queue. Same agent-first lock order, binding follow-up and dispatched_at CAS
+-- as RequeueAgentTaskAfterClaimFailure, but it also takes a task parked for
+-- its local directory. Such a task gave up its (issue, agent, thread) pending
+-- slot; when a newer task took that slot it is deferred instead, and deferred
+-- promotion queues it once the slot frees. A claimed task's channel media is
+-- already bound, so its media-pending marker is dropped: left in place it
+-- would keep the deferred row in the pending-slot index.
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, a.runtime_id FROM agent a
     WHERE a.id = (SELECT agent_id FROM agent_task_queue WHERE id = @task_id)
@@ -110,6 +111,7 @@ SET status = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
     first_dispatched_at = NULL,
     prepare_lease_expires_at = NULL,
     wait_reason = NULL,
+    context = task.context - 'channel_issue_media_pending',
     delivered_comment_ids = '{}'
 FROM enqueue_agent
 WHERE task.id = @task_id

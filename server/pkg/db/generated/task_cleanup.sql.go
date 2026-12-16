@@ -284,7 +284,7 @@ func (q *Queries) MarkTaskProcessCleanupCheck(ctx context.Context, id pgtype.UUI
 	return err
 }
 
-const requeueTaskForProcessCleanupHold = `-- name: RequeueTaskForProcessCleanupHold :one
+const requeueTaskForProcessCleanup = `-- name: RequeueTaskForProcessCleanup :one
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, a.runtime_id FROM agent a
     WHERE a.id = (SELECT agent_id FROM agent_task_queue WHERE id = $1)
@@ -316,6 +316,7 @@ SET status = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
     first_dispatched_at = NULL,
     prepare_lease_expires_at = NULL,
     wait_reason = NULL,
+    context = task.context - 'channel_issue_media_pending',
     delivered_comment_ids = '{}'
 FROM enqueue_agent
 WHERE task.id = $1
@@ -328,22 +329,23 @@ WHERE task.id = $1
 RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at
 `
 
-type RequeueTaskForProcessCleanupHoldParams struct {
+type RequeueTaskForProcessCleanupParams struct {
 	TaskID       pgtype.UUID        `json:"task_id"`
 	RuntimeID    pgtype.UUID        `json:"runtime_id"`
 	DispatchedAt pgtype.Timestamptz `json:"dispatched_at"`
 }
 
-// Returns an exact, never-started claim that TaskHeldByProcessCleanupCheck
-// holds to the queue, where claims skip it without counting it against any
-// capacity. Same agent-first lock order, binding follow-up and dispatched_at
-// CAS as RequeueAgentTaskAfterClaimFailure, but it also takes a task parked
-// for its local directory. Such a task gave up its (issue, agent, thread)
-// pending slot; when a newer task took that slot it is deferred instead, and
-// deferred promotion queues it once the slot frees (it is then held again
-// while the check lasts).
-func (q *Queries) RequeueTaskForProcessCleanupHold(ctx context.Context, arg RequeueTaskForProcessCleanupHoldParams) (AgentTaskQueue, error) {
-	row := q.db.QueryRow(ctx, requeueTaskForProcessCleanupHold, arg.TaskID, arg.RuntimeID, arg.DispatchedAt)
+// Returns an exact, never-started claim that an earlier run's process cleanup
+// holds (TaskWaitingForProcessCleanup, TaskHeldByProcessCleanupCheck) to the
+// queue. Same agent-first lock order, binding follow-up and dispatched_at CAS
+// as RequeueAgentTaskAfterClaimFailure, but it also takes a task parked for
+// its local directory. Such a task gave up its (issue, agent, thread) pending
+// slot; when a newer task took that slot it is deferred instead, and deferred
+// promotion queues it once the slot frees. A claimed task's channel media is
+// already bound, so its media-pending marker is dropped: left in place it
+// would keep the deferred row in the pending-slot index.
+func (q *Queries) RequeueTaskForProcessCleanup(ctx context.Context, arg RequeueTaskForProcessCleanupParams) (AgentTaskQueue, error) {
+	row := q.db.QueryRow(ctx, requeueTaskForProcessCleanup, arg.TaskID, arg.RuntimeID, arg.DispatchedAt)
 	var i AgentTaskQueue
 	err := row.Scan(
 		&i.ID,

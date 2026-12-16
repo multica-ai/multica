@@ -5441,7 +5441,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if waiting {
-		if _, err := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), startTask); err != nil {
+		if _, err := h.TaskService.RequeueTaskForProcessCleanup(r.Context(), startTask); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to defer task until process cleanup")
 			return
 		}
@@ -5467,7 +5467,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	// this point while that run's daemon is still checking its processes.
 	// Return it to the queue, where claims skip it until the check ends.
 	if held {
-		if _, err := h.TaskService.RequeueTaskForProcessCleanupHold(r.Context(), startTask); err != nil {
+		if _, err := h.TaskService.RequeueTaskForProcessCleanup(r.Context(), startTask); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to defer task until process cleanup")
 			return
 		}
