@@ -32,40 +32,135 @@ type referenceEdit struct {
 // resolver. Code, existing URLs and unresolved references retain their source.
 // Broadcast mentions have no detail route and become inert display text.
 func LinkReferences(content string, resolve func(kind, reference string) string) string {
+	return ApplyReferenceLinks(content, 0, ReferenceLinks(content, resolve))
+}
+
+// ReferenceLink replaces content[Start:End] with Text. URL is the web address
+// the replacement links to, empty when it only drops a broadcast mention's
+// markup.
+type ReferenceLink struct {
+	Start, End int
+	Text, URL  string
+}
+
+// ReferenceLinks returns, in source order, the replacements LinkReferences
+// makes, so a caller that splits the message can apply them per part from a
+// single parse of the whole text.
+func ReferenceLinks(content string, resolve func(kind, reference string) string) []ReferenceLink {
 	if resolve == nil || (!strings.Contains(content, "[") && !replyIssueIdentifier.MatchString(content)) {
-		return content
+		return nil
 	}
-	var out strings.Builder
-	last := 0
+	var links []ReferenceLink
 	for _, edit := range referenceEdits(content) {
-		replacement := edit.prefix
+		link := ReferenceLink{Start: edit.start, End: edit.end, Text: edit.prefix}
 		if edit.kind != "all" || edit.reference != "all" {
-			link := resolve(edit.kind, edit.reference)
-			if link == "" {
+			link.URL = resolve(edit.kind, edit.reference)
+			if link.URL == "" {
 				continue
 			}
-			replacement = edit.prefix + link + edit.suffix
+			link.Text = edit.prefix + link.URL + edit.suffix
 		}
-		out.WriteString(content[last:edit.start])
-		out.WriteString(replacement)
-		last = edit.end
+		links = append(links, link)
 	}
-	if last == 0 {
-		return content
+	return links
+}
+
+// ApplyReferenceLinks applies links to part, a piece of the text the links
+// were computed on whose first byte is at offset in that text. A link that
+// crosses the piece's edges is left out.
+func ApplyReferenceLinks(part string, offset int, links []ReferenceLink) string {
+	var out strings.Builder
+	last, applied := 0, false
+	for _, link := range links {
+		start, end := link.Start-offset, link.End-offset
+		if start < last || end > len(part) {
+			continue
+		}
+		out.WriteString(part[last:start])
+		out.WriteString(link.Text)
+		last, applied = end, true
 	}
-	out.WriteString(content[last:])
+	if !applied {
+		return part
+	}
+	out.WriteString(part[last:])
 	return out.String()
 }
 
-func referenceEdits(content string) []referenceEdit {
+// WebURL is a web address written in Markdown outside code: a link or image
+// target, an autolink, or a bare URL in prose. Start is its source offset.
+type WebURL struct {
+	Start int
+	URL   string
+}
+
+var bareWebURL = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s\p{Z}<>]+`)
+
+// WebURLs lists the web addresses in content in source order. Code spans and
+// code blocks are skipped; schemes match in any case.
+func WebURLs(content string) []WebURL {
+	if !strings.Contains(strings.ToLower(content), "http") && !strings.Contains(strings.ToLower(content), "www.") {
+		return nil
+	}
+	source := []byte(content)
+	doc := referenceParser().Parse(text.NewReader(source))
+	var urls []WebURL
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := node.(type) {
+		case *ast.Link:
+			addWebDestination(&urls, n, string(n.Destination))
+			return ast.WalkSkipChildren, nil
+		case *ast.Image:
+			addWebDestination(&urls, n, string(n.Destination))
+			return ast.WalkSkipChildren, nil
+		case *ast.AutoLink:
+			if n.AutoLinkType == ast.AutoLinkURL {
+				addWebDestination(&urls, n, string(n.URL(source)))
+			}
+			return ast.WalkSkipChildren, nil
+		case *ast.CodeSpan, *ast.CodeBlock, *ast.FencedCodeBlock, *ast.RawHTML, *ast.HTMLBlock:
+			return ast.WalkSkipChildren, nil
+		case *ast.Text:
+			segment := source[n.Segment.Start:n.Segment.Stop]
+			for _, match := range bareWebURL.FindAllIndex(segment, -1) {
+				// Closing punctuation after a bare URL ends the sentence, as
+				// Telegram reads it.
+				url := strings.TrimRight(string(segment[match[0]:match[1]]), ".,;:!?)]}'\"")
+				urls = append(urls, WebURL{Start: n.Segment.Start + match[0], URL: url})
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	sort.SliceStable(urls, func(i, j int) bool { return urls[i].Start < urls[j].Start })
+	return urls
+}
+
+func addWebDestination(urls *[]WebURL, node ast.Node, destination string) {
+	lower := strings.ToLower(destination)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		return
+	}
+	start, _ := node.AttributeString("source_start")
+	if start, ok := start.(int); ok {
+		*urls = append(*urls, WebURL{Start: start, URL: destination})
+	}
+}
+
+func referenceParser() parser.Parser {
 	inlines := parser.DefaultInlineParsers()
 	for i := range inlines {
 		inlines[i].Value = referenceSourceParser{inlines[i].Value.(parser.InlineParser)}
 	}
 	p := parser.NewParser(parser.WithBlockParsers(parser.DefaultBlockParsers()...), parser.WithInlineParsers(inlines...), parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...))
+	return goldmark.New(goldmark.WithParser(p), goldmark.WithExtensions(extension.Table)).Parser()
+}
+
+func referenceEdits(content string) []referenceEdit {
 	source := []byte(content)
-	md := goldmark.New(goldmark.WithParser(p), goldmark.WithExtensions(extension.Table))
-	doc := md.Parser().Parse(text.NewReader(source))
+	doc := referenceParser().Parse(text.NewReader(source))
 	urls := referenceURLRanges(source, doc)
 	var edits []referenceEdit
 	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {

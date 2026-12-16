@@ -439,16 +439,11 @@ type sendMessageParams struct {
 }
 
 // linkPreviewOptions controls the card Telegram adds under a message for a
-// link in it.
+// link in it. URL picks the link to preview; without it Telegram takes the
+// first one in the text.
 type linkPreviewOptions struct {
-	IsDisabled bool `json:"is_disabled"`
-}
-
-func hiddenPreview(hide bool) *linkPreviewOptions {
-	if !hide {
-		return nil
-	}
-	return &linkPreviewOptions{IsDisabled: true}
+	IsDisabled bool   `json:"is_disabled,omitempty"`
+	URL        string `json:"url,omitempty"`
 }
 
 // replyParameters is Telegram's current quote-reply shape. The legacy

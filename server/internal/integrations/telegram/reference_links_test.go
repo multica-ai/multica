@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +45,29 @@ func (r sentRequest) previewHidden() bool {
 	return options["is_disabled"] == true
 }
 
+// preview is "" for Telegram's default, "off" for no preview, or the URL the
+// request names for its preview.
+func (r sentRequest) preview() string {
+	options, ok := r.body["link_preview_options"].(map[string]any)
+	switch {
+	case !ok:
+		return ""
+	case options["is_disabled"] == true:
+		return "off"
+	default:
+		url, _ := options["url"].(string)
+		return url
+	}
+}
+
+// visibleText is what a sent part shows: its HTML without tags.
+func (r sentRequest) visibleText() string {
+	text, _ := r.body["text"].(string)
+	return html.UnescapeString(htmlTag.ReplaceAllString(text, ""))
+}
+
+var htmlTag = regexp.MustCompile(`<[^>]*>`)
+
 func newReferenceLinkOutbound(t *testing.T) (*Outbound, *referenceLinkQueries, *[]sentRequest) {
 	t.Helper()
 	var requests []sentRequest
@@ -74,19 +99,25 @@ func TestFinalReplyLinksReferencesToWebPages(t *testing.T) {
 	const issuePage = "https://app.example/acme/issues/"
 	for _, tc := range []struct {
 		name, content, want string
-		hidePreview         bool
+		preview             string
 		workspaceReads      int
 	}{
 		{"mention link", "Filed [MUL-12](mention://issue/" + referenceIssueID + ").",
-			`Filed <a href="` + issuePage + referenceIssueID + `">MUL-12</a>.`, true, 1},
+			`Filed <a href="` + issuePage + referenceIssueID + `">MUL-12</a>.`, "off", 1},
 		{"bare identifier", "MUL-12 is done, UTF-8 is not an issue",
-			`<a href="` + issuePage + `MUL-12">MUL-12</a> is done, UTF-8 is not an issue`, true, 1},
+			`<a href="` + issuePage + `MUL-12">MUL-12</a> is done, UTF-8 is not an issue`, "off", 1},
 		{"code stays as written", "run `multica issue get MUL-12`",
-			"run <code>multica issue get MUL-12</code>", false, 0},
-		{"a link of the agent's own keeps its preview", "MUL-12: https://example.com/a",
-			`<a href="` + issuePage + `MUL-12">MUL-12</a>: https://example.com/a`, false, 1},
+			"run <code>multica issue get MUL-12</code>", "", 0},
+		{"the agent's own link keeps the preview though it comes later", "MUL-12: https://example.com/a.",
+			`<a href="` + issuePage + `MUL-12">MUL-12</a>: https://example.com/a.`, "https://example.com/a", 1},
+		{"a scheme in capitals is still the agent's link", "[docs](HTTPS://example.com) MUL-12",
+			`<a href="HTTPS://example.com">docs</a> <a href="` + issuePage + `MUL-12">MUL-12</a>`, "HTTPS://example.com", 1},
+		{"an address in code is not previewed", "`curl https://example.com` for MUL-12",
+			`<code>curl https://example.com</code> for <a href="` + issuePage + `MUL-12">MUL-12</a>`, "off", 1},
+		{"a broadcast mention adds no link", "[@all](mention://all/all) done",
+			"@all done", "", 0},
 		{"no reference", "see [docs](https://example.com)",
-			`see <a href="https://example.com">docs</a>`, false, 0},
+			`see <a href="https://example.com">docs</a>`, "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, q, requests := newReferenceLinkOutbound(t)
@@ -100,13 +131,103 @@ func TestFinalReplyLinksReferencesToWebPages(t *testing.T) {
 			if sent.body["text"] != tc.want {
 				t.Errorf("text = %q\nwant   %q", sent.body["text"], tc.want)
 			}
-			if sent.previewHidden() != tc.hidePreview {
-				t.Errorf("preview hidden = %v, want %v", sent.previewHidden(), tc.hidePreview)
+			if got := sent.preview(); got != tc.preview {
+				t.Errorf("preview = %q, want %q", got, tc.preview)
 			}
 			if q.workspaceReads != tc.workspaceReads {
 				t.Errorf("workspace reads = %d, want %d", q.workspaceReads, tc.workspaceReads)
 			}
 		})
+	}
+}
+
+// Each part of a long reply decides its own preview: the agent's link in one
+// part must not turn on a preview of a Multica page in another.
+func TestFinalReplyPreviewIsDecidedPerPart(t *testing.T) {
+	o, _, requests := newReferenceLinkOutbound(t)
+	content := "see https://example.com/a\n" + strings.Repeat("x", 3480) + "\nMUL-12 done"
+	if err := sendTerminalReplySynchronouslyForTest(t.Context(), o, referenceLinkReply(content)); err != nil {
+		t.Fatal(err)
+	}
+	if len(*requests) != 2 {
+		t.Fatalf("requests = %d, want 2 parts", len(*requests))
+	}
+	if got := (*requests)[0].preview(); got != "" {
+		t.Errorf("part 1 preview = %q, want Telegram's default", got)
+	}
+	if got := (*requests)[1].preview(); got != "off" {
+		t.Errorf("part 2 preview = %q, want off", got)
+	}
+}
+
+// Parts are cut from the text as written, so a longer address never moves a
+// boundary: the visible text is the agent's, in the same parts, linked or not.
+func TestFinalReplyPartsDoNotDependOnLinks(t *testing.T) {
+	const page = `<a href="https://app.example/acme/issues/MUL-12">MUL-12</a>`
+	for _, tc := range []struct {
+		name, content string
+		parts         int
+		linked        bool
+	}{
+		{"a link near the end of a part stays whole", strings.Repeat("x", 3490) + " MUL-12", 1, true},
+		{"a link does not push the text into a second part", "MUL-12 " + strings.Repeat("x", 3480), 1, true},
+		{"a reference cut by a boundary stays as written", strings.Repeat("x", 3497) + " MUL-12", 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, _, requests := newReferenceLinkOutbound(t)
+			if err := sendTerminalReplySynchronouslyForTest(t.Context(), o, referenceLinkReply(tc.content)); err != nil {
+				t.Fatal(err)
+			}
+			if len(*requests) != tc.parts {
+				t.Fatalf("requests = %d, want %d parts", len(*requests), tc.parts)
+			}
+			var visible strings.Builder
+			linked := false
+			for _, r := range *requests {
+				visible.WriteString(r.visibleText())
+				linked = linked || strings.Contains(r.body["text"].(string), page)
+			}
+			if visible.String() != tc.content {
+				t.Errorf("visible text differs from the reply (%d vs %d bytes)", visible.Len(), len(tc.content))
+			}
+			if linked != tc.linked {
+				t.Errorf("linked = %v, want %v", linked, tc.linked)
+			}
+		})
+	}
+}
+
+// A delivery resumed in another process after the first part landed sends the
+// rest exactly once, even when that process cannot read the workspace.
+func TestFinalReplyResumedWithoutWorkspaceSendsTheRest(t *testing.T) {
+	a, q, requests := newReferenceLinkOutbound(t)
+	content := "MUL-12 " + strings.Repeat("x", 3600)
+	e := referenceLinkReply(content)
+	a.enqueueTerminalReply(e)
+	a.terminalMu.Lock()
+	reply := a.terminalSessions[e.ChatSessionID].queue[0]
+	a.terminalMu.Unlock()
+	for i := 0; reply.chunkIndex < 1 && i < 10; i++ {
+		if result := a.sendNextTerminalRequest(t.Context(), reply); result.done {
+			t.Fatalf("finished before the first part: %+v", result)
+		}
+	}
+	if reply.chunkIndex != 1 || len(*requests) != 1 {
+		t.Fatalf("first part not sent: chunkIndex=%d requests=%d", reply.chunkIndex, len(*requests))
+	}
+	lapseDeliveryLease(t, reply.lease.turnID)
+
+	q.workspaceErr = errors.New("database unavailable")
+	b := NewOutbound(q, nil, a.apiBase, a.client, nil)
+	b.SetAppURL("https://app.example/")
+	if err := sendTerminalReplySynchronouslyForTest(t.Context(), b, e); err != nil {
+		t.Fatal(err)
+	}
+	if len(*requests) != 2 {
+		t.Fatalf("requests = %d, want the first part and the rest", len(*requests))
+	}
+	if got := (*requests)[0].visibleText() + (*requests)[1].visibleText(); got != content {
+		t.Errorf("delivered text differs from the reply (%d vs %d bytes)", len(got), len(content))
 	}
 }
 
