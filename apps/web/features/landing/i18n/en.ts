@@ -323,6 +323,7 @@ export function createEnDict(): LandingDict {
           "Docs now hold up to 262,144 characters, with live co-editing up to 65,536.",
           "Typing @ lists agents and squads in their own section, even in large workspaces, with recent mentions on top.",
           "New in the CLI: agent skills remove, to unassign specific skills from an agent and keep the rest.",
+          "Connected MCP clients can look up workspace members to assign Issues to people.",
         ],
         improvements: [
           "Issues open faster, including in the CLI, and comment threads, project progress, and Inbox unread counts load quicker.",
@@ -331,8 +332,8 @@ export function createEnDict(): LandingDict {
           "Self-hosted servers using DeepSeek's API generate chat titles and suggested follow-ups faster, without thinking mode.",
         ],
         fixes: [
-          "Claude runs finish only after their background tasks and subagents report back, instead of ending early as completed.",
-          "When Claude exits early, the run shows the real error instead of a closed-pipe error, and finished turns stay completed.",
+          "Claude runs finish only after background tasks report back, and early exits show the real error, not a pipe error.",
+          "Removing an Issue's assignee now shows in Activity and cancels the agent's queued run that hasn't started.",
           "Runs refused for quota count as zero usage, and MiniMax Code runs show their real cost instead of $0.00.",
           "Daemon cleanup and Settings → Storage on desktop keep checkouts that have uncommitted changes, unpushed commits, or stashes.",
           "Where Connected Apps is enabled, Droid, Amp, and some OpenCode 2.x runs no longer fail before starting.",
