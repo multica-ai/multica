@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
@@ -137,8 +138,12 @@ describe("McpOAuthAuthorizePage", () => {
     renderPage({ resource: "https://api.multica.ai/mcp" });
     await screen.findByText("Authorize Gemini to access Multica");
 
-    fireEvent.click(screen.getByRole("combobox", { name: "Workspace" }));
-    fireEvent.click(await screen.findByRole("option", { name: "Beta" }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Workspace" }));
+    await user.click(await screen.findByRole("option", { name: "Beta" }));
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Workspace" })).toHaveTextContent("Beta"),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Allow access" }));
 
     await waitFor(() => {
