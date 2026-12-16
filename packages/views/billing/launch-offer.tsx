@@ -7,6 +7,7 @@ import { ApiError, errorCode } from "@multica/core/api";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
   captureLaunchOfferAction,
+  hasSeenLaunchOffer,
   launchOfferNoticeKey,
   memberLimitOptions,
   storageUsageOptions,
@@ -15,6 +16,7 @@ import {
   workspaceSubscriptionPricesOptions,
   workspaceSubscriptionSummaryOptions,
 } from "@multica/core/billing";
+import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { WorkspaceLaunchDiscount } from "@multica/core/types";
@@ -116,20 +118,25 @@ export function useStartTrialAction(wsId: string) {
  * created before automatic trials: the plans, the Business trial it can start,
  * whether Free's limits block yet, and the launch discount while it lasts.
  *
- * It appears once per workspace on this device, only while Cloud says the
- * workspace may start a trial, and never on top of another prompt this
- * session: a later session shows it instead.
+ * It appears once per workspace per user on this device, only while Cloud says
+ * the workspace may start a trial. It is workspace-scoped, so it neither reads
+ * nor spends the account-level `session.prompted` budget (switching workspaces
+ * in the same session still offers each eligible workspace its own trial), and
+ * it waits while the source survey or another app modal is active so dialogs
+ * never stack.
  */
-export function LaunchOfferDialog({ wsId }: { wsId: string }) {
+export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: string | null }) {
   const { t } = useT("billing");
   const locale = useLocale();
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
-  const key = launchOfferNoticeKey(wsId);
-  const seen = useTrialNoticeStore((s) => s.seen.includes(key));
+  const seen = useTrialNoticeStore((s) => hasSeenLaunchOffer(s.seen, wsId, userId));
   const markSeenKey = useTrialNoticeStore((s) => s.markSeen);
-  const markSeen = () => markSeenKey(key);
+  const markSeen = () => markSeenKey(launchOfferNoticeKey(wsId, userId));
   const surveyPending = useSessionPromptStore((s) => s.surveyPending);
+  const sessionDialogOpen = useSessionPromptStore((s) => s.activeDialogs.length > 0);
+  const modalOpen = useModalStore((s) => s.modal !== null || s.limitRecoveryWorkspaceId !== null);
+  const blocked = surveyPending || sessionDialogOpen || modalOpen;
   const { data: summary } = useQuery(workspaceSubscriptionSummaryOptions(wsId));
   const eligible = summary?.availableActions.startTrial === true;
   const [open, setOpen] = useState(false);
@@ -137,14 +144,16 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
   const { start, isPending } = useStartTrialAction(wsId);
 
   useEffect(() => {
-    if (open || seen || !eligible || surveyPending) return;
-    const session = useSessionPromptStore.getState();
-    if (session.prompted) return;
-    session.markPrompted();
-    setOpen(true);
-  }, [eligible, open, seen, surveyPending]);
+    if (seen || !eligible || blocked) {
+      if (open) setOpen(false);
+      return;
+    }
+    if (!open) setOpen(true);
+  }, [blocked, eligible, open, seen]);
 
-  const { data: prices } = useQuery({ ...workspaceSubscriptionPricesOptions(wsId), enabled: open && !seen });
+  const visible = open && !seen && !blocked;
+
+  const { data: prices } = useQuery({ ...workspaceSubscriptionPricesOptions(wsId), enabled: visible });
   // Whether Free's limits block yet decides what the dialog promises about
   // them (MUL-10573): the rollout starts with every limit observed. Read from
   // eligibility on, so the row is usually there when the dialog opens.
@@ -160,7 +169,7 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
   const humanMembers = summary?.humanMembers ?? null;
 
   useEffect(() => {
-    if (!open || seen || shownTrackedRef.current === wsId) return;
+    if (!visible || shownTrackedRef.current === wsId) return;
     shownTrackedRef.current = wsId;
     captureLaunchOfferAction({
       workspaceId: wsId,
@@ -169,9 +178,9 @@ export function LaunchOfferDialog({ wsId }: { wsId: string }) {
       hasLaunchDiscount: showDiscount,
       humanMembers,
     });
-  }, [humanMembers, limitsMode, open, seen, showDiscount, wsId]);
+  }, [humanMembers, limitsMode, showDiscount, visible, wsId]);
 
-  if (!open || seen) return null;
+  if (!visible) return null;
   const rows: { icon: IconComponent; title: string; body: string }[] = [
     {
       icon: Sparkles,

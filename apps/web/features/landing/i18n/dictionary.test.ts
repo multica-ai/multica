@@ -53,6 +53,7 @@ describe("createLandingDict", () => {
       expect(shape(t.pricing)).toEqual(shape(en.pricing));
       expect(marks(t)).toEqual(marks(en));
       expect(t.pricing.title).not.toBe(en.pricing.title);
+      expect(t.pricing.free.title).not.toBe(en.pricing.free.title);
       expect(t.pricing.plans.business.features[0]!.label).not.toBe(en.pricing.plans.business.features[0]!.label);
     }
   });

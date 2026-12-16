@@ -180,8 +180,13 @@ curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/ins
 multica setup self-host
 ```
 
-No Windows, defina `$env:MULTICA_MODE="with-server"` e execute o instalador em PowerShell:
-`irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`.
+No Windows, execute as duas etapas no PowerShell.
+
+```powershell
+$env:MULTICA_MODE="with-server"
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+multica setup self-host
+```
 
 Isso baixa as imagens oficiais do GHCR e requer Docker. Consulte o
 [Guia de Auto-hospedagem](https://multica.ai/docs/pt-BR/self-host-quickstart); se a tag selecionada no GHCR ainda não tiver sido

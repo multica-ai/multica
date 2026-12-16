@@ -52,14 +52,13 @@ When these variables are unset, the GitHub defaults remain unchanged.
 ## Quick Start
 
 ```bash
-# One-command setup: configure, authenticate, and start the daemon
+# Connect to Multica Cloud
 multica setup
-
-# For self-hosted (local) deployments:
-multica setup self-host
 ```
 
-Or step by step:
+For a [self-hosted server](#self-hosted-server), use `multica setup self-host`. Both commands save the server and web app addresses, sign you in, and start the daemon. Add `--remote` if you need to sign in from another device.
+
+If the profile already has both addresses and the daemon is stopped, you can sign in and start it separately.
 
 ```bash
 # 1. Authenticate (opens browser for login)
@@ -81,7 +80,7 @@ multica daemon start
 multica login
 ```
 
-Opens your browser for OAuth authentication, creates a 90-day personal access token, and auto-configures your workspaces.
+For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication, creates a 90-day personal access token, and discovers your workspaces.
 
 ### Remote Login (no browser on this machine)
 
@@ -403,9 +402,9 @@ Daemon behavior is configured via flags or environment variables:
 | Daemon log max backups | — | `MULTICA_DAEMON_LOG_MAX_BACKUPS` | `5` (or persist per profile with `daemon_log_max_backups`) |
 | Daemon log max age (days) | — | `MULTICA_DAEMON_LOG_MAX_AGE_DAYS` | `30` (or persist per profile with `daemon_log_max_age_days`) |
 | Agent timeout | `--agent-timeout` | `MULTICA_AGENT_TIMEOUT` | `0` (no cap; bounded by the watchdogs) |
-| Agent idle watchdog | — | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the whole watchdog suite) |
+| Agent idle watchdog | — | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the daemon's idle and tool watchdogs). A Codex `clock.sleep` pauses the idle timer until the sleep finishes or reaches its announced end, capped at `12h` |
 | Agent tool watchdog | — | `MULTICA_AGENT_TOOL_WATCHDOG` | same as the idle watchdog (`0` = never force-stop during a tool call) |
-| Codex semantic inactivity timeout | `--codex-semantic-inactivity-timeout` | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | same as the idle watchdog (Codex's timer is not tool-aware, so it tracks the larger of the idle / tool budgets) |
+| Codex semantic inactivity timeout | `--codex-semantic-inactivity-timeout` | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | Larger of the idle and tool budgets, or `10m` when the daemon watchdogs are off. During `clock.sleep`, Codex allows at least this long and waits until the announced end (capped at `12h`) plus up to `1m` |
 | Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (keeps the built-in `60s` ceiling) |
 | Codex handshake timeout | `--codex-handshake-timeout` | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start` and `thread/resume`: `60s` (an explicit value overrides both budgets globally) |
 | Codex turn-interrupt timeout | — | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` (bounded grace period for `turn/interrupt` acknowledgement and `turn/completed`; tune from the logged interrupt latency on unusually slow hosts) |
@@ -584,7 +583,7 @@ Consequences worth knowing:
 When connecting to a self-hosted Multica instance, the easiest approach is:
 
 ```bash
-# One command — configures for localhost, authenticates, starts daemon
+# With no saved addresses or URL overrides, connect to localhost
 multica setup self-host
 
 # Or for on-premise with custom domains:
@@ -614,11 +613,11 @@ Profiles let you run multiple daemons on the same machine — for example, one f
 # Set up a staging profile
 multica setup self-host --profile staging --server-url https://api-staging.example.com --app-url https://staging.example.com
 
-# Start its daemon
-multica daemon start --profile staging
+# Check the daemon that setup started
+multica daemon status --profile staging
 
-# Default profile runs separately
-multica daemon start
+# Check the default profile separately
+multica daemon status
 ```
 
 Each profile gets its own config directory (`~/.multica/profiles/<name>/`), daemon state, health port, and workspace root. Daemon state means that profile's own `daemon.log`, `daemon.err.log`, `daemon.pid`, and `daemon.port` live in that directory too — see [Start](#start) for the layout, and pass `--profile <name>` to `daemon status` / `daemon logs` to act on it. The daemon normally uses the profile-derived health port. If the OS refuses that port, it binds an available loopback port and records the actual port in `daemon.port` for lifecycle commands. The record is valid only while its daemon is alive; do not edit it to configure a port.
@@ -1033,6 +1032,17 @@ The `usage` command returns the aggregated token usage for an issue, summed acro
 
 The `runs` command shows all past and current executions for an issue, including running tasks. Table output uses short task UUID prefixes by default; pass `--full-id` to print canonical task UUIDs. The `run-messages` command accepts full task UUIDs directly; copied short task prefixes must be scoped with `--issue <issue-id>` so the CLI only checks that issue's runs. It shows the detailed message log (tool calls, thinking, text, errors) for a single run. Use `--since` for efficient polling of in-progress runs.
 
+## Inbox reminders
+
+Use an issue key or UUID to snooze any visible issue, even if it has no notifications in your inbox. In that case, Multica creates a standalone reminder.
+
+```bash
+multica inbox snooze --issue MUL-123 --until tomorrow
+multica inbox list --snoozed
+```
+
+`tomorrow` means 9 AM local time. To bring the issue back immediately, run `multica inbox unsnooze --issue MUL-123`. Add `--discard` to cancel the standalone reminder. Other snoozed notifications for the issue still return to the inbox.
+
 ## Projects
 
 Projects group related issues (e.g. a sprint, an epic, a workstream). Every project
@@ -1172,7 +1182,9 @@ multica setup self-host --port 9090 --frontend-port 4000
 multica setup self-host --server-url https://api.example.com --app-url https://app.example.com
 ```
 
-`multica setup` configures the CLI, opens your browser for authentication, and starts the daemon — all in one step. Use `multica setup self-host` to connect to a self-hosted server instead of Multica Cloud.
+Add `--remote` to `multica setup` or `multica setup self-host` for [remote login](#remote-login-no-browser-on-this-machine). The browser must be able to reach the web app.
+
+`setup self-host` uses `--server-url` and `--app-url` first, then `MULTICA_SERVER_URL` and `MULTICA_APP_URL`, then the profile's saved addresses. Explicit `--port` and `--frontend-port` skip the corresponding saved address. For local setup, the fallback ports are 8080 and 3000. If the server is remote and no web app address is available, the CLI asks for one.
 
 ## Configuration
 
@@ -1479,7 +1491,9 @@ multica mcp --workspace <workspace-slug>
 multica mcp --workspace <workspace-slug> --token mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-`multica mcp` reads newline-delimited JSON-RPC 2.0 messages from stdin and forwards them over HTTP to `<server-url>/w/<slug>/mcp` (when `--workspace` is a slug) or `<server-url>/mcp` (passing a UUID workspace selector via `X-Workspace-ID`). It captures `initialize.clientInfo.name` and forwards it in `X-MCP-Client` so comments and audit logs identify the external client. See **Settings → Multica MCP** for remote Streamable HTTP OAuth 2.1 setup and static token fallback.
+`multica mcp` reads newline-delimited JSON-RPC 2.0 messages from stdin and forwards them over HTTP. A slug locks the connection to one workspace via `<server-url>/w/<slug>/mcp`. With a UUID, the bridge sends requests to `<server-url>/mcp` and sets the default workspace in `X-Workspace-ID`. A tool's `workspace` argument can override that default within the token's scope. A workspace-scoped token stays bound to its workspace.
+
+The bridge forwards `initialize.clientInfo.name` in `X-MCP-Client` so comments and audit logs identify the external client. See **Settings → Multica MCP** for remote Streamable HTTP OAuth 2.1 setup and static token fallback.
 
 ## Other Commands
 
