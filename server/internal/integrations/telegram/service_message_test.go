@@ -29,14 +29,15 @@ func TestDispatchIgnoresServiceMessages(t *testing.T) {
 		chat, event string
 		wantNotice  bool
 	}{
-		"pin":               {chat: private, event: `"pinned_message":{"message_id":4,"date":1,"chat":{"id":3,"type":"private"},"text":"hi"}`},
-		"auto-delete timer": {chat: private, event: `"message_auto_delete_timer_changed":{"message_auto_delete_time":86400}`},
-		"background":        {chat: private, event: `"chat_background_set":{"type":{"type":"fill"}}`},
-		"new topic":         {chat: private, event: `"message_thread_id":9,"is_topic_message":true,"forum_topic_created":{"name":"T","icon_color":1}`},
-		"group pin":         {chat: group, event: `"pinned_message":{"message_id":4,"date":1,"chat":{"id":-100200,"type":"supergroup"},"text":"hi"}`},
-		"group join":        {chat: group, event: `"new_chat_members":[{"id":5,"first_name":"Eve"}]`},
-		"group title":       {chat: group, event: `"new_chat_title":"Team"`},
-		"group photo gone":  {chat: group, event: `"delete_chat_photo":true`},
+		"pin":                       {chat: private, event: `"pinned_message":{"message_id":4,"date":1,"chat":{"id":3,"type":"private"},"text":"hi"}`},
+		"auto-delete timer":         {chat: private, event: `"message_auto_delete_timer_changed":{"message_auto_delete_time":86400}`},
+		"background":                {chat: private, event: `"chat_background_set":{"type":{"type":"fill"}}`},
+		"new topic":                 {chat: private, event: `"message_thread_id":9,"is_topic_message":true,"forum_topic_created":{"name":"T","icon_color":1}`},
+		"group pin":                 {chat: group, event: `"pinned_message":{"message_id":4,"date":1,"chat":{"id":-100200,"type":"supergroup"},"text":"hi"}`},
+		"group join":                {chat: group, event: `"new_chat_members":[{"id":5,"first_name":"Eve"}]`},
+		"group join from community": {chat: group, event: `"community_chat_joined":{}`},
+		"group title":               {chat: group, event: `"new_chat_title":"Team"`},
+		"group photo gone":          {chat: group, event: `"delete_chat_photo":true`},
 		// Still something the member sent to the bot.
 		"sticker": {chat: private, event: `"sticker":{"file_id":"s"}`, wantNotice: true},
 		"contact": {chat: private, event: `"contact":{"phone_number":"1","first_name":"Eve"}`, wantNotice: true},

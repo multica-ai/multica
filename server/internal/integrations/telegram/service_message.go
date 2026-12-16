@@ -15,6 +15,7 @@ type serviceEvents struct {
 	GeneralForumTopicHidden      present `json:"general_forum_topic_hidden,omitempty"`
 	GeneralForumTopicUnhidden    present `json:"general_forum_topic_unhidden,omitempty"`
 	NewChatMembers               present `json:"new_chat_members,omitempty"`
+	CommunityChatJoined          present `json:"community_chat_joined,omitempty"`
 	LeftChatMember               present `json:"left_chat_member,omitempty"`
 	NewChatTitle                 present `json:"new_chat_title,omitempty"`
 	NewChatPhoto                 present `json:"new_chat_photo,omitempty"`
