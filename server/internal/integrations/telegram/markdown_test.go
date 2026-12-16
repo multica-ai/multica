@@ -244,6 +244,12 @@ func TestFormatHTMLUnderscoreItalics(t *testing.T) {
 		{"brackets in a path", "app/(_auth_)/page.tsx and (_auth_)/page.tsx", "app/(_auth_)/page.tsx and (_auth_)/page.tsx"},
 		{"opener before a URL", "_id 对应 https://example.com/_id_", "_id 对应 https://example.com/_id_"},
 		{"after a path and Chinese punctuation", "见 src/a.ts，_注意_", "见 src/a.ts，<i>注意</i>"},
+		{"path opener with a later name", "_data/users.yml 中的字段 class_", "_data/users.yml 中的字段 class_"},
+		{"path closer with a later name", "(_auth_)/page.tsx 中的 class_", "(_auth_)/page.tsx 中的 class_"},
+		// Known limits: text right after a closing mark, or a word with a
+		// slash, stays as typed rather than risk changing a name or path.
+		{"text right after a closing mark", "(_a_)b (_重点_)请注意", "(_a_)b (_重点_)请注意"},
+		{"slash inside italics", "_CI/CD_ and _I/O_", "_CI/CD_ and _I/O_"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

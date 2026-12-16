@@ -496,24 +496,30 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 	// 3. Collect emphasis star runs, closing strikethrough runs and underscore
 	// pairs outside code spans (and outside valid links when allowLink is true).
 	if strings.ContainsAny(s, "*~_") {
-		var underscores []int
-		// inPath is true once the current word has a slash, as in a URL or a
-		// path. Its underscores belong to the address and stay as typed.
-		inPath := false
+		// Single underscores are paired after the scan, once it is known
+		// which words have a slash: those are URLs or paths, and their
+		// underscores stay as typed wherever the slash sits in the word.
+		type underscore struct{ pos, word int }
+		var singles []underscore
+		word := 0
+		var pathWords map[int]bool
 		for i := 0; i < len(s); {
 			if s[i] >= utf8.RuneSelf {
 				r, size := utf8.DecodeRuneInString(s[i:])
 				if unicode.IsSpace(r) || isWidePunct(r) {
-					inPath = false
+					word++
 				}
 				i += size
 				continue
 			}
 			switch s[i] {
 			case ' ', '\t', '\n', '\v', '\f', '\r':
-				inPath = false
+				word++
 			case '/':
-				inPath = true
+				if pathWords == nil {
+					pathWords = make(map[int]bool)
+				}
+				pathWords[word] = true
 			case '`':
 				_, next, _ := idx.parseCodeSpan(i, len(s))
 				i = next
@@ -569,21 +575,28 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 				}
 				// A longer run stays as text: `__x__` may be a name such as
 				// __init__, and agents write bold with stars.
-				if runEnd-i == 1 && !inPath {
-					if n := len(underscores); n > 0 && underscoreCanClose(s, i) {
-						if idx.underscoreClose == nil {
-							idx.underscoreClose = make(map[int]int)
-						}
-						idx.underscoreClose[underscores[n-1]] = i
-						underscores = underscores[:n-1]
-					} else if underscoreCanOpen(s, i) {
-						underscores = append(underscores, i)
-					}
+				if runEnd-i == 1 {
+					singles = append(singles, underscore{i, word})
 				}
 				i = runEnd
 				continue
 			}
 			i++
+		}
+		var opens []int
+		for _, u := range singles {
+			if pathWords[u.word] {
+				continue
+			}
+			if n := len(opens); n > 0 && underscoreCanClose(s, u.pos) {
+				if idx.underscoreClose == nil {
+					idx.underscoreClose = make(map[int]int)
+				}
+				idx.underscoreClose[opens[n-1]] = u.pos
+				opens = opens[:n-1]
+			} else if underscoreCanOpen(s, u.pos) {
+				opens = append(opens, u.pos)
+			}
 		}
 	}
 
