@@ -100,6 +100,30 @@ func (h *Handler) watchTaskTranscript(ctx context.Context, task db.AgentTaskQueu
 	}
 }
 
+// TaskTranscriptWatchRefreshInterval is how often a replica renews the watch
+// mark of the runs its clients are subscribed to: well inside the mark's TTL,
+// so a subscribed reader never loses it.
+const TaskTranscriptWatchRefreshInterval = taskTranscriptWatchTTL / 2
+
+// WatchSubscribedTaskTranscripts renews the watch mark of each run a client on
+// this replica is subscribed to. A subscription is a reader who is there now;
+// a transcript read only says someone opened the run in the last ten minutes,
+// so a reader who kept one window open longer would drop to the slow interval.
+func (h *Handler) WatchSubscribedTaskTranscripts(ctx context.Context, taskIDs []string) {
+	if h.TaskTranscriptWatch == nil || h.taskMessageSlowFlushInterval() <= taskMessageFastFlushInterval {
+		return
+	}
+	for _, taskID := range taskIDs {
+		watchCtx, cancel := context.WithTimeout(ctx, taskTranscriptWatchWriteTimeout)
+		err := h.TaskTranscriptWatch.Watch(watchCtx, taskID)
+		cancel()
+		if err != nil {
+			// The next round tries again, well before the mark expires.
+			slog.Debug("task transcript watch refresh failed", "task_id", taskID, "error", err)
+		}
+	}
+}
+
 // taskMessageFlushInterval is how often the daemon should report this run's
 // transcript from now on. ok is false when the server has no say: without a
 // watch store it cannot tell a run someone is reading from one nobody is, so

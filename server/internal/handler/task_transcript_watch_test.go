@@ -305,3 +305,24 @@ func TestRedisTaskTranscriptWatch(t *testing.T) {
 		t.Fatalf("watch TTL = %s, want within %s", ttl, taskTranscriptWatchTTL)
 	}
 }
+
+// A replica renews the mark of every run its clients are subscribed to, and
+// writes nothing while the slow tier is off.
+func TestWatchSubscribedTaskTranscripts(t *testing.T) {
+	watch := &memoryTaskTranscriptWatch{watched: map[string]bool{}}
+	h := &Handler{TaskTranscriptWatch: watch}
+	h.WatchSubscribedTaskTranscripts(context.Background(), []string{"task-a", "task-b"})
+	if !watch.watched["task-a"] || !watch.watched["task-b"] {
+		t.Fatalf("watched = %v, want both subscribed runs", watch.watched)
+	}
+
+	h.TaskMessageSlowFlushInterval = 150 * time.Millisecond
+	calls := watch.callCount()
+	h.WatchSubscribedTaskTranscripts(context.Background(), []string{"task-c"})
+	if watch.callCount() != calls {
+		t.Fatal("renewed marks with the slow tier off")
+	}
+	if TaskTranscriptWatchRefreshInterval >= taskTranscriptWatchTTL {
+		t.Fatalf("refresh interval %s must be shorter than the mark's %s TTL", TaskTranscriptWatchRefreshInterval, taskTranscriptWatchTTL)
+	}
+}
