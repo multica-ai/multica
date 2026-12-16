@@ -1007,43 +1007,47 @@ func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Contex
 	}
 	scope := "Deleting the profile instead would remove this runtime on every machine that registered it, not just this one."
 	whenDrained := fmt.Sprintf(
-		"Once it is offline with no active agents and no unfinished tasks, a workspace owner or admin can retire it with %s; otherwise Multica removes it automatically after %d days offline.",
+		"Once it is offline with no active agents and no unfinished tasks, a workspace owner or admin can retire it with %s. Automatic cleanup waits for the same conditions, then removes it after %d days offline.",
 		retireCmd, ttlDays,
 	)
+	blocked := known && (len(blockers.agents) > 0 || blockers.undrainedTasks > 0 || blockers.systemTasksElsewhere > 0)
 
 	parts := []string{lead}
 	switch {
 	case keepsLegacyAnchor:
 		parts = append(parts, "Edit this custom runtime and choose the machine that should keep it. Unused copies on other machines are removed when the binding is saved; move or archive their agents and finish pending tasks first. Until then, this legacy instance is kept so the machine can reconnect.")
-	case rt.Status == "online":
-		parts = append(parts, "It is still online, so its daemon would register it again. Stop that daemon first.", whenDrained)
-	case !known:
-		// Blocker set unavailable; promise only what holds regardless of it.
-		parts = append(parts, "It is offline.", whenDrained)
-	case len(blockers.agents) > 0 || blockers.undrainedTasks > 0 || blockers.systemTasksElsewhere > 0:
-		// Name every blocker. Naming only the agents would send a user who
-		// clears them straight back here, still waiting on a task nothing told
-		// them about — a deferred run left behind when its agent was rebound
-		// elsewhere is the ordinary way this happens.
-		var holds []string
-		if n := len(blockers.agents); n > 0 {
-			holds = append(holds, fmt.Sprintf("%d agent(s) are still bound to it", n))
+	case rt.Status == "online" || blocked || !known:
+		// State and blockers are reported independently: an online runtime
+		// can be held by agents and tasks too, and the user has to clear all
+		// of it before either retirement or automatic cleanup can happen.
+		if rt.Status == "online" {
+			parts = append(parts, "It is still online, so its daemon would register it again. Stop that daemon first.")
 		}
-		if n := blockers.undrainedTasks; n > 0 {
-			holds = append(holds, fmt.Sprintf("%d unfinished task(s) belong to it or to agents bound to it", n))
-		}
-		if n := blockers.systemTasksElsewhere; n > 0 {
-			holds = append(holds, fmt.Sprintf("%d unfinished task(s) of its built-in agents are pinned to another runtime", n))
-		}
-		parts = append(parts, fmt.Sprintf("It is offline, but %s, which holds it in place.", strings.Join(holds, " and ")))
-		parts = append(parts, blockingAgentRemedies(blockingAgentClassesFromAgents(blockers.agents), blockingAgentScopeInstance)...)
-		if blockers.undrainedTasks > 0 || blockers.systemTasksElsewhere > 0 {
-			parts = append(parts, "Let those tasks finish, or cancel them — one can be running on a different machine if its agent was moved there.")
+		if blocked {
+			// Name every blocker. Naming only the agents would send a user who
+			// clears them straight back here, still waiting on a task nothing
+			// told them about — a deferred run left behind when its agent was
+			// rebound elsewhere is the ordinary way this happens.
+			var holds []string
+			if n := len(blockers.agents); n > 0 {
+				holds = append(holds, fmt.Sprintf("%d agent(s) are still bound to it", n))
+			}
+			if n := blockers.undrainedTasks; n > 0 {
+				holds = append(holds, fmt.Sprintf("%d unfinished task(s) belong to it or to agents bound to it", n))
+			}
+			if n := blockers.systemTasksElsewhere; n > 0 {
+				holds = append(holds, fmt.Sprintf("%d unfinished task(s) of its built-in agents are pinned to another runtime", n))
+			}
+			parts = append(parts, fmt.Sprintf("It is held in place because %s.", strings.Join(holds, " and ")))
+			parts = append(parts, blockingAgentRemedies(blockingAgentClassesFromAgents(blockers.agents), blockingAgentScopeInstance)...)
+			if blockers.undrainedTasks > 0 || blockers.systemTasksElsewhere > 0 {
+				parts = append(parts, "Let those tasks finish, or cancel them — one can be running on a different machine if its agent was moved there.")
+			}
 		}
 		parts = append(parts, whenDrained)
 	case cascade:
 		parts = append(parts, fmt.Sprintf(
-			"It is offline with nothing holding it, so a workspace owner or admin can retire it now with %s (without --cascade); otherwise Multica removes it automatically after %d days offline.",
+			"It is offline with nothing holding it, so a workspace owner or admin can retire it now with %s (without --cascade). Otherwise Multica removes it automatically after %d days offline.",
 			retireCmd, ttlDays,
 		))
 	default:
@@ -1431,20 +1435,7 @@ func lockProfileInstanceForRetirement(ctx context.Context, q *db.Queries, rt db.
 	if err != nil {
 		return profile, err
 	}
-	if err := q.LockRuntimeRetirementAgents(ctx, rt.ID); err != nil {
-		return profile, err
-	}
-	if err := q.LockRuntimeRetirementSessions(ctx, rt.ID); err != nil {
-		return profile, err
-	}
-	pendingElsewhere, err := q.LockRuntimeRetirementTasks(ctx, rt.ID)
-	if err != nil {
-		return profile, err
-	}
-	if pendingElsewhere > 0 {
-		return profile, service.ErrRuntimeNotDrained
-	}
-	return profile, nil
+	return profile, service.LockRuntimeDependenciesNoWait(ctx, q, rt.ID)
 }
 
 func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {

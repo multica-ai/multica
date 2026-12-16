@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -56,6 +57,41 @@ type RuntimeTeardownResult struct {
 	// KeptBuilderConversations counts Builder carriers left unbound by
 	// KeepBuilderConversations.
 	KeptBuilderConversations int64
+}
+
+// LockRuntimeDependenciesNoWait is the drain gate retirement and retention GC
+// share, taken right after the caller's runtime FOR UPDATE lock. The runtime
+// lock fences new references, but an existing writer can already hold one of
+// this runtime's agents, chat sessions or tasks and be waiting for the runtime
+// (a Builder send holds its session and agent, then enqueues), so these rows
+// are taken without waiting: a busy row fails the statement with
+// lock_not_available (see IsLockNotAvailable) and the caller rolls back and
+// retries later instead of deadlocking. It also refuses with
+// ErrRuntimeNotDrained when one of this runtime's system agents still has an
+// unfinished run pinned to another runtime: teardown deletes that agent, and
+// the delete would cascade to the run, yet the runtime-or-user-agent drain
+// count cannot see it.
+func LockRuntimeDependenciesNoWait(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID) error {
+	if err := qtx.LockRuntimeRetirementAgents(ctx, runtimeID); err != nil {
+		return err
+	}
+	if err := qtx.LockRuntimeRetirementSessions(ctx, runtimeID); err != nil {
+		return err
+	}
+	pendingElsewhere, err := qtx.LockRuntimeRetirementTasks(ctx, runtimeID)
+	if err != nil {
+		return err
+	}
+	if pendingElsewhere > 0 {
+		return fmt.Errorf("%w: %d system-agent task(s) pinned to another runtime", ErrRuntimeNotDrained, pendingElsewhere)
+	}
+	return nil
+}
+
+// IsLockNotAvailable reports a NOWAIT lock that found its row busy.
+func IsLockNotAvailable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
 }
 
 // ValidateRuntimeAgentWorkspaces refuses to mutate cross-workspace bindings.

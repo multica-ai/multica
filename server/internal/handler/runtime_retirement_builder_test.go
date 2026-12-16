@@ -182,3 +182,36 @@ func TestProfileRuntimeRetirementGuidanceMatchesRequestAndBlocker(t *testing.T) 
 		}
 	})
 }
+
+// State and blockers are independent: an online runtime that is also held by
+// an agent and a pinned system task names all three, and the cleanup sentence
+// makes clear that automatic cleanup needs the same drain.
+func TestProfileRuntimeRetirementGuidanceCombinesStateAndBlockers(t *testing.T) {
+	target, _ := createProfileBackedRuntime(t, t.Context(), "Online and held")
+	other := dbfx.Runtime(t, "Pinned system task host")
+	dbfx.Agent(t, "Bound worker", target)
+	carrier := dbfx.Agent(t, "System carrier", target, testutil.Cols{"kind": "system", "system_key": "retirement-probe:" + target})
+	dbfx.Task(t, carrier, testutil.Cols{"runtime_id": other, "issue_id": dbfx.Issue(t, "Pinned elsewhere while online")})
+	check := func(label string) {
+		t.Helper()
+		req := withURLParam(newRequest(http.MethodDelete, "/api/runtimes/"+target, nil), "runtimeId", target)
+		var body map[string]any
+		testutil.Call(t, testHandler.DeleteAgentRuntime, req).Want(http.StatusConflict).JSON(&body)
+		msg := conflictMessage(t, body)
+		for _, want := range []string{
+			"1 agent(s) are still bound to it",
+			"1 unfinished task(s) of its built-in agents are pinned to another runtime",
+			"Automatic cleanup waits for the same conditions",
+		} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("%s guidance missing %q: %s", label, want, msg)
+			}
+		}
+		if online := strings.Contains(msg, "Stop that daemon first"); online != (label == "online") {
+			t.Fatalf("%s guidance stop-daemon=%t: %s", label, online, msg)
+		}
+	}
+	check("online")
+	dbfx.Exec(t, `UPDATE agent_runtime SET status='offline' WHERE id=$1`, target)
+	check("offline")
+}
