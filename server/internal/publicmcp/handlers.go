@@ -669,21 +669,37 @@ func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws worksp
 		"folders":    nonNilSlice(tree.Folders),
 		"docs":       []map[string]any{},
 		"total_docs": len(tree.Docs),
-		// Sized with the largest possible value so that only docs give way.
-		"next_offset": len(tree.Docs),
 	}
+	noRoom := fmt.Errorf("the %d folders leave no room for docs; pass scope to list fewer", len(tree.Folders))
+	// First try the rest of the list without a cursor, so a last page that
+	// fits exactly is not refused for a next_offset it would never carry.
 	kept, err := countFitting(out, docs)
 	if err != nil {
 		return nil, err
 	}
-	if kept == 0 && len(docs) > 0 {
-		return nil, fmt.Errorf("the %d folders leave no room for docs; pass scope to list fewer", len(tree.Folders))
-	}
-	out["docs"] = docs[:kept]
 	if kept < len(docs) {
+		// Sized with the largest possible value so that only docs give way.
+		out["next_offset"] = len(tree.Docs)
+		if kept, err = countFitting(out, docs); err != nil {
+			return nil, err
+		}
+		if kept == 0 {
+			return nil, noRoom
+		}
 		out["next_offset"] = offset + kept
-	} else {
-		delete(out, "next_offset")
+	}
+	out["docs"] = nonNilSlice(docs[:kept])
+	// countFitting only measures docs against the budget; an empty page
+	// (no docs left) whose folders alone pass it must not reach the cut in
+	// toolJSONResult.
+	if kept == 0 {
+		encoded, err := marshalToolJSON(out)
+		if err != nil {
+			return nil, err
+		}
+		if len(encoded) > maxToolResultBytes {
+			return nil, noRoom
+		}
 	}
 	return out, nil
 }
