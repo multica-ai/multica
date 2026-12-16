@@ -322,6 +322,40 @@ describe("WSClient task subscriptions", () => {
     client.disconnect();
   });
 
+  it("keeps one pending retry per run and drops it once superseded", () => {
+    const { client, socket } = connectAuthenticatedClient();
+    client.subscribeTask("task-1");
+    client.subscribeTask("task-2");
+    const releaseThird = client.subscribeTask("task-3");
+    const lookupFailed = (target: MockWebSocket, id: string) =>
+      target.receive({ type: "subscribe_error", payload: { scope: "task", id, error: "lookup_failed" } });
+
+    lookupFailed(socket, "task-1");
+    lookupFailed(socket, "task-1");
+    lookupFailed(socket, "task-2");
+    socket.receive({ type: "subscribe_ack", payload: { scope: "task", id: "task-2" } });
+    lookupFailed(socket, "task-3");
+    releaseThird();
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(socket)).toEqual([
+      "subscribe:task:task-1",
+      "subscribe:task:task-2",
+      "subscribe:task:task-3",
+      "unsubscribe:task:task-3",
+      "subscribe:task:task-1",
+    ]);
+
+    // A reconnect asks again for every run, which replaces a pending retry.
+    lookupFailed(socket, "task-1");
+    client.forceReconnect();
+    const next = MockWebSocket.instances[1];
+    next.open();
+    next.receive({ type: "auth_ack" });
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(next)).toEqual(["subscribe:task:task-1", "subscribe:task:task-2"]);
+    client.disconnect();
+  });
+
   it("retries a subscription whose lookup failed, but not one that was refused", () => {
     const { client, socket } = connectAuthenticatedClient();
     client.subscribeTask("task-1");

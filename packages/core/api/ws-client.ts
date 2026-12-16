@@ -86,6 +86,9 @@ export class WSClient {
   // A hidden page asks for no runs; the views keep their subscriptions and
   // get them back, with an `onSubscribed` refetch, when the page shows again.
   private taskSubscriptionsPaused = false;
+  // At most one pending lookup_failed retry per run. Anything that asks the
+  // server again, confirms, or ends the subscription supersedes it.
+  private taskRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   /**
    * Reads the current token at connect time. A reconnect can happen long
@@ -438,6 +441,7 @@ export class WSClient {
     this.onReconnectCallbacks.clear();
     this.statusListeners.clear();
     this.taskSubscriptions.clear();
+    this.cancelTaskRetry();
   }
 
   getStatus(): WSConnectionStatus {
@@ -516,6 +520,7 @@ export class WSClient {
   setTaskSubscriptionsPaused(paused: boolean) {
     if (this.taskSubscriptionsPaused === paused) return;
     this.taskSubscriptionsPaused = paused;
+    this.cancelTaskRetry();
     // Send the change itself, not through sendTaskScopeFrame, which drops
     // every frame while paused.
     if (!this.canSendScopeFrame()) return;
@@ -535,6 +540,7 @@ export class WSClient {
   }
 
   private sendTaskScopeFrame(type: "subscribe" | "unsubscribe", taskId: string) {
+    this.cancelTaskRetry(taskId);
     if (this.taskSubscriptionsPaused || !this.canSendScopeFrame()) return;
     this.ws!.send(JSON.stringify({ type, payload: { scope: "task", id: taskId } }));
   }
@@ -547,6 +553,7 @@ export class WSClient {
     };
     if (scope !== "task" || !id) return;
     if (type === "subscribe_ack") {
+      this.cancelTaskRetry(id);
       // A run released before its ack arrived has no entries left to notify.
       for (const entry of this.taskSubscriptions.get(id) ?? []) {
         try {
@@ -560,9 +567,23 @@ export class WSClient {
     if (type === "subscribe_error") {
       this.logger.warn("ws: task subscription refused", id, error);
       if (error !== "lookup_failed") return;
-      setTimeout(() => {
-        if (this.taskSubscriptions.has(id)) this.sendTaskScopeFrame("subscribe", id);
-      }, TASK_SUBSCRIBE_RETRY_MS);
+      this.cancelTaskRetry(id);
+      this.taskRetryTimers.set(
+        id,
+        setTimeout(() => {
+          this.taskRetryTimers.delete(id);
+          if (this.taskSubscriptions.has(id)) this.sendTaskScopeFrame("subscribe", id);
+        }, TASK_SUBSCRIBE_RETRY_MS),
+      );
+    }
+  }
+
+  /** Cancel the pending retry for one run, or for every run. */
+  private cancelTaskRetry(taskId?: string) {
+    for (const [id, timer] of this.taskRetryTimers) {
+      if (taskId !== undefined && id !== taskId) continue;
+      clearTimeout(timer);
+      this.taskRetryTimers.delete(id);
     }
   }
 }

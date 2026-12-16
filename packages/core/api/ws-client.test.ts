@@ -871,6 +871,42 @@ describe("WSClient task subscriptions", () => {
     ws.disconnect();
   });
 
+  it("keeps one pending retry per run and drops it once superseded", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const sock = authenticate(ws);
+    ws.subscribeTask("task-1");
+    ws.subscribeTask("task-2");
+    const releaseThird = ws.subscribeTask("task-3");
+    const lookupFailed = (id: string) =>
+      serverSends(sock, "subscribe_error", { scope: "task", id, error: "lookup_failed" });
+
+    lookupFailed("task-1");
+    lookupFailed("task-1");
+    lookupFailed("task-2");
+    serverSends(sock, "subscribe_ack", { scope: "task", id: "task-2" });
+    lookupFailed("task-3");
+    releaseThird();
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(sock)).toEqual([
+      "subscribe:task:task-1",
+      "subscribe:task:task-2",
+      "subscribe:task:task-3",
+      "unsubscribe:task:task-3",
+      "subscribe:task:task-1",
+    ]);
+
+    // A reconnect asks again for every run, which replaces a pending retry.
+    lookupFailed("task-1");
+    sock.onclose?.();
+    vi.advanceTimersByTime(2_000);
+    const next = FakeWebSocket.lastInstance!;
+    next.onopen?.();
+    next.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(next)).toEqual(["subscribe:task:task-1", "subscribe:task:task-2"]);
+    ws.disconnect();
+  });
+
   it("retries a subscription whose lookup failed, but not one that was refused", () => {
     const ws = new WSClient("ws://example.test/ws");
     const sock = authenticate(ws);

@@ -1116,6 +1116,10 @@ func (c *Client) handleFrame(raw []byte) {
 	}
 }
 
+// scopeAuthorizeTimeout bounds a subscribe frame's authorization lookup. A
+// lookup that runs out replies lookup_failed, which clients retry.
+const scopeAuthorizeTimeout = membershipLookupTimeout
+
 func (c *Client) handleSubscribe(scope, id string) {
 	switch scope {
 	case ScopeWorkspace, ScopeUser:
@@ -1137,7 +1141,11 @@ func (c *Client) handleSubscribe(scope, id string) {
 	case ScopeTask, ScopeChat:
 		auth := c.hub.authorizer
 		if auth != nil {
-			ok, err := auth.AuthorizeScope(context.Background(), c.userID, c.workspaceID, scope, id)
+			// Bounded like the membership check: this runs on readPump, so a
+			// stalled database would otherwise stop the connection's pings too.
+			ctx, cancel := context.WithTimeout(context.Background(), scopeAuthorizeTimeout)
+			ok, err := auth.AuthorizeScope(ctx, c.userID, c.workspaceID, scope, id)
+			cancel()
 			if err != nil || !ok {
 				M.SubscribeDeniedTotal(scope).Add(1)
 				reason := "forbidden"
