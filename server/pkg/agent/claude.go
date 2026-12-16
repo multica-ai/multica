@@ -241,7 +241,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// A pooled process stays up between turns, so its turn ends once the
 		// turn is done (endIfDoneLocked). A one-shot process closes stdin at
 		// that point and the turn lasts until it exits, so anything it emits
-		// meanwhile still streams.
+		// meanwhile still streams. Either way the outcome is frozen once done.
 		var resultSeen <-chan struct{}
 		if proc.pooled {
 			resultSeen = turn.resultCh
@@ -593,6 +593,13 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			t.sawRefusalNoFallback = true
 		}
 		switch msg.Subtype {
+		case "init":
+			// A turn that starts after a result handles a background task's
+			// report. Only its own text may stand in for its answer.
+			if t.sawResult {
+				t.coalescer.flushAll()
+				t.lastAssistantText = ""
+			}
 		case "session_state_changed":
 			t.background.sessionState(msg.State)
 			if t.background.idle && len(t.asyncLaunches) == 0 {
@@ -637,6 +644,12 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "result":
 		t.coalescer.flushAll()
+		if t.done {
+			// The outcome is final; a result after it does not replace it.
+			t.mu.Unlock()
+			t.backend.cfg.Logger.Info("claude: ignoring a result after the turn was done", "result_bytes", len(msg.ResultText))
+			return
+		}
 		startupFailure := t.coldStart && !t.promptSent && msg.IsError && !t.otherCommandStarted
 		if !startupFailure && !t.ownCommandStarted && (t.otherCommandStarted || t.ownLifecycleReported) {
 			t.mu.Unlock()
@@ -702,9 +715,13 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		}
 	case "control_request":
 		supplements := t.supplements
+		done := t.done
 		t.mu.Unlock()
 		var reply func(io.Writer) error
-		if supplements != nil {
+		if done {
+			// The outcome is final: nothing may run for this turn anymore.
+			reply, _ = claudeDetachedReply(msg)
+		} else if supplements != nil {
 			reply, _ = supplements.prepareHook(msg)
 		} else if claudeIsHookCallback(msg) {
 			// A hook needs a hook-shaped answer, not the tool permission
@@ -786,6 +803,12 @@ func claudeIsHookCallback(msg claudeSDKMessage) bool {
 		Subtype string `json:"subtype"`
 	}
 	return json.Unmarshal(msg.Request, &req) == nil && req.Subtype == "hook_callback"
+}
+
+func (t *claudeTurn) isDone() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.done
 }
 
 func (t *claudeTurn) backgroundPending() string {

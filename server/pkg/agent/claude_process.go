@@ -91,11 +91,20 @@ func (p *claudeProcess) dispatch(deliver func(*claudeTurn)) {
 
 // route hands an event to the active turn, or answers it for the process when
 // no turn is attached.
+//
+// On a pooled process the event that makes a turn done also detaches it,
+// under the same lock: whatever the process emits afterwards is handled as
+// detached, even before Execute's lifecycle gets to run. A one-shot turn stays
+// attached until the process exits so its output keeps streaming; the turn
+// itself freezes its outcome once done (see handleMessage).
 func (p *claudeProcess) route(msg claudeSDKMessage) {
 	p.turnMu.Lock()
 	defer p.turnMu.Unlock()
-	if p.activeTurn != nil {
-		p.activeTurn.handleMessage(msg)
+	if turn := p.activeTurn; turn != nil {
+		turn.handleMessage(msg)
+		if p.pooled && turn.isDone() {
+			p.activeTurn = nil
+		}
 		return
 	}
 	p.handleDetached(msg)

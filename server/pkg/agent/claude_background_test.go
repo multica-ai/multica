@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -667,5 +668,99 @@ func TestClaudeAsyncLaunchGuardWaitsForItsOwnTask(t *testing.T) {
 	res := claudeReplayRun{cliVersion: "2.1.346", fixtures: []string{fixture}}.execute(t)
 	if res.Status != "failed" || !strings.Contains(res.Error, "async background task") {
 		t.Fatalf("result = %+v, want the async launch guard", res)
+	}
+}
+
+// A notification turn that gives no text answers with no text: it must not
+// inherit the first turn's "waiting", which the daemon held back while the
+// background command ran.
+func TestClaudeNotificationTurnWithoutTextDoesNotInheritAnswer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI fixture is POSIX-oriented")
+	}
+	data, err := os.ReadFile(claudeFixtureEndsAfterResult)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.ReplaceAll(string(data), `"collected"`, `""`)
+	for _, pooled := range []bool{false, true} {
+		run := claudeReplayRun{cliVersion: "2.1.346", fixtures: []string{writeClaudeFixture(t, body)}}
+		if pooled {
+			run.pool = newTestClaudePool(t)
+		}
+		res := run.execute(t)
+		if res.Status != "completed" || res.Output != "" {
+			t.Errorf("pooled=%t: got status=%s, output=%q, want completed with empty output", pooled, res.Status, res.Output)
+		}
+	}
+}
+
+// claudeChanPipe records each stdin write.
+type claudeChanPipe chan string
+
+func (w claudeChanPipe) Write(b []byte) (int, error) { w <- string(b); return len(b), nil }
+func (w claudeChanPipe) Close() error                { return nil }
+
+// The outcome is frozen at the event that makes a turn done. On a pooled
+// process an event the reader delivers right after, before Execute's lifecycle
+// has detached the turn, is handled as detached: tools are denied, prompts
+// blocked. A one-shot turn stays attached to keep streaming, but answers the
+// same way, and its stdin is already closing. Either way a late result cannot
+// replace the answer. Routing events back to back makes the window
+// deterministic.
+func TestClaudeEventsAfterDoneAreHandledAsDetached(t *testing.T) {
+	for _, tc := range []struct{ name, event, want string }{
+		{"tool", `{"type":"control_request","request_id":"late","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo hello"}}}`, `"behavior":"deny"`},
+		{"prompt", `{"type":"control_request","request_id":"late","request":{"subtype":"hook_callback","callback_id":"multica-supplement-UserPromptSubmit","input":{"hook_event_name":"UserPromptSubmit","prompt":"late"}}}`, `"decision":"block"`},
+		{"result", `{"type":"result","subtype":"success","is_error":false,"result":"LATE","session_id":"s"}`, ""},
+	} {
+		for _, pooled := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/pooled=%t", tc.name, pooled), func(t *testing.T) {
+				out := make(claudeChanPipe, 1)
+				logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+				p := &claudeProcess{pooled: pooled, logger: logger, inputWriter: &claudeInputWriter{w: out}, cmd: &exec.Cmd{Process: &os.Process{}}}
+				// There is no OS process in this test.
+				p.closeOnce.Do(func() {})
+				ch := make(chan Message, 16)
+				turn := &claudeTurn{backend: &claudeBackend{cfg: Config{Logger: logger}}, proc: p, msgCh: ch, coalescer: newClaudeStreamCoalescer(ch, nil), resultCh: make(chan struct{}), ownCommandStarted: true, supplements: newClaudeSupplementSession(t.Context())}
+				p.setActiveTurn(turn)
+				p.route(claudeSDKMessage{Type: "system", Subtype: "session_state_changed", State: "running"})
+				p.route(claudeSDKMessage{Type: "result", Subtype: "success", ResultText: "original", SessionID: "s"})
+				p.route(claudeSDKMessage{Type: "system", Subtype: "session_state_changed", State: "idle"})
+				select {
+				case <-turn.resultCh:
+				default:
+					t.Fatal("expected terminal signal")
+				}
+				var m claudeSDKMessage
+				if err := json.Unmarshal([]byte(tc.event), &m); err != nil {
+					t.Fatal(err)
+				}
+				p.route(m)
+				turn.controlWrites.Wait()
+				if turn.finalResultText != "original" {
+					t.Errorf("final output overwritten by %q", turn.finalResultText)
+				}
+				if tc.want == "" {
+					return
+				}
+				wait := 2 * time.Second
+				if !pooled {
+					wait = 200 * time.Millisecond
+				}
+				select {
+				case reply := <-out:
+					if !strings.Contains(reply, tc.want) {
+						t.Errorf("want %s, got %s", tc.want, reply)
+					}
+				case <-time.After(wait):
+					// A one-shot turn closed stdin at done, so the CLI reads
+					// EOF instead of a reply; nothing it asked for may run.
+					if pooled {
+						t.Error("no response")
+					}
+				}
+			})
+		}
 	}
 }
