@@ -1,6 +1,6 @@
 ---
 title: Собственные Git-сервисы
-description: Подключайте Forgejo, Gitea или GitLab к пространству: автоматически связывайте PR/MR с задачами по идентификаторам, меняйте статус после слияния и показывайте CI.
+description: "Подключайте Forgejo, Gitea или GitLab к пространству: автоматически связывайте PR/MR с задачами по идентификаторам, меняйте статус после слияния и показывайте CI."
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -99,7 +99,7 @@ MULTICA_VCS_SECRET_KEY=<base64 32-byte key>
 внутренним центром либо самоподписан. Оператор должен добавить центр
 в хранилище доверия сервера: в Helm — `backend.extraCACerts.configMap`,
 в Compose — подключить сертификат и задать `SSL_CERT_DIR`.
-Порядок описан в [Частных центрах сертификации](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional).
+Порядок описан в [Частных центрах сертификации](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.ru.md#private-ca-certificates-optional).
 Сервер также передаёт центр демонам, чтобы Git клонировал
 репозитории того же экземпляра.
 

@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Личный чат с агентом",
+    chapters: ["Отправка запроса", "Выполнение", "Структурированный ответ"],
+    caption: "Каждое сообщение запускает приватное выполнение в локальной среде агента без создания задачи.",
+  },
   en: {
     title: "Chat 1:1 with an agent",
     chapters: ["Send prompt", "Agent runs", "Structured reply"],

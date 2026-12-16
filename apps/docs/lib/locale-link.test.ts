@@ -4,6 +4,7 @@ import { prefixLocale } from "./locale-link";
 describe("prefixLocale", () => {
   it("prefixes root-relative paths with the active non-default locale", () => {
     expect(prefixLocale("/workspaces", "zh")).toBe("/zh/workspaces");
+    expect(prefixLocale("/workspaces", "ru")).toBe("/ru/workspaces");
     expect(prefixLocale("/workspaces", "zh-Hant")).toBe("/zh-Hant/workspaces");
     expect(prefixLocale("/workspaces", "ko")).toBe("/ko/workspaces");
     expect(prefixLocale("/workspaces", "ja")).toBe("/ja/workspaces");
@@ -38,6 +39,7 @@ describe("prefixLocale", () => {
     expect(prefixLocale("/ja/workspaces", "zh")).toBe("/ja/workspaces");
     expect(prefixLocale("/fr/workspaces", "zh")).toBe("/fr/workspaces");
     expect(prefixLocale("/pt-BR/workspaces", "pt-BR")).toBe("/pt-BR/workspaces");
+    expect(prefixLocale("/ru/workspaces", "ru")).toBe("/ru/workspaces");
   });
 
   it("leaves external URLs alone", () => {

@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Корректировка работающего агента",
+    chapters: ["Активный запуск", "Отправка уточнения", "Скорректированный результат"],
+    caption: "Отправьте комментарий во время работы агента, чтобы добавить его в текущий запуск без остановки и повторного старта.",
+  },
   en: {
     title: "Steer a running agent mid-turn",
     chapters: ["Active run", "Send correction", "Redirected output"],

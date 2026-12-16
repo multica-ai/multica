@@ -11,6 +11,24 @@ const SCOPES: Scope[] = ["private", "members", "workspace"];
 const SCOPE_ICON = { private: Lock, members: Users, workspace: Globe } as const;
 
 const copy = {
+  ru: {
+    title: "Сравнение вариантов доступа к агенту",
+    scopes: {
+      private: { title: "Только я", desc: "Назначать, упоминать и открывать чат с агентом может только его владелец." },
+      members: { title: "Выбранные участники", desc: "Владелец и явно выбранные участники рабочего пространства." },
+      workspace: { title: "Всё рабочее пространство", desc: "Любой участник пространства может вызвать агента." },
+    },
+    cols: { member: "Участник", picker: "Выбор исполнителя", mention: "@-упоминание и чат" },
+    rows: [
+      { name: "Владелец агента", role: "Владелец", allow: { private: true, members: true, workspace: true } },
+      { name: "Выбранный коллега", role: "В списке доступа", allow: { private: false, members: true, workspace: true } },
+      { name: "Другой участник пространства", role: "Участник", allow: { private: false, members: false, workspace: true } },
+    ],
+    canUse: "Доступен",
+    canRun: "Запускает выполнение",
+    hidden: "Не показан",
+    note: "Владельцы и администраторы пространства могут менять настройки агента, но возможность просмотра не обходит ограничения доступа для запуска.",
+  },
   en: {
     title: "Agent Access scopes compared",
     scopes: {

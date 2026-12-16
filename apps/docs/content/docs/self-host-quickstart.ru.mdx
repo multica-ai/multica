@@ -17,7 +17,7 @@ import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 
 Это может быть один компьютер или разные. Самостоятельное размещение заменяет только часть Multica Cloud.
 
-Это руководство использует Docker Compose. Развёртывание в Kubernetes описано в [руководстве по самостоятельному размещению](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md#kubernetes-deployment-alternative) в репозитории.
+Это руководство использует Docker Compose. Развёртывание в Kubernetes описано в [руководстве по самостоятельному размещению](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.ru.md#kubernetes-deployment-alternative) в репозитории.
 
 ## Перед началом [#before-you-start]
 
@@ -457,7 +457,7 @@ curl -s localhost:8080/readyz
 
 У Helm собственный путь обновления: задайте нужный релиз в `images.backend.tag` / `images.frontend.tag` файла значений, затем выполните `helm upgrade`. Изменение тега меняет спецификацию pod, поэтому Kubernetes скачивает новый образ и последовательно обновляет Deployment. Это надёжный способ.
 
-Сам по себе `kubectl -n multica rollout restart` **не** обновляет приложение. Chart поставляется с `pullPolicy: IfNotPresent` (`deploy/helm/multica/values.yaml`), поэтому узел с закешированным тегом повторно использует старый образ. Перезапуск незаметно ничего не меняет — та же ловушка, что с закреплённым `MULTICA_IMAGE_TAG`. Если хотите так отслеживать плавающий тег, сначала задайте `Always` в `images.backend.pullPolicy` / `images.frontend.pullPolicy`. См. [Руководство по самостоятельному размещению](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md#kubernetes-deployment-alternative).
+Сам по себе `kubectl -n multica rollout restart` **не** обновляет приложение. Chart поставляется с `pullPolicy: IfNotPresent` (`deploy/helm/multica/values.yaml`), поэтому узел с закешированным тегом повторно использует старый образ. Перезапуск незаметно ничего не меняет — та же ловушка, что с закреплённым `MULTICA_IMAGE_TAG`. Если хотите так отслеживать плавающий тег, сначала задайте `Always` в `images.backend.pullPolicy` / `images.frontend.pullPolicy`. См. [Руководство по самостоятельному размещению](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.ru.md#kubernetes-deployment-alternative).
 
 </Accordion>
 </Accordions>
@@ -478,5 +478,5 @@ curl -s localhost:8080/readyz
 
 - [Настройка аутентификации](/auth-setup) — электронная почта, вход через Google и ограничения регистрации.
 - [Переменные окружения](/environment-variables) — полный справочник конфигурации сервера.
-- [Руководство по самостоятельному размещению](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md) — Kubernetes, обновления и ручное развёртывание.
+- [Руководство по самостоятельному размещению](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.ru.md) — Kubernetes, обновления и ручное развёртывание.
 - [Настольное приложение](/desktop-app) — подключение Desktop к собственному сервису.
