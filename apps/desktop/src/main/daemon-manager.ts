@@ -521,19 +521,25 @@ async function probeTokenValidity(profile: string): Promise<AuthProbeResult> {
 
 async function readProfileConfig(
   profile: string,
-  strict = false,
+  mode: "optional" | "auth" | "strict" = "optional",
 ): Promise<Record<string, unknown>> {
+  let raw: string;
   try {
-    const raw = await readFile(profileConfigPath(profile), "utf-8");
+    raw = await readFile(profileConfigPath(profile), "utf-8");
+  } catch (error) {
+    if (mode === "optional" || (error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error("Cannot read daemon profile");
+  }
+  // Login can rebuild a malformed Desktop profile. A settings edit must
+  // never replace an unreadable profile and lose its authentication data.
+  try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
-    throw new Error("Invalid profile configuration");
-  } catch (error) {
-    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw new Error("Cannot read daemon profile");
-    }
-    return {};
+  } catch {
+    // Invalid JSON follows the same recovery policy as a non-object root.
   }
+  if (mode === "strict") throw new Error("Cannot read daemon profile");
+  return {};
 }
 
 // Read inside the queue so token rotation and settings changes cannot
@@ -541,9 +547,10 @@ async function readProfileConfig(
 async function patchProfileConfig(
   profile: string,
   patch: Record<string, unknown>,
+  mode: "auth" | "strict",
 ): Promise<void> {
   const op = async () => {
-    const cfg = { ...await readProfileConfig(profile, true), ...patch };
+    const cfg = { ...await readProfileConfig(profile, mode), ...patch };
     await mkdir(profileDir(profile), { recursive: true });
     await writeFile(
       profileConfigPath(profile),
@@ -573,7 +580,7 @@ async function resolveActiveProfile(): Promise<ActiveProfile | null> {
   const cfg = await readProfileConfig(name);
 
   if (cfg.server_url !== target) {
-    await patchProfileConfig(name, { server_url: target });
+    await patchProfileConfig(name, { server_url: target }, "auth");
     console.log(`[daemon] initialized profile "${name}" → ${target}`);
   }
 
@@ -750,11 +757,11 @@ async function codexHooks(profile: string, enabled?: boolean): Promise<CodexHook
         (status.state === "running" && status.codexInheritUserHooks === undefined)) {
       throw new Error("Cannot update Codex hook setting");
     }
-    await patchProfileConfig(profile, { codex_inherit_user_hooks: enabled });
+    await patchProfileConfig(profile, { codex_inherit_user_hooks: enabled }, "strict");
     return { enabled, managed: false };
   }
   await configWriteChain;
-  const cfg = await readProfileConfig(profile, true);
+  const cfg = await readProfileConfig(profile, "strict");
   const saved = cfg.codex_inherit_user_hooks === true;
   return {
     enabled: managed ? status.codexInheritUserHooks ?? override ?? saved : saved,
@@ -1086,7 +1093,7 @@ async function syncToken(
   await patchProfileConfig(active.name, {
     token: finalToken,
     ...(targetApiBaseUrl ? { server_url: targetApiBaseUrl } : {}),
-  });
+  }, "auth");
   await writeProfileUserId(active.name, userId);
 
   return { active, userChanged };
@@ -1141,7 +1148,7 @@ async function clearToken(): Promise<void> {
   if (!active) return;
   const config = await readProfileConfig(active.name);
   if ("token" in config) {
-    await patchProfileConfig(active.name, { token: undefined });
+    await patchProfileConfig(active.name, { token: undefined }, "auth");
   }
   // Always drop the sidecar so a subsequent syncToken from any user is
   // treated as a fresh mint, not a reuse of a stale cached PAT.
