@@ -1356,7 +1356,7 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 				s = string(data)
 			}
 			providerPins := []string{
-				"no background-completion wakeup",
+				"no background-completion wakeup — not from the platform and not from this harness either",
 				"whatever a tool response promises",
 				"Never background-and-yield",
 			}
