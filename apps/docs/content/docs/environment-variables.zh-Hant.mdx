@@ -178,6 +178,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `REDIS_URL` | 空 | 所有 Redis 功能共用的唯一連線地址，包括共享限流、實時事件、頻道 WebSocket 租約和 token cache |
 | `REDIS_CLUSTER_MODE` | `false` | 設為 `true` 後強制使用 Redis Cluster 客戶端，單配置地址也適用；叢集模式只能使用資料庫 0，且要求 `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 託管 Redis 禁止 `CLIENT SETNAME` 時設為 `true` |
+| `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 沒人開啟的執行，daemon 回報即時 transcript 的間隔；有人開啟的執行和 chat 回覆維持 `150ms`。需要 `REDIS_URL`；設為 `150ms` 則所有執行都維持即時 |
 | `RATE_LIMIT_AUTH` | `5` | 單 IP 每分鐘傳送驗證碼或發起 Google 登入的次數 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 單 IP 每分鐘驗證驗證碼的次數 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 每位邀請人在 10 分鐘滑動視窗內可建立的工作區邀請數；設為 `0` 可關閉此項限流 |

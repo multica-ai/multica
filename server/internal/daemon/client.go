@@ -687,12 +687,39 @@ type TaskMessageData struct {
 	// which an older installed daemon talking to a newer server cannot say any
 	// other way, and which the server must not record as "complete".
 	OutputTruncated *bool `json:"output_truncated,omitempty"`
+	// IdempotencyKey lets a batch be sent again after a failure whose outcome
+	// the daemon cannot see (a timeout after the server committed) without
+	// storing its messages twice.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
-func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData) error {
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/messages", taskID), map[string]any{
-		"messages": messages,
-	}, nil)
+// ReportTaskMessages posts one transcript batch. flushInterval is the report
+// interval the batch was collected over (0 to omit it). The returned interval
+// is how often the server wants this run reported from now on, 0 when it does
+// not say: older servers never do.
+func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData, flushInterval time.Duration) (time.Duration, error) {
+	body := map[string]any{"messages": messages}
+	if flushInterval > 0 {
+		body["flush_interval_ms"] = flushInterval.Milliseconds()
+	}
+	var resp struct {
+		FlushIntervalMs int64 `json:"flush_interval_ms"`
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/messages", taskID), body, responseDecoder(func(r io.Reader) error {
+		// A 2xx means the batch is stored. An unreadable body only means
+		// the server gave no interval, so it must not turn into a retry.
+		_ = json.NewDecoder(r).Decode(&resp)
+		return nil
+	}))
+	if err != nil {
+		return 0, err
+	}
+	if resp.FlushIntervalMs <= 0 {
+		return 0, nil
+	}
+	// Capped before the conversion so no value can overflow a Duration; the
+	// caller applies the real bounds.
+	return time.Duration(min(resp.FlushIntervalMs, maxTaskMessageFlushInterval.Milliseconds())) * time.Millisecond, nil
 }
 
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {

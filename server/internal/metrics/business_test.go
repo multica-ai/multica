@@ -156,7 +156,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.ObserveChatClaimLastSessionQuery(0.01)
 	m.ObserveChatClaimRolloutMissingQuery(0.01)
 	m.RecordIssueMetadataMutation("set", "changed", 10*time.Millisecond)
-	m.RecordTaskMessageBatch("v0.16.0", 1)
+	m.RecordTaskMessageBatch("v0.16.0", 150, 1)
 	m.RecordLLMUsage("issue", "local", "codex", "gpt-5.4", 1, 1, 1, 1, 0)
 	m.RecordLLMUsage("issue", "local", "custom-provider", "custom-model", 1, 0, 0, 0, 0)
 
@@ -520,13 +520,30 @@ func TestDaemonVersionLabel(t *testing.T) {
 
 func TestBusinessMetricsTaskMessageBatch(t *testing.T) {
 	m := NewBusinessMetrics()
-	m.RecordTaskMessageBatch("v0.16.2", 1)
-	m.RecordTaskMessageBatch("0.16.0", 3)
-	m.RecordTaskMessageBatch("", 2)
+	m.RecordTaskMessageBatch("v0.16.2", 0, 1)
+	m.RecordTaskMessageBatch("0.16.0", 0, 3)
+	m.RecordTaskMessageBatch("", 0, 2)
+	m.RecordTaskMessageBatch("v0.17.0", 150, 1)
+	m.RecordTaskMessageBatch("v0.17.0", 2000, 4)
 
-	if got := testutil.CollectAndCount(m.taskMessageBatchRows); got != 2 {
-		t.Fatalf("batch rows series = %d, want 2 (0.16, unknown)", got)
+	if got := testutil.CollectAndCount(m.taskMessageBatchRows); got != 4 {
+		t.Fatalf("batch rows series = %d, want 4 (0.16/unknown, unknown/unknown, 0.17/fast, 0.17/slow)", got)
 	}
 	var disabled *BusinessMetrics
-	disabled.RecordTaskMessageBatch("v0.16.2", 1)
+	disabled.RecordTaskMessageBatch("v0.16.2", 150, 1)
+}
+
+func TestFlushTierLabel(t *testing.T) {
+	for ms, want := range map[int64]string{
+		-1:   "unknown",
+		0:    "unknown",
+		100:  "fast",
+		150:  "fast",
+		151:  "slow",
+		2000: "slow",
+	} {
+		if got := flushTierLabel(ms); got != want {
+			t.Errorf("flushTierLabel(%d) = %q, want %q", ms, got, want)
+		}
+	}
 }

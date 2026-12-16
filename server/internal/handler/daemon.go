@@ -6367,6 +6367,27 @@ type TaskMessageRequest struct {
 
 type TaskMessageBatchRequest struct {
 	Messages []TaskMessageRequest `json:"messages"`
+	// FlushIntervalMs is the report interval the daemon used for this batch.
+	// Older daemons omit it.
+	FlushIntervalMs int64 `json:"flush_interval_ms,omitempty"`
+}
+
+// TaskMessageBatchResponse acknowledges a stored batch. FlushIntervalMs, when
+// set, is how often the daemon should report this run from now on; older
+// daemons ignore it and keep their own interval.
+type TaskMessageBatchResponse struct {
+	Status          string `json:"status"`
+	FlushIntervalMs int64  `json:"flush_interval_ms,omitempty"`
+}
+
+// writeTaskMessagesAccepted acknowledges a batch and tells the daemon how often
+// to report this run next.
+func (h *Handler) writeTaskMessagesAccepted(w http.ResponseWriter, r *http.Request, task db.GetTaskMessageReportTargetRow) {
+	resp := TaskMessageBatchResponse{Status: "ok"}
+	if interval, ok := h.taskMessageFlushInterval(r.Context(), task); ok {
+		resp.FlushIntervalMs = interval.Milliseconds()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // ReportTaskMessages receives a batch of agent execution messages from the daemon.
@@ -6394,8 +6415,8 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	task, scope := target.task, target.scope
 	// An admin cleared this run's log. A late flush (a cancelled run's tail, a
-	// retried batch) must not put it back; the daemon does not retry here, so
-	// acknowledge and drop.
+	// retried batch) must not put it back. Acknowledge, so the daemon does not
+	// retry, and drop.
 	if task.TranscriptPurgedAt.Valid {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
@@ -6443,7 +6464,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		var id uuid.UUID
 		if msg.IdempotencyKey != "" {
-			id = uuid.NewSHA1(uuid.UUID(task.ID.Bytes), []byte(msg.IdempotencyKey))
+			id = taskMessageID(task.ID, msg.IdempotencyKey)
 		} else {
 			var err error
 			id, err = uuid.NewV7()
@@ -6462,9 +6483,8 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		// redact.Text only masks secret-shaped substrings; it has no opinion on
 		// bytes PostgreSQL refuses to store. Tool output is the likeliest
 		// carrier of a stray NUL in the whole system — an agent that cats a
-		// binary, or a Windows tool emitting UTF-16 — and this endpoint has no
-		// retry on the daemon side, so an unsanitized batch is silently lost
-		// (GH #7098). Input is a JSONB column, so it needs the deep walk: the
+		// binary, or a Windows tool emitting UTF-16 — and retrying cannot fix
+		// a bad byte, so an unsanitized batch is lost (GH #7098). Input is a JSONB column, so it needs the deep walk: the
 		// offending byte can sit at any depth of a tool's arguments. Batching
 		// raises the stakes: one bad byte now fails the whole statement rather
 		// than a single row, which is inherent to one-statement writes.
@@ -6513,7 +6533,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, clientVersion, _ := middleware.ClientMetadataFromContext(r.Context())
-	h.Metrics.RecordTaskMessageBatch(clientVersion, n)
+	h.Metrics.RecordTaskMessageBatch(clientVersion, req.FlushIntervalMs, n)
 
 	if workspaceID != "" {
 		// CreateTaskMessages orders its result by seq, which is the daemon's
@@ -6529,7 +6549,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		if scope.DocPrivate {
 			if scope.DocOwnerID == "" {
 				slog.Warn("dropping private doc task messages without resolved owner", "task_id", taskID)
-				writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+				h.writeTaskMessagesAccepted(w, r, task)
 				return
 			}
 			memberPrivateUserID = scope.DocOwnerID
@@ -6555,7 +6575,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	h.writeTaskMessagesAccepted(w, r, task)
 }
 
 // AckTaskCancelled receives the daemon's acknowledgement that it observed a
@@ -7366,6 +7386,9 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
 		return
 	}
+	// Someone is reading this run: its daemon reports it at the live interval
+	// from its next batch on.
+	h.watchTaskTranscript(r.Context(), task)
 	audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
 	if err != nil && !isNotFound(err) {
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
