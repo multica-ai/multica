@@ -336,7 +336,7 @@ done
 	if lines := splitNonEmptyLines(string(spawns)); len(lines) != 1 || !strings.HasSuffix(lines[0], " "+wantTmp) {
 		t.Fatalf("first pooled spawn log = %v, want TMPDIR %q", lines, wantTmp)
 	}
-	if got, want := filepath.Dir(parked.sessionDir), util.CanonicalTempDir(); got != want {
+	if got, want := filepath.Dir(parked.sessionDir), filepath.Clean(util.CanonicalTempDir()); got != want {
 		t.Fatalf("warm session dir parent = %q, want canonical temp base %q", got, want)
 	}
 	if err := os.RemoveAll(taskTempDir); err != nil {
