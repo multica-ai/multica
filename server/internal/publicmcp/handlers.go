@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -629,12 +630,23 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 	}
 
 	out["pinned_comments"] = nonNilSlice(pinned)
+	commentsKey := "comment_threads"
 	if threadID != "" {
 		out["thread_id"] = threadID
-		out["comments"] = nonNilSlice(comments)
-	} else {
-		out["comment_threads"] = nonNilSlice(comments)
+		commentsKey = "comments"
 	}
+	// Comments arrive oldest first. Leave out the oldest ones that do not fit,
+	// so a long discussion never pushes the issue itself out of the result.
+	out[commentsKey] = []map[string]any{}
+	out["comments_omitted"] = len(comments)
+	newestFirst := slices.Clone(comments)
+	slices.Reverse(newestFirst)
+	kept, err := countFitting(out, newestFirst)
+	if err != nil {
+		return nil, err
+	}
+	out["comments_omitted"] = len(comments) - kept
+	out[commentsKey] = nonNilSlice(comments[len(comments)-kept:])
 	return out, nil
 }
 
@@ -730,6 +742,31 @@ func marshalToolJSON(v any) ([]byte, error) {
 	return bytes.TrimSpace(buf.Bytes()), nil
 }
 
+// countFitting returns how many leading items fit in the still empty list of
+// out without the encoded result exceeding maxToolResultBytes, so
+// toolJSONResult never cuts JSON mid-payload.
+func countFitting(out map[string]any, items []map[string]any) (int, error) {
+	baseBytes, err := marshalToolJSON(out)
+	if err != nil {
+		return 0, err
+	}
+	usedBytes := len(baseBytes)
+	for i, item := range items {
+		itemBytes, err := marshalToolJSON(item)
+		if err != nil {
+			return 0, err
+		}
+		usedBytes += len(itemBytes)
+		if i > 0 {
+			usedBytes++ // JSON array comma separator
+		}
+		if usedBytes > maxToolResultBytes {
+			return i, nil
+		}
+	}
+	return len(items), nil
+}
+
 func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
 	var raw []map[string]any
 	headers := map[string]string{
@@ -760,8 +797,7 @@ func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws wor
 	}
 
 	// Reserve the worst-case envelope size ("truncated": false is 1 byte longer
-	// than true) and only include complete member objects that fit inside
-	// maxToolResultBytes so toolJSONResult never cuts JSON mid-payload.
+	// than true) and only include complete member objects that fit.
 	out := map[string]any{
 		"workspace": ws.Slug,
 		"total":     total,
@@ -771,30 +807,12 @@ func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws wor
 	if cc != nil && cc.pat.UserID != "" {
 		out["current_user_id"] = cc.pat.UserID
 	}
-	baseBytes, err := marshalToolJSON(out)
+	kept, err := countFitting(out, candidates)
 	if err != nil {
 		return nil, err
 	}
-	usedBytes := len(baseBytes)
-	kept := make([]map[string]any, 0, len(candidates))
-	for _, m := range candidates {
-		itemBytes, err := marshalToolJSON(m)
-		if err != nil {
-			return nil, err
-		}
-		extra := len(itemBytes)
-		if len(kept) > 0 {
-			extra++ // JSON array comma separator
-		}
-		if usedBytes+extra > maxToolResultBytes {
-			truncated = true
-			break
-		}
-		kept = append(kept, m)
-		usedBytes += extra
-	}
-	out["members"] = kept
-	out["truncated"] = truncated
+	out["members"] = candidates[:kept]
+	out["truncated"] = truncated || kept < len(candidates)
 	return out, nil
 }
 

@@ -159,7 +159,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolGetIssue,
-				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and bounded comment thread summaries or an expanded thread.",
+				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and bounded comment thread summaries or an expanded thread. When the discussion is too long for one result, the oldest comments are left out and counted in comments_omitted.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
