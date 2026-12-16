@@ -1209,7 +1209,7 @@ jobs:
       # Publishes from main only; see "Restore Go caches". `!cancelled()` so a
       # red main still refreshes the entry.
       - name: Save Go caches
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.gocache.outputs.cache-hit != 'true' && steps.gopaths.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.gocache.outputs.cache-hit != 'true' && steps.gopaths.outcome == 'success' }}
         uses: actions/cache/save@v6
         with:
           path: |
