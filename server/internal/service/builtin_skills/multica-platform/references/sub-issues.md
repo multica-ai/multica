@@ -45,18 +45,30 @@ sets the assignee without triggering, even after those waits end.
 
 | Need | Create the child with |
 |---|---|
-| Children that run in parallel | `--status todo`, no stage |
+| Children that can queue independently | `--status todo`, no stage or blockers |
 | Children that run in order, each starting on its own | `--stage <N>` and `--status todo` |
 | A step the parent reviews results before starting | that step's stage with `--status backlog` |
 | A wait on an issue outside this parent, or on one sibling rather than a whole stage | `--blocked-by <issue>` (`references/dependencies.md`) |
 
 Order sub-issues of one parent with stages, not with `--blocked-by` chains.
 
-Parallel children — all start now:
+Create each independent child without a stage or blockers.
 
 ```bash
 multica issue create --title "..." --parent <issue-id> --assignee <agent> --status todo
 ```
+
+These runs can queue together. When they start depends on agent and runtime
+capacity. Ordinary child runs using the same real directory in `in_place` mode
+also share an exclusive path lock, even for read-only reviews. Check a child's
+run with `multica issue runs <child-id> --active --output json`. A run waiting
+for the directory has status `waiting_local_directory` even if the issue still
+shows `todo`.
+
+If the bound `local_directory` is in a Git repository with at least one commit
+and the runtime supports `worktree` mode, that mode gives each child a separate
+worktree. Taking its initial snapshot can still wait for an `in_place` run to
+release the directory.
 
 ### Stages: order sub-issues into barrier groups
 
@@ -130,7 +142,7 @@ MUL-9: merge PRs from Multica      (api, then UI, then docs as separate commits)
 Serial / phased sub-issues (don't start the whole chain at once):
 
 ```bash
-# incorrect — all fire immediately, no ordering
+# incorrect — both can queue immediately, with no ordering
 multica issue create --title "Step 2" --parent <issue-id> --assignee <agent> --status todo
 multica issue create --title "Step 3" --parent <issue-id> --assignee <agent> --status todo
 
