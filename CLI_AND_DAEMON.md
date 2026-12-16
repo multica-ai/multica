@@ -339,7 +339,7 @@ does not clear those blocks or establish that earlier background processes exite
 1. On start, the daemon detects installed agent CLIs and registers a runtime for each agent in each watched workspace
 2. The server pushes a wake signal over the WebSocket connection when work is waiting, and the daemon claims across all of its runtimes in one batch. A periodic poll (default: 30s) runs as the catch-up path — a wake signal cuts the wait short, so this interval puts no floor under normal task pickup; it bounds how long work can sit when a signal is missed or the connection is down
 3. When a task arrives, it creates an isolated workspace directory, spawns the agent CLI, and streams results back
-4. Heartbeats are sent periodically (default: 15s) so the server knows the daemon is alive
+4. The daemon sends heartbeats (default: every 15s). If WebSocket acknowledgments stop, it sends heartbeats for the affected runtimes in HTTP batches. The server can lengthen the interval between HTTP rounds, but not shorten the configured interval.
 5. On shutdown, all runtimes are deregistered
 
 ### Local Environments
@@ -416,7 +416,7 @@ Daemon behavior is configured via flags or environment variables:
 | Workspaces root | — | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` |
 | GC enabled | — | `MULTICA_GC_ENABLED` | `true` (set `false`/`0` to disable) |
 | GC scan interval | — | `MULTICA_GC_INTERVAL` | `2h` |
-| GC TTL (done/cancelled issues, archived chats, merged branches) | — | `MULTICA_GC_TTL` | `24h` |
+| GC TTL (terminal issues, archived chats, doc discussions, merged branches) | — | `MULTICA_GC_TTL` | `24h` |
 | GC completed-task TTL (issue tasks) | — | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` (set `0` to disable) |
 | GC unchanged-checkout TTL (open issues) | — | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` (set `0` to disable) |
 | GC idle-chat-checkout TTL (active chats) | — | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` (set `0` to disable) |
@@ -439,15 +439,18 @@ Daemon behavior is configured via flags or environment variables:
 
 The daemon periodically scans `MULTICA_WORKSPACES_ROOT` for cleanup. The active-directory guard uses the resolved path so a symlink or Windows junction and its target share the same guard.
 
-- **Full task cleanup** — when an issue's status is `done` or `cancelled`, a chat session is archived, or an open issue's clean branch is already merged into the remote default branch and has been idle for `MULTICA_GC_TTL`, the entire task directory is removed.
+- **Full task cleanup** — for issues in the `done` or `closed` category and archived chats, `MULTICA_GC_TTL` runs from the issue's or chat's last update. For doc discussions, it runs from the end of the last run.
+- **Merged branches** — on open issues, the same TTL runs from task completion, not the merge. The daemon can remove the whole task directory if at least one checkout has merged into the remote default branch, the others are merged or unchanged, and `workdir/` has no other non-hidden entries. Otherwise, it can still remove individual eligible checkouts.
 - **Unchanged & idle checkout reclamation** — on open issues, clean read-only `workdir/<repo>` checkouts (no uncommitted edits, untracked non-ignored files, or unpushed commits) are removed after `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` (`24h` default) while keeping `logs/` and `output/`. For active chat sessions, clean pushed `workdir/<repo>` checkouts are removed after `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` (`7d` default) while preserving chat metadata and history; a subsequent turn re-checks out on demand.
 - **Completed-task retention bound** — `MULTICA_GC_COMPLETED_TASK_TTL` fully removes an inactive issue task once its `.gc_meta.json` `completed_at` age exceeds the configured duration, even while the parent issue remains open. Cleanup waits for a successful parent-issue status check, never removes an active environment, and never fully removes a `local_directory` environment. A later rerun provisions a fresh environment instead of resuming the removed checkout.
-  - The default is `14d` on every server, Multica Cloud and self-host alike. Set the variable to change it; an explicit `0` disables the policy and keeps every completed environment until its issue becomes `done` or `cancelled`.
+  - The default is `14d` on both Multica Cloud and self-hosted servers. Set `0` to disable only this time limit. The other cleanup rules still apply.
   - Removing an environment discards work an agent left uncommitted or unpushed on its branch, along with that task's `output/` and `logs/`. The per-conversation Codex session store (isolated per comment thread, issue assignment lane, chat, or doc) lives outside `MULTICA_WORKSPACES_ROOT` under its own TTL, so a later rerun still resumes the agent's prior session — it just starts from a fresh checkout. Size the TTL against that trade, and keep it comfortably above `MULTICA_GC_INTERVAL`: the active-root guard protects a task that is currently running, not one whose follow-up run is queued but unclaimed.
 - **Orphan cleanup** — task directories with no `.gc_meta.json` (e.g. left over from a daemon crash) are removed once they exceed `MULTICA_GC_ORPHAN_TTL`.
 - **Artifact-only cleanup** — when a task has been completed for at least `MULTICA_GC_ARTIFACT_TTL` but the issue is still open, regenerable build outputs beneath `workdir/` whose directory basename matches `MULTICA_GC_ARTIFACT_PATTERNS` are removed. Tracked files, nested `.git` directories, and symlinks/junctions are preserved; generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) also require positive `.gitignore` confirmation inside a Git checkout. The daemon also reclaims the exact managed paths under `codex-home` (`.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, `cache/remote_plugin_catalog`); old task metadata without `completed_at` becomes eligible for this managed-only cleanup after its `.gc_meta.json` file has been idle for `MULTICA_GC_ORPHAN_TTL`. The rest of the task (source, `.git`, `output/`, `logs/`, `.gc_meta.json`, Codex auth/config/session state) is preserved so the agent can resume it. The same basename patterns apply to unarchived chats that use a daemon-managed work directory once the chat status check succeeds and the last run has been complete for `MULTICA_GC_ARTIFACT_TTL`. After a successful cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay.
 - **Managed-cache reclamation** — the exact managed paths above are reclaimed for *every* task kind once the task has been completed for `MULTICA_GC_ARTIFACT_TTL`, not just for issue tasks whose issue is still open. It applies even while the parent record says the directory itself must stay — an active chat session, a still-running autopilot run — and even when the parent record could not be reached this cycle, because the contents are regenerable and the next run re-provisions them on demand. A task currently running on the directory is never touched. Set `MULTICA_GC_ARTIFACT_TTL=0` to disable this along with the rest of artifact cleanup.
-- **Disk quota LRU eviction** — when `MULTICA_WORKSPACES_ROOT` exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` default; `0` disables), the daemon evicts inactive entries oldest-first in strict safety priority order: (1) terminal task directories, (2) regenerable artifacts across inactive tasks, (3) clean unchanged/merged worktrees, and (4) oldest-idle inactive clean pushed worktrees. Running tasks, active local environments, `local_directory` record directories, and checkouts with uncommitted or unpushed work are never evicted.
+- **Disk quota LRU eviction** — when `MULTICA_WORKSPACES_ROOT` exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` default; `0` disables), the daemon evicts inactive entries oldest-first in strict safety priority order: (1) terminal task directories, (2) regenerable artifacts across inactive tasks, (3) clean unchanged/merged worktrees, and (4) oldest-idle inactive clean pushed worktrees. Quota eviction skips running tasks, active local environments, and `local_directory` record directories.
+
+  Before removing a whole task directory for quota or a merged branch, the daemon checks for uncommitted or unpushed work in detected Git repositories, including nested repositories and initialized submodules. If it can't verify the Git state, it skips that directory. **Normal expiration does not require a clean checkout.** Push your work and save any other files you need outside the task directory before it expires. Preview cleanup with `multica daemon gc --dry-run` or use `multica daemon gc --artifacts-only` to reclaim only regenerable files.
 
 - **Repo cache eviction & maintenance** — the bare git clones under `.repos/` are shared object stores: each task workdir is a `git worktree` off one of them rather than its own clone, so a task's `.git` is only a pointer file. New bare caches use `--filter=blob:none` partial clones by default (`MULTICA_REPO_PARTIAL_CLONE`, falling back automatically to a full clone when unsupported), and fetches run `git fetch --prune origin` to prune deleted remote branches. Caches are evicted only when all of the following hold: the repo is no longer attached to any workspace this daemon watches, it has no worktrees left, and no task has created a worktree from it for `MULTICA_GC_REPO_TTL`. A cache created before this stamp existed is not treated as ancient — its clock starts at the first GC cycle that sees it, so upgrading does not wipe every cache. Evicting is safe by construction: the next task that needs the repo re-clones it on demand, so a wrong eviction costs a clone, not a failure.
 
@@ -909,8 +912,9 @@ multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 # issue, parent, content, steer flags, and attachments.
 multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
 
-# Pin or unpin a comment (returned as pinned_comments by issue get)
+# Pin or unpin a comment and check pinned_comments in the JSON response
 multica issue comment pin <comment-id>
+multica issue get <issue-id> --output json
 multica issue comment unpin <comment-id>
 
 # Delete a comment
@@ -1438,6 +1442,17 @@ multica quick-action run "Code Review" MUL-123
 
 Creating, updating, archiving, restoring, and deleting quick actions require a human member (`--visibility public` requires workspace `owner` or `admin` and a publicly invocable target). During an agent run, private quick actions are reachable only when the run was started by their creator on a runtime that member still owns; runs started by another member see only public actions.
 
+## Agent skills
+
+```bash
+multica agent list
+multica agent skills list <agent-id>
+multica agent skills add <agent-id> --skill-ids <skill-id>
+multica agent skills remove <agent-id> --skill-ids <skill-id>
+```
+
+Use `add` and `remove` to change only the listed skills. `set` replaces the entire list. With comma-separated IDs, `remove` detaches one skill at a time and stops at the first error without undoing earlier removals. Check `list` before retrying.
+
 ## Docs
 
 Manage workspace and personal (`Only me`) docs, folders, version history, and doc discussions:
@@ -1477,7 +1492,7 @@ multica doc folder move <folder-id> --parent <folder-id>|root [--visibility work
 
 `doc list`, `doc search`, and `doc folder list` accept `--scope workspace|private|all` (agent runs default to `workspace` unless explicitly requesting `private` or `all`). `doc create`, `doc move`, `doc folder create`, and `doc folder move` accept `--visibility workspace|private` (changing visibility via `doc move` / `doc folder move` is human-only). `doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
 
-A workspace doc holds at most 65,536 characters (Unicode code points) across `doc create`, `doc update`, `doc edit`, and `doc restore`; longer writes are rejected with HTTP 413 (`field_too_long`). A longer doc saved before this limit can still be edited and shortened (not made longer), and bypasses live co-editing until it is under the limit.
+A workspace doc can hold **262,144 characters** (Unicode code points). `doc create`, `doc update`, `doc edit`, and `doc restore` reject longer writes with HTTP 413 (`field_too_long`). If a stored doc already exceeds the limit, you can keep its length or shorten it, but not make it longer. Above **65,536 characters**, edits use the revision-checked API instead of live co-editing.
 
 ## Multica MCP (stdio bridge)
 
@@ -1500,7 +1515,6 @@ The bridge forwards `initialize.clientInfo.name` in `X-MCP-Client` so comments a
 ```bash
 multica version              # Show CLI version and commit hash
 multica update               # Update to latest version
-multica agent list           # List agents in the current workspace
 ```
 
 ## Output Formats

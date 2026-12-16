@@ -108,7 +108,7 @@ SMTP est prioritaire sur Resend dès que `SMTP_HOST` n'est pas vide.
 | `SMTP_USERNAME` | vide | Nom d'utilisateur ; laissez vide pour les relais anonymes |
 | `SMTP_PASSWORD` | vide | Mot de passe |
 | `SMTP_FROM_EMAIL` | se rabat sur `RESEND_FROM_EMAIL` | Expéditeur de l'enveloppe (Envelope From) et en-tête From du message |
-| `SMTP_TLS` | `starttls` | `implicit`, `smtps` ou `ssl` signifient TLS implicite ; le port 465 l'active automatiquement |
+| `SMTP_TLS` | `implicit` sur le port `465`, `starttls` sinon | `implicit`, `smtps` ou `ssl` active TLS dès la connexion. Une valeur explicite de `starttls` remplace la valeur par défaut du port et active TLS uniquement si le relais propose STARTTLS |
 | `SMTP_TLS_INSECURE` | `false` | Ignore la vérification des certificats ; réseaux internes de confiance uniquement |
 | `SMTP_EHLO_NAME` | nom d'hôte | Nom EHLO/FQDN exigé par les relais stricts |
 
@@ -182,11 +182,17 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 | `REDIS_URL` | vide | L'unique URL de connexion utilisée par toutes les fonctionnalités reposant sur Redis, notamment la limitation de débit partagée, les événements en temps réel, les baux WebSocket des canaux et les caches de jetons |
 | `REDIS_CLUSTER_MODE` | `false` | Force le client Redis Cluster, y compris pour un point de terminaison de configuration unique ; le mode cluster exige la base de données 0 et `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Définissez `true` lorsqu'un Redis managé bloque `CLIENT SETNAME` |
+| `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | Intervalle auquel les daemons envoient le transcript en direct d'une exécution que personne n'a ouverte ; les exécutions ouvertes et les réponses de chat restent à `150ms`. Nécessite `REDIS_URL` ; `150ms` garde toutes les exécutions en direct |
 | `RATE_LIMIT_AUTH` | `5` | Requêtes par minute et par IP pour envoyer un code de vérification ou lancer la connexion avec Google |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Vérifications de code par minute et par IP |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Invitations à l'espace de travail que chaque personne qui invite peut créer par fenêtre glissante de 10 minutes ; `0` désactive cette limite |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Invitations que l'ensemble des administrateurs peuvent créer par espace de travail et par fenêtre glissante de 24 heures ; `0` désactive cette limite |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Invitations qu'une même adresse e-mail destinataire normalisée peut recevoir, tous espaces de travail confondus, par fenêtre glissante de 24 heures ; `0` désactive cette limite |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requêtes API par heure que les jetons d'accès personnels d'une personne peuvent envoyer dans chaque espace de travail, et à nouveau hors espace de travail ; `0` signifie illimité. Nécessite `REDIS_URL`. Voir [Limites de débit](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | La même limite pour les sessions de connexion web, Desktop et mobile, comptées à part des jetons ; `0` signifie illimité |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | Requêtes API par heure pour le jeton temporaire de chaque exécution d'agent ; `0` signifie illimité |
+| `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Échecs d'authentification par heure depuis une même IP cliente avant que l'API réponde `429` au lieu de `401` ; `0` signifie illimité |
+| `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` refuse avec `429` les requêtes au-delà des limites `RATE_LIMIT_API_*` ; `observe` se contente de les signaler dans les métriques et les en-têtes `X-RateLimit-*` ; `off` les désactive |
 | `RATE_LIMIT_TRUSTED_PROXIES` | vide | CIDR des proxys autorisés à fournir `X-Forwarded-For`, séparés par des virgules |
 | `MULTICA_TRUSTED_PROXIES` | vide | CIDR des proxys de confiance pour les webhooks d'automatisation et les connexions en temps réel |
 
@@ -260,6 +266,8 @@ Ce groupe configure la génération d'assistance côté serveur, comme les titre
 
 `MULTICA_LLM_MAX_RETRIES` est la seule source de la politique de nouvelles tentatives. Laissez-la non définie pour la valeur par défaut de 2, définissez `0` pour envoyer exactement une requête par appel, ou une valeur de 1 à 5 pour plafonner les nouvelles tentatives à ce nombre. C'est un plafond, pas un quota : seuls les échecs réessayables le consomment, et un succès ou l'échéance propre de l'appelant peut mettre fin à l'appel plus tôt. Toute autre valeur — négative, non numérique ou supérieure à 5 — fait échouer le démarrage au lieu d'être corrigée silencieusement. Ce plafond est un budget de latence : le délai entre deux tentatives commence à 0,5 s et double jusqu'à un maximum de 8 s, si bien qu'un budget plus élevé dépasserait les échéances des appelants et transformerait un échec réessayable en expiration de délai. Les nouvelles tentatives couvrent les échecs de connexion et les codes HTTP 408, 409, 429 et 5xx ; toutes les autres réponses 4xx sont renvoyées telles quelles. Au démarrage, le serveur journalise la politique effective sous la forme `llm retry policy`, sans aucun identifiant dans la ligne.
 
+L'API officielle de DeepSeek ne demande aucun réglage supplémentaire. Les modèles DeepSeek activent le mode de raisonnement (« thinking ») par défaut ; lorsque `MULTICA_LLM_BASE_URL` pointe vers `api.deepseek.com` (par exemple `https://api.deepseek.com`), le serveur ajoute donc de lui-même `thinking: {"type": "disabled"}` à chaque requête. Aucun autre amont — OpenAI compris — ne reçoit ce champ. Une passerelle ou un relais placé devant DeepSeek n'est pas détecté et conserve la forme actuelle de ses requêtes.
+
 Deux fonctionnalités utilisent cette couche, et chacune envoie du contenu de discussion au point de terminaison que vous configurez :
 
 - **Titre automatique des discussions** — le premier message de l'utilisateur dans une nouvelle session de discussion, envoyé tel quel. Les pièces jointes ne sont jamais incluses.
@@ -282,7 +290,7 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | Nom d'affichage du runtime |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Intervalle d'interrogation des exécutions lorsqu'aucun événement de réveil n'arrive |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Borne supérieure des interrogations de sécurité de la prise en charge via WebSocket lorsque celle-ci est saine, configurée indépendamment de `MULTICA_DAEMON_POLL_INTERVAL` ; une gigue à la baisse ramène la valeur par défaut effective à `2m30s`–`2m45s`, tandis que les anciens serveurs et les prises en charge incertaines conservent l'intervalle d'interrogation ordinaire |
-| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalle des signaux de vie (heartbeat) |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalle de base des signaux de présence. En cas de repli sur les envois groupés par HTTP, le serveur peut allonger cet intervalle, mais pas le raccourcir |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Plafond d'exécutions simultanées par daemon |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Durée maximale absolue par exécution ; `0` signifie aucune limite |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Durée maximale de silence, sans sortie ni exécution d'outil ; `0` désactive entièrement le watchdog ; le silence pendant un `clock.sleep` de Codex (`12h` au maximum) n'est compté qu'une fois le sleep terminé ou sa fin annoncée dépassée |
@@ -292,6 +300,7 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Surcharge explicite du plafond d'absence de progression du premier tour de Codex ; `0` conserve la valeur par défaut. L'attente effective du premier tour reste bornée par `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` et par le délai d'exécution global — définissez `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` strictement au-dessus de cette valeur (avec une certaine marge), sinon l'attente est tronquée à cette valeur et la nouvelle tentative de démarrage du catalogue de modèles est ignorée. Des valeurs égales ne suffisent pas : le minuteur sémantique est armé en premier, donc à durées égales la nouvelle tentative peut quand même être perdue |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s` ; `thread/start`, `thread/resume` : `60s` | Plafonds de la poignée de main au démarrage du Codex app-server. Une valeur explicite remplace globalement les deux budgets |
 | `MULTICA_CODEX_MEMORY` | désactivé | `1`, `true`, `yes` ou `on` conserve la mémoire native de Codex dans les exécutions Codex gérées par le daemon ; par défaut, elle est désactivée pour chaque exécution. Voir [Mémoire native et sous-agents de Codex](/daemon-runtimes#codex-memory) |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | désactivé | Définissez `1` dans l’environnement du daemon pour [hériter des hooks utilisateur](/daemon-runtimes#codex-hooks). |
 | `MULTICA_CODEX_MULTI_AGENT` | désactivé | Mêmes valeurs ; conserve les sous-agents natifs de Codex. L'exécution est considérée comme terminée dès que le fil parent se termine, et les résultats que les sous-agents n'ont pas encore rendus sont perdus |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Délai de grâce, après une annulation, accordé au Codex app-server pour accuser réception de `turn/interrupt` et émettre `turn/completed`, afin de conserver la consommation finale de tokens avant le nettoyage forcé du processus. Sur des hôtes inhabituellement lents, ajustez-le à partir de la latence d'interruption enregistrée dans les journaux du daemon |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true` ; auto-hébergé `false` | Vérifier et appliquer automatiquement ou non les mises à jour du CLI |
@@ -313,7 +322,7 @@ Le daemon nettoie régulièrement les répertoires des exécutions, les caches d
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | `false` ou `0` désactive toute la boucle de nettoyage |
 | `MULTICA_GC_INTERVAL` | `2h` | Intervalle entre deux passes ; la première a lieu environ 30 secondes après le démarrage du daemon |
-| `MULTICA_GC_TTL` | `24h` | Délai après lequel les répertoires d'exécution sont supprimés une fois la tâche passée dans la catégorie `done` ou `closed`, la session de chat archivée, ou la branche propre d'une tâche ouverte fusionnée dans la branche par défaut distante |
+| `MULTICA_GC_TTL` | `24h` | Durée de conservation depuis la dernière mise à jour pour les tâches des catégories `done` ou `closed` et les chats archivés. Pour les discussions de documents et les branches fusionnées des tâches ouvertes, le délai part de la fin de la dernière exécution |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | Délai après la fin avant suppression du répertoire de tâche géré, ou seulement de `codex-home` pour une exécution locale. Journaux du daemon, sorties et sessions externes sont conservés ; les homes contenant des sessions locales restent. `0` désactive cette expiration |
 | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | Délai après la fin avant suppression du seul checkout `workdir/<repo>` propre et sans modification sur une tâche ouverte (`logs/` et `output/` sont conservés) ; `0` désactive ce nettoyage anticipé |
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | Durée d'inactivité avant suppression du seul checkout `workdir/<repo>` propre et poussé d'une session de chat active (métadonnées et historique conservés) ; `0` le conserve |
@@ -443,6 +452,7 @@ Clés prises en charge :
 | `agent_tool_watchdog` | identique à `agent_idle_watchdog` | Durée maximale de silence pendant un appel d'outil ; avec `0s`, le watchdog du daemon n'arrête jamais une exécution à cause d'un appel d'outil silencieux, et l'exécution n'est plus bornée que par `agent_timeout`, illimité par défaut |
 | `codex_semantic_inactivity_timeout` | dérivée | Seuil de silence sémantique de Codex. Si rien n'est défini, il prend le plus grand des budgets des watchdogs d'inactivité et d'outil ; un budget d'outil de `0` se rabat sur le budget d'inactivité, et ce n'est que lorsque l'ensemble des watchdogs est désactivé que Codex conserve son propre `10m` ; pendant un `clock.sleep` de Codex (`12h` au maximum), il attend la fin annoncée plus au plus `1m`, et au moins ce seuil depuis le début du sleep |
 | `codex_handshake_timeout` | `30s` ; `thread/start`, `thread/resume` : `60s` | Plafonds de la poignée de main au démarrage du Codex app-server. Une valeur explicite remplace globalement les deux budgets |
+| `codex_inherit_user_hooks` | `false` | [hériter des hooks utilisateur](/daemon-runtimes#codex-hooks) |
 | `disable_auto_update` | suit l'environnement | `true` désactive la mise à jour automatique ; `false` efface la surcharge locale et revient à la variable d'environnement ou à la valeur par défaut |
 | `auto_update_check_interval` | `6h` | Intervalle de vérification des mises à jour |
 | `disable_auto_reload` | suit l'environnement | `true` empêche le daemon de suivre un binaire remplacé sur disque ; `false` efface la surcharge locale. Résolu indépendamment de `disable_auto_update` |

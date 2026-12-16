@@ -183,7 +183,8 @@
     "filters_load_failed": "필터를 불러올 수 없습니다",
     "delete_failed": "알림을 삭제하지 못했습니다. 다시 시도해 주세요.",
     "unsubscribe_archive_failed": "구독 해제에 실패했습니다",
-    "undo_unsubscribe_failed": "실행 취소에 실패했습니다"
+    "undo_unsubscribe_failed": "실행 취소에 실패했습니다",
+    "quick_create_recovery_failed": "원래 첨부 파일을 복원하지 못했습니다. 다시 시도하세요."
   },
   "delete_dialog": {
     "title": "알림을 삭제할까요?",

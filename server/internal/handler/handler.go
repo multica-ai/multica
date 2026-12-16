@@ -288,6 +288,13 @@ type Handler struct {
 	// database read (MUL-10995). Nil (no Redis) sends every poll to the
 	// database.
 	TaskSupplementClaimGate TaskSupplementClaimGate
+	// TaskTranscriptWatch records which running tasks someone is reading, so
+	// a transcript report can tell the daemon how often to report (MUL-11279).
+	// Nil (no Redis) leaves every daemon at its own default interval.
+	TaskTranscriptWatch TaskTranscriptWatch
+	// TaskMessageSlowFlushInterval is the report interval sent for runs nobody
+	// is reading. Zero means DefaultTaskMessageSlowFlushInterval.
+	TaskMessageSlowFlushInterval time.Duration
 	// ModelCatalogCache serves the last known good model list for a runtime so
 	// the picker can render without waiting for a daemon round trip
 	// (stale-while-revalidate, MUL-5444). Nil-safe: every call site treats a nil
@@ -1261,7 +1268,7 @@ func (h *Handler) resolveIssueByIdentifier(ctx context.Context, id, workspaceID 
 		return db.Issue{}, false, nil
 	}
 	// Case-insensitive: a hand-typed `trs-134` should open `TRS-134`.
-	workspace, err := h.Queries.GetWorkspace(ctx, wsUUID)
+	workspace, err := h.getWorkspace(ctx, wsUUID)
 	if err != nil {
 		return db.Issue{}, false, err
 	}
@@ -1337,7 +1344,7 @@ func issuePrefixForWorkspace(ws db.Workspace) string {
 // getIssuePrefix fetches the effective issue_prefix for a workspace, and
 // returns "" when the workspace row cannot be loaded.
 func (h *Handler) getIssuePrefix(ctx context.Context, workspaceID pgtype.UUID) string {
-	ws, err := h.Queries.GetWorkspace(ctx, workspaceID)
+	ws, err := h.getWorkspace(ctx, workspaceID)
 	if err != nil {
 		return ""
 	}

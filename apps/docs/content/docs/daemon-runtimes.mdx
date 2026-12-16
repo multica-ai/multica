@@ -108,7 +108,7 @@ Installation starts automatically once the last running task finishes. Only one 
 
 Once registered, a runtime keeps a persistent connection. When a new run enters the queue, the server notifies the matching daemon; the daemon also polls periodically so a dropped connection does not lose the notification. When a runtime is online with spare capacity, runs usually start immediately.
 
-The daemon sends a heartbeat every 15 seconds. The server combines heartbeats and connection state to decide whether a runtime is online; after a daemon exits unexpectedly, the runtime is marked offline within about 3 minutes at the latest. For the first 5 minutes after losing contact, the **Runtimes** page shows it as "Recently lost", then as "Offline".
+By default, the daemon sends a heartbeat every 15 seconds over WebSocket. If acknowledgments stop, it sends heartbeats for the affected runtimes in HTTP batches. The server can extend the interval between batches. The server combines heartbeats and connection state to decide whether a runtime is online; after a daemon exits unexpectedly, the runtime is marked offline within about 3 minutes at the latest. For the first 5 minutes after losing contact, the **Runtimes** page shows it as "Recently lost", then as "Offline".
 
 When a runtime is offline:
 
@@ -153,9 +153,9 @@ Once an agent has an MCP configuration (even an empty one), Multica generates a 
 | OpenClaw | `mcp.servers` in `$CLAWDBOT_CONFIG_PATH`, or in `$OPENCLAW_STATE_DIR/openclaw.json` (default `~/.openclaw/openclaw.json`) |
 | CodeArts | `mcp` in `~/.codeartsdoer/codearts_cli.json` or `codearts_cli.jsonc` |
 
-CodeBuddy, Kimi CLI, OpenCode, and Pi load their user-level configuration themselves at startup and combine it with what Multica sends, so the daemon does not pre-merge for them; doing so would start the same server twice. CodeBuddy keeps the Multica entry when names collide. Other tools not in the table receive only the agent's configuration.
+Antigravity, CodeBuddy, Kimi CLI, OpenCode, and Pi load their user-level configuration themselves at startup and combine it with what Multica sends, so the daemon does not pre-merge for them; doing so would start the same server twice. CodeBuddy keeps the Multica entry when names collide. Antigravity keeps its own: a server in `~/.gemini/config/mcp_config.json`, or in `.agents/mcp_config.json` at the root of the run's working directory, would replace the Multica server of the same name, so the run fails before Antigravity starts and names the server and the file. Rename one of the two to fix it. Other tools not in the table receive only the agent's configuration.
 
-The merge happens on the runtime's computer; the commands, URLs, headers, and environment values of local servers are never uploaded. The "Inherited from runtime" list on the agent's **MCP** tab shows only each server's name, transport, source, and whether it is enabled; one shadowed by a same-named agent server is marked "Overridden by Multica". If a local configuration file cannot be parsed, the daemon logs a warning and that run uses only the agent's configuration.
+The merge happens on the runtime's computer; the commands, URLs, headers, and environment values of local servers are never uploaded. The "Inherited from runtime" list on the agent's **MCP** tab shows only each server's name, transport, source, and whether it is enabled; one shadowed by a same-named agent server is marked "Overridden by Multica" (for Antigravity, "Name conflict"). If a local configuration file cannot be parsed, the daemon logs a warning and that run uses only the agent's configuration.
 
 ### Cursor MCP logins [#cursor-mcp-login]
 
@@ -195,8 +195,9 @@ The table covers whole-directory cleanup for directories managed by Multica. Run
 
 | Run source | When it is removed |
 |---|---|
-| Issue | Once the issue is in a status of the `done` or `closed` category and has not been updated for 24 hours; or 24 hours after completion when an open issue's clean branch is already merged into the remote default branch |
-| Chat | 24 hours after the session is archived; on the next cleanup after the session is deleted. While active, the record directory stays, and clean pushed `workdir/<repo>` checkouts are reclaimed after 7 days idle (re-checked out on demand) |
+| Issue | 24 hours after the last update for issues in the `done` or `closed` category. For open issues, 24 hours after the last run if at least one checkout has merged into the remote default branch, all others are merged or unchanged, and `workdir/` has no other visible entries |
+| Chat | For an archived session, 24 hours after its last update; on the next cleanup after the session is deleted. While active, the record directory stays, and clean pushed `workdir/<repo>` checkouts are reclaimed after 7 days idle (re-checked out on demand) |
+| Doc discussion | 24 hours after the last run ends |
 | Autopilot (Run Only), quick create | On the next cleanup after the run ends |
 | No owner found (missing metadata, or the server no longer has the record) | After 72 hours without changes to the directory |
 
@@ -204,7 +205,9 @@ While the issue is still open, 12 hours after a run completes only regenerable c
 
 For an unarchived chat in a work directory managed by Multica, the daemon applies the same regenerable content cleanup 12 hours after its last run ends by default, and reclaims clean, pushed `workdir/<repo>` checkouts after 7 days idle (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`) while preserving chat metadata and history. After a successful artifact cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay. For chats in a project's local directory, only the exact Codex cache paths above are cleaned.
 
-When total disk usage under the workspaces root exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` by default; `0` disables), the daemon evicts inactive entries oldest-first in four safety tiers: terminal run directories → regenerable artifacts → clean unchanged/merged worktrees → oldest-idle clean pushed worktrees. Running tasks, active local environments, in-place record directories, and checkouts with uncommitted or unpushed work are never evicted. You can also preview or run cleanup on demand with `multica daemon gc` (supports `--dry-run`, `--artifacts-only`, and `--max-bytes`).
+When total disk usage under the workspaces root exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` by default; `0` disables), the daemon evicts inactive entries oldest-first in four safety tiers: terminal run directories → regenerable artifacts → clean unchanged/merged worktrees → oldest-idle clean pushed worktrees. Quota eviction never removes running tasks, active local environments, in-place record directories, or checkouts with uncommitted or unpushed work. You can also preview or run cleanup on demand with `multica daemon gc` (supports `--dry-run`, `--artifacts-only`, and `--max-bytes`).
+
+Before removing a whole directory to meet the quota or reclaim a merged branch, the daemon checks the Git repositories it finds, including nested repositories and initialized submodules. It skips the directory if it cannot confirm the work is clean and pushed. **Time-based expiration can still discard local changes.** Push your commits and copy any other files you need outside the run directory before it expires.
 
 When a run works in place, its working directory is your project directory. The daemon leaves it alone during cleanup. Its record directory keeps daemon logs and `output/`. After `MULTICA_GC_COMPLETED_TASK_TTL` (14 days by default), the daemon removes its entire `codex-home` if session history is stored outside the record directory. Homes with task-local session history are retained. Set the variable to `0` to disable home expiry. A later run rebuilds the home and reconnects the conversation store; that store still follows its own session retention policy below.
 
@@ -240,6 +243,20 @@ Multica refreshes the home's skills and derived configuration for each run. Prov
 Daemon-managed Codex runs have Codex native memory turned off by default, so memories from this machine or an earlier run do not carry into another workspace. The setting is written only to that run's own `CODEX_HOME/config.toml` (`features.memories`, `memories.generate_memories`, and `memories.use_memories` all `false`); your `~/.codex/config.toml` is not changed. To keep native memory, set `MULTICA_CODEX_MEMORY=1` in the daemon's environment.
 
 Codex native subagents are off by default as well: Multica treats the run as finished when the parent thread finishes, and results from subagents still working are lost. If you accept that risk, set `MULTICA_CODEX_MULTI_AGENT=1`.
+
+### Codex user hooks [#codex-hooks]
+
+In Desktop, open **Settings → Daemon → Inherit Codex user hooks** and restart when idle. This changes only the current Desktop profile. For a terminal-managed daemon, use the command below with `--profile <name>` for a named profile.
+
+Run `multica config set codex_inherit_user_hooks true` and restart the daemon to inherit user hooks for all its Codex runs, including runs requested by other members on shared runtimes. Enable this only if those runs should trigger your local commands. Disabled by default. Set the profile value to `false` and restart to disable. `MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` overrides the profile.
+
+Multica copies the daemon user's `hooks.json` (up to 32 MiB) into the task's isolated `CODEX_HOME`. Codex checks existing trust decisions for this file and inline hooks in `config.toml`. Multica does not copy the `hooks/` directory or rewrite commands. Use an absolute script path or a command on the daemon's `PATH`. A command using `$CODEX_HOME/hooks/` looks in the task directory. Check the daemon log for hook failures reported by Codex.
+
+When starting or resuming a thread in a new process, Multica checks the loaded thread with `hooks/list`. The daemon log contains diagnostics, including missing hooks and unavailable checks. Use `/hooks` as the daemon user. A run notice tells callers when review is needed, execution failed or inheritance fell back to defaults. It does not include commands, output or local paths. Successful checks do not guarantee an event will match. Each task shows a repeated failure notice only once. The daemon logs every reported user hook failure.
+
+A warm thread reuses a successful check. If verification fails or hooks need review, Multica checks again on the next task. Hook inheritance leaves the existing retry policy unchanged. Retrying a request or task can run a hook more than once. Make hooks that write to external systems idempotent.
+
+If copying the definitions or mapping trust fails, Multica can run this task with its default configuration after verifying cleanup. The next run retries inheritance. If a clean environment cannot be prepared, the task fails. Codex decisions to block an action still apply. Do not rely on inherited hooks as mandatory controls.
 
 ## Runtime sharing [#private-and-public-runtimes]
 
@@ -359,7 +376,7 @@ multica runtime profile unset-path <profile-id>
 
 Editing a profile only affects runs claimed afterwards.
 
-- **Retire one machine.** You cannot delete a runtime instance directly while its custom profile exists. Stop the daemon on the retired machine so it cannot re-register the instance. An offline instance is eligible for automatic cleanup after 7 days, once it has no active agents or unfinished tasks. If a legacy profile still keeps a copy on its creator’s machine, edit the profile and select the machine that should keep it.
+- **Retire one machine.** Stop the daemon on the retired machine. Once the instance is offline and has no active user agents or unfinished runs, a workspace owner or admin can run `multica runtime delete <runtime-id>` to remove that instance immediately; `--cascade` is not available for it. The profile and its other instances stay available. Unfinished Agent Builder conversations on that instance are kept, and their creators choose another runtime before continuing. A returning daemon can register again. An offline instance is eligible for automatic cleanup after 7 days, once it has no active agents or unfinished runs. If a legacy profile still keeps a copy on its creator’s machine, that copy cannot be retired this way: edit the profile and select the machine that should keep it.
 - **Retire the profile.** Deleting a profile removes its runtimes on every registered machine. First move active agents to runtimes outside the profile, or archive agents that can be retired. If you cannot manage a blocking agent, ask its owner to move or archive it.
 
 ## Qoder Cloud Agents remote runtime

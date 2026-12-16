@@ -211,9 +211,10 @@ o runtime que você acabou de conectar, selecione um provedor e dê um nome a el
 **Criar com IA** gerar a configuração a partir de uma descrição. Esse nome é como ele aparece no
 quadro e nos comentários.
 
-**3. Atribua algo a ele.** Crie uma tarefa e defina o agente como responsável. Ele assume o
-trabalho, executa na sua máquina, comenta o andamento e move a tarefa para **Em revisão** quando
-terminar.
+**3. Atribua algo a ele.** Crie uma tarefa em **A fazer** e atribua-a ao agente para iniciar a
+execução na sua máquina. Atribuir uma tarefa no **Backlog** não inicia a execução. Quando quiser
+começar, mova a tarefa para **A fazer**. O agente comenta o andamento e move a tarefa para
+**Em revisão** quando terminar.
 
 Passo a passo completo: [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Tutorial](https://multica.ai/docs/pt-BR/tutorial)
 

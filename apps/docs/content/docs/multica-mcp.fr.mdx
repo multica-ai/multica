@@ -90,9 +90,11 @@ Un jeton MCP statique n'est affiché qu'une seule fois. Ne le validez jamais dan
 
 ## Outils et ressources MCP en lecture seule
 
-### 13 outils sélectionnés
+### 14 outils sélectionnés
 
-Outils de lecture (`mcp:read`) : `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+Outils de lecture (`mcp:read`) : `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
+
+`list_members` recherche les membres visibles par nom ou e-mail (`query`) et renvoie `current_user_id`. Utilisez le `user_id` d'un membre comme `assignee_id` avec `assignee_type: member` pour créer ou modifier une tâche, ou pour filtrer les tâches. Les identifiants des lignes d'adhésion ne sont pas des identifiants d'assignation.
 
 Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
 

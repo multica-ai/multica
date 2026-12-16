@@ -249,14 +249,30 @@ function isSystemTrayDark(): boolean {
   );
 }
 
+// Windows with a full-window overlay open (see `window:setImmersive`).
+const immersiveWindows = new WeakSet<BrowserWindow>();
+
+function applyWindowsTitleBarOverlay(
+  window: BrowserWindow,
+  kind: "main" | "issue",
+  isDark: boolean,
+): void {
+  if (process.platform !== "win32" || typeof window.setTitleBarOverlay !== "function") {
+    return;
+  }
+  window.setTitleBarOverlay(
+    resolveWindowsTitleBarOverlay(kind, isDark, {
+      immersive: immersiveWindows.has(window),
+    }),
+  );
+}
+
 function syncWindowChromeTheme(): void {
   const isDark = isWindowDark();
   const applyToWindow = (window: BrowserWindow, kind: "main" | "issue") => {
     if (window.isDestroyed()) return;
     window.setBackgroundColor(resolveWindowBackgroundColor(kind, isDark));
-    if (process.platform === "win32" && typeof window.setTitleBarOverlay === "function") {
-      window.setTitleBarOverlay(resolveWindowsTitleBarOverlay(kind, isDark));
-    }
+    applyWindowsTitleBarOverlay(window, kind, isDark);
   };
   for (const window of mainWindows.all()) {
     applyToWindow(window, "main");
@@ -1153,14 +1169,27 @@ if (!gotTheLock) {
       }
     });
 
-    // IPC: toggle immersive mode — hides the macOS traffic lights so full-screen
-    // modals (e.g. create-workspace) can place UI in the top-left corner
-    // without fighting the native window controls' hit-test.
+    // IPC: toggle immersive mode for full-screen overlays. macOS hides the
+    // traffic lights so overlays (e.g. create-workspace) can place UI in the
+    // top-left corner without fighting the native controls' hit-test.
+    // Windows cannot hide its caption buttons; overlays pad around them, and
+    // the glyphs switch to light so they stay visible on the dark overlay.
     ipcMain.handle("window:setImmersive", (event, immersive: boolean) => {
-      if (process.platform !== "darwin") return;
-      BrowserWindow.fromWebContents(event.sender)?.setWindowButtonVisibility(
-        !immersive,
-      );
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window || window.isDestroyed()) return;
+      if (process.platform === "darwin") {
+        window.setWindowButtonVisibility(!immersive);
+        return;
+      }
+      if (process.platform === "win32") {
+        if (immersive) immersiveWindows.add(window);
+        else immersiveWindows.delete(window);
+        applyWindowsTitleBarOverlay(
+          window,
+          issueWindows.has(window) ? "issue" : "main",
+          isWindowDark(),
+        );
+      }
     });
 
     ipcMain.handle("window:foreground", (event) =>

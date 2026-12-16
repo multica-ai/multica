@@ -566,6 +566,8 @@
       "agent_disabled_badge": "Off for agent",
       "runtime_disabled_badge": "Off in runtime",
       "runtime_overridden_badge": "Overridden by Multica",
+      "runtime_conflict_badge": "Name conflict",
+      "runtime_always_loaded_hint": "Antigravity loads these servers on every run, and they can't be turned off here. A run fails if a Multica server has the same name as one of them.",
       "workspace_title": "From the workspace library",
       "workspace_action_failed": "Could not update this agent's MCP servers",
       "workspace_removed_toast": "MCP server removed from this agent",

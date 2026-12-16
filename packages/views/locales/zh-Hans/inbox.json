@@ -183,7 +183,8 @@
     "filters_load_failed": "无法加载筛选项",
     "delete_failed": "无法删除通知，请重试。",
     "unsubscribe_archive_failed": "取消订阅失败",
-    "undo_unsubscribe_failed": "撤销失败"
+    "undo_unsubscribe_failed": "撤销失败",
+    "quick_create_recovery_failed": "无法恢复原始附件，请重试。"
   },
   "delete_dialog": {
     "title": "删除通知？",

@@ -206,8 +206,9 @@ that machine.
 you just connected, pick a provider, and give it a name — or let **Build with AI** generate the
 configuration from a description. That name is how it shows up on the board and in comments.
 
-**3. Assign it something.** File an issue and set the agent as assignee. It picks the task up,
-runs it on your machine, comments as it goes, and moves the issue to review when it's done.
+**3. Assign it something.** Create an issue in **Todo** and assign it to the agent to start a run
+on your machine. Assigning an issue in **Backlog** won't start a run. Move it to **Todo** when you're ready.
+The agent comments as it goes and moves the issue to **In Review** when it's done.
 
 Full walkthrough: [Quickstart](https://multica.ai/docs/cloud-quickstart) · [Tutorial](https://multica.ai/docs/tutorial)
 
