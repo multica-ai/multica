@@ -122,7 +122,7 @@ describe("McpOAuthAuthorizePage", () => {
     );
   });
 
-  it("submits multiple workspaces for the global MCP endpoint", async () => {
+  it("submits the selected workspace for the global MCP endpoint", async () => {
     apiMocks.getMcpOAuthClientInfo.mockResolvedValueOnce({
       client_id: "moc_test_client",
       client_name: "Gemini",
@@ -143,7 +143,7 @@ describe("McpOAuthAuthorizePage", () => {
 
     await waitFor(() => {
       expect(apiMocks.authorizeMcpOAuth).toHaveBeenCalledWith(expect.objectContaining({
-        workspace_ids: ["ws-1", "ws-2"],
+        workspace_ids: ["ws-2"],
         all_workspaces: false,
       }));
     });
