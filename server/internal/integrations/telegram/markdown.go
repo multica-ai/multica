@@ -497,8 +497,23 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 	// pairs outside code spans (and outside valid links when allowLink is true).
 	if strings.ContainsAny(s, "*~_") {
 		var underscores []int
+		// inPath is true once the current word has a slash, as in a URL or a
+		// path. Its underscores belong to the address and stay as typed.
+		inPath := false
 		for i := 0; i < len(s); {
+			if s[i] >= utf8.RuneSelf {
+				r, size := utf8.DecodeRuneInString(s[i:])
+				if unicode.IsSpace(r) || isWidePunct(r) {
+					inPath = false
+				}
+				i += size
+				continue
+			}
 			switch s[i] {
+			case ' ', '\t', '\n', '\v', '\f', '\r':
+				inPath = false
+			case '/':
+				inPath = true
 			case '`':
 				_, next, _ := idx.parseCodeSpan(i, len(s))
 				i = next
@@ -554,7 +569,7 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 				}
 				// A longer run stays as text: `__x__` may be a name such as
 				// __init__, and agents write bold with stars.
-				if runEnd-i == 1 {
+				if runEnd-i == 1 && !inPath {
 					if n := len(underscores); n > 0 && underscoreCanClose(s, i) {
 						if idx.underscoreClose == nil {
 							idx.underscoreClose = make(map[int]int)
@@ -893,21 +908,28 @@ func underscoreCanOpen(s string, i int) bool {
 }
 
 // underscoreCanClose reports whether the underscore at i can end italics: the
-// text after it must not continue a name, as in _x_.py or _x_/y.
+// text after it, past any closing marks, must not continue a name or a path,
+// as in _x_.py, _x_/y or (_x_)/y.
 func underscoreCanClose(s string, i int) bool {
 	if endsWithSpace(s[:i]) || s[i-1] == '\\' {
 		return false
 	}
 	rest := s[i+1:]
-	if startsWithSpace(rest) {
+	j := 0
+	for j < len(rest) && strings.IndexByte(")]}\"'*~.,:;!?", rest[j]) >= 0 {
+		j++
+	}
+	if startsWithSpace(rest[j:]) {
 		return true
 	}
-	r, size := utf8.DecodeRuneInString(rest)
-	if strings.ContainsRune(".,:;!?", r) {
-		next, _ := utf8.DecodeRuneInString(rest[size:])
-		return !unicode.IsLetter(next) && !unicode.IsDigit(next)
+	r, _ := utf8.DecodeRuneInString(rest[j:])
+	if isWidePunct(r) {
+		return true
 	}
-	return strings.ContainsRune(")]}\"'*~", r) || isWidePunct(r)
+	if j == 0 {
+		return false
+	}
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '/' && r != '\\'
 }
 
 // isWidePunct reports punctuation outside ASCII, such as the Chinese comma.

@@ -215,8 +215,6 @@ func TestFormatHTMLStrictNestingAndEdgeCases(t *testing.T) {
 	}
 }
 
-// Telegram cannot place an image or a file card inside a text message, so both
-// snippets become a link named after the image or file.
 func TestFormatHTMLUnderscoreItalics(t *testing.T) {
 	cases := []struct {
 		name, in, want string
@@ -242,6 +240,10 @@ func TestFormatHTMLUnderscoreItalics(t *testing.T) {
 		{"code", "`_a_`", "<code>_a_</code>"},
 		{"escaped", `\_a\_`, `\_a\_`},
 		{"spaces inside", "_ a _ and ____", "_ a _ and ____"},
+		{"brackets in a URL", "https://example.com/(_draft_)/a", "https://example.com/(_draft_)/a"},
+		{"brackets in a path", "app/(_auth_)/page.tsx and (_auth_)/page.tsx", "app/(_auth_)/page.tsx and (_auth_)/page.tsx"},
+		{"opener before a URL", "_id 对应 https://example.com/_id_", "_id 对应 https://example.com/_id_"},
+		{"after a path and Chinese punctuation", "见 src/a.ts，_注意_", "见 src/a.ts，<i>注意</i>"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,6 +256,8 @@ func TestFormatHTMLUnderscoreItalics(t *testing.T) {
 	}
 }
 
+// Telegram cannot place an image or a file card inside a text message, so both
+// snippets become a link named after the image or file.
 func TestFormatHTMLImageAndFileSnippets(t *testing.T) {
 	cases := []struct {
 		name string
