@@ -346,6 +346,17 @@ describe("ListView status header collapse", () => {
 
     expect(onCreateIssue).toHaveBeenCalledWith({ status: "todo" });
   });
+
+  it("backs the sticky status group header with an opaque page-canvas wrapper while keeping theme hooks on the header", () => {
+    const { container } = renderListView();
+
+    const header = container.querySelector('[data-slot="issue-group-header"]');
+    expect(header).toHaveAttribute("data-mc", "issue-group-header");
+    expect(header).toHaveAttribute("data-status", "todo");
+    expect(header).toHaveClass("bg-issue-group-header", "rounded-issue-group-header");
+    expect(header).not.toHaveClass("sticky");
+    expect(header?.parentElement).toHaveClass("sticky", "top-0", "z-10", "bg-page-canvas");
+  });
 });
 
 // Custom statuses remain visible in independent sections.

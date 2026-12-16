@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 還需要選擇一種郵件服務，否則驗證碼和邀請只會寫入服務端日誌。
 
 <Callout type="warning">
-`JWT_SECRET` 在生產環境為必填：當 `APP_ENV=production` 時，後端會在金鑰為空或等於已知佔位值時拒絕啟動（用 `openssl rand -hex 32` 生成）。也不要在生產環境設定 `MULTICA_DEV_VERIFICATION_CODE`。
+除白名單開發/測試環境（`development`、`dev`、`local`、`test`）外，`JWT_SECRET` 均為必填：當 `APP_ENV` 為空、`production`、`prod`、`staging` 或其他任何值時，後端會在金鑰為空或等於已知佔位值時拒絕啟動（用 `openssl rand -hex 32` 生成）。也不要在生產環境設定 `MULTICA_DEV_VERIFICATION_CODE`。
 </Callout>
 
 ## API 與資料庫
@@ -35,24 +35,36 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `DATABASE_MAX_CONNS` | `25` | 單個 API 程序的最大資料庫連線數 |
 | `DATABASE_MIN_CONNS` | `5` | 單個 API 程序保留的最小連線數 |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | 每個搜尋計劃運算元的 PostgreSQL `work_mem` 上限（MB）；設為 `1`–`64` 可調低，設為 `0` 則沿用資料庫/會話預設值 |
-| `DATABASE_REPLICA_URL` | 空 | 可選的 PostgreSQL 只讀從庫連線地址；新連線會強制校驗只讀狀態，業務仍需在程式碼中顯式選擇最終一致讀取 |
+| `DATABASE_REPLICA_URL` | 空 | 可選的 PostgreSQL 只讀從庫連線地址；新連線會強制校驗只讀狀態，已啟用最終一致讀取的查詢路徑（任務列表/搜尋/評論/阻塞關係、收件匣讀取、AI 代理/執行紀錄與工作狀態、聊天會話列表及部分背景掃描）會路由到從庫，其餘讀取保持走主庫 |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | 單個 API 程序的最大從庫連線數 |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | 單個 API 程序保留的最小從庫連線數 |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | 容器啟動過程中，migration 與 API 共享的暫時性資料庫故障重試時長；設為 `0` 時每個階段只嘗試一次 |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | 啟動期間單次資料庫連線的兜底超時；pgx 原生 `connect_timeout`、`PGCONNECT_TIMEOUT` 或 service 配置優先 |
 | `PORT` | `8080` | API 監聽埠 |
 | `JWT_SECRET` | 生產環境必填 | 登入 JWT、部分簽名流程使用的金鑰；生產環境對空值或已知佔位值拒絕啟動 |
-| `APP_ENV` | 空 | 生產環境設為 `production` |
+| `APP_ENV` | 空（按生產處理） | 僅 `development`、`dev`、`local`、`test` 允許開發回退（預設 `JWT_SECRET` 與固定驗證碼）；為空或其他任何值（含 `production`、`prod`、`staging`）均按生產處理 |
 | `AUTH_TOKEN_TTL` | `720h`（30 天） | 瀏覽器 JWT 與 cookie 有效期；接受 Go duration 或正整數秒數。會話會滑動續期：剩餘有效期過半後，持續使用的會話會被續期而不是到期。低於 `60s` 的取值會按 `60s` 處理 |
 | `LOG_LEVEL` | 應用預設 | 日誌級別 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 收到終止訊號後，開始優雅退出前等待多久 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 執行時離線後可重新連線且不終止在途執行的寬限時間；低於 `150s` 時按 `150s` 處理 |
-| `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 為每個工作區維護本地搜尋索引；設為 `off` 可切回由服務端搜尋 |
+| `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 為每個工作區維護本地搜尋索引。評論總量超過 16 MiB 的任務只索引任務本身，本地搜尋搜不到這些評論裡的內容。設為 `off` 可切回由服務端搜尋 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在資料統計頁開啟 365 天時間範圍；如果整年統計查詢對資料庫壓力過大可設為 `off` |
 
 在 Kubernetes 中設定 shutdown hold 時，`terminationGracePeriodSeconds` 要大於 hold 與實際退出所需時間之和。
 
 主庫與從庫的連線上限彼此獨立，需要按全部 API 程序的連線數總和預留 PostgreSQL 叢集連線額度。從庫連線預設五分鐘回收一次，以便在提升後重新校驗只讀狀態。從庫連線失敗時，基礎設施會透明回退主庫並短暫開啟被動熔斷器，不會增加後臺資料庫探測。應用不保證從庫資料的最大陳舊時間；請在資料庫層監控複製延遲，一致性敏感的讀取繼續走主庫。
+
+### 金鑰加密與程序加固 [#secret-encryption]
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | 空（從 `JWT_SECRET` 派生） | 可選的專用金鑰，用於計算信箱驗證碼的 HMAC-SHA256 摘要；未設定時透過 HKDF-SHA256 從 `JWT_SECRET` 派生域隔離的 32 位元組金鑰 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（明文儲存） | 開啟 AI 代理 `custom_env`、`custom_args`、`mcp_config`、工作區 MCP 服務配置及單次執行 MCP 覆蓋配置的 AES-256-GCM 靜態加密，並固定用於解包 `data_encryption_key` 表資料金鑰的 AWS KMS 金鑰 ARN。未設定時保持明文儲存並在啟動時記錄告警（若表中已有金鑰或已存在密文則拒絕啟動） |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 輪詢 `data_encryption_key` 表以載入新增金鑰的 Go 時長（最小 `1m`） |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 或 `plaintext`；`plaintext` 仍可讀取密文，用於回滾時的寫入模式 |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | 設為 `true` 可關閉 Linux 啟動程序加固（禁用 core dump 並將程序標記為不可轉儲）；僅限除錯使用 |
+
+新增 KMS 封裝的資料金鑰、輪換、上線與回滾步驟（`./agent_secrets encrypt|reencrypt|decrypt|status`）見倉庫中的 `docs/agent-secret-encryption.md`。
 
 ## 對外地址與瀏覽器訪問
 
@@ -62,9 +74,9 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_APP_URL` | 回退到 `FRONTEND_ORIGIN` | 使用者可訪問的 Web 地址；CLI 登入和帳號繫結連結使用它 |
 | `MULTICA_PUBLIC_URL` | 空 | 公網 API 地址；用於 webhook URL 和執行時連線說明 |
 | `MULTICA_DAEMON_SERVER_URL` | 回退到 `MULTICA_PUBLIC_URL`，再回退到 `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | API 程序寫入 `multica setup self-host` 命令的服務端地址；守護程序訪問 API 的地址與公網 webhook 地址不同時設定 |
-| `CORS_ALLOWED_ORIGINS` | 空 | 額外允許的 HTTP origin，逗號分隔 |
-| `ALLOWED_ORIGINS` | 回退到 CORS / 前端地址 | WebSocket origin 白名單，逗號分隔 |
+| `CORS_ALLOWED_ORIGINS` | 回退到 `FRONTEND_ORIGIN` | 允許的瀏覽器 origin，逗號分隔；同時用於 HTTP CORS 和 WebSocket origin 校驗。設定後會取代 `FRONTEND_ORIGIN`，需要把前端地址一起寫進去 |
 | `COOKIE_DOMAIN` | 空 | 前後端不同 host 且瀏覽器直接訪問 API 域時必須設定；單域部署保持為空 |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | 自託管區域網部署可設為 `true`，在回環地址（`localhost`、`127.0.0.1`、`[::1]`）之外額外允許嚴格解析的 RFC 1918 IPv4 地址（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）作為瀏覽器 CLI 登入回呼主機。Web 應用執行時從 `/api/config` 讀取，修改後重啟後端即可，無需重建前端 |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` 會由無需認證的 `/api/config` 介面返回，客戶端可以讀取。請將它視為公開配置，切勿填入憑據、令牌或其他金鑰。
@@ -96,7 +108,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `SMTP_USERNAME` | 空 | 使用者名稱；匿名 relay 留空 |
 | `SMTP_PASSWORD` | 空 | 密碼 |
 | `SMTP_FROM_EMAIL` | 回退到 `RESEND_FROM_EMAIL` | Envelope From 與郵件 From |
-| `SMTP_TLS` | `starttls` | `implicit`、`smtps` 或 `ssl` 表示隱式 TLS；465 會自動啟用 |
+| `SMTP_TLS` | 連接埠 `465` 為 `implicit`，其餘為 `starttls` | `implicit`、`smtps` 或 `ssl` 在連線時啟用 TLS。明確設定 `starttls` 會覆寫連接埠預設值，僅在中繼支援 STARTTLS 時升級 |
 | `SMTP_TLS_INSECURE` | `false` | 跳過憑證校驗，僅用於可信內網 |
 | `SMTP_EHLO_NAME` | 主機名 | 嚴格 relay 要求的 EHLO/FQDN |
 
@@ -117,7 +129,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `ALLOWED_EMAIL_DOMAINS` | 空 | 允許註冊的信箱網域，逗號分隔 |
 | `DISABLE_WORKSPACE_CREATION` | `false` | 禁止所有使用者新建工作區；沒有 owner/admin 例外 |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | 空 | 允許新建工作區的完整信箱地址，逗號分隔。設定後其他使用者新建會返回 403。`DISABLE_WORKSPACE_CREATION=true` 優先。不授予訪問其他工作區的權限 |
-| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 非 production 環境使用的固定 6 位測試驗證碼 |
+| `ACCESS_ALLOWED_EMAILS` | 空 | 允許登入和呼叫 API 的帳號，逗號分隔：完整信箱（`alice@example.com`）或整個網域（`*@example.com`）。設定後其他帳號的所有請求返回 403，既有帳號和受邀使用者也不例外。條目格式錯誤時後端無法啟動 |
+| `MULTICA_DEV_VERIFICATION_CODE` | 空 | 固定 6 位測試驗證碼；僅當 `APP_ENV` 為 `development`、`dev`、`local` 或 `test` 時生效 |
 
 白名單的準確判斷順序見[登入與註冊](/auth-setup#註冊範圍控制)。
 
@@ -165,19 +178,49 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `REDIS_URL` | 空 | 所有 Redis 功能共用的唯一連線地址，包括共享限流、實時事件、頻道 WebSocket 租約和 token cache |
 | `REDIS_CLUSTER_MODE` | `false` | 設為 `true` 後強制使用 Redis Cluster 客戶端，單配置地址也適用；叢集模式只能使用資料庫 0，且要求 `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 託管 Redis 禁止 `CLIENT SETNAME` 時設為 `true` |
+| `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 沒人開啟的執行，daemon 回報即時 transcript 的間隔；有人開啟的執行和 chat 回覆維持 `150ms`。需要 `REDIS_URL`；設為 `150ms` 則所有執行都維持即時 |
 | `RATE_LIMIT_AUTH` | `5` | 單 IP 每分鐘傳送驗證碼或發起 Google 登入的次數 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 單 IP 每分鐘驗證驗證碼的次數 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 每位邀請人在 10 分鐘滑動視窗內可建立的工作區邀請數；設為 `0` 可關閉此項限流 |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | 同一工作區內所有管理員在 24 小時滑動視窗內可建立的邀請總數；設為 `0` 可關閉此項限流 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 同一規範化收件信箱跨工作區在 24 小時滑動視窗內可收到的邀請數；設為 `0` 可關閉此項限流 |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 每人的個人訪問令牌在每個工作區每小時可發出的 API 請求數，不帶工作區的請求另計一份；`0` 為不限。需要 `REDIS_URL`。見[限流](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | 網頁、桌面端、行動端登入會話的同類額度，和令牌分開計；`0` 為不限 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 每次 AI 代理執行的臨時令牌每小時可發出的 API 請求數；`0` 為不限 |
+| `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 同一客戶端 IP 每小時允許的認證失敗次數，超出後 API 回傳 `429` 而不是 `401`；`0` 為不限 |
+| `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` 以 `429` 拒絕超出 `RATE_LIMIT_API_*` 額度的請求；`observe` 只在指標和 `X-RateLimit-*` header 中回報；`off` 關閉 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 空 | 允許提供 `X-Forwarded-For` 的代理 CIDR，逗號分隔 |
 | `MULTICA_TRUSTED_PROXIES` | 空 | 自動化 webhook 與實時連線使用的可信代理 CIDR |
 
 反向代理後的部署需要填寫真實代理網段。不要直接信任所有來源，否則客戶端可以偽造轉發 IP。
 
-認證限流需要配置 `REDIS_URL`；未配置時，啟動日誌會提示認證限流已關閉。邀請限流在沒有 Redis 時仍使用程序記憶體，配置 Redis 後則在多個副本間共享額度。如果已配置的 Redis 臨時不可用，認證限流仍選擇放行，而邀請建立會返回可重試的 `503`，不會在失去防護時傳送郵件。
+未配置 `REDIS_URL` 時，認證限流會回退到有界的單節點記憶體按 IP 限流器（IPv6 按 `/64` 聚合），邀請限流同樣使用程序記憶體。配置 `REDIS_URL` 後，兩者都在多個副本間共享額度；如果已配置的 Redis 不可用，認證介面與邀請建立都會快速失敗（fail closed）並返回可重試的 `503`，避免在失去防護時放行請求。
 
-## 外部整合
+## 文件即時協同編輯 [#live-doc-co-editing]
+
+[知識庫](/workspace-docs)預設透過 API 自動儲存。部署可選的 `collab` 服務後，多位成員可以即時共同編輯同一份文件。
+
+| 變數 | 服務 | 預設值 | 說明 |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend、collab | 空 | 簽發編輯器票據並供後端與 collab 雙向驗證的共享密鑰（`openssl rand -hex 32`）。在 `docker-compose.selfhost.yml` 中，設定它也會讓後端指向 `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | 空 | 加入 `collab`（`COMPOSE_PROFILES=collab`）以啟動 collab 服務 |
+| `COLLAB_INTERNAL_URL` | backend | 空（Compose 在設定 `COLLAB_SECRET` 時推導為 `http://collab:8095`） | 後端連線到 collab 的位址；此項或 `COLLAB_SECRET` 任一為空時關閉即時協同編輯 |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | 後端提供給 collab 讀取和儲存文件的回呼監聽位址。不要對外開放連接埠或經反向代理轉發；公開監聽連接埠對這些路徑回傳 `403` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 單一用戶端 IP 透過 `/collab` 可同時保持的即時編輯 WebSocket 上限；經代理時遵循 `RATE_LIMIT_TRUSTED_PROXIES` |
+| `MULTICA_API_URL` | collab | 必填（Compose 設為 `http://backend:8096`） | collab 連線至後端回呼監聽器的位址 |
+| `COLLAB_PORT` | collab | `8095` | collab 服務監聽連接埠 |
+| `MULTICA_CDN_DOMAIN` | collab | 空 | 須與後端回報的 CDN 網域一致（使用 S3 時為 `CLOUDFRONT_DOMAIN`，使用本機上傳時為 `LOCAL_UPLOAD_BASE_URL` 的主機名稱，未設定則留空） |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | 單一人員或 AI 代理跨文件可同時保持的即時連線上限；超出後新加入會回退為透過 API 儲存 |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | 單一工作區可同時常駐在記憶體中的文件上限；超出後新加入會回退為透過 API 儲存 |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | 超過此 Node 堆積上限比例後不再載入新文件；建議透過 `NODE_OPTIONS=--max-old-space-size=<MB>` 將堆積上限設於容器記憶體上限之下 |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608`（8 MiB） | 允許接收的最大 WebSocket 訊息（包含驗證前訊息） |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | 文件變更後靜默多少毫秒寫回後端 |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | 持續編輯時文件最長未寫回間隔（毫秒） |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | collab 映像檔儲存庫；標籤跟隨 `MULTICA_IMAGE_TAG` |
+
+collab 只能執行單一執行個體：每份開啟的文件狀態都存放在該程序的記憶體中。不要將 collab 服務或 `COLLAB_CALLBACK_ADDR` 暴露於公開網路，並在反向代理中與 `/ws` 並列轉發 `/collab`。Compose 與 Helm 完整設定見 [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional)。
+
+## 外部整合 [#external-integrations]
 
 | 整合 | 變數 | 說明 |
 |---|---|---|
@@ -188,13 +231,19 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | GitHub | `GITHUB_APP_ID` | 新連線必需，用於驗證安裝管理權限；也用於 PR 卡片和倉庫瀏覽 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新連線必需，用於驗證安裝管理權限；也用於 PR 卡片和倉庫瀏覽 |
 | 飛書 | `MULTICA_LARK_SECRET_KEY` | base64 編碼的 32 位元組憑據加密金鑰 |
+| 飛書 | `MULTICA_LARK_WS_PROXY_URL` | 選填，僅用於 Bot WebSocket 握手的固定 HTTP CONNECT 代理位址。未設定時握手使用標準的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 變數；其他飛書 HTTP 請求始終使用這些標準變數 |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | base64 編碼的 32 位元組 token 加密金鑰 |
+| 釘釘 | `MULTICA_DINGTALK_SECRET_KEY` | base64 編碼的 32 位元組憑據加密金鑰 |
+| 企業微信 | `MULTICA_WECOM_SECRET_KEY` | base64 編碼的 32 位元組智慧機器人金鑰加密金鑰 |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | base64 編碼的 32 位元組 Bot token 加密金鑰 |
 | 微信 | `MULTICA_WEIXIN_SECRET_KEY` | base64 編碼的 32 位元組金鑰，用於加密 iLink 憑據、登入狀態與回覆上下文；未設定時不開放微信連線 |
-| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail` |
+| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail`（開啟 **限制查看工具詳情** 的 AI 代理仍不顯示工具引數） |
 | 自託管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 整合開關，compose 預設開啟 |
 | 自託管 Git | `MULTICA_VCS_SECRET_KEY` | base64 編碼的 32 位元組加密金鑰（`openssl rand -base64 32`）；未配置時該功能整體不可用 |
+| 金鑰輪換 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可選的舊版 base64 編碼 32 位元組金鑰，用於不停機輪換 `MULTICA_<NAME>_SECRET_KEY`（支援 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）。服務端使用新金鑰加密，並同時解密新舊兩把金鑰的密文 |
 | 主題商店 | `MULTICA_THEME_REGISTRY_URL` | 改用其他倉庫的 `index.json`，例如官方倉庫的 fork；見 [主題與外觀](/themes#自託管) |
+
+如需在不中斷已有連線的情況下輪換整合金鑰，先將新金鑰寫入 `MULTICA_<NAME>_SECRET_KEY`、舊金鑰寫入 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` 並部署，隨後執行 `server/cmd/rekey_secrets` 重新加密存量資料（步驟見 `server/cmd/rekey_secrets/README.md`），待校驗命令以退出碼 0 完成後再移除 `*_PREVIOUS`。
 
 不配置 `GITHUB_APP_ID` 和私鑰時，PR 仍會正常關聯、映象，並在合併後改狀態，但卡片上不顯示 CI 與可合併狀態，"從 GitHub 選擇"倉庫入口也會禁用。
 
@@ -215,6 +264,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 `MULTICA_LLM_MAX_RETRIES` 是重試策略的唯一配置源。不設定時使用預設的 2 次；設為 `0` 表示每次呼叫只發一個請求；設為 1–5 表示最多重試這麼多次。它是上限而不是配額：只有可重試的失敗才會消耗它，請求成功或呼叫方自身的超時都會讓呼叫提前結束。其它取值（負數、非數字、大於 5）會讓服務啟動失敗，不會被靜默糾正。上限是一個延遲預算：退避從 0.5s 開始翻倍，上限 8s，更大的預算會超出呼叫方自身的超時，把可重試的失敗變成超時失敗。重試覆蓋連線失敗以及 HTTP 408、409、429 和 5xx；其餘 4xx 直接返回。服務啟動時會以 `llm retry policy` 列印生效策略，其中不包含任何憑據。
 
 `MULTICA_LLM_DISABLE_THINKING` 面向"模型會先跑一段推理（thinking）並吃掉輔助呼叫延遲預算"的閘道器。設為 `true`（或 `1`）時，服務端會在每個請求體中附帶 `chat_template_kwargs: {"enable_thinking": false}`；支援透傳該欄位的閘道器（vLLM/sglang 類部署、部分 GLM/Qwen 系的 LiteLLM 路由）會因此跳過思考階段。標準 OpenAI 端點會拒絕未知的請求體欄位，所以僅在上游接受時啟用。GPT-5.6 系模型和 GPT-6 Luna 在後續提問建議請求中已由服務端附帶 `reasoning_effort: none`。會話自動命名不傳送推理欄位；只有當所配置的上游接受 `chat_template_kwargs` 時，此項才會影響它。可接受的取值為 `true`/`false` 和 `1`/`0`（不區分大小寫）；其它取值會讓服務啟動失敗。啟動日誌會在重試策略旁列印生效狀態。
+
+DeepSeek 官方 API 無需額外設定。DeepSeek 模型預設開啟思考模式，所以當 `MULTICA_LLM_BASE_URL` 指向 `api.deepseek.com`（例如 `https://api.deepseek.com`）時，服務端會自動在每個請求體中附帶 `thinking: {"type": "disabled"}`。其它上游（包括 OpenAI）都不會收到這個欄位。架在 DeepSeek 前面的閘道器或中轉服務不會被識別，請求格式保持不變。
 
 有兩個功能會使用這一層，它們都會把聊天內容傳送到你配置的 endpoint：
 
@@ -238,16 +289,17 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | 執行時顯示名 |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | 沒有喚醒事件時的執行輪詢間隔 |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 健康 WebSocket 下 claim 安全輪詢的上限，與 `MULTICA_DAEMON_POLL_INTERVAL` 獨立配置；向下抖動後預設實際為 `2m30s`–`2m45s`，舊 Server 或結果不確定的 claim 仍使用普通輪詢間隔 |
-| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 心跳間隔 |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 基本心跳間隔。改用 HTTP 批次傳送時，伺服器可以延長此間隔，但不能縮短 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 單個守護程序的併發執行上限 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 單次執行的絕對時限；`0` 表示不設定 |
-| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 沒有輸出且沒有工具執行時的靜默上限；`0` 表示整套 watchdog 關閉 |
+| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 沒有輸出且沒有工具執行時的靜默上限；`0` 表示整套 watchdog 關閉；Codex `clock.sleep`（最長 `12h`）期間的靜默不計入，等 sleep 結束或過了它宣告的結束時間才開始計時；Claude Code 執行中自己啟動的背景任務（`run_in_background`、背景 agent、Monitor）仍在執行或其結果尚未處理時，執行會保持進行中且沒有輸出，這段等待計入靜默 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | 同 `MULTICA_AGENT_IDLE_WATCHDOG` | 單個工具呼叫持續靜默的上限；只有希望工具比模型有更多餘量時才單獨設定，`0` 表示工具執行期間永不強制停止。Cursor 的後臺 shell 在它啟動的程序退出前一直算作執行中；到達這個上限時，守護程序會停止這些程序，並給 Cursor 一段新的 watchdog 預算來產出終態結果。若程序歸屬或清理無法驗證，則回到普通的執行取消策略 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 專用靜默閾值 |
-| `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle 與 tool 預算中較大的值；守護程序的 watchdog 關閉時為 `10m` | Codex 語義靜默閾值。Codex 的計時器無法判斷是否正在執行工具。`MULTICA_AGENT_IDLE_WATCHDOG` 為 `0` 且未設定此變數時，Codex 使用自己的預設值 `10m`。 |
+| `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle 與 tool 預算中較大的值；守護程序的 watchdog 關閉時為 `10m` | Codex 語義靜默閾值。Codex 的計時器無法判斷是否正在執行工具。`MULTICA_AGENT_IDLE_WATCHDOG` 為 `0` 且未設定此變數時，Codex 使用自己的預設值 `10m`。Codex `clock.sleep`（最長 `12h`）期間會等到宣告的結束時間再加最多 `1m`，且從 sleep 開始起至少等滿此閾值。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 顯式覆蓋 Codex 首輪無進展上限；`0` 保持預設值。實際首輪等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和總執行超時限制——需將 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 設為嚴格大於此值（並留出餘量），否則等待會被截斷至該值，且會跳過模型目錄啟動重試。設為相等還不夠：語義計時器先啟動，兩者相等時仍可能丟失該重試 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 啟動握手上限；顯式設定後會統一覆蓋兩類預算 |
 | `MULTICA_CODEX_MEMORY` | 關閉 | 設為 `1`、`true`、`yes` 或 `on` 時，在守護程序管理的 Codex 執行中保留 Codex 原生記憶；預設按執行關閉，見 [Codex 原生記憶與子 AI 代理](/daemon-runtimes#codex-memory) |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 關閉 | 在常駐程式環境設為 `1` 即可[繼承使用者層級 Hooks](/daemon-runtimes#codex-hooks)。 |
 | `MULTICA_CODEX_MULTI_AGENT` | 關閉 | 取值同上，保留 Codex 原生子 AI 代理。父執行緒結束時執行即判為結束，子 AI 代理未交回的結果會丟失 |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 任務取消後等待 Codex app-server 確認 `turn/interrupt` 併發出 `turn/completed` 的寬限期，以便在強制清理程序前保留最終 token 用量。主機異常緩慢時，可根據 daemon 日誌記錄的中斷延遲調整 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`；自託管 `false` | 是否自動檢查並更新 CLI |
@@ -255,8 +307,9 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 是否在 `multica` 二進位制被帶外替換（`brew upgrade`、重新下載、本地構建）後重啟到新二進位制。與 `MULTICA_DAEMON_AUTO_UPDATE` 相互獨立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 執行工作目錄的根目錄 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | 僅適用於 Linux/macOS。每次執行的私有臨時目錄的父目錄；必須是現有、可寫的絕對路徑，無效值會使執行啟動失敗，不會回退到 `/tmp`。請選擇較短的路徑——子工具可能會在其中繫結 AF_UNIX socket；Linux 的 `sun_path` 上限為 108 位元組，macOS 為 104 位元組 |
+| `MULTICA_CA_BUNDLE` | 空 | CLI 和守護程序連線 API 時額外信任的憑證授權單位（CA）PEM 檔案，在系統憑證庫之外追加；適用於會攔截 TLS 的代理環境。Windows 和 macOS 上還會信任 `SSL_CERT_FILE` 指向的 CA 檔案。守護程序會把這個變數傳進執行。見[疑難排解](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
-守護程序注入 AI 代理 task 的內部上下文見 [Task 執行時環境](/daemon-runtimes#task-執行時環境)。`MULTICA_REPO_CHECKOUT_MODE` 也屬於這類變數：守護程序只在 Linux 和 Windows 的 Codex 執行中把它設為 `isolated`，不需要也無法手動配置。守護程序自身環境裡的 `MULTICA_*` 變數不會傳進執行。
+守護程序注入 AI 代理 task 的內部上下文見 [Task 執行時環境](/daemon-runtimes#task-執行時環境)。`MULTICA_REPO_CHECKOUT_MODE` 也屬於這類變數：守護程序只在 Linux 和 Windows 的 Codex 執行中把它設為 `isolated`，不需要也無法手動配置。守護程序自身環境裡的 `MULTICA_*` 變數不會傳進執行，`MULTICA_CA_BUNDLE` 除外。
 
 優先順序為命令列 flag → 環境變數 → `~/.multica/config.json` → 內建預設。watchdog 的行為見[守護程序與執行時](/daemon-runtimes)。
 
@@ -268,14 +321,20 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | 設為 `false` 或 `0` 關閉整個清理迴圈 |
 | `MULTICA_GC_INTERVAL` | `2h` | 兩輪清理之間的間隔；守護程序啟動約 30 秒後先清理一次 |
-| `MULTICA_GC_TTL` | `24h` | 任務進入 `done` 或 `closed` 分類、或聊天會話歸檔後，再過多久刪除對應執行目錄 |
+| `MULTICA_GC_TTL` | `24h` | `done` 或 `closed` 分類的任務及已歸檔的聊天從最後更新起算。文件討論和未關閉任務的已合併分支從上次執行結束起算 |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | 執行完成後多久刪除受管任務目錄；本地目錄執行只刪除 `codex-home`，保留 daemon 日誌、輸出和外部會話儲存，仍有本地會話記錄的 home 不刪除。`0` 表示關閉此到期清理 |
+| `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | 未關閉任務中乾淨且無改動的唯讀 `workdir/<repo>` 檢出完成後多久回收（僅清程式碼目錄，保留 `logs/` 與 `output/`）；`0` 表示關閉 |
+| `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | 活躍聊天會話中乾淨且已推送的 `workdir/<repo>` 檢出閒置多久後回收（保留聊天中繼資料與歷史）；`0` 表示保留 |
 | `MULTICA_GC_ORPHAN_TTL` | `72h` | 找不到歸屬的目錄多久沒有改動後刪除 |
-| `MULTICA_GC_ARTIFACT_TTL` | `12h` | 從執行結束到守護程序清理可重新生成內容的時間。下一行的目錄名稱規則適用於未關閉的任務，以及使用受管理工作目錄的未歸檔聊天。守護程序管理的 Codex 快取也適用相同時長。設為 `0` 可保留這些快取 |
-| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo` | 按目錄名匹配的可再生成內容，逗號分隔。設定後**替換**預設列表，要保留預設項就一併寫上；含 `/` 或 `\` 的項會被忽略 |
+| `MULTICA_GC_ARTIFACT_TTL` | `12h` | 從執行結束到守護程序清理可重新生成內容的時間。下一行的目錄名稱規則僅作用於未關閉任務與使用受管工作目錄之未歸檔聊天的 `workdir/` 下。守護程序管理的 Codex 快取也適用相同時長。設為 `0` 可保留這些快取 |
+| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | 按目錄名匹配 `workdir/` 下可再生成內容，逗號分隔。保留被 Git 追蹤的檔案、巢狀倉庫與符號連結；`dist`、`build`、`out`、`target`、`venv`、`coverage` 等通用名稱還須在 Git 檢出內經 `.gitignore` 確認。設定後**替換**預設列表；含 `/` 或 `\` 的項會被忽略 |
+| `MULTICA_GC_MAX_BYTES` | `50GiB` | 工作區根目錄的軟磁碟配額上限（支援位元組數或 `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超限時按安全優先級 LRU 驅逐（終態目錄 → 建置產物 → 乾淨無改動/已合入檢出 → 乾淨已推送檢出）；`0` 表示關閉 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 不再被引用、也沒有 worktree 的裸倉庫快取，多久沒有檢出後刪除；`0` 表示不刪 |
-| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 刪掉過期的 AI 代理分支後，是否對倉庫快取執行 `git reflog expire` 和 `git gc`；設為 `false` 只關掉這一步 |
+| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 刪掉過期的 AI 代理分支後，是否對閒置倉庫快取執行 `git reflog expire` 和 `git gc`；設為 `false` 只關掉這一步 |
+| `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸倉庫維護執行 `git reflog expire` 和 `git gc --prune` 時使用的過期視窗 |
+| `MULTICA_REPO_PARTIAL_CLONE` | `true` | 新建裸倉庫快取是否預設使用 `--filter=blob:none` 部分克隆（遠端不支援時自動回退完整克隆） |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | Codex 會話記錄多久未使用後刪除；`0` 表示不刪 |
+| `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 對應 Multica 任務目錄已刪除的 Claude Code 孤立專案記錄（`~/.claude/projects/` 或 `$CLAUDE_CONFIG_DIR/projects/`）多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Hermes 會話記錄多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Hermes 記憶多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只針對舊版守護程序留下、沒有執行鎖的臨時目錄：多久沒有改動後刪除。`0` 表示不刪。帶執行鎖的臨時目錄在執行結束後就會刪除，不受它影響 |
@@ -338,7 +397,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 </Accordion>
 </Accordions>
 
-QwenPaw 和 MiniMax Code 沒有模型變數，因為 Multica 不會向它們傳模型，詳見 [AI 程式設計工具對比](/providers#模型來源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE` 和 `MULTICA_DSH_PLUGIN_PATH`，見下一節。
+QwenPaw 沒有模型變數，因為 Multica 不會向它傳模型，詳見 [AI 程式設計工具對比](/providers#模型來源)。DeepSeek Harness 另有 `MULTICA_DSH_PROFILE_BUNDLE` 和 `MULTICA_DSH_PLUGIN_PATH`，見下一節。
 
 全機預設引數 `MULTICA_<字首>_ARGS` 目前支援 Claude Code、Codex、CodeBuddy、Qwen Code、Amp、Factory Droid 和 QwenPaw 七款工具，對應變數是 `MULTICA_CLAUDE_ARGS`、`MULTICA_CODEX_ARGS`、`MULTICA_CODEBUDDY_ARGS`、`MULTICA_QWEN_ARGS`、`MULTICA_AMP_ARGS`、`MULTICA_DROID_ARGS` 和 `MULTICA_QWENPAW_ARGS`。例如：
 
@@ -388,13 +447,15 @@ multica config show
 | `heartbeat_interval` | `15s` | 心跳間隔 |
 | `log_level` | `debug` | 守護程序日誌層級：`debug`、`info`、`warn` 或 `error`。`LOG_LEVEL` 優先 |
 | `agent_timeout` | 不限制 | 單次執行的絕對時限 |
-| `agent_idle_watchdog` | `2h` | 沒有工具執行時的靜默上限；`0s` 關閉守護程序的整套 watchdog，`agent_tool_watchdog` 也隨之失效 |
+| `agent_idle_watchdog` | `2h` | 沒有工具執行時的靜默上限；`0s` 關閉守護程序的整套 watchdog，`agent_tool_watchdog` 也隨之失效；Codex `clock.sleep`（最長 `12h`）期間的靜默不計入，等 sleep 結束或過了它宣告的結束時間才開始計時 |
 | `agent_tool_watchdog` | 同 `agent_idle_watchdog` | 工具執行期間的靜默上限；`0s` 表示守護程序的 watchdog 不會因工具靜默而停止執行，此時執行只受 `agent_timeout` 限制，而它預設不限制 |
-| `codex_semantic_inactivity_timeout` | 派生 | Codex 語義靜默閾值。未設定時取 idle 與 tool watchdog 預算中較大的那個；tool 預算為 `0` 時回落到 idle 預算；只有整套 watchdog 關閉時才保留 Codex 自己的 `10m` |
+| `codex_semantic_inactivity_timeout` | 派生 | Codex 語義靜默閾值。未設定時取 idle 與 tool watchdog 預算中較大的那個；tool 預算為 `0` 時回落到 idle 預算；只有整套 watchdog 關閉時才保留 Codex 自己的 `10m`；Codex `clock.sleep`（最長 `12h`）期間會等到宣告的結束時間再加最多 `1m`，且從 sleep 開始起至少等滿此閾值 |
 | `codex_handshake_timeout` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 啟動握手上限；顯式設定後會統一覆蓋兩類預算 |
+| `codex_inherit_user_hooks` | `false` | [繼承使用者層級 Hooks](/daemon-runtimes#codex-hooks) |
 | `disable_auto_update` | 跟隨環境 | `true` 關閉自動更新；`false` 清除本地覆蓋，回到環境變數或預設 |
 | `auto_update_check_interval` | `6h` | 檢查更新的間隔 |
 | `disable_auto_reload` | 跟隨環境 | `true` 讓守護程序不再跟隨磁碟上被替換的二進位制；`false` 清除本地覆蓋。與 `disable_auto_update` 分開解析 |
+| `disable_tls_mlkem` | `false` | `true` 讓 TLS 握手不再攜帶後量子金鑰交換，用於會丟棄較大握手封包的網路；參見[疑難排解](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout)。設定了 `tlsmlkem` 的 `GODEBUG` 優先於它 |
 | `daemon_log_max_size_mb` | `20` | `daemon.log` 達到多少 MB 時輪轉，見[守護程序日誌](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | 最多保留幾個輪轉檔案 |
 | `daemon_log_max_age_days` | `30` | 輪轉檔案保留的天數 |

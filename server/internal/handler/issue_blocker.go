@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -102,7 +103,7 @@ func (h *Handler) newIssueBlockerFiller(ctx context.Context, ws pgtype.UUID, ids
 		for _, id := range ids {
 			cache[uuidToString(id)] = &projection{refs: []IssueBlockerResponse{}}
 		}
-		rows, err := h.Queries.ListIssueBlockers(ctx, db.ListIssueBlockersParams{WorkspaceID: ws, IssueIds: ids})
+		rows, err := h.listIssueBlockers(ctx, db.ListIssueBlockersParams{WorkspaceID: ws, IssueIds: ids})
 		if err != nil {
 			return
 		}
@@ -140,6 +141,10 @@ func (h *Handler) issueDependents(ctx context.Context, issue db.Issue, prefix st
 	if err != nil {
 		return nil, err
 	}
+	return issueDependentRefs(rows, prefix, hidden), nil
+}
+
+func issueDependentRefs(rows []db.ListIssueDependentsRow, prefix string, hidden projectaccess.Hidden) []IssueBlockerResponse {
 	refs := make([]IssueBlockerResponse, 0, len(rows))
 	for _, row := range rows {
 		if !hidden.CanSeeProject(row.ProjectID) {
@@ -147,16 +152,48 @@ func (h *Handler) issueDependents(ctx context.Context, issue db.Issue, prefix st
 		}
 		refs = append(refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed.Bool})
 	}
-	return refs, nil
+	return refs
+}
+
+// listIssueBlockers reads primary unless the request is a list read marked by
+// withListBlockerViewer. One issue's blockers that the request already read
+// (requestReads) are not read again.
+func (h *Handler) listIssueBlockers(ctx context.Context, params db.ListIssueBlockersParams) ([]db.ListIssueBlockersRow, error) {
+	if len(params.IssueIds) == 1 {
+		if read, ok := requestReadsFrom(ctx).blockers().get(issueKey{params.WorkspaceID, params.IssueIds[0]}); ok {
+			return read.rows, read.err
+		}
+	}
+	if replica, _ := ctx.Value(replicaBlockersKey{}).(bool); !replica {
+		return h.Queries.ListIssueBlockers(ctx, params)
+	}
+	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessIssueBlockers, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListIssueBlockersRow, error) {
+			return q.ListIssueBlockers(ctx, params)
+		})
 }
 
 type blockerViewerKey struct{}
+
+type replicaBlockersKey struct{}
 
 func (h *Handler) withBlockerViewer(r *http.Request) *http.Request {
 	if _, ok := r.Context().Value(blockerViewerKey{}).(*http.Request); ok {
 		return r
 	}
 	return r.WithContext(context.WithValue(r.Context(), blockerViewerKey{}, r))
+}
+
+// withListBlockerViewer is withBlockerViewer for list and search reads, whose
+// blocked_by may come from the read replica. A list refetched at once on a
+// blocker change's event can then keep the old value until the next issue
+// event. Every other response reads blockers on primary: the issue detail is
+// refetched right after a blocker edit to show the saved edge, write responses
+// and broadcasts report the edit itself, and the search index change feed is
+// kept by clients until the issue changes again.
+func (h *Handler) withListBlockerViewer(r *http.Request) *http.Request {
+	r = h.withBlockerViewer(r)
+	return r.WithContext(context.WithValue(r.Context(), replicaBlockersKey{}, true))
 }
 
 // A workspace broadcast cannot carry an authorized writer's cross-project
@@ -207,7 +244,9 @@ func (h *Handler) validateBlockerVisibility(w http.ResponseWriter, r *http.Reque
 // and the transaction writes these parsed IDs: the IDs that pass the checks
 // are the IDs written.
 type issueBlockerEdit struct {
-	add, remove []pgtype.UUID
+	add, remove    []pgtype.UUID
+	appliedAdded   []string
+	appliedRemoved []string
 }
 
 func (e issueBlockerEdit) changes() bool {

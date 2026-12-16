@@ -14,6 +14,9 @@ import (
 
 func TestWaitForDaemonStartup(t *testing.T) {
 	const pid = 12345
+	interval := daemonStartupPollInterval
+	daemonStartupPollInterval = 20 * time.Millisecond
+	t.Cleanup(func() { daemonStartupPollInterval = interval })
 	cases := []struct {
 		name      string
 		profile   string
@@ -81,9 +84,10 @@ func TestWaitForDaemonStartup(t *testing.T) {
 				logPath:    filepath.Join(daemonDirForProfile(tc.profile), "daemon.log"),
 				errLogPath: filepath.Join(daemonDirForProfile(tc.profile), "daemon.err.log"),
 			}
+			// Both windows leave room for several probes on a loaded runner.
 			timeout := 100 * time.Millisecond
 			if len(tc.responses) > 1 {
-				timeout = 750 * time.Millisecond
+				timeout = 500 * time.Millisecond
 			}
 			stderr := captureStderr(t)
 			defer stderr.restore()

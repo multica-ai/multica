@@ -4,12 +4,14 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Attachment, InboxItem, Issue, IssueStatusEntry, Label, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
+import { onIssueCreated, onIssueUpdated } from "@multica/core/issues/ws-updaters";
 import { issueStatusKeys } from "@multica/core/issue-statuses";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { ApiError } from "@multica/core/api/client";
 import { toast } from "sonner";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
-import { useCommentCollapseStore } from "@multica/core/issues/stores";
+import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
+import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
 import {
   DEFAULT_SUB_ISSUE_ROW_PROPERTIES,
   useSubIssueDisplayStore,
@@ -371,6 +373,8 @@ const mockApiObj = vi.hoisted(() => ({
   listProjects: vi.fn().mockResolvedValue({ projects: [] }),
   listIssueSystemWakeups: vi.fn().mockResolvedValue([]),
   listPins: vi.fn().mockResolvedValue([]),
+  resolveComment: vi.fn().mockResolvedValue({}),
+  unresolveComment: vi.fn().mockResolvedValue({}),
   createIssueCollabTicket: vi.fn().mockResolvedValue({ enabled: false }),
 }));
 
@@ -410,6 +414,10 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/issue-sidebar-sections-store")
   >("@multica/core/issues/stores/issue-sidebar-sections-store")),
+  // Real store, in-memory: single-comment body folding state.
+  ...(await vi.importActual<
+    typeof import("@multica/core/issues/stores/comment-body-fold-store")
+  >("@multica/core/issues/stores/comment-body-fold-store")),
   useRecentIssuesStore: Object.assign(
     (selector?: any) => {
       const state = { byWorkspace: {}, recordVisit: mockRecordVisit, pruneWorkspaces: vi.fn() };
@@ -481,15 +489,25 @@ vi.mock("@multica/core/issues/stores", async () => ({
       }),
     },
   ),
-  useCommentComposerStore: Object.assign(
-    (selector?: any) => {
-      const state = { sticky: true, runningAgentReply: "steer", toggleSticky: () => {} };
-      return selector ? selector(state) : state;
-    },
-    {
-      getState: () => ({ sticky: true, runningAgentReply: "steer", toggleSticky: () => {} }),
-    },
-  ),
+  useCommentComposerStore: (() => {
+    const state = {
+      sticky: true,
+      runningAgentReply: "steer",
+      imageLayout: "thumbnails",
+      autoFoldLongComments: false,
+      toggleSticky: () => {},
+      setRunningAgentReply: () => {},
+      setImageLayout: () => {},
+      setAutoFoldLongComments: (value: boolean) => { state.autoFoldLongComments = value; },
+    };
+    return Object.assign(
+      (selector?: any) => (selector ? selector(state) : state),
+      {
+        getState: () => state,
+        setState: (partial: Partial<typeof state>) => { Object.assign(state, partial); },
+      },
+    );
+  })(),
 }));
 
 // Mock react-virtuoso: jsdom has no real layout, so the real Virtuoso would
@@ -631,6 +649,8 @@ beforeEach(() => {
   // useState); reset so one test's expansions can't leak into the next.
   useResolvedExpandStore.setState({ expandedByIssue: {} });
   useCommentCollapseStore.setState({ collapsedByIssue: {} });
+  useCommentBodyFoldStore.getState().reset();
+  useCommentComposerStore.setState({ autoFoldLongComments: false });
 });
 
 // Mock modals
@@ -758,13 +778,14 @@ function createTestQueryClient() {
 
 function renderIssueDetail(issueId = "issue-1") {
   const queryClient = createTestQueryClient();
-  return render(
+  const result = render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={queryClient}>
         <IssueDetail issueId={issueId} />
       </QueryClientProvider>
     </I18nProvider>,
   );
+  return { ...result, queryClient };
 }
 
 /**
@@ -986,9 +1007,16 @@ describe("IssueDetail (shared)", () => {
       ...root, id: "image-reply", parent_id: root.id, content: "Deep image explanation", attachments: [image],
     }]);
     mockApiObj.listTasksByIssue.mockResolvedValue([]);
+    // A role query over the whole issue page recomputes jsdom styles and
+    // accessible names for every button after each render (~100ms a query
+    // locally), so find the rail button by its label and scope the dialog's.
+    const showInComments = async () => {
+      fireEvent.click(await screen.findByLabelText("View 1 deliverable"));
+      const overview = await screen.findByRole("dialog", { name: /deliverables$/ });
+      fireEvent.click(within(overview).getByRole("button", { name: "Show in comments" }));
+    };
     renderIssueDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "View 1 deliverable" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show in comments" }));
+    await showInComments();
     await waitFor(() => expect(hasHighlightedCommentBackground(
       document.getElementById("comment-image-reply"),
     )).toBe(true));
@@ -997,10 +1025,11 @@ describe("IssueDetail (shared)", () => {
     expect(document.querySelectorAll('[id^="comment-history-"]').length).toBeLessThanOrEqual(8);
     expect(mockApiObj.listComments).not.toHaveBeenCalled();
     const jumps = scrollIntoViewIndexSpy.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "View 1 deliverable" }));
-    fireEvent.click(screen.getByRole("button", { name: "Show in comments" }));
+    await showInComments();
     await waitFor(() => expect(scrollIntoViewIndexSpy.mock.calls.length).toBeGreaterThan(jumps));
-  });
+    // Mounting the full page over a 121-entry timeline ran up to 4s on loaded
+    // CI shards, against the default 5s budget; nothing here times that work.
+  }, 15_000);
 
   it("finds text in comments the timeline has not mounted, without mounting the history (MUL-9538)", async () => {
     mockVirtualWindow.enabled = true;
@@ -1591,21 +1620,34 @@ describe("IssueDetail (shared)", () => {
       created_at: "2026-01-15T00:00:00Z",
       details: null,
     };
-    function renderWithArchive(onArchive: () => void = () => {}, { item = inboxItem as InboxItem | null } = {}) {
+    function renderWithArchive(
+      onArchive: () => void = () => {},
+      {
+        item = inboxItem as InboxItem | null,
+        defaultSidebarOpen = false,
+        menuItems,
+      }: {
+        item?: InboxItem | null;
+        defaultSidebarOpen?: boolean;
+        menuItems?: () => React.ReactNode;
+      } = {},
+    ) {
       const queryClient = createTestQueryClient();
       return render(
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
           <QueryClientProvider client={queryClient}>
             <IssueDetail
               issueId="issue-1"
+              defaultSidebarOpen={defaultSidebarOpen}
               inbox={{
                 item: item ?? undefined,
-                bar: (issueActions) =>
+                bar: () =>
                   item ? (
-                    <InboxOpenBar issueActions={issueActions}>
+                    <InboxOpenBar>
                       <InboxArchiveButton onClick={onArchive} />
                     </InboxOpenBar>
                   ) : null,
+                menuItems,
               }}
             />
           </QueryClientProvider>
@@ -1645,33 +1687,55 @@ describe("IssueDetail (shared)", () => {
       expect(within(headerActions).getByText(enIssues.status.in_progress)).toBeInTheDocument();
     });
 
-    it("floats the notification's actions above the composer, after the issue's own", async () => {
+    it("places the notification's actions inline in the header after the issue's own, never above the composer", async () => {
       const { container } = renderWithArchive();
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
-      expect(archive.closest("header")).toBeNull();
+      const header = container.querySelector("header")!;
+      expect(archive.closest("header")).toBe(header);
       const bar = archive.closest<HTMLElement>("[data-inbox-bar]")!;
-      expect(bar.closest("[data-composer-dock]")).not.toBeNull();
+      expect(bar.closest("[data-composer-dock]")).toBeNull();
       expect(within(bar).queryByText(enInbox.labels.commented)).toBeNull();
-      expect(within(bar).getByText(enIssues.status.in_progress)).toBeInTheDocument();
-      expect(container.querySelector("header")).not.toHaveTextContent(enInbox.context_menu.archive);
+
+      const headerActions = container.querySelector<HTMLElement>('[data-testid="issue-header-actions"]')!;
+      expect(headerActions.closest("header")).toBe(header);
+      expect(within(headerActions).getByText(enIssues.status.in_progress)).toBeInTheDocument();
+      expect(headerActions.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Mark as done" })).not.toBeInTheDocument();
     });
 
-    it("gives the group its own room above a composer that rides the timeline, clear of the last comment", async () => {
+    it("omits duplicate issue chips from the header while the properties sidebar is open, keeping Inbox actions", async () => {
+      const { container } = renderWithArchive(() => {}, { defaultSidebarOpen: true });
+
+      const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
+      expect(archive.closest("header")).not.toBeNull();
+      expect(container.querySelector('[data-testid="issue-header-actions"]')).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: enIssues.detail.sidebar_tooltip }));
+      await waitFor(() => expect(container.querySelector('[data-testid="issue-header-actions"]')).not.toBeNull());
+    });
+
+    it("prepends inbox menu items into the header's single More actions menu", async () => {
+      renderWithArchive(() => {}, {
+        menuItems: () => <div role="menuitem">Mark as unread</div>,
+      });
+
+      const moreButtons = await screen.findAllByRole("button", { name: enCommon.more_actions });
+      expect(moreButtons).toHaveLength(1);
+      fireEvent.click(moreButtons[0]!);
+      expect(await screen.findByRole("menuitem", { name: "Mark as unread" })).toBeInTheDocument();
+    });
+
+    it("keeps normal composer spacing on mobile without reserving room for a floating inbox bar", async () => {
       mockViewport.isMobile = true;
       const { container } = renderWithArchive();
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
-      const anchor = archive.closest("[data-composer-dock]")!.parentElement!;
+      expect(archive.closest("header")).not.toBeNull();
       const composer = container.querySelector("[data-mc='comment-composer']")?.parentElement;
-      // The group sits on the anchor, which keeps the room above it (mt-14)
-      // and stops just short of the composer (mt-3); pinned, it holds off the
-      // viewport bottom.
-      expect(anchor).toHaveClass("sticky", "h-0", "mt-14");
-      expect(anchor.nextElementSibling).toBe(composer);
-      expect(composer).toHaveClass("mt-3");
+      expect(composer).toHaveClass("mt-4");
       expect(composer).not.toHaveClass("sticky");
+      expect(container.querySelector("[data-composer-dock] [data-inbox-bar]")).toBeNull();
     });
 
     it("archives the notification without changing the issue's status", async () => {
@@ -1922,6 +1986,42 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(within(run as HTMLElement).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
     expect(within(run as HTMLElement).getByRole("button", { name: "Open full log" })).toBe(logButton);
     fireEvent.click(within(run as HTMLElement).getByRole("button", { name: "Open full log" }));
+    await screen.findByRole("dialog");
+    expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
+  });
+
+  it("opens a run's log from its earlier comment without making that comment the run's jump target", async () => {
+    const taskId = "5b3f9e2d-8a0c-4f3b-8d2e-23456789abcd";
+    const task: AgentTask = {
+      id: taskId, agent_id: "agent-1", runtime_id: "runtime-1", issue_id: "issue-1",
+      status: "completed", priority: 0, created_at: "2026-01-16T00:00:00Z",
+      started_at: "2026-01-16T00:00:00Z", dispatched_at: "2026-01-16T00:00:00Z", completed_at: "2026-01-16T00:03:00Z",
+      result: null, error: null, trigger_comment_id: "comment-1", delivered_comment_ids: ["comment-1"],
+    };
+    const root = mockTimeline[0]!;
+    const early: TimelineEntry = { ...mockTimeline[1]!, id: "run-early", parent_id: root.id, source_task_id: taskId,
+      content: "Found the cause.", created_at: "2026-01-16T00:01:00Z" };
+    const late: TimelineEntry = { ...mockTimeline[1]!, id: "run-late", parent_id: root.id, source_task_id: taskId,
+      content: "Fix is ready.", created_at: "2026-01-16T00:02:00Z" };
+    mockApiObj.listTimeline.mockResolvedValue([root, early, late]);
+    mockApiObj.listTasksByIssue.mockResolvedValue([task]);
+    mockApiObj.listTaskMessages.mockResolvedValue([]);
+    const { container } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={createTestQueryClient()}>
+          <IssueDetail issueId="issue-1" defaultSidebarOpen={false} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    await screen.findByText(late.content!);
+    const earlyRow = container.querySelector("#comment-run-early") as HTMLElement;
+    const lateRow = container.querySelector("#comment-run-late") as HTMLElement;
+    await waitFor(() => expect(within(lateRow).getByRole("button", { name: "Open full log" })).toBeInTheDocument());
+    const earlyLog = within(earlyRow).getByRole("button", { name: "Open full log" });
+    expect(container.querySelectorAll(`[data-run-id="${taskId}"]`)).toHaveLength(1);
+    expect(lateRow.querySelector(`[data-run-id="${taskId}"]`)).not.toBeNull();
+    expect(mockApiObj.listTaskMessages).not.toHaveBeenCalledWith(taskId);
+    fireEvent.click(earlyLog);
     await screen.findByRole("dialog");
     expect(mockApiObj.listTaskMessages).toHaveBeenCalledWith(taskId);
   });
@@ -2203,6 +2303,49 @@ describe("IssueDetail (shared)", () => {
 
     expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: expect.any(Number), align: "start", offset: -16 });
     await waitFor(() => expect(block.className).toContain(highlightedCommentBackgroundClass));
+  });
+
+  describe("jumping from a pinned row (MUL-10636)", () => {
+    const pin = { pinned_at: "2026-01-19T00:00:00Z", pinned_by_type: "member", pinned_by_id: "user-1" } as const;
+
+    it("unfolds a resolved reply of a run that had no input", async () => {
+      const taskId = "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc";
+      const answer: TimelineEntry = {
+        ...mockTimeline[1]!, id: "run-answer", content: "Pinned run answer", source_task_id: taskId,
+        resolved_at: "2026-01-18T00:00:00Z", ...pin,
+      };
+      const task: AgentTask = {
+        id: taskId, agent_id: "agent-1", runtime_id: "runtime-1", issue_id: "issue-1",
+        status: "completed", priority: 0, created_at: "2026-01-16T00:00:00Z",
+        started_at: "2026-01-16T00:00:01Z", dispatched_at: "2026-01-16T00:00:01Z",
+        completed_at: "2026-01-17T00:00:00Z", result: null, error: null,
+        delivered_comment_ids: [],
+      };
+      mockApiObj.listTimeline.mockResolvedValue([mockTimeline[0]!, answer]);
+      mockApiObj.listTasksByIssue.mockResolvedValue([task]);
+      const { container } = renderIssueDetail();
+
+      await screen.findByRole("button", { name: /1 resolved comment from/ });
+      expect(container.querySelector(`#root-comment-body-${answer.id}`)).toBeNull();
+
+      const pinned = screen.getByRole("region", { name: "Pinned comments" });
+      fireEvent.click(within(pinned).getByRole("button", { name: /Pinned run answer/ }));
+
+      expect(useResolvedExpandStore.getState().expandedByIssue["issue-1"]?.has(answer.id)).toBe(true);
+      await waitFor(() => expect(container.querySelector(`#root-comment-body-${answer.id}`)).not.toBeNull());
+    });
+
+    it("opens a root the reader collapsed", async () => {
+      const root = { ...mockTimeline[0]!, ...pin };
+      mockApiObj.listTimeline.mockResolvedValue([root, mockTimeline[1]!]);
+      useCommentCollapseStore.setState({ collapsedByIssue: { "issue-1": [root.id] } });
+      renderIssueDetail();
+
+      const pinned = await screen.findByRole("region", { name: "Pinned comments" });
+      fireEvent.click(within(pinned).getByRole("button", { name: /Started working on this/ }));
+
+      expect(useCommentCollapseStore.getState().isCollapsed("issue-1", root.id)).toBe(false);
+    });
   });
 
   describe("a run's failure notice (MUL-7692)", () => {
@@ -2600,13 +2743,34 @@ describe("IssueDetail (shared)", () => {
     });
   });
 
-  it("collapses non-trailing activity blocks and expands the last one by default", async () => {
+  it("keeps 1–2 older activities expanded directly and collapses 3+ into a semantic summary", async () => {
     // Timeline shape:
-    //   [activities: status_changed, priority_changed] ← block A (older)
+    //   [activities: created]                                           ← 1 activity (never folded)
+    //   [comment-0]
+    //   [activities: status_changed, priority_changed, title_changed]   ← 3 activities (older, folds)
     //   [comment-1]
-    //   [activities: due_date_changed]                  ← block B (latest)
-    // Block A should be collapsed; block B should be expanded.
+    //   [activities: due_date_changed]                                  ← trailing (expanded)
     mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity",
+        id: "act-created",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "created",
+        details: {},
+        created_at: "2026-01-15T00:00:00Z",
+      },
+      {
+        type: "comment",
+        id: "comment-0",
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "Opening note",
+        parent_id: null,
+        created_at: "2026-01-15T12:00:00Z",
+        updated_at: "2026-01-15T12:00:00Z",
+        comment_type: "comment",
+      },
       {
         type: "activity",
         id: "act-1",
@@ -2624,6 +2788,15 @@ describe("IssueDetail (shared)", () => {
         action: "priority_changed",
         details: { from: "low", to: "high" },
         created_at: "2026-01-16T01:00:00Z",
+      },
+      {
+        type: "activity",
+        id: "act-2b",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "description_updated",
+        details: {},
+        created_at: "2026-01-16T02:00:00Z",
       },
       {
         type: "comment",
@@ -2649,22 +2822,95 @@ describe("IssueDetail (shared)", () => {
 
     renderIssueDetail();
 
-    // Latest block (single activity) is expanded — its rendered text is visible.
+    // Single creation activity and trailing activity render directly without collapse headers.
     await waitFor(() => {
       expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
     });
+    expect(screen.getByText(/created this issue/i)).toBeInTheDocument();
+    expect(screen.queryByText("1 activity")).not.toBeInTheDocument();
 
-    // Older block is collapsed: shows the summary, hides the individual entries.
-    expect(screen.getByText("2 activities")).toBeInTheDocument();
+    // Older 3-activity block folds with a semantic summary (status highlight + total count).
+    const summaryButton = screen.getByRole("button", { name: /Status: In Progress.*3 activities/i });
+    expect(summaryButton).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText(/changed status/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/changed priority/i)).not.toBeInTheDocument();
 
-    // Clicking the summary expands the older block.
-    fireEvent.click(screen.getByText("2 activities"));
+    // Clicking the summary expands all entries in place.
+    fireEvent.click(summaryButton);
     await waitFor(() => {
       expect(screen.getByText(/changed status/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
+    expect(screen.getByText(/updated the description/i)).toBeInTheDocument();
+  });
+
+  it("keeps a non-trailing 3+ block collapsed even when it holds a squad handoff", async () => {
+    // A handoff is posted as a comment that names the next owner, and the
+    // header shows who holds the issue now, so an older 3+ block with a handoff
+    // folds like any other (#11908, MUL-10723).
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity",
+        id: "act-handoff",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        action: "squad_handoff",
+        details: { kind: "member", to_type: "member", to_id: "user-1" },
+        created_at: "2026-01-16T00:00:00Z",
+      },
+      {
+        type: "activity",
+        id: "act-status",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "status_changed",
+        details: { from: "todo", to: "in_progress" },
+        created_at: "2026-01-16T01:00:00Z",
+      },
+      {
+        type: "activity",
+        id: "act-desc",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "description_updated",
+        details: {},
+        created_at: "2026-01-16T02:00:00Z",
+      },
+      {
+        type: "comment",
+        id: "comment-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "Talking it through",
+        parent_id: null,
+        created_at: "2026-01-17T00:00:00Z",
+        updated_at: "2026-01-17T00:00:00Z",
+        comment_type: "comment",
+      },
+      {
+        type: "activity",
+        id: "act-due",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "due_date_changed",
+        details: { to: "2026-02-01T00:00:00Z" },
+        created_at: "2026-01-18T00:00:00Z",
+      },
+    ] as TimelineEntry[]);
+
+    renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
+    });
+    const summaryButton = screen.getByRole("button", { name: /3 activities/i });
+    expect(summaryButton).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/handed off to/i)).not.toBeInTheDocument();
+
+    fireEvent.click(summaryButton);
+    await waitFor(() => {
+      expect(screen.getByText(/handed off to/i)).toBeInTheDocument();
+    });
   });
 
   // Duplicate marks (MUL-7349) name another issue; the identifier is a link
@@ -2853,7 +3099,7 @@ describe("IssueDetail (shared)", () => {
     expect(icon.getAttribute("class")).toContain("text-status-in-review");
   });
 
-  it("truncates the trailing activity block to the most recent 8 entries with a show-more toggle", async () => {
+  it("truncates the trailing activity block to the most recent 4 entries with a show-more toggle", async () => {
     // 10 activities, all in the trailing block (no comment after them, so it's
     // the trailing block by definition). Alternating action types so the
     // 2-minute coalesce window never merges consecutive entries — we end up
@@ -2874,61 +3120,49 @@ describe("IssueDetail (shared)", () => {
 
     renderIssueDetail();
 
-    // In the truncated default state the "N activities" collapse header
-    // stays hidden — the "Show N more" link is the only control we want
-    // to expose for a glance at recent activity.
+    // In the truncated default state the collapse header stays hidden —
+    // "Show 6 more activities" is the only fold control.
     await waitFor(() => {
-      expect(screen.getByText("Show 2 more activities")).toBeInTheDocument();
+      expect(screen.getByText("Show 6 more activities")).toBeInTheDocument();
     });
     expect(screen.queryByText("10 activities")).not.toBeInTheDocument();
 
-    // Only the 8 most recent entries (act-3..act-10) are rendered by default.
-    // act-1 and act-2 are folded behind the show-more line.
-    expect(screen.getByText(/from In Progress to In Review/i)).toBeInTheDocument(); // act-3
+    // Only the 4 most recent entries (act-7..act-10) are rendered by default.
+    expect(screen.getByText(/from Done to Blocked/i)).toBeInTheDocument(); // act-7
     expect(screen.getByText(/set due date to/i)).toBeInTheDocument(); // act-10
     expect(screen.queryByText(/from Todo to In Progress/i)).not.toBeInTheDocument(); // act-1
-    expect(screen.queryByText(/from Low to Medium/i)).not.toBeInTheDocument(); // act-2
+    expect(screen.queryByText(/from High to Urgent/i)).not.toBeInTheDocument(); // act-6
 
     // Clicking the toggle reveals the older entries in place and brings the
-    // full "N activities" header back (so the user can fold the block).
-    fireEvent.click(screen.getByText("Show 2 more activities"));
+    // semantic summary header back so the user can fold the block.
+    fireEvent.click(screen.getByText("Show 6 more activities"));
     await waitFor(() => {
       expect(screen.getByText(/from Todo to In Progress/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/from Low to Medium/i)).toBeInTheDocument();
     expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
-    expect(screen.getByText("10 activities")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /10 activities/i })).toBeInTheDocument();
     expect(screen.queryByText(/Show \d+ more activit/i)).not.toBeInTheDocument();
   });
 
-  it("does not show the show-more toggle when the trailing block has 8 or fewer entries", async () => {
+  it("shows a short trailing block (4 or fewer entries) directly with no header or show-more toggle", async () => {
     const trailingBlock: TimelineEntry[] = [
       { type: "activity", id: "act-1", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "todo", to: "in_progress" }, created_at: "2026-01-18T00:00:00Z" },
       { type: "activity", id: "act-2", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "low", to: "high" }, created_at: "2026-01-18T00:01:00Z" },
       { type: "activity", id: "act-3", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_progress", to: "in_review" }, created_at: "2026-01-18T00:02:00Z" },
-      { type: "activity", id: "act-4", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "high", to: "urgent" }, created_at: "2026-01-18T00:03:00Z" },
-      { type: "activity", id: "act-5", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_review", to: "done" }, created_at: "2026-01-18T00:04:00Z" },
-      { type: "activity", id: "act-6", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "urgent", to: "low" }, created_at: "2026-01-18T00:05:00Z" },
-      { type: "activity", id: "act-7", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "done", to: "blocked" }, created_at: "2026-01-18T00:06:00Z" },
-      { type: "activity", id: "act-8", actor_type: "member", actor_id: "user-1", action: "due_date_changed", details: { to: "2026-02-01T00:00:00Z" }, created_at: "2026-01-18T00:07:00Z" },
+      { type: "activity", id: "act-4", actor_type: "member", actor_id: "user-1", action: "due_date_changed", details: { to: "2026-02-01T00:00:00Z" }, created_at: "2026-01-18T00:03:00Z" },
     ] as TimelineEntry[];
     mockApiObj.listTimeline.mockResolvedValue(trailingBlock);
 
     renderIssueDetail();
 
     await waitFor(() => {
-      expect(screen.getByText("8 activities")).toBeInTheDocument();
+      expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
     });
-    // Every one of the 8 entries should be visible — the trailing block fits
-    // exactly within the limit, so no "Show N more activities" line appears.
     expect(screen.getByText(/from Todo to In Progress/i)).toBeInTheDocument();
     expect(screen.getByText(/from Low to High/i)).toBeInTheDocument();
     expect(screen.getByText(/from In Progress to In Review/i)).toBeInTheDocument();
-    expect(screen.getByText(/from High to Urgent/i)).toBeInTheDocument();
-    expect(screen.getByText(/from In Review to Done/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Urgent to Low/i)).toBeInTheDocument();
-    expect(screen.getByText(/from Done to Blocked/i)).toBeInTheDocument();
-    expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /4 activities/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/Show \d+ more activit/i)).not.toBeInTheDocument();
   });
 
@@ -3491,6 +3725,69 @@ describe("IssueDetail (shared)", () => {
       });
     });
 
+    describe("desktop Inbox landing", () => {
+      beforeEach(() => {
+        vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+      });
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      function renderCachedLanding(description: string, children: Issue[] = []) {
+        const queryClient = createTestQueryClient();
+        const issue = { ...mockIssue, description };
+        mockApiObj.getIssue.mockResolvedValue(issue);
+        mockApiObj.listChildIssues.mockResolvedValue({ issues: children });
+        queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), issue);
+        queryClient.setQueryData(issueKeys.timeline("issue-1"), mockTimeline);
+        queryClient.setQueryData(issueKeys.tasks("issue-1"), []);
+        queryClient.setQueryData(issueKeys.children("ws-1", "issue-1"), children);
+        return render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+      }
+
+      it.each(["", "Add JWT auth to the backend"])(
+        "keeps the editor, composer and sidebar mounted through the jump (description: %j)",
+        async (description) => {
+          const { container } = renderCachedLanding(description);
+          const editor = screen.getByTestId("rich-text-editor");
+          const composer = screen.getByTestId("comment-composer-shell");
+          const properties = container.querySelector<HTMLElement>('[data-issue-sidebar-section="properties"]')!;
+          expect(editor).toHaveValue(description);
+          expect(properties).toBeInTheDocument();
+          expect(within(properties).getByText("Priority")).toBeInTheDocument();
+          expect(within(properties).getByText("Due date")).toBeInTheDocument();
+
+          await waitFor(() => expect(
+            hasHighlightedCommentBackground(document.getElementById("comment-comment-2")),
+          ).toBe(true));
+          await waitFor(() => expect(contentEditorMounts.count).toBe(1));
+          expect(screen.getByTestId("rich-text-editor")).toBe(editor);
+          expect(screen.getByTestId("comment-composer-shell")).toBe(composer);
+          expect(properties).toBeInTheDocument();
+        },
+      );
+
+      it("renders visible sub-issues before the first paint when the timeline fits", () => {
+        const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+        const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 36));
+        try {
+          const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1", title: "Visible child" };
+          const { container } = renderCachedLanding("", [child]);
+          const section = container.querySelector<HTMLElement>('[class~="group/sub-issues"]')!;
+          expect(within(section).getByText("Visible child")).toBeInTheDocument();
+        } finally {
+          height.mockRestore();
+          bounds.mockRestore();
+        }
+      });
+    });
+
     it("holds the composer back until a landing on cached data puts its target on screen (MUL-9538)", async () => {
       const queryClient = createTestQueryClient();
       queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), mockIssue);
@@ -3619,6 +3916,50 @@ describe("IssueDetail (shared)", () => {
         ).toContain("bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]");
       });
     });
+  });
+
+  it("keeps a reply resolved from the lower part of a tall thread in view (#12463)", async () => {
+    const reply = (n: number) => ({
+      type: "comment", id: `r${n}`, actor_type: "member", actor_id: "user-1",
+      content: `Reply ${n}`, parent_id: "comment-1",
+      created_at: `2026-01-16T0${n}:00:00Z`, updated_at: `2026-01-16T0${n}:00:00Z`, comment_type: "comment",
+    } as TimelineEntry);
+    mockApiObj.listTimeline.mockResolvedValue([...mockTimeline, reply(1), reply(2), reply(3)]);
+    // The settle refetch must see the resolution, as the server would.
+    mockApiObj.resolveComment.mockImplementationOnce(async () => {
+      mockApiObj.listTimeline.mockResolvedValue([
+        ...mockTimeline, reply(1), reply(2), { ...reply(3), resolved_at: "2026-01-17T00:00:00Z" },
+      ]);
+      return {};
+    });
+    // Its own issue id: the page saves its scroll offset per issue on unmount.
+    renderIssueDetail("issue-resolve-anchor");
+    await waitFor(() => expect(document.getElementById("comment-r3")).not.toBeNull());
+
+    // Each earlier reply is 500px tall; once they fold behind the bar, Reply 3
+    // moves up by 1000px in the content.
+    const container = document.getElementById("comment-r3")!.closest<HTMLElement>("[data-tab-scroll-root]")!;
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this === container) return new DOMRect(0, 0, 400, 800);
+      if (this.id === "comment-r3") {
+        const folded = !document.getElementById("comment-r1");
+        return new DOMRect(0, 5200 + (folded ? 0 : 1000) - container.scrollTop, 400, 300);
+      }
+      return nativeRect.call(this);
+    });
+    try {
+      container.scrollTop = 5800; // Reply 3 sits 400px below the viewport top
+      fireEvent.click(within(document.getElementById("comment-r3")!).getByRole("button", { name: "Comment actions" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Resolve thread with comment" }));
+
+      await waitFor(() => expect(document.getElementById("comment-r1")).toBeNull());
+      expect(mockApiObj.resolveComment).toHaveBeenCalledWith("r3");
+      // Still 400px below the viewport top, not 600px above it.
+      expect(container.scrollTop).toBe(4800);
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 
   it("marks a reply-resolved thread as resolved on the quick-jump rail", async () => {
@@ -4263,10 +4604,10 @@ describe("IssueDetail (shared)", () => {
       );
 
       fireEvent.click(await screen.findByRole("checkbox", { name: "Select TES-11" }));
-      expect(await screen.findByText("1 selected")).toBeInTheDocument();
+      expect(await screen.findByRole("toolbar", { name: "1 selected" })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("checkbox", { name: "Select all sub-issues" }));
-      expect(await screen.findByText("2 selected")).toBeInTheDocument();
+      expect(await screen.findByRole("toolbar", { name: "2 selected" })).toBeInTheDocument();
       expect(screen.getByRole("checkbox", { name: "Select TES-12" })).toBeChecked();
     });
 
@@ -4428,6 +4769,46 @@ describe("IssueDetail (shared)", () => {
         ),
       );
       expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    // Another client adds the first sub-issue. Most refetches wait for the
+    // coalesced window (#12686), but the loaded empty list must not keep
+    // answering "no sub-issues" meanwhile: the direct button would leave just
+    // this issue without offering the sub-tree.
+    it("offers the scope menu as soon as another client adds the first sub-issue", async () => {
+      const { queryClient } = renderIssueDetail();
+      await findDirectUnsubscribeButton();
+
+      const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1" };
+      mockApiObj.listChildIssues.mockResolvedValue({ issues: [child] });
+      act(() => {
+        onIssueCreated(queryClient, "ws-1", child);
+      });
+
+      await waitFor(() =>
+        expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBe("menu"),
+      );
+    });
+
+    it("keeps the scope menu when the first sub-issue is edited before the refresh", async () => {
+      const { queryClient } = renderIssueDetail();
+      await findDirectUnsubscribeButton();
+
+      const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1", revision: 1 };
+      mockApiObj.listChildIssues.mockResolvedValue({ issues: [child] });
+      act(() => {
+        queryClient.setQueryData(issueKeys.detail("ws-1", child.id), child);
+        onIssueCreated(queryClient, "ws-1", child);
+        // The update rewrites the parent's empty children list in place,
+        // which must not settle it as "no sub-issues".
+        onIssueUpdated(queryClient, "ws-1", { id: child.id, title: "renamed", revision: 2 });
+      });
+
+      await waitFor(() =>
+        expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBe("menu"),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBe("menu");
     });
 
     // The scope choice, pinned. RemoveIssueSubscriber writes
@@ -4799,6 +5180,562 @@ describe("IssueDetail (shared)", () => {
     const rendered = Array.from(container.querySelectorAll("[id^='comment-']")).map((el) => el.id)
       .filter((id) => ["comment-confirm", "comment-step2", "comment-aside", "comment-step3"].includes(id));
     expect(rendered).toEqual(["comment-confirm", "comment-step2", "comment-aside", "comment-step3"]);
+  });
+
+  // MUL-10549: a babysitter's scheduled checks that leave no comment fold
+  // into one line instead of a card each.
+  it("folds consecutive runs that left no comment into one line", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "comment", id: "ask", actor_type: "member", actor_id: "user-1",
+        content: "Keep an eye on QA", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+    ]);
+    const quiet = (id: string, minute: number) => ({
+      id, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1", kind: "issue", status: "completed", priority: 0,
+      dispatched_at: `2026-01-17T01:${minute}:00Z`, started_at: `2026-01-17T01:${minute}:00Z`,
+      completed_at: `2026-01-17T01:${minute}:30Z`, result: null, error: null,
+      created_at: `2026-01-17T01:${minute}:00Z`, delivered_comment_ids: [],
+    });
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("check-1", 10), quiet("check-2", 40), quiet("check-3", 50)]);
+
+    const { container } = renderIssueDetail();
+    const fold = await screen.findByRole("button", { name: /ran 3 times without commenting/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector('[data-run-slot-id="check-1"]')).toBeNull();
+
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='check-']")).toHaveLength(3));
+  });
+
+  it("folds only older non-focus long comments when auto-fold preference is enabled (MUL-10733)", async () => {
+    const longMarkdown = (title: string) =>
+      `## ${title}\n\n` + `${title} detailed analysis content. `.repeat(120);
+    const entries: TimelineEntry[] = [
+      {
+        ...mockTimeline[0]!,
+        id: "old-long",
+        content: longMarkdown("Older report"),
+        created_at: "2026-01-16T01:00:00Z",
+        updated_at: "2026-01-16T01:00:00Z",
+      },
+      {
+        ...mockTimeline[0]!,
+        id: "pinned-long",
+        content: longMarkdown("Pinned decision"),
+        pinned_at: "2026-01-16T02:00:00Z",
+        pinned_by_type: "member",
+        pinned_by_id: "user-1",
+        created_at: "2026-01-16T02:00:00Z",
+        updated_at: "2026-01-16T02:00:00Z",
+      },
+      {
+        ...mockTimeline[0]!,
+        id: "linked-long",
+        content: longMarkdown("Deep-linked review"),
+        created_at: "2026-01-16T03:00:00Z",
+        updated_at: "2026-01-16T03:00:00Z",
+      },
+      {
+        ...mockTimeline[0]!,
+        id: "latest-long",
+        content: longMarkdown("Latest update"),
+        created_at: "2026-01-16T04:00:00Z",
+        updated_at: "2026-01-16T04:00:00Z",
+      },
+    ];
+    mockApiObj.listTimeline.mockResolvedValue(entries);
+    useCommentComposerStore.setState({ autoFoldLongComments: true });
+    const heightSpy = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1600);
+    try {
+      const { container } = renderIssueDetailWithHighlight("linked-long");
+      await screen.findByText(/Latest update/);
+      expect(container.querySelector('[data-comment-body-collapsed="old-long"]')).not.toBeNull();
+      expect(container.querySelector('[data-comment-body-collapsed="pinned-long"]')).toBeNull();
+      expect(container.querySelector('[data-comment-body-collapsed="linked-long"]')).toBeNull();
+      expect(container.querySelector('[data-comment-body-collapsed="latest-long"]')).toBeNull();
+    } finally {
+      heightSpy.mockRestore();
+    }
+  });
+
+  // MUL-10723: a single quiet run merges into adjacent activities as an inline
+  // row instead of splitting the timeline with a standalone run card, and the
+  // header filter toggles All / Comments / Activity cleanly.
+  it("merges a single quiet run into the process track and filters comments vs activity", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "status_changed", details: { from: "todo", to: "in_progress" },
+        created_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "activity", id: "a2", actor_type: "member", actor_id: "user-1",
+        action: "priority_changed", details: { from: "low", to: "high" },
+        created_at: "2026-01-17T00:30:00Z",
+      },
+      {
+        type: "comment", id: "c1", actor_type: "member", actor_id: "user-1",
+        content: "Ready for decision", parent_id: null,
+        created_at: "2026-01-17T01:00:00Z", updated_at: "2026-01-17T01:00:00Z", comment_type: "comment",
+      },
+    ] as TimelineEntry[]);
+    mockApiObj.listTasksByIssue.mockResolvedValue([
+      {
+        id: "quiet-1", agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1", kind: "issue",
+        status: "completed", priority: 0,
+        dispatched_at: "2026-01-17T00:15:00Z", started_at: "2026-01-17T00:15:00Z",
+        completed_at: "2026-01-17T00:16:00Z", result: null, error: null,
+        created_at: "2026-01-17T00:15:00Z", delivered_comment_ids: [],
+      },
+    ]);
+
+    const { container } = renderIssueDetail();
+
+    // [a1, quiet-1, a2] precedes c1 -> folds into one semantic summary naming status + quiet run + total.
+    const fold = await screen.findByRole("button", { name: /Status: In Progress.*1 quiet run.*3 activities/i });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Ready for decision")).toBeInTheDocument();
+
+    // Expanding renders quiet-1 as an inline quiet-row, not a standalone card.
+    fireEvent.click(fold);
+    await waitFor(() => expect(container.querySelector('[data-quiet-run-row][data-run-slot-id="quiet-1"]')).not.toBeNull());
+
+    // Header filter: Comments hides process groups; Activity replaces full comment cards
+    // with compact single-line timeline rows.
+    fireEvent.click(screen.getByRole("tab", { name: /Comments/i }));
+    await waitFor(() => expect(container.querySelector("[data-process-group]")).toBeNull());
+    expect(screen.getByText("Ready for decision")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+    await waitFor(() => expect(container.querySelector("#comment-c1")).toBeNull());
+    expect(container.querySelector("[data-activity-stream]")).not.toBeNull();
+    expect(container.querySelector("[data-process-group]")).toBeNull();
+    expect(container.querySelector('[data-activity-comment-id="c1"]')).toHaveTextContent(/commented: Ready for decision/i);
+
+    fireEvent.click(screen.getByRole("tab", { name: /^All$/i }));
+    await waitFor(() => expect(container.querySelector("#comment-c1")).not.toBeNull());
+    expect(container.querySelector('[data-activity-comment-id="c1"]')).toBeNull();
+  });
+
+  it("lets the reader switch timeline filters after a deep link has landed", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "created", details: {}, created_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "comment", id: "c1", actor_type: "member", actor_id: "user-1",
+        content: "Deep-linked target comment", parent_id: null,
+        created_at: "2026-01-17T01:00:00Z", updated_at: "2026-01-17T01:00:00Z", comment_type: "comment",
+      },
+    ] as TimelineEntry[]);
+
+    const onHighlightLanded = vi.fn();
+    const queryClient = createTestQueryClient();
+    const { container } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" highlightCommentId="c1" onHighlightLanded={onHighlightLanded} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(onHighlightLanded).toHaveBeenCalledTimes(1));
+
+    const activityTab = screen.getByRole("tab", { name: /Activity/i });
+    fireEvent.click(activityTab);
+    await waitFor(() => expect(activityTab).toHaveAttribute("aria-selected", "true"));
+    expect(container.querySelector("#comment-c1")).toBeNull();
+    expect(container.querySelector('[data-activity-comment-id="c1"]')).not.toBeNull();
+  });
+
+  it("switches out of Activity filter and scrolls when jumping to a pinned comment", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "created", details: {}, created_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "comment", id: "c-pinned", actor_type: "member", actor_id: "user-1",
+        content: "Pinned decision summary", parent_id: null,
+        pinned_at: "2026-01-18T00:00:00Z", pinned_by_type: "member", pinned_by_id: "user-1",
+        created_at: "2026-01-17T01:00:00Z", updated_at: "2026-01-17T01:00:00Z", comment_type: "comment",
+      },
+    ] as TimelineEntry[]);
+
+    const { container } = renderIssueDetail();
+    await waitFor(() => expect(container.querySelector("#comment-c-pinned")).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+    await waitFor(() => expect(container.querySelector("#comment-c-pinned")).toBeNull());
+    scrollToIndexSpy.mockClear();
+
+    const pinned = screen.getByRole("region", { name: "Pinned comments" });
+    fireEvent.click(within(pinned).getByRole("button", { name: /Pinned decision summary/ }));
+
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    await waitFor(() => expect(container.querySelector("#comment-c-pinned")).not.toBeNull());
+  });
+
+  it("renders more than 3 pinned comments and keeps Pin to top enabled on unpinned comments", async () => {
+    const pinnedEntries: TimelineEntry[] = [1, 2, 3, 4].map((n) => ({
+      type: "comment",
+      id: `c-pinned-${n}`,
+      actor_type: "member",
+      actor_id: "user-1",
+      content: `Pinned decision ${n}`,
+      parent_id: null,
+      pinned_at: `2026-01-18T0${n}:00:00Z`,
+      pinned_by_type: "member",
+      pinned_by_id: "user-1",
+      created_at: `2026-01-17T0${n}:00:00Z`,
+      updated_at: `2026-01-17T0${n}:00:00Z`,
+      comment_type: "comment",
+    }));
+    const unpinnedEntry: TimelineEntry = {
+      type: "comment",
+      id: "c-unpinned-5",
+      actor_type: "member",
+      actor_id: "user-1",
+      content: "Fifth comment ready to pin",
+      parent_id: null,
+      created_at: "2026-01-17T05:00:00Z",
+      updated_at: "2026-01-17T05:00:00Z",
+      comment_type: "comment",
+    };
+    mockApiObj.listTimeline.mockResolvedValue([...pinnedEntries, unpinnedEntry]);
+
+    renderIssueDetail();
+    const pinnedRegion = await screen.findByRole("region", { name: "Pinned comments" });
+    expect(within(pinnedRegion).getAllByRole("button")).toHaveLength(4);
+    for (let n = 1; n <= 4; n++) {
+      expect(within(pinnedRegion).getByRole("button", { name: new RegExp(`Pinned decision ${n}`) })).toBeInTheDocument();
+    }
+
+    const actionButtons = screen.getAllByRole("button", { name: "Comment actions" });
+    fireEvent.click(actionButtons[actionButtons.length - 1]!);
+    const pinItem = await screen.findByRole("menuitem", { name: "Pin to top" });
+    expect(pinItem).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("switches out of Activity filter and scrolls when jumping to an active run from the header chip", async () => {
+    const activeTask: AgentTask = {
+      id: "task-active-1", agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",
+      status: "running", priority: 0, created_at: "2026-01-17T01:00:00Z",
+      started_at: "2026-01-17T01:00:01Z", dispatched_at: "2026-01-17T01:00:01Z",
+      completed_at: null, result: null, error: null, delivered_comment_ids: [],
+    };
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "created", details: {}, created_at: "2026-01-17T00:00:00Z",
+      },
+    ] as TimelineEntry[]);
+    mockApiObj.listTasksByIssue.mockResolvedValue([activeTask]);
+
+    const { container } = renderIssueDetail();
+    await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${activeTask.id}"]`)).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+    await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${activeTask.id}"]`)).toBeNull());
+    scrollToIndexSpy.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
+
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${activeTask.id}"]`)).not.toBeNull());
+  });
+
+  // MUL-10723 follow-up: switching to Activity flattens comment-separated
+  // process blocks onto one continuous stream with zero secondary folding,
+  // while still aggregating 2+ consecutive quiet-only runs.
+  it("flattens comment-split process events in Activity filter without secondary folding and preserves quiet-run stretch aggregation", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "status_changed", details: { from: "todo", to: "in_progress" },
+        created_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "activity", id: "a2", actor_type: "member", actor_id: "user-1",
+        action: "priority_changed", details: { from: "low", to: "high" },
+        created_at: "2026-01-17T00:05:00Z",
+      },
+      {
+        type: "activity", id: "a3", actor_type: "member", actor_id: "user-1",
+        action: "description_updated", details: {},
+        created_at: "2026-01-17T00:10:00Z",
+      },
+      {
+        type: "comment", id: "c1", actor_type: "member", actor_id: "user-1",
+        content: "Milestone discussion", parent_id: null,
+        created_at: "2026-01-17T01:00:00Z", updated_at: "2026-01-17T01:00:00Z", comment_type: "comment",
+      },
+      {
+        type: "activity", id: "a4", actor_type: "member", actor_id: "user-1",
+        action: "due_date_changed", details: { to: "2026-02-01T00:00:00Z" },
+        created_at: "2026-01-17T02:00:00Z",
+      },
+    ] as TimelineEntry[]);
+    const quiet = (id: string, minute: number): AgentTask => ({
+      id, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",
+      status: "completed", priority: 0,
+      dispatched_at: `2026-01-17T02:${minute}:00Z`, started_at: `2026-01-17T02:${minute}:00Z`,
+      completed_at: `2026-01-17T02:${minute}:30Z`, result: null, error: null,
+      created_at: `2026-01-17T02:${minute}:00Z`, delivered_comment_ids: [],
+    });
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("q-1", 10), quiet("q-2", 20)]);
+
+    const { container } = renderIssueDetail();
+
+    // In All view, [a1, a2, a3] before c1 is collapsed into a process summary.
+    expect(await screen.findByRole("button", { name: /3 activities/i })).toBeInTheDocument();
+    expect(screen.queryByText(/changed priority/i)).not.toBeInTheDocument();
+
+    // Switching to Activity flattens all process events directly without secondary group fold headers,
+    // projects comments as compact timeline rows, and keeps 2 consecutive quiet-only runs aggregated.
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+    await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
+    expect(container.querySelector("#comment-c1")).toBeNull();
+    expect(container.querySelector('[data-activity-comment-id="c1"]')).toHaveTextContent(/commented: Milestone discussion/i);
+    expect(screen.queryByRole("button", { name: /3 activities/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/changed status/i)).toBeInTheDocument();
+    expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
+    expect(screen.getByText(/updated the description/i)).toBeInTheDocument();
+    expect(screen.getByText(/set due date to/i)).toBeInTheDocument();
+
+    const quietFold = screen.getByRole("button", { name: /ran 2 times without commenting/i });
+    expect(quietFold).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(quietFold);
+    await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='q-']")).toHaveLength(2));
+  });
+
+  it("projects comments and replies into Activity timeline, skips deleted/system comments, and jumps back to All on click", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+        action: "created", details: {}, created_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "comment", id: "c-root", actor_type: "member", actor_id: "user-1",
+        content: "**Ship Option A** with [PR #12371](https://example.com/pr/12371)", parent_id: null,
+        created_at: "2026-01-17T00:10:00Z", updated_at: "2026-01-17T00:10:00Z", comment_type: "comment",
+      },
+      {
+        type: "comment", id: "c-reply", actor_type: "agent", actor_id: "agent-1",
+        content: "Implemented and pushed.", parent_id: "c-root",
+        created_at: "2026-01-17T00:20:00Z", updated_at: "2026-01-17T00:20:00Z", comment_type: "comment",
+      },
+      {
+        type: "comment", id: "c-deleted", actor_type: "member", actor_id: "user-1",
+        content: "", parent_id: "c-root", deleted_at: "2026-01-17T00:25:00Z",
+        created_at: "2026-01-17T00:22:00Z", updated_at: "2026-01-17T00:25:00Z", comment_type: "comment",
+      },
+      {
+        type: "comment", id: "c-sys", actor_type: "agent", actor_id: "agent-1",
+        content: "run failed", parent_id: "c-root", source_task_id: "task-fail-1",
+        created_at: "2026-01-17T00:30:00Z", updated_at: "2026-01-17T00:30:00Z", comment_type: "system",
+      },
+    ] as TimelineEntry[]);
+
+    const { container } = renderIssueDetail();
+    await waitFor(() => expect(container.querySelector("#comment-c-root")).not.toBeNull());
+    // All view has zero projected comment rows (no duplication).
+    expect(container.querySelector("[data-activity-comment-id]")).toBeNull();
+
+    // Activity tab count includes process events (1) + live non-system comments (2) = 3.
+    const activityTab = screen.getByRole("tab", { name: /Activity\s*3/i });
+    fireEvent.click(activityTab);
+    await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
+
+    const rootRow = container.querySelector('[data-activity-comment-id="c-root"]');
+    const replyRow = container.querySelector('[data-activity-comment-id="c-reply"]');
+    expect(rootRow).toHaveTextContent(/commented: Ship Option A with PR 12371/i);
+    expect(replyRow).toHaveTextContent(/replied: Implemented and pushed\./i);
+    expect(container.querySelector('[data-activity-comment-id="c-deleted"]')).toBeNull();
+    expect(container.querySelector('[data-activity-comment-id="c-sys"]')).toBeNull();
+
+    // Clicking the compact comment row switches back to All and scrolls to the target comment.
+    scrollToIndexSpy.mockClear();
+    fireEvent.click(rootRow!);
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    await waitFor(() => expect(container.querySelector("#comment-c-root")).not.toBeNull());
+
+    // Clicking a projected reply row also switches back to All and scrolls to its thread.
+    fireEvent.click(screen.getByRole("tab", { name: /Activity\s*3/i }));
+    await waitFor(() => expect(container.querySelector('[data-activity-comment-id="c-reply"]')).not.toBeNull());
+    scrollToIndexSpy.mockClear();
+    fireEvent.click(container.querySelector('[data-activity-comment-id="c-reply"]')!);
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    await waitFor(() => expect(container.querySelector("#comment-c-reply")).not.toBeNull());
+  });
+
+  function longActivityTimeline(): TimelineEntry[] {
+    return [
+      {
+        type: "comment", id: "c-anchor", actor_type: "member", actor_id: "user-1",
+        content: "Opening comment", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+      // Alternate actions so coalescing preserves all 55 events.
+      ...Array.from({ length: 55 }, (_, i): TimelineEntry => ({
+        type: "activity",
+        id: `act-${i + 1}`,
+        actor_type: "member",
+        actor_id: "user-1",
+        action: i === 0 ? "created" : i % 2 === 1 ? "status_changed" : "priority_changed",
+        details:
+          i === 0
+            ? {}
+            : i % 2 === 1
+              ? { from: "todo", to: "in_progress" }
+              : { from: "low", to: "high" },
+        created_at: new Date(Date.UTC(2026, 0, 17, 1, i, 0)).toISOString(),
+      })),
+    ];
+  }
+
+  it("shows the full Activity history as individual virtual rows and preserves the All tail fold", async () => {
+    mockApiObj.listTimeline.mockResolvedValue(longActivityTimeline());
+    const { container } = renderIssueDetail();
+    await screen.findByText("Show 51 more activities");
+    fireEvent.click(screen.getByRole("tab", { name: /Activity\s*56/i }));
+    expect(screen.queryByRole("button", { name: /Show \d+ more activit/i })).not.toBeInTheDocument();
+    const rows = container.querySelectorAll("[data-activity-stream] [data-item-index]");
+    expect(rows).toHaveLength(56);
+    expect(rows[0]).toHaveTextContent(/commented: Opening comment/i);
+    expect(rows[1]).toHaveTextContent(/created this issue/i);
+    expect(rows[55]).toHaveTextContent(/changed priority/i);
+    fireEvent.click(screen.getByRole("tab", { name: /^All$/i }));
+    expect(screen.getByText("Show 51 more activities")).toBeInTheDocument();
+  });
+
+  it.each([1, 2])("lands on an offscreen Activity row with %i quiet run(s)", async (count) => {
+    mockVirtualWindow.enabled = true;
+    mockApiObj.listTimeline.mockResolvedValue(longActivityTimeline());
+    // Two runs between act-30 and act-31 share a row. Link to the last run
+    // so neither the All group index nor the first run's ID is sufficient.
+    const runs = Array.from({ length: count }, (_, i): AgentTask => ({
+      id: `quiet-${i}`, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",
+      status: "completed", priority: 0, result: null, error: null, delivered_comment_ids: [],
+      created_at: "2026-01-17T01:29:01Z", started_at: null, dispatched_at: null,
+      completed_at: `2026-01-17T01:29:${10 + i}Z`,
+    }));
+    mockApiObj.listTasksByIssue.mockResolvedValue(runs);
+    const client = createTestQueryClient();
+    const ui = (highlightCommentId?: string) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={client}>
+          <IssueDetail issueId="issue-1" highlightCommentId={highlightCommentId} />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const { container, rerender } = render(ui());
+    const activity = await screen.findByRole("tab", { name: new RegExp(`Activity\\s*${56 + count}`) });
+    fireEvent.click(activity);
+    expect(container.querySelectorAll("[data-item-index]")).toHaveLength(8);
+    expect(container.querySelector("[data-quiet-run-row]")).toBeNull();
+    const target = runs[count - 1]!.id;
+    rerender(ui(target));
+    await waitFor(() => expect(container.querySelector(`#comment-${target}`)).toHaveClass(highlightedCommentBackgroundClass));
+    expect(activity).toHaveAttribute("aria-selected", "true");
+    expect(container.querySelector(`#comment-${target}`)?.closest("[data-item-index]")).toHaveAttribute("data-item-index", "31");
+  });
+
+  it("folds autopilot-generated descriptions by default and expands locally without saving", async () => {
+    const autopilotIssue: Issue = {
+      ...mockIssue,
+      description: "Automated PR patrol SOP.\n\n---\n*Autopilot run triggered at 2026-12-09 09:00 UTC.*",
+      autopilot_origin: {
+        autopilot_id: "ap-42",
+        autopilot_title: "PR risk patrol",
+        trigger_source: "webhook",
+        triggered_at: "2026-12-09T09:00:00Z",
+        webhook_event: "pull_request.opened",
+      },
+    };
+    mockApiObj.getIssue.mockResolvedValue(autopilotIssue);
+
+    const { container } = renderIssueDetail();
+
+    const expandButton = await screen.findByRole("button", { name: "Expand" });
+    const block = container.querySelector('[data-slot="autopilot-description-block"]');
+    expect(block).toHaveAttribute("data-open", "false");
+    expect(screen.getByText("PR risk patrol")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Automation" })).toHaveAttribute(
+      "href",
+      "/test/autopilots/ap-42",
+    );
+
+    fireEvent.click(expandButton);
+    expect(block).toHaveAttribute("data-open", "true");
+    expect(screen.getByRole("button", { name: "Collapse" })).toBeInTheDocument();
+    expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    expect(block).toHaveAttribute("data-open", "false");
+    expect(mockApiObj.updateIssue).not.toHaveBeenCalled();
+  });
+
+  it("renders regular non-autopilot issues without the autopilot collapse container", async () => {
+    const { container } = renderIssueDetail();
+
+    await screen.findByDisplayValue("Add JWT auth to the backend");
+    expect(container.querySelector('[data-slot="autopilot-description-block"]')).toBeNull();
+  });
+
+  it("renders timeline filter counts and active tab without NumberFlow or layoutId projection", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      ...mockTimeline,
+      {
+        type: "activity",
+        id: "activity-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        action: "status_changed",
+        details: { from: "todo", to: "in_progress" },
+        created_at: "2026-01-16T01:00:00Z",
+      },
+    ]);
+    mockApiObj.listChildIssues.mockResolvedValue({
+      issues: [
+        { ...mockIssue, id: "child-1", identifier: "TES-2", title: "Subtask 1", parent_issue_id: "issue-1", status: "done" },
+        { ...mockIssue, id: "child-2", identifier: "TES-3", title: "Subtask 2", parent_issue_id: "issue-1", status: "todo" },
+      ],
+    });
+    const { container } = renderIssueDetail();
+
+    const filter = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>("[data-timeline-filter]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    expect(filter.querySelector("number-flow-react")).toBeNull();
+    expect(filter.querySelector('[data-slot="timeline-filter-indicator"]')).toBeNull();
+    const tabs = within(filter).getAllByRole("tab");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]!.className).toContain("bg-surface");
+
+    fireEvent.click(tabs[1]!);
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]!.className).toContain("bg-surface");
+
+    const subIssues = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>(".group\\/sub-issues");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(subIssues.querySelector("number-flow-react")).toBeNull();
+    expect(within(subIssues).getByText("1/2")).toBeInTheDocument();
   });
 
 });

@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +17,136 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+func TestChatForkDeleteGuardDoesNotBlockAccountCleanup(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	for _, sourceFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("source_first=%t", sourceFirst), func(t *testing.T) {
+			ctx := t.Context()
+			agentID, runtimeID, _ := createRuntimeGuardAgent(t, ctx)
+			dbfx.Exec(t, `UPDATE agent_runtime SET provider='codex', metadata=$1 WHERE id=$2`,
+				[]byte(`{"capabilities":["codex-chat-fork-v1"]}`), runtimeID)
+			sourceID := dbfx.ChatSession(t, agentID, testutil.Cols{
+				"runtime_id": runtimeID, "session_id": "source-session",
+			})
+			source, err := testHandler.Queries.GetChatSession(ctx, parseUUID(sourceID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			child, task, err := testHandler.queueChatFork(ctx, source, source.CreatorID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id=$1`, task.ID)
+				dbfx.Exec(t, `DELETE FROM chat_session WHERE id=$1`, child.ID)
+			})
+			req := chatPendingCtxAs(t, withURLParam(newRequest(http.MethodDelete, "/", nil), "sessionId", sourceID), testUserID)
+			testutil.Call(t, testHandler.DeleteChatSession, req).Want(http.StatusConflict)
+
+			// Account cleanup must cancel initialization and remove the chats in
+			// either order, rather than inherit the interactive delete guard.
+			chats := []db.ChatSession{child, source}
+			if sourceFirst {
+				chats = []db.ChatSession{source, child}
+			}
+			for _, chat := range chats {
+				tx, err := testPool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := deleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), chat); err != nil {
+					_ = tx.Rollback(ctx)
+					t.Fatal(err)
+				}
+				if err := tx.Commit(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, id := range []pgtype.UUID{source.ID, child.ID} {
+				if _, err := testHandler.Queries.GetChatSession(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
+					t.Fatalf("chat remained after account cleanup: %v", err)
+				}
+			}
+			cancelled, err := testHandler.Queries.GetAgentTask(ctx, task.ID)
+			if err != nil || cancelled.Status != "cancelled" {
+				t.Fatalf("pending fork task status=%s error=%v", cancelled.Status, err)
+			}
+		})
+	}
+}
+
+func TestPendingChatForkRejectsBeforeWaitingForAgent(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	agentID, runtimeID, _ := createRuntimeGuardAgent(t, ctx)
+	dbfx.Exec(t, `UPDATE agent_runtime SET provider='codex', metadata=$1 WHERE id=$2`,
+		[]byte(`{"capabilities":["codex-chat-fork-v1"]}`), runtimeID)
+	sourceID := dbfx.ChatSession(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "session_id": "source-session",
+	})
+	source, err := testHandler.Queries.GetChatSession(ctx, parseUUID(sourceID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, task, err := testHandler.queueChatFork(ctx, source, source.CreatorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id=$1`, task.ID)
+		dbfx.Exec(t, `DELETE FROM chat_session WHERE id=$1`, child.ID)
+	})
+	holder, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(context.Background())
+	if _, err := testHandler.Queries.WithTx(holder).GetAgentForClaimUpdate(ctx, parseUUID(agentID)); err != nil {
+		t.Fatal(err)
+	}
+	holderPID := holderBackendPID(t, ctx, holder)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := testHandler.queueChatFork(ctx, source, source.CreatorID)
+		done <- err
+	}()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	blocked, returned := false, false
+	var rejected error
+	for !blocked && !returned {
+		select {
+		case rejected = <-done:
+			returned = true
+		case <-tick.C:
+			// Inspect only waiters on this fixture's transaction. The test
+			// timeout bounds a hang; correctness has no short wall-clock limit.
+			dbfx.QueryRow(t, `SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity
+				WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))
+			)`, holderPID).Scan(&blocked)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !returned {
+		rejected = <-done
+	}
+	if !errors.Is(rejected, errChatForkUnavailable) {
+		t.Fatalf("pending fork returned %v", rejected)
+	}
+	if blocked {
+		t.Fatal("pending fork waited for the agent while holding its source chat row")
+	}
+}
 
 func TestChatForkReservationAndPublication(t *testing.T) {
 	if testHandler == nil {

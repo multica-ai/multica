@@ -39,7 +39,7 @@ var internalOnlyPayloadKeys = map[string][]string{
 	// The live-session keys feed activity folding and mention dedup.
 	// prev_duplicate_of_identifier names a deleted original for the activity
 	// log, which can no longer look it up or tell who could see it.
-	protocol.EventIssueUpdated: {"prev_description", "prev_title", "description_live_editors", "description_seen_mentions", "prev_duplicate_of_identifier"},
+	protocol.EventIssueUpdated: {"prev_description", "prev_title", "description_live_editors", "description_seen_mentions", "prev_duplicate_of_identifier", "prev_project_id", "prev_stage", "blockers_added", "blockers_removed"},
 	// task:failed error text is consumed synchronously by channel outbounds.
 	// It may contain provider/runtime detail that belongs in the originating
 	// chat transcript, not in the workspace-wide realtime fanout.
@@ -129,7 +129,19 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 		protocol.EventInvitationCreated:  true,
 		protocol.EventInvitationRevoked:  true,
 		protocol.EventIssueUnreadChanged: true,
+		protocol.EventAccountDeleted:     true,
 	}
+
+	// account:deleted — closes every realtime connection of the deleted
+	// account on every node (the relay carries user-scope frames to all of
+	// them; see realtime.Hub.fanoutUser).
+	bus.Subscribe(protocol.EventAccountDeleted, func(e events.Event) {
+		if e.ActorID == "" {
+			return
+		}
+		realtime.M.RecordEvent(e.Type)
+		b.SendToUser(e.ActorID, realtime.AccountDeletedFrame(e.ActorID))
+	})
 
 	// Helper: marshal event and send to a specific user.
 	sendToRecipient := func(b realtime.Broadcaster, e events.Event, recipientID string) {
@@ -295,6 +307,11 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			return
 		}
 
+		if payload, ok := restrictedToolMessage(e); ok {
+			sendRestrictedToolMessage(b, e, payload, projectAudience)
+			return
+		}
+
 		// A chat session is creator-private: its events and its tasks'
 		// transcript go only to the creator's connections bound to the
 		// session's workspace. Not the whole user scope: a connection to
@@ -378,22 +395,14 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			}
 		}
 
-		// Phase 1 (MUL-1138): the per-resource scope routing for high-frequency
-		// task/chat events is intentionally NOT enabled yet. The server-side
-		// pieces — Hub.subscribe/unsubscribe protocol, ScopeAuthorizer, Redis
-		// Streams relay — have all landed, but the client (WSClient + the
-		// per-page chat/task hooks) does not yet send `subscribe` frames or
-		// replay subscriptions on reconnect. Routing these events through
-		// `BroadcastToScope("task"|"chat", ...)` today would silently drop
-		// every chat/task message on the floor, breaking the live chat
-		// timeline, chat unread badges, and pending-task UI.
-		//
-		// Until the client lands its scope-subscription PR, task events stay
-		// on workspace fanout, except chat-task transcripts, which take the
-		// creator-only user-scope route above. The `Event.TaskID` /
-		// `Event.ChatSessionID` hints are still populated by producers so
-		// that flipping the switch later is a one-line change here. See
-		// review on PR #1429 for context.
+		// Task events stay on workspace fanout, except chat-task transcripts,
+		// which take the creator-only user-scope route above. Clients that
+		// connect with task_messages=subscribed send `subscribe` frames for
+		// the runs they show, and the hub narrows an issue run's task:message
+		// to those subscribers at delivery (MUL-11279), so this route still
+		// decides who may receive a frame and the subscription only decides
+		// whether a client wants it. Clients that never subscribe keep the
+		// full fanout.
 
 		if e.WorkspaceID != "" {
 			realtime.M.RecordEvent(e.Type)

@@ -31,6 +31,11 @@ func (h *Handler) queueChatFork(ctx context.Context, source db.ChatSession, crea
 	if current.CreatorID != creatorID || current.WorkspaceID != source.WorkspaceID || current.AgentID != source.AgentID {
 		return db.ChatSession{}, db.AgentTaskQueue{}, errChatForkUnavailable
 	}
+	// Reject an existing reservation before waiting for the agent while holding
+	// the source chat row.
+	if current.ForkSnapshotTaskID.Valid || current.ForkInitializationTaskID.Valid {
+		return db.ChatSession{}, db.AgentTaskQueue{}, errChatForkUnavailable
+	}
 	if _, err := q.LockAgentForTaskEnqueue(ctx, current.AgentID); err != nil {
 		return db.ChatSession{}, db.AgentTaskQueue{}, err
 	}

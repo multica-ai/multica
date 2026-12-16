@@ -195,29 +195,6 @@ export function TimeoutChart() {
   );
 }
 
-export function DocPreview({ title, meta }: { title: string; meta: string }) {
-  return (
-    <div className="mt-2.5 overflow-hidden rounded-lg border border-border">
-      <div className="relative h-20 overflow-hidden bg-[linear-gradient(135deg,oklch(0.93_0.05_290),oklch(0.95_0.04_200))]">
-        <div className="absolute inset-x-4 top-4 flex flex-col gap-1.5">
-          {[72, 54, 64].map((width, index) => (
-            <span
-              key={index}
-              className={cn("block h-1.5 origin-left rounded-full bg-foreground/15 animate-site-grow-x", GROW)}
-              style={{ width: `${width}%`, animationDelay: `${200 + index * 120}ms` }}
-            />
-          ))}
-        </div>
-        <span className="absolute right-4 bottom-3 text-title-sm font-semibold tracking-tight text-foreground">Autopilots</span>
-      </div>
-      <div className="flex items-center gap-2 px-3 py-2 text-caption">
-        <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-        <span className="text-muted-foreground">{meta}</span>
-      </div>
-    </div>
-  );
-}
-
 const SOURCE_TONE = { Intercom: "bg-sky-500", Discord: "bg-indigo-500" } as const;
 
 export function ReportCluster({ reports }: { reports: { source: keyof typeof SOURCE_TONE; from: string; quote: string }[] }) {

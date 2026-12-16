@@ -225,7 +225,9 @@ function SystemWakeupControl({ row, busy }: { row: WorkspaceWakeup; busy: boolea
       disabled={busy || update.isPending}
       aria-label={`${row.issue_identifier} · ${t(($) => $.wakeups.system.toggle)}`}
       onCheckedChange={(enabled) =>
-        update.mutate({ rule: "child_done", enabled }, { onError: () => toast.error(t(($) => $.wakeups.system.save_error)) })
+        void update.mutateAsync({ rule: "child_done", enabled }).catch(() =>
+          toast.error(t(($) => $.wakeups.system.save_error)),
+        )
       }
     />
   );
@@ -265,9 +267,9 @@ function WakeupControls({ row, busy }: { row: WorkspaceWakeup; busy: boolean }) 
         closed={row.issue_closed}
         pending={busy || !row.can_manage || disable.isPending || enable.isPending}
         onDisable={() =>
-          disable.mutate(row.id, {
-            onError: (err) => toast.error(text.error(err, ti(($) => $.wakeups.disable_error))),
-          })
+          void disable.mutateAsync(row.id).catch((err) =>
+            toast.error(text.error(err, ti(($) => $.wakeups.disable_error))),
+          )
         }
         onEnable={async (input = {}) => {
           await enable.mutateAsync({ id: row.id, revision: row.revision ?? 0, ...input });

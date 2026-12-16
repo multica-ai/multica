@@ -13,7 +13,6 @@
       "next_run": "次回実行",
       "created": "作成日時"
     },
-    "last_run_empty": "--",
     "no_matches": "該当する自動化はありません",
     "retry": "再試行"
   },
@@ -320,7 +319,6 @@
     "toast_update_partial": "オートパイロットは更新しましたが、スケジュールを保存できませんでした",
     "toast_update_partial_with_reason": "オートパイロットは更新しましたが、スケジュールを保存できませんでした: {{reason}}",
     "toast_update_failed": "オートパイロットを更新できませんでした",
-    "section_agent": "エージェント",
     "section_assignee": "担当者",
     "select_agent": "エージェントを選択",
     "select_assignee": "エージェントまたはスクワッドを選択",
@@ -329,10 +327,8 @@
     "no_project": "プロジェクトなし",
     "section_subscribers": "購読者",
     "subscribers_hint": "このオートパイロットが作成するすべてのタスクを自動で購読します",
-    "subscribers_empty": "購読者はいません。チームメイトを追加すると、毎回通知されます",
     "subscribers_add": "購読者を追加",
     "subscribers_search_placeholder": "名前でメンバーを検索…",
-    "subscribers_no_results": "一致するメンバーはいません",
     "subscribers_remove_tooltip": "削除",
     "section_output_mode": "出力モード",
     "section_schedule": "スケジュール",
@@ -542,7 +538,6 @@
     "cancel": "キャンセル",
     "confirm": "無効にする",
     "disabling": "無効化中…",
-    "batch_result": "無効化：{{succeeded}} 件。失敗：{{failed}} 件。",
     "scopes": {
       "active": "待機中・実行中",
       "all": "すべてのウェイクアップ",

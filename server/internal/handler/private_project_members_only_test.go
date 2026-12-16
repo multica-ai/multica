@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -82,6 +83,61 @@ func TestPrivateProjectUnreadCountIgnoresWorkspaceRole(t *testing.T) {
 	addProjectMemberRow(t, f.projectID, f.outsideAdmin)
 	if got := count(f.outsideAdmin); got != before+1 {
 		t.Fatalf("admin in the member list: unread count = %d, want %d", got, before+1)
+	}
+}
+
+// The unread summary picks each issue's newest row first and checks
+// visibility only on the unread ones (MUL-11272). Every row of an issue shares
+// its visibility, so the counts must equal checking each row: a hidden issue
+// never counts, whatever its rows' read state, and a visible one counts only
+// while its newest row is unread.
+func TestUnreadSummaryChecksVisibilityOnIssueGroups(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	guest := createPlainMember(t, f.marker+"-guest@multica.test")
+	dbfx.Exec(t, `UPDATE member SET role = 'guest' WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, guest)
+	addProjectMemberRow(t, f.projectID, guest)
+	secretRead := dbfx.Issue(t, f.marker+" secret read issue", testutil.Cols{"project_id": f.projectID})
+	publicRead := dbfx.Issue(t, f.marker+" public read issue")
+
+	// notify writes one row per read state, oldest first; an empty issueID
+	// writes a row without an issue.
+	notify := func(recipient, issueID string, reads ...bool) {
+		t.Helper()
+		for n, read := range reads {
+			cols := testutil.Cols{
+				"workspace_id": testWorkspaceID, "recipient_type": "member", "recipient_id": recipient,
+				"type": "mentioned", "severity": "info", "title": f.marker + " summary", "read": read,
+				"created_at": testutil.Raw(fmt.Sprintf("now() - interval '%d minutes'", len(reads)-n)),
+			}
+			if issueID != "" {
+				cols["issue_id"] = issueID
+			}
+			dbfx.Insert(t, "inbox_item", cols)
+		}
+	}
+	for _, user := range []string{f.insider, f.outsider, guest} {
+		notify(user, f.secretIssue, true, false) // newest unread
+		notify(user, secretRead, false, true)    // older unread, newest read
+		notify(user, f.publicIssue, true, false) // newest unread
+		notify(user, publicRead, false, true)    // older unread, newest read
+		notify(user, "", false)
+	}
+
+	for _, tc := range []struct {
+		name string
+		user string
+		want int64
+	}{
+		{"project member", f.insider, 3},  // secret, public, no issue
+		{"outside member", f.outsider, 2}, // public, no issue
+		{"guest", guest, 1},               // secret: only its project's issues
+	} {
+		var summary []InboxWorkspaceUnreadResponse
+		testutil.Call(t, testHandler.UnreadInboxSummary, asUser(newRequest(http.MethodGet, "/api/inbox/unread-summary", nil), tc.user)).
+			Want(http.StatusOK).JSON(&summary)
+		if len(summary) != 1 || summary[0].WorkspaceID != testWorkspaceID || summary[0].Count != tc.want {
+			t.Errorf("%s: unread summary = %+v, want %d in the workspace", tc.name, summary, tc.want)
+		}
 	}
 }
 

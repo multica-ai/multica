@@ -273,6 +273,25 @@ describe("IssueDetailSkeleton embedded layouts", () => {
     localStorage.removeItem(storageKey);
   });
 
+  it("applies the persisted right-sidebar percentage clamped to panel bounds and renders card-shaped timeline skeleton", () => {
+    const storageKey = "react-resizable-panels:multica_issue_detail_layout";
+    localStorage.setItem(storageKey, JSON.stringify({ content: 65, sidebar: 35 }));
+    const view = render(wrapper({ children: <IssueDetailSkeleton /> }));
+    const sidebar = view.container.querySelector<HTMLElement>(
+      '[data-slot="issue-detail-skeleton-sidebar"]',
+    );
+    expect(sidebar).not.toBeNull();
+    expect(sidebar?.style.width).toBe("35%");
+    expect(sidebar?.style.minWidth).toBe("260px");
+    expect(sidebar?.style.maxWidth).toBe("420px");
+    const timeline = view.container.querySelector('[data-slot="timeline-skeleton"]');
+    expect(timeline).not.toBeNull();
+    expect(timeline?.querySelector('[data-slot="card"]')).not.toBeNull();
+    expect(timeline?.querySelector(".size-6.rounded-full")).not.toBeNull();
+    view.unmount();
+    localStorage.removeItem(storageKey);
+  });
+
   it("reserves no Inbox bar on the issue page, even for an issue in the Inbox", () => {
     const getIssue = vi.fn(() => new Promise<never>(() => {}));
     setApiInstance({ getIssue, getBaseUrl: () => "" } as unknown as ApiClient);

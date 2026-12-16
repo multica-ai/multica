@@ -27,6 +27,12 @@ const (
 	// Gated so only daemons+servers that both support it route claim over WS;
 	// everyone else keeps using the HTTP claim endpoint.
 	DaemonCapabilityRPCV1 = "rpc-v1"
+	// DaemonCapabilityTaskTerminalHintV1 is a server capability, sent in the
+	// WebSocket heartbeat ack: the server pushes EventDaemonTaskTerminal when it
+	// moves a task to a terminal state. Only then may a daemon on that
+	// connection poll task status at its long safety-net interval; against an
+	// older server it keeps the short cancellation poll.
+	DaemonCapabilityTaskTerminalHintV1 = "task-terminal-hint-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
@@ -103,6 +109,10 @@ const (
 	// CLI has `doc comment add`. An older daemon would treat such a task as an
 	// issue run with no issue, so the claim fails it before launch instead.
 	DaemonCapabilityDocCommentV1 = "doc-comment-v1"
+	// DaemonCapabilityLarkCLIAutoInstallV1 advertises that the daemon handles
+	// PendingWorkKindLarkCLIEnsure notifications and reports companion lark-cli
+	// installation progress via POST /api/daemon/runtimes/{id}/cli-tools.
+	DaemonCapabilityLarkCLIAutoInstallV1 = "lark-cli-auto-install-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"
@@ -233,8 +243,13 @@ type TaskProgressPayload struct {
 
 // TaskUsageUpdatedPayload invalidates cached usage after a successful report.
 // It carries no usage values; clients refetch through their authorized APIs.
+// The run's scope, like every other task event's, lets a client refresh only
+// the issue, chat or doc the run belongs to.
 type TaskUsageUpdatedPayload struct {
-	TaskID string `json:"task_id"`
+	TaskID        string `json:"task_id"`
+	IssueID       string `json:"issue_id,omitempty"`
+	ChatSessionID string `json:"chat_session_id,omitempty"`
+	DocID         string `json:"doc_id,omitempty"`
 }
 
 // TaskFailRequest reports the terminal failure of a daemon task.
@@ -297,6 +312,26 @@ type TaskMessagePayload struct {
 	// present as unknown rather than as complete.
 	OutputTruncated *bool  `json:"output_truncated,omitempty"`
 	CreatedAt       string `json:"created_at,omitempty"`
+	// DetailsHidden reports that the agent restricts its tool inputs and
+	// outputs and this reader is not allowed them: Input, Output and Content
+	// were removed from this tool_use/tool_result, not empty to begin with.
+	DetailsHidden bool `json:"details_hidden,omitempty"`
+}
+
+// WithoutToolDetails returns the message as a reader outside an agent's tool
+// details audience gets it. A tool call keeps its name, identity and timing;
+// its input, output and any text it carried are dropped. Prose, reasoning and
+// errors are not tool details and pass through unchanged.
+func (p TaskMessagePayload) WithoutToolDetails() TaskMessagePayload {
+	if p.Type != "tool_use" && p.Type != "tool_result" {
+		return p
+	}
+	p.Input = nil
+	p.Output = ""
+	p.Content = ""
+	p.OutputTruncated = nil
+	p.DetailsHidden = true
+	return p
 }
 
 // DaemonRegisterPayload is sent from daemon to server on connection.
@@ -486,7 +521,7 @@ type ChatSessionUpdatedPayload struct {
 	// Status is set only by the archive/unarchive path ("active"/"archived");
 	// nil on rename/pin so a receiver leaves the existing status untouched.
 	Status    *string `json:"status,omitempty"`
-	UpdatedAt string  `json:"updated_at"`
+	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket
@@ -532,6 +567,59 @@ type DaemonHeartbeatAckPayload struct {
 // HeartbeatStatusRuntimeGone is the ack Status used when the runtime row no
 // longer exists server-side. Companion to DaemonHeartbeatAckPayload.RuntimeGone.
 const HeartbeatStatusRuntimeGone = "runtime_gone"
+
+// Per-runtime statuses of an HTTP heartbeat batch entry besides "ok" and
+// HeartbeatStatusRuntimeGone. They match the single-runtime answers a daemon
+// only logs: denied is the workspace-access refusal (404 "not found" / 403),
+// error a failed liveness write (500).
+const (
+	HeartbeatStatusDenied = "denied"
+	HeartbeatStatusError  = "error"
+)
+
+// Reasons a daemon gives for sending a heartbeat over HTTP rather than its
+// WebSocket (MUL-11328). The server only counts them.
+const (
+	// HeartbeatReasonWSDisconnected: no WebSocket connection is attached.
+	HeartbeatReasonWSDisconnected = "ws_disconnected"
+	// HeartbeatReasonWSAckStale: the WebSocket is attached but the runtime's
+	// heartbeat ack is older than the freshness window.
+	HeartbeatReasonWSAckStale = "ws_ack_stale"
+	// HeartbeatReasonPendingWorkHint: an immediate pull after a
+	// daemon:pending_work hint.
+	HeartbeatReasonPendingWorkHint = "pending_work_hint"
+)
+
+// DaemonHeartbeatMaxBatchRuntimes caps runtime_ids in one HTTP heartbeat
+// batch. A daemon with more runtimes splits them across requests.
+const DaemonHeartbeatMaxBatchRuntimes = 200
+
+// DaemonHeartbeatBatchRequest is the batch form of POST /api/daemon/heartbeat
+// (MUL-11328): one request for every runtime whose WebSocket heartbeat is not
+// being acknowledged, instead of one request per runtime. A server that
+// predates it answers 400 "runtime_id is required", and the daemon then falls
+// back to the single-runtime form.
+type DaemonHeartbeatBatchRequest struct {
+	RuntimeIDs           []string `json:"runtime_ids"`
+	Reason               string   `json:"reason,omitempty"`
+	SupportsBatchImport  bool     `json:"supports_batch_import,omitempty"`
+	SupportsQueuedUpdate bool     `json:"supports_queued_update,omitempty"`
+}
+
+// DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one
+// entry per distinct requested runtime, each shaped like a WebSocket heartbeat
+// ack: Status "ok" with the runtime's pending actions, RuntimeGone for a
+// runtime that does not exist or is not this caller's, or one of the
+// HeartbeatStatus* values above. One runtime never fails the whole batch.
+//
+// NextHeartbeatMs is how long the daemon should wait before its next HTTP
+// heartbeat round, so the server sets the fallback cadence without a daemon
+// release.
+type DaemonHeartbeatBatchResponse struct {
+	Status          string                      `json:"status"`
+	Runtimes        []DaemonHeartbeatAckPayload `json:"runtimes"`
+	NextHeartbeatMs int64                       `json:"next_heartbeat_ms,omitempty"`
+}
 
 // DaemonHeartbeatPendingUpdate describes a CLI-update action the daemon
 // should run for the runtime.

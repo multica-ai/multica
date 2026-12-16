@@ -183,7 +183,8 @@ Protocol.
 `leader` (default): a member reply with no explicit `@agent` / `@squad` mention
 wakes the leader, as described under
 [Comment and mention behavior](#comment-and-mention-behavior); one that
-mentions another agent or squad runs only that target (see
+mentions another agent or squad runs only that target, unless every such
+mention is refused, in which case it wakes the leader instead (see
 `references/mentions.md`).
 
 `direct`, for a comment written by a member's run on the squad's own issue:
@@ -191,7 +192,8 @@ mentions another agent or squad runs only that target (see
 - mentioning another squad member runs only that member; the leader is not
   woken;
 - mentioning a person (and no agent) wakes nobody; the person replies;
-- a reply that names no next owner goes back to the leader;
+- a reply that names no next owner goes back to the leader; an `@agent` /
+  `@squad` mention that is refused does not count as naming one;
 - the issue goes back to the leader instead of the named member when the same
   two members have already passed it back and forth 3 rounds, or the issue has
   taken 20 member handoffs in 24 hours;

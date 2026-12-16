@@ -24,7 +24,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 You also need to pick an email service, otherwise verification codes and invitations are only written to the server log.
 
 <Callout type="warning">
-`JWT_SECRET` is required in production: with `APP_ENV=production` the backend refuses to boot if it is empty or a known placeholder (generate one with `openssl rand -hex 32`). Do not set `MULTICA_DEV_VERIFICATION_CODE`.
+`JWT_SECRET` is required outside allowlisted dev/test environments (`development`, `dev`, `local`, `test`): when `APP_ENV` is empty, `production`, `prod`, `staging`, or any other value, the backend refuses to boot if `JWT_SECRET` is empty or a known placeholder (generate one with `openssl rand -hex 32`). Do not set `MULTICA_DEV_VERIFICATION_CODE`.
 </Callout>
 
 ## API and database
@@ -35,24 +35,36 @@ You also need to pick an email service, otherwise verification codes and invitat
 | `DATABASE_MAX_CONNS` | `25` | Maximum database connections per API process |
 | `DATABASE_MIN_CONNS` | `5` | Minimum connections each API process keeps |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | PostgreSQL `work_mem` ceiling in MB for each search plan node; set `1`-`64` to lower it or `0` to keep the database/session default |
-| `DATABASE_REPLICA_URL` | empty | Optional PostgreSQL read-only replica connection string; new connections are validated as read-only, while businesses must explicitly opt into eventual-consistency reads in code |
+| `DATABASE_REPLICA_URL` | empty | Optional PostgreSQL read-only replica connection string; new connections are validated as read-only, and eligible eventual-consistency read paths (issue lists/search/comments/blockers, inbox reads, agent/run history and presence, chat session lists, and selected background scans) route to the replica while other reads stay on primary |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | Maximum replica connections per API process |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | Minimum replica connections each API process keeps |
 | `MULTICA_DATABASE_STARTUP_TIMEOUT` | `3m` | Container-level retry budget shared by migration and API startup; set to `0` for one fail-fast attempt per phase |
 | `MULTICA_DATABASE_CONNECT_TIMEOUT` | `5s` | Fallback timeout for each startup connection attempt; native pgx `connect_timeout`, `PGCONNECT_TIMEOUT`, or service settings take precedence |
 | `PORT` | `8080` | API listen port |
 | `JWT_SECRET` | required in production | Secret for sign-in JWTs and some signing flows; production refuses to boot on empty or known placeholders |
-| `APP_ENV` | empty | Set to `production` in production |
+| `APP_ENV` | empty (treated as production) | Only `development`, `dev`, `local`, and `test` enable dev fallbacks (`JWT_SECRET` default and `MULTICA_DEV_VERIFICATION_CODE`); empty or any other value (including `production`, `prod`, `staging`) is treated as production |
 | `AUTH_TOKEN_TTL` | `720h` (30 days) | Lifetime of browser JWTs and cookies; accepts a Go duration or a positive integer of seconds. Sessions slide: one in continuous use is re-issued rather than expiring, from the halfway point of its lifetime onward. Values below `60s` are clamped to `60s` |
 | `LOG_LEVEL` | application default | Log level |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | How long to wait after a termination signal before graceful shutdown begins |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | How long an offline runtime may reconnect before its in-flight runs fail; values below `150s` are clamped |
-| `FF_LOCAL_SEARCH_INDEX` | `on` | Web and Desktop keep a local search index per workspace; set to `off` to make clients search through the server instead |
+| `FF_LOCAL_SEARCH_INDEX` | `on` | Web and Desktop keep a local search index per workspace. An issue whose comments total more than 16 MiB is indexed without them, so local search does not match text in those comments. Set to `off` to make clients search through the server instead |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Enables the 365-day range on the Analytics page; set to `off` if year-long dashboard queries are too slow for your database |
 
 When setting a shutdown hold on Kubernetes, `terminationGracePeriodSeconds` must exceed the hold plus the time the actual shutdown needs.
 
 The primary and replica connection limits are independent. Budget their sum across every API process against the PostgreSQL cluster's connection ceiling. Replica connections are recycled after five minutes by default to refresh read-only validation after promotion. Replica connection failures transparently fall back to primary and open a short passive circuit; no background database probe is added. Replica reads have no application-enforced staleness bound, so monitor lag in the database layer and keep consistency-sensitive reads on primary.
+
+### Secret encryption and process hardening [#secret-encryption]
+
+| Variable | Default | Description |
+|---|---|---|
+| `MULTICA_VERIFICATION_CODE_SECRET` | empty (derived from `JWT_SECRET`) | Optional dedicated secret for HMAC-SHA256 email verification code digests; when unset, a domain-separated 32-byte key is derived from `JWT_SECRET` via HKDF-SHA256 |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | empty (plaintext) | Enables AES-256-GCM encryption at rest for agent `custom_env`, `custom_args`, `mcp_config`, workspace MCP server configs, and per-run MCP overlays, pinning the AWS KMS key ARN used to unwrap rows in `data_encryption_key`. Unset keeps plaintext storage with a startup warning (refuses to start if keys or sealed values already exist) |
+| `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | Go duration (minimum `1m`) for polling `data_encryption_key` for newly added keys |
+| `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` or `plaintext`; `plaintext` still reads sealed values and serves as the rollback write mode |
+| `MULTICA_ALLOW_PROCESS_DUMP` | `false` | Set to `true` to turn off Linux startup hardening (disabling core dumps and marking the process non-dumpable); debugging only |
+
+Adding KMS-wrapped data keys, rotation, rollout, and rollback (`./agent_secrets encrypt|reencrypt|decrypt|status`) are documented in `docs/agent-secret-encryption.md` in the repository.
 
 ## Public URLs and browser access
 
@@ -62,9 +74,9 @@ The primary and replica connection limits are independent. Budget their sum acro
 | `MULTICA_APP_URL` | falls back to `FRONTEND_ORIGIN` | User-reachable web URL; CLI sign-in and account-link URLs use it |
 | `MULTICA_PUBLIC_URL` | empty | Public API URL; used for webhook URLs and runtime connection instructions |
 | `MULTICA_DAEMON_SERVER_URL` | falls back to `MULTICA_PUBLIC_URL`, then `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | Server URL the API process inserts into `multica setup self-host`; set it when daemons reach the API at a different URL than the public webhook URL |
-| `CORS_ALLOWED_ORIGINS` | empty | Extra allowed HTTP origins, comma-separated |
-| `ALLOWED_ORIGINS` | falls back to CORS / frontend origins | WebSocket origin allowlist, comma-separated |
+| `CORS_ALLOWED_ORIGINS` | falls back to `FRONTEND_ORIGIN` | Allowed browser origins, comma-separated; governs both HTTP CORS and the WebSocket origin check. Setting it replaces `FRONTEND_ORIGIN` in the allowlist, so include the frontend origin as well |
 | `COOKIE_DOMAIN` | empty | Required when the frontend and API use different hosts and the browser talks to the API domain directly; keep empty for single-domain deployments |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web app from `/api/config` at runtime (backend restart required, no web rebuild) |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` is returned by the unauthenticated `/api/config` endpoint and is visible to clients. Treat it as public configuration; never put credentials, tokens, or other secrets in it.
@@ -96,7 +108,7 @@ SMTP takes priority over Resend whenever `SMTP_HOST` is non-empty.
 | `SMTP_USERNAME` | empty | Username; leave empty for anonymous relays |
 | `SMTP_PASSWORD` | empty | Password |
 | `SMTP_FROM_EMAIL` | falls back to `RESEND_FROM_EMAIL` | Envelope From and message From |
-| `SMTP_TLS` | `starttls` | `implicit`, `smtps`, or `ssl` means implicit TLS; port 465 enables it automatically |
+| `SMTP_TLS` | `implicit` on port `465`, `starttls` otherwise | `implicit`, `smtps`, or `ssl` starts TLS on connect. An explicit `starttls` overrides the port default and upgrades only if the relay offers STARTTLS |
 | `SMTP_TLS_INSECURE` | `false` | Skips certificate verification; trusted internal networks only |
 | `SMTP_EHLO_NAME` | hostname | EHLO/FQDN required by strict relays |
 
@@ -117,7 +129,8 @@ SMTP takes priority over Resend whenever `SMTP_HOST` is non-empty.
 | `ALLOWED_EMAIL_DOMAINS` | empty | Email domains allowed to sign up, comma-separated |
 | `DISABLE_WORKSPACE_CREATION` | `false` | Blocks all users from creating workspaces; no owner/admin exception |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | empty | Full email addresses allowed to create workspaces, comma-separated. When set, all other users get 403. `DISABLE_WORKSPACE_CREATION=true` takes precedence. Grants no access to other workspaces |
-| `MULTICA_DEV_VERIFICATION_CODE` | empty | Fixed 6-digit test code for non-production environments |
+| `ACCESS_ALLOWED_EMAILS` | empty | Accounts allowed to sign in and call the API, comma-separated: exact addresses (`alice@example.com`) or whole domains (`*@example.com`). When set, everyone else gets 403, including existing accounts and invited users. An invalid entry stops the backend from starting |
+| `MULTICA_DEV_VERIFICATION_CODE` | empty | Fixed 6-digit test code; takes effect only when `APP_ENV` is `development`, `dev`, `local`, or `test` |
 
 For the exact allowlist evaluation order, see [Sign-in and signup](/auth-setup#signup-restrictions).
 
@@ -169,19 +182,49 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 | `REDIS_URL` | empty | The one connection URL used by all Redis-backed features, including shared rate limiting, realtime events, channel WebSocket leases, and token caches |
 | `REDIS_CLUSTER_MODE` | `false` | Forces the Redis Cluster client, including for a single configuration endpoint; cluster mode requires database 0 and `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Set `true` when a managed Redis blocks `CLIENT SETNAME` |
+| `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | How often daemons report the live transcript of a run nobody has open; runs someone has open and chat replies stay at `150ms`. Needs `REDIS_URL`; set `150ms` to keep every run live |
 | `RATE_LIMIT_AUTH` | `5` | Per-IP requests per minute to send a verification code or start Google sign-in |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Per-IP code verifications per minute |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Workspace invitations each inviter may create per 10-minute sliding window; `0` disables this gate |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Workspace invitations all admins may create per workspace per 24-hour sliding window; `0` disables this gate |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Invitations one normalized recipient email may receive across workspaces per 24-hour sliding window; `0` disables this gate |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | API requests per hour each person's personal access tokens may make in each workspace, and again outside any workspace; `0` is unlimited. Needs `REDIS_URL`. See [Rate limits](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | The same for signed-in web, Desktop, and mobile sessions, counted apart from tokens; `0` is unlimited |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | API requests per hour for each agent run's temporary token; `0` is unlimited |
+| `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Failed authentications per hour from one client IP before the API answers `429` instead of `401`; `0` is unlimited |
+| `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` refuses requests past the `RATE_LIMIT_API_*` limits with `429`; `observe` only reports them in metrics and the `X-RateLimit-*` headers; `off` turns them off |
 | `RATE_LIMIT_TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs allowed to provide `X-Forwarded-For` |
 | `MULTICA_TRUSTED_PROXIES` | empty | Trusted proxy CIDRs for automation webhooks and realtime connections |
 
 Deployments behind a reverse proxy must list their real proxy ranges. Do not blanket-trust all sources, or clients can forge forwarded IPs.
 
-The auth rate limits require `REDIS_URL`; without it, the startup log notes that auth rate limiting is disabled. Invitation limits still run in process-local memory without Redis and become shared across replicas when Redis is configured. If configured Redis becomes temporarily unavailable, auth rate limiting fails open, while invitation creation returns a retryable `503` instead of sending email without protection.
+Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP limiter (single-node, with IPv6 aggregated by `/64`), and invitation limits also run in process-local memory. With `REDIS_URL` configured, both become shared across replicas; if configured Redis is unavailable, auth routes and invitation creation both fail closed with a retryable `503` instead of allowing unthrottled requests.
 
-## External integrations
+## Live doc co-editing [#live-doc-co-editing]
+
+[Workspace docs](/workspace-docs) save through the API on their own. Run the optional `collab` service to let multiple people edit a doc together in real time.
+
+| Variable | Service | Default | Description |
+|---|---|---|---|
+| `COLLAB_SECRET` | backend, collab | empty | Shared secret that signs editor tickets and authenticates the backend and collab to each other (`openssl rand -hex 32`). In `docker-compose.selfhost.yml`, setting it also points the backend at `http://collab:8095` |
+| `COMPOSE_PROFILES` | Compose | empty | Add `collab` (`COMPOSE_PROFILES=collab`) to start the collab service |
+| `COLLAB_INTERNAL_URL` | backend | empty (Compose derives `http://collab:8095` from `COLLAB_SECRET`) | Where the backend reaches collab; live co-editing is off whenever this or `COLLAB_SECRET` is empty |
+| `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Listen address for the backend's collab load/store callbacks. Keep it off published ports and reverse proxies; the public listener answers those paths with `403` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | Live-editing WebSockets one client IP may hold open through `/collab`; uses `RATE_LIMIT_TRUSTED_PROXIES` behind a proxy |
+| `MULTICA_API_URL` | collab | required (Compose sets `http://backend:8096`) | Where collab reaches the backend's callback listener |
+| `COLLAB_PORT` | collab | `8095` | Listen port for the collab service |
+| `MULTICA_CDN_DOMAIN` | collab | empty | Must match the CDN domain the backend reports (`CLOUDFRONT_DOMAIN` with S3, or the host of `LOCAL_UPLOAD_BASE_URL` with local uploads; empty when unset) |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR` | collab | `100` | Live connections one person or agent may hold across all docs; past the cap, new joins fall back to saving through the API |
+| `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | `500` | Open docs one workspace may hold in memory at once; past the cap, new joins fall back to saving through the API |
+| `COLLAB_MAX_HEAP_RATIO` | collab | `0.8` | Share of the Node heap limit past which collab loads no further docs; set the heap limit below the container memory limit with `NODE_OPTIONS=--max-old-space-size=<MB>` |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | `8388608` (8 MiB) | Largest WebSocket message accepted, before authentication too |
+| `COLLAB_STORE_DEBOUNCE_MS` | collab | `5000` | Quiet period in milliseconds before a changed doc is written back |
+| `COLLAB_STORE_MAX_DEBOUNCE_MS` | collab | `30000` | Longest a continuously edited doc goes unsaved, in milliseconds |
+| `MULTICA_COLLAB_IMAGE` | Compose | `ghcr.io/multica-ai/multica-collab` | Collab image repository; tag follows `MULTICA_IMAGE_TAG` |
+
+Run exactly one collab instance: each open doc lives in that process's memory. Keep both the collab service and `COLLAB_CALLBACK_ADDR` off public networks, and route `/collab` alongside `/ws` on your reverse proxy. For Compose and Helm setup details, see [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
+## External integrations [#external-integrations]
 
 | Integration | Variable | Description |
 |---|---|---|
@@ -192,13 +235,19 @@ The auth rate limits require `REDIS_URL`; without it, the startup log notes that
 | GitHub | `GITHUB_APP_ID` | Required for new connections to verify installation control; also used by PR cards and repository browsing |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Required for new connections to verify installation control; also used by PR cards and repository browsing |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Base64-encoded 32-byte credential encryption key |
+| Lark | `MULTICA_LARK_WS_PROXY_URL` | Optional fixed HTTP CONNECT proxy URL used only for the Bot's WebSocket handshake. When unset, the handshake follows the standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables, which all other Lark HTTP requests always use |
 | Slack | `MULTICA_SLACK_SECRET_KEY` | Base64-encoded 32-byte token encryption key |
+| DingTalk | `MULTICA_DINGTALK_SECRET_KEY` | Base64-encoded 32-byte credential encryption key |
+| WeCom | `MULTICA_WECOM_SECRET_KEY` | Base64-encoded 32-byte smart-bot secret encryption key |
 | Telegram | `MULTICA_TELEGRAM_SECRET_KEY` | Base64-encoded 32-byte Bot token encryption key |
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Base64-encoded 32-byte encryption key for WeChat bot credentials and QR state |
-| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Tool steps shown in the streamed reply: `auto` (default: details in private chats, kind of work in groups), `off`, `summary` or `detail` |
+| Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Tool steps shown in the streamed reply: `auto` (default: details in private chats, kind of work in groups), `off`, `summary` or `detail` (agents with **Restrict tool details** enabled still omit tool arguments) |
 | Self-hosted Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab integration switch; enabled by default in compose |
 | Self-hosted Git | `MULTICA_VCS_SECRET_KEY` | Base64-encoded 32-byte encryption key (`openssl rand -base64 32`); the feature is entirely unavailable without it |
+| Key rotation | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Optional previous base64-encoded 32-byte key for zero-downtime rotation of `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Servers seal with the current key and open values sealed under either key |
 | Theme store | `MULTICA_THEME_REGISTRY_URL` | Another registry's `index.json`, such as a fork of the official one; see [Themes and appearance](/themes#self-hosting) |
+
+To rotate an integration key without breaking stored connections, deploy the new key in `MULTICA_<NAME>_SECRET_KEY` with the retiring key in `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, re-seal stored rows using `server/cmd/rekey_secrets` (see `server/cmd/rekey_secrets/README.md`), and remove `*_PREVIOUS` after the verification run exits 0.
 
 Without `GITHUB_APP_ID` and the private key, PRs still link, mirror, and move issues on merge normally, but cards show no CI or mergeability status, and the "pick from GitHub" repository entry is disabled.
 
@@ -219,6 +268,8 @@ This group configures server-side assist generation, such as conversation titles
 `MULTICA_LLM_MAX_RETRIES` is the single source for the retry policy. Leave it unset for the default of 2, set `0` to send exactly one request per call, or set 1–5 to cap retries at that many. It is a ceiling, not a quota: only retryable failures consume it, and a success or the caller's own deadline can end the call sooner. Any other value — negative, non-numeric, or above 5 — fails startup instead of being corrected silently. The ceiling is a latency budget: backoff starts at 0.5s and doubles to an 8s cap, so a larger budget would outlast the callers' own deadlines and turn a retryable failure into a timeout. Retries cover connection failures and HTTP 408, 409, 429 and 5xx; all other 4xx responses are returned as-is. The server logs the effective policy at startup as `llm retry policy`, with no credentials in the line.
 
 `MULTICA_LLM_DISABLE_THINKING` is for gateways whose models spend a reasoning ("thinking") pass that dominates the latency budget of the assist calls. When set to `true` (or `1`), the server adds `chat_template_kwargs: {"enable_thinking": false}` to every request body; gateways that forward the field — vLLM/sglang-style deployments and some GLM/Qwen-style LiteLLM routes — then skip the thinking pass. Standard OpenAI endpoints reject unknown body fields, so only enable this when your upstream accepts it. GPT-5.6-family models and GPT-6 Luna already get `reasoning_effort: none` on the follow-up questions request. Chat auto-titling sends no reasoning field; this switch affects it only when the configured upstream accepts `chat_template_kwargs`. Accepted values are `true`/`false` and `1`/`0` (case-insensitive); anything else fails startup. The startup log reports the effective state alongside the retry policy.
+
+DeepSeek's official API needs no extra setting. DeepSeek models think by default, so when `MULTICA_LLM_BASE_URL` points at `api.deepseek.com` (for example `https://api.deepseek.com`), the server adds `thinking: {"type": "disabled"}` to every request on its own. No other upstream — OpenAI included — receives this field. A gateway or relay in front of DeepSeek is not detected and keeps its current request shape.
 
 Two features use this layer, and each one sends chat content to the endpoint you configure:
 
@@ -242,16 +293,17 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | Runtime display name |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Run polling interval when no wake event arrives |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter makes the normal default `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
-| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat interval |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Base heartbeat interval. The server can lengthen the interval between fallback HTTP batches, but cannot shorten it |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Concurrent run ceiling per daemon |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Absolute time limit per run; `0` means no limit |
-| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Silence ceiling with no output and no tool execution; `0` disables the watchdog entirely |
+| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Silence ceiling with no output and no tool execution; `0` disables the watchdog entirely; silence during a Codex `clock.sleep` (capped at `12h`) only counts once the sleep ends or its announced end passes; a Claude Code run stays open without output while a background task it started (`run_in_background`, a background agent, Monitor) is still running or its report has not yet been handled, and that wait counts as silence |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | same as `MULTICA_AGENT_IDLE_WATCHDOG` | Silence ceiling for a single tool call; set it only to give tools more room than the model gets, `0` never force-stops a tool call. Cursor background shells stay in flight until their owned processes exit; at this boundary the daemon stops those processes and gives Cursor a fresh watchdog budget to produce its terminal result. If process ownership or cleanup cannot be verified, the ordinary run-cancellation policy applies |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode-specific silence threshold |
-| `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | larger of idle and tool budgets, or `10m` when the daemon watchdog is off | Codex semantic-silence threshold. Codex's timer cannot see whether a tool is running. When `MULTICA_AGENT_IDLE_WATCHDOG` is `0`, Codex keeps its own `10m` default unless this variable is set. |
+| `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | larger of idle and tool budgets, or `10m` when the daemon watchdog is off | Codex semantic-silence threshold. Codex's timer cannot see whether a tool is running. When `MULTICA_AGENT_IDLE_WATCHDOG` is `0`, Codex keeps its own `10m` default unless this variable is set. During a Codex `clock.sleep` (capped at `12h`) it waits until the announced end plus up to `1m`, and at least this threshold from the sleep's start. |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Explicit override for the Codex first-turn no-progress ceiling; `0` keeps the default. The effective first-turn wait stays bounded by `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` and the overall execution timeout — set `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` strictly above this value (with some margin), or the wait is truncated to it and the model-catalog startup retry is skipped. Equal values are not enough: the semantic timer is armed first, so at equal durations the retry can still be lost |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start`, `thread/resume`: `60s` | Codex app-server startup handshake ceilings. An explicit value overrides both budgets globally |
 | `MULTICA_CODEX_MEMORY` | off | Set to `1`, `true`, `yes`, or `on` to keep Codex native memory in daemon-managed Codex runs; it is turned off per run by default. See [Codex native memory and subagents](/daemon-runtimes#codex-memory) |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | off | Set to `1` in the daemon environment to [inherit user hooks](/daemon-runtimes#codex-hooks). |
 | `MULTICA_CODEX_MULTI_AGENT` | off | Same values; keeps Codex native subagents. The run counts as finished when the parent thread finishes, so results subagents have not handed back are lost |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Grace period after cancellation for Codex app-server to acknowledge `turn/interrupt` and emit `turn/completed`, preserving final token usage before forced process cleanup. On unusually slow hosts, tune this from the interrupt latency recorded in daemon logs |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`; self-hosted `false` | Whether to check for and apply CLI updates automatically |
@@ -259,8 +311,9 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Whether to restart into a `multica` binary replaced on disk out of band (`brew upgrade`, a re-download, a local build). Independent of `MULTICA_DAEMON_AUTO_UPDATE` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Root directory for run working directories |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Linux/macOS only. Parent directory for private per-run temp dirs; must be an existing, writable absolute directory, and an invalid value fails run startup instead of falling back to `/tmp`. Pick a short path — child tools may bind AF_UNIX sockets under it, and `sun_path` is limited to 108 bytes on Linux and 104 on macOS |
+| `MULTICA_CA_BUNDLE` | empty | PEM file of extra certificate authorities (CAs) that the CLI and daemon trust for API connections, in addition to the system certificate store; use it behind a TLS-intercepting proxy. On Windows and macOS, the CA file named in `SSL_CERT_FILE` is trusted too. The daemon passes this variable into runs. See [troubleshooting](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
-For the internal context that the daemon injects into agent tasks, see [Task runtime environment](/daemon-runtimes#task-runtime-environment). `MULTICA_REPO_CHECKOUT_MODE` is one of these: the daemon sets it to `isolated` only for Codex runs on Linux and Windows, and it cannot be configured by hand. `MULTICA_*` variables in the daemon's own environment are not passed into runs.
+For the internal context that the daemon injects into agent tasks, see [Task runtime environment](/daemon-runtimes#task-runtime-environment). `MULTICA_REPO_CHECKOUT_MODE` is one of these: the daemon sets it to `isolated` only for Codex runs on Linux and Windows, and it cannot be configured by hand. `MULTICA_*` variables in the daemon's own environment are not passed into runs, except `MULTICA_CA_BUNDLE`.
 
 Precedence is command-line flag → environment variable → `~/.multica/config.json` → built-in default. For watchdog behavior, see [Daemon and runtimes](/daemon-runtimes).
 
@@ -278,14 +331,20 @@ The daemon periodically cleans up run directories, repository caches, session re
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | Set to `false` or `0` to turn the whole cleanup loop off |
 | `MULTICA_GC_INTERVAL` | `2h` | Time between cleanup passes; the first pass runs about 30 seconds after the daemon starts |
-| `MULTICA_GC_TTL` | `24h` | How long after an issue enters the `done` or `closed` category, or a chat session is archived, its run directories are removed |
+| `MULTICA_GC_TTL` | `24h` | Retention since the last update for issues in the `done` or `closed` category and archived chats. For doc discussions and merged branches on open issues, count from the end of the last run |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | How long after completion managed issue-run directories, or only `codex-home` for local-directory runs, are removed. Local runs retain daemon logs, output, and externally stored sessions; homes with local session history stay. `0` disables this expiry |
+| `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | How long after completion an open issue's clean, read-only `workdir/<repo>` checkout stays before only the checkout is removed (retaining `logs/` and `output/`); `0` disables this early cleanup |
+| `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | How long an active chat session's clean, pushed `workdir/<repo>` checkout stays idle before only the checkout is removed (retaining chat metadata and history); `0` keeps it |
 | `MULTICA_GC_ORPHAN_TTL` | `72h` | How long a directory with no owner found must go unchanged before it is removed |
-| `MULTICA_GC_ARTIFACT_TTL` | `12h` | How long after a run ends before the daemon cleans regenerable content. The patterns in the next row apply to open issues and to unarchived chats with managed work directories. The same duration applies to the daemon-managed Codex cache. `0` keeps these caches |
-| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo` | Directory names treated as regenerable, comma-separated. Setting it **replaces** the default list, so include the defaults if you still want them; entries containing `/` or `\` are ignored |
+| `MULTICA_GC_ARTIFACT_TTL` | `12h` | How long after a run ends before the daemon cleans regenerable content. The patterns in the next row apply beneath `workdir/` for open issues and unarchived chats with managed work directories. The same duration applies to the daemon-managed Codex cache. `0` keeps these caches |
+| `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | Directory names under `workdir/` treated as regenerable, comma-separated. Tracked files, nested Git repositories, and links are preserved; generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) also require `.gitignore` confirmation inside a Git checkout. Setting it **replaces** the default list; entries containing `/` or `\` are ignored |
+| `MULTICA_GC_MAX_BYTES` | `50GiB` | Soft disk ceiling for the workspaces root (accepts plain bytes or `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`). When exceeded, inactive entries are evicted oldest-first by safety tier (terminal runs → artifacts → clean unchanged/merged checkouts → clean pushed checkouts); `0` disables quota eviction |
 | `MULTICA_GC_REPO_TTL` | `30d` | How long a bare repository cache that is no longer referenced and has no worktrees must go without a checkout before it is removed; `0` keeps it |
-| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | Whether to run `git reflog expire` and `git gc` on a repository cache after stale agent branches are removed; `false` turns off only this step |
+| `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | Whether to run `git reflog expire` and `git gc` on an idle repository cache after stale agent branches are removed; `false` turns off only this step |
+| `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | Expiry horizon passed to `git reflog expire` and `git gc --prune` during bare repository maintenance |
+| `MULTICA_REPO_PARTIAL_CLONE` | `true` | Whether new bare repository caches clone with `--filter=blob:none` (falling back to a full clone when the remote does not support object filtering) |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | How long Codex session records stay unused before removal; `0` keeps them |
+| `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | How long orphan Claude Code project transcripts under `~/.claude/projects/` (or `$CLAUDE_CONFIG_DIR/projects/`) whose Multica task directory no longer exists stay unused before removal; `0` keeps them |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | How long Hermes session records stay unused before removal; `0` keeps them |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | How long Hermes memory stays unused before removal; `0` keeps it |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | Only for temporary directories left by older daemons without a run lock: how long they must go unchanged before removal. `0` keeps them. Temporary directories with a run lock are removed when the run ends and are unaffected |
@@ -348,7 +407,7 @@ Every built-in tool has a path variable, `MULTICA_<PREFIX>_PATH`. When it is set
 </Accordion>
 </Accordions>
 
-QwenPaw and MiniMax Code have no model variable because Multica never sends them a model; see [AI coding tools comparison](/providers#model-sources). DeepSeek Harness also has `MULTICA_DSH_PROFILE_BUNDLE` and `MULTICA_DSH_PLUGIN_PATH`, covered in the next section.
+QwenPaw has no model variable because Multica never sends it a model; see [AI coding tools comparison](/providers#model-sources). DeepSeek Harness also has `MULTICA_DSH_PROFILE_BUNDLE` and `MULTICA_DSH_PLUGIN_PATH`, covered in the next section.
 
 Machine-wide default arguments via `MULTICA_<PREFIX>_ARGS` are currently supported for seven tools — Claude Code, Codex, CodeBuddy, Qwen Code, Amp, Factory Droid, and QwenPaw — through `MULTICA_CLAUDE_ARGS`, `MULTICA_CODEX_ARGS`, `MULTICA_CODEBUDDY_ARGS`, `MULTICA_QWEN_ARGS`, `MULTICA_AMP_ARGS`, `MULTICA_DROID_ARGS`, and `MULTICA_QWENPAW_ARGS`. For example:
 
@@ -398,13 +457,15 @@ Supported keys:
 | `heartbeat_interval` | `15s` | Heartbeat interval |
 | `log_level` | `debug` | Daemon log level: `debug`, `info`, `warn` or `error`. `LOG_LEVEL` overrides it |
 | `agent_timeout` | unlimited | Absolute time limit per run |
-| `agent_idle_watchdog` | `2h` | Silence ceiling when no tool call is in flight; `0s` turns off the daemon watchdog entirely, including `agent_tool_watchdog` |
+| `agent_idle_watchdog` | `2h` | Silence ceiling when no tool call is in flight; `0s` turns off the daemon watchdog entirely, including `agent_tool_watchdog`; silence during a Codex `clock.sleep` (capped at `12h`) only counts once the sleep ends or its announced end passes |
 | `agent_tool_watchdog` | same as `agent_idle_watchdog` | Silence ceiling while a tool call is in flight; `0s` means the daemon watchdog never stops a run over a silent tool call, so the run is bounded only by `agent_timeout`, which is unlimited by default |
-| `codex_semantic_inactivity_timeout` | derived | Codex semantic-silence threshold. With nothing set it takes the larger of the idle and tool watchdog budgets; a tool budget of `0` falls back to the idle budget, and only when the whole watchdog suite is disabled does Codex keep its own `10m` |
+| `codex_semantic_inactivity_timeout` | derived | Codex semantic-silence threshold. With nothing set it takes the larger of the idle and tool watchdog budgets; a tool budget of `0` falls back to the idle budget, and only when the whole watchdog suite is disabled does Codex keep its own `10m`. During a Codex `clock.sleep` (capped at `12h`) it waits until the announced end plus up to `1m`, and at least this threshold from the sleep's start |
 | `codex_handshake_timeout` | `30s`; `thread/start`, `thread/resume`: `60s` | Codex app-server startup handshake ceilings. An explicit value overrides both budgets globally |
+| `codex_inherit_user_hooks` | `false` | [inherit user hooks](/daemon-runtimes#codex-hooks) |
 | `disable_auto_update` | follows environment | `true` turns auto-update off; `false` clears the local override and returns to the env var or default |
 | `auto_update_check_interval` | `6h` | Update check interval |
 | `disable_auto_reload` | follows environment | `true` stops the daemon following a binary replaced on disk; `false` clears the local override. Resolved separately from `disable_auto_update` |
+| `disable_tls_mlkem` | `false` | `true` leaves the post-quantum key share out of TLS handshakes, for networks that drop large handshakes; see [Troubleshooting](/troubleshooting#multica-login-fails-with-a-tls-handshake-timeout). A `GODEBUG` that sets `tlsmlkem` overrides it |
 | `daemon_log_max_size_mb` | `20` | Size in MB at which `daemon.log` rotates; see [Daemon logs](#daemon-logs) |
 | `daemon_log_max_backups` | `5` | Maximum number of rotated log files kept |
 | `daemon_log_max_age_days` | `30` | Days rotated log files are kept |

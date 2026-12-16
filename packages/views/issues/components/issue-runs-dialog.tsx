@@ -556,7 +556,7 @@ function RunActivityChart({
                       className={cn(
                         "w-[70%] max-w-10 min-w-px rounded-t-xs transition-opacity",
                         run.active
-                          ? "bg-info animate-pulse"
+                          ? "bg-info animate-pulse motion-reduce:animate-none"
                           : "border border-b-0 border-dashed border-faint-foreground",
                         dimmed && "opacity-35",
                       )}
@@ -588,7 +588,7 @@ function RunActivityChart({
             <div
               aria-hidden
               data-hover-card
-              className="pointer-events-none absolute top-0 z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-[var(--menu-shadow)]"
+              className="pointer-events-none absolute top-0 z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-menu"
               style={{
                 left: `${((cardOnLeft ? hover.index : hover.index + 1) / n) * 100}%`,
                 transform: cardOnLeft ? "translateX(calc(-100% - 8px))" : "translateX(8px)",
@@ -863,7 +863,14 @@ function RunDayList({ timeline, issueId, showIssue }: { timeline: RunTimeline; i
 }
 
 function useStatusReason(task: AgentTask): string | null {
+  const { t } = useT("issues");
   const { t: tAgents } = useT("agents");
+  const { getActorName } = useActorName();
+  if (task.status === "cancelled" && task.reassigned_to_agent_id) {
+    return t(($) => $.inline_run.reassigned_to_agent, {
+      name: getActorName("agent", task.reassigned_to_agent_id),
+    });
+  }
   // Same localized reason the sidebar rows show — never the raw `task.error`,
   // which is operator-facing English (#7411).
   const reason =
@@ -1007,7 +1014,7 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
                 onClick={() => setExpanded((v) => !v)}
                 className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
               >
-                <ChevronRight aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none", expanded && "rotate-90")} />
+                <ChevronRight aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", expanded && "rotate-90")} />
               </button>
             }
           />

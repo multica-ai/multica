@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -219,6 +222,9 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		startTime := time.Now()
 		finalStatus := "completed"
 		var finalError string
+		// promptStopReason is the session/prompt stopReason, judged by
+		// failACPRunOnStopReason once every more specific outcome check ran.
+		var promptStopReason string
 		var sessionID string
 		// Set when the ACP runtime refuses the session we asked to
 		// resume. Only that is curable by starting a fresh session, so
@@ -245,7 +251,8 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// advertise. See the matching comment in hermes.go for why
 		// unconditionally sending http/sse to a stdio-only ACP runtime
 		// tanks the whole session/new.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "qoder", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "qoder", b.cfg)
 
 		cwd := opts.Cwd
 		if cwd == "" {
@@ -351,7 +358,7 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": userText},
+				{"type": "text", "text": userText + mcpDropNotice},
 			},
 		})
 		if err != nil {
@@ -380,6 +387,7 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		} else {
 			select {
 			case pr := <-promptDone:
+				promptStopReason = pr.stopReason
 				if pr.stopReason == "cancelled" {
 					finalStatus = "aborted"
 					finalError = "qoder cancelled the prompt"
@@ -428,6 +436,9 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// reports "completed" because session/prompt ends with stopReason=end_turn
 		// even though qodercli wrote a terminal error to stderr.
 		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, providerErr)
+		// session/prompt also answers successfully for a refused or capped turn;
+		// fail it here unless a more specific check above already explained it.
+		finalStatus, finalError = failACPRunOnStopReason("qoder", finalStatus, finalError, promptStopReason)
 
 		u := c.accumulatedUsage()
 
@@ -452,4 +463,53 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	}()
 
 	return &Session{Messages: msgStream.ch, Result: resCh}, nil
+}
+
+// QoderConfigDir resolves the native Qoder config directory the way the CLI
+// will see it: QODER_CONFIG_DIR from the inherited environment plus task
+// overrides, then a --config-dir in custom_args (shell-quoted values are
+// normalized like filterCustomArgs does), then ~/.qoder. A relative directory
+// resolves against cwd. The daemon uses it to find the session transcripts
+// Qoder keeps under <config dir>/projects/.
+func QoderConfigDir(extraEnv map[string]string, args []string, cwd string) (string, error) {
+	env := buildEnv(extraEnv)
+	dir, _ := lastAgentEnvValue(env, "QODER_CONFIG_DIR")
+	for i := 0; i < len(args); i++ {
+		arg := unshellQuoteArg(args[i])
+		if arg == "--" {
+			break
+		}
+		if value, ok := strings.CutPrefix(arg, "--config-dir="); ok {
+			dir = value
+		} else if arg == "--config-dir" {
+			i++
+			if i == len(args) || strings.HasPrefix(unshellQuoteArg(args[i]), "-") {
+				return "", fmt.Errorf("missing Qoder config directory")
+			}
+			dir = unshellQuoteArg(args[i])
+		}
+	}
+	if dir == "" {
+		homeKey := "HOME"
+		if runtime.GOOS == "windows" {
+			homeKey = "USERPROFILE"
+		}
+		home, _ := lastAgentEnvValue(env, homeKey)
+		if home == "" {
+			var err error
+			home, err = os.UserHomeDir()
+			if err != nil {
+				return "", fmt.Errorf("resolve home directory for Qoder config: %w", err)
+			}
+		}
+		dir = filepath.Join(home, ".qoder")
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(cwd, dir)
+	}
+	absoluteDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve Qoder config directory: %w", err)
+	}
+	return absoluteDir, nil
 }

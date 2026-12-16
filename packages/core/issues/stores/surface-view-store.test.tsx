@@ -258,6 +258,48 @@ describe("issue surface view store registry", () => {
     expect(view.getState().agentIdleFilter).toBe(false);
   });
 
+  it("persists assigneeTypeFilter per workspace, clears it with clearFilters, and backfills legacy saved-view snapshots once", async () => {
+    setCurrentWorkspace("acme", "ws_a");
+    await flush();
+    const surface = getIssueSurfaceViewStore("workspace:all");
+    surface.getState().setAssigneeTypeFilter("agents");
+    surface.getState().togglePriorityFilter("high");
+    expect(surface.getState().assigneeTypeFilter).toBe("agents");
+    expect(surface.getState().priorityFilters).toEqual(["high"]);
+
+    setCurrentWorkspace("beta", "ws_b");
+    await flush();
+    expect(surface.getState().assigneeTypeFilter).toBe("all");
+
+    setCurrentWorkspace("acme", "ws_a");
+    await flush();
+    expect(surface.getState().assigneeTypeFilter).toBe("agents");
+    surface.getState().clearFilters();
+    expect(surface.getState().assigneeTypeFilter).toBe("all");
+    expect(surface.getState().priorityFilters).toEqual([]);
+
+    // Simulate a pre-migration saved-view snapshot without `assigneeTypeFilter`.
+    seedIssueSurfaceViewState("view:legacy-agents", { statusFilters: ["todo"] });
+    const snapshot = getIssueSurfaceViewStateRegistrySnapshot()["view:legacy-agents"];
+    if (!snapshot) throw new Error("expected seeded snapshot");
+    delete (snapshot.state as Partial<typeof snapshot.state>).assigneeTypeFilter;
+
+    seedIssueSurfaceViewState("view:legacy-agents", {
+      statusFilters: ["todo"],
+      assigneeTypeFilter: "agents",
+    });
+    const legacyView = getIssueSurfaceViewStore("view:legacy-agents");
+    expect(legacyView.getState().assigneeTypeFilter).toBe("agents");
+
+    // Once the user explicitly clears it to "all", re-seeding respects the user's local copy.
+    legacyView.getState().setAssigneeTypeFilter("all");
+    seedIssueSurfaceViewState("view:legacy-agents", {
+      statusFilters: ["todo"],
+      assigneeTypeFilter: "agents",
+    });
+    expect(legacyView.getState().assigneeTypeFilter).toBe("all");
+  });
+
   it("clears one surface without touching sibling surfaces", async () => {
     setCurrentWorkspace("acme", "ws_a");
     await flush();

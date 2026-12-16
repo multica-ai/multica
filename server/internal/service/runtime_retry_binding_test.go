@@ -116,7 +116,6 @@ func TestRetryPreservesChildAcrossRuntimeBindingChanges(t *testing.T) {
 					AgentID:          util.MustParseUUID(agentID),
 					RuntimeID:        util.MustParseUUID(runtimeID),
 					PrepareLeaseSecs: 60,
-					RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
 				}
 			}
 			if _, err := q.ClaimAgentTask(ctx, claimOn(runtimeA)); !errors.Is(err, pgx.ErrNoRows) {

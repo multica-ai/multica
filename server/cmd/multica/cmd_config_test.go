@@ -36,6 +36,9 @@ func TestRunConfigSetPersistsSupportedKeysInProfile(t *testing.T) {
 	if err := runConfigSet(cmd, []string{"workspace_id", "ws-123"}); err != nil {
 		t.Fatalf("runConfigSet workspace_id: %v", err)
 	}
+	if err := runConfigSet(cmd, []string{"codex_inherit_user_hooks", "true"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := runConfigSet(cmd, []string{"workspaces_root", workspacesRoot}); err != nil {
 		t.Fatalf("runConfigSet workspaces_root: %v", err)
 	}
@@ -48,7 +51,7 @@ func TestRunConfigSetPersistsSupportedKeysInProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCLIConfigForProfile: %v", err)
 	}
-	if cfg.ServerURL != "http://127.0.0.1:8080" || cfg.AppURL != "http://127.0.0.1:3000" || cfg.WorkspaceID != "ws-123" || cfg.WorkspacesRoot != workspacesRoot || cfg.LogLevel != "info" {
+	if cfg.ServerURL != "http://127.0.0.1:8080" || cfg.AppURL != "http://127.0.0.1:3000" || cfg.WorkspaceID != "ws-123" || cfg.WorkspacesRoot != workspacesRoot || cfg.LogLevel != "info" || !cfg.CodexInheritUserHooks {
 		t.Fatalf("config = %#v, want persisted supported keys", cfg)
 	}
 }
@@ -79,9 +82,11 @@ func TestRunConfigShowIncludesProfileAndDefaults(t *testing.T) {
 		"agent_timeout:",
 		"codex_semantic_inactivity_timeout:",
 		"codex_handshake_timeout:",
+		"codex_inherit_user_hooks:",
 		"disable_auto_update:",
 		"auto_update_check_interval:",
 		"disable_auto_reload:",
+		"disable_tls_mlkem:",
 	} {
 		if !strings.Contains(out, key) {
 			t.Fatalf("runConfigShow output missing %q:\n%s", key, out)
@@ -218,6 +223,7 @@ func TestApplyConfigSetSupportsDaemonKeys(t *testing.T) {
 		{"disable_auto_update", "true"},
 		{"auto_update_check_interval", "12h"},
 		{"disable_auto_reload", "true"},
+		{"disable_tls_mlkem", "true"},
 	}
 	for _, p := range pairs {
 		if err := applyConfigSet(&cfg, p.key, p.val); err != nil {
@@ -235,7 +241,8 @@ func TestApplyConfigSetSupportsDaemonKeys(t *testing.T) {
 		cfg.CodexHandshakeTimeout != "45s" ||
 		cfg.DisableAutoUpdate != true ||
 		cfg.AutoUpdateCheckInterval != "12h" ||
-		cfg.DisableAutoReload != true {
+		cfg.DisableAutoReload != true ||
+		cfg.DisableTLSMLKEM != true {
 		t.Fatalf("cfg after set = %+v", cfg)
 	}
 }
@@ -382,12 +389,14 @@ func TestApplyConfigSetRejectsBadValues(t *testing.T) {
 		{"heartbeat zero", "heartbeat_interval", "0s", "positive"},
 		{"unknown log level", "log_level", "trace", "debug, info, warn, or error"},
 		{"codex semantic zero", "codex_semantic_inactivity_timeout", "0s", "positive"},
+		{"codex hooks bad", "codex_inherit_user_hooks", "sometimes", "true"},
 		{"codex handshake bad", "codex_handshake_timeout", "10", "duration"},
 		{"agent_timeout bad duration", "agent_timeout", "abc", "duration"},
 		{"agent_timeout negative", "agent_timeout", "-1s", ">= 0"},
 		{"disable_auto_update bad bool", "disable_auto_update", "maybe", "true"},
 		{"auto_update_check_interval zero", "auto_update_check_interval", "0s", "positive"},
 		{"disable_auto_reload bad bool", "disable_auto_reload", "maybe", "true"},
+		{"disable_tls_mlkem bad bool", "disable_tls_mlkem", "maybe", "true"},
 	}
 	for _, tc := range cases {
 		tc := tc

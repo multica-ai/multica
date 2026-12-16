@@ -83,7 +83,7 @@ Les propriétaires et administrateurs de l'espace de travail peuvent gérer les 
 Passer l'assignation à un autre agent lance une nouvelle exécution pour le nouvel assigné ; choisir un membre change seulement l'assigné et ne lance aucun outil de codage IA. Retirer l'assigné ne crée pas non plus d'exécution.
 
 <Callout type="warning">
-Changer ou retirer le responsable n’arrête généralement pas une exécution en cours. Arrêtez-la dans le journal d’exécution si nécessaire. Lors d’un [passage de relais de workflow](/workflows), la confirmation permet aussi d’arrêter ou d’annuler l’exécution de l’agent précédent en déplaçant la tâche.
+Changer ou retirer le responsable n’arrête généralement pas une exécution en cours. Arrêtez-la dans le journal d’exécution si nécessaire. Lors d’un [passage de relais de workflow](/workflows), la confirmation permet aussi d’arrêter ou d’annuler l’exécution de l’agent précédent en déplaçant la tâche. Une exécution encore en attente de démarrage est différente : quand la tâche passe à quelqu’un d’autre ou quitte `in_review`, l’exécution en attente de l’agent précédent est annulée, car elle attendait un travail dont la tâche n’a plus besoin. Lors d’un passage de relais de workflow, c’est le choix fait dans la confirmation qui s’applique. Sinon, une exécution en attente suit la tâche vers son nouveau statut. Les exécutions qui répondent à un commentaire sont toujours conservées.
 </Callout>
 
 ## Utiliser le CLI
@@ -99,7 +99,7 @@ Dans les scripts, utilisez `--to-id <uuid>` pour éviter de cibler un mauvais ob
 
 Utilisez `--no-start` lorsque l'assignation doit enregistrer le responsable sans créer de nouvelle exécution — par exemple lorsque le même agent traite déjà la tâche depuis une autre exécution. La même option est disponible sur `issue update` et `issue status`. Si un flux qui ne fait qu'enregistrer le responsable modifie à la fois l'assignation et le statut, passez-la aux deux commandes : neutraliser le déclenchement de l'assignation ne neutralise pas une exécution déclenchée ensuite par le changement de statut.
 
-Si une assignation ou un changement de statut ne démarre aucune exécution — par exemple parce que la tâche est en `backlog` ou que l'agent n'a pas de runtime — la commande en indique la raison sur stderr. `issue batch update` affiche la même indication dans sa colonne de raison.
+Si une assignation ou un changement de statut ne démarre aucune exécution — par exemple parce que la tâche est en `backlog` ou que l'agent n'a pas de runtime — la commande en indique la raison sur stderr. Avec `--no-start`, elle n'affiche une note sur stderr que si l'option a effectivement empêché une exécution que la modification aurait autrement déclenchée (comme un passage de relais de workflow vers un agent), en restant silencieuse pour les autres cas sans exécution. `issue batch update` affiche la même indication dans sa colonne de raison.
 
 ## Étapes suivantes
 
