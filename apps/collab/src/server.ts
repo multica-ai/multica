@@ -6,12 +6,12 @@ import type { DocumentCodec } from "@multica/views/editor/schema/codec";
 import { CollabApi, type DocumentType } from "./api";
 import type { CollabConfig } from "./config";
 import {
+  DOCUMENT_RESET,
   DocumentStore,
   documentEpoch,
   parseDocumentName,
   REAUTHENTICATE_CLOSE_CODE,
   REAUTHENTICATE_REASON,
-  RESET_CLOSE_CODE,
   TOO_LARGE_REASON,
   type EditRequest,
   type WriteRequest,
@@ -256,7 +256,9 @@ export function createCollabServer(
     async connected({ context, connection, documentName }) {
       if (context?.connectionId) joining.delete(context.connectionId);
       // Access or live editing may have ended while the document loaded.
-      if (store.isOversized(documentName) || (context && closedForGood(context, documentName))) {
+      if (store.isDetaching(documentName)) {
+        connection.close(DOCUMENT_RESET);
+      } else if (store.isOversized(documentName) || (context && closedForGood(context, documentName))) {
         connection.close({ code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
       }
     },
@@ -299,10 +301,7 @@ export function createCollabServer(
     async beforeHandleMessage({ context, document, documentName }) {
       if (context && closedForGood(context, documentName)) throw reauthenticate("access revoked");
       if (context.epoch && context.epoch !== documentEpoch(document)) {
-        throw Object.assign(new Error("document was rebuilt"), {
-          code: RESET_CLOSE_CODE,
-          reason: "document-reset",
-        });
+        throw Object.assign(new Error("document was rebuilt"), DOCUMENT_RESET);
       }
     },
 

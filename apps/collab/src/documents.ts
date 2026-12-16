@@ -7,11 +7,10 @@ import { applyTextEdits, type EditFailure, type TextEdit } from "./edits";
 import { keepLiveBlocks, mergeDocuments, type MergeConflict } from "./merge";
 import type { Actor } from "./ticket";
 
-/** Close code telling a client its local copy belongs to a document the
- *  server has since rebuilt from Markdown: it must start over from the
- *  server's copy, because merging the two histories would duplicate every
- *  block. */
+/** The local copy is obsolete after an epoch change or a flushed handoff
+ *  to the API. Clients must start fresh instead of resubmitting it. */
 export const RESET_CLOSE_CODE = 4409;
+export const DOCUMENT_RESET = { code: RESET_CLOSE_CODE, reason: "document-reset" } as const;
 /** Close reason for a connection that must join again with a fresh ticket.
  *  The client does; the API only mints one for someone still allowed in. */
 export const REAUTHENTICATE_REASON = "reauthenticate";
@@ -249,6 +248,11 @@ export class DocumentStore {
     return this.states.has(name);
   }
 
+  /** A join that started before a flushed handoff must discard its stale copy. */
+  isDetaching(name: string): boolean {
+    return this.detaching.has(name);
+  }
+
   /** Joins are refused: the document grew past the live limit. */
   isOversized(name: string, now = Date.now()): boolean {
     if (this.detaching.has(name)) return true;
@@ -302,8 +306,13 @@ export class DocumentStore {
         if (state.dirty) throw new Error("document changed while leaving live editing");
       }
       block();
+      // persist can itself refuse an oversized draft. Those clients have
+      // already been asked to carry unsaved text into solo editing.
+      if (state.oversized) return;
       state.oversized = true;
-      this.closeEditors(document);
+      // Reauth would let older clients save the flushed copy against the
+      // revision of the incoming API write, silently undoing that write.
+      this.closeEditors(document, DOCUMENT_RESET);
     });
   }
 
@@ -533,14 +542,12 @@ export class DocumentStore {
       [state.type]: state.id,
       revision: state.revision,
     });
-    this.closeEditors(document);
+    this.closeEditors(document, { code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
     return state.revision;
   }
 
-  private closeEditors(document: Document) {
-    for (const connection of document.getConnections()) {
-      connection.close({ code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
-    }
+  private closeEditors(document: Document, event: { code: number; reason: string }) {
+    for (const connection of document.getConnections()) connection.close(event);
   }
 
   /** Folds a change stored without this service into the live document.

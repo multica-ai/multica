@@ -390,6 +390,25 @@ describe("doc sessions", () => {
     releaseDocSession(session, { discard: true });
   });
 
+  it("does not carry flushed edits into solo mode after a reset", async () => {
+    const { ApiError } = await import("@multica/core/api");
+    const { url, docId } = ids();
+    const previous = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    previous.ydoc.getText("t").insert(0, "already saved");
+    expect(previous.edited).toBe(true);
+    providers.at(-1)!.config.onClose({ event: { reason: "document-reset" } });
+    releaseDocSession(previous);
+
+    const fresh = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    apiMock.createDocCollabTicket.mockRejectedValueOnce(
+      new ApiError("too long", 409, "Conflict", { code: "doc_too_large_for_live" }),
+    );
+    await expect(providers.at(-1)!.config.token()).rejects.toThrow("live editing is off");
+    expect(fresh.getState().solo).toBe(true);
+    expect(fresh.edited).toBe(false);
+    releaseDocSession(fresh, { discard: true });
+  });
+
   it("ends a reset session once its page lets go, and starts the next one fresh", () => {
     const { url, docId } = ids();
     const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);

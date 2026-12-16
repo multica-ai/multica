@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createHmac } from "node:crypto";
 import * as Y from "yjs";
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
-import { HocuspocusProvider } from "@hocuspocus/provider";
+import { HocuspocusProvider, type onCloseParameters } from "@hocuspocus/provider";
 import { COLLAB_FIELD, createDocumentCodec } from "@multica/views/editor/schema/codec";
 import { loadConfig, type CollabConfig } from "./config";
 import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_CHARS, tooLarge } from "./documents";
@@ -316,10 +316,18 @@ describe("collaboration server", () => {
     const name = `doc:${DETACH_ID}`;
     const a = await connect(ada, { name });
     const b = await connect(bob, { name });
+    const closed: string[] = [];
+    for (const { provider } of [a, b]) {
+      provider.on("close", ({ event }: onCloseParameters) => closed.push(event.reason));
+    }
     typeInto(a.document, 0, 5, " world");
     await waitFor(() => markdown(b.document) === "Hello world");
     const result = await internal("detach", {}, name);
     expect(result.body.status).toBe("detached");
+    // Older clients carry their local text into an API save on reauth.
+    // The flushed copy must be discarded before the API replaces it.
+    await waitFor(() => closed.length === 2);
+    expect(closed).toEqual(["document-reset", "document-reset"]);
     expect(fake.content).toBe("Hello world");
     expect(fake.stores).toHaveLength(1);
     expect(collab.store.isOversized(name)).toBe(true);
@@ -352,7 +360,7 @@ describe("collaboration server", () => {
     expect(applyTextEdits("aaaaaaaaaaaa", [{ old_text: "aaaaaaaaaaaa", new_text: "b" }], 10)).toEqual({ ok: true, text: "b" });
   });
 
-  it("ends the live session of a doc typed past what the API stores", async () => {
+  it("keeps unsaved text recoverable when typing past the live limit", async () => {
     resetDoc("Short");
     const closed: string[] = [];
     const denied: string[] = [];
