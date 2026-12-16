@@ -370,9 +370,11 @@ func (d *Daemon) handleWSHeartbeatAckForConnection(ctx context.Context, ack *Hea
 		return
 	}
 	for _, capability := range ack.ServerCapabilities {
-		if capability == protocol.DaemonCapabilityRPCV1 {
+		switch capability {
+		case protocol.DaemonCapabilityRPCV1:
 			d.wsRPC.markRPCV1Supported(wsRPCGeneration)
-			break
+		case protocol.DaemonCapabilityTaskTerminalHintV1:
+			d.wsRPC.markTaskTerminalHintsSupported(wsRPCGeneration)
 		}
 	}
 	d.recordWSHeartbeatAck(ack.RuntimeID)
@@ -422,6 +424,17 @@ func (d *Daemon) readTaskWakeupMessagesForConnection(conn *websocket.Conn, taskW
 				continue
 			}
 			d.taskSupplementSignals.notify(payload.TaskID)
+		case protocol.EventDaemonTaskTerminal:
+			var payload protocol.TaskAvailablePayload
+			if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+				d.logger.Debug("task terminal websocket invalid payload", "error", err)
+				continue
+			}
+			if payload.TaskID == "" {
+				d.logger.Debug("task terminal websocket missing task_id")
+				continue
+			}
+			d.taskTerminalSignals.notify(payload.TaskID)
 		case protocol.EventDaemonRuntimeProfilesChanged:
 			var payload protocol.RuntimeProfilesChangedPayload
 			if err := json.Unmarshal(msg.Payload, &payload); err != nil {

@@ -604,6 +604,28 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"paste it into",
 				"Prose mentions in blockquotes still count",
 				"multica workspace member list --output json",
+				"mention the coordinator",
+				"mention the release agent",
+				// MUL-11229: a workflow handoff or assignment already starts the
+				// next agent, and an edit re-triggers every recipient, so a missed
+				// handoff on a shared comment gets its own follow-up.
+				"do not also mention that agent",
+				"including those whose runs already finished",
+				"post one follow-up in the same thread with only the corrected mention",
+				"A correction is only for a link you\ngot wrong",
+				"report its `reason_code` and do not mention it again",
+				// An assignment does not always start a run; read run_outcome
+				// and never mention around a blocked one.
+				"Read `run_outcome`",
+				"`run_suppressed`",
+				"instead of using a\nmention to get around it",
+				"without an agent mention",
+				"trigger_outcomes",
+				"delegated by another agent",
+				"no_agent_route",
+				"Updates omit",
+				"check the corrected target in",
+				"Report a blocked handoff",
 				"enqueues a run for that agent",
 				"enqueues NOTHING",
 				"[@all](mention://all/all)",
@@ -612,9 +634,22 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"runtime_offline",
 				"coalesced",
 				"deferred",
+				// MUL-11246: one unified no-repost rule covering all four outcomes
+				// (including steered), while edit preview scopes its dedup bypass
+				// to the edited comment's own pending tasks.
+				"Do not re-post queued, coalesced, deferred or steered input.",
+				"edit preview with `editing_comment_id`",
+				"only for this comment's pending tasks",
+				"cancels those tasks before routing again.",
+				"Pending tasks from other comments",
+				"still dedupe.",
 				// The autopilot-creator fallback is authorization only; an
 				// agent reading it as attribution would mis-report who ran.
 				"It is authorization only",
+			},
+			notWant: []string{
+				"Do not re-post a successfully queued/coalesced/deferred input.",
+				"Edit preview is the only exception:",
 			},
 		},
 		{
@@ -624,7 +659,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"`description` is a catalog summary",
 				"`instructions` is the runtime behavior contract",
 				"`conversation_starters`",
-				"`avatar_url` → a random `emoji:<glyph>`",
+				"`avatar_url` → a generated pixel robot PNG",
 				"multica agent create --name <name> --runtime-id <runtime-id>",
 				"`model` is a first-class persisted column",
 				"custom_env",

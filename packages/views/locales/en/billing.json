@@ -36,7 +36,10 @@
       "add_seats": "Add seats",
       "cancel": "Cancel",
       "continue_to_stripe": "Continue to Stripe",
-      "check_status": "Check status"
+      "check_status": "Check status",
+      "billing_and_invoices": "Billing & invoices",
+      "compare_plans": "Compare plans",
+      "compare_all_plans": "Compare all plans"
     },
     "errors": {
       "action_title": "Billing action failed",
@@ -94,7 +97,11 @@
       "plan_change_confirming": "Switching to {{plan}}. Waiting for Stripe to confirm; seats and the plan can't be changed until then.",
       "plan_change_unresolved": "The switch to {{plan}} could not be confirmed. Contact support to settle it; seats and the plan can't be changed until then.",
       "plan_change_state_confirming": "Confirming",
-      "plan_change_state_unresolved": "Needs support"
+      "plan_change_state_unresolved": "Needs support",
+      "title_with_seats": "Subscription & seats",
+      "renews_on": "Renews {{date}}",
+      "ends_on": "Ends {{date}}",
+      "dashboard_history_meta": "Analytics history: {{days}} days"
     },
     "upgrade": {
       "title": "Upgrade",
@@ -106,19 +113,19 @@
       "unit_price_year_monthly": "{{price}} per human seat / month, billed yearly",
       "unit_price_year": "{{price}} per human seat / year",
       "launch_discount_badge": "{{percent}}% off",
-      "launch_discount_first_year": "{{percent}}% off the first year when you subscribe before {{date}}",
-      "launch_discount_yearly": "{{percent}}% off when you subscribe before {{date}}",
+      "launch_discount_first_year": "{{discount}} the first year when you subscribe before {{date}}",
+      "launch_discount_yearly": "{{discount}} when you subscribe before {{date}}",
       "price_at_checkout": "Active human members and pending invitations are counted at checkout. Stripe shows the final per-seat price and total before you pay.",
       "recommended": "Recommended",
       "features": {
         "pro_members": "Unlimited members",
-        "pro_guests": "Up to 5 guests per member",
         "pro_autopilots": "1,000 autopilot runs per member each month",
         "pro_app_calls": "500 app calls per member each month",
         "pro_storage": "10 GB of attachment storage per member",
         "pro_dashboard": "90 days of analytics history",
         "business_everything": "Everything in Pro",
         "business_access": "Private projects and member-level access",
+        "business_guests": "Up to 50 free guests",
         "business_apps": "Team app accounts",
         "business_autopilots": "3,000 autopilot runs per member each month",
         "business_app_calls": "1,500 app calls per member each month",
@@ -129,7 +136,7 @@
     "management": {
       "title": "Subscription management",
       "description": "Payment methods, invoices, and cancellation.",
-      "portal": "Stripe Billing Portal",
+      "portal": "Billing & invoices",
       "portal_unavailable": "No Stripe Billing Portal is available for this workspace."
     },
     "limits": {
@@ -165,7 +172,10 @@
       "addon_buy": "Buy · {{price}} / {{runs}} runs",
       "addon_buy_fallback": "Buy more runs",
       "dashboard_history": "Analytics history",
-      "dashboard_history_days": "Last {{days}} days"
+      "dashboard_history_days": "Last {{days}} days",
+      "app_calls_by_member_toggle": "By member ({{count}})",
+      "app_calls_total": "{{total}} total",
+      "addon_buy_compact": "Buy · {{price}}"
     },
     "seats": {
       "title": "Seats",
@@ -192,7 +202,11 @@
       "members_over_capacity_description": "This workspace has {{actual}} members but only {{purchased}} purchased seats. Add enough seats or remove members before sending more invitations.",
       "occupancy_over_capacity_description": "This workspace occupies {{occupied}} of {{purchased}} purchased seats ({{members}} members and {{reserved}} pending invitations). Add seats, remove a member, or revoke a pending invitation before inviting someone else.",
       "updated": "Seat purchase submitted",
-      "available_help": "How available seats are calculated"
+      "available_help": "How available seats are calculated",
+      "agents_free": "Agents never use a seat.",
+      "occupied_summary": "{{occupied}} / {{purchased}} used",
+      "pending_short": "{{count}} pending",
+      "available_short": "{{count}} available"
     },
     "seat_purchase": {
       "title": "Add seats",
@@ -229,7 +243,7 @@
     },
     "plan_change": {
       "upgrade_description": "Takes effect immediately. The difference for the rest of this billing period is charged now.",
-      "downgrade_description": "Takes effect immediately. The unused difference is credited to your next invoice. Business settings you already configured keep working but become read-only.",
+      "downgrade_description": "Takes effect immediately. The unused difference is credited to your next invoice. Business settings you already configured keep working; you can still remove from them, but adding needs Business.",
       "seats": "Seats",
       "charge_today": "Charged today",
       "credit": "Credit on next invoice",
@@ -267,6 +281,12 @@
       "role_member": "a member",
       "send": "Send invitation",
       "discard": "Discard"
+    },
+    "compare": {
+      "title": "Compare plans",
+      "description": "Agents and runtimes are unlimited on every plan and never use a seat.",
+      "current_badge": "Current plan",
+      "active_plan": "Current plan"
     }
   },
   "return_page": {
@@ -279,7 +299,7 @@
     "go_to_app": "Go to Multica"
   },
   "paid_feature": {
-    "read_only": "Read-only. Upgrade to edit.",
+    "read_only": "You can still remove, but adding needs an upgrade.",
     "unavailable": "Not included in this workspace's plan.",
     "view_plans": "View plans",
     "locked_error": "This isn't included in the workspace's plan. Existing settings keep working; upgrade to add more.",
@@ -335,7 +355,7 @@
       "description": "{{workspace}} is now on Free. Nothing was deleted.",
       "description_without_name": "This workspace is now on Free. Nothing was deleted.",
       "kept": "Members, projects, and settings you already have stay as they are.",
-      "private_projects": "Private projects stay private. Their access lists are read-only until you upgrade.",
+      "private_projects": "Private projects stay private. You can still remove people or make them public; adding people needs an upgrade.",
       "autopilot": "Autopilots get {{limit}} runs a month; {{used}} used this month.",
       "autopilot_paused": "Autopilots get {{limit}} runs a month and {{used}} were used this month, so they are paused until {{date}}.",
       "keep_free": "Continue on Free",
@@ -358,15 +378,16 @@
     },
     "features": {
       "title": "Business features in your trial",
-      "description": "When the trial ends, nothing is deleted or turned off — existing settings stay active as read-only, and you can't add new ones.",
+      "description": "When the trial ends, nothing is deleted or turned off — existing settings keep working and can still be removed, but you can't add new ones.",
       "private_projects": {
         "name": "Private projects",
-        "after": "Stay private after the trial. Their access lists become read-only."
+        "after": "Stay private after the trial. You can remove people but not add them."
       },
       "guests": {
         "name": "Guests",
-        "after": "Existing guests keep their access after the trial. New guests need Pro or Business."
-      }
+        "after": "Existing guests keep their access after the trial. New guests need Business."
+      },
+      "toggle": "What happens after the trial?"
     }
   },
   "launch": {
@@ -380,8 +401,8 @@
     "unchanged_body": "This workspace works the same as before.",
     "enforced_title": "Free limits apply",
     "enforced_body": "Past a limit, upgrade to add more.",
-    "discount_title_first_year": "{{percent}}% off the first year",
-    "discount_title_yearly": "{{percent}}% off",
+    "discount_title_first_year": "{{discount}} the first year",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "On yearly plans, before {{date}}.",
     "view_plans": "View plans",
     "later": "Later",
@@ -400,7 +421,9 @@
     "copy_title": "The sub-issue wasn't created: its source attachments couldn't be copied",
     "admin_body": "Attachment storage is full ({{used}} / {{limit}}). Existing attachments aren't affected.",
     "admin_body_no_figures": "Attachment storage is full. Existing attachments aren't affected.",
-    "member_body": "Attachment storage is full. Ask an admin to upgrade the plan, or delete attachments you no longer need.",
+    "business_seats": "Each paid seat adds {{storage}}. Seats nobody uses aren't renewed, so that extra storage ends at renewal.",
+    "pro_seats": "You can also add seats instead: each paid seat adds {{storage}}, and seats nobody uses aren't renewed.",
+    "member_body": "Attachment storage is full. Ask an admin for more storage.",
     "dismiss": "Dismiss"
   },
   "autopilot_addon": {

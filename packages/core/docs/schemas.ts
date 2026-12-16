@@ -1,5 +1,6 @@
 import { z } from "zod";
 const actor = z.enum(["member", "agent"]).catch("member");
+const visibility = z.enum(["workspace", "private"]).catch("workspace").default("workspace");
 const summary = z.object({
   id: z.string().min(1),
   workspace_id: z.string(),
@@ -8,6 +9,8 @@ const summary = z.object({
   position: z.number().nullable().optional().default(null),
   revision: z.number().int().positive(),
   version_count: z.number().int().positive(),
+  visibility,
+  owner_id: z.string().nullable().optional().default(null),
   created_by_type: actor,
   created_by_id: z.string(),
   updated_by_type: actor,
@@ -24,6 +27,8 @@ function mapSummary(d: z.infer<typeof summary>) {
     position: d.position ?? null,
     revision: d.revision,
     versionCount: d.version_count,
+    visibility: d.visibility,
+    ownerId: d.owner_id ?? null,
     createdByType: d.created_by_type,
     createdById: d.created_by_id,
     updatedByType: d.updated_by_type,
@@ -44,6 +49,8 @@ export const DocFolderSchema = z
     parent_id: z.string().nullable(),
     title: z.string(),
     position: z.number().nullable().optional().default(null),
+    visibility,
+    owner_id: z.string().nullable().optional().default(null),
     created_by_type: actor,
     created_by_id: z.string(),
     created_at: z.string(),
@@ -55,6 +62,8 @@ export const DocFolderSchema = z
     parentId: d.parent_id,
     title: d.title,
     position: d.position ?? null,
+    visibility: d.visibility,
+    ownerId: d.owner_id ?? null,
     createdByType: d.created_by_type,
     createdById: d.created_by_id,
     createdAt: d.created_at,

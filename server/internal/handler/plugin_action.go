@@ -147,6 +147,11 @@ func (h *Handler) pluginSessionCaller(w http.ResponseWriter, r *http.Request, sc
 	// The workspace comes from the installation, never from a client header:
 	// otherwise a caller could aim an installation at a workspace it was never
 	// installed in. Membership is then checked against that workspace.
+	// A workspace-bound PAT reaches only installations in its own workspace.
+	if patBoundToOtherWorkspace(r, uuidToString(caller.WorkspaceID)) {
+		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "forbidden", "token is bound to a different workspace")
+		return service.PluginActionCaller{}, pluginActor{}, false
+	}
 	member, err := h.getWorkspaceMember(r.Context(), userID, uuidToString(caller.WorkspaceID))
 	if err != nil {
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "workspace not found")

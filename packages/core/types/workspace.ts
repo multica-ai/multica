@@ -7,6 +7,7 @@ export type MemberRole = "owner" | "admin" | "member" | "guest";
 export interface WorkspaceRepo {
   url: string;
   description?: string;
+  sparse_paths?: string[];
 }
 
 export interface Workspace {
@@ -82,6 +83,14 @@ export interface User {
   profile_description: string;
   /** Pinned IANA tz; null means "use browser-detected tz at render time". */
   timezone: string | null;
+  /** Linked personal GitHub login used for PR attribution (MUL-10855). */
+  github_login?: string | null;
+  /** GitHub noreply commit email derived from linked GitHub user id + login. */
+  github_noreply_email?: string | null;
+  /** Explicit Git co-author display name override. */
+  git_name?: string | null;
+  /** Explicit Git co-author email override (never falls back to login email). */
+  git_email?: string | null;
   /**
    * Newest release whose What's new highlights the user has dismissed.
    * null = never dismissed; undefined = the server predates read tracking,

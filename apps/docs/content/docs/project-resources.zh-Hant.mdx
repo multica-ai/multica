@@ -42,6 +42,8 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 如果目標子目錄中已有其他儲存庫或殘留檔案，導致簽出時回報路徑衝突，請在同一任務工作目錄內換一個目錄執行 `multica repo checkout`。確認原目錄內是否有需要保留的工作成果之前，請保留原目錄。
 
+對於大型 monorepo，可選擇設定 Git cone 模式稀疏簽出（`sparse_paths`），讓 worktree 只檢出指定的儲存庫相對目錄（及根目錄檔案）。透過 `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` 清除）設定工作區預設值，透過 `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` 清除）設定專案覆寫，或在單次簽出時傳入 `multica repo checkout <url> --sparse-paths <dir1,dir2>` 或 `--no-sparse`。優先順序為：`--no-sparse` > CLI `--sparse-paths` > 專案 `github_repo.sparse_paths` > 工作區 `repos[].sparse_paths` > 完整簽出。`--no-sparse` 僅對全新簽出生效（例如任務中首次簽出，或搭配會捨棄未提交變更的 `--fresh`）；保留既有簽出目錄時會維持原稀疏範圍。AI 代理可在不捨棄變更的情況下按需執行 `git -C <path> sparse-checkout add <dir>` 擴展目錄，或執行 `git -C <path> sparse-checkout disable` 展開完整儲存庫。
+
 ## 新增本地目錄
 
 新增本地目錄的介面只在 Desktop 中提供，因為瀏覽器不能選擇電腦上的資料夾。
@@ -126,7 +128,7 @@ AI 代理看到什麼、你拿回什麼：
 </Accordion>
 <Accordion title="結果是你倉庫裡的一個分支" id="result-is-a-branch">
 
-分支按任務而不是按每次執行來分：`agent/<agent>/<issue>`（chat 則是 `agent/<agent>/chat-<session>`）。本次執行的**詳情**面板裡會顯示分支名（可直接複製），也可以用 `git branch` 找到它。用 `git log` / `git diff` review，然後自己決定 merge 還是 cherry-pick，Multica 不會替你合併。
+分支按對話而不是按每次執行來分：任務指派執行為 `agent/<agent>/<issue>`，任務下每個評論討論串各自為 `agent/<agent>/<issue>-<thread>`，聊天為 `agent/<agent>/chat-<session>`，文件討論為 `agent/<agent>/doc-<doc>`。本次執行的**詳情**面板裡會顯示分支名（可直接複製），也可以用 `git branch` 找到它。用 `git log` / `git diff` review，然後自己決定 merge 還是 cherry-pick，Multica 不會替你合併。
 
 `<agent>` 由 AI 代理名字得來：轉成小寫後只保留英文字母和數字，其餘字元換成 `-`，最長 30 個字元；名字裡沒有英文字母和數字時寫作 `agent`。所以"運營助手"處理 OPS-21 時，分支是 `agent/agent/ops-21`。`<issue>` 是小寫的任務編號。
 
@@ -135,9 +137,9 @@ AI 代理看到什麼、你拿回什麼：
 </Accordion>
 <Accordion title="後續對話接著上一輪繼續" id="follow-ups-continue-the-branch">
 
-同一個任務的下一條評論會重新 check out 這個分支，AI 代理站在自己剛交付的成果上繼續做，不會從 `HEAD` 重新開始、把上一輪的改動落在另一個分支上。只有你在上一輪之後改動的部分會被重放上去，其餘部分分支裡已經有了。把分支 merge 掉之後，下一輪又會從你的 `HEAD` 重新開始。
+同一評論討論串（或任務指派通道）的下一輪會重新 check out 對應分支，AI 代理站在自己剛交付的成果上繼續做，不會從 `HEAD` 重新開始、把上一輪的改動落在另一個分支上；同一任務下的不同評論討論串各自使用獨立的 `agent/<agent>/<issue>-<thread>` 分支，因此可以並發執行而不衝突；新開的評論討論串會像首次執行一樣從你的 `HEAD` 開始，不會接著其他討論串或任務指派執行的分支。只有你在上一輪之後改動的部分會被重放上去，其餘部分分支裡已經有了。把分支 merge 掉之後，下一輪又會從你的 `HEAD` 重新開始。
 
-同一個任務上有兩次執行重疊時，後一個會從前一個的成果分叉到 `agent/<agent>/<issue>-<task>`，因為 git 規定一個分支只能有一棵 worktree。
+同一對話上有兩次執行重疊時，後一個會從前一個的成果分叉到 `<branch>-<task>`，因為 git 規定一個分支只能有一棵 worktree。
 
 </Accordion>
 <Accordion title="提交到本地 HEAD 的改動和未提交的改動分開處理" id="committed-head-changes-stay-separate">

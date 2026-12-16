@@ -73,6 +73,18 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 		b.WriteString(sessionContinuityNoticeFor(task))
 	}
 	b.WriteString(execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail))
+	agentName := ""
+	if task.Agent != nil {
+		agentName = task.Agent.Name
+	}
+	b.WriteString(execenv.BuildGitIdentityBlock(
+		task.AgentGitIdentityMode,
+		agentName,
+		task.InitiatorName,
+		task.InitiatorGitHubLogin,
+		task.IssueIdentifier,
+		task.AutopilotTitle,
+	))
 	b.WriteString(execenv.BuildConnectedAppsBlock(task.ConnectedApps))
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
@@ -542,6 +554,15 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		// that run's transcript is what this session resumes. Say which version
 		// is current; the work already done is not undone by the edit.
 		editedSinceResume := resumed && task.TriggerCommentEditedAt != ""
+		hasEditedCoalesced := false
+		if resumed {
+			for _, cc := range task.CoalescedComments {
+				if cc.EditedAt != "" {
+					hasEditedCoalesced = true
+					break
+				}
+			}
+		}
 		// MUL-10754: when earlier comments were folded into this run, the
 		// header must not demote them to context — the block after the quote
 		// requires addressing every one of them.
@@ -560,7 +581,7 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		}
 		fmt.Fprintf(&b, "> %s\n\n", quote)
 		if editedSinceResume {
-			b.WriteString(buildEditedTriggerNote(task))
+			b.WriteString(buildEditedTriggerNote(task, !hasEditedCoalesced))
 		}
 		// MUL-4195: comments that arrived before this run started were folded
 		// into it rather than dropped. The trigger above is the newest; the
@@ -607,7 +628,11 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 				fmt.Fprintf(&b, "  > %s\n", strings.ReplaceAll(strings.TrimSpace(cc.Content), "\n", "\n  > "))
 			}
 			if editedCoalesced > 0 {
-				fmt.Fprintf(&b, "\n%d comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. %s\n", editedCoalesced, editedCommentGuidance)
+				leadIn := ""
+				if editedSinceResume {
+					leadIn = "For every edit, including the trigger, apply the rule below. "
+				}
+				fmt.Fprintf(&b, "\n%d comment(s) above marked EDITED changed after your previous run in this session started. Your session history may still contain earlier versions of them. %s%s\n", editedCoalesced, leadIn, editedCommentGuidance)
 			}
 			fmt.Fprintf(&b, "\nIf you need the surrounding discussion for any of them, fetch its thread with `multica issue comment list %s --thread <thread-id> --tail 30 --compact --output json` using the thread id shown above.\n\n", task.IssueID)
 		} else if len(task.CoalescedCommentIDs) > 0 {
@@ -695,19 +720,34 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 	// Whether the scan happens is never decided here — workflow step 2 owns
 	// that; these hints carry this turn's facts and exact commands. Final
 	// fallback (no trigger id, shouldn't happen here): plain read.
-	var hint string
-	if resumed {
-		hint = execenv.BuildNewCommentsHint(task.IssueID, task.TriggerCommentID, task.TriggerThreadID, task.NewCommentsSince, task.NewCommentCount)
-		if hint == "" {
-			if task.NewCommentsDeltaKnown {
-				hint = execenv.BuildResumedCommentsHint(task.IssueID, task.TriggerCommentID, task.TriggerThreadID)
-			} else {
-				hint = execenv.BuildResumedUnknownDeltaCommentsHint(task.IssueID, task.TriggerCommentID, task.TriggerThreadID)
-			}
+	// When the trigger is an internal platform signal (e.g. delegated-failure
+	// recovery outbox row), route both thread reads and the reply --parent to
+	// the original discussion thread (or top-level when TriggerReplyParentID is
+	// empty) instead of nesting replies under the hidden signal row (MUL-10854).
+	replyParentID := task.TriggerCommentID
+	effectiveThreadID := task.TriggerThreadID
+	if task.TriggerReplyOverride {
+		replyParentID = task.TriggerReplyParentID
+		if replyParentID == "" {
+			effectiveThreadID = ""
 		}
 	}
-	if hint == "" {
-		hint = execenv.BuildColdCommentsHint(task.IssueID, task.TriggerCommentID, task.TriggerThreadID)
+
+	var hint string
+	if replyParentID != "" {
+		if resumed {
+			hint = execenv.BuildNewCommentsHint(task.IssueID, replyParentID, effectiveThreadID, task.NewCommentsSince, task.NewCommentCount)
+			if hint == "" {
+				if task.NewCommentsDeltaKnown {
+					hint = execenv.BuildResumedCommentsHint(task.IssueID, replyParentID, effectiveThreadID)
+				} else {
+					hint = execenv.BuildResumedUnknownDeltaCommentsHint(task.IssueID, replyParentID, effectiveThreadID)
+				}
+			}
+		}
+		if hint == "" {
+			hint = execenv.BuildColdCommentsHint(task.IssueID, replyParentID, effectiveThreadID)
+		}
 	}
 	if hint != "" {
 		b.WriteString(hint)
@@ -721,8 +761,12 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 	// never be split into duplicate replies.
 	if targets := commentReplyThreads(task); len(targets) >= 2 {
 		b.WriteString(execenv.BuildMultiThreadCommentReplyInstructions(task.IssueID, targets, taskIsSquadLeader(task)))
+	} else if len(targets) == 1 {
+		b.WriteString(execenv.BuildCommentReplyInstructions(provider, task.IssueID, targets[0].ParentID, taskIsSquadLeader(task)))
+	} else if task.TriggerReplyOverride && replyParentID == "" {
+		b.WriteString(execenv.BuildTopLevelCommentReplyInstructions(task.IssueID, taskIsSquadLeader(task)))
 	} else {
-		b.WriteString(execenv.BuildCommentReplyInstructions(provider, task.IssueID, task.TriggerCommentID, taskIsSquadLeader(task)))
+		b.WriteString(execenv.BuildCommentReplyInstructions(provider, task.IssueID, replyParentID, taskIsSquadLeader(task)))
 	}
 	return b.String()
 }
@@ -772,13 +816,28 @@ func commentReplyThreads(task Task) []execenv.ThreadReplyTarget {
 	// mentioned the agent, not the thread root, so a mid-thread mention gets its
 	// answer next to the question.
 	for _, cc := range task.CoalescedComments {
+		if cc.ReplyParentOverride {
+			if cc.ReplyParentID != "" {
+				note(threadKey(cc.ThreadID, cc.ReplyParentID), cc.ReplyParentID)
+			}
+			continue
+		}
 		note(threadKey(cc.ThreadID, cc.ID), cc.ID)
 	}
 	// The newest trigger last: it always wins its own thread's reply target,
 	// overriding any earlier coalesced comment that shared the trigger's thread.
-	note(threadKey(task.TriggerThreadID, task.TriggerCommentID), task.TriggerCommentID)
+	if task.TriggerReplyOverride {
+		if task.TriggerReplyParentID != "" {
+			note(threadKey(task.TriggerThreadID, task.TriggerReplyParentID), task.TriggerReplyParentID)
+		}
+	} else {
+		note(threadKey(task.TriggerThreadID, task.TriggerCommentID), task.TriggerCommentID)
+	}
 
-	if len(order) <= 1 {
+	if len(order) == 0 {
+		return nil
+	}
+	if len(order) == 1 && !task.TriggerReplyOverride {
 		return nil
 	}
 	targets := make([]execenv.ThreadReplyTarget, 0, len(order))
@@ -1098,7 +1157,12 @@ func taskIsSquadLeader(task Task) bool {
 // text; only the version quoted in this prompt is an instruction. The note
 // deliberately does not call the previous run void: files it changed,
 // commands it ran and comments it posted still happened.
-func buildEditedTriggerNote(task Task) string {
+//
+// When includeGuidance is false (because edited coalesced comments follow and
+// will emit the shared rule once for every edit), the note keeps the trigger's
+// ID, revision, edit timestamp, and stale-history warning without repeating
+// editedCommentGuidance.
+func buildEditedTriggerNote(task Task, includeGuidance bool) string {
 	var b strings.Builder
 	b.WriteString("This comment")
 	if task.TriggerCommentID != "" {
@@ -1108,7 +1172,12 @@ func buildEditedTriggerNote(task Task) string {
 		}
 		b.WriteString(")")
 	}
-	fmt.Fprintf(&b, " was edited at %s. Your session history may still contain an earlier version of it. %s\n\n", task.TriggerCommentEditedAt, editedCommentGuidance)
+	fmt.Fprintf(&b, " was edited at %s. Your session history may still contain an earlier version of it.", task.TriggerCommentEditedAt)
+	if includeGuidance {
+		b.WriteString(" ")
+		b.WriteString(editedCommentGuidance)
+	}
+	b.WriteString("\n\n")
 	return b.String()
 }
 

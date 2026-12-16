@@ -5,7 +5,13 @@ import { useWorkspaceId } from "@multica/core/hooks";
 
 import { memo, useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { ChevronRight, Plus } from "@multica/ui/icons";
-import { Accordion } from "@base-ui/react/accordion";
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+} from "@multica/ui/components/ui/accordion";
 import {
   DndContext,
   DragOverlay,
@@ -389,7 +395,7 @@ function ListViewImpl({
 
   const content = (
     <>
-      <Accordion.Root
+      <Accordion
         multiple
         className="space-y-1"
         value={expandedStatuses}
@@ -425,7 +431,7 @@ function ListViewImpl({
             />
           );
         })}
-      </Accordion.Root>
+      </Accordion>
     </>
   );
 
@@ -602,13 +608,13 @@ function StatusAccordionItem({
     ) : null;
 
   return (
-    <Accordion.Item value={status} ref={dragEnabled ? setDroppableRef : undefined}>
+    <AccordionItem value={status} ref={dragEnabled ? setDroppableRef : undefined}>
       {/* Opaque page-canvas backing behind the sticky header so themes with
           transparent headers (Blueprint, Notion), translucent hover fills
           (GitHub, Blueprint, Notion), or rounded corners never let scrolled
           rows bleed through. */}
       <div className="sticky top-0 z-10 bg-page-canvas">
-        <Accordion.Header
+        <AccordionHeader
           data-slot="issue-group-header"
           data-mc="issue-group-header"
           data-status={status}
@@ -633,10 +639,10 @@ function StatusAccordionItem({
               className="cursor-pointer border-foreground/20 bg-background after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30"
             />
           </div>
-          <Accordion.Trigger className="group/trigger flex flex-1 items-center gap-2 px-2 h-full text-left outline-none cursor-pointer">
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded/trigger:rotate-90" />
+          <AccordionTrigger className="group/trigger flex flex-1 items-center gap-2 px-2 h-full text-left outline-none cursor-pointer">
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none group-aria-expanded/trigger:rotate-90" />
             <StatusHeading status={status} count={page.total} />
-          </Accordion.Trigger>
+          </AccordionTrigger>
           {onCreateIssue && !statusCatalog.entryOf(status)?.archived_at && (
             <div className="pr-2">
               {/* Lazy-mounted tooltip machinery — see DeferredTooltip. */}
@@ -662,9 +668,9 @@ function StatusAccordionItem({
               />
             </div>
           )}
-        </Accordion.Header>
+        </AccordionHeader>
       </div>
-      <Accordion.Panel>
+      <AccordionPanel animated={false}>
         {issues.length > 0 ? (
           dragEnabled ? (
             <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
@@ -688,8 +694,8 @@ function StatusAccordionItem({
             {t(($) => $.list.empty_status)}
           </p>
         )}
-      </Accordion.Panel>
-    </Accordion.Item>
+      </AccordionPanel>
+    </AccordionItem>
   );
 }
 

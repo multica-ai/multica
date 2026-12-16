@@ -10,6 +10,7 @@ import {
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
 import { cn } from "@multica/ui/lib/utils";
+import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../i18n";
 import {
   type Hsv,
@@ -264,6 +265,7 @@ export function ColorPickerPanel({
           }}
           onBlur={() => setHexDraft(null)}
           onKeyDown={(event) => {
+            if (isImeComposing(event)) return;
             if (event.key === "Enter") setHexDraft(null);
           }}
         />

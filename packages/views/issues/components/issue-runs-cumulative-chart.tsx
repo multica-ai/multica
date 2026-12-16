@@ -42,7 +42,7 @@ const HOVER_CARD_ROOM_PX = 298;
 const TIME_TAG_HALF_PX = 48;
 
 function laneTone(run: TimelineRun, isPeak: boolean): string {
-  if (run.active) return "bg-info animate-pulse";
+  if (run.active) return "bg-info animate-pulse motion-reduce:animate-none";
   if (run.task.status === "failed") return "bg-destructive";
   if (run.task.status === "cancelled") return "bg-faint-foreground";
   return isPeak ? "bg-chart-1" : "bg-chart-2";
@@ -307,7 +307,7 @@ export function RunCumulativeChart({
               <div
                 aria-hidden
                 data-hover-card
-                className="pointer-events-none absolute z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-[var(--menu-shadow)]"
+                className="pointer-events-none absolute z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-menu"
                 style={{
                   left: `${hoverX}%`,
                   top: cardTop,

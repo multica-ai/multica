@@ -32,13 +32,11 @@ const mockVerifyCode = vi.hoisted(() => vi.fn());
 const mockVerifyTOTPLogin = vi.hoisted(() => vi.fn());
 const mockApiListWorkspaces = vi.hoisted(() => vi.fn());
 const mockApiVerifyCode = vi.hoisted(() => vi.fn());
+const mockApiLoginWithTOTP = vi.hoisted(() => vi.fn());
 const mockApiSetToken = vi.hoisted(() => vi.fn());
 const mockApiGetMe = vi.hoisted(() => vi.fn());
 const mockApiIssueCliToken = vi.hoisted(() => vi.fn());
-const mockApiLoginWithTOTP = vi.hoisted(() => vi.fn());
 const mockSetQueryData = vi.hoisted(() => vi.fn());
-const mockTotpState = vi.hoisted(() => ({ totpSupported: false }));
-const mockTotpSupported = vi.hoisted(() => ({ getState: () => mockTotpState }));
 // Mutable slice of auth state the component subscribes to.
 const mockAuthState = vi.hoisted(() => ({ expired: false, accessNotAllowed: false }));
 
@@ -72,10 +70,6 @@ vi.mock("@multica/core/auth", () => ({
   ),
 }));
 
-vi.mock("@multica/core/config", () => ({
-  configStore: mockTotpSupported,
-}));
-
 vi.mock("sonner", () => ({
   toast: { error: vi.fn() },
 }));
@@ -84,10 +78,10 @@ vi.mock("@multica/core/api", () => ({
   api: {
     listWorkspaces: mockApiListWorkspaces,
     verifyCode: mockApiVerifyCode,
+    loginWithTOTP: mockApiLoginWithTOTP,
     setToken: mockApiSetToken,
     getMe: mockApiGetMe,
     issueCliToken: mockApiIssueCliToken,
-    loginWithTOTP: mockApiLoginWithTOTP,
   },
 }));
 
@@ -97,6 +91,7 @@ vi.mock("@multica/core/types", () => ({}));
 // Import after mocks
 // ---------------------------------------------------------------------------
 
+import { configStore } from "@multica/core/config";
 import { LoginPage, validateCliCallback } from "./login-page";
 import { consumeGoogleOAuthState } from "./google-oauth-state";
 
@@ -131,11 +126,12 @@ describe("LoginPage", () => {
       value: { href: "http://localhost:3000" },
     });
     // Default: TOTP not enabled so the email-OTP path runs as before
-    mockTotpState.totpSupported = false;
+    configStore.setState({ totpSupported: false });
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    configStore.getState().setDaemonConfig({ daemonSetupTarget: "unknown" });
   });
 
   // -------------------------------------------------------------------------
@@ -176,6 +172,29 @@ describe("LoginPage", () => {
       screen.getByRole("button", { name: /continue/i }),
     ).toBeInTheDocument();
   });
+
+  it("links the Terms of Service and Privacy Policy on the hosted service", () => {
+    configStore.getState().setDaemonConfig({ daemonSetupTarget: "cloud" });
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+    expect(screen.getByText(/by continuing, you agree to the/i)).toBeInTheDocument();
+    const terms = screen.getByRole("link", { name: "Terms of Service" });
+    expect(terms).toHaveAttribute("href", "https://multica.ai/terms");
+    expect(terms).toHaveAttribute("target", "_blank");
+    const privacy = screen.getByRole("link", { name: "Privacy Policy" });
+    expect(privacy).toHaveAttribute("href", "https://multica.ai/privacy");
+    expect(privacy).toHaveAttribute("target", "_blank");
+  });
+
+  it.each(["self_host", "unknown"] as const)(
+    "shows no Terms consent when the server is %s",
+    (daemonSetupTarget) => {
+      configStore.getState().setDaemonConfig({ daemonSetupTarget });
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      expect(screen.queryByText(/by continuing, you agree to the/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Terms of Service" })).not.toBeInTheDocument();
+    },
+  );
 
   // -------------------------------------------------------------------------
   // Email validation
@@ -811,6 +830,46 @@ describe("LoginPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps the card mounted across steps and marks OTP slots invalid with shake before clearing", async () => {
+    mockSendCode.mockResolvedValueOnce(undefined);
+    mockVerifyCode.mockRejectedValueOnce(new Error("Invalid code"));
+
+    const { container } = renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const card = container.querySelector("[data-slot='login-card']");
+    expect(card).not.toBeNull();
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/check your email/i)).toBeInTheDocument();
+    });
+    // Same outer Card instance persists so AnimatedHeight can morph smoothly.
+    expect(container.querySelector("[data-slot='login-card']")).toBe(card);
+    expect(screen.getByRole("button", { name: /resend in/i })).toHaveClass("tabular-nums");
+
+    await user.type(getOTPInput(), "000000");
+
+    await waitFor(() => {
+      expect(screen.getByText("Invalid code")).toBeInTheDocument();
+    });
+    const group = container.querySelector("[data-slot='input-otp-group']");
+    expect(group).toHaveAttribute("data-invalid", "true");
+    expect(group).toHaveAttribute("data-shaking", "true");
+    const slots = container.querySelectorAll("[data-slot='input-otp-slot']");
+    expect(slots).toHaveLength(6);
+    for (const slot of slots) {
+      expect(slot).toHaveAttribute("aria-invalid", "true");
+    }
+
+    // After the shake delay, the rejected digits clear so the user can retype.
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(getOTPInput()).toHaveValue("");
+  });
+
   // -------------------------------------------------------------------------
   // TOTP step title (bug fix: must NOT reuse "Check your email")
   // -------------------------------------------------------------------------
@@ -818,7 +877,7 @@ describe("LoginPage", () => {
   it("shows TOTP-specific title — not 'Check your email' — when on totp step", async () => {
     // Enable TOTP so submitting the email form goes to choose-method first,
     // then clicking "Use authenticator app" transitions to the totp step.
-    mockTotpState.totpSupported = true;
+    configStore.setState({ totpSupported: true });
     renderWithI18n(<LoginPage onSuccess={onSuccess} />);
 
     const user = userEvent.setup();
@@ -841,7 +900,7 @@ describe("LoginPage", () => {
   });
 
   it("clears a partially typed authenticator code when falling back to email", async () => {
-    mockTotpState.totpSupported = true;
+    configStore.setState({ totpSupported: true });
     mockSendCode.mockResolvedValueOnce(undefined);
     renderWithI18n(<LoginPage onSuccess={onSuccess} />);
 
@@ -867,7 +926,7 @@ describe("LoginPage", () => {
   });
 
   it("TOTP login with a CLI callback confirms the target host before redirecting", async () => {
-    mockTotpState.totpSupported = true;
+    configStore.setState({ totpSupported: true });
     mockApiLoginWithTOTP.mockResolvedValueOnce({
       token: "totp-jwt-token",
       user: { id: "u-cli", email: "cli@example.com", name: "CLI User" },
@@ -922,7 +981,7 @@ describe("LoginPage", () => {
   // -------------------------------------------------------------------------
 
   it("renders sendCode failure on choose-method step (regression: was swallowed)", async () => {
-    mockTotpState.totpSupported = true;
+    configStore.setState({ totpSupported: true });
     // Make sendCode fail on the choose-method path. The pre-fix UI swallowed
     // this (setError ran but no <p> rendered it), so the user stayed on the
     // same screen with no feedback on rate-limit / SMTP / network errors.

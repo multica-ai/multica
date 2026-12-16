@@ -27,7 +27,11 @@ var (
 // is still forwarded to the local daemon log; this helper protects the task row
 // and user-visible failure comment. Local paths are left intact — they are what
 // makes a crash diagnostic actionable, and hiding them was never a boundary.
+//
+// Whole ANSI sequences go first: dropping only their ESC byte below would leave
+// fragments such as "[2m" and "[0m" in the stored error.
 func sanitizeAgentDiagnostic(value string) string {
+	value = ansiControlSequenceRe.ReplaceAllString(value, "")
 	value = strings.Map(func(r rune) rune {
 		if r < 0x20 && r != '\n' && r != '\t' {
 			return -1

@@ -22,6 +22,7 @@ import { MermaidBlock } from "../mermaid-block";
 import { codeLowlight } from "../syntax-highlight";
 import { parseFenceTitle, withFenceTitle } from "../utils/fence-title";
 import { OPEN_BLOCK_SOURCE_META, isDynamicBlockLanguage } from "./code-block";
+import { isImeComposing } from "@multica/core/utils";
 
 // Coalesces fast keystrokes before re-rendering live previews.
 // `mermaid.initialize()` mutates a process-global config, so back-to-back
@@ -203,6 +204,13 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const rawLanguage = (node.attrs.language as string | null) || "";
   const normalizedCurrent = ALIAS_TO_CANONICAL[rawLanguage.trim().toLowerCase()] ?? (rawLanguage.trim().toLowerCase() || "plaintext");
@@ -244,7 +252,8 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
     if (!text) return;
     if (await copyText(text)) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     }
   };
 
@@ -253,8 +262,8 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
       <div
         contentEditable={false}
         className={cn(
-          "code-block-header absolute top-0 right-0 z-10 flex items-center gap-1 px-2 py-1.5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-within:opacity-100",
-          pickerOpen && "opacity-100",
+          "code-block-header absolute top-0 right-0 z-10 flex items-center gap-1 px-2 py-1.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/code:opacity-100 focus-within:opacity-100",
+          (pickerOpen || copied) && "opacity-100",
         )}
       >
         {editor.isEditable ? (
@@ -276,7 +285,12 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
               }
             >
               <span>{displayLabel}</span>
-              <ChevronDown className="size-3 shrink-0 opacity-70" />
+              <ChevronDown
+                className={cn(
+                  "size-3 shrink-0 opacity-70 transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
+                  pickerOpen && "rotate-180",
+                )}
+              />
             </PopoverTrigger>
             <PopoverContent
               align="end"
@@ -293,6 +307,7 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
                   onChange={(event) => setSearch(event.target.value)}
                   onKeyDown={(event) => {
                     event.stopPropagation();
+                    if (isImeComposing(event)) return;
                     if (event.key === "ArrowDown") {
                       event.preventDefault();
                       setActiveIndex((i) =>
@@ -383,7 +398,13 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
           </button>
         </TooltipHint>
       </div>
-      <pre spellCheck={false}>
+      <pre
+        spellCheck={false}
+        className={cn(
+          "transition-shadow duration-200 ease-ui-out motion-reduce:transition-none",
+          copied && "ring-1 ring-success/40",
+        )}
+      >
         {/* @ts-expect-error -- NodeViewContent supports as="code" at runtime */}
         <NodeViewContent as="code" />
       </pre>

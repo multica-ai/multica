@@ -20,7 +20,7 @@ WHERE id = $2
     whats_new_seen_version IS NULL
     OR string_to_array(whats_new_seen_version, '.')::int[] < string_to_array($1::text, '.')::int[]
   )
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
 `
 
 type AdvanceWhatsNewSeenVersionParams struct {
@@ -56,6 +56,10 @@ func (q *Queries) AdvanceWhatsNewSeenVersion(ctx context.Context, arg AdvanceWha
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -74,7 +78,7 @@ WHERE id = $1
   AND star_prompt_shown_count < $2::int
   AND created_at <= $3::timestamptz
   AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= $4::timestamptz)
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
 `
 
 type ClaimStarPromptShowingParams struct {
@@ -116,6 +120,56 @@ func (q *Queries) ClaimStarPromptShowing(ctx context.Context, arg ClaimStarPromp
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
+		&i.TotpSecretEncrypted,
+		&i.TotpEnabledAt,
+		&i.TotpLastUsedStep,
+		&i.TotpFailedAttempts,
+		&i.TotpLockedUntil,
+	)
+	return i, err
+}
+
+const clearUserGitHubIdentity = `-- name: ClearUserGitHubIdentity :one
+UPDATE "user" SET
+    github_user_id = NULL,
+    github_login = NULL,
+    updated_at = now()
+WHERE id = $1
+  AND deleted_at IS NULL
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+`
+
+func (q *Queries) ClearUserGitHubIdentity(ctx context.Context, id pgtype.UUID) (User, error) {
+	row := q.db.QueryRow(ctx, clearUserGitHubIdentity, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.AvatarUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OnboardedAt,
+		&i.OnboardingQuestionnaire,
+		&i.CloudWaitlistEmail,
+		&i.CloudWaitlistReason,
+		&i.StarterContentState,
+		&i.Language,
+		&i.ProfileDescription,
+		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
+		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -128,7 +182,7 @@ func (q *Queries) ClaimStarPromptShowing(ctx context.Context, arg ClaimStarPromp
 const createUser = `-- name: CreateUser :one
 INSERT INTO "user" (name, email, avatar_url)
 VALUES ($1, $2, $3)
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
 `
 
 type CreateUserParams struct {
@@ -160,6 +214,10 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -170,7 +228,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until FROM "user"
 WHERE id = $1
 `
 
@@ -197,6 +255,10 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -207,7 +269,7 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until FROM "user"
 WHERE email = $1
 `
 
@@ -234,6 +296,10 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -257,20 +323,24 @@ func (q *Queries) GetUserDeletedAt(ctx context.Context, id pgtype.UUID) (pgtype.
 }
 
 const getUsersByIDs = `-- name: GetUsersByIDs :many
-SELECT id, name, email, avatar_url FROM "user"
+SELECT id, name, email, avatar_url, github_user_id, github_login, git_name, git_email FROM "user"
 WHERE id = ANY($1::uuid[])
 `
 
 type GetUsersByIDsRow struct {
-	ID        pgtype.UUID `json:"id"`
-	Name      string      `json:"name"`
-	Email     string      `json:"email"`
-	AvatarUrl pgtype.Text `json:"avatar_url"`
+	ID           pgtype.UUID `json:"id"`
+	Name         string      `json:"name"`
+	Email        string      `json:"email"`
+	AvatarUrl    pgtype.Text `json:"avatar_url"`
+	GithubUserID pgtype.Int8 `json:"github_user_id"`
+	GithubLogin  pgtype.Text `json:"github_login"`
+	GitName      pgtype.Text `json:"git_name"`
+	GitEmail     pgtype.Text `json:"git_email"`
 }
 
 // Batch lookup from the GLOBAL user table (not gated on membership, so departed
 // members still render). Used to enrich attribution initiator / originator refs on
-// task responses without an N+1 (MUL-4302 §9). Returns only the display fields.
+// task responses without an N+1 (MUL-4302 §9). Returns display and Git identity fields.
 func (q *Queries) GetUsersByIDs(ctx context.Context, ids []pgtype.UUID) ([]GetUsersByIDsRow, error) {
 	rows, err := q.db.Query(ctx, getUsersByIDs, ids)
 	if err != nil {
@@ -285,6 +355,10 @@ func (q *Queries) GetUsersByIDs(ctx context.Context, ids []pgtype.UUID) ([]GetUs
 			&i.Name,
 			&i.Email,
 			&i.AvatarUrl,
+			&i.GithubUserID,
+			&i.GithubLogin,
+			&i.GitName,
+			&i.GitEmail,
 		); err != nil {
 			return nil, err
 		}
@@ -305,7 +379,7 @@ WHERE id = $1
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
 `
 
 type JoinCloudWaitlistParams struct {
@@ -340,6 +414,10 @@ func (q *Queries) JoinCloudWaitlist(ctx context.Context, arg JoinCloudWaitlistPa
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -350,7 +428,7 @@ func (q *Queries) JoinCloudWaitlist(ctx context.Context, arg JoinCloudWaitlistPa
 }
 
 const lockUserForDeletion = `-- name: LockUserForDeletion :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until FROM "user"
 WHERE id = $1
 FOR UPDATE
 `
@@ -379,6 +457,10 @@ func (q *Queries) LockUserForDeletion(ctx context.Context, id pgtype.UUID) (User
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -392,7 +474,7 @@ const markStarPromptStarred = `-- name: MarkStarPromptStarred :one
 UPDATE "user" SET
     star_prompt_starred_at = COALESCE(star_prompt_starred_at, now())
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
 `
 
 // Keeps the first click time; repeating the call is a no-op.
@@ -419,6 +501,10 @@ func (q *Queries) MarkStarPromptStarred(ctx context.Context, id pgtype.UUID) (Us
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -433,7 +519,7 @@ UPDATE "user" SET
     onboarded_at = COALESCE(onboarded_at, now()),
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
 `
 
 func (q *Queries) MarkUserOnboarded(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -459,6 +545,10 @@ func (q *Queries) MarkUserOnboarded(ctx context.Context, id pgtype.UUID) (User, 
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -476,7 +566,7 @@ WHERE id = $2
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
 `
 
 type PatchUserOnboardingParams struct {
@@ -511,6 +601,10 @@ func (q *Queries) PatchUserOnboarding(ctx context.Context, arg PatchUserOnboardi
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -541,10 +635,14 @@ UPDATE "user" SET
     totp_last_used_step = NULL,
     totp_failed_attempts = 0,
     totp_locked_until = NULL,
+    github_user_id = NULL,
+    github_login = NULL,
+    git_name = NULL,
+    git_email = NULL,
     updated_at = now()
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
 `
 
 // Turns a live account into a tombstone: the id stays so authored content
@@ -573,6 +671,10 @@ func (q *Queries) TombstoneUser(ctx context.Context, id pgtype.UUID) (User, erro
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
@@ -593,12 +695,22 @@ UPDATE "user" SET
         WHEN $6::text = ''    THEN NULL
         ELSE $6::text
     END,
+    git_name = CASE
+        WHEN $7::text IS NULL THEN git_name
+        WHEN $7::text = ''    THEN NULL
+        ELSE $7::text
+    END,
+    git_email = CASE
+        WHEN $8::text IS NULL THEN git_email
+        WHEN $8::text = ''    THEN NULL
+        ELSE $8::text
+    END,
     updated_at = now()
 WHERE id = $1
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
 `
 
 type UpdateUserParams struct {
@@ -608,6 +720,8 @@ type UpdateUserParams struct {
 	Language           pgtype.Text `json:"language"`
 	ProfileDescription pgtype.Text `json:"profile_description"`
 	Timezone           pgtype.Text `json:"timezone"`
+	GitName            pgtype.Text `json:"git_name"`
+	GitEmail           pgtype.Text `json:"git_email"`
 }
 
 // Patches the user-controlled profile fields. Each parameter follows
@@ -630,6 +744,8 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		arg.Language,
 		arg.ProfileDescription,
 		arg.Timezone,
+		arg.GitName,
+		arg.GitEmail,
 	)
 	var i User
 	err := row.Scan(
@@ -652,6 +768,62 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.StarPromptLastShownAt,
 		&i.StarPromptStarredAt,
 		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
+		&i.TotpSecretEncrypted,
+		&i.TotpEnabledAt,
+		&i.TotpLastUsedStep,
+		&i.TotpFailedAttempts,
+		&i.TotpLockedUntil,
+	)
+	return i, err
+}
+
+const updateUserGitHubIdentity = `-- name: UpdateUserGitHubIdentity :one
+UPDATE "user" SET
+    github_user_id = $2,
+    github_login = $3,
+    updated_at = now()
+WHERE id = $1
+  AND deleted_at IS NULL
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, totp_secret_encrypted, totp_enabled_at, totp_last_used_step, totp_failed_attempts, totp_locked_until
+`
+
+type UpdateUserGitHubIdentityParams struct {
+	ID           pgtype.UUID `json:"id"`
+	GithubUserID pgtype.Int8 `json:"github_user_id"`
+	GithubLogin  pgtype.Text `json:"github_login"`
+}
+
+func (q *Queries) UpdateUserGitHubIdentity(ctx context.Context, arg UpdateUserGitHubIdentityParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserGitHubIdentity, arg.ID, arg.GithubUserID, arg.GithubLogin)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.AvatarUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OnboardedAt,
+		&i.OnboardingQuestionnaire,
+		&i.CloudWaitlistEmail,
+		&i.CloudWaitlistReason,
+		&i.StarterContentState,
+		&i.Language,
+		&i.ProfileDescription,
+		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
+		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
 		&i.TotpSecretEncrypted,
 		&i.TotpEnabledAt,
 		&i.TotpLastUsedStep,
