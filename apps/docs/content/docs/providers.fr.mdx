@@ -1,12 +1,12 @@
 ---
 title: "Comparatif des outils de codage IA"
-description: "Les 31 outils de codage IA pris en charge par Multica, dont Claude Code, Codex, Cursor et Copilot, et leurs différences en matière de détection, de modèles, de MCP, de sessions, de réorientation et de skills."
+description: "Les 32 outils de codage IA pris en charge par Multica, dont Claude Code, Codex, Cursor et Copilot, et leurs différences en matière de détection, de modèles, de MCP, de sessions, de réorientation et de skills."
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-Multica prend en charge 31 outils de codage IA. Il ne remplace pas l'outil que vous utilisez : un runtime invoque l'outil déjà installé et connecté sur l'ordinateur, puis renvoie la progression et les résultats dans la tâche. Si vous utilisez déjà l'un de ces outils, vous pouvez généralement le garder. Si vous n'avez pas encore choisi, regardez quatre points :
+Multica prend en charge 32 outils de codage IA. Il ne remplace pas l'outil que vous utilisez : un runtime invoque l'outil déjà installé et connecté sur l'ordinateur, puis renvoie la progression et les résultats dans la tâche. Si vous utilisez déjà l'un de ces outils, vous pouvez généralement le garder. Si vous n'avez pas encore choisi, regardez quatre points :
 
 - s'il est déjà installé sur l'ordinateur ;
 - quels modèles votre compte peut utiliser ;
@@ -34,6 +34,7 @@ Les étapes d'installation se trouvent dans [Installer les outils de codage IA](
 | Hermes | `hermes` | ✓ | ✓ | ✓ | `HERMES_HOME/skills/` propre à chaque exécution |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
+| Lumo Code | `lumo` | ✓ | ✓ | ✓ | `.lumo/skills/` |
 | MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
@@ -178,3 +179,7 @@ Pour créer et rattacher des skills, consultez [Skills](/skills).
 ZCode utilise son protocole natif NDJSON `app-server` pour créer, reprendre et annuler les sessions, découvrir les modèles, gérer les niveaux de raisonnement et configurer MCP. Les tâches s'exécutent en mode yolo, sans approbation interactive des outils. Les niveaux de raisonnement viennent du catalogue de modèles du runtime ; la création d'un agent conserve le niveau par défaut du modèle sélectionné.
 
 Sur macOS, le daemon détecte aussi le CLI intégré à ZCode Desktop ; Node.js doit être installé. Sur Linux, il détecte également ZCode Desktop et exécute son CLI intégré sans ouvrir de fenêtre ; aucune installation séparée de Node.js ni configuration manuelle de variables d'environnement n'est nécessaire. Les connexions API-key/Coding Plan activées dans l'application sont importées dans une configuration temporaire propre au processus, supprimée à sa fermeture sans modifier les fichiers d'origine. Les jetons d'identité Start Plan ne sont pas des clés API et ce mode d'authentification n'est pas pris en charge. Si aucun modèle n'est découvert, configurez une connexion API fonctionnelle dans ZCode Desktop.
+
+## Lumo Code
+
+Lumo Code fonctionne via l'Agent Client Protocol (`lumo acp`). Il lit `AGENTS.md`, découvre les skills liés dans `.lumo/skills/` et reçoit les serveurs MCP de l'agent à chaque session. Pendant une exécution, Multica accepte les demandes d'approbation ponctuelles des outils de Lumo Code et ne choisit jamais l'option « toujours autoriser » ; le mode de permission par défaut de Lumo Code s'applique, sauf si les arguments personnalisés définissent `--mode`. Une exécution ultérieure reprend la session précédente quand Lumo Code annonce le chargement de session ; sinon, Multica démarre une nouvelle session.

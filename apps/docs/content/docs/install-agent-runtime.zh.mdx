@@ -34,6 +34,7 @@ Multica 当前会检测以下命令：
 | Hermes Agent | `hermes` | [Hermes 快速开始](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart/) |
 | Kimi CLI | `kimi` | [Kimi CLI](https://github.com/MoonshotAI/kimi-cli) |
 | Kiro CLI | `kiro-cli` | [安装 Kiro CLI](https://kiro.dev/docs/cli/installation/) |
+| Lumo Code | `lumo` | [安装 Lumo Code](https://developer.proton.me/lumo-code/guides/get-started) |
 | MiniMax Code | `mcode` | [安装 MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) |
 | Muse Code | `muse` | [安装 Muse Code](https://dev.meta.ai/docs/muse-code) |
 | ZCode | `zcode` / ZCode Desktop | [ZCode](https://zcode.z.ai/) |
@@ -141,6 +142,13 @@ Multica 使用 `amp --execute --stream-json --executor local`，通过标准输�
 <Accordion title="Devin CLI" id="devin-cli">
 
 Devin 通过 `devin acp` 在本机运行，不是云端 Devin VM。先运行 `devin auth login`。Multica 检查的是二进制文件的版本，不是 ACP 的 `agentInfo.version`（它可能是 `0.0.0-dev`）。
+
+</Accordion>
+<Accordion title="Lumo Code" id="lumo-code">
+
+使用[官方安装脚本](https://developer.proton.me/lumo-code/guides/get-started)安装 Lumo Code，它会把 `lumo` 放到 `~/.local/bin`。把该目录加入守护进程的 `PATH`，或设置 `MULTICA_LUMO_PATH`。以运行守护进程的用户身份执行一次 `lumo login`，或在守护进程或智能体的环境中设置 `LUMO_API_KEY`。
+
+Multica 运行 `lumo acp`。模型选择器列出 `lumo models --json` 为 Lumo Code 中配置的提供方返回的模型，选中的模型通过 `--model` 传入。智能体的自定义参数放在 `acp` 之前，可以设置 `--mode`、`--provider`、`--privacy` 等 Lumo Code 选项。`--model`、`-C`、`-p`、`--output` 以及会话选项 `-c`、`-r`、`--fork-session` 由 Multica 管理。
 
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">

@@ -374,6 +374,12 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// model selection to consume one. An empty list keeps manual entry
 		// available without spawning anything.
 		return Catalog{Models: []Model{}}, nil
+	case "lumo":
+		// Lumo Code lists the selected provider's models with
+		// `lumo models --json`; any failure degrades to manual entry.
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverLumoModels(callCtx, runtimeCmd))
+		})
 	case "zcode":
 		// ZCode has no model-catalog command or RPC — the catalog lives only
 		// inside a running session's snapshot (settings.model.available,

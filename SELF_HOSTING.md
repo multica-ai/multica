@@ -147,6 +147,7 @@ You also need at least one AI agent CLI installed:
 - [Factory Droid](https://docs.factory.com/droid-exec/overview) (native `droid` 1.8.0+ on PATH; sign in or set `FACTORY_API_KEY` on the daemon machine; Linux requires glibc)
 - [QwenPaw](https://github.com/agentscope-ai/QwenPaw) (`qwenpaw` on PATH; pick its model in QwenPaw's own configuration)
 - [MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) (`mcode` 0.1.2+ on PATH). Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`), run `npm install --global @minimax-ai/code@latest`, then `mcode login`.
+- [Lumo Code](https://developer.proton.me/lumo-code) (`lumo` on PATH; installed to `~/.local/bin`; run `lumo login` or set `LUMO_API_KEY`)
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh` on PATH with the Multica runtime profile installed; set `DEEPSEEK_API_KEY`)
 - [Devin CLI](https://docs.devin.ai/cli/quickstart) (`devin` 3000.3.22+ on PATH; run `devin auth login` first)
 - [Muse Code](https://dev.meta.ai/docs/muse-code) (`muse` 1.4.10+ on PATH)

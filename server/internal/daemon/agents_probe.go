@@ -340,6 +340,12 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	if e, ok := probe("MULTICA_MCODE_PATH", "mcode", ""); ok {
 		agents["mcode"] = e
 	}
+	// Lumo Code (`lumo`) is Proton's coding agent, driven over ACP via
+	// `lumo acp`. MULTICA_LUMO_MODEL seeds the daemon-wide default model,
+	// passed as `--model`.
+	if e, ok := probe("MULTICA_LUMO_PATH", "lumo", "MULTICA_LUMO_MODEL"); ok {
+		agents["lumo"] = e
+	}
 	// ZeroClaw (`zeroclaw`) is a Rust-based generic agent CLI, driven over
 	// ACP via `zeroclaw acp`. It takes no model env var: its ACP server has no
 	// `session/set_model` and no handler reads a model param, so the model

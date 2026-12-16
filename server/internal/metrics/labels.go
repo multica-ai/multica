@@ -177,6 +177,7 @@ var (
 		"dim":           "dim",
 		"devin":         "devin",
 		"mcode":         "mcode",
+		"lumo":          "lumo",
 		"muse":          "muse",
 		"zeroclaw":      "zeroclaw",
 		"museapp":       "museapp",
