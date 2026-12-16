@@ -388,6 +388,8 @@ func (o *codexFirstItemWaitObservation) snapshot() (time.Duration, string, strin
 // and communicating via JSON-RPC 2.0 over stdin/stdout.
 type codexBackend struct {
 	cfg Config
+	// The backend spans retries of one task. The pooled process spans tasks.
+	sentNotices sync.Map // fixed diagnostic text -> struct{}
 }
 
 func buildCodexArgs(opts ExecOptions, logger *slog.Logger) []string {
@@ -1029,7 +1031,9 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				// Diagnostics can precede the turn. Forward them without committing
 				// a session that may still be discarded by the startup retry.
 				if msg.Type == MessageNotice {
-					msgCh <- msg
+					if _, sent := b.sentNotices.LoadOrStore(msg.Content, struct{}{}); !sent {
+						msgCh <- msg
+					}
 					continue
 				}
 				if holdingPins && msg.Type == MessageStatus && msg.Status == "running" {

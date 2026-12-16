@@ -249,6 +249,9 @@ while IFS= read -r line; do
       turn_num=$((turn_num + 1))
       printf '{"jsonrpc":"2.0","id":%s,"result":{"turn":{"id":"turn-%s"}}}\n' "$id" "$turn_num"
       printf '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-warm-1","turn":{"id":"turn-%s"}}}\n' "$turn_num"
+      for event in preToolUse postToolUse; do
+        printf '{"jsonrpc":"2.0","method":"hook/completed","params":{"threadId":"thr-warm-1","turnId":"turn-%s","run":{"source":"user","eventName":"%s","status":"failed"}}}\n' "$turn_num" "$event"
+      done
       tok=$(sed -n 's/.*"MULTICA_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
       tid=$(sed -n 's/.*"MULTICA_TASK_ID":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
       static_tok="${MULTICA_TOKEN:-EMPTY}"
@@ -299,7 +302,14 @@ done
 		if err != nil {
 			t.Fatalf("Execute(%s): %v", taskID, err)
 		}
-		for range sess.Messages {
+		notices := 0
+		for msg := range sess.Messages {
+			if msg.Type == MessageNotice {
+				notices++
+			}
+		}
+		if (inherit && notices != 1) || (!inherit && notices != 0) {
+			t.Fatalf("task %s received %d hook notices, inheritance=%t", taskID, notices, inherit)
 		}
 		return <-sess.Result
 	}

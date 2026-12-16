@@ -851,8 +851,10 @@ func TestCodexHookFailureDiagnostic(t *testing.T) {
 	if logs.Len() != 0 {
 		t.Fatalf("unexpected diagnostic: %s", logs.String())
 	}
-	c.handleLine(`{"method":"hook/completed","params":{"run":{"source":"user","status":"failed","eventName":"stop","statusMessage":"private output"}}}`)
-	if diagnostic.Type != MessageNotice || strings.Contains(diagnostic.Content, "PATH") || !strings.Contains(logs.String(), "PATH") || !strings.Contains(logs.String(), "Codex user hook failed") || strings.Contains(logs.String(), "private output") {
+	for range 2 {
+		c.handleLine(`{"method":"hook/completed","params":{"run":{"source":"user","status":"failed","eventName":"stop","statusMessage":"private output"}}}`)
+	}
+	if diagnostic.Type != MessageNotice || strings.Contains(diagnostic.Content, "PATH") || !strings.Contains(logs.String(), "PATH") || strings.Count(logs.String(), "Codex user hook failed") != 2 || strings.Contains(logs.String(), "private output") {
 		t.Fatalf("unexpected diagnostic: %s", logs.String())
 	}
 }
@@ -5579,6 +5581,7 @@ func testCodexCatalogRetry(t *testing.T, inherit bool, source string) {
 		`  read line`+"\n"+
 		turnResponse+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-echo-recovered","turn":{"id":"turn-echo-recovered"}}}'`+"\n"+
+		strings.ReplaceAll(hookEvent, "echo-stuck", "echo-recovered")+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-echo-recovered","item":{"type":"agentMessage","id":"msg-recovered","text":"Recovered after echo"}}}'`+"\n"+
 		`  echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-echo-recovered","turn":{"id":"turn-echo-recovered","status":"completed"}}}'`+"\n"+
 		`fi`+"\n")
@@ -5597,7 +5600,13 @@ func testCodexCatalogRetry(t *testing.T, inherit bool, source string) {
 		t.Fatalf("expected the recovered thread id, got %q", result.SessionID)
 	}
 	assertCodexAttemptCount(t, fakePath, "2")
-	if slices.ContainsFunc(msgs, func(m Message) bool { return m.Type == MessageNotice }) != inherit ||
+	notices := 0
+	for _, msg := range msgs {
+		if msg.Type == MessageNotice {
+			notices++
+		}
+	}
+	if (inherit && notices != 1) || (!inherit && notices != 0) ||
 		slices.ContainsFunc(msgs, func(m Message) bool { return m.SessionID == "thr-echo-stuck" }) {
 		t.Fatalf("unexpected notice or discarded session pin: %+v", msgs)
 	}
@@ -7323,13 +7332,20 @@ echo '{"jsonrpc":"2.0","id":3,"result":{"data":[{"hooks":[{"source":"user","enab
 read line
 echo '{"jsonrpc":"2.0","id":4,"result":{}}'
 echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"t","turn":{"id":"u"}}}'
+echo '{"jsonrpc":"2.0","method":"hook/completed","params":{"threadId":"t","turnId":"u","run":{"source":"user","status":"failed","eventName":"userPromptSubmit"}}}'
 sleep 1
 echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}'
 read line
 `)
 	result, msgs := executeFakeCodexCollectingMessagesWithConfig(t, fake, Config{Logger: slog.Default(), CodexInheritUserHooks: true}, ExecOptions{Timeout: 5 * time.Second, FirstTurnNoProgressTimeout: 100 * time.Millisecond, SemanticInactivityTimeout: 2 * time.Second}, 8*time.Second)
-	if !strings.Contains(result.Error, CodexFirstTurnNoProgressMarker) || !slices.ContainsFunc(msgs, func(m Message) bool { return m.Type == MessageNotice }) {
-		t.Fatalf("expected notice and no-progress timeout: %+v %v", result, msgs)
+	var notices []string
+	for _, msg := range msgs {
+		if msg.Type == MessageNotice {
+			notices = append(notices, msg.Content)
+		}
+	}
+	if !strings.Contains(result.Error, CodexFirstTurnNoProgressMarker) || len(notices) != 2 || notices[0] == notices[1] {
+		t.Fatalf("expected distinct review and failure notices and no-progress timeout: %+v %v", result, msgs)
 	}
 }
 
