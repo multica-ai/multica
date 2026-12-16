@@ -71,7 +71,12 @@ const BRIDGE_SCRIPT = [
   `inputUntil=performance.now()+${INTERACTION_WINDOW_MS}}`,
   "['pointerdown','click','keydown','input'].forEach(function(type){",
   "window.addEventListener(type,interact,true)});",
-  "function measure(){var b=document.body;if(!b)return;var bs=getComputedStyle(b);",
+  // A linear transition can also hit the equal-step guard. Give its final
+  // size a fresh measurement if the frame stopped short. The last two
+  // frames can round to the same pixel, so h may already equal last.
+  "window.addEventListener('transitionend',function(e){",
+  "if(e.isTrusted&&!input&&inAction())measure(true)},true);",
+  "function measure(finalFrame){var b=document.body;if(!b)return;var bs=getComputedStyle(b);",
   "var range=document.createRange();range.selectNodeContents(b);var rr=range.getBoundingClientRect();",
   "var bottom=(rr.width||rr.height)?rr.bottom:0;var kids=b.children;",
   "for(var i=0;i<kids.length;i++){var k=kids[i];var ks=getComputedStyle(k);",
@@ -79,10 +84,11 @@ const BRIDGE_SCRIPT = [
   "if(r.width||r.height)bottom=Math.max(bottom,r.bottom+px(ks.marginBottom))}",
   "var h=bottom?Math.ceil(bottom+(window.scrollY||0)+px(bs.paddingBottom)+px(bs.borderBottomWidth)+px(bs.marginBottom)):0;",
   "if(width!==window.innerWidth){width=window.innerWidth;hover=false;held=-1}",
-  "if(h===last){held=-1;return}",
+  "var settled=finalFrame===true&&h!==window.innerHeight;",
+  "if(h===last&&!settled){held=-1;return}",
   "if(h===held)return;",
   "if(last>=0&&hover){held=h;arm();return}",
-  "var m={type:'height',height:h};if(input&&inAction())m.interaction=true;",
+  "var m={type:'height',height:h};if(settled||(input&&inAction()))m.interaction=true;",
   "input=false;held=-1;last=h;post(m)}",
   "window.addEventListener('message',function(e){var m=e.data;",
   "if(e.source!==parent||!m||m[K]!==1||m.type!=='measure')return;held=last=-1;measure()});",

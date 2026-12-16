@@ -248,6 +248,28 @@ test.describe("HTML preview fullscreen", () => {
     await expect(iframe).toHaveCSS("height", "160px");
   });
 
+  test("a panel finishes growing when the pointer crosses a child after clicking", async ({ page }) => {
+    const issue = await api.createIssue("Expanding a checklist");
+    const source = `<style>
+      body { margin: 0 }
+      header, section { height: 48px }
+      main { height: 96px; transition: height 240ms linear }
+      main.open { height: 240px }
+    </style>
+    <header><button onclick="document.querySelector('main').className='open'">Details</button></header>
+    <main><section>Summary</section></main>
+    <footer style="height:48px">Completed</footer>`;
+    const comment = await api.createComment(issue.id, ["```html", source, "```"].join("\n"));
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const iframe = page.locator(`[data-comment-content="${comment.id}"] iframe`);
+    await expect(iframe).toHaveCSS("height", "192px");
+    const preview = iframe.contentFrame();
+    await preview.getByRole("button", { name: "Details" }).click();
+    await preview.locator("section").hover();
+    await expect(preview.locator("body")).toHaveCSS("height", "336px");
+    await expect(iframe).toHaveCSS("height", "336px");
+  });
+
   // Regression: enlarging a collapsed tall block used to drop the inline clip
   // and reserve the document's full height in place, so the page re-expanded
   // for as long as the dialog was open (518px block growing to 3038px and

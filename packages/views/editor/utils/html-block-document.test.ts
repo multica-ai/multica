@@ -27,6 +27,7 @@ describe("HTML block bridge", () => {
     const parent = { postMessage: vi.fn() };
     const window = {
       innerWidth: 640,
+      innerHeight: initial,
       addEventListener(type: string, listener: (event?: unknown) => void) {
         // load has both a capture listener and a final measurement.
         const previous = listeners.get(type);
@@ -158,6 +159,30 @@ describe("HTML block bridge", () => {
     expect(parent.postMessage).toHaveBeenLastCalledWith(
       { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "height", height: 560 }, "*",
     );
+  });
+
+  it("settles a short user transition even if equal steps tripped the viewport guard", () => {
+    const { listeners, parent, resize, advance, window } = bridge();
+    const state = () => parent.postMessage.mock.calls.reduce(
+      (previous, [data]) => nextHtmlBlockHeight(
+        data.interaction ? INITIAL_HTML_BLOCK_HEIGHT : previous, data.height,
+      ),
+      INITIAL_HTML_BLOCK_HEIGHT,
+    );
+    listeners.get("click")!({ isTrusted: true });
+    for (const height of [280, 289, 299, 308, 319, 330, 336]) resize(height);
+    expect(state().height).toBe(299);
+    window.innerHeight = state().height!;
+    // The last frame already rounded to 336 before transitionend.
+    advance(180);
+    listeners.get("transitionend")!({ isTrusted: false });
+    expect(state().height).toBe(299);
+    listeners.get("transitionend")!({ isTrusted: true });
+    expect(state().height).toBe(336);
+    advance(500);
+    for (const height of [346, 356, 366, 376]) resize(height);
+    listeners.get("transitionend")!({ isTrusted: true });
+    expect(state().height).toBe(356);
   });
 
   it("remeasures a decoded image even when hover held its exact height before load", () => {
