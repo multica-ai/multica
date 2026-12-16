@@ -78,6 +78,8 @@ Safari stays on the login page after a successful sign-in.
 
 The first line becomes the title and the rest becomes the description. Sending `/issue` alone creates nothing; the Bot replies with the required format instead.
 
+If someone sends a screenshot right after a plain text report in a group, reply to the text, mention the Bot and put `[attach-screenshot]` on the last line by itself. This works for chat requests and `/issue`. Both messages must be in recent history in the same group or topic. The very next message must be an image from the same author within two minutes. If the Bot cannot verify the match, it skips the screenshot. You can also reply directly to the image.
+
 ## Images and files from the agent
 
 When file delivery is enabled, the agent’s reply and supported images usually appear in one Feishu message. Images appear as they finish uploading. Files arrive separately in the same conversation.

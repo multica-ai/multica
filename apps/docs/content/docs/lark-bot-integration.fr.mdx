@@ -78,6 +78,8 @@ Safari reste sur la page de connexion après une connexion réussie.
 
 La première ligne devient le titre et le reste la description. Envoyer `/issue` seul ne crée rien ; le bot répond alors en indiquant le format attendu.
 
+Si une personne envoie une capture d’écran juste après un signalement en texte brut dans un groupe, répondez au texte, mentionnez le bot et écrivez `[attach-screenshot]` seul sur la dernière ligne. Cela fonctionne dans le chat et avec `/issue`. Les deux messages doivent figurer dans l’historique récent du même groupe ou sujet. Le message suivant immédiatement le texte doit être une image envoyée par la même personne dans les deux minutes. Si le bot ne peut pas le vérifier, il ignore la capture. Vous pouvez aussi répondre directement à l’image.
+
 ## Images et fichiers produits par l’agent
 
 Lorsque l’envoi de pièces jointes est activé, le texte de la réponse et les images prises en charge apparaissent généralement dans un même message Feishu. Les images s’y ajoutent une fois importées. Les fichiers arrivent séparément dans la même conversation.

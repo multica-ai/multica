@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -229,6 +230,15 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 	}
 	fetches.Wait()
 
+	wantScreenshot := takeScreenshotRequest(&msg)
+	var screenshotID string
+	if wantScreenshot && quotedErr == nil && recentErr == nil {
+		screenshotID = screenshotAfterReport(msg, quotedItems, recentItems)
+	}
+	recentItems = slices.DeleteFunc(recentItems, func(m LarkMessage) bool {
+		return (msg.ParentID != "" && m.MessageID == msg.ParentID) || (m.SenderType == "app" && m.MessageType == "interactive")
+	})
+
 	// Phase 2 — resolve display names for every speaker we're about to
 	// render (recent + quoted + forwarded), plus in groups the sender who
 	// @-mentioned the Bot, in one batch. A p2p trigger sender needs no label
@@ -259,7 +269,7 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 			if recentErr != nil {
 				b.WriteString(recentContextUnavailableLine(classifyRecentContextFetchError(recentErr).category))
 			} else if len(recentItems) > 0 {
-				b.WriteString(e.renderRecentContextBlock(recentItems, names))
+				b.WriteString(e.renderRecentContextBlock(recentItems, names, screenshotID, media))
 			}
 		}
 		if msg.ParentID != "" {
@@ -267,6 +277,9 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 				b.WriteString("\n\n")
 			}
 			b.WriteString(e.renderQuotedBlock(msg.ParentID, quotedItems, quotedErr, names, media))
+			if wantScreenshot && screenshotID == "" {
+				b.WriteString("\n[Screenshot unavailable]")
+			}
 		}
 
 		var core string
@@ -370,10 +383,9 @@ func addMentionNames(names map[string]string, batches ...[]LarkMessage) map[stri
 }
 
 // fetchRecentItems pulls the recent group window and returns the
-// messages to render — the trigger message itself and the directly-quoted
-// parent (which gets its own <quoted_message> block) filtered out, sorted
-// oldest-first. A fetch failure is returned to the caller (which renders a
-// safe, readable degradation note); it never blocks ingestion.
+// messages oldest-first, excluding the trigger. The caller removes the
+// quoted parent and app cards after checking screenshot adjacency.
+// Fetch errors are rendered as a note and never block ingestion.
 //
 // When the trigger arrived inside a Lark topic (msg.ThreadID != ""), the
 // window is scoped to that topic (container_id_type=thread) so sibling
@@ -447,20 +459,10 @@ func (e *inboundEnricher) fetchRecentItems(ctx context.Context, creds Installati
 			"err", err)
 	}
 
-	exclude := map[string]bool{msg.MessageID: true}
-	if msg.ParentID != "" {
-		exclude[msg.ParentID] = true
-	}
 	inThread := msg.ThreadID != ""
 	kept := make([]LarkMessage, 0, len(items))
 	for _, it := range items {
-		if exclude[it.MessageID] {
-			continue
-		}
-		// The Bot's markdown replies are sent as schema-2.0 interactive
-		// cards, which flatten to a zero-signal "[interactive card]"
-		// placeholder — drop them rather than render noise (#5835).
-		if it.SenderType == "app" && it.MessageType == "interactive" {
+		if it.MessageID == msg.MessageID {
 			continue
 		}
 		if inThread {
@@ -506,13 +508,15 @@ func (e *inboundEnricher) logRecentContextFetchFailure(msg InboundMessage, err e
 // <recent_context> block: one "[<speaker>]: <text>" line per message,
 // oldest-first, speakers labeled with real names from `names` (falling
 // back to positional "User N"). Callers pass a non-empty `kept`.
-func (e *inboundEnricher) renderRecentContextBlock(kept []LarkMessage, names map[string]string) string {
+func (e *inboundEnricher) renderRecentContextBlock(kept []LarkMessage, names map[string]string, screenshotID string, media *contextMedia) string {
 	labeler := newSpeakerLabeler(names)
 	lines := make([]string, 0, len(kept))
 	for _, m := range kept {
 		label := labeler.label(m)
 		var text string
 		switch {
+		case screenshotID != "" && m.MessageID == screenshotID:
+			text = e.flattenContextMessage(m, media, "")
 		case m.MessageType == larkMsgTypeMergeForward:
 			text = "[merge_forward, expand manually]"
 		default:
