@@ -3,6 +3,7 @@ package execenv
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -334,7 +335,8 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 		*opts.HooksFallback = ""
 	}
 	if err := syncCodexUserHooks(codexHome, sharedHome, opts.InheritUserHooks, configSyncErr); err != nil {
-		if !opts.InheritUserHooks || configSyncErr != nil {
+		// Fallback cannot safely remove a task-owned definition.
+		if !opts.InheritUserHooks || configSyncErr != nil || errors.Is(err, errUnmanagedHooks) {
 			return fmt.Errorf("sync Codex user hooks: %w", err)
 		}
 		// Trust remapping is the last atomic write. On failure config.toml

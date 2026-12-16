@@ -23,6 +23,7 @@ const (
 var (
 	errHookDefinitions = errors.New("read user hooks.json")
 	errHookTrust       = errors.New("map Codex hook trust")
+	errUnmanagedHooks  = errors.New("unmanaged hooks.json in task home")
 )
 
 // Local remediation details stay on the daemon host.
@@ -56,6 +57,48 @@ func replaceHookFile(root *os.Root, name string, data []byte) error {
 	return root.Rename(temp, name)
 }
 
+func canonicalHookHome(home string) (string, error) {
+	abs, err := filepath.Abs(home)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// A failed config refresh can leave mapped trust behind even if the marker
+// was lost. Only keys for the task's own sources can carry that trust.
+func verifyNoMappedHookTrust(home string) error {
+	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var cfg struct {
+		Hooks struct {
+			State map[string]struct {
+				TrustedHash string `toml:"trusted_hash"`
+			} `toml:"state"`
+		} `toml:"hooks"`
+	}
+	if err := toml.Unmarshal(data, &cfg); err != nil {
+		return fmt.Errorf("cannot verify stale Codex hook config")
+	}
+	dst, err := canonicalHookHome(home)
+	if err != nil {
+		return err
+	}
+	inline := filepath.Join(dst, "config.toml") + ":"
+	definitions := filepath.Join(dst, "hooks.json") + ":"
+	for key, state := range cfg.Hooks.State {
+		if state.TrustedHash != "" && (strings.HasPrefix(key, inline) || strings.HasPrefix(key, definitions)) {
+			return fmt.Errorf("stale task hook trust")
+		}
+	}
+	return nil
+}
+
 // Only the definition file belongs to Multica. Executables and their
 // dependencies stay in the daemon environment; never walk or link hooks/.
 func syncCodexUserHooks(home, shared string, enabled bool, configErr error) error {
@@ -66,21 +109,20 @@ func syncCodexUserHooks(home, shared string, enabled bool, configErr error) erro
 	if marker != nil && (!marker.Mode().IsRegular() || marker.Size() != 0) {
 		return fmt.Errorf("unexpected Codex hook marker; cannot reuse task home")
 	}
-	if marker == nil {
-		if _, err := os.Lstat(filepath.Join(home, "hooks.json")); err == nil {
-			return fmt.Errorf("unmanaged hooks.json in task home")
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-	}
 	if !enabled && marker == nil {
-		// A lost marker must not leave previously mapped inline trust active.
 		if configErr == nil {
 			return nil
 		}
-		data, err := os.ReadFile(filepath.Join(home, "config.toml"))
-		if os.IsNotExist(err) || (err == nil && !bytes.Contains(data, []byte("hooks"))) {
-			return nil
+		if err := verifyNoMappedHookTrust(home); err != nil {
+			return fmt.Errorf("cannot verify current hook state (%v): %w", err, configErr)
+		}
+		return nil
+	}
+	if marker == nil {
+		if _, err := os.Lstat(filepath.Join(home, "hooks.json")); err == nil {
+			return errUnmanagedHooks
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("%w: %w", errUnmanagedHooks, err)
 		}
 	}
 	if configErr != nil {
@@ -171,11 +213,7 @@ func remapCodexHookState(config []byte, shared, home string) ([]byte, error) {
 		}
 		src = resolved
 	}
-	abs, err := filepath.Abs(home)
-	if err != nil {
-		return nil, err
-	}
-	dst, err := filepath.EvalSymlinks(abs)
+	dst, err := canonicalHookHome(home)
 	if err != nil {
 		return nil, err
 	}

@@ -293,16 +293,79 @@ func TestCodexUserHooksReferenceTransitions(t *testing.T) {
 	})
 }
 
+func TestCodexUserHooksDefaultOffReuse(t *testing.T) {
+	shared := hookTestHome(t)
+	t.Setenv("CODEX_HOME", shared)
+	cfg := filepath.Join(shared, "config.toml")
+	if err := os.WriteFile(cfg, []byte("# hooks example\n[features]\nhooks = true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	task := TaskContextForEnv{IssueID: "reuse-test"}
+	env, err := Prepare(PrepareParams{
+		WorkspacesRoot: t.TempDir(), WorkspaceID: "ws-codex-reuse",
+		TaskID: "e5f6a7b8-c9d0-1234-efab-567890123456", AgentName: "Codex Agent",
+		Provider: "codex", Task: task,
+	}, testLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Cleanup(true)
+	reuse := func() {
+		t.Helper()
+		got := Reuse(ReuseParams{WorkDir: env.WorkDir, Provider: "codex", Task: task}, testLogger())
+		if got == nil || got.CodexHome != env.CodexHome {
+			t.Fatal("hook inheritance is off but the task home could not be reused")
+		}
+	}
+	path := filepath.Join(env.CodexHome, "hooks.json")
+	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reuse()
+	if data, err := os.ReadFile(path); err != nil || string(data) != "{}" {
+		t.Fatalf("changed unmanaged file: %v", err)
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("config.toml", cfg); err != nil {
+		t.Skip(err)
+	}
+	reuse()
+}
+
+func TestCodexUserHooksLostMarkerWithStaleConfig(t *testing.T) {
+	shared, home := hookTestHome(t), hookTestHome(t)
+	for _, tc := range []struct {
+		config string
+		reject bool
+	}{
+		{"# hooks", false},
+		{fmt.Sprintf("[hooks.state.%q]\ntrusted_hash='original'", filepath.Join(shared, "hooks.json")+":stop:0:0"), false},
+		{fmt.Sprintf("[hooks.state.%q]\ntrusted_hash='original'", filepath.Join(home, "hooks.json")+":stop:0:0"), true},
+		{"[hooks.state", true},
+	} {
+		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0600); err != nil {
+			t.Fatal(err)
+		}
+		err := syncCodexUserHooks(home, shared, false, errors.New("failed config copy"))
+		if (err != nil) != tc.reject {
+			t.Errorf("config %q: got %v, want rejection=%v", tc.config, err, tc.reject)
+		}
+	}
+}
+
 func TestCodexUserHooksRefuseConflictingFiles(t *testing.T) {
 	shared, home := hookTestHome(t), hookTestHome(t)
 	path := filepath.Join(home, "hooks.json")
 	if err := os.WriteFile(path, []byte("local"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, enabled := range []bool{true, false} {
-		if err := syncCodexUserHooks(home, shared, enabled, nil); err == nil {
-			t.Fatal("accepted unowned file")
-		}
+	if err := syncCodexUserHooks(home, shared, true, nil); err == nil {
+		t.Fatal("accepted unowned file while enabling inheritance")
+	}
+	if err := syncCodexUserHooks(home, shared, false, nil); err != nil {
+		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "local" {
 		t.Fatalf("changed unowned file: %v", err)
