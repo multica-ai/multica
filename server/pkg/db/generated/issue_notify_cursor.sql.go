@@ -192,7 +192,7 @@ func (q *Queries) IssueHasActiveWork(ctx context.Context, arg IssueHasActiveWork
 }
 
 const latestLiveAgentCommentForTask = `-- name: LatestLiveAgentCommentForTask :one
-SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label
+SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id
 FROM comment
 WHERE issue_id = $1::uuid
   AND workspace_id = $2::uuid
@@ -240,6 +240,10 @@ func (q *Queries) LatestLiveAgentCommentForTask(ctx context.Context, arg LatestL
 		&i.PinnedByID,
 		&i.ActorSource,
 		&i.ActorSourceLabel,
+		&i.Question,
+		&i.QuestionAnswer,
+		&i.QuestionAnsweredAt,
+		&i.QuestionAnswerCommentID,
 	)
 	return i, err
 }

@@ -1,0 +1,268 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+// Agent questions (MUL-7067).
+//
+// An agent asks by posting an ordinary comment that carries a structured
+// question (CreateComment with `question`). A member answers through
+// AnswerCommentQuestion, which records the first valid answer on the question
+// and posts it as the member's reply directly under the question comment.
+// That reply is a normal comment, so the existing reply routing
+// (routeReplyToParentAuthor) starts exactly the asking agent, and the answer
+// text becomes that run's trigger comment.
+
+// jsonOrNil returns a stored JSONB value for a response, or nil so the field
+// is omitted when the column is NULL.
+func jsonOrNil(b []byte) json.RawMessage {
+	if len(b) == 0 {
+		return nil
+	}
+	return json.RawMessage(b)
+}
+
+// normalizeCommentQuestion validates a question from a create request. text
+// is the request content, which becomes the text shown above the card. On
+// failure it writes a 400 naming the problem and returns false.
+func normalizeCommentQuestion(w http.ResponseWriter, in *agentquestion.Payload, text string) (agentquestion.Payload, []byte, bool) {
+	p := *in
+	if text != "" {
+		p.Text = text
+	}
+	p.Text = sanitizeNullBytes(p.Text)
+	question, err := agentquestion.Normalize(p)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid question: "+err.Error())
+		return agentquestion.Payload{}, nil, false
+	}
+	encoded, err := json.Marshal(question)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encode question")
+		return agentquestion.Payload{}, nil, false
+	}
+	return question, encoded, true
+}
+
+// AnswerCommentQuestionRequest is the body of POST
+// /api/comments/{commentId}/question-answer.
+type AnswerCommentQuestionRequest struct {
+	Answers []agentquestion.Answer `json:"answers"`
+}
+
+// AnswerCommentQuestionResponse returns both sides of the exchange so the
+// client can update the card and append the answer without a refetch.
+type AnswerCommentQuestionResponse struct {
+	Question        CommentResponse         `json:"question"`
+	Answer          CommentResponse         `json:"answer"`
+	TriggerOutcomes []CommentTriggerOutcome `json:"trigger_outcomes,omitempty"`
+}
+
+// AnswerCommentQuestion records a member's answer to an agent question.
+//
+// The first valid answer wins. The question row's conditional update and the
+// answer comment's insert share one transaction, so two people answering at
+// once produce one answer comment and one follow-up run; the second gets 409
+// with the question as it now stands.
+func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) {
+	r = h.withWakeupActor(r)
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	commentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "commentId"), "comment id")
+	if !ok {
+		return
+	}
+	workspaceID := h.resolveWorkspaceID(r)
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	question, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+		ID:          commentUUID,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil || question.DeletedAt.Valid {
+		writeError(w, http.StatusNotFound, "comment not found")
+		return
+	}
+	// A comment in a private project the caller cannot see reads as missing,
+	// exactly like an id that does not exist.
+	if !h.requireIssueIDVisible(w, r, workspaceID, question.IssueID, http.StatusNotFound, "comment not found") {
+		return
+	}
+	issue, ok := h.loadIssueForUser(w, r, uuidToString(question.IssueID))
+	if !ok {
+		return
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	if actorType != "member" {
+		writeError(w, http.StatusForbidden, "only a member can answer a question")
+		return
+	}
+	if question.Question == nil {
+		writeError(w, http.StatusBadRequest, "comment is not a question")
+		return
+	}
+	if question.QuestionAnsweredAt.Valid {
+		h.writeQuestionAlreadyAnswered(w, r, question)
+		return
+	}
+
+	var req AnswerCommentQuestionRequest
+	if !decodeCommentRequest(w, r, &req) {
+		return
+	}
+	var payload agentquestion.Payload
+	if err := json.Unmarshal(question.Question, &payload); err != nil {
+		slog.Warn("stored question payload unreadable", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(question.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to read question")
+		return
+	}
+	for i := range req.Answers {
+		req.Answers[i].Other = sanitizeNullBytes(req.Answers[i].Other)
+	}
+	answers, err := agentquestion.NormalizeAnswers(payload, req.Answers)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid answer: "+err.Error())
+		return
+	}
+	content := agentquestion.RenderAnswer(payload, answers)
+	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(content, "")) {
+		return
+	}
+	answerJSON, err := json.Marshal(agentquestion.AnswerPayload{
+		QuestionCommentID: uuidToString(question.ID),
+		Answers:           answers,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encode answer")
+		return
+	}
+
+	answerID := dbid.NewV7()
+	type written struct {
+		question db.Comment
+		answer   db.CreateCommentRow
+	}
+	// CreateComment takes the issue row first and the conditional update takes
+	// the question row second, keeping the issue -> comment lock order every
+	// other comment write uses. When the question was answered or deleted in
+	// the meantime the update matches nothing and the insert rolls back with
+	// it.
+	result, err := wakeupWrite(h, r, func(q *db.Queries) (written, error) {
+		created, err := q.CreateComment(r.Context(), db.CreateCommentParams{
+			ID:             answerID,
+			IssueID:        issue.ID,
+			WorkspaceID:    issue.WorkspaceID,
+			AuthorType:     actorType,
+			AuthorID:       parseUUID(actorID),
+			Content:        content,
+			Type:           "comment",
+			ParentID:       question.ID,
+			QuestionAnswer: answerJSON,
+		})
+		if err != nil {
+			return written{}, err
+		}
+		marked, err := q.MarkCommentQuestionAnswered(r.Context(), db.MarkCommentQuestionAnsweredParams{
+			AnswerCommentID: answerID,
+			ID:              question.ID,
+			WorkspaceID:     question.WorkspaceID,
+		})
+		if err != nil {
+			return written{}, err
+		}
+		return written{question: marked, answer: created}, nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Answered or deleted between the read above and this write.
+		current, getErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+			ID:          question.ID,
+			WorkspaceID: question.WorkspaceID,
+		})
+		if getErr != nil || current.DeletedAt.Valid {
+			writeError(w, http.StatusNotFound, "comment not found")
+			return
+		}
+		h.writeQuestionAlreadyAnswered(w, r, current)
+		return
+	}
+	if err != nil {
+		slog.Warn("answer question failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(question.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to answer question")
+		return
+	}
+
+	answer := result.answer.Comment()
+	answerResp := commentToResponse(answer, nil, nil)
+	answerResp.IssueRevision = result.answer.IssueRevision
+	createdPayload := map[string]any{
+		"comment":             answerResp,
+		"issue_title":         issue.Title,
+		"issue_assignee_type": textToPtr(issue.AssigneeType),
+		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
+		"issue_status":        issue.Status,
+		"issue_revision":      result.answer.IssueRevision,
+	}
+	service.AddCommentIssueTouch(createdPayload, result.answer.IssueUpdatedAt, result.answer.IssueLastActivityAt)
+
+	questionResp := h.questionCommentResponse(r, result.question)
+	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": questionResp})
+	h.publish(protocol.EventCommentCreated, workspaceID, actorType, actorID, createdPayload)
+
+	var root *db.Comment
+	if rootRow, err := h.Queries.GetThreadRoot(r.Context(), db.GetThreadRootParams{
+		CommentID:   question.ID,
+		WorkspaceID: issue.WorkspaceID,
+	}); err == nil {
+		root = &rootRow
+	}
+	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), root, workspaceID, actorType, actorID, h.wakeupSourceTaskID(r))
+
+	originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	outcomes, _ := h.triggerTasksForComment(r.Context(), issue, answer, &result.question, actorType, actorID, originatorUserID, nil, commentSteerRequest{})
+
+	slog.Info("question answered", append(logger.RequestAttrs(r),
+		"question_comment_id", uuidToString(question.ID),
+		"answer_comment_id", uuidToString(answer.ID),
+		"issue_id", uuidToString(issue.ID),
+	)...)
+	writeJSON(w, http.StatusCreated, AnswerCommentQuestionResponse{
+		Question:        questionResp,
+		Answer:          answerResp,
+		TriggerOutcomes: outcomes,
+	})
+}
+
+func (h *Handler) questionCommentResponse(r *http.Request, c db.Comment) CommentResponse {
+	cid := uuidToString(c.ID)
+	reactions := h.groupReactions(r, []pgtype.UUID{c.ID})
+	attachments := h.groupAttachments(r, []pgtype.UUID{c.ID})
+	return commentToResponse(c, reactions[cid], attachments[cid])
+}
+
+// writeQuestionAlreadyAnswered answers 409 with the question as it stands, so
+// a client that lost the race can show the accepted answer.
+func (h *Handler) writeQuestionAlreadyAnswered(w http.ResponseWriter, r *http.Request, c db.Comment) {
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":    "this question has already been answered",
+		"question": h.questionCommentResponse(r, c),
+	})
+}

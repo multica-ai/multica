@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -59,6 +60,16 @@ type CommentResponse struct {
 	// request field for it — which is exactly why the card keys off this id
 	// rather than a `type` value the client controls.
 	QuickActionID *string `json:"quick_action_id,omitempty"`
+	// Question is the structured question an agent posted with this comment
+	// (MUL-7067); Content holds its Markdown rendering for clients that do not
+	// draw the card. QuestionAnswer is set on a member's answer to one.
+	// QuestionAnsweredAt / QuestionAnswerCommentID record the accepted answer
+	// on the question. Like QuickActionID, none of them is settable through a
+	// request field a member controls.
+	Question                json.RawMessage `json:"question,omitempty"`
+	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
+	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
+	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
 	// ActorSource records an unforgeable server-stamped write origin (e.g.
 	// "mcp" for external Multica MCP writes). ActorSourceLabel snapshots the
 	// external client name at write time (e.g. "Claude Code", "Codex").
@@ -151,6 +162,10 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		SourceTaskID:     uuidToPtr(c.SourceTaskID),
 		DeletedAt:        timestampToPtr(c.DeletedAt),
 		QuickActionID:    uuidToPtr(c.QuickActionID),
+		Question:                jsonOrNil(c.Question),
+		QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
+		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
+		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
 		ActorSource:      textToPtr(c.ActorSource),
 		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
 		Reactions:        reactions,
@@ -1516,6 +1531,8 @@ func keepRootConnected(byID map[string]db.Comment) []db.Comment {
 }
 
 type CreateCommentRequest struct {
+	// Content is the comment body. With Question it is the optional text shown
+	// above the card; the server appends the question's Markdown rendering.
 	Content          string   `json:"content"`
 	Type             string   `json:"type"`
 	ParentID         *string  `json:"parent_id"`
@@ -1529,6 +1546,9 @@ type CreateCommentRequest struct {
 	// Steer adds the comment to the current running turn of every recipient
 	// that has no turn in SteerTaskIDs, with the same fallback.
 	Steer bool `json:"steer"`
+	// Question makes the comment an agent question card (MUL-7067). Only an
+	// agent posting from its task token may set it.
+	Question *agentquestion.Payload `json:"question,omitempty"`
 }
 
 type CommentTriggerPreviewRequest struct {
@@ -1767,6 +1787,19 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// the plausible cause of GH #5388. Mirrors the skill-import sanitization;
 	// normalizing first means all-NUL content is correctly treated as empty.
 	req.Content = sanitizeNullBytes(req.Content)
+	var questionJSON []byte
+	if req.Question != nil {
+		question, encoded, ok := normalizeCommentQuestion(w, req.Question, req.Content)
+		if !ok {
+			return
+		}
+		questionJSON = encoded
+		req.Content = agentquestion.RenderQuestion(question)
+		if req.Type != "" && req.Type != "comment" {
+			writeError(w, http.StatusBadRequest, "a question must be a comment")
+			return
+		}
+	}
 	if req.Content == "" {
 		writeError(w, http.StatusBadRequest, "content is required")
 		return
@@ -1819,6 +1852,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	// Determine author identity: agent (via X-Agent-ID header) or member.
 	authorType, authorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
+	if questionJSON != nil && authorType != "agent" {
+		writeError(w, http.StatusForbidden, "only an agent run can ask a question")
+		return
+	}
 	if h.refuseGuestMention(w, r, uuidToString(issue.WorkspaceID), userID, authorType, req.Content) {
 		return
 	}
@@ -1976,6 +2013,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		// The author's "don't start" choices outlive this call: completion
 		// replay skips the agents it names.
 		SuppressedAgentIds: suppressAgentIDs,
+		Question:           questionJSON,
 	}
 	var created db.CreateCommentRow
 	var err error
@@ -3732,6 +3770,13 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if bound {
 		writeError(w, http.StatusConflict, "additional messages cannot be edited")
+		return
+	}
+	// A question and its answer are a recorded exchange: the card, the
+	// answer an agent acted on, and the Markdown copy other clients show must
+	// keep saying the same thing. Delete and ask again instead.
+	if existing.Question != nil || existing.QuestionAnswer != nil {
+		writeError(w, http.StatusConflict, "questions and answers cannot be edited")
 		return
 	}
 

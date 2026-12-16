@@ -2816,6 +2816,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/resolve", h.ResolveComment)
 				r.Delete("/resolve", h.UnresolveComment)
 				r.Post("/pin", h.PinComment)
+				// Agent questions (MUL-7067): a member answers the card.
+				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
 				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)

@@ -163,6 +163,52 @@ func (q *Queries) ArchiveInboxByIssueAndType(ctx context.Context, arg ArchiveInb
 	return items, nil
 }
 
+const archiveInboxByIssueTypeAndComment = `-- name: ArchiveInboxByIssueTypeAndComment :many
+UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = false
+  AND details->>'comment_id' = $4::text
+RETURNING recipient_type, recipient_id
+`
+
+type ArchiveInboxByIssueTypeAndCommentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Type        string      `json:"type"`
+	CommentID   string      `json:"comment_id"`
+}
+
+type ArchiveInboxByIssueTypeAndCommentRow struct {
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+}
+
+// Archives one comment's rows of a type, e.g. the agent_question rows of a
+// question once it is answered, leaving other questions on the issue open.
+func (q *Queries) ArchiveInboxByIssueTypeAndComment(ctx context.Context, arg ArchiveInboxByIssueTypeAndCommentParams) ([]ArchiveInboxByIssueTypeAndCommentRow, error) {
+	rows, err := q.db.Query(ctx, archiveInboxByIssueTypeAndComment,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.Type,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ArchiveInboxByIssueTypeAndCommentRow{}
+	for rows.Next() {
+		var i ArchiveInboxByIssueTypeAndCommentRow
+		if err := rows.Scan(&i.RecipientType, &i.RecipientID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const archiveInboxItem = `-- name: ArchiveInboxItem :one
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE id = $1

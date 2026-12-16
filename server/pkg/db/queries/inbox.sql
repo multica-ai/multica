@@ -263,6 +263,14 @@ UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, 
 WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = false
 RETURNING recipient_type, recipient_id;
 
+-- name: ArchiveInboxByIssueTypeAndComment :many
+-- Archives one comment's rows of a type, e.g. the agent_question rows of a
+-- question once it is answered, leaving other questions on the issue open.
+UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND type = @type AND archived = false
+  AND details->>'comment_id' = @comment_id::text
+RETURNING recipient_type, recipient_id;
+
 -- name: CountUnreadInbox :one
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = sqlc.arg('workspace_id')
