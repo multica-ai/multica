@@ -1404,6 +1404,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					"value", os.Getenv("MULTICA_TELEGRAM_TOOL_PROGRESS"))
 			}
 			telegramOutbound.SetProgressMode(progressMode)
+			telegramOutbound.SetAppURL(appURLFromEnv())
 			if store != nil {
 				telegramMedia = telegram.NewMediaResolver(box.Open, store, engine.NewDBMediaIntentLedger(queries), "", nil, slog.Default())
 				telegramOutbound.EnableFileDelivery(store)

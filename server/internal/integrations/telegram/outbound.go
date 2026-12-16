@@ -58,6 +58,8 @@ type Outbound struct {
 	// progress is how much of a run's tool calls a chat is shown. Set before
 	// Register and not changed after.
 	progress ProgressMode
+	// appURL is the web app address references in a reply link to.
+	appURL string
 	// heartbeat is how long to wait before moving the clock under a list of
 	// steps. A field so a test need not wait out the real cadence.
 	heartbeat func(chatID int64, quiet time.Duration) time.Duration
@@ -94,6 +96,7 @@ type Outbound struct {
 type outboundQueries interface {
 	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
+	GetWorkspace(ctx context.Context, id pgtype.UUID) (db.Workspace, error)
 	ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID) ([]db.ListTaskReplyFragmentsRow, error)
 	// ListAttachmentsByChatMessage is the files the agent bound to its reply,
 	// read by the attachment hop (outbound_media.go).
@@ -185,6 +188,7 @@ type terminalReply struct {
 	target            *replyTarget
 	schedule          *chatSchedule
 	chunks            []string
+	hidePreview       bool
 	chunkIndex        int
 	streamedMessageID int64
 	placeholderEdited bool
@@ -1162,7 +1166,9 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	if reply.kind == terminalKindNotice {
 		return terminalRequestResult{retryAt: o.now()}
 	}
-	reply.chunks = chunkMessage(chatDoneContent(reply.event.Payload), maxMessageUnits)
+	content, hidePreview := o.linkReplyReferences(ctx, reply.event.WorkspaceID, chatDoneContent(reply.event.Payload))
+	reply.hidePreview = hidePreview
+	reply.chunks = chunkMessage(content, maxMessageUnits)
 	if len(reply.chunks) == 0 {
 		o.settleDelivery(ctx, lease, "empty_reply")
 		return terminalRequestResult{done: true}
@@ -1199,6 +1205,7 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 	params := editMessageTextParams{
 		ChatID: reply.target.chatID, MessageID: reply.streamedMessageID,
 		Text: formatHTML(reply.chunks[0]), ParseMode: "HTML",
+		LinkPreviewOptions: hiddenPreview(reply.hidePreview),
 	}
 	if reply.plainTextEdit {
 		params.Text = reply.chunks[0]
@@ -1263,7 +1270,8 @@ func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *termi
 	chunk := reply.chunks[reply.chunkIndex]
 	params := sendMessageParams{
 		ChatID: reply.target.chatID, Text: formatHTML(chunk), ParseMode: "HTML",
-		MessageThreadID: reply.target.threadID,
+		MessageThreadID:    reply.target.threadID,
+		LinkPreviewOptions: hiddenPreview(reply.hidePreview),
 	}
 	if reply.chunkIndex == 0 {
 		params.ReplyParameters = optionalReplyParameters(reply.target.replyTo)
