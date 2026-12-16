@@ -148,6 +148,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// The daemon detects the CLI version, so the turn knows before any event
 	// arrives whether its prompt will report starting.
 	turn.ownLifecycleReported = claudeReportsCommandLifecycle(b.cfg.CLIVersion)
+	turn.coldStart = !warmHit
 	if warmHit {
 		turn.sessionID = proc.sessionID
 	}
@@ -193,8 +194,15 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			}
 		case initializer != nil:
 			if initErr := initializer.initialize(proc.inputWriter, opts.HandshakeTimeout, opts.EnableTaskSupplement); initErr != nil {
-				b.cfg.Logger.Warn("Claude initialization unavailable; continuing with text input", "error", initErr)
 				initializer.end()
+				// The handshake was abandoned because the turn already ended: a
+				// result, stdout EOF or a cancel came first. No one is left to
+				// read the prompt, and the turn reports how it ended.
+				if errors.Is(initErr, errClaudeInputClosed) || errors.Is(initErr, context.Canceled) {
+					writeDone <- nil
+					return
+				}
+				b.cfg.Logger.Warn("Claude initialization unavailable; continuing with text input", "error", initErr)
 			} else {
 				proc.initialized = true
 				proc.initializedCommands = initializer.availableCommands()
@@ -207,11 +215,17 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		if opts.SkillInvocation != nil {
 			blocks = opts.SkillInvocation.claudeTextBlocks(commands)
 		}
+		turn.markPromptSent()
 		err := writeClaudeInput(proc.inputWriter, turn.commandUUID, blocks...)
+		if errors.Is(err, errClaudeInputClosed) {
+			// The daemon closed stdin first (stdout ended or the turn
+			// finished); the process's exit or result is the outcome.
+			err = nil
+		}
 		if err != nil {
 			turn.closeInput()
 			if supplements != nil {
-				cancel()
+				turn.cancelInternal()
 			}
 		}
 		writeDone <- err
@@ -277,8 +291,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			}
 		}
 		// Internal protocol failures cancel the process to unblock its pipes.
-		// Preserve the actual failure instead of reporting a user cancellation.
-		if supplements != nil && writeErr != nil && ctx.Err() == nil && terminalReasonError == "" && !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		// That cancel is not the user's: report the actual failure, or the
+		// result the turn already received, instead of a cancellation.
+		if supplements != nil && writeErr != nil && !sawResult && ctx.Err() == nil && terminalReasonError == "" && !errors.Is(turn.runErr(ctx, runCtx), context.DeadlineExceeded) {
 			terminalReasonError = fmt.Sprintf("claude input/control protocol failed: %v", writeErr)
 		}
 
@@ -310,6 +325,18 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			scanErr, exitErr = proc.getErrors()
 		}
 
+		// Decided after cleanup: the caller may cancel, or the deadline pass,
+		// while the process is being stopped.
+		runErr := turn.runErr(ctx, runCtx)
+		// After a received result, a stop the daemon caused itself once a
+		// reply write broke the pipe is not the outcome: neither the signal
+		// exit nor a stdout read cut short by it. A one-shot process is stopped
+		// by the cancel; a pooled one, whose turn ended at the result, by the
+		// Close above. A parent cancel or timeout keeps runErr and is reported.
+		if sawResult && turn.internalCancel.Load() && runErr == nil && (cancelledOrTimedOut || proc.pooled) {
+			scanErr, exitErr = nil, nil
+		}
+
 		duration := time.Since(startTime)
 
 		if !sawResult && usageSnapshot != nil {
@@ -329,7 +356,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		finalStatus, finalOutput, finalError := finalizeStreamResult(
 			"claude",
 			timeout,
-			runCtx.Err(),
+			runErr,
 			writeErr,
 			exitErr,
 			sessionID,
@@ -437,6 +464,9 @@ type claudeTurn struct {
 	// commandUUID tags the prompt this turn writes. Claude Code reports each
 	// queued input's progress as command_lifecycle events keyed by that UUID.
 	commandUUID string
+	// internalCancel is set when the turn cancels its own run context after a
+	// stdin write failed, so the outcome is not reported as a user cancel.
+	internalCancel atomic.Bool
 
 	controlMu       sync.Mutex
 	pendingControls int
@@ -471,6 +501,13 @@ type claudeTurn struct {
 	assistantEventCount      int
 	toolUseCount             int
 	unreadableAssistantCount int
+	// coldStart is a freshly spawned process; promptSent is set just before
+	// the prompt is written. An error result on a cold start before the
+	// prompt went out is a startup failure (a rejected --resume), and belongs
+	// to this turn even on CLIs that report command_lifecycle: no earlier
+	// command of this process can have produced it.
+	coldStart  bool
+	promptSent bool
 }
 
 func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
@@ -534,7 +571,8 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "result":
 		t.coalescer.flushAll()
-		if !t.ownCommandStarted && (t.otherCommandStarted || t.ownLifecycleReported) {
+		startupFailure := t.coldStart && !t.promptSent && msg.IsError && !t.otherCommandStarted
+		if !startupFailure && !t.ownCommandStarted && (t.otherCommandStarted || t.ownLifecycleReported) {
 			t.mu.Unlock()
 			t.backend.cfg.Logger.Info("claude: ignoring result of a command this turn did not send",
 				"turn_command_uuid", t.commandUUID,
@@ -615,12 +653,14 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 				t.backend.handleControlRequest(msg, t.proc.inputWriter)
 				return
 			}
-			if err := reply(t.proc.inputWriter); err != nil {
+			// A request that arrives after stdin closed (a Stop hook after
+			// the result) cannot be answered and is not a failure.
+			if err := reply(t.proc.inputWriter); err != nil && !errors.Is(err, errClaudeInputClosed) {
 				select {
 				case t.controlErrors <- err:
 				default:
 				}
-				t.cancel()
+				t.cancelInternal()
 			}
 		}(msg, reply)
 	case "control_response":
@@ -632,6 +672,36 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	default:
 		t.mu.Unlock()
 	}
+}
+
+func (t *claudeTurn) markPromptSent() {
+	t.mu.Lock()
+	t.promptSent = true
+	t.mu.Unlock()
+}
+
+// cancelInternal cancels the run to unblock the process's pipes after a stdin
+// write failed. The lifecycle reports the failure, not a user cancellation.
+func (t *claudeTurn) cancelInternal() {
+	t.internalCancel.Store(true)
+	t.cancel()
+}
+
+// runErr is the run context's outcome as the caller sees it. After the turn
+// cancelled itself, runCtx only reports that cancel, so a later caller cancel
+// or an expired deadline is read from the parent and the deadline directly.
+func (t *claudeTurn) runErr(ctx, runCtx context.Context) error {
+	err := runCtx.Err()
+	if !t.internalCancel.Load() || !errors.Is(err, context.Canceled) {
+		return err
+	}
+	if parentErr := ctx.Err(); parentErr != nil {
+		return parentErr
+	}
+	if deadline, ok := runCtx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func (t *claudeTurn) noteInvalidEvent() {
