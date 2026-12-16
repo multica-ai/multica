@@ -116,6 +116,10 @@ func TestFinalReplyLinksReferencesToWebPages(t *testing.T) {
 			`<code>curl https://example.com</code> for <a href="` + issuePage + `MUL-12">MUL-12</a>`, "off", 1},
 		{"a broadcast mention adds no link", "[@all](mention://all/all) done",
 			"@all done", "", 0},
+		{"a bracket the URL opened stays in the preview target", "MUL-12 https://example.com/a(b)",
+			`<a href="` + issuePage + `MUL-12">MUL-12</a> https://example.com/a(b)`, "https://example.com/a(b)", 1},
+		{"a bracket around the URL is not part of it", "MUL-12 (see https://example.com/a)",
+			`<a href="` + issuePage + `MUL-12">MUL-12</a> (see https://example.com/a)`, "https://example.com/a", 1},
 		{"no reference", "see [docs](https://example.com)",
 			`see <a href="https://example.com">docs</a>`, "", 0},
 	} {
@@ -270,5 +274,55 @@ func TestFinalReplyGoesOutUnlinkedWhenWorkspaceReadFails(t *testing.T) {
 	}
 	if len(*requests) != 1 || (*requests)[0].body["text"] != "MUL-12 is done" || (*requests)[0].previewHidden() {
 		t.Fatalf("requests = %+v, want the reply as written", *requests)
+	}
+}
+
+// A Markdown reference cut by a part boundary is linked only in the part that
+// holds all of it: rewriting half of one shows a bare address, and an insert
+// at the boundary would land in both parts.
+func TestFinalReplyLinksOnlyWholeReferencesInAPart(t *testing.T) {
+	const page = "https://app.example/acme/issues/MUL-12"
+	label := strings.Repeat("x", 3491) + " [MUL-12]"
+	for _, tc := range []struct {
+		name, content string
+		linkedParts   []bool
+	}{
+		{"an inline link whose label ends a part", label + "(mention://issue/MUL-12)", []bool{false, false}},
+		{"a reference link whose label ends a part", label + " tail\n\n[MUL-12]: mention://issue/MUL-12", []bool{true, false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, _, requests := newReferenceLinkOutbound(t)
+			if err := sendTerminalReplySynchronouslyForTest(t.Context(), o, referenceLinkReply(tc.content)); err != nil {
+				t.Fatal(err)
+			}
+			if len(*requests) != len(tc.linkedParts) {
+				t.Fatalf("requests = %d, want %d parts", len(*requests), len(tc.linkedParts))
+			}
+			for i, want := range tc.linkedParts {
+				text, _ := (*requests)[i].body["text"].(string)
+				if got := strings.Contains(text, page); got != want {
+					t.Errorf("part %d linked = %v, want %v; text tail %q", i+1, got, want, text[max(0, len(text)-80):])
+				}
+			}
+		})
+	}
+}
+
+// A web link cut by a part boundary is not named as the preview: Telegram
+// would preview the half in this part.
+func TestFinalReplyPreviewSkipsALinkCutByABoundary(t *testing.T) {
+	o, _, requests := newReferenceLinkOutbound(t)
+	content := "MUL-12 " + strings.Repeat("x", 3480) + " https://example.com/" + strings.Repeat("a", 30)
+	if err := sendTerminalReplySynchronouslyForTest(t.Context(), o, referenceLinkReply(content)); err != nil {
+		t.Fatal(err)
+	}
+	if len(*requests) != 2 {
+		t.Fatalf("requests = %d, want 2 parts", len(*requests))
+	}
+	if got := (*requests)[0].preview(); got != "off" {
+		t.Errorf("part 1 preview = %q, want off", got)
+	}
+	if got := (*requests)[1].preview(); got != "" {
+		t.Errorf("part 2 preview = %q, want Telegram's default", got)
 	}
 }

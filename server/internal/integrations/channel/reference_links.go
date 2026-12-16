@@ -23,9 +23,12 @@ var replyIssueProtectedURL = regexp.MustCompile(
 		"|[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+")
 
 type referenceEdit struct {
-	start, end      int
-	kind, reference string
-	prefix, suffix  string
+	start, end int
+	// nodeStart and nodeEnd span the whole Markdown construct the edit
+	// belongs to, which can extend past the replaced range.
+	nodeStart, nodeEnd int
+	kind, reference    string
+	prefix, suffix     string
 }
 
 // LinkReferences rewrites outbound Multica references using a caller-owned
@@ -41,6 +44,14 @@ func LinkReferences(content string, resolve func(kind, reference string) string)
 type ReferenceLink struct {
 	Start, End int
 	Text, URL  string
+	// NodeStart and NodeEnd span the whole Markdown reference the replacement
+	// belongs to: a link label and its destination, or a bare identifier.
+	NodeStart, NodeEnd int
+}
+
+// Within reports whether the whole reference lies in [start, end).
+func (l ReferenceLink) Within(start, end int) bool {
+	return l.NodeStart >= start && l.NodeEnd <= end
 }
 
 // ReferenceLinks returns, in source order, the replacements LinkReferences
@@ -52,7 +63,7 @@ func ReferenceLinks(content string, resolve func(kind, reference string) string)
 	}
 	var links []ReferenceLink
 	for _, edit := range referenceEdits(content) {
-		link := ReferenceLink{Start: edit.start, End: edit.end, Text: edit.prefix}
+		link := ReferenceLink{Start: edit.start, End: edit.end, Text: edit.prefix, NodeStart: edit.nodeStart, NodeEnd: edit.nodeEnd}
 		if edit.kind != "all" || edit.reference != "all" {
 			link.URL = resolve(edit.kind, edit.reference)
 			if link.URL == "" {
@@ -66,14 +77,15 @@ func ReferenceLinks(content string, resolve func(kind, reference string) string)
 }
 
 // ApplyReferenceLinks applies links to part, a piece of the text the links
-// were computed on whose first byte is at offset in that text. A link that
-// crosses the piece's edges is left out.
+// were computed on whose first byte is at offset in that text. A link whose
+// Markdown reference crosses the piece's edges is left out: rewriting half of
+// it would show a bare address, or insert one in both pieces.
 func ApplyReferenceLinks(part string, offset int, links []ReferenceLink) string {
 	var out strings.Builder
 	last, applied := 0, false
 	for _, link := range links {
 		start, end := link.Start-offset, link.End-offset
-		if start < last || end > len(part) {
+		if !link.Within(offset, offset+len(part)) || start < last {
 			continue
 		}
 		out.WriteString(part[last:start])
@@ -88,10 +100,11 @@ func ApplyReferenceLinks(part string, offset int, links []ReferenceLink) string 
 }
 
 // WebURL is a web address written in Markdown outside code: a link or image
-// target, an autolink, or a bare URL in prose. Start is its source offset.
+// target, an autolink, or a bare URL in prose. Start and End span its source:
+// the whole link for a link or image, the address itself otherwise.
 type WebURL struct {
-	Start int
-	URL   string
+	Start, End int
+	URL        string
 }
 
 var bareWebURL = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s\p{Z}<>]+`)
@@ -126,10 +139,9 @@ func WebURLs(content string) []WebURL {
 		case *ast.Text:
 			segment := source[n.Segment.Start:n.Segment.Stop]
 			for _, match := range bareWebURL.FindAllIndex(segment, -1) {
-				// Closing punctuation after a bare URL ends the sentence, as
-				// Telegram reads it.
-				url := strings.TrimRight(string(segment[match[0]:match[1]]), ".,;:!?)]}'\"")
-				urls = append(urls, WebURL{Start: n.Segment.Start + match[0], URL: url})
+				url := trimBareURL(string(segment[match[0]:match[1]]))
+				start := n.Segment.Start + match[0]
+				urls = append(urls, WebURL{Start: start, End: start + len(url), URL: url})
 			}
 		}
 		return ast.WalkContinue, nil
@@ -144,9 +156,39 @@ func addWebDestination(urls *[]WebURL, node ast.Node, destination string) {
 		return
 	}
 	start, _ := node.AttributeString("source_start")
+	end, _ := node.AttributeString("source_end")
 	if start, ok := start.(int); ok {
-		*urls = append(*urls, WebURL{Start: start, URL: destination})
+		if end, ok := end.(int); ok && start < end {
+			*urls = append(*urls, WebURL{Start: start, End: end, URL: destination})
+		}
 	}
+}
+
+// trimBareURL drops the punctuation that ends the sentence around a bare URL.
+// A closing bracket stays when the URL opened it, as in a wiki address.
+func trimBareURL(url string) string {
+	for url != "" {
+		last := url[len(url)-1]
+		var open byte
+		switch last {
+		case '.', ',', ';', ':', '!', '?', '\'', '"':
+			url = url[:len(url)-1]
+			continue
+		case ')':
+			open = '('
+		case ']':
+			open = '['
+		case '}':
+			open = '{'
+		default:
+			return url
+		}
+		if strings.Count(url, string(open)) >= strings.Count(url, string(last)) {
+			return url
+		}
+		url = url[:len(url)-1]
+	}
+	return url
 }
 
 func referenceParser() parser.Parser {
@@ -174,9 +216,12 @@ func referenceEdits(content string) []referenceEdit {
 				if !valid || kind == "" || reference == "" {
 					return ast.WalkSkipChildren, nil
 				}
-				edit := referenceEdit{kind: kind, reference: reference}
+				edit := referenceEdit{kind: kind, reference: reference, nodeStart: -1, nodeEnd: -1}
 				labelEnd, _ := n.AttributeString("reference_label_end")
 				end, _ := n.AttributeString("source_end")
+				if end, ok := end.(int); ok && n.Pos() >= 0 && n.Pos() < end {
+					edit.nodeStart, edit.nodeEnd = n.Pos(), end
+				}
 				if labelEnd, ok := labelEnd.(int); ok {
 					if kind == "all" && reference == "all" {
 						if end, ok := end.(int); ok && n.Pos() >= 0 && n.Pos() < labelEnd {
@@ -212,12 +257,21 @@ func referenceEdits(content string) []referenceEdit {
 				}
 				if bareIssueInProse(source, n, start, end) {
 					reference := string(source[start:end])
-					edits = append(edits, referenceEdit{start: start, end: end, kind: "issue", reference: reference, prefix: "[" + reference + "](", suffix: ")"})
+					edits = append(edits, referenceEdit{start: start, end: end, nodeStart: start, nodeEnd: end, kind: "issue", reference: reference, prefix: "[" + reference + "](", suffix: ")"})
 				}
 			}
 		}
 		return ast.WalkContinue, nil
 	})
+	for i := range edits {
+		edit := &edits[i]
+		if edit.nodeStart < 0 || edit.nodeStart > edit.start {
+			edit.nodeStart = edit.start
+		}
+		if edit.nodeEnd < edit.end {
+			edit.nodeEnd = edit.end
+		}
+	}
 	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
 	return edits
 }

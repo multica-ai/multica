@@ -75,7 +75,7 @@ func (o *Outbound) replyParts(ctx context.Context, workspaceID, content string) 
 func partPreview(span textSpan, links []channel.ReferenceLink, urls []channel.WebURL) *linkPreviewOptions {
 	added := false
 	for _, link := range links {
-		if link.URL != "" && link.Start >= span.start && link.End <= span.end {
+		if link.URL != "" && link.Within(span.start, span.end) {
 			added = true
 			break
 		}
@@ -84,7 +84,9 @@ func partPreview(span textSpan, links []channel.ReferenceLink, urls []channel.We
 		return nil
 	}
 	for _, u := range urls {
-		if u.Start >= span.start && u.Start < span.end {
+		// Only a link wholly in this part is named; half of one cut by a
+		// boundary is not an address Telegram can preview.
+		if u.Start >= span.start && u.End <= span.end {
 			target := u.URL
 			if !strings.Contains(target, "://") {
 				target = "http://" + target
