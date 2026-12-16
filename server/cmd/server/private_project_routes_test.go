@@ -97,6 +97,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
 	"skills/{id}":                    {why: "a workspace skill"},
+	"agent-presets/{presetId}":       {why: "a workspace agent preset; it holds settings only and never names an issue, project or run"},
 	"skills/{skillId}":               {why: "a workspace skill"},
 	"files/{fileId}":                 {why: "a skill file"},
 	"versions/{version}":             {why: "a skill version"},
