@@ -204,7 +204,7 @@ function Meter({
     >
       <div
         className={cn(
-          "absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+          "absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-200 ease-ui-out motion-reduce:transition-none",
           FILL_TONE[view.tone],
         )}
         style={{ width: `${Math.min(used, 100)}%` }}
@@ -215,7 +215,7 @@ function Meter({
         <div
           aria-hidden="true"
           data-slot="rate-limit-pace"
-          className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground/50 transition-[left] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+          className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground/50 transition-[left] duration-200 ease-ui-out motion-reduce:transition-none"
           style={{ left: `${view.elapsedPercent}%` }}
         />
       )}

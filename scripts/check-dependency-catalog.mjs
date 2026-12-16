@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Keeps shared external dependencies on the pnpm catalog (AGENTS.md).
+ * Keeps shared external dependencies on the pnpm catalog.
  *
  * An external dependency declared by two or more workspaces must use
  * `catalog:` everywhere, so one edit to pnpm-workspace.yaml moves every
@@ -9,7 +9,7 @@
  *
  * Peer ranges state compatibility rather than the installed version, so they
  * are not checked. apps/mobile is exempt: it pins Expo/React Native-aligned
- * versions in its own manifest (apps/mobile/AGENTS.md).
+ * versions in its own manifest.
  *
  * Run: node scripts/check-dependency-catalog.mjs
  */

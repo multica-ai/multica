@@ -10,6 +10,7 @@ import {
   registerDraftCleanup,
   __clearDraftCleanupRegistryForTest,
 } from "../drafts/cleanup-registry";
+import { useSessionPromptStore } from "../session-prompt";
 import type { StorageAdapter, Workspace } from "../types";
 import { workspaceKeys } from "../workspace/queries";
 import { clearClientSessionData } from "./session-cleanup";
@@ -33,6 +34,7 @@ function makeStorage(
 
 beforeEach(() => {
   __clearDraftCleanupRegistryForTest();
+  useSessionPromptStore.setState({ prompted: false, deckDealt: false, surveyPending: false, corner: null });
   document.cookie = "last_workspace_slug=acme; path=/";
 });
 
@@ -65,6 +67,7 @@ describe("clearClientSessionData", () => {
       { id: "ws-1", slug: shared },
     ] as Workspace[]);
     queryClient.setQueryData(["issues", "ws-1"], [{ id: "issue-1" }]);
+    useSessionPromptStore.setState({ prompted: true, deckDealt: true });
 
     clearClientSessionData(queryClient, storage);
 
@@ -73,6 +76,10 @@ describe("clearClientSessionData", () => {
     // Memory layer — a client-side login does not reload the page, so the
     // Zustand singleton would otherwise still hold A's draft.
     expect(resetInMemory).toHaveBeenCalledOnce();
+    expect(useSessionPromptStore.getState()).toMatchObject({
+      prompted: false,
+      deckDealt: false,
+    });
     // Server-state layer. Every query has staleTime: Infinity, so anything
     // left here would render for B and never refetch away.
     expect(queryClient.getQueryData(["issues", "ws-1"])).toBeUndefined();

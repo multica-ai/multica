@@ -1,0 +1,604 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { strToU8, zipSync } from "fflate";
+import { SpreadsheetPreview } from "./spreadsheet-preview";
+import { DocxPreview } from "./docx-preview";
+import { ArchivePreview } from "./archive-preview";
+import { DiffPreview } from "./diff-preview";
+import { NotebookPreview } from "./notebook-preview";
+import { parseNotebook } from "./utils/parse-notebook";
+import { buildSampleBiff8Xls, buildSparseTwoSheetXls } from "./utils/parse-xls.test";
+import * as spreadsheetBudget from "./utils/spreadsheet-budget";
+import * as zipBudget from "./utils/zip-budget";
+
+vi.mock("../i18n", () => ({
+  useT: () => ({
+    t: (selector: (dict: Record<string, Record<string, string>>) => string, params?: Record<string, unknown>) => {
+      const dict = {
+        attachment: {
+          preview_loading: "Loading preview...",
+          preview_failed: "Couldn't load preview",
+          preview_too_large: "Too large",
+          preview_unsupported: "Unsupported",
+          download_failed: "Download failed",
+          back: "Back",
+          table_empty: "No rows",
+          table_rows: `${params?.count ?? 0} rows`,
+          table_columns: `${params?.count ?? 0} columns`,
+          spreadsheet_sheets: "Sheets",
+          spreadsheet_truncated: `Showing first ${params?.max ?? 0} rows`,
+          docx_empty: "This document is empty.",
+          archive_empty: "This archive is empty.",
+          archive_filter: "Filter files...",
+          archive_no_matches: "No matching files",
+          archive_select_file: "Select a file to preview",
+          archive_truncated: "truncated",
+          archive_files: `${params?.count ?? 0} files`,
+          diff_files: `${params?.count ?? 0} files changed`,
+          notebook_cells: `${params?.count ?? 0} cells`,
+        },
+        image: { download: "Download" },
+      };
+      try {
+        return selector(dict);
+      } catch {
+        return "";
+      }
+    },
+  }),
+}));
+
+function toArrayBuffer(u8: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(u8.byteLength);
+  copy.set(u8);
+  return copy.buffer;
+}
+
+function buildCustomXlsx(
+  sheets: Array<{ name: string; xml: string }>,
+): ArrayBuffer {
+  const files: Record<string, Uint8Array> = {
+    "[Content_Types].xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+        `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+        `<Default Extension="xml" ContentType="application/xml"/>` +
+        `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+        sheets
+          .map(
+            (_, i) =>
+              `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`,
+          )
+          .join("") +
+        `</Types>`,
+    ),
+    "_rels/.rels": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+        `</Relationships>`,
+    ),
+    "xl/workbook.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+        `<sheets>` +
+        sheets
+          .map(
+            (s, i) =>
+              `<sheet name="${s.name.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`,
+          )
+          .join("") +
+        `</sheets></workbook>`,
+    ),
+    "xl/_rels/workbook.xml.rels": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        sheets
+          .map(
+            (_, i) =>
+              `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`,
+          )
+          .join("") +
+        `</Relationships>`,
+    ),
+  };
+  sheets.forEach((s, i) => {
+    files[`xl/worksheets/sheet${i + 1}.xml`] = strToU8(s.xml);
+  });
+  return toArrayBuffer(zipSync(files));
+}
+
+function buildMinimalXlsx(): ArrayBuffer {
+  const zipped = zipSync({
+    "[Content_Types].xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+        `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+        `<Default Extension="xml" ContentType="application/xml"/>` +
+        `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+        `<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+        `<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
+        `</Types>`,
+    ),
+    "_rels/.rels": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+        `</Relationships>`,
+    ),
+    "xl/workbook.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+        `<sheets>` +
+        `<sheet name="Summary" sheetId="1" r:id="rId1"/>` +
+        `<sheet name="Details" sheetId="2" r:id="rId2"/>` +
+        `</sheets>` +
+        `</workbook>`,
+    ),
+    "xl/_rels/workbook.xml.rels": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
+        `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>` +
+        `</Relationships>`,
+    ),
+    "xl/worksheets/sheet1.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+        `<row r="1"><c r="A1" t="inlineStr"><is><t>Metric</t></is></c><c r="B1" t="inlineStr"><is><t>Value</t></is></c></row>` +
+        `<row r="2"><c r="A2" t="inlineStr"><is><t>Revenue</t></is></c><c r="B2"><v>4200</v></c></row>` +
+        `</sheetData></worksheet>`,
+    ),
+    "xl/worksheets/sheet2.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+        `<row r="1"><c r="A1" t="inlineStr"><is><t>Region</t></is></c></row>` +
+        `<row r="2"><c r="A2" t="inlineStr"><is><t>APAC</t></is></c></row>` +
+        `</sheetData></worksheet>`,
+    ),
+  });
+  return toArrayBuffer(zipped);
+}
+
+function buildMinimalDocx(paragraphText: string): ArrayBuffer {
+  const zipped = zipSync({
+    "[Content_Types].xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+        `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+        `<Default Extension="xml" ContentType="application/xml"/>` +
+        `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+        `</Types>`,
+    ),
+    "_rels/.rels": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
+        `</Relationships>`,
+    ),
+    "word/document.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+        `<w:body><w:p><w:r><w:t>${paragraphText}</w:t></w:r></w:p></w:body>` +
+        `</w:document>`,
+    ),
+  });
+  return toArrayBuffer(zipped);
+}
+
+function wrapQuery(ui: React.ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return <QueryClientProvider client={qc}>{ui}</QueryClientProvider>;
+}
+
+describe("new attachment preview renderers (MUL-11302)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("SpreadsheetPreview renders multi-sheet XLSX and switches tabs", async () => {
+    const data = buildMinimalXlsx();
+    render(<SpreadsheetPreview data={data} onErrorFallback={() => <div>err</div>} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("spreadsheet-preview")).toBeTruthy();
+    });
+    expect(screen.getByRole("tab", { name: "Summary" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Details" })).toBeTruthy();
+    expect(screen.getByText("Metric")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Details" }));
+    await waitFor(() => {
+      expect(screen.getByText("Region")).toBeTruthy();
+    });
+  });
+
+  it("DocxPreview converts DOCX to sanitized HTML", async () => {
+    const data = buildMinimalDocx("Quarterly product roadmap");
+    render(
+      <DocxPreview
+        data={data}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("docx-preview")).toBeTruthy();
+    });
+    expect(screen.getByText("Quarterly product roadmap")).toBeTruthy();
+  });
+
+  it("ArchivePreview renders file tree, auto-selects README, and switches files", async () => {
+    const data = toArrayBuffer(
+      zipSync({
+        "README.md": strToU8("# Project Docs\nWelcome inside archive."),
+        "src/app.ts": strToU8("export const answer = 42;"),
+      }),
+    );
+    render(wrapQuery(<ArchivePreview data={data} format="zip" onErrorFallback={() => <div>err</div>} />));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("archive-preview")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Welcome inside archive.")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "src" }));
+    fireEvent.click(screen.getByRole("button", { name: /app\.ts/ }));
+    await waitFor(() => {
+      expect(screen.getByText(/answer/)).toBeTruthy();
+    });
+  });
+
+  it("DiffPreview renders unified diff stats, lines, and collapses file cards", () => {
+    const diff = [
+      "diff --git a/app.ts b/app.ts",
+      "--- a/app.ts",
+      "+++ b/app.ts",
+      "@@ -1,2 +1,2 @@",
+      "-const a = 1;",
+      "+const a = 2;",
+    ].join("\n");
+    render(<DiffPreview text={diff} wrap={false} />);
+
+    expect(screen.getByTestId("diff-preview")).toBeTruthy();
+    expect(screen.getByText("app.ts")).toBeTruthy();
+    expect(screen.getByText("const a = 2;")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /app\.ts/ }));
+    expect(screen.queryByText("const a = 2;")).toBeNull();
+  });
+
+  it("NotebookPreview renders cells and strips unsafe script tags from HTML outputs", async () => {
+    const parsed = parseNotebook(
+      JSON.stringify({
+        nbformat: 4,
+        metadata: { kernelspec: { language: "python" } },
+        cells: [
+          { cell_type: "markdown", source: "## Metrics" },
+          {
+            cell_type: "code",
+            execution_count: 1,
+            source: "df.head()",
+            outputs: [
+              { output_type: "stream", name: "stdout", text: "done\n" },
+              {
+                output_type: "execute_result",
+                data: {
+                  "text/html": '<table><tr><td>safe_cell</td></tr></table><script>window.__xss=1</script>',
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const { container } = render(wrapQuery(<NotebookPreview notebook={parsed.notebook} />));
+    expect(screen.getByTestId("notebook-preview")).toBeTruthy();
+    expect(screen.getByText("[1]")).toBeTruthy();
+    expect(screen.getByText("done")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText("safe_cell")).toBeTruthy();
+    });
+    expect(container.querySelector("script")).toBeNull();
+  });
+
+  it("SpreadsheetPreview renders a real multi-sheet BIFF8 .xls workbook", async () => {
+    const xls = buildSampleBiff8Xls();
+    render(<SpreadsheetPreview data={xls} onErrorFallback={() => <div>err</div>} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("spreadsheet-preview")).toBeTruthy();
+    });
+    expect(screen.getByRole("tab", { name: "Summary" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "中文表" })).toBeTruthy();
+    expect(screen.getByText("Metric")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "中文表" }));
+    await waitFor(() => {
+      expect(screen.getByText("Region")).toBeTruthy();
+    });
+  });
+
+  it("SpreadsheetPreview invokes onTooLargeFallback when ZIP unpack budget is exceeded", async () => {
+    vi.spyOn(zipBudget, "assertZipUnpackBudget").mockRejectedValueOnce(
+      new zipBudget.PreviewBudgetExceededError(),
+    );
+    const data = buildMinimalXlsx();
+    render(
+      <SpreadsheetPreview
+        data={data}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>budget-exceeded</div>}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("budget-exceeded")).toBeTruthy();
+    });
+  });
+
+  it("SpreadsheetPreview preserves three sheets including apostrophe names (`总计`, `O'Brien`, `Details`)", async () => {
+    const data = buildCustomXlsx([
+      {
+        name: "总计",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row r="1"><c r="A1" t="inlineStr"><is><t>总收入</t></is></c></row>` +
+          `<row r="2"><c r="A2"><v>100</v></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+      {
+        name: "O'Brien",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row r="1"><c r="A1" t="inlineStr"><is><t>Owner</t></is></c></row>` +
+          `<row r="2"><c r="A2" t="inlineStr"><is><t>Conan</t></is></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+      {
+        name: "Details",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row r="1"><c r="A1" t="inlineStr"><is><t>Note</t></is></c></row>` +
+          `<row r="2"><c r="A2" t="inlineStr"><is><t>Final</t></is></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+    ]);
+
+    render(<SpreadsheetPreview data={data} onErrorFallback={() => <div>err</div>} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("spreadsheet-preview")).toBeTruthy();
+    });
+    const tabs = screen.getAllByRole("tab").map((el) => el.textContent);
+    expect(tabs).toEqual(["总计", "O'Brien", "Details"]);
+    expect(screen.getByText("总收入")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "O'Brien" }));
+    await waitFor(() => {
+      expect(screen.getByText("Owner")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Details" }));
+    await waitFor(() => {
+      expect(screen.getByText("Note")).toBeTruthy();
+    });
+  });
+
+  it("SpreadsheetPreview enforces pre-allocation span and cumulative budgets on XLSX (primary + fallback) and lazy XLS", async () => {
+    const tightBudget: spreadsheetBudget.SpreadsheetBudget = {
+      maxRows: 50,
+      maxCols: 10,
+      maxSheetCells: 120,
+      maxTotalCells: 150,
+    };
+
+    // 1) Sparse XLSX with 2 cells at A1 and A50003: aborted before dense allocation.
+    const sparseXlsx = buildCustomXlsx([
+      {
+        name: "Sparse",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row r="1"><c r="A1"><v>1</v></c></row>` +
+          `<row r="50003"><c r="A50003"><v>2</v></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+    ]);
+    const { unmount } = render(
+      <SpreadsheetPreview
+        data={sparseXlsx}
+        budget={tightBudget}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>sparse-too-large</div>}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("sparse-too-large")).toBeTruthy();
+    });
+    unmount();
+
+    // 2) Fallback path (when workbook.xml descriptors return null): still rejects before readXlsxFile.
+    const descSpy = vi
+      .spyOn(spreadsheetBudget, "readXlsxSheetDescriptors")
+      .mockResolvedValueOnce(null);
+    const { unmount: unmountFallback } = render(
+      <SpreadsheetPreview
+        data={sparseXlsx}
+        budget={tightBudget}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>fallback-too-large</div>}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("fallback-too-large")).toBeTruthy();
+    });
+    descSpy.mockRestore();
+    unmountFallback();
+
+    // 3) Multi-sheet XLSX cumulative budget: Sheet 1 (20x5 = 100 <= 150) renders;
+    // switching to Sheet 2 (20x5 = 100 -> cumulative 200 > 150) triggers too-large fallback.
+    const multiXlsx = buildCustomXlsx([
+      {
+        name: "Part1",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row r="1"><c r="A1" t="inlineStr"><is><t>Alpha</t></is></c></row>` +
+          `<row r="20"><c r="E20"><v>1</v></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+      {
+        name: "Part2",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row r="1"><c r="A1" t="inlineStr"><is><t>Beta</t></is></c></row>` +
+          `<row r="20"><c r="E20"><v>2</v></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+    ]);
+    const { unmount: unmountMulti } = render(
+      <SpreadsheetPreview
+        data={multiXlsx}
+        budget={tightBudget}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>cumulative-too-large</div>}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Alpha")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Part2" }));
+    await waitFor(() => {
+      expect(screen.getByText("cumulative-too-large")).toBeTruthy();
+    });
+    // Sheet tabs remain visible so the reader can switch back to previously loaded small sheets.
+    fireEvent.click(screen.getByRole("tab", { name: "Part1" }));
+    await waitFor(() => {
+      expect(screen.getByText("Alpha")).toBeTruthy();
+    });
+    unmountMulti();
+
+    // 4) Implicit row numbers after cell `r="A4"` (7 rows in Sheet 1, 2x2 in Sheet 2 = 11 cells):
+    // rejects before readSheet when maxRows=5 or maxTotalCells=9, and preserves tab switching back.
+    const implicitRowXlsx = buildCustomXlsx([
+      {
+        name: "Implicit",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row><c r="A4"><v>101</v></c></row>` +
+          `<row><c><v>102</v></c></row>` +
+          `<row><c><v>103</v></c></row>` +
+          `<row><c><v>104</v></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+      {
+        name: "TwoByTwo",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row>` +
+          `<row r="2"><c r="A2"><v>3</v></c><c r="B2"><v>4</v></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+    ]);
+    const { unmount: unmountImplicitRows } = render(
+      <SpreadsheetPreview
+        data={implicitRowXlsx}
+        budget={{ maxRows: 5, maxCols: 10, maxSheetCells: 50, maxTotalCells: 100 }}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>implicit-rows-too-large</div>}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("implicit-rows-too-large")).toBeTruthy();
+    });
+    unmountImplicitRows();
+
+    const { unmount: unmountImplicitTotal } = render(
+      <SpreadsheetPreview
+        data={implicitRowXlsx}
+        budget={{ maxRows: 20, maxCols: 10, maxSheetCells: 20, maxTotalCells: 9 }}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>implicit-total-too-large</div>}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("spreadsheet-preview")).toBeTruthy();
+      expect(screen.getByText(/6 rows/)).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "TwoByTwo" }));
+    await waitFor(() => {
+      expect(screen.getByText("implicit-total-too-large")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Implicit" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("spreadsheet-preview")).toBeTruthy();
+      expect(screen.getByText(/6 rows/)).toBeTruthy();
+    });
+    unmountImplicitTotal();
+
+    // 5) Lazy BIFF8 .xls: Sheet 1 renders cleanly without expanding sparse inactive Sheet 2;
+    // switching to Sheet 2 triggers too-large fallback before allocating 1000x50 cells,
+    // and switching back restores Sheet 1.
+    const sparseXls = buildSparseTwoSheetXls();
+    render(
+      <SpreadsheetPreview
+        data={sparseXls}
+        budget={tightBudget}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>xls-too-large</div>}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Key")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "SparseInactive" }));
+    await waitFor(() => {
+      expect(screen.getByText("xls-too-large")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Compact" }));
+    await waitFor(() => {
+      expect(screen.getByText("Key")).toBeTruthy();
+    });
+  });
+
+  it("ArchivePreview guides oversized ZIP entries to download the full archive instead of failing silently", async () => {
+    // 17 MiB of zeros compresses to ~17 KB in ZIP, declaring originalSize > 16 MiB.
+    const hugeZeros = new Uint8Array(17 * 1024 * 1024);
+    const data = toArrayBuffer(zipSync({ "dump.log": hugeZeros }));
+    const onDownloadArchive = vi.fn();
+    render(
+      wrapQuery(
+        <ArchivePreview
+          data={data}
+          format="zip"
+          onErrorFallback={() => <div>err</div>}
+          onDownloadArchive={onDownloadArchive}
+        />,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Too large")).toBeTruthy();
+    });
+    // Only the full-archive Download button is shown (not the broken per-entry header button).
+    const buttons = screen.getAllByRole("button", { name: "Download" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]!);
+    expect(onDownloadArchive).toHaveBeenCalledTimes(1);
+  });
+});

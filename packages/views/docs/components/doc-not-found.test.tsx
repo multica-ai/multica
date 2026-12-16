@@ -86,6 +86,8 @@ const doc: Doc = {
   content: "Steps",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "reviewer",
   updatedByType: "member",
@@ -116,6 +118,18 @@ it("shows a doc that does not exist as gone, with the way back, not a Retry", as
   expect(await screen.findByText("Doc not found")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.getByRole("link", { name: "Docs" }).getAttribute("href")).toBe("/review/docs");
+});
+
+it("removes a stale document from the cached tree after a detail 404", async () => {
+  const treeKey = docKeys.tree("review-ws");
+  const sibling = { ...doc, id: "guide", title: "Team guide" };
+  qc.setQueryData(treeKey, { folders: [], docs: [doc, sibling] });
+  apiMock.getDoc.mockRejectedValue(gone());
+  mount(<DocPage docId="runbook" />);
+
+  await screen.findByText("Doc not found");
+  expect(qc.getQueryData(treeKey)).toEqual({ folders: [], docs: [sibling] });
+  expect(qc.getQueryState(treeKey)?.isInvalidated).toBe(true);
 });
 
 it("control: a load that failed for another reason still offers Retry", async () => {

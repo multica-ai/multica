@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
+import { WSContext, type WSContextValue } from "../realtime/context";
 import type { TaskMessagePayload } from "../types/events";
 import { chatKeys, taskMessagesOptions, useTaskMessages } from "./queries";
 
@@ -53,6 +54,34 @@ describe("useTaskMessages", () => {
     vi.mocked(api.listTaskMessages).mockResolvedValue([msg(1), msg(2), msg(3), msg(4), msg(5)]);
     await act(async () => { await client.invalidateQueries({ queryKey: chatKeys.taskMessagesAll() }); });
     await waitFor(() => expect(result.current.data).toHaveLength(5));
+    client.clear();
+  });
+
+  it("subscribes to a live run and refetches each time the subscription is confirmed", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(api.listTaskMessages).mockResolvedValue([msg(1)]);
+    const acks = new Map<string, () => void>();
+    const subscribeTask = vi.fn((taskId: string, onSubscribed: () => void) => {
+      acks.set(taskId, onSubscribed);
+      return () => { acks.delete(taskId); };
+    });
+    const ws = { subscribeTask } as unknown as WSContextValue;
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}><WSContext value={ws}>{children}</WSContext></QueryClientProvider>
+    );
+    const { result, rerender } = renderHook(({ live }) => useTaskMessages(id, live), { wrapper, initialProps: { live: true } });
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    expect(subscribeTask).toHaveBeenCalledTimes(1);
+    expect(subscribeTask).toHaveBeenCalledWith(id, expect.any(Function));
+
+    // A frame written before the subscription took effect was never sent here.
+    vi.mocked(api.listTaskMessages).mockResolvedValue([msg(1), msg(2)]);
+    act(() => acks.get(id)!());
+    await waitFor(() => expect(result.current.data).toHaveLength(2));
+
+    rerender({ live: false });
+    expect(acks.has(id)).toBe(false);
+    expect(subscribeTask).toHaveBeenCalledTimes(1);
     client.clear();
   });
 });

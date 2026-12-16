@@ -30,6 +30,13 @@ const CommentContentMaxChars = IssueDescriptionMaxChars
 // CommentContentMaxChars can take: four bytes per code point.
 const CommentContentMaxBytes = 4 * CommentContentMaxChars
 
+// DocContentMaxChars caps stored Markdown, counted in Unicode code points.
+const DocContentMaxChars = 262144
+
+// DocLiveMaxChars bounds synchronous conversions on the shared collaboration
+// service. Keep in sync with MAX_CONTENT_CHARS in apps/collab.
+const DocLiveMaxChars = 65536
+
 // commentTruncatedMarker ends a system-written comment that was cut down to
 // CommentContentMaxChars.
 const commentTruncatedMarker = "\n\n… (truncated)"
@@ -69,6 +76,26 @@ func CheckAutopilotPrompt(next, current string) error {
 // current for a new comment.
 func CheckCommentContent(next, current string) error {
 	return checkGrandfathered("content", CommentContentMaxChars, next, current)
+}
+
+// CheckDocContent is CheckIssueDescription for a doc's content. Pass "" as
+// current for a new doc.
+func CheckDocContent(next, current string) error {
+	return checkGrandfathered("content", DocContentMaxChars, next, current)
+}
+
+// DocOverLiveLimit reports whether a doc must use revision-checked API writes.
+func DocOverLiveLimit(content string) bool {
+	return len(content) > DocLiveMaxChars && utf8.RuneCountInString(content) > DocLiveMaxChars
+}
+
+// DocEditMaxBytes bounds the text find-and-replace edits may build from a
+// doc's current content before the result is measured: the most UTF-8 any
+// content that could still be saved over it takes, four bytes for each
+// character allowed. A doc from before the limit may be longer than
+// DocContentMaxChars and keep its length in wider characters.
+func DocEditMaxBytes(current string) int {
+	return 4 * max(DocContentMaxChars, utf8.RuneCountInString(current))
 }
 
 // TruncateCommentContent cuts a comment the system writes on its own, such as

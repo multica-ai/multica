@@ -193,17 +193,22 @@ export function useDocCollab(
   useEffect(() => {
     setSlow(false);
     if (!session || state.synced) return;
-    const notice = setTimeout(() => setSlow(true), CONNECTING_NOTICE_MS);
-    const giveUp = setTimeout(() => {
+    const switchToSolo = () => {
       setCarried(editedContent(session, contentRef.current));
       discard.current = true;
       setMode("solo");
-    }, CONNECT_TIMEOUT_MS);
+    };
+    if (state.solo) {
+      switchToSolo();
+      return;
+    }
+    const notice = setTimeout(() => setSlow(true), CONNECTING_NOTICE_MS);
+    const giveUp = setTimeout(switchToSolo, CONNECT_TIMEOUT_MS);
     return () => {
       clearTimeout(notice);
       clearTimeout(giveUp);
     };
-  }, [session, state.synced]);
+  }, [session, state.synced, state.solo]);
 
   const collaboration = useMemo<EditorCollaboration | null>(() => {
     if (!session || !user) return null;

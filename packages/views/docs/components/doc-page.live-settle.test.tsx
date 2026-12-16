@@ -86,6 +86,8 @@ const doc: Doc = {
   content: "Steps",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "reviewer",
   updatedByType: "member",

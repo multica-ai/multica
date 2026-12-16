@@ -491,49 +491,6 @@ func (q *Queries) ListEnabledRuntimeProfilesForOwner(ctx context.Context, arg Li
 	return items, nil
 }
 
-const listEnabledRuntimeProfilesForWorkspace = `-- name: ListEnabledRuntimeProfilesForWorkspace :many
-SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id FROM runtime_profile
-WHERE workspace_id = $1 AND enabled = true
-ORDER BY created_at ASC
-`
-
-// Daemon-facing list: only enabled profiles are candidates for a daemon to
-// resolve on PATH and register. Ordered for stable output.
-func (q *Queries) ListEnabledRuntimeProfilesForWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]RuntimeProfile, error) {
-	rows, err := q.db.Query(ctx, listEnabledRuntimeProfilesForWorkspace, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []RuntimeProfile{}
-	for rows.Next() {
-		var i RuntimeProfile
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.DisplayName,
-			&i.ProtocolFamily,
-			&i.CommandName,
-			&i.Description,
-			&i.FixedArgs,
-			&i.Visibility,
-			&i.CreatedBy,
-			&i.Enabled,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.RuntimeType,
-			&i.DaemonID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRuntimeProfileMachines = `-- name: ListRuntimeProfileMachines :many
 SELECT DISTINCT daemon_id FROM agent_runtime
 WHERE workspace_id = $1 AND runtime_mode = 'local'

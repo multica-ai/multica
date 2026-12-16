@@ -36,7 +36,6 @@
   },
   "picker": {
     "title": "选择智能体",
-    "placeholder": "搜索智能体...",
     "empty": "没有可用智能体。",
     "needs_runtime": "需要运行时"
   },

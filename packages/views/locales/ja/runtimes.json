@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "一致する結果なし",
       "with_query": "「{{query}}」に一致するランタイムがありません{{filterSuffix}}。",
-      "with_query_filter_suffix": "(このフィルター内)",
-      "no_query": "このフィルターに一致するランタイムがありません。",
-      "try_widening": " 範囲を広げるか、フィルターをクリアしてみてください。"
+      "with_query_filter_suffix": "(このフィルター内)"
     },
     "bootstrapping": {
       "title": "ローカルランタイムを起動中…",

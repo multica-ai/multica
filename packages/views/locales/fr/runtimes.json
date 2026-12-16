@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "Aucune correspondance",
       "with_query": "Aucun runtime ne correspond à « {{query}} »{{filterSuffix}}.",
-      "with_query_filter_suffix": " dans ce filtre",
-      "no_query": "Aucun runtime ne correspond à ce filtre.",
-      "try_widening": " Essayez d'élargir la portée ou d'effacer les filtres."
+      "with_query_filter_suffix": " dans ce filtre"
     },
     "bootstrapping": {
       "title": "Démarrage du runtime local…",
