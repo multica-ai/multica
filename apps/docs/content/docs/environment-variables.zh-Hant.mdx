@@ -260,6 +260,8 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 
 `MULTICA_LLM_DISABLE_THINKING` 面向"模型會先跑一段推理（thinking）並吃掉輔助呼叫延遲預算"的閘道器。設為 `true`（或 `1`）時，服務端會在每個請求體中附帶 `chat_template_kwargs: {"enable_thinking": false}`；支援透傳該欄位的閘道器（vLLM/sglang 類部署、部分 GLM/Qwen 系的 LiteLLM 路由）會因此跳過思考階段。標準 OpenAI 端點會拒絕未知的請求體欄位，所以僅在上游接受時啟用。GPT-5.6 系模型和 GPT-6 Luna 在後續提問建議請求中已由服務端附帶 `reasoning_effort: none`。會話自動命名不傳送推理欄位；只有當所配置的上游接受 `chat_template_kwargs` 時，此項才會影響它。可接受的取值為 `true`/`false` 和 `1`/`0`（不區分大小寫）；其它取值會讓服務啟動失敗。啟動日誌會在重試策略旁列印生效狀態。
 
+DeepSeek 官方 API 無需額外設定。DeepSeek 模型預設開啟思考模式，所以當 `MULTICA_LLM_BASE_URL` 指向 `api.deepseek.com`（例如 `https://api.deepseek.com`）時，服務端會自動在每個請求體中附帶 `thinking: {"type": "disabled"}`。其它上游（包括 OpenAI）都不會收到這個欄位。架在 DeepSeek 前面的閘道器或中轉服務不會被識別，請求格式保持不變。
+
 有兩個功能會使用這一層，它們都會把聊天內容傳送到你配置的 endpoint：
 
 - **對話標題自動生成** —— 傳送新對話中使用者的第一條訊息，原文傳送。附件不會包含在內。
