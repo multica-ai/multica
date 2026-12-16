@@ -5178,7 +5178,8 @@ export class ApiClient {
     });
   }
 
-  // Fetches the raw bytes of a text-previewable attachment.
+  // Fetches the text of a text-previewable attachment. The server converts
+  // UTF-16 files with a byte order mark to UTF-8 and sends other bytes as is.
   //
   // The endpoint sidesteps CloudFront CORS (not configured on the CDN) and
   // bypasses Content-Disposition: attachment for the `text/*` family, both

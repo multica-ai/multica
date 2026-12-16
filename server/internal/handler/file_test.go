@@ -1651,6 +1651,8 @@ func TestGetAttachmentContent_DecodesUTF16(t *testing.T) {
 		{"little-endian", le, []byte(want)},
 		{"big-endian", be, []byte(want)},
 		{"utf-8", []byte(want), []byte(want)},
+		{"utf-8 with a byte order mark stays as it is", append([]byte{0xef, 0xbb, 0xbf}, want...), append([]byte{0xef, 0xbb, 0xbf}, want...)},
+		{"truncated utf-16 ends with a replacement character", append(append([]byte{}, le...), 0x41), []byte(want + "\ufffd")},
 		{"other encodings stay as they are", gbk, gbk},
 		{"empty", []byte{}, []byte{}},
 	} {
@@ -1668,6 +1670,34 @@ func TestGetAttachmentContent_DecodesUTF16(t *testing.T) {
 				t.Errorf("Content-Length = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// The preview limit applies to the stored file. UTF-16 text that is mostly
+// Chinese grows by about half when converted to UTF-8.
+func TestGetAttachmentContent_UTF16LimitAppliesToStoredFile(t *testing.T) {
+	store := &mockStorage{}
+	h := *testHandler
+	h.Storage = store
+	h.cfg.MaxPreviewSizeBytes = 1024
+
+	want := strings.Repeat("中", 511)
+	body := []byte{0xff, 0xfe}
+	for _, u := range utf16.Encode([]rune(want)) {
+		body = binary.LittleEndian.AppendUint16(body, u)
+	}
+	if len(body) != 1024 {
+		t.Fatalf("stored size = %d, want 1024", len(body))
+	}
+
+	id := seedPreviewAttachment(t, store, "utf16-limit", "build.log", "text/plain", body)
+	req, w := newPreviewRequest(t, id, testWorkspaceID)
+	h.GetAttachmentContent(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Body.String(); got != want {
+		t.Errorf("body has %d bytes, want %d bytes of decoded text", len(got), len(want))
 	}
 }
 
