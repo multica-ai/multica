@@ -26,6 +26,9 @@ import (
 const (
 	docCollabTicketTTL    = 5 * time.Minute
 	docCollabFlushTimeout = 2 * time.Second
+	// Together these stay below the service's 30s hold on new joins.
+	docDetachTimeout      = 5 * time.Second
+	docDirectWriteTimeout = 15 * time.Second
 	docCollabBodyMaxBytes = 16 << 20
 	docEditsMax           = 100
 	// Live editing saves every 5 to 30 seconds while someone types, each save
@@ -216,7 +219,7 @@ type DocCollabTicketResponse struct {
 const docCollabStateMaxBytes = 2 << 20
 
 // docTooLargeForLiveCode refuses a live session for a doc over
-// fieldlimit.DocContentMaxChars (packages/views/docs doc-live-session.ts).
+// fieldlimit.DocLiveMaxChars (packages/views/docs doc-live-session.ts).
 const docTooLargeForLiveCode = "doc_too_large_for_live"
 
 // CreateDocCollabTicket lets an editor join a doc's live session. Editors ask
@@ -240,9 +243,9 @@ func (h *Handler) CreateDocCollabTicket(w http.ResponseWriter, r *http.Request) 
 	// An error rather than enabled:false, which clients take to mean live
 	// editing is off on this server and stop asking for any doc. On an error
 	// they edit this doc alone and save it through the API.
-	if fieldlimit.DocContentOverLimit(doc.Content) {
+	if fieldlimit.DocOverLiveLimit(doc.Content) {
 		writeErrorCode(w, http.StatusConflict, docTooLargeForLiveCode,
-			fmt.Sprintf("the doc is longer than %d characters, so it is edited without live co-editing", fieldlimit.DocContentMaxChars))
+			fmt.Sprintf("the doc is longer than %d characters, so it is edited without live co-editing", fieldlimit.DocLiveMaxChars))
 		return
 	}
 	// The body is optional: older clients send none.
@@ -323,6 +326,20 @@ func writeDocEditFailed(w http.ResponseWriter, failure *collab.EditFailure, revi
 	})
 }
 
+// Detach before taking the row lock: the service may need that same lock
+// to flush pending edits. The direct write then rechecks the revision or
+// applies the replacements to the freshly locked text.
+func (h *Handler) detachDoc(w http.ResponseWriter, ctx context.Context, id pgtype.UUID) bool {
+	ctx, cancel := context.WithTimeout(ctx, docDetachTimeout)
+	defer cancel()
+	if err := h.Collab.Detach(ctx, collab.DocumentName(uuidToString(id))); err != nil {
+		slog.Warn("could not leave live editing", "doc_id", uuidToString(id), "error", err)
+		writeError(w, http.StatusServiceUnavailable, "could not finish live editing, retry the change")
+		return false
+	}
+	return true
+}
+
 // updateDocViaCollab sends a write through the live session, so it merges
 // into what people are typing instead of overwriting it. It reports false
 // when the caller should write directly: the service is unreachable, or the
@@ -342,7 +359,7 @@ func (h *Handler) updateDocViaCollab(w http.ResponseWriter, r *http.Request, wsU
 		writeError(w, http.StatusNotFound, "doc not found")
 		return true
 	}
-	if fieldlimit.DocContentOverLimit(doc.Content) {
+	if fieldlimit.DocOverLiveLimit(doc.Content) {
 		return false
 	}
 	write := collab.WriteRequest{
@@ -389,7 +406,7 @@ func (h *Handler) updateDocViaCollab(w http.ResponseWriter, r *http.Request, wsU
 			// A revision from before the doc was cut under the limit: the
 			// service would parse all of it as the merge base. The writer
 			// rebases on the current doc instead.
-			if fieldlimit.DocContentOverLimit(base) {
+			if fieldlimit.DocOverLiveLimit(base) {
 				writeRevisionConflict(w, "doc", doc.ID, req.BaseRevision, doc.Revision)
 				return true
 			}
@@ -403,6 +420,13 @@ func (h *Handler) updateDocViaCollab(w http.ResponseWriter, r *http.Request, wsU
 		write.Title = req.Title
 	}
 
+	if write.Content != nil && fieldlimit.DocOverLiveLimit(*write.Content) {
+		if req.BaseRevision != doc.Revision {
+			writeRevisionConflict(w, "doc", doc.ID, req.BaseRevision, doc.Revision)
+			return true
+		}
+		return !h.detachDoc(w, ctx, doc.ID)
+	}
 	result, err := h.Collab.Write(ctx, collab.DocumentName(uuidToString(doc.ID)), write)
 	if err != nil {
 		if errors.Is(err, collab.ErrUnavailable) {
@@ -411,6 +435,9 @@ func (h *Handler) updateDocViaCollab(w http.ResponseWriter, r *http.Request, wsU
 		}
 		writeError(w, http.StatusInternalServerError, "failed to update doc")
 		return true
+	}
+	if result.Status == collab.StatusSolo {
+		return !h.detachDoc(w, ctx, doc.ID)
 	}
 	if result.Status == collab.StatusStale {
 		writeRevisionConflict(w, "doc", doc.ID, req.BaseRevision, result.Revision)
@@ -443,7 +470,7 @@ func (h *Handler) writeCollabResult(w http.ResponseWriter, r *http.Request, wsUU
 	case collab.StatusGone:
 		writeError(w, http.StatusNotFound, "doc not found")
 	case collab.StatusTooLarge:
-		writeFieldTooLong(w, &fieldlimit.TooLongError{Field: "content", Max: fieldlimit.DocContentMaxChars})
+		writeFieldTooLong(w, &fieldlimit.TooLongError{Field: "content", Max: fieldlimit.DocLiveMaxChars})
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to update doc")
 	}
@@ -506,6 +533,7 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 	taskID, issueID := h.docTaskContext(r, actorType)
 
 	ctx := r.Context()
+	detached := false
 	if h.Collab != nil {
 		doc, err := h.Queries.GetDoc(ctx, db.GetDocParams{ID: docUUID, WorkspaceID: wsUUID})
 		if err != nil {
@@ -521,24 +549,44 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// A doc over the limit stays out of the service: edited directly.
-		if !fieldlimit.DocContentOverLimit(doc.Content) {
+		if !fieldlimit.DocOverLiveLimit(doc.Content) {
 			edit := collab.EditRequest{Actor: h.collabActor(ctx, actorType, actorID), Edits: req.Edits, Message: req.Message}
 			if taskID.Valid {
 				edit.TaskID = uuidToString(taskID)
 			}
-			result, err := h.Collab.Edit(ctx, collab.DocumentName(uuidToString(docUUID)), edit)
-			if err == nil {
-				h.writeCollabResult(w, r, wsUUID, docUUID, result)
+			// Avoid sending a large replacement to the service. Its live
+			// text may still differ, so it also checks before parsing.
+			next, failure, limitErr := applyDocEdits(doc.Content, req.Edits)
+			if writeIfFieldTooLong(w, limitErr) {
 				return
 			}
-			if !errors.Is(err, collab.ErrUnavailable) {
-				writeError(w, http.StatusInternalServerError, "failed to edit doc")
+			detached = failure == nil && fieldlimit.DocOverLiveLimit(next)
+			if !detached {
+				result, err := h.Collab.Edit(ctx, collab.DocumentName(uuidToString(docUUID)), edit)
+				switch {
+				case errors.Is(err, collab.ErrUnavailable):
+					slog.Warn("doc collab edit failed; editing directly", "doc_id", uuidToString(docUUID), "error", err)
+				case err != nil:
+					writeError(w, http.StatusInternalServerError, "failed to edit doc")
+					return
+				case result.Status != collab.StatusSolo:
+					h.writeCollabResult(w, r, wsUUID, docUUID, result)
+					return
+				default:
+					detached = true
+				}
+			}
+			if detached && !h.detachDoc(w, ctx, docUUID) {
 				return
 			}
-			slog.Warn("doc collab edit failed; editing directly", "doc_id", uuidToString(docUUID), "error", err)
 		}
 	}
 
+	if detached {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, docDirectWriteTimeout)
+		defer cancel()
+	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to edit doc")
@@ -565,6 +613,11 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if writeIfFieldTooLong(w, err) || !validateDocContent(w, content) {
+		return
+	}
+	// A concurrent shrink may have made a previously solo doc live.
+	if h.Collab != nil && !detached && !fieldlimit.DocOverLiveLimit(doc.Content) && fieldlimit.DocOverLiveLimit(content) {
+		writeError(w, http.StatusServiceUnavailable, "live editing changed, retry the edit")
 		return
 	}
 	if content == doc.Content {
@@ -628,9 +681,9 @@ func (h *Handler) GetCollabDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	// Writes to a doc over the limit go straight to the database, so the
 	// service must not hold a live copy of it. 413 is how it hears that.
-	if fieldlimit.DocContentOverLimit(row.Content) {
+	if fieldlimit.DocOverLiveLimit(row.Content) {
 		writeFieldTooLong(w, &fieldlimit.TooLongError{
-			Field: "content", Max: fieldlimit.DocContentMaxChars, Actual: utf8.RuneCountInString(row.Content),
+			Field: "content", Max: fieldlimit.DocLiveMaxChars, Actual: utf8.RuneCountInString(row.Content),
 		})
 		return
 	}
@@ -732,6 +785,12 @@ func (h *Handler) StoreCollabDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// Never return a long body for the service to parse as a conflict,
+	// even if a stale store raced a direct write.
+	if fieldlimit.DocOverLiveLimit(doc.Content) || fieldlimit.DocOverLiveLimit(req.Content) {
+		writeFieldTooLong(w, &fieldlimit.TooLongError{Field: "content", Max: fieldlimit.DocLiveMaxChars, Actual: max(utf8.RuneCountInString(doc.Content), utf8.RuneCountInString(req.Content))})
+		return
+	}
 	if doc.Revision != req.BaseRevision {
 		writeJSON(w, http.StatusConflict, map[string]any{"revision": doc.Revision, "content": doc.Content})
 		return
@@ -748,10 +807,6 @@ func (h *Handler) StoreCollabDoc(w http.ResponseWriter, r *http.Request) {
 		actorType, actorID = contributors[0].Type, contributors[0].ID
 	}
 	changed := !req.StateOnly && (req.Action != "edit" || req.Message != "" || title != doc.Title || req.Content != doc.Content)
-	// 413 makes the service end the live session instead of retrying.
-	if changed && writeIfFieldTooLong(w, fieldlimit.CheckDocContent(req.Content, doc.Content)) {
-		return
-	}
 	if changed {
 		var taskID, issueID pgtype.UUID
 		if actorType == "agent" {
