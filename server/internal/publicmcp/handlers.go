@@ -574,10 +574,26 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 	threadID := strings.TrimSpace(stringArg(args, "thread_id"))
 	commentLimit := clampInt(intArg(args, "comment_limit", 20), 1, 50)
 
+	issuePath := "/api/issues/" + url.PathEscape(issueRef)
+	if includeComments {
+		// One issue read brings the pins along instead of a second
+		// authorized lookup of the same issue (MUL-11318).
+		issuePath += "?include=pinned_comments"
+	}
 	var issue map[string]any
-	if err := s.invokeJSON(ctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueRef), ws.ID, nil, nil, &issue); err != nil {
+	if err := s.invokeJSON(ctx, cc, http.MethodGet, issuePath, ws.ID, nil, nil, &issue); err != nil {
 		return nil, err
 	}
+	// Pinned comments are reported beside the issue, not inside it.
+	var pinned []map[string]any
+	if raw, ok := issue["pinned_comments"].([]any); ok {
+		for _, c := range raw {
+			if m, ok := c.(map[string]any); ok {
+				pinned = append(pinned, m)
+			}
+		}
+	}
+	delete(issue, "pinned_comments")
 	if u := s.issueURL(ws.Slug, stringVal(issue["identifier"])); u != "" {
 		issue["url"] = u
 	}
@@ -595,36 +611,17 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 		issueID = issueRef
 	}
 
-	var (
-		pinned   []map[string]any
-		comments []map[string]any
-	)
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		var p []map[string]any
-		if err := s.invokeJSON(gctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueID)+"/pinned-comments", ws.ID, nil, nil, &p); err == nil {
-			pinned = p
-		}
-		return nil
-	})
-	g.Go(func() error {
-		params := url.Values{}
-		params.Set("compact", "true")
-		if threadID != "" {
-			params.Set("thread", threadID)
-			params.Set("tail", strconv.Itoa(commentLimit))
-		} else {
-			params.Set("roots_only", "true")
-			params.Set("summary", "true")
-		}
-		var c []map[string]any
-		if err := s.invokeJSON(gctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueID)+"/comments?"+params.Encode(), ws.ID, nil, nil, &c); err != nil {
-			return err
-		}
-		comments = c
-		return nil
-	})
-	if err := g.Wait(); err != nil {
+	params := url.Values{}
+	params.Set("compact", "true")
+	if threadID != "" {
+		params.Set("thread", threadID)
+		params.Set("tail", strconv.Itoa(commentLimit))
+	} else {
+		params.Set("roots_only", "true")
+		params.Set("summary", "true")
+	}
+	var comments []map[string]any
+	if err := s.invokeJSON(ctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueID)+"/comments?"+params.Encode(), ws.ID, nil, nil, &comments); err != nil {
 		return nil, err
 	}
 

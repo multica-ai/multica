@@ -136,12 +136,18 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 	})
 	r.Get("/api/issues/{id}", func(w http.ResponseWriter, req *http.Request) {
 		record(req)
-		writeJSON(w, http.StatusOK, map[string]any{
+		issue := map[string]any{
 			"id":         "iss-1",
 			"identifier": "ACM-42",
 			"title":      "MCP support",
 			"status":     "in_progress",
-		})
+		}
+		if req.URL.Query().Get("include") == "pinned_comments" {
+			issue["pinned_comments"] = []map[string]any{
+				{"id": "c-pin", "content": "Decision: ship M1"},
+			}
+		}
+		writeJSON(w, http.StatusOK, issue)
 	})
 	r.Put("/api/issues/{id}", func(w http.ResponseWriter, req *http.Request) {
 		body := record(req)
@@ -157,12 +163,6 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 			"id":          "iss-1",
 			"identifier":  "ACM-42",
 			"description": "updated via edits",
-		})
-	})
-	r.Get("/api/issues/{id}/pinned-comments", func(w http.ResponseWriter, req *http.Request) {
-		record(req)
-		writeJSON(w, http.StatusOK, []map[string]any{
-			{"id": "c-pin", "content": "Decision: ship M1"},
 		})
 	})
 	r.Get("/api/issues/{id}/comments", func(w http.ResponseWriter, req *http.Request) {
@@ -594,8 +594,17 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 	// 4. list_issues & 5. get_issue
 	_ = callTool(toolListIssues, map[string]any{"status": "in_progress"})
 	issueRes := callTool(toolGetIssue, map[string]any{"issue": "ACM-42"})
-	if issueMap := issueRes["issue"].(map[string]any); issueMap["url"] != "https://multica.ai/acme/issues/ACM-42" {
+	issueMap := issueRes["issue"].(map[string]any)
+	if issueMap["url"] != "https://multica.ai/acme/issues/ACM-42" {
 		t.Fatalf("expected deep link on get_issue, got %v", issueMap["url"])
+	}
+	// Pinned comments ride on the issue read (MUL-11318) but are reported
+	// beside the issue, as before.
+	if pinned, _ := issueRes["pinned_comments"].([]any); len(pinned) != 1 || pinned[0].(map[string]any)["content"] != "Decision: ship M1" {
+		t.Fatalf("get_issue pinned_comments = %v, want the pinned decision", issueRes["pinned_comments"])
+	}
+	if _, present := issueMap["pinned_comments"]; present {
+		t.Fatalf("get_issue left pinned_comments inside the issue: %v", issueMap)
 	}
 
 	// 6. list_docs & 7. get_doc

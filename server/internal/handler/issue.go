@@ -127,6 +127,11 @@ type IssueResponse struct {
 	// RunOutcome is set only on the response to the caller's own update
 	// (#10845); see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
+	// PinnedComments is detail-only and opt-in: GetIssue fills it when asked
+	// with ?include=pinned_comments, so `multica issue get` needs no second
+	// request (MUL-11318). Omitted when not asked for or when loading failed;
+	// an issue without pins gets [].
+	PinnedComments *[]CommentResponse `json:"pinned_comments,omitempty"`
 	// duplicateOfIssueID is the raw mark, kept off the wire; see DuplicateOf.
 	duplicateOfIssueID pgtype.UUID
 }
@@ -2804,6 +2809,19 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
+
+	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") {
+		pinned, err := h.pinnedCommentResponses(r, issue)
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		if err != nil {
+			// Leave the key out; the CLI then asks the pinned-comments endpoint.
+			slog.Warn("list pinned comments failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+		} else {
+			resp.PinnedComments = &pinned
+		}
+	}
 
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
