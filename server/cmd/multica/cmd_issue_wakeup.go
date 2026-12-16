@@ -93,6 +93,10 @@ func newIssueWakeupCommand() *cobra.Command {
 			c.Flags().String("until-issue", "", "Condition: another issue in this workspace reaches --until-issue-state")
 			c.Flags().String("until-issue-state", "done", "With --until-issue: done, ended (done or cancelled), in_review or blocked")
 			c.Flags().Int32("max-fires", 0, "Repeating rules: stop after this many runs (1-1000; continuous event rules default to 20)")
+			if action == "create" {
+				addReportFlags(c)
+				c.Long += reportFlagsLong
+			}
 		}
 		wake.AddCommand(c)
 	}
@@ -248,6 +252,9 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 				return client.DeleteJSON(ctx, path+"/"+url.PathEscape(strVal(row, "id")))
 			})
 		}
+		if err == nil && action == "create" {
+			noteReportID(row)
+		}
 		result = row
 	}
 	if err != nil {
@@ -335,6 +342,15 @@ func wakeupConditionFromFlags(ctx context.Context, cmd *cobra.Command, client *c
 		}
 		state, _ := cmd.Flags().GetString("until-issue-state")
 		conditions = append(conditions, map[string]any{"type": "other_issue", "issue_id": ref.ID, "state": state})
+	}
+	if cmd.Flags().Lookup("until-report") != nil {
+		report, err := reportConditionFromFlags(ctx, cmd, client)
+		if err != nil {
+			return nil, err
+		}
+		if report != nil {
+			conditions = append(conditions, report)
+		}
 	}
 	switch len(conditions) {
 	case 0:

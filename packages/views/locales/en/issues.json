@@ -1663,7 +1663,8 @@
       "checked": "checked",
       "unchecked": "unchecked",
       "callback": "When {{what}} reports back",
-      "callback_default": "outside work"
+      "callback_default": "outside work",
+      "report": "When the agent on {{issue}} reports back"
     },
     "wait": {
       "reply_from": "Waiting for {{name}} to reply",
@@ -1687,7 +1688,8 @@
       "header": "{{agent}}: {{what}}",
       "paused": "Wakeup paused",
       "open": "Show wakeups",
-      "callback": "Waiting for {{what}} to report back"
+      "callback": "Waiting for {{what}} to report back",
+      "report": "Waiting for the agent on {{issue}} to report back"
     },
     "paused": {
       "max_fires": "Stopped after reaching {{count}} runs",

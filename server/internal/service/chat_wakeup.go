@@ -125,7 +125,13 @@ func (in ChatWakeupInput) plan(now time.Time) (chatWakeupPlan, error) {
 	if in.ExpiresAt != nil && in.ExpiresInSeconds != 0 {
 		return p, chatWakeupInputError("use --expires-at or --expires-in, not both")
 	}
+	report := isReportCondition(in.Condition)
 	expires := now.Add(chatWakeupDefaultExpiry)
+	if report {
+		// A report wait has no practical deadline: its stall watchdog and the
+		// delegated issue closing cover a report that never comes.
+		expires = now.Add(reportChatMaxExpiry)
+	}
 	switch {
 	case in.ExpiresAt != nil:
 		expires = *in.ExpiresAt
@@ -169,7 +175,10 @@ func (in ChatWakeupInput) plan(now time.Time) (chatWakeupPlan, error) {
 	if !expires.After(now) {
 		return p, chatWakeupInputError("the deadline must be in the future")
 	}
-	if expires.Sub(now) > chatWakeupMaxExpiry+time.Minute {
+	if report && expires.Sub(now) > reportChatMaxExpiry+time.Minute {
+		return p, chatWakeupInputError("a report wait can last at most a year")
+	}
+	if !report && expires.Sub(now) > chatWakeupMaxExpiry+time.Minute {
 		return p, chatWakeupInputError("a wait can last at most 7 days; tell the user, and offer to check back then with a new wakeup")
 	}
 	if p.kind == "check" {
@@ -338,6 +347,16 @@ func (s *ChatWakeupService) Create(ctx context.Context, task db.AgentTaskQueue, 
 			}
 			created.Condition = condition
 		}
+		if isReportCondition(created.Condition) {
+			condition, err := insertReportBack(ctx, tx, created.WorkspaceID, "chat", created.ID, created.Condition)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, "UPDATE chat_wakeup SET condition=$2 WHERE id=$1", created.ID, condition); err != nil {
+				return err
+			}
+			created.Condition = condition
+		}
 		created, err = s.baseline(ctx, tx, qtx, created)
 		return err
 	})
@@ -399,6 +418,9 @@ func (s *ChatWakeupService) Update(ctx context.Context, task db.AgentTaskQueue, 
 		}
 		if plan.kind != current.Kind {
 			return chatWakeupInputError("a wakeup cannot change between condition, time and check; cancel it and create a new one")
+		}
+		if isReportCondition(current.Condition) || isReportCondition(plan.condition) {
+			return chatWakeupInputError("a report wakeup cannot be edited or created by an update; cancel it and create a new one, or re-arm its watchdog with `multica report-back watchdog`")
 		}
 		if isCallbackCondition(current.Condition) || isCallbackCondition(plan.condition) {
 			return chatWakeupInputError("a callback wakeup cannot be edited or created by an update; its token is single-use, so cancel it and create a new one")
@@ -644,7 +666,10 @@ func (s *ChatWakeupService) Tick(ctx context.Context) error {
 type chatWakeupDecision struct {
 	reason   string
 	observed map[string]any
-	snapshot db.ChatWakeup
+	// keepActive leaves a condition wakeup waiting after its turn: a report
+	// wakeup's watchdog wake does not end the wait for the report.
+	keepActive bool
+	snapshot   db.ChatWakeup
 	// retry re-runs an ended wakeup's failed turn at the person's request.
 	retry bool
 }
@@ -725,6 +750,9 @@ func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 	}
 	if w.Kind == "check" {
 		return &chatWakeupDecision{reason: ChatWakeupReasonCheck, snapshot: w}, nil
+	}
+	if isReportCondition(w.Condition) {
+		return s.decideReport(ctx, tx, qtx, w, now)
 	}
 	met, fingerprint, observed, err := s.evaluateChatCondition(ctx, tx, qtx, w)
 	var pending errChatConditionPending
@@ -899,6 +927,14 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 			if next.After(current.ExpiresAt.Time) {
 				next = current.ExpiresAt.Time
 			}
+		case ChatWakeupReasonCondition:
+			if d.keepActive {
+				// The evaluation that decided this turn already set when to
+				// look next; keep it.
+				next = current.NextEvalAt.Time
+				break
+			}
+			endStatus, endReason = "fired", d.reason
 		default:
 			endStatus, endReason = "fired", d.reason
 		}
@@ -1008,6 +1044,9 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 	case ChatWakeupReasonExpired:
 		fmt.Fprintf(&b, "Why you are awake: the deadline (%s) passed before it happened. This is the wakeup's last turn.\n", w.ExpiresAt.Time.UTC().Format(time.RFC3339))
 	}
+	if line := describeReportOutcome(observed); line != "" {
+		b.WriteString(line + "\n")
+	}
 	if retry {
 		b.WriteString("This turn retries that report: the earlier turn failed or was stopped before the user got it.\n")
 	}
@@ -1083,4 +1122,40 @@ func (s *ChatWakeupService) publish(ctx context.Context, w db.ChatWakeup, taskID
 		ChatSessionOwnerID: util.UUIDToString(session.CreatorID),
 		Payload:            payload,
 	})
+}
+
+// decideReport is decide for a report wakeup. The report's evaluation sets
+// when to look next and explains a wait (such as quiet watchdog extensions)
+// in last_error. A watchdog wake leaves the wakeup waiting; the final report
+// or the issue closing without one ends it.
+func (s *ChatWakeupService) decideReport(ctx context.Context, tx pgx.Tx, qtx *db.Queries, w db.ChatWakeup, now time.Time) (*chatWakeupDecision, error) {
+	st, err := evaluateReport(ctx, tx, qtx, w.WorkspaceID, w.Condition, now)
+	if err != nil {
+		return nil, err
+	}
+	next := st.next
+	if next.After(w.ExpiresAt.Time) {
+		next = w.ExpiresAt.Time
+	}
+	lastError := pgtype.Text{String: st.note, Valid: st.note != ""}
+	fires := st.met && st.fingerprint != w.ConditionState
+	state := w.ConditionState
+	if !st.met {
+		state = ""
+	} else if !fires {
+		state = st.fingerprint
+	}
+	if fires && !st.ends {
+		// A watchdog wake leaves the wakeup active, so remember it now.
+		state = st.fingerprint
+	}
+	if err := qtx.SetChatWakeupEvaluation(ctx, db.SetChatWakeupEvaluationParams{
+		ID: w.ID, ConditionState: state, NextEvalAt: pgtype.Timestamptz{Time: next, Valid: true}, LastError: lastError,
+	}); err != nil {
+		return nil, err
+	}
+	if fires {
+		return &chatWakeupDecision{reason: ChatWakeupReasonCondition, observed: st.observed, keepActive: !st.ends}, nil
+	}
+	return nil, nil
 }

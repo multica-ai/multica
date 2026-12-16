@@ -158,6 +158,7 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "检�
 - **事件**：`--event` 后面写事件名，多个用逗号分隔，`multica issue wakeup events` 列出全部事件和过滤参数。`--mode continuous` 改成重复唤醒。
 - **条件**：`--until-status`、`--until-assignee`、`--until-label`、`--until-property`、`--until-children-done [--stage N]`、`--until-pr checks|merged|conflicts`、`--until-issue <任务> --until-issue-state done|ended|in_review|blocked`。一条唤醒只能用一个 `--until-*`，不能和 `--event` 同时用。
 - **在运行之外结束的工作**：`--until-exit -- <命令>` 让守护进程在当前运行结束后继续执行一个长命令（构建、测试、部署），命令结束时唤醒智能体，并附上退出码、使它停止的信号或 `--timeout`、日志末尾和日志路径。`--until-callback --callback-token-file <文件>` 为运行之外的钩子（CI 步骤、脚本）提供一个一次性令牌，用 `multica wakeup callback` 回报。两者都只唤醒智能体一次，无需定时回来检查。
+- **交给另一个智能体的工作**：`--until-report <任务>` 等待负责另一个任务的智能体回报。创建唤醒规则时会打印一个回报 ID，该智能体在此任务上的运行会被告知有回报待交。智能体用 `multica report-back <id> --status done|blocked|needs-decision --summary-file <文件>` 回报；只有负责该任务的智能体可以回报，`--status progress` 只记录进度，不唤醒任何人。等待没有期限：收到最终回报，或任务未回报就关闭时，唤醒一次后结束。看门狗每小时检查一次（`--watchdog <时长>`，或 `off`）。只要受托智能体在 `--activity-window`（默认为间隔的两倍）内有活动（运行中或排队中的运行、它在该任务上的唤醒规则、最近的运行或评论、子任务上的工作），看门狗就安静延长，不启动运行。否则它会附上任务状态唤醒智能体一次，可用 `multica report-back watchdog <id>` 重新设置。安静延长满 14 天后，唤醒智能体一次。`multica report-back get <id>` 显示回报内容，聊天也能用 `multica chat wakeup create --until-report <任务>` 以同样方式等待。
 - **结束方式**：CLI 不会自动给等待加期限，用 `--expires-in 72h` 或 `--expires-at <RFC3339 时间>` 设结束时间；`--on-timeout wake` 让事件规则在超时时再唤醒一次。`--max-fires N`（1–1000）限制重复规则最多运行几次。
 - **结果放在哪**：`--parent <评论 ID>` 让唤醒后的回复留在原来的评论串里。
 

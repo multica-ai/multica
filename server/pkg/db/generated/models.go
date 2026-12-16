@@ -2066,6 +2066,30 @@ type RemoteAppOauthClient struct {
 	CreatedAt               pgtype.Timestamptz `json:"created_at"`
 }
 
+type ReportBack struct {
+	ID                 pgtype.UUID        `json:"id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	WaiterKind         string             `json:"waiter_kind"`
+	WakeupID           pgtype.UUID        `json:"wakeup_id"`
+	DelegateAgentID    pgtype.UUID        `json:"delegate_agent_id"`
+	Progress           []byte             `json:"progress"`
+	FinalStatus        pgtype.Text        `json:"final_status"`
+	FinalSummary       pgtype.Text        `json:"final_summary"`
+	FinalAgentID       pgtype.UUID        `json:"final_agent_id"`
+	FinalTaskID        pgtype.UUID        `json:"final_task_id"`
+	FinalAt            pgtype.Timestamptz `json:"final_at"`
+	WatchdogSeconds    pgtype.Int4        `json:"watchdog_seconds"`
+	ActivitySeconds    pgtype.Int4        `json:"activity_seconds"`
+	WatchdogAt         pgtype.Timestamptz `json:"watchdog_at"`
+	WatchdogStartedAt  pgtype.Timestamptz `json:"watchdog_started_at"`
+	WatchdogExtensions int32              `json:"watchdog_extensions"`
+	WatchdogWakes      int32              `json:"watchdog_wakes"`
+	WatchdogLog        []byte             `json:"watchdog_log"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
 type RuntimeProfile struct {
 	ID             pgtype.UUID        `json:"id"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`

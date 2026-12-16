@@ -1601,7 +1601,8 @@
       "checked": "已勾選",
       "unchecked": "未勾選",
       "callback": "{{what}} 回報結果時",
-      "callback_default": "外部工作"
+      "callback_default": "外部工作",
+      "report": "{{issue}} 的 AI 代理回報結果時"
     },
     "wait": {
       "reply_from": "等 {{name}} 回覆",
@@ -1625,7 +1626,8 @@
       "header": "{{agent}} 在{{what}}",
       "paused": "喚醒已自動暫停",
       "open": "檢視喚醒",
-      "callback": "等待 {{what}} 回報結果"
+      "callback": "等待 {{what}} 回報結果",
+      "report": "等待 {{issue}} 的 AI 代理回報結果"
     },
     "paused": {
       "max_fires": "已觸發 {{count}} 次，達到上限後暫停",

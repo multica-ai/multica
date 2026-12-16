@@ -47,6 +47,12 @@ type ChatWakeupCondition struct {
 	// optional display line such as the command waited for.
 	CallbackID string `json:"callback_id,omitempty"`
 	Label      string `json:"label,omitempty"`
+	// report: the delegate of IssueID reports back by ReportID (set by the
+	// server); the watchdog fields tune stall detection (0 = default, a
+	// watchdog of -1 = none).
+	ReportID        string `json:"report_id,omitempty"`
+	WatchdogSeconds int64  `json:"watchdog_seconds,omitempty"`
+	ActivitySeconds int64  `json:"activity_seconds,omitempty"`
 }
 
 func badChatCondition(msg string) error {
@@ -68,7 +74,7 @@ var errChatConditionHidden = errors.New("chat wakeup condition is in a private p
 // the one that matters there.
 func chatConditionProjects(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, c ChatWakeupCondition) ([]pgtype.UUID, error) {
 	switch c.Type {
-	case "issue", "children_done", "issue_reply":
+	case "issue", "children_done", "issue_reply", reportConditionType:
 		id, err := util.ParseUUID(c.IssueID)
 		if err != nil {
 			return nil, err
@@ -266,8 +272,17 @@ func (s *ChatWakeupService) normalizeChatCondition(ctx context.Context, tx pgx.T
 			return nil, badChatCondition(fmt.Sprintf("label is limited to %d characters", callbackLabelMax))
 		}
 		out = ChatWakeupCondition{Type: c.Type, Label: label}
+	case reportConditionType:
+		rc, err := normalizeReportCondition(ctx, tx, workspaceID, pgtype.UUID{}, reportCondition{ReportID: c.ReportID, IssueID: c.IssueID, WatchdogSeconds: c.WatchdogSeconds, ActivitySeconds: c.ActivitySeconds})
+		if err != nil {
+			if errors.Is(err, ErrReportBackInput) {
+				return nil, badChatCondition(strings.TrimPrefix(err.Error(), ErrReportBackInput.Error()+": "))
+			}
+			return nil, err
+		}
+		out = ChatWakeupCondition{Type: c.Type, IssueID: rc.IssueID, Identifier: rc.Identifier, WatchdogSeconds: rc.WatchdogSeconds, ActivitySeconds: rc.ActivitySeconds}
 	default:
-		return nil, badChatCondition("type must be issue, children_done, pull_request, run, issue_reply or callback")
+		return nil, badChatCondition("type must be issue, children_done, pull_request, run, issue_reply, callback or report")
 	}
 	normalized, _ := json.Marshal(out)
 	return normalized, nil
@@ -396,6 +411,9 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 		return true, "comment:" + id, map[string]any{"issue": c.Identifier, "comment_id": id, "author": authorName, "excerpt": content}, nil
 	case callbackConditionType:
 		return evaluateCallback(ctx, tx, w.WorkspaceID, w.Condition)
+	case reportConditionType:
+		st, err := evaluateReport(ctx, tx, q, w.WorkspaceID, w.Condition, s.clock())
+		return st.met, st.fingerprint, st.observed, err
 	}
 	return false, "", nil, fmt.Errorf("unknown chat wakeup condition %q", c.Type)
 }
@@ -432,6 +450,8 @@ func describeChatCondition(raw []byte) string {
 			return fmt.Sprintf("a callback reports that %s ended", c.Label)
 		}
 		return "a callback reports back"
+	case reportConditionType:
+		return fmt.Sprintf("the delegate of %s reports back (report ID %s)", c.Identifier, c.ReportID)
 	}
 	return c.Type
 }

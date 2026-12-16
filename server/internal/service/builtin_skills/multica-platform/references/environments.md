@@ -169,3 +169,42 @@ multica issue wakeup create <issue> --until-callback \
   or turned on again; create a new one.
 - Verify what the outcome says before reporting it: an exit code is a fact
   about the command, not proof the work is right.
+
+## Report back from another agent
+
+When you hand work to another agent on another issue and need its result,
+wait for its report instead of a timer, a status change or its run ending:
+a status says nothing about the outcome, and a run can end mid-task.
+
+```bash
+# On your issue: prints the report ID; wakes you when the delegate reports.
+multica issue wakeup create <your-issue> --until-report <delegated-issue> \
+  --instruction-file ./instruction.md
+# From a chat turn.
+multica chat wakeup create --title "Data fix" --instruction "Read the report" \
+  --until-report <delegated-issue>
+# The delegate, from a run on the delegated issue.
+multica report-back <report-id> --status done --summary-file ./report.md
+```
+
+- The delegate's runs on that issue carry a `[Report-back pending]` block with
+  the report ID and command. Only an agent working on the issue (its recorded
+  assignee or the current agent assignee) may report; anyone else is refused.
+  Report before handing the issue to a person or closing it.
+- `--status done|blocked|needs-decision` is the final report: it wakes the
+  waiter at once and a second one is refused. `--status progress` adds a note
+  and wakes nobody; the waiter reads notes with `multica report-back get <id>`.
+- No deadline: leave out `--expires-in` (a chat wait defaults to a year). The
+  wait also ends with one wake if the issue closes without a report, once no
+  run on it is still active, or if it is deleted.
+- A watchdog covers a delegate that stops. Every `--watchdog` interval
+  (default 1h, `off` to turn it off) the platform checks the issue. If within
+  `--activity-window` (default twice the interval) a run was active, queued
+  or ended there, the delegate had its own wakeup there, a comment arrived,
+  or a sub-issue had a run, it extends quietly and starts no run. Otherwise it
+  wakes you once with `outcome=no_report_stalled` and the facts (status,
+  assignee, runs, last comment). The wait stays open: nudge the delegate, then
+  `multica report-back watchdog <id> [--every D] [--activity-window D]` arms
+  it again. After 14 days of quiet extensions it wakes you once.
+- Pick the interval by the job: the default for quick asks, 6h to 1d for long
+  builds. A report wakeup cannot be updated or re-enabled; create a new one.

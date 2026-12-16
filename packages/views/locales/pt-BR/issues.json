@@ -1663,7 +1663,8 @@
       "checked": "marcado",
       "unchecked": "desmarcado",
       "callback": "Quando {{what}} reportar",
-      "callback_default": "o trabalho externo"
+      "callback_default": "o trabalho externo",
+      "report": "Quando o agente de {{issue}} reportar"
     },
     "wait": {
       "reply_from": "Aguardando resposta de {{name}}",
@@ -1687,7 +1688,8 @@
       "header": "{{agent}}: {{what}}",
       "paused": "Retomada pausada",
       "open": "Mostrar retomadas",
-      "callback": "Aguardando {{what}} reportar"
+      "callback": "Aguardando {{what}} reportar",
+      "report": "Aguardando o agente de {{issue}} reportar"
     },
     "paused": {
       "max_fires": "Interrompida após atingir {{count}} execuções",
