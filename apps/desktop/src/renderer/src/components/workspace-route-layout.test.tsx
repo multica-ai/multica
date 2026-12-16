@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, render, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 
 // vi.hoisted shared state for all the stores / hooks the layout consumes.
 const state = vi.hoisted(() => ({
@@ -165,6 +165,33 @@ beforeEach(() => {
 });
 
 describe("WorkspaceRouteLayout", () => {
+  it("keeps the workspace mounted and isolates local state even for identical URLs", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["workspace-by-slug"], state.workspace);
+    qc.setQueryData(["workspace-list"], state.wsList);
+    function Page() {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate("/acme/issues", { state: { tabId: "two" } })}>switch</button>;
+    }
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[{ pathname: "/acme/issues", state: { tabId: "one" } }]}>
+          <Routes>
+            <Route path=":workspaceSlug" element={<WorkspaceRouteLayout />}>
+              <Route path="issues" element={<Page />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const page = view.getByRole("button");
+    const shell = view.getByTestId(state.modalAriaLabel);
+    await act(async () => page.click());
+    expect(view.getByRole("button")).not.toBe(page);
+    expect(view.getByTestId(state.modalAriaLabel)).toBe(shell);
+    expect(state.currentSlug).toBe("acme");
+  });
+
   it("mounts SourceBackfillModal when no WindowOverlay is active", () => {
     const { queryByTestId } = renderLayout();
     expect(queryByTestId(state.modalAriaLabel)).not.toBeNull();
@@ -286,7 +313,7 @@ describe("WorkspaceRouteLayout across a tab swap", () => {
     return <div data-testid="outlet" />;
   }
 
-  // Mirrors ActiveTabHost: one tab mounted at a time, keyed by tab id.
+  // Reload and workspace switches still replace the entire router host.
   function TabHost({ slug }: { slug: string }) {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: 0 } },

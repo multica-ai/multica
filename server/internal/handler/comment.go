@@ -16,10 +16,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -56,8 +58,13 @@ type CommentResponse struct {
 	// raw prompt body. It is NOT settable through this endpoint — there is no
 	// request field for it — which is exactly why the card keys off this id
 	// rather than a `type` value the client controls.
-	QuickActionID *string              `json:"quick_action_id,omitempty"`
-	Reactions     []ReactionResponse   `json:"reactions"`
+	QuickActionID *string `json:"quick_action_id,omitempty"`
+	// ActorSource records an unforgeable server-stamped write origin (e.g.
+	// "mcp" for external Multica MCP writes). ActorSourceLabel snapshots the
+	// external client name at write time (e.g. "Claude Code", "Codex").
+	ActorSource      *string              `json:"actor_source,omitempty"`
+	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
+	Reactions        []ReactionResponse   `json:"reactions"`
 	Attachments   []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
@@ -92,6 +99,9 @@ type CommentResponse struct {
 	// reports that here instead of silently dropping the trigger, so the client
 	// can show "comment posted, but N targets were not triggered".
 	TriggerOutcomes []CommentTriggerOutcome `json:"trigger_outcomes,omitempty"`
+	// NoAgentRoute is a create-time diagnostic for delegated workers. Absence
+	// says nothing about delivery (including on an idempotent replay).
+	NoAgentRoute bool `json:"no_agent_route,omitempty"`
 	// Supplements lists every running turn this comment steered, one receipt
 	// per run. The single supplement_* fields mirror the first receipt for
 	// clients that predate multi-run steering.
@@ -138,10 +148,12 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		PinnedAt:       timestampToPtr(c.PinnedAt),
 		PinnedByType:   textToPtr(c.PinnedByType),
 		PinnedByID:     uuidToPtr(c.PinnedByID),
-		SourceTaskID:   uuidToPtr(c.SourceTaskID),
-		DeletedAt:      timestampToPtr(c.DeletedAt),
-		QuickActionID:  uuidToPtr(c.QuickActionID),
-		Reactions:      reactions,
+		SourceTaskID:     uuidToPtr(c.SourceTaskID),
+		DeletedAt:        timestampToPtr(c.DeletedAt),
+		QuickActionID:    uuidToPtr(c.QuickActionID),
+		ActorSource:      textToPtr(c.ActorSource),
+		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
+		Reactions:        reactions,
 		Attachments:    attachments,
 	}
 }
@@ -590,6 +602,8 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	result.Comments = filterHiddenDelegatedFailureComments(result.Comments, result.RootStats, threadStr, rootsOnly)
+
 	// Apply the resolve-aware fold before anything keys off the comment set
 	// (reaction/attachment grouping, the response array): folding drops comments,
 	// and the dropped ones should not pay a reactions/attachments round-trip or
@@ -800,10 +814,12 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					PinnedAt:       r.PinnedAt,
 					PinnedByType:   r.PinnedByType,
 					PinnedByID:     r.PinnedByID,
-					SourceTaskID:   r.SourceTaskID,
-					QuickActionID:  r.QuickActionID,
-					Revision:       r.Revision,
-					DeletedAt:      r.DeletedAt,
+					SourceTaskID:     r.SourceTaskID,
+					QuickActionID:    r.QuickActionID,
+					ActorSource:      r.ActorSource,
+					ActorSourceLabel: r.ActorSourceLabel,
+					Revision:         r.Revision,
+					DeletedAt:        r.DeletedAt,
 				}
 				if !r.ParentID.Valid {
 					root := c
@@ -898,10 +914,12 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				PinnedAt:       r.PinnedAt,
 				PinnedByType:   r.PinnedByType,
 				PinnedByID:     r.PinnedByID,
-				SourceTaskID:   r.SourceTaskID,
-				QuickActionID:  r.QuickActionID,
-				Revision:       r.Revision,
-				DeletedAt:      r.DeletedAt,
+				SourceTaskID:     r.SourceTaskID,
+				QuickActionID:    r.QuickActionID,
+				ActorSource:      r.ActorSource,
+				ActorSourceLabel: r.ActorSourceLabel,
+				Revision:         r.Revision,
+				DeletedAt:        r.DeletedAt,
 			}
 			if !r.ParentID.Valid {
 				root := c
@@ -990,10 +1008,12 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				PinnedAt:       r.PinnedAt,
 				PinnedByType:   r.PinnedByType,
 				PinnedByID:     r.PinnedByID,
-				SourceTaskID:   r.SourceTaskID,
-				QuickActionID:  r.QuickActionID,
-				Revision:       r.Revision,
-				DeletedAt:      r.DeletedAt,
+				SourceTaskID:     r.SourceTaskID,
+				QuickActionID:    r.QuickActionID,
+				ActorSource:      r.ActorSource,
+				ActorSourceLabel: r.ActorSourceLabel,
+				Revision:         r.Revision,
+				DeletedAt:        r.DeletedAt,
 			})
 		}
 
@@ -1053,7 +1073,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
 					ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 					PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
-					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, Revision: r.Revision,
+					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
 					DeletedAt: r.DeletedAt,
 				}
 				stats[uuidToString(r.ID)] = rootStat{
@@ -1095,7 +1115,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
 				ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 				PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
-				SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, Revision: r.Revision,
+				SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
 				DeletedAt: r.DeletedAt,
 			}
 			stats[uuidToString(r.ID)] = rootStat{
@@ -1678,6 +1698,11 @@ func (h *Handler) PreviewCommentTriggers(w http.ResponseWriter, r *http.Request)
 		opts.AuthoringTaskID = h.commentSourceTaskID(r)
 	}
 	triggers, targets := h.computeCommentAgentTriggers(r.Context(), issue, content, parentComment, actorType, actorID, opts)
+	// Mirrors the submit path's fallback for mentions already refused here.
+	// A refusal that only enqueue can find (project access) is not previewed.
+	if len(triggers) == 0 && mentionTargetsAllRefused(targets) {
+		triggers = h.agentCommentFallbackTriggers(r.Context(), issue, content, parentComment, actorType, actorID, opts)
+	}
 	resp := CommentTriggerPreviewResponse{
 		Agents:  make([]CommentTriggerAgentResponse, 0, len(triggers)),
 		Blocked: commentBlockedTargetOutcomes(targets),
@@ -1798,12 +1823,15 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A running turn receives text only, so a comment that carries files is
-	// always a normal trigger. A member's explicit skill selection is the
-	// same: the text-only channel cannot invoke a skill, so the comment
-	// needs a turn of its own.
+	// A member's explicit skill selection cannot ride the running-turn channel:
+	// the text-only injection cannot invoke a skill, so the comment needs a
+	// turn of its own. Attachments ride fine: the composer inlines each one's
+	// `/api/attachments/<id>/download` markdown into the content — the same
+	// reference shape the channel ingest uses — and the claim response carries
+	// structured metadata, so the running turn receives the references plus
+	// download instructions instead of silently losing files.
 	steer := commentSteerRequest{TaskIDs: steerTaskIDs, All: req.Steer}
-	if len(attachmentIDs) > 0 || (authorType == "member" && strings.Contains(req.Content, "](slash://skill/")) {
+	if authorType == "member" && strings.Contains(req.Content, "](slash://skill/") {
 		steer = commentSteerRequest{}
 	}
 
@@ -1839,7 +1867,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// keep that check next to their own rule instead: the reply-parent /
 	// no_action guards below, and autopilotDelegationAuthority's lineage
 	// verification (MUL-4857).
-	var sourceTaskID pgtype.UUID
+	var sourceTaskID, delegatedFromTaskID pgtype.UUID
 	if authorType == "agent" {
 		if task, ok := h.taskFromRequestHeader(r); ok {
 			// Defense against resumed-session drift: when an agent posts from
@@ -1854,6 +1882,13 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			// Assignment-triggered tasks (no TriggerCommentID) are also
 			// unaffected.
 			if task.IssueID.Valid && uuidToString(task.IssueID) == uuidToString(issue.ID) {
+				// Only a report on the worker's own issue, from a run another
+				// agent's comment started, can be a missed handoff. Assigned
+				// issues (agent- or quick-created), recovery runs and wakeups
+				// hand back through status, recovery or the wakeup itself.
+				if task.TriggerEvidenceKind.String == string(attribution.EvidenceComment) {
+					delegatedFromTaskID = task.DelegatedFromTaskID
+				}
 				if task.TriggerCommentID.Valid {
 					if !taskCoversReplyParent(task, parentID) {
 						// Keep this error actionable for agents (MUL-4417 / GH #5266).
@@ -1918,16 +1953,26 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var actorSource, actorSourceLabel pgtype.Text
+	if r.Header.Get("X-Actor-Source") == "mcp" {
+		actorSource = pgtype.Text{String: "mcp", Valid: true}
+		if label := strings.TrimSpace(middleware.MCPClientLabelFromContext(r.Context())); label != "" {
+			actorSourceLabel = pgtype.Text{String: label, Valid: true}
+		}
+	}
+
 	createParams := db.CreateCommentParams{
-		ID:           dbid.NewV7(),
-		IssueID:      issue.ID,
-		WorkspaceID:  issue.WorkspaceID,
-		AuthorType:   authorType,
-		AuthorID:     parseUUID(authorID),
-		Content:      req.Content,
-		Type:         req.Type,
-		ParentID:     parentID,
-		SourceTaskID: sourceTaskID,
+		ID:               dbid.NewV7(),
+		IssueID:          issue.ID,
+		WorkspaceID:      issue.WorkspaceID,
+		AuthorType:       authorType,
+		AuthorID:         parseUUID(authorID),
+		Content:          req.Content,
+		Type:             req.Type,
+		ParentID:         parentID,
+		SourceTaskID:     sourceTaskID,
+		ActorSource:      actorSource,
+		ActorSourceLabel: actorSourceLabel,
 		// The author's "don't start" choices outlive this call: completion
 		// replay skips the agents it names.
 		SuppressedAgentIds: suppressAgentIDs,
@@ -2026,14 +2071,16 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
 	resp.IssueRevision = created.IssueRevision
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
-	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, map[string]any{
+	createdPayload := map[string]any{
 		"comment":             resp,
 		"issue_title":         issue.Title,
 		"issue_assignee_type": textToPtr(issue.AssigneeType),
 		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
 		"issue_status":        issue.Status,
 		"issue_revision":      created.IssueRevision,
-	})
+	}
+	service.AddCommentIssueTouch(createdPayload, created.IssueUpdatedAt, created.IssueLastActivityAt)
+	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, createdPayload)
 
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits
 	// so the reply is visible regardless of the unresolve outcome. Shared with
@@ -2045,7 +2092,16 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// The comment is already saved; a blocked mention must not fail the whole
 	// request. Surface the per-target outcomes so the client can show partial
 	// success instead of a silent no-op (MUL-4525 §2).
-	resp.TriggerOutcomes = h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
+	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
+	resp.TriggerOutcomes = outcomes
+	if unrouted && delegatedFromTaskID.Valid {
+		// A self-scheduled wakeup also carries a source task. Only hint
+		// when we can confirm another agent delegated this work.
+		source, err := h.Queries.GetAgentTaskInWorkspace(r.Context(), db.GetAgentTaskInWorkspaceParams{
+			ID: delegatedFromTaskID, WorkspaceID: issue.WorkspaceID,
+		})
+		resp.NoAgentRoute = err == nil && source.AgentID.Valid && source.AgentID != comment.AuthorID
+	}
 	if !steer.empty() {
 		applyCommentSupplements(&resp, h.listCommentSupplements(r.Context(), issue.WorkspaceID, []pgtype.UUID{comment.ID})[uuidToString(comment.ID)])
 	}
@@ -2090,11 +2146,14 @@ func isNoteComment(content string) bool {
 // deferred / blocked from enqueue. UI-suppressed triggers (the user unchecked
 // them) are removed before enqueue and produce no outcome.
 //
+// The second result flags an agent comment with no route. An empty outcome
+// list alone cannot establish that, since implicit squad routes have no entry.
+//
 // steer names the running turns the author chose: a recipient whose chosen
 // turn is still running receives this comment there instead of a follow-up run.
-func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) []CommentTriggerOutcome {
+func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool) {
 	if isNoteComment(comment.Content) {
-		return nil
+		return nil, false
 	}
 	handoffPlan := &squadHandoffPlan{}
 	triggers, targets := h.computeCommentAgentTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
@@ -2110,13 +2169,44 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	for agentID, result := range steered {
 		enqueued[agentID] = result
 	}
+	outcomes := commentTriggerOutcomes(targets, enqueued)
+	// An agent has nobody watching the blocked-mention response, so a hand-off
+	// whose every named target was refused — at resolution (a mistyped id, an
+	// archived agent) or at enqueue (no project access) — would otherwise wake
+	// no one. Route it the way the same comment without those mentions would
+	// go; the mention outcomes stay as they were. An agent already tried for a
+	// mention is not tried again.
+	if commentMentionsAllRefused(targets, outcomes, enqueued) {
+		var fallback []commentAgentTrigger
+		for _, trigger := range h.agentCommentFallbackTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
+			ExcludeTriggerCommentID: comment.ID,
+			AuthoringTaskID:         comment.SourceTaskID,
+			OriginatorUserID:        originatorUserID,
+			handoffPlan:             handoffPlan,
+		}) {
+			if _, tried := enqueued[uuidToString(trigger.Agent.ID)]; !tried {
+				fallback = append(fallback, trigger)
+			}
+		}
+		fallback = filterSuppressedCommentAgentTriggers(fallback, suppressAgentIDs)
+		fallback, fallbackSteered := h.steerCommentAgentTriggers(ctx, issue, comment, actorType, actorID, originatorUserID, fallback, steer)
+		for agentID, result := range h.enqueueCommentAgentTriggers(ctx, issue, comment.ID, fallback) {
+			enqueued[agentID] = result
+		}
+		for agentID, result := range fallbackSteered {
+			enqueued[agentID] = result
+		}
+	}
 	h.recordSquadHandoffs(ctx, issue, comment, handoffPlan, enqueued)
 	if commentResultsTriggeredAgent(enqueued) {
 		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID)
 	}
-	outcomes := commentTriggerOutcomes(targets, enqueued)
 	h.noteCommentInvocationDenied(ctx, issue, comment, outcomes)
-	return outcomes
+	// Blocked mentions have their own diagnostic. Suppression and direct
+	// handoffs to a person intentionally leave the agent queue empty.
+	noAgentRoute := actorType == "agent" && comment.Type == "comment" &&
+		len(targets) == 0 && len(enqueued) == 0 && len(suppressAgentIDs) == 0 && len(handoffPlan.records) == 0
+	return outcomes, noAgentRoute
 }
 
 // noteBlockedRuntimeTargets leaves one system comment per agent refused for an
@@ -2844,37 +2934,7 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 	}
 
 	if actorType != "member" {
-		// Agent-authored comments do not participate in the member-driven
-		// conversation routing (parent-author / thread-root continuation) or
-		// the member assignee fallback. Worker-result comments retain the
-		// leader→worker→leader loop: the assigned squad is resolved from the
-		// issue (MUL-3879), while a guest squad is resolved from the exact
-		// covered leader delegation (GH-8301). Explicit @agent / @squad mentions
-		// are already handled above, so neither fallback double-enqueues a
-		// mentioned target.
-		if actorType == "agent" {
-			if triggers, handled := h.routeGuestSquadLeaderFallback(ctx, issue, parentComment, actorID, opts); handled {
-				return triggers, nil
-			}
-		}
-		// In direct handoff mode a member that hands the issue to a person is
-		// waiting on that person, not on the leader.
-		if memberHandoff {
-			if userID, ok := firstMemberMention(mentions); ok {
-				opts.handoffPlan.add(squadHandoffRecord{kind: squadHandoffKindHuman, toType: "member", toID: userID})
-				return nil, nil
-			}
-		}
-		if issue.AssigneeType.Valid && issue.AssigneeType.String == "squad" {
-			if trigger, ok := h.routeAssignedSquadLeaderFallback(ctx, issue, actorType, actorID, opts); ok {
-				trigger.NonLeaderAgentReply = actorType == "agent" && actorID != uuidToString(trigger.Agent.ID)
-				if memberHandoff {
-					opts.handoffPlan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: trigger.Agent.ID, agentID: trigger.Agent.ID})
-				}
-				return []commentAgentTrigger{trigger}, nil
-			}
-		}
-		return nil, nil
+		return h.routeAgentCommentFallback(ctx, issue, parentComment, mentions, actorType, actorID, memberHandoff, opts), nil
 	}
 
 	// A deleted parent no longer speaks for its agent author (#8296).
@@ -2907,6 +2967,112 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 		return []commentAgentTrigger{trigger}, nil
 	}
 	return nil, nil
+}
+
+// routeAgentCommentFallback is the implicit routing of an agent-authored
+// comment that names no runnable agent or squad. Agent comments do not
+// participate in the member-driven conversation routing (parent-author /
+// thread-root continuation) or the member assignee fallback. Worker-result
+// comments retain the leader→worker→leader loop: the assigned squad is
+// resolved from the issue (MUL-3879), while a guest squad is resolved from the
+// exact covered leader delegation (GH-8301). It runs only when no explicit
+// mention produced a run, so neither fallback double-enqueues a named target.
+func (h *Handler) routeAgentCommentFallback(ctx context.Context, issue db.Issue, parentComment *db.Comment, mentions []util.Mention, actorType, actorID string, memberHandoff bool, opts commentTriggerComputeOptions) []commentAgentTrigger {
+	if actorType == "agent" {
+		if triggers, handled := h.routeGuestSquadLeaderFallback(ctx, issue, parentComment, actorID, opts); handled {
+			return triggers
+		}
+	}
+	// In direct handoff mode a member that hands the issue to a person is
+	// waiting on that person, not on the leader.
+	if memberHandoff {
+		if userID, ok := firstMemberMention(mentions); ok {
+			opts.handoffPlan.add(squadHandoffRecord{kind: squadHandoffKindHuman, toType: "member", toID: userID})
+			return nil
+		}
+	}
+	if issue.AssigneeType.Valid && issue.AssigneeType.String == "squad" {
+		if trigger, ok := h.routeAssignedSquadLeaderFallback(ctx, issue, actorType, actorID, opts); ok {
+			trigger.NonLeaderAgentReply = actorType == "agent" && actorID != uuidToString(trigger.Agent.ID)
+			if memberHandoff {
+				opts.handoffPlan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: trigger.Agent.ID, agentID: trigger.Agent.ID})
+			}
+			return []commentAgentTrigger{trigger}
+		}
+	}
+	return nil
+}
+
+// agentCommentFallbackTriggers is routeAgentCommentFallback for a comment
+// whose explicit mentions all failed to start: the route the same comment
+// would take without them. Nil for a member author, whose mentions are a
+// deliberate choice they see the outcome of.
+func (h *Handler) agentCommentFallbackTriggers(ctx context.Context, issue db.Issue, content string, parentComment *db.Comment, actorType, actorID string, opts commentTriggerComputeOptions) []commentAgentTrigger {
+	if actorType == "member" || isNoteComment(content) {
+		return nil
+	}
+	if !opts.ThreadCommentID.Valid {
+		opts.ThreadCommentID = opts.ExcludeTriggerCommentID
+	}
+	if !opts.ThreadCommentID.Valid && parentComment != nil {
+		opts.ThreadCommentID = parentComment.ID
+	}
+	handoffAuthor := h.directSquadHandoffAuthor(ctx, issue, actorType, actorID, opts.AuthoringTaskID)
+	memberHandoff := handoffAuthor != nil && !handoffAuthor.isLeader
+	return h.routeAgentCommentFallback(ctx, issue, parentComment, util.ParseMentions(content), actorType, actorID, memberHandoff, opts)
+}
+
+// mentionTargetsAllRefused reports whether every explicit mention was refused
+// while resolving it. A deferred target (a self-suppressed leader whose active
+// run will pick the comment up) still covers the comment.
+func mentionTargetsAllRefused(targets []commentMentionTarget) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	for _, t := range targets {
+		if t.ExecAgentID != "" || t.Status != DispatchBlocked {
+			return false
+		}
+	}
+	return true
+}
+
+// commentMentionsAllRefused reports whether every explicit mention of a
+// submitted comment ended with a refusal and nothing else ran: no run queued,
+// coalesced, deferred or steered, for a named target or for a guard redirect
+// to the leader. A target the author suppressed has no outcome; it is a
+// choice, not a refusal, so it keeps the comment from falling back.
+func commentMentionsAllRefused(targets []commentMentionTarget, outcomes []CommentTriggerOutcome, enqueued map[string]commentEnqueueResult) bool {
+	if len(targets) == 0 || len(outcomes) != len(targets) {
+		return false
+	}
+	for _, res := range enqueued {
+		if res.status != DispatchBlocked {
+			return false
+		}
+	}
+	for _, o := range outcomes {
+		if o.Status != DispatchBlocked {
+			return false
+		}
+	}
+	return true
+}
+
+// replayAcceptedAgentFallback keeps a replayed agent comment with the agent
+// that accepted it through the implicit squad-leader route, when the comment's
+// explicit mentions now resolve elsewhere (a refused target was restored).
+// The route re-checks that the agent may still be invoked.
+func (h *Handler) replayAcceptedAgentFallback(ctx context.Context, issue db.Issue, content string, parentComment *db.Comment, actorType, actorID string, opts commentTriggerComputeOptions, agentID string) []commentAgentTrigger {
+	if actorType == "member" || !hasAgentOrSquadMention(util.ParseMentions(content)) {
+		return nil
+	}
+	for _, trigger := range h.agentCommentFallbackTriggers(ctx, issue, content, parentComment, actorType, actorID, opts) {
+		if uuidToString(trigger.Agent.ID) == agentID && trigger.NonLeaderAgentReply {
+			return []commentAgentTrigger{trigger}
+		}
+	}
+	return nil
 }
 
 func hasAgentOrSquadMention(mentions []util.Mention) bool {
@@ -3703,6 +3869,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	var comment db.Comment
 	var issueRevision int64
+	var issueUpdatedAt, issueLastActivityAt pgtype.Timestamptz
 	transactionalEdit := replaceAttachments || (oldContent != req.Content && strictContentEdit)
 	if transactionalEdit {
 		// Strict body edits, attachment-set edits, and cancellation of tasks built
@@ -3735,6 +3902,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			comment = updated.Comment()
 			issueRevision = updated.IssueRevision
+			issueUpdatedAt, issueLastActivityAt = updated.IssueUpdatedAt, updated.IssueLastActivityAt
 		}
 		if err == nil && replaceAttachments && len(attachmentIDs) > 0 {
 			_, err = qtx.BindUploaderDraftAttachmentsToIssue(r.Context(), db.BindUploaderDraftAttachmentsToIssueParams{
@@ -3805,6 +3973,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			comment = updated.Comment()
 			issueRevision = updated.IssueRevision
+			issueUpdatedAt, issueLastActivityAt = updated.IssueUpdatedAt, updated.IssueLastActivityAt
 		}
 	}
 	if err != nil {
@@ -3852,7 +4021,8 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.retriggerCancelledTaskSurvivors(r.Context(), issue, cancelled, existing.ID)
-		return h.triggerTasksForComment(r.Context(), issue, comment, parentComment, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), suppressAgentIDs, commentSteerRequest{})
+		outcomes, _ := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), suppressAgentIDs, commentSteerRequest{})
+		return outcomes
 	}
 
 	// Fetch reactions and attachments for the updated comment.
@@ -3865,6 +4035,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	eventPayload := map[string]any{"comment": resp}
 	if issueRevision > 0 {
 		eventPayload["issue_revision"] = issueRevision
+		service.AddCommentIssueTouch(eventPayload, issueUpdatedAt, issueLastActivityAt)
 	}
 	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, eventPayload)
 
@@ -3981,6 +4152,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		eventPayload := map[string]any{"comment": resp}
 		if deleted.IssueRevision > 0 {
 			eventPayload["issue_revision"] = deleted.IssueRevision
+			service.AddCommentIssueTouch(eventPayload, deleted.IssueUpdatedAt, deleted.IssueLastActivityAt)
 		}
 		h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, eventPayload)
 	}
@@ -3991,6 +4163,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		}
 		if deleted.IssueRevision > 0 {
 			eventPayload["issue_revision"] = deleted.IssueRevision
+			service.AddCommentIssueTouch(eventPayload, deleted.IssueUpdatedAt, deleted.IssueLastActivityAt)
 		}
 		h.publish(protocol.EventCommentDeleted, workspaceID, actorType, actorID, eventPayload)
 	}
@@ -4012,6 +4185,10 @@ type commentDeletion struct {
 	// after commit.
 	AttachmentURLs []string
 	IssueRevision  int64
+	// IssueUpdatedAt and IssueLastActivityAt are the issue's timestamps after
+	// the delete touched it, broadcast with IssueRevision.
+	IssueUpdatedAt      pgtype.Timestamptz
+	IssueLastActivityAt pgtype.Timestamptz
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4209,13 +4386,15 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		return out, err
 	}
 
-	out.IssueRevision, err = qtx.TouchIssueForCommentDelete(ctx, db.TouchIssueForCommentDeleteParams{
+	touched, err := qtx.TouchIssueForCommentDelete(ctx, db.TouchIssueForCommentDeleteParams{
 		IssueID:     target.IssueID,
 		WorkspaceID: target.WorkspaceID,
 	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
+	out.IssueRevision = touched.Revision
+	out.IssueUpdatedAt, out.IssueLastActivityAt = touched.UpdatedAt, touched.LastActivityAt
 	if err := tx.Commit(ctx); err != nil {
 		return out, err
 	}
@@ -4315,6 +4494,15 @@ func (h *Handler) retriggerCancelledTaskSurvivors(ctx context.Context, issue db.
 		for _, trigger := range triggers {
 			if _, ok := targets[uuidToString(trigger.Agent.ID)]; ok {
 				scoped = append(scoped, trigger)
+			}
+		}
+		if len(scoped) == 0 {
+			for agentID := range targets {
+				scoped = append(scoped, h.replayAcceptedAgentFallback(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
+					ExcludeTriggerCommentID: comment.ID,
+					AuthoringTaskID:         comment.SourceTaskID,
+					OriginatorUserID:        originatorUserID,
+				}, agentID)...)
 			}
 		}
 		if len(scoped) > 0 {
@@ -4478,4 +4666,55 @@ func (h *Handler) UnresolveComment(w http.ResponseWriter, r *http.Request) {
 		h.publish(protocol.EventCommentUnresolved, workspaceID, actorType, actorID, map[string]any{"comment": resp})
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// filterHiddenDelegatedFailureComments omits childless platform recovery
+// outbox rows from comment list endpoints (such as `multica issue comment list`)
+// unless the caller explicitly anchored `--thread` on that row or the row has
+// legacy replies attached to it (MUL-10854).
+func filterHiddenDelegatedFailureComments(
+	comments []db.Comment,
+	rootStats map[string]rootStat,
+	threadAnchor string,
+	rootsOnly bool,
+) []db.Comment {
+	if len(comments) == 0 {
+		return comments
+	}
+	hasRecovery := false
+	for _, c := range comments {
+		if service.IsDelegatedFailureRecoveryComment(c) {
+			hasRecovery = true
+			break
+		}
+	}
+	if !hasRecovery {
+		return comments
+	}
+
+	hasChild := make(map[string]bool)
+	for _, c := range comments {
+		if c.ParentID.Valid {
+			hasChild[uuidToString(c.ParentID)] = true
+		}
+	}
+
+	filtered := make([]db.Comment, 0, len(comments))
+	for _, c := range comments {
+		if !service.IsDelegatedFailureRecoveryComment(c) {
+			filtered = append(filtered, c)
+			continue
+		}
+		cid := uuidToString(c.ID)
+		if (threadAnchor != "" && cid == threadAnchor) || hasChild[cid] {
+			filtered = append(filtered, c)
+			continue
+		}
+		if rootsOnly {
+			if st, ok := rootStats[cid]; ok && st.ReplyCount > 0 {
+				filtered = append(filtered, c)
+			}
+		}
+	}
+	return filtered
 }

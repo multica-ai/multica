@@ -160,7 +160,7 @@ function DirectoryAction({ app, handlers }: { app: DirectoryApp; handlers: Direc
         aria-busy={asking}
         onClick={() => handlers.onWithdraw(app)}
       >
-        {asking && <Loader2 className="animate-spin" />}
+        {asking && <Loader2 className="animate-spin motion-reduce:animate-none" />}
         {t(($) => $.connected_apps.account_row.withdraw)}
       </Button>
     );
@@ -173,7 +173,7 @@ function DirectoryAction({ app, handlers }: { app: DirectoryApp; handlers: Direc
       aria-busy={asking}
       onClick={() => handlers.onAsk(app)}
     >
-      {asking && <Loader2 className="animate-spin" />}
+      {asking && <Loader2 className="animate-spin motion-reduce:animate-none" />}
       {t(($) => $.connected_apps.hub.ask_admin)}
     </Button>
   );

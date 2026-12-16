@@ -36,7 +36,6 @@
   },
   "picker": {
     "title": "選擇 AI 代理",
-    "placeholder": "搜尋 AI 代理…",
     "empty": "沒有可用 AI 代理。",
     "needs_runtime": "需要執行時"
   },

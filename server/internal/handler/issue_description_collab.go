@@ -577,7 +577,7 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 	var req collabIssueStoreRequest
 	r.Body = http.MaxBytesReader(w, r.Body, docCollabBodyMaxBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeCollabStoreDecodeError(w, err)
 		return
 	}
 	req.Content = sanitizeNullBytes(req.Content)

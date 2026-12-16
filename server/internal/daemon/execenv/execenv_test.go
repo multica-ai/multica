@@ -1360,6 +1360,15 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 				"whatever a tool response promises",
 				"Never background-and-yield",
 			}
+			if tc.name == "claude" {
+				// Tasks Claude Code tracks hold the run open; work detached
+				// outside that tracking keeps the generic restriction.
+				providerPins = append(providerPins,
+					"keeps the run open until it ends and its report is handled",
+					"Anything you start outside that tracking",
+					"Never background-and-yield untracked work",
+				)
+			}
 			if tc.name == "antigravity" {
 				// Its model subturn can end while the same agy process waits.
 				// Detached processes and the shared CI contract stay restricted.
@@ -5489,12 +5498,22 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 			// The reference fact (MUL-6528): @-as-attribution ("per @X's
 			// decision") read as a way to write a name and dispatched the
 			// agent being credited.
+			"citing someone's earlier point",
 			"prose about them, not work for them",
+			"link form dispatches whoever it names",
 			"so a reference stays plain text",
 			// The courtesy-loop fact (the incident class behind #1581/#6453).
 			"whose only possible reply is another courtesy",
-			// The asymmetry that breaks ambiguous cases toward not mentioning.
-			"a missed mention costs one follow-up ask, a stray one costs a run",
+			// A missed handoff may stall indefinitely. Keep the courtesy
+			// guard above and pin the decision and delivery checks instead.
+			"who needs to act next",
+			"thread reply alone does not restart the delegating agent",
+			// A workflow handoff or assignment already starts the next
+			// agent; a mention on top queues a second run (MUL-11229).
+			"no workflow handoff, assignment, squad rule, or wakeup already covers the next step",
+			"use the mention link",
+			"Check the dispatch result for intended handoffs",
+			"result itself finishes the work",
 			"Silence ends conversations",
 		} {
 			if !strings.Contains(s, want) {
@@ -5504,7 +5523,7 @@ func TestInjectRuntimeConfigMentionLoopHardening(t *testing.T) {
 		// Neither the bare prescription (MUL-6417) nor the overreach that
 		// replaced it may come back: "never how someone finds out" was false
 		// for non-followers and suppressed legitimate human escalation.
-		for _, banned := range []string{"Default: NO mention", "never how someone finds out"} {
+		for _, banned := range []string{"Default: NO mention", "never how someone finds out", "a missed mention costs one follow-up ask"} {
 			if strings.Contains(s, banned) {
 				t.Errorf("Mentions section carries retired wording %q\n---\n%s", banned, s)
 			}
@@ -6008,8 +6027,9 @@ func TestInjectRuntimeConfigBriefOmitsResumedThreadAnchor(t *testing.T) {
 	hint := BuildResumedCommentsHint(issueID, triggerID, "thread-root-1")
 	for _, want := range []string{
 		"triggering comment is already included above",
+		"Server check complete.",
 		"No other new comments on this issue since your last run",
-		"issue-wide delta is empty",
+		"which answers the scan workflow step 2 requires",
 		"if resumed memory is not enough",
 		"multica issue comment list " + issueID + " --thread thread-root-1 --tail 30 --compact --output json",
 	} {

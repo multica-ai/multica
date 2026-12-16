@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "無匹配",
       "with_query": "沒有執行時匹配 \"{{query}}\"{{filterSuffix}}。",
-      "with_query_filter_suffix": "（在當前篩選下）",
-      "no_query": "當前篩選下沒有匹配的執行時。",
-      "try_widening": "試試放寬篩選或清除條件。"
+      "with_query_filter_suffix": "（在當前篩選下）"
     },
     "bootstrapping": {
       "title": "正在啟動本地執行時...",

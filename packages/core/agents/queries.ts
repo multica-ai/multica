@@ -35,10 +35,43 @@ export const agentActivityKeys = {
   last30d: (wsId: string) => [...agentActivityKeys.all(wsId), "30d"] as const,
 };
 
+export const agentEnvBatchPreviewKeys = {
+  all: (wsId: string) => ["workspaces", wsId, "agent-env-batch-preview"] as const,
+  preview: (wsId: string, agentIds: string[], setKeys: string[], unsetKeys: string[]) =>
+    [...agentEnvBatchPreviewKeys.all(wsId), { agentIds, setKeys, unsetKeys }] as const,
+};
+
 export const agentRunCountsKeys = {
   all: (wsId: string) => ["workspaces", wsId, "agent-run-counts"] as const,
   last30d: (wsId: string) => [...agentRunCountsKeys.all(wsId), "30d"] as const,
 };
+
+// Dry run of a bulk env change, for the dialog's preview. Only key names are
+// sent: what happens to each agent depends on which keys it already has, never
+// on the values, so no secret enters the request or this cache.
+export function agentEnvBatchPreviewOptions(
+  wsId: string,
+  agentIds: string[],
+  setKeys: string[],
+  unsetKeys: string[],
+) {
+  return queryOptions({
+    queryKey: agentEnvBatchPreviewKeys.preview(wsId, agentIds, setKeys, unsetKeys),
+    queryFn: () =>
+      api.batchUpdateAgentEnv({
+        agent_ids: agentIds,
+        ...(setKeys.length > 0 ? { set: Object.fromEntries(setKeys.map((key) => [key, ""])) } : {}),
+        ...(unsetKeys.length > 0 ? { unset: unsetKeys } : {}),
+        dry_run: true,
+      }),
+    staleTime: 0,
+    // A dry run describes env as it was when asked. Keep none once the dialog
+    // that asked is gone, so reopening it after an apply never shows a stale
+    // preview while the new one loads.
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+}
 
 // Workspace-scoped agent task snapshot — every active task plus each agent's
 // most recent terminal task. This is the single shared source of truth that
@@ -134,12 +167,15 @@ export const agentTasksKeys = {
 
 // History is fetched one bounded page at a time. Aggregate metrics use
 // agentActivity30dOptions so they do not depend on how many pages were opened.
+// The Activity tab first shows 10 rows and reveals 20 more per click, so a
+// page of 50 covers the first view; every task event refetches each loaded
+// page, which keeps the page small.
 export function agentTasksOptions(wsId: string, agentId: string) {
   return infiniteQueryOptions({
     queryKey: [...agentTasksKeys.detail(wsId, agentId), "pages"],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) =>
-      api.listAgentTasksPage(agentId, { limit: 200, before: pageParam, signal }),
+      api.listAgentTasksPage(agentId, { limit: 50, before: pageParam, signal }),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: 30 * 1000,
     gcTime: 5 * 60 * 1000,
@@ -184,5 +220,24 @@ export function taskContextReceiptOptions(wsId: string, taskId: string) {
     queryFn: () => api.getTaskContextReceipt(taskId),
     enabled: !!wsId && !!taskId,
     staleTime: 60_000,
+  });
+}
+
+export const taskUsageKeys = {
+  all: (wsId: string) => ["workspaces", wsId, "task-usage"] as const,
+  detail: (wsId: string, taskId: string) =>
+    [...taskUsageKeys.all(wsId), taskId] as const,
+};
+
+/**
+ * One run's token usage, for the transcript dialog opened from a surface whose
+ * task list does not carry usage. A live run's figure moves with every
+ * task:usage snapshot, which invalidates this key for that task.
+ */
+export function taskUsageOptions(wsId: string, taskId: string) {
+  return queryOptions({
+    queryKey: taskUsageKeys.detail(wsId, taskId),
+    queryFn: () => api.getTaskUsage(taskId),
+    enabled: !!wsId && !!taskId,
   });
 }

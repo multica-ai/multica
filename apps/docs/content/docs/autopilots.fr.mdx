@@ -19,7 +19,7 @@ Une automatisation lance du travail nouveau à partir d'un calendrier ou d'un we
 Ouvrez **Auto** dans la barre de navigation, choisissez un modèle ou partez de zéro, puis configurez :
 
 - **Nom** : ce dont cette automatisation est responsable ;
-- **Procédure** : l'objectif, le contexte, les contraintes et les étapes que l'agent lit à chaque exécution ;
+- **Procédure** : l'objectif, le contexte, les contraintes et les étapes que l'agent lit à chaque exécution (jusqu'à 65 536 caractères) ;
 - **Assigné à** : un agent ou un squad ;
 - **Projet** : facultatif ; place les tâches créées automatiquement dans un projet donné ;
 - **Mode de sortie** : créer une tâche, ou exécution seule ;
@@ -39,7 +39,7 @@ La séquence ci-dessous ouvre une automatisation en mode Créer une tâche (**We
 | **Créer une tâche** | Chaque déclenchement crée d'abord une tâche, puis l'assigne à l'agent ou au squad assigné ; la discussion, le statut et les enregistrements d'exécution se trouvent tous sur la tâche. | Le travail que l'équipe doit relire, confirmer ou suivre. |
 | **Exécution seule** | Crée directement une exécution, sans tâche ; les résultats ne sont visibles que dans l'historique des exécutions de l'automatisation. | Les exécutions d'arrière-plan qui ne nécessitent aucune trace collaborative. |
 
-Le mode **Créer une tâche** utilise la même file d'exécution que les tâches ordinaires : lorsque le runtime est hors ligne, la tâche est tout de même créée, et l'exécution démarre quand le runtime revient en ligne.
+Le mode **Créer une tâche** utilise la même file d'exécution que les tâches ordinaires : lorsque le runtime est hors ligne, la tâche est tout de même créée, et l'exécution démarre quand le runtime revient en ligne. Sur la page de la tâche, la description générée par l'automatisation est repliée par défaut en une barre d'en-tête compacte indiquant le nom de l'automatisation, la source du déclenchement, l'horodatage et la longueur approximative (avec un lien vers l'automatisation et le bouton **Déplier** / **Replier**), afin que le compte rendu de l'agent reste immédiatement visible ; lorsqu'elle est dépliée, la charge utile webhook reste également dans un bloc repliable, et la recherche dans la page (`⌘F` / `Ctrl+F`) dévoile automatiquement les correspondances dans la description repliée.
 
 Le mode **Exécution seule** exige que le runtime soit disponible au moment du déclenchement ; sinon, l'exécution apparaît comme « Ignorée », et aucune tâche en attente n'est laissée derrière.
 
@@ -62,6 +62,10 @@ Par exemple :
 | `0 3 * * *` | `UTC` | Tous les jours à 3 h 00 |
 
 Le cron n'a pas de champ pour les secondes, et les fuseaux horaires utilisent des noms IANA comme `Asia/Shanghai`. Avant d'enregistrer, comparez le résultat avec les horaires « Prochaines exécutions » affichés sur la page.
+
+<Callout type="info">
+**Multica Cloud** : les exécutions lancées par les planifications et les webhooks comptent dans les exécutions d'automatisation mensuelles de l'espace de travail, réinitialisées au début de chaque mois UTC. **Exécuter maintenant** cliqué par un membre ne compte pas. Au-delà de la limite, les exécutions planifiées sont ignorées jusqu'à ce que des exécutions soient de nouveau disponibles ; l'automatisation n'est pas mise en pause. Voir [Forfaits et facturation](/billing#autopilot-runs).
+</Callout>
 
 ![L'éditeur d'automatisation : procédure, paramètres de planification et aperçu des prochaines exécutions](/images/docs/autopilot-schedule.webp)
 
@@ -150,7 +154,7 @@ Pour déboguer un expéditeur, comparez les réponses de Multica à ce tableau :
 | 429 | Message d'erreur | Trop de requêtes ; réessayez plus tard en respectant l'en-tête de réponse `Retry-After`. |
 | 500 | Message d'erreur | Erreur interne de Multica ; l'expéditeur peut réessayer plus tard. |
 
-Les cas ignorés au niveau métier — mise en pause, archivage et filtrage d'événements — renvoient 200 plutôt qu'un code 4xx, afin que les expéditeurs ne réessaient pas indéfiniment.
+Les cas ignorés au niveau métier — mise en pause, archivage et filtrage d'événements — renvoient 200 plutôt qu'un code 4xx, afin que les expéditeurs ne réessaient pas indéfiniment. Sur Multica Cloud, une livraison reçue après que l'espace de travail a épuisé ses exécutions d'automatisation mensuelles renvoie aussi 200 `ignored`, avec le `reason_code` `quota_exceeded`, et ne crée aucune exécution.
 
 Ordre de déduction de l'événement et de l'action :
 

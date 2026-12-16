@@ -117,6 +117,8 @@ const doc: Doc = {
   content: "Steps",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "reviewer",
   updatedByType: "member",
@@ -142,6 +144,17 @@ function mount(children: React.ReactNode) {
 }
 
 const storedBody = () => useDocDraftStore.getState().draft.entries["review-ws:runbook"]?.content;
+
+it("distinguishes solo editing from a rejected save and counts emoji once", async () => {
+  apiMock.getDoc.mockResolvedValue({ ...doc, content: "🙂".repeat(65_536) });
+  mount(<DocPage docId="runbook" />);
+  const body = await screen.findByLabelText("Body");
+  expect(screen.queryByText(/Live co-editing is off/)).toBeNull();
+  fireEvent.change(body, { target: { value: "🙂".repeat(65_536) + "a" } });
+  fireEvent.blur(body);
+  expect(await screen.findByText(/Live co-editing is off/)).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
 
 it("hands text typed inside the editor's pause to the draft when the page goes away", async () => {
   mount(<DocPage docId="runbook" />);

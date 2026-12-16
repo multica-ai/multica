@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 func TestTaskEnvFileOverlay(t *testing.T) {
@@ -218,7 +220,7 @@ func TestCodexWarmPoolReuseAndTokenIsolation(t *testing.T) {
 	// cumulative thread token usage.
 	fakeCodex := filepath.Join(dir, "codex")
 	script := `#!/bin/sh
-printf '%s\n' "$$" >> '` + spawnLog + `'
+printf '%s %s\n' "$$" "$TMPDIR" >> '` + spawnLog + `'
 turn_num=0
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -257,6 +259,13 @@ done
 	})
 	defer pool.Close()
 
+	// The daemon's per-task TMPDIR; the pooled child must not keep it, because
+	// it is removed when Task 1 ends while the process lives on.
+	taskTempDir := filepath.Join(dir, "task-tmp")
+	if err := os.MkdirAll(taskTempDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
 	runTurn := func(taskID, token, resumeID, model, briefHash string) Result {
 		t.Helper()
 		b, err := New("codex", Config{
@@ -270,6 +279,7 @@ done
 				"MULTICA_TASK_ID":      taskID,
 				"MULTICA_AGENT_ID":     "agent-1",
 				"MULTICA_WORKSPACE_ID": "ws-1",
+				"TMPDIR":               taskTempDir,
 			},
 		})
 		if err != nil {
@@ -315,6 +325,27 @@ done
 		t.Fatalf("idle task-env.json leaked Turn 1 token: %s", string(idleData))
 	}
 
+	// A first pooled launch gets the session's own TMPDIR, created under the
+	// canonical temp base (long names on Windows, #12853), and it stays usable
+	// after Task 1's per-task temp dir is gone.
+	spawns, err := os.ReadFile(spawnLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTmp := filepath.Join(parked.sessionDir, "tmp")
+	if lines := splitNonEmptyLines(string(spawns)); len(lines) != 1 || !strings.HasSuffix(lines[0], " "+wantTmp) {
+		t.Fatalf("first pooled spawn log = %v, want TMPDIR %q", lines, wantTmp)
+	}
+	if got, want := filepath.Dir(parked.sessionDir), filepath.Clean(util.CanonicalTempDir()); got != want {
+		t.Fatalf("warm session dir parent = %q, want canonical temp base %q", got, want)
+	}
+	if err := os.RemoveAll(taskTempDir); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(wantTmp); err != nil || !info.IsDir() {
+		t.Fatalf("session TMPDIR %q not usable after task temp removal: %v", wantTmp, err)
+	}
+
 	// Turn 2: warm hit on SAME PID with Turn 2's fresh token and delta usage!
 	r2 := runTurn("task-2", "mat_turn_2", "thr-warm-1", "gpt-6.1-sol", "brief-v1")
 	if r2.Status != "completed" || r2.SessionID != "thr-warm-1" {
@@ -327,7 +358,7 @@ done
 		t.Fatalf("Turn 2 delta usage = %+v, want input=100 output=10 (no double counting)", u)
 	}
 
-	spawns, err := os.ReadFile(spawnLog)
+	spawns, err = os.ReadFile(spawnLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,13 +810,13 @@ func TestCachedDiscoveryStaleWhileRevalidate(t *testing.T) {
 
 	var calls atomic.Int32
 	refreshReady := make(chan struct{})
-	refreshDone := make(chan struct{})
 
 	fn := func(ctx context.Context) (Catalog, error) {
 		n := calls.Add(1)
 		if n == 2 {
 			<-refreshReady
-			defer close(refreshDone)
+			// Exercise a scheduling gap before the worker publishes the result.
+			defer runtime.Gosched()
 			return Catalog{Models: []Model{{ID: "m-v2", Label: "V2"}}}, nil
 		}
 		return Catalog{Models: []Model{{ID: "m-v1", Label: "V1"}}}, nil
@@ -819,10 +850,24 @@ func TestCachedDiscoveryStaleWhileRevalidate(t *testing.T) {
 		t.Fatalf("second stale hit = (%+v, %v)", c4, err)
 	}
 	close(refreshReady)
-	select {
-	case <-refreshDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for background refresh")
+	// Discovery returning precedes cache publication. Join the worker before
+	// checking the value or allowing cleanup to reset the global cache clock.
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for {
+		modelCacheMu.Lock()
+		refreshing := modelCacheInflight["test-swr"]
+		modelCacheMu.Unlock()
+		if !refreshing {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("timed out waiting for background refresh")
+		case <-poll.C:
+		}
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("expected single-flight background refresh (calls=2), got %d", calls.Load())
