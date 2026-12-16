@@ -90,6 +90,18 @@ function valueInput() {
   return input;
 }
 
+/**
+ * A menu row found by its visible label, checked to carry `role`. With 52 rows
+ * on screen, every role query recomputes jsdom styles and accessible names for
+ * the whole menu after each render; finding rows by text instead halves the
+ * cap test's run time.
+ */
+async function menuRow(role: "menuitem" | "menuitemcheckbox", label: string) {
+  const row = (await screen.findByText(label)).closest(`[role="${role}"]`);
+  if (!(row instanceof HTMLElement)) throw new Error(`"${label}" is not inside a ${role}`);
+  return row;
+}
+
 async function openPropertySubmenu(name: string) {
   fireEvent.click(screen.getByRole("button", { name: "Filter" }));
   const trigger = await screen.findByRole("menuitem", { name: new RegExp(name) });
@@ -108,6 +120,11 @@ afterEach(() => {
 });
 
 describe("IssueFilterMenu select property filter", () => {
+  // Reaching the cap takes 51 real Base UI menu rows, re-rendered on every
+  // toggle. Loaded CI shards run this 5-8x slower than a laptop (up to 4s), so
+  // the default 5s budget leaves no headroom; nothing here asserts timing.
+  const CAP_TEST_TIMEOUT = 15_000;
+
   it.each(["select", "multi_select"])("caps %s filters at 50 including No value and permits replacement", async (type) => {
     const property = {
       ...textProperty("prop-services", "Services"), type,
@@ -120,16 +137,16 @@ describe("IssueFilterMenu select property filter", () => {
     const selected = property.config.options.slice(0, 50).map((option) => option.id);
     const { store } = renderFilterMenu([property], { [property.id]: selected });
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Services/ }));
-    const extra = await screen.findByRole("menuitemcheckbox", { name: "Service 51" });
-    const noValue = screen.getByRole("menuitemcheckbox", { name: "No value" });
+    fireEvent.click(await menuRow("menuitem", "Services"));
+    const extra = await menuRow("menuitemcheckbox", "Service 51");
+    const noValue = await menuRow("menuitemcheckbox", "No value");
     expect(extra).toHaveAttribute("aria-disabled", "true");
     expect(noValue).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(extra);
     fireEvent.click(noValue);
     expect(store.getState().propertyFilters[property.id]).toEqual(selected);
 
-    const lastSelected = screen.getByRole("menuitemcheckbox", { name: "Service 50" });
+    const lastSelected = await menuRow("menuitemcheckbox", "Service 50");
     expect(lastSelected).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(lastSelected);
     expect(noValue).not.toHaveAttribute("aria-disabled", "true");
@@ -143,7 +160,7 @@ describe("IssueFilterMenu select property filter", () => {
     fireEvent.click(extra);
     expect(store.getState().propertyFilters[property.id]).toEqual([...selected.slice(0, 49), "option-51"]);
     expect(lastSelected).toHaveAttribute("aria-disabled", "true");
-  });
+  }, CAP_TEST_TIMEOUT);
 });
 
 describe("IssueFilterMenu scalar property filter", () => {

@@ -318,7 +318,8 @@ func (o *Outbound) readObject(ctx context.Context, rawURL string) ([]byte, error
 
 // outboundMediaField picks the Bot API method by content type: photos render
 // inline, mp4 video and common audio get native players, everything else is a
-// file card. Telegram's converters only handle the common formats, so the
+// file card. A GIF goes as an animation, because Telegram turns any photo into
+// a still image. Telegram's converters only handle the common formats, so the
 // fallback in sendAttachment covers the rest.
 func outboundMediaField(contentType string, size int) string {
 	ct := strings.ToLower(strings.TrimSpace(contentType))
@@ -326,8 +327,10 @@ func outboundMediaField(contentType string, size int) string {
 		ct = strings.TrimSpace(ct[:semi])
 	}
 	switch {
-	case (ct == "image/jpeg" || ct == "image/png" || ct == "image/gif" || ct == "image/webp") && size <= maxOutboundPhotoBytes:
+	case (ct == "image/jpeg" || ct == "image/png" || ct == "image/webp") && size <= maxOutboundPhotoBytes:
 		return "photo"
+	case ct == "image/gif":
+		return "animation"
 	case ct == "video/mp4":
 		return "video"
 	case ct == "audio/mpeg" || ct == "audio/mp4" || ct == "audio/ogg":

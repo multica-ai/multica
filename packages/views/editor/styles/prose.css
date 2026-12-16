@@ -24,7 +24,7 @@
  *
  * Inline elements (mention cards, inline code) that exceed line-height:
  *   The browser auto-expands the line box for lines containing taller inline
- *   elements. Controlled via vertical-align on [data-node-view-wrapper] and
+ *   elements. Controlled via vertical-align on the chip NodeView wrappers and
  *   box-decoration-break: clone on inline code.
  */
 
@@ -249,7 +249,7 @@
  *
  *   - Editor (Tiptap NodeView):
  *       ul[data-type="taskList"] > li[data-checked]
- *         > label(contenteditable) > input + span
+ *         > label(contenteditable=false) > input
  *         > div(content) > p, [nested ul]
  *     The item body is wrapped in a <div>, so the row is a flex layout and a
  *     nested task list inside that <div> still stacks below the text.
@@ -285,12 +285,20 @@
   padding: 0;
 }
 
-/* Checkbox column. The top margin nudges the box onto the first text line
-   (line-height 1.625). */
+/* Checkbox column. Matches the first text line's height (`1lh`) and centers
+   the box inside it so alignment holds across Latin (1.625), CJK (1.75),
+   content scaling, and theme overrides without adding extra height to `<li>`. */
 .rich-text-editor ul[data-type="taskList"] > li > label {
+  display: flex;
+  align-items: center;
   flex: 0 0 auto;
-  margin: 0.28rem 0 0;
+  height: 1lh;
+  margin: 0;
   user-select: none;
+}
+
+.rich-text-editor ul[data-type="taskList"] > li > label > input[type="checkbox"] {
+  margin: 0;
 }
 
 /* Content column fills the remaining width and may wrap/scroll. */
@@ -321,10 +329,13 @@
 }
 
 /* Inline checkbox on the first text line; a nested <ul> stays block and drops
-   below the item instead of sharing the row. */
-.rich-text-editor li.task-list-item > input[type="checkbox"] {
-  margin: 0 0.5rem 0 0;
-  vertical-align: -0.1em;
+   below the item instead of sharing the row. Cover both tight (`li > input`)
+   and loose (`li > p:first-child > input`) remark-gfm task items. */
+.rich-text-editor li.task-list-item > input[type="checkbox"],
+.rich-text-editor li.task-list-item > p:first-child > input[type="checkbox"] {
+  margin: 0;
+  margin-inline-end: 0.5rem;
+  vertical-align: -0.15em;
 }
 
 /* Indent nested readonly task lists under their parent item. */
@@ -336,12 +347,55 @@
 /* Completed readonly item: muted text, matched via :has(input:checked). The
    reset keeps a completed parent from bleeding its muted color into the
    (independently evaluated) nested items below it. */
-.rich-text-editor li.task-list-item:has(> input:checked) {
+.rich-text-editor li.task-list-item:has(> input:checked),
+.rich-text-editor li.task-list-item:has(> p:first-child > input:checked) {
   color: var(--checklist-done-color, var(--muted-foreground));
 }
 
-.rich-text-editor li.task-list-item:has(> input:checked) .contains-task-list {
+.rich-text-editor li.task-list-item:has(> input:checked) .contains-task-list,
+.rich-text-editor li.task-list-item:has(> p:first-child > input:checked) .contains-task-list {
   color: var(--foreground);
+}
+
+/* Leading issue chip in a task item followed by text: collapse to key-only
+   (status icon + identifier) so the task text is not repeated inside the chip.
+   When the chip is the only content of the task item, the full title stays.
+   Scope the first selector to `span[data-task-prefix-chip]` (the editor's
+   mention node decoration) so it never leaks to `li.task-list-item`'s
+   remaining sibling chips or nested sublists in ReadonlyContent. */
+.rich-text-editor span[data-task-prefix-chip="true"] span.issue-mention > :nth-child(3),
+.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > span:first-of-type span.issue-mention > :nth-child(3),
+.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > p:first-child > span:first-of-type span.issue-mention > :nth-child(3) {
+  display: none;
+}
+
+.rich-text-editor span[data-task-prefix-chip="true"] span.issue-mention,
+.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > span:first-of-type span.issue-mention,
+.rich-text-editor li.task-list-item[data-task-prefix-chip="true"] > p:first-child > span:first-of-type span.issue-mention {
+  margin-inline-start: 0;
+  padding-inline: 0.4375rem;
+}
+
+/* Freshly created issue chip tint (2.5s fade managed by flashFreshIssueChip). */
+.rich-text-editor [data-issue-id] span.issue-mention {
+  transition: background-color 400ms ease, border-color 400ms ease;
+}
+
+.rich-text-editor [data-fresh-issue="true"] span.issue-mention {
+  border-color: color-mix(in oklch, var(--brand) 48%, transparent);
+  background-color: color-mix(in oklch, var(--brand) 10%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rich-text-editor [data-issue-id] span.issue-mention {
+    transition: none;
+  }
+}
+
+/* Right-edge task-item "+ Create issue" overlay fade mask (zero line re-wrap). */
+.task-issue-overlay-fade {
+  padding-inline-start: 1.5rem;
+  background: linear-gradient(90deg, transparent 0%, var(--page-canvas) 1.25rem);
 }
 
 /* Tables */

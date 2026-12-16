@@ -1,7 +1,6 @@
 "use client";
 
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { useT } from "../i18n";
 
 /**
  * Inner canvas skeleton (SpacePanel + 48px PageHeader + list body).
@@ -94,27 +93,11 @@ export function AppShellSkeleton({
         </div>
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:mb-2 md:rounded-page md:shadow-[var(--page-shadow,var(--surface-shadow))] md:ring-1 md:ring-page-border">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:mb-2 md:rounded-page md:shadow-page md:ring-1 md:ring-page-border">
           <AppShellCanvasSkeleton />
         </div>
       </div>
       {label ? <span className="sr-only">{label}</span> : null}
     </div>
   );
-}
-
-/**
- * Full-screen workspace loader. Renders IN PLACE OF the dashboard during:
- *  - initial dashboard mount (workspace resolving from URL slug + list cache)
- *  - workspace switch (refetching core workspace data with the new header)
- *
- * Keeps the App Shell silhouette so switching workspaces does not collapse
- * into an empty screen with a centered spinner.
- */
-export function WorkspaceLoader({ name }: { name?: string | null }) {
-  const { t } = useT("layout");
-  const label = name
-    ? `${t(($) => $.workspace_loader.loading_named_prefix)} ${name}`
-    : t(($) => $.workspace_loader.loading_workspace);
-  return <AppShellSkeleton label={label} />;
 }

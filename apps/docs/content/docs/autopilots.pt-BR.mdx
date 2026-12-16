@@ -39,7 +39,7 @@ O clipe abaixo abre uma automação do modo Criar tarefa (**Weekly dead-code aud
 | **Criar tarefa** | Cada gatilho primeiro cria uma tarefa e depois a atribui ao responsável; discussão, status e registros de execução ficam todos na tarefa. | Trabalho que a equipe precisa revisar, confirmar ou acompanhar. |
 | **Somente executar** | Cria uma execução diretamente, sem tarefa; os resultados ficam visíveis apenas no histórico de execuções da automação. | Execuções em segundo plano que não precisam de registro colaborativo. |
 
-O modo **Criar tarefa** usa a mesma fila de execuções das tarefas normais: quando o runtime está offline, a tarefa ainda é criada e a execução começa assim que o runtime volta a ficar online.
+O modo **Criar tarefa** usa a mesma fila de execuções das tarefas normais: quando o runtime está offline, a tarefa ainda é criada e a execução começa assim que o runtime volta a ficar online. Na página da tarefa, a descrição gerada pela automação fica recolhida por padrão em uma barra compacta com o nome da automação, origem do acionamento, horário e tamanho aproximado (com link para a automação e botão **Expandir** / **Recolher**), mantendo o relatório do agente visível logo no topo; ao expandir, o payload do webhook também aparece em um bloco recolhível, e a busca na página (`⌘F` / `Ctrl+F`) revela automaticamente ocorrências dentro da descrição recolhida.
 
 O modo **Somente executar** exige que o runtime esteja disponível no momento do disparo; caso contrário, a execução aparece como ignorada e nenhuma tarefa pendente é deixada para trás.
 
@@ -62,6 +62,10 @@ Por exemplo:
 | `0 3 * * *` | `UTC` | Todos os dias às 3h00 |
 
 O cron não possui campo de segundos, e os fusos horários usam nomes IANA como `Asia/Shanghai`. Antes de salvar, confira o resultado nos horários de "próximas execuções" exibidos na página.
+
+<Callout type="info">
+**Multica Cloud**: execuções iniciadas por programação ou webhook consomem a cota mensal do espaço de trabalho. A contagem recomeça no início de cada mês em UTC. Execuções iniciadas por um membro com **Executar agora** ficam fora da cota. Acima do limite, as execuções programadas são ignoradas até que haja execuções disponíveis novamente; a automação não é pausada. Veja [Planos e faturamento](/billing#autopilot-runs).
+</Callout>
 
 ![O editor de automações: Runbook, configurações de programação e uma prévia das próximas execuções](/images/docs/autopilot-schedule.webp)
 
@@ -150,7 +154,7 @@ Ao depurar um remetente, confira as respostas do Multica nesta tabela:
 | 429 | Mensagem de erro | Muitas requisições; tente novamente mais tarde conforme o cabeçalho de resposta `Retry-After`. |
 | 500 | Mensagem de erro | Erro interno do Multica; o remetente pode tentar novamente mais tarde. |
 
-Entregas ignoradas por regra de negócio — pausa, arquivamento e filtragem de eventos — retornam 200 em vez de 4xx, para que os remetentes não fiquem tentando indefinidamente.
+Entregas ignoradas por regra de negócio — pausa, arquivamento e filtragem de eventos — retornam 200 em vez de 4xx, para que os remetentes não fiquem tentando indefinidamente. No Multica Cloud, uma entrega recebida depois que o espaço de trabalho usou todas as suas execuções de automação mensais também retorna 200 `ignored`, com `reason_code` `quota_exceeded`, e não cria execução.
 
 Ordem de inferência de evento e ação:
 

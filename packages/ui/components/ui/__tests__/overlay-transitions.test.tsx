@@ -38,9 +38,9 @@ function expectAnimationOnlyDuration(classes: string[], expected: string[]) {
 function expectInterruptiblePopupTransition(classes: string[]) {
   expect(classes).toContain("transition-[opacity,scale,translate]");
   expect(classes).toContain("duration-150");
-  expect(classes).toContain("ease-[cubic-bezier(0.23,1,0.32,1)]");
+  expect(classes).toContain("ease-ui-out");
   expect(classes).toContain("data-ending-style:duration-100");
-  expect(classes).toContain("data-ending-style:ease-[cubic-bezier(0.4,0,1,1)]");
+  expect(classes).toContain("data-ending-style:ease-ui-in");
   expect(classes).toContain("motion-reduce:transition-none");
   expect(classes).toContain("data-starting-style:opacity-0");
   expect(classes).toContain("data-starting-style:scale-95");
@@ -60,6 +60,8 @@ describe("Dialog motion tokens", () => {
     expect(exitMs).toBeLessThan(enterMs);
     expect(css).toContain("--dialog-enter-easing: cubic-bezier(0.23, 1, 0.32, 1);");
     expect(css).toContain("--dialog-exit-easing: cubic-bezier(0.4, 0, 1, 1);");
+    expect(css).toContain("--ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);");
+    expect(css).toContain("--ease-ui-in: cubic-bezier(0.4, 0, 1, 1);");
   });
 });
 

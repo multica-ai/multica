@@ -25,6 +25,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -81,6 +82,12 @@ func (h *Handler) requireDaemonWorkspaceAccess(w http.ResponseWriter, r *http.Re
 			}
 		}
 		return true
+	}
+
+	// Workspace-bound PAT: refuse any daemon route targeting a different workspace.
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		writeError(w, http.StatusForbidden, "token is bound to a different workspace")
+		return false
 	}
 
 	// PAT/JWT fallback: check membership cache before hitting DB.
@@ -294,6 +301,84 @@ func (h *Handler) requireDaemonTaskAccessWithScope(w http.ResponseWriter, r *htt
 	return task, scope, true
 }
 
+// taskMessageReportTarget is what ReportTaskMessages needs to know about a
+// task before it writes a batch.
+type taskMessageReportTarget struct {
+	task     db.GetTaskMessageReportTargetRow
+	scope    service.TaskScope
+	audience toolDetailsAudience
+}
+
+// requireDaemonTaskMessageTarget is requireDaemonTaskAccessWithScope for the
+// message-report route, plus the agent's tool details audience, read in one
+// query instead of four (MUL-11279). The authorization rules and the response
+// for each case are unchanged; only where the facts come from differs.
+//
+// An issue or chat task takes its workspace from the joined row. Any other
+// task (autopilot, quick-create and doc runs, or a task whose issue or chat
+// session is gone) resolves it through ResolveTaskScopeChecked as before,
+// which needs the whole task row.
+func (h *Handler) requireDaemonTaskMessageTarget(w http.ResponseWriter, r *http.Request, taskID string) (taskMessageReportTarget, bool) {
+	taskUUID, ok := parseUUIDOrBadRequest(w, taskID, "task_id")
+	if !ok {
+		return taskMessageReportTarget{}, false
+	}
+	// The daemon interrupts the run on `404 task not found`, so only a lookup
+	// that completed and found no task row may produce it (MUL-7259).
+	notFoundOr500 := func(err error, msg string) {
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "task not found")
+			return
+		}
+		slog.Warn(msg, "task_id", taskID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load task")
+	}
+	row, err := h.Queries.GetTaskMessageReportTarget(r.Context(), taskUUID)
+	if err != nil {
+		notFoundOr500(err, "get task message report target failed")
+		return taskMessageReportTarget{}, false
+	}
+
+	var scope service.TaskScope
+	switch {
+	case row.IssueID.Valid && row.IssueWorkspaceID.Valid:
+		scope.WorkspaceID = uuidToString(row.IssueWorkspaceID)
+	case row.ChatSessionID.Valid && row.ChatSessionWorkspaceID.Valid:
+		scope.WorkspaceID = uuidToString(row.ChatSessionWorkspaceID)
+		scope.ChatSessionOwnerID = uuidToString(row.ChatSessionCreatorID)
+	default:
+		task, err := h.Queries.GetAgentTask(r.Context(), taskUUID)
+		if err != nil {
+			notFoundOr500(err, "get agent task failed")
+			return taskMessageReportTarget{}, false
+		}
+		if scope, err = h.TaskService.ResolveTaskScopeChecked(r.Context(), task); err != nil {
+			slog.Warn("resolve task workspace failed", "task_id", taskID, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to load task")
+			return taskMessageReportTarget{}, false
+		}
+	}
+	wsID := scope.WorkspaceID
+	if wsID == "" {
+		writeError(w, http.StatusNotFound, "task not found")
+		return taskMessageReportTarget{}, false
+	}
+	if !h.requireDaemonWorkspaceAccess(w, r, wsID) {
+		return taskMessageReportTarget{}, false
+	}
+	// A task with no runtime, or whose runtime row is gone, joins no runtime
+	// workspace and fails this check: no provable executor, so not found.
+	if uuidToString(row.RuntimeWorkspaceID) != wsID || !daemonRuntimeBindingAllowed(r, row.RuntimeDaemonID, row.RuntimeOwnerID) {
+		writeError(w, http.StatusNotFound, "task not found")
+		return taskMessageReportTarget{}, false
+	}
+	return taskMessageReportTarget{
+		task:     row,
+		scope:    scope,
+		audience: newToolDetailsAudience(row.ToolDetailsVisibility, row.ToolDetailReaders),
+	}, true
+}
+
 // verifyDaemonWorkspaceAccess checks workspace access without writing an HTTP error.
 // Used in loops where individual items may be skipped silently.
 func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID string) bool {
@@ -311,6 +396,11 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 			return err == nil && allowed
 		}
 		return true
+	}
+	// Same workspace-bound PAT rule as requireDaemonWorkspaceAccess: batch
+	// claim and deregister skip another workspace's runtimes.
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		return false
 	}
 	userID := requestUserID(r)
 	if userID == "" {
@@ -340,8 +430,9 @@ type DaemonRegisterRequest struct {
 	// and tasks keep working without manual intervention.
 	LegacyDaemonIDs []string `json:"legacy_daemon_ids"`
 	DeviceName      string   `json:"device_name"`
-	CLIVersion      string   `json:"cli_version"` // multica CLI version
-	LaunchedBy      string   `json:"launched_by"` // "desktop" when spawned by the Electron app
+	CLIVersion      string                            `json:"cli_version"` // multica CLI version
+	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
+	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
 	Runtimes        []struct {
 		Name        string `json:"name"`
 		RuntimeMode string `json:"runtime_mode,omitempty"`
@@ -387,7 +478,11 @@ func normalizeWorkspaceRepos(repos []RepoData) []RepoData {
 			continue
 		}
 		seen[url] = struct{}{}
-		normalized = append(normalized, RepoData{URL: url, Description: repo.Description})
+		normalized = append(normalized, RepoData{
+			URL:         url,
+			Description: repo.Description,
+			SparsePaths: repo.SparsePaths,
+		})
 	}
 	return normalized
 }
@@ -814,12 +909,16 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		// live request — the resource-save gate and the UI — decide from the
 		// same signal the claim path uses, instead of re-deriving it from a
 		// version string (MUL-5707).
-		metadata, _ := json.Marshal(map[string]any{
+		metaMap := map[string]any{
 			"version":      runtime.Version,
 			"cli_version":  req.CLIVersion,
 			"launched_by":  req.LaunchedBy,
 			"capabilities": requestClientCapabilities(r),
-		})
+		}
+		if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
+			metaMap["cli_tools"] = cleanTools
+		}
+		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
 		var inserted bool
@@ -1062,7 +1161,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				// worktree gates read the newest row. Omitting them made a failed
 				// profile look, for that window, like a daemon that advertises
 				// nothing (and now like a capability-blind server).
-				metadata, _ := json.Marshal(map[string]any{
+				metaMap := map[string]any{
 					"version":                            "",
 					"cli_version":                        req.CLIVersion,
 					"launched_by":                        req.LaunchedBy,
@@ -1070,7 +1169,11 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 					"runtime_profile_registration_error": true,
 					"runtime_profile_failure_reason":     reason,
 					"command_name":                       resolvedCommandName,
-				})
+				}
+				if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
+					metaMap["cli_tools"] = cleanTools
+				}
+				metadata, _ := json.Marshal(metaMap)
 				return db.UpsertAgentRuntimeWithProfileParams{
 					WorkspaceID:     wsUUID,
 					DaemonID:        strToText(req.DaemonID),
@@ -1471,12 +1574,37 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-type DaemonHeartbeatRequest = protocol.DaemonHeartbeatRequestPayload
+// DaemonHeartbeatRequest is the body of POST /api/daemon/heartbeat: the
+// single-runtime form (runtime_id) every daemon understands, or the batch
+// form (runtime_ids) newer daemons send while their WebSocket heartbeat is
+// not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
+// only counted, and daemons that predate it omit it.
+type DaemonHeartbeatRequest struct {
+	protocol.DaemonHeartbeatRequestPayload
+	RuntimeIDs []string `json:"runtime_ids"`
+	Reason     string   `json:"reason"`
+}
+
+// maxDaemonHeartbeatBodyBytes bounds the heartbeat body. A full batch of
+// protocol.DaemonHeartbeatMaxBatchRuntimes ids is about 8KB.
+const maxDaemonHeartbeatBodyBytes = 64 << 10
+
+// daemonHTTPHeartbeatInterval is the next_heartbeat_ms an HTTP heartbeat
+// batch answers with (MUL-11328). It equals the daemon's own 15s default on
+// purpose: the liveness timings are derived from a ~15s beat —
+// runtimeLivenessTTL (90s, ~6 missed beats), service.RuntimeHeartbeatStaleSeconds
+// (a 45s buffer over flush + one beat + batch tick), and modelListPendingTimeout
+// (30s, a pending request claimed within one beat). Raise it only together
+// with those.
+const daemonHTTPHeartbeatInterval = 15 * time.Second
 
 // heartbeatHasPendingTimeout bounds the cheap HasPending probe on the
 // heartbeat hot path. Probes are read-only (ZCARD in Redis) so a timeout is
 // ack-safe: the worst case is "we didn't find out if anything was queued this
-// tick" and the next heartbeat (default 15s later) will try again.
+// tick" and the next heartbeat (default 15s later) will try again. It applies
+// when each store is probed on its own; when the stores share one Redis client
+// the probes ride the liveness write's round trip instead (see
+// runHeartbeatRedisRound).
 //
 // PopPending is deliberately NOT bounded this way — its Redis implementation
 // runs a Lua claim script whose ZREM + SET-running side effects cannot be
@@ -1536,11 +1664,24 @@ const runtimeHeartbeatDBFlushInterval = 60 * time.Second
 
 func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	r.Body = http.MaxBytesReader(w, r.Body, maxDaemonHeartbeatBodyBytes)
+	var req DaemonHeartbeatRequest
+	decodeErr := json.NewDecoder(r.Body).Decode(&req)
+	decodeMs := time.Since(start).Milliseconds()
+	if decodeErr == nil && len(req.RuntimeIDs) > 0 {
+		h.daemonHeartbeatBatch(w, r, req, start)
+		return
+	}
+	h.daemonHeartbeatSingle(w, r, req, decodeErr, start, decodeMs)
+}
+
+// daemonHeartbeatSingle serves the single-runtime form of the HTTP heartbeat.
+func (h *Handler) daemonHeartbeatSingle(w http.ResponseWriter, r *http.Request, req DaemonHeartbeatRequest, decodeErr error, start time.Time, decodeMs int64) {
 	authPath := middleware.DaemonAuthPathFromContext(r.Context())
 	var (
 		outcome                                                                                            = "unauth"
 		runtimeID                                                                                          string
-		decodeMs, runtimeLookupMs, workspaceCheckMs                                                        int64
+		runtimeLookupMs, workspaceCheckMs                                                                  int64
 		authMs, updateMs, probeModelMs, popModelMs, probeSkillsMs, popSkillsMs, probeImportMs, popImportMs int64
 		probeModelTimedOut, probeSkillsTimedOut, probeImportTimedOut                                       bool
 	)
@@ -1548,10 +1689,6 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 		logHeartbeatEndpointSlow(runtimeID, outcome, authPath, start, decodeMs, runtimeLookupMs, workspaceCheckMs, authMs, updateMs, probeModelMs, popModelMs, probeSkillsMs, popSkillsMs, probeImportMs, popImportMs, probeModelTimedOut, probeSkillsTimedOut, probeImportTimedOut)
 	}()
 
-	decodeStart := time.Now()
-	var req DaemonHeartbeatRequest
-	decodeErr := json.NewDecoder(r.Body).Decode(&req)
-	decodeMs = time.Since(decodeStart).Milliseconds()
 	if decodeErr != nil {
 		outcome = "bad_body"
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1564,6 +1701,7 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runtimeID = req.RuntimeID
+	h.Metrics.RecordDaemonHTTPHeartbeat(req.Reason, 1)
 
 	// Inlined and instrumented version of requireDaemonRuntimeAccess so we
 	// can attribute the runtime-lookup and workspace-check sub-stages
@@ -1608,7 +1746,8 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	authMs = time.Since(start).Milliseconds()
 
 	updateStart := time.Now()
-	if err := h.recordHeartbeat(r.Context(), rt); err != nil {
+	redisRound := h.runHeartbeatRedisRound(r.Context(), uuidToString(rt.ID), runtimeID)
+	if err := h.recordHeartbeat(r.Context(), rt, redisRound); err != nil {
 		updateMs = time.Since(updateStart).Milliseconds()
 		outcome = "error_update"
 		writeError(w, http.StatusInternalServerError, "heartbeat failed")
@@ -1616,7 +1755,7 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	updateMs = time.Since(updateStart).Milliseconds()
 
-	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req)
+	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req.DaemonHeartbeatRequestPayload, redisRound)
 	probeModelMs = m.ProbeModelMs
 	popModelMs = m.PopModelMs
 	probeSkillsMs = m.ProbeSkillsMs
@@ -1655,6 +1794,141 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// daemonHeartbeatBatch serves the batch form of the HTTP heartbeat
+// (MUL-11328). It does what the single form does for every runtime, but with
+// one agent_runtime read and one Redis round trip for the whole batch, and it
+// answers each runtime separately: a missing or refused runtime never fails
+// the others.
+//
+// Each runtime is authorized on its own, by the same two rules as the single
+// form (MUL-8154): workspace access, then the runtime binding (a daemon token
+// must match the runtime's daemon_id and owner, a user credential must own the
+// runtime). As in the single form, a binding refusal is indistinguishable from
+// a missing row, so a member cannot probe for another member's runtime ids.
+func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, req DaemonHeartbeatRequest, start time.Time) {
+	ctx := r.Context()
+	if len(req.RuntimeIDs) > protocol.DaemonHeartbeatMaxBatchRuntimes {
+		writeError(w, http.StatusBadRequest, "too many runtime_ids")
+		return
+	}
+	// Runtime ids are server-issued, so a malformed one is a broken client;
+	// the request is rejected the way the single form rejects one.
+	parsed, ok := parseUUIDSliceOrBadRequest(w, req.RuntimeIDs, "runtime_ids")
+	if !ok {
+		return
+	}
+	// One entry per distinct runtime, answered under the spelling the daemon
+	// sent; everything server-side uses the canonical id.
+	type batchEntry struct {
+		sentID      string
+		canonicalID string
+	}
+	entries := make([]batchEntry, 0, len(parsed))
+	ids := make([]pgtype.UUID, 0, len(parsed))
+	seen := make(map[string]struct{}, len(parsed))
+	for i, id := range parsed {
+		canonicalID := uuidToString(id)
+		if _, dup := seen[canonicalID]; dup {
+			continue
+		}
+		seen[canonicalID] = struct{}{}
+		entries = append(entries, batchEntry{sentID: req.RuntimeIDs[i], canonicalID: canonicalID})
+		ids = append(ids, id)
+	}
+	h.Metrics.RecordDaemonHTTPHeartbeat(req.Reason, len(entries))
+
+	lookupStart := time.Now()
+	runtimes, err := h.getAgentRuntimes(ctx, obsmetrics.RuntimeLookupSourceHeartbeatHTTP, ids)
+	lookupMs := time.Since(lookupStart).Milliseconds()
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		// A failed read is not "every runtime is gone": answer 500 so the
+		// daemon retries next round instead of re-registering them all.
+		slog.Warn("heartbeat batch: get agent runtimes failed", "runtimes", len(ids), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load runtimes")
+		return
+	}
+
+	results := make([]protocol.DaemonHeartbeatAckPayload, len(entries))
+	authorized := make([]int, 0, len(entries))
+	authorizedIDs := make([]string, 0, len(entries))
+	// Workspace access is per workspace, and a daemon's runtimes share a few;
+	// checking each once keeps a large batch from repeating membership reads.
+	workspaceAllowed := make(map[string]bool)
+	for i, entry := range entries {
+		rt, found := runtimes[entry.canonicalID]
+		if !found {
+			results[i] = *runtimeGoneHeartbeatAck(entry.sentID)
+			continue
+		}
+		workspaceID := uuidToString(rt.WorkspaceID)
+		allowed, checked := workspaceAllowed[workspaceID]
+		if !checked {
+			allowed = h.verifyDaemonWorkspaceAccess(r, workspaceID)
+			workspaceAllowed[workspaceID] = allowed
+		}
+		if !allowed {
+			results[i] = protocol.DaemonHeartbeatAckPayload{RuntimeID: entry.sentID, Status: protocol.HeartbeatStatusDenied}
+			continue
+		}
+		if !daemonRuntimeBindingAllowed(r, rt.DaemonID, rt.OwnerID) {
+			results[i] = *runtimeGoneHeartbeatAck(entry.sentID)
+			continue
+		}
+		authorized = append(authorized, i)
+		authorizedIDs = append(authorizedIDs, entry.canonicalID)
+	}
+
+	redisStart := time.Now()
+	rounds := h.runHeartbeatRedisRounds(ctx, authorizedIDs)
+	redisMs := time.Since(redisStart).Milliseconds()
+	payload := protocol.DaemonHeartbeatRequestPayload{
+		SupportsBatchImport:  req.SupportsBatchImport,
+		SupportsQueuedUpdate: req.SupportsQueuedUpdate,
+	}
+	for j, i := range authorized {
+		entry := entries[i]
+		results[i] = protocol.DaemonHeartbeatAckPayload{RuntimeID: entry.sentID, Status: protocol.HeartbeatStatusError}
+		var round *heartbeatRedisRound
+		if rounds != nil {
+			round = rounds[j]
+		}
+		if err := h.recordHeartbeat(ctx, runtimes[entry.canonicalID], round); err != nil {
+			slog.Warn("heartbeat batch: record liveness failed", "runtime_id", entry.canonicalID, "error", err)
+			continue
+		}
+		payload.RuntimeID = entry.canonicalID
+		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
+		if err != nil || ack == nil {
+			continue
+		}
+		ack.RuntimeID = entry.sentID
+		// Capabilities describe the WebSocket connection; the single HTTP
+		// form never sent them either.
+		ack.ServerCapabilities = nil
+		results[i] = *ack
+	}
+
+	writeJSON(w, http.StatusOK, protocol.DaemonHeartbeatBatchResponse{
+		Status:          "ok",
+		Runtimes:        results,
+		NextHeartbeatMs: daemonHTTPHeartbeatInterval.Milliseconds(),
+	})
+	if totalMs := time.Since(start).Milliseconds(); totalMs >= 500 {
+		slog.Info("heartbeat_endpoint slow",
+			"outcome", "batch",
+			"auth_path", middleware.DaemonAuthPathFromContext(ctx),
+			"runtimes", len(entries),
+			"authorized", len(authorized),
+			"total_ms", totalMs,
+			"runtime_lookup_ms", lookupMs,
+			"redis_ms", redisMs,
+		)
+	}
+}
+
 // HandleDaemonWSHeartbeat is the daemonws.HeartbeatHandler entry point. The
 // WebSocket upgrade already batch-authenticated the fixed runtime set and
 // captured each runtime's liveness state in a connection lease, so the hot
@@ -1688,7 +1962,11 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 		}
 		lease.MarkMembershipVerified(now)
 	}
-	if err := h.recordHeartbeatLease(ctx, runtimeID, lease); err != nil {
+	// One pipelined Redis round trip covers the liveness write and every
+	// pending-work probe. It runs only after the membership check above so a
+	// revoked principal's runtime is never refreshed.
+	redisRound := h.runHeartbeatRedisRound(ctx, runtimeID, runtimeID)
+	if err := h.recordHeartbeatLease(ctx, runtimeID, lease, redisRound); err != nil {
 		if isNotFound(err) {
 			if h.DaemonRuntimeGone != nil {
 				h.NotifyRuntimeGone(runtimeID)
@@ -1698,7 +1976,7 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 		}
 		return nil, err
 	}
-	ack, _, err := h.processHeartbeat(ctx, runtimeID, req)
+	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
 	return ack, err
 }
 
@@ -1757,16 +2035,20 @@ func runtimeGoneHeartbeatAck(runtimeID string) *protocol.DaemonHeartbeatAckPaylo
 // The actual DB write is delegated to h.HeartbeatScheduler so production can
 // coalesce many runtimes' bumps into one bulk UPDATE per tick. See
 // heartbeat_scheduler.go for the two implementations.
-func (h *Handler) recordHeartbeat(ctx context.Context, rt db.AgentRuntime) error {
+//
+// redisRound, when non-nil, already carries this beat's liveness write (see
+// runHeartbeatRedisRound); recordHeartbeat then uses its result instead of
+// calling LivenessStore.Touch again.
+func (h *Handler) recordHeartbeat(ctx context.Context, rt db.AgentRuntime, redisRound *heartbeatRedisRound) error {
 	return h.recordHeartbeatState(ctx, rt.ID, uuidToString(rt.ID), heartbeatLivenessState{
 		Status:          rt.Status,
 		LastSeenAt:      rt.LastSeenAt.Time,
 		LastSeenAtValid: rt.LastSeenAt.Valid,
 		WorkspaceID:     rt.WorkspaceID,
-	}, nil)
+	}, nil, redisRound)
 }
 
-func (h *Handler) recordHeartbeatLease(ctx context.Context, runtimeID string, lease *daemonws.RuntimeLease) error {
+func (h *Handler) recordHeartbeatLease(ctx context.Context, runtimeID string, lease *daemonws.RuntimeLease, redisRound *heartbeatRedisRound) error {
 	runtimeUUID, err := util.ParseUUID(runtimeID)
 	if err != nil {
 		return fmt.Errorf("invalid runtime_id: %w", err)
@@ -1780,7 +2062,7 @@ func (h *Handler) recordHeartbeatLease(ctx context.Context, runtimeID string, le
 		LastSeenAt:      state.LastSeenAt,
 		LastSeenAtValid: state.LastSeenAtValid,
 		WorkspaceID:     wsUUID,
-	}, lease.MarkDBWriteScheduled)
+	}, lease.MarkDBWriteScheduled, redisRound)
 }
 
 type heartbeatLivenessState struct {
@@ -1798,6 +2080,7 @@ func (h *Handler) recordHeartbeatState(
 	runtimeID string,
 	state heartbeatLivenessState,
 	markDBWriteScheduled func(time.Time),
+	redisRound *heartbeatRedisRound,
 ) error {
 	now := time.Now()
 
@@ -1810,7 +2093,13 @@ func (h *Handler) recordHeartbeatState(
 		now.Sub(state.LastSeenAt) >= runtimeHeartbeatDBFlushInterval
 
 	if h.LivenessStore.Available() {
-		if err := h.LivenessStore.Touch(ctx, runtimeID, runtimeLivenessTTL); err != nil {
+		var err error
+		if redisRound != nil {
+			err = redisRound.TouchErr
+		} else {
+			err = h.LivenessStore.Touch(ctx, runtimeID, runtimeLivenessTTL)
+		}
+		if err != nil {
 			// Redis hiccup: degrade transparently to the DB-only path for
 			// this beat. The sweeper falls back to its DB threshold the
 			// same way when IsAliveBatch fails, so end-to-end correctness
@@ -1872,7 +2161,11 @@ type heartbeatMetrics struct {
 // heartbeats using only the runtime ID. Each transport records liveness first:
 // HTTP uses its stateless runtime row, while WebSocket uses the connection
 // lease. Auth and request decoding also remain transport-specific.
-func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req protocol.DaemonHeartbeatRequestPayload) (*protocol.DaemonHeartbeatAckPayload, heartbeatMetrics, error) {
+//
+// redisRound, when non-nil, already answered every HasPending probe in the
+// same Redis round trip as the liveness write; otherwise each store is probed
+// in turn under heartbeatHasPendingTimeout.
+func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req protocol.DaemonHeartbeatRequestPayload, redisRound *heartbeatRedisRound) (*protocol.DaemonHeartbeatAckPayload, heartbeatMetrics, error) {
 	var m heartbeatMetrics
 
 	slog.Debug("daemon heartbeat", "runtime_id", runtimeID)
@@ -1880,12 +2173,18 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	ack := &protocol.DaemonHeartbeatAckPayload{
 		RuntimeID:          runtimeID,
 		Status:             "ok",
-		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1},
+		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityTaskTerminalHintV1},
 	}
 
-	probeUpdateCtx, cancelProbeUpdate := context.WithTimeout(ctx, heartbeatHasPendingTimeout)
-	hasUpdate, probeUpdateErr := h.UpdateStore.HasPending(probeUpdateCtx, runtimeID)
-	cancelProbeUpdate()
+	var pipelinedUpdate, pipelinedModel, pipelinedSkills, pipelinedImport *heartbeatProbe
+	if redisRound != nil {
+		pipelinedUpdate = &redisRound.Update
+		pipelinedModel = &redisRound.ModelList
+		pipelinedSkills = &redisRound.LocalSkillList
+		pipelinedImport = &redisRound.LocalSkillImport
+	}
+
+	hasUpdate, probeUpdateErr := probeHeartbeatQueue(ctx, runtimeID, pipelinedUpdate, h.UpdateStore.HasPending)
 	switch {
 	case probeUpdateErr == nil && hasUpdate:
 		pending, popUpdateErr := h.UpdateStore.PopPending(ctx, runtimeID, req.SupportsQueuedUpdate)
@@ -1911,9 +2210,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	// empty-queue ticks, but the claim itself runs unbounded because its
 	// Lua side effects cannot be safely aborted mid-script.
 	probeModelStart := time.Now()
-	probeModelCtx, cancelProbeModel := context.WithTimeout(ctx, heartbeatHasPendingTimeout)
-	hasModel, probeModelErr := h.ModelListStore.HasPending(probeModelCtx, runtimeID)
-	cancelProbeModel()
+	hasModel, probeModelErr := probeHeartbeatQueue(ctx, runtimeID, pipelinedModel, h.ModelListStore.HasPending)
 	m.ProbeModelMs = time.Since(probeModelStart).Milliseconds()
 	switch {
 	case probeModelErr == nil && hasModel:
@@ -1939,9 +2236,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	// claim runs unbounded (it inherits only ctx) because its Lua side
 	// effects cannot be safely aborted mid-script.
 	probeSkillsStart := time.Now()
-	probeSkillsCtx, cancelProbeSkills := context.WithTimeout(ctx, heartbeatHasPendingTimeout)
-	hasSkills, probeErr := h.LocalSkillListStore.HasPending(probeSkillsCtx, runtimeID)
-	cancelProbeSkills()
+	hasSkills, probeErr := probeHeartbeatQueue(ctx, runtimeID, pipelinedSkills, h.LocalSkillListStore.HasPending)
 	m.ProbeSkillsMs = time.Since(probeSkillsStart).Milliseconds()
 	switch {
 	case probeErr == nil && hasSkills:
@@ -1963,9 +2258,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	}
 
 	probeImportStart := time.Now()
-	probeImportCtx, cancelProbeImport := context.WithTimeout(ctx, heartbeatHasPendingTimeout)
-	hasImport, probeErr := h.LocalSkillImportStore.HasPending(probeImportCtx, runtimeID)
-	cancelProbeImport()
+	hasImport, probeErr := probeHeartbeatQueue(ctx, runtimeID, pipelinedImport, h.LocalSkillImportStore.HasPending)
 	m.ProbeImportMs = time.Since(probeImportStart).Milliseconds()
 	switch {
 	case probeErr == nil && hasImport:
@@ -2496,10 +2789,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	// PollInterval. Omitted claims also retain that short poll in case recovery
 	// failed or the task_available wakeup raced with this response.
 	if len(out) == len(claimed) && len(out) < maxTasks && requestHasClientCapability(r, protocol.DaemonCapabilityClaimPollHintsV1) {
-		nextDeferred, nextErr := h.Queries.NextDeferredTaskFireAtForRuntimes(r.Context(), db.NextDeferredTaskFireAtForRuntimesParams{
-			RuntimeIds:       authorized,
-			RuntimeStaleSecs: service.RuntimeClaimFreshnessSeconds,
-		})
+		nextDeferred, nextErr := h.Queries.NextDeferredTaskFireAtForRuntimes(r.Context(), authorized)
 		if nextErr != nil {
 			slog.Warn("batch claim: next deferred task lookup failed; retaining short client poll",
 				"error", nextErr)
@@ -2686,6 +2976,7 @@ func (h *Handler) finalizeClaimDelivery(
 			// can never leak stale user context to the daemon.
 			response.RequestingUserName = ""
 			response.RequestingUserProfileDescription = ""
+			response.RuntimeOwnerID = ""
 		}
 		agent, aerr := qtx.GetAgentForUpdate(ctx, task.AgentID)
 		if aerr != nil {
@@ -2712,6 +3003,9 @@ func (h *Handler) finalizeClaimDelivery(
 		}
 		if err := requireTaskStartersAreMembers(ctx, qtx, task, agent.WorkspaceID); err != nil {
 			return err
+		}
+		if response != nil {
+			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 		}
 		if owner, oerr := qtx.GetUser(ctx, locked.OwnerID); oerr != nil {
 			slog.Debug("failed to load locked runtime owner for brief injection",
@@ -3356,6 +3650,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// sealed overlay that cannot be opened is a key problem and is handled
 	// like the agent's own settings.
 	var overlay json.RawMessage
+	var mcpConfigWithoutApps json.RawMessage
+	appsOverlayMerged := false
 	if composioMCPEnabled && len(task.RuntimeMcpOverlay) > 0 {
 		opened, err := h.taskRuntimeMcpOverlay(*task, agent.WorkspaceID)
 		if err != nil && agentsecret.IsSealedJSON(task.RuntimeMcpOverlay) {
@@ -3374,10 +3670,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			} else {
 				overlay = authorized
 			}
+			for _, app := range resp.ConnectedApps {
+				if app.Provider == connectedapps.CLIProvider && app.AccountStatus == "connected" {
+					if tok, err := h.ConnectedApps.MintTaskToken(task.ID); err == nil {
+						resp.AppsGatewayToken = tok
+					}
+					break
+				}
+			}
 		}
 		if merged, err := mergeMCPOverlay(mcpConfig, overlay); err != nil {
 			slog.Warn("daemon claim: merge runtime_mcp_overlay failed; falling back to agent mcp_config", "task_id", uuidToString(task.ID), "error", err)
 		} else {
+			mcpConfigWithoutApps, appsOverlayMerged = mcpConfig, true
 			mcpConfig = merged
 		}
 	}
@@ -3396,6 +3701,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		CustomEnv:             customEnv,
 		CustomArgs:            customArgs,
 		McpConfig:             mcpConfig,
+		AppsOverlayMerged:     appsOverlayMerged,
+		McpConfigWithoutApps:  mcpConfigWithoutApps,
 		Model:                 agent.Model.String,
 		ThinkingLevel:         agent.ThinkingLevel.String,
 		ServiceTier:           agent.ServiceTier.String,
@@ -3709,6 +4016,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				// must never acknowledge a body that was not embedded.
 				resp.TriggerCommentContent = comment.Content
 				resp.TriggerThreadID = comment.ThreadID
+				resp.TriggerReplyOverride = comment.ReplyParentOverride
+				resp.TriggerReplyParentID = comment.ReplyParentID
 				resp.TriggerAuthorType = comment.AuthorType
 				resp.TriggerAuthorName = comment.AuthorName
 				continue
@@ -3743,6 +4052,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				if comment.ParentID.Valid {
 					if root, err := h.Queries.GetCommentThreadRootID(r.Context(), comment.ID); err == nil {
 						resp.TriggerThreadID = uuidToString(root)
+					}
+				}
+				if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(r.Context(), comment); ok {
+					resp.TriggerCommentContent = promptContent
+					resp.TriggerReplyOverride = replyOverride
+					resp.TriggerReplyParentID = replyParentID
+					if replyOverride && replyParentID == "" {
+						resp.TriggerThreadID = ""
 					}
 				}
 				resp.TriggerAuthorType = comment.AuthorType
@@ -4529,6 +4846,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if ws.Context.Valid {
 			resp.WorkspaceContext = ws.Context.String
 		}
+		resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
+		if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
+			resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
+		}
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
 			"task_id", uuidToString(task.ID),
@@ -4650,12 +4971,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// installed daemons as well as current ones. Direct trigger authors remain
 	// available separately through trigger_author_*.
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
+	if resp.Attribution != nil && resp.Attribution.Initiator != nil {
+		resp.AccountableUserID = resp.Attribution.Initiator.ID
+	}
 	if resp.Attribution != nil && resp.Attribution.Originator != nil {
 		originator := resp.Attribution.Originator
 		resp.InitiatorType = "member"
 		resp.InitiatorID = originator.ID
 		resp.InitiatorName = originator.Name
 		resp.InitiatorEmail = originator.Email
+		resp.InitiatorGitHubLogin = originator.GitHubLogin
+		resp.InitiatorGitName = originator.GitName
+		resp.InitiatorGitEmail = originator.GitEmail
 	}
 
 	return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, nil
@@ -5720,6 +6047,14 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 			}
 			data.ThreadID = uuidToString(root)
 		}
+		if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(ctx, comment); ok {
+			data.Content = promptContent
+			data.ReplyParentOverride = replyOverride
+			data.ReplyParentID = replyParentID
+			if replyOverride && replyParentID == "" {
+				data.ThreadID = ""
+			}
+		}
 		if comment.AuthorID.Valid {
 			switch comment.AuthorType {
 			case "agent":
@@ -5749,6 +6084,30 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+// resolveDelegatedFailureClaimComment dynamically builds the coordinator LLM
+// recovery prompt and reply routing target for a delegated-failure outbox row
+// at claim time (MUL-10854), keeping internal UUIDs, control directives, and
+// raw stderr out of comment.content while keeping legacy daemons compatible.
+func (h *Handler) resolveDelegatedFailureClaimComment(ctx context.Context, comment db.Comment) (promptContent string, replyOverride bool, replyParentID string, ok bool) {
+	if !service.IsDelegatedFailureRecoveryComment(comment) {
+		return "", false, "", false
+	}
+	replyOverride = true
+	replyParentID = uuidToString(comment.ParentID)
+	promptContent = comment.Content
+	failed, err := h.Queries.GetAgentTask(ctx, comment.SourceTaskID)
+	if err == nil {
+		var source db.AgentTaskQueue
+		if failed.DelegatedFromTaskID.Valid {
+			if src, srcErr := h.Queries.GetAgentTask(ctx, failed.DelegatedFromTaskID); srcErr == nil {
+				source = src
+			}
+		}
+		promptContent = service.DelegatedFailureRecoveryPromptContent(failed, source)
+	}
+	return promptContent, replyOverride, replyParentID, true
 }
 
 func commentDataIDs(comments []CoalescedCommentData) []pgtype.UUID {
@@ -5907,6 +6266,7 @@ type TaskUsagePayload struct {
 	// (Qoder Cloud Agents). A pointer because 0 credits is a real answer that
 	// must stay distinct from "this provider does not report credits".
 	CreditsMicros *int64 `json:"credits_micros,omitempty"`
+	QuotaRefused  bool   `json:"quota_refused,omitempty"`
 }
 
 // reportedCredits converts a reported credit charge into the nullable column.
@@ -5975,6 +6335,23 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 			}
 			provider = runtimeProvider
 		}
+		// Only terminal, empty reports can attest to a refusal. Actual
+		// counters always take the normal path, even with a stray flag.
+		if u.QuotaRefused && u.InputTokens == 0 && u.OutputTokens == 0 &&
+			u.CacheReadTokens == 0 && u.CacheWriteTokens == 0 && u.CostUSDTicks == 0 && u.CreditsMicros == nil {
+			if req.Snapshot {
+				continue
+			}
+			inserted, err := h.Queries.InsertTaskQuotaRefusalUsage(r.Context(), db.InsertTaskQuotaRefusalUsageParams{
+				TaskID: task.ID, Provider: provider, Model: u.Model,
+			})
+			if err != nil {
+				slog.Warn("record zero usage for quota refusal failed", "task_id", taskID, "model", u.Model, "error", err)
+			} else if inserted > 0 {
+				updated = true
+			}
+			continue
+		}
 		if err := h.Queries.UpsertTaskUsage(r.Context(), db.UpsertTaskUsageParams{
 			TaskID:           task.ID,
 			Provider:         provider,
@@ -6022,11 +6399,17 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
 		h.Bus.Publish(events.Event{
-			Type:        protocol.EventTaskUsage,
-			WorkspaceID: workspaceID,
-			ActorType:   "system",
-			TaskID:      uuidToString(task.ID),
-			Payload:     protocol.TaskUsageUpdatedPayload{TaskID: uuidToString(task.ID)},
+			Type:          protocol.EventTaskUsage,
+			WorkspaceID:   workspaceID,
+			ActorType:     "system",
+			TaskID:        uuidToString(task.ID),
+			ChatSessionID: uuidToString(task.ChatSessionID),
+			Payload: protocol.TaskUsageUpdatedPayload{
+				TaskID:        uuidToString(task.ID),
+				IssueID:       uuidToString(task.IssueID),
+				ChatSessionID: uuidToString(task.ChatSessionID),
+				DocID:         uuidToString(task.DocID),
+			},
 		})
 	}
 
@@ -6169,6 +6552,27 @@ type TaskMessageRequest struct {
 
 type TaskMessageBatchRequest struct {
 	Messages []TaskMessageRequest `json:"messages"`
+	// FlushIntervalMs is the report interval the daemon used for this batch.
+	// Older daemons omit it.
+	FlushIntervalMs int64 `json:"flush_interval_ms,omitempty"`
+}
+
+// TaskMessageBatchResponse acknowledges a stored batch. FlushIntervalMs, when
+// set, is how often the daemon should report this run from now on; older
+// daemons ignore it and keep their own interval.
+type TaskMessageBatchResponse struct {
+	Status          string `json:"status"`
+	FlushIntervalMs int64  `json:"flush_interval_ms,omitempty"`
+}
+
+// writeTaskMessagesAccepted acknowledges a batch and tells the daemon how often
+// to report this run next.
+func (h *Handler) writeTaskMessagesAccepted(w http.ResponseWriter, r *http.Request, task db.GetTaskMessageReportTargetRow) {
+	resp := TaskMessageBatchResponse{Status: "ok"}
+	if interval, ok := h.taskMessageFlushInterval(r.Context(), task); ok {
+		resp.FlushIntervalMs = interval.Milliseconds()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // ReportTaskMessages receives a batch of agent execution messages from the daemon.
@@ -6185,19 +6589,19 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify the caller owns this task's workspace. The access check already
-	// resolves the workspace id (it needs it to authorize the daemon), so take
-	// it from there instead of re-running GetIssue / GetChatSession: this
-	// endpoint fires every 500ms for every running task, and that second
-	// lookup was a whole extra query per batch on the hottest write path in
-	// the system (MUL-6523).
-	task, scope, ok := h.requireDaemonTaskAccessWithScope(w, r, taskID)
+	// Verify the caller owns this task's workspace. One query reads the task,
+	// its workspace, its runtime binding and its agent's tool details
+	// audience: this endpoint fires several times a second for every running
+	// task, the hottest write path in the system, and those were four reads
+	// per batch (MUL-6523, MUL-11279).
+	target, ok := h.requireDaemonTaskMessageTarget(w, r, taskID)
 	if !ok {
 		return
 	}
+	task, scope := target.task, target.scope
 	// An admin cleared this run's log. A late flush (a cancelled run's tail, a
-	// retried batch) must not put it back; the daemon does not retry here, so
-	// acknowledge and drop.
+	// retried batch) must not put it back. Acknowledge, so the daemon does not
+	// retry, and drop.
 	if task.TranscriptPurgedAt.Valid {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
@@ -6245,7 +6649,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		var id uuid.UUID
 		if msg.IdempotencyKey != "" {
-			id = uuid.NewSHA1(uuid.UUID(task.ID.Bytes), []byte(msg.IdempotencyKey))
+			id = taskMessageID(task.ID, msg.IdempotencyKey)
 		} else {
 			var err error
 			id, err = uuid.NewV7()
@@ -6264,9 +6668,8 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		// redact.Text only masks secret-shaped substrings; it has no opinion on
 		// bytes PostgreSQL refuses to store. Tool output is the likeliest
 		// carrier of a stray NUL in the whole system — an agent that cats a
-		// binary, or a Windows tool emitting UTF-16 — and this endpoint has no
-		// retry on the daemon side, so an unsanitized batch is silently lost
-		// (GH #7098). Input is a JSONB column, so it needs the deep walk: the
+		// binary, or a Windows tool emitting UTF-16 — and retrying cannot fix
+		// a bad byte, so an unsanitized batch is lost (GH #7098). Input is a JSONB column, so it needs the deep walk: the
 		// offending byte can sit at any depth of a tool's arguments. Batching
 		// raises the stakes: one bad byte now fails the whole statement rather
 		// than a single row, which is inherent to one-statement writes.
@@ -6314,6 +6717,8 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to persist task message")
 		return
 	}
+	_, clientVersion, _ := middleware.ClientMetadataFromContext(r.Context())
+	h.Metrics.RecordTaskMessageBatch(clientVersion, req.FlushIntervalMs, n)
 
 	if workspaceID != "" {
 		// CreateTaskMessages orders its result by seq, which is the daemon's
@@ -6325,11 +6730,24 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		if task.ChatSessionID.Valid {
 			chatSessionID = uuidToString(task.ChatSessionID)
 		}
-		// One indexed read per batch. A failed read restricts the batch to
-		// nobody rather than guessing the agent allows everyone.
-		audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
-		if err != nil && !isNotFound(err) {
-			slog.Warn("load tool details audience failed", "task_id", taskID, "error", err)
+		memberPrivateUserID := ""
+		if scope.DocPrivate {
+			if scope.DocOwnerID == "" {
+				slog.Warn("dropping private doc task messages without resolved owner", "task_id", taskID)
+				h.writeTaskMessagesAccepted(w, r, task)
+				return
+			}
+			memberPrivateUserID = scope.DocOwnerID
+		}
+		audience := target.audience
+		// The issue's project as this request read it, so the realtime layer
+		// narrows a private project's transcript from the same read on every
+		// replica (MUL-11337). Unknown when the issue row was not joined (the
+		// fallback scope path); the realtime layer then reads it itself.
+		issueProjectKnown := task.IssueID.Valid && task.IssueWorkspaceID.Valid
+		issueProjectID := ""
+		if issueProjectKnown {
+			issueProjectID = uuidToString(task.IssueProjectID)
 		}
 		for _, m := range created {
 			// The ordered CTE makes sqlc name the row type after the query
@@ -6337,20 +6755,23 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			// in order, so the conversion is checked by the compiler and breaks
 			// loudly if the query ever stops returning the whole row.
 			h.Bus.Publish(events.Event{
-				Type:               protocol.EventTaskMessage,
-				WorkspaceID:        workspaceID,
-				ActorType:          "system",
-				TaskID:             taskID,
-				ChatSessionID:      chatSessionID,
+				Type:                  protocol.EventTaskMessage,
+				WorkspaceID:           workspaceID,
+				ActorType:             "system",
+				TaskID:                taskID,
+				ChatSessionID:         chatSessionID,
 				ChatSessionOwnerID:    scope.ChatSessionOwnerID,
+				MemberPrivateUserID:   memberPrivateUserID,
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,
 				ToolDetailReaders:     audience.readers,
+				IssueProjectKnown:     issueProjectKnown,
+				IssueProjectID:        issueProjectID,
 			})
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	h.writeTaskMessagesAccepted(w, r, task)
 }
 
 // AckTaskCancelled receives the daemon's acknowledgement that it observed a
@@ -6657,7 +7078,11 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	taskID := chi.URLParam(r, "taskId")
-	existing, err := h.Queries.GetAgentTask(r.Context(), parseUUID(taskID))
+	taskUUID, ok := parseUUIDOrBadRequest(w, taskID, "task_id")
+	if !ok {
+		return
+	}
+	existing, err := h.Queries.GetAgentTask(r.Context(), taskUUID)
 	if err != nil || uuidToString(existing.IssueID) != uuidToString(issue.ID) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
@@ -6677,6 +7102,12 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("task cancelled by user", "task_id", taskID, "issue_id", uuidToString(task.IssueID))
+	if task.IssueID.Valid {
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
+			"task_id":  uuidToString(task.ID),
+			"agent_id": uuidToString(task.AgentID),
+		})
+	}
 	resp := taskToResponse(*task, workspaceID)
 	// Keep this issue-scoped surface consistent with the list endpoints so a
 	// cancelled row keeps its resolved "on behalf of" name in the UI.
@@ -6969,10 +7400,15 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 }
 
 // hydrateAgentTaskUsage attaches the same per-run accounting shape used by the
-// issue execution log to an agent's user-facing task history. One agent-scoped
-// query covers exactly the returned task IDs, avoiding unrelated history and an
-// N+1 query per task.
-func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID, taskIDs []pgtype.UUID, resp []AgentTaskResponse) error {
+// issue execution log to an agent's user-facing task history. One query covers
+// exactly the returned task IDs, avoiding unrelated history and an N+1 query
+// per task.
+//
+// taskIDs must be the IDs of the page ListAgentTasks just returned for this
+// request. That read is already filtered by agent_id after the agent access
+// check, so the IDs are trusted and the usage read does not repeat the agent
+// predicate (a join back to agent_task_queue per usage row).
+func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, taskIDs []pgtype.UUID, resp []AgentTaskResponse) error {
 	if len(resp) == 0 {
 		return nil
 	}
@@ -6980,11 +7416,8 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID
 	// Display metadata for rows ListAgentTasks already read, so it follows
 	// them to the replica.
 	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessAgentTaskUsage, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.ListAgentTaskUsageRow, error) {
-			return q.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
-				AgentID: agentID,
-				TaskIds: taskIDs,
-			})
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskUsageByIDsRow, error) {
+			return q.ListTaskUsageByIDs(ctx, taskIDs)
 		})
 	if err != nil {
 		return err
@@ -7099,10 +7532,14 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 	if !h.requireTaskVisible(w, r, wsID, task, http.StatusNotFound, "task not found") {
 		return db.AgentTaskQueue{}, false
 	}
-	// A doc discussion run has no project to gate it, and every doc reader
-	// sees its status. Its transcript follows the agent's own visibility, as
-	// the discussion's run list does (MUL-9933).
+	// A doc discussion run has no project to gate it. If the doc is private
+	// (or deleted), its transcript belongs solely to its owner/originator;
+	// otherwise it follows the agent's own visibility (MUL-9933).
 	if task.DocID.Valid {
+		if scope.DocPrivate && !h.requestIsUser(r, parseUUIDOrInvalid(scope.DocOwnerID)) {
+			writeError(w, http.StatusNotFound, "task not found")
+			return db.AgentTaskQueue{}, false
+		}
 		agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: task.AgentID, WorkspaceID: parseUUID(wsID)})
 		actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
 		if err != nil || !h.canAccessPrivateAgent(r.Context(), agent, actorType, actorID, wsID) {
@@ -7145,6 +7582,9 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
 		return
 	}
+	// Someone is reading this run: its daemon reports it at the live interval
+	// from its next batch on.
+	h.watchTaskTranscript(r.Context(), task)
 	audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
 	if err != nil && !isNotFound(err) {
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
@@ -7466,4 +7906,163 @@ func (h *Handler) GetTaskGCCheck(w http.ResponseWriter, r *http.Request) {
 		"status":       task.Status,
 		"completed_at": task.CompletedAt.Time,
 	})
+}
+
+const (
+	maxWorkspaceGCBatchSize      = 500 // per ID list
+	maxWorkspaceGCBatchBodyBytes = 3 * maxIssueGCBatchBodyBytes
+)
+
+type batchWorkspaceGCCheckRequest struct {
+	ChatSessionIDs  []string `json:"chat_session_ids"`
+	AutopilotRunIDs []string `json:"autopilot_run_ids"`
+	TaskIDs         []string `json:"task_ids"`
+}
+
+// batchGCCheckItem is one explicit BatchWorkspaceGCCheck result. Chat sessions
+// carry updated_at; autopilot runs and tasks carry completed_at once terminal.
+type batchGCCheckItem struct {
+	ID          string     `json:"id"`
+	Found       bool       `json:"found"`
+	Status      string     `json:"status,omitempty"`
+	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+}
+
+// BatchWorkspaceGCCheck answers the chat session, autopilot run, and task
+// gc-check endpoints for many IDs of one workspace in a single request, so a
+// daemon GC cycle costs one request per workspace instead of one per task
+// directory (MUL-11125). Like BatchIssueGCCheck, every lookup is
+// workspace-scoped in SQL and a row that is missing, owned by another
+// workspace, or not visible to the caller is reported as found=false, so the
+// endpoint is not an enumeration oracle. Each ID list is capped because
+// installed daemons call this on a timer.
+func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) {
+	workspaceID := chi.URLParam(r, "workspaceId")
+	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxWorkspaceGCBatchBodyBytes)
+	var req batchWorkspaceGCCheckRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	sessionIDs, ok := parseGCBatchIDs(w, req.ChatSessionIDs, "chat_session_ids")
+	if !ok {
+		return
+	}
+	runIDs, ok := parseGCBatchIDs(w, req.AutopilotRunIDs, "autopilot_run_ids")
+	if !ok {
+		return
+	}
+	taskIDs, ok := parseGCBatchIDs(w, req.TaskIDs, "task_ids")
+	if !ok {
+		return
+	}
+
+	ctx := r.Context()
+	sessions := make(map[string]batchGCCheckItem, len(sessionIDs))
+	if len(sessionIDs) > 0 {
+		rows, err := h.Queries.ListChatSessionGCStatuses(ctx, db.ListChatSessionGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			SessionIds:  sessionIDs,
+		})
+		if err != nil {
+			slog.Warn("list chat session GC statuses failed", "workspace_id", workspaceID, "count", len(sessionIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check chat sessions")
+			return
+		}
+		for _, row := range rows {
+			sessions[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, UpdatedAt: gcTimePtr(row.UpdatedAt)}
+		}
+	}
+	runs := make(map[string]batchGCCheckItem, len(runIDs))
+	if len(runIDs) > 0 {
+		rows, err := h.Queries.ListAutopilotRunGCStatuses(ctx, db.ListAutopilotRunGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			RunIds:      runIDs,
+		})
+		if err != nil {
+			slog.Warn("list autopilot run GC statuses failed", "workspace_id", workspaceID, "count", len(runIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check autopilot runs")
+			return
+		}
+		for _, row := range rows {
+			runs[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: gcTimePtr(row.CompletedAt)}
+		}
+	}
+	tasks := make(map[string]batchGCCheckItem, len(taskIDs))
+	if len(taskIDs) > 0 {
+		rows, err := h.Queries.ListTaskGCStatuses(ctx, db.ListTaskGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			TaskIds:     taskIDs,
+		})
+		if err != nil {
+			slog.Warn("list task GC statuses failed", "workspace_id", workspaceID, "count", len(taskIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check tasks")
+			return
+		}
+		for _, row := range rows {
+			// Same runtime binding rule as requireDaemonTaskAccess: a task
+			// that ran on another member's runtime is not this caller's.
+			if !daemonRuntimeBindingAllowed(r, row.DaemonID, row.OwnerID) {
+				continue
+			}
+			tasks[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: gcTimePtr(row.CompletedAt)}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"chat_sessions":  gcBatchItems(req.ChatSessionIDs, sessionIDs, sessions),
+		"autopilot_runs": gcBatchItems(req.AutopilotRunIDs, runIDs, runs),
+		"tasks":          gcBatchItems(req.TaskIDs, taskIDs, tasks),
+	})
+}
+
+// parseGCBatchIDs validates one ID list of a GC batch request, writing a 400
+// for an oversized list or a malformed ID.
+func parseGCBatchIDs(w http.ResponseWriter, ids []string, field string) ([]pgtype.UUID, bool) {
+	if len(ids) > maxWorkspaceGCBatchSize {
+		writeError(w, http.StatusBadRequest, "too many "+field)
+		return nil, false
+	}
+	parsed := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		u, err := util.ParseUUID(id)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid "+field)
+			return nil, false
+		}
+		parsed = append(parsed, u)
+	}
+	return parsed, true
+}
+
+// gcBatchItems returns one result per requested ID, in request order, echoing
+// the ID exactly as the caller sent it.
+func gcBatchItems(requested []string, parsed []pgtype.UUID, found map[string]batchGCCheckItem) []batchGCCheckItem {
+	items := make([]batchGCCheckItem, 0, len(requested))
+	for i, id := range requested {
+		item, ok := found[uuidToString(parsed[i])]
+		item.ID = id
+		item.Found = ok
+		items = append(items, item)
+	}
+	return items
+}
+
+// gcTimePtr keeps the full timestamp precision the single-ID gc-check
+// endpoints and BatchIssueGCCheck return, and omits a NULL timestamp.
+func gcTimePtr(ts pgtype.Timestamptz) *time.Time {
+	if !ts.Valid {
+		return nil
+	}
+	t := ts.Time
+	return &t
 }

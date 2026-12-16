@@ -348,7 +348,16 @@ func classifyAgentErrorText(lower string) Reason {
 	//    bare text, which used to land in agent_error.unknown (or
 	//    process_failure with the exit wrapper). See isBunFetchTransportFailure.
 	case isPiProviderNetworkError(lower), isCursorProviderNetworkError(lower),
-		isBunFetchTransportFailure(lower),
+		isBunFetchTransportFailure(lower), isAntigravityEligibilityEOF(lower),
+		// The Antigravity adapter's tag for a provider round trip agy gave up
+		// on partway through a turn: a transport cut, or the generic upstream
+		// NOT_FOUND (code 404) after a tool already finished (#12700). agy
+		// marks that 404 as not retryable and its texts match nothing else
+		// here, so these runs stopped as agent_error.unknown. The adapter tags
+		// only those exact provider texts, and the tag is a PREFIX of the
+		// error. Sitting in rule 7 keeps auth / quota / capacity and 5xx
+		// evidence ahead of it.
+		strings.HasPrefix(lower, AntigravityTransientFailurePrefix),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -687,6 +696,29 @@ func isBunFetchTransportFailure(lower string) bool {
 	return containsAny(lower, bunFetchTransportWitnesses...)
 }
 
+// agy checks eligibility before starting a turn. Restrict EOF to those
+// requests so a local tool or an incomplete model response cannot trigger a retry.
+var antigravityEligibilityEOFRe = regexp.MustCompile(`^eligibility check failed: (?:` +
+	`post "https://daily-cloudcode-pa\.googleapis\.com/v1internal:(?:loadcodeassist|fetchuserinfo)"|` +
+	`get "https://www\.googleapis\.com/oauth2/v2/userinfo"` +
+	`): (?:unexpected )?eof$`)
+
+func isAntigravityEligibilityEOF(lower string) bool {
+	// The structured result takes precedence. On a process exit the only
+	// provider diagnostic may be in the stderr tail attached by withAgentStderr.
+	msg, stderr, _ := strings.Cut(lower, "; agy stderr: ")
+	if strings.HasPrefix(msg, "agy exited with error: ") {
+		msg = stderr
+	}
+	return antigravityEligibilityEOFRe.MatchString(strings.TrimPrefix(msg, "error: "))
+}
+
+// AntigravityTransientFailurePrefix opens the error the Antigravity adapter
+// reports for a provider failure it judges transient (pkg/agent/antigravity.go).
+// Lowercase because Classify matches on lowercased text; the adapter writes it
+// verbatim.
+const AntigravityTransientFailurePrefix = "agy provider request failed mid-turn"
+
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {
 		if lower == message ||
@@ -724,11 +756,9 @@ var legacyOpencodeStreamEndedReasons = map[string]bool{
 	"agent_error":                     true,
 }
 
-// legacyBunFetchTransportReasons are the buckets a daemon predating
-// isBunFetchTransportFailure lands Bun's EPROTO / ECONNRESET text in: unknown
-// for the bare message, process_failure once the CLI's exit-status wrapper is
-// appended, and the pre-MUL-1949 coarse agent_error.
-var legacyBunFetchTransportReasons = map[string]bool{
+// Older daemons report Bun fetch and agy eligibility transport failures
+// as unknown, process_failure (wrapped exit), or the coarse agent_error.
+var legacyTransportReasons = map[string]bool{
 	string(ReasonAgentProcessFailure): true,
 	string(ReasonAgentUnknown):        true,
 	"agent_error":                     true,
@@ -875,12 +905,10 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 			strings.HasPrefix(lowerError, codeartsStreamEndedPrefix)) {
 		return ReasonAgentProviderNetwork
 	}
-	// Same mixed-version gap for Bun's EPROTO / ECONNRESET wording. Classify
-	// must agree, so co-occurring auth, quota or capacity evidence keeps the
-	// more specific reason. A preparation-phase error that happens to carry
-	// the sentence (e.g. in a setup CLI's stderr) stays with the #7913
-	// upgrade below: no agent ever ran, so it is not a provider cut.
-	if legacyBunFetchTransportReasons[reason] && isBunFetchTransportFailure(lowerError) &&
+	// Keep more specific provider errors and environment preparation failures
+	// ahead of transport diagnostics in stderr.
+	if legacyTransportReasons[reason] &&
+		(isBunFetchTransportFailure(lowerError) || isAntigravityEligibilityEOF(lowerError)) &&
 		!hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) &&
 		Classify(rawError) == ReasonAgentProviderNetwork {
 		return ReasonAgentProviderNetwork

@@ -39,6 +39,7 @@ import {
   runtimeListOptions,
 } from "@multica/core/runtimes";
 import { useConfigStore } from "@multica/core/config";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import {
@@ -926,6 +927,7 @@ function AddRepositoryPanel({
           autoFocus
           onChange={(e) => handleQueryChange(e.target.value)}
           onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
             if (e.key === "Enter" && isUrl) {
               e.preventDefault();
               void submitUrl();

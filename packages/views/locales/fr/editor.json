@@ -104,7 +104,23 @@
     "table_columns_other": "{{count}} colonnes",
     "address": "Adresse",
     "address_hint": "?paramètres",
-    "reload": "Actualiser"
+    "reload": "Actualiser",
+    "view_diff": "Différences",
+    "view_notebook": "Carnet",
+    "spreadsheet_sheets": "Feuilles",
+    "spreadsheet_truncated": "Affichage des {{max}} premières lignes",
+    "docx_empty": "Ce document est vide.",
+    "archive_empty": "Cette archive est vide.",
+    "archive_filter": "Filtrer les fichiers...",
+    "archive_no_matches": "Aucun fichier correspondant",
+    "archive_select_file": "Sélectionnez un fichier à prévisualiser",
+    "archive_truncated": "tronqué",
+    "archive_files_one": "{{count}} fichier",
+    "archive_files_other": "{{count}} fichiers",
+    "diff_files_one": "{{count}} fichier modifié",
+    "diff_files_other": "{{count}} fichiers modifiés",
+    "notebook_cells_one": "{{count}} cellule",
+    "notebook_cells_other": "{{count}} cellules"
   },
   "link_hover": {
     "copy_link": "Copier le lien",
@@ -114,6 +130,8 @@
   },
   "mention": {
     "group_users": "Membres",
+    "group_agents": "Agents",
+    "group_recent_mentions": "Récents",
     "group_issues": "Tâches",
     "group_projects": "Projets",
     "group_docs": "Documents",
@@ -300,5 +318,20 @@
   "toggle": {
     "expand": "Déplier la section",
     "collapse": "Replier la section"
+  },
+  "inline_create_issue": {
+    "trigger": "Créer un ticket",
+    "dialog_label": "Créer un ticket",
+    "title_label": "Titre du ticket",
+    "title_placeholder": "Titre du ticket...",
+    "full_form": "Formulaire complet",
+    "cancel": "Annuler",
+    "submit": "Créer un ticket",
+    "submitting": "Création...",
+    "retry": "Réessayer",
+    "long_selection_hint": "Une sélection longue sera remplacée par une puce. Utilisez Formulaire complet pour conserver le texte dans la description.",
+    "created_from_doc": "Créé depuis le document {{doc}}.",
+    "create_failed": "Impossible de créer le ticket. Veuillez réessayer.",
+    "create_failed_with_reason": "Impossible de créer le ticket : {{reason}}"
   }
 }

@@ -3,6 +3,7 @@ import { render, fireEvent } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { issueKeys } from "@multica/core/issues/queries";
+import { searchIssues } from "@multica/core/search-index";
 import type { Issue, ListIssuesCache } from "@multica/core/types";
 import { createEditorExtensions } from "./index";
 
@@ -100,16 +101,18 @@ afterEach(() => {
 });
 
 describe("# issue quick mention", () => {
-  async function mountEditor() {
+  async function mountEditor(
+    seededIssues: Issue[] = [
+      makeIssue("iss-1", "MUL-10790", "Fix button hover states"),
+      makeIssue("iss-2", "MUL-10797", "Unified Notion writing UX"),
+    ],
+  ) {
     const qc = new QueryClient();
     const cache: ListIssuesCache = {
       byStatus: {
         unstarted: {
-          issues: [
-            makeIssue("iss-1", "MUL-10790", "Fix button hover states"),
-            makeIssue("iss-2", "MUL-10797", "Unified Notion writing UX"),
-          ],
-          total: 2,
+          issues: seededIssues,
+          total: seededIssues.length,
         },
       },
     };
@@ -200,5 +203,27 @@ describe("# issue quick mention", () => {
     ed.commands.focus("end");
     typeIntoEditor(ed, "#10797");
     expect(document.querySelector('[data-kind="issue-hash-mention"]')).toBeNull();
+  });
+
+  it("places ranked searchIssues results ahead of cached list issues", async () => {
+    vi.mocked(searchIssues).mockResolvedValueOnce({
+      issues: [
+        makeIssue("iss-fresh", "MUL-10999", "Fresh search fix"),
+      ],
+      total: 1,
+    } as never);
+    const ed = await mountEditor([
+      makeIssue("iss-old", "MUL-10001", "Old cached search item"),
+    ]);
+
+    typeIntoEditor(ed, "#search");
+
+    await vi.waitFor(() => {
+      const options = Array.from(
+        document.querySelectorAll('[data-kind="issue-hash-mention"] [role="option"]'),
+      ).map((el) => el.textContent ?? "");
+      expect(options[0]).toContain("MUL-10999");
+      expect(options[1]).toContain("MUL-10001");
+    });
   });
 });
