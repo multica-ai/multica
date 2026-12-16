@@ -73,6 +73,33 @@ curl https://api.multica.ai/api/issues \
 
 脚本中的令牌取自 secret manager 或受保护的环境变量，不要硬编码。自托管实例把域名替换为自己的公开 API 地址。
 
+## 限流 [#rate-limits]
+
+API 请求按调用方限流，算法是漏桶：每个桶装得下一小时的额度，并在一小时内匀速回填，所以把请求均匀摊开的客户端不会被拒绝。下面几类调用方分开计数：
+
+- **个人访问令牌**：每人在每个工作区一个桶，这个人的所有令牌共用。工作区取 `X-Workspace-ID` header，或令牌绑定的工作区；不带工作区的请求，每人另有一个共用的桶。
+- **登录会话**（网页、桌面端、移动端）：和令牌分开计，脚本用完自己的额度，不会把你锁在应用之外。
+- **智能体执行**：每次执行的临时令牌各有一个桶。
+- **认证失败**：按 IP 地址计。
+
+在 Multica Cloud 上，个人访问令牌的额度取决于工作区的套餐。自托管实例默认不限流，除非管理员设置了额度，见[环境变量](/environment-variables)。
+
+每个被计数的响应都带有这些 header：
+
+| Header | 含义 |
+|---|---|
+| `X-RateLimit-Requests-Limit` | 每小时允许的请求数 |
+| `X-RateLimit-Requests-Remaining` | 现在还能发出的请求数 |
+| `X-RateLimit-Requests-Reset` | 桶重新装满的时间，UTC 毫秒时间戳 |
+
+超出额度的请求会收到 HTTP `429`，带有以秒为单位的 `Retry-After` header，正文类似：
+
+```json
+{ "error": "Rate limit exceeded: ...", "code": "RATELIMITED" }
+```
+
+等到 `Retry-After` 之后再发下一个请求；CLI 会显示需要等待的时间，不会自动重试。不要轮询等待变化：用 `multica issue wakeup` 在 issue 变化时继续工作，或监听 `/ws` 事件流。
+
 ## 退出登录与吊销
 
 `multica auth logout` 只删除当前 CLI profile 中保存的 PAT；Web 退出登录只删除当前浏览器的 cookie。它们不会吊销服务器上的个人访问令牌。
