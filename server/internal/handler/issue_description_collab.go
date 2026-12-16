@@ -448,7 +448,11 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
 	sourceTask := h.wakeupSourceTaskID(r)
 
-	if client := h.issueCollab(ctx); client != nil {
+	// An edit pinned to expected_revision skips the live session and commits
+	// below under the row lock, so the revision check and the write cannot be
+	// split by a concurrent change; the live session takes the result after.
+	client := h.issueCollab(ctx)
+	if client != nil && req.ExpectedRevision == nil {
 		edit := collab.EditRequest{Actor: h.collabActor(ctx, actorType, actorID), Edits: req.Edits}
 		if sourceTask.Valid {
 			edit.TaskID = uuidToString(sourceTask)
@@ -517,6 +521,9 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		slog.Error("edit issue description failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to edit issue description")
 		return
+	}
+	if client != nil && req.ExpectedRevision != nil {
+		h.syncIssueDescriptionCollab(r, client, current, updated, actorType, actorID)
 	}
 	h.publishIssueDescriptionUpdated(ctx, current, updated, actorType, actorID, nil)
 	h.writeIssueForCaller(w, r, updated)
