@@ -841,7 +841,11 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 			return nil, fmt.Errorf("invalid description_edits: %w", err)
 		}
 		if len(edits) > 0 {
-			if err := s.invokeJSON(ctx, cc, http.MethodPost, "/api/issues/"+url.PathEscape(issueRef)+"/description/edits", ws.ID, map[string]any{"edits": edits}, nil, &updated); err != nil {
+			editPayload := map[string]any{"edits": edits}
+			if args["expected_revision"] != nil {
+				editPayload["expected_revision"] = intArg(args, "expected_revision", 0)
+			}
+			if err := s.invokeJSON(ctx, cc, http.MethodPost, "/api/issues/"+url.PathEscape(issueRef)+"/description/edits", ws.ID, editPayload, nil, &updated); err != nil {
 				return nil, err
 			}
 		}
@@ -975,6 +979,11 @@ func (s *Service) handleEditDoc(ctx context.Context, cc *callContext, ws workspa
 		}
 		if len(edits) == 0 {
 			return nil, fmt.Errorf("edits must not be empty")
+		}
+		for _, field := range []string{"title", "content"} {
+			if args[field] != nil {
+				return nil, fmt.Errorf("edits cannot be combined with %s; update %s in a separate call with base_revision", field, field)
+			}
 		}
 		payload := map[string]any{"edits": edits}
 		copyStringArg(args, payload, "message")

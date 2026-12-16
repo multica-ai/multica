@@ -368,6 +368,35 @@ func TestIssueCollabTicketFollowsTheFlag(t *testing.T) {
 	}
 }
 
+func TestEditIssueDescriptionChecksExpectedRevision(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	id := dbfx.Issue(t, "edits with a revision", testutil.Cols{"description": "Status: draft"})
+	edit := func(expected int64, oldText, newText string) *http.Request {
+		return withURLParam(newRequest("POST", "/api/issues/"+id+"/description/edits", map[string]any{
+			"expected_revision": expected,
+			"edits":             []collab.TextEdit{{OldText: oldText, NewText: newText}},
+		}), "id", id)
+	}
+	var loaded, updated IssueResponse
+	testutil.Call(t, testHandler.GetIssue, withURLParam(newRequest("GET", "/api/issues/"+id, nil), "id", id)).Want(http.StatusOK).JSON(&loaded)
+	testutil.Call(t, testHandler.EditIssueDescription, edit(loaded.Revision, "draft", "ready")).Want(http.StatusOK).JSON(&updated)
+	if updated.Description == nil || *updated.Description != "Status: ready" {
+		t.Fatalf("edit at the current revision not applied: %+v", updated)
+	}
+	var conflict map[string]any
+	testutil.Call(t, testHandler.EditIssueDescription, edit(loaded.Revision, "ready", "stale")).Want(http.StatusConflict).JSON(&conflict)
+	if conflict["code"] != "revision_conflict" {
+		t.Fatalf("stale revision must be refused: %v", conflict)
+	}
+	testutil.Call(t, testHandler.GetIssue, withURLParam(newRequest("GET", "/api/issues/"+id, nil), "id", id)).Want(http.StatusOK).JSON(&loaded)
+	if loaded.Description == nil || *loaded.Description != "Status: ready" {
+		t.Fatalf("a refused edit changed the description: %+v", loaded)
+	}
+	testutil.Call(t, testHandler.EditIssueDescription, edit(0, "ready", "x")).Want(http.StatusBadRequest)
+}
+
 func TestEditIssueDescriptionWithoutLiveEditing(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")

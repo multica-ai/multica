@@ -400,6 +400,9 @@ func issueUpdateOnlyDescription(raw map[string]json.RawMessage) bool {
 
 type EditIssueDescriptionRequest struct {
 	Edits []collab.TextEdit `json:"edits"`
+	// ExpectedRevision is the issue revision the caller read. When set, the
+	// edits are refused if anything on the issue changed since.
+	ExpectedRevision *int64 `json:"expected_revision,omitempty"`
 }
 
 // EditIssueDescription applies find-and-replace edits to the description.
@@ -427,6 +430,16 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		req.Edits[i].NewText = sanitizeNullBytes(req.Edits[i].NewText)
 		if !utf8.ValidString(req.Edits[i].OldText) || !utf8.ValidString(req.Edits[i].NewText) {
 			writeError(w, http.StatusBadRequest, "edits must be valid UTF-8")
+			return
+		}
+	}
+	if req.ExpectedRevision != nil {
+		if *req.ExpectedRevision < 1 {
+			writeError(w, http.StatusBadRequest, "expected_revision must be a positive integer")
+			return
+		}
+		if issue.Revision != *req.ExpectedRevision {
+			writeRevisionConflict(w, "issue", issue.ID, *req.ExpectedRevision, issue.Revision)
 			return
 		}
 	}
@@ -475,6 +488,10 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		} else {
 			writeError(w, http.StatusInternalServerError, "failed to edit issue description")
 		}
+		return
+	}
+	if req.ExpectedRevision != nil && current.Revision != *req.ExpectedRevision {
+		writeRevisionConflict(w, "issue", current.ID, *req.ExpectedRevision, current.Revision)
 		return
 	}
 	content, failure, err := applyIssueDescriptionEdits(current.Description.String, req.Edits)
