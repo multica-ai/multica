@@ -122,6 +122,32 @@ describe("McpOAuthAuthorizePage", () => {
     );
   });
 
+  it("submits multiple workspaces for the global MCP endpoint", async () => {
+    apiMocks.getMcpOAuthClientInfo.mockResolvedValueOnce({
+      client_id: "moc_test_client",
+      client_name: "Gemini",
+      client_uri: "",
+      redirect_uri: BASE_PARAMS.redirectUri,
+      redirect_host: BASE_PARAMS.redirectUri,
+      locked_workspace_slug: "",
+      requested_scopes: ["mcp:read"],
+    });
+    apiMocks.authorizeMcpOAuth.mockResolvedValueOnce({ redirect_to: "https://callback.test/?code=ok" });
+
+    renderPage({ resource: "https://api.multica.ai/mcp" });
+    await screen.findByText("Authorize Gemini to access Multica");
+
+    fireEvent.click(screen.getByLabelText("Beta"));
+    fireEvent.click(screen.getByRole("button", { name: "Allow access" }));
+
+    await waitFor(() => {
+      expect(apiMocks.authorizeMcpOAuth).toHaveBeenCalledWith(expect.objectContaining({
+        workspace_ids: ["ws-1", "ws-2"],
+        all_workspaces: false,
+      }));
+    });
+  });
+
   it("shows an error without fetching when PKCE S256 is missing", async () => {
     renderPage({ codeChallenge: "", codeChallengeMethod: "plain" });
 

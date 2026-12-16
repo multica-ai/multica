@@ -163,6 +163,19 @@ func (s *Service) listAccessibleWorkspaces(ctx context.Context, cc *callContext)
 		}
 		all = filtered
 	}
+	if !cc.pat.AllWorkspaces && len(cc.pat.AllowedWorkspaceIDs) > 0 {
+		allowed := make(map[string]struct{}, len(cc.pat.AllowedWorkspaceIDs))
+		for _, id := range cc.pat.AllowedWorkspaceIDs {
+			allowed[id] = struct{}{}
+		}
+		filtered := make([]workspaceSummary, 0, len(all))
+		for _, ws := range all {
+			if _, ok := allowed[ws.ID]; ok {
+				filtered = append(filtered, ws)
+			}
+		}
+		all = filtered
+	}
 	if cc.urlWorkspace != "" {
 		filtered := make([]workspaceSummary, 0, 1)
 		for _, ws := range all {

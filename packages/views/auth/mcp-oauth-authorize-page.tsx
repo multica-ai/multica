@@ -83,6 +83,8 @@ export function McpOAuthAuthorizePage({
   const [clientLoading, setClientLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>("");
+  const [selectedWorkspaceIds, setSelectedWorkspaceIds] = useState<string[]>([]);
+  const [allWorkspaces, setAllWorkspaces] = useState(false);
   const [access, setAccess] = useState<"rw" | "ro">("rw");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -170,25 +172,30 @@ export function McpOAuthAuthorizePage({
   useEffect(() => {
     if (lockedWorkspace) {
       setSelectedWorkspaceId(lockedWorkspace.id);
+      setSelectedWorkspaceIds([lockedWorkspace.id]);
       return;
     }
-    if (workspaces.length > 0 && !selectedWorkspaceId) {
+    if (workspaces.length > 0 && selectedWorkspaceIds.length === 0) {
       setSelectedWorkspaceId(workspaces[0]!.id);
+      setSelectedWorkspaceIds([workspaces[0]!.id]);
     }
-  }, [lockedWorkspace, workspaces, selectedWorkspaceId]);
-
-  const workspaceItems = useMemo(
-    () => workspaces.map((ws) => ({ value: ws.id, label: ws.name })),
-    [workspaces],
-  );
+  }, [lockedWorkspace, workspaces, selectedWorkspaceIds.length]);
 
   const lockedMissing =
     Boolean(clientInfo?.locked_workspace_slug) &&
     !workspacesLoading &&
     !lockedWorkspace;
 
+  const workspaceItems = useMemo(
+    () => workspaces.map((ws) => ({ value: ws.id, label: ws.name })),
+    [workspaces],
+  );
+
   const handleApprove = async () => {
-    if (!clientInfo || !selectedWorkspaceId || submitting) return;
+    const workspaceIds = lockedWorkspace
+      ? [lockedWorkspace.id]
+      : selectedWorkspaceIds;
+    if (!clientInfo || workspaceIds.length === 0 || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -198,7 +205,9 @@ export function McpOAuthAuthorizePage({
         code_challenge: params.codeChallenge,
         code_challenge_method: params.codeChallengeMethod,
         state: params.state || undefined,
-        workspace_id: selectedWorkspaceId,
+        ...(lockedWorkspace
+          ? { workspace_id: workspaceIds[0] }
+          : { workspace_ids: workspaceIds, all_workspaces: allWorkspaces }),
         access,
         resource: params.resource || undefined,
       });
@@ -246,9 +255,9 @@ export function McpOAuthAuthorizePage({
     );
   }
 
-  const effectiveWorkspaceId = lockedWorkspace?.id ?? selectedWorkspaceId;
   const canApprove =
-    Boolean(effectiveWorkspaceId) && !lockedMissing && !submitting;
+    (lockedWorkspace ? Boolean(selectedWorkspaceId) : selectedWorkspaceIds.length > 0) &&
+    !lockedMissing && !submitting;
 
   return (
     <div className="flex min-h-svh flex-col items-center justify-center bg-background p-6">
@@ -286,7 +295,7 @@ export function McpOAuthAuthorizePage({
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between text-caption font-medium text-muted-foreground">
               <span>{t(($) => $.mcp_oauth.workspace_label)}</span>
-              <span>{t(($) => $.mcp_oauth.single_workspace_hint)}</span>
+              <span>{lockedWorkspace ? t(($) => $.mcp_oauth.single_workspace_hint) : "Select workspaces"}</span>
             </div>
 
             {lockedWorkspace ? (
@@ -318,27 +327,48 @@ export function McpOAuthAuthorizePage({
                 {t(($) => $.mcp_oauth.errors.no_workspaces)}
               </div>
             ) : (
-              <Select
-                value={selectedWorkspaceId}
-                onValueChange={(value) => {
-                  if (value) setSelectedWorkspaceId(value);
-                }}
-                items={workspaceItems}
-              >
-                <SelectTrigger
-                  className="h-9 w-full"
-                  aria-label={t(($) => $.mcp_oauth.workspace_label)}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {workspaces.map((ws) => (
-                    <SelectItem key={ws.id} value={ws.id}>
-                      {ws.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="flex flex-col gap-2">
+                <label className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2 text-caption">
+                  <input
+                    type="checkbox"
+                    checked={allWorkspaces}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setAllWorkspaces(checked);
+                      if (checked) {
+                        setSelectedWorkspaceIds(workspaces.map((ws) => ws.id));
+                      }
+                    }}
+                  />
+                  <span>All workspaces, including future workspaces</span>
+                </label>
+                {!allWorkspaces ? (
+                  <Select
+                    value={selectedWorkspaceId}
+                    onValueChange={(value) => {
+                      if (value) {
+                        setSelectedWorkspaceId(value);
+                        setSelectedWorkspaceIds([value]);
+                      }
+                    }}
+                    items={workspaceItems}
+                  >
+                    <SelectTrigger
+                      className="h-9 w-full"
+                      aria-label={t(($) => $.mcp_oauth.workspace_label)}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {workspaces.map((ws) => (
+                        <SelectItem key={ws.id} value={ws.id}>
+                          {ws.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : null}
+              </div>
             )}
           </div>
 

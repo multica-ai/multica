@@ -26,13 +26,15 @@ INSERT INTO mcp_oauth_auth_code (
     client_id,
     user_id,
     workspace_id,
+  workspace_ids,
+  all_workspaces,
     scopes,
     redirect_uri,
     code_challenge,
     resource,
     expires_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING *;
 
 -- name: ConsumeMCPOAuthAuthCode :one
@@ -51,12 +53,14 @@ WHERE expires_at < now() - interval '1 hour';
 INSERT INTO mcp_oauth_grant (
     user_id,
     workspace_id,
+  workspace_ids,
+  all_workspaces,
     client_id,
     client_name,
     scopes,
     resource
 )
-VALUES ($1, $2, $3, $4, $5, $6)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: GetMCPOAuthGrantByID :one
@@ -99,12 +103,14 @@ INSERT INTO mcp_oauth_token (
     grant_id,
     user_id,
     workspace_id,
+  workspace_ids,
+  all_workspaces,
     token_hash,
     token_prefix,
     token_type,
     expires_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
 
 -- name: GetActiveMCPOAuthAccessTokenByHash :one
@@ -113,6 +119,8 @@ SELECT
     t.grant_id,
     t.user_id,
     t.workspace_id,
+    t.workspace_ids,
+    t.all_workspaces,
     t.token_prefix,
     t.expires_at,
     g.client_id,
