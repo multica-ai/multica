@@ -1,0 +1,470 @@
+package middleware
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+type apiRateLimitFixture struct {
+	alice, bob     string
+	ws1, ws2, ws3  string // alice is in ws1 and ws2, bob in ws1; nobody in ws3
+	queries        *db.Queries
+	rdb            *redis.Client
+	metrics        *recordedAPIRateLimitMetrics
+	defaultTimeout time.Duration
+}
+
+func newAPIRateLimitFixture(t *testing.T) *apiRateLimitFixture {
+	t.Helper()
+	rdb := newRedisTestClient(t)
+	pool := openPool(t)
+	t.Cleanup(pool.Close)
+	f := &apiRateLimitFixture{queries: db.New(pool), rdb: rdb, metrics: &recordedAPIRateLimitMetrics{}}
+	f.alice = insertRateLimitUser(t, pool)
+	f.bob = insertRateLimitUser(t, pool)
+	f.ws1 = insertRateLimitWorkspace(t, pool, f.alice, f.bob)
+	f.ws2 = insertRateLimitWorkspace(t, pool, f.alice)
+	f.ws3 = insertRateLimitWorkspace(t, pool)
+	return f
+}
+
+func insertRateLimitUser(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	ctx := context.Background()
+	email := "ratelimit-" + uuid.NewString() + "@example.test"
+	var id string
+	if err := pool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('Rate Limit', $1) RETURNING id`, email).Scan(&id); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, id) })
+	return id
+}
+
+func insertRateLimitWorkspace(t *testing.T, pool *pgxpool.Pool, members ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	slug := "ratelimit-" + uuid.NewString()[:8]
+	var id string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO workspace (name, slug, description, issue_prefix) VALUES ('Rate Limit', $1, '', 'RL') RETURNING id`, slug,
+	).Scan(&id); err != nil {
+		t.Fatalf("insert workspace: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1`, id)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, id)
+	})
+	for _, userID := range members {
+		if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, id, userID); err != nil {
+			t.Fatalf("insert member: %v", err)
+		}
+	}
+	return id
+}
+
+func (f *apiRateLimitFixture) limiter(t *testing.T, cfg APIRateLimitConfig, gates entitlement.Provider) *APIRateLimiter {
+	t.Helper()
+	l := NewAPIRateLimiter(cfg, APIRateLimitDeps{Redis: f.rdb, Queries: f.queries, Gates: gates, Metrics: f.metrics})
+	if l == nil {
+		t.Fatal("limiter is off")
+	}
+	return l
+}
+
+type recordedAPIRateLimitMetrics struct {
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+func (m *recordedAPIRateLimitMetrics) RecordAPIRateLimitDecision(class, decision string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.calls == nil {
+		m.calls = make(map[string]int)
+	}
+	m.calls[class+"/"+decision]++
+}
+
+func (m *recordedAPIRateLimitMetrics) count(class APIRateLimitClass, decision string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls[string(class)+"/"+decision]
+}
+
+// patRequest is a request Auth has already verified as a PAT.
+func patRequest(userID, tokenID, boundWorkspace, workspaceHeader string) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/api/issues", nil)
+	r.Header.Set("X-User-ID", userID)
+	if workspaceHeader != "" {
+		r.Header.Set("X-Workspace-ID", workspaceHeader)
+	}
+	return r.WithContext(WithPersonalAccessToken(r.Context(), PATAuth{UserID: userID, TokenID: tokenID, WorkspaceID: boundWorkspace}))
+}
+
+func sessionRequest(userID, workspaceHeader string) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/api/issues", nil)
+	r.Header.Set("X-User-ID", userID)
+	if workspaceHeader != "" {
+		r.Header.Set("X-Workspace-ID", workspaceHeader)
+	}
+	return r
+}
+
+func taskRequest(userID, workspaceID, taskID string) *http.Request {
+	r := sessionRequest(userID, workspaceID)
+	r.Header.Set("X-Actor-Source", "task_token")
+	r.Header.Set("X-Task-ID", taskID)
+	return r
+}
+
+func serveLimited(l *APIRateLimiter, r *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	l.Middleware(okHandler).ServeHTTP(rec, r)
+	return rec
+}
+
+func wantStatus(t *testing.T, rec *httptest.ResponseRecorder, want int, label string) {
+	t.Helper()
+	if rec.Code != want {
+		t.Fatalf("%s: status = %d, want %d (body %s)", label, rec.Code, want, rec.Body.String())
+	}
+}
+
+func enforce(patPerHour int) APIRateLimitConfig {
+	return APIRateLimitConfig{Action: entitlement.ActionEnforce, PATPerHour: patPerHour}
+}
+
+// Every PAT a person holds draws from one bucket per workspace; another
+// person, or the same person in another workspace, has a bucket of their own.
+func TestAPIRateLimitPATBucketsPerPersonAndWorkspace(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	l := f.limiter(t, enforce(3), nil)
+
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "token-1", "", f.ws1)), http.StatusOK, "alice token 1")
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "token-1", "", f.ws1)), http.StatusOK, "alice token 1")
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "token-2", "", f.ws1)), http.StatusOK, "alice token 2")
+	refused := serveLimited(l, patRequest(f.alice, "token-2", "", f.ws1))
+	wantStatus(t, refused, http.StatusTooManyRequests, "alice's fourth request in ws1, any token")
+
+	wantStatus(t, serveLimited(l, patRequest(f.bob, "token-3", "", f.ws1)), http.StatusOK, "bob in ws1")
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "token-1", "", f.ws2)), http.StatusOK, "alice in ws2")
+	// A PAT bound to a workspace counts there whatever header it sends.
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "token-4", f.ws1, "")), http.StatusTooManyRequests, "alice's ws1-bound token")
+
+	// Outside a workspace alice has one more bucket. A workspace she is not
+	// a member of, or a malformed ID, counts there too: a made-up workspace
+	// cannot open a fresh bucket.
+	for i, header := range []string{"", f.ws3, "not-a-uuid"} {
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "token-1", "", header)), http.StatusOK, "alice outside a workspace "+strconv.Itoa(i))
+	}
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "token-1", "", uuid.NewString())), http.StatusTooManyRequests, "alice with a random workspace")
+	if f.metrics.count(APIRateLimitPAT, APIRateLimitReject) != 3 {
+		t.Fatalf("metrics = %+v, want three rejections", f.metrics.calls)
+	}
+}
+
+// The bucket holds the hourly limit and refills at limit/3600 per second;
+// every counted response says so, and a refusal follows the 429 contract.
+func TestAPIRateLimitLeakyBucketHeadersAndRefusal(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	l := f.limiter(t, enforce(2), nil)
+
+	before := time.Now()
+	first := serveLimited(l, patRequest(f.alice, "t", "", f.ws1))
+	wantStatus(t, first, http.StatusOK, "first")
+	if first.Header().Get("X-RateLimit-Requests-Limit") != "2" || first.Header().Get("X-RateLimit-Requests-Remaining") != "1" {
+		t.Fatalf("first headers = %v", first.Header())
+	}
+	// One request drains half an hour of a two-per-hour bucket.
+	reset, err := strconv.ParseInt(first.Header().Get("X-RateLimit-Requests-Reset"), 10, 64)
+	if err != nil {
+		t.Fatalf("reset header: %v", err)
+	}
+	if got := time.UnixMilli(reset).Sub(before); got < 29*time.Minute || got > 31*time.Minute {
+		t.Fatalf("reset in %s, want about 30m", got)
+	}
+
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "second")
+	refused := serveLimited(l, patRequest(f.alice, "t", "", f.ws1))
+	wantStatus(t, refused, http.StatusTooManyRequests, "third")
+	if refused.Header().Get("X-RateLimit-Requests-Remaining") != "0" {
+		t.Fatalf("refused headers = %v", refused.Header())
+	}
+	// The next request fits once one slot has leaked out: half an hour.
+	retryAfter, err := strconv.Atoi(refused.Header().Get("Retry-After"))
+	if err != nil || retryAfter < 1790 || retryAfter > 1800 {
+		t.Fatalf("Retry-After = %q, want about 1800", refused.Header().Get("Retry-After"))
+	}
+	var body struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal(refused.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body: %v", err)
+	}
+	if body.Code != APIRateLimitCode || !strings.Contains(body.Error, "personal access tokens") ||
+		!strings.Contains(body.Error, "2 requests per hour") || !strings.Contains(body.Error, APIRateLimitDocsURL) {
+		t.Fatalf("body = %+v", body)
+	}
+
+	// A refused request takes nothing from the bucket: trying again at once
+	// does not push the wait further out.
+	again := serveLimited(l, patRequest(f.alice, "t", "", f.ws1))
+	if next, _ := strconv.Atoi(again.Header().Get("Retry-After")); next > retryAfter {
+		t.Fatalf("Retry-After grew from %d to %d after a refusal", retryAfter, next)
+	}
+}
+
+// With Multica Cloud connected, each workspace's api_requests gate sets its
+// PAT limit and action, so the plan decides the limit. Outside a workspace the
+// deployment's own limit applies.
+func TestAPIRateLimitWorkspacePlanLimit(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	gates := entitlementtest.New()
+	setGate := func(workspaceID string, action entitlement.Action, limit int) {
+		gates.Set(uuid.MustParse(workspaceID), entitlement.GateAPIRequests, entitlement.Decision{
+			Gate: entitlement.Gate{Action: action, Limit: &limit},
+		})
+	}
+	setGate(f.ws1, entitlement.ActionEnforce, 2)
+	setGate(f.ws2, entitlement.ActionEnforce, 4)
+	l := f.limiter(t, enforce(1), gates)
+
+	for i := 0; i < 2; i++ {
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "ws1")
+	}
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusTooManyRequests, "ws1 past its limit")
+	for i := 0; i < 4; i++ {
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws2)), http.StatusOK, "ws2")
+	}
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws2)), http.StatusTooManyRequests, "ws2 past its limit")
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", "")), http.StatusOK, "outside a workspace")
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", "")), http.StatusTooManyRequests, "outside a workspace, past the deployment limit")
+
+	// A higher limit from Cloud (an upgrade, or a raise for one workspace)
+	// applies to the same bucket at once: a bucket used up stays used up, and
+	// refills at the new rate.
+	if got := retryAfter(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1))); got < 1700 {
+		t.Fatalf("Retry-After at 2/hour = %d", got)
+	}
+	setGate(f.ws1, entitlement.ActionEnforce, 1000)
+	if got := retryAfter(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1))); got > 4 {
+		t.Fatalf("Retry-After at 1000/hour = %d, want the new refill interval", got)
+	}
+
+	// Off, or an observe rollout, never refuses.
+	setGate(f.ws2, entitlement.ActionObserve, 4)
+	rec := serveLimited(l, patRequest(f.alice, "t", "", f.ws2))
+	wantStatus(t, rec, http.StatusOK, "ws2 under observe")
+	if rec.Header().Get("X-RateLimit-Requests-Remaining") != "0" {
+		t.Fatalf("observe headers = %v", rec.Header())
+	}
+	if f.metrics.count(APIRateLimitPAT, APIRateLimitWouldReject) != 1 {
+		t.Fatalf("metrics = %+v, want one would_reject", f.metrics.calls)
+	}
+	setGate(f.ws2, entitlement.ActionOff, 4)
+	rec = serveLimited(l, patRequest(f.alice, "t", "", f.ws2))
+	wantStatus(t, rec, http.StatusOK, "ws2 off")
+	if rec.Header().Get("X-RateLimit-Requests-Limit") != "" {
+		t.Fatalf("off sent headers: %v", rec.Header())
+	}
+}
+
+// observe admits every request and reports the ones past the limit; off
+// skips the limiter entirely.
+func TestAPIRateLimitObserveAndOff(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	l := f.limiter(t, APIRateLimitConfig{Action: entitlement.ActionObserve, PATPerHour: 1}, nil)
+	for i := 0; i < 3; i++ {
+		rec := serveLimited(l, patRequest(f.alice, "t", "", f.ws1))
+		wantStatus(t, rec, http.StatusOK, "observe")
+		if rec.Header().Get("X-RateLimit-Requests-Limit") != "1" {
+			t.Fatalf("observe headers = %v", rec.Header())
+		}
+	}
+	if f.metrics.count(APIRateLimitPAT, APIRateLimitWouldReject) != 2 || f.metrics.count(APIRateLimitPAT, APIRateLimitAllow) != 1 {
+		t.Fatalf("metrics = %+v", f.metrics.calls)
+	}
+
+	for _, cfg := range []APIRateLimitConfig{
+		{Action: entitlement.ActionOff, PATPerHour: 1},
+		{Action: entitlement.ActionEnforce},
+	} {
+		if l := NewAPIRateLimiter(cfg, APIRateLimitDeps{Redis: f.rdb, Queries: f.queries}); l != nil {
+			t.Fatalf("config %+v built a limiter", cfg)
+		}
+	}
+	var off *APIRateLimiter
+	rec := httptest.NewRecorder()
+	off.AuthFailures(off.Middleware(okHandler)).ServeHTTP(rec, patRequest(f.alice, "t", "", f.ws1))
+	wantStatus(t, rec, http.StatusOK, "nil limiter")
+}
+
+// Sign-in sessions and agent runs have buckets of their own, so a script
+// running on a PAT cannot lock its owner out of the app, and they are not
+// limited at all unless the deployment sets a limit for them.
+func TestAPIRateLimitSessionsAndRunsAreSeparate(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	patOnly := f.limiter(t, enforce(1), nil)
+	wantStatus(t, serveLimited(patOnly, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "pat")
+	wantStatus(t, serveLimited(patOnly, patRequest(f.alice, "t", "", f.ws1)), http.StatusTooManyRequests, "pat past its limit")
+	for i := 0; i < 5; i++ {
+		for _, r := range []*http.Request{sessionRequest(f.alice, f.ws1), taskRequest(f.alice, f.ws1, "task-1")} {
+			rec := serveLimited(patOnly, r)
+			wantStatus(t, rec, http.StatusOK, "session or run without a limit")
+			if rec.Header().Get("X-RateLimit-Requests-Limit") != "" {
+				t.Fatalf("uncounted request sent headers: %v", rec.Header())
+			}
+		}
+	}
+
+	all := f.limiter(t, APIRateLimitConfig{Action: entitlement.ActionEnforce, PATPerHour: 1, SessionPerHour: 1, TaskPerHour: 1}, nil)
+	wantStatus(t, serveLimited(all, sessionRequest(f.bob, f.ws1)), http.StatusOK, "session")
+	refused := serveLimited(all, sessionRequest(f.bob, f.ws1))
+	wantStatus(t, refused, http.StatusTooManyRequests, "session past its limit")
+	if !strings.Contains(refused.Body.String(), "signed-in sessions") {
+		t.Fatalf("session refusal = %s", refused.Body.String())
+	}
+	wantStatus(t, serveLimited(all, patRequest(f.bob, "t", "", f.ws1)), http.StatusOK, "bob's pat after his session ran out")
+	// Each run counts on its own.
+	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.ws1, "task-2")), http.StatusOK, "run 2")
+	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.ws1, "task-2")), http.StatusTooManyRequests, "run 2 past its limit")
+	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.ws1, "task-3")), http.StatusOK, "run 3")
+}
+
+// A Redis that is down, or a Cloud policy that does not arrive in time,
+// admits the request rather than failing or delaying it.
+func TestAPIRateLimitFailsOpen(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1, ContextTimeoutEnabled: true})
+	t.Cleanup(func() { _ = down.Close() })
+	metrics := &recordedAPIRateLimitMetrics{}
+	l := NewAPIRateLimiter(enforce(1), APIRateLimitDeps{Redis: down, Queries: f.queries, Metrics: metrics})
+	for i := 0; i < 3; i++ {
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", "")), http.StatusOK, "redis down")
+	}
+	if metrics.count(APIRateLimitPAT, APIRateLimitFailOpen) != 3 {
+		t.Fatalf("metrics = %+v, want three fail_open", metrics.calls)
+	}
+
+	slow := &slowGates{release: make(chan struct{})}
+	t.Cleanup(func() { close(slow.release) })
+	l = f.limiter(t, enforce(1), slow)
+	start := time.Now()
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "cloud slow")
+	if waited := time.Since(start); waited > 2*apiRateLimitGateWait {
+		t.Fatalf("request waited %s for Cloud", waited)
+	}
+	if f.metrics.count(APIRateLimitPAT, APIRateLimitFailOpen) != 1 {
+		t.Fatalf("metrics = %+v, want one fail_open", f.metrics.calls)
+	}
+}
+
+func retryAfter(t *testing.T, rec *httptest.ResponseRecorder) int {
+	t.Helper()
+	wantStatus(t, rec, http.StatusTooManyRequests, "refused")
+	secs, err := strconv.Atoi(rec.Header().Get("Retry-After"))
+	if err != nil {
+		t.Fatalf("Retry-After = %q", rec.Header().Get("Retry-After"))
+	}
+	return secs
+}
+
+type slowGates struct{ release chan struct{} }
+
+func (s *slowGates) Gate(context.Context, uuid.UUID, entitlement.GateName) entitlement.Decision {
+	<-s.release
+	return entitlement.Decision{}
+}
+
+// Failed authentication is limited per client IP. Only Auth's own 401 is
+// counted, and a valid request from the same address is never refused.
+func TestAPIRateLimitAuthFailures(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	l := f.limiter(t, APIRateLimitConfig{Action: entitlement.ActionEnforce, UnauthenticatedPerHour: 2}, nil)
+	fakeAuth := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer valid" {
+				http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+				return
+			}
+			r.Header.Set("X-User-ID", f.alice)
+			next.ServeHTTP(w, r)
+		})
+	}
+	var reachedWriter http.ResponseWriter
+	handler := l.AuthFailures(fakeAuth(l.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reachedWriter = w
+		// A handler's own 401 is not an authentication failure.
+		w.WriteHeader(http.StatusUnauthorized)
+	}))))
+	call := func(token, ip string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+		r.RemoteAddr = ip + ":1234"
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		return rec
+	}
+
+	wantStatus(t, call("guess-1", "10.1.0.1"), http.StatusUnauthorized, "first failure")
+	wantStatus(t, call("", "10.1.0.1"), http.StatusUnauthorized, "second failure")
+	refused := call("guess-2", "10.1.0.1")
+	wantStatus(t, refused, http.StatusTooManyRequests, "third failure")
+	if refused.Header().Get("Retry-After") == "" || !strings.Contains(refused.Body.String(), APIRateLimitCode) {
+		t.Fatalf("refusal = %v %s", refused.Header(), refused.Body.String())
+	}
+	for i := 0; i < 3; i++ {
+		wantStatus(t, call("valid", "10.1.0.1"), http.StatusUnauthorized, "valid credential from the same address reaches the handler")
+		if _, wrapped := reachedWriter.(*authFailureWriter); wrapped {
+			t.Fatal("handler got the auth-failure writer")
+		}
+	}
+	wantStatus(t, call("guess-3", "10.1.0.2"), http.StatusUnauthorized, "another address")
+	if f.metrics.count(APIRateLimitUnauthenticated, APIRateLimitReject) != 1 {
+		t.Fatalf("metrics = %+v", f.metrics.calls)
+	}
+}
+
+// A route can carry a lower limit of its own, reported in the
+// X-RateLimit-Endpoint-* headers.
+func TestAPIRateLimitEndpoint(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	l := f.limiter(t, enforce(100), nil)
+	handler := l.Middleware(l.Endpoint("create_comment", 1, time.Minute)(okHandler))
+	serve := func(r *http.Request) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		return rec
+	}
+	first := serve(patRequest(f.alice, "t", "", f.ws1))
+	wantStatus(t, first, http.StatusOK, "first")
+	if first.Header().Get("X-RateLimit-Endpoint-Name") != "create_comment" ||
+		first.Header().Get("X-RateLimit-Endpoint-Requests-Limit") != "1" ||
+		first.Header().Get("X-RateLimit-Requests-Limit") != "100" {
+		t.Fatalf("headers = %v", first.Header())
+	}
+	refused := serve(patRequest(f.alice, "t", "", f.ws1))
+	wantStatus(t, refused, http.StatusTooManyRequests, "second")
+	if !strings.Contains(refused.Body.String(), "create_comment") {
+		t.Fatalf("body = %s", refused.Body.String())
+	}
+	wantStatus(t, serve(patRequest(f.bob, "t", "", f.ws1)), http.StatusOK, "another person")
+}
