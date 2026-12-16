@@ -1395,6 +1395,35 @@ describe("useChatController.handleSend — compose target tracking", () => {
     expect(api.cancelTaskById).toHaveBeenCalledOnce();
   });
 
+  it("drops a deferred Stop with its send when that send fails", async () => {
+    vi.mocked(api.cancelTaskById).mockReset();
+    h.pendingTask = { task_id: "local-pending", status: "running", supports_queue: true };
+    h.store.activeSessionId = "sA";
+    h.store.selectedAgentId = "agent-a";
+    h.sessions = [sA];
+    h.agents = [agentA];
+    const { result, rerender } = renderHook(() => useChatController());
+    vi.mocked(api.sendChatMessage).mockRejectedValueOnce(new Error("offline"));
+
+    let accepted: boolean | undefined;
+    await act(async () => {
+      const pending = result.current.handleSend("hello");
+      result.current.handleStop();
+      h.currentWorkspaceId = "ws-2";
+      accepted = await pending;
+    });
+    expect(accepted).toBe(false);
+
+    // The same controller's next send, in the new workspace, is not cancelled.
+    h.pendingTask = null;
+    rerender();
+    await act(async () => {
+      accepted = await result.current.handleSend("next");
+    });
+    expect(accepted).toBe(true);
+    expect(api.cancelTaskById).not.toHaveBeenCalled();
+  });
+
   it("does not reuse another workspace's in-flight session when the controller stays mounted", async () => {
     let finish!: (session: { id: string }) => void;
     h.createSessionMutate.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -1414,6 +1443,8 @@ describe("useChatController.handleSend — compose target tracking", () => {
     });
 
     expect(h.createSessionMutate).toHaveBeenCalledTimes(2);
+    expect(h.createSessionMutate).toHaveBeenNthCalledWith(1, expect.objectContaining({ workspaceId: "ws-1" }));
+    expect(h.createSessionMutate).toHaveBeenNthCalledWith(2, expect.objectContaining({ workspaceId: "ws-2" }));
     // Each send lands in its own workspace's session.
     expect(api.sendChatMessage).toHaveBeenCalledTimes(2);
     expect(api.sendChatMessage).toHaveBeenCalledWith("source-session", "from source", undefined, {

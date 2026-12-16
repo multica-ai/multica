@@ -240,7 +240,10 @@ export function useChatController(opts?: { isActive?: boolean }) {
       ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
       : 0;
   const pendingTaskId = pendingTask?.task_id ?? null;
-  const stopRequestedBeforeTaskRef = useRef(false);
+  // A Stop pressed while a send still waits for its server task id. The intent
+  // belongs to that one send: it acts on it once accepted, and a send that
+  // fails or is replaced simply drops it, so it can never cancel a later send.
+  const sendAwaitingTaskRef = useRef<{ stopRequested: boolean } | null>(null);
   // Durable deferred-cancellation draft restores (#5219). The whole lifecycle —
   // fetch, offer, skip-and-re-offer, apply, consume, reconcile — lives in this
   // hook, shared with the floating chat window.
@@ -455,6 +458,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // Untitled on purpose: the server derives the title from the first
       // message it accepts, the same rule for every client and channel.
       const promise = createSession.mutateAsync({
+        workspaceId: wsId,
         agent_id: activeAgent.id,
         project_id: activeProjectId,
       }).then((session) => session.id);
@@ -553,6 +557,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
         contentLength: finalContent.length,
         attachmentCount: attachmentIds?.length ?? 0,
       });
+
+      const sendAttempt = { stopRequested: false };
+      sendAwaitingTaskRef.current = sendAttempt;
 
       let sessionId: string | null = null;
       try {
@@ -666,12 +673,10 @@ export function useChatController(opts?: { isActive?: boolean }) {
       }
 
       // A Stop pressed before the task id existed still applies after a
-      // workspace switch: the controller can outlive the switch (Desktop's
-      // floating chat), so a stale flag would cancel the next send instead.
-      // The source draft was never consumed in that case, so nothing needs
-      // restoring into the composer that is now showing another workspace.
-      if (stopRequestedBeforeTaskRef.current) {
-        stopRequestedBeforeTaskRef.current = false;
+      // workspace switch. The source draft was never consumed in that case, so
+      // nothing needs restoring into the composer now showing another
+      // workspace.
+      if (sendAttempt.stopRequested) {
         await cancelChatTask(result.task_id, sessionId, {
           restoreDraftToInput: stillInSourceWorkspace,
           source: "deferred-send",
@@ -717,7 +722,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       return;
     }
     if (!isTaskMessageTaskId(pendingTaskId)) {
-      stopRequestedBeforeTaskRef.current = true;
+      if (sendAwaitingTaskRef.current) sendAwaitingTaskRef.current.stopRequested = true;
       apiLogger.info("cancelTask.deferred until server task id", {
         taskId: pendingTaskId,
         sessionId: activeSessionId,
