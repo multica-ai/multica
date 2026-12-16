@@ -483,6 +483,30 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target.closest("input, textarea, select") !== null;
 }
 
+// Pointer travel, in px, past which a press is a drag rather than a click.
+const CLICK_SLOP = 4;
+
+/**
+ * Closes on a click that lands on the backdrop itself. Selecting text and
+ * letting go over the backdrop also ends in a click there, because the browser
+ * sends it to the closest element around both ends of the drag, so a press
+ * that moved does not count.
+ */
+function useBackdropClose(onClose: (() => void) | undefined) {
+  const pressedAt = useRef<{ x: number; y: number } | null>(null);
+  return {
+    onMouseDownCapture: (e: React.MouseEvent) => {
+      pressedAt.current = { x: e.clientX, y: e.clientY };
+    },
+    onClick: (e: React.MouseEvent) => {
+      if (e.target !== e.currentTarget) return;
+      const from = pressedAt.current;
+      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > CLICK_SLOP) return;
+      onClose?.();
+    },
+  };
+}
+
 export function AttachmentPreviewModal({
   source,
   open,
@@ -509,6 +533,7 @@ export function AttachmentPreviewModal({
   // An iOS home-screen app cannot leave a second window: it is a dead end there,
   // so the viewer overlay is the only place a file opens.
   const iosStandalonePwa = useIsIosStandalonePwa();
+  const backdrop = useBackdropClose(onClose);
   // The html kind's current address, for "Open in new tab". Tagged with its
   // file so one document's address never follows the reader to the next.
   const htmlAddressRef = useRef<{ attachmentId: string; address: string } | null>(
@@ -634,10 +659,7 @@ export function AttachmentPreviewModal({
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
           className="fixed inset-0 z-50 flex flex-col bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl"
-          // A text selection can start in the Markdown sheet and end on the backdrop.
-          onClick={(e) => {
-            if (kind !== "markdown" && e.target === e.currentTarget) onClose();
-          }}
+          {...backdrop}
           role="dialog"
           aria-modal="true"
           aria-label={state.filename}
@@ -1006,10 +1028,9 @@ function PreviewPanel({
   ].filter(Boolean);
   const KindIcon = kind ? KIND_ICONS[kind] : File;
 
-  // The stage and document gutters follow the viewer's backdrop behavior.
-  const closeOnBackdrop = (e: React.MouseEvent) => {
-    if (kind !== "markdown" && e.target === e.currentTarget) onClose?.();
-  };
+  // The stage's own padding — the gutters around the content — counts as
+  // backdrop: clicking there closes, clicking the content never does.
+  const { onMouseDownCapture, onClick: closeOnBackdrop } = useBackdropClose(onClose);
 
   const wrapButton = (enabled: boolean) => (
     <ChromeButton
@@ -1512,6 +1533,7 @@ function PreviewPanel({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <motion.div
             className="min-h-0 flex-1 px-4"
+            onMouseDownCapture={onMouseDownCapture}
             onClick={closeOnBackdrop}
             initial={{ transform: reduceMotion ? "scale(1)" : "scale(0.97)" }}
             animate={{
