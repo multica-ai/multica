@@ -342,7 +342,7 @@ import type {
 } from "../feedback/types";
 import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
-import { getCurrentSlug } from "../platform/workspace-storage";
+import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { getApiRequestObserver } from "./request-observer";
 import { ApiError, errorCode } from "./errors";
@@ -1307,7 +1307,13 @@ export class ApiClient {
     const token = this.getToken();
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const slug = getCurrentSlug();
-    if (slug) headers["X-Workspace-Slug"] = slug;
+    if (slug) {
+      headers["X-Workspace-Slug"] = slug;
+      // The server counts a request against a workspace's rate limit by this
+      // id; the slug still decides which workspace the request acts on.
+      const wsId = getCurrentWsId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
+    }
     const csrf = this.readCsrfValue();
     if (csrf) headers[CSRF_HEADER] = csrf;
     const id = this.options.identity;
@@ -1389,12 +1395,23 @@ export class ApiClient {
     // Rebuilt per attempt rather than captured once: authHeaders() reads the
     // CSRF cookie at call time, and the retry below exists precisely because
     // that cookie may have just been replaced.
-    const buildHeaders = (): Record<string, string> => ({
-      "X-Request-ID": rid,
-      ...this.authHeaders(),
-      ...(init?.extraHeaders ?? {}),
-      ...((init?.headers as Record<string, string>) ?? {}),
-    });
+    const buildHeaders = (): Record<string, string> => {
+      const callHeaders: Record<string, string> = {
+        ...(init?.extraHeaders ?? {}),
+        ...((init?.headers as Record<string, string>) ?? {}),
+      };
+      const headers: Record<string, string> = {
+        "X-Request-ID": rid,
+        ...this.authHeaders(),
+        ...callHeaders,
+      };
+      // A per-call slug names another workspace: drop the ambient id rather
+      // than send one that contradicts it.
+      if ("X-Workspace-Slug" in callHeaders && !("X-Workspace-ID" in callHeaders)) {
+        delete headers["X-Workspace-ID"];
+      }
+      return headers;
+    };
 
     // Captured before the request so a late 401 can be matched against the
     // credential it actually used, not whatever is current when it lands.

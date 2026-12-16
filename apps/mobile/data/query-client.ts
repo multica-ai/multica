@@ -23,7 +23,10 @@ export const queryClient = new QueryClient({
     queries: {
       staleTime: 60 * 1000, // 1 minute
       gcTime: 10 * 60 * 1000, // 10 minutes
-      retry: 1,
+      // A 429 says when to come back; asking again at once only spends more
+      // of the same rate limit.
+      retry: (failureCount, error) =>
+        (error as { status?: number } | null)?.status !== 429 && failureCount < 1,
       refetchOnWindowFocus: true, // honored via focusManager bridge below
     },
     mutations: {
