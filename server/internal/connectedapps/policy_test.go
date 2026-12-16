@@ -1,6 +1,7 @@
 package connectedapps
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -159,6 +160,8 @@ func TestClassifyCallArguments(t *testing.T) {
 		{"archiving a page is a delete", ClassWrite, "NOTION_UPDATE_PAGE", map[string]any{"page_id": "p", "archived": true}, ClassDelete},
 		{"moving a page to trash", ClassWrite, "NOTION_UPDATE_PAGE", map[string]any{"in_trash": "true"}, ClassDelete},
 		{"trashing a file", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": 1.0}, ClassDelete},
+		{"trashing a file, number as sent", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": json.Number("1")}, ClassDelete},
+		{"a zero trash flag stays a write", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": json.Number("0")}, ClassWrite},
 		{"restoring a page stays a write", ClassWrite, "NOTION_UPDATE_PAGE", map[string]any{"archived": false}, ClassWrite},
 		{"editing a page stays a write", ClassWrite, "NOTION_UPDATE_PAGE", map[string]any{"properties": map[string]any{"archived": true}}, ClassWrite},
 		{"trashing a draft is a delete", ClassWrite, "GMAIL_UPDATE_DRAFT", map[string]any{"trashed": true}, ClassDelete},

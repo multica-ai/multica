@@ -1,6 +1,9 @@
 package connectedapps
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Action classes. Every tool call is one of these; rules are written per class.
 const (
@@ -218,6 +221,9 @@ func truthy(v any) bool {
 		return t
 	case float64:
 		return t != 0
+	case json.Number:
+		f, _ := t.Float64()
+		return f != 0
 	case string:
 		switch strings.ToLower(strings.TrimSpace(t)) {
 		case "", "none", "false", "no", "0":
