@@ -217,37 +217,72 @@ export function inspectWorksheetXmlSpan(xml: string): {
     }
   }
 
-  // Scan <row> and <c> tags in document order so worksheets with omitted,
-  // stale, or namespace-prefixed <dimension> / `r` attributes cannot bypass
-  // the pre-allocation span guard.
-  let currentRow = 0;
-  let currentCol = 0;
-  const tagRe = /<(?:[a-zA-Z0-9_-]+:)?(row|c)\b([^>]*)>/g;
+  // Scan <row>, </row>, and <c> tags in document order using the same
+  // implicit row/column resolution rules as `read-excel-file` so worksheets
+  // with omitted, stale, or namespace-prefixed <dimension> / `r` attributes
+  // cannot undercount allocated rows or cells.
+  let prevRowNumber = 0;
+  let activeRowNumber: number | null = null;
+  let inRow = false;
+  let prevCellRow = 0;
+  let prevCellCol = 0;
+
+  const finalizeOpenRow = () => {
+    if (!inRow) return;
+    const resolvedRow = activeRowNumber ?? prevRowNumber + 1;
+    prevRowNumber = resolvedRow;
+    if (resolvedRow > maxRow) maxRow = resolvedRow;
+    activeRowNumber = null;
+    inRow = false;
+  };
+
+  const tagRe = /<(\/?)(?:[a-zA-Z0-9_-]+:)?(row|c)(?=[\s/>])([^>]*)>/g;
   let m: RegExpExecArray | null;
   while ((m = tagRe.exec(xml)) !== null) {
-    const tag = m[1]!;
-    const attrs = m[2]!;
+    const isClose = m[1] === "/";
+    const tag = m[2]!;
+    const attrs = m[3]!;
     if (tag === "row") {
+      if (isClose) {
+        finalizeOpenRow();
+        continue;
+      }
+      finalizeOpenRow();
       const rMatch = /\br=(?:"(\d+)"|'(\d+)')/.exec(attrs);
       const rVal = rMatch ? Number.parseInt((rMatch[1] ?? rMatch[2])!, 10) : NaN;
-      currentRow = Number.isFinite(rVal) && rVal > 0 ? rVal : currentRow + 1;
-      currentCol = 0;
-      if (currentRow > maxRow) maxRow = currentRow;
-    } else {
+      activeRowNumber = Number.isFinite(rVal) && rVal > 0 ? rVal : null;
+      inRow = true;
+      if (activeRowNumber !== null && activeRowNumber > maxRow) {
+        maxRow = activeRowNumber;
+      }
+      if (attrs.trimEnd().endsWith("/")) {
+        finalizeOpenRow();
+      }
+    } else if (!isClose) {
       const refMatch = /\br=(?:"([A-Za-z]+\d+)"|'([A-Za-z]+\d+)')/.exec(attrs);
       const parsed = refMatch ? parseCellRef((refMatch[1] ?? refMatch[2])!) : null;
       if (parsed) {
+        if (activeRowNumber === null || parsed.row > activeRowNumber) {
+          activeRowNumber = parsed.row;
+        }
+        prevCellRow = parsed.row;
+        prevCellCol = parsed.col;
         if (parsed.row > maxRow) maxRow = parsed.row;
         if (parsed.col > maxCol) maxCol = parsed.col;
-        currentCol = parsed.col;
       } else {
-        currentCol += 1;
-        if (currentRow === 0) currentRow = 1;
-        if (currentRow > maxRow) maxRow = currentRow;
-        if (currentCol > maxCol) maxCol = currentCol;
+        if (activeRowNumber === null) {
+          activeRowNumber = prevRowNumber + 1;
+        }
+        const cellRow = activeRowNumber;
+        const cellCol = prevCellRow === cellRow ? prevCellCol + 1 : 1;
+        prevCellRow = cellRow;
+        prevCellCol = cellCol;
+        if (cellRow > maxRow) maxRow = cellRow;
+        if (cellCol > maxCol) maxCol = cellCol;
       }
     }
   }
+  finalizeOpenRow();
 
   return { maxRow, maxCol, gridCells: maxRow * maxCol };
 }

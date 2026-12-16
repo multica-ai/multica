@@ -484,10 +484,76 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     await waitFor(() => {
       expect(screen.getByText("cumulative-too-large")).toBeTruthy();
     });
+    // Sheet tabs remain visible so the reader can switch back to previously loaded small sheets.
+    fireEvent.click(screen.getByRole("tab", { name: "Part1" }));
+    await waitFor(() => {
+      expect(screen.getByText("Alpha")).toBeTruthy();
+    });
     unmountMulti();
 
-    // 4) Lazy BIFF8 .xls: Sheet 1 renders cleanly without expanding sparse inactive Sheet 2;
-    // switching to Sheet 2 triggers too-large fallback before allocating 1000x50 cells.
+    // 4) Implicit row numbers after cell `r="A4"` (7 rows in Sheet 1, 2x2 in Sheet 2 = 11 cells):
+    // rejects before readSheet when maxRows=5 or maxTotalCells=9, and preserves tab switching back.
+    const implicitRowXlsx = buildCustomXlsx([
+      {
+        name: "Implicit",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row><c r="A4"><v>101</v></c></row>` +
+          `<row><c><v>102</v></c></row>` +
+          `<row><c><v>103</v></c></row>` +
+          `<row><c><v>104</v></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+      {
+        name: "TwoByTwo",
+        xml:
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+          `<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row>` +
+          `<row r="2"><c r="A2"><v>3</v></c><c r="B2"><v>4</v></c></row>` +
+          `</sheetData></worksheet>`,
+      },
+    ]);
+    const { unmount: unmountImplicitRows } = render(
+      <SpreadsheetPreview
+        data={implicitRowXlsx}
+        budget={{ maxRows: 5, maxCols: 10, maxSheetCells: 50, maxTotalCells: 100 }}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>implicit-rows-too-large</div>}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("implicit-rows-too-large")).toBeTruthy();
+    });
+    unmountImplicitRows();
+
+    const { unmount: unmountImplicitTotal } = render(
+      <SpreadsheetPreview
+        data={implicitRowXlsx}
+        budget={{ maxRows: 20, maxCols: 10, maxSheetCells: 20, maxTotalCells: 9 }}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>implicit-total-too-large</div>}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("spreadsheet-preview")).toBeTruthy();
+      expect(screen.getByText(/6 rows/)).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "TwoByTwo" }));
+    await waitFor(() => {
+      expect(screen.getByText("implicit-total-too-large")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Implicit" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("spreadsheet-preview")).toBeTruthy();
+      expect(screen.getByText(/6 rows/)).toBeTruthy();
+    });
+    unmountImplicitTotal();
+
+    // 5) Lazy BIFF8 .xls: Sheet 1 renders cleanly without expanding sparse inactive Sheet 2;
+    // switching to Sheet 2 triggers too-large fallback before allocating 1000x50 cells,
+    // and switching back restores Sheet 1.
     const sparseXls = buildSparseTwoSheetXls();
     render(
       <SpreadsheetPreview
@@ -503,6 +569,10 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "SparseInactive" }));
     await waitFor(() => {
       expect(screen.getByText("xls-too-large")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Compact" }));
+    await waitFor(() => {
+      expect(screen.getByText("Key")).toBeTruthy();
     });
   });
 

@@ -104,6 +104,7 @@ export function SpreadsheetPreview({
   const [activeIndex, setActiveIndex] = useState(0);
   const [activeSheet, setActiveSheet] = useState<ParsedSheet | null>(null);
   const [sheetLoading, setSheetLoading] = useState(false);
+  const [sheetError, setSheetError] = useState<"too_large" | "error" | null>(null);
 
   const sheetCacheRef = useRef<Map<number, ParsedSheet>>(new Map());
   const xlsHandleRef = useRef<XlsWorkbookHandle | null>(null);
@@ -120,6 +121,7 @@ export function SpreadsheetPreview({
     setStatus({ kind: "loading" });
     setActiveIndex(0);
     setActiveSheet(null);
+    setSheetError(null);
 
     async function init() {
       const bytes = new Uint8Array(data);
@@ -213,6 +215,7 @@ export function SpreadsheetPreview({
     if (status.kind !== "ready") return;
     const cached = sheetCacheRef.current.get(activeIndex);
     if (cached) {
+      setSheetError(null);
       setActiveSheet(cached);
       setSheetLoading(false);
       return;
@@ -229,14 +232,13 @@ export function SpreadsheetPreview({
           truncated: raw.truncated,
         };
         sheetCacheRef.current.set(activeIndex, parsed);
+        setSheetError(null);
         setActiveSheet(parsed);
         setSheetLoading(false);
       } catch (error: unknown) {
-        if (error instanceof PreviewBudgetExceededError) {
-          setStatus({ kind: "too_large" });
-        } else {
-          setStatus({ kind: "error" });
-        }
+        setActiveSheet(null);
+        setSheetLoading(false);
+        setSheetError(error instanceof PreviewBudgetExceededError ? "too_large" : "error");
       }
       return;
     }
@@ -245,23 +247,22 @@ export function SpreadsheetPreview({
     if (!descriptor) return;
 
     let cancelled = false;
+    setSheetError(null);
     setSheetLoading(true);
     parseSingleXlsxSheet(data, descriptor, xlsxCumulativeCellsRef.current, budget).then(
       ({ parsed, nextCumulativeCells }) => {
         if (cancelled) return;
         xlsxCumulativeCellsRef.current = nextCumulativeCells;
         sheetCacheRef.current.set(activeIndex, parsed);
+        setSheetError(null);
         setActiveSheet(parsed);
         setSheetLoading(false);
       },
       (error: unknown) => {
         if (cancelled) return;
+        setActiveSheet(null);
         setSheetLoading(false);
-        if (error instanceof PreviewBudgetExceededError) {
-          setStatus({ kind: "too_large" });
-        } else {
-          setStatus({ kind: "error" });
-        }
+        setSheetError(error instanceof PreviewBudgetExceededError ? "too_large" : "error");
       },
     );
     return () => {
@@ -269,7 +270,7 @@ export function SpreadsheetPreview({
     };
   }, [activeIndex, data, status, budget]);
 
-  if (status.kind === "loading" || (status.kind === "ready" && !activeSheet && sheetLoading)) {
+  if (status.kind === "loading") {
     return (
       <div className="dark flex h-full items-center justify-center gap-2 text-body text-muted-foreground">
         <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
@@ -282,7 +283,7 @@ export function SpreadsheetPreview({
     return <>{onTooLargeFallback ? onTooLargeFallback() : onErrorFallback()}</>;
   }
 
-  if (status.kind === "error" || !activeSheet) {
+  if (status.kind === "error") {
     return <>{onErrorFallback()}</>;
   }
 
@@ -314,6 +315,42 @@ export function SpreadsheetPreview({
       })}
     </div>
   ) : undefined;
+
+  if (sheetError) {
+    const fallback =
+      sheetError === "too_large"
+        ? (onTooLargeFallback ? onTooLargeFallback() : onErrorFallback())
+        : onErrorFallback();
+    if (!sheetTabs) {
+      return <>{fallback}</>;
+    }
+    return (
+      <div className="flex h-full w-full flex-col px-6 pb-6 pt-2">
+        <div className="mx-auto w-full shrink-0 overflow-hidden rounded-lg bg-background text-foreground">
+          {sheetTabs}
+        </div>
+        <div className="flex min-h-0 flex-1 items-center justify-center">{fallback}</div>
+      </div>
+    );
+  }
+
+  if (sheetLoading || !activeSheet) {
+    const spinner = (
+      <div className="dark flex h-full items-center justify-center gap-2 text-body text-muted-foreground">
+        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+        {t(($) => $.attachment.preview_loading)}
+      </div>
+    );
+    if (!sheetTabs) return spinner;
+    return (
+      <div className="flex h-full w-full flex-col px-6 pb-6 pt-2">
+        <div className="mx-auto w-full shrink-0 overflow-hidden rounded-lg bg-background text-foreground">
+          {sheetTabs}
+        </div>
+        <div className="flex min-h-0 flex-1 items-center justify-center">{spinner}</div>
+      </div>
+    );
+  }
 
   return (
     <TableGrid
