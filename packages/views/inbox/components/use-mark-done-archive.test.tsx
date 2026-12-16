@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
+import { MarkDoneUndoUnarchiveError } from "@multica/core/inbox/mutations";
 import { inboxKeys } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 import type { InboxItem, Issue, IssueStatus } from "@multica/core/types";
@@ -12,6 +13,7 @@ import enInbox from "../../locales/en/inbox.json";
 import enIssues from "../../locales/en/issues.json";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { hasInboxUndo, takeInboxUndo } from "./inbox-undo-toast";
+import { useArchiveInboxWithUndo } from "./use-leave-inbox-row";
 import {
   canMarkInboxIssueDone,
   executeMarkDoneUndo,
@@ -27,6 +29,8 @@ const spies = vi.hoisted(() => ({
   } | null,
   mutateCalls: [] as Array<Record<string, unknown>>,
   undoMarkDone: vi.fn((..._args: unknown[]) => Promise.resolve()),
+  archiveAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
+  unarchiveAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
 }));
 
 vi.mock("sonner", () => {
@@ -60,6 +64,12 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
 }));
 vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/inbox/mutations")>()),
+  useArchiveInbox: () => ({
+    mutateAsync: (...args: unknown[]) => spies.archiveAsync(...args),
+  }),
+  useUnarchiveInbox: () => ({
+    mutateAsync: (...args: unknown[]) => spies.unarchiveAsync(...args),
+  }),
   useMarkDoneArchiveInbox: (callbacks: typeof spies.mutateCallbacks) => {
     spies.mutateCallbacks = callbacks;
     return {
@@ -175,6 +185,8 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
     spies.mutateCalls = [];
     spies.mutateCallbacks = null;
     spies.undoMarkDone.mockResolvedValue(undefined);
+    spies.archiveAsync.mockResolvedValue(undefined);
+    spies.unarchiveAsync.mockResolvedValue(undefined);
     useInboxSelectionStore.setState({
       lastClearedByWorkspace: {},
       leftRowKeyByWorkspace: {},
@@ -410,5 +422,148 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
       expectedRevision: 8,
       unarchive: false,
     });
+  });
+
+  it("keeps Z bound to B when Archive (E) on A resolves after Mark done (D) on B", async () => {
+    let resolveArchiveA!: () => void;
+    spies.archiveAsync.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveArchiveA = resolve;
+        }),
+    );
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={RESOURCES}>
+          <NavigationProvider value={nav}>{children}</NavigationProvider>
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({
+        archive: useArchiveInboxWithUndo(),
+        markDone: useMarkDoneArchive(),
+      }),
+      { wrapper },
+    );
+
+    // 1. User presses E on A (slow archive request still in flight).
+    let archivePromise!: Promise<unknown>;
+    act(() => {
+      archivePromise = result.current.archive("n-a", "iss-a");
+    });
+
+    // 2. User presses D on B and B settles first.
+    act(() => {
+      result.current.markDone({
+        id: "n-b",
+        issueId: "iss-b",
+        prevStatus: "in_progress",
+        label: "MUL-B",
+        returnHref: "/acme/inbox?issue=iss-b",
+      });
+      spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[0]!, makeIssue("iss-b", "done", 14));
+    });
+
+    // 3. A's delayed archive response finally arrives — must NOT hijack Z from B.
+    await act(async () => {
+      resolveArchiveA();
+      await archivePromise;
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+    });
+
+    await waitFor(() => expect(spies.undoMarkDone).toHaveBeenCalledTimes(1));
+    expect(spies.undoMarkDone).toHaveBeenCalledWith(qc, "ws", {
+      id: "n-b",
+      issueId: "iss-b",
+      prevStatus: "in_progress",
+      expectedRevision: 14,
+      unarchive: true,
+    });
+    expect(spies.unarchiveAsync).not.toHaveBeenCalled();
+  });
+
+  it("records status-revert progress when unarchive fails during Undo so retry skips status update instead of 409", async () => {
+    spies.undoMarkDone
+      .mockRejectedValueOnce(new MarkDoneUndoUnarchiveError(new Error("500 unarchive failed")))
+      .mockResolvedValueOnce(undefined);
+
+    const { result } = renderMarkDone();
+    let actionId!: number;
+    act(() => {
+      actionId = result.current({
+        id: "n-a",
+        issueId: "iss-a",
+        prevStatus: "in_progress",
+        label: "MUL-A",
+        returnHref: "/acme/inbox?issue=iss-a",
+      });
+      useInboxSelectionStore.getState().recordLastCleared("ws", {
+        kind: "done_archived",
+        actionId,
+        itemId: "n-a",
+        issueId: "iss-a",
+        prevStatus: "in_progress",
+        key: "iss-a",
+        label: "MUL-A",
+        href: "/acme/inbox?issue=iss-a",
+        clearedAt: Date.now(),
+      });
+      spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[0]!, makeIssue("iss-a", "done", 19));
+    });
+
+    // First undo attempt: status reverted (rev 19 -> 20), unarchive returned 500.
+    const first = await executeMarkDoneUndo({
+      qc,
+      wsId: "ws",
+      actionId,
+      itemId: "n-a",
+      issueId: "iss-a",
+      prevStatus: "in_progress",
+      returnHref: "/acme/inbox?issue=iss-a",
+      push: nav.push,
+      conflictMessage: "Conflict",
+      fallbackErrorMessage: "Failed",
+    });
+    expect(first).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith("500 unarchive failed");
+    // Undo entry stays available for retry.
+    expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeDefined();
+
+    // Second undo attempt: skips status update (`revertStatus: false`), only unarchives.
+    const second = await executeMarkDoneUndo({
+      qc,
+      wsId: "ws",
+      actionId,
+      itemId: "n-a",
+      issueId: "iss-a",
+      prevStatus: "in_progress",
+      returnHref: "/acme/inbox?issue=iss-a",
+      push: nav.push,
+      conflictMessage: "Conflict",
+      fallbackErrorMessage: "Failed",
+    });
+    expect(second).toBe(true);
+    expect(spies.undoMarkDone).toHaveBeenNthCalledWith(1, qc, "ws", {
+      id: "n-a",
+      issueId: "iss-a",
+      prevStatus: "in_progress",
+      expectedRevision: 19,
+      unarchive: true,
+    });
+    expect(spies.undoMarkDone).toHaveBeenNthCalledWith(2, qc, "ws", {
+      id: "n-a",
+      issueId: "iss-a",
+      prevStatus: "in_progress",
+      expectedRevision: 19,
+      revertStatus: false,
+      unarchive: true,
+    });
+    expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeUndefined();
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=iss-a");
   });
 });

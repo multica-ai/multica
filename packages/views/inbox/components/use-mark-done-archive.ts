@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { errorCode } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
+  MarkDoneUndoUnarchiveError,
   undoMarkDoneArchiveInbox,
   useMarkDoneArchiveInbox,
   type MarkDoneArchiveVariables,
@@ -22,7 +23,12 @@ import type { InboxItem, Issue, IssueStatus, IssueStatusCategory } from "@multic
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { useStatusLabel } from "../../issues/utils/status-label";
-import { dismissInboxUndo, getInboxUndoGeneration, toastInboxUndo } from "./inbox-undo-toast";
+import {
+  beginInboxUndoAction,
+  dismissInboxUndo,
+  isLatestInboxUndoAction,
+  toastInboxUndo,
+} from "./inbox-undo-toast";
 
 /**
  * Resolves the freshest known status for an inbox item's issue, preferring the
@@ -123,16 +129,18 @@ type MarkDoneSettlement =
 
 interface MarkDoneActionRecord {
   wsId: string;
-  undoGenAtStart: number;
+  undoTurn: number;
   settlement: MarkDoneSettlement | null;
   settledPromise: Promise<MarkDoneSettlement>;
   resolveSettled: (settlement: MarkDoneSettlement) => void;
   undoState: "idle" | "running" | "done";
+  statusReverted: boolean;
 }
 
 let markDoneActionSeq = 0;
 const latestMarkDoneActionByWorkspace = new Map<string, number>();
 const markDoneActionRecords = new Map<number, MarkDoneActionRecord>();
+const statusRevertedFallbackKeys = new Set<string>();
 const MAX_RECORDS = 64;
 
 function markDoneToastScope(wsId: string, actionId: number): string {
@@ -140,12 +148,7 @@ function markDoneToastScope(wsId: string, actionId: number): string {
 }
 
 function beginMarkDoneAction(wsId: string): number {
-  const prevActionId = latestMarkDoneActionByWorkspace.get(wsId);
-  if (prevActionId !== undefined) {
-    // Dismiss an older mark-done toast immediately so pressing Z while the
-    // newer action is in-flight never undoes the earlier issue instead.
-    dismissInboxUndo(markDoneToastScope(wsId, prevActionId));
-  }
+  const undoTurn = beginInboxUndoAction();
   const actionId = ++markDoneActionSeq;
   latestMarkDoneActionByWorkspace.set(wsId, actionId);
   let resolveSettled!: (settlement: MarkDoneSettlement) => void;
@@ -154,11 +157,12 @@ function beginMarkDoneAction(wsId: string): number {
   });
   markDoneActionRecords.set(actionId, {
     wsId,
-    undoGenAtStart: getInboxUndoGeneration(),
+    undoTurn,
     settlement: null,
     settledPromise,
     resolveSettled,
     undoState: "idle",
+    statusReverted: false,
   });
   if (markDoneActionRecords.size > MAX_RECORDS) {
     const oldest = markDoneActionRecords.keys().next().value;
@@ -183,10 +187,7 @@ function isMarkDoneActionLatestAndActive(wsId: string, actionId: number | undefi
   const record = markDoneActionRecords.get(actionId);
   if (!record) return true;
   if (record.undoState !== "idle") return false;
-  // Another Inbox action (e.g. Archive E / Snooze H) already posted a newer
-  // undo toast while this request was in-flight; do not hijack Z from it.
-  if (getInboxUndoGeneration() !== record.undoGenAtStart) return false;
-  return true;
+  return isLatestInboxUndoAction(record.undoTurn);
 }
 
 /** Test-only helper to clear module-level coordinator state between suites. */
@@ -194,6 +195,7 @@ export function resetMarkDoneCoordinatorForTests() {
   markDoneActionSeq = 0;
   latestMarkDoneActionByWorkspace.clear();
   markDoneActionRecords.clear();
+  statusRevertedFallbackKeys.clear();
 }
 
 async function refreshInboxList(qc: QueryClient, wsId: string) {
@@ -263,6 +265,10 @@ export async function executeMarkDoneUndo({
 
   const expectedRevision = settlement?.doneRevision ?? doneRevision;
   const unarchive = settlement?.kind !== "status_only";
+  const fallbackKey = `${wsId}:${itemId}:${issueId}`;
+  const statusAlreadyReverted = record
+    ? record.statusReverted
+    : statusRevertedFallbackKeys.has(fallbackKey);
 
   try {
     await undoMarkDoneArchiveInbox(qc, wsId, {
@@ -270,12 +276,27 @@ export async function executeMarkDoneUndo({
       issueId,
       prevStatus,
       expectedRevision,
+      ...(statusAlreadyReverted ? { revertStatus: false } : {}),
       unarchive,
     });
   } catch (err) {
+    if (err instanceof MarkDoneUndoUnarchiveError) {
+      // Status revert already committed on the server (bumping revision);
+      // record progress so the next retry only calls unarchiveInbox.
+      if (record) {
+        record.statusReverted = true;
+        record.undoState = "idle";
+      } else {
+        statusRevertedFallbackKeys.add(fallbackKey);
+      }
+      const cause = err.causeError;
+      toast.error(cause instanceof Error && cause.message ? cause.message : fallbackErrorMessage);
+      return false;
+    }
     const isConflict = errorCode(err) === "revision_conflict";
     if (isConflict) {
       if (record) record.undoState = "done";
+      statusRevertedFallbackKeys.delete(fallbackKey);
       useInboxSelectionStore.getState().clearLastCleared(wsId, issueId);
       toast.error(conflictMessage);
     } else {
@@ -286,6 +307,7 @@ export async function executeMarkDoneUndo({
   }
 
   if (record) record.undoState = "done";
+  statusRevertedFallbackKeys.delete(fallbackKey);
   if (unarchive) {
     await refreshInboxList(qc, wsId);
   }
@@ -327,12 +349,14 @@ export function useMarkDoneArchive() {
       const doneRevision = updatedIssue?.revision;
       settleMarkDoneAction(vars.actionId, { kind: "full", doneRevision });
       if (!isMarkDoneActionLatestAndActive(wsId, vars.actionId)) return;
+      const record = vars.actionId !== undefined ? markDoneActionRecords.get(vars.actionId) : undefined;
       toastInboxUndo(t(($) => $.toasts.done_archived, { label: vars.label }), {
         description: t(($) => $.toasts.done_archived_undo_hint, {
           status: statusLabelOf(vars.prevStatus),
         }),
         label: t(($) => $.toasts.undo),
         scope: vars.actionId !== undefined ? markDoneToastScope(wsId, vars.actionId) : undefined,
+        turn: record?.undoTurn,
         undo: () => {
           void executeMarkDoneUndo({
             qc,
@@ -355,12 +379,14 @@ export function useMarkDoneArchive() {
       settleMarkDoneAction(vars.actionId, { kind: "status_only", doneRevision });
       returnRow(vars.issueId);
       if (!isMarkDoneActionLatestAndActive(wsId, vars.actionId)) return;
+      const record = vars.actionId !== undefined ? markDoneActionRecords.get(vars.actionId) : undefined;
       toastInboxUndo(t(($) => $.errors.done_archived_partial, { label: vars.label }), {
         description: t(($) => $.toasts.done_archived_partial_undo_hint, {
           status: statusLabelOf(vars.prevStatus),
         }),
         label: t(($) => $.toasts.undo),
         scope: vars.actionId !== undefined ? markDoneToastScope(wsId, vars.actionId) : undefined,
+        turn: record?.undoTurn,
         undo: () => {
           void executeMarkDoneUndo({
             qc,

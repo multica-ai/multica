@@ -5,11 +5,22 @@ import { isInboxShortcut } from "./inbox-shortcut";
 export const INBOX_UNDO_TOAST_DURATION = 10_000;
 
 let pending: { id: string | number; undo: () => void; scope?: string } | null = null;
-let undoToastGeneration = 0;
+let undoActionSeq = 0;
 
-/** Monotonic counter incremented whenever any Inbox undo toast is shown. */
-export function getInboxUndoGeneration(): number {
-  return undoToastGeneration;
+/**
+ * Claim the latest Inbox undo turn at the moment the user initiates an action
+ * (`E`, `D`, batch archive, etc.). Passing the returned `turn` to
+ * `toastInboxUndo` drops late responses from earlier actions so they never
+ * hijack `Z` from a newer user action.
+ */
+export function beginInboxUndoAction(): number {
+  dismissInboxUndo();
+  return ++undoActionSeq;
+}
+
+/** Whether `turn` is still the latest initiated Inbox undo action. */
+export function isLatestInboxUndoAction(turn: number): boolean {
+  return turn === undoActionSeq;
 }
 
 const clear = (id: string | number) => {
@@ -33,10 +44,24 @@ function onKeyDown(event: KeyboardEvent) {
  */
 export function toastInboxUndo(
   message: string,
-  { label, undo, description, scope }: { label: string; undo: () => void; description?: string; scope?: string },
+  {
+    label,
+    undo,
+    description,
+    scope,
+    turn,
+  }: {
+    label: string;
+    undo: () => void;
+    description?: string;
+    scope?: string;
+    /** Turn claimed via `beginInboxUndoAction()` when the action started. */
+    turn?: number;
+  },
 ) {
+  if (turn !== undefined && turn !== undoActionSeq) return;
+  if (turn === undefined) undoActionSeq += 1;
   if (pending) clear(pending.id);
-  undoToastGeneration += 1;
   const id = toast.success(message, {
     description,
     duration: INBOX_UNDO_TOAST_DURATION,
@@ -64,7 +89,7 @@ export function takeInboxUndo(): (() => void) | null {
   if (!pending) return null;
   const { id, undo } = pending;
   clear(id);
-  toast.dismiss(id);
+  toast.dismiss?.(id);
   return undo;
 }
 
@@ -79,5 +104,5 @@ export function dismissInboxUndo(scope?: string) {
   if (scope !== undefined && pending.scope !== scope) return;
   const { id } = pending;
   clear(id);
-  toast.dismiss(id);
+  toast.dismiss?.(id);
 }

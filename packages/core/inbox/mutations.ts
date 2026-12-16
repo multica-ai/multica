@@ -665,10 +665,27 @@ export function useMarkDoneArchiveInbox(callbacks: MarkDoneArchiveCallbacks = {}
 }
 
 /**
+ * Thrown by `undoMarkDoneArchiveInbox` when the issue status was successfully
+ * reverted on the server (bumping its revision) and only `api.unarchiveInbox`
+ * failed. Callers record that progress so a retry skips `revertSingleIssue`
+ * and only calls `api.unarchiveInbox`, avoiding a false `revision_conflict`.
+ */
+export class MarkDoneUndoUnarchiveError extends Error {
+  readonly causeError: unknown;
+  constructor(causeError: unknown) {
+    super(causeError instanceof Error ? causeError.message : "Failed to unarchive inbox item");
+    this.name = "MarkDoneUndoUnarchiveError";
+    this.causeError = causeError;
+  }
+}
+
+/**
  * Undo for `useMarkDoneArchiveInbox`: revert the issue back to its previous
  * status (with `suppress_run: true` so undoing never spawns an agent run, and
  * `expected_revision` when known so newer edits elsewhere are never overwritten)
  * and restore the inbox notification when `unarchive` is true.
+ * Pass `revertStatus: false` when retrying after a `MarkDoneUndoUnarchiveError`
+ * where the status revert already succeeded.
  * Plain async function so it survives component unmounts when called from a
  * toast or the Inbox Zero screen.
  */
@@ -680,26 +697,35 @@ export async function undoMarkDoneArchiveInbox(
     issueId,
     prevStatus,
     expectedRevision,
+    revertStatus = true,
     unarchive = true,
   }: {
     id: string;
     issueId: string;
     prevStatus: IssueStatus;
     expectedRevision?: number;
+    revertStatus?: boolean;
     unarchive?: boolean;
   },
 ): Promise<void> {
+  let statusReverted = !revertStatus;
   try {
-    await revertSingleIssue(qc, wsId, issueId, {
-      status: prevStatus,
-      ...(expectedRevision !== undefined && expectedRevision > 0
-        ? { expected_revision: expectedRevision }
-        : {}),
-    });
+    if (revertStatus) {
+      await revertSingleIssue(qc, wsId, issueId, {
+        status: prevStatus,
+        ...(expectedRevision !== undefined && expectedRevision > 0
+          ? { expected_revision: expectedRevision }
+          : {}),
+      });
+      statusReverted = true;
+    }
     if (unarchive) {
       await api.unarchiveInbox(id);
     }
   } catch (err) {
+    if (statusReverted && revertStatus && unarchive) {
+      throw new MarkDoneUndoUnarchiveError(err);
+    }
     if (errorCode(err) === "revision_conflict") {
       void qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId) });
       void qc.invalidateQueries({ queryKey: issueKeys.all(wsId) });

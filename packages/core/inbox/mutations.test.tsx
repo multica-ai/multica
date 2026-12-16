@@ -10,6 +10,7 @@ import { ApiError, setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import type { InboxItem, InboxWorkspaceUnread, Issue, IssueStatusEntry, SnoozedInboxIssue } from "../types";
 import {
+  MarkDoneUndoUnarchiveError,
   useArchiveAllInbox,
   useArchiveAllReadInbox,
   useArchiveCompletedInbox,
@@ -1281,5 +1282,52 @@ describe("useMarkDoneArchiveInbox & undoMarkDoneArchiveInbox", () => {
     expect(unarchiveInbox).not.toHaveBeenCalled();
     expect(qc.getQueryData<Issue>(issueKeys.detail(WORKSPACE_ID, "issue-1"))?.status).toBe("done");
     expect(invalidate).toHaveBeenCalledWith({ queryKey: issueKeys.detail(WORKSPACE_ID, "issue-1") });
+  });
+
+  it("undoMarkDoneArchiveInbox throws MarkDoneUndoUnarchiveError when unarchive fails after status revert, and retry with revertStatus:false only calls unarchiveInbox", async () => {
+    const updateIssue = vi.fn(async () => ({ ...sampleIssue("in_review"), revision: 20 }));
+    const unarchiveInbox = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("500 internal error"))
+      .mockResolvedValueOnce({ item: item({ id: "inbox-1", archived: false }), count: 1 });
+    setApiInstance({
+      updateIssue,
+      unarchiveInbox,
+      listInbox: vi.fn(async () => []),
+      getInboxUnreadSummary: vi.fn(async () => []),
+    } as unknown as ApiClient);
+
+    const qc = createQueryClient();
+    qc.setQueryData(issueKeys.detail(WORKSPACE_ID, "issue-1"), { ...sampleIssue("done"), revision: 19 });
+
+    await expect(
+      undoMarkDoneArchiveInbox(qc, WORKSPACE_ID, {
+        id: "inbox-1",
+        issueId: "issue-1",
+        prevStatus: "in_review",
+        expectedRevision: 19,
+      }),
+    ).rejects.toBeInstanceOf(MarkDoneUndoUnarchiveError);
+
+    expect(updateIssue).toHaveBeenCalledTimes(1);
+    expect(updateIssue).toHaveBeenCalledWith("issue-1", {
+      status: "in_review",
+      expected_revision: 19,
+      suppress_run: true,
+    });
+    expect(unarchiveInbox).toHaveBeenCalledTimes(1);
+
+    // Retry skips status update (would otherwise 409 because revision is now 20)
+    // and completes the unarchive.
+    await undoMarkDoneArchiveInbox(qc, WORKSPACE_ID, {
+      id: "inbox-1",
+      issueId: "issue-1",
+      prevStatus: "in_review",
+      expectedRevision: 19,
+      revertStatus: false,
+    });
+
+    expect(updateIssue).toHaveBeenCalledTimes(1);
+    expect(unarchiveInbox).toHaveBeenCalledTimes(2);
   });
 });
