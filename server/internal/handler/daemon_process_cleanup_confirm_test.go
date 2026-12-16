@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
@@ -348,5 +349,115 @@ func TestProcessCleanupCheckMarking(t *testing.T) {
 	dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id=$1`, cancelled).Scan(&status)
 	if status != "failed" || !checkUntil(cancelled) {
 		t.Fatalf("cancelled run: status=%s marked=%v", status, checkUntil(cancelled))
+	}
+}
+
+// Whatever "now" the start sees, a run inside or just past its check window
+// is either held or fenced; it never slips through as the window ends.
+func TestProcessCleanupStartGateAtWindowEnd(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("PostgreSQL is required")
+	}
+	agentID := dbfx.Agent(t, "window end agent", testRuntimeID)
+	issue := dbfx.Issue(t, "window end")
+	failed := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID, "issue_id": issue, "status": "failed",
+		"failure_reason": "cleanup_unconfirmed", "result": piCleanupResult,
+		"completed_at": testutil.Raw("now() - interval '1 minute'"),
+	})
+	successor := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": testRuntimeID, "issue_id": issue, "status": "dispatched"})
+	for i := range 200 {
+		// Expire the window within microseconds of the gate's own clock.
+		dbfx.Exec(t, `UPDATE agent_task_queue SET result = result || jsonb_build_object('process_cleanup_check_until', clock_timestamp() + make_interval(secs => $2::double precision)) WHERE id=$1`,
+			failed, float64(i%20)/10000)
+		blocked, held, err := testHandler.processCleanupStartGate(t.Context(), parseUUID(successor))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !blocked && !held {
+			t.Fatalf("iteration %d: an unconfirmed run neither held nor fenced its successor", i)
+		}
+	}
+}
+
+// A start held while parked for its local directory goes back to the queue;
+// when a newer task took its pending slot meanwhile, it is deferred instead
+// and queued again once that slot frees.
+func TestProcessCleanupHoldRequeuesLocalDirectoryWaiters(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("PostgreSQL is required")
+	}
+	runtimeID := dbfx.Runtime(t, "local directory hold runtime")
+	agentID := dbfx.Agent(t, "local directory hold agent", runtimeID)
+	failed := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": dbfx.Issue(t, "earlier"), "status": "running", "result": piCleanupResult,
+		"started_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+	failWithCleanupCheck(t, failed)
+	start := func(id string) {
+		t.Helper()
+		testutil.Call(t, testHandler.StartTask, withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+id+"/start", nil), "taskId", id)).Want(http.StatusConflict)
+	}
+	state := func(id string) (status string, reason bool) {
+		t.Helper()
+		dbfx.QueryRow(t, `SELECT status, wait_reason IS NOT NULL FROM agent_task_queue WHERE id=$1`, id).Scan(&status, &reason)
+		return status, reason
+	}
+	waiter := func(issue string) string {
+		return dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id": runtimeID, "issue_id": issue, "status": "waiting_local_directory",
+			"dispatched_at": testutil.Raw("now()"), "wait_reason": "project",
+		})
+	}
+
+	free := waiter(dbfx.Issue(t, "free slot"))
+	start(free)
+	if status, reason := state(free); status != "queued" || reason {
+		t.Fatalf("held waiter = %s (wait reason kept: %v)", status, reason)
+	}
+
+	issue := dbfx.Issue(t, "taken slot")
+	taken := waiter(issue)
+	newer := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issue, "status": "queued"})
+	start(taken)
+	if status, _ := state(taken); status != "deferred" {
+		t.Fatalf("held waiter with a taken slot = %s, want deferred", status)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, newer)
+	if _, err := testHandler.Queries.PromoteDueDeferredTasksForRuntime(t.Context(), parseUUID(runtimeID)); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := state(taken); status != "queued" {
+		t.Fatalf("freed waiter = %s, want queued", status)
+	}
+	if !processCleanupHeld(t, taken) {
+		t.Fatal("the requeued waiter is no longer held")
+	}
+}
+
+// Deleting a chat keeps every process-cleanup marker on its runs, so a
+// pending check keeps holding instead of turning into a fence.
+func TestChatPurgeKeepsProcessCleanupMarkers(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("PostgreSQL is required")
+	}
+	agentID := dbfx.Agent(t, "purged chat agent", testRuntimeID)
+	chat := dbfx.ChatSession(t, agentID)
+	run := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID, "chat_session_id": chat, "status": "failed", "failure_reason": "cleanup_unconfirmed",
+		"completed_at": testutil.Raw("now()"),
+		"result": testutil.Raw(`jsonb_build_object('output', 'private', 'process_cleanup_capability', 'pi-process-cleanup-v1',
+			'process_cleanup_confirmed', false, 'process_cleanup_check_until', now() + interval '30 minutes')`),
+	})
+	if _, err := testHandler.Queries.PurgeChatSessionTaskContent(t.Context(), db.PurgeChatSessionTaskContentParams{
+		ChatSessionID: parseUUID(chat), PurgedBy: parseUUID(testUserID),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var output, capability, checkUntil bool
+	dbfx.QueryRow(t, `SELECT result ? 'output', result ? 'process_cleanup_capability', result ? 'process_cleanup_check_until' FROM agent_task_queue WHERE id=$1`, run).
+		Scan(&output, &capability, &checkUntil)
+	if output || !capability || !checkUntil {
+		t.Fatalf("purge kept output=%v capability=%v check_until=%v", output, capability, checkUntil)
 	}
 }

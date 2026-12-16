@@ -4521,6 +4521,31 @@ func (s *TaskService) RequeueTaskAfterClaimFailure(ctx context.Context, task db.
 	return &requeued, nil
 }
 
+// RequeueTaskForProcessCleanupHold returns an exact, never-started claim held
+// by an earlier run's pending process-cleanup check to the queue, where claims
+// skip it until the check ends. A task parked for its local directory whose
+// pending slot was taken meanwhile is deferred instead. Not a fresh enqueue,
+// and no wakeup: the claim filter would only hold it again.
+func (s *TaskService) RequeueTaskForProcessCleanupHold(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
+	requeued, err := s.Queries.RequeueTaskForProcessCleanupHold(ctx, db.RequeueTaskForProcessCleanupHoldParams{
+		TaskID:       task.ID,
+		RuntimeID:    task.RuntimeID,
+		DispatchedAt: task.DispatchedAt,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("requeue task for process cleanup hold: %w", err)
+	}
+	s.forgetTaskReclaim(requeued)
+	s.ReconcileAgentStatus(ctx, requeued.AgentID)
+	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, requeued)
+	slog.Info("task held until an earlier run's process cleanup is checked",
+		"task_id", util.UUIDToString(requeued.ID),
+		"runtime_id", util.UUIDToString(requeued.RuntimeID),
+		"status", requeued.Status,
+	)
+	return &requeued, nil
+}
+
 // ClaimTasksForRuntimes is the machine-level (MUL-4257) batch counterpart of
 // ClaimTaskForRuntime: it claims up to maxTasks tasks across every runtime in
 // runtimeIDs in a single call, so a daemon can poll for all of its runtimes

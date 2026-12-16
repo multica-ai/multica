@@ -284,6 +284,139 @@ func (q *Queries) MarkTaskProcessCleanupCheck(ctx context.Context, id pgtype.UUI
 	return err
 }
 
+const requeueTaskForProcessCleanupHold = `-- name: RequeueTaskForProcessCleanupHold :one
+WITH enqueue_agent AS MATERIALIZED (
+    SELECT a.id, a.runtime_id FROM agent a
+    WHERE a.id = (SELECT agent_id FROM agent_task_queue WHERE id = $1)
+      AND lock_task_owner_rows(a.id, NULL, NULL)
+    FOR KEY SHARE OF a
+)
+UPDATE agent_task_queue AS task
+SET status = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
+                      SELECT 1 FROM agent_task_queue occupant
+                      WHERE occupant.issue_id = task.issue_id
+                        AND occupant.agent_id = task.agent_id
+                        AND occupant.comment_thread_id IS NOT DISTINCT FROM task.comment_thread_id
+                        AND occupant.id <> task.id
+                        AND (occupant.status IN ('queued', 'dispatched')
+                          OR (occupant.status = 'deferred' AND occupant.context->>'channel_issue_media_pending' = 'true')))
+                  THEN 'deferred' ELSE 'queued' END,
+    -- Same condition as status: a deferred row is due at once.
+    fire_at = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
+                      SELECT 1 FROM agent_task_queue occupant
+                      WHERE occupant.issue_id = task.issue_id
+                        AND occupant.agent_id = task.agent_id
+                        AND occupant.comment_thread_id IS NOT DISTINCT FROM task.comment_thread_id
+                        AND occupant.id <> task.id
+                        AND (occupant.status IN ('queued', 'dispatched')
+                          OR (occupant.status = 'deferred' AND occupant.context->>'channel_issue_media_pending' = 'true')))
+                   THEN now() ELSE task.fire_at END,
+    runtime_id = COALESCE(enqueue_agent.runtime_id, task.runtime_id),
+    dispatched_at = NULL,
+    first_dispatched_at = NULL,
+    prepare_lease_expires_at = NULL,
+    wait_reason = NULL,
+    delivered_comment_ids = '{}'
+FROM enqueue_agent
+WHERE task.id = $1
+  AND task.agent_id = enqueue_agent.id
+  AND task.runtime_id = $2
+  AND task.status IN ('dispatched', 'waiting_local_directory')
+  AND task.started_at IS NULL
+  AND task.dispatched_at = $3
+  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(enqueue_agent.runtime_id, task.runtime_id))
+RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at
+`
+
+type RequeueTaskForProcessCleanupHoldParams struct {
+	TaskID       pgtype.UUID        `json:"task_id"`
+	RuntimeID    pgtype.UUID        `json:"runtime_id"`
+	DispatchedAt pgtype.Timestamptz `json:"dispatched_at"`
+}
+
+// Returns an exact, never-started claim that TaskHeldByProcessCleanupCheck
+// holds to the queue, where claims skip it without counting it against any
+// capacity. Same agent-first lock order, binding follow-up and dispatched_at
+// CAS as RequeueAgentTaskAfterClaimFailure, but it also takes a task parked
+// for its local directory. Such a task gave up its (issue, agent, thread)
+// pending slot; when a newer task took that slot it is deferred instead, and
+// deferred promotion queues it once the slot frees (it is then held again
+// while the check lasts).
+func (q *Queries) RequeueTaskForProcessCleanupHold(ctx context.Context, arg RequeueTaskForProcessCleanupHoldParams) (AgentTaskQueue, error) {
+	row := q.db.QueryRow(ctx, requeueTaskForProcessCleanupHold, arg.TaskID, arg.RuntimeID, arg.DispatchedAt)
+	var i AgentTaskQueue
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.IssueID,
+		&i.Status,
+		&i.Priority,
+		&i.DispatchedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Result,
+		&i.Error,
+		&i.CreatedAt,
+		&i.Context,
+		&i.RuntimeID,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.TriggerCommentID,
+		&i.ChatSessionID,
+		&i.AutopilotRunID,
+		&i.Attempt,
+		&i.MaxAttempts,
+		&i.ParentTaskID,
+		&i.FailureReason,
+		&i.TriggerSummary,
+		&i.ForceFreshSession,
+		&i.IsLeaderTask,
+		&i.WaitReason,
+		&i.InitiatorUserID,
+		&i.HandoffNote,
+		&i.PrepareLeaseExpiresAt,
+		&i.SquadID,
+		&i.RuntimeMcpOverlay,
+		&i.EscalationForTaskID,
+		&i.FireAt,
+		&i.OriginatorUserID,
+		&i.RuntimeConnectedApps,
+		&i.CoalescedCommentIds,
+		&i.DeliveredCommentIds,
+		&i.ChatInputTaskID,
+		&i.ChatFinalizeDeferredAt,
+		&i.OriginatorSource,
+		&i.DelegatedFromTaskID,
+		&i.RetryOfTaskID,
+		&i.RerunOfTaskID,
+		&i.RuleVersionID,
+		&i.TriggerEvidenceKind,
+		&i.TriggerEvidenceRefID,
+		&i.AccountableUserID,
+		&i.SessionRolloutMissing,
+		&i.RetiredSessionID,
+		&i.QuickActionsDisabled,
+		&i.RegenerateQuickActionsFor,
+		&i.BranchName,
+		&i.DurableWorkDir,
+		&i.ChannelContextRevision,
+		&i.CommentThreadID,
+		&i.CancelledByType,
+		&i.CancelledByID,
+		&i.CancelledByName,
+		&i.IssueSnapshot,
+		&i.WorkflowStep,
+		&i.UsageSquadID,
+		&i.DocID,
+		&i.DocThreadID,
+		&i.DocCommentID,
+		&i.TranscriptPurgedAt,
+		&i.TranscriptPurgedBy,
+		&i.FirstDispatchedAt,
+	)
+	return i, err
+}
+
 const taskBlockedByProcessCleanup = `-- name: TaskBlockedByProcessCleanup :one
 SELECT EXISTS (
     SELECT 1

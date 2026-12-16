@@ -5448,7 +5448,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "previous run is still stopping; task was requeued")
 		return
 	}
-	blocked, blockErr := h.Queries.TaskBlockedByProcessCleanup(r.Context(), startTask.ID)
+	blocked, held, blockErr := h.processCleanupStartGate(r.Context(), startTask.ID)
 	if blockErr != nil {
 		writeError(w, http.StatusInternalServerError, "could not verify prior process cleanup")
 		return
@@ -5466,13 +5466,8 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	// A task claimed before the earlier run failed, or reclaimed, can reach
 	// this point while that run's daemon is still checking its processes.
 	// Return it to the queue, where claims skip it until the check ends.
-	held, heldErr := h.Queries.TaskHeldByProcessCleanupCheck(r.Context(), startTask.ID)
-	if heldErr != nil {
-		writeError(w, http.StatusInternalServerError, "could not verify prior process cleanup")
-		return
-	}
 	if held {
-		if _, err := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), startTask); err != nil {
+		if _, err := h.TaskService.RequeueTaskForProcessCleanupHold(r.Context(), startTask); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to defer task until process cleanup")
 			return
 		}
@@ -5565,6 +5560,24 @@ func (h *Handler) MarkTaskWaitingLocalDirectory(w http.ResponseWriter, r *http.R
 	}
 
 	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+}
+
+// processCleanupStartGate decides a start against earlier runs' process
+// cleanup. Both checks run in one read-only transaction: now() is fixed for
+// the transaction, so a check window cannot expire between them and leave
+// the task neither blocked nor held.
+func (h *Handler) processCleanupStartGate(ctx context.Context, taskID pgtype.UUID) (blocked, held bool, err error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	if blocked, err = qtx.TaskBlockedByProcessCleanup(ctx, taskID); err != nil || blocked {
+		return blocked, false, err
+	}
+	held, err = qtx.TaskHeldByProcessCleanupCheck(ctx, taskID)
+	return false, held, err
 }
 
 // ConfirmTaskProcessCleanup records that the daemon which ran a Pi/omp task

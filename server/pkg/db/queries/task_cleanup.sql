@@ -70,6 +70,57 @@ SELECT EXISTS (
       )
 );
 
+-- name: RequeueTaskForProcessCleanupHold :one
+-- Returns an exact, never-started claim that TaskHeldByProcessCleanupCheck
+-- holds to the queue, where claims skip it without counting it against any
+-- capacity. Same agent-first lock order, binding follow-up and dispatched_at
+-- CAS as RequeueAgentTaskAfterClaimFailure, but it also takes a task parked
+-- for its local directory. Such a task gave up its (issue, agent, thread)
+-- pending slot; when a newer task took that slot it is deferred instead, and
+-- deferred promotion queues it once the slot frees (it is then held again
+-- while the check lasts).
+WITH enqueue_agent AS MATERIALIZED (
+    SELECT a.id, a.runtime_id FROM agent a
+    WHERE a.id = (SELECT agent_id FROM agent_task_queue WHERE id = @task_id)
+      AND lock_task_owner_rows(a.id, NULL, NULL)
+    FOR KEY SHARE OF a
+)
+UPDATE agent_task_queue AS task
+SET status = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
+                      SELECT 1 FROM agent_task_queue occupant
+                      WHERE occupant.issue_id = task.issue_id
+                        AND occupant.agent_id = task.agent_id
+                        AND occupant.comment_thread_id IS NOT DISTINCT FROM task.comment_thread_id
+                        AND occupant.id <> task.id
+                        AND (occupant.status IN ('queued', 'dispatched')
+                          OR (occupant.status = 'deferred' AND occupant.context->>'channel_issue_media_pending' = 'true')))
+                  THEN 'deferred' ELSE 'queued' END,
+    -- Same condition as status: a deferred row is due at once.
+    fire_at = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
+                      SELECT 1 FROM agent_task_queue occupant
+                      WHERE occupant.issue_id = task.issue_id
+                        AND occupant.agent_id = task.agent_id
+                        AND occupant.comment_thread_id IS NOT DISTINCT FROM task.comment_thread_id
+                        AND occupant.id <> task.id
+                        AND (occupant.status IN ('queued', 'dispatched')
+                          OR (occupant.status = 'deferred' AND occupant.context->>'channel_issue_media_pending' = 'true')))
+                   THEN now() ELSE task.fire_at END,
+    runtime_id = COALESCE(enqueue_agent.runtime_id, task.runtime_id),
+    dispatched_at = NULL,
+    first_dispatched_at = NULL,
+    prepare_lease_expires_at = NULL,
+    wait_reason = NULL,
+    delivered_comment_ids = '{}'
+FROM enqueue_agent
+WHERE task.id = @task_id
+  AND task.agent_id = enqueue_agent.id
+  AND task.runtime_id = @runtime_id
+  AND task.status IN ('dispatched', 'waiting_local_directory')
+  AND task.started_at IS NULL
+  AND task.dispatched_at = @dispatched_at
+  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(enqueue_agent.runtime_id, task.runtime_id))
+RETURNING task.*;
+
 -- name: MarkTaskProcessCleanupCheck :exec
 -- The daemon that ran this Pi/omp task keeps checking whether the processes
 -- it left behind exit, and confirms through ConfirmTaskProcessCleanup. Until
