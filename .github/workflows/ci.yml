@@ -9,6 +9,11 @@ on:
     - cron: "23 3 * * *"
   workflow_dispatch:
 
+# Every job reads the repository and writes nothing with the job token.
+# A job that needs more declares it itself, as `changes` does.
+permissions:
+  contents: read
+
 # Only a PR's runs supersede each other. A push filters paths against the
 # commit just before it, so a cancelled main run's scope is never re-checked
 # and a breaking commit lands green (MUL-8798). A shared group is not enough
