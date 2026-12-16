@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   listRuntimes: vi.fn(),
   listMembers: vi.fn(),
   listSkills: vi.fn(),
+  suggestAgentAvatar: vi.fn().mockResolvedValue(null),
   replace: vi.fn(),
   finish: vi.fn(),
   desktop: false,
@@ -46,6 +47,9 @@ vi.mock("./agent-configuration-panel", () => ({
   AgentConfigurationPanel: (props: ComponentProps<typeof AgentConfigurationPanel>) => (
     <>
       <button onClick={() => props.onRuntimeSelect?.("local")}>{props.draft.name}</button>
+      <button onClick={() => props.onChange({
+        ...props.draft, skillIds: new Set([...props.draft.skillIds, "extra"]),
+      })}>Add extra skill</button>
       <button onClick={() => props.onRuntimeSelect?.("qoder")}>Qoder</button>
     </>
   ),
@@ -70,13 +74,15 @@ beforeEach(() => {
     { id: "qoder", provider: "qoder_cloud", status: "online", owner_id: "user", visibility: "public" }]);
   mocks.listMembers.mockResolvedValue([]);
   mocks.listSkills.mockResolvedValue([{ id: "local-skill", name: "Review" }]);
-  mocks.previewAgentCopy.mockResolvedValue({
-    source_version: "v1", max_concurrent_tasks: 3, tool_details_visibility: "restricted",
-    name: "Reviewer", description: "", instructions: "Read the diff", model: "old-model",
-    conversation_starters: [], skill_names: ["Review", "Missing"],
-  });
+  mocks.previewAgentCopy.mockResolvedValue(preview);
   mocks.copyAgentToWorkspace.mockResolvedValue({ id: "new" });
 });
+
+const preview = {
+  source_version: "v1", max_concurrent_tasks: 3, tool_details_visibility: "restricted",
+  name: "Reviewer", description: "", instructions: "Read the diff", model: "old-model",
+  conversation_starters: [], skill_names: ["Review", "Missing"],
+};
 
 afterEach(cleanup);
 
@@ -98,6 +104,39 @@ it("requires a destination runtime and explicit skill selection before creating"
       source_version: "v1", runtime_id: "local", permission_mode: "private", skill_ids: ["local-skill"],
       instructions: "Read the diff", model: undefined,
     }));
+});
+
+it("toggles only unique matches and preserves manually added skills", async () => {
+  mocks.listSkills.mockResolvedValueOnce([
+    { id: "review", name: "Review" }, { id: "lint", name: "Lint" },
+    { id: "a", name: "Shared" }, { id: "b", name: "Shared" },
+    { id: "extra", name: "Extra" },
+  ]);
+  mocks.previewAgentCopy.mockResolvedValueOnce({
+    ...preview, skill_names: ["Review", "Lint", "Shared", "Missing"],
+  });
+  renderCopy();
+  expect(await screen.findByText("Matched 2/4 · Unmatched 2 · Selected 0")).toBeTruthy();
+  fireEvent.click(screen.getByText("Reviewer"));
+  fireEvent.click(screen.getByText("Add extra skill"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Review" }));
+  expect(screen.getByText(/Selected 1$/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Select all matches" }));
+  expect(screen.getByText(/Selected 2$/)).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Lint" })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Deselect all matches" }));
+  expect(screen.getByText(/Selected 0$/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /create agent/i }));
+  await waitFor(() => expect(mocks.copyAgentToWorkspace).toHaveBeenCalledWith(
+    "origin", "agent", "target", expect.objectContaining({ skill_ids: ["extra"] }),
+  ));
+});
+
+it("offers no bulk action when no skills match", async () => {
+  mocks.listSkills.mockResolvedValueOnce([]);
+  renderCopy();
+  expect(await screen.findByText("Matched 0/2 · Unmatched 2 · Selected 0")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Select all matches" })).toBeNull();
 });
 
 it("does not create an agent when cancelled", async () => {

@@ -7,6 +7,9 @@
     "notice": "副本獨立運作，預設僅自己可呼叫。請檢查指令中的資源引用。密鑰、MCP 設定、自訂參數和授權清單不會複製。",
     "model": "來源模型：",
     "skills": "請核對內容後勾選技能，同名技能的行為可能不同。",
+    "skill_summary": "已相符 {{matched}}/{{total}} · 未相符 {{unmatched}} · 已選 {{selected}}",
+    "select_matches": "選取全部相符項目",
+    "clear_matches": "取消選取全部相符項目",
     "unmatched": "無唯一相符項目",
     "unavailable": "請先在此工作區連接可用的執行環境。"
   },

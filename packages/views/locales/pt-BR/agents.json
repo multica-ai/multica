@@ -7,6 +7,9 @@
     "notice": "A cópia é independente e privada por padrão. Confira as referências nas instruções. Segredos, configurações MCP, argumentos personalizados e permissões ficam de fora.",
     "model": "Modelo original:",
     "skills": "Confira as habilidades antes de selecioná-las. Nomes iguais não garantem o mesmo comportamento.",
+    "skill_summary": "Correspondências {{matched}}/{{total}} · Sem correspondência {{unmatched}} · Selecionadas {{selected}}",
+    "select_matches": "Selecionar todas as correspondências",
+    "clear_matches": "Desmarcar todas as correspondências",
     "unmatched": "Sem correspondência única",
     "unavailable": "Conecte um ambiente de execução neste espaço."
   },

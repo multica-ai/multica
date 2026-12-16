@@ -7,6 +7,9 @@
     "notice": "La copie est indépendante et privée par défaut. Vérifiez les références dans les instructions. Les secrets, paramètres MCP, arguments personnalisés et autorisations sont exclus.",
     "model": "Modèle source :",
     "skills": "Vérifiez les compétences avant de les sélectionner. Un même nom peut cacher un comportement différent.",
+    "skill_summary": "Correspondances {{matched}}/{{total}} · Sans correspondance {{unmatched}} · Sélection {{selected}}",
+    "select_matches": "Sélectionner toutes les correspondances",
+    "clear_matches": "Désélectionner toutes les correspondances",
     "unmatched": "Aucune correspondance unique",
     "unavailable": "Connectez un environnement d’exécution dans cet espace."
   },

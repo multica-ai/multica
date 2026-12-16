@@ -7,6 +7,9 @@
     "notice": "La copia es independiente y privada por defecto. Revisa las referencias de las instrucciones. Se excluyen secretos, ajustes MCP, argumentos personalizados y permisos.",
     "model": "Modelo original:",
     "skills": "Revisa las habilidades antes de seleccionarlas. Un mismo nombre no garantiza el mismo comportamiento.",
+    "skill_summary": "Coincidencias {{matched}}/{{total}} · Sin coincidencia {{unmatched}} · Seleccionadas {{selected}}",
+    "select_matches": "Seleccionar todas las coincidencias",
+    "clear_matches": "Deseleccionar todas las coincidencias",
     "unmatched": "Sin coincidencia única",
     "unavailable": "Conecta un entorno de ejecución en este espacio."
   },

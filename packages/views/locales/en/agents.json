@@ -7,6 +7,9 @@
     "notice": "This copy is independent. Check references in the instructions. Secrets, MCP settings, custom arguments and access lists are excluded. Only you can run it by default.",
     "model": "Source model:",
     "skills": "Choose matching skills after checking their contents. Names alone do not guarantee the same behavior.",
+    "skill_summary": "Matched {{matched}}/{{total}} · Unmatched {{unmatched}} · Selected {{selected}}",
+    "select_matches": "Select all matches",
+    "clear_matches": "Deselect all matches",
     "unmatched": "No unique match",
     "unavailable": "Connect an available runtime in this workspace to continue."
   },

@@ -7,6 +7,9 @@
     "notice": "副本独立运行，默认仅自己可调用。请检查指令中的资源引用。密钥、MCP 配置、自定义参数和授权列表不会复制。",
     "model": "源模型：",
     "skills": "请核对内容后勾选 skill，同名 skill 的行为可能不同。",
+    "skill_summary": "已匹配 {{matched}}/{{total}} · 未匹配 {{unmatched}} · 已选 {{selected}}",
+    "select_matches": "选择全部匹配项",
+    "clear_matches": "取消选择全部匹配项",
     "unmatched": "无唯一匹配项",
     "unavailable": "请先在此工作区连接可用的运行环境。"
   },

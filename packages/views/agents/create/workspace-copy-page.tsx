@@ -141,6 +141,25 @@ function CopyForm({ source, agentId, preview, leave, owner, pending, restart, re
   ));
   const matchingModel = catalog.data?.models.find((item) => item.id === preview.model);
   const qoder = runtime?.provider === "qoder_cloud";
+  const skillMatches = preview.skill_names.map((name) => {
+    const matches = form.workspaceSkills.filter((skill) => skill.name === name);
+    return { name, skill: matches.length === 1 ? matches[0] : undefined };
+  });
+  const matchedIds = skillMatches.flatMap(({ skill }) => skill ? [skill.id] : []);
+  const selectedMatches = matchedIds.filter((id) => form.draft.skillIds.has(id)).length;
+  const allMatchedSelected = selectedMatches === matchedIds.length;
+
+  function setSkillsSelected(ids: string[], selected: boolean) {
+    form.setDraft((draft) => {
+      const skillIds = new Set(draft.skillIds);
+      for (const id of ids) {
+        if (selected) skillIds.add(id);
+        else skillIds.delete(id);
+      }
+      return { ...draft, skillIds };
+    });
+  }
+
   const needsSkills = !qoder && (preview.skill_names.length > 0 || form.draft.skillIds.size > 0);
   const canCreate = (!needsSkills || form.skillsLoaded) && !conflict && !nameError && form.draftReady && !!form.draft.name.trim() && runtime?.status === "online";
   const submit = useMutation({
@@ -246,19 +265,30 @@ function CopyForm({ source, agentId, preview, leave, owner, pending, restart, re
             {preview.skill_names.length > 0 && !qoder && form.skillsLoaded && (
               <>
                 <p>{t(($) => $.workspace_copy.skills)}</p>
-                {preview.skill_names.map((name) => {
-                  const matches = form.workspaceSkills.filter((s) => s.name === name);
-                  const skill = matches.length === 1 ? matches[0] : undefined;
+                <div className="flex flex-wrap items-center gap-2">
+                  <span role="status">
+                    {t(($) => $.workspace_copy.skill_summary, {
+                      matched: matchedIds.length,
+                      total: skillMatches.length,
+                      unmatched: skillMatches.length - matchedIds.length,
+                      selected: selectedMatches,
+                    })}
+                  </span>
+                  {matchedIds.length > 0 && (
+                    <Button type="button" variant="outline" size="sm"
+                      onClick={() => setSkillsSelected(matchedIds, !allMatchedSelected)}>
+                      {allMatchedSelected
+                        ? t(($) => $.workspace_copy.clear_matches)
+                        : t(($) => $.workspace_copy.select_matches)}
+                    </Button>
+                  )}
+                </div>
+                {skillMatches.map(({ name, skill }) => {
                   if (!skill) return <p key={name}>{name} · {t(($) => $.workspace_copy.unmatched)}</p>;
                   return (
                     <label key={name} className="flex items-center gap-2">
                       <Checkbox checked={form.draft.skillIds.has(skill.id)}
-                        onCheckedChange={(checked) => {
-                          const skillIds = new Set(form.draft.skillIds);
-                          if (checked) skillIds.add(skill.id);
-                          else skillIds.delete(skill.id);
-                          form.setDraft({ ...form.draft, skillIds });
-                        }} />
+                        onCheckedChange={(checked) => setSkillsSelected([skill.id], checked === true)} />
                       {name}
                     </label>
                   );
