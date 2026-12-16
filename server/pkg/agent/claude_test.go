@@ -1550,7 +1550,7 @@ func TestClaudeExecuteReportsRateLimits(t *testing.T) {
 func TestClaudeMCPStartupWarnings(t *testing.T) {
 	t.Parallel()
 	startup := json.RawMessage(`{"type":"system","subtype":"init","session_id":"probe","mcp_servers":[
-		{"name":"docs","status":"needs-auth","headers":{"Authorization":"secret"}},
+		{"name":"claude.ai Google Drive","status":"needs-auth","headers":{"Authorization":"secret"}},
 		{"name":"search","status":"failed","error":"private details"},
 		{"name":"ready","status":"connected"},
 		{"name":"starting","status":"pending"},
@@ -1570,7 +1570,7 @@ func TestClaudeMCPStartupWarnings(t *testing.T) {
 		}
 	}
 	want := []Message{
-		{Type: MessageText, Content: "Warning: MCP server docs requires authentication. Reconnect it before using its tools.\n\n"},
+		{Type: MessageText, Content: "Warning: MCP server claude.ai Google Drive requires authentication. Reconnect it before using its tools.\n\n"},
 		{Type: MessageText, Content: "Warning: MCP server search failed to start.\n\n"},
 		{Type: MessageText, Content: "Warning: An MCP server failed to start.\n\n"},
 	}
@@ -1579,5 +1579,24 @@ func TestClaudeMCPStartupWarnings(t *testing.T) {
 	}
 	if r := <-session.Result; r.Status != "completed" || r.Output != "OK" || r.Error != "" {
 		t.Fatalf("unexpected result: %+v", r)
+	}
+}
+
+func TestClaudeChatSkipsMCPStartupWarnings(t *testing.T) {
+	t.Parallel()
+	ch := make(chan Message, 4)
+	turn := &claudeTurn{msgCh: ch, opts: ExecOptions{SuppressMCPStartupWarnings: true}}
+	turn.handleMessage(claudeSDKMessage{
+		Type: "system", Subtype: "init", SessionID: "chat",
+		MCPServers: json.RawMessage(`[{"name":"docs","status":"needs-auth"},{"name":"search","status":"failed"}]`),
+	})
+	close(ch)
+	var got []Message
+	for msg := range ch {
+		got = append(got, msg)
+	}
+	want := []Message{{Type: MessageStatus, Status: "running", SessionID: "chat"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("chat init messages = %#v, want %#v", got, want)
 	}
 }

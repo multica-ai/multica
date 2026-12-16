@@ -666,7 +666,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		sid := t.sessionID
 		t.mu.Unlock()
 		trySend(t.msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sid})
-		if msg.Subtype == "init" {
+		if msg.Subtype == "init" && !t.opts.SuppressMCPStartupWarnings {
 			emitClaudeMCPWarnings(t.msgCh, msg.MCPServers)
 		}
 		if end {
@@ -1291,7 +1291,7 @@ func claudeMapHasAsyncLaunchStatus(value map[string]any) bool {
 	return ok && status == "async_launched"
 }
 
-var claudeMCPServerLabel = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
+var claudeMCPServerLabel = regexp.MustCompile(`^[a-zA-Z0-9_.: -]{1,128}$`)
 
 func emitClaudeMCPWarnings(ch chan<- Message, raw json.RawMessage) {
 	var servers []struct {
@@ -1313,6 +1313,7 @@ func emitClaudeMCPWarnings(ch chan<- Message, raw json.RawMessage) {
 		}
 		// Never copy connection details or raw error text into the transcript.
 		label := "An MCP server"
+		server.Name = strings.TrimSpace(server.Name)
 		if claudeMCPServerLabel.MatchString(server.Name) && redact.Text(server.Name) == server.Name {
 			label = "MCP server " + server.Name
 		}
