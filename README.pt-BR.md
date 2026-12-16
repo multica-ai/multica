@@ -213,7 +213,8 @@ quadro e nos comentários.
 
 **3. Atribua algo a ele.** Crie uma tarefa em **A fazer** e atribua-a ao agente para iniciar a
 execução na sua máquina. Atribuir uma tarefa no **Backlog** não inicia a execução. Quando quiser
-começar, mova a tarefa para **A fazer**.
+começar, mova a tarefa para **A fazer**. O agente comenta o andamento e move a tarefa para
+**Em revisão** quando terminar.
 
 Passo a passo completo: [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Tutorial](https://multica.ai/docs/pt-BR/tutorial)
 

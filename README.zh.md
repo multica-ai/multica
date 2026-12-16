@@ -195,6 +195,7 @@ multica setup self-host
 
 **3. 派给它一件事。** 新建一个「待办」任务，指派给这个智能体，它就会在你的机器上开始工作。
 指派「待规划」任务不会触发运行，准备好后再把它移到「待办」。
+智能体会边做边评论，干完把任务挪到「审核中」。
 
 完整流程：[快速开始](https://multica.ai/docs/zh/cloud-quickstart) · [上手教程](https://multica.ai/docs/zh/tutorial)
 
