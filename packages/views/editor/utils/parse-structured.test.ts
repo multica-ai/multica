@@ -72,6 +72,20 @@ describe("parseStructured", () => {
     expect(parseStructured(text, "yaml").ok).toBe(false);
   });
 
+  it.each([
+    '9007199254740993: A\n"9007199254740993": B\n',
+    '"9007199254740993": A\n9007199254740993: B\n',
+    '-9007199254740993: A\n"-9007199254740993": B\n',
+  ])("still reports a large integer YAML key repeated as a string: %j", (text) => {
+    expect(parseStructured(text, "yaml").ok).toBe(false);
+  });
+
+  it("keeps a large integer YAML key and a different quoted key apart", () => {
+    expect(
+      parseStructured('9007199254740993: A\n"9007199254740994": B\n', "yaml"),
+    ).toEqual({ ok: true, value: { "9007199254740993": "A", "9007199254740994": "B" } });
+  });
+
   it("keeps every digit of a YAML 1.1 sexagesimal integer", () => {
     expect(parseStructured("%YAML 1.1\n---\nid: 150119987579016:33\n", "yaml")).toEqual({
       ok: true,
