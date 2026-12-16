@@ -314,6 +314,10 @@ func runFakeClaudeResumeInterruptedTurn() {
 		id, text := promptOf(prompt)
 		lifecycle(id, "queued")
 		lifecycle(id, "started")
+		emit(map[string]any{"type": "assistant", "message": map[string]any{
+			"id": "msg-folded", "role": "assistant", "model": "claude-opus-5-5",
+			"content": []any{map[string]any{"type": "text", "text": "reply to " + text}},
+		}})
 		lifecycle(id, "completed")
 		emit(map[string]any{"type": "result", "subtype": "success", "result": "reply to " + text, "is_error": false})
 		lifecycle("re-run-of-cut-off-turn", "completed")

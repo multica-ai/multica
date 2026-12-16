@@ -185,7 +185,7 @@ func TestClaudeExplicitSkillsExecute(t *testing.T) {
 			if !tc.rejected {
 				response = fmt.Sprintf(`{"subtype":"success","request_id":"multica-supplement-initialize","response":{"commands":[{"name":"first-multica","description":%q}]}}`, tc.description)
 			}
-			script := "#!/bin/sh\nIFS= read -r init\nprintf '%s\\n' \"$init\" > \"$INIT_CAPTURE\"\nprintf '%s\\n' '{\"type\":\"control_response\",\"response\":" + response + "}'\nIFS= read -r input\nprintf '%s\\n' \"$input\" > \"$CAPTURE\"\nprintf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"done\"}'\ncat >/dev/null\n"
+			script := "#!/bin/sh\nIFS= read -r init\nprintf '%s\\n' \"$init\" > \"$INIT_CAPTURE\"\nprintf '%s\\n' '{\"type\":\"control_response\",\"response\":" + response + "}'\nIFS= read -r input\nprintf '%s\\n' \"$input\" > \"$CAPTURE\"\nprintf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}'\nprintf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"done\"}'\ncat >/dev/null\n"
 			writeTestExecutable(t, path, []byte(script))
 			initCapture := filepath.Join(dir, "initialize.json")
 			backend := &claudeBackend{cfg: Config{ExecutablePath: path, Logger: slog.Default(), Env: map[string]string{"CAPTURE": capture, "INIT_CAPTURE": initCapture, "IS_SANDBOX": "1"}}}
@@ -411,6 +411,7 @@ func TestClaudeSkillInitializationUsesHandshakeTimeout(t *testing.T) {
 	writeTestExecutable(t, path, []byte(`#!/bin/sh
 IFS= read -r init
 IFS= read -r input
+printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"fallback completed"}]}}'
 printf '%s\n' '{"type":"result","subtype":"success","result":"fallback completed"}'
 cat >/dev/null
 `))

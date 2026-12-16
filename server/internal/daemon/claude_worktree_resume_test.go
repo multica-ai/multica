@@ -151,6 +151,7 @@ printf '%s\n' "$CLAUDE_CONFIG_DIR" "$HOME" >> "$CAPTURE_FILE"
 printf 'first turn work\n' > task-work.txt
 IFS= read -r _
 printf '%s\n' '{"type":"system","session_id":"session-custom-config"}'
+printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-custom-config","result":"done"}'
 `))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

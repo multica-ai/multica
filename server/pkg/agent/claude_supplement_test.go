@@ -281,6 +281,7 @@ func runFakeClaudeSupplement() {
 		if prompt := read(); prompt["type"] != "user" {
 			os.Exit(19)
 		}
+		fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"original goal completed"}]}}`)
 		fmt.Println(`{"type":"result","subtype":"success","result":"original goal completed"}`)
 		if _, err := reader.ReadBytes('\n'); err != io.EOF {
 			os.Exit(19)
@@ -322,6 +323,7 @@ func runFakeClaudeSupplement() {
 	if out := hook("Stop"); len(out) != 0 {
 		os.Exit(17)
 	}
+	fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"original goal and tests completed"}]}}`)
 	fmt.Println(`{"type":"result","subtype":"success","session_id":"claude-supplement","result":"original goal and tests completed"}`)
 	if _, err := reader.ReadBytes('\n'); err != io.EOF {
 		os.Exit(18)
@@ -428,6 +430,7 @@ func runFakeClaudePendingControlResult() {
 			os.Exit(23)
 		}
 	}
+	fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`)
 	fmt.Println(`{"type":"result","subtype":"success","result":"done"}`)
 	for i := 0; i < 128; i++ {
 		fmt.Printf(`{"type":"log","log":{"level":"info","message":"%s"}}`+"\n", strings.Repeat("x", 4096))

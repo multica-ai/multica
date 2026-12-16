@@ -49,7 +49,7 @@ printf '%s\n' "$input" > "$SKILL_CAPTURE/input-$attempt.json"
 case "$*" in
   *--resume*) printf '%s\n' 'No conversation found with session ID: skill-session-1' >&2
     printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true}';;
-  *) printf '{"type":"result","subtype":"success","session_id":"skill-session-%s","result":"done"}\n' "$attempt";;
+  *) printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}'; printf '{"type":"result","subtype":"success","session_id":"skill-session-%s","result":"done"}\n' "$attempt";;
 esac
 cat >/dev/null
 `))
