@@ -68,6 +68,18 @@ var errNestedGitScanLimit = errors.New("nested git scan entry limit reached")
 // (a JavaScript monorepo's node_modules alone can exceed 150k entries).
 var regenerableCacheDirs = buildPatternSet(DefaultGCArtifactPatterns)
 
+// wrapperCacheDirs are the caches skipped while searching non-Git workdir
+// directories. Without a .gitignore to confirm it, a generic name such as
+// build or out may hold a task's checkouts, so like artifact cleanup this
+// search only skips unambiguous cache names.
+var wrapperCacheDirs = func() map[string]struct{} {
+	dirs := buildPatternSet(DefaultGCArtifactPatterns)
+	for name := range ambiguousArtifactPatterns {
+		delete(dirs, name)
+	}
+	return dirs
+}()
+
 // taskWorkdirRepos is the result of one discovery pass over <taskDir>/workdir.
 type taskWorkdirRepos struct {
 	// checkouts are the workdir/<name> repositories GC may reclaim one by one.
@@ -130,13 +142,18 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r tas
 		r.incomplete = err != nil && !errors.Is(err, os.ErrNotExist)
 		return r
 	}
-	// A repository at workdir itself accounts for everything below it.
-	searchWrappers := wholeTask
-	if wholeTask {
-		if _, err := os.Lstat(filepath.Join(workdirPath, ".git")); err == nil {
+	// A repository at workdir itself accounts for everything below it; its
+	// submodules and nested repositories are not separate checkouts.
+	if _, err := os.Lstat(filepath.Join(workdirPath, ".git")); err == nil {
+		if wholeTask {
 			r.others = append(r.others, workdirCheckoutInfo{Path: workdirPath, State: inspectCheckoutGitState(ctx, workdirPath)})
-			searchWrappers = false
 		}
+		r.hasNonCheckoutContent = true
+		return r
+	} else if !errors.Is(err, os.ErrNotExist) {
+		r.hasNonCheckoutContent = true
+		r.incomplete = true
+		return r
 	}
 	entries, err := os.ReadDir(workdirPath)
 	if err != nil {
@@ -158,8 +175,8 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r tas
 				r.checkouts = append(r.checkouts, workdirCheckoutInfo{Path: entryPath, State: inspectCheckoutGitState(ctx, entryPath)})
 				continue
 			}
-			if searchWrappers {
-				repos, ok := findGitRepos(ctx, entryPath, &budget, false)
+			if wholeTask {
+				repos, ok := findGitRepos(ctx, entryPath, &budget, wrapperCacheDirs)
 				r.incomplete = r.incomplete || !ok
 				for _, repo := range repos {
 					r.others = append(r.others, workdirCheckoutInfo{Path: repo, State: inspectCheckoutGitState(ctx, repo)})
@@ -177,11 +194,11 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r tas
 // findGitRepos walks root for directories holding Git metadata (a `.git`
 // directory or file) and returns them without descending into them; each is
 // inspected as a repository of its own. Linked directories are not followed:
-// removal deletes a link, never its target. With skipCaches, directories named
-// in regenerableCacheDirs are not searched below their own top level. ok is
-// false when the walk did not finish (entry budget spent, unreadable
-// directory, cancellation), so callers fail closed.
-func findGitRepos(ctx context.Context, root string, budget *int, skipCaches bool) (repos []string, ok bool) {
+// removal deletes a link, never its target. Directories named in skipDirs are
+// not searched below their own top level. ok is false when the walk did not
+// finish (entry budget spent, unreadable directory, cancellation), so callers
+// fail closed.
+func findGitRepos(ctx context.Context, root string, budget *int, skipDirs map[string]struct{}) (repos []string, ok bool) {
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
@@ -209,7 +226,7 @@ func findGitRepos(ctx context.Context, root string, budget *int, skipCaches bool
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if _, cache := regenerableCacheDirs[entry.Name()]; skipCaches && cache {
+		if _, skip := skipDirs[entry.Name()]; skip {
 			return filepath.SkipDir
 		}
 		return nil
@@ -242,7 +259,7 @@ func nestedGitRepos(ctx context.Context, repoDir string, ignoredDirs []string, b
 		}
 	}
 	for _, rel := range ignoredDirs {
-		found, ok := findGitRepos(ctx, filepath.Join(repoDir, filepath.FromSlash(rel)), budget, true)
+		found, ok := findGitRepos(ctx, filepath.Join(repoDir, filepath.FromSlash(rel)), budget, regenerableCacheDirs)
 		if !ok {
 			return nil, false
 		}

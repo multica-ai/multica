@@ -23,7 +23,7 @@ func pushedGCRepo(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	remote := filepath.Join(t.TempDir(), "remote.git")
-	runGitForGC(t, "", "init", "--bare", remote)
+	runGitForGC(t, "", "init", "--bare", "-b", "main", remote)
 	runGitForGC(t, dir, "remote", "add", "origin", remote)
 	runGitForGC(t, dir, "push", "-u", "origin", "main")
 }
@@ -154,11 +154,11 @@ func TestFindGitReposFailsClosedAtEntryLimit(t *testing.T) {
 		writeGCFile(t, filepath.Join(root, name), "x\n")
 	}
 	budget := 3
-	if _, ok := findGitRepos(context.Background(), root, &budget, false); ok {
+	if _, ok := findGitRepos(context.Background(), root, &budget, nil); ok {
 		t.Fatal("walk past the entry limit reported a complete result")
 	}
 	budget = 10
-	if _, ok := findGitRepos(context.Background(), root, &budget, false); !ok {
+	if _, ok := findGitRepos(context.Background(), root, &budget, nil); !ok {
 		t.Fatal("walk within the entry limit reported an incomplete result")
 	}
 }
@@ -241,6 +241,58 @@ func TestStorageClassifiesSubmoduleCheckouts(t *testing.T) {
 				t.Fatalf("non-force delete kept a clean submodule checkout: %+v", result)
 			}
 		})
+	}
+}
+
+// When workdir itself is a repository, its submodule is part of it, not a
+// checkout GC may reclaim on its own.
+func TestEarlyGCKeepsSubmoduleOfWorkdirRepository(t *testing.T) {
+	d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issues":[{"id":"issue1","found":true,"status":"in_progress","category":"started","updated_at":"` + time.Now().Add(-48*time.Hour).UTC().Format(time.RFC3339) + `"}]}`))
+	}))
+	d.cfg.GCTTL = 24 * time.Hour
+	d.cfg.GCCompletedTaskTTL = 14 * 24 * time.Hour
+	d.cfg.GCUnchangedCheckoutTTL = 24 * time.Hour
+	d.cfg.GCArtifactTTL = 0
+	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
+		Kind: execenv.GCKindIssue, IssueID: "issue1", TaskID: "task1", WorkspaceID: "ws1", CompletedAt: time.Now().Add(-48 * time.Hour),
+	})
+	workdir := filepath.Join(taskDir, "workdir")
+	pushedGCRepo(t, workdir)
+	sub := addPushedSubmodule(t, workdir)
+	writeGCFile(t, filepath.Join(workdir, "README.md"), "unfinished parent work\n")
+
+	if checkouts, _ := inspectTaskWorkdirCheckouts(context.Background(), taskDir); len(checkouts) != 0 {
+		t.Fatalf("submodule of the workdir repository listed as a checkout: %+v", checkouts)
+	}
+	d.RunManualGC(context.Background(), ManualGCOptions{})
+	if _, err := os.Stat(filepath.Join(sub, "README.md")); err != nil {
+		t.Fatalf("GC removed the submodule of a dirty workdir repository: %v", err)
+	}
+	if state, _, safe := classifyTaskStorageSafety(context.Background(), taskDir); safe || state != "dirty" {
+		t.Fatalf("classifyTaskStorageSafety = (%q, %v), want dirty and unsafe", state, safe)
+	}
+}
+
+// Outside a checkout, unambiguous dependency caches are not searched, while a
+// generic name such as build may still wrap a task's repository.
+func TestStorageWrapperSearchSkipsOnlyUnambiguousCaches(t *testing.T) {
+	ctx := context.Background()
+	taskDir := createTaskDir(t, t.TempDir(), "ws1", "task1", nil)
+	// An unclassifiable repository that would make the task unknown if found.
+	runGitForGC(t, "", "init", filepath.Join(taskDir, "workdir", "app", "node_modules", "pkg"))
+	writeGCFile(t, filepath.Join(taskDir, "workdir", "app", "index.js"), "console.log(1)\n")
+
+	if state, _, safe := classifyTaskStorageSafety(ctx, taskDir); state != "no_repo" || !safe {
+		t.Fatalf("task with node_modules and no repository: (%q, %v), want no_repo and safe", state, safe)
+	}
+
+	repo := filepath.Join(taskDir, "workdir", "build", "repo")
+	pushedGCRepo(t, repo)
+	writeGCFile(t, filepath.Join(repo, "README.md"), "unfinished work\n")
+	if state, _, safe := classifyTaskStorageSafety(ctx, taskDir); state != "dirty" || safe {
+		t.Fatalf("dirty repository under workdir/build: (%q, %v), want dirty and unsafe", state, safe)
 	}
 }
 
