@@ -67,7 +67,7 @@ export function EmailNotificationSetting() {
             onCheckedChange={handleToggle}
           />
         ) : (
-          <span className="shrink-0 text-xs font-medium text-muted-foreground">
+          <span className="shrink-0 text-caption font-medium text-muted-foreground">
             {t(($) => $.notifications.email.unavailable_badge)}
           </span>
         )}

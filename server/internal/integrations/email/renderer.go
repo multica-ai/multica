@@ -146,6 +146,8 @@ func actionVerb(notifType string) string {
 		return "Owner joined project"
 	case "app_tool_calls_quota_exceeded":
 		return "App call limit reached"
+	case "issue_snoozed":
+		return "Snooze reminder"
 	case "doc_comment":
 		return "New comment on a doc"
 	case "doc_mentioned":
