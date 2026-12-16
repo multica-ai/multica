@@ -97,7 +97,7 @@ func TestGetIssueOversizedThread(t *testing.T) {
 				// to comments before it hands the result to the encoder.
 				text, clipped, err := encodeToolResult(toolGetIssue, map[string]any{
 					"thread_id": rootID, "comments": comments,
-				})
+				}, false)
 				if err != nil || !clipped || len(text) > maxToolResultBytes {
 					t.Fatalf("expected a bounded thread, got %d bytes: %v", len(text), err)
 				}
@@ -160,7 +160,7 @@ func TestToolResultBudgetBoundary(t *testing.T) {
 			padding := strings.Repeat("x", size-len(prefix)-len(suffix))
 			content := "Ж🌍<>&\"\\\n\t\x01" + padding
 			doc := map[string]any{"id": "doc-1", "content": content}
-			text, truncated, err := encodeToolResult(toolGetDoc, map[string]any{"doc": doc})
+			text, truncated, err := encodeToolResult(toolGetDoc, map[string]any{"doc": doc}, false)
 			if err != nil || len(text) > 60_000 || !json.Valid([]byte(text)) {
 				t.Fatalf("invalid result of %d bytes: %v", len(text), err)
 			}
@@ -182,7 +182,7 @@ func TestToolResultBudgetPreservesMemberLimit(t *testing.T) {
 		"members": []map[string]any{{"user_id": "u1", "name": "A & B"}},
 		"total":   2, "truncated": true,
 	}
-	text, truncated, err := encodeToolResult(toolListMembers, payload)
+	text, truncated, err := encodeToolResult(toolListMembers, payload, false)
 	if err != nil || !truncated || text != `{"members":[{"name":"A & B","user_id":"u1"}],"total":2,"truncated":true}` {
 		t.Fatalf("unexpected member result %q, truncated=%t, err=%v", text, truncated, err)
 	}
@@ -195,7 +195,7 @@ func TestListIssuesBudgetContinuesAfterReturnedItems(t *testing.T) {
 	}
 	text, truncated, err := encodeToolResult(toolListIssues, map[string]any{
 		"offset": 5, "limit": 50, "total": 70, "issues": items,
-	})
+	}, false)
 	if err != nil || !truncated || len(text) > 60_000 {
 		t.Fatalf("expected a bounded page, got %d bytes: %v", len(text), err)
 	}
@@ -220,7 +220,7 @@ func TestThreadBudgetKeepsRootAndNewestReplies(t *testing.T) {
 	}
 	text, truncated, err := encodeToolResult(toolGetIssue, map[string]any{
 		"thread_id": "root", "comments": rows,
-	})
+	}, false)
 	if err != nil || !truncated || len(text) > 60_000 {
 		t.Fatalf("expected a bounded thread, got %d bytes: %v", len(text), err)
 	}
@@ -244,7 +244,7 @@ func TestWriteBudgetKeepsReceiptWhenAttachmentsDoNotFit(t *testing.T) {
 		"id": "c1", "issue_id": "i1", "revision": 1, "issue_revision": 9,
 		"attachments": []any{map[string]any{"url": strings.Repeat("x", 75_000)}},
 	}
-	text, truncated, err := encodeToolResult(toolAddComment, map[string]any{"comment": comment})
+	text, truncated, err := encodeToolResult(toolAddComment, map[string]any{"comment": comment}, true)
 	if err != nil || !truncated || len(text) > 60_000 {
 		t.Fatalf("expected a bounded receipt, got %d bytes: %v", len(text), err)
 	}
@@ -294,9 +294,81 @@ func FuzzToolResultBudget(f *testing.F) {
 	f.Add(strings.Repeat("\x00\n\\\"<>&Ж", 5000))
 	f.Fuzz(func(t *testing.T, body string) {
 		payload := map[string]any{"issue": map[string]any{"id": "i", "description": body}}
-		text, _, err := encodeToolResult(toolGetIssue, payload)
+		text, _, err := encodeToolResult(toolGetIssue, payload, false)
 		if err != nil || len(text) > 60_000 || !utf8.ValidString(text) || !json.Valid([]byte(text)) {
 			t.Fatalf("invalid result of %d bytes: %v", len(text), err)
 		}
 	})
+}
+
+func TestCreateDocWithLongSlugReturnsReceipt(t *testing.T) {
+	// Workspace slugs are only checked for format, not length. With an app URL
+	// the slug appears in both the workspace field and the doc URL, so the
+	// smallest preview of the doc still does not fit.
+	slug := strings.Repeat("a", 31_000)
+	var calls []recordedCall
+	base := newFakeBackend(t, &calls)
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/workspaces" {
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "ws-1", "name": "Acme", "slug": slug, "issue_prefix": "ACM"},
+			})
+			return
+		}
+		base.ServeHTTP(w, r)
+	})
+	var logs []db.InsertMCPCallLogParams
+	svc := New(Config{Backend: backend, AppURL: "https://multica.ai", OnCallLogged: func(p db.InsertMCPCallLogParams) {
+		logs = append(logs, p)
+	}})
+	pat := middleware.PATAuth{UserID: "user-1", Scopes: []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}}
+	rec := postMCP(t, svc, "/mcp", pat, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": toolCreateDoc, "arguments": map[string]any{
+			"title": "Doc", "content": "short",
+		}},
+	})
+	payload, isErr := decodeToolPayload(t, rec)
+	if isErr {
+		t.Fatalf("a successful write was reported as an error: %v", payload["error"])
+	}
+	checkPartialResult(t, payload, "doc")
+	doc, _ := payload["doc"].(map[string]any)
+	if doc["id"] != "doc-new" || doc["revision"] != float64(1) {
+		t.Fatalf("missing created document ID or revision: %v", doc)
+	}
+	writes := 0
+	for _, c := range calls {
+		if c.Method == http.MethodPost && c.Path == "/api/docs" {
+			writes++
+		}
+	}
+	if writes != 1 {
+		t.Fatalf("document writes = %d, want 1", writes)
+	}
+	if len(logs) != 1 || logs[0].Status != "ok" {
+		t.Fatalf("expected one ok call in the audit log, got %+v", logs)
+	}
+}
+
+func TestLongToolErrorKeepsItsMessage(t *testing.T) {
+	// The connection is locked to acme, so this fails before any request and
+	// the error echoes the long selector. It must not read as result_too_large.
+	var calls []recordedCall
+	svc := New(Config{Backend: newFakeBackend(t, &calls)})
+	pat := middleware.PATAuth{UserID: "user-1", Scopes: []string{auth.PATScopeMCPRead}}
+	rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": toolListMembers, "arguments": map[string]any{
+			"workspace": strings.Repeat("Ж", 30_500),
+		}},
+	})
+	payload, isErr := decodeToolPayload(t, rec)
+	text := stringVal(payload["error"])
+	if !isErr || !strings.Contains(text, "locked to workspace") || strings.Contains(text, "result_too_large") {
+		t.Fatalf("expected the original error, got %.200q", text)
+	}
+	if len(text) > 2_100 || !utf8.ValidString(text) {
+		t.Fatalf("error text is %d bytes or not valid UTF-8", len(text))
+	}
 }

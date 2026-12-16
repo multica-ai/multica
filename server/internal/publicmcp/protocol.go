@@ -3,6 +3,7 @@ package publicmcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -351,7 +352,7 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 	var text string
 	var truncated bool
 	if err == nil {
-		text, truncated, err = encodeToolResult(name, payload)
+		text, truncated, err = encodeToolResult(name, payload, spec.write)
 	}
 	durationMS := time.Since(start).Milliseconds()
 	if err != nil {
@@ -372,6 +373,9 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 			"error", err.Error(),
 		)
 		s.recordToolCall(ctx, cc, ws, name, actionKind, "error", err.Error(), durationMS, meta)
+		if errors.Is(err, errResultTooLarge) {
+			return toolResultTooLarge()
+		}
 		return toolError(err.Error())
 	}
 
@@ -395,11 +399,22 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 	return toolTextResult(text)
 }
 
+// maxToolErrorBytes bounds error text, which can echo caller input.
+const maxToolErrorBytes = 2_000
+
 func toolError(msg string) map[string]any {
-	if msg == errResultTooLarge.Error() || len(msg) > maxToolResultBytes {
-		msg = `{"code":"result_too_large","error":"The result exceeds the MCP text budget. Request less data or open the item in Multica."}`
+	if len(msg) > maxToolErrorBytes {
+		msg = truncateUTF8(msg, maxToolErrorBytes) + " ... [error message truncated]"
 	}
 	result := toolTextResult(msg)
+	result["isError"] = true
+	return result
+}
+
+// toolResultTooLarge reports a read whose result cannot fit the text budget.
+// Other errors keep their own message even when it is long.
+func toolResultTooLarge() map[string]any {
+	result := toolTextResult(`{"code":"result_too_large","error":"The result exceeds the MCP text budget. Request less data or open the item in Multica."}`)
 	result["isError"] = true
 	return result
 }

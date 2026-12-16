@@ -13,7 +13,11 @@ const maxPreviewRows = 256
 
 // Reduce the source data, never the serialized JSON. Keep the original result
 // for audit metadata and for callers that also render it as a resource.
-func encodeToolResult(name string, payload any) (string, bool, error) {
+//
+// A write has already happened when this runs, so a write result never fails
+// here: if no preview fits, it falls back to a receipt with only the IDs and
+// revisions of the returned objects (see writeReceipt).
+func encodeToolResult(name string, payload any, write bool) (string, bool, error) {
 	fields, ok := payload.(map[string]any)
 	text, err := encodeWithinBudget(payload)
 	if err != errResultTooLarge {
@@ -21,6 +25,9 @@ func encodeToolResult(name string, payload any) (string, bool, error) {
 		return text, fields["truncated"] == true, err
 	}
 	if !ok {
+		if write {
+			return encodeWriteReceipt(name, nil)
+		}
 		return "", false, errResultTooLarge
 	}
 
@@ -47,7 +54,41 @@ func encodeToolResult(name string, payload any) (string, bool, error) {
 			return text, true, err
 		}
 	}
+	if write {
+		return encodeWriteReceipt(name, fields)
+	}
 	return "", false, errResultTooLarge
+}
+
+// receiptFields are the parts of a written object a client needs to refer to
+// it again or to make the next conditional edit. Free-form values such as the
+// URL or the workspace slug are left out because their length is unbounded.
+var receiptFields = []string{"id", "identifier", "issue_id", "parent_id", "revision", "issue_revision", "description_revision"}
+
+func encodeWriteReceipt(name string, fields map[string]any) (string, bool, error) {
+	receipt := map[string]any{}
+	var changed []string
+	for key, value := range fields {
+		changed = append(changed, key)
+		if row, ok := value.(map[string]any); ok {
+			if ids := pickFields(row, receiptFields...); len(ids) > 0 {
+				receipt[key] = ids
+			}
+		}
+	}
+	slices.Sort(changed)
+	receipt["truncated"] = true
+	receipt["truncated_fields"] = changed
+	receipt["continuation"] = resultContinuation(name, receipt)
+	if text, err := encodeWithinBudget(receipt); err != errResultTooLarge {
+		return text, true, err
+	}
+	// Only reachable with absurdly long IDs. Still report the write as done.
+	text, err := encodeWithinBudget(map[string]any{
+		"truncated":    true,
+		"continuation": resultContinuation(name, nil),
+	})
+	return text, true, err
 }
 
 func encodeWithinBudget(v any) (string, error) {

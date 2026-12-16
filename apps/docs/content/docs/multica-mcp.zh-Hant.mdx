@@ -100,7 +100,7 @@ multica mcp --workspace <workspace-slug>
 
 所有呼叫均嚴格套用工作區成員權限、私人專案/文件 ACL 與機器憑證保護；唯讀授權會隱藏寫入工具並直接拒絕寫入呼叫。
 
-`content[0].text` 中的 JSON 上限為 60,000 位元組。如果伺服器為符合此限制而縮短結果，會將 `truncated` 設為 `true`。此時，`truncated_fields` 會列出受影響的頂層欄位，`continuation` 會說明如何查看其餘內容，例如在 Multica 中開啟任務。如果讀取時無法在此限制內傳回有用的資料，工具會將 `isError` 設為 `true` 並傳回錯誤碼 `result_too_large`。寫入成功後，即使結果不完整，也請勿重複寫入。
+`content[0].text` 中的 JSON 上限為 60,000 位元組。結果超過此限制時，伺服器會縮短較長的文字和清單，將 `truncated` 設為 `true`，在 `truncated_fields` 列出受影響的頂層欄位，並在 `continuation` 說明如何查看其餘內容，例如在 Multica 中開啟任務。部分工具（例如 `list_members`）會自行控制結果大小，只設定 `truncated`。如果讀取時無法在此限制內傳回有用的資料，工具會將 `isError` 設為 `true` 並傳回錯誤碼 `result_too_large`。成功的寫入不會被回報為錯誤：如果連簡短預覽都放不下，結果只保留已寫入物件的 ID 和版本。不要因為結果被縮短而重複寫入。
 
 ### 唯讀 MCP Resources
 
