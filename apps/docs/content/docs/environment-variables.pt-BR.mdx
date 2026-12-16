@@ -182,6 +182,7 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `REDIS_URL` | vazio | A única URL de conexão usada por todos os recursos apoiados em Redis, incluindo limitação de taxa compartilhada, eventos em tempo real, leases WebSocket de canais e caches de token |
 | `REDIS_CLUSTER_MODE` | `false` | Força o cliente Redis Cluster, inclusive para um único endpoint de configuração; o modo cluster exige banco 0 e `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Defina `true` quando um Redis gerenciado bloquear `CLIENT SETNAME` |
+| `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | Intervalo com que os daemons enviam o transcript ao vivo de uma execução que ninguém abriu; execuções abertas e respostas de chat ficam em `150ms`. Requer `REDIS_URL`; `150ms` mantém todas as execuções ao vivo |
 | `RATE_LIMIT_AUTH` | `5` | Requisições por minuto por IP para enviar código de verificação ou iniciar login com Google |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Verificações de código por minuto por IP |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Convites de espaço de trabalho que cada remetente pode criar em uma janela deslizante de 10 minutos; `0` desativa esse limite |

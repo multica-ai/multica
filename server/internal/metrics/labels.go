@@ -40,6 +40,7 @@ const (
 	labelInterval     = "interval"
 
 	labelDaemonVersion = "daemon_version"
+	labelFlushTier     = "flush_tier"
 )
 
 var businessMetricLabels = map[string][]string{
@@ -74,7 +75,7 @@ var businessMetricLabels = map[string][]string{
 	"multica_issue_pull_request_list_total":            {labelResult},
 	"multica_github_pr_snapshot_view_refresh_total":    {},
 	"multica_github_pr_snapshot_refresh_total":         {labelResult},
-	"multica_task_message_batch_rows":                  {labelDaemonVersion},
+	"multica_task_message_batch_rows":                  {labelDaemonVersion, labelFlushTier},
 
 	// PR3 funnel / community / commercial.
 	"multica_signup_total":                             {labelSignupSource},
