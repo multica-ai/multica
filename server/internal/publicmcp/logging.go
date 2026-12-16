@@ -197,7 +197,13 @@ func extractCallMetadata(toolName string, args map[string]any, payload any) call
 			}
 		}
 
-	case toolCreateIssue, toolUpdateIssue, toolGetIssue:
+	case toolCreateLabel:
+		meta.TargetType = "label"
+		if label, ok := resMap["label"].(map[string]any); ok {
+			meta.TargetID = stringVal(label["id"])
+		}
+
+	case toolCreateIssue, toolUpdateIssue, toolGetIssue, toolAttachLabel, toolDetachLabel:
 		meta.TargetType = "issue"
 		issueRef := strings.TrimSpace(stringArg(args, "issue"))
 		if issueRef != "" {

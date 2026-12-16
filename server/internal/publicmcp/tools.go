@@ -2,7 +2,7 @@ package publicmcp
 
 import "github.com/multica-ai/multica/server/internal/auth"
 
-// Public MCP tool names (14 semantic tools).
+// Public MCP tool names (18 semantic tools).
 const (
 	toolListWorkspaces      = "list_workspaces"
 	toolSearch              = "search"
@@ -13,6 +13,10 @@ const (
 	toolGetDoc              = "get_doc"
 	toolListAgentsAndSquads = "list_agents_and_squads"
 	toolListMembers         = "list_members"
+	toolListLabels          = "list_labels"
+	toolCreateLabel         = "create_label"
+	toolAttachLabel         = "attach_label"
+	toolDetachLabel         = "detach_label"
 	toolCreateIssue         = "create_issue"
 	toolUpdateIssue         = "update_issue"
 	toolAddComment          = "add_comment"
@@ -63,6 +67,16 @@ func init() {
 		}
 	}
 	wsProp := strProp("Workspace slug or UUID. Optional when connected to /w/{slug}/mcp, using a workspace-scoped token, or when you belong to a single workspace.")
+
+	issueLabelSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"workspace": wsProp,
+			"issue":     strProp("Issue identifier or UUID."),
+			"label":     strProp("Issue label name (case-insensitive) or hyphenated UUID from list_labels."),
+		},
+		"required": []string{"issue", "label"},
+	}
 
 	readAnnotations := map[string]any{
 		"readOnlyHint":    true,
@@ -237,6 +251,61 @@ func init() {
 						"limit":     intProp("Maximum number of members to return (default 50, max 100)."),
 					},
 				},
+			},
+		},
+		{
+			name: toolListLabels,
+			definition: map[string]any{
+				"name":        toolListLabels,
+				"description": "List issue labels in the workspace or on a specific issue.",
+				"annotations": readAnnotations,
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"workspace": wsProp,
+						"issue":     strProp("Optional issue identifier or UUID. Omit for workspace issue labels."),
+						"limit":     intProp("Page size (default 100, max 100)."),
+						"offset":    intProp("Zero-based offset (default 0). Use next_offset for the next page."),
+					},
+				},
+			},
+		},
+		{
+			name:  toolCreateLabel,
+			write: true,
+			definition: map[string]any{
+				"name":        toolCreateLabel,
+				"description": "Create a workspace label for issues.",
+				"annotations": writeAnnotations(false),
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"workspace": wsProp,
+						"name":      strProp("Label name (up to 32 characters)."),
+						"color":     strProp("Six-digit hex color, e.g. #3b82f6."),
+					},
+					"required": []string{"name", "color"},
+				},
+			},
+		},
+		{
+			name:  toolAttachLabel,
+			write: true,
+			definition: map[string]any{
+				"name":        toolAttachLabel,
+				"description": "Attach an existing workspace label to an issue.",
+				"annotations": writeAnnotations(true),
+				"inputSchema": issueLabelSchema,
+			},
+		},
+		{
+			name:  toolDetachLabel,
+			write: true,
+			definition: map[string]any{
+				"name":        toolDetachLabel,
+				"description": "Detach a label from one issue. The workspace label and other issues are unchanged.",
+				"annotations": writeAnnotations(true),
+				"inputSchema": issueLabelSchema,
 			},
 		},
 		{

@@ -399,8 +399,8 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 9 {
-		t.Fatalf("read-only tools count = %d, want 9", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 10 {
+		t.Fatalf("read-only tools count = %d, want 10", len(listResp.Result.Tools))
 	}
 	for _, tool := range listResp.Result.Tools {
 		if spec, _ := lookupTool(tool.Name); spec.write {
@@ -409,7 +409,7 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 	}
 
 	// Calling a write tool directly must be denied before hitting backend.
-	for _, writeTool := range []string{toolCreateIssue, toolUpdateIssue, toolAddComment, toolCreateDoc, toolEditDoc} {
+	for _, writeTool := range []string{toolCreateIssue, toolUpdateIssue, toolAddComment, toolCreateDoc, toolEditDoc, toolCreateLabel, toolAttachLabel, toolDetachLabel} {
 		rec := postMCP(t, svc, "/w/acme/mcp", readOnlyPAT, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      2,
@@ -556,7 +556,7 @@ func TestWorkspaceSelectorLockVersusDefault(t *testing.T) {
 	})
 }
 
-func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
+func TestToolDiscoveryAndActorStamp(t *testing.T) {
 	var calls []recordedCall
 	svc := New(Config{Backend: newFakeBackend(t, &calls), AppURL: "https://multica.ai"})
 	rwPAT := middleware.PATAuth{
@@ -565,7 +565,7 @@ func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
 		Scopes:      []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
 	}
 
-	// 1. tools/list returns all 14 tools
+	// 1. tools/list returns all tools
 	rec := postMCP(t, svc, "/w/acme/mcp", rwPAT, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	var listResp struct {
 		Result struct {
@@ -573,8 +573,8 @@ func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
-	if len(listResp.Result.Tools) != 14 {
-		t.Fatalf("tools/list count = %d, want 14", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 18 {
+		t.Fatalf("tools/list count = %d, want 18", len(listResp.Result.Tools))
 	}
 
 	callTool := func(name string, args map[string]any) map[string]any {
