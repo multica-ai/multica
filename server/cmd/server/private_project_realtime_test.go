@@ -405,3 +405,58 @@ func TestPrivateProjectTaskCacheExpiresAndRetriesFailures(t *testing.T) {
 		t.Fatalf("expired cache audience = %v, %v, %v", members, private, err)
 	}
 }
+
+type countingIssueAudienceQuerier struct {
+	fakeAudienceQuerier
+	issueCalls int
+	projectID  pgtype.UUID
+}
+
+func (q *countingIssueAudienceQuerier) GetIssueProjectID(context.Context, pgtype.UUID) (pgtype.UUID, error) {
+	q.issueCalls++
+	return q.projectID, nil
+}
+
+// Every transcript message of an issue run names its issue (MUL-11279): the
+// issue's project is read once per run, not once per message, and an issue
+// event in the workspace drops what was cached.
+func TestPrivateProjectRunIssueLookupsAreCached(t *testing.T) {
+	ctx := context.Background()
+	q := &countingIssueAudienceQuerier{projectID: ppUUID(ppPrivate)}
+	a := newPrivateProjectAudience(q)
+	msg := events.Event{Type: protocol.EventTaskMessage, WorkspaceID: ppWorkspace, TaskID: ppSecretTask,
+		Payload: protocol.TaskMessagePayload{TaskID: ppSecretTask, IssueID: ppSecretIssue, Type: "text"}}
+	for range 200 {
+		members, private, err := a.Audience(ctx, msg)
+		if err != nil || !private || len(members) != 2 || members[0] != ppMember {
+			t.Fatalf("audience = %v, %v, %v", members, private, err)
+		}
+	}
+	if q.issueCalls != 1 {
+		t.Fatalf("200 messages read the issue %d times, want 1", q.issueCalls)
+	}
+
+	// The issue moves to the other private project on this replica.
+	q.projectID = ppUUID(ppPrivate2)
+	if _, _, err := a.Audience(ctx, events.Event{Type: protocol.EventIssueUpdated, WorkspaceID: ppWorkspace,
+		Payload: map[string]any{"issue": map[string]any{"id": ppSecretIssue, "project_id": ppPrivate2}}}); err != nil {
+		t.Fatal(err)
+	}
+	members, private, err := a.Audience(ctx, msg)
+	if err != nil || !private || len(members) != 2 || members[1] != ppOther {
+		t.Fatalf("moved issue audience = %v, %v, %v; want the new project's two members", members, private, err)
+	}
+
+	// Events outside a run still read the issue every time.
+	calls := q.issueCalls
+	comment := events.Event{Type: protocol.EventCommentCreated, WorkspaceID: ppWorkspace,
+		Payload: map[string]any{"comment": map[string]any{"id": ppSecretComment, "issue_id": ppSecretIssue}}}
+	for range 2 {
+		if _, _, err := a.Audience(ctx, comment); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if q.issueCalls != calls+2 {
+		t.Fatalf("comment events read the issue %d times, want 2", q.issueCalls-calls)
+	}
+}

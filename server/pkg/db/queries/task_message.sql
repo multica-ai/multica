@@ -3,6 +3,53 @@ INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, 
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING *;
 
+-- name: GetTaskMessageReportTarget :one
+-- Everything ReportTaskMessages reads before it writes a batch, in one round
+-- trip (MUL-11279): the task's links, the workspace of its issue or chat
+-- session, the runtime it is bound to, and who may read its agent's tool
+-- details. Each running task reports several times a second, and these were
+-- four separate whole-row reads (task, issue, runtime, agent) on every batch.
+-- Only the columns the handler uses are selected; issue.description and the
+-- task's JSONB columns can be large.
+--
+-- Every join is LEFT so a missing row reads as NULLs rather than hiding the
+-- task: the handler applies the same not-found rules the separate reads did.
+-- A missing agent reads as restricted with no readers, the answer
+-- loadToolDetailsAudience gives when the agent row is gone. The readers list
+-- is the one GetAgentToolDetailsReaders builds; keep the two in step. It is
+-- only built for a batch the handler will broadcast (an issue or chat run
+-- whose log was not cleared): other runs never read it, and in a large
+-- workspace it is the most expensive part of this query.
+SELECT
+    t.id,
+    t.issue_id,
+    t.chat_session_id,
+    t.runtime_id,
+    t.transcript_purged_at,
+    i.workspace_id AS issue_workspace_id,
+    cs.workspace_id AS chat_session_workspace_id,
+    cs.creator_id AS chat_session_creator_id,
+    rt.workspace_id AS runtime_workspace_id,
+    rt.daemon_id AS runtime_daemon_id,
+    rt.owner_id AS runtime_owner_id,
+    COALESCE(a.tool_details_visibility, 'restricted')::text AS tool_details_visibility,
+    CASE WHEN a.tool_details_visibility = 'restricted'
+        AND (t.issue_id IS NOT NULL OR t.chat_session_id IS NOT NULL)
+        AND t.transcript_purged_at IS NULL THEN
+        ARRAY(
+            SELECT m.user_id FROM member m
+            WHERE m.workspace_id = a.workspace_id AND m.role IN ('owner', 'admin')
+            UNION
+            SELECT a.owner_id WHERE a.owner_id IS NOT NULL
+        )
+    ELSE '{}'::uuid[] END::uuid[] AS tool_detail_readers
+FROM agent_task_queue AS t
+LEFT JOIN issue AS i ON i.id = t.issue_id
+LEFT JOIN chat_session AS cs ON cs.id = t.chat_session_id
+LEFT JOIN agent_runtime AS rt ON rt.id = t.runtime_id
+LEFT JOIN agent AS a ON a.id = t.agent_id
+WHERE t.id = $1;
+
 -- name: CreateTaskMessages :many
 -- Batch variant of CreateTaskMessage: persists a whole daemon-reported batch in
 -- ONE statement — therefore one round trip and, more importantly, one commit

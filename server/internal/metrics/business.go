@@ -1,7 +1,9 @@
 package metrics
 
 import (
+	"regexp"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -102,6 +104,11 @@ type BusinessMetrics struct {
 	issuePullRequestList        *prometheus.CounterVec
 	githubPRSnapshotViewRefresh prometheus.Counter
 	githubPRSnapshotRefresh     *prometheus.CounterVec
+	// taskMessageBatchRows is the message count of each transcript batch a
+	// run reports, by daemon minor version (MUL-11279). Its _count is the
+	// report rate, which the daemon's flush interval drives; _sum / _count
+	// is how many messages each report carries.
+	taskMessageBatchRows *prometheus.HistogramVec
 
 	activeMu    sync.Mutex
 	activeTasks map[string]activeTaskLabels
@@ -351,6 +358,11 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Namespace: "multica", Subsystem: "github_pr_snapshot", Name: "refresh_total",
 			Help: "Total GitHub PR snapshot refresh results: changed, unchanged, or head_mismatch per PR row written; failed per failed fetch or write.",
 		}, metricLabels("multica_github_pr_snapshot_refresh_total")),
+		taskMessageBatchRows: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica", Subsystem: "task_message", Name: "batch_rows",
+			Help:    "Messages per transcript batch a run reports, by the reporting daemon's major.minor version.",
+			Buckets: taskMessageBatchRowBuckets,
+		}, metricLabels("multica_task_message_batch_rows")),
 		activeTasks: map[string]activeTaskLabels{},
 		events:      newBusinessEventMetrics(),
 	}
@@ -426,6 +438,7 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.issuePullRequestList,
 		m.githubPRSnapshotViewRefresh,
 		m.githubPRSnapshotRefresh,
+		m.taskMessageBatchRows,
 	}, m.events.collectors()...)
 }
 
@@ -511,6 +524,41 @@ func (m *BusinessMetrics) RecordGitHubPRSnapshotRefresh(result string) {
 		return
 	}
 	m.githubPRSnapshotRefresh.WithLabelValues(result).Inc()
+}
+
+var taskMessageBatchRowBuckets = []float64{1, 2, 4, 8, 16, 32, 64, 128}
+
+// daemonMinorVersionRe matches the major.minor prefix of a daemon's version:
+// "v0.16.3", "0.16.0-rc1" and "v0.16.0-5-gabc123" all read 0.16.
+var daemonMinorVersionRe = regexp.MustCompile(`^v?(\d{1,2})\.(\d{1,3})(?:[.+-]|$)`)
+
+// daemonVersionLabel reduces a reported client version to major.minor, the
+// granularity daemon behavior changes at. The version is a client-sent header
+// any caller can set, so only 0.0 through 1.99 get their own value (at most
+// 200 label values); anything else is "other" and a missing one is "unknown".
+func daemonVersionLabel(version string) string {
+	if version == "" {
+		return "unknown"
+	}
+	m := daemonMinorVersionRe.FindStringSubmatch(version)
+	if m == nil {
+		return "other"
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	if major > 1 || minor > 99 {
+		return "other"
+	}
+	return strconv.Itoa(major) + "." + strconv.Itoa(minor)
+}
+
+// RecordTaskMessageBatch observes one transcript batch of rows messages
+// reported by a daemon at clientVersion.
+func (m *BusinessMetrics) RecordTaskMessageBatch(clientVersion string, rows int) {
+	if m == nil {
+		return
+	}
+	m.taskMessageBatchRows.WithLabelValues(daemonVersionLabel(clientVersion)).Observe(float64(rows))
 }
 
 func (m *BusinessMetrics) RecordEntitlementConfigError() {

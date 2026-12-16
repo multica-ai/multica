@@ -176,8 +176,9 @@ RETURNING *;
 -- name: GetAgentToolDetailsReaders :one
 -- Who may read the inputs and outputs of the agent's tool calls. Readers is
 -- only filled when the agent restricts them: the agent's owner and the
--- workspace's owners and admins. Read on every message batch a run reports,
--- so it is one indexed lookup and costs nothing more for unrestricted agents.
+-- workspace's owners and admins. One indexed lookup that costs nothing more
+-- for unrestricted agents. GetTaskMessageReportTarget builds the same list
+-- for a run's message batches; keep the two in step.
 SELECT
     a.tool_details_visibility,
     CASE WHEN a.tool_details_visibility = 'restricted' THEN

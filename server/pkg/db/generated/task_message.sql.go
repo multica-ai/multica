@@ -288,6 +288,91 @@ func (q *Queries) DropAutopilotRunOutput(ctx context.Context, id pgtype.UUID) er
 	return err
 }
 
+const getTaskMessageReportTarget = `-- name: GetTaskMessageReportTarget :one
+SELECT
+    t.id,
+    t.issue_id,
+    t.chat_session_id,
+    t.runtime_id,
+    t.transcript_purged_at,
+    i.workspace_id AS issue_workspace_id,
+    cs.workspace_id AS chat_session_workspace_id,
+    cs.creator_id AS chat_session_creator_id,
+    rt.workspace_id AS runtime_workspace_id,
+    rt.daemon_id AS runtime_daemon_id,
+    rt.owner_id AS runtime_owner_id,
+    COALESCE(a.tool_details_visibility, 'restricted')::text AS tool_details_visibility,
+    CASE WHEN a.tool_details_visibility = 'restricted'
+        AND (t.issue_id IS NOT NULL OR t.chat_session_id IS NOT NULL)
+        AND t.transcript_purged_at IS NULL THEN
+        ARRAY(
+            SELECT m.user_id FROM member m
+            WHERE m.workspace_id = a.workspace_id AND m.role IN ('owner', 'admin')
+            UNION
+            SELECT a.owner_id WHERE a.owner_id IS NOT NULL
+        )
+    ELSE '{}'::uuid[] END::uuid[] AS tool_detail_readers
+FROM agent_task_queue AS t
+LEFT JOIN issue AS i ON i.id = t.issue_id
+LEFT JOIN chat_session AS cs ON cs.id = t.chat_session_id
+LEFT JOIN agent_runtime AS rt ON rt.id = t.runtime_id
+LEFT JOIN agent AS a ON a.id = t.agent_id
+WHERE t.id = $1
+`
+
+type GetTaskMessageReportTargetRow struct {
+	ID                     pgtype.UUID        `json:"id"`
+	IssueID                pgtype.UUID        `json:"issue_id"`
+	ChatSessionID          pgtype.UUID        `json:"chat_session_id"`
+	RuntimeID              pgtype.UUID        `json:"runtime_id"`
+	TranscriptPurgedAt     pgtype.Timestamptz `json:"transcript_purged_at"`
+	IssueWorkspaceID       pgtype.UUID        `json:"issue_workspace_id"`
+	ChatSessionWorkspaceID pgtype.UUID        `json:"chat_session_workspace_id"`
+	ChatSessionCreatorID   pgtype.UUID        `json:"chat_session_creator_id"`
+	RuntimeWorkspaceID     pgtype.UUID        `json:"runtime_workspace_id"`
+	RuntimeDaemonID        pgtype.Text        `json:"runtime_daemon_id"`
+	RuntimeOwnerID         pgtype.UUID        `json:"runtime_owner_id"`
+	ToolDetailsVisibility  string             `json:"tool_details_visibility"`
+	ToolDetailReaders      []pgtype.UUID      `json:"tool_detail_readers"`
+}
+
+// Everything ReportTaskMessages reads before it writes a batch, in one round
+// trip (MUL-11279): the task's links, the workspace of its issue or chat
+// session, the runtime it is bound to, and who may read its agent's tool
+// details. Each running task reports several times a second, and these were
+// four separate whole-row reads (task, issue, runtime, agent) on every batch.
+// Only the columns the handler uses are selected; issue.description and the
+// task's JSONB columns can be large.
+//
+// Every join is LEFT so a missing row reads as NULLs rather than hiding the
+// task: the handler applies the same not-found rules the separate reads did.
+// A missing agent reads as restricted with no readers, the answer
+// loadToolDetailsAudience gives when the agent row is gone. The readers list
+// is the one GetAgentToolDetailsReaders builds; keep the two in step. It is
+// only built for a batch the handler will broadcast (an issue or chat run
+// whose log was not cleared): other runs never read it, and in a large
+// workspace it is the most expensive part of this query.
+func (q *Queries) GetTaskMessageReportTarget(ctx context.Context, id pgtype.UUID) (GetTaskMessageReportTargetRow, error) {
+	row := q.db.QueryRow(ctx, getTaskMessageReportTarget, id)
+	var i GetTaskMessageReportTargetRow
+	err := row.Scan(
+		&i.ID,
+		&i.IssueID,
+		&i.ChatSessionID,
+		&i.RuntimeID,
+		&i.TranscriptPurgedAt,
+		&i.IssueWorkspaceID,
+		&i.ChatSessionWorkspaceID,
+		&i.ChatSessionCreatorID,
+		&i.RuntimeWorkspaceID,
+		&i.RuntimeDaemonID,
+		&i.RuntimeOwnerID,
+		&i.ToolDetailsVisibility,
+		&i.ToolDetailReaders,
+	)
+	return i, err
+}
+
 const listTaskMessages = `-- name: ListTaskMessages :many
 SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM task_message
 WHERE task_id = $1
