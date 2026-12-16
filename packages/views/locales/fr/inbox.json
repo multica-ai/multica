@@ -186,7 +186,8 @@
     "filters_load_failed": "Impossible de charger les filtres",
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
-    "undo_unsubscribe_failed": "Échec de l'annulation"
+    "undo_unsubscribe_failed": "Échec de l'annulation",
+    "quick_create_recovery_failed": "Impossible de restaurer les pièces jointes d’origine. Réessayez."
   },
   "delete_dialog": {
     "title": "Supprimer la notification ?",
