@@ -119,11 +119,11 @@ export function TOTPSetupDialog(props: {
 
         {step === "qr" && otpauth && (
           <div className="space-y-4">
-            <p className="text-sm">{t(($) => $.security.two_factor.setup_scan_qr)}</p>
+            <p className="text-body">{t(($) => $.security.two_factor.setup_scan_qr)}</p>
             <div className="flex justify-center rounded-md bg-white p-4">
               <QRCode value={otpauth} size={200} />
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-caption text-muted-foreground">
               {t(($) => $.security.two_factor.setup_manual)}
               <code className="mt-1 block select-all break-all font-mono">
                 {secret}
@@ -136,14 +136,14 @@ export function TOTPSetupDialog(props: {
         )}
 
         {step === "qr" && !otpauth && (
-          <p className="py-4 text-center text-sm text-muted-foreground">
+          <p className="py-4 text-center text-body text-muted-foreground">
             Loading...
           </p>
         )}
 
         {step === "verify" && (
           <div className="space-y-4">
-            <p className="text-sm">{t(($) => $.security.two_factor.setup_verify)}</p>
+            <p className="text-body">{t(($) => $.security.two_factor.setup_verify)}</p>
             <div className="flex justify-center">
               <InputOTP
                 maxLength={6}

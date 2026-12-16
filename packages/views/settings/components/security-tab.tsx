@@ -67,7 +67,7 @@ export function SecurityTab() {
                 </Button>
               )
             ) : (
-              <span className="shrink-0 text-xs font-medium text-muted-foreground">
+              <span className="shrink-0 text-caption font-medium text-muted-foreground">
                 {t(($) => $.security.two_factor.unavailable_badge)}
               </span>
             )}

@@ -62,7 +62,7 @@ export function TOTPDisableDialog(props: {
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
-          <p className="text-sm">
+          <p className="text-body">
             {t(($) => $.security.two_factor.disable_prompt)}
           </p>
           <div className="flex justify-center">

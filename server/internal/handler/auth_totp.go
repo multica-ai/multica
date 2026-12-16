@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -24,6 +25,19 @@ const (
 	totpMaxFailedAttempts = 5
 	totpLockDuration      = 15 * time.Minute
 )
+
+// rejectWorkspaceBoundPAT refuses personal access tokens bound to one
+// workspace. TOTP is an account-wide sign-in factor, so enrolling, disabling
+// or resetting it is account management, which upstream already keeps away
+// from workspace-bound tokens (requireSessionMintingUser,
+// CreatePersonalAccessToken).
+func rejectWorkspaceBoundPAT(w http.ResponseWriter, r *http.Request) bool {
+	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
+		writeError(w, http.StatusForbidden, "workspace-scoped tokens cannot change authenticator settings")
+		return false
+	}
+	return true
+}
 
 type totpCheck int
 
@@ -73,6 +87,9 @@ func (h *Handler) checkEnabledTOTPCode(r *http.Request, userID pgtype.UUID, seal
 // encrypts it, stores it with totp_enabled_at = NULL (pending verification),
 // and returns the base32 secret + otpauth:// URI for the QR code.
 func (h *Handler) TOTPSetupInit(w http.ResponseWriter, r *http.Request) {
+	if !rejectWorkspaceBoundPAT(w, r) {
+		return
+	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
@@ -133,6 +150,9 @@ func (h *Handler) TOTPSetupInit(w http.ResponseWriter, r *http.Request) {
 // Authenticated. Verifies the first 6-digit code against the pending
 // secret; on success flips totp_enabled_at to now().
 func (h *Handler) TOTPSetupVerify(w http.ResponseWriter, r *http.Request) {
+	if !rejectWorkspaceBoundPAT(w, r) {
+		return
+	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
@@ -200,6 +220,9 @@ func (h *Handler) TOTPSetupVerify(w http.ResponseWriter, r *http.Request) {
 // Authenticated. Requires a valid current TOTP code to prevent disable
 // abuse by a session hijacker. On success clears secret and enabled_at.
 func (h *Handler) TOTPDisable(w http.ResponseWriter, r *http.Request) {
+	if !rejectWorkspaceBoundPAT(w, r) {
+		return
+	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
@@ -281,6 +304,9 @@ func (h *Handler) TOTPDisable(w http.ResponseWriter, r *http.Request) {
 // Audit: slog with workspace_id + actor_user_id + target_user_id +
 // target_email.
 func (h *Handler) AdminResetMemberTOTP(w http.ResponseWriter, r *http.Request) {
+	if !rejectWorkspaceBoundPAT(w, r) {
+		return
+	}
 	workspaceID := chi.URLParam(r, "wsId")
 	targetUserID := chi.URLParam(r, "userId")
 

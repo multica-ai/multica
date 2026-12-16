@@ -720,3 +720,44 @@ func TestTombstoneUser_ClearsTOTPState(t *testing.T) {
 			u.TotpFailedAttempts, u.TotpLockedUntil.Valid)
 	}
 }
+
+// A personal access token bound to one workspace must not change the
+// account-wide authenticator: not its own, and not another member's.
+func TestTOTPRoutes_RejectWorkspaceBoundPAT(t *testing.T) {
+	const validUUID = "00000000-0000-0000-0000-000000000001"
+	h := &Handler{}
+	cases := []struct {
+		name string
+		path string
+		call func(http.ResponseWriter, *http.Request)
+	}{
+		{"setup-init", "/api/auth/totp/setup-init", h.TOTPSetupInit},
+		{"setup-verify", "/api/auth/totp/setup-verify", h.TOTPSetupVerify},
+		{"disable", "/api/auth/totp/disable", h.TOTPDisable},
+		{"admin reset", "/api/workspaces/" + validUUID + "/members/" + validUUID + "/totp-reset", h.AdminResetMemberTOTP},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]string{"code": "123456"})
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(body))
+			req.Header.Set("X-User-ID", validUUID)
+			req = withURLParams(req, "wsId", validUUID, "userId", validUUID)
+			req = withBoundPAT(req, boundPATWorkspaceID)
+			w := httptest.NewRecorder()
+			tc.call(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body=%s", w.Code, w.Body.String())
+			}
+		})
+	}
+
+	// An unbound PAT passes this gate; the 503 comes from the missing service.
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/totp/setup-init", nil)
+	req.Header.Set("X-User-ID", validUUID)
+	req = withBoundPAT(req, "")
+	w := httptest.NewRecorder()
+	h.TOTPSetupInit(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unbound PAT: status = %d, want 503; body=%s", w.Code, w.Body.String())
+	}
+}
