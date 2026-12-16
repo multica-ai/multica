@@ -12402,13 +12402,14 @@ func ensureTaskTempDir(envRoot string, workspaceID string, taskID string) (strin
 // dirs on Linux and macOS. The daemon operator can relocate it with
 // MULTICA_AGENT_TEMP_BASE, which must be an absolute path to an existing,
 // writable directory; an invalid value fails task startup instead of silently
-// falling back. Windows ignores the variable. Unset keeps the platform default
-// exactly as before, down to the syscalls made.
+// falling back. Windows ignores the variable and uses the canonical spelling
+// of the host temp dir (see windowsTaskTempBaseDir). Elsewhere, unset keeps the
+// platform default exactly as before, down to the syscalls made.
 // Operators should pick a short path: child tools may bind AF_UNIX sockets
 // under $TMPDIR (sun_path is 108 bytes on Linux, 104 on macOS).
 func taskTempBaseDir() (string, bool, error) {
 	if runtime.GOOS == "windows" {
-		return socketSafeTempBaseDir(), false, nil
+		return windowsTaskTempBaseDir(socketSafeTempBaseDir()), false, nil
 	}
 	base := strings.TrimSpace(os.Getenv("MULTICA_AGENT_TEMP_BASE"))
 	if base == "" {
@@ -12418,6 +12419,23 @@ func taskTempBaseDir() (string, bool, error) {
 		return "", true, fmt.Errorf("MULTICA_AGENT_TEMP_BASE must be an absolute path, got %q", base)
 	}
 	return base, true, nil
+}
+
+// windowsTaskTempBaseDir returns base in the spelling the OS resolves it to.
+// Windows hands out TMP/TEMP with 8.3 short names (C:\Users\LONGNA~1\...)
+// when the profile folder name is longer than eight characters, and the task
+// TMPDIR inherits that spelling. Codex's unelevated Windows sandbox compares
+// the writable roots it reads from TMPDIR verbatim against the same roots
+// canonicalized to long names; the short spelling makes the two sets differ,
+// and Codex then refuses every command ("cannot enforce split writable root
+// sets directly", #12853). When the base cannot be resolved it is returned
+// unchanged, which is the previous behavior.
+func windowsTaskTempBaseDir(base string) string {
+	resolved, err := util.ResolveSymlinks(base)
+	if err != nil || resolved == "" {
+		return base
+	}
+	return resolved
 }
 
 func socketSafeTempBaseDir() string {

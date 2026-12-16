@@ -286,9 +286,10 @@ func TestTaskTempBaseDir(t *testing.T) {
 		if configured {
 			t.Fatal("taskTempBaseDir() marked Windows override as configured")
 		}
-		if got != socketSafeTempBaseDir() {
-			t.Fatalf("taskTempBaseDir() = %q, want platform default %q", got, socketSafeTempBaseDir())
+		if want := windowsTaskTempBaseDir(socketSafeTempBaseDir()); got != want {
+			t.Fatalf("taskTempBaseDir() = %q, want canonical platform default %q", got, want)
 		}
+		t.Run("short-name host temp yields long-name task dir", testTaskTempDirUsesLongNameForShortNameHostTemp)
 		return
 	}
 
