@@ -3324,6 +3324,73 @@ func TestCodexHandshakeTimeoutFor(t *testing.T) {
 	}
 }
 
+func TestCodexExecuteQuotaRefusalBeforeModelWork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	const handshake = `read -r line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read -r line
+read -r line
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thread"}}}'
+read -r line
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"turn"}}}'
+echo '{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"userMessage","id":"input"}}}'
+`
+	const errorNotification = `cat <<'END_ERROR'
+{"method":"error","params":{"threadId":"thread","turnId":"turn","willRetry":false,"error":{"codexErrorInfo":"usageLimitExceeded","message":"You've hit your usage limit"}}}
+END_ERROR
+`
+	const terminal = `cat <<'END_TURN'
+{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"failed","error":{"codexErrorInfo":"usageLimitExceeded","message":"You've hit your usage limit"}}}}
+END_TURN
+`
+	for _, tc := range []struct {
+		name, events, want string
+	}{
+		{"refusal", errorNotification + terminal, "test-model"},
+		{"terminal only", terminal, "test-model"},
+		{"reported usage", `echo '{"method":"thread/tokenUsage/updated","params":{"threadId":"thread","turnId":"turn","tokenUsage":{"total":{"inputTokens":42},"last":{"inputTokens":42}}}}'` + "\n" + terminal, ""},
+		{"reasoning before refusal", `echo '{"method":"item/started","params":{"threadId":"thread","turnId":"turn","item":{"type":"reasoning","id":"reasoning"}}}'` + "\n" + errorNotification + terminal, ""},
+		{"plan update before refusal", `echo '{"method":"turn/plan/updated","params":{"threadId":"thread","turnId":"turn"}}'` + "\n" + errorNotification + terminal, ""},
+		{"permissions request before refusal", `echo '{"jsonrpc":"2.0","id":77,"method":"item/permissions/requestApproval","params":{"threadId":"thread","turnId":"turn","itemId":"tool","permissions":{}}}'
+read -r line
+` + errorNotification + terminal, ""},
+		{"retry before refusal", `echo '{"method":"error","params":{"threadId":"thread","turnId":"turn","willRetry":true}}'` + "\n" + errorNotification + terminal, ""},
+		{"stream lost before terminal", errorNotification, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakePath := writeFakeCodexAppServer(t, handshake+tc.events)
+			result := executeFakeCodex(t, fakePath, ExecOptions{Timeout: 5 * time.Second, Model: "test-model"})
+			if result.Status != "failed" || result.QuotaRefusedModel != tc.want {
+				t.Fatalf("result = %+v, want failed with quota-refused model %q", result, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexQuotaRefusalIsTurnScoped(t *testing.T) {
+	c, _, _ := newTestCodexClient(t)
+	hooks := codexTurnHooks{cfg: c.cfg}
+	c.attachTurnHooks(hooks)
+	c.handleRawNotification("item/started", map[string]any{"item": map[string]any{"type": "reasoning"}})
+	c.detachTurnHooks()
+	c.attachTurnHooks(hooks)
+	c.handleRawNotification("turn/completed", map[string]any{"turn": map[string]any{
+		"status": "failed", "error": map[string]any{"codexErrorInfo": "usageLimitExceeded"},
+	}})
+	if !c.quotaRefusedBeforeWork.Load() {
+		t.Fatal("a previous turn's work hid this turn's refusal")
+	}
+	c.detachTurnHooks()
+	c.attachTurnHooks(hooks)
+	c.handleRawNotification("turn/completed", map[string]any{"turn": map[string]any{"status": "failed"}})
+	if c.quotaRefusedBeforeWork.Load() {
+		t.Fatal("a previous refusal carried into an unrelated failure")
+	}
+}
+
 func TestCodexExecuteThreadStartResponseRequiresThreadID(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fixture is POSIX-only")
