@@ -682,10 +682,8 @@ func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspac
 		"workspace": ws.Slug,
 		"doc":       doc,
 	}
-	// Size the envelope with the largest possible next_offset so that only
-	// content gives way, never the revision or title an edit needs.
+	// A rest that fits without a cursor comes back whole, exactly as before.
 	doc["content"] = ""
-	out["next_offset"] = len(content)
 	base, err := marshalToolJSON(out)
 	if err != nil {
 		return nil, err
@@ -694,12 +692,19 @@ func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspac
 	if err != nil {
 		return nil, err
 	}
-	doc["content"] = content[offset:end]
 	if end < len(content) {
+		// Size the envelope with the largest possible next_offset so that only
+		// content gives way, never the revision or title an edit needs.
+		out["next_offset"] = len(content)
+		if base, err = marshalToolJSON(out); err != nil {
+			return nil, err
+		}
+		if end, err = fittingContentEnd(content, offset, maxToolResultBytes-len(base)); err != nil {
+			return nil, err
+		}
 		out["next_offset"] = end
-	} else {
-		delete(out, "next_offset")
 	}
+	doc["content"] = content[offset:end]
 	return out, nil
 }
 
