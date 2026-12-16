@@ -159,7 +159,7 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
         data-kind="block"
         role="listbox"
         aria-label={t(($) => $.block_menu.label)}
-        className="w-64 max-h-[min(320px,var(--suggestion-available-height,320px))] overflow-y-auto rounded-md border bg-popover p-1 shadow-md"
+        className="w-64 max-h-[min(320px,var(--suggestion-available-height,320px))] overflow-y-auto rounded-md border bg-popover p-1 shadow-menu"
       >
         {visible.map((item, index) => {
           const Icon = item.icon;

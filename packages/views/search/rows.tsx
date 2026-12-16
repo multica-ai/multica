@@ -16,12 +16,13 @@ import type { PaletteCommand, PaletteCommandGroup } from "./types";
 // [cmdk-group-heading] node and points the group's aria-labelledby at it, so a
 // screen reader announces which group a row belongs to.
 export const GROUP_CLASS =
-  "px-2 py-1 [&_[cmdk-group-heading]]:flex [&_[cmdk-group-heading]]:min-w-0 [&_[cmdk-group-heading]]:items-center [&_[cmdk-group-heading]]:gap-1.5 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-1.5 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground";
+  "px-1.5 py-0.5 not-first:mt-1.5 [&_[cmdk-group-heading]]:flex [&_[cmdk-group-heading]]:min-w-0 [&_[cmdk-group-heading]]:items-center [&_[cmdk-group-heading]]:gap-1.5 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-1 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-col [&_[cmdk-group-items]]:gap-0.5";
 
 export const ROW_CLASS =
-  "group/row flex min-h-[var(--issue-row-height)] cursor-default select-none items-center gap-2.5 rounded-md px-2 py-1 text-body outline-none transition-[background-color,opacity] duration-100 motion-reduce:transition-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-accent";
+  "group/row flex min-h-[var(--issue-row-height)] cursor-default select-none items-center gap-2.5 rounded-menu-item px-2.5 py-1 text-body outline-none transition-[background-color,color,opacity] duration-100 motion-reduce:transition-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-menu-item-hover data-selected:text-menu-item-hover-foreground active:bg-surface-selected data-selected:[&_svg_.icon-body]:fill-current data-selected:[&_svg_.icon-body]:[fill-opacity:0.2]";
 
-export const ROW_ICON_CLASS = "size-4 shrink-0 text-muted-foreground";
+export const ROW_ICON_CLASS =
+  "size-4 shrink-0 text-muted-foreground transition-colors group-data-selected/row:text-foreground";
 
 export function PaletteGroup({
   heading,
@@ -89,9 +90,14 @@ export function CommandRow({
         palette.close();
         command.run?.();
       }}
-      className={cn(ROW_CLASS, command.destructive && "text-destructive")}
+      className={cn(ROW_CLASS, command.destructive && "text-destructive data-selected:text-destructive")}
     >
-      <Icon className={cn(ROW_ICON_CLASS, command.destructive && "text-destructive")} />
+      <Icon
+        className={cn(
+          ROW_ICON_CLASS,
+          command.destructive && "text-destructive group-data-selected/row:text-destructive",
+        )}
+      />
       <span className="min-w-0 flex-1 truncate">
         <HighlightText text={command.label} query={query} />
       </span>

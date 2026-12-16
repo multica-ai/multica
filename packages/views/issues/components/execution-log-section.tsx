@@ -32,7 +32,6 @@ import {
   formatTokens,
   hasTokenFigure,
   summarizeTaskUsage,
-  summarizeTaskUsageAcross,
 } from "../../runtimes/utils";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
@@ -160,7 +159,7 @@ export function ExecutionLogSection({
   // Open, the active rows speak for themselves; collapsed, the header says it.
   const status = !open && activeTasks.length > 0 ? (
     <span className="inline-flex shrink-0 items-center gap-1 text-caption text-info tabular-nums">
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-info motion-safe:animate-pulse" />
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-info motion-safe:animate-pulse motion-reduce:animate-none" />
       {t(($) => $.runs_timeline.count_active, { count: activeTasks.length })}
     </span>
   ) : timeline.pricedCount > 0 ? (
@@ -235,84 +234,6 @@ export function ExecutionLogSection({
         includeDescendants={includeDescendants}
       />
     </div>
-  );
-}
-
-// ─── Issue total ───────────────────────────────────────────────────────────
-
-// The issue's run count and whole spend, as a header affordance: "21 runs ·
-// $166". Answers "what has this issue cost" without expanding anything, and is
-// the entry point to the Runs dialog.
-//
-// The cost is left out when no run on the issue has recorded usage — an issue
-// whose runs all predate usage reporting shows its run count rather than a
-// "$0.00" that would read as "this was free".
-//
-// Narrow sections drop the run count and keep the cost. Something has to give
-// at the narrow end — the header's full form needs ~246px next to the
-// active-run chip and the sidebar's 260px minimum leaves 228px — and the count
-// is the piece whose absence costs least: the cost answers "what has this
-// issue spent", and the runs are listed right below. It is a figure that
-// yields, never a figure's digits: a clipped "$31.1…" would read as a
-// different number than the issue actually spent.
-export function IssueRunsTotal({
-  tasks,
-  alone,
-  onOpen,
-}: {
-  tasks: AgentTask[];
-  alone: boolean;
-  onOpen: () => void;
-}) {
-  const { t } = useT("issues");
-  const formatSpend = useFormatSpend();
-  // Custom rates are read imperatively inside `estimateCost`, so a saved rate
-  // change does not re-render this on its own — subscribe and make the memo
-  // depend on the snapshot, or the header total keeps quoting the old price
-  // until the task list refetches.
-  const pricings = useCustomPricingStore((s) => s.pricings);
-  const total = useMemo(
-    () => summarizeTaskUsageAcross(tasks.map((task) => task.usage)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
-    [tasks, pricings],
-  );
-  const runCount = tasks.filter((task) => task.status !== "deferred").length;
-  if (runCount === 0) return null;
-
-  // Two thresholds because the header has two shapes, and the tier should cost
-  // the reader a figure only where the row genuinely runs out: beside the
-  // active-run chip the full form needs ~246px, alone ~218px. Written as whole
-  // literal classes — Tailwind scans source text, so a composed string would
-  // generate neither. `@max-…` (rather than showing at `@min-…`) is what makes
-  // a host that renders this outside the section's `@container` degrade to the
-  // full form instead of silently losing the count forever. With no cost to
-  // keep, the count is the whole affordance and never tiers away.
-  const narrowTier = !total
-    ? ""
-    : alone
-      ? "@max-[14rem]/execution-log:hidden"
-      : "@max-[16rem]/execution-log:hidden";
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<button type="button" onClick={onOpen} />}
-        className={`flex min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-caption tabular-nums transition-colors hover:bg-accent/70 ${
-          alone ? "ml-auto" : ""
-        }`}
-      >
-        <span className={`text-muted-foreground ${narrowTier}`}>
-          {t(($) => $.execution_log.summary_runs, { count: runCount })}
-        </span>
-        {total && (
-          <>
-            <span className={`text-faint-foreground ${narrowTier}`}>·</span>
-            <span className="min-w-0 break-words text-right font-medium">{formatSpend(total)}</span>
-          </>
-        )}
-      </TooltipTrigger>
-      <TooltipContent>{t(($) => $.execution_log.usage_total_tooltip)}</TooltipContent>
-    </Tooltip>
   );
 }
 
@@ -464,7 +385,7 @@ export function ActiveTaskRow({
             className="flex items-center justify-center rounded-xs p-1 text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {cancelling ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <Square className="h-3.5 w-3.5" />
             )}

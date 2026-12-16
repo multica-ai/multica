@@ -16,6 +16,7 @@ import { AgentCreatePanel } from "./quick-create-issue";
 import { ManualCreatePanel, manualDialogContentClass } from "./create-issue";
 import { sourceContextPreviewOptions } from "@multica/core/issues/queries";
 import { useIssueDraftStore } from "@multica/core/issues/stores/draft-store";
+import type { DraftUpload } from "@multica/core/drafts";
 import { useWorkspaceId } from "@multica/core/hooks";
 
 /**
@@ -67,6 +68,69 @@ export function CreateIssueDialog({
       />
     );
   }
+  if (data?.isolated_draft === true) {
+    return (
+      <IsolatedDraftCreateIssueDialog
+        open={open}
+        onClose={onClose}
+        onOpenChangeComplete={onOpenChangeComplete}
+        initialMode={initialMode}
+        data={data}
+      />
+    );
+  }
+  return (
+    <CreateIssueDialogBody
+      open={open}
+      onClose={onClose}
+      onOpenChangeComplete={onOpenChangeComplete}
+      initialMode={initialMode}
+      data={data}
+    />
+  );
+}
+
+function IsolatedDraftCreateIssueDialog({
+  open,
+  onClose,
+  onOpenChangeComplete,
+  initialMode,
+  data,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+  initialMode: CreateMode;
+  data?: Record<string, unknown> | null;
+}) {
+  const [draftReady, setDraftReady] = useState(false);
+
+  useLayoutEffect(() => {
+    const store = useIssueDraftStore.getState();
+    store.beginIsolatedDraft();
+    const initialTitle =
+      typeof data?.initial_title === "string" ? data.initial_title : undefined;
+    const initialDescription =
+      typeof data?.initial_description === "string" ? data.initial_description : undefined;
+    if (initialTitle !== undefined || initialDescription !== undefined) {
+      store.setManual({
+        ...(initialTitle !== undefined ? { title: initialTitle } : {}),
+        ...(initialDescription !== undefined ? { description: initialDescription } : {}),
+      });
+    }
+    // Uploads the opener wants back in this session's draft, e.g. the
+    // attachments of a failed Quick Create being recovered from the inbox.
+    if (Array.isArray(data?.initial_attachments) && data.initial_attachments.length > 0) {
+      store.setShared({ attachments: data.initial_attachments as DraftUpload[] });
+    }
+    setDraftReady(true);
+    return () => useIssueDraftStore.getState().endIsolatedDraft();
+    // Intentionally run once per dialog mount to isolate this session's draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!draftReady) return null;
+
   return (
     <CreateIssueDialogBody
       open={open}
@@ -159,6 +223,7 @@ function CreateIssueDialogBody({
   const effectiveData = {
     ...(panelData ?? {}),
     ...sourceContextData,
+    ...(typeof data?.on_created === "function" ? { on_created: data.on_created } : {}),
   };
 
   const switchTo = (next: CreateMode) => (carry?: Record<string, unknown> | null) => {

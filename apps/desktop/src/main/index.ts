@@ -58,7 +58,11 @@ import {
   setupApplicationMenu,
   type ApplicationMenuController,
 } from "./app-menu";
-import { setupDaemonTray, type DaemonTrayController } from "./daemon-tray";
+import {
+  setupDaemonTray,
+  stopDaemonConfirmationOptions,
+  type DaemonTrayController,
+} from "./daemon-tray";
 import { createRendererWebPreferences } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
 import { loadRuntimeConfig } from "./runtime-config-loader";
@@ -108,6 +112,10 @@ import {
   AUTH_SESSION_STATE_CHANNEL,
   parseAuthSessionUserId,
 } from "../shared/auth-session";
+import {
+  APP_CONNECT_CALLBACK_CHANNEL,
+  parseAppConnectDeepLink,
+} from "../shared/app-connect-deep-link";
 import {
   MAIN_RENDERER_CHANNEL_STATE_CHANNEL,
   MainRendererMessageQueue,
@@ -200,6 +208,7 @@ function freezeBreadcrumbPath(): string {
 
 const mainWindows = new MainWindowRegistry<BrowserWindow>();
 const issueWindows = new Set<BrowserWindow>();
+const issueWindowPaths = new WeakMap<BrowserWindow, string>();
 const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
   (window) => {
     issueWindows.delete(window);
@@ -240,14 +249,30 @@ function isSystemTrayDark(): boolean {
   );
 }
 
+// Windows with a full-window overlay open (see `window:setImmersive`).
+const immersiveWindows = new WeakSet<BrowserWindow>();
+
+function applyWindowsTitleBarOverlay(
+  window: BrowserWindow,
+  kind: "main" | "issue",
+  isDark: boolean,
+): void {
+  if (process.platform !== "win32" || typeof window.setTitleBarOverlay !== "function") {
+    return;
+  }
+  window.setTitleBarOverlay(
+    resolveWindowsTitleBarOverlay(kind, isDark, {
+      immersive: immersiveWindows.has(window),
+    }),
+  );
+}
+
 function syncWindowChromeTheme(): void {
   const isDark = isWindowDark();
   const applyToWindow = (window: BrowserWindow, kind: "main" | "issue") => {
     if (window.isDestroyed()) return;
     window.setBackgroundColor(resolveWindowBackgroundColor(kind, isDark));
-    if (process.platform === "win32" && typeof window.setTitleBarOverlay === "function") {
-      window.setTitleBarOverlay(resolveWindowsTitleBarOverlay(kind, isDark));
-    }
+    applyWindowsTitleBarOverlay(window, kind, isDark);
   };
   for (const window of mainWindows.all()) {
     applyToWindow(window, "main");
@@ -382,6 +407,7 @@ function freezeWindowSession(): void {
 function applyUnreadBadge(): void {
   let count = 0;
   for (const value of unreadBadgeCounts.values()) count += value;
+  daemonTrayController?.setUnreadInboxCount(count);
   if (process.platform === "darwin") {
     app.dock?.setBadge(count === 0 ? "" : count > 99 ? "99+" : String(count));
   } else {
@@ -417,6 +443,30 @@ function handleDeepLink(url: string): void {
     if (parsed.hostname === "invite") {
       const id = parsed.pathname.replace(/^\//, "");
       if (id) dispatchToMainRenderer("invite:open", decodeURIComponent(id));
+      return;
+    }
+
+    // multica://apps/callback?app_connected=<slug>&return_to=<path>
+    if (parsed.hostname === "apps" && parsed.pathname === "/callback") {
+      const callback = parseAppConnectDeepLink(url);
+      if (!callback) return;
+      const returnPath = callback.returnTo?.split("?")[0] ?? null;
+      if (returnPath) {
+        for (const issueWindow of issueWindows) {
+          if (
+            !issueWindow.isDestroyed() &&
+            issueWindowPaths.get(issueWindow) === returnPath
+          ) {
+            focusWindow(issueWindow);
+            issueWindow.webContents.send(APP_CONNECT_CALLBACK_CHANNEL, callback);
+            return;
+          }
+        }
+      }
+      const target = callback.workspaceSlug
+        ? mainWindows.findByWorkspace(callback.workspaceSlug)
+        : null;
+      dispatchToMainRenderer(APP_CONNECT_CALLBACK_CHANNEL, callback, target);
       return;
     }
 
@@ -751,6 +801,7 @@ function createIssueWindow(context: IssueWindowContext): void {
   });
 
   issueWindows.add(window);
+  issueWindowPaths.set(window, context.path);
   authSessionCoordinator.registerIssueWindow(window);
   window.on("closed", () => {
     issueWindows.delete(window);
@@ -1118,14 +1169,27 @@ if (!gotTheLock) {
       }
     });
 
-    // IPC: toggle immersive mode — hides the macOS traffic lights so full-screen
-    // modals (e.g. create-workspace) can place UI in the top-left corner
-    // without fighting the native window controls' hit-test.
+    // IPC: toggle immersive mode for full-screen overlays. macOS hides the
+    // traffic lights so overlays (e.g. create-workspace) can place UI in the
+    // top-left corner without fighting the native controls' hit-test.
+    // Windows cannot hide its caption buttons; overlays pad around them, and
+    // the glyphs switch to light so they stay visible on the dark overlay.
     ipcMain.handle("window:setImmersive", (event, immersive: boolean) => {
-      if (process.platform !== "darwin") return;
-      BrowserWindow.fromWebContents(event.sender)?.setWindowButtonVisibility(
-        !immersive,
-      );
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window || window.isDestroyed()) return;
+      if (process.platform === "darwin") {
+        window.setWindowButtonVisibility(!immersive);
+        return;
+      }
+      if (process.platform === "win32") {
+        if (immersive) immersiveWindows.add(window);
+        else immersiveWindows.delete(window);
+        applyWindowsTitleBarOverlay(
+          window,
+          issueWindows.has(window) ? "issue" : "main",
+          isWindowDark(),
+        );
+      }
     });
 
     ipcMain.handle("window:foreground", (event) =>
@@ -1262,12 +1326,18 @@ if (!gotTheLock) {
     };
 
     const openTaskFromTray = (task: TrayActiveTaskSummary) => {
+      if (!task.path || !task.workspaceSlug) {
+        focusOrCreateMainWindow();
+        return;
+      }
       const target = mainWindows.findByWorkspace(task.workspaceSlug);
       dispatchToMainRenderer(
         WORKSPACE_OPEN_PATH_CHANNEL,
         { path: task.path, navigate: true },
         target,
       );
+      const win = target ?? mainWindows.mostRecent();
+      if (win && !win.isDestroyed()) focusWindow(win);
     };
 
     const focusOrCreateMainWindow = () => {
@@ -1305,6 +1375,13 @@ if (!gotTheLock) {
         appMenuController?.setUpdateState(state);
         daemonTrayController?.setUpdateState(state);
       },
+      getPreferredPromptWindow: () => {
+        const focused = BrowserWindow.getFocusedWindow();
+        if (focused && !focused.isDestroyed() && mainWindows.has(focused)) {
+          return focused;
+        }
+        return mainWindows.mostRecent();
+      },
     });
     const daemonController = setupDaemonManager(
       () => mainWindows.mostRecent(),
@@ -1312,6 +1389,9 @@ if (!gotTheLock) {
       {
         onStatusChange: (status) => {
           daemonTrayController?.setStatus(status);
+        },
+        onPrefsChange: (prefs) => {
+          daemonTrayController?.setShowTaskCount(Boolean(prefs.showTrayTaskCount));
         },
       },
     );
@@ -1379,13 +1459,49 @@ if (!gotTheLock) {
       },
     });
 
+    const focusAndDispatchAppMenuCommand = (command: AppMenuCommand) => {
+      const win = ensureMainWindow();
+      if (win) focusWindow(win);
+      dispatchToMainRenderer(APP_MENU_COMMAND_CHANNEL, command, win);
+    };
+
+    const stopDaemonFromTray = async (reportedActiveCount: number) => {
+      // Refresh live count when possible so we don't prompt on a stale count
+      // or miss newly started runs.
+      let activeCount = reportedActiveCount;
+      try {
+        const liveStatus = await daemonController.getStatus();
+        if (
+          liveStatus.state === "running" &&
+          typeof liveStatus.activeTaskCount === "number" &&
+          Number.isFinite(liveStatus.activeTaskCount) &&
+          liveStatus.activeTaskCount >= 0
+        ) {
+          activeCount = Math.floor(liveStatus.activeTaskCount);
+        }
+      } catch {
+        // Fall back to the tray's latest known active count.
+      }
+      if (activeCount > 0) {
+        const { response } = await dialog.showMessageBox(
+          stopDaemonConfirmationOptions(getEffectiveLocale(), activeCount),
+        );
+        if (response !== 1) return;
+      }
+      void daemonController.stop();
+    };
+
     daemonTrayController = setupDaemonTray({
       appName: app.getName(),
       initialLocale: getEffectiveLocale(),
       initialIsDark: isSystemTrayDark(),
+      initialShowTaskCount: false,
       onFocusApp: focusOrCreateMainWindow,
+      onNewIssue: () => focusAndDispatchAppMenuCommand("new-issue"),
+      onOpenInbox: () => focusAndDispatchAppMenuCommand("go-inbox"),
       onOpenTask: openTaskFromTray,
-      onOpenDaemonMonitor: () => dispatchAppMenuCommand("open-daemon-panel"),
+      onOpenDaemonLogs: () => focusAndDispatchAppMenuCommand("open-daemon-logs"),
+      onOpenDaemonSettings: () => focusAndDispatchAppMenuCommand("open-daemon-panel"),
       onNewWorkspaceWindow: () => openNewWorkspaceWindow(null),
       onStartDaemon: () => {
         void daemonController.start();
@@ -1393,12 +1509,16 @@ if (!gotTheLock) {
       onRestartDaemon: () => {
         void daemonController.restart();
       },
-      onStopDaemon: () => {
-        void daemonController.stop();
+      onStopDaemon: (activeCount) => {
+        void stopDaemonFromTray(activeCount);
       },
       onCheckForUpdates: handleCheckForUpdates,
       onInstallUpdate: handleInstallUpdate,
       onQuit: () => app.quit(),
+    });
+    applyUnreadBadge();
+    void daemonController.getPrefs().then((prefs) => {
+      daemonTrayController?.setShowTaskCount(Boolean(prefs.showTrayTaskCount));
     });
     void daemonController.getStatus().then((status) => {
       daemonTrayController?.setStatus(status);

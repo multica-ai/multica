@@ -612,7 +612,7 @@ function ProjectFolderTreeItem({
 }
 
 const SORTABLE_ROW_DRAGGING_CLASS =
-  "relative z-20 rounded-lg bg-surface-raised shadow-[var(--menu-shadow)] ring-1 ring-surface-border";
+  "relative z-20 rounded-lg bg-surface-raised shadow-menu ring-1 ring-surface-border";
 
 /**
  * Issues outside every project, listed like a project's. No page shows them,

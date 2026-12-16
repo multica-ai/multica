@@ -95,7 +95,7 @@ export function SearchCommand() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
           finalFocus={finalFocus}
-          className="top-[20%] translate-y-0 overflow-hidden rounded-xl! p-0 sm:max-w-[640px]!"
+          className="top-[20%] translate-y-0 overflow-hidden p-0 sm:max-w-[640px]!"
           showCloseButton={false}
         >
           <DialogHeader className="sr-only">
@@ -440,10 +440,10 @@ function PaletteFrame({
           }
           if (isSelectionKey(e)) selectionMovedRef.current = true;
         }}
-        className="flex size-full flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground"
+        className="flex size-full flex-col overflow-hidden rounded-dialog bg-transparent text-popover-foreground"
       >
-        <div className="flex items-center gap-2 border-b px-4 py-3">
-          <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div className="flex min-h-12 items-center gap-2.5 border-b border-border/80 px-4 py-3">
+          <SearchIcon className="size-4 shrink-0 text-faint-foreground" aria-hidden="true" />
           {current && (
             <motion.nav
               key={pageKey}
@@ -477,7 +477,7 @@ function PaletteFrame({
               const end = e.currentTarget.value.length;
               e.currentTarget.setSelectionRange(end, end);
             }}
-            className="min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-body-lg outline-none placeholder:text-muted-foreground"
           />
           <ShortcutKeycaps shortcut={ESCAPE} className="hidden shrink-0 sm:inline-flex" />
         </div>
@@ -490,8 +490,8 @@ function PaletteFrame({
           }}
           style={listHeight !== undefined ? { height: listHeight } : undefined}
           className={cn(
-            "max-h-[min(440px,55vh)] overflow-y-auto overflow-x-hidden py-1",
-            animateHeight && "transition-[height] duration-[140ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "max-h-[min(440px,55vh)] overflow-y-auto overflow-x-hidden py-1.5",
+            animateHeight && "transition-[height] duration-[140ms] ease-ui-out motion-reduce:transition-none",
           )}
         >
           <div ref={contentRef}>

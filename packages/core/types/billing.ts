@@ -406,6 +406,8 @@ export interface CreateWorkspaceAutopilotAddonCheckoutRequest {
   expectedUnitAmount: number;
   currency: string;
   idempotencyKey: string;
+  /** Optional funnel attribution for analytics (never forwarded to Cloud). */
+  triggerSource?: string;
 }
 
 export interface CreateWorkspaceAutopilotAddonCheckoutResponse {
@@ -443,6 +445,8 @@ export interface CreateWorkspaceSubscriptionCheckoutRequest {
    * invitation held back by the Free member limit fits right after checkout.
    */
   additionalSeats?: number;
+  /** Optional funnel attribution for analytics (never forwarded to Cloud). */
+  triggerSource?: string;
 }
 
 export interface CreateWorkspaceSubscriptionCheckoutResponse {

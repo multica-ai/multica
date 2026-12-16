@@ -521,6 +521,7 @@ func TestBuildChatPromptChannelAwareness(t *testing.T) {
 		execenv.ChannelTypeFeishu,
 		execenv.ChannelTypeWecom,
 		execenv.ChannelTypeDingtalk,
+		execenv.ChannelTypeTelegram,
 		execenv.ChannelTypeWeixin,
 	} {
 		t.Run(channelType+" transcript prompt does not contradict itself", func(t *testing.T) {
@@ -1264,8 +1265,9 @@ func TestBuildPromptResumedNoDeltaDoesNotForceThreadRead(t *testing.T) {
 
 	for _, want := range []string{
 		"triggering comment is already included above",
+		"Server check complete.",
 		"No other new comments on this issue since your last run",
-		"issue-wide delta is empty",
+		"which answers the scan workflow step 2 requires",
 		"if resumed memory is not enough",
 		"multica issue comment list " + issueID + " --thread thread-root-1 --tail 30 --compact --output json",
 	} {
@@ -1416,6 +1418,7 @@ func TestBuildPromptResumedDeltaUnavailableStillRequiresScan(t *testing.T) {
 			t.Errorf("resumed prompt with no delta must hand over the scan\n--- output ---\n%s", out)
 		}
 		for _, banned := range []string{
+			"Server check complete.",
 			"No other new comments on this issue since your last run",
 			"which answers the scan workflow step 2 requires",
 		} {
@@ -1431,6 +1434,7 @@ func TestBuildPromptResumedDeltaUnavailableStillRequiresScan(t *testing.T) {
 		out := BuildPrompt(task, "claude")
 
 		for _, want := range []string{
+			"Server check complete.",
 			"No other new comments on this issue since your last run",
 			"which answers the scan workflow step 2 requires",
 		} {
@@ -1507,6 +1511,76 @@ func TestBuildCommentPromptLabelsDelegatedFailureSignalAsPlatform(t *testing.T) 
 	}
 	if strings.Contains(out, "[NEW COMMENT] A user just left a new comment") {
 		t.Fatalf("system recovery comment must not be labeled as a user:\n%s", out)
+	}
+}
+
+func TestBuildCommentPromptTriggerReplyOverrideRoutesToOriginalThread(t *testing.T) {
+	task := Task{
+		IssueID:               "issue-recovery-1",
+		TriggerCommentID:      "recovery-signal-1",
+		TriggerThreadID:       "original-root-1",
+		TriggerReplyOverride:  true,
+		TriggerReplyParentID:  "original-delegation-1",
+		TriggerCommentContent: "Delegated task failed; resume coordination.",
+		TriggerAuthorType:     "system",
+	}
+	out := BuildPrompt(task, "codex")
+	if !strings.Contains(out, "--parent original-delegation-1") {
+		t.Fatalf("expected --parent to target original delegation comment:\n%s", out)
+	}
+	if strings.Contains(out, "--parent recovery-signal-1") {
+		t.Fatalf("must not nest replies under hidden recovery signal:\n%s", out)
+	}
+	if !strings.Contains(out, "--thread original-root-1") {
+		t.Fatalf("expected thread hint to point at original root:\n%s", out)
+	}
+}
+
+func TestBuildCommentPromptTriggerReplyOverrideTopLevelOmitsParent(t *testing.T) {
+	task := Task{
+		IssueID:               "issue-recovery-1",
+		TriggerCommentID:      "recovery-signal-top",
+		TriggerReplyOverride:  true,
+		TriggerReplyParentID:  "",
+		TriggerCommentContent: "Delegated task on child issue failed; resume coordination.",
+		TriggerAuthorType:     "system",
+	}
+	out := BuildPrompt(task, "codex")
+	if strings.Contains(out, "--parent recovery-signal-top") {
+		t.Fatalf("top-level recovery must not pass hidden signal as --parent:\n%s", out)
+	}
+	if strings.Contains(out, "--thread recovery-signal-top") {
+		t.Fatalf("top-level recovery must not tell agent to expand hidden signal as a thread:\n%s", out)
+	}
+	if !strings.Contains(out, "multica issue comment add issue-recovery-1 --content-file ./reply.md --output table") {
+		t.Fatalf("expected top-level comment add command without --parent:\n%s", out)
+	}
+}
+
+func TestBuildCommentPromptCoalescedHumanWithTopLevelRecoveryRepliesToHumanThread(t *testing.T) {
+	task := Task{
+		IssueID:               "issue-recovery-1",
+		TriggerCommentID:      "recovery-signal-top",
+		TriggerReplyOverride:  true,
+		TriggerReplyParentID:  "",
+		TriggerCommentContent: "Delegated task failed; resume coordination.",
+		TriggerAuthorType:     "system",
+		CoalescedComments: []CoalescedCommentData{
+			{
+				ID:         "human-comment-1",
+				ThreadID:   "human-root-1",
+				AuthorType: "member",
+				AuthorName: "Jiayuan",
+				Content:    "Please also update docs",
+			},
+		},
+	}
+	out := BuildPrompt(task, "codex")
+	if !strings.Contains(out, "--parent human-comment-1") {
+		t.Fatalf("expected reply to stay in coalesced human comment thread:\n%s", out)
+	}
+	if strings.Contains(out, "--parent recovery-signal-top") {
+		t.Fatalf("must not pass hidden signal as --parent:\n%s", out)
 	}
 }
 
@@ -1709,9 +1783,8 @@ func TestCommentReplyThreadsGrouping(t *testing.T) {
 
 // TestBuildCommentPromptCrossThreadFansOutReplies is the end-to-end prompt
 // assertion for the screenshot scenario: three separate root comments coalesced
-// into one run must produce a per-thread reply plan (one reply per thread),
-// explicitly overriding the "one comment per run" rule, instead of the single
-// --parent cookbook.
+// into one run must produce a per-thread reply plan (one reply per thread)
+// instead of the single --parent cookbook.
 func TestBuildCommentPromptCrossThreadFansOutReplies(t *testing.T) {
 	task := Task{
 		IssueID:               "issue-xthread-2",
@@ -1729,14 +1802,25 @@ func TestBuildCommentPromptCrossThreadFansOutReplies(t *testing.T) {
 
 	for _, want := range []string{
 		"3 DISTINCT threads",
-		"Post ONE reply per thread",
-		"OVERRIDES",
+		"Post ONE reply per thread — 3 in total.",
+		"Do NOT merge separate threads into one comment or post twice in the same thread",
+		"except the one corrected-mention follow-up `## Output` allows",
 		"--parent c1",
 		"--parent c2",
 		"--parent c3",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("cross-thread prompt must contain %q, got:\n%s", want, out)
+		}
+	}
+	// MUL-11245: the retired "post exactly one comment per run" override must not creep back.
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(out, retired) {
+			t.Errorf("cross-thread prompt must not contain retired override text %q, got:\n%s", retired, out)
 		}
 	}
 	// The single-parent cookbook must NOT be used when fanning out.

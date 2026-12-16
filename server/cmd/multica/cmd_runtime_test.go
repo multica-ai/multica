@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/spf13/cobra"
@@ -138,6 +139,9 @@ func TestRunRuntimeDeleteCascadeConfirmsActiveAgentSnapshot(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/runtimes/rt-1":
+			if r.URL.Query().Get("cascade_preflight") != "true" {
+				t.Errorf("cascade must identify its initial DELETE as a preflight")
+			}
 			deleteCount++
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -358,6 +362,9 @@ func isolateRuntimeUpdateTest(t *testing.T) {
 	clearDaemonTaskEnv(t)
 	redirectTestHome(t, t.TempDir())
 	t.Setenv("MULTICA_TOKEN", "test-token")
+	interval := runtimeUpdatePollInterval
+	runtimeUpdatePollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { runtimeUpdatePollInterval = interval })
 }
 
 func TestRuntimeUpdateWaitFailedReturnsError(t *testing.T) {

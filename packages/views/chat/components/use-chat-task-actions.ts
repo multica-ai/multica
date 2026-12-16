@@ -53,6 +53,7 @@ export function useChatTaskActions(
         sessionId,
         source: options.source,
       });
+      const workspace = { workspaceId: wsId };
       const pendingKey = chatKeys.pendingTask(sessionId);
       await qc.cancelQueries({ queryKey: pendingKey });
       const pendingSnapshot = qc.getQueryData<ChatPendingTask>(pendingKey);
@@ -71,9 +72,11 @@ export function useChatTaskActions(
       try {
         let result: CancelTaskResponse;
         try {
+          // Scoped to this controller's workspace so a cancel that resolves
+          // after a workspace switch still reaches the task's workspace.
           result = await api.cancelTaskById(
             taskId,
-            queuedAction ? { queuedAction, sessionId } : undefined,
+            queuedAction ? { queuedAction, sessionId, workspace } : { workspace },
           );
         } catch (err) {
           if (!(derivedQueuedAction && err instanceof ApiError && err.status === 409)) {
@@ -82,7 +85,7 @@ export function useChatTaskActions(
           // The daemon claimed the task after our cached queued snapshot.
           // Preserve Stop semantics by cancelling its new active state.
           queuedAction = undefined;
-          result = await api.cancelTaskById(taskId);
+          result = await api.cancelTaskById(taskId, { workspace });
         }
         const restored = result.cancelled_chat_message;
         if (restored) {

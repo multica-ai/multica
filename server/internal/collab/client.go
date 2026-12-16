@@ -84,7 +84,9 @@ const (
 	StatusStale      = "stale"
 	StatusEditFailed = "edit_failed"
 	StatusGone       = "gone"
-	// StatusTooLarge: the write would make the doc larger than the API stores.
+	// StatusSolo asks the API to apply the change outside the live session.
+	StatusSolo = "solo"
+	// StatusTooLarge: the write exceeds the live service's limit.
 	// The live document is left as it was.
 	StatusTooLarge = "too_large"
 )
@@ -118,6 +120,20 @@ func (c *Client) Edit(ctx context.Context, document string, req EditRequest) (Re
 func (c *Client) Flush(ctx context.Context, document string) (loaded bool, err error) {
 	result, err := c.call(ctx, document, "flush", struct{}{})
 	return result.Loaded, err
+}
+
+// Detach flushes pending changes and closes a doc before it grows past the
+// live limit. Require an explicit acknowledgement, including during rollout
+// when older services return 404 for this operation.
+func (c *Client) Detach(ctx context.Context, document string) error {
+	result, err := c.call(ctx, document, "detach", struct{}{})
+	if err != nil {
+		return err
+	}
+	if result.Status != "detached" {
+		return fmt.Errorf("detach returned %q", result.Status)
+	}
+	return nil
 }
 
 // RevalidateRequest names the editors a revocation may affect. WorkspaceID

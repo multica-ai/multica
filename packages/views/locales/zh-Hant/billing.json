@@ -36,7 +36,10 @@
       "add_seats": "新增席位",
       "cancel": "取消",
       "continue_to_stripe": "前往 Stripe",
-      "check_status": "檢查狀態"
+      "check_status": "檢查狀態",
+      "billing_and_invoices": "帳單與發票",
+      "compare_plans": "比較方案",
+      "compare_all_plans": "比較所有方案"
     },
     "errors": {
       "action_title": "帳單操作失敗",
@@ -93,7 +96,11 @@
       "plan_change_confirming": "正在切換到 {{plan}}，等待 Stripe 確認。確認之前不能更換套餐或增加席位。",
       "plan_change_unresolved": "切換到 {{plan}} 的結果沒有確認。請聯絡支援處理；處理完成之前不能更換套餐或增加席位。",
       "plan_change_state_confirming": "確認中",
-      "plan_change_state_unresolved": "需要支援處理"
+      "plan_change_state_unresolved": "需要支援處理",
+      "title_with_seats": "訂閱與席位",
+      "renews_on": "{{date}} 續訂",
+      "ends_on": "{{date}} 結束",
+      "dashboard_history_meta": "分析歷史記錄 {{days}} 天"
     },
     "upgrade": {
       "title": "升級",
@@ -105,19 +112,19 @@
       "unit_price_year_monthly": "每個成員席位每月 {{price}}，按年付費",
       "unit_price_year": "每個成員席位每年 {{price}}",
       "launch_discount_badge": "優惠 {{percent}}%",
-      "launch_discount_first_year": "{{date}}前訂閱年付，首年優惠 {{percent}}%",
-      "launch_discount_yearly": "{{date}}前訂閱年付，優惠 {{percent}}%",
+      "launch_discount_first_year": "{{date}}前訂閱年付，首年享 {{discount}}",
+      "launch_discount_yearly": "{{date}}前訂閱年付，享 {{discount}}",
       "price_at_checkout": "結帳時會計算活躍的人類成員數和待接受的邀請數。付款前，Stripe 會顯示最終的單席位價格與總額。",
       "recommended": "推薦",
       "features": {
         "pro_members": "成員不限",
-        "pro_guests": "每人最多 5 位訪客",
         "pro_autopilots": "自動化每人每月 1,000 次",
         "pro_app_calls": "應用呼叫每人每月 500 次",
         "pro_storage": "每人 10 GB 附件儲存",
         "pro_dashboard": "90 天分析歷史記錄",
         "business_everything": "Pro 的全部功能",
         "business_access": "私有專案和按成員授權",
+        "business_guests": "最多 50 位免費訪客",
         "business_apps": "團隊應用帳號",
         "business_autopilots": "自動化每人每月 3,000 次",
         "business_app_calls": "應用呼叫每人每月 1,500 次",
@@ -128,7 +135,7 @@
     "management": {
       "title": "訂閱管理",
       "description": "付款方式、發票和取消訂閱。",
-      "portal": "Stripe Billing Portal",
+      "portal": "帳單與發票",
       "portal_unavailable": "這個工作區暫時沒有可用的 Stripe Billing Portal。"
     },
     "limits": {
@@ -164,7 +171,10 @@
       "addon_buy": "加購 · {{price}} / {{runs}} 次",
       "addon_buy_fallback": "加購執行次數",
       "dashboard_history": "統計查看範圍",
-      "dashboard_history_days": "最近 {{days}} 天"
+      "dashboard_history_days": "最近 {{days}} 天",
+      "app_calls_by_member_toggle": "依成員 ({{count}})",
+      "app_calls_total": "共 {{total}} 次",
+      "addon_buy_compact": "加購 · {{price}}"
     },
     "seats": {
       "title": "席位",
@@ -189,7 +199,11 @@
       "members_over_capacity_description": "當前工作區有 {{actual}} 名成員，但只購買了 {{purchased}} 個席位。繼續邀請前，請補足席位或移除成員。",
       "occupancy_over_capacity_description": "當前工作區已佔用 {{occupied}} 個席位，但只購買了 {{purchased}} 個（{{members}} 名成員和 {{reserved}} 個待接受邀請）。繼續邀請前，請補足席位、移除成員或撤銷待接受邀請。",
       "updated": "席位購買已提交",
-      "available_help": "可用席位如何計算"
+      "available_help": "可用席位如何計算",
+      "agents_free": "智能體不佔席位",
+      "occupied_summary": "已佔 {{occupied}} / {{purchased}}",
+      "pending_short": "{{count}} 待接受邀請",
+      "available_short": "{{count}} 可用"
     },
     "seat_purchase": {
       "title": "新增席位",
@@ -223,7 +237,7 @@
     },
     "plan_change": {
       "upgrade_description": "立即生效。本計費週期剩餘時間的差價現在扣款。",
-      "downgrade_description": "立即生效。未用完的差價會抵扣下一期帳單。已經設定好的 Business 設定繼續生效，但變為唯讀。",
+      "downgrade_description": "立即生效。未用完的差價會抵扣下一期帳單。已經設定好的 Business 設定繼續生效，仍可移除，但新增需要 Business。",
       "seats": "席位",
       "charge_today": "今天扣款",
       "credit": "抵扣下期帳單",
@@ -261,6 +275,12 @@
       "role_member": "成員",
       "send": "發送邀請",
       "discard": "不發了"
+    },
+    "compare": {
+      "title": "比較方案",
+      "description": "智能體與執行環境在所有方案中均不限量、不佔席位。",
+      "current_badge": "目前方案",
+      "active_plan": "使用中"
     }
   },
   "return_page": {
@@ -273,7 +293,7 @@
     "go_to_app": "前往 Multica"
   },
   "paid_feature": {
-    "read_only": "唯讀，升級後可編輯",
+    "read_only": "仍可移除，新增需要升級",
     "unavailable": "目前工作區的套餐不包含此功能。",
     "view_plans": "查看套餐",
     "locked_error": "目前工作區的套餐不包含此功能。既有設定繼續生效，升級後可以新增。",
@@ -324,7 +344,7 @@
       "description": "{{workspace}} 已切換到 Free。沒有任何資料被刪除。",
       "description_without_name": "工作區已切換到 Free。沒有任何資料被刪除。",
       "kept": "已有的成員、專案和設定都保留。",
-      "private_projects": "私有專案保持私有，存取名單在升級前唯讀。",
+      "private_projects": "私有專案保持私有。仍可移除成員或改為公開，新增成員需要升級。",
       "autopilot": "自動化每月 {{limit}} 次，本月已用 {{used}} 次。",
       "autopilot_paused": "自動化每月 {{limit}} 次，本月已用 {{used}} 次，自動化已暫停到 {{date}}。",
       "keep_free": "繼續使用 Free",
@@ -346,15 +366,16 @@
     },
     "features": {
       "title": "試用中的 Business 功能",
-      "description": "試用結束後，任何項目都不會被刪除或關閉——現有設定會以唯讀模式維持啟用，但無法新增。",
+      "description": "試用結束後，任何項目都不會被刪除或關閉——現有設定繼續生效、仍可移除，但無法新增。",
       "private_projects": {
         "name": "私有專案",
-        "after": "到期後保持私有，存取名單唯讀。"
+        "after": "到期後保持私有，可以移除成員，不能新增。"
       },
       "guests": {
         "name": "訪客",
-        "after": "到期後既有訪客保留存取權限，邀請新訪客需要 Pro 或 Business。"
-      }
+        "after": "到期後既有訪客保留存取權限，邀請新訪客需要 Business。"
+      },
+      "toggle": "試用結束後的功能說明"
     }
   },
   "launch": {
@@ -367,8 +388,8 @@
     "unchanged_body": "工作區的使用方式和以前一樣。",
     "enforced_title": "Free 的限制已生效",
     "enforced_body": "超出限制後，升級才能繼續新增。",
-    "discount_title_first_year": "首年優惠 {{percent}}%",
-    "discount_title_yearly": "優惠 {{percent}}%",
+    "discount_title_first_year": "首年享 {{discount}}",
+    "discount_title_yearly": "年付享 {{discount}}",
     "discount_body": "年付方案，{{date}}前有效。",
     "view_plans": "查看方案",
     "later": "以後再說",
@@ -385,7 +406,9 @@
     "copy_title": "子任務沒有建立：無法複製來源附件",
     "admin_body": "附件儲存空間已滿（{{used}} / {{limit}}），既有附件不受影響。",
     "admin_body_no_figures": "附件儲存空間已滿，既有附件不受影響。",
-    "member_body": "附件儲存空間已滿。請聯絡管理員升級套餐，或刪除不需要的附件。",
+    "business_seats": "每增加一個付費席位可增加 {{storage}} 的儲存空間。沒人使用的席位不會續費，續費時這部分容量會隨之減少。",
+    "pro_seats": "也可以改為增加席位：每個付費席位增加 {{storage}}，沒人使用的席位不會續費。",
+    "member_body": "附件儲存空間已滿。請聯絡管理員增加容量。",
     "dismiss": "關閉"
   },
   "autopilot_addon": {
