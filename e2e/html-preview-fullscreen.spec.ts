@@ -171,10 +171,6 @@ test.describe("HTML preview fullscreen", () => {
     });
   }
 
-  // Regression: enlarging a collapsed tall block used to drop the inline clip
-  // and reserve the document's full height in place, so the page re-expanded
-  // for as long as the dialog was open (518px block growing to 3038px and
-  // back) — the same total-height jump the collapse clamp exists to prevent.
   test("a narrow reply keeps the title, view switch and fullscreen action accessible", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 930 });
     const issue = await api.createIssue("Narrow preview");
@@ -193,7 +189,12 @@ test.describe("HTML preview fullscreen", () => {
     const bounds = (await block.boundingBox())!;
     const controls = (await actions.boundingBox())!;
     expect(controls.x + controls.width).toBeLessThanOrEqual(bounds.x + bounds.width);
-    await block.getByRole("tab", { name: "Source" }).click();
+    const sourceTab = block.getByRole("tab", { name: "Source" });
+    await sourceTab.hover();
+    const tooltip = page.locator('[data-slot="tooltip-content"]');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveText("Source");
+    await sourceTab.click();
     await expect(block.locator("pre")).toBeVisible();
     await block.getByRole("tab", { name: "Preview" }).click();
     await block.getByRole("button", { name: "Fullscreen" }).click();
@@ -247,6 +248,10 @@ test.describe("HTML preview fullscreen", () => {
     await expect(iframe).toHaveCSS("height", "160px");
   });
 
+  // Regression: enlarging a collapsed tall block used to drop the inline clip
+  // and reserve the document's full height in place, so the page re-expanded
+  // for as long as the dialog was open (518px block growing to 3038px and
+  // back) — the same total-height jump the collapse clamp exists to prevent.
   test("enlarging a collapsed reply block keeps its inline footprint at the clamp", async ({
     page,
   }, testInfo) => {

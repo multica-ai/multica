@@ -109,11 +109,20 @@ describe("LazyRichBlock", () => {
   });
 
   it.each([
-    { bottom: -40, expectedScroll: 640 },
-    { bottom: 100, expectedScroll: 800 },
-  ])("releases only on readiness and anchors an offscreen preview (bottom $bottom)", ({
-    bottom, expectedScroll,
+    { bottom: -40, compensated: 0, expectedScroll: 640 },
+    { bottom: -40, compensated: 160, expectedScroll: 640 },
+    { bottom: -40, compensated: 60, expectedScroll: 640 },
+    { bottom: 100, compensated: 0, expectedScroll: 800 },
+  ])("anchors a ready preview after the list compensated $compensated px (bottom $bottom)", ({
+    bottom, compensated, expectedScroll,
   }) => {
+    const observers: Array<() => void> = [];
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { observers.push(callback); }
+      observe() {}
+      disconnect = disconnect;
+    });
     function Preview({ ready }: { ready: boolean }) {
       usePreviewReady(ready);
       return <div style={{ height: ready ? 320 : 480 }} />;
@@ -126,8 +135,8 @@ describe("LazyRichBlock", () => {
     const { container, rerender } = render(block(false));
     const shell = container.querySelector("[data-rich-block-shell]") as HTMLElement;
     container.scrollTop = 800;
-    vi.spyOn(shell, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, bottom - 480, 400, shell.style.minHeight ? 480 : 320),
+    vi.spyOn(shell, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(0, bottom - 480 + 800 - container.scrollTop, 400, shell.style.minHeight ? 480 : 320),
     );
     enterViewport();
     expect(shell.hasAttribute("data-mounted")).toBe(true);
@@ -135,7 +144,13 @@ describe("LazyRichBlock", () => {
 
     rerender(block(true));
     expect(shell.style.minHeight).toBe("");
+    // Writing scrollTop before Virtuoso reads it can change its direction
+    // to "up" and make the list apply the very same correction.
+    expect(container.scrollTop).toBe(800);
+    container.scrollTop -= compensated;
+    for (const measure of observers) measure();
     expect(container.scrollTop).toBe(expectedScroll);
+    expect(disconnect).toHaveBeenCalledTimes(bottom < 0 ? 1 : 0);
   });
 
   it("watches an area larger than the viewport so blocks are ready on arrival", () => {

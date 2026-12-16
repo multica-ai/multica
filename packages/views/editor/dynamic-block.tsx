@@ -39,9 +39,11 @@ import {
 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
+import { DeferredTooltip } from "@multica/ui/components/common/deferred-tooltip";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { isImeComposing } from "@multica/core/utils";
@@ -251,7 +253,7 @@ export function DynamicBlock({
             onChange={editing.onTitleChange}
           />
         ) : (
-          <TooltipHint label={trimmedTitle}>
+          <TruncatedTooltip content={trimmedTitle}>
             <span
               className={cn(
                 "min-w-0 truncate text-label font-medium",
@@ -260,7 +262,7 @@ export function DynamicBlock({
             >
               {trimmedTitle || kindLabel}
             </span>
-          </TooltipHint>
+          </TruncatedTooltip>
         )}
         {trimmedTitle && (
           <span className="inline-flex h-[18px] shrink-0 items-center rounded-sm bg-secondary px-1.5 text-micro text-muted-foreground @max-[500px]/dynamic:hidden">
@@ -291,16 +293,23 @@ export function DynamicBlock({
                 : t(($) => $.dynamic_block.source);
               const Glyph = value === "preview" ? Eye : CodeXml;
               return (
-                <TooltipHint key={value} label={label}>
-                  <TabsTrigger
-                    value={value}
-                    aria-label={label}
-                    className="rounded-sm px-2 text-caption @max-[500px]/dynamic:w-[30px] @max-[500px]/dynamic:flex-none @max-[500px]/dynamic:px-1"
-                  >
-                    <Glyph aria-hidden className="size-3.5 @min-[500px]/dynamic:hidden" />
-                    <span className="@max-[500px]/dynamic:hidden">{label}</span>
-                  </TabsTrigger>
-                </TooltipHint>
+                <DeferredTooltip
+                  key={value}
+                  content={label}
+                  openOnFocus
+                  // innerText excludes the label when the container query hides it.
+                  shouldOpen={(tab) => !tab.innerText}
+                  trigger={
+                    <TabsTrigger
+                      value={value}
+                      aria-label={label}
+                      className="rounded-sm px-2 text-caption @max-[500px]/dynamic:w-[30px] @max-[500px]/dynamic:flex-none @max-[500px]/dynamic:px-1"
+                    >
+                      <Glyph aria-hidden className="size-3.5 @min-[500px]/dynamic:hidden" />
+                      <span className="@max-[500px]/dynamic:hidden">{label}</span>
+                    </TabsTrigger>
+                  }
+                />
               );
             })}
           </TabsList>

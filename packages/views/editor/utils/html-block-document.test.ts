@@ -21,17 +21,26 @@ const THEME = { declarations: "--foreground:black;--chart-1:blue", colorScheme: 
 describe("HTML block bridge", () => {
   function bridge(initial = 200) {
     let bottom = initial;
+    let now = 0;
     const frames: Array<() => void> = [];
     const listeners = new Map<string, (event?: unknown) => void>();
     const parent = { postMessage: vi.fn() };
     const window = {
       innerWidth: 640,
-      addEventListener: (type: string, listener: (event?: unknown) => void) => listeners.set(type, listener),
+      addEventListener(type: string, listener: (event?: unknown) => void) {
+        // load has both a capture listener and a final measurement.
+        const previous = listeners.get(type);
+        listeners.set(type, (event) => {
+          previous?.(event);
+          listener(event);
+        });
+      },
     };
     let measure!: () => void;
     runInNewContext(__HTML_BLOCK_BRIDGE__, {
       parent,
       window,
+      performance: { now: () => now },
       requestAnimationFrame: (fn: () => void) => frames.push(fn),
       cancelAnimationFrame: vi.fn(),
       ResizeObserver: class {
@@ -52,6 +61,7 @@ describe("HTML block bridge", () => {
       listeners,
       parent,
       window,
+      advance(ms: number) { now += ms; },
       layout(height: number) { bottom = height; },
       resize(height: number) { bottom = height; measure(); },
       flush() { while (frames.length) frames.shift()!(); },
@@ -113,6 +123,51 @@ describe("HTML block bridge", () => {
     expect(parent.postMessage).toHaveBeenLastCalledWith(
       { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "height", height: 200 }, "*",
     );
+  });
+
+  it.each(["click", "input", "keydown"])("keeps an async %s resize through pointer retargeting", (type) => {
+    const { listeners, parent, resize, advance } = bridge();
+    listeners.get(type)!({ isTrusted: true });
+    advance(60);
+    listeners.get("pointerover")!({ pointerType: "mouse", buttons: 0 });
+    resize(240);
+    // A transition can move another child under the pointer. Only the first
+    // new height should start a new growth sequence.
+    advance(80);
+    listeners.get("pointerover")!({ pointerType: "mouse", buttons: 0 });
+    resize(320);
+    expect(parent.postMessage.mock.calls.slice(1).map(([data]) => data)).toEqual([
+      { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "height", height: 240, interaction: true },
+      { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "height", height: 320 },
+    ]);
+  });
+
+  it("expires an idle click without publishing a held hover height", () => {
+    const { listeners, parent, resize, advance, flush } = bridge(512);
+    listeners.get("pointerover")!({ pointerType: "mouse" });
+    resize(440);
+    listeners.get("click")!({ isTrusted: true });
+    resize(440);
+    flush();
+    advance(1000);
+    listeners.get("pointerover")!({ pointerType: "mouse" });
+    resize(420);
+    expect(parent.postMessage).toHaveBeenCalledTimes(1);
+    flush();
+    resize(560);
+    expect(parent.postMessage).toHaveBeenLastCalledWith(
+      { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "height", height: 560 }, "*",
+    );
+  });
+
+  it("remeasures a decoded image even when hover held its exact height before load", () => {
+    const { listeners, parent, resize, flush } = bridge();
+    listeners.get("pointerover")!({ pointerType: "mouse" });
+    resize(384);
+    expect(parent.postMessage).toHaveBeenCalledTimes(1);
+    listeners.get("load")!();
+    flush();
+    expect(parent.postMessage.mock.calls.map(([data]) => data.height)).toEqual([200, 384]);
   });
 
   it("keeps measuring touch, delayed content under a parked mouse and width changes", () => {

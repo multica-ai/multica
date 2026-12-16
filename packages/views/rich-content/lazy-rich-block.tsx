@@ -96,8 +96,7 @@ export function LazyRichBlock({
 
   // A delayed diagram may finish after the reader has scrolled past it.
   // Virtuoso sees a whole comment as one item and cannot anchor paragraphs
-  // within it. Measure the bottom before releasing the floor, then compensate
-  // only the residual shift after browser scroll anchoring / clamping.
+  // within it. Measure the bottom before releasing the floor.
   const anchor = useRef<{ scroller: HTMLElement; bottom: number } | null>(null);
   const release = useCallback(() => {
     const shell = ref.current;
@@ -115,10 +114,24 @@ export function LazyRichBlock({
 
   useIsomorphicLayoutEffect(() => {
     if (!ready || !anchor.current || !ref.current) return;
+    const shell = ref.current;
     const { scroller, bottom } = anchor.current;
     anchor.current = null;
-    const delta = ref.current.getBoundingClientRect().bottom - bottom;
-    if (Math.abs(delta) >= 1) scroller.scrollTop += delta;
+    // Like keepThreadRowAnchored, measure after Virtuoso's resize observer.
+    // An earlier scrollTop write looks like an upward scroll to Virtuoso
+    // and can make it compensate for the same shrink a second time.
+    const settle = () => {
+      if (!scroller.contains(shell)) return;
+      const residual = shell.getBoundingClientRect().bottom - bottom;
+      if (Math.abs(residual) >= 1) scroller.scrollTop += residual;
+    };
+    if (typeof ResizeObserver === "undefined") return settle();
+    const observer = new ResizeObserver(() => {
+      observer.disconnect();
+      settle();
+    });
+    observer.observe(shell);
+    return () => observer.disconnect();
   }, [ready]);
 
   // Restore a block this session has already built. Kept out of the initial

@@ -26,6 +26,10 @@ import { withFragmentNavShim } from "./iframe-fragment-nav";
 /** Marker on every bridge message; anything without it is ignored. */
 export const HTML_BLOCK_MESSAGE_KEY = "__multicaHtmlBlock";
 
+// Cover a short panel transition or deferred DOM replacement. A click with
+// no effect must not classify an unrelated resize as a user action forever.
+const INTERACTION_WINDOW_MS = 400;
+
 // The bridge is one line on purpose: it sits on the author's first line, so a
 // script error's line number still points at the author's own source.
 //
@@ -40,7 +44,8 @@ const BRIDGE_SCRIPT = [
   `var K=${JSON.stringify(HTML_BLOCK_MESSAGE_KEY)};`,
   "function post(m){m[K]=1;try{parent.postMessage(m,'*')}catch(_){}}",
   "function px(v){return parseFloat(v)||0}",
-  "var last=-1,hover=false,held=-1,input=false,width=window.innerWidth;",
+  "var last=-1,hover=false,held=-1,input=false,inputUntil=0,width=window.innerWidth;",
+  "function inAction(){return performance.now()<inputUntil}",
   // A :hover rule can move the frame out from under the pointer, which
   // cancels the rule and puts it right back. Keep the last stable measurement
   // through that hover, even after Show all. ResizeObserver runs after rAF:
@@ -50,16 +55,20 @@ const BRIDGE_SCRIPT = [
   "function arm(){hover=true;cancelAnimationFrame(timer);",
   "timer=requestAnimationFrame(function(){",
   "timer=requestAnimationFrame(function(){hover=false})})}",
+  // Expanding or replacing a control can put a new child under the pointer.
+  // Keep accepting its transition even after the first height was reported.
   "window.addEventListener('pointerover',function(e){",
-  "if(e.pointerType!=='touch'&&!e.buttons)arm()},true);",
-  "window.addEventListener('pointerout',function(e){if(e.relatedTarget)return;",
-  "hover=false;if(held>=0){held=-1;requestAnimationFrame(measure)}},true);",
-  "window.addEventListener('load',function(){hover=false},true);",
+  "if(e.pointerType!=='touch'&&!e.buttons&&!inAction())arm()},true);",
+  "function release(){hover=false;if(held>=0){held=-1;requestAnimationFrame(measure)}}",
+  "window.addEventListener('pointerout',function(e){if(!e.relatedTarget)release()},true);",
+  // The final load may report the exact size held during image decoding.
+  "window.addEventListener('load',release,true);",
   // Treat one size change after an explicit action as a fresh baseline.
   // A fast click may arrive before ResizeObserver saw the hover. Sample it
   // in capture, before the author's handler can change the document.
   // Subsequent resizes of a viewport-relative document still hit the guard.
-  "function interact(e){if(!e.isTrusted)return;if(hover)measure();input=true;hover=false}",
+  "function interact(e){if(!e.isTrusted)return;if(hover)measure();input=true;hover=false;",
+  `inputUntil=performance.now()+${INTERACTION_WINDOW_MS}}`,
   "['pointerdown','click','keydown','input'].forEach(function(type){",
   "window.addEventListener(type,interact,true)});",
   "function measure(){var b=document.body;if(!b)return;var bs=getComputedStyle(b);",
@@ -73,7 +82,7 @@ const BRIDGE_SCRIPT = [
   "if(h===last){held=-1;return}",
   "if(h===held)return;",
   "if(last>=0&&hover){held=h;arm();return}",
-  "var m={type:'height',height:h};if(input)m.interaction=true;",
+  "var m={type:'height',height:h};if(input&&inAction())m.interaction=true;",
   "input=false;held=-1;last=h;post(m)}",
   "window.addEventListener('message',function(e){var m=e.data;",
   "if(e.source!==parent||!m||m[K]!==1||m.type!=='measure')return;held=last=-1;measure()});",
