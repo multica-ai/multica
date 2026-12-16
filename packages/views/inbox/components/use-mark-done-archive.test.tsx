@@ -13,7 +13,9 @@ import enInbox from "../../locales/en/inbox.json";
 import enIssues from "../../locales/en/issues.json";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { hasInboxUndo, takeInboxUndo } from "./inbox-undo-toast";
+import { useInboxSnooze } from "./use-inbox-snooze";
 import { useArchiveInboxWithUndo } from "./use-leave-inbox-row";
+import { useUnsubscribeArchive } from "./use-unsubscribe-archive";
 import {
   canMarkInboxIssueDone,
   executeMarkDoneUndo,
@@ -31,6 +33,14 @@ const spies = vi.hoisted(() => ({
   undoMarkDone: vi.fn((..._args: unknown[]) => Promise.resolve()),
   archiveAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
   unarchiveAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
+  snoozeAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
+  unsnoozeAsync: vi.fn((..._args: unknown[]) => Promise.resolve()),
+  unsubCallbacks: null as {
+    onSuccess?: (vars: Record<string, unknown>) => void;
+    onError?: (err: unknown, vars: Record<string, unknown>) => void;
+  } | null,
+  unsubCalls: [] as Array<Record<string, unknown>>,
+  undoUnsub: vi.fn((..._args: unknown[]) => Promise.resolve()),
 }));
 
 vi.mock("sonner", () => {
@@ -38,7 +48,7 @@ vi.mock("sonner", () => {
   return {
     toast: {
       success: vi.fn(() => ++seq),
-      error: vi.fn(),
+      error: vi.fn(() => ++seq),
       dismiss: vi.fn(),
     },
   };
@@ -70,6 +80,21 @@ vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   useUnarchiveInbox: () => ({
     mutateAsync: (...args: unknown[]) => spies.unarchiveAsync(...args),
   }),
+  useSnoozeInbox: () => ({
+    mutateAsync: (...args: unknown[]) => spies.snoozeAsync(...args),
+  }),
+  useUnsnoozeInbox: () => ({
+    mutateAsync: (...args: unknown[]) => spies.unsnoozeAsync(...args),
+  }),
+  useUnsubscribeArchiveInbox: (callbacks: typeof spies.unsubCallbacks) => {
+    spies.unsubCallbacks = callbacks;
+    return {
+      mutate: (vars: Record<string, unknown>) => {
+        spies.unsubCalls.push(vars);
+      },
+    };
+  },
+  undoUnsubscribeArchiveInbox: (...args: unknown[]) => spies.undoUnsub(...args),
   useMarkDoneArchiveInbox: (callbacks: typeof spies.mutateCallbacks) => {
     spies.mutateCallbacks = callbacks;
     return {
@@ -184,9 +209,14 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
     vi.clearAllMocks();
     spies.mutateCalls = [];
     spies.mutateCallbacks = null;
+    spies.unsubCalls = [];
+    spies.unsubCallbacks = null;
     spies.undoMarkDone.mockResolvedValue(undefined);
     spies.archiveAsync.mockResolvedValue(undefined);
     spies.unarchiveAsync.mockResolvedValue(undefined);
+    spies.snoozeAsync.mockResolvedValue(undefined);
+    spies.unsnoozeAsync.mockResolvedValue(undefined);
+    spies.undoUnsub.mockResolvedValue(undefined);
     useInboxSelectionStore.setState({
       lastClearedByWorkspace: {},
       leftRowKeyByWorkspace: {},
@@ -564,6 +594,183 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
       unarchive: true,
     });
     expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeUndefined();
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=iss-a");
+  });
+
+  it("dismisses A's mark-done toast immediately when B starts Snooze (H) or Unsubscribe (Shift+E), and drops late A responses in reverse order", async () => {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={RESOURCES}>
+          <NavigationProvider value={nav}>{children}</NavigationProvider>
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => ({
+        markDone: useMarkDoneArchive(),
+        snooze: useInboxSnooze().snooze,
+        unsub: useUnsubscribeArchive(),
+      }),
+      { wrapper },
+    );
+
+    // Direction 1a: D on A completes (toast visible), then H on B starts (delayed).
+    // A's toast must close immediately so Z cannot revert A while B is in-flight.
+    let resolveSnoozeB!: () => void;
+    spies.snoozeAsync.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSnoozeB = resolve;
+        }),
+    );
+    act(() => {
+      result.current.markDone({
+        id: "n-a",
+        issueId: "iss-a",
+        prevStatus: "todo",
+        label: "MUL-A",
+      });
+      spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[0]!, makeIssue("iss-a", "done", 3));
+    });
+    expect(hasInboxUndo()).toBe(true);
+
+    act(() => {
+      result.current.snooze({ id: "n-b", issue_id: "iss-b" }, new Date(Date.now() + 3_600_000));
+    });
+    expect(hasInboxUndo()).toBe(false);
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+    });
+    expect(spies.undoMarkDone).not.toHaveBeenCalled();
+
+    // Direction 1b: D on A completes, then Shift+E on B starts (delayed).
+    await act(async () => {
+      resolveSnoozeB();
+    });
+    act(() => {
+      result.current.markDone({
+        id: "n-a2",
+        issueId: "iss-a2",
+        prevStatus: "todo",
+        label: "MUL-A2",
+      });
+      spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[1]!, makeIssue("iss-a2", "done", 4));
+    });
+    expect(hasInboxUndo()).toBe(true);
+
+    act(() => {
+      result.current.unsub({ id: "n-b2", issueId: "iss-b2" }, "issue");
+    });
+    expect(hasInboxUndo()).toBe(false);
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+    });
+    expect(spies.undoMarkDone).not.toHaveBeenCalled();
+
+    // Direction 2a: H on A (delayed) -> D on B (fast) -> A resolves last; Z undoes B.
+    let resolveSnoozeA!: () => void;
+    spies.snoozeAsync.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSnoozeA = resolve;
+        }),
+    );
+    act(() => {
+      result.current.snooze({ id: "n-sa", issue_id: "iss-sa" }, new Date(Date.now() + 3_600_000));
+      result.current.markDone({
+        id: "n-db",
+        issueId: "iss-db",
+        prevStatus: "in_progress",
+        label: "MUL-DB",
+      });
+      spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[2]!, makeIssue("iss-db", "done", 15));
+    });
+    await act(async () => {
+      resolveSnoozeA();
+    });
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+    });
+    await waitFor(() => expect(spies.undoMarkDone).toHaveBeenCalledTimes(1));
+    expect(spies.undoMarkDone).toHaveBeenLastCalledWith(qc, "ws", {
+      id: "n-db",
+      issueId: "iss-db",
+      prevStatus: "in_progress",
+      expectedRevision: 15,
+      unarchive: true,
+    });
+    expect(spies.unsnoozeAsync).not.toHaveBeenCalled();
+
+    // Direction 2b: Shift+E on A (delayed) -> D on B (fast) -> A resolves last; Z undoes B.
+    act(() => {
+      result.current.unsub({ id: "n-ua", issueId: "iss-ua" }, "issue");
+      result.current.markDone({
+        id: "n-db2",
+        issueId: "iss-db2",
+        prevStatus: "in_review",
+        label: "MUL-DB2",
+      });
+      spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[3]!, makeIssue("iss-db2", "done", 16));
+      // A's delayed unsubscribe finishes after B
+      spies.unsubCallbacks?.onSuccess?.(spies.unsubCalls.at(-1)!);
+    });
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+    });
+    await waitFor(() => expect(spies.undoMarkDone).toHaveBeenCalledTimes(2));
+    expect(spies.undoMarkDone).toHaveBeenLastCalledWith(qc, "ws", {
+      id: "n-db2",
+      issueId: "iss-db2",
+      prevStatus: "in_review",
+      expectedRevision: 16,
+      unarchive: true,
+    });
+    expect(spies.undoUnsub).not.toHaveBeenCalled();
+  });
+
+  it("offers a retryable error toast and Z shortcut when Toast Undo fails during unarchive (non-Inbox-Zero)", async () => {
+    spies.undoMarkDone
+      .mockRejectedValueOnce(new MarkDoneUndoUnarchiveError(new Error("500 unarchive failed")))
+      .mockResolvedValueOnce(undefined);
+
+    const { result } = renderMarkDone();
+    act(() => {
+      result.current({
+        id: "n-a",
+        issueId: "iss-a",
+        prevStatus: "in_progress",
+        label: "MUL-A",
+        returnHref: "/acme/inbox?issue=iss-a",
+      });
+      spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[0]!, makeIssue("iss-a", "done", 21));
+    });
+
+    // First Z from Toast Undo: status reverts, unarchive returns 500 -> error toast keeps Z retryable.
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+    });
+    await waitFor(() => expect(spies.undoMarkDone).toHaveBeenCalledTimes(1));
+    expect(hasInboxUndo()).toBe(true);
+    expect(toast.error).toHaveBeenCalledWith(
+      "500 unarchive failed",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Retry" }),
+      }),
+    );
+
+    // Second Z retries ONLY unarchive (`revertStatus: false`) and navigates back to A.
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+    });
+    await waitFor(() => expect(spies.undoMarkDone).toHaveBeenCalledTimes(2));
+    expect(spies.undoMarkDone).toHaveBeenNthCalledWith(2, qc, "ws", {
+      id: "n-a",
+      issueId: "iss-a",
+      prevStatus: "in_progress",
+      expectedRevision: 21,
+      revertStatus: false,
+      unarchive: true,
+    });
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=iss-a");
   });
 });

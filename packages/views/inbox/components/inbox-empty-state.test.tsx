@@ -8,7 +8,7 @@ import type { SnoozedInboxIssue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { InboxEmptyState } from "./inbox-empty-state";
-import { hasInboxUndo, takeInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
+import { beginInboxUndoAction, hasInboxUndo, takeInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
 
 const spies = vi.hoisted(() => ({
   restoreInbox: vi.fn((..._args: unknown[]) => Promise.resolve(true)),
@@ -276,7 +276,7 @@ describe("InboxEmptyState", () => {
     useInboxSelectionStore.setState({ lastClearedByWorkspace: { ws: archivedEntry } });
     const { nav } = renderEmpty();
     const toastUndo = vi.fn();
-    toastInboxUndo("Notification archived", { label: "Undo", undo: toastUndo });
+    toastInboxUndo("Notification archived", { label: "Undo", undo: toastUndo, turn: beginInboxUndoAction() });
 
     await act(async () => pressZ());
     expect(toastUndo).toHaveBeenCalledOnce();

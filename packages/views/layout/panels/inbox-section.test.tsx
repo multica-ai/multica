@@ -413,7 +413,9 @@ describe("InboxSection", () => {
     fireEvent.mouseEnter(rows()[0]!.firstElementChild!);
     const theirs = await screen.findByText("Their comment", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
     fireEvent.click(within(theirs.closest<HTMLElement>("[data-inbox-card]")!).getByRole("button", { name: label }));
-    expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n1", issueId: "issue-a", scope: "issue" });
+    expect(state.unsubscribeArchive).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "n1", issueId: "issue-a", scope: "issue" }),
+    );
   });
 
   it("closes the card when the row is pressed, and keeps a pending hover from reopening it", async () => {

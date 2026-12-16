@@ -608,7 +608,9 @@ describe("IssueInboxBar", () => {
   it("unsubscribes and moves on with Shift+E on someone else's issue", async () => {
     const nav = await setupTheirs();
     fireEvent.keyDown(document, { key: "E", code: "KeyE", shiftKey: true });
-    expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n-1", issueId: "issue-1", scope: "issue" });
+    expect(state.unsubscribeArchive).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "n-1", issueId: "issue-1", scope: "issue" }),
+    );
     await act(async () => {});
     expect(state.archiveInbox).not.toHaveBeenCalled();
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");

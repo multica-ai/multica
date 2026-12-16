@@ -50,19 +50,21 @@ export function toastInboxUndo(
     description,
     scope,
     turn,
+    variant = "success",
   }: {
     label: string;
     undo: () => void;
     description?: string;
     scope?: string;
     /** Turn claimed via `beginInboxUndoAction()` when the action started. */
-    turn?: number;
+    turn: number;
+    variant?: "success" | "error";
   },
 ) {
-  if (turn !== undefined && turn !== undoActionSeq) return;
-  if (turn === undefined) undoActionSeq += 1;
+  if (turn !== undoActionSeq) return;
   if (pending) clear(pending.id);
-  const id = toast.success(message, {
+  const show = variant === "error" ? toast.error : toast.success;
+  const id = show(message, {
     description,
     duration: INBOX_UNDO_TOAST_DURATION,
     action: {

@@ -216,6 +216,8 @@ export interface ExecuteMarkDoneUndoInput {
   push?: (path: string) => void;
   conflictMessage: string;
   fallbackErrorMessage: string;
+  /** Action label for retrying unarchive when status revert succeeded but unarchive failed. */
+  retryLabel?: string;
 }
 
 /**
@@ -228,19 +230,21 @@ export interface ExecuteMarkDoneUndoInput {
  * - Refreshes the inbox list, clears stale undo state, and navigates back to
  *   the restored notification when `returnHref` is provided.
  */
-export async function executeMarkDoneUndo({
-  qc,
-  wsId,
-  actionId,
-  itemId,
-  issueId,
-  prevStatus,
-  doneRevision,
-  returnHref,
-  push,
-  conflictMessage,
-  fallbackErrorMessage,
-}: ExecuteMarkDoneUndoInput): Promise<boolean> {
+export async function executeMarkDoneUndo(input: ExecuteMarkDoneUndoInput): Promise<boolean> {
+  const {
+    qc,
+    wsId,
+    actionId,
+    itemId,
+    issueId,
+    prevStatus,
+    doneRevision,
+    returnHref,
+    push,
+    conflictMessage,
+    fallbackErrorMessage,
+    retryLabel,
+  } = input;
   const record = actionId !== undefined ? markDoneActionRecords.get(actionId) : undefined;
   if (record) {
     if (record.undoState !== "idle") return false;
@@ -290,7 +294,21 @@ export async function executeMarkDoneUndo({
         statusRevertedFallbackKeys.add(fallbackKey);
       }
       const cause = err.causeError;
-      toast.error(cause instanceof Error && cause.message ? cause.message : fallbackErrorMessage);
+      const message =
+        cause instanceof Error && cause.message ? cause.message : fallbackErrorMessage;
+      if (retryLabel && record && actionId !== undefined && isMarkDoneActionLatestAndActive(wsId, actionId)) {
+        toastInboxUndo(message, {
+          variant: "error",
+          label: retryLabel,
+          scope: markDoneToastScope(wsId, actionId),
+          turn: record.undoTurn,
+          undo: () => {
+            void executeMarkDoneUndo(input);
+          },
+        });
+      } else {
+        toast.error(message);
+      }
       return false;
     }
     const isConflict = errorCode(err) === "revision_conflict";
@@ -356,7 +374,7 @@ export function useMarkDoneArchive() {
         }),
         label: t(($) => $.toasts.undo),
         scope: vars.actionId !== undefined ? markDoneToastScope(wsId, vars.actionId) : undefined,
-        turn: record?.undoTurn,
+        turn: record?.undoTurn ?? beginInboxUndoAction(),
         undo: () => {
           void executeMarkDoneUndo({
             qc,
@@ -370,6 +388,7 @@ export function useMarkDoneArchive() {
             push: pushRef.current,
             conflictMessage: t(($) => $.errors.undo_done_conflict),
             fallbackErrorMessage: t(($) => $.errors.undo_done_archive_failed),
+            retryLabel: t(($) => $.list.retry),
           });
         },
       });
@@ -386,7 +405,7 @@ export function useMarkDoneArchive() {
         }),
         label: t(($) => $.toasts.undo),
         scope: vars.actionId !== undefined ? markDoneToastScope(wsId, vars.actionId) : undefined,
-        turn: record?.undoTurn,
+        turn: record?.undoTurn ?? beginInboxUndoAction(),
         undo: () => {
           void executeMarkDoneUndo({
             qc,
@@ -400,6 +419,7 @@ export function useMarkDoneArchive() {
             push: pushRef.current,
             conflictMessage: t(($) => $.errors.undo_done_conflict),
             fallbackErrorMessage: t(($) => $.errors.undo_done_archive_failed),
+            retryLabel: t(($) => $.list.retry),
           });
         },
       });

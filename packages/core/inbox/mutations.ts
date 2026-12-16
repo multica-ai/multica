@@ -371,6 +371,8 @@ export interface UnsubscribeArchiveVariables {
   id: string;
   issueId: string;
   scope: InboxUnsubscribeScope;
+  /** Undo turn claimed at action initiation so late responses never hijack Z. */
+  undoTurn?: number;
 }
 
 /**

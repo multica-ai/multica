@@ -142,6 +142,7 @@ export function InboxEmptyState({
           push,
           conflictMessage: t(($) => $.errors.undo_done_conflict),
           fallbackErrorMessage: t(($) => $.errors.undo_done_archive_failed),
+          retryLabel: t(($) => $.list.retry),
         });
       } finally {
         setUndoing(false);
