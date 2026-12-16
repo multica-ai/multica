@@ -93,8 +93,10 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 }
 
 // Keep the read policy here so the cached brief cannot override a resumed
-// session's shorter instruction. A session may predate the parent block or
-// have lost context, so both forms include the commands (MUL-8441, MUL-10028).
+// session's shorter instruction. Only a parent this session has itself read
+// may be reused: a summary of it, or a parent the child has since moved away
+// from, is not a read. A session may predate the parent block or have lost
+// context, so both forms include the commands (MUL-8441, MUL-10028).
 func buildParentIssueBlock(task Task) string {
 	p := task.ParentIssue
 	if p == nil || p.ID == "" || task.IssueID == "" || task.ChatSessionID != "" {
@@ -108,7 +110,7 @@ func buildParentIssueBlock(task Task) string {
 	scanCmd := "`multica issue comment list " + p.ID + " --roots-only --summary --compact --output json`"
 	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
 		return "[Parent issue]\n" + name + " \"" + p.Title + "\" (" + p.Status + ")\n" +
-			"Reuse current parent context. If missing or stale, run both with the opening reads.\n" +
+			"Reuse context only if you've read this parent in this session and still have that context. Otherwise, or if it appears stale, run both with the opening reads.\n" +
 			getCmd + "\n" + scanCmd + "\n\n"
 	}
 

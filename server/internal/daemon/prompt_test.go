@@ -2403,6 +2403,13 @@ func TestPromptCarriesJoinedWakeups(t *testing.T) {
 	}
 }
 
+// The resumed parent block's read condition: reuse only a parent this session
+// has itself read, and re-read when that is not so or the context looks stale.
+const (
+	resumedParentReuse  = "Reuse context only if you've read this parent in this session and still have that context."
+	resumedParentReread = "Otherwise, or if it appears stale, run both with the opening reads."
+)
+
 // A sub-issue's run is pointed at its parent whatever started it (MUL-8441).
 // The claim JSON decodes into the block, a resumed session gets the short form
 // that still names the commands, and a run without a parent is unchanged.
@@ -2446,8 +2453,8 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 	resumed := BuildPrompt(Task{IssueID: "issue-1", PriorSessionID: "s1", ParentIssue: parent}, "claude")
 	for _, want := range append([]string{
 		"[Parent issue]\nMUL-9 \"Merge PRs from Multica\" (in_progress)",
-		"Reuse current parent context.",
-		"If missing or stale, run both with the opening reads",
+		resumedParentReuse,
+		resumedParentReread,
 	}, readCmds...) {
 		if strings.Count(resumed, want) != 1 {
 			t.Errorf("resumed prompt should contain %q once:\n%s", want, resumed)
@@ -2475,12 +2482,19 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 		t.Errorf("parent without identifier must be named by ID:\n%s", noIdentifier)
 	}
 
-	// A resumed session can belong to a child that has since moved.
+	// The resumed form must not let context alone stand in for a read: a
+	// session that only heard the parent summarized has not read it.
+	if strings.Contains(resumed, "Reuse current parent context.") {
+		t.Errorf("resumed prompt lets any parent context replace reading this parent:\n%s", resumed)
+	}
+
+	// A resumed session can belong to a child that has since moved; it has
+	// not read the new parent, so the same read condition must apply to it.
 	moved := decoded
 	moved.PriorSessionID = "s1"
 	moved.ParentIssue = &ParentIssueData{ID: "new-parent", Title: "New scope", Status: "todo"}
 	out := BuildPrompt(moved, "claude")
-	for _, want := range []string{`new-parent "New scope" (todo)`, "issue get new-parent", "issue comment list new-parent"} {
+	for _, want := range []string{`new-parent "New scope" (todo)`, resumedParentReuse, resumedParentReread, "issue get new-parent", "issue comment list new-parent"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("resumed prompt lacks current parent fact %q:\n%s", want, out)
 		}
