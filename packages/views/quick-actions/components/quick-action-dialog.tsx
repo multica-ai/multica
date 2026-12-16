@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Globe, Info, Lock } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -62,10 +62,15 @@ export function QuickActionDialog({
   const canPublish = role === "owner" || role === "admin";
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const dialogSession = useRef(0);
 
   useEffect(() => {
-    if (!open) return;
-    setForm(action ? toFormState(action) : EMPTY_FORM);
+    dialogSession.current += 1;
+    if (open) {
+      setForm(action ? toFormState(action) : EMPTY_FORM);
+      setSaving(false);
+    }
+    return () => { dialogSession.current += 1; };
   }, [open, action]);
 
   // Mirror the server's rejection inline so the author sees it while typing
@@ -80,14 +85,15 @@ export function QuickActionDialog({
 
   const handleSubmit = async () => {
     if (!canSave) return;
+    const session = dialogSession.current;
     setSaving(true);
     try {
       await onSubmit(form);
-      onOpenChange(false);
+      if (session === dialogSession.current) onOpenChange(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
-      setSaving(false);
+      if (session === dialogSession.current) setSaving(false);
     }
   };
 

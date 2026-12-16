@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
 
@@ -16,6 +17,71 @@ describe("shared quick action creation", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Review" } });
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Review this issue" } });
   }
+
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  function ReopeningDialog() {
+    const [open, setOpen] = useState(true);
+    return <>
+      <button onClick={() => setOpen(true)}>New quick action</button>
+      <QuickActionDialog open={open} action={null} onOpenChange={setOpen} onSubmit={state.create} />
+    </>;
+  }
+
+  it("keeps a reopened draft when an earlier save finishes", async () => {
+    const first = deferred();
+    state.create.mockReturnValueOnce(first.promise);
+    renderWithI18n(<ReopeningDialog />);
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "New quick action" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Second action" } });
+    fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Keep this draft" } });
+
+    await act(async () => { first.resolve(); await first.promise; });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveValue("Second action");
+    expect(screen.getByLabelText("Prompt")).toHaveValue("Keep this draft");
+  });
+
+  it("lets the new draft save independently of an earlier request", async () => {
+    const first = deferred();
+    const second = deferred();
+    state.create.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    renderWithI18n(<ReopeningDialog />);
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "New quick action" }));
+    fill();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(state.create).toHaveBeenCalledTimes(2);
+
+    await act(async () => { first.resolve(); await first.promise; });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await act(async () => { second.resolve(); await second.promise; });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("does not close another host dialog after its own unmount", async () => {
+    const pending = deferred();
+    state.create.mockReturnValueOnce(pending.promise);
+    const close = vi.fn();
+    const view = renderWithI18n(<CreateQuickActionDialog onClose={close} />);
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    view.unmount();
+
+    await act(async () => { pending.resolve(); await pending.promise; });
+    expect(close).not.toHaveBeenCalled();
+  });
   it("lets a member create a private action and closes after success", async () => {
     const close = vi.fn();
     renderWithI18n(<CreateQuickActionDialog onClose={close} />);
