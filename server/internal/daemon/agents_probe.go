@@ -335,6 +335,10 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	if e, ok := probe("MULTICA_DIM_PATH", "dim", "MULTICA_DIM_MODEL"); ok {
 		agents["dim"] = e
 	}
+	if e, ok := probe("MULTICA_AREAL_PATH", "areal", ""); ok {
+		agents["areal"] = e
+	}
+
 	// MiniMax Code (`mcode`) exposes an ACP v1 server through `mcode acp`.
 	// The agent's model is applied per session, so there is no model env.
 	if e, ok := probe("MULTICA_MCODE_PATH", "mcode", ""); ok {

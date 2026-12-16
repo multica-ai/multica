@@ -3,6 +3,7 @@ import { Monitor } from "@multica/ui/icons";
 import codeartsLogo from "./codearts-logo.svg";
 import qwenLogo from "./qwen-logo.svg";
 import reasonixLogo from "./reasonix-logo.svg";
+import arealLogo from "./areal-logo.png";
 import dimLogo from "./dim-logo.png";
 import museappLogo from "./museapp-logo.svg";
 
@@ -475,6 +476,8 @@ export function ProviderLogo({
       return <QwenLogo className={className} />;
     case "qwenpaw":
       return <QwenPawLogo className={className} />;
+    case "areal":
+      return <img src={staticAssetSrc(arealLogo)} alt="" aria-hidden className={className} />;
     case "mcode":
       return <McodeLogo className={className} />;
     case "muse":

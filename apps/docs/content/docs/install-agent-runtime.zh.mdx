@@ -34,6 +34,7 @@ Multica 当前会检测以下命令：
 | Hermes Agent | `hermes` | [Hermes 快速开始](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart/) |
 | Kimi CLI | `kimi` | [Kimi CLI](https://github.com/MoonshotAI/kimi-cli) |
 | Kiro CLI | `kiro-cli` | [安装 Kiro CLI](https://kiro.dev/docs/cli/installation/) |
+| AReaL Harness | `areal` | [AReaL Harness CLI](https://github.com/areal-project/AReaL-Harness/releases) |
 | MiniMax Code | `mcode` | [安装 MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) |
 | Muse Code | `muse` | [安装 Muse Code](https://dev.meta.ai/docs/muse-code) |
 | ZCode | `zcode` / ZCode Desktop | [ZCode](https://zcode.z.ai/) |
@@ -75,6 +76,7 @@ Multica 当前会检测以下命令：
 | Grok | 0.2.89 |
 | Qwen Code | 0.20.0 |
 | Factory Droid | 1.8.0 |
+| AReaL Harness | 0.1.30 |
 | MiniMax Code | 0.1.2 |
 | Muse Code | 1.4.10 |
 | OpenCode | 1.1.54 |
@@ -143,6 +145,12 @@ Multica 使用 `amp --execute --stream-json --executor local`，通过标准输�
 Devin 通过 `devin acp` 在本机运行，不是云端 Devin VM。先运行 `devin auth login`。Multica 检查的是二进制文件的版本，不是 ACP 的 `agentInfo.version`（它可能是 `0.0.0-dev`）。
 
 </Accordion>
+<Accordion title="AReaL Harness" id="areal-harness">
+
+以运行 daemon 的用户身份执行 `areal acp --setup`，再用 `areal models --json` 查看可用模型。填写完整的 `provider:model` ID。HTTP MCP 仅支持单个 Bearer 授权头或无请求头。
+
+</Accordion>
+
 <Accordion title="MiniMax Code" id="minimax-code">
 
 安装受支持的 Node.js 版本（`>=22.19 <23` 或 `>=24 <27`），并运行 `npm install --global @minimax-ai/code@latest`。全局 npm 安装会把 `mcode` 放进 npm 的全局可执行目录；`command -v mcode` 或 `Get-Command mcode` 找不到它时，把该目录加入 `PATH`。然后运行 `mcode login`。模型选择器列出本机 MCode CLI 上报的模型和思考强度（thinking effort）级别，Multica 会把选择应用到会话。该选择器在 0.7.4 上验证过；不上报这些选项的 CLI 会让列表保持为空，而注册该运行时仍然只需要 0.1.2。

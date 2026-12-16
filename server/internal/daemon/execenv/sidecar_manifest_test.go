@@ -166,6 +166,7 @@ var allFileBasedProviders = []string{
 	"qwenpaw",
 	"droid",
 	"amp",
+	"areal",
 	"mcode",
 }
 
