@@ -6740,6 +6740,15 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			memberPrivateUserID = scope.DocOwnerID
 		}
 		audience := target.audience
+		// The issue's project as this request read it, so the realtime layer
+		// narrows a private project's transcript from the same read on every
+		// replica (MUL-11337). Unknown when the issue row was not joined (the
+		// fallback scope path); the realtime layer then reads it itself.
+		issueProjectKnown := task.IssueID.Valid && task.IssueWorkspaceID.Valid
+		issueProjectID := ""
+		if issueProjectKnown {
+			issueProjectID = uuidToString(task.IssueProjectID)
+		}
 		for _, m := range created {
 			// The ordered CTE makes sqlc name the row type after the query
 			// rather than reusing the table model; the columns are the table's,
@@ -6756,6 +6765,8 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,
 				ToolDetailReaders:     audience.readers,
+				IssueProjectKnown:     issueProjectKnown,
+				IssueProjectID:        issueProjectID,
 			})
 		}
 	}

@@ -10,7 +10,9 @@ RETURNING *;
 -- details. Each running task reports several times a second, and these were
 -- four separate whole-row reads (task, issue, runtime, agent) on every batch.
 -- Only the columns the handler uses are selected; issue.description and the
--- task's JSONB columns can be large.
+-- task's JSONB columns can be large. The issue's project goes out on the
+-- batch's realtime events, so the private project audience is decided from
+-- this read rather than from a per-replica cache (MUL-11337).
 --
 -- Every join is LEFT so a missing row reads as NULLs rather than hiding the
 -- task: the handler applies the same not-found rules the separate reads did.
@@ -27,6 +29,7 @@ SELECT
     t.runtime_id,
     t.transcript_purged_at,
     i.workspace_id AS issue_workspace_id,
+    i.project_id AS issue_project_id,
     cs.workspace_id AS chat_session_workspace_id,
     cs.creator_id AS chat_session_creator_id,
     rt.workspace_id AS runtime_workspace_id,

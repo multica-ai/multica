@@ -62,12 +62,6 @@ type dbPrivateProjectAudience struct {
 	workspaces map[string]workspaceAudience
 	// tasks maps a run (id: task id) to its projects.
 	tasks map[projectCacheKey]taskProjects
-	// runIssues maps an issue (id: issue id) named by a run's events to its
-	// project. Every transcript message of an issue run names its issue, so
-	// without this a run in a workspace with a private project read the issue
-	// once per message (MUL-11279). Only run events read it; other issue and
-	// comment events still read the issue fresh.
-	runIssues map[projectCacheKey]taskProjects
 }
 
 type projectCacheKey struct {
@@ -94,8 +88,7 @@ const (
 
 func newPrivateProjectAudience(q audienceQuerier) *dbPrivateProjectAudience {
 	return &dbPrivateProjectAudience{q: q, ttl: audienceTTL, now: time.Now,
-		workspaces: map[string]workspaceAudience{}, tasks: map[projectCacheKey]taskProjects{},
-		runIssues: map[projectCacheKey]taskProjects{}}
+		workspaces: map[string]workspaceAudience{}, tasks: map[projectCacheKey]taskProjects{}}
 }
 
 // audienceInvalidatingEvents change who may see a private project.
@@ -234,11 +227,14 @@ func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events
 		return []string{util.UUIDToString(projectID)}, nil
 	}
 	if refs.issueID != "" {
-		load := func(ctx context.Context) ([]string, error) { return lookup(refs.issueID, a.q.GetIssueProjectID) }
-		if e.TaskID != "" {
-			return a.cachedProjects(ctx, a.runIssues, projectCacheKey{workspaceID: e.WorkspaceID, id: refs.issueID}, load)
+		// A transcript batch states the project its own request read, so its
+		// messages cost no read here. Otherwise read the issue: never answer
+		// from a cache, because a move into a private project made on another
+		// replica does not invalidate this one's (MUL-11337).
+		if e.IssueProjectKnown {
+			return []string{e.IssueProjectID}, nil
 		}
-		return load(ctx)
+		return lookup(refs.issueID, a.q.GetIssueProjectID)
 	}
 	if refs.commentID != "" {
 		return lookup(refs.commentID, a.q.GetCommentIssueProjectID)
@@ -267,7 +263,7 @@ func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events
 }
 
 func (a *dbPrivateProjectAudience) taskProjectIDs(ctx context.Context, e events.Event) ([]string, error) {
-	return a.cachedProjects(ctx, a.tasks, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID}, func(ctx context.Context) ([]string, error) {
+	return a.cachedProjects(ctx, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID}, func(ctx context.Context) ([]string, error) {
 		taskUUID, err := util.ParseUUID(e.TaskID)
 		if err != nil {
 			return nil, nil
@@ -295,9 +291,9 @@ func (a *dbPrivateProjectAudience) taskProjectIDs(ctx context.Context, e events.
 // on a miss. Cache only project references; membership is always taken from
 // workspace(). The short TTL also bounds staleness on replicas that did not
 // handle a move. A failed load is not cached.
-func (a *dbPrivateProjectAudience) cachedProjects(ctx context.Context, cache map[projectCacheKey]taskProjects, key projectCacheKey, load func(context.Context) ([]string, error)) ([]string, error) {
+func (a *dbPrivateProjectAudience) cachedProjects(ctx context.Context, key projectCacheKey, load func(context.Context) ([]string, error)) ([]string, error) {
 	a.mu.Lock()
-	cached, ok := cache[key]
+	cached, ok := a.tasks[key]
 	a.mu.Unlock()
 	if ok && a.now().Sub(cached.loadedAt) < a.ttl {
 		return cached.projectIDs, nil
@@ -308,10 +304,10 @@ func (a *dbPrivateProjectAudience) cachedProjects(ctx context.Context, cache map
 	}
 	a.mu.Lock()
 	// Bound memory even when completed runs never emit another event here.
-	if len(cache) >= maxTaskProjectCache {
-		clear(cache)
+	if len(a.tasks) >= maxTaskProjectCache {
+		clear(a.tasks)
 	}
-	cache[key] = taskProjects{loadedAt: a.now(), projectIDs: ids}
+	a.tasks[key] = taskProjects{loadedAt: a.now(), projectIDs: ids}
 	a.mu.Unlock()
 	return ids, nil
 }
@@ -319,11 +315,9 @@ func (a *dbPrivateProjectAudience) cachedProjects(ctx context.Context, cache map
 func (a *dbPrivateProjectAudience) invalidateTaskProjects(e events.Event) {
 	if strings.HasPrefix(e.Type, "issue:") || strings.HasPrefix(e.Type, "autopilot:") || audienceInvalidatingEvent(e.Type) {
 		a.mu.Lock()
-		for _, cache := range []map[projectCacheKey]taskProjects{a.tasks, a.runIssues} {
-			for key := range cache {
-				if key.workspaceID == e.WorkspaceID {
-					delete(cache, key)
-				}
+		for key := range a.tasks {
+			if key.workspaceID == e.WorkspaceID {
+				delete(a.tasks, key)
 			}
 		}
 		a.mu.Unlock()
