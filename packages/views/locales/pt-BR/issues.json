@@ -1681,7 +1681,9 @@
       "unknown_label": "uma etiqueta excluída",
       "unknown_property": "uma propriedade excluída",
       "checked": "marcado",
-      "unchecked": "desmarcado"
+      "unchecked": "desmarcado",
+      "callback": "Quando {{what}} reportar",
+      "callback_default": "o trabalho externo"
     },
     "wait": {
       "reply_from": "Aguardando resposta de {{name}}",
@@ -1704,7 +1706,8 @@
       "time": "{{time}} · aciona {{agent}}",
       "header": "{{agent}}: {{what}}",
       "paused": "Retomada pausada",
-      "open": "Mostrar retomadas"
+      "open": "Mostrar retomadas",
+      "callback": "Aguardando {{what}} reportar"
     },
     "paused": {
       "max_fires": "Interrompida após atingir {{count}} execuções",

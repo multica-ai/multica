@@ -64,7 +64,14 @@ type WakeupInput struct {
 	// MaxFires caps how many runs a repeating rule may start. Repeating event
 	// rules default to wakeupDefaultMaxFires.
 	MaxFires int32 `json:"max_fires"`
+	// callbackHash is the SHA-256 of the token a callback condition's rule
+	// is created with. The handler mints the token and returns it once; the
+	// service stores only this hash.
+	callbackHash []byte
 }
+
+// SetCallbackHash gives a new callback rule the hash of its token.
+func (in *WakeupInput) SetCallbackHash(hash []byte) { in.callbackHash = hash }
 
 func hasWakeupCondition(raw json.RawMessage) bool {
 	return len(raw) > 0 && string(raw) != "null"
@@ -446,6 +453,10 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 			}
 		}
 	}
+	callback := isCallbackCondition(in.Condition)
+	if callback && (enable != nil || existingID.Valid) {
+		return out, fmt.Errorf("%w: a callback wakeup cannot be turned on again or edited; its token is single-use, so create a new one", ErrWakeupInput)
+	}
 	next, err := s.Validate(&in, now)
 	if err != nil {
 		return out, err
@@ -453,6 +464,12 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	expiresAt, expirySeconds, err := s.Expiry(&in, now)
 	if err != nil {
 		return out, err
+	}
+	if callback && !expiresAt.Valid {
+		return out, fmt.Errorf("%w: a callback wakeup needs a deadline (expires_in_seconds or expires_at); use on_timeout wake to hear about a callback that never comes", ErrWakeupInput)
+	}
+	if callback && in.Mode != "once" {
+		return out, fmt.Errorf("%w: a callback wakeup fires once", ErrWakeupInput)
 	}
 	onTimeout := pgtype.Text{String: in.OnTimeout, Valid: in.OnTimeout != ""}
 	var condition []byte
@@ -538,6 +555,9 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		if old.SystemRule.Valid {
 			return out, ErrWakeupForbidden
 		}
+		if isCallbackCondition(old.Condition) {
+			return out, fmt.Errorf("%w: a callback wakeup cannot be edited; its token is single-use, so create a new one", ErrWakeupInput)
+		}
 		membership, e := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: member, WorkspaceID: issue.WorkspaceID})
 		if e != nil {
 			return out, ErrWakeupForbidden
@@ -582,6 +602,16 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	}
 	if err != nil {
 		return out, err
+	}
+	if callback {
+		condition, err = insertWakeupCallback(ctx, tx, out.WorkspaceID, "issue", out.ID, in.callbackHash, out.Condition)
+		if err != nil {
+			return out, err
+		}
+		if _, err = tx.Exec(ctx, "UPDATE issue_wakeup SET condition=$2 WHERE id=$1", out.ID, condition); err != nil {
+			return out, err
+		}
+		out.Condition = condition
 	}
 	if len(out.Condition) > 0 && conditionFiresOnChange(out.Condition) {
 		if err = s.baselineCondition(ctx, tx, q, out, now); err != nil {
@@ -746,6 +776,9 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 	// event telemetry's seven-day retention; never expire unprocessed inputs.
 	cleanupCtx, cleanupCancel := context.WithTimeout(ctx, 2*time.Second)
 	_, cleanupErr := s.Tasks.Queries.DeleteExpiredWakeupReceipts(cleanupCtx, pgtype.Timestamptz{Time: time.Now().Add(-7 * 24 * time.Hour), Valid: true})
+	if cleanupErr == nil && workspaceIDs == nil && s.Tasks.TxStarter != nil {
+		cleanupErr = SweepWakeupCallbacks(cleanupCtx, s.Tasks.TxStarter)
+	}
 	cleanupCancel()
 	var errs []error
 	if cleanupErr != nil {

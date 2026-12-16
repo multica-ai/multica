@@ -706,6 +706,8 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux.HandleFunc("/environments/stop", d.environmentStopHandler())
 	mux.HandleFunc("/environments/list", d.environmentListHandler())
 	mux.HandleFunc("/environments/focus", d.environmentFocusHandler())
+	mux.HandleFunc("/jobs/start", d.jobStartHandler())
+	mux.HandleFunc("/jobs/list", d.jobListHandler())
 
 	srv := &http.Server{Handler: mux}
 

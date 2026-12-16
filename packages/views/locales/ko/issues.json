@@ -1613,7 +1613,9 @@
       "unknown_label": "삭제된 레이블",
       "unknown_property": "삭제된 속성",
       "checked": "선택됨",
-      "unchecked": "선택 안 됨"
+      "unchecked": "선택 안 됨",
+      "callback": "{{what}}의 결과가 보고되면",
+      "callback_default": "외부 작업"
     },
     "wait": {
       "reply_from": "{{name}}의 답글 대기",
@@ -1636,7 +1638,8 @@
       "time": "{{time}}에 {{agent}} 깨우기",
       "header": "{{agent}}: {{what}}",
       "paused": "깨우기 일시중지됨",
-      "open": "깨우기 보기"
+      "open": "깨우기 보기",
+      "callback": "{{what}}의 결과 보고를 기다리는 중"
     },
     "paused": {
       "max_fires": "{{count}}회 실행해 한도에 도달해 중지됨",

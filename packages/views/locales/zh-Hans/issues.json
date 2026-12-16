@@ -1613,7 +1613,9 @@
       "unknown_label": "已删除的标签",
       "unknown_property": "已删除的属性",
       "checked": "已勾选",
-      "unchecked": "未勾选"
+      "unchecked": "未勾选",
+      "callback": "{{what}} 回报结果时",
+      "callback_default": "外部任务"
     },
     "wait": {
       "reply_from": "等 {{name}} 回复",
@@ -1636,7 +1638,8 @@
       "time": "{{time}} 唤醒 {{agent}}",
       "header": "{{agent}} 在{{what}}",
       "paused": "唤醒已自动暂停",
-      "open": "查看唤醒"
+      "open": "查看唤醒",
+      "callback": "等待 {{what}} 回报结果"
     },
     "paused": {
       "max_fires": "已触发 {{count}} 次，达到上限后暂停",

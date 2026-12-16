@@ -54,6 +54,11 @@ type WakeupCondition struct {
 	IssueID    string `json:"issue_id,omitempty"`
 	State      string `json:"state,omitempty"`
 	Identifier string `json:"identifier,omitempty"`
+	// callback: something outside the run reports back with the rule's
+	// single-use token. The server sets CallbackID; Label is an optional
+	// display line such as the command waited for.
+	CallbackID string `json:"callback_id,omitempty"`
+	Label      string `json:"label,omitempty"`
 }
 
 var errBadCondition = errors.New("invalid condition")
@@ -211,8 +216,17 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 			return nil, nil, err
 		}
 		out = WakeupCondition{Type: c.Type, IssueID: util.UUIDToString(id), State: c.State, Identifier: identifier}
+	case callbackConditionType:
+		if c.CallbackID != "" {
+			return nil, nil, badCondition("callback_id is set by the server")
+		}
+		label, ok := normalizeCallbackLabel(c.Label)
+		if !ok {
+			return nil, nil, badCondition(fmt.Sprintf("label is limited to %d characters", callbackLabelMax))
+		}
+		out = WakeupCondition{Type: c.Type, Label: label}
 	default:
-		return nil, nil, badCondition("type must be issue_field, children_done, pull_request or other_issue")
+		return nil, nil, badCondition("type must be issue_field, children_done, pull_request, other_issue or callback")
 	}
 	normalized, _ := json.Marshal(out)
 	return normalized, events, nil
@@ -441,6 +455,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 			met = status == "blocked"
 		}
 		return met, "issue:" + status, map[string]any{"issue_id": c.IssueID, "status": status}, nil
+	case callbackConditionType:
+		return evaluateCallback(ctx, tx, w.WorkspaceID, w.Condition)
 	}
 	return false, "", nil, fmt.Errorf("unknown condition type %q", c.Type)
 }
@@ -547,6 +563,10 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 		state = ""
 	}
 	next := pgtype.Timestamptz{Time: now.Add(conditionPollInterval), Valid: true}
+	if isCallbackCondition(w.Condition) {
+		// Delivery hints the rule; there is nothing to look up in between.
+		next.Time = now.Add(callbackSafetyPoll)
+	}
 	return next, q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state, NextFireAt: next})
 }
 
