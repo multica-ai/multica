@@ -55,10 +55,10 @@ function keepUnsafeIntegers(tags: Tags): Tags {
 }
 
 // yaml's own duplicate-key check compares values with ===, so a bigint key
-// never matches a number. Both still become the same object key in toJS
+// never matches a number or string. Both still become the same object key in toJS
 // (9007199254740992 and 9007199254740992.0 are both "9007199254740992"), so
-// the later one would silently replace the earlier. Numeric keys where one is
-// a bigint count as repeated when their key text matches.
+// the later one would silently replace the earlier. Numeric or string keys
+// where one is a bigint count as repeated when their key text matches.
 function sameKey(a: ParsedNode, b: ParsedNode): boolean {
   if (a === b) return true;
   if (!isScalar(a) || !isScalar(b)) return false;
@@ -66,7 +66,7 @@ function sameKey(a: ParsedNode, b: ParsedNode): boolean {
   const kinds = [typeof a.value, typeof b.value];
   return (
     kinds.includes("bigint") &&
-    kinds.every((kind) => kind === "bigint" || kind === "number") &&
+    kinds.every((kind) => kind === "bigint" || kind === "number" || kind === "string") &&
     String(a.value) === String(b.value)
   );
 }
