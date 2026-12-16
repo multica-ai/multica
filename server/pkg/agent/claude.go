@@ -275,6 +275,14 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		backgroundPending := turn.background.pending()
 		sessionID := turn.sessionID
 		lastAssistantText := turn.lastAssistantText
+		if final := turn.final; final != nil {
+			// A one-shot process keeps streaming until it exits; what it
+			// emits after the turn was done does not change the outcome.
+			sawAsyncLaunch = final.sawAsyncLaunch
+			backgroundPending = final.backgroundPending
+			sessionID = final.sessionID
+			lastAssistantText = final.lastAssistantText
+		}
 		finalResultText := turn.finalResultText
 		lastUsageResult := turn.lastUsageResult
 		lastRawModelUsage := turn.lastRawModelUsage
@@ -546,6 +554,18 @@ type claudeTurn struct {
 	promptDropped string
 	// done is set once the turn's outcome is final and resultCh is closed.
 	done bool
+	// final holds the outcome state as it was when the turn became done.
+	// Result fields need no copy: results after done are ignored.
+	final *claudeTurnFinal
+}
+
+// claudeTurnFinal is the part of a turn's outcome that events after done
+// could still change.
+type claudeTurnFinal struct {
+	lastAssistantText string
+	backgroundPending string
+	sessionID         string
+	sawAsyncLaunch    bool
 }
 
 func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
@@ -780,6 +800,12 @@ func (t *claudeTurn) endIfDoneLocked() (end, failed bool) {
 		return false, false
 	}
 	t.done = true
+	t.final = &claudeTurnFinal{
+		lastAssistantText: t.lastAssistantText,
+		backgroundPending: t.background.pending(),
+		sessionID:         t.sessionID,
+		sawAsyncLaunch:    t.sawAsyncLaunch,
+	}
 	return true, failed
 }
 

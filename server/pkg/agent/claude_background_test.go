@@ -764,3 +764,39 @@ func TestClaudeEventsAfterDoneAreHandledAsDetached(t *testing.T) {
 		}
 	}
 }
+
+// A one-shot process keeps streaming until it exits, but what it emits after
+// the turn was done does not change the outcome: not the fallback answer, not
+// the background-work guard. A pooled process detaches the turn at done.
+func TestClaudeEventsAfterDoneDoNotChangeOutcome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI fixture is POSIX-oriented")
+	}
+	for _, tc := range []struct{ name, result, late string }{
+		{"late init clears fallback", "", `{"type":"system","subtype":"init","session_id":"s"}`},
+		{"late assistant replaces fallback", "", `{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"LATE"}]}}`},
+		{"late notification changes status", "original", `{"type":"system","subtype":"task_notification","task_id":"late","status":"completed","session_id":"s"}`},
+	} {
+		for _, pooled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/pooled=%t", tc.name, pooled), func(t *testing.T) {
+				fixture := writeClaudeFixture(t,
+					`{"type":"system","subtype":"session_state_changed","state":"running","session_id":"s"}`,
+					`{"type":"command_lifecycle","command_uuid":"{{COMMAND_UUID}}","state":"started","session_id":"s"}`,
+					`{"type":"system","subtype":"init","session_id":"s"}`,
+					`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"original"}]}}`,
+					`{"type":"result","subtype":"success","is_error":false,"result":"`+tc.result+`","session_id":"s"}`,
+					`{"type":"command_lifecycle","command_uuid":"{{COMMAND_UUID}}","state":"completed","session_id":"s"}`,
+					`{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"s"}`,
+					tc.late)
+				run := claudeReplayRun{cliVersion: "2.1.346", fixtures: []string{fixture}}
+				if pooled {
+					run.pool = newTestClaudePool(t)
+				}
+				res := run.execute(t)
+				if res.Status != "completed" || res.Output != "original" {
+					t.Errorf("got %s %q, error=%q; want completed with the original answer", res.Status, res.Output, res.Error)
+				}
+			})
+		}
+	}
+}
