@@ -1,5 +1,5 @@
 export { canDeleteProject } from "./deletion-permissions";
-export { projectLastActivityAt } from "./activity";
+export { isProjectActivityShown, projectLastActivityAt, useShowsProjectActivity } from "./activity";
 export {
   PROJECTS_PAGE_SCOPE,
   projectsPagePrefsFromDoc,

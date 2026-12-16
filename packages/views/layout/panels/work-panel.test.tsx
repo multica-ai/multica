@@ -20,6 +20,7 @@ import {
 } from "@multica/core/issues/stores/sidebar-tree-store";
 import { spaceForPath } from "@multica/core/paths";
 import { pinListOptions } from "@multica/core/pins/queries";
+import { isProjectActivityShown } from "@multica/core/projects";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type {
   InboxItem,
@@ -318,6 +319,20 @@ describe("WorkPanel sections", () => {
     renderPanel("/acme/my-issues", [], [PROJECT]);
     expect(labels()[0]).toBe("Inbox");
     expect(sections()[0]!.parentElement!.firstElementChild).toBe(sections()[0]);
+  });
+});
+
+describe("WorkPanel and project activity", () => {
+  it("shows projects' recent activity only while it orders projects by it", () => {
+    renderPanel("/acme/my-issues", [], [PROJECT]);
+    expect(isProjectActivityShown()).toBe(false);
+    cleanup();
+
+    useSidebarTreeStore.setState({ projectSettings: { ...DEFAULT_SIDEBAR_PROJECT_SETTINGS, ordering: "updated" } });
+    renderPanel("/acme/my-issues", [], [PROJECT]);
+    expect(isProjectActivityShown()).toBe(true);
+    cleanup();
+    expect(isProjectActivityShown()).toBe(false);
   });
 });
 

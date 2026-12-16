@@ -26,6 +26,7 @@ import { issueKeys } from "../issues/queries";
 import type { SidebarIssuesRequest } from "../issues/sidebar-list";
 import { refreshIssueUnread } from "../issues/unread";
 import { refreshSubscribedIssues, subscribedIssueKeys } from "../issues/subscribed";
+import { isProjectActivityShown } from "../projects/activity";
 import { projectKeys } from "../projects/queries";
 import { projectResourceKeys } from "../projects/resource-queries";
 import { pinKeys } from "../pins/queries";
@@ -1194,16 +1195,17 @@ export function useRealtimeSync(
     });
 
     // A project's last_activity_at is the newest activity among its issues,
-    // so every event that advances an issue's activity can move it. Refresh
-    // at most once a second, one second after the first event: agents comment
-    // and edit in bursts, and the list recomputes stats for every project.
-    const projectActivityTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    // so every event that advances an issue's activity can move it. Only the
+    // Projects page and a sidebar ordered by activity show it, while the list
+    // stays mounted almost everywhere and recomputes stats for every project.
+    // While one of those views is mounted the list takes the coalesced
+    // refresh: agents comment and edit in bursts, and a hidden page waits
+    // until it is shown. Otherwise the list is only marked stale, and the next
+    // component to mount it reads it again.
     const scheduleProjectActivityRefresh = (wsId: string) => {
-      if (projectActivityTimers.has(wsId)) return;
-      projectActivityTimers.set(wsId, setTimeout(() => {
-        projectActivityTimers.delete(wsId);
-        qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
-      }, 1_000));
+      const list = { queryKey: projectKeys.list(wsId) };
+      if (isProjectActivityShown()) markForCoalescedRefresh(qc, wsId, [list]);
+      else void qc.invalidateQueries({ ...list, refetchType: "none" });
     };
 
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -2526,8 +2528,6 @@ export function useRealtimeSync(
       usageWindows.clear();
       unsubCoalescedRefreshFocus();
       discardCoalescedRefreshes(qc);
-      projectActivityTimers.forEach(clearTimeout);
-      projectActivityTimers.clear();
     };
   }, [client, qc, authStore, onToast]);
 

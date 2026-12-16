@@ -11,6 +11,7 @@ import { NO_PROJECT_SIDEBAR_SOURCE, projectSidebarSource, sidebarProjects } from
 import { useSidebarProjectPrefs } from "@multica/core/issues/sidebar-project-prefs";
 import { useSidebarKeptStore } from "@multica/core/issues/stores/sidebar-kept-store";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
+import { useShowsProjectActivity } from "@multica/core/projects";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { Project } from "@multica/core/types";
 import { resolveClickIntent, useHeldUntilArrival, useNavigation } from "../../navigation";
@@ -167,6 +168,7 @@ export function WorkPanel() {
   };
 
   const { projectSettings, projectOrder } = useSidebarProjectPrefs(wsId ?? "");
+  useShowsProjectActivity(projectSettings.ordering === "updated");
   const filteredProjects = useMemo(
     () => sidebarProjects(projects, projectSettings, projectOrder, userId),
     [projects, projectSettings, projectOrder, userId],
