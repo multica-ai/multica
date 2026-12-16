@@ -4,7 +4,7 @@
  * the viewer can say why it fell back to the source.
  */
 
-import { parseAllDocuments, type ScalarTag, type Tags } from "yaml";
+import { isScalar, parseAllDocuments, type ParsedNode, type ScalarTag, type Tags } from "yaml";
 import type { StructuredFormat } from "./preview";
 
 export type StructuredParse =
@@ -54,6 +54,23 @@ function keepUnsafeIntegers(tags: Tags): Tags {
   });
 }
 
+// yaml's own duplicate-key check compares values with ===, so a bigint key
+// never matches a number. Both still become the same object key in toJS
+// (9007199254740992 and 9007199254740992.0 are both "9007199254740992"), so
+// the later one would silently replace the earlier. Numeric keys where one is
+// a bigint count as repeated when their key text matches.
+function sameKey(a: ParsedNode, b: ParsedNode): boolean {
+  if (a === b) return true;
+  if (!isScalar(a) || !isScalar(b)) return false;
+  if (a.value === b.value) return true;
+  const kinds = [typeof a.value, typeof b.value];
+  return (
+    kinds.includes("bigint") &&
+    kinds.every((kind) => kind === "bigint" || kind === "number") &&
+    String(a.value) === String(b.value)
+  );
+}
+
 function parseJsonLines(text: string): StructuredParse {
   const values: unknown[] = [];
   const lines = text.split(/\r\n|\n|\r/);
@@ -72,7 +89,10 @@ function parseJsonLines(text: string): StructuredParse {
 function parseYaml(text: string): StructuredParse {
   // Every document in the stream: a multi-document file (`---` separated,
   // e.g. Kubernetes manifests) shows as a list of its documents.
-  const documents = parseAllDocuments(text, { customTags: keepUnsafeIntegers });
+  const documents = parseAllDocuments(text, {
+    customTags: keepUnsafeIntegers,
+    uniqueKeys: sameKey,
+  });
   const values: unknown[] = [];
   for (const document of documents) {
     const [firstError] = document.errors;

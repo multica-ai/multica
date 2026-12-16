@@ -65,6 +65,20 @@ describe("parseStructured", () => {
     ).toBe(false);
   });
 
+  it.each([
+    "9007199254740992: A\n9007199254740992.0: B\n",
+    "9007199254740992.0: A\n9007199254740992: B\n",
+  ])("still reports a large integer YAML key repeated as a float: %j", (text) => {
+    expect(parseStructured(text, "yaml").ok).toBe(false);
+  });
+
+  it("keeps every digit of a YAML 1.1 sexagesimal integer", () => {
+    expect(parseStructured("%YAML 1.1\n---\nid: 150119987579016:33\n", "yaml")).toEqual({
+      ok: true,
+      value: { id: 9007199254740993n },
+    });
+  });
+
   it("shows a self-referencing YAML alias as a tree", () => {
     const result = parseStructured("&a [*a]\n", "yaml");
     expect(result.ok).toBe(true);
