@@ -264,6 +264,8 @@ This group configures server-side assist generation, such as conversation titles
 
 `MULTICA_LLM_DISABLE_THINKING` is for gateways whose models spend a reasoning ("thinking") pass that dominates the latency budget of the assist calls. When set to `true` (or `1`), the server adds `chat_template_kwargs: {"enable_thinking": false}` to every request body; gateways that forward the field — vLLM/sglang-style deployments and some GLM/Qwen-style LiteLLM routes — then skip the thinking pass. Standard OpenAI endpoints reject unknown body fields, so only enable this when your upstream accepts it. GPT-5.6-family models and GPT-6 Luna already get `reasoning_effort: none` on the follow-up questions request. Chat auto-titling sends no reasoning field; this switch affects it only when the configured upstream accepts `chat_template_kwargs`. Accepted values are `true`/`false` and `1`/`0` (case-insensitive); anything else fails startup. The startup log reports the effective state alongside the retry policy.
 
+DeepSeek's official API needs no extra setting. DeepSeek models think by default, so when `MULTICA_LLM_BASE_URL` points at `api.deepseek.com` (for example `https://api.deepseek.com`), the server adds `thinking: {"type": "disabled"}` to every request on its own. No other upstream — OpenAI included — receives this field. A gateway or relay in front of DeepSeek is not detected and keeps its current request shape.
+
 Two features use this layer, and each one sends chat content to the endpoint you configure:
 
 - **Chat auto-titling** — the first user message of a new chat session, sent verbatim. Attachments are never included.

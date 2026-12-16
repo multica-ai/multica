@@ -264,6 +264,8 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 
 `MULTICA_LLM_DISABLE_THINKING` 面向"模型会先跑一段推理（thinking）并吃掉辅助调用延迟预算"的网关。设为 `true`（或 `1`）时，服务端会在每个请求体中附带 `chat_template_kwargs: {"enable_thinking": false}`；支持透传该字段的网关（vLLM/sglang 类部署、部分 GLM/Qwen 系的 LiteLLM 路由）会因此跳过思考阶段。标准 OpenAI 端点会拒绝未知的请求体字段，所以仅在上游接受时启用。GPT-5.6 系模型和 GPT-6 Luna 在后续提问建议请求中已由服务端附带 `reasoning_effort: none`。会话自动命名不发送推理字段；只有当所配置的上游接受 `chat_template_kwargs` 时，此项才会影响它。可接受的取值为 `true`/`false` 和 `1`/`0`（不区分大小写）；其它取值会让服务启动失败。启动日志会在重试策略旁打印生效状态。
 
+DeepSeek 官方 API 无需额外配置。DeepSeek 模型默认开启思考模式，所以当 `MULTICA_LLM_BASE_URL` 指向 `api.deepseek.com`（例如 `https://api.deepseek.com`）时，服务端会自动在每个请求体中附带 `thinking: {"type": "disabled"}`。其它上游（包括 OpenAI）都不会收到这个字段。架在 DeepSeek 前面的网关或中转服务不会被识别，请求格式保持不变。
+
 有两个功能会使用这一层，它们都会把聊天内容发送到你配置的 endpoint：
 
 - **对话标题自动生成** —— 发送新对话中用户的第一条消息，原文发送。附件不会包含在内。
