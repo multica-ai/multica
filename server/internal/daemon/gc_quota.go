@@ -384,7 +384,7 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 			return 0, false
 		}
 	}
-	if !taskWorkdirCheckoutsAreCleanAndPushed(ctx, taskDir) {
+	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
 		return 0, false
 	}
 	if rc.dryRun {
