@@ -758,7 +758,6 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 ) : (
                 <ContentEditor
                   ref={soloEditor}
-                  compactTables
                   selectionAction={commentAction}
                   docIssueCreate={docIssueCreate}
                   value={draft.content}

@@ -248,8 +248,6 @@ interface ContentEditorBaseProps {
    * delete. For long-form documents; pair it with `slashCommandMode="blocks"`.
    */
   showBlockHandles?: boolean;
-  /** Omit Markdown column padding when saving a standalone doc. */
-  compactTables?: boolean;
   /**
    * Quick actions and Issue target-agent skills for the "command" `/` menu,
    * plus the resolver that turns a quick-action pick into draft text. Read
@@ -455,7 +453,6 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       slashCommandMode = "skill",
       slashSkills,
       showBlockHandles = false,
-      compactTables,
       quickActionMenu,
       attachments,
       attachmentsLoading = false,
@@ -692,7 +689,6 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         mentionHideSquads,
         enableSlashCommands,
         slashCommandMode,
-        compactTables,
         getSlashSkills: () => slashSkillsRef.current,
         quickActionMenu: {
           getQuickActions: () => quickActionMenuRef.current?.getQuickActions?.() ?? [],

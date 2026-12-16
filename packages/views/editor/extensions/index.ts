@@ -113,7 +113,6 @@ export interface EditorCollaboration {
 }
 
 export interface EditorExtensionsOptions {
-  compactTables?: boolean;
   /**
    * Placeholder text, or a getter for it. Prefer a getter when the value can
    * change over the editor's lifetime: Tiptap's Placeholder snapshots a string
@@ -219,27 +218,6 @@ export function createEditorExtensions(
     // page-level scroll container instead of the table itself. That covers
     // renderHTML; the editor itself draws TableView, the readonly tables' frame.
     Table.extend({
-      renderMarkdown(node, helpers, context) {
-        const render = Table.config.renderMarkdown!;
-        if (!options.compactTables) return render(node, helpers, context);
-        // Tiptap pads every row to the longest cell in each column. Render
-        // one row at a time so typing in one cell cannot allocate or save
-        // thousands of copies of its width. Keep the header and divider
-        // only once, preserving inline formatting and alignment markers.
-        const lines: string[] = [];
-        for (const row of node.content ?? []) {
-          const rendered = render({ ...node, content: [row] }, helpers, context).trim().split("\n");
-          if (rendered.length < 2) continue;
-          if (!lines.length) {
-            lines.push(rendered[0]!, rendered[1]!.replace(/-{4,}/g, "---"));
-            if (rendered.length === 2) continue;
-          }
-          // A row with header cells has its divider last. For body rows
-          // Tiptap prepends an empty header and a divider instead.
-          lines.push(rendered.length === 2 ? rendered[0]! : rendered.at(-1)!);
-        }
-        return lines.join("\n").replace(/ {2,}\|/g, " |");
-      },
       addKeyboardShortcuts() {
         return {
           ...this.parent?.(),

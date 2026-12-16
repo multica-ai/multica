@@ -52,6 +52,7 @@ vi.mock("../link-hover-card", () => ({
 }));
 
 import { createEditorExtensions } from ".";
+import { createDocumentCodec } from "../schema/codec";
 
 const TABLE = [
   "| GitHub | Relation | Count |",
@@ -62,12 +63,11 @@ const TABLE = [
 
 let current: Editor | null = null;
 
-function TestEditor({ content = TABLE, compactTables }: { content?: string; compactTables?: boolean }) {
+function TestEditor({ content = TABLE }: { content?: string }) {
   const editor = useEditor({
     extensions: createEditorExtensions({
       placeholder: "",
       disableMentions: true,
-      compactTables,
       onUploadFileRef: { current: undefined },
     }),
     content,
@@ -116,12 +116,19 @@ afterEach(() => {
 });
 
 describe("editor TableView", () => {
-  it("saves solo doc tables without multiplying a wide cell across rows", async () => {
-    const wide = "x".repeat(500);
-    const source = "| Name | Relation |\n| --- | --- |\n| **A** | " + wide + " |\n| B | see `code` |";
-    render(<TestEditor content={source} compactTables />);
-    await screen.findByRole("separator", { name: "Resize Name column" });
-    expect(current!.getMarkdown().trim()).toBe(source);
+  it("counts the same Markdown toward the live limit in both editors for a wide table", async () => {
+    const source = [
+      "| Name | Relation |",
+      "| --- | --- |",
+      `| A | ${"x".repeat(1000)} |`,
+      ...Array.from({ length: 65 }, () => "| B | short |"),
+    ].join("\n");
+    const { editor } = await renderEditor(source, "Name");
+    const codec = createDocumentCodec();
+    const live = codec.ydocToMarkdown(codec.createYDoc(source));
+    expect(source.length).toBeLessThan(65_536);
+    expect(live.length).toBeGreaterThan(65_536);
+    expect(editor.getMarkdown().trim()).toBe(live);
   });
 
   it("puts ProseMirror's rows inside the shared table frame", async () => {
