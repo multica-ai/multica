@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -1731,6 +1732,55 @@ func TestGetAttachmentContent_NotFound(t *testing.T) {
 	testHandler.GetAttachmentContent(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404; body=%s", w.Code, w.Body.String())
+	}
+}
+
+// A 404 tells clients the file is gone for good: Quick Create recovery drops a
+// 404 attachment from the restored request but retries anything else. A failed
+// attachment read must therefore surface as a 5xx, while a missing row or one
+// from another workspace stays a 404 that does not reveal the attachment.
+func TestLoadAttachmentForRequest_OnlyMissingRowIsNotFound(t *testing.T) {
+	store := &mockStorage{}
+	origStorage := testHandler.Storage
+	testHandler.Storage = store
+	defer func() { testHandler.Storage = origStorage }()
+
+	id := seedPreviewAttachment(t, store, "lookup-status-key.md", "lookup.md", "text/markdown", []byte("# lookup\n"))
+	failing := *testHandler
+	failing.Queries = db.New(failQueryDBTX{
+		DBTX:   testPool,
+		failOn: "-- name: GetAttachment :one",
+		err:    errors.New("injected attachment read failure"),
+	})
+
+	endpoints := []struct {
+		name  string
+		serve func(*Handler, http.ResponseWriter, *http.Request)
+	}{
+		{"metadata", (*Handler).GetAttachmentByID},
+		{"text preview", (*Handler).GetAttachmentContent},
+	}
+	cases := []struct {
+		name         string
+		handler      *Handler
+		attachmentID string
+		workspaceID  string
+		want         int
+	}{
+		{"read failure", &failing, id, testWorkspaceID, http.StatusInternalServerError},
+		{"missing attachment", testHandler, "00000000-0000-0000-0000-000000000abd", testWorkspaceID, http.StatusNotFound},
+		{"other workspace", testHandler, id, "00000000-0000-0000-0000-000000000abe", http.StatusNotFound},
+	}
+	for _, ep := range endpoints {
+		for _, tc := range cases {
+			t.Run(ep.name+"/"+tc.name, func(t *testing.T) {
+				req, w := newPreviewRequest(t, tc.attachmentID, tc.workspaceID)
+				ep.serve(tc.handler, w, req)
+				if w.Code != tc.want {
+					t.Fatalf("status = %d, want %d; body=%s", w.Code, tc.want, w.Body.String())
+				}
+			})
+		}
 	}
 }
 

@@ -55,6 +55,7 @@ export function AccessPicker({
   hideFooter = false,
   membersAccess,
   lockedMemberPool,
+  workspaceId,
 }: {
   permissionMode: AgentPermissionMode;
   invocationTargets: AgentInvocationTarget[] | undefined;
@@ -80,6 +81,7 @@ export function AccessPicker({
    *  agent's own list. Bulk edit passes the people every selected agent
    *  already has, so any subset is a reduction for each of them. */
   lockedMemberPool?: string[];
+  workspaceId?: string;
 }) {
   const { t } = useT("agents");
   const { t: tc } = useT("common");
@@ -225,14 +227,15 @@ export function AccessPicker({
 
   if (!canEdit) {
     const summaryLabel = persistedPrivate
-      ? t(($) => $.access.trigger_private)
+      ? t(($) => $.access.scope_labels.owner_only)
       : persistedWorkspace
-        ? t(($) => $.access.trigger_workspace)
+        ? t(($) => $.access.scope_labels.workspace)
         : persistedMembers.length > 0
           ? t(($) => $.access.trigger_members_count, {
               count: persistedMembers.length,
             })
           : t(($) => $.access.trigger_members_empty);
+    const ScopeIcon = persistedPrivate ? Lock : persistedWorkspace ? Globe : Users;
 
     return (
       <div
@@ -241,7 +244,7 @@ export function AccessPicker({
         data-testid="access-readonly"
       >
         <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-          <Lock className="size-4" aria-hidden="true" />
+          <ScopeIcon className="size-4" aria-hidden="true" />
         </span>
         <div className="min-w-0">
           <p className="text-body font-medium">{summaryLabel}</p>
@@ -295,7 +298,11 @@ export function AccessPicker({
 
       {paidState === "read_only" || paidState === "unavailable" ? (
         <div className="border-t border-surface-border px-4 py-3 sm:px-6">
-          <PaidFeatureNotice state={paidState} />
+          <PaidFeatureNotice
+            state={paidState}
+            feature="agent_invocation_members"
+            workspaceId={workspaceId}
+          />
         </div>
       ) : null}
 

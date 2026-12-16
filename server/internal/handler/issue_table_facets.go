@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -122,33 +123,49 @@ func issueTableBaseFacetExpression(query issueTableQuerySpec, facet issueTableFa
 	}
 }
 
-func (h *Handler) issueTableBaseFacetQuery(
-	w http.ResponseWriter,
-	r *http.Request,
+// issueTableFacetStatement is one count statement of a facets request. It is
+// compiled on primary, where access and property definitions resolve, and runs
+// on the read path. A statement without SQL counts nothing.
+type issueTableFacetStatement struct {
+	sql  string
+	args []any
+}
+
+// issueTableFacetPlan holds every count statement of one facets request.
+type issueTableFacetPlan struct {
+	batchFacets []issueTableFacetSpec
+	// batch counts batchFacets, and the total when the request includes it.
+	batch issueTableFacetStatement
+	// total is set when the request includes a total that batch does not count.
+	total                issueTableFacetStatement
+	individualFacets     []issueTableFacetSpec
+	individualStatements []issueTableFacetStatement
+}
+
+type issueTableFacetCounts struct {
+	batched    map[string]issueTableFacetResponse
+	total      int64
+	individual []issueTableFacetResponse
+}
+
+func issueTableBaseFacetStatement(
 	base issueTableSQL,
 	requestQuery issueTableQuerySpec,
 	facets []issueTableFacetSpec,
 	includeTotal bool,
-) (map[string]issueTableFacetResponse, int64, bool) {
+) (issueTableFacetStatement, bool) {
 	markerCases := make([]string, 0, len(facets))
 	valueCases := make([]string, 0, len(facets))
 	groupingSets := make([]string, 0, len(facets)+1)
-	responses := make(map[string]issueTableFacetResponse, len(facets))
 	for _, facet := range facets {
 		expression, ok := issueTableBaseFacetExpression(requestQuery, facet)
 		if !ok {
-			writeIssueTableQueryFailure(w, r, "failed to batch table facets")
-			return nil, 0, false
+			return issueTableFacetStatement{}, false
 		}
 		identity := issueTableFacetIdentity(facet)
 		markerCases = append(markerCases, fmt.Sprintf("WHEN GROUPING(%s) = 0 THEN '%s'", expression, identity))
 		valueCases = append(valueCases, fmt.Sprintf("WHEN GROUPING(%s) = 0 THEN (%s)::text", expression, expression))
 		groupingSets = append(groupingSets, "("+expression+")")
-		responses[identity] = issueTableFacetResponse{
-			Kind:       facet.Kind,
-			PropertyID: facet.PropertyID,
-			Values:     []issueTableFacetValueResponse{},
-		}
 	}
 	if includeTotal {
 		groupingSets = append(groupingSets, "()")
@@ -160,11 +177,26 @@ func (h *Handler) issueTableBaseFacetQuery(
 FROM issue i
 WHERE %s
 GROUP BY GROUPING SETS (%s)`, strings.Join(markerCases, " "), strings.Join(valueCases, " "), base.where, strings.Join(groupingSets, ", "))
-	rows, err := h.DB.Query(r.Context(), query, base.args...)
+	return issueTableFacetStatement{sql: query, args: base.args}, true
+}
+
+func runIssueTableBaseFacetStatement(
+	ctx context.Context,
+	q db.DBTX,
+	statement issueTableFacetStatement,
+	facets []issueTableFacetSpec,
+) (map[string]issueTableFacetResponse, int64, error) {
+	responses := make(map[string]issueTableFacetResponse, len(facets))
+	for _, facet := range facets {
+		responses[issueTableFacetIdentity(facet)] = issueTableFacetResponse{
+			Kind:       facet.Kind,
+			PropertyID: facet.PropertyID,
+			Values:     []issueTableFacetValueResponse{},
+		}
+	}
+	rows, err := q.Query(ctx, statement.sql, statement.args...)
 	if err != nil {
-		slog.Warn("ListIssueTableFacets batch query failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeIssueTableQueryFailure(w, r, "failed to list table facets")
-		return nil, 0, false
+		return nil, 0, fmt.Errorf("batch query: %w", err)
 	}
 	defer rows.Close()
 
@@ -174,8 +206,7 @@ GROUP BY GROUPING SETS (%s)`, strings.Join(markerCases, " "), strings.Join(value
 		var value string
 		var count int64
 		if err := rows.Scan(&identity, &value, &count); err != nil {
-			writeIssueTableQueryFailure(w, r, "failed to list table facets")
-			return nil, 0, false
+			return nil, 0, fmt.Errorf("batch scan: %w", err)
 		}
 		if identity == "__total__" {
 			total = count
@@ -183,15 +214,13 @@ GROUP BY GROUPING SETS (%s)`, strings.Join(markerCases, " "), strings.Join(value
 		}
 		response, ok := responses[identity]
 		if !ok {
-			writeIssueTableQueryFailure(w, r, "failed to list table facets")
-			return nil, 0, false
+			return nil, 0, fmt.Errorf("batch query returned unrequested facet %q", identity)
 		}
 		response.Values = append(response.Values, issueTableFacetValueResponse{Key: value, Count: count})
 		responses[identity] = response
 	}
 	if err := rows.Err(); err != nil {
-		writeIssueTableQueryFailure(w, r, "failed to list table facets")
-		return nil, 0, false
+		return nil, 0, fmt.Errorf("batch rows: %w", err)
 	}
 	for identity, response := range responses {
 		sort.Slice(response.Values, func(i, j int) bool {
@@ -199,14 +228,14 @@ GROUP BY GROUPING SETS (%s)`, strings.Join(markerCases, " "), strings.Join(value
 		})
 		responses[identity] = response
 	}
-	return responses, total, true
+	return responses, total, nil
 }
 
-func (h *Handler) issueTableFacetQuery(w http.ResponseWriter, r *http.Request, requestQuery issueTableQuerySpec, facet issueTableFacetSpec) (issueTableFacetResponse, bool) {
-	response := issueTableFacetResponse{Kind: facet.Kind, PropertyID: facet.PropertyID, Values: []issueTableFacetValueResponse{}}
+func (h *Handler) issueTableFacetStatement(w http.ResponseWriter, r *http.Request, requestQuery issueTableQuerySpec, facet issueTableFacetSpec) (issueTableFacetStatement, bool) {
+	var none issueTableFacetStatement
 	compiled, ok := h.compileIssueTableQuery(w, r, issueTableQueryWithoutFacet(requestQuery, facet))
 	if !ok {
-		return response, false
+		return none, false
 	}
 
 	query := ""
@@ -226,10 +255,10 @@ func (h *Handler) issueTableFacetQuery(w http.ResponseWriter, r *http.Request, r
 	case "working_agents":
 		agentIDs, ok := h.issueTableWorkingAgentIDs(w, r, compiled.workspaceID)
 		if !ok {
-			return response, false
+			return none, false
 		}
 		if len(agentIDs) == 0 {
-			return response, true
+			return none, true
 		}
 		// One row per agent currently running issue work inside THIS surface,
 		// with its running-task count. Same predicate as
@@ -260,7 +289,7 @@ GROUP BY r.agent_id`, len(compiled.args)+1, compiled.where)
 		propertyID, err := util.ParseUUID(facet.PropertyID)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid facets.property_id")
-			return response, false
+			return none, false
 		}
 		property, err := h.Queries.GetIssueProperty(r.Context(), db.GetIssuePropertyParams{
 			ID:          propertyID,
@@ -269,15 +298,15 @@ GROUP BY r.agent_id`, len(compiled.args)+1, compiled.where)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeIssueTableUnsupportedGroup(w, "property_not_found", "The faceted property no longer exists.")
-				return response, false
+				return none, false
 			}
 			slog.Warn("resolve table facet property failed", append(logger.RequestAttrs(r), "error", err)...)
 			writeIssueTableQueryFailure(w, r, "failed to resolve table facet")
-			return response, false
+			return none, false
 		}
 		if property.ArchivedAt.Valid {
 			writeIssueTableUnsupportedGroup(w, "property_archived", "The faceted property is archived.")
-			return response, false
+			return none, false
 		}
 		propertyKey := "'" + util.UUIDToString(property.ID) + "'"
 		switch property.Type {
@@ -301,37 +330,75 @@ GROUP BY r.agent_id`, len(compiled.args)+1, compiled.where)
 			query = fmt.Sprintf(`SELECT COALESCE(i.properties ->> %s, '__none__'), COUNT(*)::bigint FROM issue i WHERE %s AND (jsonb_typeof(i.properties -> %s) = 'boolean' OR NOT (i.properties ? %s)) GROUP BY 1`, propertyKey, compiled.where, propertyKey, propertyKey)
 		default:
 			writeIssueTableUnsupportedGroup(w, "property_type_unsupported", "This property type cannot be used as a filter facet.")
-			return response, false
+			return none, false
 		}
 	default:
 		writeError(w, http.StatusBadRequest, "invalid facets.kind")
-		return response, false
+		return none, false
 	}
 
-	rows, err := h.DB.Query(r.Context(), query, compiled.args...)
+	return issueTableFacetStatement{sql: query, args: compiled.args}, true
+}
+
+func runIssueTableFacetStatement(ctx context.Context, q db.DBTX, facet issueTableFacetSpec, statement issueTableFacetStatement) (issueTableFacetResponse, error) {
+	response := issueTableFacetResponse{Kind: facet.Kind, PropertyID: facet.PropertyID, Values: []issueTableFacetValueResponse{}}
+	if statement.sql == "" {
+		return response, nil
+	}
+	rows, err := q.Query(ctx, statement.sql, statement.args...)
 	if err != nil {
-		slog.Warn("ListIssueTableFacets query failed", append(logger.RequestAttrs(r), "facet", issueTableFacetIdentity(facet), "error", err)...)
-		writeIssueTableQueryFailure(w, r, "failed to list table facets")
-		return response, false
+		return response, fmt.Errorf("facet %s query: %w", issueTableFacetIdentity(facet), err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var value string
 		var count int64
 		if err := rows.Scan(&value, &count); err != nil {
-			writeIssueTableQueryFailure(w, r, "failed to list table facets")
-			return response, false
+			return response, fmt.Errorf("facet %s scan: %w", issueTableFacetIdentity(facet), err)
 		}
 		response.Values = append(response.Values, issueTableFacetValueResponse{Key: value, Count: count})
 	}
 	if err := rows.Err(); err != nil {
-		writeIssueTableQueryFailure(w, r, "failed to list table facets")
-		return response, false
+		return response, fmt.Errorf("facet %s rows: %w", issueTableFacetIdentity(facet), err)
 	}
 	sort.Slice(response.Values, func(i, j int) bool {
 		return strings.Compare(response.Values[i].Key, response.Values[j].Key) < 0
 	})
-	return response, true
+	return response, nil
+}
+
+// runIssueTableFacetCounts runs every count statement of plan in one read-only
+// snapshot begun on starter, so the facets and the total agree.
+func runIssueTableFacetCounts(ctx context.Context, starter txStarter, plan issueTableFacetPlan) (issueTableFacetCounts, error) {
+	var counts issueTableFacetCounts
+	tx, err := beginIssueTableReadTx(ctx, starter)
+	if err != nil {
+		return counts, err
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	if len(plan.batchFacets) > 0 {
+		counts.batched, counts.total, err = runIssueTableBaseFacetStatement(ctx, tx, plan.batch, plan.batchFacets)
+		if err != nil {
+			return counts, err
+		}
+	}
+	if plan.total.sql != "" {
+		if err := tx.QueryRow(ctx, plan.total.sql, plan.total.args...).Scan(&counts.total); err != nil {
+			return counts, fmt.Errorf("total: %w", err)
+		}
+	}
+	counts.individual = make([]issueTableFacetResponse, len(plan.individualFacets))
+	for i, facet := range plan.individualFacets {
+		counts.individual[i], err = runIssueTableFacetStatement(ctx, tx, facet, plan.individualStatements[i])
+		if err != nil {
+			return counts, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return counts, fmt.Errorf("commit: %w", err)
+	}
+	return counts, nil
 }
 
 // The working-agents facet discloses agent identity. Resolve its visible,
@@ -418,53 +485,34 @@ func (h *Handler) ListIssueTableFacets(w http.ResponseWriter, r *http.Request) {
 	}
 
 	includeTotal := request.IncludeTotal == nil || *request.IncludeTotal
-	batchFacets := make([]issueTableFacetSpec, 0, len(normalizedFacets))
+	var plan issueTableFacetPlan
 	individualIndexes := make([]int, 0, len(normalizedFacets))
 	for index, facet := range normalizedFacets {
 		if _, batchable := issueTableBaseFacetExpression(request.Query, facet); batchable {
-			batchFacets = append(batchFacets, facet)
+			plan.batchFacets = append(plan.batchFacets, facet)
 		} else {
 			individualIndexes = append(individualIndexes, index)
 		}
 	}
-
-	responses := make([]issueTableFacetResponse, len(normalizedFacets))
-	var total int64
-	totalResolved := false
-	if len(batchFacets) > 0 {
-		batched, batchTotal, ok := h.issueTableBaseFacetQuery(w, r, base, request.Query, batchFacets, includeTotal)
+	if len(plan.batchFacets) > 0 {
+		plan.batch, ok = issueTableBaseFacetStatement(base, request.Query, plan.batchFacets, includeTotal)
 		if !ok {
+			writeIssueTableQueryFailure(w, r, "failed to batch table facets")
 			return
 		}
-		for index, facet := range normalizedFacets {
-			if response, exists := batched[issueTableFacetIdentity(facet)]; exists {
-				responses[index] = response
-			}
-		}
-		if includeTotal {
-			total = batchTotal
-			totalResolved = true
-		}
-	}
-	if includeTotal && !totalResolved {
-		if err := h.DB.QueryRow(r.Context(), fmt.Sprintf("SELECT COUNT(*)::bigint FROM issue i WHERE %s", base.where), base.args...).Scan(&total); err != nil {
-			slog.Warn("ListIssueTableFacets total failed", append(logger.RequestAttrs(r), "error", err)...)
-			writeIssueTableQueryFailure(w, r, "failed to count table facets")
-			return
+	} else if includeTotal {
+		plan.total = issueTableFacetStatement{
+			sql:  fmt.Sprintf("SELECT COUNT(*)::bigint FROM issue i WHERE %s", base.where),
+			args: base.args,
 		}
 	}
 	for _, index := range individualIndexes {
-		resolved, ok := h.issueTableFacetQuery(w, r, request.Query, normalizedFacets[index])
+		statement, ok := h.issueTableFacetStatement(w, r, request.Query, normalizedFacets[index])
 		if !ok {
 			return
 		}
-		responses[index] = resolved
-	}
-
-	response := issueTableFacetsResponse{
-		QueryFingerprint: base.fingerprint,
-		Total:            total,
-		Facets:           responses,
+		plan.individualFacets = append(plan.individualFacets, normalizedFacets[index])
+		plan.individualStatements = append(plan.individualStatements, statement)
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		slog.Warn("ListIssueTableFacets snapshot commit failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -472,5 +520,32 @@ func (h *Handler) ListIssueTableFacets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	committed = true
-	writeJSON(w, http.StatusOK, response)
+
+	// Access, hidden projects, and property definitions were resolved on the
+	// primary snapshot above and are bound into each statement. The counts may
+	// briefly lag a commit.
+	counts, err := dbreader.ReadTx(r.Context(), h.ReadSelector, dbreader.BusinessIssueTableFacets, dbreader.EventualConsistency, h.TxStarter,
+		func(ctx context.Context, starter dbreader.TxStarter) (issueTableFacetCounts, error) {
+			return runIssueTableFacetCounts(ctx, starter, plan)
+		})
+	if err != nil {
+		slog.Warn("ListIssueTableFacets count failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeIssueTableQueryFailure(w, r, "failed to list table facets")
+		return
+	}
+
+	responses := make([]issueTableFacetResponse, len(normalizedFacets))
+	for index, facet := range normalizedFacets {
+		if response, exists := counts.batched[issueTableFacetIdentity(facet)]; exists {
+			responses[index] = response
+		}
+	}
+	for i, index := range individualIndexes {
+		responses[index] = counts.individual[i]
+	}
+	writeJSON(w, http.StatusOK, issueTableFacetsResponse{
+		QueryFingerprint: base.fingerprint,
+		Total:            counts.total,
+		Facets:           responses,
+	})
 }

@@ -22,6 +22,7 @@ import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import type { Issue, TimelineEntry } from "@multica/core/types";
+import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegated-failure";
 import { Text } from "@/components/ui/text";
 import { IssueHeaderCard } from "./issue-header-card";
 import { IssueDescription } from "./issue-description";
@@ -83,6 +84,7 @@ export function TimelineList({
   highlightCommentId,
   highlightNonce,
 }: Props) {
+  const { t } = useT("issues");
   // Top-level selection subscription gates the outer "tap-outside-to-dismiss"
   // Pressable below. When null, the Pressable stays disabled and every tap
   // passes through to comment cards / chip rows / reactions normally.
@@ -96,7 +98,8 @@ export function TimelineList({
   //      flat-list interpretation of web's recursive reply tree.
   const data = useMemo<TimelineRow[]>(() => {
     if (!entries) return [];
-    return buildTimelineRows(coalesceTimeline(entries));
+    const { entries: normalized } = normalizeDelegatedFailureTimeline(entries);
+    return buildTimelineRows(coalesceTimeline(normalized));
   }, [entries]);
 
   // Every image on this screen, in render order: the description first, then
@@ -310,7 +313,7 @@ export function TimelineList({
       <IssueReactionRow issue={issue} />
       <View className="px-4 pt-4 pb-2 border-t border-border">
         <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
-          Activity
+          {t("detail.activity")}
         </Text>
       </View>
       {timelineLoading && (!entries || entries.length === 0) ? (
@@ -484,10 +487,7 @@ function NewCommentChip({
       onPress={onPress}
       className="absolute bottom-3 self-center px-3.5 py-1.5 rounded-full bg-primary active:opacity-80 flex-row items-center gap-1.5"
       accessibilityRole="button"
-      accessibilityLabel={t(
-        count === 1 ? "jump_a11y_one" : "jump_a11y_other",
-        { count },
-      )}
+      accessibilityLabel={t("jump_a11y", { count })}
       style={{
         // shadow comes from system, not Tailwind — keeps the chip readable
         // against either light or dark timeline content beneath.
@@ -500,7 +500,7 @@ function NewCommentChip({
     >
       <Ionicons name="arrow-down" size={14} color={fg} />
       <Text className="text-xs font-semibold text-primary-foreground">
-        {count} new
+        {t("jump_new", { count })}
       </Text>
     </Pressable>
   );

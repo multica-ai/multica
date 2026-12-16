@@ -29,19 +29,23 @@ func startStopLockHolder(t *testing.T, profile string, daemonName bool) (*exec.C
 			name += ".exe"
 		}
 		executable = filepath.Join(t.TempDir(), name)
-		in, err := os.Open(os.Args[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer in.Close()
-		out, err := os.OpenFile(executable, os.O_CREATE|os.O_WRONLY, 0o700)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = io.Copy(out, in)
-		out.Close()
-		if err != nil {
-			t.Fatal(err)
+		// A hard link renames the large test binary without copying it; fall
+		// back to a copy when the temp dir is on another filesystem.
+		if err := os.Link(os.Args[0], executable); err != nil {
+			in, err := os.Open(os.Args[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			out, err := os.OpenFile(executable, os.O_CREATE|os.O_WRONLY, 0o700)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = io.Copy(out, in)
+			out.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	release := filepath.Join(t.TempDir(), "release")

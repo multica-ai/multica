@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Toaster, toast } from "sonner";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -31,6 +32,7 @@ vi.mock("@multica/core/api", () => ({
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({
     issueDetail: (id: string) => `/ws/issues/${id}`,
   }),
@@ -100,6 +102,7 @@ function mount() {
   );
 }
 beforeEach(() => {
+  toast.dismiss();
   queries = [];
   rowLinks.length = 0;
   rows = ["a", "b"].map((id) => ({
@@ -180,7 +183,7 @@ it("shows consumed running work separately from its off state and keeps transcri
   // A rule that is already off is not part of batch selection.
   expect(within(row).queryByRole("checkbox")).toBeNull();
   fireEvent.click(within(row).getByText("Issue a"));
-  expect(rowLinks).toEqual(["/ws/issues/issue-a"]);
+  expect(rowLinks).toEqual(["/ws/issues/DEV-a"]);
 });
 
 it("confirms batch consequences and retains only failed selections for retry", async () => {
@@ -196,7 +199,7 @@ it("confirms batch consequences and retains only failed selections for retry", a
   );
   fireEvent.click(screen.getByRole("button", { name: "Turn off selected" }));
   expect(
-    screen.getByText(/Dispatched runs will continue/),
+    screen.getByText(/Runs already in progress will continue/),
   ).toBeVisible();
   expect(disable).not.toHaveBeenCalled();
   fireEvent.click(
@@ -226,7 +229,7 @@ it("loads more in bounded pages and resets paging and selection on scope changes
     screen.getByRole("checkbox", { name: "Select DEV-a, Agent a" }),
   );
   // The scope is the header's title; its menu carries the counts.
-  await user.click(screen.getByRole("button", { name: "Waiting or executing" }));
+  await user.click(screen.getByRole("button", { name: "Waiting or running" }));
   await user.click(await screen.findByRole("menuitemradio", { name: /All wakeups\s*60/ }));
   await waitFor(() =>
     expect(queries.at(-1)).toMatchObject({
@@ -269,7 +272,7 @@ it("opens the shared prompt editor from a manageable row without loading all pro
   vi.mocked(api.editIssueWakeupInstruction).mockResolvedValue(undefined);
   second.can_manage = false;
   mount();
-  const buttons = await screen.findAllByRole("button", { name: "Edit prompt" });
+  const buttons = await screen.findAllByRole("button", { name: "Edit instructions" });
   expect(buttons[1]).toBeDisabled();
   expect(api.listIssueWakeups).not.toHaveBeenCalled();
   if (!buttons[0]) throw new Error("Missing edit button");
@@ -312,6 +315,36 @@ it("lists the sub-issue system rule with its source and turns it off per issue",
   expect(within(row).queryByRole("checkbox")).toBeNull();
   fireEvent.click(within(row).getByRole("switch"));
   await waitFor(() => expect(updateSystem).toHaveBeenCalledWith("parent", "child_done", { enabled: false }));
+});
+
+it("shows a system rule save failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  updateSystem.mockReset().mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  rows = [systemRow()];
+  renderWithI18n(<Toaster />);
+  const view = mount();
+  const row = await screen.findByRole("row", { name: /Parent issue/ });
+  fireEvent.click(within(row).getByRole("switch"));
+  await waitFor(() => expect(updateSystem).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not save the system rule.")).toBeVisible();
+});
+
+it("shows a disable failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  disable.mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  renderWithI18n(<Toaster />);
+  const view = mount();
+  fireEvent.click(await screen.findByRole("switch", { name: "Wakeup for Agent a" }));
+  await waitFor(() => expect(disable).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not turn off wakeup")).toBeVisible();
 });
 
 it("shows who created a rule and how often it ran this week", async () => {

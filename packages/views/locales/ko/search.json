@@ -135,7 +135,7 @@
   },
   "delegate": {
     "row": "에이전트에게 맡기기: “{{prompt}}”",
-    "hint": "빠른 만들기"
+    "hint": "에이전트로 만들기"
   },
   "best": {
     "assign": "{{subject}}를 {{name}}에게 지정",
@@ -148,7 +148,10 @@
     "agent": "에이전트",
     "autopilot": "오토파일럿",
     "squad": "스쿼드",
-    "member": "멤버"
+    "member": "멤버",
+    "doc": "문서",
+    "chat": "채팅",
+    "view": "뷰"
   },
   "footer": {
     "navigate": "선택",

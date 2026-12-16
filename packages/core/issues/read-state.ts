@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ApiError } from "../api/client";
+import { ApiError } from "../api/errors";
 import type { Issue } from "../types";
 
 /** Only authentication and opaque access/not-found refusals imply unavailable. */

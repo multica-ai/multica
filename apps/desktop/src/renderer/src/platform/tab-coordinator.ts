@@ -1,5 +1,7 @@
 import type { DataRouter } from "react-router-dom";
 import type { QueryClient } from "@tanstack/react-query";
+import { getCurrentSlug } from "@multica/core/platform";
+import { flushWorkspaceCommentDrafts } from "@multica/views/issues/hooks";
 import type {
   ExternalScrollSource,
   ScrollRestorationAdapter,
@@ -42,7 +44,7 @@ let queryClient: QueryClient | null = null;
  * (opaque origin → `contentWindow.scrollY` throws). Keyed by tab id so each
  * tab's sources are captured only when that tab is outgoing; sources are
  * registered/unregistered by the per-tab view via the adapter's
- * `registerExternalSource` and vanish naturally when the tab's ActiveTabHost
+ * `registerExternalSource` and vanish naturally when the tab's outlet
  * unmounts. We still prune on capture so a tab id is never leaked after its
  * subtree is gone.
  */
@@ -104,8 +106,7 @@ export function registerCoordinatorQueryClient(qc: QueryClient): void {
  * against the memento's `view` map, writes commit through the store — no
  * capture pass, the view pushes at the moment its restorable state changes.
  *
- * The adapter is constructed per ActiveTabHost (memoized on tabId in
- * tab-content.tsx), so `registerExternalSource` records this tab's
+ * The adapter lives in the tab outlet. `registerExternalSource` records its
  * out-of-DOM scroll sources (iframe documents) under that tabId; the
  * Coordinator captures them when this tab is the outgoing one.
  */
@@ -170,10 +171,6 @@ function currentRouterUrl(r: DataRouter): string {
   return `${pathname}${search ?? ""}${hash ?? ""}`;
 }
 
-function activeSessionUrl(): string | null {
-  return getActiveTab(useTabStore.getState())?.url ?? null;
-}
-
 /**
  * Drive the router to the active session's URL (or park it at "/" when no
  * workspace/session is active — the zero-workspace overlay state). Always
@@ -181,13 +178,16 @@ function activeSessionUrl(): string | null {
  */
 function reconcile(): void {
   const r = getAppRouter();
-  const target = activeSessionUrl() ?? "/";
-  if (currentRouterUrl(r) === target) {
+  const active = getActiveTab(useTabStore.getState());
+  const target = active?.url ?? "/";
+  // Carry both identities in one router commit, even for two tabs on the
+  // same URL. An outgoing page must never read the incoming tab's memento.
+  if (currentRouterUrl(r) === target && r.state.location.state?.tabId === active?.id) {
     recoveryAttempts = 0;
     return;
   }
   pendingTokens++;
-  r.navigate(target, { replace: true });
+  r.navigate(target, { replace: true, state: { tabId: active?.id } });
 }
 
 /**
@@ -257,6 +257,9 @@ function handleStoreChange(): void {
     lastIdentity = identity;
     lastActiveTabId = active?.id ?? null;
     lastActiveUrl = activeUrl;
+    if (outgoingTabId && hostSwitching && getCurrentSlug() !== state.activeWorkspaceSlug) {
+      flushWorkspaceCommentDrafts();
+    }
     if (outgoingTabId && outgoingUrl) {
       const routeKey = splitTabUrl(outgoingUrl).pathname;
       // Include zero offsets to clear only the mounted containers' records;
@@ -269,7 +272,7 @@ function handleStoreChange(): void {
           captureScrollEntries(outgoingTabId),
         );
     }
-    // The outgoing tab's ActiveTabHost is about to unmount; its views'
+    // The outgoing tab's outlet is about to unmount; its views'
     // cleanup will unregister their sources, but a host switch that tears
     // down the whole tree can drop those cleanups without running them.
     // Prune proactively so a future re-mount starts clean and a closed tab
@@ -313,8 +316,9 @@ export function initTabCoordinator(): void {
     // (idempotent double-commit), accept silently; otherwise it's a
     // protocol error — recover toward the session URL, bounded.
     const url = currentRouterUrl(r);
-    const sessionUrl = activeSessionUrl() ?? "/";
-    if (url === sessionUrl) return;
+    const active = getActiveTab(useTabStore.getState());
+    const sessionUrl = active?.url ?? "/";
+    if (url === sessionUrl && r.state.location.state?.tabId === active?.id) return;
     if (recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
       console.error(
         `[tab-coordinator] giving up recovery after ${MAX_RECOVERY_ATTEMPTS} attempts ` +

@@ -227,6 +227,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		return false, "", nil, err
 	}
 	switch c.Type {
+	case "blockers_done":
+		return evaluateIssueBlockers(ctx, tx, q, w)
 	case "issue_field":
 		var status, assigneeType string
 		var assigneeID pgtype.UUID
@@ -268,7 +270,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		// base-branch move). On the same head that keeps the previous verdict,
 		// so a recompute does not read as resolved-then-conflicting again.
 		previous := prConditionKeys(w.ConditionState)
-		rows, err := tx.Query(ctx, `SELECT pr.pr_number,pr.state,COALESCE(pr.snapshot_head_sha,''),COALESCE(pr.checks_rollup_state,''),pr.head_sha,COALESCE(pr.api_mergeable,''),pr.id::text
+		rows, err := tx.Query(ctx, `SELECT pr.pr_number,pr.state,COALESCE(pr.snapshot_head_sha,''),COALESCE(pr.checks_rollup_state,''),pr.head_sha,COALESCE(pr.api_mergeable,''),pr.id::text,
+				(SELECT COUNT(*) FROM github_pull_request_check_run cr WHERE cr.pr_id=pr.id AND cr.head_sha=pr.snapshot_head_sha)
 			FROM github_pull_request pr JOIN issue_pull_request ipr ON ipr.pull_request_id=pr.id WHERE ipr.issue_id=$1`, w.IssueID)
 		if err != nil {
 			return false, "", nil, err
@@ -279,7 +282,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		for rows.Next() {
 			var number int32
 			var state, head, checks, currentHead, mergeable, id string
-			if err = rows.Scan(&number, &state, &head, &checks, &currentHead, &mergeable, &id); err != nil {
+			var checkCount int64
+			if err = rows.Scan(&number, &state, &head, &checks, &currentHead, &mergeable, &id, &checkCount); err != nil {
 				rows.Close()
 				return false, "", nil, err
 			}
@@ -294,9 +298,13 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 				if !githubChecks {
 					continue
 				}
-				missingSnapshot = missingSnapshot || head == ""
-				if head != "" && slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
-					keys = append(keys, fmt.Sprintf("%d@%s:%s", number, head, checks))
+				// A snapshot from an older head says nothing about the pushed one.
+				if head == "" || (currentHead != "" && head != currentHead) {
+					missingSnapshot = true
+					continue
+				}
+				if slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
+					keys = append(keys, fmt.Sprintf("%d@%s:%s", number, head, finishedChecksKey(checks, checkCount)))
 					prs = append(prs, map[string]any{"number": number, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
 			case "conflicts":
@@ -364,7 +372,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					checks = "SUCCESS"
 				}
 				if head != "" && checks != "" {
-					keys = append(keys, fmt.Sprintf("vcs:%s@%s:%s", util.UUIDToString(id), head, checks))
+					keys = append(keys, fmt.Sprintf("vcs:%s@%s:%s", util.UUIDToString(id), head, finishedChecksKey(checks, total)))
 					prs = append(prs, map[string]any{"number": number, "provider": provider, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
 			}
@@ -435,6 +443,18 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		return met, "issue:" + status, map[string]any{"issue_id": c.IssueID, "status": status}, nil
 	}
 	return false, "", nil, fmt.Errorf("unknown condition type %q", c.Type)
+}
+
+// finishedChecksKey identifies a finished checks result on one head. Checks
+// can join a head after its first ones finished (another app creates its runs
+// later), so SUCCESS before and after is told apart by how many checks passed.
+// SUCCESS means every check finished; FAILURE and ERROR do not wait for the
+// rest, so their count would include checks still running and is left out.
+func finishedChecksKey(rollup string, checks int64) string {
+	if rollup == "SUCCESS" {
+		return fmt.Sprintf("%s:%d", rollup, checks)
+	}
+	return rollup
 }
 
 // conditionHintSQL selects the event receipts a condition rule subscribes to.
@@ -608,6 +628,7 @@ type subIssue struct {
 	Stage     pgtype.Int4
 	Closed    bool
 	Cancelled bool
+	Backlog   bool
 }
 
 func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, workspace pgtype.UUID) ([]subIssue, error) {
@@ -640,6 +661,7 @@ func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, worksp
 			}
 			categories[status] = category
 		}
+		children[i].Backlog = statuses[i] == "backlog"
 		children[i].Closed = category == "done" || category == "closed"
 		children[i].Cancelled = category == "closed"
 	}
@@ -730,7 +752,7 @@ func stageProgress(children []subIssue) (bool, string, map[string]any) {
 	case len(children) > 0 && closed == len(children):
 		observed["all"] = true
 		return true, "all", observed
-	case frontier && waiting:
+	case frontier && waiting && stageNeedsPromotion(children, nextStage):
 		observed["stage"], observed["next_stage"] = closedStage, nextStage
 		return true, fmt.Sprintf("stage:%d", closedStage), observed
 	}
@@ -740,11 +762,20 @@ func stageProgress(children []subIssue) (bool, string, map[string]any) {
 // recordConditionMet turns a newly satisfied condition into one run input. It
 // names the agent runs whose changes satisfied it, when all of them are known.
 func recordConditionMet(ctx context.Context, q *db.Queries, w db.IssueWakeup, observed map[string]any, causes []string, now time.Time) error {
-	facts := map[string]any{"condition": json.RawMessage(w.Condition), "observed": observed, "observed_at": now.UTC().Format(time.RFC3339)}
+	facts := map[string]any{"condition": PublicWakeupCondition(w), "observed": observed, "observed_at": now.UTC().Format(time.RFC3339)}
 	if len(causes) > 0 {
 		facts["source_task_ids"] = causes
 	}
 	payload, _ := json.Marshal(facts)
 	_, err := q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: w.ID, Revision: w.Revision, EventKey: "condition:" + now.UTC().Format(time.RFC3339Nano), EventType: wakeupConditionEventType, Payload: payload})
 	return err
+}
+
+func stageNeedsPromotion(children []subIssue, stage int32) bool {
+	for _, ch := range children {
+		if ch.Stage.Valid && ch.Stage.Int32 == stage && ch.Backlog && !ch.Closed {
+			return true
+		}
+	}
+	return false
 }

@@ -8,16 +8,20 @@ const BLOCKS = new Set(["P", "DIV", "LI", "PRE", "BLOCKQUOTE", "H1", "H2", "H3",
  */
 export function indexCommentText(root: HTMLElement, editable = false) {
   let text = "";
+  // Reading the end of `text` would flatten it on every block, which is
+  // quadratic on a long doc.
+  let last = "";
   const nodes: { node: Text; start: number; end: number }[] = [];
-  const newline = () => { if (text && !text.endsWith("\n")) text += "\n"; };
+  const newline = () => { if (text && last !== "\n") { text += "\n"; last = "\n"; } };
   function visit(node: Node) {
     if (node.nodeType === Node.TEXT_NODE) {
       const value = node.textContent ?? "";
       nodes.push({ node: node as Text, start: text.length, end: text.length + value.length });
       text += value;
+      if (value) last = value[value.length - 1]!;
     } else if (node instanceof HTMLElement) {
       if (node.matches(EXCLUDED) || (!editable && node.matches('[contenteditable="true"]'))) return;
-      if (node.tagName === "BR") { text += "\n"; return; }
+      if (node.tagName === "BR") { text += "\n"; last = "\n"; return; }
       const block = BLOCKS.has(node.tagName);
       if (block) newline();
       node.childNodes.forEach(visit);
@@ -36,8 +40,16 @@ export function captureCommentSelection(card: HTMLElement, selection: Selection 
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0);
   const root = contentRoot(range.startContainer);
-  if (!root || root !== contentRoot(range.endContainer) || !card.contains(root) ||
-    root.closest("[data-annotation-thread]") !== card) return null;
+  if (!root || !card.contains(root) || root.closest("[data-annotation-thread]") !== card) return null;
+  const endRoot = contentRoot(range.endContainer);
+  if (endRoot !== root) {
+    // Selecting the final paragraph can put the end at the start of the
+    // next block, even outside a folded thread. Accept only a trailing break.
+    if (editable || endRoot) return null;
+    const trailing = range.cloneRange();
+    trailing.setStartAfter(root);
+    if (trailing.toString().trim()) return null;
+  }
   const { text, nodes } = indexCommentText(root, editable);
   const selected = nodes.filter(({ node }) => range.intersectsNode(node));
   const first = selected[0];
@@ -46,12 +58,14 @@ export function captureCommentSelection(card: HTMLElement, selection: Selection 
   const start = first.start + (range.startContainer === first.node ? range.startOffset : 0);
   const end = last.start + (range.endContainer === last.node ? range.endOffset : last.node.length);
   if (!text.slice(start, end).trim()) return null;
+  const anchor = range.cloneRange();
+  if (endRoot !== root) anchor.setEnd(last.node, last.node.length);
   return {
     sourceCommentId: root.dataset.commentContent!,
     quote: text.slice(start, end), start,
     prefix: text.slice(Math.max(0, start - 32), start),
     suffix: text.slice(end, end + 32),
-    range: range.cloneRange(), root,
+    range: anchor, root,
   };
 }
 
