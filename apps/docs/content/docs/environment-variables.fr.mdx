@@ -108,7 +108,7 @@ SMTP est prioritaire sur Resend dès que `SMTP_HOST` n'est pas vide.
 | `SMTP_USERNAME` | vide | Nom d'utilisateur ; laissez vide pour les relais anonymes |
 | `SMTP_PASSWORD` | vide | Mot de passe |
 | `SMTP_FROM_EMAIL` | se rabat sur `RESEND_FROM_EMAIL` | Expéditeur de l'enveloppe (Envelope From) et en-tête From du message |
-| `SMTP_TLS` | `starttls` | `implicit`, `smtps` ou `ssl` signifient TLS implicite ; le port 465 l'active automatiquement |
+| `SMTP_TLS` | `implicit` sur le port `465`, `starttls` sinon | `implicit`, `smtps` ou `ssl` active TLS dès la connexion. Une valeur explicite de `starttls` remplace la valeur par défaut du port et active TLS uniquement si le relais propose STARTTLS |
 | `SMTP_TLS_INSECURE` | `false` | Ignore la vérification des certificats ; réseaux internes de confiance uniquement |
 | `SMTP_EHLO_NAME` | nom d'hôte | Nom EHLO/FQDN exigé par les relais stricts |
 
@@ -285,7 +285,7 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | Nom d'affichage du runtime |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Intervalle d'interrogation des exécutions lorsqu'aucun événement de réveil n'arrive |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Borne supérieure des interrogations de sécurité de la prise en charge via WebSocket lorsque celle-ci est saine, configurée indépendamment de `MULTICA_DAEMON_POLL_INTERVAL` ; une gigue à la baisse ramène la valeur par défaut effective à `2m30s`–`2m45s`, tandis que les anciens serveurs et les prises en charge incertaines conservent l'intervalle d'interrogation ordinaire |
-| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalle des signaux de vie (heartbeat) |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalle de base des signaux de présence. En cas de repli sur les envois groupés par HTTP, le serveur peut allonger cet intervalle, mais pas le raccourcir |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Plafond d'exécutions simultanées par daemon |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Durée maximale absolue par exécution ; `0` signifie aucune limite |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Durée maximale de silence, sans sortie ni exécution d'outil ; `0` désactive entièrement le watchdog ; le silence pendant un `clock.sleep` de Codex (`12h` au maximum) n'est compté qu'une fois le sleep terminé ou sa fin annoncée dépassée |
@@ -316,7 +316,7 @@ Le daemon nettoie régulièrement les répertoires des exécutions, les caches d
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | `false` ou `0` désactive toute la boucle de nettoyage |
 | `MULTICA_GC_INTERVAL` | `2h` | Intervalle entre deux passes ; la première a lieu environ 30 secondes après le démarrage du daemon |
-| `MULTICA_GC_TTL` | `24h` | Délai après lequel les répertoires d'exécution sont supprimés une fois la tâche passée dans la catégorie `done` ou `closed`, la session de chat archivée, ou la branche propre d'une tâche ouverte fusionnée dans la branche par défaut distante |
+| `MULTICA_GC_TTL` | `24h` | Durée de conservation depuis la dernière mise à jour pour les tâches des catégories `done` ou `closed` et les chats archivés. Pour les discussions de documents et les branches fusionnées des tâches ouvertes, le délai part de la fin de la dernière exécution |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | Délai après la fin avant suppression du répertoire de tâche géré, ou seulement de `codex-home` pour une exécution locale. Journaux du daemon, sorties et sessions externes sont conservés ; les homes contenant des sessions locales restent. `0` désactive cette expiration |
 | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | Délai après la fin avant suppression du seul checkout `workdir/<repo>` propre et sans modification sur une tâche ouverte (`logs/` et `output/` sont conservés) ; `0` désactive ce nettoyage anticipé |
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | Durée d'inactivité avant suppression du seul checkout `workdir/<repo>` propre et poussé d'une session de chat active (métadonnées et historique conservés) ; `0` le conserve |

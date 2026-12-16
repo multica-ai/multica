@@ -284,9 +284,12 @@ multica agent update <agent-id> --help
 multica skill list
 multica skill get <skill-id>
 multica skill import --url <skill-url>
+multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
+
+스킬 여러 개를 해제하려면 `remove`에 ID를 쉼표로 구분해 전달하세요. 첫 오류에서 중지되며 이미 해제한 스킬은 복원되지 않습니다. 다시 시도하기 전에 `multica agent skills list <agent-id>`로 확인하세요.
 
 가져올 때 같은 이름의 스킬이 있으면 기본적으로 중지하고 기존 내용을 수정하지 않습니다. 의도에 맞는 방식을 선택하세요.
 
@@ -508,7 +511,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | 명령 | 하위 명령 | 용도 | 주요 flag |
 | --- | --- | --- | --- |
 | `issue` | `list` | 태스크 목록 | `--status`, `--include-closed`(기본으로 숨겨지는 취소된 태스크도 포함), `--priority`, `--assignee`, `--project`, `--blocked`(끝나지 않은 선행 작업이나 앞 단계를 기다리는 태스크만), `--updated-since` / `--updated-until`(RFC3339 범위, 함께 지정), `--metadata`(반복 가능), `--property`(반복 가능, `"이름=값"` 또는 `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"` 같은 비교; `__none__`은 미설정과 일치), `--limit`, `--offset`, `--sort`(`property:<이름 또는 id>` 지원), `--full-id`, `--resolve-properties`(JSON 전용; 저장된 id와 함께 속성, 옵션, 멤버 이름을 반환), `--fields`(JSON 전용. 남길 필드를 쉼표로 구분) |
-| | `get <id>` | 태스크 하나 확인(`pinned_comments` 포함) | `--resolve-properties`(JSON 전용; 저장된 id와 함께 속성, 옵션, 멤버 이름을 반환) |
+| | `get <id>` | 태스크 하나 확인(JSON 출력에만 `pinned_comments` 포함) | `--resolve-properties`(JSON 전용; 저장된 id와 함께 속성, 옵션, 멤버 이름을 반환) |
 | | `create` | 태스크 생성 | `--title`(필수), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by`(반복 가능; 시작 전에 기다릴 태스크 키 또는 UUID), `--project`, `--start-date`, `--due-date`, `--attachment`(반복 가능), `--property`(반복 가능), `--allow-duplicate`(같은 제목의 닫히지 않은 태스크가 있어도 생성) |
 | | `update <id>` | 태스크 필드 업데이트 | `create`와 같은 종류의 필드에 `--remove-blocked-by`(반복 가능; 수동 선행 작업 제거), `--description-base-revision`(`issue get`의 값; 설명이 변경되었으면 덮어쓰기 거부), `--position`, `--no-start`, `--duplicate-of` 추가 |
 | | `edit-description <id>` | 전체를 다시 쓰지 않고 태스크 설명의 정확한 텍스트를 부분 치환 | `--old` / `--old-file`(필수), `--new` / `--new-file`(필수), `--replace-all` |

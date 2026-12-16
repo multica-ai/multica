@@ -108,7 +108,7 @@ SMTP takes priority over Resend whenever `SMTP_HOST` is non-empty.
 | `SMTP_USERNAME` | empty | Username; leave empty for anonymous relays |
 | `SMTP_PASSWORD` | empty | Password |
 | `SMTP_FROM_EMAIL` | falls back to `RESEND_FROM_EMAIL` | Envelope From and message From |
-| `SMTP_TLS` | `starttls` | `implicit`, `smtps`, or `ssl` means implicit TLS; port 465 enables it automatically |
+| `SMTP_TLS` | `implicit` on port `465`, `starttls` otherwise | `implicit`, `smtps`, or `ssl` starts TLS on connect. An explicit `starttls` overrides the port default and upgrades only if the relay offers STARTTLS |
 | `SMTP_TLS_INSECURE` | `false` | Skips certificate verification; trusted internal networks only |
 | `SMTP_EHLO_NAME` | hostname | EHLO/FQDN required by strict relays |
 
@@ -288,7 +288,7 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | Runtime display name |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Run polling interval when no wake event arrives |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter makes the normal default `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
-| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat interval |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Base heartbeat interval. The server can lengthen the interval between fallback HTTP batches, but cannot shorten it |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Concurrent run ceiling per daemon |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Absolute time limit per run; `0` means no limit |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Silence ceiling with no output and no tool execution; `0` disables the watchdog entirely; silence during a Codex `clock.sleep` (capped at `12h`) only counts once the sleep ends or its announced end passes; a Claude Code run stays open without output while a background task it started (`run_in_background`, a background agent, Monitor) is still running or its report has not yet been handled, and that wait counts as silence |
@@ -325,7 +325,7 @@ The daemon periodically cleans up run directories, repository caches, session re
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | Set to `false` or `0` to turn the whole cleanup loop off |
 | `MULTICA_GC_INTERVAL` | `2h` | Time between cleanup passes; the first pass runs about 30 seconds after the daemon starts |
-| `MULTICA_GC_TTL` | `24h` | How long after an issue enters the `done` or `closed` category, a chat session is archived, or an open issue's clean branch is merged into the remote default branch, its run directories are removed |
+| `MULTICA_GC_TTL` | `24h` | Retention since the last update for issues in the `done` or `closed` category and archived chats. For doc discussions and merged branches on open issues, count from the end of the last run |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | How long after completion managed issue-run directories, or only `codex-home` for local-directory runs, are removed. Local runs retain daemon logs, output, and externally stored sessions; homes with local session history stay. `0` disables this expiry |
 | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | How long after completion an open issue's clean, read-only `workdir/<repo>` checkout stays before only the checkout is removed (retaining `logs/` and `output/`); `0` disables this early cleanup |
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | How long an active chat session's clean, pushed `workdir/<repo>` checkout stays idle before only the checkout is removed (retaining chat metadata and history); `0` keeps it |

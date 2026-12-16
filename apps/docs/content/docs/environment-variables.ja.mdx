@@ -108,7 +108,7 @@ KMS ラップ済みデータ鍵の追加、ローテーション、ロールア�
 | `SMTP_USERNAME` | 空 | ユーザー名。匿名 relay では空のまま |
 | `SMTP_PASSWORD` | 空 | パスワード |
 | `SMTP_FROM_EMAIL` | `RESEND_FROM_EMAIL` にフォールバック | Envelope From とメールの From |
-| `SMTP_TLS` | `starttls` | `implicit`、`smtps`、`ssl` は暗黙的 TLS を意味します。465 では自動的に有効 |
+| `SMTP_TLS` | ポート `465` は `implicit`、それ以外は `starttls` | `implicit`、`smtps`、`ssl` は接続時に TLS を開始。`starttls` を明示するとポートの既定値より優先され、リレーが STARTTLS を提示した場合のみ TLS に切り替え |
 | `SMTP_TLS_INSECURE` | `false` | 証明書検証をスキップ。信頼できる内部ネットワーク専用 |
 | `SMTP_EHLO_NAME` | ホスト名 | 厳格な relay が要求する EHLO/FQDN |
 
@@ -288,7 +288,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | ランタイムの表示名 |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | ウェイクイベントがないときの実行ポーリング間隔 |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 正常な WebSocket での claim 安全ポーリング上限。`MULTICA_DAEMON_POLL_INTERVAL` とは独立して設定され、下方向のジッターにより既定値は実際には `2m30s`–`2m45s` となり、旧 Server または結果が不確実な claim では通常のポーリング間隔を維持します |
-| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | ハートビート間隔 |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | ハートビートの基本間隔。HTTP のバッチ送信に切り替わった場合、サーバーは間隔を延長できますが、短縮はできません |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | デーモン 1 つあたりの同時実行上限 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 1 回の実行の絶対時間上限。`0` は上限なし |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 出力もツール実行もない状態の静穏上限。`0` で watchdog 全体を無効化。Codex の `clock.sleep`（最大 `12h`）中の静穏は数えず、sleep の終了か宣言された終了時刻を過ぎてから計測を始めます。Claude Code の実行は、自身が起動したバックグラウンドタスク（`run_in_background`、バックグラウンドエージェント、Monitor）が動いている間、またはその結果がまだ処理されていない間は出力なしで続き、この待ち時間は静穏として数えます |
@@ -319,7 +319,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | `false` または `0` でクリーンアップ全体を止める |
 | `MULTICA_GC_INTERVAL` | `2h` | クリーンアップの間隔。デーモン起動の約 30 秒後に最初の 1 回を実行 |
-| `MULTICA_GC_TTL` | `24h` | タスクが `done` または `closed` カテゴリに入ってから、チャットセッションがアーカイブされてから、または未完了タスクのクリーンなブランチがリモートのデフォルトブランチにマージされてから、実行ディレクトリを削除するまでの時間 |
+| `MULTICA_GC_TTL` | `24h` | `done` または `closed` カテゴリのタスクとアーカイブ済みチャットは最終更新からの保持期間。ドキュメントのディスカッションと未完了タスクのマージ済みブランチは最後の実行終了から起算 |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | 実行完了後、管理対象のタスクディレクトリを削除するまでの時間。ローカルディレクトリ実行は `codex-home` のみ削除し、daemon ログ、出力、外部のセッションを保持。ローカル履歴を持つ home は保持。`0` で無効 |
 | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | 未完了タスクの変更なし・読み取り専用 `workdir/<repo>` チェックアウトを回収するまでの時間（`logs/` と `output/` は保持）。`0` で無効 |
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | アクティブなチャットセッションのクリーンでプッシュ済みの `workdir/<repo>` チェックアウトを回収するまでの待機時間（メタデータと履歴は保持）。`0` で保持 |

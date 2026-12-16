@@ -130,7 +130,7 @@ Enquanto uma tarefa estiver adiada:
 
 - novas notificações sobre ela aguardam junto com ela e não entram na contagem de não lidas. Quando ela volta, a linha mostra **Adiamento encerrado** e quantas atualizações chegaram nesse intervalo;
 - ela volta antes do prazo se alguém mencionar você pelo nome, se a tarefa for atribuída a você, se uma execução falhar, se todas as subtarefas terminarem ou se todos os bloqueios terminarem. Menções `@all` não a despertam;
-- **Marcar tudo como lido** e as ações de arquivar tudo a deixam intacta. Arquivá-la encerra o adiamento, assim como concluir a tarefa por conta própria enquanto **Arquivar tarefas que você tratar** considerar conclusão (o que é o padrão);
+- **Marcar tudo como lido**, **Arquivar todas as lidas** e **Arquivar tudo** ignoram tarefas adiadas. **Arquivar concluídas** inclui tarefas adiadas nas categorias `done` ou `closed`. Arquivar uma tarefa encerra o adiamento. Concluí-la por conta própria também encerra o adiamento se **Arquivar tarefas que você tratar** incluir essa ação (padrão);
 - abrir a página da tarefa mantém o estado de leitura e o adiamento. O cabeçalho mostra quando a tarefa volta. Clique no horário para escolher outra data e hora ou **Trazer de volta agora** (`H`). Quando houver apenas um lembrete avulso, use **Cancelar adiamento** para removê-lo sem movê-lo para a caixa de entrada.
 
 O adiamento é pessoal: ele afeta apenas a sua própria caixa de entrada. Tudo o que você adiou fica na aba **Adiadas**, onde o botão de cada linha permite trazê-la de volta imediatamente.

@@ -94,7 +94,7 @@ Os comentários fixados aparecem em uma lista compacta logo abaixo do cabeçalho
 
 Fixar ou desafixar não cria atividade na linha do tempo, não envia notificação na caixa de entrada e não aciona despertares. Editar um comentário mantém a fixação; excluí-lo a remove. Convidados podem ver os comentários fixados nas tarefas a que têm acesso, mas não podem fixar nem desafixar.
 
-Pela CLI, use `multica issue comment pin <comment-id>` e `multica issue comment unpin <comment-id>`. `multica issue get` também retorna `pinned_comments` para que os agentes leiam primeiro as conclusões fixadas.
+Pela CLI, use `multica issue comment pin <comment-id>` e `multica issue comment unpin <comment-id>`. `multica issue get <id> --output json` também retorna `pinned_comments` para que os agentes leiam primeiro as conclusões fixadas.
 
 ## Criar uma subtarefa a partir de um comentário
 
@@ -125,6 +125,8 @@ Digite `@` e escolha um destino na lista:
 | **Tarefa** | Insere um link para outra tarefa — sem notificação e sem acionar agentes. |
 | **Projeto** | Insere um link para um projeto — sem notificação e sem acionar agentes. |
 | **@all** | Notifica todos os membros do espaço de trabalho; a menção em si não inicia nenhum agente. O comentário de um agente executor continua retornando ao líder do squad atribuído, ou ao líder do squad convidado no tópico de delegação, a menos que um agente ou squad seja explicitamente mencionado. |
+
+Ao digitar apenas `@`, **Recentes** mostra até três agentes, squads ou membros que você selecionou por último neste espaço de trabalho e neste dispositivo. Os squads ficam em **Agentes**, não em **Membros**. Ao digitar um termo, os grupos são ordenados por relevância.
 
 Digitar `@nome` em texto simples não cria uma menção; selecione o item na lista de sugestões do editor. Você também pode digitar `#` para buscar e vincular uma tarefa rapidamente, e digitar uma chave de tarefa válida a converte automaticamente em um link para a tarefa.
 

@@ -71,7 +71,7 @@ multica config show
 macOS에서 데몬 로그에 `connect: no route to host`가 표시되지만 같은 Mac의 터미널에서 `curl -fsS <server-url>/health`가 성공한다면, 같은 시간대의 두 결과를 기록하세요. 데몬을 시작한 방법(Desktop, 로그인 서비스, 터미널)과 macOS 및 데몬 버전도 함께 남기세요. 터미널 결과는 해당 셸 프로세스의 연결만 확인합니다.
 
 </Accordion>
-<Accordion title={<><code>multica setup self-host</code>이 서버에 도달할 수 없다고 보고함</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+<Accordion title={<><code>multica setup self-host</code> 명령이 서버에 도달할 수 없다고 보고함</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
 `multica setup self-host`는 리디렉션을 포함해 2초 안에 `<server-url>/health`의 응답을 받아야 합니다. 최종 응답은 HTTP 200이어야 하며 본문은 `"status":"ok"`를 포함한 4 KiB 이하의 JSON이어야 합니다. 게이트웨이가 로그인 페이지를 반환하면 200이어도 확인에 실패합니다.
 
