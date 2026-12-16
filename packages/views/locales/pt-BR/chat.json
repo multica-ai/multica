@@ -258,6 +258,11 @@
     "wakeup_active": "Aguardando para reportar"
   },
   "header": {
+    "fork": "Ramificar conversa",
+    "fork_pending": "Criando ramificação...",
+    "fork_failed": "Não foi possível ramificar a conversa. Verifique se ela está ociosa e se o runtime do Codex está disponível.",
+    "fork_ready": "Ramificação da conversa pronta",
+    "open_fork": "Abrir ramificação",
     "agent_settings": "Configurações do agente",
     "rename": "Renomear chat",
     "archive": "Arquivar chat",
