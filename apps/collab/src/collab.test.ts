@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createHmac } from "node:crypto";
 import * as Y from "yjs";
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
-import { HocuspocusProvider } from "@hocuspocus/provider";
+import { HocuspocusProvider, type onCloseParameters } from "@hocuspocus/provider";
 import { COLLAB_FIELD, createDocumentCodec } from "@multica/views/editor/schema/codec";
 import { loadConfig, type CollabConfig } from "./config";
 import { COMPACT_STATE_MIN_BYTES, MAX_CONTENT_CHARS, tooLarge } from "./documents";
@@ -14,6 +14,7 @@ import { BUSY_REASON, createCollabServer, REAUTHENTICATE_REASON, TOO_LARGE_REASO
 import { signTicket, verifyTicket, type Actor } from "./ticket";
 
 const SECRET = "test-secret";
+const DETACH_ID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e";
 const DOC_ID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const NAME = `doc:${DOC_ID}`;
 const ada: Actor = { type: "member", id: "11111111-1111-1111-1111-111111111111", name: "Ada" };
@@ -65,7 +66,7 @@ beforeAll(async () => {
     };
     const route = /^\/internal\/collab\/(docs|issues)\/([^/]+)(\/store)?$/.exec(req.url ?? "");
     const issue = route?.[1] === "issues";
-    const target = route && route[2] === (issue ? ISSUE_ID : DOC_ID) ? (issue ? fakeIssue : fake) : null;
+    const target = route && (issue ? route[2] === ISSUE_ID : [DOC_ID, DETACH_ID].includes(route[2]!)) ? (issue ? fakeIssue : fake) : null;
     if (!route || !target) return send(404, {});
     // Issues have no title; their stores answer with the mentions stored.
     const stored = () =>
@@ -190,7 +191,7 @@ function typeInto(doc: Y.Doc, block: number, offset: number, text: string) {
   (element.get(0) as Y.XmlText).insert(offset, text);
 }
 
-async function internal(path: "write" | "edit" | "flush", body: unknown, name = NAME) {
+async function internal(path: "write" | "edit" | "flush" | "detach", body: unknown, name = NAME) {
   const res = await fetch(`http://127.0.0.1:${collab.server.address.port}/internal/documents/${name}/${path}`, {
     method: "POST",
     headers: { "X-Collab-Secret": SECRET, "Content-Type": "application/json" },
@@ -270,6 +271,72 @@ describe("collaboration server", () => {
     expect(fake.stores).toEqual([]);
   });
 
+  it("hands a long edit to the API without parsing it or changing the live copy", async () => {
+    resetDoc("Short");
+    const a = await connect(ada);
+    const parse = vi.spyOn(codec, "parse");
+    try {
+      const result = await internal("edit", {
+        actor: agent,
+        edits: [{ old_text: "Short", new_text: "x".repeat(MAX_CONTENT_CHARS + 1) }],
+      });
+      expect(result.body.status).toBe("solo");
+      expect(parse).not.toHaveBeenCalled();
+      expect(markdown(a.document)).toBe("Short");
+      expect(fake.stores).toEqual([]);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("keeps editing live if another change arrives during detach", async () => {
+    resetDoc("First");
+    const a = await connect(ada);
+    const b = await connect(bob);
+    let release!: () => void;
+    storeGate = { requested: 0, release: new Promise<void>((resolve) => (release = resolve)) };
+    const gate = storeGate;
+    typeInto(a.document, 0, 5, " A");
+    await waitFor(() => markdown(b.document) === "First A");
+    const detaching = internal("detach", {});
+    try {
+      await waitFor(() => gate.requested === 1);
+      typeInto(b.document, 0, 7, " B");
+      await waitFor(() => markdown(a.document) === "First A B");
+    } finally {
+      release();
+    }
+    expect((await detaching).status).toBe(500);
+    expect(collab.store.isOversized(NAME)).toBe(false);
+    await waitFor(() => fake.content === "First A B");
+  });
+
+  it("flushes a live doc before detaching and blocks stale joins and direct writes", async () => {
+    resetDoc("Hello");
+    const name = `doc:${DETACH_ID}`;
+    const a = await connect(ada, { name });
+    const b = await connect(bob, { name });
+    const closed: string[] = [];
+    for (const { provider } of [a, b]) {
+      provider.on("close", ({ event }: onCloseParameters) => closed.push(event.reason));
+    }
+    typeInto(a.document, 0, 5, " world");
+    await waitFor(() => markdown(b.document) === "Hello world");
+    const result = await internal("detach", {}, name);
+    expect(result.body.status).toBe("detached");
+    // Older clients carry their local text into an API save on reauth.
+    // The flushed copy must be discarded before the API replaces it.
+    await waitFor(() => closed.length === 2);
+    expect(closed).toEqual(["document-reset", "document-reset"]);
+    expect(fake.content).toBe("Hello world");
+    expect(fake.stores).toHaveLength(1);
+    expect(collab.store.isOversized(name)).toBe(true);
+    expect((await internal("write", { actor: agent, content: "Stale" }, name)).body.status).toBe("solo");
+    expect((await internal("detach", {}, ISSUE_NAME)).status).toBe(400);
+    await waitFor(() => !collab.store.holds(name));
+    expect(fake.content).toBe("Hello world");
+  });
+
   it("measures content in characters", () => {
     const max = MAX_CONTENT_CHARS;
     const fresh = { persisted: "" };
@@ -293,7 +360,7 @@ describe("collaboration server", () => {
     expect(applyTextEdits("aaaaaaaaaaaa", [{ old_text: "aaaaaaaaaaaa", new_text: "b" }], 10)).toEqual({ ok: true, text: "b" });
   });
 
-  it("ends the live session of a doc typed past what the API stores", async () => {
+  it("keeps unsaved text recoverable when typing past the live limit", async () => {
     resetDoc("Short");
     const closed: string[] = [];
     const denied: string[] = [];

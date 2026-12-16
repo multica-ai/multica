@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
@@ -35,6 +35,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import {
   docDetailOptions,
+  docKeys,
   docTreeOptions,
   docCommentsOptions,
   folderAncestry,
@@ -297,6 +298,16 @@ function DocPageSkeleton({
     </div>
   );
 }
+// Count Unicode code points just like fieldlimit.DocLiveMaxChars. Most
+// drafts fit even in UTF-16 units, so they need no scan.
+const LIVE_MAX_CHARS = 65_536;
+function overLiveLimit(text: string) {
+  if (text.length <= LIVE_MAX_CHARS) return false;
+  let count = 0;
+  for (const _char of text) if (++count > LIVE_MAX_CHARS) return true;
+  return false;
+}
+
 function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean }) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
@@ -313,6 +324,10 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const solo = collab.mode === "solo";
   const { draft, status, tooLong, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
+  const queryClient = useQueryClient();
+  const lastSynced = useRef<Doc | null>(null);
+  if (live?.synced) lastSynced.current = doc;
+  const longDraft = useMemo(() => solo && overLiveLimit(draft.content), [solo, draft.content]);
   // The live editor appears once its Tiptap instance exists; until then the
   // static copy stands in, so the body never goes blank.
   const [editorReadyFor, setEditorReadyFor] = useState<number | null>(null);
@@ -322,7 +337,16 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
       const title = liveTitle.take();
       const content = collab.carried ?? null;
       if (title !== null || content !== null) {
-        change({ ...(title !== null ? { title } : {}), ...(content !== null ? { content } : {}) });
+        // An API write may have ended the live session. Never submit the
+        // old editor's text against a newer revision received while offline.
+        change(
+          { ...(title !== null ? { title } : {}), ...(content !== null ? { content } : {}) },
+          lastSynced.current ?? doc,
+        );
+      }
+      if (lastSynced.current) {
+        lastSynced.current = null;
+        void queryClient.invalidateQueries({ queryKey: docKeys.detail(wsId, doc.id) });
       }
     } else if (live) {
       setAside();
@@ -600,6 +624,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
           </>
         }
       />
+      {longDraft && status !== "too_long" && status !== "conflict" && (
+        <div role="status" className="border-b bg-muted/50 px-6 py-2 text-body text-muted-foreground">
+          {t(($) => $.editor.solo_long, { max: LIVE_MAX_CHARS.toLocaleString() })}
+        </div>
+      )}
       {solo && status === "conflict" && (
         <div
           role="alert"
