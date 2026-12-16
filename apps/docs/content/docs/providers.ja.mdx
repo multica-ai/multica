@@ -1,12 +1,12 @@
 ---
 title: AI コーディングツール比較
-description: Multica が対応する 31 種類の AI コーディングツール（Claude Code、Codex、Cursor、Copilot など）と、検出、モデル、MCP、セッション、割り込み、スキルの違いを比較します。
+description: Multica が対応する 32 種類の AI コーディングツール（Claude Code、Codex、Cursor、Copilot など）と、検出、モデル、MCP、セッション、割り込み、スキルの違いを比較します。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProviderPickerDemo } from "@/components/demos/provider-picker-demo";
 
-Multica は 31 種類の AI コーディングツールに対応しています。普段使っているツールの代わりになるものではありません。ランタイムがコンピューターにインストール済みでログイン済みのツールを呼び出し、実行の進捗と結果をタスクに書き戻します。すでにいずれかのツールを使っているなら、通常はそのまま使い続けられます。まだ決めていない場合は、次の 4 点を確認してください。
+Multica は 32 種類の AI コーディングツールに対応しています。普段使っているツールの代わりになるものではありません。ランタイムがコンピューターにインストール済みでログイン済みのツールを呼び出し、実行の進捗と結果をタスクに書き戻します。すでにいずれかのツールを使っているなら、通常はそのまま使い続けられます。まだ決めていない場合は、次の 4 点を確認してください。
 
 - コンピューターにすでにインストールされているか
 - アカウントでどのモデルを利用できるか
@@ -26,6 +26,7 @@ Multica は 31 種類の AI コーディングツールに対応しています�
 | CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
 | CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
 | Codex | `codex` | ✓ | ✓ | ✓ | `$CODEX_HOME/skills/` |
+| Command Code | `cmdc` | ✓ | — | ✓ | `.commandcode/skills/` |
 | GitHub Copilot CLI | `copilot` | ✓ | — | ✓ | `.github/skills/` |
 | Cursor Agent | `cursor-agent` | ✓ | ✓ | ✓ | `.cursor/skills/` |
 | DeepSeek Harness | `dsh` | ✓ | ✓ | ✓ | `.dsh/skills/` |
@@ -62,6 +63,8 @@ Claude Code では、デーモンの環境変数 `CLAUDE_CONFIG_DIR` に絶対�
 Amp のモデル欄では、基盤モデルの ID ではなく `high` などの Amp の**モード**を指定します。空欄なら Amp の既定値を使います。
 
 Amp ではデーモンまたはエージェントの環境に `AMP_API_KEY` も必要で、保存済みの対話型ログインだけでは実行できません。
+
+Command Code のヘッドレス実行は、デーモンまたはエージェントの環境の `COMMAND_CODE_API_KEY`、またはそのマシンでの `cmdc` ログインで認証します。こうした実行には `--yolo` が必要で、デーモンが渡します。
 
 「Multica による MCP 管理」とは、エージェント設定に MCP server を入力し、Multica が実行前にその設定を対応ツールへ渡せることを意味します。この列が示すのは Multica が代わりに設定できるかどうかで、ツール自体にほかの MCP 設定方法があるかどうかではありません。
 
@@ -125,6 +128,8 @@ Antigravity の推論バリアントが `agy models` にある場合、それぞ
 
 DeepSeek Harness のモデルカタログはランタイム自身が提供します（`dsh --profile multica --list-models`）。モデル ID は `provider/model` 形式（例: `deepseek-official/deepseek-chat`）なので、一覧から完全な ID を選択してください。
 
+Command Code はモデルカタログを公開していないため一覧は空で、CLI が受け付けるモデル ID を自分で入力します。
+
 <Callout type="info">
 モデル名はツール間で共通ではありません。AI コーディングツールを変更すると、以前のモデル値は新しいツールで使えないため、選び直す必要があります。
 </Callout>
@@ -143,7 +148,7 @@ Claude Code および組み込みの Qoder CLI ランタイムでは、ローカ
 
 ## MCP 設定
 
-Amp、Factory Droid、Antigravity、GitHub Copilot CLI、DevEco Code、Muse Code、ZeroClaw は、現時点ではエージェントの MCP 設定を読み取らないため、これらのツールではエージェント作成画面にこの項目が表示されません。
+Amp、Factory Droid、Antigravity、GitHub Copilot CLI、DevEco Code、Muse Code、ZeroClaw、Command Code は、現時点ではエージェントの MCP 設定を読み取らないため、これらのツールではエージェント作成画面にこの項目が表示されません。
 
 Pi への管理 MCP 設定の引き渡しには Pi 0.99.0 以降が必要です。それより古い Pi でも、MCP 設定のないエージェントは引き続き実行できます。
 

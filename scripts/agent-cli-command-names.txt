@@ -1,6 +1,7 @@
 agy
 amp
 claude
+cmdc
 codebuddy
 codearts
 codex

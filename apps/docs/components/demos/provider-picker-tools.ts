@@ -11,6 +11,7 @@ export const TOOLS: { name: string; resume: boolean; mcp: boolean; model: boolea
   { name: "CodeBuddy", resume: true, mcp: true, model: true },
   { name: "CodeArts", resume: true, mcp: true, model: true },
   { name: "Codex", resume: true, mcp: true, model: true },
+  { name: "Command Code", resume: true, mcp: false, model: true },
   { name: "GitHub Copilot CLI", resume: true, mcp: false, model: true },
   { name: "Cursor Agent", resume: true, mcp: true, model: true },
   { name: "DeepSeek Harness", resume: true, mcp: true, model: true },

@@ -176,11 +176,16 @@ func TestFailTask_AlreadyFinalized(t *testing.T) {
 	}
 }
 
-// TestProviderNetworkRetrySchedule locks in the three-tier schedule for a
-// transient provider stream cut (MUL-4910): first run + immediate retry + one
-// retry deferred ~5s. runtime_offline uses a separate deferred marker so its
-// retry waits for a healthy runtime; other retryable reasons keep their generic
-// max_attempts=2 (single, immediate retry).
+// TestProviderNetworkRetrySchedule locks in provider_network's tier of the
+// shared backoff ladder: first run + immediate retry + one retry deferred by
+// retryBackoffBase (the ~5s MUL-4910 chose, which is now the ladder's base).
+// runtime_offline uses a separate deferred marker so its retry waits for a
+// healthy runtime; other retryable reasons keep their generic max_attempts=2
+// (single, immediate retry).
+//
+// The general ladder — every retryable reason, attempts 1..n, and the cap — is
+// TestRetryBackoffLadder's job; this pins the provider_network tiers the rest of
+// this file reasons about.
 func TestProviderNetworkRetrySchedule(t *testing.T) {
 	const provNet = "agent_error.provider_network"
 
@@ -194,8 +199,13 @@ func TestProviderNetworkRetrySchedule(t *testing.T) {
 		{provNet, 2, providerNetworkMaxAttempts}, // default budget → raised to 3
 		{provNet, 1, 1},                          // disabled → stays disabled, not revived
 		{provNet, 5, 5},                          // higher configured budget → kept (widen-only)
-		{"timeout", 2, 2},                        // unrelated reason → column value untouched
-		{"timeout", 1, 1},                        // unrelated + disabled → untouched
+		// The two reasons the taxonomy calls transient widen the same way, each
+		// to its own bound: a rate limit to 4, a 5xx to 3.
+		{"agent_error.provider_capacity_or_rate_limit", 2, providerCapacityOrRateLimitMaxAttempts},
+		{"agent_error.provider_server_error", 2, providerServerErrorMaxAttempts},
+		{"agent_error.provider_server_error", 1, 1},
+		{"timeout", 2, 2}, // unrelated reason → column value untouched
+		{"timeout", 1, 1}, // unrelated + disabled → untouched
 	}
 	for _, tc := range ceilingCases {
 		if got := retryAttemptCeiling(tc.reason, tc.max); got != tc.want {
@@ -204,16 +214,17 @@ func TestProviderNetworkRetrySchedule(t *testing.T) {
 	}
 
 	// Backoff / deferral: runtime_offline always waits for health-gated
-	// promotion; provider_network only defers its final tier.
+	// promotion; provider_network's first retry is immediate and its second is
+	// deferred by the ladder's base.
 	delayCases := []struct {
 		reason        string
 		failedAttempt int32
 		want          time.Duration
 	}{
-		{provNet, 1, 0}, // first failure → immediate retry
-		{provNet, 2, providerNetworkFinalRetryWait}, // second failure → 5s-deferred retry
+		{provNet, 1, 0},                // first failure → immediate retry
+		{provNet, 2, retryBackoffBase}, // second failure → 5s-deferred retry
 		{"runtime_offline", 1, runtimeOfflineRetryDeferral},
-		{"timeout", 2, 0}, // unrelated reason → never deferred
+		{"timeout", 2, retryBackoffBase}, // every retryable reason now backs off from its second retry
 	}
 	for _, tc := range delayCases {
 		if got := retryDelayForAttempt(tc.reason, tc.failedAttempt); got != tc.want {
@@ -264,13 +275,23 @@ func TestTaskFailureClassifiers(t *testing.T) {
 		// Transient mid-stream provider disconnect (MUL-4910): retryable, and
 		// resume-safe so the retry continues the truncated conversation.
 		{reason: "agent_error.provider_network", wantType: "agent_error", wantResumeOK: true, wantRetry: true},
-		// Capacity/rate-limit failures keep their existing user-retry posture.
-		// Correcting a misleading auth label must not enable an automatic resend.
-		{reason: "agent_error.provider_capacity_or_rate_limit", wantType: "agent_error", wantResumeOK: true, wantRetry: false},
+		// Capacity/rate-limit failures now auto-retry, which flips this row's
+		// expectation. The old `wantRetry: false` recorded a posture chosen when
+		// the only agent_error.* entry on the allowlist was provider_network;
+		// taskfailure/failure.go has always classified 429 / 529 as "Transient —
+		// backoff + retry is appropriate", so the posture contradicted the
+		// taxonomy. It stays resume-safe, which is what makes the retry useful:
+		// the child inherits the session and continues where the rate-limited
+		// turn stopped instead of redoing the work.
+		{reason: "agent_error.provider_capacity_or_rate_limit", wantType: "agent_error", wantResumeOK: true, wantRetry: true},
+		// Same widening, on the taxonomy's "Transient — short backoff" verdict.
+		{reason: "agent_error.provider_server_error", wantType: "agent_error", wantResumeOK: true, wantRetry: true},
 		{reason: "runtime_recovery", wantType: "runtime", wantResumeOK: true, wantRetry: true},
 		{reason: "iteration_limit", wantType: "agent_output", wantResumeOK: false, wantRetry: false},
 		{reason: "api_invalid_request", wantType: "agent_error", wantResumeOK: false, wantRetry: false},
 		{reason: "agent_error.context_overflow", wantType: "agent_error", wantResumeOK: false, wantRetry: false},
+		// Quota needs a human to top the account up; no schedule fixes it.
+		{reason: "agent_error.provider_quota_limit", wantType: "agent_error", wantResumeOK: true, wantRetry: false},
 		{reason: "agent_error", wantType: "agent_error", wantResumeOK: true, wantRetry: false},
 		// Missing terminal result errors classify to agent_error.unknown. Keep
 		// that deterministic upstream failure outside the auto-retry allowlist.

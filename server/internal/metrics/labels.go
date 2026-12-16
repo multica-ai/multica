@@ -165,6 +165,7 @@ var (
 		"codearts":      "codearts",
 		"codebuddy":     "codebuddy",
 		"codex":         "codex",
+		"commandcode":   "commandcode",
 		"copilot":       "copilot",
 		"cursor":        "cursor",
 		"dsh":           "dsh",
