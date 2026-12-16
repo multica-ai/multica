@@ -492,17 +492,35 @@ const CLICK_SLOP = 4;
  * sends it to the closest element around both ends of the drag, so a press
  * that moved does not count.
  */
-function useBackdropClose(onClose: (() => void) | undefined) {
-  const pressedAt = useRef<{ x: number; y: number } | null>(null);
+function useBackdropClose(onClose: () => void) {
+  const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   return {
     onMouseDownCapture: (e: React.MouseEvent) => {
-      pressedAt.current = { x: e.clientX, y: e.clientY };
+      if (e.button === 0) {
+        press.current = { x: e.clientX, y: e.clientY, dragged: false };
+      }
+    },
+    onMouseMoveCapture: (e: React.MouseEvent) => {
+      const from = press.current;
+      if (
+        from &&
+        !from.dragged &&
+        (e.buttons & 1) &&
+        Math.hypot(e.clientX - from.x, e.clientY - from.y) > CLICK_SLOP
+      ) {
+        from.dragged = true;
+      }
     },
     onClick: (e: React.MouseEvent) => {
       if (e.target !== e.currentTarget) return;
-      const from = pressedAt.current;
-      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > CLICK_SLOP) return;
-      onClose?.();
+      const from = press.current;
+      press.current = null;
+      if (
+        e.detail > 0 &&
+        from &&
+        (from.dragged || Math.hypot(e.clientX - from.x, e.clientY - from.y) > CLICK_SLOP)
+      ) return;
+      onClose();
     },
   };
 }
@@ -697,6 +715,7 @@ export function AttachmentPreviewModal({
             source={source}
             state={state}
             onClose={onClose}
+            onBackdropClick={backdrop.onClick}
             onDownload={handleDownload}
             onOpenInNewTab={canOpenInNewTab ? handleOpenInNewTab : undefined}
             sequence={sequence}
@@ -805,6 +824,7 @@ function PreviewPanel({
   source,
   state,
   onClose,
+  onBackdropClick: closeOnBackdrop = () => {},
   onBack,
   onDownload,
   onOpenInNewTab,
@@ -828,6 +848,7 @@ function PreviewPanel({
   source: PreviewSource;
   state: PreviewState;
   onClose?: () => void;
+  onBackdropClick?: (event: React.MouseEvent) => void;
   /** The page surface's way out; shown where the host gives no browser back. */
   onBack?: () => void;
   onDownload: () => void | Promise<unknown>;
@@ -1027,10 +1048,6 @@ function PreviewPanel({
     state.sizeBytes > 0 ? formatBytes(state.sizeBytes) : "",
   ].filter(Boolean);
   const KindIcon = kind ? KIND_ICONS[kind] : File;
-
-  // The stage's own padding — the gutters around the content — counts as
-  // backdrop: clicking there closes, clicking the content never does.
-  const { onMouseDownCapture, onClick: closeOnBackdrop } = useBackdropClose(onClose);
 
   const wrapButton = (enabled: boolean) => (
     <ChromeButton
@@ -1533,7 +1550,6 @@ function PreviewPanel({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <motion.div
             className="min-h-0 flex-1 px-4"
-            onMouseDownCapture={onMouseDownCapture}
             onClick={closeOnBackdrop}
             initial={{ transform: reduceMotion ? "scale(1)" : "scale(0.97)" }}
             animate={{

@@ -883,12 +883,52 @@ describe("AttachmentPreviewModal — controls", () => {
     // the drag: the gutter beside the document, or the dialog above it.
     for (const target of [gutter, dialog]) {
       fireEvent.mouseDown(text, { clientX: 300, clientY: 200 });
-      fireEvent.click(target, { clientX: 900, clientY: 210 });
+      fireEvent.click(target, { clientX: 900, clientY: 210, detail: 1 });
     }
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.mouseDown(gutter, { clientX: 900, clientY: 210 });
-    fireEvent.click(gutter, { clientX: 901, clientY: 210 });
+    fireEvent.click(gutter, { clientX: 901, clientY: 210, detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [0, 0, true],
+    [4, 0, true],
+    [3, 3, false],
+    [5, 0, false],
+  ])("uses the 4px backdrop click threshold for movement (%d, %d)", (dx, dy, closes) => {
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+
+    fireEvent.mouseDown(dialog, { clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(dialog, { clientX: 100 + dx, clientY: 100 + dy, buttons: 1 });
+    fireEvent.click(dialog, { clientX: 100 + dx, clientY: 100 + dy, detail: 1 });
+
+    expect(onClose).toHaveBeenCalledTimes(closes ? 1 : 0);
+  });
+
+  it("keeps a drag open after the mouse returns to the press point", async () => {
+    getAttachmentTextContentMock.mockResolvedValueOnce({
+      text: "# A wide table",
+      originalContentType: "text/markdown",
+    });
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "report.md", content_type: "text/markdown" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+    const text = await screen.findByText(/A wide table/);
+    const gutter = text.closest(".overflow-y-auto")!;
+
+    fireEvent.mouseDown(text, { clientX: 300, clientY: 200 });
+    fireEvent.mouseMove(dialog, { clientX: 310, clientY: 200, buttons: 1 });
+    fireEvent.click(gutter, { clientX: 300, clientY: 200, detail: 1 });
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(gutter, { clientX: 300, clientY: 200 });
+    fireEvent.click(gutter, { clientX: 300, clientY: 200, detail: 1 });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
