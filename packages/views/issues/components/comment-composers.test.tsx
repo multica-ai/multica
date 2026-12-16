@@ -706,6 +706,25 @@ describe("comment composers", () => {
     await waitFor(() => expect(apiUploadFile).toHaveBeenCalledTimes(1));
   });
 
+  // Safari does not focus a clicked button: unless the press keeps focus in
+  // the editor, it blurs to the page and the empty box folds before the click.
+  it("keeps focus in the empty reply box when the expanded paperclip is pressed", () => {
+    const { container } = renderReplyInput();
+    activateComposer("reply-composer-shell");
+    const editor = screen.getByTestId("editor");
+    act(() => editor.focus());
+    const attach = screen.getByRole("button", { name: "Attach file" });
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    const openPicker = vi.spyOn(input!, "click").mockImplementation(() => {});
+
+    expect(fireEvent.mouseDown(attach)).toBe(false);
+    fireEvent.click(attach);
+
+    expect(document.activeElement).toBe(editor);
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(openPicker).toHaveBeenCalledTimes(1);
+  });
+
   it("folds an empty reply box when focus moves elsewhere on the page", () => {
     renderReplyInput();
     activateComposer("reply-composer-shell");

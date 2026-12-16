@@ -54,11 +54,18 @@ export function useComposerExpanded(wanted: boolean, voice: ComposerVoice): bool
   return voice.holding ? settled : wanted;
 }
 
-/** Attach, then mic: the mic sits next to send, where its recording strip grows from. */
+/**
+ * Attach, then mic: the mic sits next to send, where its recording strip grows from.
+ * Pressing attach keeps the caret in the editor, like the mic: browsers that
+ * do not focus a clicked button (Safari) would otherwise blur to the page and
+ * fold an empty box, unmounting attach before its click lands.
+ */
 export function ComposerTools({ voice, onAttach }: { voice: ComposerVoice; onAttach: (file: File) => void }) {
   return (
     <>
-      <FileUploadButton multiple onSelect={onAttach} />
+      <span className="contents" onMouseDown={(event) => event.preventDefault()}>
+        <FileUploadButton multiple onSelect={onAttach} />
+      </span>
       <VoiceMicButton voice={voice} />
     </>
   );
