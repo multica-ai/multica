@@ -16,7 +16,10 @@ RETURNING *;
 -- task: the handler applies the same not-found rules the separate reads did.
 -- A missing agent reads as restricted with no readers, the answer
 -- loadToolDetailsAudience gives when the agent row is gone. The readers list
--- is the one GetAgentToolDetailsReaders builds; keep the two in step.
+-- is the one GetAgentToolDetailsReaders builds; keep the two in step. It is
+-- only built for a batch the handler will broadcast (an issue or chat run
+-- whose log was not cleared): other runs never read it, and in a large
+-- workspace it is the most expensive part of this query.
 SELECT
     t.id,
     t.issue_id,
@@ -30,7 +33,9 @@ SELECT
     rt.daemon_id AS runtime_daemon_id,
     rt.owner_id AS runtime_owner_id,
     COALESCE(a.tool_details_visibility, 'restricted')::text AS tool_details_visibility,
-    CASE WHEN a.tool_details_visibility = 'restricted' THEN
+    CASE WHEN a.tool_details_visibility = 'restricted'
+        AND (t.issue_id IS NOT NULL OR t.chat_session_id IS NOT NULL)
+        AND t.transcript_purged_at IS NULL THEN
         ARRAY(
             SELECT m.user_id FROM member m
             WHERE m.workspace_id = a.workspace_id AND m.role IN ('owner', 'admin')

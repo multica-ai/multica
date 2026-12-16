@@ -533,9 +533,9 @@ var taskMessageBatchRowBuckets = []float64{1, 2, 4, 8, 16, 32, 64, 128}
 var daemonMinorVersionRe = regexp.MustCompile(`^v?(\d{1,2})\.(\d{1,3})(?:[.+-]|$)`)
 
 // daemonVersionLabel reduces a reported client version to major.minor, the
-// granularity daemon behavior changes at. The version is a client-sent header,
-// so anything that does not parse is "other" and a missing one is "unknown",
-// which keeps the label bounded.
+// granularity daemon behavior changes at. The version is a client-sent header
+// any caller can set, so only 0.0 through 1.99 get their own value (at most
+// 200 label values); anything else is "other" and a missing one is "unknown".
 func daemonVersionLabel(version string) string {
 	if version == "" {
 		return "unknown"
@@ -546,6 +546,9 @@ func daemonVersionLabel(version string) string {
 	}
 	major, _ := strconv.Atoi(m[1])
 	minor, _ := strconv.Atoi(m[2])
+	if major > 1 || minor > 99 {
+		return "other"
+	}
 	return strconv.Itoa(major) + "." + strconv.Itoa(minor)
 }
 
