@@ -83,9 +83,11 @@ async function pickFile(view: ReturnType<typeof mountComposer>) {
 }
 
 async function deleteFile(view: ReturnType<typeof mountComposer>) {
-  const editor = view.container.querySelector<HTMLElement>(".tiptap")!;
+  const editor = view.container.querySelector<HTMLElement & { editor: Editor }>(".tiptap")!;
   editor.focus();
-  fireEvent.keyDown(editor, { key: "a", code: "KeyA", metaKey: true, ctrlKey: true });
+  // Select through the editor: jsdom keydown can't drive Mod-a, and the caret
+  // after an upload insert sits past the card, so Backspace alone misses it.
+  act(() => { editor.editor.commands.selectAll(); });
   fireEvent.keyDown(editor, { key: "Backspace", code: "Backspace" });
   await waitFor(() => expect(editor).not.toHaveTextContent("synthetic.txt"));
 }
