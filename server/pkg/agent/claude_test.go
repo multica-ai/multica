@@ -593,6 +593,55 @@ func TestClaudeHandleUserLaunchAckInArrayTextBlockMatchesIntent(t *testing.T) {
 	}
 }
 
+// The lifecycle of a named background task: start (task_started or the
+// structured tool_use_result) → notification → read. An unnamed launch —
+// detected from a plain-text ack or the legacy JSON shape, with no task id —
+// can never be matched to a notification and stays outstanding forever.
+func TestClaudeBackgroundTasksLifecycle(t *testing.T) {
+	t.Parallel()
+
+	var b claudeBackgroundTasks
+	if got := b.outstanding(); got != 0 {
+		t.Fatalf("fresh tracker outstanding = %d, want 0", got)
+	}
+
+	b.start("task-1")
+	b.start("task-1") // duplicate start must not double-count
+	b.start("task-2")
+	b.start("") // unnamed: a launch detected without a task id
+	if got := b.outstanding(); got != 3 {
+		t.Fatalf("after 2 named + 1 unnamed launch outstanding = %d, want 3", got)
+	}
+	if b.launched != 3 {
+		t.Fatalf("launched = %d, want 3", b.launched)
+	}
+
+	b.finish("task-unknown") // a notice for a task never started is ignored
+	if got := b.outstanding(); got != 3 {
+		t.Fatalf("unknown finish changed outstanding: = %d, want 3", got)
+	}
+
+	b.finish("task-1")
+	if got := b.outstanding(); got != 3 {
+		t.Fatalf("notified-but-unread outstanding = %d, want 3", got)
+	}
+
+	b.collect() // the main thread read the notices with its next tool result
+	if got := b.outstanding(); got != 2 {
+		t.Fatalf("after reading one notice outstanding = %d, want 2", got)
+	}
+
+	// Notices arriving after the final result still count as read when the
+	// one-shot CLI starts its own delivery turn: the next main-thread
+	// assistant message collects them.
+	b.finish("task-2")
+	b.result()
+	b.assistant()
+	if got := b.outstanding(); got != 1 {
+		t.Fatalf("after post-result delivery turn outstanding = %d, want 1 (the unnamed launch)", got)
+	}
+}
+
 func TestClaudeHandleUserIgnoresForegroundToolResult(t *testing.T) {
 	t.Parallel()
 
