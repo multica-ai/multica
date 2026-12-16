@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // TestHandleTask_DoesNotCallStartTaskItself is the regression guard for
@@ -286,7 +287,7 @@ func TestTaskTempBaseDir(t *testing.T) {
 		if configured {
 			t.Fatal("taskTempBaseDir() marked Windows override as configured")
 		}
-		if want := windowsTaskTempBaseDir(socketSafeTempBaseDir()); got != want {
+		if want := util.CanonicalTempDir(); got != want {
 			t.Fatalf("taskTempBaseDir() = %q, want canonical platform default %q", got, want)
 		}
 		t.Run("short-name host temp yields long-name task dir", testTaskTempDirUsesLongNameForShortNameHostTemp)

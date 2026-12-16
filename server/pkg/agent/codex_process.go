@@ -327,21 +327,10 @@ func (b *codexBackend) spawnCodexProcess(
 	childEnv := b.cfg.Env
 	if pooled {
 		var err error
-		sessionDir, err = os.MkdirTemp("", "multica-codex-warm-*")
+		sessionDir, taskEnvFile, childEnv, err = prepareWarmSessionDir("codex", b.cfg.Env)
 		if err != nil {
-			return nil, fmt.Errorf("create warm codex session dir: %w", err)
+			return nil, err
 		}
-		sessionTempDir := filepath.Join(sessionDir, "tmp")
-		if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, fmt.Errorf("create warm codex temp dir: %w", err)
-		}
-		taskEnvFile = filepath.Join(sessionDir, "task-env.json")
-		if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, fmt.Errorf("write warm codex task env overlay: %w", err)
-		}
-		childEnv = PreparePooledChildEnv(b.cfg.Env, taskEnvFile, sessionTempDir)
 	}
 	cleanupOnErr := func() {
 		if sessionDir != "" {
