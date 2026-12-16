@@ -284,9 +284,12 @@ multica agent update <agent-id> --help
 multica skill list
 multica skill get <skill-id>
 multica skill import --url <skill-url>
+multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
+
+Для отключения нескольких навыков передайте в `remove` ID через запятую. Команда останавливается при первой ошибке, сохраняя предыдущие удаления. Перед повтором проверьте `multica agent skills list <agent-id>`.
 
 При совпадении имени импорт по умолчанию останавливается без изменения существующего. Выберите нужное действие:
 
@@ -346,7 +349,7 @@ multica runtime profile create --display-name "Internal Claude wrapper" \
 
 `daemon autostart` регистрирует текущий профиль для старта при входе. Особенности платформ: [Запуск при входе](/daemon-runtimes#autostart). `runtime usage` по умолчанию охватывает 90 дней, `--days` — до 365. `runtime update` просит демон компьютера обновить CLI до версии. В отличие от **Обновить** на странице **Среды выполнения**, которое [ждёт освобождения](/daemon-runtimes#updating-cli), запрос не ставится в очередь: при работающих задачах он завершается ошибкой. `--wait` ждёт завершения и выходит с ненулевым кодом при сбое обновления, его тайм-ауте или тайм-ауте ожидания. `runtime profile create` выбирает совместимый инструмент через `--runtime-type`; старый `--protocol-family` тоже действует. `--command-name` — только исполняемый файл; фиксированные аргументы задаются `--fixed-args`, массивом строк JSON как `--custom-args`. В `update` каждый флаг меняет своё поле: смена `--command-name` сохраняет аргументы, `--fixed-args '[]'` очищает. `runtime profile create` по умолчанию привязывается к этому компьютеру; `--daemon-id <id>` выбирает другой зарегистрированный локальный компьютер. Старый непривязанный профиль привяжите через `multica runtime profile update <profile-id> --daemon-id <id>`.
 
-Удаление среды с привязанными активными агентами по умолчанию отклоняется. `multica runtime delete <id> --cascade` отвязывает их, сохраняет конфигурацию и историю, отменяет активные запуски.
+Удаление среды с привязанными активными агентами по умолчанию отклоняется. `multica runtime delete <id> --cascade` отвязывает их, сохраняет конфигурацию и историю, отменяет активные запуски. Экземпляр существующего пользовательского профиля никогда не удаляется каскадно: когда он отключён и не имеет активных агентов или незавершённых запусков, владелец или администратор пространства выводит его из эксплуатации командой `multica runtime delete <id>`.
 
 Устройство и пользовательские профили описаны в разделе [Демон и среды выполнения](/daemon-runtimes).
 
@@ -516,7 +519,7 @@ multica config show --profile staging
 | Команда | Подкоманда | Назначение | Основные флаги |
 | --- | --- | --- | --- |
 | `issue` | `list` | Список задач | `--status`, `--include-closed` — также отменённые, скрытые по умолчанию; `--priority`, `--assignee`, `--project`, `--blocked` — только ожидающие незавершённых блокировок или ранних этапов; `--updated-since` / `--updated-until` — парные границы RFC3339; `--metadata` — повторяемый; `--property` — повторяемый, `"Name=Value"` или сравнение `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`, `__none__` для незаданного; `--limit`, `--offset`, `--sort`, включая `property:<name-or-id>`; `--full-id`, `--fields` — сохраняемые поля JSON через запятую; `--resolve-properties` — только JSON, имена свойств, вариантов и участников рядом с сохранёнными идентификаторами |
-| | `get <id>` | Одна задача, включая `pinned_comments` | `--resolve-properties` — только JSON, имена свойств, вариантов и участников рядом с идентификаторами |
+| | `get <id>` | Одна задача (`pinned_comments` только в JSON) | `--resolve-properties` — только JSON, имена свойств, вариантов и участников рядом с идентификаторами |
 | | `create` | Создание задачи | `--title` обязателен; `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` — повторяемый ключ или UUID ожидаемой до старта задачи; `--project`, `--start-date`, `--due-date`, `--attachment` и `--property` повторяемы; `--allow-duplicate` создаёт и при открытой задаче того же названия |
 | | `update <id>` | Обновление полей | Поля `create`, плюс `--remove-blocked-by` — повторяемое удаление ручной блокировки; `--description-base-revision` из `issue get`, защита от устаревшей перезаписи описания; `--position`, `--no-start`, `--duplicate-of` |
 | | `edit-description <id>` | Замена точного текста описания без переписывания всего | Обязательные `--old` / `--old-file` и `--new` / `--new-file`; `--replace-all` |

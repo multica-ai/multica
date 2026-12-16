@@ -53,7 +53,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 ### Подключите агента к DingTalk [#4-connect-the-agent-to-dingtalk]
 
 1. В Multica откройте **Агенты → _ваш агент_ → Мессенджеры**.
-2. Нажмите **Добавить канал сообщений** и выберите **DingTalk**.
+2. Нажмите **Добавить** и выберите **DingTalk**.
 3. Введите **AppKey** и **AppSecret** и отправьте форму.
 
 </Step>
@@ -128,7 +128,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 После получения сообщения Multica пытается добавить реакцию `RogerThat`
 на оригинал, показывая передачу агенту. Когда агент закончит
-и ответ поступит в DingTalk, она заменяется на `Done`.
+и ответ поступит в DingTalk, `RogerThat` заменяется на `Done`.
 При отмене запуска `RogerThat` снимается.
 
 Реакции зависят от API DingTalk и могут обновляться с задержкой.

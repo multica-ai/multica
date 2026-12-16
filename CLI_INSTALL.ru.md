@@ -167,8 +167,8 @@ multica auth status
 multica daemon status
 ```
 
-- **Если статус — `running`**, переходите к **шагу 5**.
-- **Если статус — `stopped`**, запустите демон:
+- **Если статус — "running"**, переходите к **шагу 5**.
+- **Если статус — "stopped"**, запустите демон:
 
 ```bash
 multica daemon start

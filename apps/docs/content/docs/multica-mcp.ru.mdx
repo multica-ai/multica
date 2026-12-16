@@ -110,10 +110,12 @@ multica mcp --workspace <workspace-slug>
 
 ## Инструменты и ресурсы MCP [#curated-tools-and-mcp-resources]
 
-### Инструменты: 13 действий [#tools-13-curated-actions]
+### Инструменты: 14 действий [#tools-14-curated-actions]
 
 Чтение (`mcp:read`): `list_workspaces`, `search`, `get_project_context`,
-`list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+`list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
+
+`list_members` ищет видимых участников пространства по имени или почте (`query`) и возвращает `current_user_id`. При создании, обновлении или фильтрации задачи используйте `user_id` участника как `assignee_id` с `assignee_type: member`. ID записи членства не является ID исполнителя.
 
 Запись (`mcp:write`): `create_issue`, `update_issue`, `add_comment`,
 `create_doc`, `edit_doc`.
@@ -125,7 +127,7 @@ multica mcp --workspace <workspace-slug>
 
 ### Ресурсы MCP только для чтения [#read-only-mcp-resources]
 
-Клиенты с @-упоминаниями или просмотром ресурсов могут напрямую читать объекты
+Клиенты с `@`-упоминаниями или просмотром ресурсов могут напрямую читать объекты
 Multica как Markdown через `resources/templates/list`, `resources/list`
 (20 первых активных объектов) и `resources/read`:
 
