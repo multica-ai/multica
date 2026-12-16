@@ -15,6 +15,7 @@ import (
 type HTTPMetrics struct {
 	requests                    *prometheus.CounterVec
 	requestsByClient            *prometheus.CounterVec
+	daemonRequestsByVersion     *prometheus.CounterVec
 	duration                    *prometheus.HistogramVec
 	daemonWorkspaceResponseSize *prometheus.HistogramVec
 	inFlight                    prometheus.Gauge
@@ -55,6 +56,33 @@ var clientRouteAllowList = map[string]struct{}{
 	"/api/agents":              {},
 	"/api/runtimes":            {},
 	"/api/agent-task-snapshot": {},
+}
+
+// daemonVersionRoutes are the routes a daemon calls on a timer or per running
+// task. multica_http_daemon_requests_total splits them by the calling daemon's
+// major.minor version (MUL-11328), which says whether a rate comes from old
+// releases or from current ones that fell back from the WebSocket. Callers
+// that send no X-Client-Version, such as the server's own Qoder bridge and
+// daemons older than the identity headers, count as "unknown".
+var daemonVersionRoutes = map[string]struct{}{
+	"/api/daemon/heartbeat":                        {},
+	"/api/daemon/runtimes/{runtimeId}/tasks/claim": {},
+	"/api/daemon/tasks/claim":                      {},
+	"/api/daemon/claim":                            {},
+	"/api/daemon/tasks/{taskId}/status":            {},
+	"/api/daemon/tasks/{taskId}/supplements/claim": {},
+	"/api/daemon/tasks/{taskId}/messages":          {},
+}
+
+// DaemonVersionRoutes returns the routes split by daemon version on
+// multica_http_daemon_requests_total, so the router can verify each one still
+// exists.
+func DaemonVersionRoutes() []string {
+	routes := make([]string, 0, len(daemonVersionRoutes))
+	for route := range daemonVersionRoutes {
+		routes = append(routes, route)
+	}
+	return routes
 }
 
 // ClientRouteAllowList returns the routes split by client on
@@ -101,6 +129,12 @@ func NewHTTPMetrics() *HTTPMetrics {
 			Name:      "requests_by_client_total",
 			Help:      "HTTP requests by calling client (X-Client-Platform) for a fixed set of high-volume routes; all other routes are counted as route=\"other\". task_bound is whether the request carried X-Task-ID, i.e. came from an agent task rather than a standalone script or app.",
 		}, []string{"platform", "method", "route", "task_bound"}),
+		daemonRequestsByVersion: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica",
+			Subsystem: "http",
+			Name:      "daemon_requests_total",
+			Help:      "HTTP requests on the daemon's polling and reporting routes by the calling daemon's major.minor version (X-Client-Version). Callers without the header count as \"unknown\", unparseable or out-of-range versions as \"other\".",
+		}, []string{"route", "daemon_version"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "multica",
 			Subsystem: "http",
@@ -125,7 +159,7 @@ func NewHTTPMetrics() *HTTPMetrics {
 }
 
 func (m *HTTPMetrics) Collectors() []prometheus.Collector {
-	return []prometheus.Collector{m.requests, m.requestsByClient, m.duration, m.daemonWorkspaceResponseSize, m.inFlight}
+	return []prometheus.Collector{m.requests, m.requestsByClient, m.daemonRequestsByVersion, m.duration, m.daemonWorkspaceResponseSize, m.inFlight}
 }
 
 func (m *HTTPMetrics) Middleware(next http.Handler) http.Handler {
@@ -172,6 +206,9 @@ func (m *HTTPMetrics) Middleware(next http.Handler) http.Handler {
 			clientRouteLabel(route),
 			taskBound,
 		).Inc()
+		if _, ok := daemonVersionRoutes[route]; ok {
+			m.daemonRequestsByVersion.WithLabelValues(route, daemonVersionLabel(r.Header.Get(middleware.HeaderClientVersion))).Inc()
+		}
 		m.duration.With(labels).Observe(time.Since(start).Seconds())
 		if route == daemonWorkspaceRoutePattern {
 			m.daemonWorkspaceResponseSize.WithLabelValues(statusLabel).Observe(float64(ww.BytesWritten()))
