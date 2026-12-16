@@ -160,7 +160,7 @@ L'onglet **MCP** d'un agent répartit les serveurs MCP qu'il peut utiliser en tr
 | **Depuis la bibliothèque de l'espace de travail** | Serveurs partagés de l'espace de travail assignés à cet agent ; voir la section suivante. |
 | **Hérité du runtime** | La configuration utilisateur de l'outil de codage IA sur la machine du runtime, en lecture seule. Elle n'est lisible que lorsqu'un runtime local est en ligne. |
 
-En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur assigné depuis l'espace de travail, et les deux l'emportent sur un serveur du runtime du même nom. L'entrée écartée porte la mention **Remplacé** ou **Remplacé par Multica**.
+En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur assigné depuis l'espace de travail, et les deux l'emportent sur un serveur du runtime du même nom. L'entrée écartée porte la mention **Remplacé** ou **Remplacé par Multica**. Antigravity fait exception : son propre serveur l'emporte sur un serveur Multica du même nom, si bien que le serveur du runtime porte la mention **Conflit de nom** et que l'exécution échoue avant de démarrer ; voir [Configuration MCP locale](/daemon-runtimes#local-mcp).
 
 ### Serveurs MCP partagés de l'espace de travail
 

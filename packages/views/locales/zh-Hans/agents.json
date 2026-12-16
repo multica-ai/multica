@@ -545,6 +545,8 @@
       "agent_disabled_badge": "已对该智能体关闭",
       "runtime_disabled_badge": "已在运行时中关闭",
       "runtime_overridden_badge": "已由 Multica 覆盖",
+      "runtime_conflict_badge": "名称冲突",
+      "runtime_always_loaded_hint": "Antigravity 每次运行都会加载这些服务器，无法在此关闭。如果 Multica 中有同名服务器，运行会失败。",
       "workspace_title": "工作区 MCP 服务器",
       "workspace_action_failed": "无法更新该智能体的 MCP 服务器",
       "workspace_removed_toast": "已从该智能体移除 MCP 服务器",
