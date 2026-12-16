@@ -1574,7 +1574,29 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-type DaemonHeartbeatRequest = protocol.DaemonHeartbeatRequestPayload
+// DaemonHeartbeatRequest is the body of POST /api/daemon/heartbeat: the
+// single-runtime form (runtime_id) every daemon understands, or the batch
+// form (runtime_ids) newer daemons send while their WebSocket heartbeat is
+// not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
+// only counted, and daemons that predate it omit it.
+type DaemonHeartbeatRequest struct {
+	protocol.DaemonHeartbeatRequestPayload
+	RuntimeIDs []string `json:"runtime_ids"`
+	Reason     string   `json:"reason"`
+}
+
+// maxDaemonHeartbeatBodyBytes bounds the heartbeat body. A full batch of
+// protocol.DaemonHeartbeatMaxBatchRuntimes ids is about 8KB.
+const maxDaemonHeartbeatBodyBytes = 64 << 10
+
+// daemonHTTPHeartbeatInterval is the next_heartbeat_ms an HTTP heartbeat
+// batch answers with (MUL-11328). It equals the daemon's own 15s default on
+// purpose: the liveness timings are derived from a ~15s beat —
+// runtimeLivenessTTL (90s, ~6 missed beats), service.RuntimeHeartbeatStaleSeconds
+// (a 45s buffer over flush + one beat + batch tick), and modelListPendingTimeout
+// (30s, a pending request claimed within one beat). Raise it only together
+// with those.
+const daemonHTTPHeartbeatInterval = 15 * time.Second
 
 // heartbeatHasPendingTimeout bounds the cheap HasPending probe on the
 // heartbeat hot path. Probes are read-only (ZCARD in Redis) so a timeout is
@@ -1642,11 +1664,24 @@ const runtimeHeartbeatDBFlushInterval = 60 * time.Second
 
 func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	r.Body = http.MaxBytesReader(w, r.Body, maxDaemonHeartbeatBodyBytes)
+	var req DaemonHeartbeatRequest
+	decodeErr := json.NewDecoder(r.Body).Decode(&req)
+	decodeMs := time.Since(start).Milliseconds()
+	if decodeErr == nil && len(req.RuntimeIDs) > 0 {
+		h.daemonHeartbeatBatch(w, r, req, start)
+		return
+	}
+	h.daemonHeartbeatSingle(w, r, req, decodeErr, start, decodeMs)
+}
+
+// daemonHeartbeatSingle serves the single-runtime form of the HTTP heartbeat.
+func (h *Handler) daemonHeartbeatSingle(w http.ResponseWriter, r *http.Request, req DaemonHeartbeatRequest, decodeErr error, start time.Time, decodeMs int64) {
 	authPath := middleware.DaemonAuthPathFromContext(r.Context())
 	var (
 		outcome                                                                                            = "unauth"
 		runtimeID                                                                                          string
-		decodeMs, runtimeLookupMs, workspaceCheckMs                                                        int64
+		runtimeLookupMs, workspaceCheckMs                                                                  int64
 		authMs, updateMs, probeModelMs, popModelMs, probeSkillsMs, popSkillsMs, probeImportMs, popImportMs int64
 		probeModelTimedOut, probeSkillsTimedOut, probeImportTimedOut                                       bool
 	)
@@ -1654,10 +1689,6 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 		logHeartbeatEndpointSlow(runtimeID, outcome, authPath, start, decodeMs, runtimeLookupMs, workspaceCheckMs, authMs, updateMs, probeModelMs, popModelMs, probeSkillsMs, popSkillsMs, probeImportMs, popImportMs, probeModelTimedOut, probeSkillsTimedOut, probeImportTimedOut)
 	}()
 
-	decodeStart := time.Now()
-	var req DaemonHeartbeatRequest
-	decodeErr := json.NewDecoder(r.Body).Decode(&req)
-	decodeMs = time.Since(decodeStart).Milliseconds()
 	if decodeErr != nil {
 		outcome = "bad_body"
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1670,6 +1701,7 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runtimeID = req.RuntimeID
+	h.Metrics.RecordDaemonHTTPHeartbeat(req.Reason, 1)
 
 	// Inlined and instrumented version of requireDaemonRuntimeAccess so we
 	// can attribute the runtime-lookup and workspace-check sub-stages
@@ -1723,7 +1755,7 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	updateMs = time.Since(updateStart).Milliseconds()
 
-	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req, redisRound)
+	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req.DaemonHeartbeatRequestPayload, redisRound)
 	probeModelMs = m.ProbeModelMs
 	popModelMs = m.PopModelMs
 	probeSkillsMs = m.ProbeSkillsMs
@@ -1760,6 +1792,141 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 		resp["pending_local_skill_imports"] = ack.PendingLocalSkillImports
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// daemonHeartbeatBatch serves the batch form of the HTTP heartbeat
+// (MUL-11328). It does what the single form does for every runtime, but with
+// one agent_runtime read and one Redis round trip for the whole batch, and it
+// answers each runtime separately: a missing or refused runtime never fails
+// the others.
+//
+// Each runtime is authorized on its own, by the same two rules as the single
+// form (MUL-8154): workspace access, then the runtime binding (a daemon token
+// must match the runtime's daemon_id and owner, a user credential must own the
+// runtime). As in the single form, a binding refusal is indistinguishable from
+// a missing row, so a member cannot probe for another member's runtime ids.
+func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, req DaemonHeartbeatRequest, start time.Time) {
+	ctx := r.Context()
+	if len(req.RuntimeIDs) > protocol.DaemonHeartbeatMaxBatchRuntimes {
+		writeError(w, http.StatusBadRequest, "too many runtime_ids")
+		return
+	}
+	// Runtime ids are server-issued, so a malformed one is a broken client;
+	// the request is rejected the way the single form rejects one.
+	parsed, ok := parseUUIDSliceOrBadRequest(w, req.RuntimeIDs, "runtime_ids")
+	if !ok {
+		return
+	}
+	// One entry per distinct runtime, answered under the spelling the daemon
+	// sent; everything server-side uses the canonical id.
+	type batchEntry struct {
+		sentID      string
+		canonicalID string
+	}
+	entries := make([]batchEntry, 0, len(parsed))
+	ids := make([]pgtype.UUID, 0, len(parsed))
+	seen := make(map[string]struct{}, len(parsed))
+	for i, id := range parsed {
+		canonicalID := uuidToString(id)
+		if _, dup := seen[canonicalID]; dup {
+			continue
+		}
+		seen[canonicalID] = struct{}{}
+		entries = append(entries, batchEntry{sentID: req.RuntimeIDs[i], canonicalID: canonicalID})
+		ids = append(ids, id)
+	}
+	h.Metrics.RecordDaemonHTTPHeartbeat(req.Reason, len(entries))
+
+	lookupStart := time.Now()
+	runtimes, err := h.getAgentRuntimes(ctx, obsmetrics.RuntimeLookupSourceHeartbeatHTTP, ids)
+	lookupMs := time.Since(lookupStart).Milliseconds()
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		// A failed read is not "every runtime is gone": answer 500 so the
+		// daemon retries next round instead of re-registering them all.
+		slog.Warn("heartbeat batch: get agent runtimes failed", "runtimes", len(ids), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load runtimes")
+		return
+	}
+
+	results := make([]protocol.DaemonHeartbeatAckPayload, len(entries))
+	authorized := make([]int, 0, len(entries))
+	authorizedIDs := make([]string, 0, len(entries))
+	// Workspace access is per workspace, and a daemon's runtimes share a few;
+	// checking each once keeps a large batch from repeating membership reads.
+	workspaceAllowed := make(map[string]bool)
+	for i, entry := range entries {
+		rt, found := runtimes[entry.canonicalID]
+		if !found {
+			results[i] = *runtimeGoneHeartbeatAck(entry.sentID)
+			continue
+		}
+		workspaceID := uuidToString(rt.WorkspaceID)
+		allowed, checked := workspaceAllowed[workspaceID]
+		if !checked {
+			allowed = h.verifyDaemonWorkspaceAccess(r, workspaceID)
+			workspaceAllowed[workspaceID] = allowed
+		}
+		if !allowed {
+			results[i] = protocol.DaemonHeartbeatAckPayload{RuntimeID: entry.sentID, Status: protocol.HeartbeatStatusDenied}
+			continue
+		}
+		if !daemonRuntimeBindingAllowed(r, rt.DaemonID, rt.OwnerID) {
+			results[i] = *runtimeGoneHeartbeatAck(entry.sentID)
+			continue
+		}
+		authorized = append(authorized, i)
+		authorizedIDs = append(authorizedIDs, entry.canonicalID)
+	}
+
+	redisStart := time.Now()
+	rounds := h.runHeartbeatRedisRounds(ctx, authorizedIDs)
+	redisMs := time.Since(redisStart).Milliseconds()
+	payload := protocol.DaemonHeartbeatRequestPayload{
+		SupportsBatchImport:  req.SupportsBatchImport,
+		SupportsQueuedUpdate: req.SupportsQueuedUpdate,
+	}
+	for j, i := range authorized {
+		entry := entries[i]
+		results[i] = protocol.DaemonHeartbeatAckPayload{RuntimeID: entry.sentID, Status: protocol.HeartbeatStatusError}
+		var round *heartbeatRedisRound
+		if rounds != nil {
+			round = rounds[j]
+		}
+		if err := h.recordHeartbeat(ctx, runtimes[entry.canonicalID], round); err != nil {
+			slog.Warn("heartbeat batch: record liveness failed", "runtime_id", entry.canonicalID, "error", err)
+			continue
+		}
+		payload.RuntimeID = entry.canonicalID
+		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
+		if err != nil || ack == nil {
+			continue
+		}
+		ack.RuntimeID = entry.sentID
+		// Capabilities describe the WebSocket connection; the single HTTP
+		// form never sent them either.
+		ack.ServerCapabilities = nil
+		results[i] = *ack
+	}
+
+	writeJSON(w, http.StatusOK, protocol.DaemonHeartbeatBatchResponse{
+		Status:          "ok",
+		Runtimes:        results,
+		NextHeartbeatMs: daemonHTTPHeartbeatInterval.Milliseconds(),
+	})
+	if totalMs := time.Since(start).Milliseconds(); totalMs >= 500 {
+		slog.Info("heartbeat_endpoint slow",
+			"outcome", "batch",
+			"auth_path", middleware.DaemonAuthPathFromContext(ctx),
+			"runtimes", len(entries),
+			"authorized", len(authorized),
+			"total_ms", totalMs,
+			"runtime_lookup_ms", lookupMs,
+			"redis_ms", redisMs,
+		)
+	}
 }
 
 // HandleDaemonWSHeartbeat is the daemonws.HeartbeatHandler entry point. The
