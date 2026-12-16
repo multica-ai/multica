@@ -399,12 +399,14 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 	return toolTextResult(text)
 }
 
-// maxToolErrorBytes bounds error text, which can echo caller input.
-const maxToolErrorBytes = 2_000
+const errorTruncatedSuffix = " ... [error message truncated]"
 
+// toolError keeps the error text whole when it fits the result budget, as
+// before, and otherwise cuts it on a UTF-8 boundary. Error text can echo caller
+// input, so it has no length limit of its own.
 func toolError(msg string) map[string]any {
-	if len(msg) > maxToolErrorBytes {
-		msg = truncateUTF8(msg, maxToolErrorBytes) + " ... [error message truncated]"
+	if len(msg) > maxToolResultBytes {
+		msg = truncateUTF8(msg, maxToolResultBytes-len(errorTruncatedSuffix)) + errorTruncatedSuffix
 	}
 	result := toolTextResult(msg)
 	result["isError"] = true

@@ -368,7 +368,7 @@ func TestLongToolErrorKeepsItsMessage(t *testing.T) {
 	if !isErr || !strings.Contains(text, "locked to workspace") || strings.Contains(text, "result_too_large") {
 		t.Fatalf("expected the original error, got %.200q", text)
 	}
-	if len(text) > 2_100 || !utf8.ValidString(text) {
+	if len(text) > maxToolResultBytes || !strings.HasSuffix(text, "[error message truncated]") || !utf8.ValidString(text) {
 		t.Fatalf("error text is %d bytes or not valid UTF-8", len(text))
 	}
 }
