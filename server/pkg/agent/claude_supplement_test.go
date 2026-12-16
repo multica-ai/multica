@@ -574,6 +574,7 @@ func runFakeClaudePostResultControlRequest() {
 		os.Exit(22)
 	}
 	fmt.Println(`{"type":"system","subtype":"init","session_id":"sess-post-ctrl"}`)
+	fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"completed answer"}]}}`)
 	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-post-ctrl","result":"completed answer"}`)
 	_, _ = io.Copy(io.Discard, reader) // until the daemon closes stdin
 	hook := claudeSupplementHook("Stop", "")
@@ -602,6 +603,7 @@ func runFakeClaudeBrokenPipeAfterResult() {
 	if err := json.NewEncoder(os.Stdout).Encode(hook); err != nil {
 		os.Exit(23)
 	}
+	fmt.Println(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`)
 	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-broken-pipe","result":"done"}`)
 	fmt.Println(`{"type":"log","log":{"level":"info","message":"break pipe"}}`)
 	if gate := os.Getenv("CLAUDE_REPLY_GATE"); gate != "" {
@@ -893,6 +895,10 @@ func TestClaudeProcessWithClosedStdinIsNotAlive(t *testing.T) {
 	}
 }
 
+type claudeTestInput struct{ io.Writer }
+
+func (claudeTestInput) Close() error { return nil }
+
 // claudeBackgroundGuardHook builds a PreToolUse hook_callback with the given
 // tool input, the shape Claude Code 2.1.329 sends under bypassPermissions.
 func claudeBackgroundGuardHook(tool string, toolInput map[string]any) claudeSDKMessage {
@@ -919,7 +925,7 @@ func TestClaudeTurnDeniesBackgroundToolViaPreToolUseHook(t *testing.T) {
 	var written bytes.Buffer
 	turn := &claudeTurn{
 		backend:       &claudeBackend{cfg: Config{Logger: slog.Default()}},
-		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: &written}},
+		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: claudeTestInput{&written}}},
 		controlErrors: make(chan error, 1),
 		cancel:        func() {},
 	}
@@ -955,7 +961,7 @@ func TestClaudeTurnAllowsForegroundToolViaPreToolUseHook(t *testing.T) {
 	var written bytes.Buffer
 	turn := &claudeTurn{
 		backend:       &claudeBackend{cfg: Config{Logger: slog.Default()}},
-		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: &written}},
+		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: claudeTestInput{&written}}},
 		controlErrors: make(chan error, 1),
 		cancel:        func() {},
 	}
@@ -988,7 +994,7 @@ func TestClaudeTurnAnswersHookCallbackWithoutSupplementSession(t *testing.T) {
 	var written bytes.Buffer
 	turn := &claudeTurn{
 		backend:       &claudeBackend{cfg: Config{Logger: slog.Default()}},
-		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: &written}},
+		proc:          &claudeProcess{inputWriter: &claudeInputWriter{w: claudeTestInput{&written}}},
 		controlErrors: make(chan error, 1),
 		cancel:        func() {},
 	}
@@ -1045,7 +1051,7 @@ func TestClaudeProcessBlocksOrphanUserPromptSubmitHook(t *testing.T) {
 
 	var written orphanReplyBuffer
 	proc := &claudeProcess{
-		inputWriter: &claudeInputWriter{w: &written},
+		inputWriter: &claudeInputWriter{w: claudeTestInput{&written}},
 		logger:      slog.Default(),
 	}
 	proc.setActiveTurn(nil)
@@ -1077,7 +1083,7 @@ func TestClaudeProcessAnswersOrphanOtherHooksWithEmptyReply(t *testing.T) {
 
 	var written orphanReplyBuffer
 	proc := &claudeProcess{
-		inputWriter: &claudeInputWriter{w: &written},
+		inputWriter: &claudeInputWriter{w: claudeTestInput{&written}},
 		logger:      slog.Default(),
 	}
 
@@ -1107,7 +1113,7 @@ func TestClaudeProcessIgnoresNonHookEventsWithoutActiveTurn(t *testing.T) {
 
 	var written bytes.Buffer
 	proc := &claudeProcess{
-		inputWriter: &claudeInputWriter{w: &written},
+		inputWriter: &claudeInputWriter{w: claudeTestInput{&written}},
 		logger:      slog.Default(),
 	}
 
