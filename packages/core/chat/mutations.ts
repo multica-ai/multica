@@ -190,7 +190,10 @@ export function useCreateChatSession() {
         project_id: data.project_id,
         titleLength: data.title?.length ?? 0,
       });
-      return api.createChatSession(data);
+      // Bound to the workspace this composer belongs to, not the ambient
+      // one: a send that started here must land here even if the user
+      // switches workspaces before the request goes out.
+      return api.createChatSession(data, { workspaceId: wsId });
     },
     onSuccess: (session) => {
       logger.info("createChatSession.success", { sessionId: session.id, agentId: session.agent_id });

@@ -4816,11 +4816,11 @@ export class ApiClient {
       title?: string;
       project_id?: string | null;
     },
-    workspaceSlug?: string,
+    workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
     return this.fetch("/api/chat/sessions", {
       method: "POST",
-      headers: workspaceHeader(workspaceSlug),
+      headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
   }
@@ -4939,7 +4939,7 @@ export class ApiClient {
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    options?: { queue?: boolean },
+    options?: { queue?: boolean; workspace?: WorkspaceScope },
   ): Promise<SendChatMessageResponse> {
     const body: {
       content: string;
@@ -4951,6 +4951,7 @@ export class ApiClient {
     }
     const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/messages`, {
       method: "POST",
+      headers: workspaceHeader(options?.workspace),
       body: JSON.stringify(body),
     });
     const response = parseWithFallback<SendChatMessageResponse | null>(

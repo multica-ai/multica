@@ -578,20 +578,22 @@ export function useChatController(opts?: { isActive?: boolean }) {
         return false;
       }
 
-      // The next request would use the newly active workspace's headers.
-      if (getCurrentWsId() !== wsId) return false;
-
       // Await-then-render: the composer keeps the user's text and attachments
       // in place (editor locked, button spinning via `submitting`) until the
       // server accepts the send. Nothing is written into the caches, and the
       // draft is never cleared, before the roundtrip settles — a slow send never
       // reads as "posted but the box is still full", and a rejected one keeps
       // the draft for retry (ChatInput never cleared it).
+      //
+      // The request is bound to this controller's workspace, like the session
+      // create in ensureSession: switching workspaces mid-send must not
+      // redirect it to the newly active one.
       let result;
       try {
-        result = options?.queue
-          ? await api.sendChatMessage(sessionId, finalContent, attachmentIds, options)
-          : await api.sendChatMessage(sessionId, finalContent, attachmentIds);
+        result = await api.sendChatMessage(sessionId, finalContent, attachmentIds, {
+          queue: options?.queue,
+          workspace: { workspaceId: wsId },
+        });
       } catch (err) {
         apiLogger.error("sendChatMessage.error", { sessionId, err });
         // Invoke permission can be revoked mid-session; the send is refused with
@@ -653,22 +655,28 @@ export function useChatController(opts?: { isActive?: boolean }) {
       }
       // Both workspaces can have a null session for a new chat. Only the
       // source workspace can publish the session or consume its draft.
-      if (getCurrentWsId() === wsId) {
+      const stillInSourceWorkspace = getCurrentWsId() === wsId;
+      if (stillInSourceWorkspace) {
         const live = useChatStore.getState();
         const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
         if (stillOnSourceSession) {
           setActiveSession(sessionId);
         }
         commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
+      }
 
-        if (stopRequestedBeforeTaskRef.current) {
-          stopRequestedBeforeTaskRef.current = false;
-          await cancelChatTask(result.task_id, sessionId, {
-            restoreDraftToInput: true,
-            source: "deferred-send",
-          });
-          return false;
-        }
+      // A Stop pressed before the task id existed still applies after a
+      // workspace switch: the controller can outlive the switch (Desktop's
+      // floating chat), so a stale flag would cancel the next send instead.
+      // The source draft was never consumed in that case, so nothing needs
+      // restoring into the composer that is now showing another workspace.
+      if (stopRequestedBeforeTaskRef.current) {
+        stopRequestedBeforeTaskRef.current = false;
+        await cancelChatTask(result.task_id, sessionId, {
+          restoreDraftToInput: stillInSourceWorkspace,
+          source: "deferred-send",
+        });
+        return false;
       }
       if (attachmentIds && attachmentIds.length > 0 && result.attachment_ids) {
         const boundIds = new Set(result.attachment_ids);
