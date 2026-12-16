@@ -30,6 +30,7 @@ import {
   isRuntimeUsableForUser,
   runtimeProfileListOptions,
   runtimeUsageOptions,
+  useUpdateRuntime,
 } from "@multica/core/runtimes";
 import { useWorkspacePaths } from "@multica/core/paths";
 import {
@@ -44,6 +45,12 @@ import {
   CollectionRowMenu,
   type CollectionColumn,
 } from "../../layout/collection-list";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { ProviderLogo } from "./provider-logo";
@@ -157,8 +164,55 @@ function RuntimeNameCell({
           <PendingRuntimeBadge runtime={runtime} />
         </>
       }
-      trailing={<RuntimeListVisibility runtime={runtime} canEdit={canEditVisibility} />}
+      trailing={
+        <>
+          <RuntimeListVisibility runtime={runtime} canEdit={canEditVisibility} />
+          <RuntimeEnabledSwitch runtime={runtime} />
+        </>
+      }
     />
+  );
+}
+
+// Opts a runtime in or out of model discovery. The server default is true and
+// older backends omit the field, so a missing value renders as enabled. The
+// switch is shown only to users who may edit the runtime.
+function RuntimeEnabledSwitch({ runtime }: { runtime: AgentRuntime }) {
+  const { t } = useT("runtimes");
+  const wsId = useWorkspaceId();
+  const user = useAuthStore((s) => s.user);
+  const update = useUpdateRuntime(wsId);
+  const enabled = runtime.enabled !== false;
+  const canEdit =
+    (typeof runtime.owner_id === "string" && runtime.owner_id === user?.id) ||
+    runtime.visibility === "public";
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex shrink-0 items-center"
+          >
+            <Switch
+              aria-label={t(($) => $.list.enabled_toggle_aria)}
+              checked={enabled}
+              disabled={!canEdit || update.isPending}
+              aria-busy={update.isPending || undefined}
+              onCheckedChange={(next) =>
+                void update
+                  .mutateAsync({ runtimeId: runtime.id, patch: { enabled: next } })
+                  .catch(() => undefined)
+              }
+            />
+          </span>
+        }
+      />
+      <TooltipContent>
+        {t(($) => $.list.enabled_toggle_hint)}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

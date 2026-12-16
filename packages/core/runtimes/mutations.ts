@@ -74,8 +74,8 @@ export function useRevokeRuntimeWorkspaceAccess(wsId: string) {
 }
 
 // useUpdateRuntime patches editable fields on a runtime (visibility, custom
-// name). Invalidates the runtime list so the picker disabled-state and
-// display names recompute.
+// name, enabled). Invalidates the runtime list so the picker disabled-state
+// and display names recompute.
 export function useUpdateRuntime(wsId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -92,6 +92,8 @@ export function useUpdateRuntime(wsId: string) {
         apply_to_machine?: boolean;
         // null removes the runtime-wide concurrency cap; omit to leave unchanged.
         max_concurrent_tasks?: number | null;
+        // Opts the runtime in or out of model discovery.
+        enabled?: boolean;
       };
     }) => api.updateRuntime(runtimeId, patch),
     onSettled: () => {

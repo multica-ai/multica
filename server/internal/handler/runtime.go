@@ -30,6 +30,7 @@ type AgentRuntimeResponse struct {
 	WorkspaceID string  `json:"workspace_id"`
 	DaemonID    *string `json:"daemon_id"`
 	Name        string  `json:"name"`
+	Enabled     bool    `json:"enabled"`
 	// CustomName is the user-set display override (MUL-4217); null when the
 	// runtime still uses its daemon-proposed Name. Clients show
 	// CustomName ?? Name and seed the rename field from this raw value.
@@ -72,6 +73,7 @@ func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 		WorkspaceID:        uuidToString(rt.WorkspaceID),
 		DaemonID:           textToPtr(rt.DaemonID),
 		Name:               rt.Name,
+		Enabled:            rt.Enabled,
 		CustomName:         textToPtr(rt.CustomName),
 		RuntimeMode:        rt.RuntimeMode,
 		Provider:           rt.Provider,
@@ -478,6 +480,9 @@ func (h *Handler) resolveViewingTZ(r *http.Request) string {
 // Only fields users may legitimately edit are listed; other runtime metadata
 // (provider, daemon_id, status…) flows in from the daemon and is read-only here.
 type UpdateAgentRuntimeRequest struct {
+	// Enabled opts a runtime in or out of model discovery. User intent, not
+	// daemon state: re-registration never overwrites it. Owner / admin only.
+	Enabled *bool `json:"enabled,omitempty"`
 	// Visibility selects "private" (owner plus SharedWith grants) or
 	// "public" (any workspace member can). Runtime owner
 	// only, gated by canSetRuntimeVisibility — narrower than the rest of this
@@ -575,6 +580,20 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	changed := false
+
+	if req.Enabled != nil && *req.Enabled != rt.Enabled {
+		updated, err := h.Queries.UpdateAgentRuntimeEnabled(r.Context(), db.UpdateAgentRuntimeEnabledParams{
+			ID:      runtimeUUID,
+			Enabled: *req.Enabled,
+		})
+		if err != nil {
+			slog.Error("UpdateAgentRuntimeEnabled failed", "error", err, "runtime_id", runtimeID)
+			writeError(w, http.StatusInternalServerError, "failed to update runtime")
+			return
+		}
+		rt = updated
+		changed = true
+	}
 
 	if req.Visibility != nil || req.SharedWith != nil {
 		// Read the paid feature before the runtime row is locked; the addition

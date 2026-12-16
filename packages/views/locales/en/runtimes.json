@@ -330,6 +330,8 @@
     "badge_custom": "Custom",
     "badge_registering": "Registering",
     "badge_disabled": "Disabled",
+    "enabled_toggle_aria": "Enable this runtime for model discovery",
+    "enabled_toggle_hint": "Disabled runtimes are excluded from batch model discovery. Enabled by default.",
     "pending_health": "Registering with daemon",
     "pending_health_warning": "Waiting for daemon sync",
     "pending_health_error": "Registration error",

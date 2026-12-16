@@ -78,6 +78,12 @@ export interface RuntimeDevice {
   provider: string;
   launch_header: string;
   status: "online" | "offline";
+  /**
+   * Whether this runtime participates in model discovery. User intent, not
+   * daemon liveness: defaults to true, and older backends omit the field, so
+   * consumers must treat a missing value as enabled.
+   */
+  enabled?: boolean;
   device_info: string;
   metadata: Record<string, unknown>;
   owner_id: string | null;

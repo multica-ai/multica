@@ -50,6 +50,13 @@ var runtimeUpdateCmd = &cobra.Command{
 	RunE:  runRuntimeUpdate,
 }
 
+var runtimeModelsCmd = &cobra.Command{
+	Use:   "models <runtime-id>",
+	Short: "List the models available on a runtime",
+	Args:  exactArgs(1),
+	RunE:  runRuntimeModels,
+}
+
 var runtimeRenameCmd = &cobra.Command{
 	Use:   "rename <runtime-id> <name>",
 	Short: "Set a custom display name for a runtime",
@@ -85,6 +92,7 @@ func init() {
 	runtimeCmd.AddCommand(runtimeListCmd)
 	runtimeCmd.AddCommand(runtimeUsageCmd)
 	runtimeCmd.AddCommand(runtimeActivityCmd)
+	runtimeCmd.AddCommand(runtimeModelsCmd)
 	runtimeCmd.AddCommand(runtimeUpdateCmd)
 	runtimeCmd.AddCommand(runtimeRenameCmd)
 	runtimeCmd.AddCommand(runtimeConcurrencyCmd)
@@ -99,6 +107,10 @@ func init() {
 
 	// runtime activity
 	runtimeActivityCmd.Flags().String("output", "table", "Output format: table or json")
+
+	// runtime models
+	runtimeModelsCmd.Flags().String("output", "table", "Output format: table or json")
+	runtimeModelsCmd.Flags().Int("timeout", 30, "Seconds to wait for the runtime to report its models")
 
 	// runtime update
 	runtimeUpdateCmd.Flags().String("target-version", "", "Target version to update to (required)")
@@ -224,6 +236,65 @@ func runRuntimeActivity(cmd *cobra.Command, args []string) error {
 		})
 	}
 	cli.PrintTable(os.Stdout, headers, rows)
+	return nil
+}
+
+func runRuntimeModels(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	runtimeID := args[0]
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := client.PostJSON(ctx, "/api/runtimes/"+runtimeID+"/models", map[string]any{}, &req); err != nil {
+		return fmt.Errorf("list models: %w", err)
+	}
+
+	timeout, _ := cmd.Flags().GetInt("timeout")
+	if timeout < 1 {
+		return fmt.Errorf("--timeout must be at least 1 second")
+	}
+	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
+
+	var result struct {
+		Status string `json:"status"`
+		Models []struct {
+			ID       string `json:"id"`
+			Label    string `json:"label"`
+			Provider string `json:"provider"`
+		} `json:"models"`
+	}
+	for {
+		if err := client.GetJSON(ctx, "/api/runtimes/"+runtimeID+"/models/"+req.ID, &result); err != nil {
+			return fmt.Errorf("get model list: %w", err)
+		}
+		if result.Status == "completed" || result.Status == "failed" || result.Status == "timeout" {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out waiting for runtime %s to report models (last status: %s)", runtimeID, result.Status)
+		}
+		time.Sleep(time.Second)
+	}
+
+	output, _ := cmd.Flags().GetString("output")
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, result)
+	}
+	if result.Status != "completed" {
+		return fmt.Errorf("model discovery %s", result.Status)
+	}
+	rows := make([][]string, 0, len(result.Models))
+	for _, m := range result.Models {
+		rows = append(rows, []string{m.ID, m.Label, m.Provider})
+	}
+	cli.PrintTable(os.Stdout, []string{"ID", "LABEL", "PROVIDER"}, rows)
 	return nil
 }
 

@@ -321,6 +321,8 @@
     "badge_custom": "사용자 지정",
     "badge_registering": "등록 중",
     "badge_disabled": "비활성화됨",
+    "enabled_toggle_aria": "모델 검색에 이 런타임 사용",
+    "enabled_toggle_hint": "비활성화된 런타임은 일괄 모델 검색에서 제외됩니다. 기본값은 활성화입니다.",
     "pending_health": "Daemon에 등록 중",
     "pending_health_warning": "Daemon 동기화 대기 중",
     "pending_health_error": "등록 오류",

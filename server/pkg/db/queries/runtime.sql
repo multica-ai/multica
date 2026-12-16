@@ -182,6 +182,27 @@ SET custom_name = @custom_name, updated_at = now()
 WHERE id = @id
 RETURNING *;
 
+-- name: UpdateAgentRuntimeEnabled :one
+-- Enables or disables a runtime for model discovery. Unlike status (driven by
+-- the daemon heartbeat), enabled is a user-intent flag and is never written
+-- by the registration upserts — so re-registration cannot flip it back. The
+-- batch model-catalog endpoint only considers enabled runtimes. Gated at the
+-- handler to owner / workspace admin.
+UPDATE agent_runtime
+SET enabled = @enabled, updated_at = now()
+WHERE id = @id
+RETURNING *;
+
+-- name: ListEnabledOnlineAgentRuntimes :many
+-- Runtimes eligible for batch model discovery: opted in by the user and
+-- currently heartbeating. Both filters are load-bearing — an enabled but
+-- offline machine has no live daemon to answer a model request.
+SELECT * FROM agent_runtime
+WHERE workspace_id = @workspace_id
+  AND enabled = true
+  AND status = 'online'
+ORDER BY provider ASC, created_at ASC;
+
 -- name: UpdateAgentRuntimeCustomNameByDaemon :many
 -- Machine-level rename (MUL-4217): applies one custom name to every runtime
 -- sharing a daemon_id in the workspace, since a single machine hosts one

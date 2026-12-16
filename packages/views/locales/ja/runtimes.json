@@ -321,6 +321,8 @@
     "badge_custom": "カスタム",
     "badge_registering": "登録中",
     "badge_disabled": "無効",
+    "enabled_toggle_aria": "このランタイムをモデルの検出に使用する",
+    "enabled_toggle_hint": "無効なランタイムは一括モデルの検出から除外されます。既定は有効です。",
     "pending_health": "Daemon に登録中",
     "pending_health_warning": "Daemon 同期待ち",
     "pending_health_error": "登録エラー",
