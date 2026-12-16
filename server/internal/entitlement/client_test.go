@@ -85,6 +85,21 @@ func TestGateFetchesMachinePolicyWithoutHumanIdentity(t *testing.T) {
 	}
 }
 
+func TestGateSendsServiceToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer cloud-secret" {
+			t.Errorf("Authorization = %q, want the configured service token", got)
+		}
+		writePolicy(t, w, samplePolicy(7, 3, 60, ActionEnforce))
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, func(c *Config) { c.ServiceToken = "cloud-secret" })
+	if decision := client.Gate(context.Background(), uuid.New(), GateAutopilotRuns); decision.Reason != ReasonRefreshed {
+		t.Fatalf("decision = %+v", decision)
+	}
+}
+
 func TestGateCachesByWorkspaceAndClonesResults(t *testing.T) {
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -134,6 +149,16 @@ func TestNotificationPolicyDoesNotControlQuotaValidity(t *testing.T) {
 	if err != nil || gate.Notifications == nil ||
 		gate.Notifications.OnRejection != NotificationFirstRejectionPerPeriod {
 		t.Fatalf("valid notification gate = %+v, err = %v", gate, err)
+	}
+
+	perLimit := base
+	perLimit.Notifications = &wireNotificationPolicy{
+		OnRejection: NotificationFirstRejectionPerLimit,
+	}
+	gate, err = normalizeGate(GateAutopilotRuns, perLimit)
+	if err != nil || gate.Notifications == nil ||
+		gate.Notifications.OnRejection != NotificationFirstRejectionPerLimit {
+		t.Fatalf("per-limit notification gate = %+v, err = %v", gate, err)
 	}
 
 	malformed := base

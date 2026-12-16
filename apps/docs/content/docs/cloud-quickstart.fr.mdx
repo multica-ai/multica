@@ -23,7 +23,7 @@ Connectez-vous sur le web ([multica.ai](https://multica.ai)) ou avec [Multica De
 
 ## Connectez un ordinateur [#2-connectez-un-ordinateur]
 
-Les agents exécutent le travail sur les ordinateurs que vous connectez. Ouvrez **Runtimes** sous **Équipe IA** dans la barre latérale :
+Les agents exécutent le travail sur les ordinateurs que vous connectez. Ouvrez **Runtimes** sous **Équipe** dans la barre latérale :
 
 - **Avec Desktop** : Desktop enregistre automatiquement cet ordinateur comme runtime et détecte les outils de codage IA installés. Pour un outil que vous venez d'installer, cliquez sur **Actualiser** pour relancer la détection.
 - **Avec le Web, ou pour ajouter un autre ordinateur** : cliquez sur **Ajouter** en haut à droite, choisissez **Autre machine ou serveur**, puis exécutez les deux commandes de la boîte de dialogue dans un terminal de l'ordinateur cible :
@@ -49,6 +49,8 @@ multica setup
 
 `multica setup` ouvre un navigateur pour finaliser la connexion, puis laisse le daemon tourner en arrière-plan. Une fois le daemon en ligne, la boîte de dialogue détecte généralement l'ordinateur en moins d'une minute.
 
+Si l'ordinateur n'a pas de navigateur, remplacez la deuxième commande par `multica setup --remote`. Ouvrez l'URL affichée sur un autre appareil, approuvez la connexion et collez le code à usage unique dans le terminal d'origine.
+
 **Vérification** : un ordinateur en ligne apparaît dans la liste des runtimes.
 
 ![Boîte de dialogue Ajouter un ordinateur : les deux commandes et l'avis d'attente de détection](/images/docs/quickstart-add-computer.webp)
@@ -62,7 +64,7 @@ Les commandes de connexion diffèrent légèrement sur les instances auto-héber
 
 ## Créez un agent [#3-créez-un-agent]
 
-Ouvrez **Agents** sous **Équipe IA** dans la barre latérale et cliquez sur **Nouvel agent**. Choisissez d'abord un outil de codage IA sur l'ordinateur que vous venez de connecter, saisissez un nom, puis cliquez sur **Créer l'agent**. Seuls le runtime et le nom sont obligatoires.
+Ouvrez **Agents** sous **Équipe** dans la barre latérale et cliquez sur **Nouvel agent**. Choisissez d'abord un outil de codage IA sur l'ordinateur que vous venez de connecter, saisissez un nom, puis cliquez sur **Créer l'agent**. Seuls le runtime et le nom sont obligatoires.
 
 Si vous ne voulez pas rédiger la configuration vous-même, cliquez sur **Laisser l'IA rédiger** sur la page de configuration : l'Agent Builder vous pose quelques questions et la complète. Le runtime sélectionné doit être en ligne. Tout le reste peut être affiné plus tard — voir [Créer et configurer un agent](/agents-create).
 

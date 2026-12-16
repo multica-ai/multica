@@ -692,31 +692,6 @@ func (q *Queries) LinkAttachmentsToIssue(ctx context.Context, arg LinkAttachment
 	return i, err
 }
 
-const listAttachmentURLsByCommentID = `-- name: ListAttachmentURLsByCommentID :many
-SELECT url FROM attachment
-WHERE comment_id = $1
-`
-
-func (q *Queries) ListAttachmentURLsByCommentID(ctx context.Context, commentID pgtype.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, listAttachmentURLsByCommentID, commentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var url string
-		if err := rows.Scan(&url); err != nil {
-			return nil, err
-		}
-		items = append(items, url)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listAttachmentURLsByIssueOrComments = `-- name: ListAttachmentURLsByIssueOrComments :many
 SELECT a.url FROM attachment a
 WHERE a.issue_id = $1
@@ -1475,4 +1450,20 @@ func (q *Queries) ReplaceCommentAttachments(ctx context.Context, arg ReplaceComm
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const sumWorkspaceAttachmentBytes = `-- name: SumWorkspaceAttachmentBytes :one
+SELECT COALESCE(SUM(size_bytes), 0)::bigint AS used_bytes
+FROM attachment
+WHERE workspace_id = $1
+`
+
+// Attachment bytes a workspace holds, for its storage limit (MUL-9489). Every
+// row counts, whatever owns it; thumbnails are not attachment rows. An
+// index-only scan on idx_attachment_workspace_size.
+func (q *Queries) SumWorkspaceAttachmentBytes(ctx context.Context, workspaceID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, sumWorkspaceAttachmentBytes, workspaceID)
+	var used_bytes int64
+	err := row.Scan(&used_bytes)
+	return used_bytes, err
 }

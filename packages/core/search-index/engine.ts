@@ -2,6 +2,7 @@
 // worker, and the issues/search barrels pull in React and the API client.
 import { BUILT_IN_STATUS_CATEGORY, normalizeIssueStatusCategory } from "../issues/config/status";
 import type {
+  IssueStatusCategory,
   SearchIndexComment,
   SearchIndexIssue,
   SearchIndexProject,
@@ -50,10 +51,11 @@ interface IssueEntry {
   id: string;
   number: number;
   status: string;
+  statusCategory: IssueStatusCategory | null;
   terminal: boolean;
   title: string;
   description: string;
-  updatedAt: number;
+  activityAt: number;
   bytes: number;
 }
 
@@ -122,25 +124,25 @@ export function timestampMicros(value: string): number {
   return seconds * 1000 + Number(fraction);
 }
 
-const STATUS_RANK: Record<string, number> = {
-  in_progress: 0,
-  in_review: 1,
-  todo: 2,
-  blocked: 3,
-  backlog: 4,
-  done: 5,
-  cancelled: 6,
-};
+const RECENCY_HALF_LIFE_SECONDS = 14 * 86_400;
 
-function isTerminal(issue: Pick<SearchIndexIssue, "status" | "status_category">): boolean {
-  // Unknown legacy keys stay searchable, matching the server, which only
-  // excludes keys it resolves to a terminal category.
-  const category =
+function resolveStatusCategory(
+  issue: Pick<SearchIndexIssue, "status" | "status_category">,
+): IssueStatusCategory | null {
+  // Unknown legacy keys return null so they stay searchable (not excluded as
+  // terminal), matching the server.
+  return (
     (issue.status_category ? normalizeIssueStatusCategory(issue.status_category) : null) ??
     (Object.hasOwn(BUILT_IN_STATUS_CATEGORY, issue.status)
       ? BUILT_IN_STATUS_CATEGORY[issue.status as keyof typeof BUILT_IN_STATUS_CATEGORY]
-      : null);
-  return category === "done" || category === "closed";
+      : null)
+  );
+}
+
+function statusBonusForCategory(category: IssueStatusCategory | null): number {
+  if (category === "started") return 4;
+  if (category === "unstarted") return 2;
+  return 0;
 }
 
 /** Server parseQueryNumber: "MUL-123", "V2-12", or a bare "123". */
@@ -181,14 +183,16 @@ export class SearchIndexEngine {
 
   upsertIssue(issue: SearchIndexIssue): void {
     const description = issue.description ?? "";
+    const statusCategory = resolveStatusCategory(issue);
     const entry: IssueEntry = {
       id: issue.id,
       number: issue.number,
       status: issue.status,
-      terminal: isTerminal(issue),
+      statusCategory,
+      terminal: statusCategory === "done" || statusCategory === "closed",
       title: issue.title.toLowerCase(),
       description: description.toLowerCase(),
-      updatedAt: timestampMicros(issue.search_updated_at || issue.updated_at),
+      activityAt: timestampMicros(issue.last_activity_at || issue.search_updated_at || issue.updated_at),
       bytes: utf8Length(issue.title) + utf8Length(description),
     };
     this.bytes += entry.bytes - (this.issues.get(issue.id)?.bytes ?? 0);
@@ -248,13 +252,14 @@ export class SearchIndexEngine {
     this.projects.delete(id);
   }
 
-  searchIssues(params: IssueSearchParams): IssueHit[] {
+  searchIssues(params: IssueSearchParams, nowMs = Date.now()): IssueHit[] {
     const phrase = params.q.toLowerCase();
     if (phrase === "") return [];
     const terms = splitSearchTerms(phrase);
     const multi = terms.length > 1;
     const number = parseQueryNumber(params.q);
     const escapedPhrase = escapeLike(phrase);
+    const nowMicros = nowMs * 1000;
 
     // One pass over the comments, keeping per-issue flags and the latest
     // comment that can supply a snippet.
@@ -353,23 +358,29 @@ export class SearchIndexEngine {
       }
       if (!eligible) continue;
 
-      let relevance = 9;
-      if (numberExact) relevance = 0;
-      else if (titleExact) relevance = 1;
-      else if (titleStartsWith) relevance = 2;
-      else if (titlePhrase) relevance = 3;
-      else if (titleAllTerms) relevance = 4;
-      else if (descriptionPhrase) relevance = 5;
-      else if (descriptionAllTerms) relevance = 6;
-      else if (commentPhrase) relevance = 7;
-      else if (multi && comments?.allTerms) relevance = 8;
+      const directRank = numberExact ? 0 : titleExact ? 1 : 2;
+      let matchScore = 14;
+      if (titleStartsWith) matchScore = 60;
+      else if (titlePhrase) matchScore = 55;
+      else if (titleAllTerms) matchScore = 48;
+      else if (descriptionPhrase) matchScore = 32;
+      else if (descriptionAllTerms) matchScore = 28;
+      else if (commentPhrase) matchScore = 22;
+      else if (multi && comments?.allTerms) matchScore = 18;
+
+      const ageSeconds = Math.max(0, (nowMicros - issue.activityAt) / 1_000_000);
+      const recencyScore = 30 / (1 + ageSeconds / RECENCY_HALF_LIFE_SECONDS);
+      const statusBonus = statusBonusForCategory(issue.statusCategory);
 
       const candidate: IssueCandidate = {
         id: issue.id,
-        cancelledRank: issue.status === "cancelled" && !(titleExact || numberExact) ? 1 : 0,
-        relevance,
-        statusRank: STATUS_RANK[issue.status] ?? 7,
-        updatedAt: issue.updatedAt,
+        cancelledRank:
+          (issue.status === "cancelled" || issue.statusCategory === "closed") && !(titleExact || numberExact)
+            ? 1
+            : 0,
+        directRank,
+        searchScore: matchScore + recencyScore + statusBonus,
+        activityAt: issue.activityAt,
         matchSource: titleMatched ? "title" : descriptionPhrase || descriptionAllTerms ? "description" : "comment",
         snippetCommentId: comments?.snippet?.id ?? null,
       };
@@ -441,17 +452,17 @@ export class SearchIndexEngine {
 
 interface IssueCandidate extends IssueHit {
   cancelledRank: number;
-  relevance: number;
-  statusRank: number;
-  updatedAt: number;
+  directRank: number;
+  searchScore: number;
+  activityAt: number;
 }
 
 function compareIssueCandidates(a: IssueCandidate, b: IssueCandidate): number {
   return (
     a.cancelledRank - b.cancelledRank ||
-    a.relevance - b.relevance ||
-    a.statusRank - b.statusRank ||
-    b.updatedAt - a.updatedAt ||
+    a.directRank - b.directRank ||
+    b.searchScore - a.searchScore ||
+    b.activityAt - a.activityAt ||
     (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
 }

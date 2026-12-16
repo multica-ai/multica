@@ -16,6 +16,8 @@ func TestSignVerifyState_RoundTrip(t *testing.T) {
 		UserID:       "11111111-1111-1111-1111-111111111111",
 		ToolkitSlug:  "notion",
 		AuthConfigID: "ac_notion",
+		ReturnTo:     "/acme/apps",
+		Desktop:      true,
 		Exp:          now.Add(5 * time.Minute).Unix(),
 	})
 	if err != nil {
@@ -33,6 +35,12 @@ func TestSignVerifyState_RoundTrip(t *testing.T) {
 	}
 	if got.AuthConfigID != "ac_notion" {
 		t.Errorf("auth config id = %q", got.AuthConfigID)
+	}
+	if got.ReturnTo != "/acme/apps" {
+		t.Errorf("return_to = %q", got.ReturnTo)
+	}
+	if !got.Desktop {
+		t.Errorf("desktop = false, want true")
 	}
 }
 

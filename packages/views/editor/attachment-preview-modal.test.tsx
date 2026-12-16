@@ -92,12 +92,18 @@ vi.mock("./use-download-attachment", () => ({
 // Module-level flags toggled per-test: simulate desktop (openInNewTab
 // adapter present) vs web (omitted), and the no-slug case where the
 // modal sits outside a workspace route.
-const { openInNewTabMock, getShareableUrlMock, navState, slugState } =
-  vi.hoisted(() => ({
+const {
+  openInNewTabMock,
+  getShareableUrlMock,
+  navState,
+  slugState,
+  standaloneState,
+} = vi.hoisted(() => ({
     openInNewTabMock: vi.fn(),
     getShareableUrlMock: vi.fn((p: string) => `https://app.example${p}`),
     navState: { hasOpenInNewTab: true },
     slugState: { value: "acme" as string | null },
+    standaloneState: { value: false },
   }));
 
 vi.mock("../navigation", () => ({
@@ -111,6 +117,10 @@ vi.mock("../navigation", () => ({
     ...(navState.hasOpenInNewTab ? { openInNewTab: openInNewTabMock } : {}),
     getShareableUrl: getShareableUrlMock,
   }),
+}));
+
+vi.mock("../platform/standalone", () => ({
+  useIsIosStandalonePwa: () => standaloneState.value,
 }));
 
 vi.mock("@multica/core/paths", async (importOriginal) => {
@@ -248,6 +258,7 @@ beforeEach(() => {
   getAttachmentTextContentMock.mockReset();
   navState.hasOpenInNewTab = true;
   slugState.value = "acme";
+  standaloneState.value = false;
   isDesktopShellMock.mockReturnValue(false);
   copyImageMock.mockResolvedValue(true);
   copyTextMock.mockResolvedValue(true);
@@ -821,6 +832,16 @@ describe("AttachmentPreviewModal — controls", () => {
     }
   });
 
+  it("keeps the viewer toolbar clear of the host's window controls", () => {
+    // Windows desktop draws its native caption buttons over the top-right
+    // corner of the window; the host publishes their width as
+    // --window-controls-inset-end (unset, so 0, everywhere else).
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+    const header = screen.getByRole("dialog").querySelector("header");
+    expect(header?.className).toContain("var(--window-controls-inset-end,0px)");
+  });
+
   it("clicking the backdrop closes the modal", () => {
     const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
@@ -1307,6 +1328,27 @@ describe("AttachmentPreviewModal — open-in-new-tab", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "Open in new tab" })).toBeNull();
+  });
+
+  it("does not render the new-tab button in an iOS home-screen app — a second window is a dead end there", async () => {
+    standaloneState.value = true;
+    getAttachmentTextContentMock.mockResolvedValueOnce({
+      text: "<p>hi</p>",
+      originalContentType: "text/html",
+    });
+    const att = makeAttachment({
+      filename: "report.html",
+      content_type: "text/html",
+    });
+    render(
+      <AttachmentPreviewModal
+        source={{ kind: "full", attachment: att }}
+        open
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Open in new tab" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Download" }).length).toBeGreaterThan(0);
   });
 
   it("does not render the new-tab button when there is no workspace slug", async () => {

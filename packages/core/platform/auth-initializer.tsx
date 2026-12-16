@@ -3,7 +3,12 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getApi } from "../api";
-import { ApiError } from "../api/client";
+import {
+  ACCESS_NOT_ALLOWED_CODE,
+  ApiError,
+  isAccessNotAllowedError,
+  type SessionEndReason,
+} from "../api/client";
 import { useAuthStore } from "../auth";
 import {
   captureSignupSource,
@@ -57,6 +62,7 @@ export function AuthInitializer({
     if (configLoadedRef.current) return Promise.resolve(true);
     if (configRequestRef.current) return configRequestRef.current;
 
+    configStore.getState().setConfigStatus("loading");
     configStore.getState().setDaemonConfigStatus("loading");
     const request = getApi()
       .getConfig()
@@ -72,6 +78,8 @@ export function AuthInitializer({
         configStore.getState().setAuthConfig({
           allowSignup: cfg.allow_signup,
           googleClientId: cfg.google_client_id,
+          // Explicit self-host opt-in; absent/false keeps CLI callbacks loopback-only.
+          allowPrivateCliCallback: cfg.allow_private_cli_callback === true,
           // Old servers omit this field — treat that as "creation allowed"
           // (the managed-cloud default) rather than blocking the UI.
           workspaceCreationDisabled: cfg.workspace_creation_disabled === true,
@@ -132,9 +140,11 @@ export function AuthInitializer({
           });
         }
         configLoadedRef.current = true;
+        configStore.getState().setConfigStatus("ready");
         return true;
       })
       .catch(() => {
+        configStore.getState().setConfigStatus("error");
         configStore.getState().setDaemonConfigStatus("error");
         return false;
       })
@@ -238,6 +248,7 @@ export function AuthInitializer({
         isLoading: false,
         status: "authenticated",
         expired: false,
+        accessNotAllowed: false,
       });
       identifyAnalytics(user.id, { email: user.email, name: user.name });
       if (authRecoveryPendingRef.current) {
@@ -248,14 +259,14 @@ export function AuthInitializer({
       }
     };
 
-    const rejectSession = () => {
+    const rejectSession = (reason?: SessionEndReason) => {
       settled = true;
       window.removeEventListener("online", retryNow);
       if (retryTimer !== undefined) clearTimeout(retryTimer);
       // One teardown for every dead session, whether it died at boot or
       // under a running shell. The api client's 401 hook has normally run
       // this already by the time we get here; the action is idempotent.
-      useAuthStore.getState().sessionExpired();
+      useAuthStore.getState().sessionExpired(reason);
     };
 
     const scheduleRetry = (attempt: () => Promise<void>) => {
@@ -276,6 +287,12 @@ export function AuthInitializer({
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
           rejectSession();
+          return;
+        }
+        // A valid credential the instance's access allowlist refuses will be
+        // refused on every retry; end the session instead of recovering.
+        if (isAccessNotAllowedError(err)) {
+          rejectSession(ACCESS_NOT_ALLOWED_CODE);
           return;
         }
         // Workspace consumers observe this query directly. React Query owns
@@ -307,6 +324,12 @@ export function AuthInitializer({
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
           rejectSession();
+          return;
+        }
+        // A valid credential the instance's access allowlist refuses will be
+        // refused on every retry; end the session instead of recovering.
+        if (isAccessNotAllowedError(err)) {
+          rejectSession(ACCESS_NOT_ALLOWED_CODE);
           return;
         }
 

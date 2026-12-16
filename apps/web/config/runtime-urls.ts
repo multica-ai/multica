@@ -128,8 +128,8 @@ export function runtimeRewriteDestination(
   if (pathname === "/api" || pathname.startsWith("/api/")) {
     return appendPath(remoteApiUrl, pathname);
   }
-  if (pathname === "/ws") {
-    return appendPath(remoteApiUrl, "/ws");
+  if (pathname === "/ws" || pathname === "/collab") {
+    return appendPath(remoteApiUrl, pathname);
   }
   // `multica setup self-host` probes `{server-url}/health` and treats any
   // non-200 as "Server not reachable". The backend serves it, but a
@@ -139,11 +139,37 @@ export function runtimeRewriteDestination(
   if (pathname === "/health") {
     return appendPath(remoteApiUrl, "/health");
   }
+  if (pathname === "/mcp" || isWorkspaceMcpPath(pathname)) {
+    return appendPath(remoteApiUrl, pathname);
+  }
+  if (isBackendOAuthPath(pathname)) {
+    return appendPath(remoteApiUrl, pathname);
+  }
   if (isBackendAuthPath(pathname)) {
     return appendPath(remoteApiUrl, pathname);
   }
 
   return undefined;
+}
+
+function isWorkspaceMcpPath(pathname: string): boolean {
+  return /^\/w\/[^/]+\/mcp$/.test(pathname);
+}
+
+function isBackendOAuthPath(pathname: string): boolean {
+  if (
+    pathname === "/.well-known/oauth-protected-resource" ||
+    pathname.startsWith("/.well-known/oauth-protected-resource/") ||
+    pathname === "/.well-known/oauth-authorization-server" ||
+    pathname === "/.well-known/openid-configuration"
+  ) {
+    return true;
+  }
+  return (
+    pathname === "/oauth/register" ||
+    pathname === "/oauth/token" ||
+    pathname === "/oauth/revoke"
+  );
 }
 
 function isBackendAuthPath(pathname: string): boolean {

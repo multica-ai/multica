@@ -1,9 +1,13 @@
 package agent
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -12,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // antigravityBackend implements Backend by spawning Google's Antigravity CLI
@@ -36,6 +42,10 @@ import (
 // emitted on stdout; we capture it by routing `--log-file` to a temp file and
 // scanning its glog-formatted lines for the `conversation=<uuid>` token that
 // printmode.go logs at message-send time.
+//
+// Print mode reads no input after the prompt, so steering a running turn goes
+// through a PreInvocation workspace hook instead (see
+// antigravitySupplementSession).
 type antigravityBackend struct {
 	cfg Config
 }
@@ -86,6 +96,7 @@ func antigravityToolInput(parameters map[string]any) map[string]any {
 		{"CommandLine", "command", false},
 		{"AbsolutePath", "file_path", false},
 		{"TargetFile", "file_path", false},
+		{"Path", "file_path", false},
 		{"CodeContent", "content", true},
 		{"TargetContent", "old_string", true},
 		{"ReplacementContent", "new_string", true},
@@ -191,9 +202,52 @@ type antigravityStepSummary struct {
 }
 
 type antigravityTurn struct {
-	start   *int
-	steps   map[int]antigravityStepSummary
-	invalid bool
+	start *int
+	// injected holds the user_input steps that appeared while steering
+	// guidance was in flight; checkTranscript is set until the transcript
+	// shows which guidance they carried, and rescanTranscript until the next
+	// check has read it from the start.
+	injected         map[int]bool
+	checkTranscript  bool
+	rescanTranscript bool
+	steps            map[int]antigravityStepSummary
+	invalid          bool
+}
+
+// observeUserInput classifies a user_input step. The first one opens the turn;
+// a later one is valid only while injected steering guidance awaits its step.
+func (t *antigravityTurn) observeUserInput(index int, supplements *antigravitySupplementSession) {
+	switch {
+	case t.start == nil:
+		t.start = &index
+	case *t.start == index || t.injected[index]:
+	case supplements.awaitingReceipt():
+		if t.injected == nil {
+			t.injected = make(map[int]bool)
+		}
+		t.injected[index] = true
+		t.checkTranscript, t.rescanTranscript = true, true
+	default:
+		t.invalid = true
+	}
+}
+
+// confirmInjected settles guidance whose marker the transcript shows in a
+// USER_INPUT record. A step another hook injected carries no marker and
+// settles nothing, so the guidance it displaced fails at the end of the turn
+// and falls back.
+func (t *antigravityTurn) confirmInjected(supplements *antigravitySupplementSession, transcript *antigravityTranscript, conversationID string) {
+	if !t.checkTranscript {
+		return
+	}
+	// agy can rewrite the transcript in place when it compacts, leaving the
+	// remembered offset inside an unrelated line. A new step is rare, so read
+	// the whole file once for it; later checks only read what was added.
+	if t.rescanTranscript {
+		transcript.offset, t.rescanTranscript = 0, false
+	}
+	transcript.scan(conversationID, supplements.inflightMarkers(), supplements.receipt)
+	t.checkTranscript = supplements.awaitingReceipt()
 }
 
 func (t *antigravityTurn) settledResponse() int {
@@ -210,6 +264,32 @@ func (t *antigravityTurn) settledResponse() int {
 		}
 	}
 	return latest
+}
+
+// toolFinished reports whether a tool step finished after this turn's opening
+// user_input. A resumed conversation may replay earlier steps, so a step at or
+// before the turn start does not count; with no known start, or a stream the
+// turn tracker already rejected, nothing counts.
+func (t *antigravityTurn) toolFinished() bool {
+	if t.start == nil || t.invalid {
+		return false
+	}
+	for index, step := range t.steps {
+		if index > *t.start && step.kind == "tool" && step.state == "DONE" {
+			return true
+		}
+	}
+	return false
+}
+
+// toolSeen reports whether any tool step appeared in this run, finished or not.
+func (t *antigravityTurn) toolSeen() bool {
+	for _, step := range t.steps {
+		if step.kind == "tool" {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *antigravityTurn) completed(response string) bool {
@@ -313,6 +393,42 @@ func antigravityResultStatus(status string) string {
 // the connection went away. The stream-interrupted sentence also requires a
 // successful process exit, since a DONE step can precede a genuinely interrupted
 // tool call in the same turn.
+// antigravityUpstreamNotFoundError is the provider's generic 404 sentence,
+// exactly as agy reports it in #12700. A 404 that names what is missing (a
+// model, a conversation) is a real rejection and must not match.
+const antigravityUpstreamNotFoundError = "NOT_FOUND (code 404): Requested entity was not found."
+
+// antigravityUpstreamRequestFailedRe matches agy's wrapper for a provider
+// round trip that never produced a response:
+// `API error (attempt N): request failed: Post "https://<host>.googleapis.com/...": <cause>`.
+// The cause itself must still match antigravityTransportErrorRe, so an EOF
+// from a local tool or MCP server never qualifies.
+var antigravityUpstreamRequestFailedRe = regexp.MustCompile(
+	`^API error \(attempt \d+\): request failed: (?:Post|Get) "https://[A-Za-z0-9.-]+\.googleapis\.com/[^"]*": (.+)$`,
+)
+
+// antigravityTransientMidTurnError reports whether a turn agy ended in a
+// provider error failed for a reason worth resuming automatically.
+//
+// A provider round trip that never got a response qualifies on its own: agy's
+// network-issue / stream-interrupted sentences, or its request-failed wrapper
+// around a transport cause. The generic upstream 404 qualifies only after a
+// tool finished in this turn: that proves the model, the account's access and
+// the conversation were all fine moments earlier, so the 404 is the brief
+// upstream NOT_FOUND agy declines to retry (#12700). A 404 before that is far
+// more likely a wrong model or missing entitlement, which a retry cannot fix,
+// so it stays a plain failure.
+func antigravityTransientMidTurnError(providerError string, toolFinishedThisTurn bool) bool {
+	trimmed := strings.TrimSpace(providerError)
+	if strings.EqualFold(trimmed, antigravityNetworkIssueError) || strings.EqualFold(trimmed, antigravityStreamInterruptedError) {
+		return true
+	}
+	if match := antigravityUpstreamRequestFailedRe.FindStringSubmatch(trimmed); match != nil {
+		return antigravityTransportErrorRe.MatchString(match[1])
+	}
+	return toolFinishedThisTurn && trimmed == antigravityUpstreamNotFoundError
+}
+
 func antigravityCompletedDespiteTrailingNetworkError(providerError, response string, agentResponseDone, exitedSuccessfully bool) bool {
 	if strings.EqualFold(strings.TrimSpace(providerError), antigravityStreamInterruptedError) && !exitedSuccessfully {
 		return false
@@ -385,7 +501,8 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		prompt = opts.SkillInvocation.antigravityPrompt(supportsAntigravitySlashSkills(runCtx, b.cfg, execPath, opts))
 	}
 
-	args := buildAntigravityArgs(prompt, logPath, timeout, opts, b.cfg.Logger)
+	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
+	args := buildAntigravityArgs(prompt, logPath, timeout, opts, allowSettings, b.cfg.Logger)
 
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, args...)
 	hideAgentWindow(cmd)
@@ -402,10 +519,23 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		_ = os.Remove(logPath)
 		return nil, fmt.Errorf("agy stdout pipe: %w", err)
 	}
+
+	var supplements *antigravitySupplementSession
+	var supplementErr error
+	if opts.EnableTaskSupplement {
+		supplements, supplementErr = startAntigravitySupplementSession(runCtx, opts.Cwd, opts.SupplementHookCommand, b.cfg.Logger)
+		if supplementErr != nil {
+			b.cfg.Logger.Warn("agy additional messages unavailable for this run", "error", supplementErr)
+			supplements = nil
+		} else {
+			cmd.Env = append(cmd.Env, supplements.env()...)
+		}
+	}
 	stderrBuf := newStderrTail(newLogWriter(b.cfg.Logger, "[agy:stderr] "), agentStderrTailBytes)
 	cmd.Stderr = stderrBuf
 
 	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
+		supplements.close()
 		cancel()
 		_ = os.Remove(logPath)
 		return nil, fmt.Errorf("start agy: %w", err)
@@ -426,6 +556,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		defer close(msgCh)
 		defer close(resCh)
 		defer os.Remove(logPath)
+		defer supplements.close()
 
 		startTime := time.Now()
 		var output strings.Builder
@@ -435,15 +566,29 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		var streamResultError string
 		var streamResponse string
 		var streamResultUsage *antigravityStreamUsage
+		var mayHaveModelWork bool
 		streamStepUsage := make(map[int]TokenUsage)
 		streamTools := make(map[int]antigravityToolState)
 		turn := antigravityTurn{steps: make(map[int]antigravityStepSummary)}
+		transcript := &antigravityTranscript{logPath: logPath}
 		finalStatus := "completed"
 		var finalError string
 
 		scanner := newAgentStreamScanner(stdout)
 
 		trySend(msgCh, Message{Type: MessageStatus, Status: "running"})
+		// Announce the conversation id the moment agy names it so the daemon
+		// pins the resume pointer mid-run. A run that is cancelled or killed
+		// never reaches the terminal Result, and without the pin its follow-up
+		// would start a brand-new conversation.
+		var announcedSessionID string
+		announceSession := func(id string) {
+			if id == "" || id == announcedSessionID {
+				return
+			}
+			announcedSessionID = id
+			trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: id})
+		}
 
 	streamLoop:
 		for scanner.Scan() {
@@ -454,18 +599,26 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 				case "init":
 					streamSessionID = event.ConversationID
 					streamModel = event.Init.Model
+					supplements.activate(streamSessionID)
+					announceSession(streamSessionID)
 				case "step_update":
 					if event.StepUpdate == nil {
 						turn.invalid = true
 						continue
 					}
 					step := event.StepUpdate
+					// The prompt and the provider's error can both be steps.
+					// Keep evidence across snapshots, even if an index is reused.
+					if (step.StepType != "user_input" && step.StepType != "error_message") ||
+						step.ToolInfo != nil || step.ToolName != "" ||
+						(step.Usage != nil && *step.Usage != (antigravityStreamUsage{})) {
+						mayHaveModelWork = true
+					}
 					if idx := step.StepIndex; idx == nil || *idx < 0 {
 						turn.invalid = true
 					} else {
 						if step.StepType == "user_input" {
-							turn.invalid = turn.invalid || turn.start != nil && *turn.start != *idx
-							turn.start = idx
+							turn.observeUserInput(*idx, supplements)
 						}
 						turn.steps[*idx] = antigravityStepSummary{
 							kind: step.StepType, state: strings.ToUpper(step.State),
@@ -474,7 +627,10 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					}
 					if event.StepUpdate.ConversationID != "" {
 						streamSessionID = event.StepUpdate.ConversationID
+						supplements.activate(streamSessionID)
+						announceSession(streamSessionID)
 					}
+					turn.confirmInjected(supplements, transcript, streamSessionID)
 					for _, message := range antigravityToolMessages(event.StepUpdate, streamTools) {
 						// Tool lifecycle events also drive the daemon's in-flight
 						// counter. Unlike best-effort text, neither half may be
@@ -497,8 +653,14 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					}
 				case "result":
 					if event.Result == nil {
+						mayHaveModelWork = true
 						continue
 					}
+					if streamResultStatus != "" || (event.Result.Usage != nil && *event.Result.Usage != (antigravityStreamUsage{})) {
+						mayHaveModelWork = true
+					}
+					turn.confirmInjected(supplements, transcript, streamSessionID)
+					supplements.end()
 					if event.Result.ConversationID != "" {
 						streamSessionID = event.Result.ConversationID
 					}
@@ -508,6 +670,8 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					if event.Result.Usage != nil && event.Result.Usage.hasTokens() {
 						streamResultUsage = event.Result.Usage
 					}
+				default:
+					mayHaveModelWork = true
 				}
 				continue
 			}
@@ -533,8 +697,13 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			b.cfg.Logger.Warn("agy stdout scanner error", "err", err)
 		}
 
+		turn.confirmInjected(supplements, transcript, streamSessionID)
+		supplements.end()
 		waitErr := cmd.Wait()
 		releaseProcessGroup(cmd)
+		// Remove the managed hooks before the result is reported, so a
+		// follow-up run never observes them.
+		supplements.close()
 		duration := time.Since(startTime)
 
 		sessionID := streamSessionID
@@ -560,6 +729,15 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 				// non-zero; the process status alone discards the actionable cause.
 				finalStatus = status
 				finalError = streamResultError
+				// Tag it so the platform's provider-network retry resumes the
+				// conversation instead of stopping the task (#12700). Once a tool
+				// has started, a retry without a conversation to resume would
+				// start over and could repeat the tool's writes, so require one.
+				if finalStatus == "failed" && antigravityTransientMidTurnError(streamResultError, turn.toolFinished()) &&
+					(sessionID != "" || !turn.toolSeen()) &&
+					!antigravityConversationMissing(streamResultError, opts.ResumeSessionID) {
+					finalError = taskfailure.AntigravityTransientFailurePrefix + ": " + streamResultError
+				}
 				if finalError == "" {
 					finalError = fmt.Sprintf("agy returned status %s", streamResultStatus)
 				}
@@ -631,18 +809,57 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			model := readAntigravitySelectedModel(logPath, streamModel, opts.Model)
 			usageByModel[model] = usage
 		}
+		var quotaRefusedModel string
+		if finalStatus == "failed" && antigravityResultStatus(streamResultStatus) == "failed" &&
+			!turn.invalid && !mayHaveModelWork && scanner.Err() == nil && finalOutput == "" && len(usageByModel) == 0 &&
+			strings.Contains(streamResultError, "RESOURCE_EXHAUSTED") &&
+			taskfailure.Classify(streamResultError) == taskfailure.ReasonAgentProviderQuotaLimit {
+			quotaRefusedModel = readAntigravitySelectedModel(logPath, streamModel, opts.Model)
+		}
+
+		// agy names the conversation it was asked to resume even when that
+		// conversation is already gone (`conversation "<id>" not found`).
+		// Keeping the id makes the daemon treat the resume as still possible:
+		// antigravity cannot otherwise tell a refusal from any other startup
+		// failure, and a non-empty SessionID suppresses the fresh-session
+		// fallback. Drop the refused id and say so explicitly. Only a failed
+		// run counts: a timeout or cancellation also carries agy's stderr, and
+		// flagging it would discard a session that was still usable.
+		resumeRejected := false
+		if finalStatus == "failed" && antigravityConversationMissing(finalError, opts.ResumeSessionID) {
+			resumeRejected = true
+			if strings.EqualFold(sessionID, opts.ResumeSessionID) {
+				sessionID = ""
+			}
+		}
 
 		resCh <- Result{
-			Status:     finalStatus,
-			Output:     finalOutput,
-			Error:      finalError,
-			DurationMs: duration.Milliseconds(),
-			SessionID:  sessionID,
-			Usage:      usageByModel,
+			Status:            finalStatus,
+			Output:            finalOutput,
+			Error:             finalError,
+			DurationMs:        duration.Milliseconds(),
+			SessionID:         sessionID,
+			Usage:             usageByModel,
+			QuotaRefusedModel: quotaRefusedModel,
+			ResumeRejected:    resumeRejected,
 		}
 	}()
 
-	return &Session{Messages: msgCh, Result: resCh}, nil
+	session := &Session{Messages: msgCh, Result: resCh}
+	switch {
+	case supplements != nil:
+		session.Supplement = supplements.supplement
+		session.SupplementReady = supplements.ready
+	case supplementErr != nil:
+		// The daemon already offered steering for this run and there is no way
+		// to withdraw it, so settle each message as failed right away instead of
+		// leaving it pending until the turn ends.
+		session.Supplement = func(context.Context, string) error {
+			return fmt.Errorf("agy hooks unavailable: %w", supplementErr)
+		}
+		session.SupplementReady = func() bool { return runCtx.Err() == nil }
+	}
+	return session, nil
 }
 
 // antigravityConversationIDRe matches the glog line printmode.go writes when
@@ -654,6 +871,29 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 var antigravityConversationIDRe = regexp.MustCompile(
 	`conversation=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`,
 )
+
+// antigravityConversationMissingRe matches agy's refusal to open a conversation
+// that is no longer on disk. The CLI prints it as the result error and again
+// on stderr (`error: conversation "<uuid>" not found`); withAgentStderr joins
+// the two, so a task row contains the phrase twice.
+var antigravityConversationMissingRe = regexp.MustCompile(
+	`(?i)conversation "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})" not found`,
+)
+
+// antigravityConversationMissing reports that this run asked to resume
+// resumeID and agy answered that this exact conversation does not exist.
+// A different id, or the same words on a cold start, is not a resume refusal.
+func antigravityConversationMissing(errText, resumeID string) bool {
+	if errText == "" || resumeID == "" {
+		return false
+	}
+	for _, match := range antigravityConversationMissingRe.FindAllStringSubmatch(errText, -1) {
+		if strings.EqualFold(match[1], resumeID) {
+			return true
+		}
+	}
+	return false
+}
 
 // antigravityPrintTimeoutRe matches the glog line agy's printmode.go writes when
 // the print-mode wall-clock budget (--print-timeout) elapses before the agent
@@ -815,6 +1055,99 @@ func readAntigravityTranscriptOutput(logPath, conversationID string) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// antigravityTranscriptLineLimit bounds the transcript line the receipt scan
+// decodes. Longer lines are skipped: the record of the largest guidance, even
+// with every byte JSON-escaped, stays well below it.
+const antigravityTranscriptLineLimit = 1 << 20
+
+// antigravityTranscript scans the conversation transcript agy writes during
+// the turn for the USER_INPUT records injected guidance became. Each scan
+// reads only what was added since the previous one, through one bounded
+// buffer, and decodes only lines that carry an in-flight marker. agy rewrites
+// the file when it compacts the conversation, so a replaced or shrunken file
+// is read again from the start, and so is the file at each new injected step
+// (see confirmInjected), which catches a rewrite in place.
+type antigravityTranscript struct {
+	logPath string
+	path    string
+	file    os.FileInfo
+	offset  int64
+	reader  *bufio.Reader
+}
+
+func (r *antigravityTranscript) scan(conversationID string, markers []string, found func(marker string)) {
+	if len(markers) == 0 {
+		return
+	}
+	if r.path == "" {
+		if conversationID == "" {
+			return
+		}
+		// agy logs its data dir at startup, before any step; without it there
+		// is no transcript to follow, so do not rescan the log on every event.
+		appDataDir := readAntigravityAppDataDir(r.logPath)
+		r.logPath = ""
+		if appDataDir == "" {
+			return
+		}
+		r.path = filepath.Join(appDataDir, "brain", conversationID, ".system_generated", "logs", "transcript.jsonl")
+	}
+	f, err := os.Open(r.path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return
+	}
+	if r.file == nil || !os.SameFile(r.file, info) || info.Size() < r.offset {
+		r.offset = 0
+	}
+	r.file = info
+	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
+		return
+	}
+	if r.reader == nil {
+		r.reader = bufio.NewReaderSize(f, antigravityTranscriptLineLimit)
+	} else {
+		r.reader.Reset(f)
+	}
+	pos, long := r.offset, false
+	for {
+		line, err := r.reader.ReadSlice('\n')
+		pos += int64(len(line))
+		if errors.Is(err, bufio.ErrBufferFull) {
+			long = true
+			continue
+		}
+		if err != nil {
+			// A partial last line is read again once agy completes it.
+			return
+		}
+		if !long {
+			for _, marker := range markers {
+				if antigravityTranscriptCarries(line, marker) {
+					found(marker)
+				}
+			}
+		}
+		long = false
+		r.offset = pos
+	}
+}
+
+func antigravityTranscriptCarries(line []byte, marker string) bool {
+	if !bytes.Contains(line, []byte(marker)) {
+		return false
+	}
+	var rec struct {
+		Type    string `json:"type"`
+		Content string `json:"content"`
+	}
+	return json.Unmarshal(line, &rec) == nil && rec.Type == "USER_INPUT" && strings.Contains(rec.Content, marker)
+}
+
 // readAntigravityAppDataDir extracts agy's CLI app data directory from the
 // per-run log. Best-effort: returns "" if the log is missing or the marker
 // format changes upstream.
@@ -850,7 +1183,19 @@ var antigravityBlockedArgs = map[string]blockedArgMode{
 	"--print-timeout":                blockedWithValue,
 	"--dangerously-skip-permissions": blockedStandalone, // always-on in daemon mode
 	"--log-file":                     blockedWithValue,  // daemon needs it for session capture
-	"--settings":                     blockedWithValue,  // Claude Code-only flag; agy rejects it
+	"--settings":                     blockedWithValue,  // daemon-wide settings may use another provider's schema
+}
+
+var antigravitySettingsFlagRe = regexp.MustCompile(`(?m)^\s*--settings(?:[ =\t]|$)`)
+
+func supportsAntigravitySessionSettings(ctx context.Context, cfg Config, executable string, opts ExecOptions) bool {
+	for _, arg := range opts.CustomArgs {
+		flag, _, _ := strings.Cut(unshellQuoteArg(arg), "=")
+		if flag == "--settings" {
+			return antigravitySettingsFlagRe.MatchString(antigravityHelp(ctx, cfg, executable, opts))
+		}
+	}
+	return false
 }
 
 // buildAntigravityArgs assembles the argv for a daemon-compatible one-shot agy
@@ -873,7 +1218,7 @@ var antigravityBlockedArgs = map[string]blockedArgMode{
 // and rejects an unrecognised value up front (see antigravityModelError) —
 // by the time we build argv the value is either empty or known-good. When
 // opts.Model is empty we omit the flag and agy resolves its own default.
-func buildAntigravityArgs(prompt, logPath string, timeout time.Duration, opts ExecOptions, logger *slog.Logger) []string {
+func buildAntigravityArgs(prompt, logPath string, timeout time.Duration, opts ExecOptions, allowSettings bool, logger *slog.Logger) []string {
 	args := []string{
 		"-p", prompt,
 		"--dangerously-skip-permissions",
@@ -898,7 +1243,12 @@ func buildAntigravityArgs(prompt, logPath string, timeout time.Duration, opts Ex
 		args = append(args, "--add-dir", filepath.Clean(opts.Cwd))
 	}
 	args = append(args, filterCustomArgs(opts.ExtraArgs, antigravityBlockedArgs, logger)...)
-	args = append(args, filterCustomArgs(opts.CustomArgs, antigravityBlockedArgs, logger)...)
+	customBlocked := antigravityBlockedArgs
+	if allowSettings {
+		customBlocked = maps.Clone(antigravityBlockedArgs)
+		delete(customBlocked, "--settings")
+	}
+	args = append(args, filterCustomArgs(opts.CustomArgs, customBlocked, logger)...)
 	return args
 }
 

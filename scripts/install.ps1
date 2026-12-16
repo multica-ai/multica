@@ -22,6 +22,10 @@ $InstallDir    = if ($env:MULTICA_INSTALL_DIR) { $env:MULTICA_INSTALL_DIR } else
 $script:SelfHostBackendPort  = $null
 $script:SelfHostFrontendPort = $null
 
+# Result of Install-Server's health check; the summary reports backend
+# readiness from it instead of assuming the stack answered.
+$script:SelfHostBackendReady = $false
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -156,6 +160,52 @@ function Assert-SelfHostPortsAvailable {
         if (Test-HostPortInUse -Port ([int]$port)) {
             Write-Fail "Port $port is already in use on this machine, so the Multica $($check.Service) cannot be published on it.`n  Stop whatever is listening there (see: netstat -ano | findstr :$port),`n  or pick another port: set $($check.Setting)`n  and re-run the installer."
         }
+    }
+}
+
+# Fail early, with a fix the user can act on, when this machine's Docker Compose
+# cannot run the self-host stack. Without this, a missing Compose v2 plugin or a
+# Compose release too old for the file's top-level `name:` only surfaces once
+# `pull` / `up` runs, as a bare "(root) Additional property name is not allowed"
+# (#1401). `config --quiet` validates the file and .env the same way `up` would,
+# without contacting the Docker daemon. Must be called from the installation
+# directory.
+function Assert-ComposeSupportsSelfHost {
+    $previousPreference = $ErrorActionPreference
+    # Native stderr must be captured, not turned into a terminating error.
+    $ErrorActionPreference = "Continue"
+    try {
+        $version = $null
+        try {
+            $version = docker compose version 2>$null
+        } catch {
+            $version = $null
+        }
+        if ($LASTEXITCODE -ne 0 -or -not $version) {
+            Write-Fail "Docker Compose v2 is required, but 'docker compose' is not available.`n  The legacy standalone 'docker-compose' (v1) is not supported.`n  Install or update Docker Desktop:`n    https://docs.docker.com/desktop/install/windows-install/`n  Then re-run the installer."
+        }
+        $version = (@($version) | Where-Object { $_ } | Select-Object -First 1)
+
+        $failed = $false
+        $output = @()
+        try {
+            $output = @(docker compose -f docker-compose.selfhost.yml config --quiet 2>&1 | ForEach-Object { "$_" })
+            $failed = ($LASTEXITCODE -ne 0)
+        } catch {
+            $output = @("$_")
+            $failed = $true
+        }
+        if (-not $failed) {
+            return
+        }
+
+        $message = ($output | Where-Object { $_ }) -join "`n  "
+        if ($message -match "Additional property") {
+            Write-Fail "Your Docker Compose is too old for Multica's docker-compose.selfhost.yml.`n  Found: $version`n  Compose said: $message`n  Update Docker Desktop to the latest release:`n    https://docs.docker.com/desktop/install/windows-install/`n  Then re-run the installer."
+        }
+        Write-Fail "Docker Compose could not load $InstallDir\docker-compose.selfhost.yml:`n  $message`n  Fix the problem above (for example a malformed line in $InstallDir\.env) and re-run the installer."
+    } finally {
+        $ErrorActionPreference = $previousPreference
     }
 }
 
@@ -514,6 +564,7 @@ function Install-Server {
         Write-Ok "Using existing .env"
     }
 
+    Assert-ComposeSupportsSelfHost
     Assert-SelfHostPortsAvailable
 
     Write-Info "Pulling official Multica images..."
@@ -533,21 +584,21 @@ function Install-Server {
     }
 
     Write-Info "Waiting for backend to be ready..."
-    $ready = $false
+    $script:SelfHostBackendReady = $false
     for ($i = 1; $i -le 45; $i++) {
         try {
             $null = Invoke-WebRequest -Uri "http://localhost:$($script:SelfHostBackendPort)/health" -UseBasicParsing -TimeoutSec 2
-            $ready = $true
+            $script:SelfHostBackendReady = $true
             break
         } catch {
             Start-Sleep -Seconds 2
         }
     }
 
-    if ($ready) {
+    if ($script:SelfHostBackendReady) {
         Write-Ok "Multica server is running"
     } else {
-        Write-Warn "Server is still starting. Check logs with:"
+        Write-Warn "Backend readiness was not confirmed. Check logs with:"
         Write-Host "  cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs"
     }
 
@@ -594,9 +645,17 @@ function Start-LocalInstall {
     Install-Cli
 
     Write-Host ""
-    Write-Host "  ============================================" -ForegroundColor Green
-    Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
-    Write-Host "  ============================================" -ForegroundColor Green
+    if ($script:SelfHostBackendReady) {
+        Write-Host "  ============================================" -ForegroundColor Green
+        Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
+        Write-Host "  ============================================" -ForegroundColor Green
+    } else {
+        Write-Host "  ============================================" -ForegroundColor Yellow
+        Write-Host "  [!] Multica CLI is ready, but the backend did not pass its health check." -ForegroundColor Yellow
+        Write-Host "      Check the logs before connecting:" -ForegroundColor Yellow
+        Write-Host "      cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs" -ForegroundColor Yellow
+        Write-Host "  ============================================" -ForegroundColor Yellow
+    }
     Write-Host ""
     Write-Host "  Frontend:  http://localhost:$($script:SelfHostFrontendPort)"
     Write-Host "  Backend:   http://localhost:$($script:SelfHostBackendPort)"

@@ -8,7 +8,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Card, CardContent } from "@multica/ui/components/ui/card";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { useAuthStore } from "@multica/core/auth";
-import { isMemberLimitReachedError } from "@multica/core/billing";
+import { isGuestLimitReachedError, isMemberLimitReachedError } from "@multica/core/billing";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import type { ShareLinkInfo, Workspace } from "@multica/core/types";
 import { useT } from "@multica/views/i18n";
@@ -100,6 +100,10 @@ function JoinInner() {
         setJoining(false);
         if (isMemberLimitReachedError(e)) {
           setWorkspaceFull(true);
+          return;
+        }
+        if (isGuestLimitReachedError(e)) {
+          setJoinError(t(($) => $.join.guest_limit_reached));
           return;
         }
         if (code === "seat_capacity_full") {

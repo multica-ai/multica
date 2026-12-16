@@ -9,13 +9,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -29,6 +32,29 @@ var testPool *pgxpool.Pool
 var testUserID string
 var testWorkspaceID string
 var testRuntimeID string
+
+var (
+	testSentCodesMu sync.Mutex
+	testSentCodes   = map[string]string{}
+)
+
+func recordTestVerificationCode(to, code string) error {
+	testSentCodesMu.Lock()
+	testSentCodes[strings.ToLower(strings.TrimSpace(to))] = code
+	testSentCodesMu.Unlock()
+	return nil
+}
+
+func lastSentVerificationCode(t *testing.T, email string) string {
+	t.Helper()
+	testSentCodesMu.Lock()
+	code := testSentCodes[strings.ToLower(strings.TrimSpace(email))]
+	testSentCodesMu.Unlock()
+	if code == "" {
+		t.Fatalf("no verification code captured for %s", email)
+	}
+	return code
+}
 
 // dbfx builds the rows these tests act on and removes them again when the test
 // that asked for them ends. New tests build fixtures through it rather than
@@ -73,6 +99,7 @@ func TestMain(m *testing.M) {
 	go hub.Run()
 	bus := events.New()
 	emailSvc := service.NewEmailService()
+	emailSvc.SetVerificationCodeSender(recordTestVerificationCode)
 	testHandler = New(queries, pool, hub, bus, emailSvc, nil, nil, analytics.NoopClient{}, Config{AllowSignup: true})
 	// httptest.NewRequest defaults RemoteAddr to 192.0.2.1, so every webhook
 	// test in the suite shares one IP bucket. With the production default
@@ -1916,6 +1943,37 @@ func TestBatchIssueGCCheckRejectsInvalidRequests(t *testing.T) {
 	}
 }
 
+func TestBatchWorkspaceGCCheckRejectsInvalidRequests(t *testing.T) {
+	h := &Handler{}
+	workspaceID := "00000000-0000-0000-0000-000000000001"
+	validID := "00000000-0000-0000-0000-000000000002"
+	tooMany := make([]string, maxWorkspaceGCBatchSize+1)
+	for i := range tooMany {
+		tooMany[i] = validID
+	}
+
+	tests := []struct {
+		name        string
+		workspaceID string
+		body        any
+	}{
+		{name: "malformed workspace", workspaceID: "not-a-uuid", body: map[string]any{}},
+		{name: "malformed chat session", workspaceID: workspaceID, body: map[string]any{"chat_session_ids": []string{validID, "not-a-uuid"}}},
+		{name: "malformed autopilot run", workspaceID: workspaceID, body: map[string]any{"autopilot_run_ids": []string{"not-a-uuid"}}},
+		{name: "malformed task", workspaceID: workspaceID, body: map[string]any{"task_ids": []string{"not-a-uuid"}}},
+		{name: "too many tasks", workspaceID: workspaceID, body: map[string]any{"task_ids": tooMany}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := newDaemonTokenRequest("POST", "/api/daemon/workspaces/"+tt.workspaceID+"/gc-check", tt.body,
+				tt.workspaceID, "test-daemon")
+			req = withURLParam(req, "workspaceId", tt.workspaceID)
+			testutil.Call(t, h.BatchWorkspaceGCCheck, req).Want(http.StatusBadRequest)
+		})
+	}
+}
+
 func TestSetAgentSkillsRejectsMalformedSkillID(t *testing.T) {
 	agentID := createHandlerTestAgent(t, "Handler Malformed Skill Assignment", nil)
 
@@ -2316,6 +2374,7 @@ func TestVerifyCode(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 		user, err := testHandler.Queries.GetUserByEmail(ctx, email)
 		if err == nil {
 			workspaces, listErr := testHandler.Queries.ListWorkspaces(ctx, user.ID)
@@ -2339,16 +2398,25 @@ func TestVerifyCode(t *testing.T) {
 		t.Fatalf("SendCode: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// Read code from DB
-	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, email)
+	// Verify DB never persisted the plaintext code
+	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, db.GetLatestVerificationCodeParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	})
 	if err != nil {
 		t.Fatalf("GetLatestVerificationCode: %v", err)
+	}
+	sentCode := lastSentVerificationCode(t, email)
+	if dbCode.Code != "" {
+		t.Fatalf("expected empty plaintext code column in DB, got %q", dbCode.Code)
+	}
+	if dbCode.CodeHash == "" || dbCode.CodeHash == sentCode {
+		t.Fatalf("expected HMAC digest in code_hash, got %q", dbCode.CodeHash)
 	}
 
 	// Verify with correct code
 	w = httptest.NewRecorder()
 	buf.Reset()
-	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": dbCode.Code})
+	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": sentCode})
 	req = httptest.NewRequest("POST", "/auth/verify-code", &buf)
 	req.Header.Set("Content-Type", "application/json")
 	testHandler.VerifyCode(w, req)
@@ -2370,9 +2438,9 @@ func createVerificationCodeForTest(t *testing.T, email, code string) {
 	t.Helper()
 
 	_, err := testPool.Exec(context.Background(), `
-		INSERT INTO verification_code (email, code, expires_at)
-		VALUES ($1, $2, now() + interval '10 minutes')
-	`, email, code)
+		INSERT INTO verification_code (email, code, code_hash, expires_at)
+		VALUES ($1, '', $2, now() + interval '10 minutes')
+	`, email, auth.HashVerificationCode(email, code))
 	if err != nil {
 		t.Fatalf("create verification code: %v", err)
 	}
@@ -2382,11 +2450,14 @@ func TestVerifyCodeRejectsDevCodeUnlessExplicitlyConfigured(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "")
 	t.Setenv("APP_ENV", "")
 
-	const email = "dev-code-disabled-test@multica.ai"
+	email := fmt.Sprintf("dev-code-disabled-test-%s@multica.ai", uuid.NewString())
 	ctx := context.Background()
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+			t.Errorf("cleanup verification code lockout: %v", err)
+		}
 	})
 
 	createVerificationCodeForTest(t, email, "123456")
@@ -2431,11 +2502,14 @@ func TestVerifyCodeRejectsConfiguredDevCodeInProduction(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "888888")
 	t.Setenv("APP_ENV", "production")
 
-	const email = "dev-code-production-test@multica.ai"
+	email := fmt.Sprintf("dev-code-production-test-%s@multica.ai", uuid.NewString())
 	ctx := context.Background()
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+			t.Errorf("cleanup verification code lockout: %v", err)
+		}
 	})
 
 	createVerificationCodeForTest(t, email, "123456")
@@ -2454,11 +2528,14 @@ func TestVerifyCodeRejectsConfiguredDevCodeInProduction(t *testing.T) {
 func TestVerifyCodeWrongCode(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "")
 
-	const email = "wrong-code-test@multica.ai"
+	email := fmt.Sprintf("wrong-code-test-%s@multica.ai", uuid.NewString())
 	ctx := context.Background()
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+			t.Errorf("cleanup verification code lockout: %v", err)
+		}
 	})
 
 	// Send code
@@ -2489,6 +2566,7 @@ func TestVerifyCodeBruteForceProtection(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 	})
 
 	// Send code
@@ -2502,11 +2580,8 @@ func TestVerifyCodeBruteForceProtection(t *testing.T) {
 		t.Fatalf("SendCode: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// Read actual code so we can try it after lockout
-	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, email)
-	if err != nil {
-		t.Fatalf("GetLatestVerificationCode: %v", err)
-	}
+	// Capture actual code delivered via EmailService so we can try it after lockout
+	sentCode := lastSentVerificationCode(t, email)
 
 	// Exhaust all 5 attempts with wrong codes
 	for i := 0; i < 5; i++ {
@@ -2524,7 +2599,7 @@ func TestVerifyCodeBruteForceProtection(t *testing.T) {
 	// Now even the correct code should be rejected (code is locked out)
 	w = httptest.NewRecorder()
 	buf.Reset()
-	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": dbCode.Code})
+	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": sentCode})
 	req = httptest.NewRequest("POST", "/auth/verify-code", &buf)
 	req.Header.Set("Content-Type", "application/json")
 	testHandler.VerifyCode(w, req)
@@ -2539,6 +2614,7 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
 	})
 
@@ -2550,16 +2626,12 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	testHandler.SendCode(w, req)
 
-	// Read code from DB
-	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, email)
-	if err != nil {
-		t.Fatalf("GetLatestVerificationCode: %v", err)
-	}
+	sentCode := lastSentVerificationCode(t, email)
 
 	// Verify
 	w = httptest.NewRecorder()
 	buf.Reset()
-	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": dbCode.Code})
+	json.NewEncoder(&buf).Encode(map[string]string{"email": email, "code": sentCode})
 	req = httptest.NewRequest("POST", "/auth/verify-code", &buf)
 	req.Header.Set("Content-Type", "application/json")
 	testHandler.VerifyCode(w, req)

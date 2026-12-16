@@ -60,6 +60,7 @@ import type {
   IssueStatusIcon,
 } from "@multica/core/types";
 import { ISSUE_STATUS_ICONS } from "@multica/core/types/issue-status";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -492,7 +493,7 @@ function StatusRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`group/row relative flex min-h-12 items-center gap-2 bg-card py-2 pl-2 pr-4 motion-reduce:transition-none! ${isDragging ? "z-10 shadow-[var(--surface-shadow)]" : ""} ${archived ? "opacity-60" : ""}`}
+      className={`group/row relative flex min-h-12 items-center gap-2 bg-card py-2 pl-2 pr-4 motion-reduce:transition-none! ${isDragging ? "z-10 shadow-surface" : ""} ${archived ? "opacity-60" : ""}`}
     >
       {canReorder ? (
         <TooltipHint label={t(($) => $.issue_statuses.actions.reorder, { name: label })}>
@@ -788,6 +789,7 @@ function StatusEditorDialog({
                   setDraft((current) => ({ ...current, description: event.target.value }))
                 }
                 onKeyDown={(event) => {
+                  if (isImeComposing(event)) return;
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                     event.currentTarget.form?.requestSubmit();
                   }
