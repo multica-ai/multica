@@ -4764,8 +4764,9 @@ type GetAgentToolDetailsReadersRow struct {
 
 // Who may read the inputs and outputs of the agent's tool calls. Readers is
 // only filled when the agent restricts them: the agent's owner and the
-// workspace's owners and admins. Read on every message batch a run reports,
-// so it is one indexed lookup and costs nothing more for unrestricted agents.
+// workspace's owners and admins. One indexed lookup that costs nothing more
+// for unrestricted agents. GetTaskMessageReportTarget builds the same list
+// for a run's message batches; keep the two in step.
 func (q *Queries) GetAgentToolDetailsReaders(ctx context.Context, id pgtype.UUID) (GetAgentToolDetailsReadersRow, error) {
 	row := q.db.QueryRow(ctx, getAgentToolDetailsReaders, id)
 	var i GetAgentToolDetailsReadersRow
