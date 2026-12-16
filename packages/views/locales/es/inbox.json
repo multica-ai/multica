@@ -186,7 +186,8 @@
     "filters_load_failed": "No se han podido cargar los filtros",
     "delete_failed": "No se pudo eliminar la notificación. Inténtalo de nuevo.",
     "unsubscribe_archive_failed": "No se pudo dar de baja",
-    "undo_unsubscribe_failed": "No se pudo deshacer"
+    "undo_unsubscribe_failed": "No se pudo deshacer",
+    "quick_create_recovery_failed": "No se pudieron restaurar los archivos adjuntos originales. Inténtalo de nuevo."
   },
   "delete_dialog": {
     "title": "¿Eliminar notificación?",

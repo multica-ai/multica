@@ -105,7 +105,7 @@ var corsAllowedHeaders = []string{
 //
 // Referencing the handler constant rather than re-typing the string keeps a
 // rename from quietly switching the signal off (MUL-5492).
-var corsExposedHeaders = []string{
+var corsExposedHeaders = append([]string{
 	"ETag",
 	"X-Request-ID",
 	handler.HeaderCommentsTruncated,
@@ -113,7 +113,7 @@ var corsExposedHeaders = []string{
 	handler.HeaderActiveRunsTruncated,
 	handler.HeaderAgentTasksNextCursor,
 	handler.HeaderDashboardHistoryLimit,
-}
+}, middleware.APIRateLimitHeaders()...)
 
 // logSecretboxGateDisabled explains why a secretbox-gated integration stayed
 // off. A key that reached the process but fails to decode (invalid base64,
@@ -313,6 +313,10 @@ type RouterOptions struct {
 	// EmailService optionally overrides the default service.NewEmailService()
 	// instance (primarily for integration tests capturing verification codes).
 	EmailService *service.EmailService
+	// APIRateLimitRedis is the API rate limiter's client. It must honor
+	// context deadlines (ContextTimeoutEnabled) so a slow Redis admits
+	// requests instead of delaying them. Nil falls back to the store client.
+	APIRateLimitRedis redis.UniversalClient
 }
 
 func buildChannelSupervisor(
@@ -513,6 +517,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	invitationRateLimits.Recipient.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_RECIPIENT_24H", invitationRateLimits.Recipient.Limit)
 	h.InvitationRateLimiters = handler.NewMemoryInvitationRateLimiters(invitationRateLimits)
 	h.Metrics = opts.BusinessMetrics
+	if opts.BusinessMetrics != nil {
+		h.PRRefresh.SetRecorder(opts.BusinessMetrics)
+	}
 	h.InboxReads.Metrics = opts.InboxReadMetrics
 	h.FeatureFlags = opts.FeatureFlags
 	h.AgentSecrets = opts.AgentSecrets
@@ -600,11 +607,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			h.DaemonRuntimeGone = notifier
 		}
 	}
+	// Report interval for transcripts nobody is reading (MUL-11279). Setting it
+	// to the daemon default (150ms) turns the slow tier off without a release.
+	h.TaskMessageSlowFlushInterval = envDuration("MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL", handler.DefaultTaskMessageSlowFlushInterval)
 	if rdb != nil {
 		h.UpdateStore = handler.NewRedisUpdateStore(rdb)
 		h.ModelListStore = handler.NewRedisModelListStore(rdb)
 		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(rdb)
 		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(rdb)
+		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(rdb)
 		h.LocalSkillListStore = handler.NewRedisLocalSkillListStore(rdb)
 		h.LocalSkillImportStore = handler.NewRedisLocalSkillImportStore(rdb)
 		h.LivenessStore = handler.NewRedisLivenessStore(rdb)
@@ -1402,6 +1413,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					"value", os.Getenv("MULTICA_TELEGRAM_TOOL_PROGRESS"))
 			}
 			telegramOutbound.SetProgressMode(progressMode)
+			telegramOutbound.SetAppURL(appURLFromEnv())
 			if store != nil {
 				telegramMedia = telegram.NewMediaResolver(box.Open, store, engine.NewDBMediaIntentLedger(queries), "", nil, slog.Default())
 				telegramOutbound.EnableFileDelivery(store)
@@ -2014,12 +2026,23 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		})
 	})
 
+	// Per-caller limit on every authenticated REST route below (MUL-11336).
+	// Mounted on each group, so a route added to one is limited without more
+	// configuration; TestAPIRateLimitCoversRESTRoutes holds that.
+	apiRateLimitRedis := opts.APIRateLimitRedis
+	if apiRateLimitRedis == nil {
+		apiRateLimitRedis = rdb
+	}
+	apiRateLimiter := newAPIRateLimiter(apiRateLimitConfigFromEnv(trustedProxies), apiRateLimitRedis, queries, entitlementClient, opts.BusinessMetrics)
+
 	// Browser-session relay for sandboxed plugin surfaces. The iframe talks to
 	// the host over MessagePort; the host calls this internal route with the
 	// signed-in user's session and the installation header. Keeping it outside
 	// /v1 prevents the Public API from accepting session cookies.
 	r.Group(func(r chi.Router) {
+		r.Use(apiRateLimiter.AuthFailures)
 		r.Use(middleware.Auth(queries, patCache, cfSigner))
+		r.Use(apiRateLimiter.Middleware)
 		r.Route(pluginBridgePrefix, func(r chi.Router) {
 			registerPluginActionRoutes(r, h)
 			// ui / manual only. `event` is dispatched by the host off the event
@@ -2029,7 +2052,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	})
 
 	r.Group(func(r chi.Router) {
+		r.Use(apiRateLimiter.AuthFailures)
 		r.Use(middleware.Auth(queries, patCache, cfSigner))
+		r.Use(apiRateLimiter.Middleware)
 		r.Use(middleware.RefreshCloudFrontCookies(cfSigner))
 
 		// Plugin Action API. Called by the HOST PAGE on the signed-in user's
@@ -2845,6 +2870,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// (MUL-3130). The handler self-resolves the workspace
 			// from the attachment row.
 			r.Get("/api/attachments/{id}/content", h.GetAttachmentContent)
+			r.Get("/api/attachments/{id}/preview-binary", h.GetAttachmentBinaryPreview)
 			r.Delete("/api/attachments/{id}", h.DeleteAttachment)
 
 			// Comments
@@ -3312,6 +3338,7 @@ func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.
 func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Handler {
 	r := chi.NewRouter()
 	r.Get("/api/workspaces", h.ListWorkspaces)
+	r.With(middleware.RequireWorkspaceMemberFromURL(queries, "id")).Get("/api/workspaces/{id}/members", h.ListMembersWithUser)
 
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireWorkspaceMember(queries))

@@ -172,8 +172,13 @@ curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/ins
 multica setup self-host
 ```
 
-Windows では、`$env:MULTICA_MODE="with-server"` を設定してから、PowerShell インストーラーを実行してください。
-`irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`
+Windows では、PowerShell でインストールと接続設定を行います。
+
+```powershell
+$env:MULTICA_MODE="with-server"
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+multica setup self-host
+```
 
 GHCR から公式イメージを取得するため、Docker が必要です。詳しくは[セルフホストガイド](SELF_HOSTING.md)を
 ご覧ください。指定した GHCR タグがまだ公開されていない場合は、
@@ -197,8 +202,9 @@ CLI を検出します。Web から接続する場合や別のマシンを追加
 ランタイムを選び、プロバイダーを選んで名前を付けます。**AI で作成** を使えば、説明文から
 設定を生成することもできます。付けた名前が、ボードやコメントでの表示名になります。
 
-**3. 仕事を割り当てる。** タスクを作成し、エージェントを担当者に設定します。エージェントはそれを引き受けて
-手元のマシンで作業し、途中経過をコメントで残し、終わったらタスクを「レビュー中」に移動します。
+**3. 仕事を割り当てる。** 「未着手」でタスクを作成し、エージェントに割り当てると、手元のマシンで作業が始まります。
+「バックログ」では割り当てても実行されません。準備ができたら「未着手」に移動してください。
+エージェントは途中経過をコメントで残し、終わったらタスクを「レビュー中」に移動します。
 
 詳しい手順：[クイックスタート](https://multica.ai/docs/ja/cloud-quickstart) · [チュートリアル](https://multica.ai/docs/ja/tutorial)
 

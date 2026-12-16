@@ -81,8 +81,10 @@ multica inbox read <id>...                      # unread <id>... reverses it
 multica inbox read --issue MUL-123              # every notification on one issue
 multica inbox archive <id>...                   # unarchive <id>... restores
 multica inbox snooze <id>... --until tomorrow            # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... ends it
-multica inbox snooze --issue MUL-123 --until tomorrow    # snooze any visible issue; unsnooze --issue MUL-123 --discard cancels a standalone reminder
+multica inbox snooze --issue MUL-123 --until tomorrow
 ```
+
+Use `--issue` with any visible issue, even one outside your inbox. If there are no inbox notifications for it, Multica creates a standalone reminder. `multica inbox unsnooze --issue MUL-123 --discard` cancels that reminder and returns any other snoozed notifications for the issue to your inbox.
 
 As in the app, reading, archiving or snoozing a notification on an issue applies to the whole issue, while marking one unread changes only that notification. A failure on one ID doesn't stop the others; the command reports which failed and exits non-zero.
 
@@ -128,7 +130,7 @@ While an issue is snoozed:
 
 - new notifications on it wait with it and don't count toward the unread badge. When it comes back, the row says **Snooze ended** and how many updates arrived meanwhile;
 - it comes back early when someone mentions you by name, it is assigned to you, a run fails, all its sub-issues finish, or all its blockers end. `@all` mentions don't wake it;
-- **Mark all as read** and the archive-all actions leave it alone. Archiving it ends the snooze, and so does completing the issue yourself while **Archive issues you handle** counts completing (it does by default);
+- **Mark all as read**, **Archive all read**, and **Archive all** skip snoozed issues. **Archive completed** includes snoozed issues in the `done` or `closed` category. Archiving an issue ends its snooze. Completing it yourself does too if **Archive issues you handle** includes completion (the default);
 - opening the issue's own page doesn't read it or end the snooze; while snoozed, the header shows a pill with when it comes back. Click that time to reschedule, bring it back now (`H`), or **Cancel snooze** (on a standalone reminder with no real notifications, which removes it without moving it into the inbox).
 
 Snooze is personal: it only changes your own inbox. Everything you've snoozed is on the **Snoozed** tab, where the button on each row brings it back now.

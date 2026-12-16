@@ -905,6 +905,14 @@ type TaskAgentData struct {
 	// (issue #3260). Other providers ignore the payload entirely. Sent
 	// raw so the daemon can evolve its schema without a server roundtrip.
 	RuntimeConfig json.RawMessage `json:"runtime_config,omitempty"`
+	// AppsOverlayMerged reports that McpConfig carries the Connected Apps
+	// overlay, and McpConfigWithoutApps is McpConfig before it was merged in:
+	// the agent's own servers and its workspace bindings. A daemon whose
+	// runtime cannot load Multica-managed MCP runs with that instead, so what
+	// the user configured still reaches the runtime and nothing Multica added
+	// does (MUL-11297).
+	AppsOverlayMerged    bool            `json:"apps_overlay_merged,omitempty"`
+	McpConfigWithoutApps json.RawMessage `json:"mcp_config_without_apps,omitempty"`
 }
 
 // visibleTaskHistory omits unused assignee fallbacks created by older versions.

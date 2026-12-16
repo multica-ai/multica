@@ -21,9 +21,10 @@ const TEST_RESOURCES = {
 };
 const WS = "ws-test";
 
-const { apiMock, navigationMock } = vi.hoisted(() => ({
+const { apiMock, navigationMock, useWSEventMock } = vi.hoisted(() => ({
   apiMock: { deleteRuntime: vi.fn() },
   navigationMock: { push: vi.fn(), replace: vi.fn() },
+  useWSEventMock: vi.fn(),
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
@@ -38,7 +39,7 @@ vi.mock("@multica/core/paths", () => ({
       `/runtimes/${machineId}/runtime/${runtimeId}`,
   }),
 }));
-vi.mock("@multica/core/realtime", () => ({ useWSEvent: () => {} }));
+vi.mock("@multica/core/realtime", () => ({ useWSEvent: useWSEventMock }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: apiMock,
@@ -193,6 +194,14 @@ describe("RuntimeDetailPage", () => {
     expect(screen.getByRole("dialog")).toHaveAttribute(
       "data-daemon-id", "daemon-remote",
     );
+  });
+
+  // Realtime sync refreshes the runtime list on daemon:register through the
+  // coalesced refresh; a page listener would refetch it again at once, even
+  // while the page is hidden.
+  it("leaves daemon:register to realtime sync", () => {
+    renderPage();
+    expect(useWSEventMock).not.toHaveBeenCalledWith("daemon:register", expect.anything());
   });
 
   it("keeps the breadcrumb header in place while the machine loads", () => {

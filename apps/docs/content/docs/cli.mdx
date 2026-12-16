@@ -284,8 +284,12 @@ multica agent update <agent-id> --help
 multica skill list
 multica skill get <skill-id>
 multica skill import --url <skill-url>
+multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
+multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
+
+To detach several skills, pass comma-separated IDs to `remove`. It stops at the first error and keeps earlier removals. Check `multica agent skills list <agent-id>` before retrying.
 
 When an import hits a skill with the same name, the default is to stop without modifying existing content. Pick by intent:
 
@@ -312,7 +316,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - The `--custom-env` flags exist only on `agent create`. Change variables later with `agent env set`, which replaces the whole set; keys whose value is `****` keep their existing value. `agent env get` and `agent env set` print values masked as `****`; add `--show-values` to see them, for example to copy variables to another agent.
 - `agent update --mcp-config null` clears the MCP configuration.
 - `--custom-args` is a JSON array placed at the end of the launch arguments. Choose the model with `--model`; some tools reject `--model` inside custom arguments.
-- `--permission-mode` controls who can invoke the agent: `private` for the owner only, or `public_to` with `--public-to-workspace` or `--public-to-member <user-id>`. `--visibility private|workspace` is the older form and maps onto `--permission-mode`; when both are given, `--permission-mode` wins.
+- `--permission-mode` controls who can invoke the agent: `private` for the owner only, or `public_to` with `--public-to-workspace` or `--public-to-member <user-id>`. `--visibility private|workspace` is the older form and maps onto `--permission-mode`; when both are given, `--permission-mode` wins. On Multica Cloud, `--public-to-member` requires the Business plan; see [Plans and billing](/billing#business-features).
 
 ### Agent run history
 
@@ -354,7 +358,7 @@ multica runtime profile create --display-name "Internal Claude wrapper" \
 
 `daemon autostart` registers the current profile to start at login; see [Start at login](/daemon-runtimes#autostart) for platform details. `runtime usage` covers 90 days by default, and `--days` goes up to 365. `runtime update` asks the daemon on that computer to update its CLI to the given version. Unlike clicking **Update** on the **Runtimes** page (which [queues while busy](/daemon-runtimes#updating-cli)), this request is not queued: if the machine is running tasks, the update fails instead of waiting. `--wait` waits for completion and exits non-zero if the update fails or times out, or if the wait itself times out. `runtime profile create` takes the compatible tool through `--runtime-type` (the older `--protocol-family` still works). `--command-name` is the executable only; set fixed arguments with `--fixed-args`, a JSON array of strings like `--custom-args`. On `update`, each flag changes only its own field: changing `--command-name` keeps the existing fixed arguments, and `--fixed-args '[]'` clears them. `runtime profile create` binds the profile to this machine by default; use `--daemon-id <id>` to select another registered local machine. Bind an older, unscoped profile with `multica runtime profile update <profile-id> --daemon-id <id>`.
 
-Deleting a runtime that still has active agents bound to it is refused by default. `multica runtime delete <id> --cascade` unbinds those agents, preserves their configuration and history, and cancels their active runs.
+Deleting a runtime that still has active agents bound to it is refused by default. `multica runtime delete <id> --cascade` unbinds those agents, preserves their configuration and history, and cancels their active runs. An instance of an existing custom runtime profile never cascades: once it is offline with no active agents or unfinished runs, a workspace owner or admin retires it with `multica runtime delete <id>` instead.
 
 See [Daemon and runtimes](/daemon-runtimes) for how it works and for custom profiles.
 
@@ -524,7 +528,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | Command | Subcommand | Purpose | Key flags |
 | --- | --- | --- | --- |
 | `issue` | `list` | List issues | `--status`, `--include-closed` (also list cancelled issues, which are hidden by default), `--priority`, `--assignee`, `--project`, `--blocked` (only issues waiting on unfinished blockers or earlier stages), `--updated-since` / `--updated-until` (paired RFC3339 bounds), `--metadata` (repeatable), `--property` (repeatable, `"Name=Value"` or a comparison such as `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`; `__none__` matches unset), `--limit`, `--offset`, `--sort` (incl. `property:<name-or-id>`), `--full-id`, `--fields` (JSON only; comma-separated fields to keep), `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
-| | `get <id>` | Show a single issue (includes `pinned_comments`) | `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
+| | `get <id>` | Show one issue (`pinned_comments` in JSON only) | `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
 | | `create` | Create an issue | `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate` (create even when an open issue with the same title exists) |
 | | `update <id>` | Update issue fields | Same fields as `create`, plus `--remove-blocked-by` (repeatable; removes a manual blocker), `--description-base-revision` (from `issue get`; refuses stale description overwrites), `--position`, `--no-start`, `--duplicate-of` |
 | | `edit-description <id>` | Replace exact text in an issue's description without rewriting the whole body | `--old` / `--old-file` (required), `--new` / `--new-file` (required), `--replace-all` |
@@ -550,7 +554,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `usage <issue-id>` | View aggregated token usage | |
 | | `rerun-task <run-id>` | Repeat a specific run with its original agent and trigger context | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Cancel a running or queued run | `--issue` |
-| `project` | `get/create/update/delete` | Manage projects | `create`: `--title` (required), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repeatable), `--visibility` (`workspace` or `private`), `--member` (repeatable, with `--visibility private`); `update`: `--visibility`, `--member` (adds the members whether the project is becoming private or already is) |
+| `project` | `get/create/update/delete` | Manage projects | `create`: `--title` (required), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repeatable), `--visibility` (`workspace` or `private`), `--member` (repeatable, with `--visibility private`); `update`: `--visibility`, `--member` (adds the members whether the project is becoming private or already is). On Multica Cloud, making a project private or adding members requires the Business plan |
 | | `list` | List and filter projects | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Return the project, its progress, resources, running agents, and recent activity in one read | `--output` (`json` by default, or `table`) |
 | | `progress <id>` | Show project progress, weekly history, forecast, and breakdown | `--history`, `--by` (`assignee` or `label`), `--output` (`table` or `json`) |
@@ -561,7 +565,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `member list/add/remove` | List, add, or remove the members of a private project. Only `owner`/`admin` members on the list and the project's access manager can add or remove; agents cannot change access | `add <project-id> <member>...`, `remove <project-id> <member>`; a member is a name, email, or user ID |
 | | `workflow get/set <project-id>` | Show the project's effective workflow, or switch it | `set <project-id> <workflow\|default>`: `--map old=new` (repeatable), `--dry-run` prints the status migration plan; the switch neither reassigns issues nor starts runs. Admins and the project lead only |
 | `workflow` | `list/get/create/update/delete` | Manage workflows; `get` and other commands accept an ID, ID prefix, exact name, or `default`. Statuses a workflow declares are workspace catalog entries, edited with `issue-status` | `create` / `update`: `--name`, `--description`, `--steps-file` (JSON array of steps; replaces all steps); `update`: `--map old=new` (repeatable), `--dry-run`. Edits and deletes are limited to the workflow owner and workspace admins; a workflow still used by a project cannot be deleted |
-| | `handoff set <workflow> <status-key>` | Set one step's handler, instructions, and next/back status; unchanged fields are kept | `--handler` (`none`, `project_lead`, `creator`, or a member/agent/squad name or UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions` (the agent picks the next status from the instructions; clears next/back), `--copy-for-project` |
+| | `handoff set <workflow> <status-key>` | Update a step's handler, instructions or routing. Specifying `--next` or `--back` without `--route-by-instructions` restores fixed routes | `--handler` (`none`, `project_lead`, `creator`, or a member/agent/squad name or UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions` (agent and squad handlers only, clears both routes so the handler chooses the next status), `--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | Manage the workspace status catalog — the statuses every workflow picks from. To change an issue's current status, use `issue status` | `create`: `--name`, `--category`, `--color`, `--key`, `--icon`; `update`: `--name`, `--description`, `--color`, `--icon` (empty resets to the category default), `--position`; `list`: `--include-archived`. Mutations require workspace owner/admin |
 | `label` | `list/get/create/update/delete` | Manage workspace labels | `list`: `--resource-type` (`issue` or `skill`), `--full-id`; `create`: `--name`, `--color`, `--resource-type` (`issue` or `skill`), `--description` |
 | `property` | `list/get/create/update/archive/unarchive` | Manage workspace custom properties | `create`: `--name`, `--type` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox`, `url`, `actor`, `multi_actor`, `multi_text`, `multi_url`), `--option` (repeatable, select types only); `list`: `--include-archived`; the type cannot be changed after creation |
@@ -578,7 +582,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `tasks <id>` | View an agent's runs | |
 | | `avatar <id>` | Upload an avatar | |
 | | `env get/set <agent-id>` | Read and write custom environment variables (agent owner or workspace owner/admin; every read is recorded) | `set`: `--custom-env` / `--custom-env-file` / `--custom-env-stdin`; replaces the whole set, and keys whose value is `****` keep their existing value. Values are printed as `****` unless `--show-values` |
-| | `skills list/set/add <agent-id>` | Manage attached skills | `--skill-ids` (`set` replaces the full list, `add` appends) |
+| | `skills list/set/add/remove <agent-id>` | Manage attached skills | `--skill-ids` (`set` replaces the full list, `add` appends, `remove` drops only the given skills) |
 | | `mcp list/add/enable/disable/remove <agent-id>` | Assign workspace MCP servers to this agent | Take the server id from `workspace mcp list`. A library entry does nothing until it is added here; `disable` stops sending it without dropping the assignment |
 | `autopilot` | `list/get/create/update/delete` | Manage automations | `create`: `--title`, `--mode` (both required), exactly one of `--agent` / `--squad` / `--squad-id` (required), `--description`, `--issue-title-template`, `--project`, `--subscriber` (repeatable) |
 | | `trigger <id>` | Trigger a run manually | |
@@ -622,7 +626,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--description`, `--fixed-args` (JSON array); `update`: `--enabled`, `--fixed-args` (`'[]'` clears) |
 | | `profile set-path/unset-path <profile-id>` | Pin a local executable path (local only, never uploaded to the server) | |
 | `env` | `start <name>` / `stop <name>` / `list` | Start, stop, or list this issue's declared environments; only inside an agent run. See [Environments](/environments) | `start`: `--wait` (default `true`); all: `--output` (`table` or `json`) |
-| `mcp` | — | Run a local stdio MCP bridge forwarding JSON-RPC 2.0 messages to Multica's `/mcp` or `/w/<slug>/mcp` endpoint. See [Multica MCP](/multica-mcp) | `--workspace` (workspace slug or UUID), `--token` (`mul_...`; defaults to `MULTICA_TOKEN` or your logged-in profile) |
+| `mcp` | — | Run a local stdio MCP bridge forwarding JSON-RPC 2.0 messages to Multica's `/mcp` or `/w/<slug>/mcp` endpoint. See [Multica MCP](/multica-mcp) | `--workspace` (a slug locks the connection to one workspace and a UUID only sets the default), `--token` (`mul_...`; defaults to `MULTICA_TOKEN` or your logged-in profile) |
 
 ### Additional
 

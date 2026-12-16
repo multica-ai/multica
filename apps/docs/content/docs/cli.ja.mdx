@@ -284,8 +284,12 @@ multica agent update <agent-id> --help
 multica skill list
 multica skill get <skill-id>
 multica skill import --url <skill-url>
+multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
+multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
+
+複数のスキルを外すには、`remove` に ID をカンマ区切りで渡します。最初のエラーで停止し、それまでに外したスキルは元に戻りません。再試行の前に `multica agent skills list <agent-id>` で確認してください。
 
 インポートで同名のスキルに当たった場合、デフォルトでは既存の内容を変更せずに停止します。意図に応じて選択してください:
 
@@ -312,7 +316,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `--custom-env` 系のフラグは `agent create` にしかありません。後から変えるときは `agent env set` を使います。これは全体を置き換え、値を `****` にしたキーは元の値を保ちます。`agent env get` と `agent env set` の出力では値が `****` で表示されます。別のエージェントへコピーするときなど、実際の値が必要なら `--show-values` を付けます。
 - `agent update --mcp-config null` で MCP 設定を消去します。
 - `--custom-args` は JSON 配列で、起動引数の最後に置かれます。モデルは `--model` で選んでください。カスタム引数の中の `--model` を受け付けないツールもあります。
-- エージェントを呼び出せる人は `--permission-mode` で決めます。`private` は所有者だけ、`public_to` は `--public-to-workspace` または `--public-to-member <user-id>` と組み合わせます。`--visibility private|workspace` は古い書き方で、`--permission-mode` に対応付けられます。両方を指定した場合は `--permission-mode` が優先されます。
+- エージェントを呼び出せる人は `--permission-mode` で決めます。`private` は所有者だけ、`public_to` は `--public-to-workspace` または `--public-to-member <user-id>` と組み合わせます。`--visibility private|workspace` は古い書き方で、`--permission-mode` に対応付けられます。両方を指定した場合は `--permission-mode` が優先されます。Multica Cloud では `--public-to-member` に Business プランが必要です。[プランと請求](/billing#business-features)を参照してください。
 
 ### エージェントの実行履歴
 
@@ -345,7 +349,7 @@ multica runtime profile create --display-name "社内 Claude ラッパー" \
 
 `daemon autostart` は現在のプロファイルをログイン時に起動するよう登録します。プラットフォームごとの違いは[ログイン時の自動起動](/daemon-runtimes#autostart)を参照してください。`runtime usage` は既定で 90 日分を集計し、`--days` は最大 365 です。`runtime update` はそのコンピューターのデーモンに CLI を指定のバージョンへ更新させます。**ランタイム**ページの**更新**（実行中は[アイドル時まで待機](/daemon-runtimes#updating-cli)）とは異なり、このリクエストはキューに入りません。マシンがタスクを実行中の場合、更新は待機せずに失敗します。`--wait` を付けると更新の完了を待ち、更新の失敗、更新のタイムアウト、待機自体のタイムアウトでは、終了コードが非ゼロになります。`runtime profile create` は互換ツールを `--runtime-type` で指定します（古い `--protocol-family` も使えます）。`--command-name` には実行ファイルだけを指定し、固定引数は `--fixed-args` に `--custom-args` と同じ JSON 文字列配列で指定します。`update` では各フラグが自分の項目だけを変更します。`--command-name` だけを変えても既存の固定引数は残り、`--fixed-args '[]'` で固定引数を消去できます。 `runtime profile create` は既定で現在のマシンに紐づけます。別の登録済みローカルマシンを選択するには `--daemon-id <id>` を指定します。 既存の未設定プロファイルは `multica runtime profile update <profile-id> --daemon-id <id>` でマシンに紐づけられます。
 
-アクティブなエージェントがまだ紐付いているランタイムの削除は、デフォルトで拒否されます。`multica runtime delete <id> --cascade` は、それらのエージェントをランタイムから解除して設定と履歴を保持し、アクティブな実行をキャンセルします。
+アクティブなエージェントがまだ紐付いているランタイムの削除は、デフォルトで拒否されます。`multica runtime delete <id> --cascade` は、それらのエージェントをランタイムから解除して設定と履歴を保持し、アクティブな実行をキャンセルします。既存のカスタムランタイムプロファイルのインスタンスはカスケード削除できません。オフラインで、アクティブなエージェントや未完了の実行がなくなったら、ワークスペースのオーナーまたは管理者が代わりに `multica runtime delete <id>` で削除します。
 
 仕組みとカスタムプロファイルについては[デーモンとランタイム](/daemon-runtimes)を参照してください。
 
@@ -507,7 +511,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | コマンド | サブコマンド | 用途 | 主なフラグ |
 | --- | --- | --- | --- |
 | `issue` | `list` | タスクを一覧 | `--status`、`--include-closed`（既定では非表示のキャンセル済みタスクも含める）、`--priority`、`--assignee`、`--project`、`--blocked`（未完了のブロック元または前ステージを待っているタスクのみ）、`--updated-since` / `--updated-until`（RFC3339 の期間指定、両方必須）、`--metadata`（繰り返し可）、`--property`（繰り返し可、`"名前=値"` または `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` のような比較；`__none__` は未設定に一致）、`--limit`、`--offset`、`--sort`（`property:<名前または id>` に対応）、`--full-id`、`--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します）、`--fields`（JSON のみ；カンマ区切りで残すフィールドを指定） |
-| | `get <id>` | 単一のタスクを表示（`pinned_comments` を含む） | `--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します） |
+| | `get <id>` | 単一のタスクを表示（`pinned_comments` は JSON 出力のみ） | `--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します） |
 | | `create` | タスクを作成 | `--title`（必須）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee`、`--parent`、`--stage`、`--blocked-by`（繰り返し可；開始前に待つタスクの番号または UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（繰り返し可）、`--property`（繰り返し可）、`--allow-duplicate`（同じタイトルの未完了タスクがあっても作成） |
 | | `update <id>` | タスクのフィールドを更新 | `create` と同系のフィールドに加え `--remove-blocked-by`（繰り返し可；手動のブロック元を解除）、`--description-base-revision`（`issue get` の値；説明が更新済みなら上書きを拒否）、`--position`、`--no-start`、`--duplicate-of` |
 | | `edit-description <id>` | 全文を書き換えずにタスク説明の該当テキストを正確に置換 | `--old` / `--old-file`（必須）、`--new` / `--new-file`（必須）、`--replace-all` |
@@ -533,7 +537,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `usage <issue-id>` | 集計されたトークン使用量を表示 | |
 | | `rerun-task <run-id>` | 元のエージェントとトリガーのコンテキストで指定した実行を再試行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 進行中またはキュー中の実行をキャンセル | `--issue` |
-| `project` | `get/create/update/delete` | プロジェクトを管理 | `create`: `--title`（必須）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（繰り返し可）、`--visibility`（`workspace` または `private`）、`--member`（繰り返し可、`--visibility private` と併用）；`update`: `--visibility`、`--member`（プロジェクトをプライベートにする場合も、すでにプライベートの場合もリストに追加） |
+| `project` | `get/create/update/delete` | プロジェクトを管理 | `create`: `--title`（必須）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（繰り返し可）、`--visibility`（`workspace` または `private`）、`--member`（繰り返し可、`--visibility private` と併用）；`update`: `--visibility`、`--member`（プロジェクトをプライベートにする場合も、すでにプライベートの場合もリストに追加）。Multica Cloud では、プロジェクトをプライベートにすることとメンバーの追加に Business プランが必要 |
 | | `list` | プロジェクトを一覧表示・絞り込み | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | プロジェクト詳細、進捗、リソース、実行中エージェント、最近のアクティビティを 1 回で取得 | `--output`（既定は `json`、または `table`） |
 | | `progress <id>` | プロジェクトの進捗、週次推移、完了見込み、内訳を表示 | `--history`、`--by`（`assignee` または `label`）、`--output`（`table` または `json`） |
@@ -544,7 +548,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `member list/add/remove` | プライベートプロジェクトのメンバーを一覧・追加・削除。追加と削除はリストに載っている `owner`/`admin` とプロジェクトのアクセス管理者のみ。エージェントはアクセス権を変更できない | `add <project-id> <member>...`、`remove <project-id> <member>`。メンバーは名前、メールアドレス、またはユーザー ID |
 | | `workflow get/set <project-id>` | プロジェクトで有効なワークフローを表示または切り替え | `set <project-id> <workflow\|default>`: `--map old=new`（繰り返し可）、`--dry-run` でステータス移行計画を表示。切り替えはタスクの再割り当てや実行の開始を行いません。管理者とプロジェクトリードのみ |
 | `workflow` | `list/get/create/update/delete` | ワークフローを管理。`get` などは ID、ID プレフィックス、正確な名前、または `default` を受け付けます。ワークフローが宣言するステータスはワークスペースのカタログ項目で、`issue-status` で編集します | `create` / `update`: `--name`、`--description`、`--steps-file`（ステップの JSON 配列；全置換）；`update`: `--map old=new`（繰り返し可）、`--dry-run`。編集・削除はワークフロー所有者とワークスペース管理者のみ。プロジェクトで使用中のワークフローは削除不可 |
-| | `handoff set <workflow> <status-key>` | 1 つのステップの担当者、指示、次・戻し先ステータスを設定（未指定項目は維持） | `--handler`（`none`、`project_lead`、`creator`、またはメンバー／エージェント／スクワッドの名前・UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--route-by-instructions`（エージェントが指示に従って次のステータスを選ぶ。next/back はクリア）、`--copy-for-project` |
+| | `handoff set <workflow> <status-key>` | ステップの担当者、指示、遷移先を更新。`--route-by-instructions` を付けずに `--next` または `--back` を指定すると固定ルートに戻る | `--handler`（`none`、`project_lead`、`creator`、またはメンバー／エージェント／スクワッドの名前・UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--route-by-instructions`（エージェントとスクワッドのみ。両方の固定ルートを解除し、指示に従って遷移先を決定）、`--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | すべてのワークフローが参照するワークスペースのステータスカタログを管理。タスクの現在ステータス変更は `issue status` を使用 | `create`: `--name`、`--category`、`--color`、`--key`、`--icon`；`update`: `--name`、`--description`、`--color`、`--icon`（空文字でカテゴリ既定に戻す）、`--position`；`list`: `--include-archived`。変更はワークスペースの owner / admin のみ |
 | `label` | `list/get/create/update/delete` | ワークスペースのラベルを管理 | `list`: `--resource-type`（`issue` または `skill`）、`--full-id`；`create`: `--name`、`--color`、`--resource-type`（`issue` または `skill`）、`--description` |
 | `property` | `list/get/create/update/archive/unarchive` | ワークスペースのカスタムプロパティを管理 | `create`: `--name`、`--type`（`text`、`number`、`select`、`multi_select`、`date`、`checkbox`、`url`、`actor`、`multi_actor`、`multi_text`、`multi_url`）、`--option`（繰り返し可、select 系のみ）；`list`: `--include-archived`；タイプは作成後に変更できません |
@@ -561,7 +565,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `tasks <id>` | エージェントの実行を表示 | |
 | | `avatar <id>` | アバターをアップロード | |
 | | `env get/set <agent-id>` | カスタム環境変数の読み書き（エージェントの所有者、またはワークスペースの owner/admin。読み取りはすべて記録される） | `set`: `--custom-env` / `--custom-env-file` / `--custom-env-stdin`。全体を置き換え、値が `****` のキーは元の値を保つ。出力の値は `--show-values` を付けない限り `****` |
-| | `skills list/set/add <agent-id>` | 紐付けられたスキルを管理 | `--skill-ids`（`set` は全置換、`add` は追加） |
+| | `skills list/set/add/remove <agent-id>` | 紐付けられたスキルを管理 | `--skill-ids`（`set` は全置換、`add` は追加、`remove` は指定したスキルのみ解除） |
 | | `mcp list/add/enable/disable/remove <agent-id>` | ワークスペース MCP サーバーをこのエージェントに割り当て | server id は `workspace mcp list` から取得。ライブラリの項目はここで追加するまで機能しません。`disable` は割り当てを残したまま送信を停止します |
 | `autopilot` | `list/get/create/update/delete` | オートパイロットを管理 | `create`: `--title`、`--mode`（どちらも必須）、`--agent` / `--squad` / `--squad-id` のいずれか1つ（必須）、`--description`、`--issue-title-template`、`--project`、`--subscriber`（繰り返し可） |
 | | `trigger <id>` | 手動で 1 回トリガー | |
@@ -605,7 +609,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `profile list/create/update/delete` | カスタムランタイムプロファイルを管理 | `create`: `--display-name`、`--command-name`（いずれも必須）、`--runtime-type`（または古い `--protocol-family`）、`--description`、`--fixed-args`（JSON 配列）；`update`: `--enabled`、`--fixed-args`（`'[]'` で消去） |
 | | `profile set-path/unset-path <profile-id>` | ローカルの実行ファイルパスを固定（ローカルのみ有効。サーバーには送信されません） | |
 | `env` | `start <name>` / `stop <name>` / `list` | このタスクの宣言された環境を起動・停止・一覧表示。エージェントの実行の中でのみ使えます。[環境](/environments)を参照 | `start`: `--wait`（既定 `true`）；すべて: `--output`（`table` または `json`） |
-| `mcp` | — | JSON-RPC 2.0 メッセージを Multica の `/mcp` または `/w/<slug>/mcp` エンドポイントへ転送するローカル stdio MCP ブリッジを起動。[Multica MCP](/multica-mcp) を参照 | `--workspace`（ワークスペースの slug または UUID）、`--token`（`mul_...`；既定では `MULTICA_TOKEN` またはログイン済みプロファイルを使用） |
+| `mcp` | — | JSON-RPC 2.0 メッセージを Multica の `/mcp` または `/w/<slug>/mcp` エンドポイントへ転送するローカル stdio MCP ブリッジを起動。[Multica MCP](/multica-mcp) を参照 | `--workspace`（slug はワークスペースを固定、UUID は既定値を指定）、`--token`（`mul_...`；既定では `MULTICA_TOKEN` またはログイン済みプロファイルを使用） |
 
 ### Additional
 

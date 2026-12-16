@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 )
@@ -135,15 +136,28 @@ func parseMessageRef(ref string) int64 {
 // boundaries, preferring newline breaks so code blocks and paragraphs split
 // cleanly.
 func chunkMessage(text string, maxUnits int) []string {
-	runes := []rune(text)
-	if maxUnits <= 0 || utf16Units(text) <= maxUnits {
-		return []string{text}
+	spans := chunkSpans(text, maxUnits)
+	chunks := make([]string, len(spans))
+	for i, span := range spans {
+		chunks[i] = text[span.start:span.end]
 	}
-	var chunks []string
-	for len(runes) > 0 {
-		n := 0
-		end := 0
-		for i, r := range runes {
+	return chunks
+}
+
+// textSpan is a byte range of the text chunkSpans split.
+type textSpan struct{ start, end int }
+
+// chunkSpans is chunkMessage as byte ranges of text, so a caller can map
+// offsets computed on the whole text into each piece.
+func chunkSpans(text string, maxUnits int) []textSpan {
+	if maxUnits <= 0 || utf16Units(text) <= maxUnits {
+		return []textSpan{{0, len(text)}}
+	}
+	var spans []textSpan
+	for offset := 0; offset < len(text); {
+		rest := text[offset:]
+		n, end, lastNewline := 0, 0, -1
+		for i, r := range rest {
 			units := 1
 			if r > 0xFFFF {
 				units = 2
@@ -152,20 +166,24 @@ func chunkMessage(text string, maxUnits int) []string {
 				break
 			}
 			n += units
-			end = i + 1
+			_, size := utf8.DecodeRuneInString(rest[i:])
+			end = i + size
+			if r == '\n' {
+				lastNewline = i
+			}
 		}
 		if end == 0 {
-			end = 1
+			_, end = utf8.DecodeRuneInString(rest)
 		}
 		// Prefer the last newline in the window, but only when it leaves a
 		// substantial first chunk rather than producing tiny fragments.
-		if i := lastIndexRune(runes[:end], '\n'); i >= 0 && utf16Units(string(runes[:i])) > maxUnits/2 {
-			end = i + 1
+		if lastNewline >= 0 && utf16Units(rest[:lastNewline]) > maxUnits/2 {
+			end = lastNewline + 1
 		}
-		chunks = append(chunks, strings.TrimRight(string(runes[:end]), "\n"))
-		runes = runes[end:]
+		spans = append(spans, textSpan{offset, offset + len(strings.TrimRight(rest[:end], "\n"))})
+		offset += end
 	}
-	return chunks
+	return spans
 }
 
 func utf16Units(s string) int {
@@ -189,13 +207,4 @@ func isHTMLParseError(err error) bool {
 	return strings.Contains(description, "parse entities") ||
 		strings.Contains(description, "unsupported start tag") ||
 		strings.Contains(description, "can't find end tag")
-}
-
-func lastIndexRune(rs []rune, r rune) int {
-	for i := len(rs) - 1; i >= 0; i-- {
-		if rs[i] == r {
-			return i
-		}
-	}
-	return -1
 }

@@ -237,6 +237,57 @@ func TestCLILoginCode_ExpiredCodeIsRejected(t *testing.T) {
 	}
 }
 
+// The sweep deletes unredeemed and redeemed rows in separate statements (each
+// on its own partial index); together they must still remove exactly the
+// expired codes and the markers past their retention.
+func TestDeleteExpiredCLILoginCodes_RemovesOnlyExpiredRows(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("no database connection")
+	}
+	cleanupCLILoginCodes(t)
+	ctx := context.Background()
+	retention := cliLoginLinkUsedRetention.Seconds()
+	_, challenge := newTestPKCEPair(t)
+
+	rows := map[string]struct {
+		expiresIn  string
+		consumedAt *string
+		kept       bool
+	}{
+		"expired code":        {expiresIn: "-1 minute", kept: false},
+		"live code":           {expiresIn: "5 minutes", kept: true},
+		"recent marker":       {expiresIn: "-1 hour", consumedAt: ptr("1 hour"), kept: true},
+		"marker past its use": {expiresIn: "-25 hours", consumedAt: ptr("25 hours"), kept: false},
+	}
+	for name, row := range rows {
+		var consumedAt any
+		if row.consumedAt != nil {
+			consumedAt = *row.consumedAt
+		}
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO cli_login_code (code_hash, user_id, code_challenge, expires_at, consumed_at)
+			VALUES ($1, $2, $3, now() + $4::interval, now() - $5::interval)`,
+			auth.HashToken(challenge+name), parseUUID(testUserID), challenge, row.expiresIn, consumedAt,
+		); err != nil {
+			t.Fatalf("insert %s: %v", name, err)
+		}
+	}
+
+	if err := testHandler.Queries.DeleteExpiredCLILoginCodes(ctx, retention); err != nil {
+		t.Fatalf("DeleteExpiredCLILoginCodes: %v", err)
+	}
+
+	for name, row := range rows {
+		var n int
+		if err := testPool.QueryRow(ctx, `SELECT count(*) FROM cli_login_code WHERE code_hash = $1`, auth.HashToken(challenge+name)).Scan(&n); err != nil {
+			t.Fatalf("count %s: %v", name, err)
+		}
+		if kept := n == 1; kept != row.kept {
+			t.Errorf("%s kept = %v, want %v", name, kept, row.kept)
+		}
+	}
+}
+
 func TestCreateCLILoginCode_RejectsBadChallengeAndMachineActors(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("no database connection")

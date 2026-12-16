@@ -76,7 +76,10 @@ var runtimeDeleteCmd = &cobra.Command{
 	Long: "Delete a runtime registration from the workspace.\n\n" +
 		"By default this refuses when active agents are still bound to the runtime. " +
 		"Pass --cascade to unbind those agents, cancel their queued or active runs, and delete the runtime. " +
-		"Unbound agents keep their configuration, chats and run history; bind them to another runtime to run them again.",
+		"Unbound agents keep their configuration, chats and run history; bind them to another runtime to run them again.\n\n" +
+		"An instance of an existing custom runtime profile is never deleted with --cascade. " +
+		"A workspace owner or admin retires it with the default command once it is offline with no active agents or unfinished runs; " +
+		"the profile and its other instances stay, and unfinished Agent Builder conversations on it are kept for their creators to move to another runtime.",
 	Args: exactArgs(1),
 	RunE: runRuntimeDelete,
 }
@@ -237,9 +240,15 @@ func runRuntimeDelete(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
+	deletePath := "/api/runtimes/" + runtimeID
+	cascade, _ := cmd.Flags().GetBool("cascade")
+	if cascade {
+		deletePath += "?cascade_preflight=true"
+	}
+
 	var conflict runtimeDeleteConflictPayload
 	hadConflict := false
-	err = client.DeleteJSONWithConflict(ctx, "/api/runtimes/"+runtimeID, func(body io.Reader) error {
+	err = client.DeleteJSONWithConflict(ctx, deletePath, func(body io.Reader) error {
 		hadConflict = true
 		return readRuntimeDeleteConflict(body, &conflict)
 	})
@@ -256,7 +265,6 @@ func runRuntimeDelete(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	cascade, _ := cmd.Flags().GetBool("cascade")
 	if !cascade {
 		return fmt.Errorf(
 			"delete runtime: runtime has active agents bound to it (%s); rebind them to another runtime first, or rerun with --cascade to unbind them and delete the runtime (the agents and their history are kept)",
@@ -366,6 +374,10 @@ func runRuntimeConcurrency(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// runtimeUpdatePollInterval spaces the status checks of `runtime update --wait`.
+// Tests shorten it.
+var runtimeUpdatePollInterval = 2 * time.Second
+
 func runRuntimeUpdate(cmd *cobra.Command, args []string) error {
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -405,7 +417,7 @@ func runRuntimeUpdate(cmd *cobra.Command, args []string) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("timed out waiting for update (last status: %s)", strVal(update, "status"))
-		case <-time.After(2 * time.Second):
+		case <-time.After(runtimeUpdatePollInterval):
 		}
 
 		if err := client.GetJSON(ctx, "/api/runtimes/"+args[0]+"/update/"+updateID, &update); err != nil {

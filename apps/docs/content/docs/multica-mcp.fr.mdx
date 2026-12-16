@@ -65,6 +65,8 @@ Si vous êtes déjà connecté avec `multica login`, tout client MCP stdio peut 
 multica mcp --workspace <workspace-slug>
 ```
 
+Un slug limite la connexion à un seul espace de travail. Un UUID définit uniquement l'espace par défaut. L'argument `workspace` d'un outil peut en sélectionner un autre si le jeton le permet. Un jeton lié à un espace de travail reste limité à cet espace.
+
 ## Solution de secours par jeton statique (scripts ou sans navigateur)
 
 Pour les pipelines CI, scripts ou clients sans OAuth navigateur, développez la section de jeton statique dans **Paramètres → Multica MCP**. Multica génère un jeton `mul_` limité à cet espace de travail avec la portée `mcp:read` (lecture seule) ou `mcp:read` + `mcp:write` (lecture et écriture). Ce jeton ne peut ni appeler l'API REST générale ni accéder à un autre espace de travail.
@@ -88,9 +90,11 @@ Un jeton MCP statique n'est affiché qu'une seule fois. Ne le validez jamais dan
 
 ## Outils et ressources MCP en lecture seule
 
-### 13 outils sélectionnés
+### 14 outils sélectionnés
 
-Outils de lecture (`mcp:read`) : `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+Outils de lecture (`mcp:read`) : `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
+
+`list_members` recherche les membres visibles par nom ou e-mail (`query`) et renvoie `current_user_id`. Utilisez le `user_id` d'un membre comme `assignee_id` avec `assignee_type: member` pour créer ou modifier une tâche, ou pour filtrer les tâches. Les identifiants des lignes d'adhésion ne sont pas des identifiants d'assignation.
 
 Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
 

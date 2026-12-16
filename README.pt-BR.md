@@ -180,8 +180,13 @@ curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/ins
 multica setup self-host
 ```
 
-No Windows, defina `$env:MULTICA_MODE="with-server"` e execute o instalador em PowerShell:
-`irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`.
+No Windows, execute as duas etapas no PowerShell.
+
+```powershell
+$env:MULTICA_MODE="with-server"
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+multica setup self-host
+```
 
 Isso baixa as imagens oficiais do GHCR e requer Docker. Consulte o
 [Guia de Auto-hospedagem](https://multica.ai/docs/pt-BR/self-host-quickstart); se a tag selecionada no GHCR ainda não tiver sido
@@ -206,9 +211,10 @@ o runtime que você acabou de conectar, selecione um provedor e dê um nome a el
 **Criar com IA** gerar a configuração a partir de uma descrição. Esse nome é como ele aparece no
 quadro e nos comentários.
 
-**3. Atribua algo a ele.** Crie uma tarefa e defina o agente como responsável. Ele assume o
-trabalho, executa na sua máquina, comenta o andamento e move a tarefa para **Em revisão** quando
-terminar.
+**3. Atribua algo a ele.** Crie uma tarefa em **A fazer** e atribua-a ao agente para iniciar a
+execução na sua máquina. Atribuir uma tarefa no **Backlog** não inicia a execução. Quando quiser
+começar, mova a tarefa para **A fazer**. O agente comenta o andamento e move a tarefa para
+**Em revisão** quando terminar.
 
 Passo a passo completo: [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Tutorial](https://multica.ai/docs/pt-BR/tutorial)
 

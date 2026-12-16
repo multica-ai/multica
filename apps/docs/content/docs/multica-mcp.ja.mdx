@@ -65,6 +65,8 @@ url = "https://api.multica.ai/w/<workspace-slug>/mcp"
 multica mcp --workspace <workspace-slug>
 ```
 
+slug を指定すると、接続先が 1 つのワークスペースに固定されます。UUID は既定のワークスペースを設定するだけです。トークンの権限の範囲内で、ツールの `workspace` 引数に別のワークスペースを指定できます。特定のワークスペースに限定されたトークンは、その範囲でのみ使えます。
+
 ## 静的トークンのフォールバック（ヘッドレス・スクリプト向け）
 
 CI やスクリプトなどブラウザ認可が使えない環境では、**設定 → Multica MCP** の静的トークンセクションを展開し、ワークスペース限定の `mcp:read`（読み取り専用）または `mcp:read` + `mcp:write`（読み書き）の `mul_` トークンを発行できます。このトークンは一般の REST API や他ワークスペースにはアクセスできません。
@@ -88,9 +90,11 @@ CI やスクリプトなどブラウザ認可が使えない環境では、**設
 
 ## ツールと読み取り専用 MCP Resources
 
-### 13 個の厳選ツール
+### 14 個の厳選ツール
 
-読み取りツール（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`。
+読み取りツール（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`、`list_members`。
+
+`list_members` は名前またはメールアドレス（`query`）で表示可能なメンバーを検索し、`current_user_id` も返します。タスクの作成・更新時はメンバーの `user_id` を `assignee_id` とし、`assignee_type: member` を指定します。タスクの絞り込みにも同じ `user_id` を使います。メンバーシップ行の ID は担当者 ID ではありません。
 
 書き込みツール（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
 

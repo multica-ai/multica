@@ -90,6 +90,11 @@ malformed gate is `off` with reason `gate_missing` or `gate_invalid` for that
 gate alone, leaving the `guests` feature in the same policy untouched. See
 [Guest limit](#guest-limit).
 
+`gates.api_requests` (revision 13) is optional like `members`: a missing or
+malformed gate, including a `limit` below 1 or one carrying a period, is `off`
+with reason `gate_missing` or `gate_invalid` for that gate alone. See
+[API request limit](#api-request-limit).
+
 Responses tolerate unknown JSON fields and gates for additive compatibility.
 Unknown schema/action, malformed fields, a missing `autopilot_runs` gate, HTTP
 failures, and timeouts fail open.
@@ -224,6 +229,24 @@ already over the limit keep their access. `enforce` refuses with
 Clients read `GET /api/workspaces/{id}/guest-limit`, which returns `action`
 and, while a limit applies, `limit`, `guests` and `pending_invitations` (guest
 invitations only).
+
+## API request limit
+
+`api_requests` is the hourly request limit for each person's personal access
+tokens in a workspace. It is a rate, not a budget: a `limit` and no period.
+`middleware.APIRateLimiter` (`server/internal/middleware/api_ratelimit.go`)
+counts it in a Redis leaky bucket per person and workspace, where the
+workspace is the token's bound workspace or a verified `X-Workspace-ID` /
+`?workspace_id`; a request naming its workspace by slug, or naming two
+different IDs, counts per person.
+Requests without a workspace, sessions and agent-run tokens follow the
+deployment's `RATE_LIMIT_API_*` settings instead.
+
+`observe` admits a request past the limit and counts it as `would_reject`;
+`enforce` refuses it with `429 RATELIMITED` and `Retry-After`. Decisions are
+counted in `multica_api_rate_limit_decision_total`. A policy that is not cached
+is waited for at most 200 ms; past that, or when Redis fails, the request is
+admitted and counted as `fail_open`.
 
 ## Attachment storage limit
 

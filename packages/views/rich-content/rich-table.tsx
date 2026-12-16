@@ -173,6 +173,8 @@ function measureBasis(table: HTMLTableElement): string {
 function fitTables(fits: Iterable<TableFit>) {
   const due: [TableFit, number][] = [];
   for (const fit of fits) {
+    pendingInitialFits.delete(fit);
+    if (!fit.wrapper.isConnected || fit.table.rows.length === 0) continue;
     const available = fit.wrapper.clientWidth;
     // A hidden table has no layout to measure; it fits once it shows.
     if (available === 0) continue;
@@ -185,6 +187,7 @@ function fitTables(fits: Iterable<TableFit>) {
     }
     due.push([fit, available]);
   }
+  if (due.length === 0) return;
   const measure = (pending: [TableFit, number][], size: ContentSize, keep: (fit: TableFit, widths: number[]) => void) => {
     if (pending.length === 0) return;
     measureColumns(
@@ -216,15 +219,33 @@ function fitTables(fits: Iterable<TableFit>) {
   }
 }
 
-// One observer for every table, so a width change is fitted in one callback.
-// A table is fitted first when the observer reports it, not while it mounts:
-// a document's tables mount one after another, and a fit read in between
-// laid the whole document out once per table. The observer reports every new
-// table in one callback, after layout and before paint, and that first fit is
-// rendered at once, so no table paints before it is fitted.
+// One observer and one initial-mount microtask batch for every table:
+// mounting tables read no layout between renders (one pass per commit), while
+// newly mounted tables still finish fitting before ResizeObserver fires so
+// virtualized scroll containers never observe unfitted table heights.
 const tableFits = new Map<Element, TableFit>();
+const pendingInitialFits = new Set<TableFit>();
+let initialFitScheduled = false;
 let fitObserver: ResizeObserver | null = null;
 let awaitedFonts: Promise<unknown> | null = null;
+
+function flushInitialFits(): void {
+  initialFitScheduled = false;
+  if (pendingInitialFits.size === 0) return;
+  const batch = Array.from(pendingInitialFits);
+  pendingInitialFits.clear();
+  const ready = batch.filter(
+    (fit) => fit.wrapper.isConnected && fit.wrapper.clientWidth > 0 && fit.table.rows.length > 0,
+  );
+  if (ready.length > 0) flushSync(() => fitTables(ready));
+}
+
+function scheduleInitialFit(fit: TableFit): void {
+  pendingInitialFits.add(fit);
+  if (initialFitScheduled) return;
+  initialFitScheduled = true;
+  queueMicrotask(flushInitialFits);
+}
 
 function watchFit(fit: TableFit): () => void {
   tableFits.set(fit.wrapper, fit);
@@ -235,6 +256,7 @@ function watchFit(fit: TableFit): () => void {
       else fitTables(fits);
     });
     fitObserver.observe(fit.wrapper);
+    scheduleInitialFit(fit);
   } else {
     fitTables([fit]);
   }
@@ -250,6 +272,7 @@ function watchFit(fit: TableFit): () => void {
     });
   }
   return () => {
+    pendingInitialFits.delete(fit);
     tableFits.delete(fit.wrapper);
     fitObserver?.unobserve(fit.wrapper);
     if (tableFits.size === 0) {

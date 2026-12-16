@@ -395,22 +395,14 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			}
 		}
 
-		// Phase 1 (MUL-1138): the per-resource scope routing for high-frequency
-		// task/chat events is intentionally NOT enabled yet. The server-side
-		// pieces — Hub.subscribe/unsubscribe protocol, ScopeAuthorizer, Redis
-		// Streams relay — have all landed, but the client (WSClient + the
-		// per-page chat/task hooks) does not yet send `subscribe` frames or
-		// replay subscriptions on reconnect. Routing these events through
-		// `BroadcastToScope("task"|"chat", ...)` today would silently drop
-		// every chat/task message on the floor, breaking the live chat
-		// timeline, chat unread badges, and pending-task UI.
-		//
-		// Until the client lands its scope-subscription PR, task events stay
-		// on workspace fanout, except chat-task transcripts, which take the
-		// creator-only user-scope route above. The `Event.TaskID` /
-		// `Event.ChatSessionID` hints are still populated by producers so
-		// that flipping the switch later is a one-line change here. See
-		// review on PR #1429 for context.
+		// Task events stay on workspace fanout, except chat-task transcripts,
+		// which take the creator-only user-scope route above. Clients that
+		// connect with task_messages=subscribed send `subscribe` frames for
+		// the runs they show, and the hub narrows an issue run's task:message
+		// to those subscribers at delivery (MUL-11279), so this route still
+		// decides who may receive a frame and the subscription only decides
+		// whether a client wants it. Clients that never subscribe keep the
+		// full fanout.
 
 		if e.WorkspaceID != "" {
 			realtime.M.RecordEvent(e.Type)
