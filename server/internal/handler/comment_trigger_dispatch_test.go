@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -147,5 +148,151 @@ func TestCompleteTask_SynthesizedCommentDoesNotWakeItsAuthor(t *testing.T) {
 	}
 	if n := pendingTaskCountForAgentIssue(t, issueID, authorID); n != 0 {
 		t.Fatalf("self-mentioning author has %d pending tasks, want 0", n)
+	}
+}
+
+// newSynthesizedSquadWorkerFixture creates a squad-assigned issue and a running
+// worker task for fx.OtherID, the shape whose completion synthesizes a comment
+// on a squad-assigned issue. Task and comment rows on the fixture issue are
+// deleted before the fixture's own issue/squad cleanup.
+func newSynthesizedSquadWorkerFixture(t *testing.T) (squadCommentTriggerFixture, string) {
+	t.Helper()
+	ctx := context.Background()
+	fx := newSquadCommentTriggerFixture(t)
+	issueID := uuidToString(fx.Issue.ID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
+	})
+	var runtimeID string
+	if err := testPool.QueryRow(ctx, `SELECT runtime_id FROM agent WHERE id = $1`, fx.OtherID).Scan(&runtimeID); err != nil {
+		t.Fatalf("load worker runtime: %v", err)
+	}
+	taskID := dbfx.Task(t, fx.OtherID, testutil.Cols{
+		"runtime_id":          runtimeID,
+		"issue_id":            issueID,
+		"status":              "running",
+		"is_leader_task":      false,
+		"started_at":          testutil.Raw("now() - interval '1 minute'"),
+		"originator_user_id":  testUserID,
+		"accountable_user_id": testUserID,
+	})
+	return fx, taskID
+}
+
+func countQueuedLeaderTasksForIssue(t *testing.T, issueID, leaderID string) int {
+	t.Helper()
+	var n int
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued' AND is_leader_task = TRUE
+	`, issueID, leaderID).Scan(&n); err != nil {
+		t.Fatalf("count queued leader tasks: %v", err)
+	}
+	return n
+}
+
+// TestCompleteTask_SynthesizedCommentWithoutMentionDoesNotWakeSquadLeader pins
+// the explicit-mentions-only contract: an agent that completes a worker task
+// on a squad-assigned issue without posting its own comment and without any
+// explicit @agent / @squad mention in its output must not implicitly wake the
+// squad leader.
+func TestCompleteTask_SynthesizedCommentWithoutMentionDoesNotWakeSquadLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	fx, taskID := newSynthesizedSquadWorkerFixture(t)
+	issueID := uuidToString(fx.Issue.ID)
+
+	w := completeTaskViaHandler(t, taskID, "worker done — no follow-up needed")
+	if w.Code != http.StatusOK {
+		t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND author_id=$2 AND type='comment'`, issueID, fx.OtherID); n != 1 {
+		t.Fatalf("synthesized comments = %d, want 1", n)
+	}
+	if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 0 {
+		t.Fatalf("no-mention synthesized completion queued %d leader tasks, want 0", n)
+	}
+}
+
+// TestCompleteTask_SynthesizedCommentExplicitMentionQueuesTarget pins the
+// positive path on a squad-assigned issue: an explicit agent mention in the
+// synthesized output still queues the mentioned agent, without also waking the
+// squad leader.
+func TestCompleteTask_SynthesizedCommentExplicitMentionQueuesTarget(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	targetID := createHandlerTestAgent(t, "Synthesized Mention Target", nil)
+	fx, taskID := newSynthesizedSquadWorkerFixture(t)
+	issueID := uuidToString(fx.Issue.ID)
+
+	w := completeTaskViaHandler(t, taskID,
+		"done. [@Target](mention://agent/"+targetID+") please take over")
+	if w.Code != http.StatusOK {
+		t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if n := queuedTaskCountForAgentIssue(t, issueID, targetID); n != 1 {
+		t.Fatalf("mentioned target has %d queued tasks, want 1", n)
+	}
+	if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 0 {
+		t.Fatalf("explicit-mention synthesized completion queued %d leader tasks, want 0", n)
+	}
+}
+
+// TestCompleteTask_SynthesizedCommentRefusedMentionDoesNotFallBackToLeader
+// covers the all-refused fallback: when every explicit mention in a synthesized
+// completion comment is refused, the comment must not fall back to the
+// assigned squad leader.
+func TestCompleteTask_SynthesizedCommentRefusedMentionDoesNotFallBackToLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	fx, taskID := newSynthesizedSquadWorkerFixture(t)
+	issueID := uuidToString(fx.Issue.ID)
+
+	// A well-formed id with no agent in this workspace resolves to a blocked
+	// mention, so every explicit target is refused.
+	w := completeTaskViaHandler(t, taskID,
+		"done. [@Ghost](mention://agent/00000000-0000-0000-0000-000000000001) please check")
+	if w.Code != http.StatusOK {
+		t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND author_id=$2 AND type='comment'`, issueID, fx.OtherID); n != 1 {
+		t.Fatalf("synthesized comments = %d, want 1", n)
+	}
+	if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 0 {
+		t.Fatalf("all-refused synthesized completion queued %d leader tasks, want 0", n)
+	}
+}
+
+// TestCreateComment_PlainCommentStillWakesSquadLeader guards the explicit
+// comment path: the explicit-mentions-only restriction applies to synthesized
+// completion comments only, so a member's plain comment on the same
+// squad-assigned issue must still wake the squad leader through the implicit
+// fallback.
+func TestCreateComment_PlainCommentStillWakesSquadLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newSquadCommentTriggerFixture(t)
+	issueID := uuidToString(fx.Issue.ID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
+	})
+
+	w := httptest.NewRecorder()
+	r := newRequest("POST", "/api/issues/"+issueID+"/comments", map[string]any{
+		"content": "any update on this?",
+	})
+	r = withURLParam(r, "id", issueID)
+	testHandler.CreateComment(w, r)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateComment: expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 1 {
+		t.Fatalf("plain member comment queued %d leader tasks, want 1", n)
 	}
 }

@@ -1587,6 +1587,13 @@ type commentTriggerComputeOptions struct {
 	// by the originator, not the immediate agent principal. Members are their
 	// own originator so this may be empty for member-authored triggers.
 	OriginatorUserID string
+	// ExplicitMentionsOnly restricts routing to explicit @agent / @squad
+	// mentions. Every implicit fallback route (assignee, squad leader, thread
+	// parent, conversation continuation) is skipped, including the all-refused
+	// fallback after explicit mentions were blocked. Used for synthesized
+	// completion comments, which may wake only the targets their final output
+	// names explicitly.
+	ExplicitMentionsOnly bool
 	// handoffPlan collects the squad handoffs this comment records once its
 	// routing is enqueued. Nil for previews, which must not record anything.
 	handoffPlan *squadHandoffPlan
@@ -2152,6 +2159,15 @@ func isNoteComment(content string) bool {
 // steer names the running turns the author chose: a recipient whose chosen
 // turn is still running receives this comment there instead of a follow-up run.
 func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool) {
+	return h.triggerTasksForCommentMode(ctx, issue, comment, parentComment, actorType, actorID, originatorUserID, suppressAgentIDs, steer, false)
+}
+
+// triggerTasksForCommentMode is triggerTasksForComment with the explicit-only
+// switch for synthesized completion comments. explicitMentionsOnly=true keeps
+// explicit @agent / @squad mention routing identical but suppresses every
+// implicit fallback route, including the fallback used when every explicit
+// mention was refused or failed to resolve.
+func (h *Handler) triggerTasksForCommentMode(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest, explicitMentionsOnly bool) ([]CommentTriggerOutcome, bool) {
 	if isNoteComment(comment.Content) {
 		return nil, false
 	}
@@ -2160,6 +2176,7 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 		ExcludeTriggerCommentID: comment.ID,
 		AuthoringTaskID:         comment.SourceTaskID,
 		OriginatorUserID:        originatorUserID,
+		ExplicitMentionsOnly:    explicitMentionsOnly,
 		handoffPlan:             handoffPlan,
 	})
 	triggers = filterSuppressedCommentAgentTriggers(triggers, suppressAgentIDs)
@@ -2176,7 +2193,7 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	// no one. Route it the way the same comment without those mentions would
 	// go; the mention outcomes stay as they were. An agent already tried for a
 	// mention is not tried again.
-	if commentMentionsAllRefused(targets, outcomes, enqueued) {
+	if !explicitMentionsOnly && commentMentionsAllRefused(targets, outcomes, enqueued) {
 		var fallback []commentAgentTrigger
 		for _, trigger := range h.agentCommentFallbackTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
 			ExcludeTriggerCommentID: comment.ID,
@@ -2923,6 +2940,12 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 			triggers, targets = h.applyDirectSquadHandoff(ctx, issue, handoffAuthor, triggers, targets, opts)
 		}
 		return triggers, targets
+	}
+	if opts.ExplicitMentionsOnly {
+		// Comments restricted to explicit mentions wake nobody through an
+		// implicit route: no assignee, squad leader, thread parent or
+		// conversation continuation, and no @all/@member fallback.
+		return nil, nil
 	}
 	// A member who @mentions people (a member or @all) and no agent/squad is
 	// talking to humans, so the implicit fallbacks stay quiet. An agent's

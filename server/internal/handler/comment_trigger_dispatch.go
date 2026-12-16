@@ -7,16 +7,25 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// DispatchSynthesizedCommentTriggers runs the comment trigger pipeline for a
-// comment TaskService synthesized itself (the completion fallback), which no
-// request carried and which therefore never reached this pipeline. Without it,
-// an @mention in an agent's final output is written but nobody is woken, while
-// the same text posted through the comment API or reported by the daemon does
-// dispatch.
+// DispatchSynthesizedCommentTriggers runs the explicit-mentions-only comment
+// trigger path for a comment TaskService synthesized itself (the completion
+// fallback), which no request carried and which therefore never reached this
+// pipeline. Without it, an @mention in an agent's final output is written but
+// nobody is woken, while the same text posted through the comment API or
+// reported by the daemon does dispatch.
 //
-// It is a thin wrapper over triggerTasksForComment on purpose: mention
-// resolution, the invocation gate, enqueue/coalesce, squad handoff, blocked
-// runtime notices and dedup stay in the one place that already implements them.
+// It is a thin wrapper over triggerTasksForCommentMode with explicit-only
+// routing on purpose: explicit @agent / @squad mention resolution, the
+// invocation gate, enqueue/coalesce, direct squad handoff, blocked runtime
+// notices and dedup stay in the one place that already implements them. The
+// explicit-only mode skips every implicit route (issue assignee, assigned or
+// guest squad-leader fallback, thread parent, conversation continuation) and
+// the all-refused fallback, so a completion comment with no explicit mention
+// wakes nobody, and one whose explicit mentions are all refused does not
+// silently wake a squad leader instead. Notes (`/note`) still dispatch nothing.
+// Only "comment" rows reach this path: a "system" row is a failure or repair
+// notice whose text can contain '@' without meaning a mention.
+//
 // The comment's source_task_id is the completed task, so the pipeline reads it
 // as the authoring run and excludes that run from its own cascade.
 //
@@ -40,42 +49,15 @@ import (
 // plumbed through, or a new column) plus the same coverage for explicit
 // comments; adding it here only would make the two paths disagree.
 func (h *Handler) DispatchSynthesizedCommentTriggers(ctx context.Context, issue db.Issue, comment db.Comment) {
-	var parentComment *db.Comment
-	if comment.ParentID.Valid {
-		// Thread membership decides thread_parent routing, so resolve the parent
-		// the way the reconcile path does. A missing parent (deleted) leaves the
-		// comment routed as a root rather than aborting the dispatch.
-		parent, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
-			ID:          comment.ParentID,
-			WorkspaceID: issue.WorkspaceID,
-		})
-		if err != nil {
-			slog.Warn("synthesized comment trigger: load parent comment failed",
-				"issue_id", uuidToString(issue.ID),
-				"comment_id", uuidToString(comment.ID),
-				"parent_id", uuidToString(comment.ParentID),
-				"error", err)
-		} else {
-			parentComment = &parent
-		}
-	}
 	// An agent-authored comment is authorized by the human at the top of its
 	// trigger chain, not by the agent principal (MUL-3963). Resolved exactly as
 	// the daemon comment path does; a chain with no human stays empty rather
 	// than borrowing the author as a stand-in originator.
 	originatorUserID := uuidToString(h.TaskService.ResolveOriginatorFromTriggerComment(ctx, issue.WorkspaceID, comment.ID))
-	outcomes, noAgentRoute := h.triggerTasksForComment(ctx, issue, comment, parentComment, "agent", uuidToString(comment.AuthorID), originatorUserID, nil, commentSteerRequest{})
-	if len(outcomes) == 0 && !noAgentRoute {
-		// No explicit mention resolved, but the pipeline still did not call this a
-		// dead end: the implicit fallback (a squad leader's reply, a guest squad
-		// leader) enqueued a run. A note comment also returns nil/false and
-		// enqueued nothing, so it stays silent.
-		if !isNoteComment(comment.Content) {
-			slog.Info("synthesized comment dispatched an implicit route",
-				"issue_id", uuidToString(issue.ID),
-				"comment_id", uuidToString(comment.ID),
-				"author_agent_id", uuidToString(comment.AuthorID))
-		}
+	// Explicit-only routing ignores thread membership, so no parent load is
+	// needed here.
+	outcomes, noAgentRoute := h.triggerTasksForCommentMode(ctx, issue, comment, nil, "agent", uuidToString(comment.AuthorID), originatorUserID, nil, commentSteerRequest{}, true)
+	if isNoteComment(comment.Content) {
 		return
 	}
 	// No caller sees a receipt for a synthesized comment, so the pipeline's
@@ -84,7 +66,7 @@ func (h *Handler) DispatchSynthesizedCommentTriggers(ctx context.Context, issue 
 	// for a reason nobody will be told about. Every other outcome — including a
 	// deliberate refusal such as self_trigger_suppressed or target_unavailable —
 	// is a real answer and folds into the one summary line, which also records
-	// that the comment had no agent route at all.
+	// that the comment had no explicit agent/squad mention at all.
 	enqueued, blocked := 0, 0
 	for _, outcome := range outcomes {
 		switch outcome.Status {
