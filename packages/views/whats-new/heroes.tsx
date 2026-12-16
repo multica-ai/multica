@@ -126,7 +126,7 @@ function MenuItem({
   return (
     <div
       className={cn(
-        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap [&_svg]:size-3.5 [&_svg]:text-muted-foreground",
+        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
         active && "bg-accent",
         danger && "text-destructive [&_svg]:text-destructive",
       )}
@@ -422,7 +422,7 @@ function SnoozeArt() {
           <InboxRowArt title={136} detail={72} agent />
         </div>
       </Surface>
-      <Menu className="top-[3.25rem] left-[10.75rem] w-56">
+      <Menu className="top-[3.25rem] left-[6.75rem] w-64">
         <div className="px-2 py-1 text-caption font-medium text-muted-foreground">{t(($) => $.snooze.menu_title)}</div>
         {options.map((option, i) => (
           <MenuItem
@@ -430,8 +430,8 @@ function SnoozeArt() {
             icon={option.preset === "this_morning" || option.preset === "tomorrow_morning" ? <Sun /> : <Clock />}
             active={i === 0}
           >
-            <span className="whitespace-nowrap">{presetLabel[option.preset]}</span>
-            <span className="ml-auto pl-2 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
+            <span className="min-w-0 truncate">{presetLabel[option.preset]}</span>
+            <span className="ml-auto shrink-0 pl-2 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
               {formatSnoozeTime(option.until, now, locale, {
                 preferWeekday: option.preset === "tomorrow_morning",
               })}

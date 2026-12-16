@@ -168,8 +168,8 @@ function SnoozeChoices({
         {inboxSnoozeOptions(now).map((option) => (
           <DropdownMenuItem key={option.preset} onClick={() => onSnooze(option.until)}>
             {isMorningSnoozePreset(option.preset) ? <Sun className="size-4" /> : <Clock className="size-4" />}
-            <span className="whitespace-nowrap">{presetLabel(option.preset)}</span>
-            <DropdownMenuShortcut className="pl-3 tracking-normal whitespace-nowrap tabular-nums">
+            <span className="min-w-0 flex-1">{presetLabel(option.preset)}</span>
+            <DropdownMenuShortcut className="shrink-0 pl-3 tracking-normal whitespace-nowrap tabular-nums">
               {formatSnoozeTime(option.until, now, locale, {
                 preferWeekday: option.preset === "tomorrow_morning",
               })}

@@ -102,12 +102,12 @@ export function IssueSnoozeMenuItem({
             {inboxSnoozeOptions(now).map((option) => (
               <P.Item key={option.preset} onClick={() => snoozeIssue(issue, option.until)}>
                 {isMorningSnoozePreset(option.preset) ? (
-                  <Sun className="h-3.5 w-3.5" />
+                  <Sun className="h-3.5 w-3.5 shrink-0" />
                 ) : (
-                  <Clock className="h-3.5 w-3.5" />
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
                 )}
-                <span className="flex-1 whitespace-nowrap">{presetLabel(option.preset)}</span>
-                <span className="ml-auto pl-3 text-caption whitespace-nowrap tabular-nums text-muted-foreground">
+                <span className="min-w-0 flex-1">{presetLabel(option.preset)}</span>
+                <span className="ml-auto shrink-0 pl-3 text-caption whitespace-nowrap tabular-nums text-muted-foreground">
                   {formatSnoozeTime(option.until, now, locale, {
                     preferWeekday: option.preset === "tomorrow_morning",
                   })}
