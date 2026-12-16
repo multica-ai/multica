@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlarmClock, CalendarDays, ChevronRight, Clock, Undo2, X } from "@multica/ui/icons";
+import { AlarmClock, CalendarDays, ChevronRight, Clock, Sun, Undo2, X } from "@multica/ui/icons";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { inboxSnoozeOptions } from "@multica/core/inbox/snooze";
 import type { Issue } from "@multica/core/types";
 import {
+  isMorningSnoozePreset,
   SnoozeTimePicker,
   useSnoozePresetLabel,
 } from "../../inbox/components/inbox-snooze-menu";
@@ -69,7 +70,7 @@ export function IssueSnoozeMenuItem({
           t(($) => $.snooze.action)
         )}
       </P.SubTrigger>
-      <P.SubContent className={picking ? "w-auto p-1" : "w-64"}>
+      <P.SubContent className={picking ? "w-auto p-1" : "w-68"}>
         {picking ? (
           <SubmenuPanel>
             <SnoozeTimePicker
@@ -100,10 +101,16 @@ export function IssueSnoozeMenuItem({
             )}
             {inboxSnoozeOptions(now).map((option) => (
               <P.Item key={option.preset} onClick={() => snoozeIssue(issue, option.until)}>
-                <Clock className="h-3.5 w-3.5" />
-                <span className="flex-1">{presetLabel(option.preset)}</span>
-                <span className="ml-auto pl-3 text-caption tabular-nums text-muted-foreground">
-                  {formatSnoozeTime(option.until, now, locale)}
+                {isMorningSnoozePreset(option.preset) ? (
+                  <Sun className="h-3.5 w-3.5" />
+                ) : (
+                  <Clock className="h-3.5 w-3.5" />
+                )}
+                <span className="flex-1 whitespace-nowrap">{presetLabel(option.preset)}</span>
+                <span className="ml-auto pl-3 text-caption whitespace-nowrap tabular-nums text-muted-foreground">
+                  {formatSnoozeTime(option.until, now, locale, {
+                    preferWeekday: option.preset === "tomorrow_morning",
+                  })}
                 </span>
               </P.Item>
             ))}

@@ -12,32 +12,67 @@ import {
 const at = (y: number, m: number, d: number, h: number, min = 0) => new Date(y, m - 1, d, h, min);
 
 describe("inboxSnoozeOptions", () => {
-  it("offers one and three hours, then one day, three days and a week at the same time", () => {
-    // A Monday.
+  it("offers one and three hours, then tomorrow morning, three days, and a week anchored at 9:00", () => {
+    // A Monday afternoon.
     expect(inboxSnoozeOptions(at(2026, 11, 16, 14, 20))).toEqual([
       { preset: "hours_1", until: at(2026, 11, 16, 15, 20) },
       { preset: "hours_3", until: at(2026, 11, 16, 17, 20) },
-      { preset: "days_1", until: at(2026, 11, 17, 14, 20) },
-      { preset: "days_3", until: at(2026, 11, 19, 14, 20) },
-      { preset: "weeks_1", until: at(2026, 11, 23, 14, 20) },
-    ]);
-  });
-
-  it("brings days back in the morning when snoozed at night", () => {
-    expect(inboxSnoozeOptions(at(2026, 11, 16, 23, 40))).toEqual([
-      { preset: "hours_1", until: at(2026, 11, 17, 0, 40) },
-      { preset: "hours_3", until: at(2026, 11, 17, 2, 40) },
-      { preset: "days_1", until: at(2026, 11, 17, 9) },
+      { preset: "tomorrow_morning", until: at(2026, 11, 17, 9) },
       { preset: "days_3", until: at(2026, 11, 19, 9) },
       { preset: "weeks_1", until: at(2026, 11, 23, 9) },
     ]);
-    // After midnight a day is still counted from today.
-    expect(inboxSnoozeOptions(at(2026, 11, 17, 1, 30))[2]?.until).toEqual(at(2026, 11, 18, 9));
+
+    // An evening triage also wakes up at 9:00 rather than tomorrow evening.
+    expect(inboxSnoozeOptions(at(2026, 11, 16, 19, 15))).toEqual([
+      { preset: "hours_1", until: at(2026, 11, 16, 20, 15) },
+      { preset: "hours_3", until: at(2026, 11, 16, 22, 15) },
+      { preset: "tomorrow_morning", until: at(2026, 11, 17, 9) },
+      { preset: "days_3", until: at(2026, 11, 19, 9) },
+      { preset: "weeks_1", until: at(2026, 11, 23, 9) },
+    ]);
   });
 
-  it("keeps the clock time across the end of daylight saving", () => {
-    // Calendar days, not 24-hour steps: 9:30 stays 9:30 whatever the zone does.
-    expect(inboxSnoozeOptions(at(2026, 10, 31, 9, 30))[4]?.until).toEqual(at(2026, 11, 7, 9, 30));
+  it("maps late-night hours (00:00-05:59) to this morning at 9:00 and switches at 06:00", () => {
+    expect(inboxSnoozeOptions(at(2026, 11, 16, 23, 40))).toEqual([
+      { preset: "hours_1", until: at(2026, 11, 17, 0, 40) },
+      { preset: "hours_3", until: at(2026, 11, 17, 2, 40) },
+      { preset: "tomorrow_morning", until: at(2026, 11, 17, 9) },
+      { preset: "days_3", until: at(2026, 11, 19, 9) },
+      { preset: "weeks_1", until: at(2026, 11, 23, 9) },
+    ]);
+
+    expect(inboxSnoozeOptions(at(2026, 11, 17, 1, 30))).toEqual([
+      { preset: "hours_1", until: at(2026, 11, 17, 2, 30) },
+      { preset: "hours_3", until: at(2026, 11, 17, 4, 30) },
+      { preset: "this_morning", until: at(2026, 11, 17, 9) },
+      { preset: "days_3", until: at(2026, 11, 20, 9) },
+      { preset: "weeks_1", until: at(2026, 11, 24, 9) },
+    ]);
+
+    // Boundary: 05:59 still targets today 9:00 (strictly after 08:59); 06:00 targets tomorrow 9:00.
+    expect(inboxSnoozeOptions(at(2026, 11, 17, 5, 59))[2]).toEqual({
+      preset: "this_morning",
+      until: at(2026, 11, 17, 9),
+    });
+    expect(inboxSnoozeOptions(at(2026, 11, 17, 6, 0))[2]).toEqual({
+      preset: "tomorrow_morning",
+      until: at(2026, 11, 18, 9),
+    });
+  });
+
+  it("is strictly increasing across every hour of the day", () => {
+    for (let h = 0; h < 24; h++) {
+      const options = inboxSnoozeOptions(at(2026, 11, 16, h, 30));
+      expect(options).toHaveLength(5);
+      for (let i = 1; i < options.length; i++) {
+        expect(options[i]!.until.getTime()).toBeGreaterThan(options[i - 1]!.until.getTime());
+      }
+    }
+  });
+
+  it("keeps 9:00 local time across the end of daylight saving", () => {
+    // Calendar days, not 24-hour steps: 9:00 stays 9:00 whatever the zone does.
+    expect(inboxSnoozeOptions(at(2026, 10, 31, 9, 30))[4]?.until).toEqual(at(2026, 11, 7, 9, 0));
   });
 });
 

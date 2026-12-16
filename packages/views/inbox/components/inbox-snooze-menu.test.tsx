@@ -42,15 +42,29 @@ describe("InboxSnoozeMenu", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("offers five durations, each with the time it ends", async () => {
+  it("offers five durations, with day-level presets anchored to 9:00", async () => {
     renderWithI18n(<Harness />);
     const items = await screen.findAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
       "1 hour3:20 PM",
       "3 hours5:20 PM",
-      "1 daytomorrow 2:20 PM",
-      "3 daysThu 2:20 PM",
-      "1 weekNov 23, 2:20 PM",
+      "Tomorrow morningTue 9:00 AM",
+      "3 daysThu 9:00 AM",
+      "1 weekNov 23, 9:00 AM",
+      "Pick a date and time...",
+    ]);
+  });
+
+  it("offers 'This morning' after midnight until 06:00", async () => {
+    vi.setSystemTime(new Date(2026, 10, 17, 1, 30));
+    renderWithI18n(<Harness />);
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "1 hour2:30 AM",
+      "3 hours4:30 AM",
+      "This morning9:00 AM",
+      "3 daysFri 9:00 AM",
+      "1 weekNov 24, 9:00 AM",
       "Pick a date and time...",
     ]);
   });

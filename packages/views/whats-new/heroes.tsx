@@ -38,6 +38,7 @@ import {
   Server,
   Sparkles,
   Square,
+  Sun,
   Trash2,
   Users,
   WeChat,
@@ -385,7 +386,13 @@ function InboxRowArt({ title, detail, agent, active }: { title: number; detail: 
   );
 }
 
-const SNOOZE_PRESETS_SHOWN: InboxSnoozePreset[] = ["hours_1", "hours_3", "days_1", "days_3"];
+const SNOOZE_PRESETS_SHOWN: InboxSnoozePreset[] = [
+  "hours_1",
+  "hours_3",
+  "this_morning",
+  "tomorrow_morning",
+  "days_3",
+];
 
 function SnoozeArt() {
   const { t } = useT("inbox");
@@ -395,7 +402,8 @@ function SnoozeArt() {
   const presetLabel: Record<InboxSnoozePreset, string> = {
     hours_1: t(($) => $.snooze.hours_1),
     hours_3: t(($) => $.snooze.hours_3),
-    days_1: t(($) => $.snooze.days_1),
+    this_morning: t(($) => $.snooze.this_morning),
+    tomorrow_morning: t(($) => $.snooze.tomorrow_morning),
     days_3: t(($) => $.snooze.days_3),
     weeks_1: t(($) => $.snooze.weeks_1),
   };
@@ -414,13 +422,19 @@ function SnoozeArt() {
           <InboxRowArt title={136} detail={72} agent />
         </div>
       </Surface>
-      <Menu className="top-[3.25rem] left-[10.75rem] w-52">
+      <Menu className="top-[3.25rem] left-[10.75rem] w-56">
         <div className="px-2 py-1 text-caption font-medium text-muted-foreground">{t(($) => $.snooze.menu_title)}</div>
         {options.map((option, i) => (
-          <MenuItem key={option.preset} icon={<Clock />} active={i === 0}>
-            <span>{presetLabel[option.preset]}</span>
-            <span className="ml-auto pl-2 text-caption text-muted-foreground tabular-nums">
-              {formatSnoozeTime(option.until, now, locale)}
+          <MenuItem
+            key={option.preset}
+            icon={option.preset === "this_morning" || option.preset === "tomorrow_morning" ? <Sun /> : <Clock />}
+            active={i === 0}
+          >
+            <span className="whitespace-nowrap">{presetLabel[option.preset]}</span>
+            <span className="ml-auto pl-2 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
+              {formatSnoozeTime(option.until, now, locale, {
+                preferWeekday: option.preset === "tomorrow_morning",
+              })}
             </span>
           </MenuItem>
         ))}

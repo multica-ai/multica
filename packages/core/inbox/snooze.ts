@@ -1,7 +1,13 @@
 import type { InboxItem } from "../types";
 
 /** How long the Inbox offers to snooze an issue for. */
-export type InboxSnoozePreset = "hours_1" | "hours_3" | "days_1" | "days_3" | "weeks_1";
+export type InboxSnoozePreset =
+  | "hours_1"
+  | "hours_3"
+  | "this_morning"
+  | "tomorrow_morning"
+  | "days_3"
+  | "weeks_1";
 
 export interface InboxSnoozeOption {
   preset: InboxSnoozePreset;
@@ -11,41 +17,36 @@ export interface InboxSnoozeOption {
 /** The server refuses a snooze further out than this. */
 export const INBOX_SNOOZE_MAX_DAYS = 366;
 
-/** Where the date picker's time starts, and where a day-long snooze made at night lands. */
+/** Where day-level snooze presets and the date picker's default time land. */
 export const INBOX_SNOOZE_MORNING = "09:00";
 
 const MORNING_HOUR = 9;
-// A snooze of a day or more made between these hours comes back in the morning.
-const NIGHT_START_HOUR = 22;
-const NIGHT_END_HOUR = 6;
+// Between midnight and this hour, the morning preset targets later this same morning.
+const LATE_NIGHT_END_HOUR = 6;
 const HOUR_MS = 60 * 60 * 1000;
 
-const PRESETS: { preset: InboxSnoozePreset; hours?: number; days?: number }[] = [
-  { preset: "hours_1", hours: 1 },
-  { preset: "hours_3", hours: 3 },
-  { preset: "days_1", days: 1 },
-  { preset: "days_3", days: 3 },
-  { preset: "weeks_1", days: 7 },
-];
+function atMorning(now: Date, daysAhead: number): Date {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysAhead, MORNING_HOUR, 0, 0, 0);
+}
 
 /**
  * Snooze choices for `now`, in the viewer's own time zone, soonest first.
  *
- * Hours are added as they are. Days keep the clock time, counted in calendar
- * days so a daylight-saving change does not shift it, except at night, when
- * the same time days later would be the middle of a night too: then they land
- * at 9:00.
+ * Hours are added as they are. Day-level presets always anchor to 9:00 local
+ * time so an evening snooze wakes up in the morning rather than the next
+ * evening; between 00:00 and 05:59 the morning preset targets today at 9:00.
  */
 export function inboxSnoozeOptions(now: Date): InboxSnoozeOption[] {
-  const hour = now.getHours();
-  const night = hour >= NIGHT_START_HOUR || hour < NIGHT_END_HOUR;
-  return PRESETS.map(({ preset, hours, days }) => {
-    if (hours) return { preset, until: new Date(now.getTime() + hours * HOUR_MS) };
-    const until = new Date(now);
-    until.setDate(until.getDate() + (days ?? 0));
-    if (night) until.setHours(MORNING_HOUR, 0, 0, 0);
-    return { preset, until };
-  });
+  const lateNight = now.getHours() < LATE_NIGHT_END_HOUR;
+  return [
+    { preset: "hours_1", until: new Date(now.getTime() + HOUR_MS) },
+    { preset: "hours_3", until: new Date(now.getTime() + 3 * HOUR_MS) },
+    lateNight
+      ? { preset: "this_morning", until: atMorning(now, 0) }
+      : { preset: "tomorrow_morning", until: atMorning(now, 1) },
+    { preset: "days_3", until: atMorning(now, 3) },
+    { preset: "weeks_1", until: atMorning(now, 7) },
+  ];
 }
 
 /**
