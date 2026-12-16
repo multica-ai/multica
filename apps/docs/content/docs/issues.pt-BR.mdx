@@ -35,7 +35,7 @@ Cada tarefa tem um número, como `MUL-123`. Os dígitos aumentam em sequência d
 
 ### Criar com agente [#create-with-agent]
 
-Descreva o trabalho, escolha um agente ou squad em **Criado por** e clique em **Criar**. A caixa fecha imediatamente. O agente trabalha em segundo plano, transforma o pedido em título e descrição e cria a tarefa; o sucesso ou a falha aparece na sua caixa de entrada. Uma notificação de falha traz o botão **Editar no formulário avançado**, que leva seu pedido original para o formulário manual. Ela também traz **Enviar novamente**, que reabre esta caixa com seu pedido e o agente já preenchidos; nada é enviado até você clicar em **Criar**. Um motivo curto, de uma linha, aparece na própria notificação; a saída mais longa do agente fica em **Detalhes técnicos**, recolhido por padrão.
+Descreva o trabalho, escolha um agente ou squad em **Criado por** e clique em **Criar**. A caixa fecha imediatamente. O agente trabalha em segundo plano, transforma o pedido em título e descrição e cria a tarefa; o sucesso ou a falha aparece na sua caixa de entrada. Uma notificação de falha traz o botão **Editar no formulário avançado**, que leva seu pedido original para o formulário manual. Ela também traz **Enviar novamente**, que reabre esta caixa com seu pedido e o agente já preenchidos; nada é enviado até você clicar em **Criar**. Se um erro temporário impedir o carregamento dos anexos originais, nenhum dos dois formulários será aberto. Tente novamente em instantes. Anexos excluídos ou que você não pode mais acessar ficam de fora. Um motivo curto, de uma linha, aparece na própria notificação; a saída mais longa do agente fica em **Detalhes técnicos**, recolhido por padrão.
 
 <IssueDraftDemo />
 
@@ -150,6 +150,8 @@ As filhas diretas de uma tarefa ficam listadas em **Subtarefas** abaixo da descr
 Criar uma subtarefa a partir da tarefa pai já preenche o projeto e, quando definido, o responsável. Na criação manual, **Copiar campos da tarefa pai** permite escolher prioridade, etiquetas, datas ou propriedades personalizadas específicas para copiar. Apenas os valores selecionados substituem os valores do formulário, uma única vez; mudanças posteriores na tarefa pai não são sincronizadas. A filha mantém sua própria descrição e status. Etiquetas, data de início e propriedades personalizadas continuam no rascunho manual ao alternar para Criar com agente.
 
 Subtarefas podem receber uma **etapa** para avançar em lotes — 1, 2, 3. Uma etapa posterior aguarda automaticamente até que todas as subtarefas de todas as etapas anteriores cheguem a `done` (Concluído) ou `cancelled` (Cancelado): subtarefas criadas em `todo` (A fazer) começam automaticamente assim que as etapas anteriores terminam, enquanto subtarefas estacionadas em `backlog` (Backlog) permanecem estacionadas e despertam o responsável da tarefa pai para revisá-las e promovê-las. A tarefa pai também é despertada quando todas as subtarefas são encerradas (subtarefas sem etapa contam como um único lote e notificam uma vez quando todas terminam). Consulte [Relações](#relations) e [Despertar de tarefas](/issue-wakeups) para ver as regras completas.
+
+Ao criar ou editar uma subtarefa, abra **Etapa** e escolha de 1 a 10 ou digite um número inteiro de 1 a 2147483647 e pressione Enter. A lista se expande conforme as etapas usadas e pula grandes intervalos. Em ações em lote, só é possível escolher entre as opções da lista.
 
 ## Visualizações e configurações de exibição [#switch-views]
 

@@ -12,6 +12,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("ApiClient agent avatar suggestion", () => {
+  it("uses the server path and lets old or malformed servers default on create", async () => {
+    const url = "/api/agent-avatars/v1/25.png";
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ avatar_url: url }))
+      .mockResolvedValueOnce(Response.json({ avatar_url: 123 }))
+      .mockResolvedValueOnce(Response.json({ avatar_url: "/api/agent-avatars/invalid" }))
+      .mockResolvedValueOnce(new Response("", { status: 404 })));
+    const client = new ApiClient("https://api.example.test");
+    expect(await client.suggestAgentAvatar()).toBe(url);
+    expect(await client.suggestAgentAvatar()).toBeNull();
+    expect(await client.suggestAgentAvatar()).toBeNull();
+    expect(await client.suggestAgentAvatar()).toBeNull();
+  });
+});
+
 describe("ApiClient status reorder", () => {
   it("opts into built-in ordering and tolerates malformed responses", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ statuses: "invalid" }), {
@@ -2420,6 +2436,30 @@ describe("ApiClient explicit workspace targeting", () => {
       "proxima-centauri",
     );
     expect(slugHeaderOf(fetchMock)).toBe("proxima-centauri");
+  });
+
+  // A chat send that started in one workspace must land there even if the
+  // user switches workspaces while the request is in flight.
+  it("binds chat session creation and sends to the given workspace id", async () => {
+    const createMock = stubOk({ id: "session-1" });
+    await new ApiClient("https://api.example.test").createChatSession(
+      { agent_id: "agent-1" },
+      { workspaceId: "ws-source" },
+    );
+    const createHeaders = createMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(createHeaders["X-Workspace-ID"]).toBe("ws-source");
+    expect(createHeaders["X-Workspace-Slug"]).toBe("");
+
+    const sendMock = stubOk({ message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z" });
+    await new ApiClient("https://api.example.test").sendChatMessage("session-1", "hello", undefined, {
+      queue: true,
+      workspace: { workspaceId: "ws-source" },
+    });
+    const [, sendInit] = sendMock.mock.calls[0]!;
+    const sendHeaders = sendInit?.headers as Record<string, string>;
+    expect(sendHeaders["X-Workspace-ID"]).toBe("ws-source");
+    expect(sendHeaders["X-Workspace-Slug"]).toBe("");
+    expect(JSON.parse(sendInit?.body as string)).toEqual({ content: "hello", steer: false });
   });
 
   it("omits the header when no slug is given, leaving the ambient one", async () => {

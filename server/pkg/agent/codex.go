@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/multica-ai/multica/server/pkg/awakeclock"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
@@ -333,6 +335,10 @@ type codexTimeoutDiagnostic struct {
 	TurnID        string
 	Model         string
 	CodexVersion  string
+	// SleepExpired marks a semantic timeout that fired after an announced
+	// Codex sleep ended without its item/completed; Timeout then holds the
+	// awake time waited since the last sleep event.
+	SleepExpired bool
 }
 
 // codexFirstItemWaitObservation records the interval from turn/started to the
@@ -1079,7 +1085,15 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		}
 	}()
 
-	return &Session{Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
+	sleepActivity := func() (time.Duration, time.Duration, bool) {
+		sessionMu.RLock()
+		defer sessionMu.RUnlock()
+		if currentSession == nil {
+			return math.MinInt64, 0, false
+		}
+		return currentSession.SleepActivity()
+	}
+	return &Session{SleepActivity: sleepActivity, Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
 }
 
 func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts ExecOptions, attempt int) (*Session, error) {
@@ -1196,6 +1210,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
+	sleep := newCodexSleep(nil)
 	semanticActivityCh := make(chan codexWatchdogEvent, 256)
 	guardianRateLimitTrip := make(chan struct{}, 1)
 	var guardianRateLimitTripped atomic.Bool
@@ -1228,6 +1243,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	}
 
 	c.attachTurnHooks(codexTurnHooks{
+		sleep:                    sleep,
 		cfg:                      b.cfg,
 		acceptNotification:       turnNotificationGate.accept,
 		guardianRateLimitCircuit: &codexGuardianRateLimitCircuit{},
@@ -1597,7 +1613,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				activity := event.activity
 				lastSemanticActivity = time.Now()
 				lastSemanticActivityDescription = activity
-				resetTimer(semanticTimer, semanticInactivityTimeout)
+				resetTimer(semanticTimer, sleep.semanticBudget(semanticInactivityTimeout))
 				if activity == "status:running" {
 					firstItemWait.start(time.Now(), c.activeTurnID())
 				} else if isCodexFirstTurnProgressActivity(activity) {
@@ -1635,6 +1651,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					"last_reconnect", lastReconnect,
 				)
 			case <-semanticTimer.C:
+				// A host suspend fires this timer early in awake time. An
+				// announced sleep with budget left re-arms instead of failing.
+				remaining, waited, sleeping := sleep.expiry(semanticInactivityTimeout)
+				if remaining > 0 {
+					semanticTimer.Reset(remaining)
+					break
+				}
 				waitingForTurn = false
 				finishFirstItemWait("semantic_inactivity_timeout")
 				finalStatus = "timeout"
@@ -1648,11 +1671,16 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					TurnID:        turnID,
 					Model:         opts.Model,
 				}
+				if sleeping {
+					timeoutDiagnostic.Timeout = waited
+					timeoutDiagnostic.SleepExpired = true
+				}
 				b.cfg.Logger.Warn(CodexSemanticInactivityMarker,
 					"pid", proc.cmd.Process.Pid,
 					"thread_id", threadID,
 					"turn_id", turnID,
-					"timeout", semanticInactivityTimeout.String(),
+					"timeout", timeoutDiagnostic.Timeout.String(),
+					"sleep_expired", sleeping,
 					"last_activity", lastSemanticActivityDescription,
 					"last_reconnect", lastReconnect,
 					"idle_for", time.Since(lastSemanticActivity).Round(time.Millisecond).String(),
@@ -1807,6 +1835,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// is only a fallback, so it must never replace a JSON-RPC usage sample.
 		taskCodexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"])
 		usageMap := codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, opts.Model, u)
+		var quotaRefusedModel string
+		if attempt == 1 && finalStatus == "failed" && len(usageMap) == 0 && finalOutput == "" && c.quotaRefusedBeforeWork.Load() {
+			quotaRefusedModel = opts.Model
+			if quotaRefusedModel == "" {
+				quotaRefusedModel = "unknown"
+			}
+		}
 
 		resCh <- Result{
 			Status:                       finalStatus,
@@ -1815,6 +1850,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			SessionID:                    threadID,
 			DurationMs:                   duration.Milliseconds(),
 			Usage:                        usageMap,
+			QuotaRefusedModel:            quotaRefusedModel,
 			codexStartupRefreshRetrySafe: startupRefreshRetrySafe,
 		}
 	}()
@@ -1825,7 +1861,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	supplementReady := func() bool {
 		return c.getThreadID() != "" && c.activeTurnID() != ""
 	}
-	return &Session{Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
+	return &Session{SleepActivity: sleep.snapshot, Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
 }
 
 func supplementCodexTurn(ctx context.Context, c *codexClient, instruction string) error {
@@ -2166,7 +2202,14 @@ func buildCodexTimeoutDiagnosticError(diag codexTimeoutDiagnostic, stderrTail st
 			)
 		}
 	case codexTimeoutSemanticInactivity:
-		if diag.LastReconnect != "" {
+		if diag.SleepExpired {
+			msg = fmt.Sprintf("%s after %s: Codex announced a sleep that ended without an item/completed event (last activity: %s; %s)",
+				CodexSemanticInactivityMarker,
+				diag.Timeout.Round(time.Second),
+				nonEmptyCodexDiagnosticValue(diag.LastActivity),
+				formatCodexDiagnosticFields(diag),
+			)
+		} else if diag.LastReconnect != "" {
 			msg = fmt.Sprintf("%s after %s: Codex kept reconnecting to the model service without agent progress (last reconnect: %s; last activity: %s; %s)",
 				CodexSemanticInactivityMarker,
 				diag.Timeout,
@@ -2237,6 +2280,99 @@ func detectCodexVersionForDiagnostics(ctx context.Context, runtimeCmd Command, e
 		return "unknown"
 	}
 	return version
+}
+
+// codexSleep belongs to one Execute, even when the process is reused.
+// The reader publishes transitions before signaling semantic activity.
+type codexSleep struct {
+	mu        sync.Mutex
+	changed   time.Duration
+	deadlines map[string]time.Duration
+	// now reads the awake clock; tests inject a clock that freezes while
+	// the simulated host is suspended.
+	now func() time.Duration
+}
+
+// newCodexSleep starts with no sleep transition; now == nil uses awakeclock.
+func newCodexSleep(now func() time.Duration) *codexSleep {
+	return &codexSleep{changed: math.MinInt64, deadlines: make(map[string]time.Duration), now: now}
+}
+
+func (s *codexSleep) awakeNow() time.Duration {
+	if s.now != nil {
+		return s.now()
+	}
+	return awakeclock.Now()
+}
+
+func (s *codexSleep) observe(method, id string, ms float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, exists := s.deadlines[id]
+	switch method {
+	case "item/started":
+		if exists || ms <= 0 {
+			return
+		}
+		// Clamp in JSON's numeric domain before converting to nanoseconds.
+		ms = min(ms, float64((12 * time.Hour).Milliseconds()))
+		s.changed = s.awakeNow()
+		s.deadlines[id] = s.changed + time.Duration(ms)*time.Millisecond
+	case "item/completed":
+		if exists {
+			delete(s.deadlines, id)
+			s.changed = s.awakeNow()
+		}
+	}
+}
+
+func (s *codexSleep) snapshot() (changed, deadline time.Duration, active bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, end := range s.deadlines {
+		if !active || end > deadline {
+			deadline, active = end, true
+		}
+	}
+	return s.changed, deadline, active
+}
+
+func (s *codexSleep) semanticBudget(normal time.Duration) time.Duration {
+	budget, _ := s.remaining(normal)
+	return budget
+}
+
+// remaining is the awake-time budget left for the semantic watchdog and
+// whether an announced sleep is still open. The watchdog's Go timer keeps
+// running while the host is suspended, so it must re-check this on fire
+// rather than trust the duration it was armed with.
+func (s *codexSleep) remaining(normal time.Duration) (time.Duration, bool) {
+	changed, deadline, active := s.snapshot()
+	if !active {
+		return normal, false
+	}
+	// Anchor both budgets to sleep events so unrelated notifications
+	// cannot renew a missing completion indefinitely.
+	return max(0, max(changed+normal, deadline+min(normal, time.Minute))-s.awakeNow()), true
+}
+
+// expiry decides a fired semantic timer from one snapshot. remaining > 0
+// means re-arm for that long. Otherwise sleeping reports whether an announced
+// sleep was still open, and waited is the awake time since its last event.
+func (s *codexSleep) expiry(normal time.Duration) (remaining, waited time.Duration, sleeping bool) {
+	changed, deadline, active := s.snapshot()
+	if changed == math.MinInt64 {
+		return 0, 0, false
+	}
+	now := s.awakeNow()
+	waited = now - changed
+	if active {
+		return max(0, max(changed+normal, deadline+min(normal, time.Minute))-now), waited, true
+	}
+	// The reader records a completion before its semantic notification
+	// reaches the loop. A timer that fires in between (for example right
+	// after a host suspend) still owes the turn a normal window.
+	return max(0, normal-waited), waited, false
 }
 
 // codexWatchdogEvent is one observation for the turn watchdogs. Exactly one
@@ -2408,6 +2544,7 @@ type codexClient struct {
 	// onAgentMessageChunk may deliver that text incrementally, so
 	// Result.Output fallbacks must use this callback rather than the last chunk.
 	onAgentMessage     func(text, phase string)
+	sleep              *codexSleep
 	onSemanticActivity func(description string)
 	// onReconnect receives the reason of each retrying error notification.
 	// A reconnect proves the app-server is alive, not that the model made
@@ -2457,6 +2594,11 @@ type codexClient struct {
 
 	notificationProtocol string // "unknown", "legacy", "raw"
 	turnCompleted        bool
+	// The stdout reader tracks the current turn and publishes the refusal
+	// only when it receives the terminal notification.
+	turnQuotaRefused       bool
+	turnMayHaveModelWork   bool
+	quotaRefusedBeforeWork atomic.Bool
 
 	usageMu sync.Mutex
 	usage   TokenUsage // accumulated from turn events
@@ -2530,7 +2672,7 @@ func (g *codexTurnNotificationGate) accept(method string, params map[string]any)
 		}
 		turnID := extractNestedString(params, "turn", "id")
 		return g.turnID == "" || turnID == "" || turnID == g.turnID
-	case method == "thread/status/changed" || strings.HasPrefix(method, "item/"):
+	case method == "thread/status/changed" || method == "error" || strings.HasPrefix(method, "item/"):
 		if !g.started {
 			return true
 		}
@@ -3552,13 +3694,17 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		// The update_plan tool reports only through this notification, never
 		// as a thread item.
 		turnID, _ := params["turnId"].(string)
-		if active := c.activeTurnID(); c.onToolActivity != nil &&
-			(turnID == "" || active == "" || turnID == active) {
-			c.onToolActivity("", true)
+		if active := c.activeTurnID(); turnID == "" || active == "" || turnID == active {
+			c.turnMayHaveModelWork = true
+			if c.onToolActivity != nil {
+				c.onToolActivity("", true)
+			}
 		}
 
 	case "thread/tokenUsage/updated":
 		c.updateThreadTokenUsage(params)
+	case "thread/compacted":
+		c.turnMayHaveModelWork = true
 
 	case "turn/started":
 		if turnID := extractNestedString(params, "turn", "id"); turnID != "" {
@@ -3594,7 +3740,19 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		// Extract usage from turn/completed if present (e.g. params.turn.usage).
 		if turn, ok := params["turn"].(map[string]any); ok {
 			c.extractUsageFromMap(turn)
+			if kind := extractNestedString(turn, "error", "codexErrorInfo"); kind != "" {
+				c.turnQuotaRefused = kind == "usageLimitExceeded"
+			}
+			items, _ := turn["items"].([]any)
+			for _, raw := range items {
+				item, _ := raw.(map[string]any)
+				if item["type"] != "userMessage" {
+					c.turnMayHaveModelWork = true
+					break
+				}
+			}
 		}
+		c.quotaRefusedBeforeWork.Store(status == "failed" && c.turnQuotaRefused && !c.turnMayHaveModelWork)
 
 		// Some cancellation and transport-failure paths do not emit an
 		// item/completed snapshot. Flush the aggregate of every complete delta
@@ -3610,6 +3768,11 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		// transient reconnect attempts; only capture terminal errors so we
 		// don't stomp on a real failure later with a retry placeholder.
 		willRetry, _ := params["willRetry"].(bool)
+		if willRetry {
+			c.turnMayHaveModelWork = true
+		} else {
+			c.turnQuotaRefused = extractNestedString(params, "error", "codexErrorInfo") == "usageLimitExceeded"
+		}
 		errMsg := extractNestedString(params, "error", "message")
 		if errMsg == "" {
 			errMsg = extractNestedString(params, "message")
@@ -3799,11 +3962,18 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 	item, _ := params["item"].(map[string]any)
 	itemType, _ := item["type"].(string)
 	itemID, _ := item["id"].(string)
+	if itemType != "userMessage" {
+		c.turnMayHaveModelWork = true
+	}
 	if method == "item/agentMessage/delta" {
 		// Unlike item/started and item/completed, the real app-server delta
 		// schema is flat: {threadId, turnId, itemId, delta}.
 		itemType = "agentMessage"
 		itemID, _ = params["itemId"].(string)
+	}
+	if itemType == "sleep" && c.sleep != nil {
+		ms, _ := item["durationMs"].(float64)
+		c.sleep.observe(method, itemID, ms)
 	}
 	if isCodexItemProgressActivity(method, itemType) && c.onSemanticActivity != nil {
 		c.onSemanticActivity(describeCodexItemProgressActivity(method, itemType, itemID))
@@ -4009,12 +4179,16 @@ func (c *codexClient) reportLegacyToolActivity(msgType string, msg map[string]an
 // the tool call it gates. request_permissions is a tool of its own, and an
 // approval may be all a denied or pending call ever reports.
 func (c *codexClient) reportServerRequestToolActivity(method string, rawParams json.RawMessage) {
-	if _, ok := codexToolServerRequests[method]; !ok || c.onToolActivity == nil {
+	if _, ok := codexToolServerRequests[method]; !ok {
 		return
 	}
 	var params map[string]any
 	_ = json.Unmarshal(rawParams, &params)
 	if c.isNotificationFromOtherThread(params) {
+		return
+	}
+	c.turnMayHaveModelWork = true
+	if c.onToolActivity == nil {
 		return
 	}
 	callID, _ := params["itemId"].(string)

@@ -643,12 +643,30 @@ describe("project progress invalidation", () => {
     expectInvalidated(qc, projectKeys.list(WS_ID));
   });
 
-  it("invalidates project queries when a project issue is created", () => {
+  it("marks the project counters for the coalesced window when a project issue is created", async () => {
+    qc.setQueryData(projectKeys.members(WS_ID, PROJECT_ID), []);
+    qc.setQueryData(projectKeys.subscription(WS_ID, PROJECT_ID), {});
+
     onIssueCreated(qc, WS_ID, {
       ...baseIssue,
       project_id: PROJECT_ID,
     });
 
+    // Every open tab receives every issue:created, so the refetch waits for
+    // the window instead of running once per created issue.
+    expect(qc.getQueryState(projectKeys.list(WS_ID))?.isInvalidated).toBe(false);
+    await flushCoalescedRefresh(qc, WS_ID);
+    expectInvalidated(qc, projectKeys.list(WS_ID));
+    // Members and subscription do not depend on the project's issues.
+    expect(qc.getQueryState(projectKeys.members(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
+    expect(qc.getQueryState(projectKeys.subscription(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
+  });
+
+  it("marks the project counters for the coalesced window when an issue is deleted", async () => {
+    onIssueDeleted(qc, WS_ID, ISSUE_ID);
+
+    expect(qc.getQueryState(projectKeys.list(WS_ID))?.isInvalidated).toBe(false);
+    await flushCoalescedRefresh(qc, WS_ID);
     expectInvalidated(qc, projectKeys.list(WS_ID));
   });
 });
@@ -1258,8 +1276,10 @@ describe("project gantt cache invalidation", () => {
     );
   });
 
-  it("invalidates the project Gantt cache on issue:created", () => {
+  it("marks the project Gantt cache for the coalesced window on issue:created", async () => {
     onIssueCreated(qc, WS_ID, otherIssue);
+    expect(qc.getQueryState(issueKeys.projectGantt(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
+    await flushCoalescedRefresh(qc, WS_ID);
     expectInvalidated(qc, issueKeys.projectGantt(WS_ID, PROJECT_ID));
   });
 

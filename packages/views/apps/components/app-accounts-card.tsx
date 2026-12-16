@@ -13,6 +13,7 @@ import { useT } from "../../i18n";
 import { AccountRow, type AccountRowHandlers } from "./account-row";
 import { AppAccountDialog } from "./app-account-dialog";
 import { DisconnectAccountDialog } from "./disconnect-account-dialog";
+import { LarkAppFailureBanner } from "./lark-cli-readiness";
 
 /** The workspace's team account and the viewer's own account for this app. */
 export function AppAccountsSection({
@@ -117,6 +118,7 @@ export function AppAccountsSection({
           )}
           on={on}
         />
+        {isLarkCLI && <LarkAppFailureBanner overview={overview} />}
       </ObjectSectionCard>
 
       {connecting && (

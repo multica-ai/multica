@@ -36,7 +36,9 @@ Multica Desktop 會自動啟動守護程序，不需要額外執行命令。
 </Tab>
 <Tab value="CLI">
 
-使用 Web、遠端電腦或無介面環境時，先[安裝 Multica CLI](/cli)，再執行：
+[安裝 CLI](/cli) 後，連線至 Multica Cloud 用 `multica setup`，連線至自託管服務用 `multica setup self-host`。兩個指令都會登入並啟動守護程序。電腦上沒有瀏覽器時，加上 `--remote`。
+
+如果已登入，但守護程序已停止，請用以下指令啟動。
 
 ```bash
 multica daemon start
@@ -142,7 +144,7 @@ AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行�
 
 1. AI 代理 **MCP** 標籤頁中由 Multica 管理或從工作區 MCP 庫分配的伺服器；
 2. 工具的使用者級配置檔案；
-3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，讀取外掛目錄下的 `.mcp.json` 和外掛清單裡宣告的 MCP 檔案。
+3. 僅 Claude Code：已啟用的 Claude Code 外掛自帶的 MCP 伺服器。外掛取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，每個外掛內依 Claude Code 的順序讀取：先讀外掛目錄下的 `.mcp.json`，再依外掛清單 `mcpServers` 的宣告順序讀取 MCP 檔案或內嵌的伺服器定義，同名時後讀到的定義整條取代先讀到的。`${CLAUDE_PLUGIN_ROOT}` 會替換為外掛的安裝目錄，其他相對路徑保持原樣。
 
 | 工具 | 讀取的使用者級配置 |
 |---|---|
@@ -188,7 +190,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 ### 執行目錄
 
-每次執行在工作目錄根目錄（預設 `~/multica_workspaces`）下有一個目錄，放檢出的程式碼、輸出和日誌；同一評論討論串（或指派主線）內的後續執行會續用它，同一任務下的不同討論串則各自使用獨立目錄以支援並行執行。
+每次執行在工作目錄根目錄（預設 `~/multica_workspaces`）下有一個目錄，放檢出的程式碼、輸出和日誌；同一任務的後續執行會續用它。
 
 下表說明 Multica 管理的目錄何時會被完整刪除。在專案本地目錄中直接執行的工作會保留獨立的執行記錄目錄，詳見下文。
 
@@ -247,6 +249,10 @@ Codex 原生子 AI 代理同樣預設關閉：父執行緒結束時，Multica �
 也只有所有者可以把它改為**公開**。管理員可以重新命名或刪除執行時，但要不要共享由所有者決定。公開後，工作區中的其他成員也可以選擇這條執行時，把 AI 代理的執行路由到這臺電腦；底層 AI 程式設計工具的登入憑據不會因此共享。
 
 在機器頁面的**執行時**列表中，每一列都會顯示目前的可見範圍，所有者可以直接點選該列的可見範圍圖示，在**私有**、**公開**和**指定成員**之間切換，也可以在執行時詳情頁修改。只想開放給部分成員時，在列表或執行時詳情中選擇**指定成員**，勾選一位或多位工作區成員，然後**儲存**。這些成員可以選擇該執行時並在上面建立 AI 代理。只有所有者能修改名單；在名單上不代表可以重新命名、刪除或管理這條執行時。
+
+<Callout type="info">
+**Multica Cloud**：共享給**指定成員**需要 Business 套餐。沒有 Business 時，既有名單照常生效，也可以移除成員或把執行時改為**私有**或**公開**，但不能加人。見[套餐與計費](/billing#business-features)。
+</Callout>
 
 在頂層的**執行時**頁面中，也可以開啟機器列的 **⋯** 選單（或對該列按右鍵），選擇**在新標籤頁開啟**，或在**執行時設定**分組下直接進入該機器任一執行時的設定頁，無需先開啟機器頁（尚未產生設定頁的待註冊自定義執行時不會顯示；已連線的 Qoder Cloud Agents 列僅提供**在新標籤頁開啟**）。
 

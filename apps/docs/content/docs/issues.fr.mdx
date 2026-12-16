@@ -35,7 +35,7 @@ Chaque tâche porte un numéro, par exemple `MUL-123`. Les chiffres s'incrément
 
 ### Créer avec un agent
 
-Décrivez le travail, choisissez un agent ou un squad dans **Créé par** et cliquez sur **Créer**. La fenêtre se ferme aussitôt : l'agent travaille en arrière-plan, met la demande en forme de titre et de description, puis crée la tâche. Succès ou échec, une notification arrive dans votre boîte de réception. Celle d'un échec propose **Modifier en mode avancé**, qui reporte votre demande d'origine dans le formulaire manuel. Elle propose aussi **Soumettre à nouveau**, qui rouvre cette fenêtre avec votre demande et l'agent déjà remplis ; rien n'est envoyé avant que vous cliquiez sur **Créer**. Une raison courte, sur une ligne, s'affiche dans la notification ; une sortie plus longue de l'agent se trouve sous **Détails techniques**, replié par défaut.
+Décrivez le travail, choisissez un agent ou un squad dans **Créé par** et cliquez sur **Créer**. La fenêtre se ferme aussitôt : l'agent travaille en arrière-plan, met la demande en forme de titre et de description, puis crée la tâche. Succès ou échec, une notification arrive dans votre boîte de réception. Celle d'un échec propose **Modifier en mode avancé**, qui reporte votre demande d'origine dans le formulaire manuel. Elle propose aussi **Soumettre à nouveau**, qui rouvre cette fenêtre avec votre demande et l'agent déjà remplis ; rien n'est envoyé avant que vous cliquiez sur **Créer**. Si les pièces jointes d'origine ne peuvent pas être chargées à cause d'une erreur temporaire, aucun des deux formulaires ne s'ouvre ; réessayez dans un instant. Les pièces jointes supprimées ou devenues inaccessibles sont omises. Une raison courte, sur une ligne, s'affiche dans la notification ; une sortie plus longue de l'agent se trouve sous **Détails techniques**, replié par défaut.
 
 <IssueDraftDemo />
 
@@ -148,6 +148,8 @@ Un travail plus important peut être découpé en sous-tâches : la tâche paren
 Les sous-tâches directes d'une tâche sont listées sous **Sous-tâches**, sous sa description, avec une progression qui compte toutes les sous-tâches. Ouvrez-en une depuis cette liste.
 
 Les sous-tâches peuvent recevoir une **Étape** pour avancer par lots — 1, 2, 3. Une étape ultérieure attend automatiquement que toutes les sous-tâches des étapes précédentes atteignent `done` ou `cancelled` : les sous-tâches créées en `todo` démarrent automatiquement une fois les étapes précédentes terminées, tandis que celles laissées en `backlog` restent en attente et réveillent l'assigné du parent pour les vérifier et les sortir de `backlog`. Le parent est aussi réveillé lorsque toutes les sous-tâches sont terminées (les sous-tâches sans étape forment un seul lot et notifient une fois qu'elles sont toutes closes). Voir [Relations](#relations) et [Réveils de tâches](/issue-wakeups) pour les règles complètes.
+
+Lorsque vous créez ou modifiez une sous-tâche, ouvrez **Étape** et choisissez une valeur de 1 à 10 ou saisissez un entier de 1 à 2147483647 et appuyez sur Entrée. La liste s’allonge selon les étapes utilisées et omet les grands intervalles. Les actions groupées se limitent aux choix de la liste.
 
 ## Vues et affichage [#changer-de-vue]
 

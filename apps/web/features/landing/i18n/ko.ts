@@ -2,6 +2,7 @@ import { githubUrl, discordUrl } from "../components/shared";
 import { createEnDict } from "./en";
 import type { LandingDict } from "./types";
 import { koSiteCopy } from "./site-ko";
+import { koPricingCopy } from "./pricing-ko";
 
 export function createKoDict(): LandingDict {
   const base = createEnDict();
@@ -9,6 +10,7 @@ export function createKoDict(): LandingDict {
   return {
     ...base,
     ...koSiteCopy,
+  pricing: koPricingCopy,
     faq: {
       label: "FAQ",
       headline: "자주 묻는 질문.",
@@ -27,6 +29,11 @@ export function createKoDict(): LandingDict {
           question: "셀프 호스팅만 가능한가요, 클라우드 버전도 있나요?",
           answer:
             "둘 다 가능합니다. Docker Compose나 Kubernetes로 자체 인프라에 직접 호스팅할 수도 있고, Multica가 운영하는 클라우드 버전을 그대로 쓸 수도 있습니다. 데이터를 어디에 둘지는 직접 선택할 수 있습니다.",
+        },
+        {
+          question: "Multica Cloud 요금제는 어떻게 책정되나요?",
+          answer:
+            "Multica Cloud는 사람 팀원(시트) 기준으로 과금하며, 모든 플랜에서 에이전트·런타임·Squad·Skill은 무제한입니다. 최대 2명까지 무료로 시작하거나 카드 없이 14일 Business 체험을 사용할 수 있으며, Pro($15/멤버·월)와 Business($30/멤버·월)에서는 무제한 멤버, 더 큰 자동화 한도, 팀 권한 관리를 제공하며, 연간 결제 시 20% 할인됩니다. 조직 내부 셀프 호스팅은 계속 무료입니다. 자세한 내용은 [요금제 페이지](/pricing)를 확인하세요.",
         },
         {
           question: "Multica를 상업적으로 사용할 수 있나요?",
@@ -60,6 +67,76 @@ export function createKoDict(): LandingDict {
         fixes: "버그 수정",
       },
       entries: [
+        {
+          version: "0.16.0",
+          date: "2026-12-15",
+          title: "Multica Cloud 플랜과 결제, 무료 Business 체험, 브라우저 없는 CLI 로그인",
+          changes: [],
+          features: [
+            "Multica Cloud에 Free, Pro, Business 플랜이 생겼습니다. 사람 멤버 기준으로 과금하며, 모든 플랜에서 에이전트와 런타임은 무제한입니다.",
+            "카드 없이 14일 동안 Business를 체험하고, '설정 → 결제 및 요금제'에서 업그레이드하고 청구를 관리할 수 있습니다.",
+            "연간 결제 시 20% 할인되며, 2027년 1월 31일까지 연간 결제로 가입하면 첫해 30% 할인됩니다.",
+            "브라우저가 없는 머신에서는 multica login --remote를 실행하고, 아무 기기에서 승인한 뒤 코드를 터미널에 붙여 넣으면 됩니다.",
+            "Connected Apps가 켜진 워크스페이스에서는 런타임이 필요할 때 Feishu / Lark CLI를 내려받고 상태를 앱에 표시합니다. MULTICA_LARK_CLI_PATH를 설정했다면 lark-cli 1.0.46 이상을 가리키도록 하세요.",
+            "multica[bot]을 쓰는 에이전트는 GitHub App이 허용하면 GitHub Actions 실행을 다시 실행하거나 취소할 수 있습니다.",
+          ],
+          improvements: [
+            "테이블 보기의 생성 시각과 수정 시각이 '5분 전'처럼 상대 시간으로 보이고, 마우스를 올리면 정확한 시각이 나옵니다.",
+            "Issue 활동에 다른 곳에서 이미 보이는 실행 결과가 중복되지 않고, 웨이크업 체크인도 한 번만 표시됩니다.",
+            "큰 워크스페이스에서 검색과 받은 항목의 '보관됨'이 더 빨리 응답합니다.",
+            "여러 Issue를 한 번에 만들거나 PR이 몰아서 업데이트될 때 열린 탭의 요청이 크게 줄었습니다.",
+            "에이전트 지시문을 최적화해, 에이전트가 읽는 기본 안내와 CLI 도움말이 더 명확하고 일관됩니다.",
+          ],
+          fixes: [
+            "Codex의 Persistent 사고 수준이 제대로 표시되고, 이를 쓰는 실행이 몇 시간 기다려도 유휴 상태로 중단되지 않습니다.",
+            "에이전트를 보관하면 이름이 풀려 새 에이전트나 이름 변경에 다시 쓸 수 있습니다.",
+            "중국어나 일본어 입력기로 후보를 고르는 동안 Enter나 Esc가 입력란을 저장하거나 취소하지 않습니다.",
+            "단계 번호가 커도 하위 Issue의 단계 선택이 멈추지 않으며, 원하는 단계 번호를 직접 입력할 수 있습니다.",
+            "Antigravity 실행은 시작할 때나 도중에 제공자 연결이 끊기면 자동으로 다시 시도합니다.",
+            "Claude Code 플러그인에 든 MCP 서버가 Claude Code에서처럼 에이전트 실행에서도 시작됩니다.",
+            "HTTPS://처럼 스킴이 대문자인 링크에서도 스킬을 가져올 수 있습니다.",
+          ],
+        },
+        {
+          version: "0.15.1",
+          date: "2026-12-14",
+          title: "검색 속도 향상, 설명에 따라 흐르는 워크플로 단계, Telegram 수정",
+          changes: [],
+          features: [
+            "워크플로 단계를 '설명에 따라 판단'으로 두면 에이전트가 단계 설명을 보고 Issue의 다음 행선지를 정합니다.",
+            "단계 설명에 #을 입력해 다른 단계를 참조할 수 있으며, 참조는 이름 변경을 따라가고 삭제된 단계는 표시됩니다.",
+            "Connected Apps가 켜진 워크스페이스에서는 개인 Feishu 또는 Lark 계정을 QR 코드로 연결할 수 있습니다(팀 계정은 곧 지원 예정).",
+            "한 실행이 남긴 모든 댓글에서 '전체 로그 열기'를 쓸 수 있으며, 더 이상 마지막 댓글에만 있지 않습니다.",
+            "CLI에 project create --workflow와 workflow handoff set --route-by-instructions가 추가되었습니다.",
+          ],
+          improvements: [
+            "⌘K, @와 # 멘션, Issue 선택 창에서 검색이 훨씬 빨라졌습니다.",
+            "받은 항목의 다시 알림, 보관, 다음 버튼이 답글 입력창 위에 떠 있지 않고 Issue 헤더에 놓입니다.",
+            "워크플로 단계를 맡을 대상은 '진입 시 인계 대상' 하나에서 고르며, 바로 실행이 시작되는지도 보입니다.",
+            "@ 멘션에서 문서가 더 위에 나오고, 검색은 최근 활동한 Issue를 오래된 Issue보다 위에 둡니다.",
+            "Issue 활동은 오래된 기록을 숨기지 않고 전체 기록을 한 목록에서 스크롤해 볼 수 있습니다.",
+            "데스크톱에서 다운로드된 업데이트가 버전마다 한 번 안내 창을 열고, '나중에'를 고르면 앱 바로 들어갑니다.",
+            "앱 전체의 스크롤바가 얇아지고, 스크롤하거나 가장자리에 포인터를 가져갈 때만 나타납니다.",
+            "데스크톱에서 탭이나 받은 항목을 바꿀 때 Issue가 더 빨리 보이고, 페이지와 CLI의 요청도 줄었습니다.",
+          ],
+          fixes: [
+            "Telegram 에이전트가 앨범 전체, 리치 메시지, 텍스트 뒤에 숨은 링크 주소, 답장한 메시지나 선택한 구절을 받습니다.",
+            "Telegram 답장에서 인용 블록, 움직이는 GIF, 이미지와 파일 링크, 특수 공백이나 결합 이모지가 든 파일 이름이 제대로 보입니다.",
+            "Telegram 그룹이 슈퍼그룹으로 바뀌어도 대화가 이어지고, 에이전트가 다른 봇으로 옮겨도 계속 응답합니다.",
+            "전달된 Telegram 메시지가 명령을 실행하지 않고, 포럼 토픽의 게시물이 답장으로 처리되지 않습니다.",
+            "에이전트가 Telegram의 이전 대화를 다시 읽을 수 있고, 권한 없는 멤버나 오프라인 에이전트에 보낸 /new에도 봇이 답합니다.",
+            "표가 많은 Lark 답장도 전달되며, Lark가 카드를 거부하면 일반 텍스트로 다시 보냅니다.",
+            "에이전트가 단 댓글이 다른 에이전트를 시작하지 않으면 이를 알려 주어, 인계 누락이 줄어듭니다.",
+            "Kimi, Hermes 등 ACP 에이전트가 비정상적으로 멈추면 실패로 표시되고, 사용량에 GPT-6.2와 GPT-6.3 Astra 가격이 반영됩니다.",
+            "multica[bot]을 쓰는 에이전트가 재사용된 세션에서도 푸시하고, GitHub App이 허용하면 GitHub Issue에도 쓸 수 있습니다.",
+            "내 OpenCode MCP 설정 때문에 OpenCode 실행이 실패하지 않고, 디스크가 다르거나 네트워크가 느려도 저장소 체크아웃이 됩니다.",
+            "정해진 시각의 오토파일럿과 반복 웨이크업이 서머타임이 바뀌는 날에도 정확히 한 번 실행됩니다.",
+            "Issue를 백로그에서 옮겨도 요청하지 않은 두 번째 실행이 에이전트에 잡히지 않습니다.",
+            "받은 항목에서 실패한 빠른 생성을 다시 제출하면 프로젝트, 상위 Issue, 우선순위, 마감일, 첨부 파일이 유지됩니다.",
+            "여러 파일을 붙여 넣어도 모두 남고, 댓글 끝까지 선택해도 '답글에 추가'가 나타납니다.",
+            "데스크톱 저장 공간 오류, 브라질 포르투갈어 문구, 채팅 목록, Pi, Connected Apps, CLI, 데몬의 작은 문제를 고쳤습니다.",
+          ],
+        },
         {
           version: "0.15.0",
           date: "2026-12-11",

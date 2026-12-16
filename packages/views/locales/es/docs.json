@@ -68,6 +68,7 @@
     "save_failed": "Sin guardar · Reintentar",
     "retry": "Reintentar",
     "conflict": "{{name}} actualizó el documento. Tu borrador se conserva. Recarga para continuar.",
+    "solo_long": "La edición conjunta en tiempo real se desactiva al superar los {{max}} caracteres. Puedes seguir editando y guardando.",
     "too_long": "Un documento puede tener hasta {{max}} caracteres; este tiene {{actual}}. Los cambios no se guardan hasta que lo acortes.",
     "too_long_uncounted": "Un documento puede tener hasta {{max}} caracteres. Los cambios no se guardan hasta que acortes este.",
     "reload": "Cargar última versión",
@@ -118,7 +119,8 @@
     "errors": {
       "save": "No se pudo publicar el comentario",
       "delete": "No se pudo eliminar el comentario",
-      "resolve": "No se pudo actualizar el comentario"
+      "resolve": "No se pudo actualizar el comentario",
+      "quote_limit": "Selecciona como máximo {{count}} caracteres cada vez."
     },
     "run_waiting_retry": "Esperando para reintentar"
   },

@@ -345,6 +345,7 @@ import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { getApiRequestObserver } from "./request-observer";
+import { ApiError, errorCode } from "./errors";
 import {
   RuntimeProfileSchema,
   RuntimeProfileListSchema,
@@ -374,6 +375,7 @@ import {
   AgentCopyResultSchema,
   AgentBuilderSessionSchema,
   AgentBuilderSessionListSchema,
+  AgentAvatarSuggestionSchema,
   EMPTY_AGENT_BUILDER_SESSION_LIST,
   agentBuilderRuntimeSwitchFallback,
   DashboardAgentRunTimeListSchema,
@@ -416,6 +418,9 @@ import {
   type RefreshSessionResponse,
   RefreshSessionResponseSchema,
   EMPTY_REFRESH_SESSION_RESPONSE,
+  type CliLoginCodeResponse,
+  CliLoginCodeResponseSchema,
+  EMPTY_CLI_LOGIN_CODE_RESPONSE,
   IssueTableFacetsResponseSchema,
   IssueTableGroupsResponseSchema,
   IssueTableRowsResponseSchema,
@@ -569,6 +574,9 @@ import {
   InboxDeleteSchema,
   InboxItemListSchema,
   SnoozedInboxListSchema,
+  SnoozeInboxIssueSchema,
+  UnsnoozeInboxItemSchema,
+  UnsnoozeInboxIssueSchema,
   ArchivedInboxPageSchema,
   ArchivedInboxFacetsSchema,
   EMPTY_INBOX_ITEMS,
@@ -763,26 +771,7 @@ function parseRuntimeUpdate(raw: unknown, endpoint: string): RuntimeUpdate {
   return parsed;
 }
 
-export class ApiError extends Error {
-  readonly status: number;
-  readonly statusText: string;
-  // Raw decoded JSON body (when the server returned one). Carries structured
-  // error fields like `code` so callers can branch on machine-readable
-  // identifiers instead of pattern-matching the human-readable message.
-  readonly body?: unknown;
-  // How long the server asked the client to wait before trying again, from a
-  // `Retry-After` header (seconds or an HTTP date). Absent when not sent.
-  readonly retryAfterMs?: number;
-
-  constructor(message: string, status: number, statusText: string, body?: unknown, retryAfterMs?: number) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.statusText = statusText;
-    this.body = body;
-    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
-  }
-}
+export { ApiError, errorCode } from "./errors";
 
 /** A `Retry-After` value in milliseconds, or undefined when absent or unreadable. */
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
@@ -838,12 +827,6 @@ function assertIssueCreatePropertiesSnapshot(
   }
 }
 
-// errorCode extracts the stable `code` a handler attaches to a failure
-// (writeErrorCode), so a caller can render its own localized sentence instead
-// of toasting the server's English one. Returns undefined for a non-ApiError,
-// or a server that did not send one — the caller then falls back to
-// err.message, which is what every endpoint that has not adopted this yet
-// produces.
 /** The server predates batch label / property operations and ignored them. */
 export class BatchOpsUnsupportedError extends Error {
   constructor() {
@@ -861,13 +844,6 @@ export function isAccessNotAllowedError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 403 && errorCode(err) === ACCESS_NOT_ALLOWED_CODE;
 }
 
-export function errorCode(err: unknown): string | undefined {
-  if (err instanceof ApiError && err.body && typeof err.body === "object") {
-    const code = (err.body as { code?: unknown }).code;
-    if (typeof code === "string" && code.length > 0) return code;
-  }
-  return undefined;
-}
 
 // dispatchReasonCode extracts the stable, machine-readable admission reason
 // (MUL-4525) from a blocked-trigger error's structured body, when present. UI
@@ -1543,6 +1519,23 @@ export class ApiClient {
 
   async issueCliToken(): Promise<{ token: string }> {
     return this.fetch("/api/cli-token", { method: "POST" });
+  }
+
+  /**
+   * Mint the one-time code `multica login --remote` asks the user to paste,
+   * bound to the CLI's PKCE S256 challenge.
+   */
+  async createCliLoginCode(codeChallenge: string): Promise<CliLoginCodeResponse> {
+    const raw = await this.fetch<unknown>("/api/cli-login-code", {
+      method: "POST",
+      body: JSON.stringify({ code_challenge: codeChallenge }),
+    });
+    return parseWithFallback<CliLoginCodeResponse>(
+      raw,
+      CliLoginCodeResponseSchema,
+      EMPTY_CLI_LOGIN_CODE_RESPONSE,
+      { endpoint: "POST /api/cli-login-code" },
+    );
   }
 
   /**
@@ -2527,6 +2520,23 @@ export class ApiClient {
     return parsed;
   }
 
+  async suggestAgentAvatar(): Promise<string | null> {
+    const path = "/api/agent-avatars/suggestion";
+    try {
+      const raw = await this.fetch<unknown>(path);
+      return parseWithFallback<{ avatar_url: string } | null>(
+        raw,
+        AgentAvatarSuggestionSchema,
+        null,
+        { endpoint: path },
+      )?.avatar_url ?? null;
+    } catch (err) {
+      // Older servers still assign their own default on create.
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
   async createAgent(data: CreateAgentRequest): Promise<Agent> {
     assertAgentConversationStartersWriteSupported(data);
     return this.fetch("/api/agents", {
@@ -2983,6 +2993,9 @@ export class ApiClient {
           ...(data.additionalSeats
             ? { additional_seats: data.additionalSeats }
             : {}),
+          ...(data.triggerSource
+            ? { trigger_source: data.triggerSource }
+            : {}),
         }),
         extraHeaders: {
           "Content-Type": "application/json",
@@ -3157,6 +3170,9 @@ export class ApiClient {
           expected_unit_amount: data.expectedUnitAmount,
           currency: data.currency,
           idempotency_key: data.idempotencyKey,
+          ...(data.triggerSource
+            ? { trigger_source: data.triggerSource }
+            : {}),
         }),
         extraHeaders: {
           "Content-Type": "application/json",
@@ -3490,6 +3506,16 @@ export class ApiClient {
       body: JSON.stringify({ target_version: targetVersion, queue_when_busy: true }),
     });
     return parseRuntimeUpdate(raw, "POST /api/runtimes/:id/update");
+  }
+
+  async ensureRuntimeCLITool(
+    runtimeId: string,
+    tool: string = "lark-cli",
+  ): Promise<{ status: string }> {
+    return this.fetch<{ status: string }>(
+      `/api/runtimes/${encodeURIComponent(runtimeId)}/cli-tools/${encodeURIComponent(tool)}/ensure`,
+      { method: "POST" },
+    );
   }
 
   async getUpdateResult(
@@ -3861,10 +3887,63 @@ export class ApiClient {
     return this.fetch(`/api/inbox/${id}/snooze`, { method: "POST", body: JSON.stringify({ until }) });
   }
 
-  // End the snooze on the item's issue. `read` restores it as read: undoing a
-  // snooze puts back the state it had.
-  async unsnoozeInbox(id: string, options: { read?: boolean } = {}): Promise<{ issue_id: string }> {
-    return this.fetch(`/api/inbox/${id}/unsnooze`, { method: "POST", body: JSON.stringify({ read: options.read ?? false }) });
+  // End the snooze on the item's issue. `read` restores it as read; `discard`
+  // removes a standalone snooze reminder without moving it into the inbox.
+  async unsnoozeInbox(
+    id: string,
+    options: { read?: boolean; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count?: number; discarded?: number }> {
+    const body: { read: boolean; discard?: boolean } = { read: options.read ?? false };
+    if (options.discard) body.discard = true;
+    const raw = await this.fetch<unknown>(`/api/inbox/${id}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback(
+      raw,
+      UnsnoozeInboxItemSchema,
+      { issue_id: "", count: 0, discarded: 0 },
+      { endpoint: "POST /api/inbox/{id}/unsnooze" },
+    );
+  }
+
+  // Snooze any visible issue until `until` (an ISO time), even when the caller
+  // has no active inbox notification on it (MUL-11141).
+  async snoozeInboxIssue(
+    issueId: string,
+    until: string,
+  ): Promise<{ issue_id: string; item_id: string; snoozed_until: string; count: number; created: boolean }> {
+    const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/snooze`, {
+      method: "POST",
+      body: JSON.stringify({ until }),
+    });
+    return parseWithFallback(
+      raw,
+      SnoozeInboxIssueSchema,
+      { issue_id: issueId, item_id: "", snoozed_until: until, count: 0, created: false },
+      { endpoint: "POST /api/inbox/issues/{issueId}/snooze" },
+    );
+  }
+
+  // End or discard the caller's snooze on an issue by issue ID (MUL-11141).
+  async unsnoozeInboxIssue(
+    issueId: string,
+    options: { read?: boolean; readItemId?: string; discard?: boolean } = {},
+  ): Promise<{ issue_id: string; count: number; discarded: number }> {
+    const body: { read?: boolean; read_item_id?: string; discard?: boolean } = {};
+    if (options.read) body.read = true;
+    if (options.readItemId) body.read_item_id = options.readItemId;
+    if (options.discard) body.discard = true;
+    const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/unsnooze`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback(
+      raw,
+      UnsnoozeInboxIssueSchema,
+      { issue_id: issueId, count: 0, discarded: 0 },
+      { endpoint: "POST /api/inbox/issues/{issueId}/unsnooze" },
+    );
   }
 
   // Cross-workspace unread summary: one entry per workspace the user belongs
@@ -4768,11 +4847,11 @@ export class ApiClient {
       title?: string;
       project_id?: string | null;
     },
-    workspaceSlug?: string,
+    workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
     return this.fetch("/api/chat/sessions", {
       method: "POST",
-      headers: workspaceHeader(workspaceSlug),
+      headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
   }
@@ -4891,7 +4970,7 @@ export class ApiClient {
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    options?: { queue?: boolean },
+    options?: { queue?: boolean; workspace?: WorkspaceScope },
   ): Promise<SendChatMessageResponse> {
     const body: {
       content: string;
@@ -4903,6 +4982,7 @@ export class ApiClient {
     }
     const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/messages`, {
       method: "POST",
+      headers: workspaceHeader(options?.workspace),
       body: JSON.stringify(body),
     });
     const response = parseWithFallback<SendChatMessageResponse | null>(
@@ -5428,7 +5508,12 @@ export class ApiClient {
    */
   async previewWorkflowBrief(
     workflowId: string,
-    data: SetWorkflowHandoffRequest & { status_key: string; project_id?: string },
+    data: SetWorkflowHandoffRequest & {
+      status_key: string;
+      project_id?: string;
+      /** The editor's unsaved steps, so the preview's map matches the draft. */
+      steps?: (SetWorkflowHandoffRequest & { status_key: string })[];
+    },
   ): Promise<string> {
     const raw = await this.fetch<unknown>(`/api/issue-workflows/${workflowId}/brief`, {
       method: "POST",

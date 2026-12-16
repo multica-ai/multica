@@ -197,6 +197,8 @@
       "addon_description": "Buy more runs to restore autopilot runs this month, or wait for the allowance to reset.",
       "contact_addon_description": "Ask a workspace owner or admin to buy more runs, or wait for the allowance to reset.",
       "contact_addon_or_upgrade_description": "Ask a workspace owner or admin to buy more runs or upgrade the plan, or wait for the allowance to reset.",
+      "trial_description": "Subscribing restarts this month's allowance, so autopilot runs resume right away. Or wait for the allowance to reset.",
+      "contact_trial_description": "Ask a workspace owner or admin to subscribe — that restarts this month's allowance. Or wait for the allowance to reset.",
       "addon_action": "Buy more runs",
       "upgrade_business_action": "Upgrade to Business"
     },

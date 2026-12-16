@@ -304,8 +304,7 @@ export function ManualCreatePanel({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,
   });
-  // Sibling stages under the chosen parent, so the Stage picker can offer the
-  // already-used max stage (and one beyond) instead of flooring at Stage 1–3.
+  // Offer the highest sibling stage and the next one under the chosen parent.
   const { data: parentChildren = [] } = useQuery({
     ...childIssuesOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,

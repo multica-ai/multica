@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
-import { ApiError } from "@multica/core/api/client";
+import { ApiError } from "@multica/core/api/errors";
 import type { Attachment } from "@multica/core/types";
 import {
   attachmentDownloadPath,

@@ -1,5 +1,5 @@
 import { issueStatusCategory } from "./status-category";
-import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { issueKeys } from "./queries";
 import { labelKeys } from "../labels/queries";
 import { projectKeys } from "../projects/queries";
@@ -23,6 +23,8 @@ import {
 } from "./cache-helpers";
 import { cleanupDeletedIssueCaches } from "./delete-cache";
 import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
+import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
+import { markChildListOutdated } from "./outdated-child-lists";
 import { patchInboxIssueProjection, refreshArchivedInboxMatches } from "../inbox/ws-updaters";
 import type {
   CommentIssueTouch,
@@ -470,6 +472,35 @@ function findIssueInFlatCaches(
   return undefined;
 }
 
+/**
+ * An issue created in or deleted from a project changes what the project
+ * pages read from the server: the issue and done counters of the list and of
+ * the detail, the progress breakdown and the activity feed. The project's
+ * members, subscription and resources and the owner's private overview do not
+ * depend on its issues and are left alone.
+ *
+ * These are server-owned projections, so they take the coalesced window: every
+ * open tab receives every `issue:created` of the workspace, and an agent
+ * adding several issues in a row used to refetch every project query once per
+ * issue. Pass `projectId` when the event names the project so only that
+ * project's detail is refreshed; a deletion does not, so it refreshes every
+ * project's detail.
+ */
+const PROJECT_DETAIL_ISSUE_QUERIES = new Set<unknown>([undefined, "progress", "activity"]);
+
+export function refreshProjectIssueProjections(qc: QueryClient, wsId: string, projectId?: string) {
+  markForCoalescedRefresh(qc, wsId, [
+    { queryKey: projectKeys.list(wsId) },
+    {
+      queryKey: projectKeys.all(wsId),
+      predicate: ({ queryKey }) =>
+        queryKey[2] === "detail" &&
+        (projectId === undefined || queryKey[3] === projectId) &&
+        PROJECT_DETAIL_ISSUE_QUERIES.has(queryKey[4]),
+    },
+  ]);
+}
+
 export function onIssueCreated(
   qc: QueryClient,
   wsId: string,
@@ -488,22 +519,29 @@ export function onIssueCreated(
       qc.invalidateQueries({ queryKey: key });
     }
   }
-  qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
   refreshIssueTableQueries(qc, wsId);
   if (issue.project_id) {
-    qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
+    refreshProjectIssueProjections(qc, wsId, issue.project_id);
   }
   // Refresh every Project Gantt cache that might be observing this issue.
-  // We invalidate the whole prefix rather than the issue's own project
-  // because a fresh issue isn't necessarily scheduled yet; the active Gantt
-  // page (if any) will refetch and pick it up if it qualifies.
-  qc.invalidateQueries({ queryKey: issueKeys.projectGanttAll(wsId) });
-  refreshSidebarIssueQueries(qc, wsId);
+  // We mark the whole prefix rather than the issue's own project because a
+  // fresh issue isn't necessarily scheduled yet; the active Gantt page (if
+  // any) will refetch and pick it up if it qualifies.
+  const marks: QueryFilters[] = [
+    { queryKey: issueKeys.myAll(wsId) },
+    { queryKey: issueKeys.flatAll(wsId) },
+    { queryKey: issueKeys.projectGanttAll(wsId) },
+  ];
   if (issue.parent_issue_id) {
-    qc.invalidateQueries({ queryKey: issueKeys.children(wsId, issue.parent_issue_id) });
-    qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
+    const childrenKey = issueKeys.children(wsId, issue.parent_issue_id);
+    markChildListOutdated(qc, childrenKey);
+    marks.push({ queryKey: childrenKey }, { queryKey: issueKeys.childProgress(wsId) });
   }
+  // Like the projections above, these are server-owned, and every open tab
+  // receives every `issue:created` of the workspace: an agent adding several
+  // issues in a row refetched each of them once per issue.
+  markForCoalescedRefresh(qc, wsId, marks);
+  refreshSidebarIssueQueries(qc, wsId);
 }
 
 export function onIssueUpdated(
@@ -994,5 +1032,5 @@ export function onIssueDeleted(
   cleanupDeletedIssueCaches(qc, wsId, issueId);
   // Deleting an original clears its duplicates' marks server-side.
   qc.invalidateQueries({ queryKey: issueKeys.duplicatesAll(wsId) });
-  qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
+  refreshProjectIssueProjections(qc, wsId);
 }

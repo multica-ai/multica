@@ -241,6 +241,9 @@ type Session struct {
 	// The timestamp is an awakeclock reading (see package awakeclock), the same
 	// clock the idle watchdog measures, so host sleep never counts as silence.
 	ToolActivity func() (int32, time.Duration)
+	// SleepActivity reports explicit backend sleep in awakeclock units.
+	// The last transition remains visible even after an early wake.
+	SleepActivity func() (changed, deadline time.Duration, active bool)
 	// InterruptBackgroundTools stops owned background tools at the daemon's
 	// tool watchdog boundary without cancelling the agent. True means at least
 	// one tool completed/was stopped and released from accounting; the watchdog
@@ -335,6 +338,10 @@ type Result struct {
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool
+
+	// QuotaRefusedModel identifies the model when the provider refused the
+	// first request before any model work. Empty leaves usage undetermined.
+	QuotaRefusedModel string
 	// ResumeRejected is positive evidence that this run's requested resume
 	// was permanently refused — the transcript is gone, the session belongs to
 	// another provider account, OR the session still exists but its history

@@ -110,6 +110,8 @@
   },
   "mention": {
     "group_users": "成员",
+    "group_agents": "智能体",
+    "group_recent_mentions": "最近",
     "group_issues": "任务",
     "group_projects": "项目",
     "group_docs": "文档",

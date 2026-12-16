@@ -36,7 +36,9 @@ Multica Desktop 会自动启动守护进程，不需要额外运行命令。
 </Tab>
 <Tab value="CLI">
 
-使用 Web、远程电脑或无界面环境时，先[安装 Multica CLI](/cli)，再运行：
+[安装 CLI](/cli) 后，连接 Multica Cloud 用 `multica setup`，连接自托管服务用 `multica setup self-host`。两条命令都会登录并启动守护进程。电脑上没有浏览器时，加上 `--remote`。
+
+如果已登录，但守护进程已停止，用以下命令启动。
 
 ```bash
 multica daemon start
@@ -142,7 +144,7 @@ Claude Code 和 Codex 运行时的页面上还有**额度**：CLI 账号在套�
 
 1. 智能体 **MCP** 标签页中由 Multica 管理或从工作区 MCP 库分配的服务器；
 2. 工具的用户级配置文件；
-3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，读取插件目录下的 `.mcp.json` 和插件清单里声明的 MCP 文件。
+3. 仅 Claude Code：已启用的 Claude Code 插件自带的 MCP 服务器。插件取自 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的 `enabledPlugins`，每个插件内按 Claude Code 的顺序读取：先读插件目录下的 `.mcp.json`，再按插件清单 `mcpServers` 的声明顺序读取 MCP 文件或内联的服务器定义，同名时后读到的定义整条替换先读到的。`${CLAUDE_PLUGIN_ROOT}` 会替换为插件的安装目录，其他相对路径保持原样。
 
 | 工具 | 读取的用户级配置 |
 |---|---|
@@ -188,7 +190,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 ### 运行目录
 
-每次运行在工作目录根目录（默认 `~/multica_workspaces`）下有一个目录，放检出的代码、输出和日志；同一评论线程（或指派主线）内的后续运行会续用它，同一任务下的不同线程则各自使用独立目录以支持并发执行。
+每次运行在工作目录根目录（默认 `~/multica_workspaces`）下有一个目录，放检出的代码、输出和日志；同一任务的后续运行会续用它。
 
 下表说明 Multica 管理的目录何时会被整个删除。在项目本地目录中直接执行的运行会保留独立的运行记录目录，详见下文。
 
@@ -247,6 +249,10 @@ Codex 原生子智能体同样默认关闭：父线程结束时，Multica 就把
 也只有所有者可以把它改为**公开**。管理员可以重命名或删除运行时，但要不要共享由所有者决定。公开后，工作区中的其他成员也可以选择这条运行时，把智能体的执行路由到这台电脑；底层 AI 编程工具的登录凭据不会因此共享。
 
 在机器页面的**运行时**列表中，每一行都会显示当前的可见范围，所有者可以直接点击行上的可见范围图标在**私有**、**公开**和**指定成员**之间切换，也可以在运行时详情页修改。只想开放给部分成员时，在列表或运行时详情中选择**指定成员**，勾选一位或多位工作区成员，然后**保存**。这些成员可以选择该运行时并在上面创建智能体。只有所有者能修改名单；在名单上不代表可以重命名、删除或管理这条运行时。
+
+<Callout type="info">
+**Multica Cloud**：共享给**指定成员**需要 Business 套餐。没有 Business 时，已有名单照常生效，也可以移除成员或把运行时改为**私有**或**公开**，但不能加人。见[套餐与计费](/billing#business-features)。
+</Callout>
 
 在顶层的**运行时**页面中，也可以打开机器行的 **⋯** 菜单（或右键点击该行），选择**在新标签页打开**，或在**运行时设置**分组下直接进入该机器任一运行时的设置页，无需先打开机器页（尚未生成设置页的待注册自定义运行时不会显示；已连接的 Qoder Cloud Agents 行仅提供**在新标签页打开**）。
 

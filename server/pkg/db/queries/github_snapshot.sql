@@ -56,6 +56,30 @@ SELECT (
     )
 )::boolean AS has_consumer;
 
+-- name: GetGitHubPRSnapshotForUpdate :one
+-- Reads the stored snapshot inside the write transaction so an identical
+-- fetch can skip the rewrite and the broadcast (MUL-11316). The lock is the
+-- one UpdateGitHubPRSnapshot takes anyway, taken earlier so the comparison
+-- and the write see the same row.
+SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
+       api_mergeable, api_merge_state_status, checks_rollup_state
+FROM github_pull_request
+WHERE id = $1
+FOR NO KEY UPDATE;
+
+-- name: ListGitHubPRCheckRunsForCompare :many
+SELECT head_sha, name, status, conclusion, details_url, is_status_context
+FROM github_pull_request_check_run
+WHERE pr_id = $1;
+
+-- name: TouchGitHubPRSnapshot :execrows
+-- The fetch matched the stored snapshot: only record when it was fetched.
+UPDATE github_pull_request
+SET snapshot_fetched_at = sqlc.arg('fetched_at')
+WHERE id = sqlc.arg('pr_id')
+  AND head_sha = sqlc.arg('head_sha')
+  AND snapshot_head_sha = sqlc.arg('head_sha');
+
 -- name: UpdateGitHubPRSnapshot :execrows
 -- Head-SHA anti-stale write (acceptance criterion 1): the snapshot is written
 -- only when the row's current head_sha still equals the head the snapshot was
@@ -94,16 +118,27 @@ INSERT INTO github_pull_request_check_run (
 -- The caller advances an address cursor after each bounded batch. Rows after
 -- the cursor sort first, followed by a wrap to the start, so even perpetually
 -- failing addresses cannot pin the same first LIMIT rows forever.
-WITH candidates AS (
-    SELECT installation_id, repo_owner, repo_name, pr_number
+-- linked_open is MATERIALIZED so the snapshot checks below, including the
+-- per-PR check-run probe, run only on issue-linked open/draft rows (MUL-11199).
+-- Inlined, the planner charged that probe to every row of the table, judged a
+-- scan too expensive, and instead fetched every linked PR by primary key,
+-- most of them merged or closed.
+WITH linked_open AS MATERIALIZED (
+    SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number,
+           pr.head_sha, pr.snapshot_head_sha, pr.snapshot_fetched_at,
+           pr.api_mergeable, pr.checks_rollup_state
     FROM github_pull_request AS pr
-    WHERE state IN ('open', 'draft')
+    WHERE pr.state IN ('open', 'draft')
       AND EXISTS (
           SELECT 1
           FROM issue_pull_request AS ipr
           WHERE ipr.pull_request_id = pr.id
       )
-      AND (
+),
+candidates AS (
+    SELECT installation_id, repo_owner, repo_name, pr_number
+    FROM linked_open AS pr
+    WHERE (
           snapshot_fetched_at IS NULL
           OR (head_sha <> '' AND snapshot_head_sha <> head_sha)
           OR snapshot_fetched_at < sqlc.arg('older_than')
@@ -144,6 +179,8 @@ LIMIT sqlc.arg('max_rows');
 -- comes from the enabled rules, whose count is capped. Like the undecided
 -- sweep, an address cursor rotates the bounded batch, so addresses whose
 -- fetches keep failing (their snapshot never gets newer) cannot pin it.
+-- The issue_wakeup predicate must stay identical to the partial index
+-- idx_issue_wakeup_pr_conflicts_issue (migration 820).
 WITH candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
@@ -254,6 +291,9 @@ LIMIT 1;
 -- Open/draft PRs in one repository that an enabled "wake on merge conflict"
 -- rule watches. A merge into the repository can make them conflicting without
 -- an event of their own, so the merge webhook re-fetches them.
+-- The issue_wakeup predicate must stay identical to the partial index
+-- idx_issue_wakeup_pr_conflicts_issue (migration 820), otherwise every merge
+-- walks all enabled wakeup rules.
 SELECT DISTINCT pr.pr_number
 FROM issue_wakeup AS w
 JOIN issue_pull_request AS ipr ON ipr.issue_id = w.issue_id

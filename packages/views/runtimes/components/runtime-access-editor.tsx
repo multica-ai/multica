@@ -135,6 +135,7 @@ export function useRuntimeAccess(runtime: AgentRuntime) {
   };
 
   return {
+    wsId,
     current,
     persisted,
     recipients,
@@ -159,7 +160,7 @@ export function useRuntimeAccess(runtime: AgentRuntime) {
 export function RuntimeAccessEditor({ runtime }: { runtime: AgentRuntime }) {
   const { t } = useT("runtimes");
   const {
-    current, persisted, recipients, candidates, memberSharing, membersDisabled,
+    wsId, current, persisted, recipients, candidates, memberSharing, membersDisabled,
     saving, disabled, apply, revokeDialog,
   } = useRuntimeAccess(runtime);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -237,7 +238,7 @@ export function RuntimeAccessEditor({ runtime }: { runtime: AgentRuntime }) {
         // The badge sits with the notice, not in the scope switcher: the
         // properties column is too narrow for both without truncating labels.
         <div className="flex items-start justify-between gap-2">
-          <PaidFeatureNotice state={memberSharing.state} />
+          <PaidFeatureNotice state={memberSharing.state} feature="runtime_member_sharing" workspaceId={wsId} />
           <PaidFeatureUpgradeBadge feature="runtime_member_sharing" className="shrink-0" />
         </div>
       ) : null}

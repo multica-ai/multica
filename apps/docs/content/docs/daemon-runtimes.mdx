@@ -36,7 +36,9 @@ Multica Desktop starts the daemon automatically; no extra command is needed.
 </Tab>
 <Tab value="CLI">
 
-On the web, a remote computer, or a headless environment, [install the Multica CLI](/cli) first, then run:
+After [installing the CLI](/cli), run `multica setup` for Multica Cloud or `multica setup self-host` for your own server. Both sign you in and start the daemon. Add `--remote` on a computer without a browser.
+
+If you're already signed in and the daemon is stopped, start it with this command.
 
 ```bash
 multica daemon start
@@ -141,7 +143,7 @@ Once an agent has an MCP configuration (even an empty one), Multica generates a 
 
 1. Servers managed by Multica or assigned from the workspace MCP library on the agent's **MCP** tab;
 2. The tool's user-level configuration file;
-3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); the daemon reads each plugin's `.mcp.json` and any MCP files its manifest declares.
+3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); within each plugin, the daemon follows Claude Code's order: it reads the plugin's `.mcp.json` first, then each source the manifest's `mcpServers` declares (an MCP file or inline server definitions), and a later definition of a name replaces an earlier one. `${CLAUDE_PLUGIN_ROOT}` is replaced with the plugin's install folder; other relative paths are kept as written.
 
 | Tool | User-level configuration read |
 |---|---|
@@ -187,7 +189,7 @@ The per-run `MODE` column marks in-place runs with `in place`. JSON reports thes
 
 ### Run directories
 
-Each run gets a directory under the workspaces root (default `~/multica_workspaces`) holding the checked-out code, output, and logs; later runs in the same comment thread (or the assignment lane) reuse it, while separate threads on the same issue get their own directories so they can run concurrently.
+Each run gets a directory under the workspaces root (default `~/multica_workspaces`) holding the checked-out code, output, and logs; later runs on the same issue reuse it.
 
 The table covers whole-directory cleanup for directories managed by Multica. Runs that work in place in a project's local directory retain their separate record directory, as described below.
 
@@ -246,6 +248,10 @@ A local runtime is **private** by default: only the runtime owner can create age
 Only the owner can make it **public**. Workspace admins can rename or delete a runtime, but sharing one is the owner's decision. Once it is public, other workspace members can select this runtime and route their agents' runs to this computer; the underlying AI coding tool's login credentials are not shared.
 
 On a machine's page, every row in its **Runtimes** list shows its current visibility. The owner can switch between **Private**, **Public**, and **Specific members** directly from the visibility control on that row, or from the runtime's detail page. To share with selected people, choose **Specific members…** from the list (or **Members** on the detail page), pick one or more workspace members, and **Save**. Those members can select the runtime and create agents on it. Only the owner can change the list, and being on it does not let anyone rename, delete, or administer the runtime.
+
+<Callout type="info">
+**Multica Cloud**: sharing with **Specific members** requires the Business plan. Without Business, existing lists keep working and you can remove members or make the runtime **Private** or **Public**, but you can't add members. See [Plans and billing](/billing#business-features).
+</Callout>
 
 From the **Runtimes** page itself, open a machine row's **⋯** menu (or right-click the row) to **Open in new tab** or jump straight to any runtime's settings page under **Runtime settings** without going through the machine page first (pending custom runtimes without a settings page yet are omitted; connected Qoder Cloud Agents rows offer only **Open in new tab**).
 

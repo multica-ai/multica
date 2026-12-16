@@ -82,8 +82,14 @@ import {
 } from "./filter-field-options";
 
 /** Navigation keys move into the list; everything else stays in the input
- *  instead of feeding the menu's typeahead. */
+ *  instead of feeding the menu's typeahead. While an IME is composing, every
+ *  key stays in the input: Escape would close the menu and arrows would leave
+ *  the candidate list. */
 export function stopMenuSearchKeys(event: React.KeyboardEvent) {
+  if (isImeComposing(event)) {
+    event.stopPropagation();
+    return;
+  }
   if (["Escape", "Tab", "ArrowDown", "ArrowUp"].includes(event.key)) return;
   event.stopPropagation();
 }

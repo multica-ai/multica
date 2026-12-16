@@ -169,7 +169,7 @@ export function InlineCreateIssuePopover({
   // Dismiss on Escape when no child picker owns the key.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || isImeComposing(event)) return;
       if (childPopupOpenRef.current || submittingRef.current) return;
       event.preventDefault();
       event.stopPropagation();

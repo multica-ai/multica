@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "sonner";
 import { ChevronRight } from "@multica/ui/icons";
 import type { InboxItem } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -126,7 +127,7 @@ export function QuickCreateResubmitButton({ item }: { item: InboxItem }) {
       size="sm"
       data-testid="quick-create-resubmit"
       onClick={() => {
-        void resubmitQuickCreate(item);
+        resubmitQuickCreate(item, () => toast.error(t(($) => $.errors.quick_create_recovery_failed)));
       }}
     >
       {t(($) => $.detail.resubmit)}

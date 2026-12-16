@@ -35,7 +35,7 @@ Each issue has a number, such as `MUL-123`. The digits increment within the work
 
 ### Create with agent
 
-Describe the work, pick an agent or squad under **Created by**, and click **Create**. The dialog closes right away. The agent works in the background, turns the request into a title and description, and creates the issue; success or failure lands in your inbox. A failure notification has **Edit as advanced form**, which puts your original request into the manual form. It also has **Submit again**, which reopens this dialog with your request and agent filled in; nothing is sent until you click **Create**. A short, one-line reason is shown on the notification; longer output from the agent is under **Technical details**, collapsed by default.
+Describe the work, pick an agent or squad under **Created by**, and click **Create**. The dialog closes right away. The agent works in the background, turns the request into a title and description, and creates the issue; success or failure lands in your inbox. A failure notification has **Edit as advanced form**, which puts your original request into the manual form. It also has **Submit again**, which reopens this dialog with your request and agent filled in; nothing is sent until you click **Create**. If the original attachments cannot be loaded because of a temporary error, neither form opens; try again in a moment. Attachments that were deleted or that you can no longer access are left out. A short, one-line reason is shown on the notification; longer output from the agent is under **Technical details**, collapsed by default.
 
 <IssueDraftDemo />
 
@@ -150,6 +150,8 @@ An issue's direct children are listed under **Sub-issues** below its description
 Creating a sub-issue from a parent prefills its project and, when set, its assignee. In manual create, **Copy parent fields** lets you choose priority, labels, dates, or individual custom properties to copy. Only the selected values replace your form values, once; later parent changes do not sync. The child keeps its own description and status. Labels, start date, and custom properties stay in the manual draft when switching to Create with agent.
 
 Sub-issues can be given a **stage** to advance in batches — 1, 2, 3. A later stage automatically waits for every sub-issue in all earlier stages to reach `done` or `cancelled`: sub-issues created in `todo` start automatically once earlier stages finish, while sub-issues parked in `backlog` stay parked and wake the parent's assignee to review and promote them. The parent is also woken when every sub-issue closes (sub-issues without a stage count as one batch and notify once when they all finish). See [Relations](#relations) and [Issue wakeups](/issue-wakeups) for the full rules.
+
+When creating or editing a sub-issue, open **Stage** to choose from stages 1–10 or type a whole number from 1 to 2147483647 and press Enter. The list expands for nearby stages and skips long gaps. Batch menus only offer the listed choices.
 
 ## Views and display settings [#switch-views]
 

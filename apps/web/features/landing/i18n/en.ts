@@ -1,10 +1,12 @@
 import { githubUrl, discordUrl } from "../components/shared";
 import type { LandingDict } from "./types";
 import { enSiteCopy } from "./site-en";
+import { enPricingCopy } from "./pricing-en";
 
 export function createEnDict(): LandingDict {
   return {
   ...enSiteCopy,
+  pricing: enPricingCopy,
   faq: {
     label: "FAQ",
     headline: "Questions & answers.",
@@ -23,6 +25,11 @@ export function createEnDict(): LandingDict {
         question: "Do I need to self-host, or is there a cloud version?",
         answer:
           "Both. You can self-host Multica on your own infrastructure with Docker Compose or Kubernetes, or use our hosted cloud version. Your data, your choice.",
+      },
+      {
+        question: "How does Multica Cloud pricing work?",
+        answer:
+          "Multica Cloud is priced per human team member — agents, runtimes, squads, and skills are unlimited on every plan. Start free with up to 2 members (or try Business free for 14 days with no card), then upgrade to Pro ($15/member/month) or Business ($30/member/month) for unlimited members, higher automation pools, and team access controls. Yearly billing saves 20%. Self-hosting inside your own organization remains free. See the [pricing page](/pricing) for full details.",
       },
       {
         question: "Can I use Multica commercially?",
@@ -306,6 +313,76 @@ export function createEnDict(): LandingDict {
       fixes: "Bug Fixes",
     },
     entries: [
+      {
+        version: "0.16.0",
+        date: "2026-12-15",
+        title: "Multica Cloud plans and billing with a free Business trial, plus CLI sign-in without a browser",
+        changes: [],
+        features: [
+          "Multica Cloud launches Free, Pro, and Business plans, priced per human member, with unlimited agents and runtimes on every plan.",
+          "Try Business free for 14 days with no card, then upgrade and manage billing in Settings → Billing.",
+          "Yearly billing saves 20%, and until January 31, 2027, a new yearly plan is 30% off its first year.",
+          "On a machine without a browser, run multica login --remote, approve on any device, and paste the code back.",
+          "Where Connected Apps is enabled, runtimes download the Feishu / Lark CLI when needed and show its setup status. If you set MULTICA_LARK_CLI_PATH, point it to lark-cli 1.0.46 or later.",
+          "Agents using multica[bot] can re-run or cancel GitHub Actions runs when the GitHub App allows it.",
+        ],
+        improvements: [
+          "In table view, Created and Updated show relative times such as 5m ago, with the exact time on hover.",
+          "An Issue's Activity no longer repeats run results shown elsewhere, and each wakeup check-in appears once.",
+          "Search and the Inbox's Archived tab respond faster in large workspaces.",
+          "Open tabs send far fewer requests when many Issues are created at once or PRs update in bursts.",
+          "Agent instructions are optimized: the built-in guidance and CLI help that agents read are clearer and more consistent.",
+        ],
+        fixes: [
+          "Codex's Persistent reasoning effort is labeled correctly, and runs using it can wait for hours without being stopped as idle.",
+          "Archiving an agent frees its name for a new agent or a rename.",
+          "Enter and Escape no longer save or cancel a field while you're picking a Chinese or Japanese input candidate.",
+          "A large stage number no longer freezes the sub-Issue stage picker, and you can type any stage number.",
+          "Antigravity runs retry automatically when the provider connection drops at startup or mid-turn.",
+          "MCP servers from Claude Code plugins start in agent runs the same way they do in Claude Code.",
+          "Skill imports accept links with an uppercase scheme, such as HTTPS://.",
+        ],
+      },
+      {
+        version: "0.15.1",
+        date: "2026-12-14",
+        title: "Faster search everywhere, workflow steps routed by their instructions, and a round of Telegram fixes",
+        changes: [],
+        features: [
+          "Workflow steps can route By instructions: the agent decides where the Issue goes next, guided by the step's instructions.",
+          "Type # in a step's instructions to reference another step; references follow renames and flag removed steps.",
+          "Where Connected Apps is enabled, connect a personal Feishu or Lark account by QR code; team accounts are coming soon.",
+          "Open full log now appears on every comment a run posts, not only its latest one.",
+          "New in the CLI: project create --workflow and workflow handoff set --route-by-instructions.",
+        ],
+        improvements: [
+          "Search is much faster across ⌘K, @ and # mentions, and Issue pickers.",
+          "In the Inbox, Snooze, Archive, and Next sit in the Issue header instead of floating over the reply box.",
+          "Choose who takes a workflow step from one On entering, hand to picker, which shows whether a run starts.",
+          "In @ mentions, docs rank higher, and search puts recently active Issues above stale ones.",
+          "An Issue's Activity shows the full history in one scrollable list instead of hiding older entries.",
+          "On desktop, a downloaded update opens a prompt once per version; choose Later to keep it in the app bar.",
+          "Scrollbars across the app are slim and appear only while you scroll or point near the edge.",
+          "Desktop shows Issues sooner when you switch tabs or Inbox items, and pages and the CLI make fewer requests.",
+        ],
+        fixes: [
+          "Agents on Telegram see whole albums, rich messages, link addresses behind text, and the message or passage you reply to.",
+          "Telegram replies render block quotes, animated GIFs, image and file links, and file names with special spaces or emoji.",
+          "Telegram keeps a group's conversation when it becomes a supergroup and keeps answering after an agent switches bots.",
+          "Forwarded Telegram messages no longer run commands, and forum topic posts are no longer treated as replies.",
+          "Agents can read back earlier Telegram chats, and bots now answer members without access and /new for offline agents.",
+          "Lark replies with many tables still arrive, falling back to plain text when Lark refuses the card.",
+          "Agents are told when a comment they post starts no other agent, so fewer handoffs are missed.",
+          "Kimi, Hermes, and other ACP agents report abnormal stops as failed, and usage includes GPT-6.2 and GPT-6.3 Astra prices.",
+          "Agents using multica[bot] can push from reused sessions and write to GitHub issues when the GitHub App allows it.",
+          "OpenCode runs no longer fail on your own OpenCode MCP config, and repository checkouts work across disks and slow networks.",
+          "Autopilots and recurring wakeups set for a fixed time run exactly once on days the clocks change.",
+          "Moving an Issue out of Backlog no longer starts a second, unrequested run for its agent.",
+          "Resubmitting a failed quick create from the Inbox keeps its project, parent, priority, due date, and attachments.",
+          "Pasting several files keeps them all, and Add to reply appears when you select to the end of a comment.",
+          "Smaller fixes to desktop Storage errors, Brazilian Portuguese copy, chat lists, Pi, Connected Apps, the CLI, and the daemon.",
+        ],
+      },
       {
         version: "0.15.0",
         date: "2026-12-11",
