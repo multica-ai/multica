@@ -428,3 +428,45 @@ func TestReportBackWatchdogCountsSubIssueWork(t *testing.T) {
 		t.Fatalf("extension reason: %q", got.LastError.String)
 	}
 }
+
+// An issue rule evaluates its report and enqueues the waiter's run in one
+// dispatch transaction, and a watchdog notice lives on the report until that
+// commits: a failed dispatch leaves the stall to be found again, and the
+// next tick wakes the waiter exactly once.
+func TestReportBackIssueWatchdogSurvivesAFailedDispatch(t *testing.T) {
+	r := newReportFixture(t)
+	w, id := r.rule(t, map[string]any{"watchdog_seconds": 3600})
+	r.f.Exec(t, "UPDATE report_back SET watchdog_at=now()-interval '1 second' WHERE id=$1", id)
+	r.f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1", w.ID)
+	prev, err := r.f.q.LocklessWakeup(context.Background(), w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starter := r.s.Tasks.TxStarter
+	r.s.Tasks.TxStarter = &failNthBeginTxStarter{inner: starter, failOn: 1}
+	err = r.s.dispatch(context.Background(), prev)
+	r.s.Tasks.TxStarter = starter
+	if err == nil || !strings.Contains(err.Error(), "injected begin failure #1") {
+		t.Fatalf("dispatch error = %v", err)
+	}
+	if n := wakeRuns(t, r.f, w.ID); n != 0 {
+		t.Fatal("a failed dispatch started a run")
+	}
+	if n := r.f.Count(t, "SELECT count(*) FROM report_back WHERE id=$1 AND watchdog_at IS NOT NULL AND watchdog_wakes=0 AND watchdog_notice IS NULL", id); n != 1 {
+		t.Fatal("a failed dispatch changed the watchdog")
+	}
+	wakeTick(t, r.f, r.s, w.ID)
+	if n := wakeRuns(t, r.f, w.ID); n != 1 {
+		t.Fatalf("stall after the retry woke %d times, want 1", n)
+	}
+	if note := r.note(t, w); !strings.Contains(note, `"outcome":"no_report_stalled"`) {
+		t.Fatalf("trigger facts:\n%s", note)
+	}
+	if n := r.f.Count(t, "SELECT count(*) FROM report_back WHERE id=$1 AND watchdog_notice IS NULL", id); n != 1 {
+		t.Fatal("the delivered notice stayed on the report")
+	}
+	wakeTick(t, r.f, r.s, w.ID)
+	if n := wakeRuns(t, r.f, w.ID); n != 1 {
+		t.Fatalf("the same notice woke again: %d runs", n)
+	}
+}

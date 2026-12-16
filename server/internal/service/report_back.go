@@ -251,13 +251,14 @@ type reportRow struct {
 	WatchdogAt         pgtype.Timestamptz
 	WatchdogStartedAt  pgtype.Timestamptz
 	WatchdogExtensions int32
+	WatchdogNotice     []byte
 }
 
-const reportRowColumns = "id,issue_id,delegate_agent_id,final_status,final_summary,final_agent_id,final_task_id,final_at,progress,watchdog_seconds,activity_seconds,watchdog_at,watchdog_started_at,watchdog_extensions"
+const reportRowColumns = "id,issue_id,delegate_agent_id,final_status,final_summary,final_agent_id,final_task_id,final_at,progress,watchdog_seconds,activity_seconds,watchdog_at,watchdog_started_at,watchdog_extensions,watchdog_notice"
 
 func scanReportRow(row pgx.Row) (reportRow, error) {
 	var r reportRow
-	err := row.Scan(&r.ID, &r.IssueID, &r.DelegateAgentID, &r.FinalStatus, &r.FinalSummary, &r.FinalAgentID, &r.FinalTaskID, &r.FinalAt, &r.Progress, &r.WatchdogSeconds, &r.ActivitySeconds, &r.WatchdogAt, &r.WatchdogStartedAt, &r.WatchdogExtensions)
+	err := row.Scan(&r.ID, &r.IssueID, &r.DelegateAgentID, &r.FinalStatus, &r.FinalSummary, &r.FinalAgentID, &r.FinalTaskID, &r.FinalAt, &r.Progress, &r.WatchdogSeconds, &r.ActivitySeconds, &r.WatchdogAt, &r.WatchdogStartedAt, &r.WatchdogExtensions, &r.WatchdogNotice)
 	return r, err
 }
 
@@ -273,6 +274,23 @@ type reportState struct {
 	note string
 	// next is when to look again without a hint.
 	next time.Time
+	// noticeID is set when this wake is a stored watchdog notice: the report
+	// whose notice the caller clears in the transaction that makes delivery
+	// durable (the chat turn's enqueue, or the issue rule's input).
+	noticeID pgtype.UUID
+}
+
+// reportNotice is a watchdog wake kept on the report until it is delivered.
+type reportNotice struct {
+	Fingerprint string         `json:"fingerprint"`
+	Observed    map[string]any `json:"observed"`
+}
+
+// clearReportNotice drops a delivered watchdog notice. The fingerprint check
+// keeps a newer notice (after a re-arm) that this delivery did not carry.
+func clearReportNotice(ctx context.Context, tx pgx.Tx, id pgtype.UUID, fingerprint string) error {
+	_, err := tx.Exec(ctx, "UPDATE report_back SET watchdog_notice=NULL WHERE id=$1 AND watchdog_notice->>'fingerprint'=$2", id, fingerprint)
+	return err
 }
 
 // delegateActivity is what the platform knows about the delegate's work on
@@ -425,6 +443,20 @@ func evaluateReport(ctx context.Context, tx pgx.Tx, q *db.Queries, workspaceID p
 		st.met, st.ends, st.fingerprint, st.observed = true, true, "report:"+c.ReportID+":closed", observed
 		return st, nil
 	}
+	if len(r.WatchdogNotice) > 0 {
+		// A watchdog wake fired but has not reached the waiter yet (its
+		// enqueue failed or was skipped): offer the same notice again.
+		var n reportNotice
+		if err := json.Unmarshal(r.WatchdogNotice, &n); err != nil {
+			return st, err
+		}
+		if n.Fingerprint != "" {
+			st.met, st.fingerprint, st.observed, st.noticeID = true, n.Fingerprint, n.Observed, r.ID
+			st.next = now.Add(reportClosingPoll)
+			st.note = "A watchdog notice is waiting to be delivered"
+			return st, nil
+		}
+	}
 	if !r.WatchdogAt.Valid {
 		return st, nil
 	}
@@ -474,19 +506,25 @@ func evaluateReport(ctx context.Context, tx pgx.Tx, q *db.Queries, workspaceID p
 	if alive {
 		outcome = reportOutcomeWatchdogCap
 	}
-	if _, err = tx.Exec(ctx, "UPDATE report_back SET watchdog_at=NULL,watchdog_wakes=watchdog_wakes+1,updated_at=$2 WHERE id=$1", r.ID, now); err != nil {
-		return st, err
-	}
-	if err = appendWatchdogLog(ctx, tx, r.ID, map[string]any{"kind": reportWatchdogLogWoke, "at": now.UTC().Format(time.RFC3339), "outcome": outcome}); err != nil {
-		return st, err
-	}
 	observed := base()
 	observed["outcome"] = outcome
 	observed["delegate"] = activity
 	observed["watchdog"] = map[string]any{"interval": interval.String(), "activity_window": window.String(), "quiet_extensions": r.WatchdogExtensions, "armed_at": formatOptionalTime(r.WatchdogStartedAt)}
 	observed["next_step"] = fmt.Sprintf("Nobody has reported yet and the wait stays open: a later report still wakes you. To keep watching, re-arm with `multica report-back watchdog %s`; or nudge, reassign or cancel the delegated issue.", c.ReportID)
-	st.met, st.observed = true, observed
+	st.met, st.observed, st.noticeID = true, observed, r.ID
 	st.fingerprint = fmt.Sprintf("report:%s:watchdog:%d", c.ReportID, r.WatchdogAt.Time.Unix())
+	notice, err := json.Marshal(reportNotice{Fingerprint: st.fingerprint, Observed: observed})
+	if err != nil {
+		return st, err
+	}
+	// The watchdog is off until re-armed, and the notice stays until the
+	// waiter's delivery commits, so a failed enqueue cannot lose it.
+	if _, err = tx.Exec(ctx, "UPDATE report_back SET watchdog_at=NULL,watchdog_wakes=watchdog_wakes+1,watchdog_notice=$3,updated_at=$2 WHERE id=$1", r.ID, now, notice); err != nil {
+		return st, err
+	}
+	if err = appendWatchdogLog(ctx, tx, r.ID, map[string]any{"kind": reportWatchdogLogWoke, "at": now.UTC().Format(time.RFC3339), "outcome": outcome}); err != nil {
+		return st, err
+	}
 	return st, nil
 }
 
@@ -674,7 +712,7 @@ func (s *ReportBackService) Report(ctx context.Context, task db.AgentTaskQueue, 
 		}
 	} else {
 		// The final report also ends the watchdog: it never fires after one.
-		if _, err = tx.Exec(ctx, "UPDATE report_back SET final_status=$2,final_summary=$3,final_agent_id=$4,final_task_id=$5,final_at=$6,updated_at=$6,watchdog_at=NULL WHERE id=$1",
+		if _, err = tx.Exec(ctx, "UPDATE report_back SET final_status=$2,final_summary=$3,final_agent_id=$4,final_task_id=$5,final_at=$6,updated_at=$6,watchdog_at=NULL,watchdog_notice=NULL WHERE id=$1",
 			reportID, status, summary, task.AgentID, task.ID, now); err != nil {
 			return out, err
 		}
@@ -841,7 +879,7 @@ func (s *ReportBackService) RearmWatchdog(ctx context.Context, workspaceID pgtyp
 			return view, err
 		}
 	}
-	if _, err = tx.Exec(ctx, "UPDATE report_back SET watchdog_seconds=$2,activity_seconds=$3,watchdog_at=$4,watchdog_started_at=$5,watchdog_extensions=0,updated_at=$5 WHERE id=$1",
+	if _, err = tx.Exec(ctx, "UPDATE report_back SET watchdog_seconds=$2,activity_seconds=$3,watchdog_at=$4,watchdog_started_at=$5,watchdog_extensions=0,watchdog_notice=NULL,updated_at=$5 WHERE id=$1",
 		reportID, interval, window, at, now); err != nil {
 		return view, err
 	}
@@ -1001,6 +1039,6 @@ func reportTimes(n int) string {
 // stopReportWatchdog clears the next watchdog check once the wait has ended
 // for a reason other than the final report, which clears it itself.
 func stopReportWatchdog(ctx context.Context, tx pgx.Tx, id pgtype.UUID) error {
-	_, err := tx.Exec(ctx, "UPDATE report_back SET watchdog_at=NULL, updated_at=now() WHERE id=$1 AND watchdog_at IS NOT NULL", id)
+	_, err := tx.Exec(ctx, "UPDATE report_back SET watchdog_at=NULL, watchdog_notice=NULL, updated_at=now() WHERE id=$1 AND (watchdog_at IS NOT NULL OR watchdog_notice IS NOT NULL)", id)
 	return err
 }
