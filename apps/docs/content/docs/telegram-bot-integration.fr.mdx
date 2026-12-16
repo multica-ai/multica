@@ -126,7 +126,7 @@ Telegram ne permet à un bot de télécharger que des fichiers de 20 Mo au maxim
 
 Les fichiers produits par l'agent sont renvoyés sous forme de messages distincts : les photos jusqu'à 10 Mo s'affichent directement, tout le reste arrive sous forme de fichier, jusqu'à 50 Mo. Si la livraison d'un fichier ne peut pas être confirmée, le bot le signale et le fichier reste joint à la réponse dans Multica.
 
-Dans le texte de la réponse, les images (`![name](url)`) et les fiches de fichiers (`!file[name](url)`) apparaissent sous forme de liens portant le nom de l'image ou du fichier.
+Dans le texte de la réponse, les images (`![name](url)`) et les fiches de fichiers (`!file[name](url)`) apparaissent sous forme de liens portant le nom de l'image ou du fichier. Les références à une tâche, un projet, un agent, un squad ou un membre, y compris un simple identifiant de tâche comme `MUL-123`, renvoient à leur page dans Multica.
 
 Sans stockage objet, le bot répond aux médias en indiquant qu'ils ne sont pas pris en charge, et l'agent est informé qu'il ne peut pas envoyer de fichiers. Les stickers, positions, sondages et autres messages qui ne sont pas des fichiers reçoivent la même réponse dans les conversations privées et lorsqu'ils sont adressés au bot dans un groupe ; dans un groupe, ceux qui ne lui sont pas adressés restent sans réponse.
 

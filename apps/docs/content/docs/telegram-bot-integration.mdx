@@ -126,7 +126,7 @@ Telegram lets a Bot download files up to 20 MB. When a file can't be fetched (to
 
 Files the agent produces are sent back as separate messages: photos up to 10 MB render inline, and everything else up to 50 MB arrives as a file. If a file can't be confirmed delivered, the Bot says so and the file stays attached to the reply in Multica.
 
-Within the reply text, Telegram displays images (`![name](url)`) and file cards (`!file[name](url)`) as clickable links labeled with the name.
+Within the reply text, Telegram displays images (`![name](url)`) and file cards (`!file[name](url)`) as clickable links labeled with the name. Issue, project, agent, squad, and member references, including a plain issue identifier such as `MUL-123`, link to their page in Multica.
 
 Without object storage, the Bot answers media with the unsupported-message notice, and the agent is told it cannot send files. Stickers, locations, polls, and other non-file messages receive the same notice in private chats and when addressed in groups; unaddressed group messages of those kinds remain silent.
 
