@@ -2292,6 +2292,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		logFields = append(logFields, "profile", d.cfg.Profile)
 	}
 	d.logger.Info("starting daemon", logFields...)
+	if d.cfg.CodexInheritUserHooks {
+		d.logger.Info("Codex user hook inheritance enabled for all Codex tasks; scripts and dependencies must be accessible to the daemon, hooks/ is not copied")
+	}
 	// Sweep orphaned ZCode provider credential snapshots left by a prior
 	// crash/SIGKILL (prepareZcodeRuntimeEnv writes 0600 files under
 	// $TMPDIR/multica-zcode-providers-*; normal exits remove them in defer).
@@ -9438,6 +9441,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			WorkDir:               priorWorkDir,
 			Provider:              provider,
 			CodexVersion:          codexVersion,
+			CodexInheritUserHooks: d.cfg.CodexInheritUserHooks,
 			ResumeSessionID:       task.PriorSessionID,
 			OpenclawBin:           openclawBin,
 			McpConfig:             effectiveMcpConfig,
@@ -9491,6 +9495,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			EnvRootPreclaimed:     true,
 			Provider:              provider,
 			CodexVersion:          codexVersion,
+			CodexInheritUserHooks: d.cfg.CodexInheritUserHooks,
 			OpenclawBin:           openclawBin,
 			McpConfig:             effectiveMcpConfig,
 			CursorMcpAuthSource:   cursorMcpAuthSource,
@@ -10155,6 +10160,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		CodexVersion:   codexVersion,
 		BuiltinRuntime: !usesCustomProfileCommand,
 		WarmPool:       taskWarmPool,
+
+		CodexInheritUserHooks: d.cfg.CodexInheritUserHooks && env.CodexHooksFallback == "",
 	}
 	if hermesOverlayActive {
 		// Retire an owner left by a crashed/interrupted daemon before it can
@@ -10420,6 +10427,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// keep ascending seq values for the same task.
 	var msgSeq atomic.Int32
 	d.reportThinkingLevelWarning(ctx, task.ID, selection.ThinkingLevelWarning, &msgSeq, taskLog)
+	if env.CodexHooksFallback != "" {
+		// Successful isolated preparation does not forward helper stderr.
+		taskLog.Warn(env.CodexHooksFallback)
+		d.reportTaskNotice(ctx, task.ID, "Multica: This run continued without inherited Codex hooks. The runtime owner can check the daemon log. The next run will retry inheritance.", &msgSeq, taskLog)
+	}
 	var pendingCursorLoginCheck *cursorMcpLoginCheck
 	if provider == "cursor" && (env.CursorDataDir != "" || env.CursorUserDataDir != "") {
 		check := cursorMcpLoginCheck{
@@ -11493,6 +11505,14 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			case msg, ok := <-session.Messages:
 				if !ok {
 					goto drainDone
+				}
+				// A runtime notice is not model output or evidence of progress.
+				if msg.Type == agent.MessageNotice {
+					mu.Lock()
+					sealPendingLocked()
+					batch = append(batch, TaskMessageData{Seq: int(msgSeq.Add(1)), Type: "text", Content: msg.Content + "\n\n", CreatedAt: time.Now().UTC()})
+					mu.Unlock()
+					continue
 				}
 				if isTaskOutputReceived(msg) {
 					phaseRecorder.Mark(taskPhaseFirstOutputReceived)

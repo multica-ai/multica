@@ -285,6 +285,7 @@ const (
 	MessageStatus     MessageType = "status"
 	MessageError      MessageType = "error"
 	MessageLog        MessageType = "log"
+	MessageNotice     MessageType = "notice" // Transcript guidance, never model output.
 )
 
 // Message is a unified event emitted by an agent during execution.
@@ -400,6 +401,8 @@ type Config struct {
 	RuntimeID      string
 	DaemonVersion  string
 	CodexVersion   string
+	// CodexInheritUserHooks requests diagnostics for daemon-managed user hooks.
+	CodexInheritUserHooks bool
 	// BuiltinRuntime reports that ExecutablePath is the provider's own
 	// discovered binary rather than a custom runtime profile's command. A
 	// custom profile keeps its protocol family as the provider, so the

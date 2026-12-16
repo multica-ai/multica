@@ -141,21 +141,22 @@ func (c *codexClient) turnUsage() TokenUsage {
 // A one-shot process inherits the task env directly and is reaped with its
 // turn.
 type codexProcess struct {
-	pooled        bool
-	fingerprint   string
-	threadID      string
-	cmd           *exec.Cmd
-	stdin         *codexSyncWriter
-	stdout        io.ReadCloser
-	stderrBuf     *stderrTail
-	client        *codexClient
-	stopProcess   context.CancelFunc
-	readerDone    chan struct{}
-	sessionDir    string
-	taskEnvFile   string
-	attempt       int
-	launchStarted time.Time
-	logger        *slog.Logger
+	pooled            bool
+	fingerprint       string
+	threadID          string
+	hookCheckReusable bool // valid only for this loaded thread and fingerprint
+	cmd               *exec.Cmd
+	stdin             *codexSyncWriter
+	stdout            io.ReadCloser
+	stderrBuf         *stderrTail
+	client            *codexClient
+	stopProcess       context.CancelFunc
+	readerDone        chan struct{}
+	sessionDir        string
+	taskEnvFile       string
+	attempt           int
+	launchStarted     time.Time
+	logger            *slog.Logger
 
 	closed           atomic.Bool
 	closeOnce        sync.Once
@@ -495,7 +496,10 @@ func (p *codexProcess) readStdout() {
 func (b *codexBackend) warmFingerprint(execPath string, runtimeCmd Command, codexArgs []string, opts ExecOptions) string {
 	var configFiles []string
 	if codexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"]); codexHome != "" {
-		configFiles = append(configFiles, filepath.Join(codexHome, "config.toml"))
+		configFiles = append(configFiles,
+			filepath.Join(codexHome, "config.toml"),
+			filepath.Join(codexHome, "hooks.json"),
+		)
 	}
 	return computeWarmSessionFingerprint(WarmSessionFingerprintInput{
 		Provider:      "codex",

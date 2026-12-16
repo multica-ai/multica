@@ -244,6 +244,20 @@ Daemon-managed Codex runs have Codex native memory turned off by default, so mem
 
 Codex native subagents are off by default as well: Multica treats the run as finished when the parent thread finishes, and results from subagents still working are lost. If you accept that risk, set `MULTICA_CODEX_MULTI_AGENT=1`.
 
+### Codex user hooks [#codex-hooks]
+
+In Desktop, open **Settings → Daemon → Inherit Codex user hooks** and restart when idle. This changes only the current Desktop profile. For a terminal-managed daemon, use the command below with `--profile <name>` for a named profile.
+
+Run `multica config set codex_inherit_user_hooks true` and restart the daemon to inherit user hooks for all its Codex runs, including runs requested by other members on shared runtimes. Enable this only if those runs should trigger your local commands. Disabled by default. Set the profile value to `false` and restart to disable. `MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` overrides the profile.
+
+Multica copies the daemon user's `hooks.json` (up to 32 MiB) into the task's isolated `CODEX_HOME`. Codex checks existing trust decisions for this file and inline hooks in `config.toml`. Multica does not copy the `hooks/` directory or rewrite commands. Use an absolute script path or a command on the daemon's `PATH`. A command using `$CODEX_HOME/hooks/` looks in the task directory. Check the daemon log for hook failures reported by Codex.
+
+When starting or resuming a thread in a new process, Multica checks the loaded thread with `hooks/list`. The daemon log contains diagnostics, including missing hooks and unavailable checks. Use `/hooks` as the daemon user. A run notice tells callers when review is needed, execution failed or inheritance fell back to defaults. It does not include commands, output or local paths. Successful checks do not guarantee an event will match. Each task shows a repeated failure notice only once. The daemon logs every reported user hook failure.
+
+A warm thread reuses a successful check. If verification fails or hooks need review, Multica checks again on the next task. Hook inheritance leaves the existing retry policy unchanged. Retrying a request or task can run a hook more than once. Make hooks that write to external systems idempotent.
+
+If copying the definitions or mapping trust fails, Multica can run this task with its default configuration after verifying cleanup. The next run retries inheritance. If a clean environment cannot be prepared, the task fails. Codex decisions to block an action still apply. Do not rely on inherited hooks as mandatory controls.
+
 ## Runtime sharing [#private-and-public-runtimes]
 
 A local runtime is **private** by default: only the runtime owner can create agents on it, and workspace owners and admins are no exception. The runtime is someone else's computer, and running an agent there uses their machine and their tool credentials.

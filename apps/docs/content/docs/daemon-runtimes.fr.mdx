@@ -244,6 +244,20 @@ Dans les exécutions Codex gérées par le daemon, la mémoire native de Codex e
 
 Les sous-agents natifs de Codex sont eux aussi désactivés par défaut : Multica considère l'exécution terminée quand le fil parent se termine, et les résultats des sous-agents encore actifs sont perdus. Si vous acceptez ce risque, définissez `MULTICA_CODEX_MULTI_AGENT=1`.
 
+### Hooks utilisateur de Codex [#codex-hooks]
+
+Dans Desktop, ouvrez **Paramètres → Daemon → Hériter des hooks utilisateur de Codex** et redémarrez le daemon au repos. Seul le profil Desktop actuel change. Dans un terminal, ajoutez `--profile <nom>` à la commande ci-dessous pour un profil nommé.
+
+Exécutez `multica config set codex_inherit_user_hooks true` puis redémarrez le daemon. Toutes ses tâches Codex héritent des hooks utilisateur. Sur un runtime partagé, les tâches lancées par d’autres membres peuvent aussi déclencher vos commandes locales. Désactivé par défaut. Pour désactiver, définissez `false` dans le profil et redémarrez. `MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` est prioritaire sur le profil.
+
+Multica copie le fichier `hooks.json` de l’utilisateur du daemon (32 MiB maximum) dans le `CODEX_HOME` isolé de la tâche. Codex vérifie les autorisations existantes pour ce fichier et les hooks intégrés à `config.toml`. Multica ne copie pas le dossier `hooks/` et ne réécrit pas les commandes. Utilisez un chemin absolu ou une commande du `PATH` du daemon. `$CODEX_HOME/hooks/` désigne le dossier de la tâche. Consultez le journal du daemon pour les échecs signalés par Codex.
+
+Au démarrage ou à la reprise d’un fil dans un nouveau processus, Multica vérifie le fil avec `hooks/list`. Consultez le journal du daemon en cas de hooks absents ou de vérification impossible, et ouvrez `/hooks` sous le compte du daemon. La transcription signale les validations requises, les échecs d’exécution et le retour aux paramètres par défaut sans révéler les commandes, les sorties ou les chemins locaux. Le déclenchement dépend de l’événement. Chaque tâche affiche une seule fois le même avis d’échec. Le démon journalise chaque échec de hook utilisateur signalé.
+
+Un fil réutilisé conserve le résultat d’une vérification réussie. En cas d’échec ou de validation nécessaire, Multica vérifie à nouveau lors de la tâche suivante. L’héritage des hooks conserve la politique de reprise existante. Une nouvelle tentative de requête ou de tâche peut exécuter plusieurs fois le même hook. Rendez idempotents les hooks qui écrivent dans des systèmes externes.
+
+Si la copie ou le transfert de confiance échoue, Multica vérifie le nettoyage et la configuration par défaut avant de poursuivre cette tâche. Consultez les conseils dans la transcription. La tâche suivante réessaie l’héritage. Sans environnement propre, la tâche échoue. Les blocages de Codex restent en vigueur. Ne comptez pas sur les hooks hérités pour des contrôles obligatoires.
+
 ## Partage des runtimes [#runtimes-privés-et-publics]
 
 Un runtime local est **privé** par défaut : seul le propriétaire du runtime peut y créer des agents. Les propriétaires et administrateurs de l'espace de travail ne font pas exception : le runtime est l'ordinateur de quelqu'un d'autre, et y exécuter un agent utilise sa machine et ses identifiants d'outils.
