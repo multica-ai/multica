@@ -352,7 +352,7 @@ export function ProjectsPage() {
 
   const { data: projects = [], isLoading } = useQuery(projectListOptions(wsId));
   // Rows sort by and show each project's recent activity.
-  useShowsProjectActivity();
+  useShowsProjectActivity(wsId);
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: pins = [] } = useQuery({

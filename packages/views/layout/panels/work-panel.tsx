@@ -168,7 +168,6 @@ export function WorkPanel() {
   };
 
   const { projectSettings, projectOrder } = useSidebarProjectPrefs(wsId ?? "");
-  useShowsProjectActivity(projectSettings.ordering === "updated");
   const filteredProjects = useMemo(
     () => sidebarProjects(projects, projectSettings, projectOrder, userId),
     [projects, projectSettings, projectOrder, userId],
@@ -181,6 +180,7 @@ export function WorkPanel() {
   // Opening an issue never opens its project: the tree changes only when the
   // user toggles a row or asks to show the issue there.
   const projectsCollapsed = useSidebarTreeStore((s) => s.projectsCollapsed);
+  useShowsProjectActivity(wsId, projectSettings.ordering === "updated" && !projectsCollapsed);
   const issueProjectId = currentIssue?.project_id ?? null;
   const showNoProject = !projectsCollapsed && projectSettings.showNoProject;
   // The Projects row the open issue belongs under: its project's, or "No project".

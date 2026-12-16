@@ -323,16 +323,20 @@ describe("WorkPanel sections", () => {
 });
 
 describe("WorkPanel and project activity", () => {
-  it("shows projects' recent activity only while it orders projects by it", () => {
-    renderPanel("/acme/my-issues", [], [PROJECT]);
-    expect(isProjectActivityShown()).toBe(false);
+  it("shows projects' recent activity only while its open Projects section is ordered by it", () => {
+    let qc = renderPanel("/acme/my-issues", [], [PROJECT]);
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(false);
     cleanup();
 
     useSidebarTreeStore.setState({ projectSettings: { ...DEFAULT_SIDEBAR_PROJECT_SETTINGS, ordering: "updated" } });
-    renderPanel("/acme/my-issues", [], [PROJECT]);
-    expect(isProjectActivityShown()).toBe(true);
+    qc = renderPanel("/acme/my-issues", [], [PROJECT]);
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(true);
+    act(() => useSidebarTreeStore.setState({ projectsCollapsed: true }));
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(false);
+    act(() => useSidebarTreeStore.setState({ projectsCollapsed: false }));
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(true);
     cleanup();
-    expect(isProjectActivityShown()).toBe(false);
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(false);
   });
 });
 

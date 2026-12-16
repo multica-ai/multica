@@ -433,7 +433,7 @@ describe("ProjectsPage sharing", () => {
 describe("ProjectsPage recent activity", () => {
   it("keeps projects' recent activity current while open", () => {
     renderProjects();
-    expect(mocks.showsProjectActivity).toHaveBeenCalledWith();
+    expect(mocks.showsProjectActivity).toHaveBeenCalledWith("workspace-1");
   });
 });
 

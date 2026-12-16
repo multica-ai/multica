@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import type { WSClient } from "../api/ws-client";
-import { useShowsProjectActivity } from "../projects/activity";
+import { useShowsProjectActivity } from "../projects/activity-refresh";
 import { projectKeys, projectListOptions } from "../projects/queries";
 import type { Project } from "../types";
 import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
@@ -73,14 +73,15 @@ describe("useRealtimeSync — project recent activity", () => {
   );
 
   // The project list is mounted as the sidebar keeps it; `shown` stands for a
-  // view of projects' recent activity, such as the Projects page.
+  // sidebar ordered by recent activity.
   function mount(shown: boolean) {
     const { ws, handlers, anyHandlers } = createRecordingWs();
     const view = renderHook(
       ({ shown }: { shown: boolean }) => {
         useRealtimeSync(ws, stores);
-        useShowsProjectActivity(shown);
-        return useQuery(projectListOptions("ws-1"));
+        const list = useQuery(projectListOptions("ws-1"));
+        useShowsProjectActivity("ws-1", shown);
+        return list;
       },
       { initialProps: { shown }, wrapper },
     );
@@ -110,6 +111,20 @@ describe("useRealtimeSync — project recent activity", () => {
       focusManager.setFocused(visible);
     });
   }
+
+  // Mounts the list as the Projects page does.
+  function openProjectsPage() {
+    return renderHook(
+      () => {
+        const list = useQuery(projectListOptions("ws-1"));
+        useShowsProjectActivity("ws-1");
+        return list;
+      },
+      { wrapper },
+    );
+  }
+
+  const isInvalidated = () => qc.getQueryState(projectKeys.list("ws-1"))?.isInvalidated;
 
   const cachedActivity = () =>
     qc.getQueryData<{ projects: Project[] }>(projectKeys.list("ws-1"))?.projects[0]?.last_activity_at;
@@ -146,33 +161,64 @@ describe("useRealtimeSync — project recent activity", () => {
     expect(cachedActivity()).toBe("2026-11-15T03:00:00Z");
   });
 
-  it("only marks the list stale while no view shows project activity, and the next mount reads it", async () => {
+  it("leaves the list alone while no view shows project activity, and refetches it once one opens", async () => {
     const { handlers } = mount(false);
 
     emitIssueActivity(handlers);
     await advance(2_000);
     expect(listProjects).not.toHaveBeenCalled();
-    expect(qc.getQueryState(projectKeys.list("ws-1"))?.isInvalidated).toBe(true);
+    expect(isInvalidated()).toBe(false);
+
+    // Hover cards, pickers and issue pages mount the list without reading its activity.
+    const hoverCard = renderHook(() => useQuery(projectListOptions("ws-1")), { wrapper });
+    await advance(0);
+    hoverCard.unmount();
+    expect(listProjects).not.toHaveBeenCalled();
     expect(cachedActivity()).toBe("2026-11-10T00:00:00Z");
 
-    // Opening the Projects page, or anything else that mounts the list.
-    renderHook(() => useQuery(projectListOptions("ws-1")), { wrapper });
+    openProjectsPage();
     await advance(0);
     expect(listProjects).toHaveBeenCalledTimes(1);
     expect(cachedActivity()).toBe("2026-11-15T03:00:00Z");
   });
 
-  it("stops refreshing once the view showing project activity goes away", async () => {
-    const { handlers, rerender } = mount(true);
+  it("loads the list once when the Projects page opens on an empty cache after activity", async () => {
+    qc.removeQueries({ queryKey: projectKeys.list("ws-1") });
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper });
     emitIssueActivity(handlers);
-    await advance(COALESCED_REFRESH_WINDOW_MS);
+
+    openProjectsPage();
+    await advance(0);
     expect(listProjects).toHaveBeenCalledTimes(1);
+  });
+
+  it("refetches once when a mounted view starts showing activity, and stops when it no longer does", async () => {
+    const { handlers, rerender } = mount(false);
+    emitIssueActivity(handlers);
+    await advance(2_000);
+    expect(listProjects).not.toHaveBeenCalled();
+
+    // The sidebar switches to ordering projects by recent activity.
+    rerender({ shown: true });
+    await advance(0);
+    expect(listProjects).toHaveBeenCalledTimes(1);
+    expect(cachedActivity()).toBe("2026-11-15T03:00:00Z");
 
     rerender({ shown: false });
     emitIssueActivity(handlers);
     await advance(2_000);
     expect(listProjects).toHaveBeenCalledTimes(1);
-    expect(qc.getQueryState(projectKeys.list("ws-1"))?.isInvalidated).toBe(true);
+
+    rerender({ shown: true });
+    await advance(0);
+    expect(listProjects).toHaveBeenCalledTimes(2);
+
+    // Nothing moved since: showing it again asks for nothing.
+    rerender({ shown: false });
+    rerender({ shown: true });
+    await advance(2_000);
+    expect(listProjects).toHaveBeenCalledTimes(2);
   });
 
   it("holds the refresh while the page is hidden and refetches once when it is shown", async () => {
