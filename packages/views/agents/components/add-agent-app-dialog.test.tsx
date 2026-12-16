@@ -136,6 +136,15 @@ describe("agent app picker save completion", () => {
     expect(screen.getByRole("dialog", { name: "Add an app to Research Assistant" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Search apps" })).toHaveValue("Linear");
     expect(view.onOpenChange).not.toHaveBeenCalled();
+    await user.clear(screen.getByRole("textbox", { name: "Search apps" }));
+    expect(screen.getByRole("button", { name: "Add Slack" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Add Linear" }));
+    await waitFor(() => expect(api.updateAgentApps).toHaveBeenCalledTimes(2));
+    const secondCall = vi.mocked(api.updateAgentApps).mock.calls[1];
+    expect(secondCall?.[0]).toBe("agent-2");
+    expect(secondCall?.[1].apps.map((app) => app.toolkit_slug)).toEqual(["linear"]);
+    expect(saved.get("agent-1")?.map((app) => app.toolkit_slug)).toEqual(["slack"]);
+    expect(saved.get("agent-2")?.map((app) => app.toolkit_slug)).toEqual(["linear"]);
   });
 
   it("closes the submitting picker after an ordinary success", async () => {
