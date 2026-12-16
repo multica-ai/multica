@@ -341,6 +341,9 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string, customEnv map[stri
 		// pi is intentionally absent. The CLI reads ~/.pi/agent/mcp.json on its
 		// own, and a project .pi/mcp.json replaces entries with the same name.
 		// Copying the user file into the task file would start those servers twice.
+		//
+		// antigravity is intentionally absent for the same reason: agy always
+		// loads ~/.gemini/config/mcp_config.json next to the managed set.
 		return map[string]any{}, false, nil
 	}
 
@@ -389,14 +392,34 @@ func normalizeRuntimeMcpEntry(provider string, value any) any {
 func loadClaudePluginMcpServerConfigs(configDir string) map[string]any {
 	out := map[string]any{}
 	for _, plugin := range listEnabledClaudePlugins(configDir) {
-		manifest, _ := readClaudePluginManifest(plugin.InstallPath)
-		paths := claudePluginComponentPaths(
-			plugin.InstallPath,
-			manifest.MCPServers,
-			filepath.Join(plugin.InstallPath, ".mcp.json"),
-		)
-		for _, path := range paths {
-			raw, err := os.ReadFile(path)
+		for name, entry := range readClaudePluginMcpServers(plugin.InstallPath) {
+			if _, exists := out[name]; !exists {
+				out[name] = entry
+			}
+		}
+	}
+	return out
+}
+
+// readClaudePluginMcpServers returns a plugin's MCP servers the way Claude
+// Code merges them: the default .mcp.json at the plugin root first, then each
+// source plugin.json's mcpServers declares, in order (a file path, an inline
+// map, or an array mixing both). A later definition of a name replaces the
+// earlier one as a whole. ${CLAUDE_PLUGIN_ROOT} is expanded in every entry,
+// since the task config is handed to Claude with --strict-mcp-config and
+// Claude no longer knows which plugin an entry came from. Nothing else is
+// rewritten: relative paths keep resolving against the agent's workdir, as
+// they do under Claude Code.
+func readClaudePluginMcpServers(installPath string) map[string]any {
+	out := map[string]any{}
+	add := func(servers map[string]any) {
+		for name, entry := range servers {
+			out[name] = expandClaudePluginRoot(installPath, entry)
+		}
+	}
+	addFile := func(path string) {
+		for _, resolved := range claudePluginComponentPaths(installPath, nil, path) {
+			raw, err := os.ReadFile(resolved)
 			if err != nil {
 				continue
 			}
@@ -404,18 +427,56 @@ func loadClaudePluginMcpServerConfigs(configDir string) map[string]any {
 			if json.Unmarshal(raw, &cfg) != nil {
 				continue
 			}
-			servers, ok := nestedRuntimeMcpMap(cfg, "mcpServers")
-			if !ok {
-				continue
-			}
-			for name, entry := range servers {
-				if _, exists := out[name]; !exists {
-					out[name] = entry
-				}
+			if servers, ok := nestedRuntimeMcpMap(cfg, "mcpServers"); ok {
+				add(servers)
 			}
 		}
 	}
+
+	addFile(".mcp.json")
+	manifest, _ := readClaudePluginManifest(installPath)
+	var declared any
+	if len(manifest.MCPServers) == 0 || json.Unmarshal(manifest.MCPServers, &declared) != nil {
+		return out
+	}
+	sources, isList := declared.([]any)
+	if !isList {
+		sources = []any{declared}
+	}
+	for _, source := range sources {
+		switch v := source.(type) {
+		case string:
+			addFile(v)
+		case map[string]any:
+			add(v)
+		}
+	}
 	return out
+}
+
+const claudePluginRootVar = "${CLAUDE_PLUGIN_ROOT}"
+
+// expandClaudePluginRoot substitutes ${CLAUDE_PLUGIN_ROOT} with the plugin's
+// install folder in every string of an entry, returning a copy.
+func expandClaudePluginRoot(installPath string, value any) any {
+	switch v := value.(type) {
+	case string:
+		return strings.ReplaceAll(v, claudePluginRootVar, installPath)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = expandClaudePluginRoot(installPath, item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = expandClaudePluginRoot(installPath, item)
+		}
+		return out
+	default:
+		return value
+	}
 }
 
 func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpServerSummary, bool, error) {
@@ -436,6 +497,11 @@ func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpS
 			return []runtimeLocalMcpServerSummary{}, true, nil
 		}
 		key, source, format = "mcpServers", "User config", "json"
+	case "antigravity":
+		// Inventory only. agy loads this file on every run by itself, and an
+		// entry here wins a same-name clash with a managed server, which the
+		// backend turns into a failed run (see antigravity_mcp.go).
+		path, key, source, format = filepath.Join(home, ".gemini", "config", "mcp_config.json"), "mcpServers", "User config", "json"
 	case "codearts":
 		path, key, source, format = codeArtsUserConfigPath(home), "mcp", "User config", "jsonc"
 	case "codebuddy":
@@ -548,25 +614,8 @@ func runtimeMcpSummaries(servers map[string]any, source string) []runtimeLocalMc
 func listClaudePluginMcpServers(configDir string) []runtimeLocalMcpServerSummary {
 	out := make([]runtimeLocalMcpServerSummary, 0)
 	for _, plugin := range listEnabledClaudePlugins(configDir) {
-		manifest, _ := readClaudePluginManifest(plugin.InstallPath)
-		paths := claudePluginComponentPaths(
-			plugin.InstallPath,
-			manifest.MCPServers,
-			filepath.Join(plugin.InstallPath, ".mcp.json"),
-		)
-		for _, path := range paths {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				continue
-			}
-			var cfg map[string]any
-			if json.Unmarshal(raw, &cfg) != nil {
-				continue
-			}
-			servers, ok := nestedRuntimeMcpMap(cfg, "mcpServers")
-			if !ok {
-				continue
-			}
+		servers := readClaudePluginMcpServers(plugin.InstallPath)
+		if len(servers) > 0 {
 			out = append(out, runtimeMcpSummaries(servers, "Claude Plugin · "+plugin.Name)...)
 		}
 	}
@@ -580,6 +629,10 @@ func readRuntimeMcpDocument(path, format string) (map[string]any, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read runtime MCP config: %w", err)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		// An empty file configures no servers; agy, for one, creates it empty.
+		return nil, nil
 	}
 	cfg, err := unmarshalRuntimeMcpConfig(raw, format)
 	if err != nil {
@@ -731,6 +784,10 @@ func runtimeMcpTransport(entry map[string]any) string {
 		return "stdio"
 	}
 	if _, ok := entry["url"]; ok {
+		return "http"
+	}
+	if _, ok := entry["serverUrl"]; ok {
+		// Antigravity's legacy spelling of url.
 		return "http"
 	}
 	return "unknown"

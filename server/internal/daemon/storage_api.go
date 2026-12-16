@@ -161,7 +161,11 @@ func (d *Daemon) invalidateStorageCache() {
 }
 
 func classifyTaskStorageSafety(ctx context.Context, taskDir string) (gitState string, protectionReason string, safeToDelete bool) {
-	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir)
+	repos := inspectTaskWorkdir(ctx, taskDir)
+	checkouts := append(repos.checkouts, repos.others...)
+	if repos.incomplete {
+		checkouts = append(checkouts, workdirCheckoutInfo{State: checkoutStateUnknown})
+	}
 	// Also inspect local_directory worktree if present.
 	wtPath := filepath.Join(taskDir, "worktree")
 	if info, err := os.Lstat(wtPath); err == nil && info.Mode()&linkedDirModes == 0 && info.IsDir() {
@@ -409,14 +413,16 @@ func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, 
 	}
 
 	// mode == "delete"
-	gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir)
-	if !safe && !force {
+	refuseUnsafe := func(gitState, protReason string) StorageCleanItemResult {
 		res.Reason = protReason
 		res.Error = fmt.Sprintf("refusing to delete task directory with git state %q without force=true", gitState)
 		return res
 	}
-
 	if dryRun {
+		gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir)
+		if !safe && !force {
+			return refuseUnsafe(gitState, protReason)
+		}
 		res.BytesReclaimed = physicalReclaimableDirBytes(taskDir)
 		res.Reason = gitState
 		return res
@@ -440,13 +446,11 @@ func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, 
 		res.Error = "refusing to clean directory without valid task ownership: " + ownerErr.Error()
 		return res
 	}
-	if !force {
-		gitState, protReason, safe = classifyTaskStorageSafety(ctx, taskDir)
-		if !safe {
-			res.Reason = protReason
-			res.Error = fmt.Sprintf("refusing to delete task directory with git state %q without force=true", gitState)
-			return res
-		}
+	// Classify once, under the reservation, so no task can start writing here
+	// between this decision and the removal.
+	gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir)
+	if !safe && !force {
+		return refuseUnsafe(gitState, protReason)
 	}
 
 	bytesReclaimed, removed := d.cleanTaskDir(taskDir)

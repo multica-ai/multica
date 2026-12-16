@@ -608,6 +608,8 @@
       "agent_disabled_badge": "Выключен для агента",
       "runtime_disabled_badge": "Выключен в среде выполнения",
       "runtime_overridden_badge": "Переопределён Multica",
+      "runtime_conflict_badge": "Конфликт имён",
+      "runtime_always_loaded_hint": "Antigravity загружает эти серверы при каждом запуске, и здесь их нельзя отключить. Если у сервера Multica такое же имя, как у одного из них, запуск завершится ошибкой.",
       "workspace_title": "Из библиотеки рабочего пространства",
       "workspace_action_failed": "Не удалось обновить MCP-серверы этого агента",
       "workspace_removed_toast": "MCP-сервер удалён из этого агента",

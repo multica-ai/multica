@@ -23,6 +23,8 @@ Sur la page **Agents** de l'espace de travail, cliquez sur **Nouvel agent**, pui
 
 **Configurez l'agent.** Renseignez le nom, la description, les instructions, les skills, le modèle et l'Accès. Pour ne pas tout rédiger vous-même, cliquez sur **Laisser l'IA rédiger** : le brouillon actuel est confié à l'Agent Builder, qui pose les questions clés dans une conversation et complète la configuration. Ce bouton n'apparaît que si le runtime choisi est en ligne et n'est pas un runtime cloud. Pendant la conversation, vous pouvez modifier à tout moment le brouillon affiché à côté.
 
+L’agent conserve le robot en pixel art de l’aperçu à la création et après un changement de nom. Cliquez sur l’avatar pour importer une image ou choisir un emoji. Si vous retirez cet avatar avant la création, le robot initial réapparaît.
+
 </Step>
 <Step>
 
@@ -37,7 +39,7 @@ Sur la page **Agents** de l'espace de travail, cliquez sur **Nouvel agent**, pui
 
 La création d'un agent ne requiert que deux éléments :
 
-- **Nom** — doit être unique dans l'espace de travail.
+- **Nom** — doit être unique parmi les agents non archivés de l'espace de travail. Un agent archivé ne réserve pas son nom.
 - **Runtime** — l'environnement qui effectue réellement les exécutions.
 
 Tous les autres champs peuvent garder leur valeur par défaut et être ajustés après la création. Par défaut, seul le créateur peut exécuter un nouvel agent.
@@ -102,7 +104,7 @@ L'Accès détermine quels membres peuvent exécuter cet agent (l'assigner, l'@me
 |---|---|
 | **Moi uniquement** | Vous seul pouvez l'exécuter. Valeur par défaut. |
 | **Tout l'espace de travail** | Les membres ayant le rôle `owner`, `admin` ou `member`. |
-| **Personnes précises** | Seuls vous et les membres sélectionnés pouvez l'exécuter. |
+| **Personnes précises** | Seuls vous et les membres sélectionnés pouvez l'exécuter. Sur Multica Cloud, cette option nécessite le forfait Business ; voir [Forfaits et facturation](/billing#business-features). |
 
 ![Paramètres d'Accès : Moi uniquement, Tout l'espace de travail, Personnes précises](/images/docs/agent-access-settings.webp)
 
@@ -158,7 +160,7 @@ L'onglet **MCP** d'un agent répartit les serveurs MCP qu'il peut utiliser en tr
 | **Depuis la bibliothèque de l'espace de travail** | Serveurs partagés de l'espace de travail assignés à cet agent ; voir la section suivante. |
 | **Hérité du runtime** | La configuration utilisateur de l'outil de codage IA sur la machine du runtime, en lecture seule. Elle n'est lisible que lorsqu'un runtime local est en ligne. |
 
-En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur assigné depuis l'espace de travail, et les deux l'emportent sur un serveur du runtime du même nom. L'entrée écartée porte la mention **Remplacé** ou **Remplacé par Multica**.
+En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur assigné depuis l'espace de travail, et les deux l'emportent sur un serveur du runtime du même nom. L'entrée écartée porte la mention **Remplacé** ou **Remplacé par Multica**. Antigravity fait exception : son propre serveur l'emporte sur un serveur Multica du même nom, si bien que le serveur du runtime porte la mention **Conflit de nom** et que l'exécution échoue avant de démarrer ; voir [Configuration MCP locale](/daemon-runtimes#local-mcp).
 
 ### Serveurs MCP partagés de l'espace de travail
 

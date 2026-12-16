@@ -16,6 +16,7 @@ import {
   UI_SPRING_GENTLE,
 } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
+import { clientErrorMessage } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import {
   docTaskRunsOptions,
@@ -77,8 +78,10 @@ function Composer({
         setEmpty(true);
         setPending(false);
       },
-      () => {
-        toast.error(t(($) => $.comments.errors.save));
+      (err: unknown) => {
+        // A refused request carries the server's reason; say it.
+        const reason = clientErrorMessage(err);
+        toast.error(t(($) => $.comments.errors.save), reason ? { description: reason } : undefined);
         setPending(false);
       },
     );

@@ -130,8 +130,6 @@ type Task struct {
 	PriorWorkDir                  string                 `json:"prior_work_dir,omitempty"`                   // work_dir from a previous task on this issue
 	PriorSessionResumeUnavailable bool                   `json:"prior_session_resume_unavailable,omitempty"` // MUL-5305: server signals a more recent Codex session was withheld (rollout missing) and PriorSessionID (if any) is an older fallback; the run must disclose the continuity gap even if that older session resumes cleanly. Absent/false on old servers.
 	TriggerCommentID              string                 `json:"trigger_comment_id,omitempty"`               // comment that triggered this task
-	CommentThreadID               string                 `json:"comment_thread_id,omitempty"`                // root thread ID (or wakeup ID) scoping this task's execution lane (MUL-11008); empty for assignment-level tasks or old servers
-	ActiveSiblingRuns             []ActiveSiblingRunData `json:"active_sibling_runs,omitempty"`              // other active runs currently in flight on the same issue (MUL-11008)
 	CoalescedCommentIDs           []string               `json:"coalesced_comment_ids,omitempty"`            // MUL-4195: earlier comments folded into this run while it was still queued; the agent must address these in addition to the (newest) triggering comment. Empty for old servers / non-merged runs
 	CoalescedComments             []CoalescedCommentData `json:"coalesced_comments,omitempty"`               // MUL-4195: full detail of the folded comments (thread_id/author/created_at/content) so the prompt can address each without assuming a shared thread. Empty for old servers / non-merged runs
 	TriggerThreadID               string                 `json:"trigger_thread_id,omitempty"`                // root comment ID for the triggering thread; falls back to trigger_comment_id on old servers
@@ -253,19 +251,6 @@ type TaskSupplementAttachment struct {
 	SizeBytes   int64  `json:"size_bytes,omitempty"`
 }
 
-// ActiveSiblingRunData mirrors handler.ActiveSiblingRunData: another active run
-// currently in flight on the same issue, surfaced in the per-turn prompt so
-// concurrent threads stay aware of each other (MUL-11008).
-type ActiveSiblingRunData struct {
-	TaskID          string `json:"task_id"`
-	AgentID         string `json:"agent_id"`
-	AgentName       string `json:"agent_name"`
-	Status          string `json:"status"`
-	CommentThreadID string `json:"comment_thread_id,omitempty"`
-	WakeupID        string `json:"wakeup_id,omitempty"`
-	TriggerSummary  string `json:"trigger_summary,omitempty"`
-}
-
 // CoalescedCommentData mirrors the server-side struct (handler.CoalescedCommentData):
 // the full detail of a comment folded into this run while it was still queued
 // (MUL-4195). The prompt embeds each one directly so the agent addresses every
@@ -311,6 +296,10 @@ type AgentData struct {
 	// daemon decodes provider-specific fields (e.g. openclaw mode +
 	// gateway endpoint, see issue #3260); other backends ignore it.
 	RuntimeConfig json.RawMessage `json:"runtime_config,omitempty"`
+	// AppsOverlayMerged reports that the server merged the Connected Apps
+	// overlay into McpConfig; McpConfigWithoutApps is McpConfig without it.
+	AppsOverlayMerged    bool            `json:"apps_overlay_merged,omitempty"`
+	McpConfigWithoutApps json.RawMessage `json:"mcp_config_without_apps,omitempty"`
 }
 
 // DisabledRuntimeSkillData is the task-wire identity of one runtime-local
@@ -374,6 +363,7 @@ type TaskUsageEntry struct {
 	// server then leaves the column NULL and the client estimates from the
 	// pricing table instead. See agent.TokenUsage.CostUSDTicks.
 	CostUSDTicks int64 `json:"cost_usd_ticks,omitempty"`
+	QuotaRefused bool  `json:"quota_refused,omitempty"`
 }
 
 // TaskResult is the outcome of executing a task.

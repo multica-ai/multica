@@ -545,6 +545,8 @@
       "agent_disabled_badge": "已對該 AI 代理關閉",
       "runtime_disabled_badge": "已在執行時中關閉",
       "runtime_overridden_badge": "已由 Multica 覆蓋",
+      "runtime_conflict_badge": "名稱衝突",
+      "runtime_always_loaded_hint": "Antigravity 每次執行都會載入這些 MCP Server，無法在此關閉。如果 Multica 中有同名的 MCP Server，執行會失敗。",
       "workspace_title": "工作區 MCP Server",
       "workspace_action_failed": "無法更新該 AI 代理的 MCP Server",
       "workspace_removed_toast": "已從該 AI 代理移除 MCP Server",

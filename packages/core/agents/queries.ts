@@ -167,12 +167,15 @@ export const agentTasksKeys = {
 
 // History is fetched one bounded page at a time. Aggregate metrics use
 // agentActivity30dOptions so they do not depend on how many pages were opened.
+// The Activity tab first shows 10 rows and reveals 20 more per click, so a
+// page of 50 covers the first view; every task event refetches each loaded
+// page, which keeps the page small.
 export function agentTasksOptions(wsId: string, agentId: string) {
   return infiniteQueryOptions({
     queryKey: [...agentTasksKeys.detail(wsId, agentId), "pages"],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) =>
-      api.listAgentTasksPage(agentId, { limit: 200, before: pageParam, signal }),
+      api.listAgentTasksPage(agentId, { limit: 50, before: pageParam, signal }),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: 30 * 1000,
     gcTime: 5 * 60 * 1000,

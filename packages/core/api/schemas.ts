@@ -251,15 +251,6 @@ export const PluginInvocationListSchema = z.object({
 }).loose();
 
 /**
- * Returned once, by the request that minted it. There is no read endpoint for
- * either value, so a client that discards this cannot recover it.
- */
-export const PluginTokenIssueSchema = z.object({
-  token: z.string().default(""),
-  signing_secret: z.string().default(""),
-}).loose();
-
-/**
  * Discovered tools for one `mcp`-transport hook.
  *
  * Defaults matter here in the usual direction: an unparseable response yields
@@ -731,6 +722,7 @@ const IssueWorkflowStepSchema = z.object({
   instructions: z.string().default(""),
   next_status_key: z.string().optional(),
   back_status_key: z.string().optional(),
+  route_by_instructions: z.boolean().optional(),
 }).loose();
 
 export const IssueWorkflowSchema = z.object({
@@ -1377,6 +1369,28 @@ export const EMPTY_REFRESH_SESSION_RESPONSE: RefreshSessionResponse = {
   expires_at: "",
   renewed: false,
   check_again_in_seconds: 0,
+};
+
+/**
+ * One-time code for `multica login --remote` (POST /api/cli-login-code). The
+ * signed-in browser shows it once and the user pastes it into the CLI, which
+ * redeems it together with the PKCE verifier only that CLI holds.
+ */
+export interface CliLoginCodeResponse {
+  code: string;
+  expires_in: number;
+}
+
+export const CliLoginCodeResponseSchema = z.object({
+  code: z.string().default(""),
+  expires_in: z.number().int().nonnegative().default(0),
+}).loose();
+
+// Fail closed: without a code there is nothing to show, and the caller reports
+// an error instead of rendering an empty code.
+export const EMPTY_CLI_LOGIN_CODE_RESPONSE: CliLoginCodeResponse = {
+  code: "",
+  expires_in: 0,
 };
 
 export const AppConfigSchema = z.object({
@@ -2380,19 +2394,6 @@ const RuntimeUsageByAgentSchema = z.object({
 
 export const RuntimeUsageByAgentListSchema = z.array(RuntimeUsageByAgentSchema);
 
-const RuntimeUsageByHourSchema = z.object({
-  hour: z.number().default(0),
-  model: z.string().default(""),
-  input_tokens: z.number().default(0),
-  output_tokens: z.number().default(0),
-  cache_read_tokens: z.number().default(0),
-  cache_write_tokens: z.number().default(0),
-  ...CostSplitShape,
-  task_count: z.number().default(0),
-}).loose();
-
-export const RuntimeUsageByHourListSchema = z.array(RuntimeUsageByHourSchema);
-
 // Runtime rate limits (`GET /api/runtimes/:id/rate-limits`). Unknown window
 // kinds and statuses from a newer server degrade to "other" / "" instead of
 // failing the whole response, and a malformed window is dropped on its own.
@@ -2557,7 +2558,6 @@ export const AgentTaskSchema = z.object({
   parent_task_id: z.string().optional(),
   attempt: z.number().optional(),
   trigger_comment_id: z.string().optional(),
-  comment_thread_id: z.string().optional().catch(undefined),
   // Coverage is additive display metadata. A mixed-version or partially
   // upgraded server must not make one malformed optional field erase the
   // entire execution log, so degrade that field to "absent" independently.
@@ -2916,6 +2916,11 @@ export const EMPTY_AGENT_BUILDER_SESSION: AgentBuilderSession = {
   runtime_id: "",
 };
 
+const generatedAvatarPath = z.string().regex(/^\/api\/agent-avatars\/v[1-9]\d*\/(?:0|[1-9]\d*)\.png$/);
+export const AgentAvatarSuggestionSchema = z.object({
+  avatar_url: generatedAvatarPath,
+});
+
 /**
  * The stored configuration of a creation conversation. Every field falls back
  * to empty on its own: a draft written by a newer build (or truncated in
@@ -2935,6 +2940,7 @@ export const StoredAgentDraftSchema = z.object({
     )
     .catch([]),
   avatar_url: z.string().nullable().catch(null),
+  default_avatar_url: generatedAvatarPath.optional().catch(undefined),
   model: z.string().catch(""),
   thinking_level: z.string().catch(""),
   service_tier: z.string().catch(""),
@@ -3595,6 +3601,7 @@ export const SnoozedInboxListSchema = z.array(
       snoozed_until: z.string(),
       snoozed_at: z.string(),
       updates: z.number().int().nonnegative(),
+      standalone: z.boolean().optional().catch(false),
     })
     .loose(),
 );
@@ -3629,6 +3636,43 @@ export const ArchivedInboxFacetsSchema = z.object({
 
 export const EMPTY_INBOX_ITEMS: InboxItem[] = [];
 export const EMPTY_SNOOZED_INBOX: SnoozedInboxIssue[] = [];
+
+// Snoozing an issue directly (`/api/inbox/issues/{issueId}/snooze` POST,
+// MUL-11141). `created` decides whether Undo discards the reminder or restores
+// it to the inbox; any missing or malformed field fails schema validation so
+// `parseWithFallback` falls back to `created: false` and never deletes by mistake.
+export const SnoozeInboxIssueSchema = z
+  .object({
+    issue_id: z.string().min(1),
+    item_id: z.string().min(1),
+    snoozed_until: z.string().min(1),
+    count: z.number().int().nonnegative(),
+    created: z.boolean(),
+  })
+  .loose();
+
+// Unsnoozing or discarding a snoozed notification (`/api/inbox/{id}/unsnooze`
+// POST, MUL-9333 / MUL-11141). Older servers returned only `{ issue_id }`, so
+// omitted counts remain optional while malformed counts (e.g. strings) fail
+// schema validation and fall back to zero counts so the UI never reports a
+// false success.
+export const UnsnoozeInboxItemSchema = z
+  .object({
+    issue_id: z.string().min(1),
+    count: z.number().int().nonnegative().optional(),
+    discarded: z.number().int().nonnegative().optional(),
+  })
+  .loose();
+
+// Unsnoozing or discarding a snoozed issue (`/api/inbox/issues/{issueId}/unsnooze`
+// POST, MUL-11141).
+export const UnsnoozeInboxIssueSchema = z
+  .object({
+    issue_id: z.string().min(1),
+    count: z.number().int().nonnegative(),
+    discarded: z.number().int().nonnegative(),
+  })
+  .loose();
 
 // Billing schemas (cloud-billing proxy surface)
 //

@@ -34,7 +34,7 @@ func receiveRichMessage(t *testing.T, message string) (received []channel.Inboun
 			return nil
 		},
 	}
-	updates, err := ch.api.GetUpdates(context.Background(), 0)
+	updates, err := ch.api.GetUpdates(context.Background(), 0, longPollTimeoutSecs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,8 +182,8 @@ func TestRichMessageReachesTheAgentAsText(t *testing.T) {
 		received, _ := receiveRichMessage(t, `{"message_id":2,"from":{"id":7,"first_name":"Ada"},"chat":{"id":-100,"type":"supergroup"},
 			"reply_to_message":{"message_id":1,"from":{"id":999,"is_bot":true,"first_name":"Bot"},"chat":{"id":-100,"type":"supergroup"},"text":"done"},
 			"rich_message":{"blocks":[{"type":"paragraph","text":`+linkAndCode+`}]}}`)
-		if len(received) != 1 || received[0].Text != kept || received[0].CommandText != kept {
-			t.Errorf("received = %+v, want text %q", received, kept)
+		if len(received) != 1 || !strings.HasSuffix(received[0].Text, "\n\n"+kept) || received[0].CommandText != kept {
+			t.Errorf("received = %+v, want text ending in %q", received, kept)
 		}
 	})
 

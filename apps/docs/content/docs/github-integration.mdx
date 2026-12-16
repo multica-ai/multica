@@ -59,6 +59,8 @@ The **Pull requests & issues** section of **Settings → Code** has these settin
 
 **After PRs merge, move the issue to** applies to every code host, including [self-hosted Git hosting](/vcs-integration).
 
+In **Managed Bot identity** mode, `multica repo checkout` uses a repository-scoped GitHub App token to clone and refresh the cache for a `https://github.com` repository added to the workspace or the task's project, if the app has access to it. This works for private repositories without a separate GitHub login on the runtime host. After a rename, update the repository URL in Multica: these authenticated requests do not follow redirects.
+
 To receive `Co-authored-by` attribution in **Managed Bot identity** mode, each member sets up their personal **Git identity** under **Settings → Profile**: click **Connect GitHub** to sync your GitHub username and noreply email automatically (so agent commits count toward your contributions), or click **Configure** to enter a manual commit name and email (for GitLab, self-hosted Git, or unlinked accounts). Multica never falls back to your Multica login email.
 
 ## Link a PR to an issue
@@ -160,10 +162,10 @@ Repository permissions:
 | Metadata | Read-only |
 | Contents | Read and write (required for **Managed Bot identity**; not required for read-only PR linking and CI snapshots) |
 | Pull requests | Read and write (required for **Managed Bot identity**; Read-only suffices for PR linking and CI snapshots) |
-| Issues | Optional, read and write; lets **Managed Bot identity** agents comment on and close GitHub issues (if not granted, Multica falls back to Contents and Pull requests only) |
-| Checks | Read-only; used to show CI status |
-| Commit statuses | Read-only; used to aggregate legacy-status CI |
-| Actions | Optional, read-only; lets CI status ignore a cancelled run that a newer run of the same workflow replaced on the same commit |
+| Issues | Optional. Read and write lets agents using **Managed Bot identity** comment on and close GitHub issues. Agent tokens include it only when the installation grants it. |
+| Checks | Read-only; used to show CI status. Also passed on to **Managed Bot identity** agent tokens so agents can read check runs |
+| Commit statuses | Read-only; used to aggregate legacy-status CI. Also passed on to **Managed Bot identity** agent tokens |
+| Actions | Optional, read-only or read and write; lets CI status ignore a cancelled run that a newer run of the same workflow replaced on the same commit. Also lets **Managed Bot identity** agents read workflow runs and their logs; with Read and write, they can also re-run and cancel workflow runs |
 
 Subscribe to these events:
 

@@ -2367,6 +2367,46 @@ func (q *Queries) ListChatSessionCreators(ctx context.Context, ids []pgtype.UUID
 	return items, nil
 }
 
+const listChatSessionGCStatuses = `-- name: ListChatSessionGCStatuses :many
+SELECT id, status, updated_at
+FROM chat_session
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+`
+
+type ListChatSessionGCStatusesParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	SessionIds  []pgtype.UUID `json:"session_ids"`
+}
+
+type ListChatSessionGCStatusesRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	Status    string             `json:"status"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+// Daemon GC batch lookup. Scoped to the workspace so IDs owned by another
+// workspace read the same as deleted rows.
+func (q *Queries) ListChatSessionGCStatuses(ctx context.Context, arg ListChatSessionGCStatusesParams) ([]ListChatSessionGCStatusesRow, error) {
+	rows, err := q.db.Query(ctx, listChatSessionGCStatuses, arg.WorkspaceID, arg.SessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatSessionGCStatusesRow{}
+	for rows.Next() {
+		var i ListChatSessionGCStatusesRow
+		if err := rows.Scan(&i.ID, &i.Status, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatSessionsByCreator = `-- name: ListChatSessionsByCreator :many
 SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at,
        (SELECT count(*) FROM chat_message m

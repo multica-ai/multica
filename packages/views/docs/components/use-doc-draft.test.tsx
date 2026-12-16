@@ -85,6 +85,15 @@ function mount(strict = false) {
   return { ...view, client };
 }
 
+it("keeps the last synced revision for edits carried out of a live session", async () => {
+  const view = mount();
+  act(() => view.result.current.change({ content: "Carried edit" }, { ...doc, revision: 7 }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(api.updateDoc).toHaveBeenCalledWith(doc.id, expect.objectContaining({
+    baseRevision: 7, content: "Carried edit",
+  }));
+});
+
 function deferredSave() {
   let resolve!: (value: Doc) => void;
   const promise = new Promise<Doc>((done) => {

@@ -189,7 +189,7 @@ Todos os três aceitam `--output json`. `multica environment` é a forma longa d
 Esses comandos usam a credencial da execução em andamento, portanto **só funcionam dentro de uma execução de agente**. Executá-los no seu próprio terminal falha com `MULTICA_DAEMON_PORT not set`. Para iniciar ou parar um ambiente você mesmo, use a barra lateral.
 </Callout>
 
-Se o comando `start` encerrar antes de ficar pronto, `multica env start` falha e imprime as últimas linhas do log. Se ainda não estiver respondendo após 10 minutos, o comando retorna, o ambiente permanece como **Iniciando** e o motivo (como "sem resposta em http://localhost:41000") é exibido junto dele.
+Se o comando `start` encerrar antes de ficar pronto, `multica env start` falha e imprime as últimas linhas do log. Se ainda não estiver respondendo após 10 minutos, o comando retorna, o ambiente permanece como **Iniciando** e o motivo (como `not answering at http://localhost:41000`) é exibido junto dele.
 
 Ambientes pertencem à tarefa, não a uma única execução: uma execução posterior na mesma tarefa consegue listar e parar o que uma anterior iniciou. Iniciar um nome novamente reutiliza o ambiente em execução somente quando ele roda a partir do mesmo checkout nesta máquina. Uma execução com um checkout diferente inicia uma segunda instância com o mesmo nome, em suas próprias portas, então verifique `multica env list` antes de iniciar outro.
 

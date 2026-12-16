@@ -289,13 +289,20 @@ function useUnsubscribeOffer(issueId: string, userId: string | undefined, enable
     ...issueSubscribersOptions(issueId),
     enabled,
   });
-  const { data: children = [], isSuccess: childrenLoaded, isFetching: childrenFetching } = useQuery({
+  const {
+    data: children = [],
+    isSuccess: childrenLoaded,
+    isFetching: childrenFetching,
+    isStale: childrenOutdated,
+  } = useQuery({
     ...childIssuesOptions(wsId, issueId),
     enabled: enabled && !!issue,
   });
   const subscribed = !!subscribers?.some((s) => s.user_type === "member" && s.user_id === userId);
   const offered =
     !!issue && agentsKnown && subscribersKnown && subscribed && !isOwnIssue(issue, userId, agents ?? []);
-  const childCountKnown = childrenLoaded && !childrenFetching;
+  // A sub-issue created elsewhere marks the list stale until the coalesced
+  // refresh lands; until then neither its length nor its emptiness holds.
+  const childCountKnown = childrenLoaded && !childrenFetching && !childrenOutdated;
   return { offered, childCountKnown, childCount: children.length, asksScope: !childCountKnown || children.length > 0 };
 }

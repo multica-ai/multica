@@ -197,7 +197,7 @@ func TestReview8545PostgresRetryDoesNotAdoptUnrelatedTurn(t *testing.T) {
 	bot := &auditBot{}
 	o, _, c, e := review8545Setup(t, bot)
 	o.handleTaskMessage(telegramPartialEvent(e.TaskID, "first request"))
-	o.handleTaskFailed(events.Event{TaskID: e.TaskID, Payload: map[string]any{"retry_pending": true}})
+	o.handleTaskFailed(events.Event{TaskID: e.TaskID, ChatSessionID: e.ChatSessionID, Payload: map[string]any{"retry_pending": true}})
 	c.advance(privateEditInterval + time.Millisecond)
 	// Different ordinary task on the same binding; no retry relationship.
 	otherID := util.UUIDToString(review8545ID())
@@ -209,7 +209,7 @@ func TestReview8545PostgresOldAttemptCannotReopenAfterAdoption(t *testing.T) {
 	bot := &auditBot{}
 	o, _, c, e := review8545Setup(t, bot)
 	o.handleTaskMessage(telegramPartialEvent(e.TaskID, "first attempt"))
-	o.handleTaskFailed(events.Event{TaskID: e.TaskID, Payload: map[string]any{"retry_pending": true}})
+	o.handleTaskFailed(events.Event{TaskID: e.TaskID, ChatSessionID: e.ChatSessionID, Payload: map[string]any{"retry_pending": true}})
 	c.advance(privateEditInterval + time.Millisecond)
 	retryTask := util.UUIDToString(review8545ID())
 	seedRetryChain(t, e.TaskID, retryTask)
@@ -223,7 +223,7 @@ func TestReview8545PostgresRetryWithoutStreamKeepsExistingReply(t *testing.T) {
 	bot := &auditBot{}
 	o, _, c, e := review8545Setup(t, bot)
 	o.handleTaskMessage(telegramPartialEvent(e.TaskID, "first attempt"))
-	o.handleTaskFailed(events.Event{TaskID: e.TaskID, Payload: map[string]any{"retry_pending": true}})
+	o.handleTaskFailed(events.Event{TaskID: e.TaskID, ChatSessionID: e.ChatSessionID, Payload: map[string]any{"retry_pending": true}})
 	retryTask := util.UUIDToString(review8545ID())
 	seedRetryChain(t, e.TaskID, retryTask)
 	e.TaskID = retryTask

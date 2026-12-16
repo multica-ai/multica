@@ -460,6 +460,7 @@ func main() {
 	var broadcaster realtime.Broadcaster = hub
 	var storeRedis redis.UniversalClient
 	var storeRedisPoolSize int
+	var apiRateLimitRedis redis.UniversalClient
 	var channelLeaseRedis redis.UniversalClient
 	var relayWriteRedis redis.UniversalClient
 	var wecomClaimRedis redis.UniversalClient
@@ -499,6 +500,7 @@ func main() {
 		closeRedisClient("realtime-write", relayWriteRedis)
 		closeRedisClient("channel-lease", channelLeaseRedis)
 		closeRedisClient("store", storeRedis)
+		closeRedisClient("api-ratelimit", apiRateLimitRedis)
 	}()
 	sharedRedisURL := strings.TrimSpace(os.Getenv("REDIS_URL"))
 	redisClusterMode := envBool("REDIS_CLUSTER_MODE", false)
@@ -515,6 +517,9 @@ func main() {
 		} else {
 			storeRedis = newNamedRedisClient(opts, "store")
 			storeRedisPoolSize = opts.PoolSize
+			// Every authenticated request passes the API rate limiter, which
+			// admits a request rather than wait on a slow Redis.
+			apiRateLimitRedis = newClaimRedisClient(opts, "api-ratelimit")
 		}
 	}
 	if sharedRedisURL != "" {
@@ -723,6 +728,7 @@ func main() {
 		HeartbeatScheduler:  heartbeatScheduler,
 		LLMMaxRetries:       llmMaxRetries,
 		LLMDisableThinking:  llmDisableThinking,
+		APIRateLimitRedis:   apiRateLimitRedis,
 	})
 	// member_delegation_day exists only for self-host telemetry; DO_NOT_TRACK
 	// stops writing it as well as sending the snapshot.
@@ -791,7 +797,6 @@ func main() {
 	if telemetryWorker != nil {
 		go telemetryWorker.Run(sweepCtx)
 	}
-	go runDelegatedFailureRecoverySweeper(sweepCtx, taskSvc)
 	// Seven-day runtime retention does not share the 30-second liveness tick:
 	// its bounded transactions run independently once per hour, so a slow GC
 	// round cannot delay offline detection or task recovery.
@@ -802,6 +807,7 @@ func main() {
 	go inboxTrimmer.Run(sweepCtx)
 	go runEnvironmentLogSweeper(sweepCtx, queries)
 	go runCommentIdempotencySweeper(sweepCtx, queries)
+	go runTaskTranscriptWatchRefresher(sweepCtx, hub, h, handler.TaskTranscriptWatchRefreshInterval)
 	if h.ConnectedApps != nil {
 		go h.ConnectedApps.RunSweeper(sweepCtx)
 	}
@@ -931,6 +937,13 @@ func main() {
 		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus, time.Now())
 	})); err != nil {
 		slog.Error("scheduler: register issue notify sweep", "error", err)
+	}
+	// MUL-11202: replays delegated-failure recovery signals; the candidate scan
+	// reads every unsettled signal, so one replica runs each bucket.
+	if err := schedulerMgr.Register(scheduler.DelegatedFailureRecoveryJob(func(ctx context.Context) (int, error) {
+		return sweepPendingDelegatedFailureRecoveries(ctx, taskSvc)
+	})); err != nil {
+		slog.Error("scheduler: register delegated failure recovery", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

@@ -92,7 +92,9 @@ Desktop also shows a local daemon icon in the macOS menu bar and in the Windows 
 
 ### Local storage
 
-Open **Settings → Storage** to inspect disk space used by local workspaces on this device and the automatic cleanup quota. Click **Free up space** to preview and safely clear completed caches and idle workspaces without touching active runs or uncommitted changes. Under **Local workspaces**, filter between **All** and **Cleanable**, spot directories with unsaved changes or unpushed commits, reveal a workspace in your file manager, or delete an individual directory (with an extra confirmation warning before removing uncommitted or unpushed work). When the local daemon is stopped, the panel still shows read-only usage and asks you to start the daemon before cleaning.
+Open **Settings → Storage** to inspect disk space used by local workspaces on this device and the automatic cleanup quota. Click **Free up space** to preview what the [daemon cleanup rules](/daemon-runtimes#cleanup) would remove. Active runs are skipped, but expired directories can still contain uncommitted changes or unpushed commits. Save that work before confirming.
+
+Under **Local workspaces**, switch between **All** and **Cleanable** to inspect directories, reveal them in your file manager, or delete them individually. Deleting a directory with pending changes or unknown Git state requires extra confirmation. When the local daemon is stopped, the panel still shows read-only usage and asks you to start the daemon before cleaning.
 
 ## Updating Desktop
 

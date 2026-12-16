@@ -59,6 +59,8 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 **PR 合併後，任務狀態改為** 對所有程式碼託管平臺生效，包括[自託管 Git 程式碼託管](/vcs-integration)。
 
+在**託管 Bot 身分**模式下，如果指定的 `https://github.com` 儲存庫已加入工作區或任務所屬專案，且 GitHub App 有權存取，`multica repo checkout` 會使用僅限該儲存庫的 GitHub App 權杖複製及更新快取。即使是私人儲存庫，也不必在執行時主機上另行登入 GitHub。儲存庫更名後請更新 Multica 中的儲存庫 URL，因為這些經過驗證的要求不會跟隨重新導向。
+
 在 **託管 Bot 身分** 模式下，每位成員可在 **設定 → 個人資料** 的 **Git 身分** 中設定個人署名：點擊 **關聯 GitHub** 自動同步 GitHub 使用者名稱與 noreply 電子郵件（讓 AI 代理提交計入個人貢獻），或點擊 **填寫** 手動輸入提交姓名與電子郵件（適用於 GitLab、自託管 Git 或不關聯 GitHub 的情境）。Multica 不會自動使用你的 Multica 登入電子郵件。
 
 ## 讓 PR 關聯到任務
@@ -160,10 +162,10 @@ Repository permissions：
 | Metadata | Read-only |
 | Contents | Read and write（**託管 Bot 身分**必需；僅使用唯讀 PR 關聯和 CI 快照時不需要） |
 | Pull requests | Read and write（**託管 Bot 身分**必需；僅使用 PR 關聯和 CI 快照時 Read-only 即可） |
-| Issues | 可選，Read and write；允許**託管 Bot 身分**下的 AI 代理評論或關閉 GitHub issue（未授予時自動回退為僅請求 Contents 與 Pull requests 權限） |
-| Checks | Read-only；用於顯示 CI 狀態 |
-| Commit statuses | Read-only；用於彙總 legacy status 形式的 CI |
-| Actions | 可選，Read-only；同一提交上，被同一工作流的新執行取代的已取消執行不再計入 CI 狀態 |
+| Issues | 選用。授予 Read and write 後，使用**託管 Bot 身分**的 AI 代理可以在 GitHub issue 留言或將其關閉。只有安裝授予了該權限，AI 代理權杖才會包含它。 |
+| Checks | Read-only；用於顯示 CI 狀態。也會傳給**託管 Bot 身分**的 AI 代理權杖，讓 AI 代理讀取 check run |
+| Commit statuses | Read-only；用於彙總 legacy status 形式的 CI。也會傳給**託管 Bot 身分**的 AI 代理權杖 |
+| Actions | 可選，Read-only 或 Read and write；同一提交上，被同一工作流的新執行取代的已取消執行不再計入 CI 狀態。也讓**託管 Bot 身分**的 AI 代理能讀取工作流執行和日誌；授予 Read and write 後，AI 代理還能重新執行或取消工作流執行 |
 
 訂閱以下事件：
 

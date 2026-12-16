@@ -59,8 +59,9 @@ func gatedTelegramAPI(t *testing.T) (server *httptest.Server, calls func() ([]st
 
 func telegramPartialEvent(taskID, content string) events.Event {
 	return events.Event{
-		TaskID: taskID,
-		Type:   protocol.EventTaskMessage,
+		TaskID:        taskID,
+		ChatSessionID: telegramTestEvent().ChatSessionID,
+		Type:          protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{
 			TaskID: taskID, Type: "text", Content: content,
 		},

@@ -7067,15 +7067,20 @@ func TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction(t *testing.T) {
 	if scope < 0 {
 		t.Fatalf("leader multi-thread prompt missing the whole-block scope sentence\n---\n%s", prompt)
 	}
-	// Obligation strings track the converged fan-out block (MUL-5825). Pin
-	// ledger: "Post the replies in the order listed below" → the order rule
+	// Obligation strings track the converged fan-out block (MUL-5825, MUL-11245).
+	// Pin ledger: "Post the replies in the order listed below" → the order rule
 	// merged into the targets header ("OLDEST thread first"); "For EACH
 	// thread above" → the embedded cookbook collapsed to the
 	// `## Comment Formatting` pointer plus the per-thread file delta
-	// ("DISTINCT body file per thread"). The assertion shape is unchanged:
-	// every obligation must sit AFTER the no_action scope sentence.
+	// ("DISTINCT body file per thread"); "multiple replies are required and
+	// correct" → dropped with the retired "post exactly one comment per run"
+	// override, replaced here by the per-thread count and anti-merge constraint.
+	// The assertion shape is unchanged: every obligation must sit AFTER the
+	// no_action scope sentence.
 	for _, obligation := range []string{
-		"multiple replies are required and correct",
+		"post ONE reply per thread — 2 in total.",
+		"Do NOT merge separate threads into one comment or post twice in the same thread",
+		"except the one corrected-mention follow-up `## Output` allows",
 		"OLDEST thread first",
 		"DISTINCT body file per thread",
 	} {
@@ -7087,6 +7092,15 @@ func TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction(t *testing.T) {
 			t.Fatalf("obligation %q precedes the no_action scope sentence — it escapes the carve-out\n---\n%s", obligation, prompt)
 		}
 	}
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(prompt, retired) {
+			t.Fatalf("leader multi-thread prompt leaked retired override text %q\n---\n%s", retired, prompt)
+		}
+	}
 	if strings.Contains(prompt, ". Post ONE reply per thread") {
 		t.Fatalf("leader multi-thread prompt still carries the unconditional imperative\n---\n%s", prompt)
 	}
@@ -7095,8 +7109,17 @@ func TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction(t *testing.T) {
 	ordinaryTask.IsLeaderTask = false
 	ordinaryTask.Agent = &AgentData{Name: "Reg", Instructions: "You are a regular agent."}
 	ordinary := BuildPrompt(ordinaryTask, "claude")
-	if !strings.Contains(ordinary, ". Post ONE reply per thread") {
+	if !strings.Contains(ordinary, ". Post ONE reply per thread — 2 in total.") {
 		t.Fatalf("ordinary multi-thread prompt missing the unconditional imperative\n---\n%s", ordinary)
+	}
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(ordinary, retired) {
+			t.Fatalf("ordinary multi-thread prompt leaked retired override text %q\n---\n%s", retired, ordinary)
+		}
 	}
 	if strings.Contains(ordinary, "Unless your outcome is") || strings.Contains(ordinary, "skip this ENTIRE fan-out block") {
 		t.Fatalf("ordinary multi-thread prompt leaked the leader carve-out\n---\n%s", ordinary)

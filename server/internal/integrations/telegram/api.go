@@ -188,6 +188,8 @@ type Message struct {
 	Quote           *TextQuote      `json:"quote,omitempty"`
 	MessageThreadID int64           `json:"message_thread_id,omitempty"`
 	IsTopicMessage  bool            `json:"is_topic_message,omitempty"`
+	// MediaGroupID is shared by the messages of one album.
+	MediaGroupID string `json:"media_group_id,omitempty"`
 	// A message carries at most one of the media below (an album arrives as
 	// one message per item). Photo lists the available sizes, smallest first.
 	Photo     []PhotoSize `json:"photo,omitempty"`
@@ -328,7 +330,7 @@ type sendMediaParams struct {
 }
 
 // SendMedia uploads one file as its own message via sendPhoto / sendDocument /
-// sendVideo / sendAudio — the multipart counterpart of SendMessage.
+// sendVideo / sendAnimation / sendAudio — the multipart counterpart of SendMessage.
 func (a *botAPI) SendMedia(ctx context.Context, p sendMediaParams) (Message, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -337,7 +339,7 @@ func (a *botAPI) SendMedia(ctx context.Context, p sendMediaParams) (Message, err
 		_ = mw.WriteField("message_thread_id", strconv.FormatInt(p.MessageThreadID, 10))
 	}
 	header := textproto.MIMEHeader{}
-	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name=%q; filename=%q`, p.Field, p.Filename))
+	header.Set("Content-Disposition", multipart.FileContentDisposition(p.Field, p.Filename))
 	if p.ContentType != "" {
 		header.Set("Content-Type", p.ContentType)
 	}
@@ -406,12 +408,13 @@ type getUpdatesParams struct {
 	AllowedUpdates []string `json:"allowed_updates"`
 }
 
-// GetUpdates long-polls for new updates. A 409 is translated to ErrConflict.
-func (a *botAPI) GetUpdates(ctx context.Context, offset int64) ([]Update, error) {
+// GetUpdates polls for new updates, holding the request open for up to
+// timeoutSecs while none are pending. A 409 is translated to ErrConflict.
+func (a *botAPI) GetUpdates(ctx context.Context, offset int64, timeoutSecs int) ([]Update, error) {
 	var updates []Update
 	err := a.call(ctx, "getUpdates", getUpdatesParams{
 		Offset:  offset,
-		Timeout: longPollTimeoutSecs,
+		Timeout: timeoutSecs,
 		// Restrict the stream to plain messages: fewer wakeups, and edits /
 		// reactions / channel posts never enter the pipeline.
 		AllowedUpdates: []string{"message"},
@@ -427,11 +430,20 @@ func (a *botAPI) GetUpdates(ctx context.Context, offset int64) ([]Update, error)
 }
 
 type sendMessageParams struct {
-	ChatID          int64            `json:"chat_id"`
-	Text            string           `json:"text"`
-	ParseMode       string           `json:"parse_mode,omitempty"`
-	MessageThreadID int64            `json:"message_thread_id,omitempty"`
-	ReplyParameters *replyParameters `json:"reply_parameters,omitempty"`
+	ChatID             int64               `json:"chat_id"`
+	Text               string              `json:"text"`
+	ParseMode          string              `json:"parse_mode,omitempty"`
+	MessageThreadID    int64               `json:"message_thread_id,omitempty"`
+	ReplyParameters    *replyParameters    `json:"reply_parameters,omitempty"`
+	LinkPreviewOptions *linkPreviewOptions `json:"link_preview_options,omitempty"`
+}
+
+// linkPreviewOptions controls the card Telegram adds under a message for a
+// link in it. URL picks the link to preview; without it Telegram takes the
+// first one in the text.
+type linkPreviewOptions struct {
+	IsDisabled bool   `json:"is_disabled,omitempty"`
+	URL        string `json:"url,omitempty"`
 }
 
 // replyParameters is Telegram's current quote-reply shape. The legacy
@@ -464,10 +476,11 @@ func sendMessageWithRetryAfter(ctx context.Context, a *botAPI, p sendMessagePara
 }
 
 type editMessageTextParams struct {
-	ChatID    int64  `json:"chat_id"`
-	MessageID int64  `json:"message_id"`
-	Text      string `json:"text"`
-	ParseMode string `json:"parse_mode,omitempty"`
+	ChatID             int64               `json:"chat_id"`
+	MessageID          int64               `json:"message_id"`
+	Text               string              `json:"text"`
+	ParseMode          string              `json:"parse_mode,omitempty"`
+	LinkPreviewOptions *linkPreviewOptions `json:"link_preview_options,omitempty"`
 }
 
 // EditMessageText replaces a previously sent message's text — the streaming

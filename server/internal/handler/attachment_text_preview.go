@@ -18,6 +18,7 @@ type attachmentTextPreviewFile struct {
 	ContentTypes        []string `json:"content_types"`
 	Extensions          []string `json:"extensions"`
 	Basenames           []string `json:"basenames"`
+	BasenamePrefixes    []string `json:"basename_prefixes"`
 }
 
 type attachmentTextPreviewWhitelist struct {
@@ -25,6 +26,7 @@ type attachmentTextPreviewWhitelist struct {
 	contentTypes        map[string]struct{}
 	extensions          map[string]struct{}
 	basenames           map[string]struct{}
+	basenamePrefixes    []string
 }
 
 func mustLoadAttachmentTextPreviewWhitelist() attachmentTextPreviewWhitelist {
@@ -75,12 +77,22 @@ func parseAttachmentTextPreviewWhitelist(raw []byte) (attachmentTextPreviewWhite
 	if err != nil {
 		return attachmentTextPreviewWhitelist{}, err
 	}
+	if len(data.BasenamePrefixes) > 0 {
+		if _, err := validateAttachmentTextPreviewEntries(
+			"basename_prefixes",
+			data.BasenamePrefixes,
+			func(value string) bool { return path.Base(value) == value && !strings.ContainsAny(value, `/\`) },
+		); err != nil {
+			return attachmentTextPreviewWhitelist{}, err
+		}
+	}
 
 	return attachmentTextPreviewWhitelist{
 		contentTypePrefixes: data.ContentTypePrefixes,
 		contentTypes:        contentTypes,
 		extensions:          extensions,
 		basenames:           basenames,
+		basenamePrefixes:    data.BasenamePrefixes,
 	}, nil
 }
 
@@ -125,6 +137,13 @@ func (w attachmentTextPreviewWhitelist) allows(contentType, filename string) boo
 	if _, ok := w.extensions[extension]; extension != "" && ok {
 		return true
 	}
-	_, ok := w.basenames[base]
-	return ok
+	if _, ok := w.basenames[base]; ok {
+		return true
+	}
+	for _, prefix := range w.basenamePrefixes {
+		if strings.HasPrefix(base, prefix) && len(base) > len(prefix) {
+			return true
+		}
+	}
+	return false
 }
