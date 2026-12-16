@@ -669,7 +669,11 @@ type chatWakeupDecision struct {
 	// keepActive leaves a condition wakeup waiting after its turn: a report
 	// wakeup's watchdog wake does not end the wait for the report.
 	keepActive bool
-	snapshot   db.ChatWakeup
+	// noticeID and noticeFingerprint name a stored watchdog notice that the
+	// turn delivers; fire clears it in the transaction that enqueues the turn.
+	noticeID          pgtype.UUID
+	noticeFingerprint string
+	snapshot          db.ChatWakeup
 	// retry re-runs an ended wakeup's failed turn at the person's request.
 	retry bool
 }
@@ -893,7 +897,7 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 	content := s.turnInput(ctx, w, d.reason, d.observed, d.retry)
 	var task db.AgentTaskQueue
 	var fired db.ChatWakeup
-	err = s.inTx(ctx, func(_ pgx.Tx, qtx *db.Queries) error {
+	err = s.inTx(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
 		current, err := qtx.LockChatWakeup(ctx, w.ID)
 		if err != nil {
 			return err
@@ -902,6 +906,11 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 			return nil
 		}
 		task, err = s.Tasks.enqueueChatWakeupTaskTx(ctx, qtx, current, content, prepared)
+		if err == nil && d.noticeID.Valid {
+			// Delivered with this turn: drop the stored watchdog notice in
+			// the same transaction, so a failed enqueue keeps it for a retry.
+			err = clearReportNotice(ctx, tx, d.noticeID, d.noticeFingerprint)
+		}
 		switch {
 		case errors.Is(err, ErrChatSessionArchived) && d.retry:
 			return chatWakeupInputError("this conversation is archived")
@@ -1139,14 +1148,12 @@ func (s *ChatWakeupService) decideReport(ctx context.Context, tx pgx.Tx, qtx *db
 	}
 	lastError := pgtype.Text{String: st.note, Valid: st.note != ""}
 	fires := st.met && st.fingerprint != w.ConditionState
+	// A firing wake keeps the old state: a watchdog notice stays on the
+	// report until fire's enqueue commits, so a failed enqueue fires again.
 	state := w.ConditionState
 	if !st.met {
 		state = ""
 	} else if !fires {
-		state = st.fingerprint
-	}
-	if fires && !st.ends {
-		// A watchdog wake leaves the wakeup active, so remember it now.
 		state = st.fingerprint
 	}
 	if err := qtx.SetChatWakeupEvaluation(ctx, db.SetChatWakeupEvaluationParams{
@@ -1155,7 +1162,8 @@ func (s *ChatWakeupService) decideReport(ctx context.Context, tx pgx.Tx, qtx *db
 		return nil, err
 	}
 	if fires {
-		return &chatWakeupDecision{reason: ChatWakeupReasonCondition, observed: st.observed, keepActive: !st.ends}, nil
+		return &chatWakeupDecision{reason: ChatWakeupReasonCondition, observed: st.observed, keepActive: !st.ends,
+			noticeID: st.noticeID, noticeFingerprint: st.fingerprint}, nil
 	}
 	return nil, nil
 }

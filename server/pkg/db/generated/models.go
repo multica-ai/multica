@@ -2086,6 +2086,7 @@ type ReportBack struct {
 	WatchdogExtensions int32              `json:"watchdog_extensions"`
 	WatchdogWakes      int32              `json:"watchdog_wakes"`
 	WatchdogLog        []byte             `json:"watchdog_log"`
+	WatchdogNotice     []byte             `json:"watchdog_notice"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
