@@ -127,6 +127,16 @@ func TestPiCleanupSignalRaceRequiresFinalVerification(t *testing.T) {
 type survivingPiProcessTracker struct {
 	failedPiProcessTracker
 	failSnapshots int
+	signalErr     error
+	signals       int
+}
+
+func (p *survivingPiProcessTracker) signal(syscall.Signal) error {
+	p.signals++
+	if p.signals == 1 {
+		return p.signalErr // Only the first SIGKILL attempt can fail.
+	}
+	return nil
 }
 
 func (p *survivingPiProcessTracker) snapshot(bool) error {
@@ -142,15 +152,18 @@ func TestPiCleanupTimeoutKeepsResidualIdentities(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		failSnapshots int
+		signalErr     error
 		preFinish     bool
 		want          bool
 	}{
 		{name: "complete discovery", want: true},
 		{name: "failed observation during the run", preFinish: true, failSnapshots: 1},
 		{name: "failed observation before termination", failSnapshots: 1},
+		// An unsignalled process may have forked after the last scan.
+		{name: "SIGKILL not delivered", signalErr: syscall.EPERM},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tracker := &survivingPiProcessTracker{failSnapshots: tc.failSnapshots}
+			tracker := &survivingPiProcessTracker{failSnapshots: tc.failSnapshots, signalErr: tc.signalErr}
 			observed := make(chan struct{})
 			close(observed)
 			c := &piRunCleanup{tracker: tracker, done: make(chan struct{}), stop: make(chan struct{}), observed: observed, budget: 50 * time.Millisecond}

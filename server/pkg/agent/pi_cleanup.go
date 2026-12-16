@@ -178,6 +178,9 @@ func (c *piRunCleanup) finalize(cmd *exec.Cmd, closeStdin, closePipes func(), gr
 		c.lostToolAncestry = runtimeExited && c.tracker.unobservedTools()
 		signalProcessGroup(cmd, syscall.SIGKILL)
 		signalErr := c.tracker.signal(syscall.SIGKILL)
+		// A process that never received SIGKILL can still fork after the last
+		// scan; its own later exit would not prove the run left nothing behind.
+		signalFailed := signalErr != nil
 		for {
 			remaining, err := c.tracker.remaining()
 			if err != nil {
@@ -191,9 +194,10 @@ func (c *piRunCleanup) finalize(cmd *exec.Cmd, closeStdin, closePipes func(), gr
 			}
 			if time.Now().After(deadline) {
 				// A SIGKILLed process can outlive the budget, for example in
-				// uninterruptible I/O. Keep its identity so a later check can
-				// confirm the exit, but only when nothing else is uncertain.
-				if c.err == nil && !c.observationFailed {
+				// uninterruptible I/O. It runs no more code, so keep its identity
+				// for a later check to confirm the exit, but only when every
+				// signal was delivered and nothing else is uncertain.
+				if c.err == nil && !c.observationFailed && !signalFailed {
 					c.residual, _ = c.tracker.identities(remaining)
 				}
 				c.err = errors.Join(c.err, signalErr, fmt.Errorf("processes still active: %v", remaining))
@@ -202,6 +206,7 @@ func (c *piRunCleanup) finalize(cmd *exec.Cmd, closeStdin, closePipes func(), gr
 			// A retained Darwin process may exec between identity lookup and
 			// signalling. Retry against its birth identity, never a reused PID.
 			signalErr = c.tracker.signal(syscall.SIGKILL)
+			signalFailed = signalFailed || signalErr != nil
 			time.Sleep(20 * time.Millisecond)
 		}
 	})
