@@ -102,8 +102,8 @@ jobs:
   # cache miss, however, web/core/desktop/views still competed for the four
   # vCPUs on the test runner and stretched the job to ~8 minutes. Giving views
   # its own runner only reduced that to 7m23s because the suite itself remained
-  # the long pole, so two Vitest shards now split it across two runners while
-  # the remaining suites continue in parallel on another. The extra setup
+  # the long pole, so Vitest shards now split it across runners while the
+  # remaining suites continue in parallel on another. The extra setup
   # increases total runner-minutes but reduces wall-clock feedback time.
   frontend-build:
     needs: changes
@@ -207,8 +207,12 @@ jobs:
         # `^cache-inputs` edge (see turbo.json), so no `tsc` runs here.
         run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views'
 
-  # Split views across two runners. GitHub reports the matrix job's combined
-  # result, so the aggregate gate can continue depending on this one job ID.
+  # Split views across three runners. Most of the suite's cost is per file
+  # (a fresh jsdom and module graph for each of ~830 files), so it divides
+  # across runners almost linearly; with two shards it was the frontend's
+  # long pole at 6-10 minutes depending on the runner's CPU. GitHub reports
+  # the matrix job's combined result, so the aggregate gate can continue
+  # depending on this one job ID.
   frontend-views-test:
     name: frontend-views-test (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
@@ -218,9 +222,11 @@ jobs:
       matrix:
         include:
           - index: 1
-            total: 2
+            total: 3
           - index: 2
-            total: 2
+            total: 3
+          - index: 3
+            total: 3
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
