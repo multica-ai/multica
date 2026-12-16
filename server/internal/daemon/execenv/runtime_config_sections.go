@@ -214,6 +214,10 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	cliNotConnected := false
 	cliProxyUnavailable := false
 	hasMissingCLIBinary := false
+	// noGateway: the runtime cannot load Multica's MCP servers, so no app
+	// served over MCP and no `multica_apps` tool is reachable in this run.
+	noGateway := false
+	hasUnreachable := false
 	for _, app := range apps {
 		serverName := sanitizeBriefCodeToken(app.ServerName)
 		toolkitSlug := sanitizeBriefCodeToken(app.ToolkitSlug)
@@ -226,6 +230,14 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		}
 		if name == "" {
 			name = toolkitSlug
+		}
+		if app.MCPUnavailable {
+			noGateway = true
+			if app.Provider != "multica_cli" {
+				hasUnreachable = true
+				fmt.Fprintf(&lines, "- %s (`%s`): not available in this run\n", name, toolkitSlug)
+				continue
+			}
 		}
 		if app.Provider == "multica" {
 			gateway = serverName
@@ -272,6 +284,10 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	default:
 		b.WriteString("\n")
 	}
+	if hasUnreachable {
+		b.WriteString("Apps marked not available are served over MCP, which this runtime cannot load. " +
+			"If the task needs one, say so in your reply instead of trying to reach it.\n")
+	}
 	if gateway != "" {
 		fmt.Fprintf(&b, "On `%s`, find tools with `apps_search_tools`, read the schema with `apps_get_tool`, then call `apps_run_tool`. "+
 			"Allowed calls run immediately and return their result. Never work around a blocked call. "+
@@ -286,6 +302,8 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		// are both ready; every other state says why the CLI is unusable and
 		// never points at an unverified `lark-cli` on PATH.
 		switch {
+		case cliNotConnected && noGateway:
+			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. Tell the person who triggered this run that the Feishu / Lark account needs to be connected in Multica, and end your turn. Do not run `lark-cli` from `PATH`.\n")
 		case cliNotConnected:
 			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. Call `apps_request_connection` on `multica_apps` and end your turn. Do not run `lark-cli` from `PATH`.\n")
 		case cliProxyUnavailable:
@@ -298,7 +316,11 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			if runtimeGOOS == "windows" {
 				b.WriteString("These invocations use PowerShell; in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments. ")
 			}
-			b.WriteString("If sign-in has expired or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
+			if noGateway {
+				b.WriteString("If a call reports that the account is not connected, that sign-in has expired, or that scopes are missing, tell the person who triggered this run that the Feishu / Lark account needs to be reconnected in Multica (naming the missing scopes), and end your turn.\n")
+			} else {
+				b.WriteString("If a call reports that the account is not connected, that sign-in has expired, or that scopes are missing, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
+			}
 		}
 		b.WriteString("Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.\n")
 	}

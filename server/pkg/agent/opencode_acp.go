@@ -522,7 +522,8 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 			result(status, errText, "", false)
 			return
 		}
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "opencode", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "opencode", b.cfg)
 
 		var sessionID string
 		var sessionResult json.RawMessage
@@ -592,7 +593,7 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		go func() {
 			_, err := c.requestAndNotifySent(context.Background(), "session/prompt", map[string]any{
 				"sessionId": sessionID,
-				"prompt":    []map[string]any{{"type": "text", "text": prompt}},
+				"prompt":    []map[string]any{{"type": "text", "text": prompt + mcpDropNotice}},
 			}, func() { promptSent.Store(true) })
 			promptCh <- promptOutcome{err: err}
 		}()
