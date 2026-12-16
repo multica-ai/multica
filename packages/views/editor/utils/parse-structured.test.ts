@@ -27,6 +27,58 @@ describe("parseStructured", () => {
     });
   });
 
+  it("keeps a large integer on one line of mixed JSON Lines", () => {
+    expect(parseStructured('{"n":1}\n[9007199254740993,"x"]\n{"s":"abc"}\n', "jsonl")).toEqual({
+      ok: true,
+      value: [{ n: 1 }, [9007199254740993n, "x"], { s: "abc" }],
+    });
+  });
+
+  it("splits 16-digit integers at the safe limit", () => {
+    expect(
+      parseStructured("[9007199254740991,-9007199254740991,9007199254740993,-9007199254740993]", "json"),
+    ).toEqual({
+      ok: true,
+      value: [9007199254740991, -9007199254740991, 9007199254740993n, -9007199254740993n],
+    });
+  });
+
+  it("shows deeply nested JSON without large integers as a tree", () => {
+    const depth = 20000;
+    const result = parseStructured("[".repeat(depth) + "1" + "]".repeat(depth), "json");
+    expect(result.ok).toBe(true);
+  });
+
+  it("still reports a YAML key repeated as 1 and 1.0", () => {
+    expect(parseStructured("{1: A, 1.0: B}\n", "yaml").ok).toBe(false);
+  });
+
+  it("keeps adjacent large integer YAML keys apart", () => {
+    expect(
+      parseStructured("1234567890123456789: A\n1234567890123456790: B\n", "yaml"),
+    ).toEqual({ ok: true, value: { "1234567890123456789": "A", "1234567890123456790": "B" } });
+  });
+
+  it("still reports a repeated large integer YAML key", () => {
+    expect(
+      parseStructured("1234567890123456789: A\n1234567890123456789: B\n", "yaml").ok,
+    ).toBe(false);
+  });
+
+  it("shows a self-referencing YAML alias as a tree", () => {
+    const result = parseStructured("&a [*a]\n", "yaml");
+    expect(result.ok).toBe(true);
+    const value = (result as { value: unknown[] }).value;
+    expect(value[0]).toBe(value);
+  });
+
+  it("reads safe YAML hex, octal and integer keys as numbers", () => {
+    expect(parseStructured("a: 0x1F\nb: 0o17\n7: c\n", "yaml")).toEqual({
+      ok: true,
+      value: { a: 31, b: 15, "7": "c" },
+    });
+  });
+
   it("reports why JSON failed", () => {
     const result = parseStructured('{"a":', "json");
     expect(result.ok).toBe(false);

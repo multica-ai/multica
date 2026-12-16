@@ -4,7 +4,7 @@
  * the viewer can say why it fell back to the source.
  */
 
-import { parseAllDocuments } from "yaml";
+import { parseAllDocuments, type ScalarTag, type Tags } from "yaml";
 import type { StructuredFormat } from "./preview";
 
 export type StructuredParse =
@@ -25,11 +25,33 @@ function reviveJson(_key: string, value: unknown, context?: { source?: string })
   return source !== undefined && /^-?\d+$/.test(source) ? BigInt(source) : value;
 }
 
-// YAML parses every integer as a bigint; the ones a number holds go back.
-function reviveYaml(_key: unknown, value: unknown): unknown {
-  if (typeof value !== "bigint") return value;
-  const number = Number(value);
-  return Number.isSafeInteger(number) ? number : value;
+// Every integer that does not fit in a number has at least 16 digits, so a
+// text without a 16-digit run parses without the reviver, which costs a call
+// per value and recurses once per nesting level.
+const UNSAFE_INTEGER_HINT = /\d{16}/;
+
+function parseJson(text: string): unknown {
+  return UNSAFE_INTEGER_HINT.test(text) ? JSON.parse(text, reviveJson) : JSON.parse(text);
+}
+
+// YAML integers resolve as before, except one a number cannot hold, which
+// stays a bigint. Resolving per scalar keeps duplicate-key checks and toJS
+// (with its alias cap and self-referencing aliases) exactly as they were.
+function keepUnsafeIntegers(tags: Tags): Tags {
+  return tags.map((tag) => {
+    if (typeof tag === "string" || tag.tag !== "tag:yaml.org,2002:int") return tag;
+    const scalar = tag as ScalarTag;
+    const resolve = scalar.resolve;
+    return {
+      ...scalar,
+      resolve: (str, onError, options) => {
+        const exact = resolve(str, onError, { ...options, intAsBigInt: true });
+        return typeof exact === "bigint" && !Number.isSafeInteger(Number(exact))
+          ? exact
+          : resolve(str, onError, options);
+      },
+    } satisfies ScalarTag;
+  });
 }
 
 function parseJsonLines(text: string): StructuredParse {
@@ -39,7 +61,7 @@ function parseJsonLines(text: string): StructuredParse {
     const line = lines[i]!;
     if (line.trim() === "") continue;
     try {
-      values.push(JSON.parse(line, reviveJson));
+      values.push(parseJson(line));
     } catch (error) {
       return { ok: false, message: `Line ${i + 1}: ${errorMessage(error)}` };
     }
@@ -50,14 +72,14 @@ function parseJsonLines(text: string): StructuredParse {
 function parseYaml(text: string): StructuredParse {
   // Every document in the stream: a multi-document file (`---` separated,
   // e.g. Kubernetes manifests) shows as a list of its documents.
-  const documents = parseAllDocuments(text, { intAsBigInt: true });
+  const documents = parseAllDocuments(text, { customTags: keepUnsafeIntegers });
   const values: unknown[] = [];
   for (const document of documents) {
     const [firstError] = document.errors;
     if (firstError) return { ok: false, message: firstError.message };
     // toJS enforces yaml's alias expansion cap, so a "billion laughs" file
     // throws here instead of exhausting memory.
-    values.push(document.toJS({ reviver: reviveYaml }));
+    values.push(document.toJS());
   }
   if (values.length === 0) return { ok: true, value: null };
   return { ok: true, value: values.length === 1 ? values[0] : values };
@@ -70,7 +92,7 @@ export function parseStructured(
   try {
     switch (format) {
       case "json":
-        return { ok: true, value: JSON.parse(text, reviveJson) };
+        return { ok: true, value: parseJson(text) };
       case "jsonl":
         return parseJsonLines(text);
       case "yaml":
