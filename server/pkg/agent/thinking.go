@@ -815,7 +815,7 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 		// closed rather than guessing.
 		for _, m := range models {
 			if m.Default {
-				target = m.ID
+				target = modelIDForCapabilityLookup(providerType, m.ID)
 				break
 			}
 		}
