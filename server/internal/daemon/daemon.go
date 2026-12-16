@@ -4583,13 +4583,77 @@ const DefaultTokenRenewalInterval = 3 * 24 * time.Hour
 // register runtimes once one appears.
 func (d *Daemon) preflightAuth(ctx context.Context) error {
 	d.tryRenewToken(ctx)
-	err := d.syncWorkspacesFromAPI(ctx, false)
+	err := d.syncWorkspacesWithStartupRetry(ctx)
 	if d.startupMayProceedWithoutRuntimes(err) {
 		d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
 			"the runtime registers when it finishes")
 		return nil
 	}
 	return err
+}
+
+// startupSyncRetryDelays is the backoff before each startup retry of the
+// workspace list. Every attempt and wait shares the single workspace-list
+// request budget (workspaceSyncListTimeout), so a hanging server still fails
+// startup within one request timeout instead of multiplying it per retry. A
+// var so tests can shrink it.
+var startupSyncRetryDelays = []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second}
+
+// syncWorkspacesWithStartupRetry runs the startup workspace sync. The list
+// request retries a bounded number of times inside its existing request
+// budget when the failure looks transient (network error, or an empty-body
+// 403/408/429/5xx from a proxy or a restarting server). A rejected token
+// (401), a well-formed server rejection, and an empty machine still fail fast,
+// so a misconfigured daemon does not hang at startup.
+func (d *Daemon) syncWorkspacesWithStartupRetry(ctx context.Context) error {
+	return d.syncWorkspaces(ctx, false, d.listWorkspacesWithStartupRetry)
+}
+
+// listWorkspacesWithStartupRetry retries the workspace list within ctx's
+// deadline. The caller owns the total budget, so a retry never starts a fresh
+// timeout and a slow or hanging server cannot stretch startup past it.
+func (d *Daemon) listWorkspacesWithStartupRetry(ctx context.Context) ([]WorkspaceInfo, error) {
+	workspaces, err := d.client.ListWorkspaces(ctx)
+	for _, delay := range startupSyncRetryDelays {
+		if err == nil || !isTransientSyncError(err) || ctx.Err() != nil {
+			return workspaces, err
+		}
+		d.logger.Warn("workspace sync failed at startup; retrying", "error", err, "retry_in", delay)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, err
+		case <-timer.C:
+		}
+		workspaces, err = d.client.ListWorkspaces(ctx)
+	}
+	return workspaces, err
+}
+
+// isTransientSyncError reports whether a failed workspace sync is worth
+// retrying. The Multica server always answers rejections with a JSON body, so
+// an empty-body 403 comes from something in front of it.
+func isTransientSyncError(err error) bool {
+	if err == nil || errors.Is(err, errNoWorkspaceRuntimesRegistered) ||
+		errors.Is(err, context.Canceled) {
+		return false
+	}
+	var reqErr *requestError
+	if !errors.As(err, &reqErr) {
+		return true // transport-level failure: refused, reset, timeout
+	}
+	switch {
+	case reqErr.StatusCode == http.StatusUnauthorized:
+		return false
+	case reqErr.StatusCode >= 500,
+		reqErr.StatusCode == http.StatusRequestTimeout,
+		reqErr.StatusCode == http.StatusTooManyRequests:
+		return true
+	case reqErr.StatusCode == http.StatusForbidden:
+		return strings.TrimSpace(reqErr.Body) == ""
+	}
+	return false
 }
 
 // startupMayProceedWithoutRuntimes reports whether a startup that registered
@@ -4795,20 +4859,30 @@ func workspaceSyncBackoff(base time.Duration, consecutiveFailures int) time.Dura
 }
 
 // syncWorkspacesFromAPI fetches all workspaces the user belongs to and
-// registers runtimes for any that aren't already tracked. When reconcile is
-// true (after a daemon WS connect/reconnect), tracked workspaces re-read the
-// repos+settings and custom runtime profiles the server reports changed (see
+// registers runtimes for any that aren't already tracked.
+func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) error {
+	return d.syncWorkspaces(ctx, reconcile, d.client.ListWorkspaces)
+}
+
+// workspaceSyncListTimeout bounds the workspace list request, including any
+// startup retries that run inside it. A var so tests can shrink it.
+var workspaceSyncListTimeout = 15 * time.Second
+
+// syncWorkspaces fetches workspaces with listWorkspaces and registers runtimes
+// for any that aren't already tracked. When reconcile is true (after a daemon
+// WS connect/reconnect), tracked workspaces re-read the repos+settings and
+// custom runtime profiles the server reports changed (see
 // reconcileTrackedWorkspace) so a change made while the WS was unavailable is
 // not lost. Normal timers and workspace-change hints pass false and make no
 // runtime-profile requests. Workspaces the user has left are cleaned up.
-func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) error {
+func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspaces func(context.Context) ([]WorkspaceInfo, error)) error {
 	d.reloading.Lock()
 	defer d.reloading.Unlock()
 
-	apiCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	apiCtx, cancel := context.WithTimeout(ctx, workspaceSyncListTimeout)
 	defer cancel()
 
-	workspaces, err := d.client.ListWorkspaces(apiCtx)
+	workspaces, err := listWorkspaces(apiCtx)
 	if err != nil {
 		return fmt.Errorf("list workspaces: %w", err)
 	}
