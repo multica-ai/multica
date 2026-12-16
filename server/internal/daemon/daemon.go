@@ -7622,7 +7622,7 @@ func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv
 		// session on every follow-up task in that installation.
 		reachable = task.PriorWorkDir != "" && sameExistingDir(envWorkDir, task.PriorWorkDir) && sessionHomeReachable
 	}
-	if reachable && provider == "claude" && checkRecordedSessionCwd && task.PriorSessionID != "" {
+	if reachable && provider == "claude" && checkRecordedSessionCwd && !transcriptMigrated && task.PriorSessionID != "" {
 		reachable = claudeSessionCwdPresent(task, envWorkDir)
 	}
 	if !reachable && task.PriorSessionID != "" {

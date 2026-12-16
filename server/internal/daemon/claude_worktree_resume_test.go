@@ -189,8 +189,8 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 	if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Keep the recorded cwd available so this test exercises successful migration.
-	transcriptJSON, err := json.Marshal(map[string]any{"type": "user", "cwd": repo, "message": map[string]string{"content": "prior discussion"}})
+	// The first run's recorded cwd is removed before the transcript is migrated.
+	transcriptJSON, err := json.Marshal(map[string]any{"type": "user", "cwd": first.WorkDir, "message": map[string]string{"content": "prior discussion"}})
 	if err != nil {
 		t.Fatal(err)
 	}
