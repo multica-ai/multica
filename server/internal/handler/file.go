@@ -28,6 +28,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 // extContentTypes overrides http.DetectContentType for extensions it gets wrong.
@@ -1502,6 +1504,15 @@ func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
 	}
 	if int64(len(body)) > limit {
 		writeError(w, http.StatusRequestEntityTooLarge, "file too large for inline preview")
+		return
+	}
+
+	// Windows PowerShell 5.1 and Excel save text as UTF-16 with a byte order
+	// mark, and the reply is declared as UTF-8. Text without a mark is sent as is.
+	body, _, err = transform.Bytes(unicode.BOMOverride(transform.Nop), body)
+	if err != nil {
+		slog.Error("failed to decode attachment body for preview", "id", attachmentID, "error", err)
+		writeError(w, http.StatusBadGateway, "failed to read attachment body")
 		return
 	}
 
