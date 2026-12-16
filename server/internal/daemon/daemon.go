@@ -2301,6 +2301,11 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	if n := agent.CleanupStaleZcodeProviderSnapshots(); n > 0 {
 		d.logger.Info("removed stale ZCode provider credential snapshots", "count", n)
 	}
+	// Same for Antigravity's run-scoped MCP directories (multica-agy-mcp-*),
+	// whose mcp_config.json can hold MCP credentials.
+	if n := agent.CleanupStaleAntigravityMcpDirs(); n > 0 {
+		d.logger.Info("removed stale Antigravity MCP directories", "count", n)
+	}
 	d.logger.Debug("daemon config resolved",
 		"daemon_id", d.cfg.DaemonID,
 		"device_name", d.cfg.DeviceName,
