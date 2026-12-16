@@ -502,6 +502,22 @@ func gcRuntime(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Qu
 	}
 	result.workspaceID = util.UUIDToString(runtime.WorkspaceID)
 
+	// The same drain gate manual retirement takes, before any lock that waits:
+	// a writer already holding this runtime's agent, session or task while it
+	// waits for the runtime makes this round skip instead of deadlocking, and
+	// a system-agent run pinned to another runtime keeps the runtime in place.
+	if err := service.LockRuntimeDependenciesNoWait(ctx, qtx, runtimeID); err != nil {
+		if service.IsLockNotAvailable(err) {
+			result.skipReason = obsmetrics.RuntimeGCSkipDependencyBusy
+			return result, nil
+		}
+		if errors.Is(err, service.ErrRuntimeNotDrained) {
+			result.skipReason = obsmetrics.RuntimeGCSkipNonTerminalTask
+			return result, nil
+		}
+		return result, fmt.Errorf("lock runtime dependencies: %w", err)
+	}
+
 	lockedAgents, err := qtx.ListUserAgentsByRuntimeForUpdate(ctx, runtimeID)
 	if err != nil {
 		return result, fmt.Errorf("lock runtime agents: %w", err)
@@ -543,7 +559,7 @@ func gcRuntime(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Qu
 		return result, nil
 	}
 
-	teardown, err := service.TeardownRuntime(ctx, qtx, runtimeID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: false})
+	teardown, err := service.TeardownRuntime(ctx, qtx, runtimeID, service.RuntimeTeardownOptions{KeepBuilderConversations: true})
 	if err != nil {
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			result.skipReason = obsmetrics.RuntimeGCSkipNonTerminalTask

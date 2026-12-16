@@ -10264,6 +10264,44 @@ func (q *Queries) TransferProductAgentsOwner(ctx context.Context, arg TransferPr
 	return items, nil
 }
 
+const unbindAgentBuilderCarriersWithWorkByRuntime = `-- name: UnbindAgentBuilderCarriersWithWorkByRuntime :execrows
+UPDATE agent a
+SET runtime_id = NULL, updated_at = now()
+WHERE a.runtime_id = $1
+  AND a.kind = 'system'
+  AND a.system_key LIKE 'agent_builder:%'
+  AND EXISTS (
+    SELECT 1 FROM chat_session cs
+    WHERE cs.agent_id = a.id
+      AND cs.status = 'active'
+      AND (
+        EXISTS (SELECT 1 FROM chat_message m WHERE m.chat_session_id = cs.id)
+        OR EXISTS (SELECT 1 FROM agent_builder_draft d WHERE d.chat_session_id = cs.id)
+      )
+  )
+`
+
+// Retiring one custom runtime instance, and retention GC, keep every Builder
+// conversation its creator can still return to: an active session with a
+// message or a saved configuration. Its carrier becomes unbound (the same state
+// a runtime access revocation leaves) instead of being deleted with the
+// runtime's other system agents, so the session, its draft and its task history
+// survive and the creator picks a runtime they can use before the next message.
+// Archived and untouched sessions match nothing here and are still removed by
+// the system-agent cleanup that follows.
+//
+// Callers MUST lock the runtime's system-agent chat sessions first
+// (LockChatSessionsBySystemRuntimeAgents): a Builder send or runtime switch
+// locks the session before the carrier, and taking the carrier first could
+// deadlock with it.
+func (q *Queries) UnbindAgentBuilderCarriersWithWorkByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, unbindAgentBuilderCarriersWithWorkByRuntime, runtimeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateAgent = `-- name: UpdateAgent :one
 UPDATE agent SET
     name = COALESCE($2, name),
