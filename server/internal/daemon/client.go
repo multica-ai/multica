@@ -661,6 +661,18 @@ func (c *Client) AckTaskCancelled(ctx context.Context, taskID string, ack TaskCa
 	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/cancel-ack", taskID), body, nil, defaultTerminalRetrySchedule)
 }
 
+// ConfirmTaskProcessCleanup reports that every process a finished
+// cleanup_unconfirmed run left behind has exited. confirmed is false when the
+// server had nothing to confirm; a 409 means the run's terminal report has not
+// landed yet. The caller owns retries.
+func (c *Client) ConfirmTaskProcessCleanup(ctx context.Context, taskID string) (bool, error) {
+	var resp struct {
+		Confirmed bool `json:"confirmed"`
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/process-cleanup-confirmed", taskID), map[string]any{}, &resp)
+	return resp.Confirmed, err
+}
+
 func (c *Client) ReportProgress(ctx context.Context, taskID, summary string, step, total int) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/progress", taskID), map[string]any{
 		"summary": summary,

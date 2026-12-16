@@ -80,6 +80,10 @@ type ProjectWorkflowData struct {
 // Task represents a claimed task from the server.
 // Agent data (name, skills) is populated by the claim endpoint.
 type Task struct {
+	// ManualRerun is a rerun a person requested; it crosses a process-cleanup
+	// fence, so it never waits for an earlier run's cleanup.
+	ManualRerun bool `json:"manual_rerun,omitempty"`
+
 	// StartClaimSupported gates retries when talking to older servers.
 	StartClaimSupported  bool                   `json:"start_claim_supported,omitempty"`
 	DispatchedAt         string                 `json:"dispatched_at,omitempty"`
