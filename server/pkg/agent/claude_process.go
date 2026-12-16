@@ -3,12 +3,13 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,7 +46,10 @@ type claudeProcess struct {
 	scanErr    error
 	exitErr    error
 
-	closed    atomic.Bool
+	closed atomic.Bool
+	// tainted is set once the process started work while no run was
+	// attached to it. It is stopped and never reused.
+	tainted   atomic.Bool
 	closeOnce sync.Once
 }
 
@@ -56,7 +60,7 @@ func (p *claudeProcess) Fingerprint() string { return p.fingerprint }
 // counts as dead even while procDone is still open: a warm hit writes its
 // prompt to stdin and would get no answer.
 func (p *claudeProcess) Alive() bool {
-	if p.closed.Load() || p.inputWriter.Closed() {
+	if p.closed.Load() || p.tainted.Load() || p.inputWriter.Closed() {
 		return false
 	}
 	select {
@@ -82,6 +86,87 @@ func (p *claudeProcess) dispatch(deliver func(*claudeTurn)) {
 	if p.activeTurn != nil {
 		deliver(p.activeTurn)
 	}
+}
+
+// attach makes t the active turn of a process taken from the warm pool. It
+// fails when the process was tainted after the pool checked it: taint and
+// attach both happen under turnMu, so an event either reached the process
+// before the turn was attached, and the process is not used, or it reaches the
+// turn.
+func (p *claudeProcess) attach(t *claudeTurn) bool {
+	p.turnMu.Lock()
+	defer p.turnMu.Unlock()
+	if p.tainted.Load() {
+		return false
+	}
+	p.activeTurn = t
+	return true
+}
+
+// route hands an event to the active turn, or answers it for the process when
+// no turn is attached.
+//
+// On a pooled process the event that makes a turn done also detaches it,
+// under the same lock: whatever the process emits afterwards is handled as
+// detached, even before Execute's lifecycle gets to run. A one-shot turn stays
+// attached until the process exits so its output keeps streaming; the turn
+// itself freezes its outcome once done (see handleMessage).
+func (p *claudeProcess) route(msg claudeSDKMessage) {
+	p.turnMu.Lock()
+	defer p.turnMu.Unlock()
+	if turn := p.activeTurn; turn != nil {
+		turn.handleMessage(msg)
+		if p.pooled && turn.isDone() {
+			p.activeTurn = nil
+		}
+		return
+	}
+	p.handleDetached(msg)
+}
+
+// handleDetached handles an event that reaches the process while no run is
+// attached: it is parked, or its run is tearing down. Nothing it emits then
+// reaches a later run.
+//
+// Every control request is answered at once, so the CLI never waits out its
+// hook callback timeout; claudeDetachedReply blocks prompts and denies tools.
+// A process is only parked once its work has settled, so one that starts a
+// turn anyway is stopped instead of being handed to the next run mid-turn.
+func (p *claudeProcess) handleDetached(msg claudeSDKMessage) {
+	acting := false
+	var reply func(io.Writer) error
+	switch msg.Type {
+	case "control_request":
+		reply, acting = claudeDetachedReply(msg)
+	case "assistant":
+		acting = true
+	case "system":
+		acting = msg.Subtype == "init" || (msg.Subtype == "session_state_changed" && msg.State == "running")
+	}
+	// Taint at once so the pool no longer hands the process out, but stop it
+	// only after its reply is written: the CLI then reads the block or deny
+	// before its stdin closes.
+	stop := acting && p.tainted.CompareAndSwap(false, true)
+	if stop {
+		p.logger.Warn("claude: session started work with no run attached; stopping it",
+			"pid", p.cmd.Process.Pid,
+			"event", msg.Type,
+			"subtype", msg.Subtype,
+		)
+	}
+	if reply == nil && !stop {
+		return
+	}
+	go func() {
+		if reply != nil {
+			if err := reply(p.inputWriter); err != nil && !errors.Is(err, errClaudeInputClosed) {
+				p.logger.Warn("claude: failed to answer a control request with no run attached", "error", err)
+			}
+		}
+		if stop {
+			p.Close()
+		}
+	}()
 }
 
 func (p *claudeProcess) getErrors() (scanErr, exitErr error) {
@@ -176,22 +261,18 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 	childEnv := b.cfg.Env
 	if pooled {
 		var err error
-		sessionDir, err = os.MkdirTemp("", "multica-claude-warm-*")
+		sessionDir, taskEnvFile, childEnv, err = prepareWarmSessionDir("claude", b.cfg.Env)
 		if err != nil {
-			return nil, nil, fmt.Errorf("create warm claude session dir: %w", err)
+			return nil, nil, err
 		}
-		sessionTempDir := filepath.Join(sessionDir, "tmp")
-		if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, nil, fmt.Errorf("create warm claude temp dir: %w", err)
-		}
-		taskEnvFile = filepath.Join(sessionDir, "task-env.json")
-		if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, nil, fmt.Errorf("write warm claude task env overlay: %w", err)
-		}
-		childEnv = PreparePooledChildEnv(b.cfg.Env, taskEnvFile, sessionTempDir)
 	}
+	// The run's end is read from the CLI's session state; see
+	// claudeSessionStateEnv.
+	childEnv = maps.Clone(childEnv)
+	if childEnv == nil {
+		childEnv = make(map[string]string, 1)
+	}
+	childEnv[claudeSessionStateEnv] = "1"
 
 	args := buildClaudeArgs(opts, b.cfg.Logger)
 
@@ -307,7 +388,7 @@ func (p *claudeProcess) readStdout() {
 			p.dispatch((*claudeTurn).noteInvalidEvent)
 			continue
 		}
-		p.dispatch(func(turn *claudeTurn) { turn.handleMessage(msg) })
+		p.route(msg)
 	}
 	scanErr := scanner.Err()
 	if scanErr != nil {

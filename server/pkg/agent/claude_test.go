@@ -327,7 +327,7 @@ func TestClaudeHandleUserToolResult(t *testing.T) {
 		}),
 	}
 
-	if b.handleUser(msg, ch) {
+	if len(b.handleUser(msg, ch)) > 0 {
 		t.Fatal("did not expect async launch in ordinary tool result")
 	}
 
@@ -382,53 +382,6 @@ func TestClaudeHandleControlRequestAutoApproves(t *testing.T) {
 	}
 }
 
-func TestClaudeHandleControlRequestForcesBackgroundToolsForeground(t *testing.T) {
-	t.Parallel()
-
-	for _, toolName := range []string{"Bash", "Agent"} {
-		t.Run(toolName, func(t *testing.T) {
-			t.Parallel()
-
-			b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
-
-			var written bytes.Buffer
-
-			msg := claudeSDKMessage{
-				Type:      "control_request",
-				RequestID: "req-42",
-				Request: mustMarshal(t, claudeControlRequestPayload{
-					Subtype:  "tool_use",
-					ToolName: toolName,
-					Input: mustMarshal(t, map[string]any{
-						"command":           "sleep 60",
-						"run_in_background": true,
-					}),
-				}),
-			}
-
-			b.handleControlRequest(msg, &written)
-
-			var resp map[string]any
-			if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
-				t.Fatalf("unmarshal response: %v", err)
-			}
-
-			respInner := resp["response"].(map[string]any)
-			innerResp := respInner["response"].(map[string]any)
-			if innerResp["behavior"] != "allow" {
-				t.Fatalf("expected behavior allow, got %v", innerResp["behavior"])
-			}
-			updatedInput := innerResp["updatedInput"].(map[string]any)
-			if updatedInput["run_in_background"] != false {
-				t.Fatalf("expected run_in_background=false, got %v", updatedInput["run_in_background"])
-			}
-			if updatedInput["command"] != "sleep 60" {
-				t.Fatalf("expected original command to be preserved, got %v", updatedInput["command"])
-			}
-		})
-	}
-}
-
 func TestClaudeHandleUserDetectsAsyncLaunchedToolResult(t *testing.T) {
 	t.Parallel()
 
@@ -452,7 +405,7 @@ func TestClaudeHandleUserDetectsAsyncLaunchedToolResult(t *testing.T) {
 		}),
 	}
 
-	if !b.handleUser(msg, ch) {
+	if ids := b.handleUser(msg, ch); len(ids) != 1 {
 		t.Fatal("expected async launch to be detected")
 	}
 }
@@ -479,7 +432,7 @@ func TestClaudeHandleUserIgnoresAsyncLaunchedTextOutput(t *testing.T) {
 		}),
 	}
 
-	if b.handleUser(msg, ch) {
+	if len(b.handleUser(msg, ch)) > 0 {
 		t.Fatal("did not expect async launch to be detected in ordinary text output")
 	}
 }

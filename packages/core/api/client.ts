@@ -4816,11 +4816,11 @@ export class ApiClient {
       title?: string;
       project_id?: string | null;
     },
-    workspaceSlug?: string,
+    workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
     return this.fetch("/api/chat/sessions", {
       method: "POST",
-      headers: workspaceHeader(workspaceSlug),
+      headers: workspaceHeader(workspace),
       body: JSON.stringify(data),
     });
   }
@@ -4939,7 +4939,7 @@ export class ApiClient {
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    options?: { queue?: boolean },
+    options?: { queue?: boolean; workspace?: WorkspaceScope },
   ): Promise<SendChatMessageResponse> {
     const body: {
       content: string;
@@ -4951,6 +4951,7 @@ export class ApiClient {
     }
     const raw = await this.fetch<unknown>(`/api/chat/sessions/${sessionId}/messages`, {
       method: "POST",
+      headers: workspaceHeader(options?.workspace),
       body: JSON.stringify(body),
     });
     const response = parseWithFallback<SendChatMessageResponse | null>(
@@ -5191,6 +5192,32 @@ export class ApiClient {
     }
     return {
       text: await res.text(),
+      originalContentType: res.headers.get("X-Original-Content-Type") ?? "",
+    };
+  }
+
+  // Fetches the raw bytes of an allowlisted client-parsed binary attachment
+  // (XLSX, DOCX, ZIP, TAR/TGZ/TAR.GZ) through the authenticated binary-preview
+  // proxy. Mirrors getAttachmentTextContent so 413 / 415 translate to the same
+  // typed Preview*Error fallbacks.
+  async getAttachmentBinaryContent(
+    id: string,
+    workspace?: WorkspaceScope,
+  ): Promise<{ data: ArrayBuffer; originalContentType: string }> {
+    let res: Response;
+    try {
+      res = await this.fetchRaw(`/api/attachments/${id}/preview-binary`, {
+        headers: workspaceHeader(workspace),
+      });
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 413) throw new PreviewTooLargeError();
+        if (err.status === 415) throw new PreviewUnsupportedError();
+      }
+      throw err;
+    }
+    return {
+      data: await res.arrayBuffer(),
       originalContentType: res.headers.get("X-Original-Content-Type") ?? "",
     };
   }

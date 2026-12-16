@@ -100,7 +100,20 @@
     "table_columns_other": "{{count}} 列",
     "address": "地址",
     "address_hint": "?引數",
-    "reload": "重新整理"
+    "reload": "重新整理",
+    "view_diff": "差異",
+    "view_notebook": "筆記本",
+    "spreadsheet_sheets": "工作表",
+    "spreadsheet_truncated": "僅顯示前 {{max}} 列",
+    "docx_empty": "此文件為空。",
+    "archive_empty": "此壓縮檔為空。",
+    "archive_filter": "篩選檔案...",
+    "archive_no_matches": "沒有符合的檔案",
+    "archive_select_file": "選擇一個檔案以預覽",
+    "archive_truncated": "已截斷",
+    "archive_files_other": "{{count}} 個檔案",
+    "diff_files_other": "{{count}} 個變更檔案",
+    "notebook_cells_other": "{{count}} 個儲存格"
   },
   "link_hover": {
     "copy_link": "複製連結",

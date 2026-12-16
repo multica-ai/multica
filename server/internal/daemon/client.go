@@ -941,13 +941,51 @@ type (
 	PendingLocalSkillImport = protocol.DaemonHeartbeatPendingLocalSkillImport
 )
 
-func (c *Client) SendHeartbeat(ctx context.Context, runtimeID string) (*HeartbeatResponse, error) {
-	var resp HeartbeatResponse
-	if err := c.postJSON(ctx, "/api/daemon/heartbeat", map[string]any{
+// HeartbeatBatchResponse aliases the wire type of the batch HTTP heartbeat.
+type HeartbeatBatchResponse = protocol.DaemonHeartbeatBatchResponse
+
+// SendHeartbeat sends the single-runtime HTTP heartbeat. reason
+// (protocol.HeartbeatReason*) says why HTTP is used; a server that predates
+// the field ignores it.
+func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*HeartbeatResponse, error) {
+	body := map[string]any{
 		"runtime_id":             runtimeID,
 		"supports_batch_import":  true,
 		"supports_queued_update": true,
-	}, &resp); err != nil {
+	}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	var resp HeartbeatResponse
+	if err := c.postJSON(ctx, "/api/daemon/heartbeat", body, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// errHeartbeatBatchUnsupported reports a server that predates the batch
+// heartbeat form (MUL-11328).
+var errHeartbeatBatchUnsupported = errors.New("server does not accept batch heartbeats")
+
+// SendHeartbeatBatch heartbeats several runtimes in one request (MUL-11328).
+// It returns errHeartbeatBatchUnsupported when the server predates the batch
+// form: such a server reads the body as a single-runtime heartbeat without a
+// runtime_id and answers 400 "runtime_id is required", which a current server
+// never does for a non-empty batch.
+func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
+	var resp HeartbeatBatchResponse
+	err := c.postJSON(ctx, "/api/daemon/heartbeat", protocol.DaemonHeartbeatBatchRequest{
+		RuntimeIDs:           runtimeIDs,
+		Reason:               reason,
+		SupportsBatchImport:  true,
+		SupportsQueuedUpdate: true,
+	}, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && reqErr.StatusCode == http.StatusBadRequest &&
+			strings.Contains(reqErr.Body, "runtime_id is required") {
+			return nil, errHeartbeatBatchUnsupported
+		}
 		return nil, err
 	}
 	return &resp, nil

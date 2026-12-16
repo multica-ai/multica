@@ -12,11 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // MUL-11279: every running task reports its transcript several times a
@@ -130,6 +132,53 @@ func TestReportTaskMessagesReadsOnceBeforeWriting(t *testing.T) {
 				t.Fatalf("batch rows for daemon 0.16: count=%d sum=%v, want one batch of 2", count, sum)
 			}
 		})
+	}
+}
+
+// A batch's realtime events carry the issue's project as that request read
+// it, so the private project audience follows a move from the next batch on,
+// whichever replica handled the move (MUL-11337). A chat run states nothing.
+func TestReportTaskMessagesStatesIssueProject(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	runtimeID := handlerTestRuntimeID(t)
+	agentID := dbfx.Agent(t, "report project agent", runtimeID)
+	issueID := dbfx.Issue(t, "report project issue")
+	projectID := dbfx.Project(t, "report project")
+	running := func(column, id string) string {
+		return dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id": runtimeID, "status": "running", "started_at": testutil.Raw("now()"), column: id,
+		})
+	}
+	issueTask := running("issue_id", issueID)
+	chatTask := running("chat_session_id", dbfx.ChatSession(t, agentID))
+
+	h := *testHandler
+	h.Bus = events.New()
+	var published []events.Event
+	h.Bus.Subscribe(protocol.EventTaskMessage, func(e events.Event) { published = append(published, e) })
+	report := func(taskID string, seq int) events.Event {
+		t.Helper()
+		published = nil
+		testutil.Call(t, h.ReportTaskMessages, batchMessagesRequest(t, taskID, []any{
+			map[string]any{"seq": seq, "type": "text", "content": "x"},
+		})).Want(http.StatusOK)
+		if len(published) != 1 {
+			t.Fatalf("published %d task:message events, want 1", len(published))
+		}
+		return published[0]
+	}
+
+	if e := report(issueTask, 1); !e.IssueProjectKnown || e.IssueProjectID != "" {
+		t.Fatalf("issue in no project: known=%v project=%q, want known and empty", e.IssueProjectKnown, e.IssueProjectID)
+	}
+	dbfx.Exec(t, "UPDATE issue SET project_id = $1 WHERE id = $2", projectID, issueID)
+	if e := report(issueTask, 2); !e.IssueProjectKnown || e.IssueProjectID != projectID {
+		t.Fatalf("after the move: known=%v project=%q, want %q", e.IssueProjectKnown, e.IssueProjectID, projectID)
+	}
+	if e := report(chatTask, 1); e.IssueProjectKnown || e.IssueProjectID != "" {
+		t.Fatalf("chat run: known=%v project=%q, want nothing stated", e.IssueProjectKnown, e.IssueProjectID)
 	}
 }
 

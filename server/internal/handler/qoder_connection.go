@@ -515,7 +515,10 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 				},
 				GitHubAppToken: func(tokenCtx context.Context, owner, repo string) (string, int64, error) {
 					return h.issueQoderRepositoryToken(tokenCtx, ws, owner, repo)
-				}}, nil)
+				},
+				ClientPlatform: "server",
+				TaskSignals:    h.qoderTaskSignals(),
+			}, nil)
 			if err != nil {
 				_, _ = conn.Exec(ctx, `UPDATE cloud_agent_connection SET status='error',last_error='invalid execution configuration' WHERE provider='qoder_cloud' AND workspace_id=$1`, ws)
 				continue
@@ -532,6 +535,16 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+// qoderTaskSignals feeds a managed bridge the task_available hints that wake a
+// daemon over its WebSocket. The daemon hub hears enqueues on every API node
+// through the realtime relay, so the bridge need not poll claim while idle.
+func (h *Handler) qoderTaskSignals() func(string) (<-chan struct{}, func()) {
+	if h.DaemonHub == nil {
+		return nil
+	}
+	return h.DaemonHub.WatchTaskAvailable
 }
 
 // StopQoderConnection pauses an idle connection without discarding its secrets.

@@ -1735,6 +1735,66 @@ func TestGetAttachmentContent_NotFound(t *testing.T) {
 	}
 }
 
+func newBinaryPreviewRequest(t *testing.T, attachmentID, workspaceID string) (*http.Request, *httptest.ResponseRecorder) {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/api/attachments/"+attachmentID+"/preview-binary", nil)
+	req.Header.Set("X-User-ID", testUserID)
+	req.Header.Set("X-Workspace-ID", workspaceID)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", attachmentID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	return req, httptest.NewRecorder()
+}
+
+func TestGetAttachmentBinaryPreview_AllowedAndSecurityHeaders(t *testing.T) {
+	store := &mockStorage{}
+	h := *testHandler
+	h.Storage = store
+
+	body := []byte("PK\x03\x04fake-zip-bytes")
+	id := seedPreviewAttachment(t, store, "bin/bundle.zip", "bundle.zip", "application/zip", body)
+	req, w := newBinaryPreviewRequest(t, id, testWorkspaceID)
+	h.GetAttachmentBinaryPreview(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if !bytes.Equal(w.Body.Bytes(), body) {
+		t.Fatal("binary preview body mismatch")
+	}
+	requireAttachmentDownloadHeaders(t, w.Header(), "bundle.zip")
+	if got := w.Header().Get("X-Original-Content-Type"); got != "application/zip" {
+		t.Fatalf("X-Original-Content-Type = %q, want application/zip", got)
+	}
+}
+
+func TestGetAttachmentBinaryPreview_RejectsDisallowedAndOversized(t *testing.T) {
+	store := &mockStorage{}
+	h := *testHandler
+	h.Storage = store
+	h.cfg.MaxPreviewSizeBytes = 1024
+
+	disallowedID := seedPreviewAttachment(t, store, "bin/app.exe", "app.exe", "application/octet-stream", []byte("MZ"))
+	req, w := newBinaryPreviewRequest(t, disallowedID, testWorkspaceID)
+	h.GetAttachmentBinaryPreview(w, req)
+	if w.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("disallowed status = %d, want 415", w.Code)
+	}
+
+	oversizedID := seedPreviewAttachment(t, store, "bin/big.xlsx", "big.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes.Repeat([]byte("x"), 1025))
+	req2, w2 := newBinaryPreviewRequest(t, oversizedID, testWorkspaceID)
+	h.GetAttachmentBinaryPreview(w2, req2)
+	if w2.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized status = %d, want 413", w2.Code)
+	}
+
+	// Foreign workspace isolation
+	req3, w3 := newBinaryPreviewRequest(t, oversizedID, "00000000-0000-0000-0000-000000000099")
+	h.GetAttachmentBinaryPreview(w3, req3)
+	if w3.Code != http.StatusNotFound {
+		t.Fatalf("foreign workspace status = %d, want 404", w3.Code)
+	}
+}
+
 // A 404 tells clients the file is gone for good: Quick Create recovery drops a
 // 404 attachment from the restored request but retries anything else. A failed
 // attachment read must therefore surface as a 5xx, while a missing row or one
@@ -1759,6 +1819,7 @@ func TestLoadAttachmentForRequest_OnlyMissingRowIsNotFound(t *testing.T) {
 	}{
 		{"metadata", (*Handler).GetAttachmentByID},
 		{"text preview", (*Handler).GetAttachmentContent},
+		{"binary preview", (*Handler).GetAttachmentBinaryPreview},
 	}
 	cases := []struct {
 		name         string
