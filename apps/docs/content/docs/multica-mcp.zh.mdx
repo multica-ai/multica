@@ -65,6 +65,8 @@ url = "https://api.multica.ai/w/<workspace-slug>/mcp"
 multica mcp --workspace <workspace-slug>
 ```
 
+传入 slug 会将连接限定在一个工作区。UUID 只设置默认工作区。工具可用 `workspace` 参数选择令牌有权访问的其他工作区。绑定了工作区的令牌仍只能访问该工作区。
+
 ## 静态密钥兜底（无浏览器或脚本环境）
 
 在 CI、脚本或暂不支持浏览器 OAuth 的客户端中，可在 **设置 → Multica MCP** 展开 **无浏览器环境？改用静态密钥**，按需生成绑定当前工作区的只读（`mcp:read`）或读写（`mcp:read` + `mcp:write`）`mul_` 密钥。该密钥无法调用常规 REST API，也无法跨工作区访问。

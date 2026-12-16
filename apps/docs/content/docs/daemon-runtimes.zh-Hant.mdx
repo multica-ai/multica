@@ -36,7 +36,9 @@ Multica Desktop 會自動啟動守護程序，不需要額外執行命令。
 </Tab>
 <Tab value="CLI">
 
-使用 Web、遠端電腦或無介面環境時，先[安裝 Multica CLI](/cli)，再執行：
+[安裝 CLI](/cli) 後，連線至 Multica Cloud 用 `multica setup`，連線至自託管服務用 `multica setup self-host`。兩個指令都會登入並啟動守護程序。電腦上沒有瀏覽器時，加上 `--remote`。
+
+如果已登入，但守護程序已停止，請用以下指令啟動。
 
 ```bash
 multica daemon start

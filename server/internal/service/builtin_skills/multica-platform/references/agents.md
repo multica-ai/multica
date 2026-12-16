@@ -339,10 +339,13 @@ transport, never urls, commands, headers, or env, for any role.
 ## Skill binding
 
 Creating an agent does NOT bind any workspace skill — binding is a separate
-call after the agent exists. Two distinct verbs:
+call after the agent exists. Three distinct verbs:
 
 - `add` is additive — it merges the given ids with existing bindings
   (`POST /api/agents/{id}/skills/add`).
+- `remove` is subtractive — it unbinds only the given ids and leaves the other
+  bindings alone (`DELETE /api/agents/{id}/skills/{skillId}`, once per id).
+  Removing a skill that is not bound is a no-op.
 - `set` is replace-all — it overwrites the entire binding list with exactly
   the given ids (`PUT /api/agents/{id}/skills`); `--skill-ids ''` clears all.
 
@@ -367,8 +370,9 @@ State-changing (require an explicit instruction — do not run speculatively):
 - `multica agent create` — creates a new agent.
 - `multica agent copy` — creates a new agent (a fork of an existing one); the
   source is left untouched.
-- `multica agent skills add` / `set` — mutate bindings (`set` is destructive:
-  it drops bindings not in the new list).
+- `multica agent skills add` / `remove` / `set` — mutate bindings (`set` is
+  destructive: it drops bindings not in the new list; to unbind one skill, use
+  `remove`).
 - `multica agent env set` — overwrites the full `custom_env` map and writes an
   audit row. Humans only — agents get 403.
 

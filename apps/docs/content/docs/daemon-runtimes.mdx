@@ -36,7 +36,9 @@ Multica Desktop starts the daemon automatically; no extra command is needed.
 </Tab>
 <Tab value="CLI">
 
-On the web, a remote computer, or a headless environment, [install the Multica CLI](/cli) first, then run:
+After [installing the CLI](/cli), run `multica setup` for Multica Cloud or `multica setup self-host` for your own server. Both sign you in and start the daemon. Add `--remote` on a computer without a browser.
+
+If you're already signed in and the daemon is stopped, start it with this command.
 
 ```bash
 multica daemon start

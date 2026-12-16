@@ -184,6 +184,16 @@ func WithUserMessage(msg string, err error) error {
 	return &UserMessageError{Msg: msg, Err: err}
 }
 
+// UserMessage returns the friendly message FormatError prints for err by
+// default, without the --debug detail. A command uses it to add context, such
+// as which item of a batch failed, while keeping the kind-specific copy.
+func UserMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	return userMessage(err, DetectLanguage())
+}
+
 // WithUserMessageUnlessNetwork is WithUserMessage for a command whose custom
 // copy explains an HTTP-level refusal — a rejected token, a server that would
 // not issue one — and would be wrong for a transport failure. When err is a

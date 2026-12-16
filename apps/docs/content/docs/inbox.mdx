@@ -81,8 +81,10 @@ multica inbox read <id>...                      # unread <id>... reverses it
 multica inbox read --issue MUL-123              # every notification on one issue
 multica inbox archive <id>...                   # unarchive <id>... restores
 multica inbox snooze <id>... --until tomorrow            # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... ends it
-multica inbox snooze --issue MUL-123 --until tomorrow    # snooze any visible issue; unsnooze --issue MUL-123 --discard cancels a standalone reminder
+multica inbox snooze --issue MUL-123 --until tomorrow
 ```
+
+Use `--issue` with any visible issue, even one outside your inbox. If there are no inbox notifications for it, Multica creates a standalone reminder. `multica inbox unsnooze --issue MUL-123 --discard` cancels that reminder and returns any other snoozed notifications for the issue to your inbox.
 
 As in the app, reading, archiving or snoozing a notification on an issue applies to the whole issue, while marking one unread changes only that notification. A failure on one ID doesn't stop the others; the command reports which failed and exits non-zero.
 
