@@ -199,6 +199,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"user_passkey":                       workspaceDeleteKeep, // Account-scoped passkeys; account deletion removes them.
 	"user_passkey_ceremony":              workspaceDeleteKeep, // Account-scoped pending passkey ceremonies; account deletion removes them.
 	"wakeup_callback":                    workspaceDelete,
+	"report_back":                        workspaceDelete,
 	"webhook_delivery":                   workspaceDelete,
 	"wecom_install_session":              workspaceDelete,
 	"weixin_login_session":               workspaceDelete,

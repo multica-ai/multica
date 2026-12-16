@@ -235,7 +235,8 @@ func (s *WakeupCallbackService) Deliver(ctx context.Context, token string, outco
 }
 
 // SweepWakeupCallbacks deletes callbacks used more than a week ago and those
-// whose rule is gone or ended more than a week ago.
+// whose rule is gone or ended more than a week ago, and report-backs the same
+// way.
 func SweepWakeupCallbacks(ctx context.Context, starter TxStarter) error {
 	tx, err := starter.Begin(ctx)
 	if err != nil {
@@ -248,6 +249,9 @@ func SweepWakeupCallbacks(ctx context.Context, starter TxStarter) error {
 		OR (c.wakeup_kind='issue' AND NOT EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=c.wakeup_id AND w.enabled))
 		OR (c.wakeup_kind='chat' AND NOT EXISTS (SELECT 1 FROM chat_wakeup w WHERE w.id=c.wakeup_id AND w.status='active')))`, cutoff)
 	if err != nil {
+		return err
+	}
+	if err = sweepReportBacks(ctx, tx, cutoff); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
