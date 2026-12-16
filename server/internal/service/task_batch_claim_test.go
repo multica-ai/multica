@@ -225,8 +225,8 @@ func TestClaimTasksForRuntimes_AnyDueRuntimeChecksTheCompleteSet(t *testing.T) {
 
 // TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry covers the recovery
 // hole where the task hint was previously made inert after one empty UPDATE.
-// A temporarily stale runtime heartbeat is intentionally correlated with a
-// lost claim response: the task remains dispatched, and its hint must become
+// A temporarily offline runtime is intentionally correlated with a lost claim
+// response: the task remains dispatched, and its hint must become
 // due again after the short retry rather than waiting for the 90-second
 // backstop.
 func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
@@ -257,7 +257,7 @@ func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `
 		UPDATE agent_runtime
-		SET status = 'online', last_seen_at = now() - interval '10 minutes'
+		SET status = 'offline'
 		WHERE id = $1
 	`, rt1); err != nil {
 		t.Fatalf("make runtime temporarily ineligible: %v", err)
@@ -273,7 +273,7 @@ func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
 	if claimed, _, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{runtimeID}, 5); err != nil {
 		t.Fatalf("batch claim: %v", err)
 	} else if len(claimed) != 0 {
-		t.Fatalf("claimed tasks with stale runtime heartbeat: %v", claimed)
+		t.Fatalf("claimed tasks with offline runtime: %v", claimed)
 	}
 	var status string
 	if err := pool.QueryRow(ctx, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status); err != nil {

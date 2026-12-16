@@ -120,9 +120,9 @@ export function IssueBarActions({
 }
 
 /**
- * The issue's actions in the Inbox's floating group, the ones that resolve most
- * notifications. Each of them archives the notification, so each is recorded
- * for the settled bar to name.
+ * The issue's actions in the Inbox page header, the ones that resolve most
+ * notifications. Each of them can auto-archive the notification, so each is
+ * recorded for the settled header tooltip to name.
  */
 export function InboxIssueActions({ issue, onUpdate, ...props }: IssueBarActionsProps) {
   const update = (updates: Partial<UpdateIssueRequest>) => {
@@ -140,8 +140,8 @@ export function InboxIssueActions({ issue, onUpdate, ...props }: IssueBarActions
       {...props}
       issue={issue}
       onUpdate={update}
-      container="inbox-bar"
-      side="top"
+      container="issue-header"
+      side="bottom"
       onQuickActionRun={(action, ran) => {
         noteInboxBarAction(issue.id, { type: "quick_action", name: action.name });
         void ran.then((posted) => posted || takeInboxBarAction(issue.id));

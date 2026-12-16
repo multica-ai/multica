@@ -37,6 +37,7 @@ vi.mock("sonner", () => ({ toast: toastMock }));
 // declarations.
 const {
   getAttachmentTextContentMock,
+  getAttachmentBinaryContentMock,
   getAttachmentMock,
   getAttachmentForDownloadMock,
   getAttachmentBlobMock,
@@ -59,6 +60,7 @@ const {
   }
   return {
     getAttachmentTextContentMock: vi.fn(),
+    getAttachmentBinaryContentMock: vi.fn(),
     // Re-sign metadata. Rejects by default: a deployment with nothing to
     // upgrade to, so the picked URL stands.
     getAttachmentMock: vi.fn<(id: string) => Promise<Attachment>>(() => Promise.reject(new Error("no re-sign"))),
@@ -76,6 +78,7 @@ const {
 vi.mock("@multica/core/api", () => ({
   api: {
     getAttachmentTextContent: getAttachmentTextContentMock,
+    getAttachmentBinaryContent: getAttachmentBinaryContentMock,
     getAttachment: getAttachmentMock,
     getAttachmentForDownload: getAttachmentForDownloadMock,
     getAttachmentBlob: getAttachmentBlobMock,
@@ -179,6 +182,8 @@ vi.mock("../i18n", () => ({
           view_source: "View source",
           view_mode: "View",
           view_tree: "Tree",
+          view_diff: "Diff",
+          view_notebook: "Notebook",
           view_raw: "Raw",
           structured_parse_failed: "Couldn't parse this file, so it's shown as text.",
           tree_show_more: "Show more",
@@ -187,6 +192,17 @@ vi.mock("../i18n", () => ({
           table_empty: "No rows",
           table_rows: "rows",
           table_columns: "columns",
+          spreadsheet_sheets: "Sheets",
+          spreadsheet_truncated: "Showing first rows",
+          docx_empty: "This document is empty.",
+          archive_empty: "This archive is empty.",
+          archive_filter: "Filter files...",
+          archive_no_matches: "No matching files",
+          archive_select_file: "Select a file to preview",
+          archive_truncated: "truncated",
+          archive_files: "files",
+          diff_files: "files changed",
+          notebook_cells: "cells",
           address: "Address",
           address_hint: "?query",
           reload: "Reload",
@@ -459,7 +475,7 @@ describe("AttachmentPreviewModal — dispatch", () => {
   });
 
   it("shows unsupported fallback when no PreviewKind matches", () => {
-    const att = makeAttachment({ filename: "blob.zip", content_type: "application/zip" });
+    const att = makeAttachment({ filename: "blob.bin", content_type: "application/octet-stream" });
     render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
     expect(screen.getByText("This file type can't be previewed.")).toBeTruthy();
   });
@@ -830,6 +846,16 @@ describe("AttachmentPreviewModal — controls", () => {
     } finally {
       delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
     }
+  });
+
+  it("keeps the viewer toolbar clear of the host's window controls", () => {
+    // Windows desktop draws its native caption buttons over the top-right
+    // corner of the window; the host publishes their width as
+    // --window-controls-inset-end (unset, so 0, everywhere else).
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+    const header = screen.getByRole("dialog").querySelector("header");
+    expect(header?.className).toContain("var(--window-controls-inset-end,0px)");
   });
 
   it("clicking the backdrop closes the modal", () => {
@@ -1296,8 +1322,8 @@ describe("AttachmentPreviewModal — open-in-new-tab", () => {
 
   it("does not render the new-tab button for a file the viewer cannot show", () => {
     const att = makeAttachment({
-      filename: "archive.zip",
-      content_type: "application/zip",
+      filename: "blob.bin",
+      content_type: "application/octet-stream",
     });
     render(
       <AttachmentPreviewModal
@@ -2106,4 +2132,77 @@ it("keeps a bare CDN image from another workspace loadable without workspace met
   } finally {
     configStore.setState({ cdnDomain });
   }
+});
+
+describe("AttachmentPreviewModal — new format controls (MUL-11302)", () => {
+  it("toggles SVG between image view and XML source view", async () => {
+    getAttachmentTextContentMock.mockResolvedValue({
+      text: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>',
+      originalContentType: "image/svg+xml",
+    });
+    const att = makeAttachment({
+      id: "svg-1",
+      filename: "diagram.svg",
+      content_type: "image/svg+xml",
+    });
+    getAttachmentMock.mockResolvedValueOnce(att);
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+
+    expect(await screen.findByRole("img", { name: "diagram.svg" })).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "View source" });
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(screen.getByText(/circle/)).toBeTruthy();
+    });
+    expect(getAttachmentTextContentMock).toHaveBeenCalledWith("svg-1", { workspaceId: "ws-1" });
+    expect(screen.queryByRole("img", { name: "diagram.svg" })).toBeNull();
+  });
+
+  it("maps PreviewTooLargeError from binary preview proxy to the too-large fallback", async () => {
+    getAttachmentBinaryContentMock.mockRejectedValueOnce(new FakePreviewTooLargeError());
+    const att = makeAttachment({
+      id: "xlsx-big",
+      filename: "huge.xlsx",
+      content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+
+    expect(await screen.findByText("File is too large to preview. Please download.")).toBeTruthy();
+    expect(getAttachmentBinaryContentMock).toHaveBeenCalledWith("xlsx-big", { workspaceId: "ws-1" });
+  });
+
+  it("toggles unified diff between Diff view and Raw source", async () => {
+    getAttachmentTextContentMock.mockResolvedValue({
+      text: "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-oldVal\n+newVal\n",
+      originalContentType: "text/plain",
+    });
+    const att = makeAttachment({
+      id: "diff-1",
+      filename: "fix.patch",
+      content_type: "text/plain",
+    });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+
+    expect(await screen.findByTestId("diff-preview")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Raw" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("diff-preview")).toBeNull();
+    });
+  });
+
+  it("falls back to raw JSON when an .ipynb file fails to parse", async () => {
+    getAttachmentTextContentMock.mockResolvedValue({
+      text: "{ not valid json",
+      originalContentType: "application/x-ipynb+json",
+    });
+    const att = makeAttachment({
+      id: "nb-bad",
+      filename: "broken.ipynb",
+      content_type: "application/x-ipynb+json",
+    });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+
+    expect(await screen.findByText(/Couldn't parse this file/)).toBeTruthy();
+  });
 });

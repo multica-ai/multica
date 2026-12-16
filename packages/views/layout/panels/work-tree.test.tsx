@@ -100,7 +100,8 @@ beforeEach(() => {
 
 afterEach(() => registerProjectFoldersExtension(null));
 
-const GROWTH: SidebarFolder = { id: "f1", name: "Growth" };
+const GROWTH: SidebarFolder = { id: "f1", name: "Growth", parent_id: null };
+const ADS: SidebarFolder = { id: "f2", name: "Ads", parent_id: "f1" };
 const moveProject = vi.fn();
 
 /** Registers folders the way packages/ee provides them. */
@@ -111,11 +112,11 @@ function provideFolders(folders: SidebarFolder[], folderOf: Record<string, strin
     folderOf: new Map(Object.entries(folderOf)),
     canFile,
     moveProject,
-    labels: { group: "Folder", noFolder: "No folder", empty: "No projects", newProjectIn: (name) => `New project in ${name}` },
+    labels: { group: "Folder", noFolder: "No folder", empty: "No projects", addTo: (name) => `Add to ${name}` },
   };
   registerProjectFoldersExtension({
     useProjectFolders: () => value,
-    AddMenuItems: () => <DropdownMenuItem>New folder</DropdownMenuItem>,
+    AddMenuItems: ({ parent }) => <DropdownMenuItem>{parent ? "New subfolder" : "New folder"}</DropdownMenuItem>,
     FolderMenu: () => null,
     ProjectMenuItems: () => null,
     CreateProjectField: () => null,
@@ -238,7 +239,7 @@ describe("ProjectsSection", () => {
     renderSection(PROJECTS, {}, []);
     fireEvent.click(screen.getByRole("button", { name: "Growth" }));
     expect(screen.getByText("No projects")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New project in Growth" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add to Growth" })).toBeInTheDocument();
   });
 
   it("hides a folder whose projects the settings hide", () => {
@@ -270,12 +271,44 @@ describe("ProjectsSection", () => {
     useSidebarTreeStore.setState({ expanded: ["folder:f1"] });
     provideFolders([GROWTH], { p2: "f1" }, false);
     renderSection(PROJECTS, {}, []);
-    expect(screen.queryByRole("button", { name: "New project in Growth" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to Growth" })).toBeNull();
     act(() => dnd.onDragEnd?.({ active: { id: "p1" }, over: { id: "folder-drop:f1" } } as DragEndEvent));
     act(() => dnd.onDragEnd?.({ active: { id: "p3" }, over: { id: "p2" } } as DragEndEvent));
     expect(moveProject).not.toHaveBeenCalled();
     act(() => dnd.onDragEnd?.({ active: { id: "p2" }, over: { id: "p3" } } as DragEndEvent));
     expect(moveProject).toHaveBeenCalledWith("p2", null);
+  });
+
+  it("nests subfolders under their folder, before its projects", () => {
+    useSidebarTreeStore.setState({ expanded: ["folder:f1", "folder:f2"] });
+    provideFolders([ADS, GROWTH], { p1: "f2", p2: "f1" });
+    renderSection(PROJECTS, {}, []);
+    const ads = screen.getByRole("button", { name: "Ads" });
+    expect(ads.closest("ul")).toHaveAttribute("id", screen.getByRole("button", { name: "Growth" }).getAttribute("aria-controls"));
+    expect(screen.getByRole("link", { name: "Desktop" }).closest("ul")).toHaveAttribute("id", ads.getAttribute("aria-controls"));
+    expect(rowNames()).toEqual(["No project", "Desktop", "Mobile", "Web"]);
+  });
+
+  it("offers a project or a subfolder from a folder's add button", async () => {
+    provideFolders([GROWTH]);
+    renderSection(PROJECTS, {}, []);
+    fireEvent.click(screen.getByRole("button", { name: "Add to Growth" }));
+    const menu = await screen.findByRole("menu");
+    const items = Array.from(menu.querySelectorAll('[role="menuitem"]'), (el) => el.textContent?.trim());
+    expect(items).toEqual(["New project", "New subfolder"]);
+  });
+
+  it("files a project dropped on a subfolder, and sorts rows within one", async () => {
+    useSidebarTreeStore.setState({ expanded: ["folder:f1", "folder:f2"] });
+    provideFolders([GROWTH, ADS], { p1: "f2", p2: "f2" });
+    renderSection(PROJECTS, {}, []);
+    act(() => dnd.onDragEnd?.({ active: { id: "p3" }, over: { id: "folder-drop:f2" } } as DragEndEvent));
+    expect(moveProject).toHaveBeenCalledWith("p3", "f2");
+
+    act(() => dnd.onDragEnd?.({ active: { id: "p2" }, over: { id: "p1" } } as DragEndEvent));
+    await waitFor(() => expect(apiMock.putIssueViewPreference).toHaveBeenCalledTimes(1));
+    const { prefs } = apiMock.putIssueViewPreference.mock.calls[0]![0];
+    expect(prefs.order).toEqual([NO_PROJECT_ORDER_ID, "f1", "f2", "p2", "p1", "p3"]);
   });
 
   it("adds the extension's items to the section's add menu", async () => {

@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -254,6 +255,12 @@ func (h *Handler) issueSourceContextDetail(ctx context.Context, issue db.Issue, 
 	if err != nil {
 		return nil, err
 	}
+	return h.sourceContextDetailForRow(ctx, issue, hidden, row)
+}
+
+// sourceContextDetailForRow is issueSourceContextDetail for the issue's
+// source context row already read.
+func (h *Handler) sourceContextDetailForRow(ctx context.Context, issue db.Issue, hidden projectaccess.Hidden, row db.IssueSourceContext) (*sourceContextDetailResponse, error) {
 	var captured service.SourceContextSnapshot
 	if err := json.Unmarshal(row.Snapshot, &captured); err != nil {
 		return nil, fmt.Errorf("decode source context snapshot: %w", err)
@@ -946,7 +953,11 @@ func (h *Handler) writeSourceContextError(w http.ResponseWriter, err error, limi
 	code := "source_context_capture_failed"
 	message := "failed to capture source context"
 	var propertyErr *service.IssuePropertyValidationError
+	var tooLong *fieldlimit.TooLongError
 	switch {
+	case errors.As(err, &tooLong):
+		writeFieldTooLong(w, tooLong)
+		return
 	case errors.Is(err, service.ErrSourceContextChanged):
 		status, code = http.StatusConflict, "source_context_changed"
 		message = err.Error()

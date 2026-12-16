@@ -37,19 +37,6 @@ func Init() {
 	slog.SetDefault(slog.New(handler))
 }
 
-// NewLogger creates a named slog logger. Colors follow the same
-// TTY-detection rule as Init. Useful for standalone processes (daemon,
-// migrate) that want a component prefix.
-func NewLogger(component string) *slog.Logger {
-	level := parseLevel(os.Getenv("LOG_LEVEL"))
-	handler := tint.NewHandler(os.Stderr, &tint.Options{
-		Level:      level,
-		TimeFormat: "15:04:05.000",
-		NoColor:    !isTerminal(os.Stderr),
-	})
-	return slog.New(handler).With("component", component)
-}
-
 // StderrIsTerminal reports whether this process's stderr is attached to a
 // terminal. The daemon uses it to distinguish a user running
 // `daemon start --foreground` in a shell (log live to the terminal) from a

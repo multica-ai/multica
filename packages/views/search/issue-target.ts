@@ -11,6 +11,14 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useBatchUpdateIssues, useUpdateIssue } from "@multica/core/issues/mutations";
 import { useModalStore } from "@multica/core/modals";
 import { runConfirmIntent } from "../issues/actions/run-confirm-gate";
+import {
+  captureBatchIssueUndoSnapshot,
+  captureSingleIssueUndoSnapshot,
+  pushBatchIssueUndo,
+  pushSingleIssueUndo,
+  useOptionalQueryClient,
+  type IssueUndoKind,
+} from "../issues/actions/issue-undo";
 import { useBatchResultToast } from "../issues/components/batch-result-toast";
 import { useT } from "../i18n";
 import type { IssueTarget } from "./types";
@@ -67,6 +75,7 @@ export function noteInboxBarActionFromPalette(issueId: string, action: InboxBarA
  */
 export function useIssueTargetWriter(target: IssueTarget) {
   const { t } = useT("issues");
+  const qc = useOptionalQueryClient();
   const wsId = useWorkspaceId();
   const { entryOf } = useIssueStatuses(wsId);
   const single = target.kind === "single" ? target.issue : null;
@@ -80,14 +89,33 @@ export function useIssueTargetWriter(target: IssueTarget) {
     async (updates: Partial<UpdateIssueRequest>, labels?: BatchIssueLabelOps, successMessage?: string) => {
       if (target.kind !== "batch") return;
       const ids = issues.map((issue) => issue.id);
+      const undoSnapshot = !labels
+        ? captureBatchIssueUndoSnapshot(qc, wsId, ids, updates, issues)
+        : null;
+      const undoLabel = t(($) => $.undo.action);
+      const undoFailed = t(($) => $.undo.failed);
       try {
         const response = await batchUpdate.mutateAsync({ ids, updates, labels });
-        report(response, ids.length, { successMessage });
+        report(response, ids.length, {
+          successMessage,
+          onSuccessToast:
+            qc && undoSnapshot
+              ? (message) =>
+                  pushBatchIssueUndo({
+                    qc,
+                    wsId,
+                    snapshot: undoSnapshot,
+                    message,
+                    undoLabel,
+                    undoFailedMessage: undoFailed,
+                  })
+              : undefined,
+        });
       } catch (err) {
         reportError(err);
       }
     },
-    [batchUpdate, issues, report, reportError, target.kind],
+    [batchUpdate, issues, qc, report, reportError, t, target.kind, wsId],
   );
 
   const applySingle = useCallback(
@@ -97,17 +125,59 @@ export function useIssueTargetWriter(target: IssueTarget) {
         openModal("issue-run-confirm", intent);
         return;
       }
-      updateIssue.mutateAsync({ id: issue.id, ...updates }).catch((err: unknown) => {
-        toast.error(
-          errorCode(err) === "revision_conflict"
-            ? t(($) => $.revision.conflict)
-            : err instanceof Error && err.message
-              ? err.message
-              : t(($) => $.detail.update_failed),
+      const undoSnapshot = captureSingleIssueUndoSnapshot(
+        qc,
+        wsId,
+        issue.id,
+        updates,
+        { fallbackIssue: issue },
+      );
+      const undoMessageForKind = (kind: IssueUndoKind) => {
+        switch (kind) {
+          case "status":
+            return t(($) => $.undo.status_updated);
+          case "assignee":
+            return t(($) => $.undo.assignee_updated);
+          case "priority":
+            return t(($) => $.undo.priority_updated);
+          case "project":
+            return t(($) => $.undo.project_updated);
+          case "move":
+            return t(($) => $.undo.issue_moved);
+          default:
+            return t(($) => $.undo.issue_updated);
+        }
+      };
+      const undoMessage = undoSnapshot ? undoMessageForKind(undoSnapshot.kind) : null;
+      const undoLabel = t(($) => $.undo.action);
+      const undoFailed = t(($) => $.undo.failed);
+      void updateIssue
+        .mutateAsync({ id: issue.id, ...updates })
+        .then(
+          () => {
+            if (qc && undoSnapshot && undoMessage) {
+              pushSingleIssueUndo({
+                qc,
+                wsId,
+                snapshot: undoSnapshot,
+                message: undoMessage,
+                undoLabel,
+                undoFailedMessage: undoFailed,
+              });
+            }
+          },
+          (err: unknown) => {
+            toast.error(
+              errorCode(err) === "revision_conflict"
+                ? t(($) => $.revision.conflict)
+                : err instanceof Error && err.message
+                  ? err.message
+                  : t(($) => $.detail.update_failed),
+            );
+          },
         );
-      });
     },
-    [entryOf, openModal, t, updateIssue],
+    [entryOf, openModal, qc, t, updateIssue, wsId],
   );
 
   const apply = useCallback(

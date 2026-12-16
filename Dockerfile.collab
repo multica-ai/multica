@@ -22,7 +22,13 @@ COPY packages/ui/package.json packages/ui/
 RUN corepack enable && \
     PNPM_VERSION="$(node -p 'require("./package.json").packageManager')" && \
     corepack prepare "$PNPM_VERSION" --activate
-RUN pnpm install --frozen-lockfile --prod --filter "@multica/collab..."
+# The pnpm store lives in a BuildKit cache mount, so a lockfile change only
+# downloads the new packages. pnpm copies files into node_modules when the store
+# is on a different filesystem, so the image does not depend on the store.
+# sharing=locked serializes concurrent builds on the same builder: parallel
+# installs filling a cold shared store can race on its temp files.
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store,sharing=locked \
+    pnpm install --frozen-lockfile --prod --filter "@multica/collab..." --store-dir /pnpm/store
 
 COPY apps/collab/ apps/collab/
 COPY packages/views/ packages/views/

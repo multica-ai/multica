@@ -12,10 +12,11 @@
  * click alone.
  *
  * Issue chip sizing: must fit within the paragraph line box (14px * 1.625 =
- * 22.75px). Card is text-caption (12px) + py-0.5 + border ≈ 22px total. The
- * `vertical-align: middle` rule on `[data-node-view-wrapper]` in CSS handles
- * line-box alignment; setting it on an inner element has no effect because
- * the wrapper is the outermost inline element.
+ * 22.75px). Card is text-caption (12px) + py-0.5 + border ≈ 22px total.
+ * Chip wrappers carry `align-middle` (same as the readonly renderer) to center
+ * in the line box; setting it on an inner element has no effect because the
+ * wrapper is the outermost inline element. The plain-text member/agent
+ * wrapper stays on the baseline so "@Name" lines up with the text beside it.
  */
 
 import { NodeViewWrapper } from "@tiptap/react";
@@ -33,7 +34,8 @@ export function MentionView({ node }: NodeViewProps) {
     return (
       <NodeViewWrapper
         as="span"
-        className="inline"
+        className="inline align-middle"
+        data-issue-id={id}
         onClick={(e: React.MouseEvent) => e.stopPropagation()}
       >
         <IssueMentionCard issueId={id} fallbackLabel={label} />
@@ -45,7 +47,7 @@ export function MentionView({ node }: NodeViewProps) {
     return (
       <NodeViewWrapper
         as="span"
-        className="inline"
+        className="inline align-middle"
         onClick={(e: React.MouseEvent) => e.stopPropagation()}
       >
         <ProjectMentionCard projectId={id} fallbackLabel={label} />
@@ -57,7 +59,7 @@ export function MentionView({ node }: NodeViewProps) {
     return (
       <NodeViewWrapper
         as="span"
-        className="inline"
+        className="inline align-middle"
         onClick={(e: React.MouseEvent) => e.stopPropagation()}
       >
         <DocMentionCard docId={id} fallbackLabel={label} />

@@ -117,6 +117,8 @@ const doc: Doc = {
   content: "Steps",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "reviewer",
   updatedByType: "member",
@@ -142,6 +144,17 @@ function mount(children: React.ReactNode) {
 }
 
 const storedBody = () => useDocDraftStore.getState().draft.entries["review-ws:runbook"]?.content;
+
+it("distinguishes solo editing from a rejected save and counts emoji once", async () => {
+  apiMock.getDoc.mockResolvedValue({ ...doc, content: "🙂".repeat(65_536) });
+  mount(<DocPage docId="runbook" />);
+  const body = await screen.findByLabelText("Body");
+  expect(screen.queryByText(/Live co-editing is off/)).toBeNull();
+  fireEvent.change(body, { target: { value: "🙂".repeat(65_536) + "a" } });
+  fireEvent.blur(body);
+  expect(await screen.findByText(/Live co-editing is off/)).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
 
 it("hands text typed inside the editor's pause to the draft when the page goes away", async () => {
   mount(<DocPage docId="runbook" />);
@@ -172,4 +185,28 @@ it("keeps text typed inside the pause in the backup when the latest copy is load
   expect(useDocDraftStore.getState().draft.entries["review-ws:runbook"]?.backup?.content).toBe(
     "Edit typed after the conflict",
   );
+});
+
+it("says why a doc refused as too long is not saved, and saves again once it is shorter", async () => {
+  apiMock.updateDoc.mockRejectedValueOnce(
+    new ApiError("too long", 413, "Payload Too Large", {
+      code: "field_too_long", field: "content", max_chars: 65536, actual_chars: 65600,
+    }),
+  );
+  mount(<DocPage docId="runbook" />);
+  const body = await screen.findByLabelText("Body");
+  fireEvent.change(body, { target: { value: "A doc grown past the limit" } });
+  fireEvent.blur(body);
+
+  const alert = await screen.findByRole("alert", {}, { timeout: 4000 });
+  expect(alert.textContent).toBe(
+    "Docs can be up to 65,536 characters; this one has 65,600. Changes aren't saved until you shorten it.",
+  );
+  expect(screen.queryByText("Saved")).toBeNull();
+
+  apiMock.updateDoc.mockResolvedValue({ ...doc, content: "Shorter", revision: 2 });
+  fireEvent.change(body, { target: { value: "Shorter" } });
+  fireEvent.blur(body);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalledTimes(2), { timeout: 4000 });
 });

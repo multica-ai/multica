@@ -1,25 +1,122 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import { inboxKeys, mapArchivedInboxCache, patchArchivedInboxCaches, type ArchivedInboxCache } from "./queries";
+import {
+  deduplicateInboxItems,
+  inboxKeys,
+  mapArchivedInboxCache,
+  patchArchivedInboxCaches,
+  type ArchivedInboxCache,
+} from "./queries";
+import { isInboxItemSnoozed } from "./snooze";
 import { onInboxInvalidate, onInboxSummaryInvalidate } from "./ws-updaters";
 import { useWorkspaceId } from "../hooks";
+import { buildIssueStatusCatalog, issueStatusKeys } from "../issue-statuses/queries";
 import { issueKeys } from "../issues/queries";
 import { refreshSubscribedIssues } from "../issues/subscribed";
-import type { InboxItem, SnoozedInboxIssue } from "../types";
+import type {
+  InboxItem,
+  InboxWorkspaceUnread,
+  IssueStatusEntry,
+  SnoozedInboxIssue,
+} from "../types";
 
 /**
  * Refresh workspace inbox lists and the account-level unread summary after a
  * confirmed write. Use realtime's refresh helpers so in-flight reads are cancelled
  * before refetching; a workspace query prefix does not reach the summary.
  *
- * Rows may patch optimistically, but the unread badge follows server confirmation.
- * A partial or independently fetched list cannot produce a reliable global total.
+ * Mutations may optimistically patch both inbox rows and the unread badge delta
+ * from cached active groups, rolling back on error, while `onSettled` always
+ * reconciles with authoritative server state.
  * Do not hold the completed mutation open while the refresh runs.
  */
 function refreshInboxAfterWrite(qc: QueryClient, wsId: string) {
   void onInboxInvalidate(qc, wsId);
   void onInboxSummaryInvalidate(qc);
+}
+
+function countActiveUnreadGroups(items: InboxItem[] | undefined): number {
+  if (!items || items.length === 0) return 0;
+  return deduplicateInboxItems(items).filter((item) => item.read !== true).length;
+}
+
+function computeUnreadDelta(
+  prevList: InboxItem[] | undefined,
+  nextList: InboxItem[] | undefined,
+): number {
+  if (!prevList || !nextList) return 0;
+  return countActiveUnreadGroups(nextList) - countActiveUnreadGroups(prevList);
+}
+
+function applyUnreadSummaryCount(
+  summary: InboxWorkspaceUnread[],
+  wsId: string,
+  nextCount: number,
+): InboxWorkspaceUnread[] {
+  const clamped = Math.max(0, nextCount);
+  const existing = summary.find((entry) => entry.workspace_id === wsId);
+  if (clamped === 0) {
+    return existing ? summary.filter((entry) => entry.workspace_id !== wsId) : summary;
+  }
+  if (existing) {
+    if (existing.count === clamped) return summary;
+    return summary.map((entry) =>
+      entry.workspace_id === wsId ? { ...entry, count: clamped } : entry,
+    );
+  }
+  return [...summary, { workspace_id: wsId, count: clamped }];
+}
+
+function patchUnreadSummaryByDelta(
+  qc: QueryClient,
+  wsId: string,
+  delta: number,
+): InboxWorkspaceUnread[] | undefined {
+  if (delta === 0) return undefined;
+  void qc.cancelQueries({ queryKey: inboxKeys.unreadSummary() });
+  const prevSummary = qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary());
+  if (!prevSummary) return undefined;
+  const current = prevSummary.find((entry) => entry.workspace_id === wsId)?.count ?? 0;
+  qc.setQueryData<InboxWorkspaceUnread[]>(
+    inboxKeys.unreadSummary(),
+    applyUnreadSummaryCount(prevSummary, wsId, current + delta),
+  );
+  return prevSummary;
+}
+
+function patchUnreadSummaryZero(
+  qc: QueryClient,
+  wsId: string,
+): InboxWorkspaceUnread[] | undefined {
+  void qc.cancelQueries({ queryKey: inboxKeys.unreadSummary() });
+  const prevSummary = qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary());
+  if (!prevSummary) return undefined;
+  qc.setQueryData<InboxWorkspaceUnread[]>(
+    inboxKeys.unreadSummary(),
+    applyUnreadSummaryCount(prevSummary, wsId, 0),
+  );
+  return prevSummary;
+}
+
+function restoreUnreadSummary(
+  qc: QueryClient,
+  prevSummary: InboxWorkspaceUnread[] | undefined,
+) {
+  if (prevSummary !== undefined) {
+    qc.setQueryData(inboxKeys.unreadSummary(), prevSummary);
+  }
+}
+
+function isTerminalIssueStatus(qc: QueryClient, wsId: string, status: string | null | undefined): boolean {
+  if (!status) return false;
+  const raw = qc.getQueryData<{ statuses: IssueStatusEntry[] } | IssueStatusEntry[]>(
+    issueStatusKeys.list(wsId),
+  );
+  const entries = Array.isArray(raw) ? raw : raw?.statuses;
+  const catalog = buildIssueStatusCatalog(entries);
+  const category = catalog.categoryOf(status);
+  return category === "done" || category === "closed";
 }
 
 /** The issue an inbox item belongs to, looked up in the active and archived caches. */
@@ -56,16 +153,23 @@ export function useMarkInboxRead() {
             ? { ...item, read: true }
             : item,
         );
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), markRead);
+      const nextList = markRead(prev);
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
       // Opening a notification from the archived sub-view marks it read too —
       // patch that cache as well, or its unread dot would sit there until the
       // next refetch.
       const prevArchived = patchArchivedInboxCaches(qc, wsId, (items) => markRead(items) ?? items);
-      return { prev, prevArchived };
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevArchived, prevSummary };
     },
     onError: (_err, _id, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
       for (const [key, data] of ctx?.prevArchived ?? []) qc.setQueryData(key, data);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
@@ -126,13 +230,20 @@ export function useMarkInboxUnread() {
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
       const markUnread = (old: InboxItem[] | undefined) =>
         old?.map((item) => (item.id === id ? { ...item, read: false } : item));
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), markUnread);
+      const nextList = markUnread(prev);
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
       const prevArchived = patchArchivedInboxCaches(qc, wsId, (items) => markUnread(items) ?? items);
-      return { prev, prevArchived };
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevArchived, prevSummary };
     },
     onError: (_err, _id, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
       for (const [key, data] of ctx?.prevArchived ?? []) qc.setQueryData(key, data);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       // The switcher dot must light again when the workspace goes back to
@@ -153,17 +264,22 @@ export function useArchiveInbox() {
       // Archive all items for the same issue (same behavior as store)
       const target = prev?.find((i) => i.id === id);
       const issueId = target?.issue_id;
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-        old?.map((item) =>
-          item.id === id || (issueId && item.issue_id === issueId)
-            ? { ...item, archived: true }
-            : item,
-        ),
+      const nextList = prev?.map((item) =>
+        item.id === id || (issueId && item.issue_id === issueId)
+          ? { ...item, archived: true }
+          : item,
       );
-      return { prev };
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSummary };
     },
     onError: (_err, _id, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       // Both lists: the item just moved from the main inbox into the archive.
@@ -268,14 +384,21 @@ export function useUnsubscribeArchiveInbox(callbacks: UnsubscribeArchiveCallback
     onMutate: async ({ issueId }) => {
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
-      qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-        old?.map((item) => (item.issue_id === issueId ? { ...item, archived: true } : item)),
+      const nextList = prev?.map((item) =>
+        item.issue_id === issueId ? { ...item, archived: true } : item,
       );
-      return { prev };
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSummary };
     },
     onSuccess: (_data, vars) => callbacks.onSuccess?.(vars),
     onError: (err, vars, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
       callbacks.onError?.(err, vars);
     },
     onSettled: () => refreshAfterSubscriptionWrite(qc, wsId),
@@ -312,15 +435,20 @@ export function useMarkAllInboxRead() {
     onMutate: async () => {
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const now = Date.now();
       qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
         old?.map((item) =>
-          !item.archived ? { ...item, read: true } : item,
+          !item.archived && !isInboxItemSnoozed(item, now)
+            ? { ...item, read: true }
+            : item,
         ),
       );
-      return { prev };
+      const prevSummary = patchUnreadSummaryZero(qc, wsId);
+      return { prev, prevSummary };
     },
     onError: (_err, _vars, ctx) => {
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
@@ -328,14 +456,35 @@ export function useMarkAllInboxRead() {
   });
 }
 
-// The three batch-archive mutations below all move items into the archive, so
-// each invalidates BOTH lists on settle — plus the unread summary, since an
-// archived unread group leaves the badge.
+// The three batch-archive mutations below optimistically archive matching rows
+// and update the workspace unread badge delta from cached active groups,
+// rolling back snapshots on error and refreshing both lists + summary on settle.
 export function useArchiveAllInbox() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: () => api.archiveAllInbox(),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const now = Date.now();
+      if (prev !== undefined) {
+        qc.setQueryData<InboxItem[]>(
+          inboxKeys.list(wsId),
+          prev.map((item) =>
+            !item.archived && !isInboxItemSnoozed(item, now)
+              ? { ...item, archived: true }
+              : item,
+          ),
+        );
+      }
+      const prevSummary = patchUnreadSummaryZero(qc, wsId);
+      return { prev, prevSummary };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev !== undefined) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
+    },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
     },
@@ -347,6 +496,34 @@ export function useArchiveAllReadInbox() {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: () => api.archiveAllReadInbox(),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      if (prev !== undefined) {
+        // Mirror SQL ArchiveAllReadInbox: archive every active row in groups
+        // whose newest active non-snoozed notification is read; leave unread
+        // and snoozed groups untouched.
+        const readGroupKeys = new Set(
+          deduplicateInboxItems(prev)
+            .filter((row) => row.read === true)
+            .map((row) => row.issue_id ?? row.id),
+        );
+        if (readGroupKeys.size > 0) {
+          qc.setQueryData<InboxItem[]>(
+            inboxKeys.list(wsId),
+            prev.map((item) =>
+              !item.archived && readGroupKeys.has(item.issue_id ?? item.id)
+                ? { ...item, archived: true }
+                : item,
+            ),
+          );
+        }
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev !== undefined) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+    },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
     },
@@ -358,6 +535,41 @@ export function useArchiveCompletedInbox() {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: () => api.archiveCompletedInbox(),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const prevSnoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
+      const archivedIssueIds = new Set<string>();
+      const nextList = prev?.map((item) => {
+        if (!item.archived && isTerminalIssueStatus(qc, wsId, item.issue_status)) {
+          if (item.issue_id) archivedIssueIds.add(item.issue_id);
+          return { ...item, archived: true, snoozed_until: null };
+        }
+        return item;
+      });
+      if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+      if (prevSnoozed !== undefined) {
+        const nextSnoozed = prevSnoozed.filter(
+          (entry) =>
+            !archivedIssueIds.has(entry.issue_id) &&
+            !isTerminalIssueStatus(qc, wsId, entry.issue_status),
+        );
+        if (nextSnoozed.length !== prevSnoozed.length) {
+          qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), nextSnoozed);
+        }
+      }
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSnoozed, prevSummary };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev !== undefined) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      if (ctx?.prevSnoozed !== undefined) qc.setQueryData(inboxKeys.snoozed(wsId), ctx.prevSnoozed);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
+    },
     onSettled: () => {
       refreshInboxAfterWrite(qc, wsId);
     },
@@ -383,13 +595,11 @@ export async function undoArchiveInboxBatch(
 }
 
 /**
- * When the issue of an inbox item is snoozed until, as far as the cache knows;
- * null when it isn't snoozed or its time has passed.
+ * When an issue is snoozed until, as far as the cache knows; null when it isn't
+ * snoozed or its time has passed.
  */
-export function cachedInboxSnoozedUntil(qc: QueryClient, wsId: string, id: string): Date | null {
+export function cachedIssueSnoozedUntil(qc: QueryClient, wsId: string, issueId: string): Date | null {
   const snoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
-  const issueId = cachedInboxIssueId(qc, wsId, id) ?? snoozed?.find((entry) => entry.item_id === id)?.issue_id;
-  if (!issueId) return null;
   const until =
     snoozed?.find((entry) => entry.issue_id === issueId)?.snoozed_until ??
     qc
@@ -400,10 +610,94 @@ export function cachedInboxSnoozedUntil(qc: QueryClient, wsId: string, id: strin
   return date.getTime() > Date.now() ? date : null;
 }
 
+/**
+ * When the issue of an inbox item is snoozed until, as far as the cache knows;
+ * null when it isn't snoozed or its time has passed.
+ */
+export function cachedInboxSnoozedUntil(qc: QueryClient, wsId: string, id: string): Date | null {
+  const snoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
+  const issueId = cachedInboxIssueId(qc, wsId, id) ?? snoozed?.find((entry) => entry.item_id === id)?.issue_id;
+  if (!issueId) return null;
+  return cachedIssueSnoozedUntil(qc, wsId, issueId);
+}
+
 export interface SnoozeInboxInput {
   /** Any notification on the issue; the snooze covers the whole issue. */
   id: string;
   until: Date;
+}
+
+interface IssueSnoozeSlot {
+  key: string;
+  gen: number;
+  hadPending: boolean;
+  waitFor: Promise<void>;
+  finish: () => void;
+}
+
+// Per-(workspace, issue) FIFO queue for snooze/unsnooze mutations across every
+// entry point (header pill, ⋯ menu, sidebar, ⌘K, H) so a slow cancel never
+// overtakes a subsequent snooze on the same issue (MUL-11141).
+const issueSnoozeQueues = new Map<string, Promise<void>>();
+const issueSnoozeGen = new Map<string, number>();
+const pendingSnoozeSlots = new WeakMap<object, IssueSnoozeSlot>();
+
+function resolveSnoozeQueueKey(
+  qc: QueryClient,
+  wsId: string,
+  target: { issueId?: string | null; itemId?: string },
+): string {
+  const issueId =
+    target.issueId ??
+    (target.itemId
+      ? qc
+          .getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId))
+          ?.find((entry) => entry.item_id === target.itemId)?.issue_id ??
+        cachedInboxIssueId(qc, wsId, target.itemId)
+      : null);
+  return `${wsId}:${issueId ?? target.itemId ?? ""}`;
+}
+
+function reserveIssueSnoozeSlot(key: string): IssueSnoozeSlot {
+  const hadPending = issueSnoozeQueues.has(key);
+  const gen = (issueSnoozeGen.get(key) ?? 0) + 1;
+  issueSnoozeGen.set(key, gen);
+  const waitFor = issueSnoozeQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const done = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  issueSnoozeQueues.set(key, done);
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    release();
+    if (issueSnoozeQueues.get(key) === done) {
+      issueSnoozeQueues.delete(key);
+    }
+    if (issueSnoozeGen.get(key) === gen) {
+      issueSnoozeGen.delete(key);
+    }
+  };
+  return { key, gen, hadPending, waitFor, finish };
+}
+
+function isLatestIssueSnoozeSlot(slot: IssueSnoozeSlot | undefined): boolean {
+  if (!slot) return true;
+  const current = issueSnoozeGen.get(slot.key);
+  return current === undefined || current === slot.gen;
+}
+
+async function runInSnoozeSlot<T>(vars: object, op: () => Promise<T>): Promise<T> {
+  const slot = pendingSnoozeSlots.get(vars);
+  if (slot) pendingSnoozeSlots.delete(vars);
+  if (slot) await slot.waitFor;
+  try {
+    return await op();
+  } finally {
+    slot?.finish();
+  }
 }
 
 /**
@@ -415,18 +709,35 @@ export function useSnoozeInbox() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
-    mutationFn: ({ id, until }: SnoozeInboxInput) => api.snoozeInbox(id, until.toISOString()),
-    onMutate: async ({ id, until }) => {
-      await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+    mutationFn: (vars: SnoozeInboxInput) =>
+      runInSnoozeSlot(vars, () => api.snoozeInbox(vars.id, vars.until.toISOString())),
+    onMutate: async (vars) => {
+      const { id, until } = vars;
+      const slot = reserveIssueSnoozeSlot(resolveSnoozeQueueKey(qc, wsId, { itemId: id }));
+      pendingSnoozeSlots.set(vars, slot);
+      try {
+        await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+      } catch (err) {
+        pendingSnoozeSlots.delete(vars);
+        slot.finish();
+        throw err;
+      }
+      if (slot.hadPending) {
+        return { prev: undefined, prevSnoozed: undefined, prevSummary: undefined, slot };
+      }
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
       const prevSnoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
       const snoozedUntil = until.toISOString();
       const issueId =
         cachedInboxIssueId(qc, wsId, id) ?? prevSnoozed?.find((entry) => entry.item_id === id)?.issue_id ?? null;
+      let nextList: InboxItem[] | undefined;
       if (issueId) {
-        qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-          old?.map((item) => (item.issue_id === issueId && !item.archived ? { ...item, snoozed_until: snoozedUntil } : item)),
+        nextList = prev?.map((item) =>
+          item.issue_id === issueId && !item.archived
+            ? { ...item, snoozed_until: snoozedUntil }
+            : item,
         );
+        if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
         qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), (old) => {
           if (!old) return old;
           const existing = old.find((entry) => entry.issue_id === issueId);
@@ -438,14 +749,139 @@ export function useSnoozeInbox() {
           );
         });
       }
-      return { prev, prevSnoozed };
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSnoozed, prevSummary, slot };
     },
     onError: (_err, _input, ctx) => {
+      if (!isLatestIssueSnoozeSlot(ctx?.slot)) return;
       if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
       if (ctx?.prevSnoozed) qc.setQueryData(inboxKeys.snoozed(wsId), ctx.prevSnoozed);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
     },
-    onSettled: () => {
-      refreshInboxAfterWrite(qc, wsId);
+    onSettled: (_data, _err, _vars, ctx) => {
+      if (isLatestIssueSnoozeSlot(ctx?.slot)) {
+        refreshInboxAfterWrite(qc, wsId);
+      }
+    },
+  });
+}
+
+export interface SnoozeInboxIssueInput {
+  issueId: string;
+  until: Date;
+  /** Optional display fields so the Snoozed list renders immediately on optimistic update. */
+  issueIdentifier?: string | null;
+  issueTitle?: string | null;
+  issueStatus?: SnoozedInboxIssue["issue_status"];
+}
+
+/**
+ * Snooze any visible issue until a time, even when it has no active inbox
+ * notification (MUL-11141). Serializes against any in-flight cancel/unsnooze on
+ * the same issue so the user's latest intent always wins.
+ */
+export function useSnoozeInboxIssue() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: (vars: SnoozeInboxIssueInput) =>
+      runInSnoozeSlot(vars, () => api.snoozeInboxIssue(vars.issueId, vars.until.toISOString())),
+    onMutate: async (vars) => {
+      const { issueId, until } = vars;
+      const slot = reserveIssueSnoozeSlot(resolveSnoozeQueueKey(qc, wsId, { issueId }));
+      pendingSnoozeSlots.set(vars, slot);
+      try {
+        await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+      } catch (err) {
+        pendingSnoozeSlots.delete(vars);
+        slot.finish();
+        throw err;
+      }
+      if (slot.hadPending) {
+        return { prev: undefined, prevSnoozed: undefined, prevSummary: undefined, slot };
+      }
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const prevSnoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
+      const snoozedUntil = until.toISOString();
+      const existing = prevSnoozed?.find((entry) => entry.issue_id === issueId);
+      const activeItem = prev?.find((item) => item.issue_id === issueId && !item.archived);
+      let nextList: InboxItem[] | undefined;
+      if (prev !== undefined && activeItem) {
+        nextList = prev.map((item) =>
+          item.issue_id === issueId && !item.archived
+            ? { ...item, snoozed_until: snoozedUntil }
+            : item,
+        );
+        qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+      }
+      // Only update an already-confirmed snoozed entry optimistically when
+      // rescheduling with no other snooze/cancel in flight. A brand-new snooze
+      // waits for server confirmation in `onSuccess` so header Cancel and
+      // sidebar Bring back never act on a synthetic row with a fake item_id.
+      if (existing) {
+        qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), (old) => {
+          if (!old) return old;
+          const entry: SnoozedInboxIssue = { ...existing, snoozed_until: snoozedUntil };
+          return [...old.filter((other) => other.issue_id !== issueId), entry].sort(
+            (a, b) => new Date(a.snoozed_until).getTime() - new Date(b.snoozed_until).getTime(),
+          );
+        });
+      }
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSnoozed, prevSummary, slot };
+    },
+    onSuccess: (res, { issueId, until, issueIdentifier, issueTitle, issueStatus }, ctx) => {
+      if (!isLatestIssueSnoozeSlot(ctx?.slot) || !res.item_id) return;
+      const snoozedUntil = res.snoozed_until || until.toISOString();
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const activeItem = prev?.find((item) => item.issue_id === issueId && !item.archived);
+      if (prev !== undefined && activeItem) {
+        const nextList = prev.map((item) =>
+          item.issue_id === issueId && !item.archived
+            ? { ...item, snoozed_until: snoozedUntil }
+            : item,
+        );
+        qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+      }
+      qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), (old) => {
+        if (!old) return old;
+        const existing = old.find((entry) => entry.issue_id === issueId);
+        const entry: SnoozedInboxIssue = existing
+          ? { ...existing, item_id: res.item_id, snoozed_until: snoozedUntil }
+          : {
+              issue_id: issueId,
+              issue_identifier: issueIdentifier ?? activeItem?.issue_identifier ?? null,
+              issue_title: issueTitle ?? activeItem?.issue_title ?? activeItem?.title ?? null,
+              issue_status: issueStatus ?? activeItem?.issue_status ?? null,
+              item_id: res.item_id,
+              snoozed_until: snoozedUntil,
+              snoozed_at: new Date().toISOString(),
+              updates: 0,
+              standalone: res.created,
+            };
+        return [...old.filter((other) => other.issue_id !== issueId), entry].sort(
+          (a, b) => new Date(a.snoozed_until).getTime() - new Date(b.snoozed_until).getTime(),
+        );
+      });
+    },
+    onError: (_err, _input, ctx) => {
+      if (!isLatestIssueSnoozeSlot(ctx?.slot)) return;
+      if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      if (ctx?.prevSnoozed) qc.setQueryData(inboxKeys.snoozed(wsId), ctx.prevSnoozed);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
+    },
+    onSettled: (_data, _err, _vars, ctx) => {
+      if (isLatestIssueSnoozeSlot(ctx?.slot)) {
+        refreshInboxAfterWrite(qc, wsId);
+      }
     },
   });
 }
@@ -454,44 +890,163 @@ export interface UnsnoozeInboxInput {
   id: string;
   /** Restore the issue as read, for undoing a snooze on an issue that was read. */
   read?: boolean;
+  /** Remove a standalone snooze reminder without moving it into the inbox. */
+  discard?: boolean;
 }
 
 /**
- * End a snooze now: the issue is back in the inbox. Optimistic on the
- * Snoozed view and on rows still in the list cache (an undo right after
- * snoozing); the rest of the list follows the server.
+ * End a snooze now: the issue is back in the inbox (or removed cleanly when
+ * `discard` is set on a standalone snooze). When `discard` is set, waits for
+ * server confirmation before removing the entry so a slow cancel cannot be
+ * overtaken by a later snooze on the same issue.
  */
 export function useUnsnoozeInbox() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
-    mutationFn: ({ id, read }: UnsnoozeInboxInput) => api.unsnoozeInbox(id, { read }),
-    onMutate: async ({ id, read }) => {
-      await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+    mutationFn: (vars: UnsnoozeInboxInput) =>
+      runInSnoozeSlot(vars, () =>
+        api.unsnoozeInbox(
+          vars.id,
+          vars.discard !== undefined ? { read: vars.read, discard: vars.discard } : { read: vars.read },
+        ),
+      ),
+    onMutate: async (vars) => {
+      const { id, read, discard } = vars;
+      const slot = reserveIssueSnoozeSlot(resolveSnoozeQueueKey(qc, wsId, { itemId: id }));
+      pendingSnoozeSlots.set(vars, slot);
+      try {
+        await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+      } catch (err) {
+        pendingSnoozeSlots.delete(vars);
+        slot.finish();
+        throw err;
+      }
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
       const prevSnoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
       const issueId =
         prevSnoozed?.find((entry) => entry.item_id === id)?.issue_id ?? cachedInboxIssueId(qc, wsId, id);
+      if (discard || slot.hadPending) {
+        return { prev: undefined, prevSnoozed: undefined, prevSummary: undefined, issueId, slot };
+      }
+      let nextList: InboxItem[] | undefined;
       if (issueId) {
         qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), (old) =>
           old?.filter((entry) => entry.issue_id !== issueId),
         );
-        qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-          old?.map((item) =>
+        nextList = prev?.map((item) =>
+          item.issue_id === issueId && !item.archived
+            ? { ...item, snoozed_until: null, ...(read !== undefined ? { read } : {}) }
+            : item,
+        );
+        if (prev !== undefined) qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+      }
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prev, nextList),
+      );
+      return { prev, prevSnoozed, prevSummary, issueId, slot };
+    },
+    onSuccess: (res, { read, discard }, ctx) => {
+      if (!isLatestIssueSnoozeSlot(ctx?.slot)) return;
+      const issueId = res?.issue_id || ctx?.issueId;
+      if (!issueId) return;
+      const hasCounts = res != null && (res.count !== undefined || res.discarded !== undefined);
+      const changed = !hasCounts || (res.count ?? 0) > 0 || (res.discarded ?? 0) > 0;
+      if (!changed) return;
+      if (discard || ctx?.slot?.hadPending) {
+        const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+        qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), (old) =>
+          old?.filter((entry) => entry.issue_id !== issueId),
+        );
+        if (prev !== undefined) {
+          const nextList = prev
+            .filter((item) => !(discard && item.issue_id === issueId && !item.archived && item.type === "issue_snoozed"))
+            .map((item) =>
+              item.issue_id === issueId && !item.archived
+                ? { ...item, snoozed_until: null, ...(read !== undefined ? { read } : {}) }
+                : item,
+            );
+          qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+          patchUnreadSummaryByDelta(qc, wsId, computeUnreadDelta(prev, nextList));
+        }
+      }
+    },
+    onError: (_err, _input, ctx) => {
+      if (!isLatestIssueSnoozeSlot(ctx?.slot)) return;
+      if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
+      if (ctx?.prevSnoozed) qc.setQueryData(inboxKeys.snoozed(wsId), ctx.prevSnoozed);
+      restoreUnreadSummary(qc, ctx?.prevSummary);
+    },
+    onSettled: (_data, _err, _vars, ctx) => {
+      if (isLatestIssueSnoozeSlot(ctx?.slot)) {
+        refreshInboxAfterWrite(qc, wsId);
+      }
+    },
+  });
+}
+
+export interface UnsnoozeInboxIssueInput {
+  issueId: string;
+  read?: boolean;
+  readItemId?: string;
+  discard?: boolean;
+}
+
+/**
+ * End or discard the snooze on an issue by issue ID (MUL-11141). Waits for
+ * server confirmation before removing the reminder from the Snoozed cache and
+ * serializes against any subsequent snooze on the same issue so a slow cancel
+ * cannot delete a newly scheduled reminder.
+ */
+export function useUnsnoozeInboxIssue() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: (vars: UnsnoozeInboxIssueInput) =>
+      runInSnoozeSlot(vars, () =>
+        api.unsnoozeInboxIssue(vars.issueId, {
+          read: vars.read,
+          readItemId: vars.readItemId,
+          discard: vars.discard,
+        }),
+      ),
+    onMutate: async (vars) => {
+      const slot = reserveIssueSnoozeSlot(resolveSnoozeQueueKey(qc, wsId, { issueId: vars.issueId }));
+      pendingSnoozeSlots.set(vars, slot);
+      try {
+        await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+      } catch (err) {
+        pendingSnoozeSlots.delete(vars);
+        slot.finish();
+        throw err;
+      }
+      return { slot };
+    },
+    onSuccess: (res, { issueId, read, discard }, ctx) => {
+      if (!isLatestIssueSnoozeSlot(ctx?.slot)) return;
+      if ((res?.discarded ?? 0) <= 0 && (res?.count ?? 0) <= 0) return;
+      const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      qc.setQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId), (old) =>
+        old?.filter((entry) => entry.issue_id !== issueId),
+      );
+      if (prev !== undefined) {
+        const nextList = prev
+          .filter((item) => !(discard && item.issue_id === issueId && !item.archived && item.type === "issue_snoozed"))
+          .map((item) =>
             item.issue_id === issueId && !item.archived
               ? { ...item, snoozed_until: null, ...(read !== undefined ? { read } : {}) }
               : item,
-          ),
-        );
+          );
+        qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextList);
+        patchUnreadSummaryByDelta(qc, wsId, computeUnreadDelta(prev, nextList));
       }
-      return { prev, prevSnoozed };
     },
-    onError: (_err, _input, ctx) => {
-      if (ctx?.prev) qc.setQueryData(inboxKeys.list(wsId), ctx.prev);
-      if (ctx?.prevSnoozed) qc.setQueryData(inboxKeys.snoozed(wsId), ctx.prevSnoozed);
-    },
-    onSettled: () => {
-      refreshInboxAfterWrite(qc, wsId);
+    onSettled: (_data, _err, _vars, ctx) => {
+      if (isLatestIssueSnoozeSlot(ctx?.slot)) {
+        refreshInboxAfterWrite(qc, wsId);
+      }
     },
   });
 }

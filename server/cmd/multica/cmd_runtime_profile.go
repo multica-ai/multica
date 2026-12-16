@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -93,6 +94,7 @@ func init() {
 	runtimeProfileCreateCmd.Flags().String("runtime-type", "", "Base runtime compatibility target (e.g. pi or omp)")
 	runtimeProfileCreateCmd.Flags().String("protocol-family", "", "Legacy base protocol family (use --runtime-type for Oh-My-Pi)")
 	runtimeProfileCreateCmd.Flags().String("command-name", "", "Executable the daemon resolves on PATH (required)")
+	runtimeProfileCreateCmd.Flags().String("fixed-args", "", `Fixed launch arguments as a JSON array of strings, e.g. '["start","q36"]'`)
 	runtimeProfileCreateCmd.Flags().String("display-name", "", "Human-readable profile name (required)")
 	runtimeProfileCreateCmd.Flags().String("description", "", "Optional description")
 	runtimeProfileCreateCmd.Flags().String("output", "json", "Output format: table or json")
@@ -100,12 +102,12 @@ func init() {
 	// update
 	runtimeProfileUpdateCmd.Flags().String("daemon-id", "", "Bind a legacy profile to this registered local machine")
 	runtimeProfileUpdateCmd.Flags().String("display-name", "", "New display name")
-	runtimeProfileUpdateCmd.Flags().String("command-name", "", "New command name")
+	runtimeProfileUpdateCmd.Flags().String("command-name", "", "New executable; existing fixed arguments are kept (change them with --fixed-args)")
+	runtimeProfileUpdateCmd.Flags().String("fixed-args", "", `Replace fixed launch arguments with a JSON array of strings; '[]' clears them`)
 	runtimeProfileUpdateCmd.Flags().String("description", "", "New description")
-	// NOTE: --fixed-arg remains out of the CLI create/update surface for now:
-	// the product path parses command + args in the UI and stores them as
-	// command_name + fixed_args. Keep this CLI shape narrow until we add an
-	// argv-aware command-line parser here too.
+	// command_name and fixed_args stay separate flags, mirroring the API fields
+	// (and agent --custom-args), so the CLI never has to split a command line.
+	// Changing one never touches the other.
 	runtimeProfileUpdateCmd.Flags().Bool("enabled", true, "Enable or disable the profile")
 	runtimeProfileUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -127,6 +129,19 @@ func validateProtocolFamily(family string) error {
 			family, strings.Join(agent.SupportedTypes, ", "))
 	}
 	return nil
+}
+
+// parseFixedArgs parses the --fixed-args flag value: a JSON array of strings,
+// the same shape as `agent --custom-args`. JSON null is rejected so clearing
+// is always the explicit '[]' and the request never carries fixed_args: null.
+// The error is content-free for the same reason as parseCustomArgs: a
+// malformed value may hold a fragment of a credential-like argument.
+func parseFixedArgs(raw string) ([]string, error) {
+	var args []string
+	if err := json.Unmarshal([]byte(raw), &args); err != nil || args == nil {
+		return nil, errors.New(`--fixed-args must be a JSON array of strings, e.g. '["start","q36"]' ('[]' clears them)`)
+	}
+	return args, nil
 }
 
 // NOTE: a --visibility flag is intentionally NOT exposed in v1. The server
@@ -192,6 +207,15 @@ func runRuntimeProfileCreate(cmd *cobra.Command, _ []string) error {
 	if err := validateProtocolFamily(family); err != nil {
 		return err
 	}
+	var fixedArgs []string
+	if cmd.Flags().Changed("fixed-args") {
+		v, _ := cmd.Flags().GetString("fixed-args")
+		parsed, err := parseFixedArgs(v)
+		if err != nil {
+			return err
+		}
+		fixedArgs = parsed
+	}
 
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -225,6 +249,9 @@ func runRuntimeProfileCreate(cmd *cobra.Command, _ []string) error {
 	if description != "" {
 		body["description"] = description
 	}
+	if fixedArgs != nil {
+		body["fixed_args"] = fixedArgs
+	}
 
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
@@ -252,6 +279,14 @@ func runRuntimeProfileUpdate(cmd *cobra.Command, args []string) error {
 		v, _ := cmd.Flags().GetString("command-name")
 		body["command_name"] = v
 	}
+	if cmd.Flags().Changed("fixed-args") {
+		v, _ := cmd.Flags().GetString("fixed-args")
+		fixedArgs, err := parseFixedArgs(v)
+		if err != nil {
+			return err
+		}
+		body["fixed_args"] = fixedArgs
+	}
 	if cmd.Flags().Changed("description") {
 		v, _ := cmd.Flags().GetString("description")
 		body["description"] = v
@@ -262,7 +297,7 @@ func runRuntimeProfileUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(body) == 0 {
-		return fmt.Errorf("no fields to update: pass at least one of --display-name, --command-name, --description, --enabled")
+		return fmt.Errorf("no fields to update: pass at least one of --display-name, --command-name, --fixed-args, --description, --enabled")
 	}
 
 	client, err := newAPIClient(cmd)
@@ -391,7 +426,7 @@ func outputRuntimeProfile(cmd *cobra.Command, profile map[string]any) error {
 
 // printRuntimeProfileTable renders profiles as a stable, sorted table.
 func printRuntimeProfileTable(profiles []map[string]any) {
-	headers := []string{"ID", "DISPLAY_NAME", "PROTOCOL_FAMILY", "COMMAND_NAME", "ENABLED"}
+	headers := []string{"ID", "DISPLAY_NAME", "PROTOCOL_FAMILY", "COMMAND_NAME", "FIXED_ARGS", "ENABLED"}
 	rows := make([][]string, 0, len(profiles))
 	for _, p := range profiles {
 		rows = append(rows, []string{
@@ -399,9 +434,27 @@ func printRuntimeProfileTable(profiles []map[string]any) {
 			strVal(p, "display_name"),
 			strVal(p, "protocol_family"),
 			strVal(p, "command_name"),
+			fixedArgsVal(p),
 			strVal(p, "enabled"),
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i][1] < rows[j][1] })
 	cli.PrintTable(os.Stdout, headers, rows)
+}
+
+// fixedArgsVal renders a profile's fixed_args for the table as the same JSON
+// array --fixed-args accepts, so arguments containing spaces stay unambiguous.
+// An empty or missing list renders as an empty cell.
+func fixedArgsVal(p map[string]any) string {
+	args, _ := p["fixed_args"].([]any)
+	if len(args) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(args); err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }

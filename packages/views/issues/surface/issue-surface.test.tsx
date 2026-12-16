@@ -579,7 +579,7 @@ describe("IssueSurface — table pagination ownership", () => {
     fireEvent.click(checkboxes[1]!);
 
     await waitFor(() => {
-      expect(container.querySelector(".fixed.bottom-6")).not.toBeNull();
+      expect(container.querySelector(".absolute.bottom-6")).not.toBeNull();
     });
   });
 
@@ -733,14 +733,14 @@ describe("IssueSurface — table pagination ownership", () => {
     await screen.findByText("Selected issue in collapsed group");
     fireEvent.click(screen.getAllByRole("checkbox")[1]!);
     await waitFor(() => {
-      expect(container.querySelector(".fixed.bottom-6")).not.toBeNull();
+      expect(container.querySelector(".absolute.bottom-6")).not.toBeNull();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "translated1" }));
     await waitFor(() => {
       expect(screen.queryByText("Selected issue in collapsed group")).toBeNull();
     });
-    expect(container.querySelector(".fixed.bottom-6")).not.toBeNull();
+    expect(container.querySelector(".absolute.bottom-6")).not.toBeNull();
   });
 });
 
@@ -892,7 +892,7 @@ describe("IssueSurface — filtered empty state", () => {
         expect(branches).toEqual(expect.arrayContaining(statuses.map(([key]) => `status:${key}`)));
       });
       for (const [{ query }] of rows.mock.calls) {
-        expect(query.scope).toEqual({ kind: "workspace" });
+        expect(query.scope).toEqual({ kind: "workspace", assignee_types: ["agent", "squad"] });
         expect(query.filters.include_no_project).toBe(true);
         expect(query.filters.project_ids).toBeUndefined();
       }

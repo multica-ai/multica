@@ -17,8 +17,8 @@ resumes accepted runs and owns recoverable issue/task dispatch.
 Execution modes:
 
 - `create_issue` creates a Multica issue, making the run visible as issue state.
-- `run_only` creates an agent task directly. No issue is created; any durable
-  report location has to come from other task context or instructions.
+- `run_only` starts an agent run directly. No issue is created; any durable
+  report location has to come from the run prompt or other instructions.
 
 `issue-title-template` only supports `{{date}}`. Do not invent `{{trigger_id}}`,
 `{{branch}}`, or other variables.
@@ -28,8 +28,8 @@ Execution modes:
 ```bash
 multica autopilot list --output json
 multica autopilot get <autopilot-id> --output json
-multica autopilot create --title "<title>" --description "<task prompt>" --agent <agent-name-or-id> --mode create_issue|run_only --output json
-multica autopilot create --title "<title>" --description "<task prompt>" --squad <squad-name-or-id> --mode create_issue|run_only --output json
+multica autopilot create --title "<title>" --description "<run prompt>" --agent <agent-name-or-id> --mode create_issue|run_only --output json
+multica autopilot create --title "<title>" --description "<run prompt>" --squad <squad-name-or-id> --mode create_issue|run_only --output json
 multica autopilot update <autopilot-id> --squad <squad-name-or-id> --output json
 multica autopilot update <autopilot-id> --status active|paused --output json
 multica autopilot runs <autopilot-id> --output json

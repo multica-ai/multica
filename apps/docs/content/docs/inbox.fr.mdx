@@ -81,7 +81,10 @@ multica inbox read <id>...                      # unread <id>... annule
 multica inbox read --issue MUL-123              # toutes les notifications d'une tâche
 multica inbox archive <id>...                   # unarchive <id>... restaure
 multica inbox snooze <id>... --until tomorrow   # RFC 3339, 30m, 3h, 1d, 1w ; unsnooze <id>... y met fin
+multica inbox snooze --issue MUL-123 --until tomorrow
 ```
+
+Avec `--issue`, vous pouvez reporter toute tâche visible, même hors de votre boîte de réception. Si celle-ci ne contient aucune notification pour la tâche, Multica crée un rappel indépendant. `multica inbox unsnooze --issue MUL-123 --discard` annule ce rappel et remet les autres notifications reportées de la tâche dans votre boîte de réception.
 
 Comme dans l'application, marquer comme lue, archiver ou reporter une notification de tâche s'applique à toute la tâche, tandis que marquer une notification comme non lue ne change qu'elle. L'échec d'un ID n'arrête pas les autres ; la commande indique lesquels ont échoué et se termine avec un code non nul.
 
@@ -95,20 +98,18 @@ Cliquez sur une ligne pour ouvrir la notification sur la page Boîte de récepti
 
 <InboxDemo />
 
-Un groupe d'actions flotte au-dessus de la zone de commentaire, centré sur la tâche. Il propose ce qui règle d'habitude la notification, d'abord les actions de la tâche, puis celles de la notification, chacune avec son raccourci à côté :
+L'en-tête de la tâche regroupe sur une seule ligne les actions qui règlent la notification, sans masquer la discussion ni la zone de commentaire :
 
-- **Statut**, **Assigné à** et **Actions rapides** modifient la tâche elle-même, comme ses propriétés. Les actions rapides apparaissent dès que l'espace de travail en a.
+- **Statut**, **Assigné à** et **Actions rapides** apparaissent dans l'en-tête tant que le panneau des propriétés est fermé, comme sur la page de la tâche. Les actions rapides apparaissent dès que l'espace de travail en a.
 - **Reporter** (`H`) retire la tâche de votre boîte de réception jusqu'à l'heure choisie et ouvre la suivante. Voir « Reporter une tâche » ci-dessous.
 - **Archiver** (`E`), le bouton plein, archive la notification et ouvre la suivante. L'archivage ne modifie ni ne supprime la tâche. Pour clore la tâche, changez plutôt son statut ; par défaut, sa notification est archivée elle aussi (voir plus bas quand une notification quitte la boîte de réception).
-- **⋯**, toujours en dernier, regroupe les actions moins fréquentes :
+- **⋯** regroupe en haut du menu les actions de notification moins fréquentes, au-dessus des actions de la tâche :
   - **Marquer comme non lu / Marquer comme lu** (`U`) bascule l'état de lecture de la notification ouverte sans la fermer.
   - **Se désabonner et archiver** (`⇧E`) est proposé sur les tâches qui ne sont pas les vôtres : assignées ni à vous, ni à un agent qui vous appartient. L'action vous désabonne de la tâche, archive la notification et ouvre la suivante. Les mises à jour ordinaires n'arrivent plus dans votre boîte de réception, mais les @mentions, si. Sur une tâche avec des sous-tâches, le menu propose deux choix, cette tâche seulement ou cette tâche avec toutes ses sous-tâches, et `⇧E` l'ouvre directement sur ces choix. Pour cette tâche seulement, la confirmation propose **Annuler**, qui rétablit l'abonnement tel qu'il était. Le désabonnement des sous-tâches ne s'annule pas ici ; réabonnez-vous depuis la page de la tâche. La même action se trouve dans la carte au survol et dans le menu contextuel d'une ligne.
 
-Quand la fenêtre est étroite, les raccourcis s'effacent d'abord, puis les noms ; survolez un bouton pour voir les deux.
+Quand l'en-tête est étroit, les puces de la tâche et les libellés secondaires se réduisent à leurs icônes ; survolez un bouton pour voir son nom et son raccourci.
 
 La suivante est la ligne suivante que la section affiche avec ses filtres actuels : vous parcourez ainsi la boîte de réception sans revenir à la liste. Appuyez sur `J` et `K` pour passer à la notification suivante ou précédente dans l'onglet actif sans archiver.
-
-Pour masquer cette barre flottante sur l'appareil courant, désactivez **Barre d'actions** dans **Paramètres → Préférences → Boîte de réception** (activée par défaut). Une fois désactivée, le statut et l'assigné de la tâche passent dans l'en-tête et les raccourcis de la boîte de réception (`E`, `H`, `⇧E`, `U`, `Z`) restent actifs.
 
 Sur les onglets **Boîte de réception** et **Archivées**, **Filtrer**, dans le menu ⋯ de la section, restreint la liste par type de notification, date de réception et expéditeur, ou par statut et priorité de la tâche. Tant que des filtres sont actifs, un bouton de filtre avec leur nombre s'affiche dans l'en-tête de la section et permet de les rouvrir ; **Effacer les filtres** les réinitialise.
 
@@ -123,14 +124,14 @@ L'onglet **Archivées** liste les notifications archivées. D'autres éléments 
 
 ## Reporter une tâche
 
-Reporter retire une tâche de votre boîte de réception jusqu'à l'heure choisie, puis la fait revenir en haut, non lue. Reportez depuis **Reporter** dans le groupe au-dessus de la tâche (ou avec `H`), depuis le bouton à côté d'Archiver au survol d'une ligne, ou depuis la carte de survol d'une ligne. Choisissez **1 heure**, **3 heures**, **1 jour**, **3 jours** ou **1 semaine**, ou **Choisir une date et une heure…** pour n'importe quel moment dans l'année. Un report d'un jour ou plus garde l'heure actuelle, sauf s'il est fait entre 22:00 et 6:00 : la tâche revient alors à 9:00. La confirmation permet d'annuler (`Z`) ; annuler un changement d'heure rétablit l'heure précédente.
+Reporter retire une tâche de votre boîte de réception jusqu'à l'heure choisie, puis la fait revenir en haut, non lue — et fonctionne aussi sur n'importe quelle tâche visible même sans notification active. Reportez depuis **Reporter** dans l'en-tête de la boîte de réception (ou avec `H`), depuis le menu `⋯` d'une page de tâche, le menu contextuel d'une liste, d'un tableau ou de la barre latérale, `⌘K`, ou au survol d'une ligne. Choisissez **1 heure**, **3 heures**, **1 jour**, **3 jours** ou **1 semaine**, ou **Choisir une date et une heure…** pour n'importe quel moment dans l'année. Un report d'un jour ou plus garde l'heure actuelle, sauf s'il est fait entre 22:00 et 6:00 : la tâche revient alors à 9:00. La confirmation permet d'annuler (`Z`) ; annuler un changement d'heure rétablit l'heure précédente, et annuler un report autonome tout juste créé le supprime sans l'ajouter à la boîte de réception.
 
 Tant qu'une tâche est reportée :
 
 - ses nouvelles notifications attendent avec elle et ne comptent pas dans le badge non lu. À son retour, la ligne indique **Report terminé** et le nombre de nouveautés arrivées entre-temps ;
 - elle revient plus tôt si quelqu'un vous mentionne nommément, si elle vous est assignée, si une exécution échoue, si toutes ses sous-tâches sont terminées ou si tous ses bloqueurs se terminent. Les mentions `@all` ne la réveillent pas ;
-- **Tout marquer comme lu** et les actions d'archivage groupé l'ignorent. L'archiver met fin au report, tout comme terminer vous-même la tâche quand **Archiver les tâches que vous traitez** compte la fin de la tâche (c'est le cas par défaut) ;
-- ouvrir directement la page de la tâche ne la marque pas comme lue et ne met pas fin au report. Ouverte depuis l'onglet **Reportés**, son groupe indique quand elle revient. Cliquez sur cette heure pour la faire revenir maintenant (`H`) ou en choisir une autre.
+- **Tout marquer comme lu**, **Archiver tout ce qui est lu** et **Tout archiver** ignorent les tâches reportées. **Archiver les éléments terminés** inclut les tâches reportées des catégories `done` ou `closed`. Archiver une tâche met fin au report. La terminer vous-même aussi, si l'option **Archiver les tâches que vous traitez** inclut cette action (par défaut) ;
+- ouvrir directement la page de la tâche ne la marque pas comme lue et ne met pas fin au report ; tant qu'elle est reportée, l'en-tête affiche quand elle revient. Cliquez dessus pour changer l'heure, la faire revenir maintenant (`H`), ou **Annuler le report** (sur un report autonome sans vraie notification, qui le supprime sans l'envoyer dans la boîte de réception).
 
 Le report est personnel : il ne change que votre boîte de réception. Tout ce que vous avez reporté se trouve dans l'onglet **Reportés**, où le bouton de chaque ligne le fait revenir maintenant.
 
@@ -172,9 +173,9 @@ En dessous, **Me notifier pour** active ou désactive chaque type de notificatio
 | **Projets que vous suivez** | Nouvelles tâches |
 | **Agents** | Activité des agents (exécutions en échec) |
 
-**Changements de statut** est désactivé par défaut ; tous les autres types sont activés. Un type désactivé ne crée aucune notification, et le réactiver ne fait pas revenir ce que vous avez manqué ; les changements restent enregistrés sur la tâche. Quelques types, comme les résultats de création rapide et les mises en pause d'automatisation, ne relèvent pas de ces groupes et sont toujours envoyés. Les notifications système et du navigateur contrôlent les bannières sur le bureau et ne modifient pas la boîte de réception elle-même.
+**Changements de statut** et **Inclure les passations de squad** sont désactivés par défaut ; tous les autres types sont activés. Un type désactivé ne crée aucune notification, et le réactiver ne fait pas revenir ce que vous avez manqué ; les changements restent enregistrés sur la tâche. Quelques types, comme les résultats de création rapide et les mises en pause d'automatisation, ne relèvent pas de ces groupes et sont toujours envoyés. Les notifications système et du navigateur contrôlent les bannières sur le bureau et ne modifient pas la boîte de réception elle-même.
 
-Sous **Commentaires**, **Inclure les passations de squad** couvre les commentaires par lesquels le chef d'une squad et ses agents se transmettent le travail, sur une tâche assignée à la squad ou sur laquelle la squad a été @-mentionnée : le chef qui @-mentionne un agent ou une squad, et les agents qui lui rendent compte. Activé par défaut ; désactivez-le pour ne garder que les commentaires destinés à des personnes. Les commentaires qui vous @-mentionnent, vous ou quelqu'un d'autre, les réponses d'agent au commentaire d'une personne, et les exécutions d'agent en échec arrivent toujours. Le compte rendu final de la squad arrive aussi : quand l'exécution du chef qui suit le compte rendu d'un agent se termine sans transmettre le travail ni écrire de commentaire, ce compte rendu est remis à ce moment-là. Les changements de statut suivent l'interrupteur **Changements de statut**.
+Sous **Commentaires**, **Inclure les passations de squad** contrôle si les commentaires intermédiaires d'agents et de passation interne (ainsi que les échecs d'agents délégués déjà repris automatiquement par le chef) arrivent en direct pendant que le travail est en cours. Désactivé par défaut pour garder la tâche silencieuse pendant les passations, relances automatiques et attentes de réveil ; activez-le pour suivre chaque étape intermédiaire en direct. Les commentaires qui vous @-mentionnent ou mentionnent quelqu'un d'autre, les commentaires d'agent publiés hors tâche, les échecs non récupérés et le compte rendu final remis une fois le travail actif terminé arrivent toujours par défaut. Les changements de statut suivent l'interrupteur **Changements de statut**.
 
 ## Étapes suivantes
 

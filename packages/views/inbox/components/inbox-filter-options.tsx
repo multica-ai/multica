@@ -221,11 +221,13 @@ export function InboxFilterChipsBar({ wsId, filters }: { wsId: string; filters: 
         >
           <div
             data-testid="inbox-filter-chips"
-            className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-1.5 py-1.5"
+            className="relative flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-1.5 py-1.5"
           >
-            {chips.map((chip) => (
-              <ChipSpan key={chip.key} chip={chip} compact />
-            ))}
+            <AnimatePresence initial={false} mode="popLayout">
+              {chips.map((chip) => (
+                <ChipSpan key={chip.key} chip={chip} compact />
+              ))}
+            </AnimatePresence>
             <Button
               variant="ghost"
               size="icon-xs"
