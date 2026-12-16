@@ -36,7 +36,9 @@ Multica Desktop はデーモンを自動的に起動するため、追加のコ�
 </Tab>
 <Tab value="CLI">
 
-Web、リモートのコンピュータ、ヘッドレス環境では、先に [Multica CLI をインストール](/cli)してから実行します。
+[CLI をインストール](/cli)したら、Multica Cloud には `multica setup`、セルフホスト環境には `multica setup self-host` で接続します。どちらもログイン後にデーモンを起動します。ブラウザがない場合は `--remote` を付けます。
+
+ログイン済みでデーモンが停止している場合は、次のコマンドで起動します。
 
 ```bash
 multica daemon start

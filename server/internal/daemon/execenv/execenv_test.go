@@ -1360,6 +1360,15 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 				"whatever a tool response promises",
 				"Never background-and-yield",
 			}
+			if tc.name == "claude" {
+				// Tasks Claude Code tracks hold the run open; work detached
+				// outside that tracking keeps the generic restriction.
+				providerPins = append(providerPins,
+					"keeps the run open until it ends and its report is handled",
+					"Anything you start outside that tracking",
+					"Never background-and-yield untracked work",
+				)
+			}
 			if tc.name == "antigravity" {
 				// Its model subturn can end while the same agy process waits.
 				// Detached processes and the shared CI contract stay restricted.

@@ -908,7 +908,15 @@ func (h *Handler) loadAttachmentForRequest(w http.ResponseWriter, r *http.Reques
 		WorkspaceID: wsUUID,
 	})
 	if err != nil {
-		writeError(w, http.StatusNotFound, "attachment not found")
+		// Only a missing row (absent, or in another workspace) is a 404. A
+		// failed query is not proof the file is gone: callers such as Quick
+		// Create recovery drop a 404 attachment for good, but retry a 5xx.
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "attachment not found")
+		} else {
+			slog.Error("failed to load attachment", "id", attachmentID, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to load attachment")
+		}
 		return db.Attachment{}, false
 	}
 	if !h.requireAttachmentVisible(w, r, workspaceID, att) {

@@ -1912,7 +1912,7 @@
   },
   "channels": {
     "breadcrumb": "Breadcrumb",
-    "add": "Add messaging channel",
+    "empty": "No messaging channels connected",
     "connect": "Connect",
     "disconnect": "Disconnect",
     "open": "Open",

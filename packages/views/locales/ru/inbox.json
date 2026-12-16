@@ -192,7 +192,8 @@
     "filters_load_failed": "Не удалось загрузить фильтры",
     "delete_failed": "Не удалось удалить уведомление. Попробуйте снова.",
     "unsubscribe_archive_failed": "Не удалось отписаться",
-    "undo_unsubscribe_failed": "Не удалось отменить"
+    "undo_unsubscribe_failed": "Не удалось отменить",
+    "quick_create_recovery_failed": "Не удалось восстановить исходные вложения. Попробуйте ещё раз."
   },
   "delete_dialog": {
     "title": "Удалить уведомление?",

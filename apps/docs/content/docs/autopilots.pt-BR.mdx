@@ -64,7 +64,7 @@ Por exemplo:
 O cron não possui campo de segundos, e os fusos horários usam nomes IANA como `Asia/Shanghai`. Antes de salvar, confira o resultado nos horários de "próximas execuções" exibidos na página.
 
 <Callout type="info">
-**Multica Cloud**: execuções iniciadas por programações e webhooks contam para as execuções de automação mensais do espaço de trabalho, que são zeradas no início de cada mês UTC. **Executar agora** clicado por um membro não conta. Acima do limite, as execuções programadas são ignoradas até que haja execuções disponíveis novamente; a automação não é pausada. Veja [Planos e faturamento](/billing#autopilot-runs).
+**Multica Cloud**: execuções iniciadas por programação ou webhook consomem a cota mensal do espaço de trabalho. A contagem recomeça no início de cada mês em UTC. Execuções iniciadas por um membro com **Executar agora** ficam fora da cota. Acima do limite, as execuções programadas são ignoradas até que haja execuções disponíveis novamente; a automação não é pausada. Veja [Planos e faturamento](/billing#autopilot-runs).
 </Callout>
 
 ![O editor de automações: Runbook, configurações de programação e uma prévia das próximas execuções](/images/docs/autopilot-schedule.webp)

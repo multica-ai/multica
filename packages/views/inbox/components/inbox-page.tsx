@@ -1307,7 +1307,7 @@ export function InboxPage() {
               // original request (prompt, agent or squad, project, parent,
               // priority, due date, attachments) so recovery neither loses
               // those fields nor overwrites an unsent draft (#12639).
-              void openQuickCreateFullForm(detailItem);
+              void openQuickCreateFullForm(detailItem, () => toast.error(t(($) => $.errors.quick_create_recovery_failed)));
             }}
           >
             {t(($) => $.detail.edit_advanced)}

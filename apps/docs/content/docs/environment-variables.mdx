@@ -182,6 +182,7 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 | `REDIS_URL` | empty | The one connection URL used by all Redis-backed features, including shared rate limiting, realtime events, channel WebSocket leases, and token caches |
 | `REDIS_CLUSTER_MODE` | `false` | Forces the Redis Cluster client, including for a single configuration endpoint; cluster mode requires database 0 and `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Set `true` when a managed Redis blocks `CLIENT SETNAME` |
+| `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | How often daemons report the live transcript of a run nobody has open; runs someone has open and chat replies stay at `150ms`. Needs `REDIS_URL`; set `150ms` to keep every run live |
 | `RATE_LIMIT_AUTH` | `5` | Per-IP requests per minute to send a verification code or start Google sign-in |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Per-IP code verifications per minute |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Workspace invitations each inviter may create per 10-minute sliding window; `0` disables this gate |
@@ -263,6 +264,8 @@ This group configures server-side assist generation, such as conversation titles
 
 `MULTICA_LLM_DISABLE_THINKING` is for gateways whose models spend a reasoning ("thinking") pass that dominates the latency budget of the assist calls. When set to `true` (or `1`), the server adds `chat_template_kwargs: {"enable_thinking": false}` to every request body; gateways that forward the field — vLLM/sglang-style deployments and some GLM/Qwen-style LiteLLM routes — then skip the thinking pass. Standard OpenAI endpoints reject unknown body fields, so only enable this when your upstream accepts it. GPT-5.6-family models and GPT-6 Luna already get `reasoning_effort: none` on the follow-up questions request. Chat auto-titling sends no reasoning field; this switch affects it only when the configured upstream accepts `chat_template_kwargs`. Accepted values are `true`/`false` and `1`/`0` (case-insensitive); anything else fails startup. The startup log reports the effective state alongside the retry policy.
 
+DeepSeek's official API needs no extra setting. DeepSeek models think by default, so when `MULTICA_LLM_BASE_URL` points at `api.deepseek.com` (for example `https://api.deepseek.com`), the server adds `thinking: {"type": "disabled"}` to every request on its own. No other upstream — OpenAI included — receives this field. A gateway or relay in front of DeepSeek is not detected and keeps its current request shape.
+
 Two features use this layer, and each one sends chat content to the endpoint you configure:
 
 - **Chat auto-titling** — the first user message of a new chat session, sent verbatim. Attachments are never included.
@@ -288,7 +291,7 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat interval |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Concurrent run ceiling per daemon |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Absolute time limit per run; `0` means no limit |
-| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Silence ceiling with no output and no tool execution; `0` disables the watchdog entirely; silence during a Codex `clock.sleep` (capped at `12h`) only counts once the sleep ends or its announced end passes |
+| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Silence ceiling with no output and no tool execution; `0` disables the watchdog entirely; silence during a Codex `clock.sleep` (capped at `12h`) only counts once the sleep ends or its announced end passes; a Claude Code run stays open without output while a background task it started (`run_in_background`, a background agent, Monitor) is still running or its report has not yet been handled, and that wait counts as silence |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | same as `MULTICA_AGENT_IDLE_WATCHDOG` | Silence ceiling for a single tool call; set it only to give tools more room than the model gets, `0` never force-stops a tool call. Cursor background shells stay in flight until their owned processes exit; at this boundary the daemon stops those processes and gives Cursor a fresh watchdog budget to produce its terminal result. If process ownership or cleanup cannot be verified, the ordinary run-cancellation policy applies |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode-specific silence threshold |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | larger of idle and tool budgets, or `10m` when the daemon watchdog is off | Codex semantic-silence threshold. Codex's timer cannot see whether a tool is running. When `MULTICA_AGENT_IDLE_WATCHDOG` is `0`, Codex keeps its own `10m` default unless this variable is set. During a Codex `clock.sleep` (capped at `12h`) it waits until the announced end plus up to `1m`, and at least this threshold from the sleep's start. |

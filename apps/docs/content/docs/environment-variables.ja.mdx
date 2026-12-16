@@ -182,6 +182,7 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 | `REDIS_URL` | 空 | 共有レート制限、リアルタイムイベント、チャンネル WebSocket リース、token cache など、すべての Redis 機能が使用する唯一の接続 URL |
 | `REDIS_CLUSTER_MODE` | `false` | `true` にすると、`REDIS_URL` が単一の設定エンドポイントでも Redis Cluster クライアントを使用します。クラスターモードではデータベース 0 と `REALTIME_RELAY_MODE=sharded` が必要です |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | マネージド Redis が `CLIENT SETNAME` を禁止している場合に `true` を設定 |
+| `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 誰も開いていない実行について、daemon がライブ transcript を報告する間隔。誰かが開いている実行と chat の返信は `150ms` のまま。`REDIS_URL` が必要で、`150ms` にするとすべての実行がライブのままになります |
 | `RATE_LIMIT_AUTH` | `5` | 認証コード送信または Google ログイン開始の、IP あたり毎分の回数 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 認証コード検証の、IP あたり毎分の回数 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 招待者ごとの 10 分間スライディングウィンドウ内のワークスペース招待数。`0` でこの制限を無効化 |
@@ -263,6 +264,8 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 
 `MULTICA_LLM_DISABLE_THINKING` は、モデルが推論（thinking）パスを実行してアシスト呼び出しのレイテンシ予算を食いつぶす gateway 向けの設定です。`true`（または `1`）にすると、サーバーはすべてのリクエストボディに `chat_template_kwargs: {"enable_thinking": false}` を付加します。このフィールドを転送する gateway（vLLM/sglang 系のデプロイや、GLM/Qwen 系の一部 LiteLLM ルート）は、thinking パスを省略します。標準の OpenAI endpoint は未知のボディフィールドを拒否するため、上流が受け付ける場合のみ有効にしてください。GPT-5.6 系モデルと GPT-6 Luna はフォローアップ質問のリクエストではサーバーが既に `reasoning_effort: none` を付けます。チャットの自動タイトル生成は推論フィールドを送信しません。本設定がそれに影響するのは、構成された上流が `chat_template_kwargs` を受け付ける場合だけです。指定できる値は `true`/`false` と `1`/`0`（大文字小文字を区別しない）で、それ以外は起動に失敗します。起動ログにはリトライポリシーと併せて有効な状態が記録されます。
 
+DeepSeek 公式 API には追加の設定は不要です。DeepSeek のモデルはデフォルトで thinking モードが有効なため、`MULTICA_LLM_BASE_URL` が `api.deepseek.com`（例: `https://api.deepseek.com`）を指す場合、サーバーはすべてのリクエストボディに自動で `thinking: {"type": "disabled"}` を付加します。OpenAI を含むほかの上流にはこのフィールドは送信されません。DeepSeek の前段に置かれた gateway や中継サービスは検出されず、リクエストの形は変わりません。
+
 このレイヤーを使う機能は 2 つあり、どちらも設定した endpoint にチャットの内容を送信します。
 
 - **会話タイトルの自動生成** — 新しいチャットセッションでユーザーが最初に送ったメッセージを、そのまま送信します。添付ファイルは含まれません。
@@ -288,7 +291,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | ハートビート間隔 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | デーモン 1 つあたりの同時実行上限 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 1 回の実行の絶対時間上限。`0` は上限なし |
-| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 出力もツール実行もない状態の静穏上限。`0` で watchdog 全体を無効化。Codex の `clock.sleep`（最大 `12h`）中の静穏は数えず、sleep の終了か宣言された終了時刻を過ぎてから計測を始めます |
+| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 出力もツール実行もない状態の静穏上限。`0` で watchdog 全体を無効化。Codex の `clock.sleep`（最大 `12h`）中の静穏は数えず、sleep の終了か宣言された終了時刻を過ぎてから計測を始めます。Claude Code の実行は、自身が起動したバックグラウンドタスク（`run_in_background`、バックグラウンドエージェント、Monitor）が動いている間、またはその結果がまだ処理されていない間は出力なしで続き、この待ち時間は静穏として数えます |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `MULTICA_AGENT_IDLE_WATCHDOG` と同じ | 単一のツール呼び出しが静穏なままでいられる上限。モデルより長い余裕をツールに与えたい場合のみ設定し、`0` はツール実行中に強制停止しません。Cursor のバックグラウンドシェルは、起動したプロセスが終了するまで実行中として扱われます。この上限に達すると、デーモンはそれらのプロセスを停止し、Cursor が最終結果を出すための新しい watchdog 予算を与えます。プロセスの所有権やクリーンアップを検証できない場合は、通常の実行キャンセル方針に従います |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 専用の静穏しきい値 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle と tool の予算のうち大きい方。デーモンの watchdog が無効なら `10m` | Codex のセマンティック静穏しきい値。Codex のタイマーはツールの実行中かどうかを判別できません。`MULTICA_AGENT_IDLE_WATCHDOG` が `0` でこの変数が未設定の場合、Codex は既定値の `10m` を使います。Codex の `clock.sleep`（最大 `12h`）中は、宣言された終了時刻に最大 `1m` を足した時点まで待ち、sleep 開始から少なくともこのしきい値は待ちます。 |

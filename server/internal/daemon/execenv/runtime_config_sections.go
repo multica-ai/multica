@@ -76,6 +76,12 @@ func writeBackgroundTaskSafetySlim(b *strings.Builder, provider string) {
 	b.WriteString("## Background Task Safety\n\n")
 	if provider == "antigravity" {
 		b.WriteString("Multica marks the task terminal when the `agy -p` process exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. Non-daemon `task-XXX` commands and subagents managed by agy keep `agy -p` alive and deliver completion notifications in the same process. Stop calling tools and yield the model subturn while waiting, without polling `manage_task` or task logs. Processes detached from agy (such as `&` or `nohup`) have no such wakeup; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. For detached work, never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
+	} else if provider == "claude" {
+		// The Claude backend holds a run open until the background tasks
+		// Claude Code tracks have ended and their reports are handled
+		// (server/pkg/agent/claude_background.go). Work detached outside that
+		// tracking has no such wakeup.
+		b.WriteString("Multica marks the task terminal once your run's work has settled. A background task Claude Code itself tracks (`run_in_background`, a background agent, Monitor) keeps the run open until it ends and its report is handled, so its result still reaches this run; one that never ends, such as a dev server or file watcher, holds the run until the idle watchdog fails it, so stop it before you finish or use the persistent service handoff below. Anything you start outside that tracking (`&`, `nohup`, `setsid`) is different: any run-owned work still active is orphaned when the run ends, its result lost, and the final comment you meant to post never sends. There is no background-completion wakeup for such work, whatever a tool response promises; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. Never background-and-yield untracked work: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	} else {
 		b.WriteString("Multica marks the task terminal the moment your top-level turn exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. There is no background-completion wakeup, whatever a tool response promises; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. Never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	}
@@ -214,6 +220,10 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	cliNotConnected := false
 	cliProxyUnavailable := false
 	hasMissingCLIBinary := false
+	// noGateway: the runtime cannot load Multica's MCP servers, so no app
+	// served over MCP and no `multica_apps` tool is reachable in this run.
+	noGateway := false
+	hasUnreachable := false
 	for _, app := range apps {
 		serverName := sanitizeBriefCodeToken(app.ServerName)
 		toolkitSlug := sanitizeBriefCodeToken(app.ToolkitSlug)
@@ -226,6 +236,14 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		}
 		if name == "" {
 			name = toolkitSlug
+		}
+		if app.MCPUnavailable {
+			noGateway = true
+			if app.Provider != "multica_cli" {
+				hasUnreachable = true
+				fmt.Fprintf(&lines, "- %s (`%s`): not available in this run\n", name, toolkitSlug)
+				continue
+			}
 		}
 		if app.Provider == "multica" {
 			gateway = serverName
@@ -272,6 +290,10 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	default:
 		b.WriteString("\n")
 	}
+	if hasUnreachable {
+		b.WriteString("Apps marked not available are served over MCP, which this runtime cannot load. " +
+			"If the task needs one, say so in your reply instead of trying to reach it.\n")
+	}
 	if gateway != "" {
 		fmt.Fprintf(&b, "On `%s`, find tools with `apps_search_tools`, read the schema with `apps_get_tool`, then call `apps_run_tool`. "+
 			"Allowed calls run immediately and return their result. Never work around a blocked call. "+
@@ -286,6 +308,8 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		// are both ready; every other state says why the CLI is unusable and
 		// never points at an unverified `lark-cli` on PATH.
 		switch {
+		case cliNotConnected && noGateway:
+			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. Tell the person who triggered this run that the Feishu / Lark account needs to be connected in Multica, and end your turn. Do not run `lark-cli` from `PATH`.\n")
 		case cliNotConnected:
 			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. Call `apps_request_connection` on `multica_apps` and end your turn. Do not run `lark-cli` from `PATH`.\n")
 		case cliProxyUnavailable:
@@ -298,7 +322,11 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			if runtimeGOOS == "windows" {
 				b.WriteString("These invocations use PowerShell; in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments. ")
 			}
-			b.WriteString("If sign-in has expired or a call reports missing scopes, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
+			if noGateway {
+				b.WriteString("If a call reports that the account is not connected, that sign-in has expired, or that scopes are missing, tell the person who triggered this run that the Feishu / Lark account needs to be reconnected in Multica (naming the missing scopes), and end your turn.\n")
+			} else {
+				b.WriteString("If a call reports that the account is not connected, that sign-in has expired, or that scopes are missing, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
+			}
 		}
 		b.WriteString("Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.\n")
 	}

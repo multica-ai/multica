@@ -544,3 +544,16 @@ func TestCLIAppHintDefersToVerifiedBinary(t *testing.T) {
 		t.Errorf("hint must not point at an unverified lark-cli: %q", text)
 	}
 }
+
+// A run whose runtime cannot load MCP has no `multica_apps`, so the proxy must
+// not name a tool there; the Connected Apps brief says what to do (MUL-11297).
+func TestLarkProxyAuthMessagesLeaveNextStepToBrief(t *testing.T) {
+	for _, message := range []string{larkProxyNotConnectedMessage, larkProxySignInExpiredMessage} {
+		if strings.Contains(message, "multica_apps") || strings.Contains(message, "apps_request_connection") {
+			t.Errorf("proxy message names a gateway tool: %q", message)
+		}
+		if !strings.Contains(message, "instructions under Connected Apps") {
+			t.Errorf("proxy message does not point at the brief: %q", message)
+		}
+	}
+}

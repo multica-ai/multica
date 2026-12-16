@@ -545,7 +545,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `member list/add/remove` | 비공개 프로젝트의 멤버 조회, 추가, 제거. 추가와 제거는 목록에 있는 `owner`/`admin`과 프로젝트의 접근 관리자만 가능하며, 에이전트는 접근 권한을 바꿀 수 없음 | `add <project-id> <member>...`, `remove <project-id> <member>`; 멤버는 이름, 이메일 또는 사용자 ID |
 | | `workflow get/set <project-id>` | 프로젝트에 적용된 워크플로 확인 또는 전환 | `set <project-id> <workflow\|default>`: `--map old=new`(반복 가능), `--dry-run`으로 상태 이전 계획 출력. 전환해도 태스크가 재할당되거나 실행이 시작되지 않음. 관리자와 프로젝트 리드만 가능 |
 | `workflow` | `list/get/create/update/delete` | 워크플로 관리. `get` 등은 ID, ID 접두사, 정확한 이름 또는 `default` 허용. 워크플로가 선언하는 상태는 워크스페이스 카탈로그 항목이며 `issue-status`로 편집 | `create` / `update`: `--name`, `--description`, `--steps-file`(단계 JSON 배열, 전체 교체). `update`: `--map old=new`(반복 가능), `--dry-run`. 편집·삭제는 워크플로 소유자와 워크스페이스 관리자만 가능하며, 프로젝트가 사용 중인 워크플로는 삭제 불가 |
-| | `handoff set <workflow> <status-key>` | 한 단계의 처리자, 지침, 다음/되돌리기 상태 설정(지정하지 않은 항목 유지) | `--handler`(`none`, `project_lead`, `creator`, 또는 멤버/에이전트/스쿼드 이름이나 UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions`(에이전트가 지침에 따라 다음 상태를 선택, next/back은 비움), `--copy-for-project` |
+| | `handoff set <workflow> <status-key>` | 단계의 담당자, 지침, 경로를 변경. `--route-by-instructions` 없이 `--next` 또는 `--back`을 지정하면 고정 경로로 복귀 | `--handler`(`none`, `project_lead`, `creator`, 또는 멤버/에이전트/스쿼드 이름이나 UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions`(에이전트와 스쿼드 전용. 두 고정 경로를 지우고 지침에 따라 다음 단계 선택), `--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | 모든 워크플로가 사용하는 워크스페이스 상태 카탈로그 관리. 태스크의 현재 상태 변경은 `issue status` 사용 | `create`: `--name`, `--category`, `--color`, `--key`, `--icon`. `update`: `--name`, `--description`, `--color`, `--icon`(빈 값이면 분류 기본값으로 재설정), `--position`. `list`: `--include-archived`. 변경은 워크스페이스 owner/admin 전용 |
 | `label` | `list/get/create/update/delete` | 워크스페이스 라벨 관리 | `list`: `--resource-type`(`issue` 또는 `skill`), `--full-id`; `create`: `--name`, `--color`, `--resource-type`(`issue` 또는 `skill`), `--description` |
 | `property` | `list/get/create/update/archive/unarchive` | 워크스페이스 사용자 지정 속성 관리 | `create`: `--name`, `--type`(`text`, `number`, `select`, `multi_select`, `date`, `checkbox`, `url`, `actor`, `multi_actor`, `multi_text`, `multi_url`), `--option`(반복 가능, select 유형만). `list`: `--include-archived`. 유형은 생성 후 변경 불가 |
@@ -606,7 +606,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `profile list/create/update/delete` | 사용자 지정 런타임 profile 관리 | `create`: `--display-name`, `--command-name`(모두 필수), `--runtime-type`(또는 예전 `--protocol-family`), `--description`, `--fixed-args`(JSON 배열). `update`: `--enabled`, `--fixed-args`(`'[]'`로 지움) |
 | | `profile set-path/unset-path <profile-id>` | 로컬 실행 파일 경로 고정(로컬에만 적용되고 서버에 업로드되지 않음) | |
 | `env` | `start <name>` / `stop <name>` / `list` | 이 태스크의 선언된 환경을 시작, 중지, 나열. 에이전트의 실행 안에서만 사용할 수 있습니다. [환경](/environments) 참고 | `start`: `--wait`(기본값 `true`). 모두: `--output`(`table` 또는 `json`) |
-| `mcp` | — | JSON-RPC 2.0 메시지를 Multica의 `/mcp` 또는 `/w/<slug>/mcp` 엔드포인트로 전달하는 로컬 stdio MCP 브리지를 실행. [Multica MCP](/multica-mcp) 참고 | `--workspace`(워크스페이스 slug 또는 UUID), `--token`(`mul_...`; 기본값은 `MULTICA_TOKEN` 또는 로그인된 profile) |
+| `mcp` | — | JSON-RPC 2.0 메시지를 Multica의 `/mcp` 또는 `/w/<slug>/mcp` 엔드포인트로 전달하는 로컬 stdio MCP 브리지를 실행. [Multica MCP](/multica-mcp) 참고 | `--workspace`(slug는 워크스페이스를 고정하고 UUID는 기본값만 설정), `--token`(`mul_...`; 기본값은 `MULTICA_TOKEN` 또는 로그인된 profile) |
 
 ### Additional
 

@@ -1896,7 +1896,7 @@
   },
   "channels": {
     "breadcrumb": "路径",
-    "add": "添加消息渠道",
+    "empty": "尚未连接消息渠道",
     "connect": "连接",
     "disconnect": "断开连接",
     "open": "打开",

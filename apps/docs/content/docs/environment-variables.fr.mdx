@@ -182,6 +182,7 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 | `REDIS_URL` | vide | L'unique URL de connexion utilisée par toutes les fonctionnalités reposant sur Redis, notamment la limitation de débit partagée, les événements en temps réel, les baux WebSocket des canaux et les caches de jetons |
 | `REDIS_CLUSTER_MODE` | `false` | Force le client Redis Cluster, y compris pour un point de terminaison de configuration unique ; le mode cluster exige la base de données 0 et `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Définissez `true` lorsqu'un Redis managé bloque `CLIENT SETNAME` |
+| `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | Intervalle auquel les daemons envoient le transcript en direct d'une exécution que personne n'a ouverte ; les exécutions ouvertes et les réponses de chat restent à `150ms`. Nécessite `REDIS_URL` ; `150ms` garde toutes les exécutions en direct |
 | `RATE_LIMIT_AUTH` | `5` | Requêtes par minute et par IP pour envoyer un code de vérification ou lancer la connexion avec Google |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Vérifications de code par minute et par IP |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Invitations à l'espace de travail que chaque personne qui invite peut créer par fenêtre glissante de 10 minutes ; `0` désactive cette limite |
@@ -259,6 +260,8 @@ Ce groupe configure la génération d'assistance côté serveur, comme les titre
 | `MULTICA_LLM_MAX_RETRIES` | `2` | Plafond de nouvelles tentatives par appel ; `0` désactive les nouvelles tentatives, `1`–`5` les plafonnent à N |
 
 `MULTICA_LLM_MAX_RETRIES` est la seule source de la politique de nouvelles tentatives. Laissez-la non définie pour la valeur par défaut de 2, définissez `0` pour envoyer exactement une requête par appel, ou une valeur de 1 à 5 pour plafonner les nouvelles tentatives à ce nombre. C'est un plafond, pas un quota : seuls les échecs réessayables le consomment, et un succès ou l'échéance propre de l'appelant peut mettre fin à l'appel plus tôt. Toute autre valeur — négative, non numérique ou supérieure à 5 — fait échouer le démarrage au lieu d'être corrigée silencieusement. Ce plafond est un budget de latence : le délai entre deux tentatives commence à 0,5 s et double jusqu'à un maximum de 8 s, si bien qu'un budget plus élevé dépasserait les échéances des appelants et transformerait un échec réessayable en expiration de délai. Les nouvelles tentatives couvrent les échecs de connexion et les codes HTTP 408, 409, 429 et 5xx ; toutes les autres réponses 4xx sont renvoyées telles quelles. Au démarrage, le serveur journalise la politique effective sous la forme `llm retry policy`, sans aucun identifiant dans la ligne.
+
+L'API officielle de DeepSeek ne demande aucun réglage supplémentaire. Les modèles DeepSeek activent le mode de raisonnement (« thinking ») par défaut ; lorsque `MULTICA_LLM_BASE_URL` pointe vers `api.deepseek.com` (par exemple `https://api.deepseek.com`), le serveur ajoute donc de lui-même `thinking: {"type": "disabled"}` à chaque requête. Aucun autre amont — OpenAI compris — ne reçoit ce champ. Une passerelle ou un relais placé devant DeepSeek n'est pas détecté et conserve la forme actuelle de ses requêtes.
 
 Deux fonctionnalités utilisent cette couche, et chacune envoie du contenu de discussion au point de terminaison que vous configurez :
 

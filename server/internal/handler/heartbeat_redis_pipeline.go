@@ -99,22 +99,68 @@ func (h *Handler) runHeartbeatRedisRound(ctx context.Context, livenessID, pendin
 		return nil
 	}
 	pipe := rdb.Pipeline()
-	touch := h.LivenessStore.(heartbeatPipelinedTouch).queueTouch(ctx, pipe, livenessID, runtimeLivenessTTL)
-	update := h.UpdateStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID)
-	modelList := h.ModelListStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID)
-	localSkillList := h.LocalSkillListStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID)
-	localSkillImport := h.LocalSkillImportStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID)
+	queued := h.queueHeartbeatRedisRound(ctx, pipe, livenessID, pendingID)
 	// Exec reports only the first failure; every command carries its own
 	// error, which is what each consumer acts on below.
 	_, _ = pipe.Exec(ctx)
+	return queued.result()
+}
 
-	round := &heartbeatRedisRound{
-		Update:           pendingProbeResult(update),
-		ModelList:        pendingProbeResult(modelList),
-		LocalSkillList:   pendingProbeResult(localSkillList),
-		LocalSkillImport: pendingProbeResult(localSkillImport),
+// runHeartbeatRedisRounds is runHeartbeatRedisRound for an HTTP heartbeat
+// batch (MUL-11328): every runtime's liveness write and probes go out on one
+// pipeline, so a batch of N runtimes still costs a single Redis round trip.
+// The result is aligned with runtimeIDs, which are canonical, so each serves
+// as both the liveness and the pending ID. It returns nil when the stores
+// cannot share a pipeline.
+func (h *Handler) runHeartbeatRedisRounds(ctx context.Context, runtimeIDs []string) []*heartbeatRedisRound {
+	rdb := h.heartbeatRedisPipeline()
+	if rdb == nil || len(runtimeIDs) == 0 {
+		return nil
 	}
-	if err := touch.Err(); err != nil {
+	pipe := rdb.Pipeline()
+	queued := make([]queuedHeartbeatRedisRound, len(runtimeIDs))
+	for i, runtimeID := range runtimeIDs {
+		queued[i] = h.queueHeartbeatRedisRound(ctx, pipe, runtimeID, runtimeID)
+	}
+	_, _ = pipe.Exec(ctx)
+	rounds := make([]*heartbeatRedisRound, len(queued))
+	for i := range queued {
+		rounds[i] = queued[i].result()
+	}
+	return rounds
+}
+
+// queuedHeartbeatRedisRound holds one runtime's commands on a shared pipeline
+// until it has been executed.
+type queuedHeartbeatRedisRound struct {
+	touch            *redis.StatusCmd
+	update           *redis.IntCmd
+	modelList        *redis.IntCmd
+	localSkillList   *redis.IntCmd
+	localSkillImport *redis.IntCmd
+}
+
+// queueHeartbeatRedisRound queues one runtime's liveness write and four
+// probes. The caller must have checked heartbeatRedisPipeline.
+func (h *Handler) queueHeartbeatRedisRound(ctx context.Context, pipe redis.Pipeliner, livenessID, pendingID string) queuedHeartbeatRedisRound {
+	return queuedHeartbeatRedisRound{
+		touch:            h.LivenessStore.(heartbeatPipelinedTouch).queueTouch(ctx, pipe, livenessID, runtimeLivenessTTL),
+		update:           h.UpdateStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID),
+		modelList:        h.ModelListStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID),
+		localSkillList:   h.LocalSkillListStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID),
+		localSkillImport: h.LocalSkillImportStore.(heartbeatPipelinedProbe).queueHasPending(ctx, pipe, pendingID),
+	}
+}
+
+// result reads the executed commands.
+func (q queuedHeartbeatRedisRound) result() *heartbeatRedisRound {
+	round := &heartbeatRedisRound{
+		Update:           pendingProbeResult(q.update),
+		ModelList:        pendingProbeResult(q.modelList),
+		LocalSkillList:   pendingProbeResult(q.localSkillList),
+		LocalSkillImport: pendingProbeResult(q.localSkillImport),
+	}
+	if err := q.touch.Err(); err != nil {
 		round.TouchErr = fmt.Errorf("liveness touch: %w", err)
 	}
 	return round

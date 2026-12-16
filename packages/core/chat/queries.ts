@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { api } from "../api";
+import { useTaskMessageSubscription } from "../realtime/task-message-subscription";
 import type { TaskMessagePayload } from "../types/events";
 import type {
   ChatMessagesPage,
@@ -281,7 +282,12 @@ export function taskMessagesOptions(taskId: string) {
   });
 }
 
-/** A visible run follows WS updates and backfills on mount and completion. */
+/**
+ * A visible run follows WS updates and backfills on mount and completion. A
+ * live run is subscribed to, since the server sends its frames only to the
+ * clients that subscribed; each confirmed subscription refetches, which covers
+ * frames written between the first fetch and the subscription.
+ */
 export function useTaskMessages(taskId: string, isLive: boolean, enabled = true) {
   const query = useQuery({
     ...taskMessagesOptions(taskId),
@@ -291,6 +297,10 @@ export function useTaskMessages(taskId: string, isLive: boolean, enabled = true)
   });
   const previous = useRef({ isLive, enabled });
   const { refetch } = query;
+  useTaskMessageSubscription(
+    enabled && isLive && isTaskMessageTaskId(taskId) ? taskId : null,
+    () => void refetch(),
+  );
   useEffect(() => {
     if (enabled && isTaskMessageTaskId(taskId)
       && (!previous.current.enabled || (previous.current.isLive && !isLive))) {

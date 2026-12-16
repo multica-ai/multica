@@ -1896,7 +1896,7 @@
   },
   "channels": {
     "breadcrumb": "路徑",
-    "add": "新增訊息管道",
+    "empty": "尚未連接訊息渠道",
     "connect": "連接",
     "disconnect": "中斷連接",
     "open": "開啟",

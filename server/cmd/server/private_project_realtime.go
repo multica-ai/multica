@@ -60,12 +60,19 @@ type dbPrivateProjectAudience struct {
 
 	mu         sync.Mutex
 	workspaces map[string]workspaceAudience
-	tasks      map[taskAudienceKey]taskProjects
+	// tasks maps a run (id: task id) to its projects.
+	tasks map[projectCacheKey]taskProjects
+	// runIssues maps an issue (id: issue id) named by a run's events to its
+	// project. Every transcript message of an issue run names its issue, so
+	// without this a run in a workspace with a private project read the issue
+	// once per message (MUL-11279). Only run events read it; other issue and
+	// comment events still read the issue fresh.
+	runIssues map[projectCacheKey]taskProjects
 }
 
-type taskAudienceKey struct {
+type projectCacheKey struct {
 	workspaceID string
-	taskID      string
+	id          string
 }
 
 type taskProjects struct {
@@ -87,7 +94,8 @@ const (
 
 func newPrivateProjectAudience(q audienceQuerier) *dbPrivateProjectAudience {
 	return &dbPrivateProjectAudience{q: q, ttl: audienceTTL, now: time.Now,
-		workspaces: map[string]workspaceAudience{}, tasks: map[taskAudienceKey]taskProjects{}}
+		workspaces: map[string]workspaceAudience{}, tasks: map[projectCacheKey]taskProjects{},
+		runIssues: map[projectCacheKey]taskProjects{}}
 }
 
 // audienceInvalidatingEvents change who may see a private project.
@@ -226,7 +234,11 @@ func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events
 		return []string{util.UUIDToString(projectID)}, nil
 	}
 	if refs.issueID != "" {
-		return lookup(refs.issueID, a.q.GetIssueProjectID)
+		load := func(ctx context.Context) ([]string, error) { return lookup(refs.issueID, a.q.GetIssueProjectID) }
+		if e.TaskID != "" {
+			return a.cachedProjects(ctx, a.runIssues, projectCacheKey{workspaceID: e.WorkspaceID, id: refs.issueID}, load)
+		}
+		return load(ctx)
 	}
 	if refs.commentID != "" {
 		return lookup(refs.commentID, a.q.GetCommentIssueProjectID)
@@ -254,41 +266,52 @@ func (a *dbPrivateProjectAudience) eventProjectIDs(ctx context.Context, e events
 	return nil, nil
 }
 
-// Cache only project references; membership is always taken from workspace().
-// The short TTL also bounds staleness on replicas that did not handle a move.
 func (a *dbPrivateProjectAudience) taskProjectIDs(ctx context.Context, e events.Event) ([]string, error) {
-	key := taskAudienceKey{workspaceID: e.WorkspaceID, taskID: e.TaskID}
+	return a.cachedProjects(ctx, a.tasks, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID}, func(ctx context.Context) ([]string, error) {
+		taskUUID, err := util.ParseUUID(e.TaskID)
+		if err != nil {
+			return nil, nil
+		}
+		task, err := a.q.GetAgentTask(ctx, taskUUID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		projects, err := projectaccess.TaskProjects(ctx, a.q, task)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(projects))
+		for _, id := range projects {
+			ids = append(ids, util.UUIDToString(id))
+		}
+		return ids, nil
+	})
+}
+
+// cachedProjects answers key's projects from cache, loading and storing them
+// on a miss. Cache only project references; membership is always taken from
+// workspace(). The short TTL also bounds staleness on replicas that did not
+// handle a move. A failed load is not cached.
+func (a *dbPrivateProjectAudience) cachedProjects(ctx context.Context, cache map[projectCacheKey]taskProjects, key projectCacheKey, load func(context.Context) ([]string, error)) ([]string, error) {
 	a.mu.Lock()
-	cached, ok := a.tasks[key]
+	cached, ok := cache[key]
 	a.mu.Unlock()
 	if ok && a.now().Sub(cached.loadedAt) < a.ttl {
 		return cached.projectIDs, nil
 	}
-	taskUUID, err := util.ParseUUID(e.TaskID)
-	if err != nil {
-		return nil, nil
-	}
-	task, err := a.q.GetAgentTask(ctx, taskUUID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+	ids, err := load(ctx)
 	if err != nil {
 		return nil, err
-	}
-	projects, err := projectaccess.TaskProjects(ctx, a.q, task)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(projects))
-	for _, id := range projects {
-		ids = append(ids, util.UUIDToString(id))
 	}
 	a.mu.Lock()
 	// Bound memory even when completed runs never emit another event here.
-	if len(a.tasks) >= maxTaskProjectCache {
-		clear(a.tasks)
+	if len(cache) >= maxTaskProjectCache {
+		clear(cache)
 	}
-	a.tasks[key] = taskProjects{loadedAt: a.now(), projectIDs: ids}
+	cache[key] = taskProjects{loadedAt: a.now(), projectIDs: ids}
 	a.mu.Unlock()
 	return ids, nil
 }
@@ -296,9 +319,11 @@ func (a *dbPrivateProjectAudience) taskProjectIDs(ctx context.Context, e events.
 func (a *dbPrivateProjectAudience) invalidateTaskProjects(e events.Event) {
 	if strings.HasPrefix(e.Type, "issue:") || strings.HasPrefix(e.Type, "autopilot:") || audienceInvalidatingEvent(e.Type) {
 		a.mu.Lock()
-		for key := range a.tasks {
-			if key.workspaceID == e.WorkspaceID {
-				delete(a.tasks, key)
+		for _, cache := range []map[projectCacheKey]taskProjects{a.tasks, a.runIssues} {
+			for key := range cache {
+				if key.workspaceID == e.WorkspaceID {
+					delete(cache, key)
+				}
 			}
 		}
 		a.mu.Unlock()
@@ -307,7 +332,7 @@ func (a *dbPrivateProjectAudience) invalidateTaskProjects(e events.Event) {
 	switch e.Type {
 	case protocol.EventTaskQueued, protocol.EventTaskCompleted, protocol.EventTaskFailed, protocol.EventTaskCancelled:
 		a.mu.Lock()
-		delete(a.tasks, taskAudienceKey{workspaceID: e.WorkspaceID, taskID: e.TaskID})
+		delete(a.tasks, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID})
 		a.mu.Unlock()
 	}
 }

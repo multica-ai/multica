@@ -65,6 +65,8 @@ url = "https://api.multica.ai/w/<workspace-slug>/mcp"
 multica mcp --workspace <workspace-slug>
 ```
 
+傳入 slug 會將連線限定在一個工作區。UUID 只設定預設工作區。在金鑰授權範圍內，工具可用 `workspace` 參數選擇其他工作區。綁定工作區的金鑰仍只能存取該工作區。
+
 ## 靜態金鑰備援（無瀏覽器或腳本環境）
 
 在 CI、腳本或不支援瀏覽器 OAuth 的用戶端中，可在 **設定 → Multica MCP** 展開 **無瀏覽器環境？改用靜態金鑰**，建立綁定單一工作區的唯讀（`mcp:read`）或讀寫（`mcp:read` + `mcp:write`）`mul_` 金鑰。此金鑰無法存取一般 REST API 或其他工作區。
