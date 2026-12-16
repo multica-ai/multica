@@ -50,6 +50,7 @@ jobs:
         with:
           sparse-checkout: pnpm-lock.yaml
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - id: image
         run: |
@@ -76,6 +77,7 @@ jobs:
           # Both refs must be reachable: the script builds each one in its own
           # worktree, and a shallow clone cannot produce them.
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v4
 
