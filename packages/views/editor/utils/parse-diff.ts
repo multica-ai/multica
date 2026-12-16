@@ -80,11 +80,19 @@ function splitGitHeaderPaths(header: string): [string, string] | null {
   return renamed ? [renamed[1]!, renamed[2]!] : null;
 }
 
-function parseDiffPath(raw: string, prefix: RegExp | null): string {
-  const trimmed = raw.trim();
-  const path = trimmed.startsWith('"') ? unquoteGitPath(trimmed) : trimmed.split("\t", 1)[0]!;
+function stripPathPrefix(path: string, prefix: RegExp | null): string {
   if (path === "/dev/null" || !prefix) return path;
   return path.replace(prefix, "");
+}
+
+/**
+ * Reads the path of a `---` / `+++` line. A tab ends the path (a timestamp may
+ * follow); git writes a tab inside a path as `\t` in a quoted path, so the
+ * split happens before decoding.
+ */
+function parseFileLinePath(raw: string, prefix: RegExp | null): string {
+  const field = raw.split("\t", 1)[0]!.trim();
+  return stripPathPrefix(unquoteGitPath(field), prefix);
 }
 
 function createEmptyFile(oldPath = "", newPath = ""): DiffFile {
@@ -111,6 +119,9 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
   let current: DiffFile | null = null;
   // Leading path segment to drop for the current file; null when it has none.
   let pathPrefix: RegExp | null = DEFAULT_PATH_PREFIX_RE;
+  // Set once `rename from` / `rename to` name the current file. Those lines
+  // carry no prefix, so the `---` / `+++` lines must not overwrite them.
+  let hasRenamePaths = false;
   let oldLine = 0;
   let newLine = 0;
   let oldRemaining = 0;
@@ -174,9 +185,10 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
       }
       const [oldPath, newPath] = paths ?? ["", ""];
       current = createEmptyFile(
-        parseDiffPath(oldPath, pathPrefix),
-        parseDiffPath(newPath, pathPrefix),
+        stripPathPrefix(oldPath, pathPrefix),
+        stripPathPrefix(newPath, pathPrefix),
       );
+      hasRenamePaths = false;
       inHunk = false;
       oldRemaining = 0;
       newRemaining = 0;
@@ -187,27 +199,28 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
     // inside a hunk, removing `-- removed` followed by adding `++ added`
     // renders literally as `--- removed` and `+++ added`.
     if (!inHunk && line.startsWith("--- ")) {
-      const oldPath = parseDiffPath(line.slice(4), pathPrefix);
+      const oldPath = parseFileLinePath(line.slice(4), pathPrefix);
       if (!current || current.lines.length > 0 || current.binary || current.newPath) {
         const currentIsFreshGitHeader =
           current !== null && current.lines.length === 0 && !current.binary && current.oldPath !== "";
         if (currentIsFreshGitHeader && current) {
-          current.oldPath = oldPath;
+          if (!hasRenamePaths) current.oldPath = oldPath;
         } else {
           finalizeFile(current);
           current = createEmptyFile(oldPath, "");
+          hasRenamePaths = false;
         }
-      } else {
+      } else if (!hasRenamePaths) {
         current.oldPath = oldPath;
       }
       continue;
     }
 
     if (!inHunk && line.startsWith("+++ ")) {
-      const newPath = parseDiffPath(line.slice(4), pathPrefix);
+      const newPath = parseFileLinePath(line.slice(4), pathPrefix);
       if (!current) {
         current = createEmptyFile("", newPath);
-      } else {
+      } else if (!hasRenamePaths) {
         current.newPath = newPath;
       }
       continue;
@@ -221,6 +234,7 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
         finalizeFile(current);
         current = null;
         pathPrefix = DEFAULT_PATH_PREFIX_RE;
+        hasRenamePaths = false;
         oldRemaining = 0;
         newRemaining = 0;
         continue;
@@ -236,11 +250,13 @@ export function parseUnifiedDiff(text: string): ParsedDiff {
       if (line.startsWith("rename from ")) {
         current.oldPath = unquoteGitPath(line.slice("rename from ".length).trim());
         current.status = "renamed";
+        hasRenamePaths = true;
         continue;
       }
       if (line.startsWith("rename to ")) {
         current.newPath = unquoteGitPath(line.slice("rename to ".length).trim());
         current.status = "renamed";
+        hasRenamePaths = true;
         continue;
       }
       if (line.startsWith("Binary files ") || line === "GIT binary patch") {

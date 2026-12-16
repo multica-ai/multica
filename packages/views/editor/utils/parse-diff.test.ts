@@ -316,4 +316,74 @@ describe("parseUnifiedDiff", () => {
     );
     expect(parsed.files.map((f) => f.displayPath)).toEqual(['say "hi"\tnow.txt']);
   });
+
+  it("keeps the rename paths when a rename without prefixes also changes the file", () => {
+    // `git diff -M --no-prefix`: real folders named a/, c/ and w/, and a path
+    // with spaces, which git ends with a tab on the `---` / `+++` lines.
+    const parsed = parseUnifiedDiff(
+      [
+        "diff --git a/x.txt c/y.txt",
+        "similarity index 85%",
+        "rename from a/x.txt",
+        "rename to c/y.txt",
+        "index b414108..6ea1bb0 100644",
+        "--- a/x.txt",
+        "+++ c/y.txt",
+        "@@ -4,3 +4,4 @@",
+        " 4",
+        " 5",
+        " 6",
+        "+0",
+        "diff --git c/old name.txt w/new name.txt",
+        "similarity index 85%",
+        "rename from c/old name.txt",
+        "rename to w/new name.txt",
+        "index b414108..06e567b 100644",
+        "--- c/old name.txt\t",
+        "+++ w/new name.txt\t",
+        "@@ -4,3 +4,4 @@",
+        " 4",
+        " 5",
+        " 6",
+        "+7",
+      ].join("\n"),
+    );
+    expect(parsed.files.map((f) => [f.displayPath, f.status, f.additions])).toEqual([
+      ["a/x.txt → c/y.txt", "renamed", 1],
+      ["c/old name.txt → w/new name.txt", "renamed", 1],
+    ]);
+  });
+
+  it("keeps an escaped tab in a quoted path that only the git header names", () => {
+    const parsed = parseUnifiedDiff(
+      [
+        String.raw`diff --git "a/one\ttwo.bin" "b/one\ttwo.bin"`,
+        "new file mode 100644",
+        "index 0000000..bdc955b",
+        String.raw`Binary files /dev/null and "b/one\ttwo.bin" differ`,
+        String.raw`diff --git "a/empty\tfile" "b/empty\tfile"`,
+        "new file mode 100644",
+        "index 0000000..e69de29",
+      ].join("\n"),
+    );
+    expect(parsed.files.map((f) => [f.displayPath, f.status])).toEqual([
+      ["one\ttwo.bin", "added"],
+      ["empty\tfile", "added"],
+    ]);
+  });
+
+  it("drops the timestamp after a quoted path in a plain unified diff", () => {
+    const parsed = parseUnifiedDiff(
+      [
+        '--- "a/notes.txt"\t2024-01-01 00:00:00.000000000 +0000',
+        '+++ "b/notes.txt"\t2024-01-02 00:00:00.000000000 +0000',
+        "@@ -1 +1 @@",
+        "-1",
+        "+2",
+      ].join("\n"),
+    );
+    expect(parsed.files.map((f) => [f.displayPath, f.status])).toEqual([
+      ["notes.txt", "modified"],
+    ]);
+  });
 });
