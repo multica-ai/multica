@@ -60,13 +60,20 @@ func parseFlexDuration(value string) (time.Duration, error) {
 // variable is unset or carries an unrecognized token. Accepted (case
 // insensitive): true/1/yes/on and false/0/no/off.
 func boolFromEnv(key string, fallback bool) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
-	case "false", "0", "no", "off":
-		return false
-	case "true", "1", "yes", "on":
-		return true
+	if value, ok := lookupBoolEnv(key); ok {
+		return value
 	}
 	return fallback
+}
+
+func lookupBoolEnv(key string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "false", "0", "no", "off":
+		return false, true
+	case "true", "1", "yes", "on":
+		return true, true
+	}
+	return false, false
 }
 
 func intFromEnv(key string, fallback int) (int, error) {

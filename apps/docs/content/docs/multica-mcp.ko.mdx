@@ -90,9 +90,11 @@ CI, 스크립트 또는 브라우저 OAuth를 지원하지 않는 클라이언�
 
 ## 도구 및 읽기 전용 MCP Resources
 
-### 13개의 선별된 도구
+### 14개의 선별된 도구
 
-읽기 도구(`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+읽기 도구(`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
+
+`list_members`는 이름이나 이메일(`query`)로 조회 가능한 멤버를 찾고 `current_user_id`를 함께 반환합니다. 이슈를 생성하거나 수정할 때 멤버의 `user_id`를 `assignee_id`로 사용하고 `assignee_type: member`를 지정하세요. 이슈 필터에도 같은 `user_id`를 사용합니다. 멤버십 행 ID는 담당자 ID가 아닙니다.
 
 쓰기 도구(`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
 

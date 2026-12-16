@@ -1060,6 +1060,54 @@ func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 	}
 }
 
+// A runtime that cannot load Multica's MCP servers gets neither the gateway nor
+// any app server, so the block names the MCP apps as unavailable and never
+// points the agent at `multica_apps`, while a CLI app stays usable (MUL-11297).
+func TestConnectedAppsBlockWithoutManagedMCP(t *testing.T) {
+	t.Parallel()
+	gmail := runtimeapps.ConnectedApp{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "gmail", ToolkitName: "Gmail", MCPUnavailable: true}
+	linear := runtimeapps.ConnectedApp{Provider: "multica_remote", ServerName: "linear", ToolkitSlug: "linear", ToolkitName: "Linear", MCPUnavailable: true}
+	feishu := runtimeapps.ConnectedApp{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountStatus: "connected", MCPUnavailable: true,
+	}
+	notConnected := feishu
+	notConnected.AccountStatus = "not_connected"
+	cases := []struct {
+		name string
+		apps []runtimeapps.ConnectedApp
+		want []string
+	}{
+		{"mcp apps only", []runtimeapps.ConnectedApp{gmail, linear}, []string{
+			"- Gmail (`gmail`): not available in this run\n",
+			"- Linear (`linear`): not available in this run\n",
+			"say so in your reply instead of trying to reach it",
+		}},
+		{"mcp and ready cli", []runtimeapps.ConnectedApp{gmail, feishu}, []string{
+			"- Gmail (`gmail`): not available in this run\n",
+			"via CLI `lark-cli`",
+			larkCLICommand() + " skills list",
+			"needs to be reconnected in Multica",
+		}},
+		{"cli not connected", []runtimeapps.ConnectedApp{notConnected}, []string{
+			"needs to be connected in Multica, and end your turn",
+		}},
+	}
+	for _, tc := range cases {
+		block := BuildConnectedAppsBlock(tc.apps)
+		for _, want := range tc.want {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s: missing %q in\n%s", tc.name, want, block)
+			}
+		}
+		for _, skip := range []string{"multica_apps", "apps_request_connection", "apps_run_tool", "via MCP server"} {
+			if strings.Contains(block, skip) {
+				t.Errorf("%s: unexpected %q in\n%s", tc.name, skip, block)
+			}
+		}
+	}
+}
+
 // Not parallel: mutates the package-level runtimeGOOS. Pins each host's full
 // invocation so a POSIX-only command cannot pass on Windows or vice versa.
 func TestConnectedAppsBlockCLIAppInvocationPerShell(t *testing.T) {

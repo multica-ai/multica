@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import type { IssueProperty } from "@multica/core/types";
 import { isCustomPropertyReadOnly } from "./custom-property-picker";

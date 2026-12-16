@@ -566,6 +566,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		var streamResultError string
 		var streamResponse string
 		var streamResultUsage *antigravityStreamUsage
+		var mayHaveModelWork bool
 		streamStepUsage := make(map[int]TokenUsage)
 		streamTools := make(map[int]antigravityToolState)
 		turn := antigravityTurn{steps: make(map[int]antigravityStepSummary)}
@@ -606,6 +607,13 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 						continue
 					}
 					step := event.StepUpdate
+					// The prompt and the provider's error can both be steps.
+					// Keep evidence across snapshots, even if an index is reused.
+					if (step.StepType != "user_input" && step.StepType != "error_message") ||
+						step.ToolInfo != nil || step.ToolName != "" ||
+						(step.Usage != nil && *step.Usage != (antigravityStreamUsage{})) {
+						mayHaveModelWork = true
+					}
 					if idx := step.StepIndex; idx == nil || *idx < 0 {
 						turn.invalid = true
 					} else {
@@ -645,7 +653,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					}
 				case "result":
 					if event.Result == nil {
+						mayHaveModelWork = true
 						continue
+					}
+					if streamResultStatus != "" || (event.Result.Usage != nil && *event.Result.Usage != (antigravityStreamUsage{})) {
+						mayHaveModelWork = true
 					}
 					turn.confirmInjected(supplements, transcript, streamSessionID)
 					supplements.end()
@@ -658,6 +670,8 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					if event.Result.Usage != nil && event.Result.Usage.hasTokens() {
 						streamResultUsage = event.Result.Usage
 					}
+				default:
+					mayHaveModelWork = true
 				}
 				continue
 			}
@@ -795,6 +809,13 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			model := readAntigravitySelectedModel(logPath, streamModel, opts.Model)
 			usageByModel[model] = usage
 		}
+		var quotaRefusedModel string
+		if finalStatus == "failed" && antigravityResultStatus(streamResultStatus) == "failed" &&
+			!turn.invalid && !mayHaveModelWork && scanner.Err() == nil && finalOutput == "" && len(usageByModel) == 0 &&
+			strings.Contains(streamResultError, "RESOURCE_EXHAUSTED") &&
+			taskfailure.Classify(streamResultError) == taskfailure.ReasonAgentProviderQuotaLimit {
+			quotaRefusedModel = readAntigravitySelectedModel(logPath, streamModel, opts.Model)
+		}
 
 		// agy names the conversation it was asked to resume even when that
 		// conversation is already gone (`conversation "<id>" not found`).
@@ -813,13 +834,14 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 
 		resCh <- Result{
-			Status:         finalStatus,
-			Output:         finalOutput,
-			Error:          finalError,
-			DurationMs:     duration.Milliseconds(),
-			SessionID:      sessionID,
-			Usage:          usageByModel,
-			ResumeRejected: resumeRejected,
+			Status:            finalStatus,
+			Output:            finalOutput,
+			Error:             finalError,
+			DurationMs:        duration.Milliseconds(),
+			SessionID:         sessionID,
+			Usage:             usageByModel,
+			QuotaRefusedModel: quotaRefusedModel,
+			ResumeRejected:    resumeRejected,
 		}
 	}()
 

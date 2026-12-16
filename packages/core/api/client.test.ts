@@ -2438,6 +2438,53 @@ describe("ApiClient explicit workspace targeting", () => {
     expect(slugHeaderOf(fetchMock)).toBe("proxima-centauri");
   });
 
+  // A chat send that started in one workspace must land there even if the
+  // user switches workspaces while the request is in flight.
+  it("binds chat session creation and sends to the given workspace id", async () => {
+    const createMock = stubOk({ id: "session-1" });
+    await new ApiClient("https://api.example.test").createChatSession(
+      { agent_id: "agent-1" },
+      { workspaceId: "ws-source" },
+    );
+    const createHeaders = createMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(createHeaders["X-Workspace-ID"]).toBe("ws-source");
+    expect(createHeaders["X-Workspace-Slug"]).toBe("");
+
+    const sendMock = stubOk({ message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z" });
+    await new ApiClient("https://api.example.test").sendChatMessage("session-1", "hello", undefined, {
+      queue: true,
+      workspace: { workspaceId: "ws-source" },
+    });
+    const [, sendInit] = sendMock.mock.calls[0]!;
+    const sendHeaders = sendInit?.headers as Record<string, string>;
+    expect(sendHeaders["X-Workspace-ID"]).toBe("ws-source");
+    expect(sendHeaders["X-Workspace-Slug"]).toBe("");
+    expect(JSON.parse(sendInit?.body as string)).toEqual({ content: "hello", steer: false });
+  });
+
+  // The server counts a request against the workspace's rate limit by its id
+  // (MUL-11336), so the ambient workspace sends both, and a per-call slug that
+  // names another workspace does not carry the ambient id along.
+  it("sends the ambient workspace id with its slug, and drops it for another slug", async () => {
+    setCurrentWorkspace("workspace-a", "ws-a");
+    try {
+      const fetchMock = vi.fn().mockImplementation(
+        async () => new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new ApiClient("https://api.example.test");
+      await client.listRuntimes({ workspace_id: "ws-a" });
+      await client.listRuntimes({ workspace_id: "ws-b" }, "workspace-b");
+      const [ambient, other] = fetchMock.mock.calls.map((call) => call[1]?.headers as Record<string, string>);
+      expect(ambient?.["X-Workspace-Slug"]).toBe("workspace-a");
+      expect(ambient?.["X-Workspace-ID"]).toBe("ws-a");
+      expect(other?.["X-Workspace-Slug"]).toBe("workspace-b");
+      expect(other).not.toHaveProperty("X-Workspace-ID");
+    } finally {
+      setCurrentWorkspace(null, null);
+    }
+  });
+
   it("omits the header when no slug is given, leaving the ambient one", async () => {
     const fetchMock = stubOk([]);
     await new ApiClient("https://api.example.test").listRuntimes({

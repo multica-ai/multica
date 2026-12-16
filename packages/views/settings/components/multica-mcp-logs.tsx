@@ -46,6 +46,7 @@ const KNOWN_TOOLS = new Set([
   "list_docs",
   "get_doc",
   "list_agents_and_squads",
+  "list_members",
   "create_issue",
   "update_issue",
   "add_comment",

@@ -186,7 +186,8 @@
     "filters_load_failed": "Não foi possível carregar os filtros",
     "delete_failed": "Falha ao excluir a notificação. Tente novamente.",
     "unsubscribe_archive_failed": "Falha ao cancelar inscrição",
-    "undo_unsubscribe_failed": "Falha ao desfazer"
+    "undo_unsubscribe_failed": "Falha ao desfazer",
+    "quick_create_recovery_failed": "Não foi possível recuperar os anexos originais. Tente novamente."
   },
   "delete_dialog": {
     "title": "Excluir notificação?",

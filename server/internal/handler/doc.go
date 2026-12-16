@@ -364,7 +364,7 @@ func (h *Handler) GetDoc(w http.ResponseWriter, r *http.Request) {
 	// Agents and the CLI read what people have typed so far. Editors in the
 	// app already see it live, and refetch on every save. A doc over the
 	// limit is never open for live editing.
-	if h.Collab != nil && !fieldlimit.DocContentOverLimit(doc.Content) {
+	if h.Collab != nil && !fieldlimit.DocOverLiveLimit(doc.Content) {
 		actorType, _ := h.resolveActor(r, userID, workspaceID)
 		if actorType == "agent" || r.URL.Query().Get("flush") == "true" {
 			h.flushDocCollab(r.Context(), doc.ID)
@@ -561,6 +561,10 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 		if h.updateDocViaCollab(w, r, wsUUID, docUUID, req, actor, taskID) {
 			return
 		}
+		// A transition to solo editing must finish before live joins resume.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, docDirectWriteTimeout)
+		defer cancel()
 	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {

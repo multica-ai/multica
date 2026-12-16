@@ -108,7 +108,7 @@ O SMTP tem prioridade sobre o Resend sempre que `SMTP_HOST` não estiver vazio.
 | `SMTP_USERNAME` | vazio | Usuário; deixe vazio para relays anônimos |
 | `SMTP_PASSWORD` | vazio | Senha |
 | `SMTP_FROM_EMAIL` | recai em `RESEND_FROM_EMAIL` | Envelope From e cabeçalho From da mensagem |
-| `SMTP_TLS` | `starttls` | `implicit`, `smtps` ou `ssl` significa TLS implícito; a porta 465 ativa isso automaticamente |
+| `SMTP_TLS` | `implicit` na porta `465`, `starttls` nas demais | `implicit`, `smtps` ou `ssl` inicia TLS na conexão. Definir `starttls` substitui o padrão da porta e ativa TLS somente se o relay oferecer STARTTLS |
 | `SMTP_TLS_INSECURE` | `false` | Pula a verificação de certificado; apenas redes internas confiáveis |
 | `SMTP_EHLO_NAME` | hostname | EHLO/FQDN exigido por relays restritivos |
 
@@ -182,11 +182,17 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `REDIS_URL` | vazio | A única URL de conexão usada por todos os recursos apoiados em Redis, incluindo limitação de taxa compartilhada, eventos em tempo real, leases WebSocket de canais e caches de token |
 | `REDIS_CLUSTER_MODE` | `false` | Força o cliente Redis Cluster, inclusive para um único endpoint de configuração; o modo cluster exige banco 0 e `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Defina `true` quando um Redis gerenciado bloquear `CLIENT SETNAME` |
+| `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | Intervalo entre envios da transcrição de uma execução que ninguém está acompanhando. Para execuções abertas e respostas de chat, o intervalo continua sendo de `150ms`. Requer `REDIS_URL`. Defina `150ms` para atualizar todas as transcrições em tempo real |
 | `RATE_LIMIT_AUTH` | `5` | Requisições por minuto por IP para enviar código de verificação ou iniciar login com Google |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Verificações de código por minuto por IP |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Convites de espaço de trabalho que cada remetente pode criar em uma janela deslizante de 10 minutos; `0` desativa esse limite |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Convites de espaço de trabalho que todos os administradores podem criar por espaço de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Convites que um único e-mail destinatário normalizado pode receber entre espaços de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requisições à API por hora que os tokens de acesso pessoal de uma pessoa podem fazer em cada espaço de trabalho, e de novo fora de qualquer espaço de trabalho; `0` é ilimitado. Requer `REDIS_URL`. Veja [Limites de taxa](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | O mesmo para sessões de login na web, no Desktop e no celular, contadas à parte dos tokens; `0` é ilimitado |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | Requisições à API por hora para o token temporário de cada execução de agente; `0` é ilimitado |
+| `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Falhas de autenticação por hora de um mesmo IP de cliente antes de a API responder `429` em vez de `401`; `0` é ilimitado |
+| `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` recusa com `429` as requisições além dos limites `RATE_LIMIT_API_*`; `observe` apenas as reporta nas métricas e nos headers `X-RateLimit-*`; `off` os desliga |
 | `RATE_LIMIT_TRUSTED_PROXIES` | vazio | CIDRs de proxies confiáveis, separados por vírgula, autorizados a fornecer `X-Forwarded-For` |
 | `MULTICA_TRUSTED_PROXIES` | vazio | CIDRs de proxies confiáveis para webhooks de automação e conexões em tempo real |
 
@@ -265,6 +271,8 @@ Este grupo configura geração assistiva no servidor, como títulos de conversa;
 
 `MULTICA_LLM_DISABLE_THINKING` serve para gateways cujos modelos executam uma etapa de raciocínio ("thinking") que domina o orçamento de latência das chamadas assistivas. Quando definida como `true` (ou `1`), o servidor adiciona `chat_template_kwargs: {"enable_thinking": false}` ao corpo de cada requisição; gateways que encaminham o campo — implantações no estilo vLLM/sglang e algumas rotas LiteLLM no estilo GLM/Qwen — pulam então a etapa de raciocínio. Endpoints padrão da OpenAI rejeitam campos desconhecidos no corpo, portanto habilite isso apenas quando seu upstream aceitar o campo. Modelos da família GPT-5.6 e o GPT-6 Luna já recebem `reasoning_effort: none` na requisição de perguntas de acompanhamento. A titulação automática de chat não envia campo de raciocínio; esta chave só a afeta quando o upstream configurado aceita `chat_template_kwargs`. Os valores aceitos são `true`/`false` e `1`/`0` (sem distinção entre maiúsculas e minúsculas); qualquer outro valor falha na inicialização. O log de inicialização reporta o estado efetivo junto com a política de retentativas.
 
+A API oficial da DeepSeek não precisa de configuração extra. Os modelos da DeepSeek usam o modo de raciocínio por padrão, então, quando `MULTICA_LLM_BASE_URL` aponta para `api.deepseek.com` (por exemplo, `https://api.deepseek.com`), o servidor adiciona `thinking: {"type": "disabled"}` a cada requisição automaticamente. Nenhum outro upstream — incluindo a OpenAI — recebe esse campo. Um gateway ou intermediário na frente da DeepSeek não é detectado e mantém o formato atual da requisição.
+
 Dois recursos usam essa camada, e cada um envia conteúdo do chat para o endpoint configurado:
 
 - **Titulação automática de chat** — a primeira mensagem do usuário em uma nova sessão de chat, enviada literalmente. Anexos nunca são incluídos.
@@ -287,7 +295,7 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | Nome de exibição do runtime |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Intervalo de polling de execuções quando nenhum evento de despertar chega |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Limite superior para polls de segurança de claim em WebSocket saudável, configurado independentemente de `MULTICA_DAEMON_POLL_INTERVAL`; o jitter para baixo torna o padrão normal entre `2m30s` e `2m45s`, enquanto servidores antigos e claims incertos mantêm o intervalo comum de polling |
-| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo de heartbeat |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo básico de heartbeat. No envio em lote por HTTP como alternativa, o servidor pode aumentar esse intervalo, mas não reduzi-lo |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Limite de execuções simultâneas por daemon |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Limite absoluto de tempo por execução; `0` significa sem limite |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Limite de silêncio sem saída nem execução de ferramentas; `0` desativa completamente o watchdog; o silêncio durante um `clock.sleep` do Codex (no máximo `12h`) só conta depois que o sleep termina ou passa do fim anunciado |
@@ -297,6 +305,7 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Substituição explícita do limite de falta de progresso no primeiro turno do Codex; `0` mantém o padrão. A espera efetiva do primeiro turno continua limitada por `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` e pelo timeout geral da execução — defina `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` estritamente acima deste valor (com alguma margem), ou a espera será truncada a ele e a retentativa de inicialização do catálogo de modelos será pulada. Valores iguais não bastam: o temporizador semântico é armado primeiro, então com durações iguais a retentativa ainda pode ser perdida |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start`, `thread/resume`: `60s` | Limites de handshake de inicialização do app-server do Codex. Um valor explícito sobrescreve ambos os orçamentos globalmente |
 | `MULTICA_CODEX_MEMORY` | desligado | Defina como `1`, `true`, `yes` ou `on` para manter a memória nativa do Codex em execuções gerenciadas pelo daemon; ela vem desligada por execução por padrão. Veja [Memória nativa e subagentes do Codex](/daemon-runtimes#codex-memory) |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | desligado | Defina como `1` no ambiente do daemon para [herdar os hooks do usuário](/daemon-runtimes#codex-hooks). |
 | `MULTICA_CODEX_MULTI_AGENT` | desligado | Mesmos valores; mantém os subagentes nativos do Codex. A execução conta como concluída quando a thread pai termina, portanto resultados que os subagentes ainda não devolveram são perdidos |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Período de carência após o cancelamento para o app-server do Codex confirmar `turn/interrupt` e emitir `turn/completed`, preservando o uso final de tokens antes do encerramento forçado do processo. Em hosts excepcionalmente lentos, ajuste a partir da latência de interrupção registrada nos logs do daemon |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`; self-hosted `false` | Define se o daemon verifica e aplica atualizações da CLI automaticamente |
@@ -324,7 +333,7 @@ O daemon limpa periodicamente diretórios de execução, caches de repositórios
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | Defina como `false` ou `0` para desligar todo o ciclo de limpeza |
 | `MULTICA_GC_INTERVAL` | `2h` | Intervalo entre execuções de limpeza; a primeira ocorre cerca de 30 segundos após o daemon iniciar |
-| `MULTICA_GC_TTL` | `24h` | Quanto tempo após uma tarefa entrar na categoria `done` ou `closed`, uma sessão de chat ser arquivada ou a branch limpa de uma tarefa aberta ser mesclada na branch padrão remota, seus diretórios de execução são removidos |
+| `MULTICA_GC_TTL` | `24h` | Retenção desde a última atualização para tarefas nas categorias `done` ou `closed` e chats arquivados. Para discussões em documentos e branches de tarefas abertas já mescladas, conte a partir do fim da última execução |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | Quanto tempo após a conclusão os diretórios gerenciados de execução de tarefa — ou apenas `codex-home` em execuções de diretório local — são removidos. Execuções locais mantêm logs do daemon, saída e sessões armazenadas externamente; homes com histórico local de sessão permanecem. `0` desativa essa expiração |
 | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | Quanto tempo após a conclusão um checkout `workdir/<repo>` limpo e somente leitura de uma tarefa aberta permanece antes de apenas o checkout ser removido (mantendo `logs/` e `output/`); `0` desativa essa limpeza antecipada |
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | Por quanto tempo um checkout `workdir/<repo>` limpo e enviado (pushed) de uma sessão de chat ativa fica ocioso antes de apenas o checkout ser removido (mantendo metadados e histórico do chat); `0` o mantém |
@@ -454,6 +463,7 @@ Chaves suportadas:
 | `agent_tool_watchdog` | igual a `agent_idle_watchdog` | Limite de silêncio enquanto uma chamada de ferramenta está em andamento; `0s` significa que o watchdog do daemon nunca interrompe uma execução por uma chamada de ferramenta silenciosa, ficando a execução limitada apenas por `agent_timeout`, que é ilimitado por padrão |
 | `codex_semantic_inactivity_timeout` | derivado | Limite de silêncio semântico do Codex. Sem nada definido, usa o maior entre os orçamentos idle e tool; um orçamento tool igual a `0` recai no orçamento idle, e apenas quando todo o conjunto de watchdogs está desativado o Codex mantém seu próprio `10m`; durante um `clock.sleep` do Codex (no máximo `12h`), espera até o fim anunciado mais no máximo `1m`, e pelo menos este limite desde o início do sleep |
 | `codex_handshake_timeout` | `30s`; `thread/start`, `thread/resume`: `60s` | Limites de handshake de inicialização do app-server do Codex. Um valor explícito sobrescreve ambos os orçamentos globalmente |
+| `codex_inherit_user_hooks` | `false` | [herdar os hooks do usuário](/daemon-runtimes#codex-hooks) |
 | `disable_auto_update` | segue o ambiente | `true` desativa a atualização automática; `false` limpa a substituição local e volta para a variável de ambiente ou padrão |
 | `auto_update_check_interval` | `6h` | Intervalo de verificação de atualizações |
 | `disable_auto_reload` | segue o ambiente | `true` impede o daemon de acompanhar um binário substituído em disco; `false` limpa a substituição local. Resolvida separadamente de `disable_auto_update` |

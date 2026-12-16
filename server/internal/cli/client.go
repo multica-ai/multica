@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +88,10 @@ type HTTPError struct {
 	// lets FormatError tell a 401 worth signing in again for from one where
 	// the right move is to stop (GH #7522).
 	TaskScoped bool
+	// RetryAfter is the response's Retry-After in seconds, 0 when absent. A
+	// 429 shows it so the caller knows how long to wait; the CLI never
+	// retries on its own.
+	RetryAfter int
 }
 
 func (e *HTTPError) Error() string {
@@ -112,7 +117,18 @@ func newHTTPError(method, path string, resp *http.Response) *HTTPError {
 		StatusCode: resp.StatusCode,
 		Body:       strings.TrimSpace(string(data)),
 		TaskScoped: RequestUsedTaskToken(resp),
+		RetryAfter: retryAfterSeconds(resp.Header.Get("Retry-After")),
 	}
+}
+
+// retryAfterSeconds reads a delay-seconds Retry-After. The HTTP-date form is
+// not used by this API and reads as 0.
+func retryAfterSeconds(v string) int {
+	secs, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || secs < 0 {
+		return 0
+	}
+	return secs
 }
 
 // RequestUsedTaskToken reports whether the request that produced resp actually

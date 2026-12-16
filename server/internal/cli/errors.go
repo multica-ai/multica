@@ -597,6 +597,11 @@ func userMessage(err error, lang Language) string {
 		if kind == KindAuthRequired && httpErr.TaskScoped {
 			return messageFor(KindTaskTokenRejected, lang)
 		}
+		// A rate limit names which limit was hit and what to use instead of
+		// polling; the wait comes from Retry-After. The CLI does not retry.
+		if kind == KindRateLimited {
+			return rateLimitedMessage(httpErr, lang)
+		}
 		// Validation and conflict errors carry a useful server-provided
 		// message; surface it instead of the generic line. A body we cannot
 		// recognize still falls back to the template, so this never dumps a
@@ -616,6 +621,23 @@ func userMessage(err error, lang Language) string {
 	// whose message is already meant for the user (e.g. a missing argument or
 	// a validation message constructed in a command). Show it as-is.
 	return strings.TrimSpace(err.Error())
+}
+
+func rateLimitedMessage(httpErr *HTTPError, lang Language) string {
+	msg := messageFor(KindRateLimited, lang)
+	if serverMsg := extractServerMessage(httpErr.Body); serverMsg != "" {
+		msg = serverMsg
+		if lang == LangZH {
+			msg = "请求过于频繁：" + serverMsg
+		}
+	}
+	if httpErr.RetryAfter > 0 {
+		if lang == LangZH {
+			return fmt.Sprintf("%s（%d 秒后可重试）", msg, httpErr.RetryAfter)
+		}
+		return fmt.Sprintf("%s (you can retry in %d seconds)", msg, httpErr.RetryAfter)
+	}
+	return msg
 }
 
 // extractServerMessage tries to pull a human-readable message out of a JSON
