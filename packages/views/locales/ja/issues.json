@@ -1599,7 +1599,9 @@
       "unknown_label": "削除されたラベル",
       "unknown_property": "削除されたプロパティ",
       "checked": "オン",
-      "unchecked": "オフ"
+      "unchecked": "オフ",
+      "callback": "{{what}} から報告が届いたとき",
+      "callback_default": "外部の処理"
     },
     "wait": {
       "reply_from": "{{name}} の返信待ち",
@@ -1622,7 +1624,8 @@
       "time": "{{time}} に {{agent}} を起こす",
       "header": "{{agent}}：{{what}}",
       "paused": "起動を一時停止中",
-      "open": "起動を表示"
+      "open": "起動を表示",
+      "callback": "{{what}} からの報告を待っています"
     },
     "paused": {
       "max_fires": "{{count}} 回起動して上限に達したため停止",

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/wakeupcallback"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -235,6 +236,18 @@ func (h *Handler) CreateIssueWakeup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid wakeup id")
 		return
 	}
+	// A callback condition gets a single-use token. Only its hash is stored;
+	// the token itself is in this one response and nowhere else.
+	var callbackToken string
+	if service.IsCallbackCondition(in.Condition) && !existingID.Valid {
+		token, hash, err := wakeupcallback.NewToken()
+		if err != nil {
+			writeError(w, 500, "could not save wakeup")
+			return
+		}
+		callbackToken = token
+		in.SetCallbackHash(hash)
+	}
 	result, err := svc.Save(r.Context(), issue.ID, member, h.wakeupSourceTaskID(r), existingID, in)
 	if err != nil {
 		wakeupError(w, err)
@@ -244,6 +257,13 @@ func (h *Handler) CreateIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusCreated
 	if existingID.Valid {
 		status = http.StatusOK
+	}
+	if callbackToken != "" {
+		writeJSON(w, status, struct {
+			db.IssueWakeup
+			CallbackToken string `json:"callback_token"`
+		}{result, callbackToken})
+		return
 	}
 	writeJSON(w, status, result)
 }

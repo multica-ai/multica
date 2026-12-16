@@ -214,13 +214,19 @@ func runEnvironmentList(cmd *cobra.Command, _ []string) error {
 }
 
 func callDaemonEnvironment(parent context.Context, path string, body, out any, timeout time.Duration) error {
+	return callDaemonLocal(parent, path, body, out, timeout, "environments")
+}
+
+// callDaemonLocal calls the daemon's local API with the task's credential.
+// feature names what the endpoint serves, for the error an older daemon gets.
+func callDaemonLocal(parent context.Context, path string, body, out any, timeout time.Duration, feature string) error {
 	daemonPort := os.Getenv("MULTICA_DAEMON_PORT")
 	if daemonPort == "" {
 		return fmt.Errorf("MULTICA_DAEMON_PORT not set (this command is intended to be run by an agent inside a daemon task)")
 	}
 	taskToken := os.Getenv("MULTICA_TOKEN")
 	if taskToken == "" {
-		return fmt.Errorf("MULTICA_TOKEN not set (environment commands require the active task credential)")
+		return fmt.Errorf("MULTICA_TOKEN not set (%s commands require the active task credential)", feature)
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -247,7 +253,7 @@ func callDaemonEnvironment(parent context.Context, path string, body, out any, t
 		return fmt.Errorf("read daemon response: %w", err)
 	}
 	if resp.StatusCode == http.StatusNotFound && strings.HasPrefix(string(respBody), "404 page not found") {
-		return fmt.Errorf("this daemon does not support environments yet; update it with `multica update`")
+		return fmt.Errorf("this daemon does not support %s yet; update it with `multica update`", feature)
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		httpErr := &cli.HTTPError{

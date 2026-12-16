@@ -27,6 +27,11 @@ thread, when it came from one), so your reply lands where the user asked.
 
 Kinds (pick exactly one):
   --until-*            the platform checks a fact and wakes you once it holds
+  --until-exit -- CMD  the daemon runs CMD past this turn and wakes you when it
+                       ends, with its exit code, a log tail and the log path
+                       (--timeout stops it; default 1h)
+  --until-callback     a hook outside the run (CI, a script) reports back with
+                       the single-use token in --callback-token-file
   --at / --after       a single reminder at a time
   --every              a periodic check; quiet check-ins send nothing
 
@@ -42,10 +47,11 @@ func newChatWakeupCommand() *cobra.Command {
 	wake := &cobra.Command{Use: "wakeup", Short: "Come back to this conversation when something happens",
 		Long: "Come back to this conversation later. See `multica chat wakeup create --help` for when to create one and the condition kinds."}
 
-	create := &cobra.Command{Use: "create", Args: cobra.NoArgs, Short: "Create a wakeup for this conversation", Long: chatWakeupLong,
-		RunE: func(cmd *cobra.Command, _ []string) error { return runChatWakeupWrite(cmd, "") }}
+	create := &cobra.Command{Use: "create [-- <command> [args...]]", Args: callbackArgs(0), Short: "Create a wakeup for this conversation", Long: chatWakeupLong,
+		RunE: func(cmd *cobra.Command, args []string) error { return runChatWakeupWrite(cmd, "", args) }}
+	addCallbackFlags(create)
 	update := &cobra.Command{Use: "update <wakeup-id>", Args: cobra.ExactArgs(1), Short: "Replace a wakeup's configuration (deadlines restart from now)",
-		RunE: func(cmd *cobra.Command, args []string) error { return runChatWakeupWrite(cmd, args[0]) }}
+		RunE: func(cmd *cobra.Command, args []string) error { return runChatWakeupWrite(cmd, args[0], nil) }}
 	for _, c := range []*cobra.Command{create, update} {
 		f := c.Flags()
 		f.String("title", "", "What you are waiting for, in the user's words; shown to them (required)")
@@ -152,7 +158,7 @@ func runChatWakeupAction(cmd *cobra.Command, id, action string, body map[string]
 	return printChatWakeups(cmd, row)
 }
 
-func runChatWakeupWrite(cmd *cobra.Command, id string) error {
+func runChatWakeupWrite(cmd *cobra.Command, id string, args []string) error {
 	client, ctx, cancel, err := chatWakeupClient(cmd)
 	if err != nil {
 		return err
@@ -170,6 +176,21 @@ func runChatWakeupWrite(cmd *cobra.Command, id string) error {
 	}
 	if condition != nil {
 		body["condition"] = condition
+	}
+	var callback *callbackPlan
+	if id == "" {
+		if callback, err = callbackPlanFromFlags(cmd, args, 0); err != nil {
+			return err
+		}
+	}
+	if callback != nil {
+		if condition != nil {
+			return fmt.Errorf("use one --until-* condition per wakeup")
+		}
+		body["condition"] = callback.condition()
+		if !cmd.Flags().Changed("expires-in") && !cmd.Flags().Changed("expires-at") {
+			body["expires_in_seconds"] = int64(callback.deadline() / time.Second)
+		}
 	}
 	for flag, key := range map[string]string{"at": "at", "expires-at": "expires_at"} {
 		if v, _ := cmd.Flags().GetString(flag); v != "" {
@@ -196,6 +217,13 @@ func runChatWakeupWrite(cmd *cobra.Command, id string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if callback != nil {
+		if err := callback.complete(ctx, "chat", row, func() error {
+			return client.PostJSON(ctx, "/api/chat/wakeups/"+url.PathEscape(strVal(row, "id"))+"/cancel", map[string]any{}, nil)
+		}); err != nil {
+			return err
+		}
 	}
 	return printChatWakeups(cmd, row)
 }

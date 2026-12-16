@@ -898,6 +898,9 @@ type Daemon struct {
 	// reports it, with the servers detected in task directories, to each
 	// task's issue. Nil when the daemon has no workspaces root.
 	environments *environmentService
+	// jobs runs commands past an agent's turn and reports their end to the
+	// wakeup waiting for it (nil without a workspaces root).
+	jobs *jobManager
 
 	// localPathLocks serialises agent tasks whose project resource is a
 	// local_directory pinned to this daemon. Two tasks targeting the same
@@ -1013,6 +1016,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		workspaceChanges:            newWorkspaceChangeSignal(),
 		wsRPC:                       newWSRPCClient(wsRPCResponseGrace),
 		environments:                newEnvironmentService(cfg, client, environmentIgnoreCommands(cfg.Agents), logger),
+		jobs:                        newDaemonJobManager(cfg, client, logger),
 	}
 	d.activeEnvRootsCond = sync.NewCond(&d.activeEnvRootsMu)
 	d.activeStoresCond = sync.NewCond(&d.activeStoresMu)
@@ -2421,6 +2425,15 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
+	if d.jobs != nil {
+		if err := d.jobs.Load(); err != nil {
+			d.logger.Warn("jobs: could not load earlier jobs", "error", err)
+		}
+		go func() {
+			<-ctx.Done()
+			d.jobs.MarkStopping()
+		}()
+	}
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
