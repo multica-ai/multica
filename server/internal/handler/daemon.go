@@ -6099,6 +6099,7 @@ type TaskUsagePayload struct {
 	// (Qoder Cloud Agents). A pointer because 0 credits is a real answer that
 	// must stay distinct from "this provider does not report credits".
 	CreditsMicros *int64 `json:"credits_micros,omitempty"`
+	QuotaRefused  bool   `json:"quota_refused,omitempty"`
 }
 
 // reportedCredits converts a reported credit charge into the nullable column.
@@ -6166,6 +6167,23 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 				runtimeProviderLoaded = true
 			}
 			provider = runtimeProvider
+		}
+		// Only terminal, empty reports can attest to a refusal. Actual
+		// counters always take the normal path, even with a stray flag.
+		if u.QuotaRefused && u.InputTokens == 0 && u.OutputTokens == 0 &&
+			u.CacheReadTokens == 0 && u.CacheWriteTokens == 0 && u.CostUSDTicks == 0 && u.CreditsMicros == nil {
+			if req.Snapshot {
+				continue
+			}
+			inserted, err := h.Queries.InsertTaskQuotaRefusalUsage(r.Context(), db.InsertTaskQuotaRefusalUsageParams{
+				TaskID: task.ID, Provider: provider, Model: u.Model,
+			})
+			if err != nil {
+				slog.Warn("record zero usage for quota refusal failed", "task_id", taskID, "model", u.Model, "error", err)
+			} else if inserted > 0 {
+				updated = true
+			}
+			continue
 		}
 		if err := h.Queries.UpsertTaskUsage(r.Context(), db.UpsertTaskUsageParams{
 			TaskID:           task.ID,
