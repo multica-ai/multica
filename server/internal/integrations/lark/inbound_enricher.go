@@ -202,12 +202,13 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 	// the same shared deadline and join every read before rendering.
 	var recentItems []LarkMessage
 	var recentErr error
+	var fullPage bool
 	var fetches sync.WaitGroup
 	if wantRecent {
 		fetches.Add(1)
 		go func() {
 			defer fetches.Done()
-			recentItems, recentErr = e.fetchRecentItems(ctx, creds, msg)
+			recentItems, fullPage, recentErr = e.fetchRecentItems(ctx, creds, msg)
 		}()
 	}
 	var quotedItems []LarkMessage
@@ -230,10 +231,8 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 	}
 	fetches.Wait()
 
-	wantScreenshot := takeScreenshotRequest(&msg)
-	var screenshotID string
-	if wantScreenshot && quotedErr == nil && recentErr == nil {
-		screenshotID = screenshotAfterReport(msg, quotedItems, recentItems)
+	if wantRecent {
+		recentItems = e.includeScreenshots(ctx, creds, &msg, quotedItems, recentItems, fullPage, quotedErr != nil || recentErr != nil)
 	}
 	recentItems = slices.DeleteFunc(recentItems, func(m LarkMessage) bool {
 		return (msg.ParentID != "" && m.MessageID == msg.ParentID) || (m.SenderType == "app" && m.MessageType == "interactive")
@@ -269,7 +268,7 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 			if recentErr != nil {
 				b.WriteString(recentContextUnavailableLine(classifyRecentContextFetchError(recentErr).category))
 			} else if len(recentItems) > 0 {
-				b.WriteString(e.renderRecentContextBlock(recentItems, names, screenshotID, media))
+				b.WriteString(e.renderRecentContextBlock(recentItems, names, msg.ScreenshotIDs, media))
 			}
 		}
 		if msg.ParentID != "" {
@@ -277,7 +276,7 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 				b.WriteString("\n\n")
 			}
 			b.WriteString(e.renderQuotedBlock(msg.ParentID, quotedItems, quotedErr, names, media))
-			if wantScreenshot && screenshotID == "" {
+			if msg.ScreenshotUnavailable {
 				b.WriteString("\n[Screenshot unavailable]")
 			}
 		}
@@ -397,11 +396,11 @@ func addMentionNames(names map[string]string, batches ...[]LarkMessage) map[stri
 // failure degrades exactly like the chat path and NEVER falls back to a
 // chat-wide fetch (that would re-open the leak). Outside a topic the chat
 // path is unchanged: anchored to the trigger time via end_time.
-func (e *inboundEnricher) fetchRecentItems(ctx context.Context, creds InstallationCredentials, msg InboundMessage) ([]LarkMessage, error) {
+func (e *inboundEnricher) fetchRecentItems(ctx context.Context, creds InstallationCredentials, msg InboundMessage) ([]LarkMessage, bool, error) {
 	if msg.ChatID == "" {
 		classified := classifyRecentContextFetchError(errRecentContextChannelUnbound)
 		e.logRecentContextFetchFailure(msg, errRecentContextChannelUnbound, classified, 0)
-		return nil, errRecentContextChannelUnbound
+		return nil, false, errRecentContextChannelUnbound
 	}
 
 	// Lark sends create_time as epoch millis; a missing/unparseable time
@@ -444,7 +443,7 @@ func (e *inboundEnricher) fetchRecentItems(ctx context.Context, creds Installati
 		// request. This is why a first-attempt deadline never "recovers".
 		if !classified.retryable || attempt == recentContextMaxFetchAttempts || ctx.Err() != nil {
 			e.logRecentContextFetchFailure(msg, err, classified, attempt)
-			return nil, err
+			return nil, false, err
 		}
 		e.logger.Warn("lark enricher: recent context fetch failed; retrying",
 			"layer", "lark_inbound_enricher",
@@ -488,7 +487,7 @@ func (e *inboundEnricher) fetchRecentItems(ctx context.Context, creds Installati
 	sort.SliceStable(kept, func(i, j int) bool {
 		return parseLarkMillis(kept[i].CreateTime) < parseLarkMillis(kept[j].CreateTime)
 	})
-	return kept, nil
+	return kept, len(items) >= min(params.PageSize, larkListMessagesMaxPageSize), nil
 }
 
 func (e *inboundEnricher) logRecentContextFetchFailure(msg InboundMessage, err error, classified recentContextFetchClassification, attempts int) {
@@ -508,14 +507,14 @@ func (e *inboundEnricher) logRecentContextFetchFailure(msg InboundMessage, err e
 // <recent_context> block: one "[<speaker>]: <text>" line per message,
 // oldest-first, speakers labeled with real names from `names` (falling
 // back to positional "User N"). Callers pass a non-empty `kept`.
-func (e *inboundEnricher) renderRecentContextBlock(kept []LarkMessage, names map[string]string, screenshotID string, media *contextMedia) string {
+func (e *inboundEnricher) renderRecentContextBlock(kept []LarkMessage, names map[string]string, screenshotIDs []string, media *contextMedia) string {
 	labeler := newSpeakerLabeler(names)
 	lines := make([]string, 0, len(kept))
 	for _, m := range kept {
 		label := labeler.label(m)
 		var text string
 		switch {
-		case screenshotID != "" && m.MessageID == screenshotID:
+		case slices.Contains(screenshotIDs, m.MessageID):
 			text = e.flattenContextMessage(m, media, "")
 		case m.MessageType == larkMsgTypeMergeForward:
 			text = "[merge_forward, expand manually]"

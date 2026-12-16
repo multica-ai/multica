@@ -78,7 +78,7 @@ Safari stays on the login page after a successful sign-in.
 
 A primeira linha vira o título e o restante vira a descrição. Enviar `/issue` sozinho não cria nada; em vez disso, o bot responde com o formato obrigatório.
 
-Se alguém enviar uma captura de tela logo após um relato em texto simples no grupo, responda ao texto, mencione o bot e escreva apenas `[attach-screenshot]` na última linha. Isso funciona no chat e com `/issue`. As duas mensagens precisam estar no histórico recente do mesmo grupo ou tópico. A mensagem logo após o relato deve ser uma imagem enviada pela mesma pessoa em até dois minutos. Se o bot não conseguir confirmar isso, ele ignora a captura. Você também pode responder diretamente à imagem.
+Ao responder a um relato em texto no grupo e mencionar o bot, você inclui automaticamente até cinco imagens enviadas em sequência pela mesma pessoa nos dois minutos antes ou depois do relato. Isso funciona no chat e com `/issue`. O bot consulta apenas o histórico recente do mesmo grupo ou tópico anterior ao pedido e para ao encontrar outro remetente ou uma mensagem que não seja uma imagem. Se não conseguir acessar o histórico ou baixar uma imagem selecionada, o bot avisa e continua o processamento. Você também pode responder diretamente a uma imagem. Se outra pessoa intervier, imagens enviadas em resposta direta ao relato ainda podem ser incluídas.
 
 ## Imagens e arquivos enviados pelo agente
 

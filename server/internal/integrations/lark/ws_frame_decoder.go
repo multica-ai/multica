@@ -127,8 +127,9 @@ func (d *LarkJSONFrameDecoder) Decode(payload []byte, inst Installation) (Inboun
 	}
 
 	// Snapshot the user's own text as the command source BEFORE any
-	// enrichment runs. The enricher may consume a screenshot directive,
-	// but never adds quoted or forwarded text to CommandBody.
+	// enrichment runs. The enricher rewrites Body (prepending quoted /
+	// forwarded context) but never touches CommandBody, so `/issue …`
+	// is still parsed against what the user actually typed.
 	msg.CommandBody = msg.Body
 
 	if msg.ChatType == ChatTypeGroup {

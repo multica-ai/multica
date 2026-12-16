@@ -78,7 +78,7 @@ Safari reste sur la page de connexion après une connexion réussie.
 
 La première ligne devient le titre et le reste la description. Envoyer `/issue` seul ne crée rien ; le bot répond alors en indiquant le format attendu.
 
-Si une personne envoie une capture d’écran juste après un signalement en texte brut dans un groupe, répondez au texte, mentionnez le bot et écrivez `[attach-screenshot]` seul sur la dernière ligne. Cela fonctionne dans le chat et avec `/issue`. Les deux messages doivent figurer dans l’historique récent du même groupe ou sujet. Le message suivant immédiatement le texte doit être une image envoyée par la même personne dans les deux minutes. Si le bot ne peut pas le vérifier, il ignore la capture. Vous pouvez aussi répondre directement à l’image.
+Dans un groupe, répondez à un signalement écrit et mentionnez le bot pour inclure automatiquement jusqu’à cinq images envoyées à la suite par son auteur, dans les deux minutes avant ou après le signalement. Cela fonctionne dans le chat et avec `/issue`. Le bot consulte uniquement l’historique récent du même groupe ou sujet avant votre demande et s’arrête dès que la personne ou le type de message change. Si le bot ne peut pas récupérer l’historique ou une image sélectionnée, il vous prévient et poursuit le traitement. Vous pouvez aussi répondre directement à une image. Si une autre personne intervient, les images envoyées en réponse directe au signalement restent admissibles.
 
 ## Images et fichiers produits par l’agent
 

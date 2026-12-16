@@ -78,7 +78,7 @@ Safari stays on the login page after a successful sign-in.
 
 The first line becomes the title and the rest becomes the description. Sending `/issue` alone creates nothing; the Bot replies with the required format instead.
 
-If someone sends a screenshot right after a plain text report in a group, reply to the text, mention the Bot and put `[attach-screenshot]` on the last line by itself. This works for chat requests and `/issue`. Both messages must be in recent history in the same group or topic. The very next message must be an image from the same author within two minutes. If the Bot cannot verify the match, it skips the screenshot. You can also reply directly to the image.
+When you reply to a text report in a group and mention the Bot, it automatically includes up to five nearby images from the report author. This works in chat and with `/issue`. The Bot checks recent history in the same group or topic, looking up to two minutes before and after the report. It stops at another message type or sender and only considers images sent before your request. If history or a selected image cannot be fetched, the request continues and the Bot warns you. You can also reply directly to an image. An image that replies directly to the report can still be included after someone else speaks.
 
 ## Images and files from the agent
 
