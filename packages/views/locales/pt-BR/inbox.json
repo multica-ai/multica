@@ -157,7 +157,8 @@
     "unsubscribed_hint": "As atualizações dela não chegarão à sua caixa de entrada. @menções continuarão chegando.",
     "undo": "Desfazer",
     "done_archived": "{{label}} marcado como concluído e arquivado",
-    "done_archived_undo_hint": "Desfazer restaura o status para {{status}} e devolve à caixa de entrada"
+    "done_archived_undo_hint": "Desfazer restaura o status para {{status}} e devolve à caixa de entrada",
+    "done_archived_partial_undo_hint": "Desfazer restaura o status para {{status}}"
   },
   "kept": {
     "archived": "Arquivada",
@@ -194,7 +195,9 @@
     "undo_unsubscribe_failed": "Falha ao desfazer",
     "quick_create_recovery_failed": "Não foi possível recuperar os anexos originais. Tente novamente.",
     "done_archive_failed": "Falha ao marcar como concluído",
-    "undo_done_archive_failed": "Falha ao desfazer"
+    "undo_done_archive_failed": "Falha ao desfazer",
+    "undo_done_conflict": "Este item foi alterado em outro lugar — atualizado para o estado mais recente",
+    "done_archived_partial": "{{label}} marcado como concluído, mas o arquivamento falhou"
   },
   "delete_dialog": {
     "title": "Excluir notificação?",

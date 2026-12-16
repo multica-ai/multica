@@ -154,7 +154,8 @@
     "unsubscribed_hint": "之後的一般動態不會再進收件匣，@你時仍會通知",
     "undo": "復原",
     "done_archived": "已將 {{label}} 標為完成並封存",
-    "done_archived_undo_hint": "復原會同時恢復狀態為「{{status}}」並移回收件匣"
+    "done_archived_undo_hint": "復原會同時恢復狀態為「{{status}}」並移回收件匣",
+    "done_archived_partial_undo_hint": "復原會恢復狀態為 {{status}}"
   },
   "kept": {
     "archived": "已歸檔",
@@ -191,7 +192,9 @@
     "undo_unsubscribe_failed": "復原失敗",
     "quick_create_recovery_failed": "無法恢復原始附件，請重試。",
     "done_archive_failed": "標為完成失敗",
-    "undo_done_archive_failed": "復原失敗"
+    "undo_done_archive_failed": "復原失敗",
+    "undo_done_conflict": "任務已在別處更新，已重新整理為最新狀態",
+    "done_archived_partial": "已將 {{label}} 標為完成，但封存失敗"
   },
   "delete_dialog": {
     "title": "刪除通知？",

@@ -157,7 +157,8 @@
     "unsubscribed_hint": "Its updates won't reach your inbox. @mentions still will.",
     "undo": "Undo",
     "done_archived": "Marked {{label}} as done and archived",
-    "done_archived_undo_hint": "Undo restores status to {{status}} and returns it to Inbox"
+    "done_archived_undo_hint": "Undo restores status to {{status}} and returns it to Inbox",
+    "done_archived_partial_undo_hint": "Undo restores status to {{status}}"
   },
   "kept": {
     "archived": "Archived",
@@ -194,7 +195,9 @@
     "undo_unsubscribe_failed": "Failed to undo",
     "quick_create_recovery_failed": "Could not restore the original attachments. Try again.",
     "done_archive_failed": "Failed to mark as done",
-    "undo_done_archive_failed": "Failed to undo"
+    "undo_done_archive_failed": "Failed to undo",
+    "undo_done_conflict": "This issue changed elsewhere — refreshed to the latest state",
+    "done_archived_partial": "Marked {{label}} as done, but archiving failed"
   },
   "delete_dialog": {
     "title": "Delete notification?",

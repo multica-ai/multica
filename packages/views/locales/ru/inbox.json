@@ -163,7 +163,8 @@
     "unsubscribed_hint": "Обновления не попадут во входящие. @упоминания по-прежнему придут.",
     "undo": "Отменить",
     "done_archived": "{{label}} отмечена как выполненная и архивирована",
-    "done_archived_undo_hint": "Отмена вернёт статус «{{status}}» и уведомление во входящие"
+    "done_archived_undo_hint": "Отмена вернёт статус «{{status}}» и уведомление во входящие",
+    "done_archived_partial_undo_hint": "Отмена вернёт статус {{status}}"
   },
   "kept": {
     "archived": "В архиве",
@@ -200,7 +201,9 @@
     "undo_unsubscribe_failed": "Не удалось отменить",
     "quick_create_recovery_failed": "Не удалось восстановить исходные вложения. Попробуйте ещё раз.",
     "done_archive_failed": "Не удалось отметить как выполненную",
-    "undo_done_archive_failed": "Не удалось отменить"
+    "undo_done_archive_failed": "Не удалось отменить",
+    "undo_done_conflict": "Задача изменилась в другом месте — загружено актуальное состояние",
+    "done_archived_partial": "{{label}} отмечена выполненной, но архивировать не удалось"
   },
   "delete_dialog": {
     "title": "Удалить уведомление?",

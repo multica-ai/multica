@@ -5,6 +5,12 @@ import { isInboxShortcut } from "./inbox-shortcut";
 export const INBOX_UNDO_TOAST_DURATION = 10_000;
 
 let pending: { id: string | number; undo: () => void; scope?: string } | null = null;
+let undoToastGeneration = 0;
+
+/** Monotonic counter incremented whenever any Inbox undo toast is shown. */
+export function getInboxUndoGeneration(): number {
+  return undoToastGeneration;
+}
 
 const clear = (id: string | number) => {
   if (pending?.id !== id) return;
@@ -30,6 +36,7 @@ export function toastInboxUndo(
   { label, undo, description, scope }: { label: string; undo: () => void; description?: string; scope?: string },
 ) {
   if (pending) clear(pending.id);
+  undoToastGeneration += 1;
   const id = toast.success(message, {
     description,
     duration: INBOX_UNDO_TOAST_DURATION,

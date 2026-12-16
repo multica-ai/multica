@@ -235,6 +235,7 @@ describe("InboxEmptyState", () => {
           itemId: "n-9",
           issueId: "issue-9",
           prevStatus: "in_review",
+          doneRevision: 12,
           key: "issue-9",
           label: "MUL-9",
           href: "/acme/inbox?issue=issue-9",
@@ -252,6 +253,8 @@ describe("InboxEmptyState", () => {
       id: "n-9",
       issueId: "issue-9",
       prevStatus: "in_review",
+      expectedRevision: 12,
+      unarchive: true,
     });
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-9");
   });

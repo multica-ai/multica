@@ -838,12 +838,15 @@ describe("IssueInboxBar once an action is undone", () => {
   it("marks as done, archives, and advances to the next notification on button click and D shortcut", () => {
     const nav = setup();
     fireEvent.click(screen.getByRole("button", { name: "Mark as done & archive" }));
-    expect(state.markDoneArchive).toHaveBeenCalledWith({
-      id: "n-1",
-      issueId: "issue-1",
-      prevStatus: "in_progress",
-      label: "Issue title",
-    });
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-1",
+        issueId: "issue-1",
+        prevStatus: "in_progress",
+        label: "Issue title",
+        returnHref: "/acme/inbox?issue=issue-1",
+      }),
+    );
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
 
     state.markDoneArchive.mockClear();
@@ -851,12 +854,15 @@ describe("IssueInboxBar once an action is undone", () => {
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
     nav.arrive("issue-2");
     fireEvent.keyDown(document, { key: "d", code: "KeyD" });
-    expect(state.markDoneArchive).toHaveBeenCalledWith({
-      id: "n-2",
-      issueId: "issue-2",
-      prevStatus: "in_progress",
-      label: "Issue title",
-    });
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-2",
+        issueId: "issue-2",
+        prevStatus: "in_progress",
+        label: "Issue title",
+        returnHref: "/acme/inbox?issue=issue-2",
+      }),
+    );
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
     expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toMatchObject({
       kind: "done_archived",
@@ -884,17 +890,35 @@ describe("IssueInboxBar once an action is undone", () => {
     expect(state.markDoneArchive).not.toHaveBeenCalled();
   });
 
+  it("hides Mark as done and ignores D for custom closed status even before status catalog loads", () => {
+    const nav = setup({
+      rows: [item({ id: "n-1", issue_id: "issue-1", issue_status: "wont_fix" })],
+    });
+    act(() => {
+      nav.qc.setQueryData(issueDetailOptions("ws", "issue-1").queryKey, {
+        id: "issue-1",
+        status: "wont_fix",
+        status_category: "closed",
+      } as Issue);
+    });
+    expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).not.toHaveBeenCalled();
+  });
+
   it("offers Mark as done & archive inside the unified header ⋯ menu when eligible", async () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     const menuItem = await screen.findByRole("menuitem", { name: /Mark as done & archive/ });
     fireEvent.click(menuItem);
-    expect(state.markDoneArchive).toHaveBeenCalledWith({
-      id: "n-1",
-      issueId: "issue-1",
-      prevStatus: "in_progress",
-      label: "Issue title",
-    });
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-1",
+        issueId: "issue-1",
+        prevStatus: "in_progress",
+        label: "Issue title",
+      }),
+    );
   });
 });
 

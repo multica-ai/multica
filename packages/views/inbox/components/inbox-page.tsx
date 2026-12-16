@@ -753,17 +753,27 @@ export function InboxPage() {
     const prevStatus = resolveInboxIssueStatus(queryClient, wsId, item);
     if (!prevStatus) return;
     const label = clearedLabelForItem(item);
+    const key = inboxRowKey(item);
+    const href = inboxRowHref(wsPaths, item);
+    const wasSelected = key === selectedKey;
+    const actionId = markDoneArchive({
+      id: item.id,
+      issueId: item.issue_id,
+      prevStatus,
+      label,
+      returnHref: wasSelected ? href : undefined,
+    });
     advanceSelectionPast(id, listedItems, {
       kind: "done_archived",
+      actionId,
       itemId: item.id,
       issueId: item.issue_id,
       prevStatus,
-      key: inboxRowKey(item),
+      key,
       label,
-      href: inboxRowHref(wsPaths, item),
+      href,
       clearedAt: Date.now(),
     });
-    markDoneArchive({ id: item.id, issueId: item.issue_id, prevStatus, label });
   };
 
   const unsubscribable = useInboxUnsubscribable(wsId);

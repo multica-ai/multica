@@ -312,15 +312,24 @@ export function InboxSection({
       if (!prevStatus) return;
       const key = inboxRowKey(item);
       const label = clearedLabelForItem(item);
-      markDoneArchive({ id: item.id, issueId: item.issue_id, prevStatus, label });
+      const href = inboxRowHref(p, item);
+      const wasOpen = key === openRowKey;
+      const actionId = markDoneArchive({
+        id: item.id,
+        issueId: item.issue_id,
+        prevStatus,
+        label,
+        returnHref: wasOpen ? href : undefined,
+      });
       leaveIfOpen(item, {
         kind: "done_archived",
+        actionId,
         itemId: item.id,
         issueId: item.issue_id,
         prevStatus,
         key,
         label,
-        href: inboxRowHref(p, item),
+        href,
         clearedAt: Date.now(),
       });
     },

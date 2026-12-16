@@ -20,6 +20,8 @@ export type LastInboxCleared =
     }
   | {
       kind: "done_archived";
+      actionId?: number;
+      doneRevision?: number;
       itemId: string;
       issueId: string;
       prevStatus: IssueStatus;

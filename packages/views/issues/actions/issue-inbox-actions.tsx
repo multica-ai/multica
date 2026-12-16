@@ -36,7 +36,7 @@ import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
 import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
 import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
-import { useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
+import { canMarkInboxIssueDone, useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
 import { useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
 import { useAutoArchiveCause } from "../../inbox/components/use-auto-archive-cause";
 import {
@@ -72,15 +72,15 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
   const snoozed = item ? undefined : findSnoozedInboxIssue(snoozedList, issueId);
   const guest = useIsGuest(wsId);
-  const { categoryOf } = useIssueStatuses(wsId);
+  const statusCatalog = useIssueStatuses(wsId);
   const { data: issue } = useQuery({ ...issueDetailOptions(wsId, issueId), enabled: !!item && !guest });
   const currentStatus = issue?.status ?? item?.issue_status ?? null;
-  const canMarkDone =
-    !guest &&
-    !!item &&
-    !!currentStatus &&
-    categoryOf(currentStatus) !== "done" &&
-    categoryOf(currentStatus) !== "closed";
+  const canMarkDone = canMarkInboxIssueDone({
+    guest,
+    item,
+    issue,
+    catalog: statusCatalog,
+  });
 
   const archiveItem = () => {
     if (!item) return;
@@ -98,15 +98,23 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const markDoneItem = () => {
     if (!item || !canMarkDone || !currentStatus) return;
     const label = clearedLabelForItem(item);
-    markDoneArchive({ id: item.id, issueId, prevStatus: currentStatus, label });
+    const href = inboxRowHref(p, item);
+    const actionId = markDoneArchive({
+      id: item.id,
+      issueId,
+      prevStatus: currentStatus,
+      label,
+      returnHref: href,
+    });
     leave(issueId, next, {
       kind: "done_archived",
+      actionId,
       itemId: item.id,
       issueId,
       prevStatus: currentStatus,
       key: issueId,
       label,
-      href: inboxRowHref(p, item),
+      href,
       clearedAt: Date.now(),
     });
   };

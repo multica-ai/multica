@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
-import { api } from "../api";
+import { api, errorCode } from "../api";
 import {
   deduplicateInboxItems,
   inboxKeys,
@@ -440,6 +440,8 @@ export async function undoUnsubscribeArchiveInbox(
 }
 
 export interface MarkDoneArchiveVariables {
+  /** Monotonic client action id for ordering, in-flight undo waiting, and dedup. */
+  actionId?: number;
   /** The inbox item to archive. */
   id: string;
   /** The issue to mark as done. */
@@ -450,10 +452,18 @@ export interface MarkDoneArchiveVariables {
   label: string;
   /** Target terminal status key; defaults to built-in "done". */
   targetStatus?: IssueStatus;
+  /** Route to return to on Undo when the actioned row was open. */
+  returnHref?: string;
 }
 
 export interface MarkDoneArchiveCallbacks {
-  onSuccess?: (variables: MarkDoneArchiveVariables) => void;
+  onSuccess?: (variables: MarkDoneArchiveVariables, updatedIssue: Issue) => void;
+  /**
+   * Called when `updateIssue(done)` succeeded on the server, `archiveInbox`
+   * failed, and the active inbox still contains the notification. The issue
+   * remains reconciled to Done so the caller can offer status-only Undo.
+   */
+  onPartialFailure?: (error: unknown, variables: MarkDoneArchiveVariables, updatedIssue: Issue) => void;
   onError?: (error: unknown, variables: MarkDoneArchiveVariables) => void;
 }
 
@@ -534,7 +544,22 @@ export function useMarkDoneArchiveInbox(callbacks: MarkDoneArchiveCallbacks = {}
       try {
         await api.archiveInbox(id);
       } catch (err) {
-        throw new MarkDoneArchivePhaseError(err, updatedIssue);
+        // Under default auto_archive_completed preferences, updateIssue(done)
+        // may have already archived the actor's notifications on the server.
+        // Probe the authoritative active inbox list so we don't report a false
+        // failure or drop Undo when the archive already committed.
+        let archivedOnServer = false;
+        try {
+          const active = await api.listInbox();
+          archivedOnServer = !active.some(
+            (row) => !row.archived && (row.id === id || row.issue_id === issueId),
+          );
+        } catch {
+          // Probe failed too — treat as status-only partial failure.
+        }
+        if (!archivedOnServer) {
+          throw new MarkDoneArchivePhaseError(err, updatedIssue);
+        }
       }
       return updatedIssue;
     },
@@ -589,7 +614,7 @@ export function useMarkDoneArchiveInbox(callbacks: MarkDoneArchiveCallbacks = {}
           ctx.change.staleKeys,
         );
       }
-      callbacks.onSuccess?.(vars);
+      callbacks.onSuccess?.(vars, serverIssue);
     },
     onError: (err, vars, ctx) => {
       if (err instanceof MarkDoneArchivePhaseError) {
@@ -616,7 +641,11 @@ export function useMarkDoneArchiveInbox(callbacks: MarkDoneArchiveCallbacks = {}
           }
           restoreUnreadSummary(qc, ctx.prevSummary);
         }
-        callbacks.onError?.(err.causeError, vars);
+        if (callbacks.onPartialFailure) {
+          callbacks.onPartialFailure(err.causeError, vars, err.updatedIssue);
+        } else {
+          callbacks.onError?.(err.causeError, vars);
+        }
         return;
       }
       if (ctx) {
@@ -637,18 +666,45 @@ export function useMarkDoneArchiveInbox(callbacks: MarkDoneArchiveCallbacks = {}
 
 /**
  * Undo for `useMarkDoneArchiveInbox`: revert the issue back to its previous
- * status (with `suppress_run: true` so undoing never spawns an agent run) and
- * restore the inbox notification. Plain async function so it survives component
- * unmounts when called from a toast or the Inbox Zero screen.
+ * status (with `suppress_run: true` so undoing never spawns an agent run, and
+ * `expected_revision` when known so newer edits elsewhere are never overwritten)
+ * and restore the inbox notification when `unarchive` is true.
+ * Plain async function so it survives component unmounts when called from a
+ * toast or the Inbox Zero screen.
  */
 export async function undoMarkDoneArchiveInbox(
   qc: QueryClient,
   wsId: string,
-  { id, issueId, prevStatus }: { id: string; issueId: string; prevStatus: IssueStatus },
+  {
+    id,
+    issueId,
+    prevStatus,
+    expectedRevision,
+    unarchive = true,
+  }: {
+    id: string;
+    issueId: string;
+    prevStatus: IssueStatus;
+    expectedRevision?: number;
+    unarchive?: boolean;
+  },
 ): Promise<void> {
   try {
-    await revertSingleIssue(qc, wsId, issueId, { status: prevStatus });
-    await api.unarchiveInbox(id);
+    await revertSingleIssue(qc, wsId, issueId, {
+      status: prevStatus,
+      ...(expectedRevision !== undefined && expectedRevision > 0
+        ? { expected_revision: expectedRevision }
+        : {}),
+    });
+    if (unarchive) {
+      await api.unarchiveInbox(id);
+    }
+  } catch (err) {
+    if (errorCode(err) === "revision_conflict") {
+      void qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId) });
+      void qc.invalidateQueries({ queryKey: issueKeys.all(wsId) });
+    }
+    throw err;
   } finally {
     refreshInboxAfterWrite(qc, wsId);
   }
