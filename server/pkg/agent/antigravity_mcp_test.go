@@ -6,10 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func TestAntigravityMcpServersTranslatesForAgy(t *testing.T) {
@@ -92,6 +95,9 @@ func TestAntigravityMcpNameClash(t *testing.T) {
 
 func TestWriteAntigravityMcpDirIsPrivate(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits")
+	}
 
 	dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"command": "probe"}})
 	if err != nil {
@@ -131,7 +137,7 @@ func antigravityMcpConfigFile(dir string) string {
 
 func TestCleanupStaleAntigravityMcpDirs(t *testing.T) {
 	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
+	setTestTempDir(t, tmp)
 	stale := filepath.Join(tmp, antigravityMcpDirPrefix+"123")
 	other := filepath.Join(tmp, "multica-agy-log-123.log")
 	if err := os.MkdirAll(filepath.Join(stale, ".agents"), 0o700); err != nil {
@@ -310,7 +316,7 @@ func TestAntigravityBackendWithoutManagedMcpAddsNothing(t *testing.T) {
 func TestAntigravityBackendRefusesManagedMcpItCannotLoad(t *testing.T) {
 	home := redirectAntigravityHome(t)
 	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
+	setTestTempDir(t, tmp)
 	fakePath := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, fakePath, []byte("#!/bin/sh\necho should-not-run >&2\nexit 1\n"))
 	config := json.RawMessage(`{"mcpServers":{"github":{"command":"github-mcp"}}}`)
@@ -321,7 +327,7 @@ func TestAntigravityBackendRefusesManagedMcpItCannotLoad(t *testing.T) {
 		global  string
 		wantErr string
 	}{
-		{name: "agy below the floor", cfg: Config{BuiltinRuntime: true, CLIVersion: "1.5.30"}, wantErr: "requires agy 1.5.31 or later (detected 1.5.30)"},
+		{name: "agy below the floor", cfg: Config{BuiltinRuntime: true, CLIVersion: "1.5.30"}, wantErr: "requires a newer version: agy 1.5.31 or later (detected 1.5.30)"},
 		{name: "unknown agy version", cfg: Config{BuiltinRuntime: true}, wantErr: "could not verify detected version"},
 		{
 			name:    "global config has the same name",
@@ -346,6 +352,10 @@ func TestAntigravityBackendRefusesManagedMcpItCannotLoad(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
 			}
+			// An outdated agy must reach the user as "upgrade the CLI".
+			if tc.global == "" && taskfailure.Classify(err.Error()) != taskfailure.ReasonAgentRuntimeVersionUnsupported {
+				t.Fatalf("Classify(%q) = %q, want %q", err, taskfailure.Classify(err.Error()), taskfailure.ReasonAgentRuntimeVersionUnsupported)
+			}
 			if leftovers, _ := filepath.Glob(filepath.Join(tmp, antigravityMcpDirPrefix+"*")); len(leftovers) != 0 {
 				t.Fatalf("run MCP directory left behind: %v", leftovers)
 			}
@@ -353,11 +363,20 @@ func TestAntigravityBackendRefusesManagedMcpItCannotLoad(t *testing.T) {
 	}
 }
 
-func TestAntigravityBackendNamesMcpServerThatHeldUpTimeout(t *testing.T) {
-	t.Parallel()
-
-	fakePath := filepath.Join(t.TempDir(), "agy")
-	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+// fakeAgyMcpWaitScript logs agy's still-connecting line, then either times out
+// before the turn starts or runs a step before failing. The hang shape is what
+// agy 1.5.32 emits while an MCP server never answers: init, then an ERROR
+// result with zero turns, and exit status 3.
+func fakeAgyMcpWaitScript(turnStarted bool) string {
+	steps := ""
+	result := `{"event":"result","result":{"conversation_id":"6a1f0c2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b","status":"ERROR","response":"","error":"print timeout after 25s with the turn still in progress; the response is partial","num_turns":0}}`
+	if turnStarted {
+		steps = `{"event":"step_update","step_update":{"conversation_id":"6a1f0c2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"6a1f0c2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b","step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","usage":{"input_tokens":10,"output_tokens":2}}}
+`
+		result = `{"event":"result","result":{"conversation_id":"6a1f0c2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b","status":"ERROR","response":"","error":"RESOURCE_EXHAUSTED (code 429): quota exceeded","num_turns":1}}`
+	}
+	return `#!/bin/sh
 log=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -365,11 +384,19 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-printf 'W1216 10:00:30.000000 1 mcp.go:1] MCP: 1 server(s) still connecting after 30s: slow\n' >> "$log"
-printf 'E1216 10:02:30.000000 1 printmode.go:289] Print mode: timed out after 100 polls (printed=0)\n' >> "$log"
-echo "Error: timed out waiting for response"
-exit 0
-`))
+printf 'I1216 10:00:30.000000 1 mcp_manager.go:1593] MCP: 1 server(s) still connecting after 30s: slow\n' >> "$log"
+cat <<'JSONL'
+{"event":"init","conversation_id":"6a1f0c2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b","init":{}}
+` + steps + result + `
+JSONL
+exit 3
+`
+}
+
+func runFakeAgyMcpWait(t *testing.T, turnStarted bool) Result {
+	t.Helper()
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(fakeAgyMcpWaitScript(turnStarted)))
 	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
 	if err != nil {
 		t.Fatal(err)
@@ -384,10 +411,37 @@ exit 0
 		for range session.Messages {
 		}
 	}()
-	result := <-session.Result
-	if result.Status != "timeout" || !strings.Contains(result.Error, "still waiting for MCP server(s) to connect after 30s: slow") {
+	return <-session.Result
+}
+
+func TestAntigravityBackendNamesMcpServerThatHeldUpTheTurn(t *testing.T) {
+	t.Parallel()
+
+	result := runFakeAgyMcpWait(t, false)
+	if result.Status != "failed" || !strings.Contains(result.Error, "still waiting for MCP server(s) to connect after 30s: slow") {
 		t.Fatalf("status = %q, error = %q", result.Status, result.Error)
 	}
+}
+
+// A server that took a while to connect is not why a later step failed.
+func TestAntigravityBackendKeepsMcpWaitOutOfLaterFailures(t *testing.T) {
+	t.Parallel()
+
+	result := runFakeAgyMcpWait(t, true)
+	if result.Status != "failed" || !strings.Contains(result.Error, "RESOURCE_EXHAUSTED") {
+		t.Fatalf("status = %q, error = %q", result.Status, result.Error)
+	}
+	if strings.Contains(result.Error, "still waiting for MCP") {
+		t.Fatalf("error blames a connected MCP server: %q", result.Error)
+	}
+}
+
+// setTestTempDir points os.TempDir at dir on every platform.
+func setTestTempDir(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMP", dir)
+	t.Setenv("TEMP", dir)
 }
 
 // redirectAntigravityHome points HOME at an empty directory with an empty agy

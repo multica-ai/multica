@@ -40,14 +40,16 @@ func antigravitySupportsManagedMcp(cfg Config) bool {
 	return !cfg.BuiltinRuntime || antigravityMcpVersionError(cfg.CLIVersion) == nil
 }
 
+// antigravityMcpVersionError says "requires a newer version" so the task
+// failure classifier files it as an outdated runtime, like Pi's floor.
 func antigravityMcpVersionError(version string) error {
 	detected, err := parseSemver(version)
 	if err != nil {
-		return fmt.Errorf("antigravity MCP requires agy %s or later; could not verify detected version %q; upgrade agy or remove the MCP configuration", antigravityMcpMinVersion, version)
+		return fmt.Errorf("antigravity MCP requires a newer version: agy %s or later; could not verify detected version %q; upgrade agy or remove the MCP configuration", antigravityMcpMinVersion, version)
 	}
 	minimum, _ := parseSemver(antigravityMcpMinVersion)
 	if detected.lessThan(minimum) {
-		return fmt.Errorf("antigravity MCP requires agy %s or later (detected %s); upgrade agy or remove the MCP configuration", antigravityMcpMinVersion, version)
+		return fmt.Errorf("antigravity MCP requires a newer version: agy %s or later (detected %s); upgrade agy or remove the MCP configuration", antigravityMcpMinVersion, version)
 	}
 	return nil
 }
@@ -258,10 +260,10 @@ func CleanupStaleAntigravityMcpDirs() int {
 	return removed
 }
 
-// antigravityMcpStillConnectingRe matches the line agy logs while print mode
-// waits for MCP servers to connect before the turn starts, e.g.
-// `MCP: 1 server(s) still connecting after 30s: probe`. That wait lasts up to
-// five minutes and produces no output.
+// antigravityMcpStillConnectingRe matches the line agy logs every 30s while
+// print mode waits for MCP servers to connect before the turn starts, e.g.
+// `MCP: 1 server(s) still connecting after 30s: probe`. The wait lasts up to
+// five minutes; agy 1.5.32 emits only its init event during it.
 var antigravityMcpStillConnectingRe = regexp.MustCompile(`MCP: \d+ server\(s\) still connecting after (\S+): ([^\r\n]+)`)
 
 // antigravityMcpStillConnecting names the servers agy last reported as still

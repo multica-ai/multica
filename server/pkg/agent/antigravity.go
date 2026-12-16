@@ -781,9 +781,12 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			finalStatus = "failed"
 			finalError = fmt.Sprintf("agy provider error: %s", providerErr)
 		}
-		if finalStatus == "timeout" || finalStatus == "failed" {
+		if (finalStatus == "timeout" || finalStatus == "failed") &&
+			len(turn.steps) == 0 && !mayHaveModelWork && antigravityProviderError(logPath) == "" {
 			// Print mode waits up to five minutes for MCP servers before the
-			// turn starts, in silence. Name the server that held it up.
+			// turn starts, in silence. When the turn never started, name the
+			// server that held it up. A server that was slow but connected
+			// says nothing about a failure later in the turn.
 			if waiting := antigravityMcpStillConnecting(logPath); waiting != "" {
 				finalError += "; " + waiting
 			}
