@@ -301,9 +301,10 @@ export function createZhDict(): LandingDict {
       {
         version: "0.16.1",
         date: "2026-12-16",
-        title: "文档容量更大、@ 提及始终列出智能体，以及 Claude 后台任务和聊天修复",
+        title: "附件可预览 Excel、Word 和压缩包，文档容量更大，@ 提及始终列出智能体，以及 Claude 和聊天修复",
         changes: [],
         features: [
+          "附件可直接预览 Excel、Word、ZIP 和 tar 压缩包、diff、Mermaid 文件和 Jupyter Notebook。",
           "文档上限提升至 262,144 字符，65,536 字符以内仍可实时多人协作编辑。",
           "输入 @ 时智能体和小队单独成组，大型工作区也不会被挤掉，最近提及的对象排在最前。",
           "CLI 新增 agent skills remove，可移除智能体的指定技能并保留其余技能。",
@@ -320,6 +321,7 @@ export function createZhDict(): LandingDict {
           "因配额不足被拒的运行计为零用量，MiniMax Code 运行显示真实费用而非 $0.00。",
           "守护进程清理和桌面端「设置 → 存储空间」会保留含未提交修改、未推送提交或 stash 的检出。",
           "在已启用 Connected Apps 的工作区，Droid、Amp 和部分 OpenCode 2.x 运行不再启动前就失败。",
+          "Windows 上用户目录名较长时，使用 unelevated 沙箱的 Codex 运行也能正常执行命令。",
           "使用 multica[bot] 时，没有 GitHub 凭据的机器也能检出私有仓库，损坏的仓库缓存会自动修复。",
           "Telegram 回复中的 Issue 引用会链接到 Multica 页面，用下划线写的斜体也能正确显示。",
           "连接飞书 / Lark 时会申请 lark-cli 所需的权限，智能体能读到邮件主题和正文。",
@@ -328,8 +330,7 @@ export function createZhDict(): LandingDict {
           "聊天中删掉的待上传附件不会再复活，回到底部后也会继续跟随新回复。",
           "重新提交失败的快速创建时遇到网络错误，原附件会保留，再试一次即可。",
           "长 Issue 里的宽表格不再把滚动拉回底部，解决讨论后也会停留在原位置。",
-          "Windows 桌面端的附件预览和交付物概览，按钮不再被窗口控制按钮遮挡。",
-          "修复文档评论报错、减少动态效果下的 Mermaid 图表、小队归档和移动端项目页的小问题。",
+          "修复文档评论报错、减少动态效果下的 Mermaid 图表、Windows 浮层、小队归档、移动端项目页等问题。",
         ],
       },
       {

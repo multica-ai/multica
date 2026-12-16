@@ -316,9 +316,10 @@ export function createEnDict(): LandingDict {
       {
         version: "0.16.1",
         date: "2026-12-16",
-        title: "Longer docs, agents always listed in @ mentions, and fixes for Claude background tasks and chat",
+        title: "Excel, Word, and archive previews, longer docs, agents always in @ mentions, and Claude and chat fixes",
         changes: [],
         features: [
+          "Attachments now preview Excel and Word files, ZIP and tar archives, diffs, Mermaid files, and Jupyter notebooks.",
           "Docs now hold up to 262,144 characters, with live co-editing up to 65,536.",
           "Typing @ lists agents and squads in their own section, even in large workspaces, with recent mentions on top.",
           "New in the CLI: agent skills remove, to unassign specific skills from an agent and keep the rest.",
@@ -335,6 +336,7 @@ export function createEnDict(): LandingDict {
           "Runs refused for quota count as zero usage, and MiniMax Code runs show their real cost instead of $0.00.",
           "Daemon cleanup and Settings → Storage on desktop keep checkouts that have uncommitted changes, unpushed commits, or stashes.",
           "Where Connected Apps is enabled, Droid, Amp, and some OpenCode 2.x runs no longer fail before starting.",
+          "On Windows, Codex runs using the unelevated sandbox now work when your profile folder has a long name.",
           "Agents using multica[bot] can check out private repositories on machines without GitHub credentials, and broken repo caches repair themselves.",
           "Telegram replies link Issue references to their Multica page and render italics written with underscores.",
           "Connecting Feishu / Lark now grants the permissions lark-cli needs, so agents can read mail subjects and bodies.",
@@ -343,8 +345,7 @@ export function createEnDict(): LandingDict {
           "In Chat, deleted uploads no longer come back, and returning to the bottom follows new replies again.",
           "If a network error interrupts resubmitting a failed quick create, its attachments are kept and you can try again.",
           "In long Issues, wide tables no longer snap scrolling to the bottom, and resolving a thread keeps your place.",
-          "On Windows desktop, the attachment viewer and deliverables overview keep their buttons clear of the window controls.",
-          "Smaller fixes to doc comment errors, Mermaid diagrams under Reduce motion, squad archiving, and project pages on mobile.",
+          "Smaller fixes to doc comment errors, Mermaid diagrams under Reduce motion, Windows desktop overlays, squad archiving, and mobile project pages.",
         ],
       },
       {
