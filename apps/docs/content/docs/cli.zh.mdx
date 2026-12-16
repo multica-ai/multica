@@ -284,9 +284,12 @@ multica agent update <agent-id> --help
 multica skill list
 multica skill get <skill-id>
 multica skill import --url <skill-url>
+multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
+
+要解除多个 skill 的绑定，可向 `remove` 传入以逗号分隔的 ID。命令遇到第一个错误就会停止，已解除的绑定不会恢复。重试前先用 `multica agent skills list <agent-id>` 确认当前绑定。
 
 导入时遇到同名 skill，默认会停止且不修改现有内容。按意图选择：
 
@@ -508,7 +511,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | 命令 | 子命令 | 用途 | 关键 flag |
 | --- | --- | --- | --- |
 | `issue` | `list` | 列出任务 | `--status`、`--include-closed`（同时列出默认隐藏的已取消任务）、`--priority`、`--assignee`、`--project`、`--blocked`（仅列出等待未结束前置任务或前置阶段的任务）、`--updated-since` / `--updated-until`（配套的 RFC3339 时间范围）、`--metadata`（可重复）、`--property`（可重复，`"名称=值"` 或 `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` 这样的比较；`__none__` 匹配未设置）、`--limit`、`--offset`、`--sort`（支持 `property:<名称或 id>`）、`--full-id`、`--fields`（仅 JSON；逗号分隔，只输出这些字段）、`--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
-| | `get <id>` | 查看单个任务（包含 `pinned_comments`） | `--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
+| | `get <id>` | 查看单个任务（仅 JSON 输出包含 `pinned_comments`） | `--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
 | | `create` | 创建任务 | `--title`（必填）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee`、`--parent`、`--stage`、`--blocked-by`（可重复；开始前需等待的任务编号或 UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（可重复）、`--property`（可重复）、`--allow-duplicate`（已有同名未关闭任务时仍创建） |
 | | `update <id>` | 更新任务字段 | 与 `create` 同类字段，另有 `--remove-blocked-by`（可重复；移除手动阻塞）、`--description-base-revision`（取自 `issue get`，描述已变更时拒绝覆盖）、`--position`、`--no-start`、`--duplicate-of` |
 | | `edit-description <id>` | 精确替换任务描述中的局部文本，无需整篇重写 | `--old` / `--old-file`（必填）、`--new` / `--new-file`（必填）、`--replace-all` |

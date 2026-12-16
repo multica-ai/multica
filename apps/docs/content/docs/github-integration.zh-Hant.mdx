@@ -59,6 +59,8 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 **PR 合併後，任務狀態改為** 對所有程式碼託管平臺生效，包括[自託管 Git 程式碼託管](/vcs-integration)。
 
+在**託管 Bot 身分**模式下，如果指定的 `https://github.com` 儲存庫已加入工作區或任務所屬專案，且 GitHub App 有權存取，`multica repo checkout` 會使用僅限該儲存庫的 GitHub App 權杖複製及更新快取。即使是私人儲存庫，也不必在執行時主機上另行登入 GitHub。儲存庫更名後請更新 Multica 中的儲存庫 URL，因為這些經過驗證的要求不會跟隨重新導向。
+
 在 **託管 Bot 身分** 模式下，每位成員可在 **設定 → 個人資料** 的 **Git 身分** 中設定個人署名：點擊 **關聯 GitHub** 自動同步 GitHub 使用者名稱與 noreply 電子郵件（讓 AI 代理提交計入個人貢獻），或點擊 **填寫** 手動輸入提交姓名與電子郵件（適用於 GitLab、自託管 Git 或不關聯 GitHub 的情境）。Multica 不會自動使用你的 Multica 登入電子郵件。
 
 ## 讓 PR 關聯到任務

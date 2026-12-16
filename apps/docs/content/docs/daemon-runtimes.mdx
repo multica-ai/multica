@@ -108,7 +108,7 @@ Installation starts automatically once the last running task finishes. Only one 
 
 Once registered, a runtime keeps a persistent connection. When a new run enters the queue, the server notifies the matching daemon; the daemon also polls periodically so a dropped connection does not lose the notification. When a runtime is online with spare capacity, runs usually start immediately.
 
-The daemon sends a heartbeat every 15 seconds. The server combines heartbeats and connection state to decide whether a runtime is online; after a daemon exits unexpectedly, the runtime is marked offline within about 3 minutes at the latest. For the first 5 minutes after losing contact, the **Runtimes** page shows it as "Recently lost", then as "Offline".
+By default, the daemon sends a heartbeat every 15 seconds over WebSocket. If acknowledgments stop, it sends heartbeats for the affected runtimes in HTTP batches. The server can extend the interval between batches. The server combines heartbeats and connection state to decide whether a runtime is online; after a daemon exits unexpectedly, the runtime is marked offline within about 3 minutes at the latest. For the first 5 minutes after losing contact, the **Runtimes** page shows it as "Recently lost", then as "Offline".
 
 When a runtime is offline:
 
@@ -195,8 +195,9 @@ The table covers whole-directory cleanup for directories managed by Multica. Run
 
 | Run source | When it is removed |
 |---|---|
-| Issue | Once the issue is in a status of the `done` or `closed` category and has not been updated for 24 hours; or 24 hours after completion when an open issue's clean branch is already merged into the remote default branch |
-| Chat | 24 hours after the session is archived; on the next cleanup after the session is deleted. While active, the record directory stays, and clean pushed `workdir/<repo>` checkouts are reclaimed after 7 days idle (re-checked out on demand) |
+| Issue | 24 hours after the last update for issues in the `done` or `closed` category. For open issues, 24 hours after the last run if at least one checkout has merged into the remote default branch, all others are merged or unchanged, and `workdir/` has no other visible entries |
+| Chat | For an archived session, 24 hours after its last update; on the next cleanup after the session is deleted. While active, the record directory stays, and clean pushed `workdir/<repo>` checkouts are reclaimed after 7 days idle (re-checked out on demand) |
+| Doc discussion | 24 hours after the last run ends |
 | Autopilot (Run Only), quick create | On the next cleanup after the run ends |
 | No owner found (missing metadata, or the server no longer has the record) | After 72 hours without changes to the directory |
 
@@ -204,7 +205,9 @@ While the issue is still open, 12 hours after a run completes only regenerable c
 
 For an unarchived chat in a work directory managed by Multica, the daemon applies the same regenerable content cleanup 12 hours after its last run ends by default, and reclaims clean, pushed `workdir/<repo>` checkouts after 7 days idle (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`) while preserving chat metadata and history. After a successful artifact cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay. For chats in a project's local directory, only the exact Codex cache paths above are cleaned.
 
-When total disk usage under the workspaces root exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` by default; `0` disables), the daemon evicts inactive entries oldest-first in four safety tiers: terminal run directories → regenerable artifacts → clean unchanged/merged worktrees → oldest-idle clean pushed worktrees. Running tasks, active local environments, in-place record directories, and checkouts with uncommitted or unpushed work are never evicted. You can also preview or run cleanup on demand with `multica daemon gc` (supports `--dry-run`, `--artifacts-only`, and `--max-bytes`).
+When total disk usage under the workspaces root exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` by default; `0` disables), the daemon evicts inactive entries oldest-first in four safety tiers: terminal run directories → regenerable artifacts → clean unchanged/merged worktrees → oldest-idle clean pushed worktrees. Quota eviction never removes running tasks, active local environments, in-place record directories, or checkouts with uncommitted or unpushed work. You can also preview or run cleanup on demand with `multica daemon gc` (supports `--dry-run`, `--artifacts-only`, and `--max-bytes`).
+
+Before removing a whole directory to meet the quota or reclaim a merged branch, the daemon checks the Git repositories it finds, including nested repositories and initialized submodules. It skips the directory if it cannot confirm the work is clean and pushed. **Time-based expiration can still discard local changes.** Push your commits and copy any other files you need outside the run directory before it expires.
 
 When a run works in place, its working directory is your project directory. The daemon leaves it alone during cleanup. Its record directory keeps daemon logs and `output/`. After `MULTICA_GC_COMPLETED_TASK_TTL` (14 days by default), the daemon removes its entire `codex-home` if session history is stored outside the record directory. Homes with task-local session history are retained. Set the variable to `0` to disable home expiry. A later run rebuilds the home and reconnects the conversation store; that store still follows its own session retention policy below.
 

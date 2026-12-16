@@ -92,7 +92,7 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 
 置顶或取消置顶不会产生时间线活动记录、不发送收件箱通知，也不会触发唤醒。编辑评论会保留置顶状态，删除评论会清除置顶。访客在有权限查看的任务中可以看到置顶评论，但不能置顶或取消置顶。
 
-在 CLI 中可使用 `multica issue comment pin <comment-id>` 和 `multica issue comment unpin <comment-id>`；`multica issue get` 也会返回 `pinned_comments`，让智能体先读到置顶结论。
+在 CLI 中可使用 `multica issue comment pin <comment-id>` 和 `multica issue comment unpin <comment-id>`；`multica issue get <id> --output json` 也会返回 `pinned_comments`，让智能体先读到置顶结论。
 
 ## 从评论创建子任务
 
@@ -123,6 +123,8 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 | **任务** | 插入另一条任务的链接，不发通知，不触发智能体。 |
 | **项目** | 插入一个项目的链接，不发通知，不触发智能体。 |
 | **@all** | 通知全部工作区成员；提及本身不启动智能体。工作智能体的评论仍会交回任务所属小队的队长，或委派线程中的客座小队队长，除非显式提及了智能体或小队。 |
+
+只输入 `@` 时，**最近**会显示你在这台设备的当前工作区里最近选过的智能体、小队或成员，最多 3 个。小队归在**智能体**组，不在成员组。输入关键词后，各组按相关性排序。
 
 直接输入纯文本 `@name` 不会创建提及，需从编辑器的候选列表中选择。也可以输入 `#` 快速搜索并链接任务；输入有效的任务编号时，编辑器会自动转换为任务链接。
 

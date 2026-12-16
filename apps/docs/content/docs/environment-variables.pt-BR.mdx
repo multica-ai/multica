@@ -108,7 +108,7 @@ O SMTP tem prioridade sobre o Resend sempre que `SMTP_HOST` não estiver vazio.
 | `SMTP_USERNAME` | vazio | Usuário; deixe vazio para relays anônimos |
 | `SMTP_PASSWORD` | vazio | Senha |
 | `SMTP_FROM_EMAIL` | recai em `RESEND_FROM_EMAIL` | Envelope From e cabeçalho From da mensagem |
-| `SMTP_TLS` | `starttls` | `implicit`, `smtps` ou `ssl` significa TLS implícito; a porta 465 ativa isso automaticamente |
+| `SMTP_TLS` | `implicit` na porta `465`, `starttls` nas demais | `implicit`, `smtps` ou `ssl` inicia TLS na conexão. Definir `starttls` substitui o padrão da porta e ativa TLS somente se o relay oferecer STARTTLS |
 | `SMTP_TLS_INSECURE` | `false` | Pula a verificação de certificado; apenas redes internas confiáveis |
 | `SMTP_EHLO_NAME` | hostname | EHLO/FQDN exigido por relays restritivos |
 
@@ -288,7 +288,7 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | Nome de exibição do runtime |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Intervalo de polling de execuções quando nenhum evento de despertar chega |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Limite superior para polls de segurança de claim em WebSocket saudável, configurado independentemente de `MULTICA_DAEMON_POLL_INTERVAL`; o jitter para baixo torna o padrão normal entre `2m30s` e `2m45s`, enquanto servidores antigos e claims incertos mantêm o intervalo comum de polling |
-| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo de heartbeat |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo básico de heartbeat. No envio em lote por HTTP como alternativa, o servidor pode aumentar esse intervalo, mas não reduzi-lo |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Limite de execuções simultâneas por daemon |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Limite absoluto de tempo por execução; `0` significa sem limite |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Limite de silêncio sem saída nem execução de ferramentas; `0` desativa completamente o watchdog; o silêncio durante um `clock.sleep` do Codex (no máximo `12h`) só conta depois que o sleep termina ou passa do fim anunciado |
@@ -325,7 +325,7 @@ O daemon limpa periodicamente diretórios de execução, caches de repositórios
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | Defina como `false` ou `0` para desligar todo o ciclo de limpeza |
 | `MULTICA_GC_INTERVAL` | `2h` | Intervalo entre execuções de limpeza; a primeira ocorre cerca de 30 segundos após o daemon iniciar |
-| `MULTICA_GC_TTL` | `24h` | Quanto tempo após uma tarefa entrar na categoria `done` ou `closed`, uma sessão de chat ser arquivada ou a branch limpa de uma tarefa aberta ser mesclada na branch padrão remota, seus diretórios de execução são removidos |
+| `MULTICA_GC_TTL` | `24h` | Retenção desde a última atualização para tarefas nas categorias `done` ou `closed` e chats arquivados. Para discussões em documentos e branches de tarefas abertas já mescladas, conte a partir do fim da última execução |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | Quanto tempo após a conclusão os diretórios gerenciados de execução de tarefa — ou apenas `codex-home` em execuções de diretório local — são removidos. Execuções locais mantêm logs do daemon, saída e sessões armazenadas externamente; homes com histórico local de sessão permanecem. `0` desativa essa expiração |
 | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | Quanto tempo após a conclusão um checkout `workdir/<repo>` limpo e somente leitura de uma tarefa aberta permanece antes de apenas o checkout ser removido (mantendo `logs/` e `output/`); `0` desativa essa limpeza antecipada |
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | Por quanto tempo um checkout `workdir/<repo>` limpo e enviado (pushed) de uma sessão de chat ativa fica ocioso antes de apenas o checkout ser removido (mantendo metadados e histórico do chat); `0` o mantém |

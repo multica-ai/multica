@@ -108,7 +108,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `SMTP_USERNAME` | 空 | 使用者名稱；匿名 relay 留空 |
 | `SMTP_PASSWORD` | 空 | 密碼 |
 | `SMTP_FROM_EMAIL` | 回退到 `RESEND_FROM_EMAIL` | Envelope From 與郵件 From |
-| `SMTP_TLS` | `starttls` | `implicit`、`smtps` 或 `ssl` 表示隱式 TLS；465 會自動啟用 |
+| `SMTP_TLS` | 連接埠 `465` 為 `implicit`，其餘為 `starttls` | `implicit`、`smtps` 或 `ssl` 在連線時啟用 TLS。明確設定 `starttls` 會覆寫連接埠預設值，僅在中繼支援 STARTTLS 時升級 |
 | `SMTP_TLS_INSECURE` | `false` | 跳過憑證校驗，僅用於可信內網 |
 | `SMTP_EHLO_NAME` | 主機名 | 嚴格 relay 要求的 EHLO/FQDN |
 
@@ -284,7 +284,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` | 執行時顯示名 |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | 沒有喚醒事件時的執行輪詢間隔 |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 健康 WebSocket 下 claim 安全輪詢的上限，與 `MULTICA_DAEMON_POLL_INTERVAL` 獨立配置；向下抖動後預設實際為 `2m30s`–`2m45s`，舊 Server 或結果不確定的 claim 仍使用普通輪詢間隔 |
-| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 心跳間隔 |
+| `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 基本心跳間隔。改用 HTTP 批次傳送時，伺服器可以延長此間隔，但不能縮短 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 單個守護程序的併發執行上限 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 單次執行的絕對時限；`0` 表示不設定 |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 沒有輸出且沒有工具執行時的靜默上限；`0` 表示整套 watchdog 關閉；Codex `clock.sleep`（最長 `12h`）期間的靜默不計入，等 sleep 結束或過了它宣告的結束時間才開始計時；Claude Code 執行中自己啟動的背景任務（`run_in_background`、背景 agent、Monitor）仍在執行或其結果尚未處理時，執行會保持進行中且沒有輸出，這段等待計入靜默 |
@@ -315,7 +315,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 |---|---|---|
 | `MULTICA_GC_ENABLED` | `true` | 設為 `false` 或 `0` 關閉整個清理迴圈 |
 | `MULTICA_GC_INTERVAL` | `2h` | 兩輪清理之間的間隔；守護程序啟動約 30 秒後先清理一次 |
-| `MULTICA_GC_TTL` | `24h` | 任務進入 `done` 或 `closed` 分類、聊天會話歸檔、或未關閉任務的乾淨分支已合入遠端預設分支後，再過多久刪除對應執行目錄 |
+| `MULTICA_GC_TTL` | `24h` | `done` 或 `closed` 分類的任務及已歸檔的聊天從最後更新起算。文件討論和未關閉任務的已合併分支從上次執行結束起算 |
 | `MULTICA_GC_COMPLETED_TASK_TTL` | `14d` | 執行完成後多久刪除受管任務目錄；本地目錄執行只刪除 `codex-home`，保留 daemon 日誌、輸出和外部會話儲存，仍有本地會話記錄的 home 不刪除。`0` 表示關閉此到期清理 |
 | `MULTICA_GC_UNCHANGED_CHECKOUT_TTL` | `24h` | 未關閉任務中乾淨且無改動的唯讀 `workdir/<repo>` 檢出完成後多久回收（僅清程式碼目錄，保留 `logs/` 與 `output/`）；`0` 表示關閉 |
 | `MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL` | `7d` | 活躍聊天會話中乾淨且已推送的 `workdir/<repo>` 檢出閒置多久後回收（保留聊天中繼資料與歷史）；`0` 表示保留 |

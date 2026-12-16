@@ -189,7 +189,7 @@ All three accept `--output json`. `multica environment` is the long form of `mul
 These commands use the running task's credential, so they **only work inside an agent run**. Running them in your own terminal fails with `MULTICA_DAEMON_PORT not set`. To start or stop an environment yourself, use the sidebar.
 </Callout>
 
-If the start command exits before it is ready, `multica env start` fails and prints the last lines of its log. If it is still not answering after 10 minutes, the command returns, the environment stays **Starting**, and the reason (such as "not answering at http://localhost:41000") is shown with it.
+If the start command exits before it is ready, `multica env start` fails and prints the last lines of its log. If it is still not answering after 10 minutes, the command returns, the environment stays **Starting**, and the reason (such as `not answering at http://localhost:41000`) is shown with it.
 
 Environments belong to the issue, not to a single run: a later run on the same issue can list and stop what an earlier one started. Starting a name again reuses the running environment only when it runs from the same checkout on this machine. A run with a different checkout starts a second instance under the same name, on its own ports, so check `multica env list` before starting one.
 
