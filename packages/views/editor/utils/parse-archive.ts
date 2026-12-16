@@ -10,7 +10,7 @@
  *   - PAX extended headers slice record lengths in UTF-8 bytes (per POSIX spec)
  *     so multi-byte CJK/Unicode filenames never bleed into adjacent headers.
  *   - Entry paths are normalized to drop traversal segments (`..`), leading
- *     slashes, and macOS `__MACOSX/` metadata clutter.
+ *     slashes, and macOS metadata clutter (`__MACOSX/`, `._*`, `.DS_Store`).
  */
 
 import type { ArchiveFormat } from "./preview";
@@ -58,8 +58,27 @@ export function normalizeArchivePath(rawPath: string): string | null {
   }
   if (clean.length === 0) return null;
   if (clean[0] === "__MACOSX") return null;
-  if (clean[clean.length - 1] === ".DS_Store") return null;
+  const name = clean[clean.length - 1]!;
+  // `._name` holds the macOS metadata of `name`; macOS `tar` adds one per file.
+  if (name === ".DS_Store" || name.startsWith("._")) return null;
   return clean.join("/");
+}
+
+/**
+ * `ditto` and `zip` on macOS write UTF-8 entry names without setting the ZIP
+ * UTF-8 flag, and fflate returns the names of unflagged entries with one
+ * character per byte. Names that are not valid UTF-8 stay as they are.
+ */
+function decodeZipEntryName(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (!/^[\x00-\xff]*[\x80-\xff][\x00-\xff]*$/.test(name)) return name;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(name, (ch) => ch.charCodeAt(0)),
+    );
+  } catch {
+    return name;
+  }
 }
 
 function parseOctal(bytes: Uint8Array, offset: number, length: number): number {
@@ -268,7 +287,7 @@ export async function parseArchive(
   unzipSync(bytes, {
     filter(file) {
       if (file.name.endsWith("/")) return false;
-      const normalized = normalizeArchivePath(file.name);
+      const normalized = normalizeArchivePath(decodeZipEntryName(file.name));
       if (!normalized) return false;
       if (entries.length >= MAX_ARCHIVE_ENTRIES) {
         truncated = true;
