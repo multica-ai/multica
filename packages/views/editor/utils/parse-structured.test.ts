@@ -10,6 +10,23 @@ describe("parseStructured", () => {
     });
   });
 
+  it.each([
+    ["json", '{"id":1234567890123456789,"ids":[-9007199254740993],"n":42,"f":0.5,"e":1e21}'],
+    ["yaml", "id: 1234567890123456789\nids: [-9007199254740993]\nn: 42\nf: 0.5\ne: 1e21\n"],
+  ] as const)("keeps every digit of a large integer in %s", (format, text) => {
+    expect(parseStructured(text, format)).toEqual({
+      ok: true,
+      value: { id: 1234567890123456789n, ids: [-9007199254740993n], n: 42, f: 0.5, e: 1e21 },
+    });
+  });
+
+  it("keeps every digit of a large integer in JSON Lines", () => {
+    expect(parseStructured('{"id":1234567890123456789}\n{"id":2}\n', "jsonl")).toEqual({
+      ok: true,
+      value: [{ id: 1234567890123456789n }, { id: 2 }],
+    });
+  });
+
   it("reports why JSON failed", () => {
     const result = parseStructured('{"a":', "json");
     expect(result.ok).toBe(false);
