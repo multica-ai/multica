@@ -100,6 +100,8 @@ CI, 스크립트 또는 브라우저 OAuth를 지원하지 않는 클라이언�
 
 모든 호출은 워크스페이스 멤버 권한, 비공개 프로젝트·문서 ACL 및 머신 자격 증명 보호 규칙을 적용합니다. 읽기 전용 권한에서는 쓰기 도구가 숨겨지고 서버에서 거부됩니다.
 
+`content[0].text`에 담기는 JSON의 크기는 최대 60,000바이트입니다. 서버가 이 제한에 맞춰 결과를 줄이면 `truncated`를 `true`로 설정합니다. 이때 `truncated_fields`에 일부 내용이 생략된 최상위 필드 목록이 표시됩니다. `continuation`은 Multica에서 태스크를 여는 등 나머지 내용을 읽는 방법을 안내합니다. 읽기 요청 시 이 제한 안에서 유용한 데이터를 반환할 수 없으면 도구는 `isError`를 `true`로 설정하고 `result_too_large` 코드를 반환합니다. 결과가 일부 생략되었다는 이유로 이미 성공한 쓰기 작업을 반복하지 마세요.
+
 ### 읽기 전용 MCP Resources
 
 `@` 멘션이나 리소스 탐색을 지원하는 클라이언트는 `resources/templates/list`, `resources/list`(최근 활성 20건), `resources/read` 를 통해 Markdown으로 바로 읽을 수 있습니다.

@@ -1,7 +1,6 @@
 package publicmcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -348,8 +347,13 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 	}
 
 	payload, ws, err := s.runTool(ctx, cc, name, args)
-	durationMS := time.Since(start).Milliseconds()
 	meta := extractCallMetadata(name, args, payload)
+	var text string
+	var truncated bool
+	if err == nil {
+		text, truncated, err = encodeToolResult(name, payload)
+	}
+	durationMS := time.Since(start).Milliseconds()
 	if err != nil {
 		slog.InfoContext(ctx, "publicmcp: tool call failed",
 			"user_id", cc.pat.UserID,
@@ -385,31 +389,22 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 		"target_id", meta.TargetID,
 		"issue_identifier", meta.IssueIdentifier,
 		"duration_ms", durationMS,
+		"truncated", truncated,
 	)
 	s.recordToolCall(ctx, cc, ws, name, actionKind, "ok", "", durationMS, meta)
-	return toolJSONResult(payload)
+	return toolTextResult(text)
 }
 
 func toolError(msg string) map[string]any {
-	return map[string]any{
-		"isError": true,
-		"content": []map[string]any{
-			{"type": "text", "text": msg},
-		},
+	if msg == errResultTooLarge.Error() || len(msg) > maxToolResultBytes {
+		msg = `{"code":"result_too_large","error":"The result exceeds the MCP text budget. Request less data or open the item in Multica."}`
 	}
+	result := toolTextResult(msg)
+	result["isError"] = true
+	return result
 }
 
-func toolJSONResult(v any) map[string]any {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return toolError(fmt.Sprintf("failed to encode tool result: %v", err))
-	}
-	text := strings.TrimSpace(buf.String())
-	if len(text) > maxToolResultBytes {
-		text = truncateUTF8(text, maxToolResultBytes-120) + "\n... [truncated to fit context budget; use narrower filters or pagination]"
-	}
+func toolTextResult(text string) map[string]any {
 	return map[string]any{
 		"content": []map[string]any{
 			{"type": "text", "text": text},

@@ -100,6 +100,8 @@ multica mcp --workspace <workspace-slug>
 
 所有调用都会严格执行工作区成员权限、私有项目/文档 ACL 以及机器凭据护栏；只读授权会自动隐藏写入工具，并在服务端直接拒绝写入调用。
 
+`content[0].text` 中的 JSON 最多为 60,000 字节。如果服务器为满足此限制而缩短结果，会将 `truncated` 设为 `true`。此时，`truncated_fields` 会列出受影响的顶层字段，`continuation` 会说明如何查看剩余内容，例如在 Multica 中打开任务。如果读取时无法在此限制内返回有用的数据，工具会将 `isError` 设为 `true` 并返回错误码 `result_too_large`。写入成功后，即使结果不完整，也不要重复写入。
+
 ### 只读 MCP Resources
 
 支持 `@` 引用或资源浏览的客户端可通过 `resources/templates/list`、`resources/list`（返回最近活跃的 20 条资源）与 `resources/read` 以 Markdown 格式直接读取：

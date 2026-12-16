@@ -100,6 +100,8 @@ Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`
 
 Chaque appel applique vos droits de membre, les ACL des projets/documents privés et les garde-fous des identifiants machine. Les autorisations en lecture seule masquent les outils d'écriture et les refusent côté serveur.
 
+Le JSON dans `content[0].text` est limité à 60 000 octets. Si le serveur raccourcit le résultat pour respecter cette limite, il définit `truncated` sur `true`. Le tableau `truncated_fields` liste les champs de premier niveau concernés et `continuation` indique comment lire la suite, par exemple en ouvrant la tâche dans Multica. Si l’outil ne peut renvoyer aucune donnée utile dans cette limite, il fixe `isError` à `true` et renvoie le code `result_too_large`. Ne répétez pas une écriture réussie simplement parce que le résultat est partiel.
+
 ### Ressources MCP en lecture seule
 
 Les clients prenant en charge les mentions `@` ou le parcours de ressources peuvent lire directement en Markdown via `resources/templates/list`, `resources/list` (20 éléments actifs récents) et `resources/read` :
