@@ -8,10 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
@@ -362,6 +364,23 @@ func TestAPIRateLimitFailsOpen(t *testing.T) {
 		t.Fatalf("metrics = %+v, want three fail_open", metrics.calls)
 	}
 
+	// With the membership cache down too, a request naming its workspace is
+	// admitted at once: the database does not take every membership check.
+	pool := openPool(t)
+	t.Cleanup(pool.Close)
+	counted := &countingDBTX{DBTX: pool}
+	metrics = &recordedAPIRateLimitMetrics{}
+	l = NewAPIRateLimiter(enforce(1), APIRateLimitDeps{Redis: down, Queries: db.New(counted), Metrics: metrics})
+	for i := 0; i < 3; i++ {
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "redis down, workspace named")
+	}
+	if n := counted.queries.Load(); n != 0 {
+		t.Fatalf("membership checks went to the database %d times while Redis was down", n)
+	}
+	if metrics.count(APIRateLimitPAT, APIRateLimitFailOpen) != 3 {
+		t.Fatalf("metrics = %+v, want three fail_open", metrics.calls)
+	}
+
 	slow := &slowGates{release: make(chan struct{})}
 	t.Cleanup(func() { close(slow.release) })
 	l = f.limiter(t, enforce(1), slow)
@@ -373,6 +392,36 @@ func TestAPIRateLimitFailsOpen(t *testing.T) {
 	if f.metrics.count(APIRateLimitPAT, APIRateLimitFailOpen) != 1 {
 		t.Fatalf("metrics = %+v, want one fail_open", f.metrics.calls)
 	}
+
+	// Cloud failing fast is reported the same way as Cloud being slow.
+	l = f.limiter(t, enforce(1), downGates{})
+	for i := 0; i < 2; i++ {
+		wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "cloud down")
+	}
+	if f.metrics.count(APIRateLimitPAT, APIRateLimitFailOpen) != 3 {
+		t.Fatalf("metrics = %+v, want three fail_open in all", f.metrics.calls)
+	}
+}
+
+type countingDBTX struct {
+	db.DBTX
+	queries atomic.Int32
+}
+
+func (c *countingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	c.queries.Add(1)
+	return c.DBTX.Query(ctx, sql, args...)
+}
+
+func (c *countingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	c.queries.Add(1)
+	return c.DBTX.QueryRow(ctx, sql, args...)
+}
+
+type downGates struct{}
+
+func (downGates) Gate(context.Context, uuid.UUID, entitlement.GateName) entitlement.Decision {
+	return entitlement.Decision{Gate: entitlement.Gate{Action: entitlement.ActionOff}, Reason: entitlement.ReasonUnavailable}
 }
 
 func retryAfter(t *testing.T, rec *httptest.ResponseRecorder) int {
@@ -424,11 +473,17 @@ func TestAPIRateLimitAuthFailures(t *testing.T) {
 		return rec
 	}
 
-	wantStatus(t, call("guess-1", "10.1.0.1"), http.StatusUnauthorized, "first failure")
+	first := call("guess-1", "10.1.0.1")
+	wantStatus(t, first, http.StatusUnauthorized, "first failure")
+	if first.Header().Get("X-RateLimit-Requests-Limit") != "2" || first.Header().Get("X-RateLimit-Requests-Remaining") != "1" ||
+		first.Header().Get("X-RateLimit-Requests-Reset") == "" {
+		t.Fatalf("counted failure headers = %v", first.Header())
+	}
 	wantStatus(t, call("", "10.1.0.1"), http.StatusUnauthorized, "second failure")
 	refused := call("guess-2", "10.1.0.1")
 	wantStatus(t, refused, http.StatusTooManyRequests, "third failure")
-	if refused.Header().Get("Retry-After") == "" || !strings.Contains(refused.Body.String(), APIRateLimitCode) {
+	if refused.Header().Get("Retry-After") == "" || refused.Header().Get("X-RateLimit-Requests-Remaining") != "0" ||
+		!strings.Contains(refused.Body.String(), APIRateLimitCode) {
 		t.Fatalf("refusal = %v %s", refused.Header(), refused.Body.String())
 	}
 	for i := 0; i < 3; i++ {
@@ -438,7 +493,8 @@ func TestAPIRateLimitAuthFailures(t *testing.T) {
 		}
 	}
 	wantStatus(t, call("guess-3", "10.1.0.2"), http.StatusUnauthorized, "another address")
-	if f.metrics.count(APIRateLimitUnauthenticated, APIRateLimitReject) != 1 {
+	if f.metrics.count(APIRateLimitUnauthenticated, APIRateLimitReject) != 1 ||
+		f.metrics.count(APIRateLimitUnauthenticated, APIRateLimitAllow) != 3 {
 		t.Fatalf("metrics = %+v", f.metrics.calls)
 	}
 }

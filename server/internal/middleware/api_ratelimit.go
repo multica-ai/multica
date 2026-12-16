@@ -241,16 +241,9 @@ func (w *authFailureWriter) WriteHeader(status int) {
 		return
 	}
 	w.wrote = true
-	if status == http.StatusUnauthorized {
-		if res, ok := w.limiter.allow(w.request.Context(), w.bucket); ok && res.Allowed == 0 {
-			if w.bucket.action == entitlement.ActionEnforce {
-				w.limiter.record(w.bucket, APIRateLimitReject)
-				w.refused = true
-				writeAPIRateLimited(w.ResponseWriter, w.bucket, res.RetryAfter)
-				return
-			}
-			w.limiter.record(w.bucket, APIRateLimitWouldReject)
-		}
+	if status == http.StatusUnauthorized && !w.limiter.admit(w.ResponseWriter, w.request, w.bucket, requestHeaders) {
+		w.refused = true
+		return
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
@@ -363,7 +356,13 @@ func (l *APIRateLimiter) bucket(r *http.Request) (apiBucket, bool) {
 	if pat, ok := PersonalAccessTokenFromContext(ctx); ok && pat.WorkspaceID != "" {
 		workspaceID = pat.WorkspaceID
 	} else {
-		workspaceID = l.memberWorkspace(ctx, userID, r.Header.Get("X-Workspace-ID"))
+		var ok bool
+		if workspaceID, ok = l.memberWorkspace(ctx, userID, r.Header.Get("X-Workspace-ID")); !ok {
+			// Redis is failing: counting would fail too, and the database
+			// must not take every membership check instead.
+			l.record(apiBucket{class: class}, APIRateLimitFailOpen)
+			return apiBucket{}, false
+		}
 	}
 	if workspaceID == "" {
 		return envBucket("account", userID)
@@ -373,6 +372,12 @@ func (l *APIRateLimiter) bucket(r *http.Request) (apiBucket, bool) {
 		return envBucket("workspace", key)
 	}
 	decision, ok := l.gate(ctx, workspaceID)
+	switch decision.Reason {
+	case entitlement.ReasonUnavailable, entitlement.ReasonInvalidPolicy, entitlement.ReasonVersionRegression:
+		// Cloud failed fast rather than slowly; admitted all the same.
+		l.record(apiBucket{class: class}, APIRateLimitFailOpen)
+		return apiBucket{}, false
+	}
 	if !ok || decision.Gate.Limit == nil ||
 		(decision.Gate.Action != entitlement.ActionObserve && decision.Gate.Action != entitlement.ActionEnforce) {
 		return apiBucket{}, false
@@ -385,32 +390,38 @@ func (l *APIRateLimiter) bucket(r *http.Request) (apiBucket, bool) {
 
 // memberWorkspace returns the workspace named by header when the user is a
 // member of it, so a made-up workspace ID cannot open a fresh bucket. Anything
-// else counts in the user's own bucket.
-func (l *APIRateLimiter) memberWorkspace(ctx context.Context, userID, header string) string {
+// else, "", counts in the user's own bucket. ok=false means the membership
+// cache's Redis failed, and the request should be admitted uncounted.
+func (l *APIRateLimiter) memberWorkspace(ctx context.Context, userID, header string) (string, bool) {
 	if header == "" || l.queries == nil {
-		return ""
+		return "", true
 	}
 	wsUUID, err := util.ParseUUID(header)
 	if err != nil {
-		return ""
+		return "", true
 	}
 	userUUID, err := util.ParseUUID(userID)
 	if err != nil {
-		return ""
+		return "", true
 	}
 	workspaceID := util.UUIDToString(wsUUID)
 	cacheCtx, cancel := context.WithTimeout(ctx, apiRateLimitTimeout)
 	defer cancel()
-	if l.memberships.Get(cacheCtx, userID, workspaceID) {
-		return workspaceID
+	member, err := l.memberships.Lookup(cacheCtx, userID, workspaceID)
+	if err != nil {
+		slog.Debug("api rate limit: membership cache unavailable; admitting request", "error", err)
+		return "", false
+	}
+	if member {
+		return workspaceID, true
 	}
 	if _, err := l.queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID: userUUID, WorkspaceID: wsUUID,
 	}); err != nil {
-		return ""
+		return "", true
 	}
 	l.memberships.Set(cacheCtx, userID, workspaceID)
-	return workspaceID
+	return workspaceID, true
 }
 
 // gate reads the workspace's api_requests policy, waiting at most

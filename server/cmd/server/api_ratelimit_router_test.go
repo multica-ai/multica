@@ -19,8 +19,8 @@ func middlewareName(mw func(http.Handler) http.Handler) string {
 
 // TestAPIRateLimitCoversRESTRoutes holds that every route behind the regular
 // Auth middleware passes the API rate limiter (MUL-11336), so a route added
-// to the REST group is limited without extra configuration. The plugin
-// bridge is the one other Auth group: a host-page relay, not a public API.
+// to the REST group or the plugin bridge is limited without extra
+// configuration.
 func TestAPIRateLimitCoversRESTRoutes(t *testing.T) {
 	router := NewRouter(nil, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil)
 
@@ -38,7 +38,7 @@ func TestAPIRateLimitCoversRESTRoutes(t *testing.T) {
 				failuresAt = i
 			}
 		}
-		if authAt < 0 || strings.HasPrefix(route, pluginBridgePrefix) {
+		if authAt < 0 {
 			return nil
 		}
 		checked++
