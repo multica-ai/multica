@@ -74,6 +74,41 @@ func (q *Queries) GetGitHubPRForRefresh(ctx context.Context, arg GetGitHubPRForR
 	return i, err
 }
 
+const getGitHubPRSnapshotForUpdate = `-- name: GetGitHubPRSnapshotForUpdate :one
+SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
+       api_mergeable, api_merge_state_status, checks_rollup_state
+FROM github_pull_request
+WHERE id = $1
+FOR NO KEY UPDATE
+`
+
+type GetGitHubPRSnapshotForUpdateRow struct {
+	HeadSha             string             `json:"head_sha"`
+	SnapshotHeadSha     string             `json:"snapshot_head_sha"`
+	SnapshotFetchedAt   pgtype.Timestamptz `json:"snapshot_fetched_at"`
+	ApiMergeable        pgtype.Text        `json:"api_mergeable"`
+	ApiMergeStateStatus pgtype.Text        `json:"api_merge_state_status"`
+	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
+}
+
+// Reads the stored snapshot inside the write transaction so an identical
+// fetch can skip the rewrite and the broadcast (MUL-11316). The lock is the
+// one UpdateGitHubPRSnapshot takes anyway, taken earlier so the comparison
+// and the write see the same row.
+func (q *Queries) GetGitHubPRSnapshotForUpdate(ctx context.Context, id pgtype.UUID) (GetGitHubPRSnapshotForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getGitHubPRSnapshotForUpdate, id)
+	var i GetGitHubPRSnapshotForUpdateRow
+	err := row.Scan(
+		&i.HeadSha,
+		&i.SnapshotHeadSha,
+		&i.SnapshotFetchedAt,
+		&i.ApiMergeable,
+		&i.ApiMergeStateStatus,
+		&i.ChecksRollupState,
+	)
+	return i, err
+}
+
 const getGitHubPullRequestByID = `-- name: GetGitHubPullRequestByID :one
 SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at FROM github_pull_request WHERE id = $1
 `
@@ -232,6 +267,9 @@ type ListConflictWatchedGitHubPRNumbersInRepoParams struct {
 // Open/draft PRs in one repository that an enabled "wake on merge conflict"
 // rule watches. A merge into the repository can make them conflicting without
 // an event of their own, so the merge webhook re-fetches them.
+// The issue_wakeup predicate must stay identical to the partial index
+// idx_issue_wakeup_pr_conflicts_issue (migration 820), otherwise every merge
+// walks all enabled wakeup rules.
 func (q *Queries) ListConflictWatchedGitHubPRNumbersInRepo(ctx context.Context, arg ListConflictWatchedGitHubPRNumbersInRepoParams) ([]int32, error) {
 	rows, err := q.db.Query(ctx, listConflictWatchedGitHubPRNumbersInRepo,
 		arg.InstallationID,
@@ -250,6 +288,48 @@ func (q *Queries) ListConflictWatchedGitHubPRNumbersInRepo(ctx context.Context, 
 			return nil, err
 		}
 		items = append(items, pr_number)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGitHubPRCheckRunsForCompare = `-- name: ListGitHubPRCheckRunsForCompare :many
+SELECT head_sha, name, status, conclusion, details_url, is_status_context
+FROM github_pull_request_check_run
+WHERE pr_id = $1
+`
+
+type ListGitHubPRCheckRunsForCompareRow struct {
+	HeadSha         string      `json:"head_sha"`
+	Name            string      `json:"name"`
+	Status          string      `json:"status"`
+	Conclusion      pgtype.Text `json:"conclusion"`
+	DetailsUrl      pgtype.Text `json:"details_url"`
+	IsStatusContext bool        `json:"is_status_context"`
+}
+
+func (q *Queries) ListGitHubPRCheckRunsForCompare(ctx context.Context, prID pgtype.UUID) ([]ListGitHubPRCheckRunsForCompareRow, error) {
+	rows, err := q.db.Query(ctx, listGitHubPRCheckRunsForCompare, prID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGitHubPRCheckRunsForCompareRow{}
+	for rows.Next() {
+		var i ListGitHubPRCheckRunsForCompareRow
+		if err := rows.Scan(
+			&i.HeadSha,
+			&i.Name,
+			&i.Status,
+			&i.Conclusion,
+			&i.DetailsUrl,
+			&i.IsStatusContext,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -529,6 +609,8 @@ type ListStaleConflictWatchedGitHubPRsRow struct {
 // comes from the enabled rules, whose count is capped. Like the undecided
 // sweep, an address cursor rotates the bounded batch, so addresses whose
 // fetches keep failing (their snapshot never gets newer) cannot pin it.
+// The issue_wakeup predicate must stay identical to the partial index
+// idx_issue_wakeup_pr_conflicts_issue (migration 820).
 func (q *Queries) ListStaleConflictWatchedGitHubPRs(ctx context.Context, arg ListStaleConflictWatchedGitHubPRsParams) ([]ListStaleConflictWatchedGitHubPRsRow, error) {
 	rows, err := q.db.Query(ctx, listStaleConflictWatchedGitHubPRs,
 		arg.AfterInstallationID,
@@ -562,16 +644,22 @@ func (q *Queries) ListStaleConflictWatchedGitHubPRs(ctx context.Context, arg Lis
 }
 
 const listStaleUndecidedGitHubPRs = `-- name: ListStaleUndecidedGitHubPRs :many
-WITH candidates AS (
-    SELECT installation_id, repo_owner, repo_name, pr_number
+WITH linked_open AS MATERIALIZED (
+    SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number,
+           pr.head_sha, pr.snapshot_head_sha, pr.snapshot_fetched_at,
+           pr.api_mergeable, pr.checks_rollup_state
     FROM github_pull_request AS pr
-    WHERE state IN ('open', 'draft')
+    WHERE pr.state IN ('open', 'draft')
       AND EXISTS (
           SELECT 1
           FROM issue_pull_request AS ipr
           WHERE ipr.pull_request_id = pr.id
       )
-      AND (
+),
+candidates AS (
+    SELECT installation_id, repo_owner, repo_name, pr_number
+    FROM linked_open AS pr
+    WHERE (
           snapshot_fetched_at IS NULL
           OR (head_sha <> '' AND snapshot_head_sha <> head_sha)
           OR snapshot_fetched_at < $6
@@ -631,6 +719,11 @@ type ListStaleUndecidedGitHubPRsRow struct {
 // The caller advances an address cursor after each bounded batch. Rows after
 // the cursor sort first, followed by a wrap to the start, so even perpetually
 // failing addresses cannot pin the same first LIMIT rows forever.
+// linked_open is MATERIALIZED so the snapshot checks below, including the
+// per-PR check-run probe, run only on issue-linked open/draft rows (MUL-11199).
+// Inlined, the planner charged that probe to every row of the table, judged a
+// scan too expensive, and instead fetched every linked PR by primary key,
+// most of them merged or closed.
 func (q *Queries) ListStaleUndecidedGitHubPRs(ctx context.Context, arg ListStaleUndecidedGitHubPRsParams) ([]ListStaleUndecidedGitHubPRsRow, error) {
 	rows, err := q.db.Query(ctx, listStaleUndecidedGitHubPRs,
 		arg.AfterInstallationID,
@@ -661,6 +754,29 @@ func (q *Queries) ListStaleUndecidedGitHubPRs(ctx context.Context, arg ListStale
 		return nil, err
 	}
 	return items, nil
+}
+
+const touchGitHubPRSnapshot = `-- name: TouchGitHubPRSnapshot :execrows
+UPDATE github_pull_request
+SET snapshot_fetched_at = $1
+WHERE id = $2
+  AND head_sha = $3
+  AND snapshot_head_sha = $3
+`
+
+type TouchGitHubPRSnapshotParams struct {
+	FetchedAt pgtype.Timestamptz `json:"fetched_at"`
+	PrID      pgtype.UUID        `json:"pr_id"`
+	HeadSha   string             `json:"head_sha"`
+}
+
+// The fetch matched the stored snapshot: only record when it was fetched.
+func (q *Queries) TouchGitHubPRSnapshot(ctx context.Context, arg TouchGitHubPRSnapshotParams) (int64, error) {
+	result, err := q.db.Exec(ctx, touchGitHubPRSnapshot, arg.FetchedAt, arg.PrID, arg.HeadSha)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateGitHubPRSnapshot = `-- name: UpdateGitHubPRSnapshot :execrows

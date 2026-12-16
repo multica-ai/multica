@@ -202,6 +202,8 @@
   },
   "stage": {
     "none": "Sem etapa",
+    "placeholder": "Número da etapa...",
+    "invalid": "Digite um número inteiro de 1 a {{max}}.",
     "value": "Etapa {{n}}"
   },
   "scope": {

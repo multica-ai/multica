@@ -122,6 +122,8 @@
   },
   "mention": {
     "group_users": "Участники",
+    "group_agents": "Агенты",
+    "group_recent_mentions": "Недавние",
     "group_issues": "Задачи",
     "group_projects": "Проекты",
     "group_docs": "Документы",

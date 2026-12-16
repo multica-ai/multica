@@ -132,10 +132,15 @@ export function ProjectOverviewHeader({
 export function ProjectOverviewBody({
   project,
   onUpdate,
+  titleDraft,
+  onTitleDraftChange,
   readOnly = false,
 }: {
   project: Project;
   onUpdate: (data: UpdateProjectRequest) => void;
+  /** In-progress Overview title, lifted so a layout remount cannot drop it. */
+  titleDraft?: string;
+  onTitleDraftChange?: (value: string | undefined) => void;
   /** A guest's view: the project as written, with nothing to edit. */
   readOnly?: boolean;
 }) {
@@ -194,12 +199,16 @@ export function ProjectOverviewBody({
           </Popover>
           <TitleEditor
             key={`title-${project.id}`}
-            defaultValue={project.title}
+            defaultValue={titleDraft ?? project.title}
             placeholder={t(($) => $.detail.title_placeholder)}
             className="min-w-0 flex-1 text-title font-semibold"
+            onChange={onTitleDraftChange}
             onBlur={(value) => {
               const trimmed = value.trim();
+              // A save keeps the draft until the new title reaches the project,
+              // so the editor does not flash the old title in between.
               if (trimmed && trimmed !== project.title) onUpdate({ title: trimmed });
+              else onTitleDraftChange?.(undefined);
             }}
           />
         </div>

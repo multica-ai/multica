@@ -81,7 +81,10 @@ multica inbox read <id>...                      # unread <id>... で元に戻す
 multica inbox read --issue MUL-123              # 1 つのタスクのすべての通知
 multica inbox archive <id>...                   # unarchive <id>... で復元
 multica inbox snooze <id>... --until tomorrow   # RFC 3339、30m、3h、1d、1w。unsnooze <id>... で終了
+multica inbox snooze --issue MUL-123 --until tomorrow
 ```
+
+`--issue` を使うと、受信トレイにないタスクも含め、閲覧できるすべてのタスクをスヌーズできます。受信トレイにそのタスクの通知がなければ、Multica は独立したリマインダーを作成します。`multica inbox unsnooze --issue MUL-123 --discard` はそのリマインダーだけを取り消し、同じタスクの他のスヌーズ中の通知は受信トレイに戻します。
 
 アプリと同様に、タスクの通知を既読、アーカイブ、スヌーズにするとタスク全体に適用され、未読に戻すとその通知だけが変わります。1 つの ID が失敗しても残りは処理され、失敗した ID を報告してゼロ以外の終了コードで終わります。
 

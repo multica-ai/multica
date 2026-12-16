@@ -186,7 +186,8 @@
     "filters_load_failed": "Could not load filters",
     "delete_failed": "Failed to delete notification. Try again.",
     "unsubscribe_archive_failed": "Failed to unsubscribe",
-    "undo_unsubscribe_failed": "Failed to undo"
+    "undo_unsubscribe_failed": "Failed to undo",
+    "quick_create_recovery_failed": "Could not restore the original attachments. Try again."
   },
   "delete_dialog": {
     "title": "Delete notification?",

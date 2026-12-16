@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/httptransport"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var daemonCmd = &cobra.Command{
@@ -62,6 +63,12 @@ var daemonProbeRuntimesCmd = &cobra.Command{
 	Short:  "Probe locally configured runtimes for the Desktop app",
 	Hidden: true,
 	RunE:   runDaemonProbeRuntimes,
+}
+
+var daemonEnsureLarkCLICmd = &cobra.Command{
+	Use:   "ensure-lark-cli",
+	Short: "Install or verify the official lark-cli binary for Feishu / Lark apps",
+	RunE:  runDaemonEnsureLarkCLI,
 }
 
 var daemonRestartCmd = &cobra.Command{
@@ -161,6 +168,26 @@ func init() {
 	daemonCmd.AddCommand(daemonLogsCmd)
 	daemonCmd.AddCommand(daemonDiskUsageCmd)
 	daemonCmd.AddCommand(daemonGCCmd)
+	daemonCmd.AddCommand(daemonEnsureLarkCLICmd)
+}
+
+func runDaemonEnsureLarkCLI(cmd *cobra.Command, _ []string) error {
+	if err := requireHumanLocalDaemonCommand(cmd, "daemon ensure-lark-cli"); err != nil {
+		return err
+	}
+	path, version, err := daemon.EnsureLarkCLI(cmd.Context(), func(st protocol.CLIToolStatus) {
+		switch st.Status {
+		case protocol.CLIToolStatusDownloading:
+			fmt.Fprintf(cmd.ErrOrStderr(), "Downloading official lark-cli %s (%s)...\n", st.Version, st.Step)
+		case protocol.CLIToolStatusVerifying:
+			fmt.Fprintf(cmd.ErrOrStderr(), "Verifying SHA256 checksum...\n")
+		}
+	}, slog.Default())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "lark-cli ready: %s (%s)\n", path, version)
+	return nil
 }
 
 type daemonRuntimeProbe struct {
@@ -726,6 +753,10 @@ func runDaemonBackground(cmd *cobra.Command) error {
 	return nil
 }
 
+// daemonStartupPollInterval spaces the launcher's health probes while a newly
+// spawned daemon starts. Tests shorten it.
+var daemonStartupPollInterval = 500 * time.Millisecond
+
 func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupTimeout time.Duration, logs daemonStartupLogs, serverURL string) (bool, error) {
 	// Poll the health endpoint until the daemon reports ready ("running") or we
 	// time out. The daemon binds the health port almost immediately but reports
@@ -739,7 +770,7 @@ func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupT
 		select {
 		case waitErr := <-waitCh:
 			return false, daemonStartupFailureError(logs, waitErr, profile, serverURL)
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(daemonStartupPollInterval):
 		}
 		// The child publishes the port only after it has bound the listener.
 		// Ignore a stale record from a previous daemon, even if its port works.

@@ -11,12 +11,14 @@ import {
 } from "@multica/ui/components/ui/select";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
+import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { canEditAgent, useCurrentMember } from "@multica/core/permissions";
 import { useUpdateAgentApps } from "@multica/core/connected-apps";
 import { refreshFeaturesOnLockedError } from "@multica/core/billing";
+import { CLI_TOOL_LARK_CLI, resolveRuntimeCLIToolStatus, runtimeListOptions } from "@multica/core/runtimes";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import type { Agent, AppAccountScope, AppCatalogEntry, AppsOverview } from "@multica/core/types";
+import type { Agent, AgentRuntime, AppAccountScope, AppCatalogEntry, AppsOverview } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 import { agentAppsWith } from "../lib/agent-apps";
@@ -25,6 +27,7 @@ import { useTeamAppAccess } from "../../common/use-team-app-access";
 import { usePaidFeatureErrorMessage } from "../../billing";
 import { appAccountStatus } from "../../common/app-status";
 import { AppStatusLabel } from "./app-status-label";
+import { LarkAgentRuntimeStatus } from "./lark-cli-readiness";
 import { ObjectSection, ObjectSectionCard, ObjectSectionEmpty } from "../../layout/object-page";
 
 /** Every agent in the workspace, whether it uses this app, and whose account. */
@@ -42,7 +45,12 @@ export function AppAgentsCard({
   const { t } = useT("settings");
   const wsId = useWorkspaceId();
   const agents = useQuery(agentListOptions(wsId));
+  const isLarkCLI = entry?.provider === "multica_cli" || slug === "feishu";
+  const runtimes = useQuery({ ...runtimeListOptions(wsId), enabled: isLarkCLI });
+  const runtimeById = new Map((runtimes.data ?? []).map((rt) => [rt.id, rt]));
+  const currentUserId = useAuthStore((s) => s.user?.id ?? null);
   const viewer = useCurrentMember(wsId);
+  const isAdmin = viewer?.role === "owner" || viewer?.role === "admin";
   const live = (agents.data ?? [])
     .filter((a) => !a.archived_at)
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -64,6 +72,15 @@ export function AppAgentsCard({
               appName={name}
               entry={entry}
               overview={overview}
+              runtime={agent.runtime_id ? runtimeById.get(agent.runtime_id) : undefined}
+              canManageRuntime={
+                !!agent.runtime_id &&
+                (() => {
+                  const rt = runtimeById.get(agent.runtime_id);
+                  if (!rt || !currentUserId) return false;
+                  return rt.owner_id === currentUserId || (isAdmin && rt.visibility === "public");
+                })()
+              }
               canEdit={canEditAgent(agent, viewer).allowed}
             />
           ))}
@@ -79,6 +96,8 @@ function AgentAppRow({
   appName,
   entry,
   overview,
+  runtime,
+  canManageRuntime,
   canEdit,
 }: {
   agent: Agent;
@@ -86,6 +105,8 @@ function AgentAppRow({
   appName: string;
   entry: AppCatalogEntry | undefined;
   overview: AppsOverview;
+  runtime?: AgentRuntime;
+  canManageRuntime: boolean;
   canEdit: boolean;
 }) {
   const { t } = useT("settings");
@@ -166,11 +187,38 @@ function AgentAppRow({
         </div>
       </div>
       {status && readiness && (
-        <AppStatusLabel
-          status={status}
-          label={readiness}
-          className={cn("hidden max-w-48 shrink-0 text-caption", isCLI ? "@lg:inline-flex" : "md:inline-flex")}
-        />
+        (() => {
+          const tool = isCLI && runtime?.runtime_mode === "local"
+            ? resolveRuntimeCLIToolStatus(runtime.metadata, CLI_TOOL_LARK_CLI)
+            : null;
+          const showLarkRuntimeState =
+            isCLI &&
+            status === "connected" &&
+            !!runtime &&
+            runtime.runtime_mode === "local" &&
+            !!tool &&
+            tool.status !== "ready" &&
+            (runtime.status !== "online" ||
+              tool.status === "downloading" ||
+              tool.status === "verifying" ||
+              tool.status === "failed");
+          if (showLarkRuntimeState) {
+            return (
+              <LarkAgentRuntimeStatus
+                runtime={runtime}
+                canRetry={canManageRuntime}
+                className="hidden max-w-52 shrink-0 @lg:inline-flex"
+              />
+            );
+          }
+          return (
+            <AppStatusLabel
+              status={status}
+              label={readiness}
+              className={cn("hidden max-w-48 shrink-0 text-caption", isCLI ? "@lg:inline-flex" : "md:inline-flex")}
+            />
+          );
+        })()
       )}
       <Switch
         checked={!!current}

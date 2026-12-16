@@ -431,8 +431,9 @@ strictly parsed RFC 1918 IPv4 literals) and run
 selects an unsupported virtual-adapter address (for example `198.18.0.1`), login
 stops before opening the browser. When the browser and CLI run on the same
 machine, retry with `multica login --callback-host 127.0.0.1`; SSH-only machines
-can use token login (`multica login --token`) or the printed SSH tunnel
-instructions. The login page reports invalid callback links instead of treating
+can use `multica login --remote` (open the printed URL on any device and paste
+back the code it shows), token login (`multica login --token`), or the printed
+SSH tunnel instructions. The login page reports invalid callback links instead of treating
 them as ordinary web sign-ins.
 
 Agent-specific overrides:

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
+import { isImeComposing } from "@multica/core/utils";
 
 /**
  * In-place name editor. Enter or blur commits, Escape cancels; an empty name
@@ -47,6 +48,7 @@ export function ViewNameInput({
       onBlur={() => finish(true)}
       onKeyDown={(event) => {
         event.stopPropagation();
+        if (isImeComposing(event)) return;
         if (event.key === "Enter") finish(true, true);
         else if (event.key === "Escape") finish(false);
       }}

@@ -268,39 +268,123 @@ func quoteGitConfig(value string) string {
 // existing linked worktrees never see the bare cache's core.bare=true applied
 // to themselves. No shared identity keys are removed or rewritten.
 func enableWorktreeConfigContext(ctx context.Context, barePath string) error {
+	return migrateWorktreeConfigContext(ctx, barePath, true)
+}
+
+// repairWorktreeConfigContext restores the invariant enableWorktreeConfigContext
+// establishes when something else broke it: another writer (sparse-checkout, a
+// manual git config) enabled the extension without moving the keys, or a key was
+// written back to the common config later. It never enables the extension, so
+// caches that do not use it are left untouched.
+func repairWorktreeConfigContext(ctx context.Context, barePath string) error {
+	return migrateWorktreeConfigContext(ctx, barePath, false)
+}
+
+func migrateWorktreeConfigContext(ctx context.Context, barePath string, enable bool) error {
 	configPath := filepath.Join(barePath, "config")
-	// Once migrated, identity setup only needs private worktree files. Do not
-	// compete with agent-side git config writers for the common config lock.
-	if enabled, err := worktreeConfigEnabledContext(ctx, configPath); err != nil || enabled {
+	// A migrated cache only needs this read: do not compete with agent-side git
+	// config writers for the common config lock unless there is work to do.
+	if needed, err := worktreeConfigMigrationNeededContext(ctx, configPath, enable); err != nil || !needed {
 		return err
 	}
 	return editGitConfigFile(configPath, func(contents []byte, lockPath string) ([]byte, error) {
-		// Another writer may have enabled it before we acquired the lock.
-		if enabled, err := worktreeConfigEnabledContext(ctx, lockPath); err != nil || enabled {
+		// Another writer may have changed it before we acquired the lock.
+		if needed, err := worktreeConfigMigrationNeededContext(ctx, lockPath, enable); err != nil || !needed {
 			return contents, err
 		}
-		for _, key := range []string{"core.bare", "core.worktree"} {
-			out, err := runGitOutputContext(ctx, "config", "--file", lockPath, "--get", key)
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-				continue
-			}
+		wasEnabled, err := worktreeConfigEnabledContext(ctx, lockPath)
+		if err != nil {
+			return nil, err
+		}
+		moved := make(map[string]string, len(worktreeConfigKeys))
+		for _, key := range worktreeConfigKeys {
+			value, found, err := gitConfigFileValueContext(ctx, lockPath, key)
 			if err != nil {
 				return nil, err
 			}
-			value := strings.TrimSuffix(string(out), "\n")
-			if err := runGitContext(ctx, "config", "--file", filepath.Join(barePath, "config.worktree"), key, value); err != nil {
+			if found {
+				moved[key] = value
+			}
+		}
+		if len(moved) > 0 {
+			// Lock order is common config, then config.worktree, so a concurrent
+			// `git config --worktree` cannot slip in between our read and write.
+			// The private file is published first: no reader ever sees the keys
+			// missing from both files.
+			if err := editGitConfigFile(filepath.Join(barePath, "config.worktree"), func(_ []byte, privateLock string) ([]byte, error) {
+				for _, key := range worktreeConfigKeys {
+					value, ok := moved[key]
+					if !ok {
+						continue
+					}
+					// Before the extension is on, Git ignores config.worktree and
+					// the common value is the effective one. Once it is on,
+					// config.worktree wins for the main worktree and a copy
+					// written back to the common config is stale.
+					if wasEnabled {
+						if _, exists, err := gitConfigFileValueContext(ctx, privateLock, key); err != nil {
+							return nil, err
+						} else if exists {
+							continue
+						}
+					}
+					if err := runGitContext(ctx, "config", "--file", privateLock, key, value); err != nil {
+						return nil, err
+					}
+				}
+				return os.ReadFile(privateLock)
+			}); err != nil {
 				return nil, err
+			}
+		}
+		for _, key := range worktreeConfigKeys {
+			if _, ok := moved[key]; !ok {
+				continue
 			}
 			if err := runGitContext(ctx, "config", "--file", lockPath, "--unset-all", key); err != nil {
 				return nil, err
 			}
 		}
-		if err := runGitContext(ctx, "config", "--file", lockPath, "extensions.worktreeConfig", "true"); err != nil {
-			return nil, err
+		if !wasEnabled {
+			if err := runGitContext(ctx, "config", "--file", lockPath, "extensions.worktreeConfig", "true"); err != nil {
+				return nil, err
+			}
 		}
 		return os.ReadFile(lockPath)
 	})
+}
+
+var worktreeConfigKeys = []string{"core.bare", "core.worktree"}
+
+// worktreeConfigMigrationNeededContext reports whether the common config at
+// path must change: the extension is off and enable is set, or it is on while
+// the common config still holds keys that would apply to every linked worktree.
+func worktreeConfigMigrationNeededContext(ctx context.Context, path string, enable bool) (bool, error) {
+	enabled, err := worktreeConfigEnabledContext(ctx, path)
+	if err != nil {
+		return false, err
+	}
+	if !enabled {
+		return enable, nil
+	}
+	for _, key := range worktreeConfigKeys {
+		if _, found, err := gitConfigFileValueContext(ctx, path, key); err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
+func gitConfigFileValueContext(ctx context.Context, path, key string) (string, bool, error) {
+	out, err := runGitOutputContext(ctx, "config", "--file", path, "--get", key)
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return strings.TrimSuffix(string(out), "\n"), true, nil
 }
 
 func worktreeConfigEnabledContext(ctx context.Context, path string) (bool, error) {

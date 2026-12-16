@@ -26,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
@@ -224,19 +225,13 @@ func githubPullRequestToResponse(p db.GithubPullRequest, snapshotEnabled bool) G
 	}
 }
 
-// prSnapshotStaleThreshold is how old an open PR's last successful fetch may be
-// before the card greys it out as stale. Healthy pipelines refresh open PRs at
-// least every sweep interval (~10m), so crossing 30m means refreshes are not
-// landing (GitHub outage, revoked key) and the shown data is last-known.
-const prSnapshotStaleThreshold = 30 * time.Minute
-
 func issuePullRequestRowToResponse(p db.ListPullRequestsByIssueRow, snapshotEnabled bool) GitHubPullRequestResponse {
 	snapshotAvailable := currentGitHubSnapshotAvailable(
 		snapshotEnabled, p.HeadSha, p.SnapshotHeadSha, p.SnapshotFetchedAt,
 	)
 	stale := false
 	if snapshotAvailable && (p.State == "open" || p.State == "draft") {
-		stale = time.Since(p.SnapshotFetchedAt.Time) > prSnapshotStaleThreshold
+		stale = time.Since(p.SnapshotFetchedAt.Time) > ghsnapshot.StaleThreshold
 	}
 	failedNames := p.FailedCheckNames
 	if failedNames == nil {
@@ -1038,14 +1033,16 @@ var errGitHubAppPermissionsNotGranted = errors.New("github app installation has 
 
 // Repository tokens carry what agent work needs. The core set — clone, push
 // branches, open pull requests — is required. Each caller names an optional
-// set that is passed on only when the installation grants it: issues write
-// lets agents comment on and close issues, and the CI reads (workflow runs and
-// logs, check runs, commit statuses) let Managed Bot agents see why their pull
-// request's checks failed. The Qoder bridge keeps the issues-only set.
+// set with the highest level it may pass on; a token carries each optional
+// permission at the level the installation grants, capped at that ceiling.
+// Issues write lets agents comment on and close issues; the CI permissions
+// let Managed Bot agents see why their pull request's checks failed, and
+// Actions write also lets them re-run or cancel workflow runs. The Qoder
+// bridge keeps the issues-only set.
 var (
 	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
 	qoderTokenOptionalPermissions        = map[string]string{"issues": "write"}
-	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "read", "checks": "read", "statuses": "read"}
+	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"}
 )
 
 // installationPermissionsTimeout bounds the installation read so a slow reply
@@ -1068,23 +1065,27 @@ func githubPermissionRank(level string) int {
 }
 
 // repositoryTokenPermissionsFor returns the core set plus every permission in
-// optional that the installation grants at or above the needed level. A nil
-// granted map (the installation could not be read) adds only issues write, as
-// before installations were read, and relies on the not-granted fallback.
+// optional that the installation grants, at the granted level capped at the
+// ceiling optional names. A nil granted map (the installation could not be
+// read) adds only issues write, as before installations were read, and relies
+// on the not-granted fallback.
 func repositoryTokenPermissionsFor(optional, granted map[string]string) map[string]string {
 	permissions := make(map[string]string, len(repositoryTokenPermissions)+len(optional))
 	for name, level := range repositoryTokenPermissions {
 		permissions[name] = level
 	}
-	for name, level := range optional {
+	for name, ceiling := range optional {
 		if granted == nil {
 			if name == "issues" {
-				permissions[name] = level
+				permissions[name] = ceiling
 			}
 			continue
 		}
-		if githubPermissionRank(granted[name]) >= githubPermissionRank(level) {
-			permissions[name] = level
+		switch rank := githubPermissionRank(granted[name]); {
+		case rank >= githubPermissionRank(ceiling):
+			permissions[name] = ceiling
+		case rank > 0:
+			permissions[name] = granted[name]
 		}
 	}
 	return permissions
@@ -1268,13 +1269,20 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 		// older than the view TTL, kick an async refresh. Non-blocking — the
 		// current (possibly stale) response is returned immediately and the
 		// fresh snapshot arrives via the pull_request:updated realtime event.
-		h.PRRefresh.MaybeEnqueueOnView(
+		// Merged and closed cards show only their state, so viewing them never
+		// spends a refresh (MUL-11316), as with the wakeup triggers.
+		if row.State != "open" && row.State != "draft" {
+			continue
+		}
+		if h.PRRefresh.MaybeEnqueueOnView(
 			row.InstallationID, row.RepoOwner, row.RepoName, row.PrNumber,
 			row.SnapshotFetchedAt.Time,
 			row.SnapshotFetchedAt.Valid &&
 				row.SnapshotHeadSha != "" &&
 				row.SnapshotHeadSha == row.HeadSha,
-		)
+		) {
+			h.Metrics.RecordGitHubPRSnapshotViewRefresh()
+		}
 	}
 	// PRs from token-based providers (Forgejo / Gitea / GitLab) share the same
 	// card list. They live in their own provider-tagged tables, so they merge
@@ -1308,6 +1316,7 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 	} else {
 		autoLink = &status
 	}
+	h.Metrics.RecordIssuePullRequestList(len(out) == 0)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pull_requests": out,
 		"auto_complete": prAutoCompleteToResponse(decision),

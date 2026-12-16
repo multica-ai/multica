@@ -163,7 +163,7 @@ Permissions de dépôt (Repository permissions) :
 | Issues | Facultatif. Le niveau Read and write permet aux agents en mode **Identité Bot gérée** de commenter et de fermer des issues GitHub. Les jetons des agents ne l’incluent que si l’installation l’accorde. |
 | Checks | Read-only ; sert à afficher le statut CI. Également transmise aux jetons des agents en mode **Identité Bot gérée**, pour qu’ils puissent lire les check runs |
 | Commit statuses | Read-only ; sert à agréger la CI basée sur les statuts hérités (legacy statuses). Également transmise aux jetons des agents en mode **Identité Bot gérée** |
-| Actions | Facultatif, Read-only ; permet au statut CI d'ignorer une exécution annulée remplacée par une exécution plus récente du même workflow sur le même commit. Permet aussi aux agents en mode **Identité Bot gérée** de lire les exécutions de workflow et leurs journaux |
+| Actions | Facultatif, Read-only ou Read and write ; permet au statut CI d'ignorer une exécution annulée remplacée par une exécution plus récente du même workflow sur le même commit. Permet aussi aux agents en mode **Identité Bot gérée** de lire les exécutions de workflow et leurs journaux ; avec Read and write, ils peuvent aussi relancer et annuler des exécutions de workflow |
 
 Abonnez-vous à ces événements :
 

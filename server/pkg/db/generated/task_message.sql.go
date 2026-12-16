@@ -163,8 +163,8 @@ type CreateTaskMessagesRow struct {
 // the rows — was most of its cost. The trade is that a database crash can
 // lose the most recent batches the server already acknowledged. That is
 // acceptable here: the transcript is a live log whose loss mode already
-// exists (the daemon does not retry this endpoint, so a failed request drops
-// its batch), subscribers received the rows through realtime events either
+// exists (a request the daemon gives up retrying drops its batch),
+// subscribers received the rows through realtime events either
 // way, and crash recovery still keeps each batch all-or-nothing and the table
 // consistent. Any later synchronous commit on the server flushes these with
 // it. The one decision that reads these rows is chat cancellation, which
@@ -198,8 +198,8 @@ type CreateTaskMessagesRow struct {
 //
 // Atomicity is a deliberate side effect, not just a speedup: the per-message
 // loop this replaces could persist part of a batch and then fail, leaving the
-// transcript with a prefix of the batch and no way to complete it — the daemon
-// does not retry this endpoint. One statement makes the batch all-or-nothing,
+// transcript with a prefix of the batch and no way to complete it. One
+// statement makes the batch all-or-nothing,
 // which buys consistency. Callers that supply a task-scoped idempotency key
 // derive a stable message UUID; the primary-key conflict below deduplicates
 // retries without changing the append-only behavior of legacy random IDs.
@@ -286,6 +286,91 @@ WHERE id = $1 AND result IS NOT NULL
 func (q *Queries) DropAutopilotRunOutput(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, dropAutopilotRunOutput, id)
 	return err
+}
+
+const getTaskMessageReportTarget = `-- name: GetTaskMessageReportTarget :one
+SELECT
+    t.id,
+    t.issue_id,
+    t.chat_session_id,
+    t.runtime_id,
+    t.transcript_purged_at,
+    i.workspace_id AS issue_workspace_id,
+    cs.workspace_id AS chat_session_workspace_id,
+    cs.creator_id AS chat_session_creator_id,
+    rt.workspace_id AS runtime_workspace_id,
+    rt.daemon_id AS runtime_daemon_id,
+    rt.owner_id AS runtime_owner_id,
+    COALESCE(a.tool_details_visibility, 'restricted')::text AS tool_details_visibility,
+    CASE WHEN a.tool_details_visibility = 'restricted'
+        AND (t.issue_id IS NOT NULL OR t.chat_session_id IS NOT NULL)
+        AND t.transcript_purged_at IS NULL THEN
+        ARRAY(
+            SELECT m.user_id FROM member m
+            WHERE m.workspace_id = a.workspace_id AND m.role IN ('owner', 'admin')
+            UNION
+            SELECT a.owner_id WHERE a.owner_id IS NOT NULL
+        )
+    ELSE '{}'::uuid[] END::uuid[] AS tool_detail_readers
+FROM agent_task_queue AS t
+LEFT JOIN issue AS i ON i.id = t.issue_id
+LEFT JOIN chat_session AS cs ON cs.id = t.chat_session_id
+LEFT JOIN agent_runtime AS rt ON rt.id = t.runtime_id
+LEFT JOIN agent AS a ON a.id = t.agent_id
+WHERE t.id = $1
+`
+
+type GetTaskMessageReportTargetRow struct {
+	ID                     pgtype.UUID        `json:"id"`
+	IssueID                pgtype.UUID        `json:"issue_id"`
+	ChatSessionID          pgtype.UUID        `json:"chat_session_id"`
+	RuntimeID              pgtype.UUID        `json:"runtime_id"`
+	TranscriptPurgedAt     pgtype.Timestamptz `json:"transcript_purged_at"`
+	IssueWorkspaceID       pgtype.UUID        `json:"issue_workspace_id"`
+	ChatSessionWorkspaceID pgtype.UUID        `json:"chat_session_workspace_id"`
+	ChatSessionCreatorID   pgtype.UUID        `json:"chat_session_creator_id"`
+	RuntimeWorkspaceID     pgtype.UUID        `json:"runtime_workspace_id"`
+	RuntimeDaemonID        pgtype.Text        `json:"runtime_daemon_id"`
+	RuntimeOwnerID         pgtype.UUID        `json:"runtime_owner_id"`
+	ToolDetailsVisibility  string             `json:"tool_details_visibility"`
+	ToolDetailReaders      []pgtype.UUID      `json:"tool_detail_readers"`
+}
+
+// Everything ReportTaskMessages reads before it writes a batch, in one round
+// trip (MUL-11279): the task's links, the workspace of its issue or chat
+// session, the runtime it is bound to, and who may read its agent's tool
+// details. Each running task reports several times a second, and these were
+// four separate whole-row reads (task, issue, runtime, agent) on every batch.
+// Only the columns the handler uses are selected; issue.description and the
+// task's JSONB columns can be large.
+//
+// Every join is LEFT so a missing row reads as NULLs rather than hiding the
+// task: the handler applies the same not-found rules the separate reads did.
+// A missing agent reads as restricted with no readers, the answer
+// loadToolDetailsAudience gives when the agent row is gone. The readers list
+// is the one GetAgentToolDetailsReaders builds; keep the two in step. It is
+// only built for a batch the handler will broadcast (an issue or chat run
+// whose log was not cleared): other runs never read it, and in a large
+// workspace it is the most expensive part of this query.
+func (q *Queries) GetTaskMessageReportTarget(ctx context.Context, id pgtype.UUID) (GetTaskMessageReportTargetRow, error) {
+	row := q.db.QueryRow(ctx, getTaskMessageReportTarget, id)
+	var i GetTaskMessageReportTargetRow
+	err := row.Scan(
+		&i.ID,
+		&i.IssueID,
+		&i.ChatSessionID,
+		&i.RuntimeID,
+		&i.TranscriptPurgedAt,
+		&i.IssueWorkspaceID,
+		&i.ChatSessionWorkspaceID,
+		&i.ChatSessionCreatorID,
+		&i.RuntimeWorkspaceID,
+		&i.RuntimeDaemonID,
+		&i.RuntimeOwnerID,
+		&i.ToolDetailsVisibility,
+		&i.ToolDetailReaders,
+	)
+	return i, err
 }
 
 const listTaskMessages = `-- name: ListTaskMessages :many

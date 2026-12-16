@@ -32,8 +32,8 @@ var issueTimelineCmd = &cobra.Command{
 	Aliases: []string{"history"},
 	Short:   "Chronological issue history — when status/assignee changed, how long it has been stuck",
 	Long: `Chronological history of an issue: the activity log — status / priority /
-assignee / title / date changes, plus whatever task_completed / task_failed
-records the server already writes — merged with comments, oldest first.
+assignee / title / date / relation changes, wakeup events, and manual run
+interventions — merged with comments, oldest first.
 
 Use it for the questions the current issue fields cannot answer:
 
@@ -70,8 +70,8 @@ Examples:
 
 func init() {
 	issueTimelineCmd.Flags().String("output", "table", "Output format: table or json")
-	issueTimelineCmd.Flags().Bool("activity-only", false, "Drop comments and return every activity record — including the task_completed / task_failed entries the server already writes, not just field changes. Much cheaper to read than the full timeline; use --action when you want only state transitions.")
-	issueTimelineCmd.Flags().StringSlice("action", nil, "Only return activities with these actions (repeatable or comma-separated). Implies --activity-only, since comments carry no action. Known actions: created, status_changed, priority_changed, assignee_changed, title_changed, description_updated, start_date_changed, due_date_changed, task_completed, task_failed, squad_leader_evaluated, duplicate_marked, duplicate_unmarked, duplicate_added, duplicate_removed.")
+	issueTimelineCmd.Flags().Bool("activity-only", false, "Drop comments and return every activity record. Much cheaper to read than the full timeline; use --action when you want only state transitions.")
+	issueTimelineCmd.Flags().StringSlice("action", nil, "Only return activities with these actions (repeatable or comma-separated). Implies --activity-only, since comments carry no action. Known actions: created, status_changed, priority_changed, assignee_changed, title_changed, description_updated, start_date_changed, due_date_changed, project_changed, label_added, label_removed, parent_changed, stage_changed, blocker_added, blocker_removed, pr_linked, pr_unlinked, property_changed, task_cancelled, task_rerun, task_reassigned, squad_leader_evaluated, squad_handoff, duplicate_marked, duplicate_unmarked, duplicate_added, duplicate_removed.")
 	issueTimelineCmd.Flags().String("since", "", "Only return entries created after this timestamp (RFC3339)")
 	issueTimelineCmd.Flags().Int("tail", 0, "Only return the N most recent entries (applied after every other filter)")
 	issueTimelineCmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")

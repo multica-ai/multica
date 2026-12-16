@@ -195,8 +195,9 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 // vcsWebhookLookupBudget caps the provider calls one pull request event can make
-// (system-hook access check plus diff stats lookup).
-const vcsWebhookLookupBudget = 5 * time.Second
+// (system-hook access check plus diff stats lookup). A variable so tests can
+// time out a stalled provider sooner.
+var vcsWebhookLookupBudget = 5 * time.Second
 
 // fillVCSPullRequestStats looks up diff stats for providers whose webhook
 // payload omits them (GitLab). The lookup is best effort: on failure the event

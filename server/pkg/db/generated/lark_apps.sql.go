@@ -21,6 +21,7 @@ SET access_token       = $2,
     account_name       = CASE WHEN $7::text <> '' THEN $7::text ELSE account_name END,
     open_id            = CASE WHEN $8::text <> '' THEN $8::text ELSE open_id END,
     status             = 'active',
+    auth_version       = auth_version + 1,
     connected_at       = now(),
     updated_at         = now()
 WHERE id = $1
@@ -49,7 +50,9 @@ type ActivateLarkAppConnectionParams struct {
 // Device Flow write-back. It lands only on the connection version, app and
 // brand the authorization started from, and never on a revoked row.
 // Disconnecting or switching apps bumps auth_version, so an authorization
-// begun before either one matches no row and changes nothing.
+// begun before either one matches no row and changes nothing. Activation
+// bumps it too: requests already in flight keep to the grant they started
+// with instead of retrying on the new tokens.
 func (q *Queries) ActivateLarkAppConnection(ctx context.Context, arg ActivateLarkAppConnectionParams) (LarkAppConnection, error) {
 	row := q.db.QueryRow(ctx, activateLarkAppConnection,
 		arg.ID,

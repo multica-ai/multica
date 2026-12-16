@@ -128,6 +128,27 @@ func (q *Queries) GetTaskUsage(ctx context.Context, taskID pgtype.UUID) ([]TaskU
 	return items, nil
 }
 
+const insertTaskQuotaRefusalUsage = `-- name: InsertTaskQuotaRefusalUsage :execrows
+INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd_ticks)
+VALUES ($1, $2, $3, 0, 0, 0, 0, 0)
+ON CONFLICT (task_id, provider, model) DO NOTHING
+`
+
+type InsertTaskQuotaRefusalUsageParams struct {
+	TaskID   pgtype.UUID `json:"task_id"`
+	Provider string      `json:"provider"`
+	Model    string      `json:"model"`
+}
+
+// A replay of a refusal must preserve usage already reported for the model.
+func (q *Queries) InsertTaskQuotaRefusalUsage(ctx context.Context, arg InsertTaskQuotaRefusalUsageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertTaskQuotaRefusalUsage, arg.TaskID, arg.Provider, arg.Model)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listDashboardAgentRunTime = `-- name: ListDashboardAgentRunTime :many
 SELECT
     atq.agent_id,

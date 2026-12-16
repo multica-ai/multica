@@ -81,7 +81,10 @@ multica inbox read <id>...                      # unread <id>... 復原
 multica inbox read --issue MUL-123              # 一個任務上的全部通知
 multica inbox archive <id>...                   # unarchive <id>... 還原
 multica inbox snooze <id>... --until tomorrow   # RFC 3339、30m、3h、1d、1w；unsnooze <id>... 結束
+multica inbox snooze --issue MUL-123 --until tomorrow
 ```
+
+用 `--issue` 可以延後任何可見的任務，即使它不在收件箱裡。如果收件箱裡沒有該任務的通知，Multica 會建立一則獨立提醒。`multica inbox unsnooze --issue MUL-123 --discard` 只取消這則提醒，任務的其他延後通知仍會回到收件箱。
 
 與應用程式裡一樣，標為已讀、封存或稍後提醒一則任務通知，會作用於整個任務；標為未讀只改變這一則。某個 ID 失敗不會中斷其餘 ID，指令會列出失敗的項目並以非零狀態結束。
 

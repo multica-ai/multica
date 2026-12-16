@@ -110,6 +110,8 @@
   },
   "mention": {
     "group_users": "メンバー",
+    "group_agents": "エージェント",
+    "group_recent_mentions": "最近",
     "group_issues": "タスク",
     "group_projects": "プロジェクト",
     "group_docs": "ドキュメント",
