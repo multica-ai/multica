@@ -2616,6 +2616,7 @@
         "list_docs": "Listar documentos",
         "get_doc": "Obter documento",
         "list_agents_and_squads": "Listar agentes e squads",
+        "list_members": "Listar membros",
         "create_issue": "Criar tarefa",
         "update_issue": "Atualizar tarefa",
         "add_comment": "Adicionar comentário",

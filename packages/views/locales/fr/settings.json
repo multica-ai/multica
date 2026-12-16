@@ -2616,6 +2616,7 @@
         "list_docs": "Lister les documents",
         "get_doc": "Lire le document",
         "list_agents_and_squads": "Lister agents et équipes",
+        "list_members": "Lister les membres",
         "create_issue": "Créer un ticket",
         "update_issue": "Mettre à jour le ticket",
         "add_comment": "Ajouter un commentaire",
