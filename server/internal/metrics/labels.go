@@ -69,6 +69,9 @@ var businessMetricLabels = map[string][]string{
 	"multica_issue_metadata_mutation_total":            {labelOp, labelResult},
 	"multica_issue_metadata_mutation_duration_seconds": {labelOp, labelResult},
 	"multica_task_supplement_claim_total":              {labelResult},
+	"multica_issue_pull_request_list_total":            {labelResult},
+	"multica_github_pr_snapshot_view_refresh_total":    {},
+	"multica_github_pr_snapshot_refresh_total":         {labelResult},
 
 	// PR3 funnel / community / commercial.
 	"multica_signup_total":                             {labelSignupSource},
