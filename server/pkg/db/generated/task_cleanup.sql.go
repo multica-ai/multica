@@ -265,6 +265,25 @@ func (q *Queries) MarkPiTaskProcessCleanupPending(ctx context.Context, id pgtype
 	return err
 }
 
+const markTaskProcessCleanupCheck = `-- name: MarkTaskProcessCleanupCheck :exec
+UPDATE agent_task_queue
+SET result = result || jsonb_build_object('process_cleanup_check_until', now() + interval '30 minutes')
+WHERE id = $1
+  AND status = 'failed'
+  AND failure_reason = 'cleanup_unconfirmed'
+  AND result->>'process_cleanup_capability' = 'pi-process-cleanup-v1'
+  AND result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+`
+
+// The daemon that ran this Pi/omp task keeps checking whether the processes
+// it left behind exit, and confirms through ConfirmTaskProcessCleanup. Until
+// then later work of the agent waits instead of failing. The window matches
+// the daemon's (processCleanupWatchWindow) and is measured from this write.
+func (q *Queries) MarkTaskProcessCleanupCheck(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, markTaskProcessCleanupCheck, id)
+	return err
+}
+
 const taskBlockedByProcessCleanup = `-- name: TaskBlockedByProcessCleanup :one
 SELECT EXISTS (
     SELECT 1
@@ -282,6 +301,7 @@ SELECT EXISTS (
             OR (unsafe.status = 'cancelled' AND unsafe.result->>'process_cleanup_pending' = 'true'
                 AND unsafe.completed_at <= now() - interval '30 seconds'))
           AND unsafe.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+          AND ((unsafe.result->>'process_cleanup_check_until')::timestamptz > now()) IS NOT TRUE
         ORDER BY unsafe.completed_at DESC, unsafe.id DESC
         LIMIT 1
     ) unsafe ON true
@@ -304,9 +324,49 @@ SELECT EXISTS (
 // the fence; its successful completion allows later automated work again.
 // Existing failure and result fields are the durable safety markers. A run
 // whose leftover processes the daemon later verified as exited no longer
-// fences (process_cleanup_confirmed); every other unsafe run still does.
+// fences (process_cleanup_confirmed). A run its daemon is still checking
+// (process_cleanup_check_until in the future) holds later work instead; see
+// TaskHeldByProcessCleanupCheck. Every other unsafe run fences.
 func (q *Queries) TaskBlockedByProcessCleanup(ctx context.Context, taskID pgtype.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, taskBlockedByProcessCleanup, taskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const taskHeldByProcessCleanupCheck = `-- name: TaskHeldByProcessCleanupCheck :one
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue candidate
+    JOIN agent_task_queue checking
+      ON checking.agent_id = candidate.agent_id
+     AND checking.runtime_id = candidate.runtime_id
+    WHERE candidate.id = $1
+      AND candidate.status IN ('queued', 'dispatched', 'waiting_local_directory')
+      AND checking.failure_reason = 'cleanup_unconfirmed'
+      AND checking.status = 'failed'
+      AND checking.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+      AND (checking.result->>'process_cleanup_check_until')::timestamptz > now()
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue manual
+          WHERE manual.agent_id = candidate.agent_id
+            AND manual.runtime_id = candidate.runtime_id
+            AND manual.rerun_of_task_id IS NOT NULL
+            AND manual.retry_of_task_id IS NULL
+            AND manual.created_at > checking.completed_at
+            AND (manual.id = candidate.id OR manual.status = 'completed')
+      )
+)
+`
+
+// An earlier run of this agent on this runtime failed with cleanup_unconfirmed
+// and its daemon is still checking whether the leftover processes exit. Later
+// automatic work waits in the queue until the daemon confirms the exit or the
+// check window ends; then TaskBlockedByProcessCleanup decides as usual. The
+// manual crossing matches TaskBlockedByProcessCleanup. Keep the predicate in
+// sync with the copy in ClaimAgentTask.
+func (q *Queries) TaskHeldByProcessCleanupCheck(ctx context.Context, taskID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, taskHeldByProcessCleanupCheck, taskID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

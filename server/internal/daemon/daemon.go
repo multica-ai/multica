@@ -317,6 +317,9 @@ type terminalTaskReport struct {
 	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
+	// processCleanupCheck: this daemon keeps checking the run's leftover
+	// processes after a cleanup_unconfirmed failure.
+	processCleanupCheck bool
 	// sessionRolloutMissing is true when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). The server
 	// clears the resume pointer and flags the continuity gap for the next claim.
@@ -6646,13 +6649,6 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		"reuse_workdir", task.PriorWorkDir != "",
 	)
 
-	// An earlier run's unconfirmed process cleanup would make the server fail
-	// this start; wait for its check first, before taking a directory lock.
-	if d.waitForEarlierProcessCleanup(ctx, task, provider, taskLog, slot) {
-		terminalSummaryPhase = "cancelled"
-		return
-	}
-
 	// If the task targets a project_resource of type local_directory that
 	// is pinned to this daemon, acquire the path mutex before runner.run
 	// so the server-side state machine is dispatched →
@@ -6743,10 +6739,9 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		err = nil // Cleanup uncertainty must outrank worktree-finalization errors.
 	}
 	if (provider == "pi" || provider == "omp") && result.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() {
-		// Before the terminal report, so no later run of this agent can be
-		// claimed in between and fail as cleanup_blocked. The server asks the
-		// ledger to retry a confirmation that arrives ahead of the report.
-		d.processCleanups.arm(task, cleanupEvidence, taskLog)
+		// The terminal report below tells the server to hold later work for
+		// this check. A confirmation that overtakes the report is retried.
+		result.ProcessCleanupCheck = d.processCleanups.arm(task, cleanupEvidence, taskLog)
 	}
 
 	// Shutdown cancels ctx before the runner returns. Keep the final usage,
@@ -6946,6 +6941,7 @@ func taskCancelAcknowledgement(result TaskResult, runErr error, provider string)
 			ack.ErrorMessage += "; " + preserved.Error()
 		}
 		ack.FailureReason = result.FailureReason
+		ack.ProcessCleanupCheck = result.ProcessCleanupCheck
 	}
 	return ack
 }
@@ -7357,6 +7353,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
 			noToolCallsStarted:    result.NoToolCallsStarted,
+			processCleanupCheck:   result.ProcessCleanupCheck,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		}); err != nil {

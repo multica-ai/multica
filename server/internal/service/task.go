@@ -5799,6 +5799,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if err != nil {
 			return err
 		}
+		if report.ProcessCleanupCheck && failureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() {
+			// Same transaction as the failure, so no later run of the agent can
+			// see the fence without the daemon's pending check.
+			if err := qtx.MarkTaskProcessCleanupCheck(ctx, taskID); err != nil {
+				return fmt.Errorf("mark process cleanup check: %w", err)
+			}
+		}
 		task = t
 
 		// Keep resume-unsafe sessions on the task row for observability, but

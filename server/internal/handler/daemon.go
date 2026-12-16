@@ -3469,8 +3469,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.DispatchedAt = &generation
 		resp.StartClaimSupported = true
 	}
-	// Same definition as the manual crossing in TaskBlockedByProcessCleanup.
-	resp.ManualRerun = task.RerunOfTaskID.Valid && !task.RetryOfTaskID.Valid
 	var issueNumber, parentIssueNumber int32
 	// Claim-only capability: this server resolves the squad-leader role on the
 	// wire (is_leader_task / squad_id), so the daemon must not re-derive it
@@ -5465,6 +5463,22 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "task blocked by unconfirmed process cleanup; manual rerun required")
 		return
 	}
+	// A task claimed before the earlier run failed, or reclaimed, can reach
+	// this point while that run's daemon is still checking its processes.
+	// Return it to the queue, where claims skip it until the check ends.
+	held, heldErr := h.Queries.TaskHeldByProcessCleanupCheck(r.Context(), startTask.ID)
+	if heldErr != nil {
+		writeError(w, http.StatusInternalServerError, "could not verify prior process cleanup")
+		return
+	}
+	if held {
+		if _, err := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), startTask); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to defer task until process cleanup")
+			return
+		}
+		writeError(w, http.StatusConflict, "previous run's process cleanup is still being checked; task was requeued")
+		return
+	}
 	offered := service.TaskStartCapabilities{
 		Supplement:     slices.Contains(req.Capabilities, protocol.DaemonCapabilityTaskSupplementV1),
 		ProcessCleanup: slices.Contains(req.Capabilities, protocol.DaemonCapabilityPiProcessCleanupV1) || slices.Contains(req.Capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1),
@@ -5582,6 +5596,8 @@ func (h *Handler) ConfirmTaskProcessCleanup(w http.ResponseWriter, r *http.Reque
 			"agent_id", uuidToString(task.AgentID),
 			"runtime_id", uuidToString(task.RuntimeID),
 		)
+		// Work held for this check is claimable again.
+		h.TaskService.NotifyRuntimeMayHaveWork(task.RuntimeID)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"confirmed": confirmed > 0})
 }
@@ -6817,6 +6833,9 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 type TaskCancelAckRequest struct {
 	// Absent on older daemons: negotiated cleanup cannot be assumed complete.
 	ProcessCleanupConfirmed *bool `json:"process_cleanup_confirmed,omitempty"`
+	// ProcessCleanupCheck: the daemon keeps checking an unconfirmed cleanup;
+	// see protocol.TaskFailRequest.
+	ProcessCleanupCheck bool `json:"process_cleanup_check,omitempty"`
 	// BranchName: a cancelled worktree task has already committed whatever the
 	// agent produced — the worktree is finalized before the daemon learns of
 	// the cancellation. The rest of the result is discarded on this path, so
@@ -6927,7 +6946,9 @@ func (h *Handler) AckTaskCancelled(w http.ResponseWriter, r *http.Request) {
 		if msg == "" {
 			msg = "Process cleanup is unconfirmed; background processes may still be running. Check them before manually rerunning the task."
 		}
-		_, err := h.TaskService.FailTask(r.Context(), task.ID, msg, "", "", "", taskfailure.ReasonProcessCleanupUnconfirmed.String(), false, "", "")
+		_, _, err := h.TaskService.FailTaskWithTransition(r.Context(), task.ID, protocol.TaskFailRequest{
+			Error: msg, FailureReason: taskfailure.ReasonProcessCleanupUnconfirmed.String(), ProcessCleanupCheck: req.ProcessCleanupCheck,
+		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to record process cleanup failure")
 			return

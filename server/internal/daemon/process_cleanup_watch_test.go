@@ -142,12 +142,21 @@ func evidenceWith(residual []agent.ProcessIdentity, late ...<-chan agent.Result)
 	return &processCleanupEvidence{residual: residual, late: late}
 }
 
-func waitReleased(t *testing.T, l *processCleanupLedger, agentID, runtimeID string) {
+func following(l *processCleanupLedger, taskID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.watches[taskID]
+	return ok
+}
+
+func waitWatchEnded(t *testing.T, l *processCleanupLedger, taskID string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := l.wait(ctx, agentID, runtimeID); err != nil {
-		t.Fatalf("watch never ended: %v", err)
+	deadline := time.Now().Add(5 * time.Second)
+	for following(l, taskID) {
+		if time.Now().After(deadline) {
+			t.Fatalf("watch for %s never ended", taskID)
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 
@@ -157,13 +166,8 @@ func TestProcessCleanupLedgerConfirmsAfterExit(t *testing.T) {
 	exits := &fakeExitCheck{}
 	l := newTestCleanupLedger(t, dir, server, exits)
 	l.start(t.Context())
-	l.arm(cleanupTask("task-1"), evidenceWith(residualProcess), slog.Default())
-
-	if holder, held := l.holding("agent-1", "runtime-1"); !held || holder != "task-1" {
-		t.Fatalf("holding=%q,%v", holder, held)
-	}
-	if _, held := l.holding("agent-2", "runtime-1"); held {
-		t.Fatal("another agent was held")
+	if !l.arm(cleanupTask("task-1"), evidenceWith(residualProcess), slog.Default()) {
+		t.Fatal("checkable evidence did not start a check")
 	}
 	if _, err := os.Stat(filepath.Join(dir, processCleanupFileName("task-1"))); err != nil {
 		t.Fatalf("checkable watch was not persisted: %v", err)
@@ -173,7 +177,7 @@ func TestProcessCleanupLedgerConfirmsAfterExit(t *testing.T) {
 		t.Fatal("confirmed while a process was still running")
 	}
 	exits.exited.Store(true)
-	waitReleased(t, l, "agent-1", "runtime-1")
+	waitWatchEnded(t, l, "task-1")
 	if calls := server.calls(); len(calls) != 3 || calls[2] != "task-1" {
 		t.Fatalf("confirm calls = %v, want three attempts for task-1", calls)
 	}
@@ -200,15 +204,14 @@ func TestProcessCleanupLedgerLateVerdict(t *testing.T) {
 			l := newTestCleanupLedger(t, t.TempDir(), server, exits)
 			l.start(t.Context())
 			late := make(chan agent.Result, 1)
-			l.arm(cleanupTask("task-late"), evidenceWith(nil, late), slog.Default())
-			if _, held := l.holding("agent-1", "runtime-1"); !held {
-				t.Fatal("pending verdict did not hold later runs")
+			if !l.arm(cleanupTask("task-late"), evidenceWith(nil, late), slog.Default()) {
+				t.Fatal("a pending verdict did not start a check")
 			}
 			if tc.verdict != nil {
 				late <- *tc.verdict
 			}
 			close(late)
-			waitReleased(t, l, "agent-1", "runtime-1")
+			waitWatchEnded(t, l, "task-late")
 			if got := len(server.calls()) == 1; got != tc.wantConfirm {
 				t.Fatalf("confirmed=%v, want %v", got, tc.wantConfirm)
 			}
@@ -224,7 +227,7 @@ func TestProcessCleanupLedgerGivesUpAtDeadline(t *testing.T) {
 		TaskID: "task-stuck", AgentID: "agent-1", RuntimeID: "runtime-1",
 		Residual: residualProcess, Deadline: time.Now().Add(50 * time.Millisecond),
 	}, nil)
-	waitReleased(t, l, "agent-1", "runtime-1")
+	waitWatchEnded(t, l, "task-stuck")
 	if calls := server.calls(); len(calls) != 0 {
 		t.Fatalf("confirmed a process that never exited: %v", calls)
 	}
@@ -238,14 +241,14 @@ func TestProcessCleanupLedgerResumesAfterRestart(t *testing.T) {
 	first.start(stopped)
 	first.arm(cleanupTask("task-restart"), evidenceWith(residualProcess), slog.Default())
 	stop()
-	waitReleased(t, first, "agent-1", "runtime-1")
+	waitWatchEnded(t, first, "task-restart")
 	if _, err := os.Stat(filepath.Join(dir, processCleanupFileName("task-restart"))); err != nil {
 		t.Fatalf("a stopping daemon dropped its checkable record: %v", err)
 	}
 
 	// A pending verdict cannot survive the restart, so it is never persisted.
 	first.arm(cleanupTask("task-pending"), evidenceWith(residualProcess, make(chan agent.Result)), slog.Default())
-	waitReleased(t, first, "agent-1", "runtime-1")
+	waitWatchEnded(t, first, "task-pending")
 	if _, err := os.Stat(filepath.Join(dir, processCleanupFileName("task-pending"))); !os.IsNotExist(err) {
 		t.Fatalf("persisted a watch that still waited for a verdict: %v", err)
 	}
@@ -257,7 +260,7 @@ func TestProcessCleanupLedgerResumesAfterRestart(t *testing.T) {
 	exits.exited.Store(true)
 	second := newTestCleanupLedger(t, dir, server, exits)
 	second.start(t.Context())
-	waitReleased(t, second, "agent-1", "runtime-1")
+	waitWatchEnded(t, second, "task-restart")
 	if calls := server.calls(); len(calls) != 1 || calls[0] != "task-restart" {
 		t.Fatalf("confirm calls after restart = %v", calls)
 	}
@@ -282,89 +285,50 @@ func TestProcessCleanupEvidenceNeedsEveryRunCheckable(t *testing.T) {
 	}
 }
 
-func newCleanupWaitDaemon(t *testing.T, status *atomic.Value) *Daemon {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/status") {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"` + status.Load().(string) + `"}`))
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	t.Cleanup(srv.Close)
-	d := &Daemon{client: NewClient(srv.URL), logger: slog.Default(), cancelPollInterval: 10 * time.Millisecond}
-	d.processCleanups = newTestCleanupLedger(t, "", &fakeCleanupServer{}, &fakeExitCheck{})
-	d.processCleanups.start(t.Context())
-	return d
-}
-
-func TestWaitForEarlierProcessCleanup(t *testing.T) {
-	status := &atomic.Value{}
-	status.Store("dispatched")
-	d := newCleanupWaitDaemon(t, status)
+// A proven exit whose report the server has not acknowledged survives a
+// restart, even when no process identities were left to check.
+func TestProcessCleanupLedgerKeepsUnreportedProofAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	stopped, stop := context.WithCancel(context.Background())
+	busy := &fakeCleanupServer{conflicts: 1 << 30} // The failure report has not landed.
+	first := newTestCleanupLedger(t, dir, busy, &fakeExitCheck{})
+	first.start(stopped)
 	late := make(chan agent.Result, 1)
-	d.processCleanups.arm(cleanupTask("earlier"), evidenceWith(nil, late), slog.Default())
+	late <- agent.Result{Status: "failed"} // Pi confirmed its own cleanup late.
+	first.arm(cleanupTask("task-verified"), evidenceWith(nil, late), slog.Default())
+	for len(busy.calls()) == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	stop()
+	waitWatchEnded(t, first, "task-verified")
 
-	for _, tc := range []struct {
-		name     string
-		task     Task
-		provider string
-	}{
-		{name: "manual rerun", task: Task{ID: "manual", AgentID: "agent-1", RuntimeID: "runtime-1", ManualRerun: true}, provider: "pi"},
-		{name: "other agent", task: Task{ID: "other", AgentID: "agent-2", RuntimeID: "runtime-1"}, provider: "pi"},
-		{name: "other provider", task: Task{ID: "codex", AgentID: "agent-1", RuntimeID: "runtime-1"}, provider: "codex"},
-	} {
-		if d.waitForEarlierProcessCleanup(t.Context(), tc.task, tc.provider, slog.Default(), nil) {
-			t.Fatalf("%s: aborted", tc.name)
-		}
-	}
-
-	slots := make(chan int, 1)
-	slot := newTaskSlotLease(slots, 0, nil)
-	done := make(chan bool, 1)
-	go func() {
-		done <- d.waitForEarlierProcessCleanup(t.Context(), cleanupTask("later"), "omp", slog.Default(), slot)
-	}()
-	select {
-	case <-slots:
-		slots <- 0 // The waiting task returned its slot; hand it back.
-	case <-time.After(5 * time.Second):
-		t.Fatal("waiting task kept its execution slot")
-	}
-	select {
-	case <-done:
-		t.Fatal("started before the earlier run's check ended")
-	case <-time.After(50 * time.Millisecond):
-	}
-	late <- agent.Result{Status: "completed"}
-	close(late)
-	select {
-	case aborted := <-done:
-		if aborted || !slot.held {
-			t.Fatalf("aborted=%v held=%v", aborted, slot.held)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("waiting task never started")
-	}
-
-	// A task cancelled on the server stops waiting.
-	d.processCleanups.arm(cleanupTask("earlier-2"), evidenceWith(residualProcess), slog.Default())
-	status.Store("cancelled")
-	if !d.waitForEarlierProcessCleanup(t.Context(), cleanupTask("cancelled"), "pi", slog.Default(), nil) {
-		t.Fatal("a cancelled task kept waiting")
+	server := &fakeCleanupServer{}
+	second := newTestCleanupLedger(t, dir, server, &fakeExitCheck{}) // Nothing left to check.
+	second.start(t.Context())
+	waitWatchEnded(t, second, "task-verified")
+	if calls := server.calls(); len(calls) != 1 || calls[0] != "task-verified" {
+		t.Fatalf("confirm calls after restart = %v", calls)
 	}
 }
 
-// A Pi run that fails with leftover processes holds the agent's next run on
-// this daemon until the processes exit and the server lifts the fence; then
-// that run starts instead of failing as cleanup_blocked.
-func TestHandleTaskHoldsNextRunUntilProcessCleanupConfirmed(t *testing.T) {
+// A Pi run that fails with leftover processes reports that a check is
+// pending, so the server holds later runs; once the processes exit the
+// daemon confirms it.
+func TestHandleTaskReportsPendingProcessCleanupCheck(t *testing.T) {
 	var mu sync.Mutex
-	var calls []string
+	var failBody, ackBody string
+	var confirms int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
-		calls = append(calls, r.URL.Path)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/fail"):
+			failBody = string(body)
+		case strings.HasSuffix(r.URL.Path, "/cancel-ack"):
+			ackBody = string(body)
+		case strings.HasSuffix(r.URL.Path, "/process-cleanup-confirmed"):
+			confirms++
+		}
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -377,67 +341,57 @@ func TestHandleTaskHoldsNextRunUntilProcessCleanupConfirmed(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	called := func(suffix string) int {
-		mu.Lock()
-		defer mu.Unlock()
-		n := 0
-		for _, path := range calls {
-			if strings.HasSuffix(path, suffix) {
-				n++
-			}
-		}
-		return n
-	}
 
 	client := NewClient(srv.URL)
 	d := &Daemon{
 		client:             client,
 		logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
-		runtimeIndex:       map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "pi"}},
-		cancelPollInterval: 10 * time.Millisecond,
+		runtimeIndex:       map[string]Runtime{"rt-1": {ID: "rt-1", Provider: "pi"}, "rt-2": {ID: "rt-2", Provider: "codex"}},
+		cancelPollInterval: time.Hour,
 	}
 	exits := &fakeExitCheck{}
 	d.processCleanups = newProcessCleanupLedger(Config{}, client, d.logger)
 	d.processCleanups.exited, d.processCleanups.check = exits.check, 5*time.Millisecond
 	d.processCleanups.start(t.Context())
-
-	started := make(chan string, 2)
 	d.runner = taskRunnerFunc(func(runCtx context.Context, task Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
-		started <- task.ID
-		if task.ID == "first" {
-			processCleanupEvidenceFromContext(runCtx).record(agent.Result{Status: "cleanup_unconfirmed", ResidualProcesses: residualProcess}, nil)
-			return TaskResult{Status: "blocked", Comment: "processes still active", FailureReason: "cleanup_unconfirmed"}, nil
-		}
-		return TaskResult{Status: "completed"}, nil
+		evidence := processCleanupEvidenceFromContext(runCtx)
+		evidence.record(agent.Result{Status: "cleanup_unconfirmed", ResidualProcesses: residualProcess}, nil)
+		return TaskResult{Status: "blocked", Comment: "processes still active", FailureReason: "cleanup_unconfirmed"}, nil
 	})
 
 	d.handleTask(t.Context(), Task{ID: "first", AgentID: "agent-1", RuntimeID: "rt-1"}, newTestTaskSlot(0))
-	<-started
-	if called("/first/fail") != 1 {
-		t.Fatal("the cleanup failure was not reported first")
+	mu.Lock()
+	reported := failBody
+	mu.Unlock()
+	if !strings.Contains(reported, `"process_cleanup_check":true`) {
+		t.Fatalf("failure report did not announce the pending check: %s", reported)
+	}
+	// Only Pi/omp runs are followed.
+	d.handleTask(t.Context(), Task{ID: "codex", AgentID: "agent-2", RuntimeID: "rt-2"}, newTestTaskSlot(1))
+	if following(d.processCleanups, "codex") {
+		t.Fatal("followed a run of another provider")
 	}
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		d.handleTask(t.Context(), Task{ID: "second", AgentID: "agent-1", RuntimeID: "rt-1"}, newTestTaskSlot(1))
-	}()
-	select {
-	case id := <-started:
-		t.Fatalf("%s started while the earlier run's processes were alive", id)
-	case <-time.After(100 * time.Millisecond):
-	}
 	exits.exited.Store(true)
-	select {
-	case id := <-started:
-		if id != "second" {
-			t.Fatalf("started %s", id)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("held run never started")
+	waitWatchEnded(t, d.processCleanups, "first")
+	mu.Lock()
+	defer mu.Unlock()
+	if confirms != 1 {
+		t.Fatalf("confirmations = %d, want 1", confirms)
 	}
-	<-done
-	if called("/first/process-cleanup-confirmed") != 1 {
-		t.Fatal("the server was not told that the processes exited")
+	if ackBody != "" {
+		t.Fatalf("unexpected cancel acknowledgement: %s", ackBody)
+	}
+}
+
+func TestCancelAcknowledgementCarriesPendingProcessCleanupCheck(t *testing.T) {
+	ack := taskCancelAcknowledgement(TaskResult{
+		Status: "blocked", FailureReason: "cleanup_unconfirmed", Comment: "processes still active", ProcessCleanupCheck: true,
+	}, nil, "pi")
+	if !ack.ProcessCleanupCheck || ack.ProcessCleanupConfirmed == nil || *ack.ProcessCleanupConfirmed {
+		t.Fatalf("ack = %+v", ack)
+	}
+	if ack := taskCancelAcknowledgement(TaskResult{Status: "cancelled", ProcessCleanupCheck: true}, nil, "pi"); ack.ProcessCleanupCheck {
+		t.Fatal("a confirmed cleanup announced a pending check")
 	}
 }

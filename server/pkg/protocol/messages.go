@@ -267,6 +267,10 @@ type TaskFailRequest struct {
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
 	// Older daemons and incomplete transcripts leave this proof unset.
 	NoToolCallsStarted bool `json:"no_tool_calls_started,omitempty"`
+	// ProcessCleanupCheck accompanies a cleanup_unconfirmed failure when the
+	// daemon keeps checking whether the run's leftover processes exit and will
+	// confirm the exit. Later work of the agent waits for it instead of failing.
+	ProcessCleanupCheck bool `json:"process_cleanup_check,omitempty"`
 }
 
 // TaskCompletedPayload is sent from daemon to server when a task finishes.

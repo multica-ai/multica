@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
-	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // A Pi/omp run that ends with cleanup_unconfirmed fences its agent on this
@@ -24,13 +23,14 @@ import (
 // it manually. The cleanup often finishes moments later — a SIGKILLed process
 // leaves uninterruptible I/O, or Pi hands over its cleanup verdict after the
 // daemon stopped waiting. The process-cleanup ledger keeps following such a
-// run after its terminal report, and when it proves every leftover process
-// exited it tells the server, which lifts that run's fence. Meanwhile later
-// runs of the same agent on this runtime wait here instead of failing.
+// run after it ends, and when it proves every leftover process exited it
+// tells the server, which lifts that run's fence. The failure report tells
+// the server that a check is pending, so later runs stay queued meanwhile
+// instead of failing.
 //
-// The server fence stays the authority. The daemon only decides when to try
-// a start; a watch that ends without proof leaves the fence to fail the run
-// as before, so manual recovery still applies.
+// The server fence stays the authority. A watch that ends without proof
+// changes nothing there: the fence fails later runs as before, and manual
+// recovery still applies.
 
 const (
 	// processCleanupWatchWindow bounds both the exit checks and how long later
@@ -95,12 +95,14 @@ func (e *processCleanupEvidence) snapshot() (residual []agent.ProcessIdentity, l
 
 // processCleanupWatch is one cleanup_unconfirmed run still being followed.
 // Only fully checkable state is persisted: a pending late result cannot
-// survive a daemon restart.
+// survive a daemon restart. Verified records a proven exit the server has not
+// acknowledged yet, so a restart reports it instead of losing it.
 type processCleanupWatch struct {
 	TaskID    string                  `json:"task_id"`
 	AgentID   string                  `json:"agent_id"`
 	RuntimeID string                  `json:"runtime_id"`
-	Residual  []agent.ProcessIdentity `json:"residual"`
+	Residual  []agent.ProcessIdentity `json:"residual,omitempty"`
+	Verified  bool                    `json:"verified,omitempty"`
 	Deadline  time.Time               `json:"deadline"`
 }
 
@@ -116,8 +118,6 @@ type processCleanupLedger struct {
 	mu      sync.Mutex
 	ctx     context.Context
 	watches map[string]*processCleanupWatch
-	// changed is closed and replaced whenever a watch ends.
-	changed chan struct{}
 }
 
 func newProcessCleanupLedger(cfg Config, client *Client, logger *slog.Logger) *processCleanupLedger {
@@ -128,7 +128,6 @@ func newProcessCleanupLedger(cfg Config, client *Client, logger *slog.Logger) *p
 		check:   processCleanupCheckInterval,
 		retry:   processCleanupRetryInterval,
 		watches: make(map[string]*processCleanupWatch),
-		changed: make(chan struct{}),
 	}
 	if client != nil {
 		l.confirm = client.ConfirmTaskProcessCleanup
@@ -141,8 +140,7 @@ func newProcessCleanupLedger(cfg Config, client *Client, logger *slog.Logger) *p
 	return l
 }
 
-// start resumes watches persisted by an earlier daemon process. Call it before
-// the first claim so a resumed watch holds that agent's runs.
+// start resumes watches persisted by an earlier daemon process.
 func (l *processCleanupLedger) start(ctx context.Context) {
 	if l == nil {
 		return
@@ -155,27 +153,29 @@ func (l *processCleanupLedger) start(ctx context.Context) {
 			l.remove(w.TaskID)
 			continue
 		}
-		l.logger.Info("resuming process cleanup check from an earlier daemon run", "task", w.TaskID, "processes", len(w.Residual))
+		l.logger.Info("resuming process cleanup check from an earlier daemon run", "task", w.TaskID, "processes", len(w.Residual), "verified", w.Verified)
 		l.begin(w, nil)
 	}
 }
 
-// arm follows a task whose final result was cleanup_unconfirmed. It does
-// nothing when the evidence cannot prove a later exit.
-func (l *processCleanupLedger) arm(task Task, evidence *processCleanupEvidence, taskLog *slog.Logger) {
+// arm follows a task whose final result was cleanup_unconfirmed and reports
+// whether a check is pending. It does nothing when the evidence cannot prove a
+// later exit.
+func (l *processCleanupLedger) arm(task Task, evidence *processCleanupEvidence, taskLog *slog.Logger) bool {
 	if l == nil {
-		return
+		return false
 	}
 	residual, late, ok := evidence.snapshot()
 	if !ok || task.ID == "" || task.AgentID == "" || task.RuntimeID == "" {
-		return
+		return false
 	}
-	taskLog.Info("checking whether leftover processes exit; later runs of this agent will wait",
+	taskLog.Info("checking whether leftover processes exit; the server holds later runs of this agent meanwhile",
 		"processes", len(residual), "pending_results", len(late), "window", processCleanupWatchWindow.String())
 	l.begin(&processCleanupWatch{
 		TaskID: task.ID, AgentID: task.AgentID, RuntimeID: task.RuntimeID,
 		Residual: residual, Deadline: l.now().Add(processCleanupWatchWindow),
 	}, late)
+	return true
 }
 
 func (l *processCleanupLedger) begin(w *processCleanupWatch, late []<-chan agent.Result) {
@@ -201,6 +201,12 @@ func (l *processCleanupLedger) follow(parent context.Context, w *processCleanupW
 	ctx, cancel := context.WithDeadline(parent, w.Deadline)
 	defer cancel()
 	if l.verify(ctx, w, late, log) {
+		if !w.Verified {
+			l.mu.Lock()
+			w.Verified = true
+			l.mu.Unlock()
+			l.persist(w)
+		}
 		l.report(ctx, w, log)
 	} else if parent.Err() == nil {
 		log.Warn("could not confirm that leftover processes exited; manual recovery still required")
@@ -211,6 +217,9 @@ func (l *processCleanupLedger) follow(parent context.Context, w *processCleanupW
 
 // verify waits for late results, then for every residual process to exit.
 func (l *processCleanupLedger) verify(ctx context.Context, w *processCleanupWatch, late []<-chan agent.Result, log *slog.Logger) bool {
+	if w.Verified {
+		return true
+	}
 	for _, results := range late {
 		select {
 		case result, ok := <-results:
@@ -290,41 +299,7 @@ func (l *processCleanupLedger) end(taskID string, forget bool) {
 	}
 	l.mu.Lock()
 	delete(l.watches, taskID)
-	close(l.changed)
-	l.changed = make(chan struct{})
 	l.mu.Unlock()
-}
-
-// holding returns a watched run of this agent on this runtime, if any.
-func (l *processCleanupLedger) holding(agentID, runtimeID string) (string, bool) {
-	if l == nil {
-		return "", false
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, w := range l.watches {
-		if w.AgentID == agentID && w.RuntimeID == runtimeID {
-			return w.TaskID, true
-		}
-	}
-	return "", false
-}
-
-// wait returns once no watched run of this agent on this runtime remains.
-func (l *processCleanupLedger) wait(ctx context.Context, agentID, runtimeID string) error {
-	for {
-		l.mu.Lock()
-		changed := l.changed
-		l.mu.Unlock()
-		if _, held := l.holding(agentID, runtimeID); !held {
-			return nil
-		}
-		select {
-		case <-changed:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
 }
 
 func processCleanupFileName(taskID string) string {
@@ -408,7 +383,7 @@ func (l *processCleanupLedger) load() []*processCleanupWatch {
 		if err == nil {
 			err = json.Unmarshal(body, &w)
 		}
-		if err == nil && (w.TaskID == "" || w.AgentID == "" || w.RuntimeID == "" || len(w.Residual) == 0 || processCleanupFileName(w.TaskID) != name) {
+		if err == nil && (w.TaskID == "" || w.AgentID == "" || w.RuntimeID == "" || (len(w.Residual) == 0 && !w.Verified) || processCleanupFileName(w.TaskID) != name) {
 			err = fmt.Errorf("incomplete record")
 		}
 		if err != nil {
@@ -420,71 +395,4 @@ func (l *processCleanupLedger) load() []*processCleanupWatch {
 		watches = append(watches, &w)
 	}
 	return watches
-}
-
-// waitForEarlierProcessCleanup holds a claimed task while an earlier run of
-// the same agent on this runtime is still being checked. Starting it now would
-// only make the server fail it as cleanup_blocked. The task returns its
-// execution slot while it waits and keeps its claim alive. abort reports that
-// the task must not continue (it was cancelled, or the daemon is stopping and
-// the failure has been reported).
-func (d *Daemon) waitForEarlierProcessCleanup(ctx context.Context, task Task, provider string, taskLog *slog.Logger, slot *taskSlotLease) (abort bool) {
-	if task.ManualRerun || (provider != "pi" && provider != "omp") {
-		return false
-	}
-	holder, held := d.processCleanups.holding(task.AgentID, task.RuntimeID)
-	if !held {
-		return false
-	}
-	taskLog.Info("waiting for an earlier run's leftover processes to exit before starting", "earlier_task", holder)
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if slot != nil {
-		slot.release()
-	}
-	stopLease := d.startTaskPrepareLeaseExtender(waitCtx, task, taskLog)
-	defer stopLease()
-	pollInterval := d.cancelPollInterval
-	if pollInterval == 0 {
-		pollInterval = 5 * time.Second
-	}
-	cancelledByPoll := d.watchTaskCancellation(waitCtx, task.ID, pollInterval, taskLog)
-	go func() {
-		select {
-		case <-cancelledByPoll:
-			cancel()
-		case <-waitCtx.Done():
-		}
-	}()
-	err := d.processCleanups.wait(waitCtx, task.AgentID, task.RuntimeID)
-	if err == nil && slot != nil {
-		err = slot.acquire(waitCtx)
-	}
-	if err == nil {
-		taskLog.Info("earlier run's process check ended; starting")
-		return false
-	}
-	select {
-	case <-cancelledByPoll:
-		taskLog.Info("task ended on the server while waiting for an earlier run's process cleanup")
-		return true
-	default:
-	}
-	// Only daemon shutdown is left. Honor a server-side terminal state first,
-	// then hand the task back for automatic retry, as the local-directory wait
-	// does.
-	finalCtx, finalCancel := context.WithTimeout(context.WithoutCancel(ctx), terminalTaskReportTimeout)
-	defer finalCancel()
-	if status, statusErr := d.client.GetTaskStatus(finalCtx, task.ID); shouldInterruptAgent(status, statusErr) {
-		return true
-	}
-	if failErr := d.reportTerminalTask(ctx, terminalTaskReport{
-		kind:          terminalTaskReportFail,
-		taskID:        task.ID,
-		errorMessage:  "daemon shut down while task was waiting for an earlier run's process cleanup",
-		failureReason: taskfailure.ReasonRuntimeRecovery.String(),
-	}); failErr != nil {
-		taskLog.Error("fail task after process cleanup wait was interrupted", "error", failErr)
-	}
-	return true
 }

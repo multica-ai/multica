@@ -180,42 +180,173 @@ func TestProcessCleanupConfirmationDaemonOwnership(t *testing.T) {
 	testutil.Call(t, testHandler.ConfirmTaskProcessCleanup, owner).Want(http.StatusOK)
 }
 
-func TestClaimMarksManualRerun(t *testing.T) {
+func failWithCleanupCheck(t *testing.T, taskID string) {
+	t.Helper()
+	req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+taskID+"/fail", map[string]any{
+		"error": "pi process cleanup unconfirmed", "failure_reason": "cleanup_unconfirmed", "process_cleanup_check": true,
+	}), "taskId", taskID)
+	testutil.Call(t, testHandler.FailTask, req).Want(http.StatusOK)
+}
+
+func processCleanupHeld(t *testing.T, taskID string) bool {
+	t.Helper()
+	held, err := testHandler.Queries.TaskHeldByProcessCleanupCheck(t.Context(), parseUUID(taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held
+}
+
+func claimOnRuntime(t *testing.T, runtimeID string) string {
+	t.Helper()
+	task, err := testHandler.TaskService.ClaimTaskForRuntime(t.Context(), parseUUID(runtimeID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task == nil {
+		return ""
+	}
+	return uuidToString(task.ID)
+}
+
+// While the daemon checks a failed run's leftover processes, later automatic
+// work stays queued without holding capacity, and starts once the daemon
+// confirms the exit.
+func TestProcessCleanupCheckHoldsLaterWorkInTheQueue(t *testing.T) {
 	if testHandler == nil {
 		t.Fatal("PostgreSQL is required")
 	}
-	for _, tc := range []struct {
-		name  string
-		rerun bool
-		retry bool
-		want  bool
-	}{
-		{name: "automatic"},
-		{name: "manual rerun", rerun: true, want: true},
-		{name: "retry of a rerun", rerun: true, retry: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			runtimeID := dbfx.Runtime(t, "manual rerun runtime")
-			agentID := dbfx.Agent(t, "manual rerun agent", runtimeID)
-			issue := dbfx.Issue(t, "manual rerun claim")
-			source := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issue, "status": "failed", "completed_at": testutil.Raw("now()")})
-			cols := testutil.Cols{"runtime_id": runtimeID, "issue_id": issue, "status": "queued"}
-			if tc.rerun {
-				cols["rerun_of_task_id"] = source
-			}
-			if tc.retry {
-				cols["retry_of_task_id"] = source
-			}
-			dbfx.Task(t, agentID, cols)
-			var wire struct {
-				Task *struct {
-					ManualRerun bool `json:"manual_rerun"`
-				} `json:"task"`
-			}
-			claimForRuntimeExpecting(t, testHandler, runtimeID, "", http.StatusOK).JSON(&wire)
-			if wire.Task == nil || wire.Task.ManualRerun != tc.want {
-				t.Fatalf("claimed task = %+v, want manual_rerun=%v", wire.Task, tc.want)
-			}
-		})
+	runtimeID := dbfx.Runtime(t, "cleanup check runtime", testutil.Cols{"max_concurrent_tasks": 1})
+	agentID := dbfx.Agent(t, "cleanup check agent", runtimeID, testutil.Cols{"max_concurrent_tasks": 1})
+	issue := dbfx.Issue(t, "cleanup check")
+	failed := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": issue, "status": "running", "result": piCleanupResult,
+		"started_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+	failWithCleanupCheck(t, failed)
+
+	later := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": dbfx.Issue(t, "later work"), "status": "queued"})
+	if processCleanupBlocked(t, later) || !processCleanupHeld(t, later) {
+		t.Fatal("a pending check must hold, not fence, later work")
+	}
+	// Held work takes no capacity: another agent on the runtime still runs.
+	other := dbfx.Agent(t, "cleanup check neighbour", runtimeID)
+	neighbour := dbfx.Task(t, other, testutil.Cols{"runtime_id": runtimeID, "issue_id": issue, "status": "queued"})
+	if got := claimOnRuntime(t, runtimeID); got != neighbour {
+		t.Fatalf("claimed %q, want the other agent's task %s", got, neighbour)
+	}
+	if got := claimOnRuntime(t, runtimeID); got != "" {
+		t.Fatalf("claimed held task %s", got)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, neighbour)
+
+	// A run dispatched before the hold appeared goes back to the queue.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='dispatched', dispatched_at=now() WHERE id=$1`, later)
+	testutil.Call(t, testHandler.StartTask, withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+later+"/start", nil), "taskId", later)).Want(http.StatusConflict)
+	var status string
+	dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id=$1`, later).Scan(&status)
+	if status != "queued" {
+		t.Fatalf("held start left the task %s", status)
+	}
+
+	if !confirmProcessCleanup(t, failed, http.StatusOK) {
+		t.Fatal("confirmation was not recorded")
+	}
+	if processCleanupHeld(t, later) || processCleanupBlocked(t, later) {
+		t.Fatal("confirmed check still held later work")
+	}
+	if got := claimOnRuntime(t, runtimeID); got != later {
+		t.Fatalf("claimed %q after confirmation, want %s", got, later)
+	}
+}
+
+// A manual rerun crosses a pending check like it crosses the fence, and its
+// success releases the agent's other work at once.
+func TestProcessCleanupCheckManualRerunCrosses(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("PostgreSQL is required")
+	}
+	runtimeID := dbfx.Runtime(t, "cleanup check manual runtime")
+	agentID := dbfx.Agent(t, "cleanup check manual agent", runtimeID)
+	issue := dbfx.Issue(t, "cleanup check manual")
+	failed := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": issue, "status": "running", "result": piCleanupResult,
+		"started_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+	failWithCleanupCheck(t, failed)
+	automatic := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": dbfx.Issue(t, "automatic"), "status": "queued", "created_at": testutil.Raw("now() - interval '1 second'")})
+	manual := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": issue, "status": "queued", "rerun_of_task_id": failed, "initiator_user_id": testUserID,
+	})
+	if processCleanupHeld(t, manual) {
+		t.Fatal("a manual rerun waited for the check")
+	}
+	if got := claimOnRuntime(t, runtimeID); got != manual {
+		t.Fatalf("claimed %q, want the manual rerun %s", got, manual)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, manual)
+	if processCleanupHeld(t, automatic) || processCleanupBlocked(t, automatic) {
+		t.Fatal("successful manual recovery did not release held work")
+	}
+}
+
+// When the check window ends unconfirmed, the ordinary fence applies again.
+func TestProcessCleanupCheckExpiresIntoTheFence(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("PostgreSQL is required")
+	}
+	agentID := dbfx.Agent(t, "expired check agent", testRuntimeID)
+	issue := dbfx.Issue(t, "expired check")
+	failed := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID, "issue_id": issue, "status": "running", "result": piCleanupResult,
+		"started_at": testutil.Raw("now() - interval '1 hour'"),
+	})
+	failWithCleanupCheck(t, failed)
+	var until time.Time
+	dbfx.QueryRow(t, `SELECT (result->>'process_cleanup_check_until')::timestamptz FROM agent_task_queue WHERE id=$1`, failed).Scan(&until)
+	if d := time.Until(until); d < 25*time.Minute || d > 35*time.Minute {
+		t.Fatalf("check window ends in %v", d)
+	}
+	successor := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": testRuntimeID, "issue_id": issue, "status": "dispatched"})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET result = result || jsonb_build_object('process_cleanup_check_until', now() - interval '1 second') WHERE id=$1`, failed)
+	if processCleanupHeld(t, successor) || !processCleanupBlocked(t, successor) {
+		t.Fatal("an expired check did not fall back to the fence")
+	}
+}
+
+// Only a Pi cleanup failure can carry a pending check, and the cancel path
+// records it like the failure report does.
+func TestProcessCleanupCheckMarking(t *testing.T) {
+	if testHandler == nil {
+		t.Fatal("PostgreSQL is required")
+	}
+	agentID := dbfx.Agent(t, "cleanup check marking agent", testRuntimeID)
+	issue := dbfx.Issue(t, "cleanup check marking")
+	checkUntil := func(id string) bool {
+		var marked bool
+		dbfx.QueryRow(t, `SELECT result ? 'process_cleanup_check_until' FROM agent_task_queue WHERE id=$1`, id).Scan(&marked)
+		return marked
+	}
+	muse := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID, "issue_id": issue, "status": "running",
+		"result": `{"process_cleanup_capability":"museapp-process-cleanup-v1"}`, "started_at": testutil.Raw("now()"),
+	})
+	failWithCleanupCheck(t, muse)
+	if checkUntil(muse) {
+		t.Fatal("marked a pending check without Pi cleanup evidence")
+	}
+	cancelled := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": testRuntimeID, "issue_id": issue, "status": "cancelled",
+		"started_at": testutil.Raw("now() - interval '1 minute'"), "completed_at": testutil.Raw("now()"),
+		"result": `{"process_cleanup_capability":"pi-process-cleanup-v1","process_cleanup_pending":true}`,
+	})
+	ackCancelled(t, cancelled, map[string]any{
+		"process_cleanup_confirmed": false, "process_cleanup_check": true,
+		"failure_reason": taskfailure.ReasonProcessCleanupUnconfirmed.String(), "error_message": "processes still active",
+	})
+	var status string
+	dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id=$1`, cancelled).Scan(&status)
+	if status != "failed" || !checkUntil(cancelled) {
+		t.Fatalf("cancelled run: status=%s marked=%v", status, checkUntil(cancelled))
 	}
 }
