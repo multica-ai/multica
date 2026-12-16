@@ -24,6 +24,7 @@ import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
 import { TranscriptButton } from "../../common/task-transcript";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
+import { runWarningLabel } from "../../agents/components/tabs/run-warning";
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { useT } from "../../i18n";
 import { compareActiveIssueTasks } from "./active-task-order";
@@ -466,7 +467,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   const failureLabel =
     task.status === "failed"
       ? failureReasonLabel(task.failure_reason, tAgents)
-      : reassignedLabel ?? cancelReasonLabel(task, tAgents);
+      : reassignedLabel ?? cancelReasonLabel(task, tAgents) ?? runWarningLabel(task, tAgents);
   const cancellationLabel = reassignedLabel ? null : cancellationActorLabel(task, tAgents);
   // Hovering the status mark reveals the localized reason, never the raw
   // `task.error`. That field is operator-facing English prose the daemon and
@@ -533,7 +534,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
                 <span className="text-faint-foreground"> · </span>
               </>
             )}
-            <span className={task.status === "failed" ? "text-destructive" : undefined}>{reason}</span>
+            <span className={task.status === "failed" ? "text-destructive" : task.status === "completed" ? "text-warning" : undefined}>{reason}</span>
           </p>
         )}
       </div>

@@ -163,6 +163,8 @@ O antigo comando `multica issue rerun <issue-id>` está obsoleto e oculto da aju
 
 `completed` significa apenas que essa execução específica terminou normalmente; não confirma que o objetivo da tarefa foi atingido. Depois que uma execução termina, você ainda pode revisar o resultado, continuar discutindo, adicionar requisitos ou disparar o agente novamente. Se a tarefa está concluída ou não é indicado pelo status dela.
 
+Uma execução `completed` ainda pode trazer um aviso. Quando o classificador de segurança do modelo interrompe uma resposta do Claude Code no meio, as chamadas de ferramenta não concluídas dessa resposta são descartadas e o agente continua uma vez, então a execução termina normalmente. O log de execução, a caixa de diálogo de execuções e `multica issue runs` mostram um aviso, e o relatório publicado para a execução começa com uma nota. Verifique se o trabalho foi realmente feito; ele pode precisar de um agente em outro runtime.
+
 ## Referência rápida de estados e tempos limite
 
 Os valores abaixo são os padrões do servidor.

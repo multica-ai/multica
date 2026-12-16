@@ -1009,6 +1009,11 @@
       "codex_semantic_inactivity": "Codex 长时间无实质进展，已超时",
       "manual": "用户取消",
       "user_cancelled": "用户取消"
+    },
+    "run_warnings": {
+      "safeguards_interrupted": "被模型安全分类器拦截，结果可能不完整",
+      "safeguards_interrupted_category": "被模型安全分类器拦截（{{category}}），结果可能不完整",
+      "unknown": "完成，但有警告"
     }
   },
   "last_active": {

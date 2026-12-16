@@ -298,6 +298,9 @@ type terminalTaskReport struct {
 	// run on the issue or chat can select it again, however many clean rows
 	// still reference it.
 	retiredSessionID string
+	// Warnings of a completed run, as canonical JSON
+	// so the report stays comparable (see encodeRunWarnings).
+	warnings string
 }
 
 type terminalReportSendFunc func(context.Context, terminalTaskReport, []time.Duration) error
@@ -7205,6 +7208,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			durableWorkDir:        result.DurableWorkDir,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
+			warnings:              encodeRunWarnings(result.Warnings),
 		})
 		if err == nil {
 			return
@@ -7349,7 +7353,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
-		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, schedule)
+		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, schedule, decodeRunWarnings(report.warnings)...)
 	case terminalTaskReportFail:
 		return d.client.failTaskWithRetrySchedule(ctx, report, schedule)
 	default:
@@ -10531,6 +10535,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// returns (SessionID is already blanked above); reportTaskResult forwards it
 	// as session_rollout_missing on the terminal callback (MUL-5305).
 	defer func() { taskResult.SessionRolloutMissing = sessionRolloutMissing }()
+	// A completed run carries its warnings.
+	defer func() { stampRunWarnings(&taskResult, result.Warnings, taskLog) }()
 
 	switch result.Status {
 	case "cleanup_unconfirmed":
@@ -10924,6 +10930,7 @@ func mergeWorktreeRepairResult(original agent.Result, originalTools int32, repai
 		return original, originalTools
 	}
 	original.Usage = mergeUsage(original.Usage, repair.Usage)
+	original.Warnings = mergeRunWarnings(original.Warnings, repair.Warnings)
 	if repair.Status == "completed" && repair.SessionID != "" {
 		original.SessionID = repair.SessionID
 	}

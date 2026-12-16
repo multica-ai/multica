@@ -5356,6 +5356,10 @@ type TaskCompleteRequest struct {
 	// to report" — this says "never hand this id to a later run". Older
 	// daemons omit it, which is exactly the pre-fix behaviour.
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
+	// Warnings of the completed run, stored with the
+	// rest of this payload in agent_task_queue.result. Raw so a malformed
+	// value can never reject the completion; see sanitizeRunWarnings.
+	Warnings json.RawMessage `json:"warnings,omitempty"`
 }
 
 // sanitizeTaskCompleteRequest / sanitizeTaskFailRequest scrub every
@@ -5373,6 +5377,7 @@ func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
 	req.DurableWorkDir = util.SanitizeTextForPostgres(req.DurableWorkDir)
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.RetiredSessionID = util.SanitizeTextForPostgres(req.RetiredSessionID)
+	req.Warnings = sanitizeRunWarnings(req.Warnings)
 }
 
 func sanitizeTaskFailRequest(req *protocol.TaskFailRequest) {
@@ -7074,6 +7079,7 @@ func issueTimelineTaskResponse(task AgentTaskResponse) AgentTaskResponse {
 	if comment, ok := result["comment"].(string); ok {
 		task.Result = map[string]any{"comment": comment}
 	}
+	keepTimelineRunWarnings(&task, result)
 	return task
 }
 

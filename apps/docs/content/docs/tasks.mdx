@@ -163,6 +163,8 @@ The old `multica issue rerun <issue-id>` command is deprecated and hidden from h
 
 `completed` only means this particular run ended normally; it does not confirm the issue's goal has been met. After a run ends you can still review the result, keep discussing, add requirements, or trigger the agent again. Whether the issue is done is shown by its status.
 
+A `completed` run can still carry a warning. When the model's safety classifier stops a Claude Code response partway through, the tool calls in that response that had not finished are dropped and the agent continues once, so the run still ends normally. The execution log, the Runs dialog and `multica issue runs` then show a warning, and the report posted for the run opens with a note. Check whether the work was actually done; it may need an agent on a different runtime.
+
 ## State and timeout quick reference
 
 The numbers below are the server's defaults.

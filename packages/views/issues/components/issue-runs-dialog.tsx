@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { issueTasksOptions } from "@multica/core/issues/queries";
-import { ArrowRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
+import { ArrowRight, Ban, ChevronRight, TriangleAlert, XCircle } from "@multica/ui/icons";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import type { AgentTask } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
@@ -24,6 +24,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { TranscriptButton } from "../../common/task-transcript";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
+import { runWarningLabel } from "../../agents/components/tabs/run-warning";
 import { Segmented } from "../../dashboard/components/dashboard-shared";
 import { formatDuration } from "../../dashboard/utils";
 import { useLocale, useT } from "../../i18n";
@@ -876,7 +877,7 @@ function useStatusReason(task: AgentTask): string | null {
   const reason =
     task.status === "failed"
       ? failureReasonLabel(task.failure_reason, tAgents)
-      : cancelReasonLabel(task, tAgents);
+      : cancelReasonLabel(task, tAgents) ?? runWarningLabel(task, tAgents);
   const cancelledBy = cancellationActorLabel(task, tAgents);
   return [cancelledBy, reason].filter(Boolean).join(" · ") || null;
 }
@@ -970,6 +971,9 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
             </span>
           ) : (
             <>
+              {reason && task.status === "completed" && (
+                <TriangleAlert aria-label={reason} className="size-3.5 shrink-0 text-warning" />
+              )}
               <span className="tabular-nums text-muted-foreground">
                 {run.durationMs != null ? formatDuration(run.durationMs / 1000, UNDER_A_SECOND) : "—"}
               </span>

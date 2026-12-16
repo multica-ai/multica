@@ -867,6 +867,11 @@
       "codex_semantic_inactivity": "Codex の処理が進まなくなりました",
       "manual": "ユーザーがキャンセルしました",
       "user_cancelled": "ユーザーがキャンセルしました"
+    },
+    "run_warnings": {
+      "safeguards_interrupted": "モデルの安全分類器に停止されました。結果が不完全な可能性があります",
+      "safeguards_interrupted_category": "モデルの安全分類器に停止されました（{{category}}）。結果が不完全な可能性があります",
+      "unknown": "警告付きで完了"
     }
   },
   "last_active": {
