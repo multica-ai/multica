@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -262,21 +261,10 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 	childEnv := b.cfg.Env
 	if pooled {
 		var err error
-		sessionDir, err = os.MkdirTemp("", "multica-claude-warm-*")
+		sessionDir, taskEnvFile, childEnv, err = prepareWarmSessionDir("claude", b.cfg.Env)
 		if err != nil {
-			return nil, nil, fmt.Errorf("create warm claude session dir: %w", err)
+			return nil, nil, err
 		}
-		sessionTempDir := filepath.Join(sessionDir, "tmp")
-		if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, nil, fmt.Errorf("create warm claude temp dir: %w", err)
-		}
-		taskEnvFile = filepath.Join(sessionDir, "task-env.json")
-		if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, nil, fmt.Errorf("write warm claude task env overlay: %w", err)
-		}
-		childEnv = PreparePooledChildEnv(b.cfg.Env, taskEnvFile, sessionTempDir)
 	}
 	// The run's end is read from the CLI's session state; see
 	// claudeSessionStateEnv.

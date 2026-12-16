@@ -12402,13 +12402,14 @@ func ensureTaskTempDir(envRoot string, workspaceID string, taskID string) (strin
 // dirs on Linux and macOS. The daemon operator can relocate it with
 // MULTICA_AGENT_TEMP_BASE, which must be an absolute path to an existing,
 // writable directory; an invalid value fails task startup instead of silently
-// falling back. Windows ignores the variable. Unset keeps the platform default
-// exactly as before, down to the syscalls made.
+// falling back. Windows ignores the variable and uses the canonical spelling
+// of the host temp dir (see util.CanonicalTempDir). Elsewhere, unset keeps the
+// platform default exactly as before, down to the syscalls made.
 // Operators should pick a short path: child tools may bind AF_UNIX sockets
 // under $TMPDIR (sun_path is 108 bytes on Linux, 104 on macOS).
 func taskTempBaseDir() (string, bool, error) {
 	if runtime.GOOS == "windows" {
-		return socketSafeTempBaseDir(), false, nil
+		return util.CanonicalTempDir(), false, nil
 	}
 	base := strings.TrimSpace(os.Getenv("MULTICA_AGENT_TEMP_BASE"))
 	if base == "" {
