@@ -24,6 +24,22 @@
       "business": "Business"
     }
   },
+  "efficiency": {
+    "cache": "快取命中",
+    "speed": "輸出速度",
+    "cache_label": "快取命中率 · {{days}}天",
+    "speed_label": "輸出速度 · {{days}}天",
+    "cache_daily": "每日快取命中率",
+    "cache_weekly": "每週快取命中率",
+    "speed_daily": "每日輸出速度",
+    "speed_weekly": "每週輸出速度",
+    "read": "讀取 {{reads}}",
+    "savings": "讀取 {{reads}} · 預估節省 {{savings}}",
+    "no_input": "尚無輸入資料",
+    "no_samples": "尚無計時樣本",
+    "timed": "{{count}} 次計時",
+    "ttft": "首字 {{wait}} · {{count}} 次計時"
+  },
   "kpi": {
     "cost_label": "費用 · {{days}}天",
     "tokens_label": "Token · {{days}}天",

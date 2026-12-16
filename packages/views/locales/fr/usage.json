@@ -24,6 +24,22 @@
       "business": "Business"
     }
   },
+  "efficiency": {
+    "cache": "Cache",
+    "speed": "Vitesse",
+    "cache_label": "Cache · {{days}} j",
+    "speed_label": "Vitesse de sortie · {{days}} j",
+    "cache_daily": "Taux de succès du cache par jour",
+    "cache_weekly": "Taux de succès du cache par semaine",
+    "speed_daily": "Vitesse de sortie par jour",
+    "speed_weekly": "Vitesse de sortie par semaine",
+    "read": "{{reads}} lus",
+    "savings": "{{reads}} lus · économie estimée {{savings}}",
+    "no_input": "Aucune entrée",
+    "no_samples": "Aucune mesure",
+    "timed": "Mesures · {{count}}",
+    "ttft": "TTFT {{wait}} · mesures {{count}}"
+  },
   "kpi": {
     "cost_label": "Coût · {{days}} j",
     "tokens_label": "Tokens · {{days}} j",

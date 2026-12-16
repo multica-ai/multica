@@ -84,6 +84,7 @@ import {
 import { ProjectFilter, SquadFilter, TimeRangeFilter } from "./dashboard-filters";
 import { UsageTrendCard } from "./usage-trend-card";
 import { Leaderboard, type LeaderboardGroupBy } from "./leaderboard";
+import { useUsageEfficiency } from "./usage-efficiency";
 import { ErrorsTab } from "./errors-tab";
 import {
   earliestReadableDay,
@@ -632,6 +633,10 @@ export function DashboardPage() {
     [agentRows, knownAgentIds],
   );
 
+  const { tiles, trends, columns } = useUsageEfficiency({
+    days, weeks: weekCount, viewTZ, earliestDay, dailyUsage, dailyUsageInWindow,
+    byAgentUsage, bySquadUsage, knownAgentIds, knownSquadIds,
+  });
   const allowedDims = dimsForDays(days);
   const lessThanMinuteLabel = t(($) => $.duration.less_than_minute);
 
@@ -711,9 +716,9 @@ export function DashboardPage() {
       <div
         ref={restoreScrollRef}
         data-tab-scroll-root="dashboard"
-        className="flex-1 overflow-y-auto"
+        className="@container flex-1 overflow-y-auto"
       >
-        <div className="mx-auto max-w-6xl p-6">
+        <div className="mx-auto max-w-7xl p-6">
           <TabsContent value="usage" className="space-y-5">
             {usageLoading ? (
               <DashboardSkeleton />
@@ -721,12 +726,17 @@ export function DashboardPage() {
               <DashboardEmpty />
             ) : (
               <>
-                {/* KPI row — same 3-divide-x card grid the runtime usage
-                    section uses, expanded to four tiles. */}
-                <div className="grid grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
+                <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border bg-border @[520px]:grid-cols-2 @[780px]:grid-cols-3 @[1120px]:grid-cols-6">
                   <KpiCard
+                    compact
                     label={t(($) => $.kpi.cost_label, { days })}
-                    value={<CurrencyNumberFlow value={totals.cost} locales={locales} />}
+                    value={
+                      <CurrencyNumberFlow
+                        value={totals.cost}
+                        locales={locales}
+                        className={totals.cost >= 10_000_000 ? "text-body" : undefined}
+                      />
+                    }
                     hint={
                       selectedSquad
                         ? t(($) => $.kpi.cost_squad_hint, { name: selectedSquad.name })
@@ -739,6 +749,7 @@ export function DashboardPage() {
                     }
                   />
                   <KpiCard
+                    compact
                     label={t(($) => $.kpi.tokens_label, { days })}
                     value={
                       <CompactNumberFlow
@@ -757,6 +768,7 @@ export function DashboardPage() {
                     })}
                   />
                   <KpiCard
+                    compact
                     label={t(($) => $.kpi.run_time_label, { days })}
                     value={
                       <DurationNumberFlow
@@ -770,10 +782,12 @@ export function DashboardPage() {
                     })}
                   />
                   <KpiCard
+                    compact
                     label={t(($) => $.kpi.tasks_label, { days })}
                     value={
                       <NumberFlow
                         value={runTimeTotals.taskCount}
+                        className={runTimeTotals.taskCount >= 10_000_000 ? "text-body" : undefined}
                         locales={locales}
                         format={{ maximumFractionDigits: 0 }}
                         aria-label={String(runTimeTotals.taskCount)}
@@ -789,9 +803,11 @@ export function DashboardPage() {
                       failed: runTimeTotals.failedCount,
                     })}
                   />
+                  {tiles.map(({ key, ...tile }) => <KpiCard key={key} compact {...tile} />)}
                 </div>
 
                 <UsageTrendCard
+                  extraMetrics={trends}
                   allowedDims={allowedDims}
                   dailyCost={dailyCost}
                   dailyTokens={dailyTokens}
@@ -805,6 +821,7 @@ export function DashboardPage() {
                 />
 
                 <Leaderboard
+                  extraColumns={columns}
                   rows={visibleAgentRows}
                   agents={agents}
                   deletedAgentCount={deletedAgentCount}

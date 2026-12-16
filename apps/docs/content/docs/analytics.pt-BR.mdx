@@ -6,7 +6,7 @@ description: Veja quanto os agentes custam, quantos tokens usaram, quanto tempo 
 import { Callout } from "fumadocs-ui/components/callout";
 import { UsageDemo } from "@/components/demos/usage-demo";
 
-A página **Análises** na barra lateral consolida o uso de agentes em todo o espaço de trabalho: custo, tokens, tempo de execução, quantidade de execuções e execuções com falha. Todo membro do espaço de trabalho pode abri-la. O uso próprio de cada runtime fica na página de detalhes do runtime, e quanto uma única tarefa custou fica no diálogo **Execuções** dela; ambos são detalhados abaixo.
+A página **Análises** na barra lateral consolida o uso de agentes em todo o espaço de trabalho: custo, tokens, tempo de execução, quantidade de execuções, taxa de acertos de cache, velocidade de saída e execuções com falha. Todo membro do espaço de trabalho pode abri-la. O uso próprio de cada runtime fica na página de detalhes do runtime, e quanto uma única tarefa custou fica no diálogo **Execuções** dela; ambos são detalhados abaixo.
 
 ## Estrutura da página
 
@@ -22,7 +22,7 @@ Alternar para a aba Erros adiciona `?tab=errors` ao endereço, para que um link 
 
 ## Aba Uso
 
-Quatro indicadores ficam no topo:
+Seis indicadores ficam no topo:
 
 | Cartão | O que mostra |
 | --- | --- |
@@ -30,12 +30,14 @@ Quatro indicadores ficam no topo:
 | **Tokens** | Tokens de entrada, saída, leitura de cache e escrita de cache combinados, com entrada e saída detalhados abaixo |
 | **Tempo de execução** | Tempo total de execução das execuções finalizadas, desde o início até o término de cada uma |
 | **Execuções** | Execuções finalizadas no período e quantas delas falharam |
+| **Acertos** | Parcela dos tokens de entrada, incluindo leituras e gravações de cache, atendida pelo cache. Abaixo aparecem as leituras e a economia estimada. |
+| **Velocidade de saída** | Mediana da velocidade de saída (`tok/s`) das execuções em streaming medidas, sem o tempo de execução das ferramentas. Abaixo aparecem o tempo médio até o primeiro token (TTFT) e o número de medições. |
 
-Tempo de execução e Execuções contam apenas execuções que efetivamente começaram a rodar (concluídas, com falha ou canceladas durante a execução); uma execução cancelada enquanto ainda estava na fila fica de fora.
+Tempo de execução e Execuções contam apenas execuções que efetivamente começaram a rodar (concluídas, com falha ou canceladas durante a execução); uma execução cancelada enquanto ainda estava na fila fica de fora. A taxa de acertos tem uma casa decimal e só chega a 100,0% quando todos os tokens vêm do cache. As velocidades de várias execuções são agrupadas em intervalos de 2%, por isso a mediana é aproximada.
 
-O cartão de tendência plota Tokens, Custo, Tempo ou Execuções em um único eixo temporal, em granularidade **Diária** ou **Semanal**. `30d` e `90d` oferecem ambas; `1d` e `7d` são apenas diárias, e `180d` e `365d` apenas semanais. As semanas começam na segunda-feira, e a semana atual inacabada aparece em tom mais claro; passar o mouse sobre ela marca a barra como parcial e informa quantos dos 7 dias já se passaram.
+O cartão de tendência plota Tokens, Custo, Tempo, Execuções, Cache ou Velocidade em um único eixo temporal, em granularidade **Diária** ou **Semanal**. `30d` e `90d` oferecem ambas; `1d` e `7d` são apenas diárias, e `180d` e `365d` apenas semanais. As semanas começam na segunda-feira, e a semana atual inacabada aparece em tom mais claro; passar o mouse sobre ela marca a barra como parcial e informa quantos dos 7 dias já se passaram.
 
-O **Ranking** lista tokens, custo, tempo de execução e execuções, ordenados pelo critério escolhido entre os quatro. Ele exibe os 10 primeiros; **Mostrar tudo** revela o restante. Quando o espaço de trabalho tem squads e Atribuição está em **Todas as atribuições**, alterne entre **Agentes** e **Squads**:
+O **Ranking** lista tokens, custo, tempo de execução, execuções, acertos de cache e velocidade, ordenados pelo critério escolhido entre os seis. Ele exibe os 10 primeiros; **Mostrar tudo** revela o restante. Quando o espaço de trabalho tem squads e Atribuição está em **Todas as atribuições**, alterne entre **Agentes** e **Squads**:
 
 - Em **Agentes**, duas linhas agregadas mantêm a lista reconciliada com os totais acima:
   - **Agentes excluídos**: uso de agentes que foram excluídos desde então, reunido em uma única linha.

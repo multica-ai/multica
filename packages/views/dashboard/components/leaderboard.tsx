@@ -24,15 +24,29 @@ import {
 import { Segmented } from "./dashboard-shared";
 import "./leaderboard.css";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+export interface UsageColumn {
+  key: string;
+  label: string;
+  width: string;
+  agentValue: (agentId: string) => number;
+  agentCell: (agentId: string) => string;
+  agentTitle?: (agentId: string) => string | undefined;
+  squadValue: (squadId: string) => number;
+  squadCell: (squadId: string) => string;
+  squadTitle?: (squadId: string) => string | undefined;
+  squadMemberValue: (squadId: string, agentId: string) => number;
+  squadMemberCell: (squadId: string, agentId: string) => string;
+  squadMemberTitle?: (squadId: string, agentId: string) => string | undefined;
+}
 
 // Which metric ranks the leaderboard. Drives row order, progress bar
 // width, and which column header is emphasised — keeping the three in
 // lockstep so the user always sees what the ranking actually measures.
-type LeaderboardSort = "tokens" | "cost" | "time" | "tasks";
+type BuiltInLeaderboardSort = "tokens" | "cost" | "time" | "tasks";
 export type LeaderboardGroupBy = "agent" | "squad";
 
 const SORT_METRIC: Record<
-  LeaderboardSort,
+  BuiltInLeaderboardSort,
   (r: { tokens: number; cost: number; seconds: number; taskCount: number }) => number
 > = {
   tokens: (r) => r.tokens,
@@ -45,11 +59,8 @@ const SORT_METRIC: Record<
 // toggle, mirroring the offender list's cap.
 const LEADERBOARD_LIMIT = 10;
 
-const LEADERBOARD_GRID_STYLE = {
-  minWidth: "fit-content",
-  gridTemplateColumns:
-    "minmax(10rem, 1.6fr) minmax(6rem, 1fr) 5rem 5rem 5rem 4rem",
-} satisfies CSSProperties;
+const BASE_LEADERBOARD_COLUMNS =
+  "minmax(10rem, 1.6fr) minmax(6rem, 1fr) 5rem 5rem 5rem 4rem";
 
 const LEADERBOARD_GRID = "grid items-center gap-3";
 
@@ -70,6 +81,7 @@ export function Leaderboard({
   groupBy = "agent",
   onGroupByChange,
   selectedSquad = null,
+  extraColumns = [],
 }: {
   rows: AgentDashboardRow[];
   agents: { id: string; name: string }[];
@@ -82,11 +94,12 @@ export function Leaderboard({
   /** When the page is filtered to a single Squad, the leaderboard renders that
    *  Squad's member breakdown directly (no redundant Squad grouping toggle). */
   selectedSquad?: LeaderboardSquad | null;
+  extraColumns?: readonly UsageColumn[];
 }) {
   const { t } = useT("usage");
   const { t: tSquads } = useT("squads");
   const reduceMotion = useReducedMotion();
-  const [sortBy, setSortBy] = useState<LeaderboardSort>("tokens");
+  const [sortBy, setSortBy] = useState<string>("tokens");
   const [showAll, setShowAll] = useState(false);
   const [expandedSquads, setExpandedSquads] = useState<Record<string, boolean>>({});
 
@@ -94,14 +107,36 @@ export function Leaderboard({
     selectedSquad || !onGroupByChange ? "agent" : groupBy;
   const showGroupSwitch = !selectedSquad && !!onGroupByChange;
 
+  const activeExtraCol = extraColumns.find((c) => c.key === sortBy) ?? null;
+  const effectiveSortBy: string =
+    activeExtraCol ||
+    sortBy === "tokens" ||
+    sortBy === "cost" ||
+    sortBy === "time" ||
+    sortBy === "tasks"
+      ? sortBy
+      : ("tokens" satisfies BuiltInLeaderboardSort);
+
+  const gridStyle = useMemo<CSSProperties>(
+    () => ({
+      minWidth: "fit-content",
+      gridTemplateColumns:
+        extraColumns.length > 0
+          ? `${BASE_LEADERBOARD_COLUMNS} ${extraColumns.map((c) => c.width).join(" ")}`
+          : BASE_LEADERBOARD_COLUMNS,
+    }),
+    [extraColumns],
+  );
+
   const sortOptions = useMemo(
     () => [
-      { value: "tokens" as const, label: t(($) => $.leaderboard.header_tokens) },
-      { value: "cost" as const, label: t(($) => $.leaderboard.header_cost) },
-      { value: "time" as const, label: t(($) => $.leaderboard.header_time) },
-      { value: "tasks" as const, label: t(($) => $.leaderboard.header_tasks) },
+      { value: "tokens", label: t(($) => $.leaderboard.header_tokens) },
+      { value: "cost", label: t(($) => $.leaderboard.header_cost) },
+      { value: "time", label: t(($) => $.leaderboard.header_time) },
+      { value: "tasks", label: t(($) => $.leaderboard.header_tasks) },
+      ...extraColumns.map((c) => ({ value: c.key, label: c.label })),
     ],
-    [t],
+    [t, extraColumns],
   );
 
   const groupOptions = useMemo(
@@ -112,22 +147,39 @@ export function Leaderboard({
     [t],
   );
 
-  const sortedRows = useMemo(() => {
-    const metric = SORT_METRIC[sortBy];
-    return rows.toSorted((a, b) => metric(b) - metric(a));
-  }, [rows, sortBy]);
+  const agentSortValue = (row: AgentDashboardRow, parentSquadId?: string) =>
+    activeExtraCol
+      ? parentSquadId !== undefined
+        ? activeExtraCol.squadMemberValue(parentSquadId, row.agentId)
+        : activeExtraCol.agentValue(row.agentId)
+      : SORT_METRIC[effectiveSortBy as BuiltInLeaderboardSort](row);
 
-  const sortedSquadRows = useMemo(() => {
-    const metric = SORT_METRIC[sortBy];
-    return squadRows.toSorted((a, b) => metric(b) - metric(a));
-  }, [squadRows, sortBy]);
+  const squadSortValue = (row: SquadDashboardRow) =>
+    activeExtraCol
+      ? activeExtraCol.squadValue(row.squadId)
+      : SORT_METRIC[effectiveSortBy as BuiltInLeaderboardSort](row);
+
+  const sortedRows = useMemo(
+    () => rows.toSorted((a, b) => agentSortValue(b) - agentSortValue(a)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, effectiveSortBy, activeExtraCol],
+  );
+
+  const sortedSquadRows = useMemo(
+    () => squadRows.toSorted((a, b) => squadSortValue(b) - squadSortValue(a)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [squadRows, effectiveSortBy, activeExtraCol],
+  );
 
   const activeRows = effectiveGroupBy === "squad" ? sortedSquadRows : sortedRows;
 
   const maxValue = useMemo(() => {
-    const metric = SORT_METRIC[sortBy];
-    return activeRows.reduce((m, r) => Math.max(m, metric(r)), 0);
-  }, [activeRows, sortBy]);
+    if (effectiveGroupBy === "squad") {
+      return sortedSquadRows.reduce((m, r) => Math.max(m, Math.max(0, squadSortValue(r))), 0);
+    }
+    return sortedRows.reduce((m, r) => Math.max(m, Math.max(0, agentSortValue(r))), 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveGroupBy, sortedRows, sortedSquadRows, effectiveSortBy, activeExtraCol]);
 
   const visibleAgentRows = showAll
     ? sortedRows
@@ -147,8 +199,8 @@ export function Leaderboard({
     [squadRows],
   );
 
-  const colClass = (key: LeaderboardSort) =>
-    `text-right ${sortBy === key ? "text-foreground" : "text-muted-foreground"}`;
+  const colClass = (key: string) =>
+    `text-right ${effectiveSortBy === key ? "text-foreground" : "text-muted-foreground"}`;
 
   const getCoverageText = (
     unreportedTaskCount: number,
@@ -175,6 +227,7 @@ export function Leaderboard({
     opts?: {
       indented?: boolean;
       parentMaxValue?: number;
+      parentSquadId?: string;
       leaderId?: string;
       keyPrefix?: string;
     },
@@ -183,7 +236,7 @@ export function Leaderboard({
     const isRestrictedBucket = row.agentId === RESTRICTED_AGENTS_ROW_ID;
     const isBucket = isDeletedBucket || isRestrictedBucket;
     const agent = agents.find((a) => a.id === row.agentId);
-    const value = SORT_METRIC[sortBy](row);
+    const value = Math.max(0, agentSortValue(row, opts?.parentSquadId));
     const denom = opts?.parentMaxValue ?? maxValue;
     const pct = denom > 0 ? Math.min(100, (value / denom) * 100) : 0;
     const usageUnavailable = !row.hasUsageTotals;
@@ -207,7 +260,7 @@ export function Leaderboard({
         layout={reduceMotion ? false : "position"}
         transition={reduceMotion ? { duration: 0 } : { layout: UI_SPRING_GENTLE }}
         className={`${LEADERBOARD_GRID} px-4 ${opts?.indented ? "bg-muted/25 py-1.5" : "py-2"}`}
-        style={LEADERBOARD_GRID_STYLE}
+        style={gridStyle}
       >
         <div
           className={`flex min-w-0 items-center gap-2 ${opts?.indented ? "pl-7" : ""}`}
@@ -277,27 +330,46 @@ export function Leaderboard({
           />
         </div>
         <div
-          className={`text-right text-caption tabular-nums ${sortBy === "tokens" ? "font-medium text-foreground" : "text-muted-foreground"}`}
+          className={`text-right text-caption tabular-nums ${effectiveSortBy === "tokens" ? "font-medium text-foreground" : "text-muted-foreground"}`}
         >
           {tokenText}
         </div>
         <div
-          className={`text-right tabular-nums ${sortBy === "cost" ? "text-body font-medium" : "text-caption text-muted-foreground"}`}
+          className={`text-right tabular-nums ${effectiveSortBy === "cost" ? "text-body font-medium" : "text-caption text-muted-foreground"}`}
         >
           {costText}
         </div>
         <div
-          className={`text-right text-caption tabular-nums ${sortBy === "time" ? "font-medium text-foreground" : "text-muted-foreground"}`}
+          className={`text-right text-caption tabular-nums ${effectiveSortBy === "time" ? "font-medium text-foreground" : "text-muted-foreground"}`}
         >
           {isDeletedBucket
             ? "—"
             : formatDuration(row.seconds, lessThanMinuteLabel)}
         </div>
         <div
-          className={`text-right text-caption tabular-nums ${sortBy === "tasks" ? "font-medium text-foreground" : "text-muted-foreground"}`}
+          className={`text-right text-caption tabular-nums ${effectiveSortBy === "tasks" ? "font-medium text-foreground" : "text-muted-foreground"}`}
         >
           {isDeletedBucket ? "—" : row.taskCount}
         </div>
+        {extraColumns.map((col) => {
+          const text =
+            opts?.parentSquadId !== undefined
+              ? col.squadMemberCell(opts.parentSquadId, row.agentId)
+              : col.agentCell(row.agentId);
+          const title =
+            opts?.parentSquadId !== undefined
+              ? col.squadMemberTitle?.(opts.parentSquadId, row.agentId)
+              : col.agentTitle?.(row.agentId);
+          return (
+            <div
+              key={col.key}
+              title={title}
+              className={`text-right text-caption tabular-nums ${effectiveSortBy === col.key ? "font-medium text-foreground" : "text-muted-foreground"}`}
+            >
+              {text}
+            </div>
+          );
+        })}
       </motion.li>
     );
   };
@@ -339,7 +411,7 @@ export function Leaderboard({
         <div className="flex flex-wrap items-center justify-end gap-3">
           <Segmented
             label={t(($) => $.leaderboard.sort_label)}
-            value={sortBy}
+            value={effectiveSortBy}
             onChange={setSortBy}
             options={sortOptions}
           />
@@ -382,7 +454,7 @@ export function Leaderboard({
           <div>
             <div
               className={`${LEADERBOARD_GRID} border-b px-4 py-2 text-caption font-medium text-muted-foreground`}
-              style={LEADERBOARD_GRID_STYLE}
+              style={gridStyle}
             >
               <span>
                 {effectiveGroupBy === "squad"
@@ -402,6 +474,11 @@ export function Leaderboard({
               <span className={colClass("tasks")}>
                 {t(($) => $.leaderboard.header_tasks)}
               </span>
+              {extraColumns.map((col) => (
+                <span key={col.key} className={colClass(col.key)}>
+                  {col.label}
+                </span>
+              ))}
             </div>
             <ul aria-label={t(($) => $.leaderboard.title)} className="divide-y">
               {effectiveGroupBy === "agent"
@@ -416,8 +493,8 @@ export function Leaderboard({
                     const squadName = isDeleted
                       ? t(($) => $.leaderboard.deleted_squads)
                       : squad?.name ?? row.squadId;
-                    const value = SORT_METRIC[sortBy](row);
-                    const pct = maxValue > 0 ? (value / maxValue) * 100 : 0;
+                    const value = Math.max(0, squadSortValue(row));
+                    const pct = maxValue > 0 ? Math.min(100, (value / maxValue) * 100) : 0;
                     const usageUnavailable = !row.hasUsageTotals;
                     const usageIncomplete = row.unreportedTaskCount > 0;
                     const usageTotalsPending =
@@ -436,7 +513,9 @@ export function Leaderboard({
                     const expanded = canExpand && !!expandedSquads[row.squadId];
                     const sortedMembers = canExpand
                       ? row.members.toSorted(
-                          (a, b) => SORT_METRIC[sortBy](b) - SORT_METRIC[sortBy](a),
+                          (a, b) =>
+                            agentSortValue(b, row.squadId) -
+                            agentSortValue(a, row.squadId),
                         )
                       : [];
                     const namedMembersCount = row.members.filter(
@@ -456,7 +535,7 @@ export function Leaderboard({
                       >
                         <div
                           className={`${LEADERBOARD_GRID} px-4 py-2 transition-colors duration-150 ease-ui-out motion-reduce:transition-none ${expanded ? "bg-muted/40" : ""}`}
-                          style={LEADERBOARD_GRID_STYLE}
+                          style={gridStyle}
                         >
                           <div className="flex min-w-0 items-center gap-2">
                             {canExpand ? (
@@ -517,25 +596,34 @@ export function Leaderboard({
                             />
                           </div>
                           <div
-                            className={`text-right text-caption tabular-nums ${sortBy === "tokens" ? "font-medium text-foreground" : "text-muted-foreground"}`}
+                            className={`text-right text-caption tabular-nums ${effectiveSortBy === "tokens" ? "font-medium text-foreground" : "text-muted-foreground"}`}
                           >
                             {tokenText}
                           </div>
                           <div
-                            className={`text-right tabular-nums ${sortBy === "cost" ? "text-body font-medium" : "text-caption text-muted-foreground"}`}
+                            className={`text-right tabular-nums ${effectiveSortBy === "cost" ? "text-body font-medium" : "text-caption text-muted-foreground"}`}
                           >
                             {costText}
                           </div>
                           <div
-                            className={`text-right text-caption tabular-nums ${sortBy === "time" ? "font-medium text-foreground" : "text-muted-foreground"}`}
+                            className={`text-right text-caption tabular-nums ${effectiveSortBy === "time" ? "font-medium text-foreground" : "text-muted-foreground"}`}
                           >
                             {formatDuration(row.seconds, lessThanMinuteLabel)}
                           </div>
                           <div
-                            className={`text-right text-caption tabular-nums ${sortBy === "tasks" ? "font-medium text-foreground" : "text-muted-foreground"}`}
+                            className={`text-right text-caption tabular-nums ${effectiveSortBy === "tasks" ? "font-medium text-foreground" : "text-muted-foreground"}`}
                           >
                             {row.taskCount}
                           </div>
+                          {extraColumns.map((col) => (
+                            <div
+                              key={col.key}
+                              title={col.squadTitle?.(row.squadId)}
+                              className={`text-right text-caption tabular-nums ${effectiveSortBy === col.key ? "font-medium text-foreground" : "text-muted-foreground"}`}
+                            >
+                              {col.squadCell(row.squadId)}
+                            </div>
+                          ))}
                         </div>
                         {canExpand ? (
                           <PanelDisclosure open={expanded}>
@@ -543,7 +631,8 @@ export function Leaderboard({
                               {sortedMembers.map((member) =>
                                 renderAgentRow(member, {
                                   indented: true,
-                                  parentMaxValue: Math.max(value, 1),
+                                  parentMaxValue: activeExtraCol ? maxValue : Math.max(value, 1),
+                                  parentSquadId: row.squadId,
                                   leaderId: squad?.leader_id,
                                   keyPrefix: row.squadId,
                                 }),

@@ -24,6 +24,22 @@
       "business": "Business"
     }
   },
+  "efficiency": {
+    "cache": "Кэш",
+    "speed": "Скорость",
+    "cache_label": "Кэш · {{days}} дн.",
+    "speed_label": "Скорость вывода · {{days}} дн.",
+    "cache_daily": "Доля попаданий в кэш по дням",
+    "cache_weekly": "Доля попаданий в кэш по неделям",
+    "speed_daily": "Скорость вывода по дням",
+    "speed_weekly": "Скорость вывода по неделям",
+    "read": "Из кэша {{reads}}",
+    "savings": "Из кэша {{reads}} · экономия ≈ {{savings}}",
+    "no_input": "Нет входных данных",
+    "no_samples": "Нет измерений",
+    "timed": "Измерений · {{count}}",
+    "ttft": "TTFT {{wait}} · измерений {{count}}"
+  },
   "kpi": {
     "cost_label": "Стоимость · {{days}} дн.",
     "tokens_label": "Токены · {{days}} дн.",

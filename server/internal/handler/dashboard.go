@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -204,12 +205,18 @@ type DashboardUsageDailyResponse struct {
 	// counts are the tokens from rows the provider did NOT price. The client
 	// reports authoritative + estimate(uncosted), so a window mixing both
 	// kinds of row stays whole. See migration 213.
-	CostUSDTicks             int64 `json:"cost_usd_ticks"`
-	UncostedInputTokens      int64 `json:"uncosted_input_tokens"`
-	UncostedOutputTokens     int64 `json:"uncosted_output_tokens"`
-	UncostedCacheReadTokens  int64 `json:"uncosted_cache_read_tokens"`
-	UncostedCacheWriteTokens int64 `json:"uncosted_cache_write_tokens"`
-	TaskCount                int32 `json:"task_count"`
+	CostUSDTicks             int64         `json:"cost_usd_ticks"`
+	UncostedInputTokens      int64         `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     int64         `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  int64         `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens int64         `json:"uncosted_cache_write_tokens"`
+	TimedOutputTokens        int64         `json:"timed_output_tokens"`
+	GenerationDurationMs     int64         `json:"generation_duration_ms"`
+	TtftMsSum                int64         `json:"ttft_ms_sum"`
+	TtftSampleCount          int64         `json:"ttft_sample_count"`
+	TimedTaskCount           int64         `json:"timed_task_count"`
+	SpeedBins                map[int]int64 `json:"speed_bins,omitempty"`
+	TaskCount                int32         `json:"task_count"`
 }
 
 // GetDashboardUsageDaily returns per-(date, model) token rows for the
@@ -278,6 +285,12 @@ func (h *Handler) listDashboardUsageDaily(
 			UncostedOutputTokens:     row.UncostedOutputTokens,
 			UncostedCacheReadTokens:  row.UncostedCacheReadTokens,
 			UncostedCacheWriteTokens: row.UncostedCacheWriteTokens,
+			TimedOutputTokens:        row.TimedOutputTokens,
+			GenerationDurationMs:     row.GenerationDurationMs,
+			TtftMsSum:                row.TtftMsSum,
+			TtftSampleCount:          row.TtftSampleCount,
+			TimedTaskCount:           row.TimedTaskCount,
+			SpeedBins:                decodeSpeedBins(row.SpeedBins),
 			TaskCount:                row.TaskCount,
 		}
 	}
@@ -300,12 +313,18 @@ type DashboardUsageByAgentResponse struct {
 	// counts are the tokens from rows the provider did NOT price. The client
 	// reports authoritative + estimate(uncosted), so a window mixing both
 	// kinds of row stays whole. See migration 213.
-	CostUSDTicks             int64 `json:"cost_usd_ticks"`
-	UncostedInputTokens      int64 `json:"uncosted_input_tokens"`
-	UncostedOutputTokens     int64 `json:"uncosted_output_tokens"`
-	UncostedCacheReadTokens  int64 `json:"uncosted_cache_read_tokens"`
-	UncostedCacheWriteTokens int64 `json:"uncosted_cache_write_tokens"`
-	TaskCount                int32 `json:"task_count"`
+	CostUSDTicks             int64         `json:"cost_usd_ticks"`
+	UncostedInputTokens      int64         `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     int64         `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  int64         `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens int64         `json:"uncosted_cache_write_tokens"`
+	TimedOutputTokens        int64         `json:"timed_output_tokens"`
+	GenerationDurationMs     int64         `json:"generation_duration_ms"`
+	TtftMsSum                int64         `json:"ttft_ms_sum"`
+	TtftSampleCount          int64         `json:"ttft_sample_count"`
+	TimedTaskCount           int64         `json:"timed_task_count"`
+	SpeedBins                map[int]int64 `json:"speed_bins,omitempty"`
+	TaskCount                int32         `json:"task_count"`
 }
 
 // GetDashboardUsageByAgent returns per-(agent, model) token aggregates
@@ -385,6 +404,12 @@ func foldRestrictedUsageByAgent(
 			dst.UncostedOutputTokens += src.UncostedOutputTokens
 			dst.UncostedCacheReadTokens += src.UncostedCacheReadTokens
 			dst.UncostedCacheWriteTokens += src.UncostedCacheWriteTokens
+			dst.TimedOutputTokens += src.TimedOutputTokens
+			dst.GenerationDurationMs += src.GenerationDurationMs
+			dst.TtftMsSum += src.TtftMsSum
+			dst.TtftSampleCount += src.TtftSampleCount
+			dst.TimedTaskCount += src.TimedTaskCount
+			dst.SpeedBins = mergeSpeedBins(dst.SpeedBins, src.SpeedBins)
 			dst.TaskCount += src.TaskCount
 			return dst
 		},
@@ -424,6 +449,12 @@ func (h *Handler) listDashboardUsageByAgent(
 			UncostedOutputTokens:     row.UncostedOutputTokens,
 			UncostedCacheReadTokens:  row.UncostedCacheReadTokens,
 			UncostedCacheWriteTokens: row.UncostedCacheWriteTokens,
+			TimedOutputTokens:        row.TimedOutputTokens,
+			GenerationDurationMs:     row.GenerationDurationMs,
+			TtftMsSum:                row.TtftMsSum,
+			TtftSampleCount:          row.TtftSampleCount,
+			TimedTaskCount:           row.TimedTaskCount,
+			SpeedBins:                decodeSpeedBins(row.SpeedBins),
 			TaskCount:                row.TaskCount,
 		}
 	}
@@ -435,20 +466,26 @@ func (h *Handler) listDashboardUsageByAgent(
 // lets the client aggregate squad totals and render inline member breakdowns
 // from one response while preserving per-model client pricing.
 type DashboardUsageBySquadResponse struct {
-	SquadID                  string `json:"squad_id"`
-	AgentID                  string `json:"agent_id"`
-	Provider                 string `json:"provider"`
-	Model                    string `json:"model"`
-	InputTokens              int64  `json:"input_tokens"`
-	OutputTokens             int64  `json:"output_tokens"`
-	CacheReadTokens          int64  `json:"cache_read_tokens"`
-	CacheWriteTokens         int64  `json:"cache_write_tokens"`
-	CostUSDTicks             int64  `json:"cost_usd_ticks"`
-	UncostedInputTokens      int64  `json:"uncosted_input_tokens"`
-	UncostedOutputTokens     int64  `json:"uncosted_output_tokens"`
-	UncostedCacheReadTokens  int64  `json:"uncosted_cache_read_tokens"`
-	UncostedCacheWriteTokens int64  `json:"uncosted_cache_write_tokens"`
-	TaskCount                int32  `json:"task_count"`
+	SquadID                  string        `json:"squad_id"`
+	AgentID                  string        `json:"agent_id"`
+	Provider                 string        `json:"provider"`
+	Model                    string        `json:"model"`
+	InputTokens              int64         `json:"input_tokens"`
+	OutputTokens             int64         `json:"output_tokens"`
+	CacheReadTokens          int64         `json:"cache_read_tokens"`
+	CacheWriteTokens         int64         `json:"cache_write_tokens"`
+	CostUSDTicks             int64         `json:"cost_usd_ticks"`
+	UncostedInputTokens      int64         `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     int64         `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  int64         `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens int64         `json:"uncosted_cache_write_tokens"`
+	TimedOutputTokens        int64         `json:"timed_output_tokens"`
+	GenerationDurationMs     int64         `json:"generation_duration_ms"`
+	TtftMsSum                int64         `json:"ttft_ms_sum"`
+	TtftSampleCount          int64         `json:"ttft_sample_count"`
+	TimedTaskCount           int64         `json:"timed_task_count"`
+	SpeedBins                map[int]int64 `json:"speed_bins,omitempty"`
+	TaskCount                int32         `json:"task_count"`
 }
 
 // GetDashboardUsageBySquad returns per-(squad, agent, provider, model) token
@@ -505,6 +542,12 @@ func (h *Handler) GetDashboardUsageBySquad(w http.ResponseWriter, r *http.Reques
 			UncostedOutputTokens:     row.UncostedOutputTokens,
 			UncostedCacheReadTokens:  row.UncostedCacheReadTokens,
 			UncostedCacheWriteTokens: row.UncostedCacheWriteTokens,
+			TimedOutputTokens:        row.TimedOutputTokens,
+			GenerationDurationMs:     row.GenerationDurationMs,
+			TtftMsSum:                row.TtftMsSum,
+			TtftSampleCount:          row.TtftSampleCount,
+			TimedTaskCount:           row.TimedTaskCount,
+			SpeedBins:                decodeSpeedBins(row.SpeedBins),
 			TaskCount:                row.TaskCount,
 		}
 	}
@@ -536,6 +579,12 @@ func foldRestrictedUsageBySquad(
 			dst.UncostedOutputTokens += src.UncostedOutputTokens
 			dst.UncostedCacheReadTokens += src.UncostedCacheReadTokens
 			dst.UncostedCacheWriteTokens += src.UncostedCacheWriteTokens
+			dst.TimedOutputTokens += src.TimedOutputTokens
+			dst.GenerationDurationMs += src.GenerationDurationMs
+			dst.TtftMsSum += src.TtftMsSum
+			dst.TtftSampleCount += src.TtftSampleCount
+			dst.TimedTaskCount += src.TimedTaskCount
+			dst.SpeedBins = mergeSpeedBins(dst.SpeedBins, src.SpeedBins)
 			dst.TaskCount += src.TaskCount
 			return dst
 		},
@@ -1040,4 +1089,27 @@ func foldRestrictedFailuresByAgent(
 			return dst
 		},
 	)
+}
+
+// Each key identifies a 2% logarithmic speed interval. Counts merge across
+// groups without taking a median of medians or exposing individual runs.
+func mergeSpeedBins(dst, src map[int]int64) map[int]int64 {
+	if dst == nil {
+		dst = make(map[int]int64)
+	}
+	for bin, n := range src {
+		dst[bin] += n
+	}
+	return dst
+}
+
+func decodeSpeedBins(raw []byte) map[int]int64 {
+	if len(raw) == 0 {
+		return nil
+	}
+	var bins map[int]int64
+	if err := json.Unmarshal(raw, &bins); err != nil {
+		return nil
+	}
+	return bins
 }
