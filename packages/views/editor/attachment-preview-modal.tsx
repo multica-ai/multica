@@ -483,43 +483,35 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target.closest("input, textarea, select") !== null;
 }
 
-// Pointer travel, in px, past which a press is a drag rather than a click.
-const CLICK_SLOP = 4;
-
 /**
- * Closes on a click that lands on the backdrop itself. Selecting text and
- * letting go over the backdrop also ends in a click there, because the browser
- * sends it to the closest element around both ends of the drag, so a press
- * that moved does not count.
+ * Closes on a click that lands on the backdrop itself. A drag that starts or
+ * ends on the content — selecting text and letting go over the backdrop, or
+ * the reverse — also produces a click there, because the browser sends it to
+ * the closest element around both ends. So a mouse click only counts when the
+ * press and the release both hit the same backdrop element. Keyboard-made
+ * clicks (detail 0) have no press and close as before.
  */
 function useBackdropClose(onClose: () => void) {
-  const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  const press = useRef<{ down: EventTarget | null; up: EventTarget | null } | null>(
+    null,
+  );
   return {
     onMouseDownCapture: (e: React.MouseEvent) => {
-      if (e.button === 0) {
-        press.current = { x: e.clientX, y: e.clientY, dragged: false };
-      }
+      press.current = e.button === 0 ? { down: e.target, up: null } : null;
     },
-    onMouseMoveCapture: (e: React.MouseEvent) => {
-      const from = press.current;
-      if (
-        from &&
-        !from.dragged &&
-        (e.buttons & 1) &&
-        Math.hypot(e.clientX - from.x, e.clientY - from.y) > CLICK_SLOP
-      ) {
-        from.dragged = true;
-      }
+    onMouseUpCapture: (e: React.MouseEvent) => {
+      if (e.button === 0 && press.current) press.current.up = e.target;
     },
     onClick: (e: React.MouseEvent) => {
       if (e.target !== e.currentTarget) return;
-      const from = press.current;
+      const gesture = press.current;
       press.current = null;
       if (
         e.detail > 0 &&
-        from &&
-        (from.dragged || Math.hypot(e.clientX - from.x, e.clientY - from.y) > CLICK_SLOP)
-      ) return;
+        (!gesture || gesture.down !== e.currentTarget || gesture.up !== e.currentTarget)
+      ) {
+        return;
+      }
       onClose();
     },
   };

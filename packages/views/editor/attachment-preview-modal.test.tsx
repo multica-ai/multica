@@ -880,37 +880,24 @@ describe("AttachmentPreviewModal — controls", () => {
     const gutter = text.closest(".overflow-y-auto")!;
 
     // The browser sends the click to the closest element around both ends of
-    // the drag: the gutter beside the document, or the dialog above it.
+    // the drag: the gutter beside the document, or the dialog above it. Even
+    // a 3 or 4 px drag off the content's edge must not count as a click.
     for (const target of [gutter, dialog]) {
-      fireEvent.mouseDown(text, { clientX: 300, clientY: 200 });
-      fireEvent.click(target, { clientX: 900, clientY: 210, detail: 1 });
+      for (const dx of [3, 4, 600]) {
+        fireEvent.mouseDown(text, { clientX: 300, clientY: 200 });
+        fireEvent.mouseUp(target, { clientX: 300 + dx, clientY: 200 });
+        fireEvent.click(target, { clientX: 300 + dx, clientY: 200, detail: 1 });
+      }
     }
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.mouseDown(gutter, { clientX: 900, clientY: 210 });
-    fireEvent.click(gutter, { clientX: 901, clientY: 210, detail: 1 });
+    fireEvent.mouseUp(gutter, { clientX: 900, clientY: 210 });
+    fireEvent.click(gutter, { clientX: 900, clientY: 210, detail: 1 });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    [0, 0, true],
-    [4, 0, true],
-    [3, 3, false],
-    [5, 0, false],
-  ])("uses the 4px backdrop click threshold for movement (%d, %d)", (dx, dy, closes) => {
-    const onClose = vi.fn();
-    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
-    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
-    const dialog = screen.getByRole("dialog");
-
-    fireEvent.mouseDown(dialog, { clientX: 100, clientY: 100 });
-    fireEvent.mouseMove(dialog, { clientX: 100 + dx, clientY: 100 + dy, buttons: 1 });
-    fireEvent.click(dialog, { clientX: 100 + dx, clientY: 100 + dy, detail: 1 });
-
-    expect(onClose).toHaveBeenCalledTimes(closes ? 1 : 0);
-  });
-
-  it("keeps a drag open after the mouse returns to the press point", async () => {
+  it("keeps a drag that starts on the backdrop and ends on the content open", async () => {
     getAttachmentTextContentMock.mockResolvedValueOnce({
       text: "# A wide table",
       originalContentType: "text/markdown",
@@ -918,17 +905,39 @@ describe("AttachmentPreviewModal — controls", () => {
     const onClose = vi.fn();
     const att = makeAttachment({ filename: "report.md", content_type: "text/markdown" });
     render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
-    const dialog = screen.getByRole("dialog");
     const text = await screen.findByText(/A wide table/);
     const gutter = text.closest(".overflow-y-auto")!;
 
-    fireEvent.mouseDown(text, { clientX: 300, clientY: 200 });
-    fireEvent.mouseMove(dialog, { clientX: 310, clientY: 200, buttons: 1 });
+    fireEvent.mouseDown(gutter, { clientX: 900, clientY: 210 });
+    fireEvent.mouseUp(text, { clientX: 300, clientY: 200 });
     fireEvent.click(gutter, { clientX: 300, clientY: 200, detail: 1 });
     expect(onClose).not.toHaveBeenCalled();
+  });
 
-    fireEvent.mouseDown(gutter, { clientX: 300, clientY: 200 });
-    fireEvent.click(gutter, { clientX: 300, clientY: 200, detail: 1 });
+  it("still closes when a press and its release both land on the backdrop", () => {
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+
+    // Movement within the backdrop is still a backdrop click, as before.
+    fireEvent.mouseDown(dialog, { clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(dialog, { clientX: 140, clientY: 100, buttons: 1 });
+    fireEvent.mouseUp(dialog, { clientX: 140, clientY: 100 });
+    fireEvent.click(dialog, { clientX: 140, clientY: 100, detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a mouse click whose press was never seen", () => {
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+
+    fireEvent.click(dialog, { detail: 1 });
+    expect(onClose).not.toHaveBeenCalled();
+    // A keyboard-made click has no press and closes as before.
+    fireEvent.click(dialog, { detail: 0 });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
