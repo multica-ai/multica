@@ -39,12 +39,12 @@ REASON: <one short line>
 <the comment body to post on the issue, using the exact mention markdown from the Squad Roster; leave it empty for no_action>
 `
 
-// A split OUTCOME must occupy the next line by itself. Otherwise delegation
+// A split OUTCOME must occupy the first nonblank line by itself. Otherwise delegation
 // text such as "Failed build" would be consumed as a status.
 const leaderOutcomeValue = `(action|no_action|failed)`
 
 var leaderOutcomeLine = regexp.MustCompile(`(?im)^[ \t]*\**OUTCOME\**[ \t]*:[ \t]*\**[ \t]*` +
-	`(?:` + leaderOutcomeValue + `\b.*|\r?\n[ \t]*\**` + leaderOutcomeValue + `\**[ \t]*\r?)$`)
+	`(?:` + leaderOutcomeValue + `\b.*|(?:\r?\n[ \t]*)+\**` + leaderOutcomeValue + `\**[ \t]*\r?)$`)
 var leaderReasonLine = regexp.MustCompile(`(?im)^[ \t]*\**REASON\**[ \t]*:[ \t]*\**[ \t]*(.*)$`)
 
 // parseLeaderOutput reads the contract in leaderBridgeNote. Output without an

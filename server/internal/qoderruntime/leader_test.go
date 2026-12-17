@@ -229,6 +229,8 @@ func TestBlankLeaderOutcomePreservesDelegation(t *testing.T) {
 	for _, output := range []string{
 		"OUTCOME:\nAction required: [@Bob](mention://agent/bob) check the logs.",
 		"**OUTCOME:** \t\r\nFailed build: [@Bob](mention://agent/bob) investigate.",
+		"OUTCOME:\n\nAction required: check the logs.\nno_action",
+		"**OUTCOME:**\r\n \t\r\nFailed build: please investigate.",
 	} {
 		outcome, reason, comment := parseLeaderOutput(output)
 		if outcome != "action" || reason != "" || comment != output {
@@ -240,13 +242,16 @@ func TestBlankLeaderOutcomePreservesDelegation(t *testing.T) {
 func TestSquadLeaderSplitOutcomeDelivery(t *testing.T) {
 	const delegation = "[@Bob](mention://agent/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb) check the logs."
 	for _, tc := range []struct {
-		outcome, reply, reason, comment string
+		name, reply, outcome, reason, comment string
 	}{
-		{"no_action", "OUTCOME:\nno_action\nREASON: progress only\n" + delegation, "progress only", ""},
-		{"failed", "**OUTCOME:** \t\r\n **FAILED** \r\nREASON: Could not delegate", "Could not delegate", ""},
-		{"action", "OUTCOME:\naction\nREASON: API work\n" + delegation, "API work", delegation},
+		{"no_action", "OUTCOME:\nno_action\nREASON: progress only\n" + delegation, "no_action", "progress only", ""},
+		{"failed", "**OUTCOME:** \t\r\n **FAILED** \r\nREASON: Could not delegate", "failed", "Could not delegate", ""},
+		{"action", "OUTCOME:\naction\nREASON: API work\n" + delegation, "action", "API work", delegation},
+		{"blank LF", "OUTCOME:\n\nno_action\nREASON: progress only", "no_action", "progress only", ""},
+		{"blank CRLF", "**OUTCOME:**\r\n \t\r\n\r\n **FAILED** \r\nREASON: Could not delegate", "failed", "Could not delegate", ""},
+		{"whitespace before action", "OUTCOME:\n\t \naction\nREASON: API work\n" + delegation, "action", "API work", delegation},
 	} {
-		t.Run(tc.outcome, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			h := leaderRun(t, tc.reply)
 			if tc.comment == "" {
 				if len(h.comments) != 0 {
