@@ -132,7 +132,11 @@ vi.mock("./components/chat-empty-state", () => ({
   EmptyState: () => <div>chat-empty-state</div>,
 }));
 vi.mock("./components/new-chat-button", () => ({
-  NewChatButton: () => <div>new-chat-button</div>,
+  NewChatButton: ({ agents, onStart }: { agents: unknown[]; onStart: (a: unknown) => void }) => (
+    <button type="button" onClick={() => onStart(agents[0] ?? null)}>
+      new-chat-button
+    </button>
+  ),
 }));
 vi.mock("./components/offline-banner", () => ({
   OfflineBanner: () => null,
@@ -286,14 +290,27 @@ const agent: Agent = {
 
 const NO_ACCESS_MSG = "You don't have access to chat with this agent.";
 
-function renderPage(search: string, { strict = false } = {}) {
+function renderPage(
+  search: string,
+  { strict = false, entry = null }: { strict?: boolean; entry?: string | null } = {},
+) {
   const pushWithReturnPath = vi.fn();
   const backToReturnPath = vi.fn((_path: string) => false);
+  // What the adapter reports for the current history entry (see
+  // NavigationAdapter.returnEntryPath); tests move it to model Back/Forward.
+  const returnEntryPath = vi.fn((_from: string): string | null => entry);
+  const replaceReturnEntry = vi.fn((_path: string) => false);
+  const seedReturnPath = vi.fn();
+  const markReturnPath = vi.fn();
   const replace = vi.fn();
   let navigation: NavigationAdapter = {
     push: vi.fn(),
     pushWithReturnPath,
     backToReturnPath,
+    returnEntryPath,
+    replaceReturnEntry,
+    seedReturnPath,
+    markReturnPath,
     replace,
     back: vi.fn(),
     pathname: "/acme/chat",
@@ -322,6 +339,10 @@ function renderPage(search: string, { strict = false } = {}) {
   return {
     pushWithReturnPath,
     backToReturnPath,
+    returnEntryPath,
+    replaceReturnEntry,
+    seedReturnPath,
+    markReturnPath,
     replace,
     rerender: (
       { pathname, search }: { pathname?: string; search?: string } = {},
@@ -437,6 +458,120 @@ describe("ChatPage URL synchronization", () => {
 
     expect(backToReturnPath).toHaveBeenCalledWith("/acme/chat");
     expect(replace).toHaveBeenCalledWith("/acme/chat");
+  });
+
+  it("puts the list under a conversation opened directly at compact widths", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { seedReturnPath, markReturnPath } = renderPage("session=session-1", { strict: true });
+
+    expect(seedReturnPath).toHaveBeenCalledWith("/acme/chat");
+    expect(markReturnPath).not.toHaveBeenCalled();
+  });
+
+  it("leaves history alone for a conversation opened directly on desktop", () => {
+    const { seedReturnPath, markReturnPath } = renderPage("session=session-1");
+
+    expect(seedReturnPath).not.toHaveBeenCalled();
+    expect(markReturnPath).not.toHaveBeenCalled();
+  });
+
+  it("marks a conversation a link opened over the compact list", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { seedReturnPath, markReturnPath, rerender } = renderPage("");
+
+    rerender({ search: "session=session-9" });
+
+    expect(markReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat");
+    expect(seedReturnPath).not.toHaveBeenCalled();
+  });
+
+  it("keeps the history of a link from one conversation to another", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { seedReturnPath, markReturnPath, rerender } = renderPage("session=session-1");
+    seedReturnPath.mockClear();
+
+    rerender({ search: "session=session-2" });
+
+    expect(seedReturnPath).not.toHaveBeenCalled();
+    expect(markReturnPath).not.toHaveBeenCalled();
+  });
+
+  it("keeps the way back to the list when the conversation switches", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { replaceReturnEntry, replace } = renderPage("session=session-1");
+    replaceReturnEntry.mockReturnValue(true);
+
+    act(() => mockSetActiveSession("session-2"));
+
+    expect(replaceReturnEntry).toHaveBeenCalledExactlyOnceWith("/acme/chat?session=session-2");
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("replaces the URL when the entry has no way back to keep", () => {
+    const { replaceReturnEntry, replace } = renderPage("session=session-1");
+
+    act(() => mockSetActiveSession("session-2"));
+
+    expect(replaceReturnEntry).toHaveBeenCalledWith("/acme/chat?session=session-2");
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/acme/chat?session=session-2");
+  });
+
+  it("gives a new chat opened from the compact list its own history entry", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { pushWithReturnPath, returnEntryPath } = renderPage("", { strict: true });
+    const row = () => screen.queryByRole("button", { name: "select-thread" });
+
+    fireEvent.click(screen.getByRole("button", { name: "new-chat-button" }));
+    expect(pushWithReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat");
+    expect(row()).not.toBeInTheDocument();
+
+    // Back lands on the list's entry: the draft closes.
+    act(() => window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(row()).toBeInTheDocument();
+
+    // Forward returns to the draft's entry, which repeats the list's URL.
+    returnEntryPath.mockReturnValue("/acme/chat");
+    act(() => window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(row()).not.toBeInTheDocument();
+  });
+
+  it("reopens a new chat when the page lands on its entry", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+
+    renderPage("", { entry: "/acme/chat" });
+
+    expect(screen.queryByRole("button", { name: "select-thread" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Chat" })).toBeInTheDocument();
+  });
+
+  it("shows the list on an entry pushed for a conversation, not a new chat", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+
+    renderPage("", { entry: "/acme/chat?session=session-9" });
+
+    expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
+  });
+
+  it("does not push a new chat on desktop", () => {
+    const { pushWithReturnPath } = renderPage("");
+
+    fireEvent.click(screen.getByRole("button", { name: "new-chat-button" }));
+
+    expect(pushWithReturnPath).not.toHaveBeenCalled();
+  });
+
+  it("returns a new chat's back bar to the list entry it was pushed from", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { backToReturnPath } = renderPage("");
+    fireEvent.click(screen.getByRole("button", { name: "new-chat-button" }));
+    backToReturnPath.mockReturnValue(true);
+    mockSetActiveSession.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+
+    expect(backToReturnPath).toHaveBeenCalledWith("/acme/chat");
+    expect(mockSetActiveSession).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
   });
 
   it("accepts another row after browser Back undoes a pending list selection", () => {
