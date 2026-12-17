@@ -258,6 +258,7 @@ func (s *ChatTopicService) route(ctx context.Context, session db.ChatSession, la
 	}
 	answer, ok := ParseChatTopicRouterAnswer(raw)
 	if !ok {
+		logChatTopicRouterUnusable(session, raw)
 		record(ChatTopicRouterFailure)
 		return ChatTopicFiling{}, false
 	}
@@ -268,6 +269,7 @@ func (s *ChatTopicService) route(ctx context.Context, session db.ChatSession, la
 	case ChatTopicRouterHit:
 		topic, ok := byNumber[answer.Number]
 		if !ok {
+			logChatTopicRouterUnusable(session, raw)
 			record(ChatTopicRouterFailure)
 			return ChatTopicFiling{}, false
 		}
@@ -287,6 +289,23 @@ func (s *ChatTopicService) route(ctx context.Context, session db.ChatSession, la
 	return ChatTopicFiling{}, false
 }
 
+// logChatTopicRouterUnusable records a router answer that could not be used:
+// unparseable, or naming a topic that is not open. Only the answer's shape is
+// logged, never its text, which can echo chat content.
+func logChatTopicRouterUnusable(session db.ChatSession, raw string) {
+	answer := strings.TrimSpace(raw)
+	lines := 0
+	if answer != "" {
+		lines = strings.Count(strings.ReplaceAll(answer, "\r\n", "\n"), "\n") + 1
+	}
+	slog.Info("chat topic router answer unusable; falling back",
+		"chat_session_id", util.UUIDToString(session.ID),
+		"answer_runes", utf8.RuneCountInString(answer),
+		"answer_lines", lines)
+}
+
+func isLineBreak(r rune) bool { return r == '\n' || r == '\r' }
+
 // ChatTopicRouterAnswer is a parsed router reply.
 type ChatTopicRouterAnswer struct {
 	Kind   string // ChatTopicRouterHit, ChatTopicRouterNew or ChatTopicRouterGeneral
@@ -302,14 +321,21 @@ var (
 	chatTopicRouterGeneralRe = regexp.MustCompile(`^(?i:general)(?:\s*:.*)?$`)
 )
 
-// ParseChatTopicRouterAnswer accepts exactly one of "T<n>", "new: <title>" or
-// "general" on a single line. Surrounding whitespace, wrapping quotes or
-// backticks and one trailing period are tolerated, and so is a colon followed
-// by an echoed title or a reason after "T<n>" or "general" ("T2: Billing
-// export"), which small models often add. Anything else is a failure.
+// ParseChatTopicRouterAnswer reads the first non-empty line of the answer,
+// which must be exactly one of "T<n>", "new: <title>" or "general"; any lines
+// after it, such as an explanation, are ignored. Surrounding whitespace,
+// wrapping quotes or backticks and one trailing period are tolerated, and so
+// is a colon followed by an echoed title or a reason after "T<n>" or
+// "general" ("T2: Billing export"), which small models often add. Anything
+// else is a failure.
 func ParseChatTopicRouterAnswer(raw string) (ChatTopicRouterAnswer, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.ContainsAny(s, "\r\n") {
+	var s string
+	for _, line := range strings.FieldsFunc(raw, isLineBreak) {
+		if s = strings.TrimSpace(line); s != "" {
+			break
+		}
+	}
+	if s == "" {
 		return ChatTopicRouterAnswer{}, false
 	}
 	s = strings.TrimSpace(strings.Trim(s, "`\"'"))

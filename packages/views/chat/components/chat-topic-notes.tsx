@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, Circle, Plus, X } from "@multica/ui/icons";
+import { Check, Circle, Plus, RotateCcw, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,6 +24,7 @@ import type {
 } from "@multica/core/types";
 import { RichContent } from "../../rich-content";
 import { useLocale, useT } from "../../i18n";
+import { useFormatTimeAgo } from "./use-format-time-ago";
 
 type Addable = "decision" | "question" | "link";
 
@@ -44,15 +46,19 @@ export function linkKindOf(ref: string): ChatTopicLinkKind {
  * questions and links. Sections with nothing in them stay hidden; one "Add"
  * menu brings up decision, question or link. Every edit shows at once and is
  * saved in the background; if someone else changed the note first, the
- * latest version replaces the edit and a short notice says so.
+ * latest version replaces the edit and a short notice says so. When the
+ * topic's agent session last started fresh from this note, a marker says when.
  */
 export function ChatTopicNotes({
   sessionId,
   topicId,
+  restartedAt = null,
   readOnly = false,
 }: {
   sessionId: string;
   topicId: string;
+  /** The topic's `restarted_at`: when a turn last started fresh from the note. */
+  restartedAt?: string | null;
   readOnly?: boolean;
 }) {
   const { t } = useT("chat");
@@ -68,7 +74,8 @@ export function ChatTopicNotes({
     setAdding(null);
   }, [topicId]);
 
-  if (!note) return null;
+  const restartMarker = restartedAt ? <ChatTopicRestartMarker restartedAt={restartedAt} /> : null;
+  if (!note) return restartMarker;
 
   const edit = (change: (body: ChatTopicNoteBody) => ChatTopicNoteBody) => {
     setNotice(null);
@@ -97,6 +104,7 @@ export function ChatTopicNotes({
 
   return (
     <div data-slot="chat-topic-notes" className="flex flex-col gap-3">
+      {restartMarker}
       {notice === "conflict" && (
         <div
           role="status"
@@ -290,6 +298,24 @@ export function ChatTopicNotes({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+    </div>
+  );
+}
+
+/** One muted line: when the topic's agent session last started fresh from its note. */
+function ChatTopicRestartMarker({ restartedAt }: { restartedAt: string }) {
+  const { t } = useT("chat");
+  const formatTimeAgo = useFormatTimeAgo();
+  const text = t(($) => $.topics.restarted, { time: formatTimeAgo(restartedAt) });
+  return (
+    <div
+      data-slot="chat-topic-restart-marker"
+      className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground"
+    >
+      <RotateCcw aria-hidden className="size-3 shrink-0" />
+      <TruncatedTooltip content={text}>
+        <span className="min-w-0 flex-1 truncate">{text}</span>
+      </TruncatedTooltip>
     </div>
   );
 }

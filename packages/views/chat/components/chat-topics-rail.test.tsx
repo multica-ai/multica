@@ -43,6 +43,7 @@ function topic(overrides: Partial<ChatTopic> & Pick<ChatTopic, "id" | "number">)
     updated_at: new Date().toISOString(),
     created_by_type: "member",
     created_by_id: "user-1",
+    restarted_at: null,
     ...overrides,
   };
 }
@@ -58,7 +59,7 @@ function renderRail(props: Partial<React.ComponentProps<typeof ChatTopicsRail>> 
   qc.setQueryData(chatTopicKeys.list("s1"), TOPICS);
   const onFilterChange = vi.fn();
   const onClose = vi.fn();
-  const utils = render(
+  const element = (next: Partial<React.ComponentProps<typeof ChatTopicsRail>>) => (
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <ChatTopicsRail
@@ -67,12 +68,21 @@ function renderRail(props: Partial<React.ComponentProps<typeof ChatTopicsRail>> 
           onFilterChange={onFilterChange}
           onClose={onClose}
           focusRequest={0}
-          {...props}
+          {...next}
         />
       </I18nProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { ...utils, qc, onFilterChange, onClose };
+  const utils = render(element(props));
+  return {
+    ...utils,
+    qc,
+    onFilterChange,
+    onClose,
+    /** Re-render with changed props, as the page does when the URL moves. */
+    rerender: (next: Partial<React.ComponentProps<typeof ChatTopicsRail>>) =>
+      utils.rerender(element({ ...props, ...next })),
+  };
 }
 
 function mainList() {
@@ -187,6 +197,33 @@ describe("ChatTopicsRail", () => {
     });
     expect(mergeMutateAsync).toHaveBeenCalledWith({ sessionId: "s1", topicId: "t1", intoTopicId: "t2" });
     expect(onFilterChange).toHaveBeenCalledWith("t2");
+  });
+
+  it("selects the merge target before the server answers, and goes back if the merge fails", async () => {
+    let settle: { resolve: (topic: ChatTopic) => void; reject: (err: Error) => void } | undefined;
+    mergeMutateAsync.mockImplementation(
+      () =>
+        new Promise<ChatTopic>((resolve, reject) => {
+          settle = { resolve, reject };
+        }),
+    );
+    const { onFilterChange, rerender } = renderRail({ filter: "t1" });
+    fireEvent.click(screen.getByRole("button", { name: enChat.topics.topic_actions }));
+    fireEvent.click(screen.getByRole("menuitem", { name: enChat.topics.merge_into }));
+    await screen.findByText("Merge T1 Billing export into");
+    fireEvent.click(screen.getByRole("button", { name: "T2 Login bug" }));
+
+    // The target is selected in the same update as the merge starts.
+    expect(onFilterChange).toHaveBeenCalledTimes(1);
+    expect(onFilterChange).toHaveBeenLastCalledWith("t2");
+    rerender({ filter: "t2" });
+    expect(within(mainList()).getByRole("option", { name: /Login bug/ })).toHaveAttribute("aria-selected", "true");
+
+    await act(async () => {
+      settle!.reject(new Error("nope"));
+    });
+    expect(onFilterChange).toHaveBeenLastCalledWith("t1");
+    expect(toastError).toHaveBeenCalledWith(enChat.topics.merge_failed);
   });
 
   it("opens a topic's actions from the keyboard and reports a failed merge", async () => {

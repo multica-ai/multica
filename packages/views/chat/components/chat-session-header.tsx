@@ -1,7 +1,7 @@
 "use client";
 
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, MoreHorizontal, PanelRight, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, Gauge, MoreHorizontal, PanelRight, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -38,6 +38,8 @@ import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
 import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
+import { ChatTopicContextDialog } from "./chat-topic-context-dialog";
+import { useChatTopicsEnabled } from "./use-chat-topics";
 
 /**
  * Per-session header for the conversation pane, read as a breadcrumb: the
@@ -74,11 +76,16 @@ export function ChatSessionHeader({
   const setArchived = useSetChatSessionArchived();
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const wakeups = useChatWakeups(session.id);
+  // The same rule as the topics rail: the flag is on and the chat is not
+  // bound to an external channel.
+  const topicsEnabled = useChatTopicsEnabled(session);
 
   const isArchived = session.status === "archived";
 
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [topicContextOpen, setTopicContextOpen] = useState(false);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState(session.title ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
@@ -95,6 +102,7 @@ export function ChatSessionHeader({
     commitAfterCompositionRef.current = false;
     setEditing(false);
     setConfirmDelete(false);
+    setTopicContextOpen(false);
     setDraft(session.title ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset transient header UI only when switching sessions
   }, [session.id]);
@@ -252,6 +260,7 @@ export function ChatSessionHeader({
           <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
           <DropdownMenu>
             <DropdownMenuTrigger
+              ref={menuTriggerRef}
               render={
                 <IconButton
                   label={tCommon(($) => $.more_actions)}
@@ -273,6 +282,12 @@ export function ChatSessionHeader({
                 >
                   <Settings2 className="h-4 w-4" />
                   {t(($) => $.header.agent_settings)}
+                </DropdownMenuItem>
+              )}
+              {topicsEnabled && (
+                <DropdownMenuItem onClick={() => setTopicContextOpen(true)}>
+                  <Gauge className="h-4 w-4" />
+                  {t(($) => $.topics.context.menu)}
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
@@ -300,6 +315,15 @@ export function ChatSessionHeader({
           </div>
         }
       />
+
+      {topicsEnabled && (
+        <ChatTopicContextDialog
+          open={topicContextOpen}
+          onOpenChange={setTopicContextOpen}
+          session={session}
+          finalFocus={menuTriggerRef}
+        />
+      )}
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>

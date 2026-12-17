@@ -365,12 +365,27 @@ export function ChatTopicsRail({
 
   const merge = (source: ChatTopic, intoTopicId: string) => {
     closeMerge();
+    // Merging the selected topic selects the target in the same update, so
+    // the conversation never shows an empty, unselected view while the server
+    // moves the messages; a failed merge goes back to the source.
+    const follow = filterRef.current === source.id;
+    if (follow) {
+      filterRef.current = intoTopicId;
+      onFilterChange(intoTopicId);
+    }
     mergeTopic.mutateAsync({ sessionId, topicId: source.id, intoTopicId }).then(
       (target) => {
-        // Follow the merged topic's messages into the target.
-        if (filterRef.current === source.id) onFilterChange(target.id);
+        if (follow && filterRef.current === intoTopicId && target.id !== intoTopicId) {
+          onFilterChange(target.id);
+        }
       },
-      () => toast.error(t(($) => $.topics.merge_failed)),
+      () => {
+        if (follow && filterRef.current === intoTopicId) {
+          filterRef.current = source.id;
+          onFilterChange(source.id);
+        }
+        toast.error(t(($) => $.topics.merge_failed));
+      },
     );
   };
 
@@ -554,7 +569,12 @@ export function ChatTopicsRail({
               </Popover>
             )}
           </div>
-          <ChatTopicNotes sessionId={sessionId} topicId={selectedTopic.id} readOnly={readOnly} />
+          <ChatTopicNotes
+            sessionId={sessionId}
+            topicId={selectedTopic.id}
+            restartedAt={selectedTopic.restarted_at}
+            readOnly={readOnly}
+          />
         </section>
       )}
     </div>

@@ -4990,7 +4990,10 @@ export class ApiClient {
 
   async updateChatSession(
     id: string,
-    data: { title: string } | { project_id: string | null },
+    data:
+      | { title: string }
+      | { project_id: string | null }
+      | { topic_context_budget: number | null },
   ): Promise<ChatSession> {
     return this.fetch(`/api/chat/sessions/${id}`, {
       method: "PATCH",

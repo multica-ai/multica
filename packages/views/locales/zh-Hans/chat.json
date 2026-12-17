@@ -346,6 +346,7 @@
     },
     "message_chip": {
       "aria": "话题 {{topic}}。{{reason}}",
+      "aria_plain": "话题 {{topic}}",
       "move": "移到话题",
       "move_failed": "无法移动消息"
     },
@@ -381,6 +382,26 @@
       "conflict": "此笔记已在别处更改，现显示最新版本。",
       "save_failed": "无法保存笔记",
       "dismiss": "关闭"
+    },
+    "context": {
+      "menu": "话题上下文...",
+      "title": "话题上下文",
+      "restart_label": "长话题从笔记重新开始",
+      "budget_label": "话题重新开始前的历史 token 数",
+      "help": "超过此大小的话题，下一轮会根据话题笔记和最新消息开启新的智能体会话。",
+      "invalid": "请输入 1 到 {{max}} 之间的整数。",
+      "use_default": "使用默认值",
+      "cancel": "取消",
+      "save": "保存",
+      "saving": "保存中...",
+      "save_failed": "无法保存话题上下文设置"
+    },
+    "restarted": "已从笔记重新开始 · {{time}}",
+    "empty": {
+      "title": "{{topic}} 中还没有消息",
+      "title_unknown": "此话题中还没有消息",
+      "description": "归类到这里的消息会显示在此话题中。",
+      "general_description": "没有话题的消息会显示在这里。"
     }
   }
 }
