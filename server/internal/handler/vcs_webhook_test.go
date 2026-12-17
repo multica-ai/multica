@@ -306,6 +306,13 @@ func TestAutoCompleteSpansProviders(t *testing.T) {
 	}
 
 	upsertGH("merged")
+	blocker := blockerTestIssue(t, map[string]any{"status": "todo"})
+	updateIssueForTest(t, issue.ID, map[string]any{"blocked_by": []string{blocker.ID}}).Want(http.StatusOK)
+	testHandler.maybeAutoCompleteIssue(ctx, parseUUID(testWorkspaceID), parseUUID(issue.ID), nil)
+	if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
+		t.Fatalf("both providers merged with an open blocker: got %s", got)
+	}
+	updateIssueForTest(t, blocker.ID, map[string]any{"status": "cancelled"}).Want(http.StatusOK)
 	testHandler.maybeAutoCompleteIssue(ctx, parseUUID(testWorkspaceID), parseUUID(issue.ID), nil)
 	if got, _ := testHandler.Queries.GetIssue(ctx, parseUUID(issue.ID)); got.Status != "done" {
 		t.Errorf("status = %q, want done once both providers' PRs merged", got.Status)
