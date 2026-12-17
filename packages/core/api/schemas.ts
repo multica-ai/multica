@@ -667,6 +667,7 @@ export const IssueStatusEntrySchema = z.object({
   color: z.string().optional().default("#6b7280"),
   icon: z.string().nullable().optional(),
   is_system: z.boolean().optional().default(false),
+  parks_agent: z.boolean().optional(),
   position: z.number().optional().default(0),
   archived_at: z.string().nullable().optional().default(null),
   created_at: z.string(),
@@ -1808,11 +1809,19 @@ const IssueAutopilotOriginSchema = z.object({
   webhook_event: z.string().optional(),
 }).loose();
 
+export const IssueRunOutcomeSchema = z.object({
+  target_type: z.string(),
+  target_id: z.string(),
+  status: z.string(),
+  reason_code: z.string(),
+}).loose();
+
 export const IssueSchema = z.object({
   blocked_count: z.number().int().nonnegative().optional().catch(undefined),
   blocked_by: z.array(IssueBlockerSchema).optional().catch(undefined),
   // Detail reads only: the issues waiting on this one.
   blocking: z.array(IssueBlockerSchema).optional().catch(undefined),
+  run_outcome: IssueRunOutcomeSchema.optional().catch(undefined),
   id: z.string(),
   workspace_id: z.string(),
   number: z.number(),
