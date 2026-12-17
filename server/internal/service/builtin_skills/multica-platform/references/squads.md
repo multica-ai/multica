@@ -217,8 +217,11 @@ Current behavior:
 
 - assignment routes work to `squad.leader_id`;
 - it does not enqueue every squad member;
-- assignment while status is `backlog` does not immediately start work;
-- moving a squad-assigned issue out of `backlog` can trigger the leader;
+- assignment while in a parked status (`backlog` when parking is enabled, or a
+  custom parked status) or a terminal status (`done` / `closed` category) does
+  not immediately start work;
+- moving a squad-assigned issue out of a parked status into an active status can
+  trigger the leader;
 - changing assignee cancels existing tasks for the issue before enqueueing the
   new assignee path;
 - parent issue status is agent-managed (same model as direct agent assignment):
@@ -290,7 +293,7 @@ These actions can trigger agent work or mutate durable state:
 - adding/removing members;
 - changing member roles;
 - assigning an issue to a squad;
-- moving a squad-assigned issue out of backlog;
+- moving a squad-assigned issue out of a parked status;
 - commenting on a squad-assigned issue;
 - mentioning a squad;
 - creating or triggering squad-assigned autopilots;
@@ -309,7 +312,9 @@ These actions can trigger agent work or mutate durable state:
   member-to-member or member-to-person handoff skips it.
 - `description` has no proven runtime prompt effect.
 - `role` is roster context, not automatic scheduling.
-- Backlog assignment does not immediately start work.
+- Assignment in a parked or terminal status does not immediately start work; in
+  workspaces where `backlog` has auto-start enabled (the default for new
+  workspaces), assigning in `backlog` starts immediately.
 - First leader dispatch is not parent completion — parent stays `in_progress`
   until the leader later confirms the overall goal and moves it to `in_review`
   (under a `[Project workflow]` block: stays at its step until the leader

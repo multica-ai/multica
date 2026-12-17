@@ -163,6 +163,82 @@ func (q *Queries) ArchiveInboxByIssueAndType(ctx context.Context, arg ArchiveInb
 	return items, nil
 }
 
+const archiveInboxByIssueKeepingQuestions = `-- name: ArchiveInboxByIssueKeepingQuestions :execrows
+UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND type <> 'agent_question'
+`
+
+type ArchiveInboxByIssueKeepingQuestionsParams struct {
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+}
+
+// The actor auto-archive (acting on an issue clears your own notifications
+// for it) without the agent_question rows: acting on the issue, even
+// answering one question, does not answer another agent's question. Those
+// rows are archived when their own question is answered (MUL-7067).
+func (q *Queries) ArchiveInboxByIssueKeepingQuestions(ctx context.Context, arg ArchiveInboxByIssueKeepingQuestionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, archiveInboxByIssueKeepingQuestions,
+		arg.WorkspaceID,
+		arg.RecipientType,
+		arg.RecipientID,
+		arg.IssueID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const archiveInboxByIssueTypeAndComment = `-- name: ArchiveInboxByIssueTypeAndComment :many
+UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = false
+  AND details->>'comment_id' = $4::text
+RETURNING recipient_type, recipient_id
+`
+
+type ArchiveInboxByIssueTypeAndCommentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Type        string      `json:"type"`
+	CommentID   string      `json:"comment_id"`
+}
+
+type ArchiveInboxByIssueTypeAndCommentRow struct {
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+}
+
+// Archives one comment's rows of a type, e.g. the agent_question rows of a
+// question once it is answered, leaving other questions on the issue open.
+func (q *Queries) ArchiveInboxByIssueTypeAndComment(ctx context.Context, arg ArchiveInboxByIssueTypeAndCommentParams) ([]ArchiveInboxByIssueTypeAndCommentRow, error) {
+	rows, err := q.db.Query(ctx, archiveInboxByIssueTypeAndComment,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.Type,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ArchiveInboxByIssueTypeAndCommentRow{}
+	for rows.Next() {
+		var i ArchiveInboxByIssueTypeAndCommentRow
+		if err := rows.Scan(&i.RecipientType, &i.RecipientID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const archiveInboxItem = `-- name: ArchiveInboxItem :one
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE id = $1
@@ -1733,6 +1809,53 @@ func (q *Queries) UnarchiveInboxByIssue(ctx context.Context, arg UnarchiveInboxB
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const unarchiveInboxByIssueTypeAndComment = `-- name: UnarchiveInboxByIssueTypeAndComment :many
+UPDATE inbox_item SET archived = false, returned_at = now()
+WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = true
+  AND details->>'comment_id' = $4::text
+RETURNING id, recipient_type, recipient_id
+`
+
+type UnarchiveInboxByIssueTypeAndCommentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Type        string      `json:"type"`
+	CommentID   string      `json:"comment_id"`
+}
+
+type UnarchiveInboxByIssueTypeAndCommentRow struct {
+	ID            pgtype.UUID `json:"id"`
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+}
+
+// Brings back one comment's rows of a type, e.g. an agent question's rows
+// when its answer is deleted and the question is open again.
+func (q *Queries) UnarchiveInboxByIssueTypeAndComment(ctx context.Context, arg UnarchiveInboxByIssueTypeAndCommentParams) ([]UnarchiveInboxByIssueTypeAndCommentRow, error) {
+	rows, err := q.db.Query(ctx, unarchiveInboxByIssueTypeAndComment,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.Type,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UnarchiveInboxByIssueTypeAndCommentRow{}
+	for rows.Next() {
+		var i UnarchiveInboxByIssueTypeAndCommentRow
+		if err := rows.Scan(&i.ID, &i.RecipientType, &i.RecipientID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const unarchiveInboxItem = `-- name: UnarchiveInboxItem :one

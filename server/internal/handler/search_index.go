@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -955,23 +954,27 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 	if !hidden.Empty() {
 		issues = filterVisibleIssues(hidden, issues)
 		projects = visibleProjects(hidden, projects)
-		visibleComments := comments[:0:0]
-		issueProjects := map[pgtype.UUID]pgtype.UUID{}
+		issueProjects := make(map[pgtype.UUID]pgtype.UUID)
+		var ids []pgtype.UUID
 		for _, c := range comments {
-			projectID, seen := issueProjects[c.IssueID]
-			if !seen {
-				projectID, err = h.Queries.GetIssueProjectID(ctx, c.IssueID)
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					h.writeSearchIndexError(w, r, "changes", err)
-					return
-				}
-				issueProjects[c.IssueID] = projectID
-			}
-			if hidden.CanSeeProject(projectID) {
-				visibleComments = append(visibleComments, c)
+			if _, seen := issueProjects[c.IssueID]; !seen {
+				ids = append(ids, c.IssueID)
+				issueProjects[c.IssueID] = pgtype.UUID{}
 			}
 		}
-		comments = visibleComments
+		if len(ids) > 0 {
+			rows, err := h.Queries.ListIssueProjectIDs(ctx, ids)
+			if err != nil {
+				h.writeSearchIndexError(w, r, "changes", err)
+				return
+			}
+			for _, row := range rows {
+				issueProjects[row.ID] = row.ProjectID
+			}
+			comments = slices.DeleteFunc(comments, func(c db.ListSearchIndexCommentsByIDsRow) bool {
+				return !hidden.CanSeeProject(issueProjects[c.IssueID])
+			})
+		}
 	}
 
 	resp := SearchIndexChangesResponse{

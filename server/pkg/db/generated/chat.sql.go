@@ -2186,9 +2186,11 @@ WHERE message.chat_session_id = $1
         )
     )
   )
-  AND (
-    $3::timestamptz IS NULL
-    OR (message.created_at, message.id) < ($3::timestamptz, $4::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE($3::timestamptz, 'infinity'::timestamptz),
+    $4::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $2
@@ -2269,9 +2271,11 @@ WHERE message.chat_session_id = $1
           )
       )
   )
-  AND (
-    $3::timestamptz IS NULL
-    OR (message.created_at, message.id) < ($3::timestamptz, $4::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE($3::timestamptz, 'infinity'::timestamptz),
+    $4::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $5

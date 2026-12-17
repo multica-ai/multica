@@ -1615,6 +1615,24 @@ describe("ApiClient", () => {
       )
       .mockResolvedValueOnce(
         new Response(JSON.stringify({
+          id: "comment-2",
+          issue_id: "issue-1",
+          author_type: "member",
+          author_id: "user-1",
+          content: "hello again",
+          type: "comment",
+          parent_id: null,
+          reactions: [],
+          attachments: [],
+          created_at: "2026-06-05T00:00:30Z",
+          updated_at: "2026-06-05T00:00:30Z",
+        }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({
           id: "comment-1",
           issue_id: "issue-1",
           author_type: "member",
@@ -1643,12 +1661,23 @@ describe("ApiClient", () => {
       ["attachment-1"],
       ["agent-1"],
     );
+    await client.createComment(
+      "issue-1",
+      "hello again",
+      "comment",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "comment-idem-1",
+    );
     await client.updateComment("comment-1", "updated", ["attachment-1"], ["agent-1"]);
 
     expect(fetchMock.mock.calls.map(([url, init]) => ({
       url,
       method: init?.method,
       body: init?.body,
+      idempotencyKey: (init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"],
     }))).toMatchObject([
       {
         url: "https://api.example.test/api/issues/issue-1/comments/trigger-preview",
@@ -1665,6 +1694,15 @@ describe("ApiClient", () => {
           attachment_ids: ["attachment-1"],
           suppress_agent_ids: ["agent-1"],
         }),
+      },
+      {
+        url: "https://api.example.test/api/issues/issue-1/comments",
+        method: "POST",
+        body: JSON.stringify({
+          content: "hello again",
+          type: "comment",
+        }),
+        idempotencyKey: "comment-idem-1",
       },
       {
         url: "https://api.example.test/api/comments/comment-1",

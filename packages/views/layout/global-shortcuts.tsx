@@ -67,6 +67,7 @@ export function shouldIgnoreGlobalShortcutEvent(event: KeyboardEvent): boolean {
  */
 const GUEST_UNAVAILABLE_ACTIONS = new Set<ShortcutActionId>([
   "createIssue",
+  "markDoneArchiveInboxItem",
   "toggleChat",
   "newChat",
   "goChat",

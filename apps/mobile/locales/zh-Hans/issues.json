@@ -357,5 +357,18 @@
     "open_file": "打开 {{name}}",
     "remove_file": "移除 {{name}}"
   },
-  "jump_new_other": "{{count}} 条新消息"
+  "jump_new_other": "{{count}} 条新消息",
+  "parked": {
+    "banner_agent": "{{name}} 暂未启动 · {{status}} 不会自动执行",
+    "banner_move_and_start": "移至待办并启动",
+    "create_hint": "{{name}} 在「{{status}}」中不会自动启动",
+    "switch_to_todo": "切换为待办",
+    "assign_alert_title": "任务位于「{{status}}」",
+    "assign_alert_message": "在「{{status}}」中指派给 {{name}} 不会自动启动执行。",
+    "assign_keep_parked": "仅在「{{status}}」中指派",
+    "assign_move_and_start": "移至待办并开始",
+    "handoff_alert_title": "移至「{{status}}」并交接？",
+    "handoff_alert_message": "按项目工作流规则，移至「{{status}}」会将此任务交接给 {{name}}。",
+    "handoff_alert_confirm": "移动并交接"
+  }
 }

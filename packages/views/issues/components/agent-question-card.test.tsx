@@ -1,0 +1,227 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { TimelineEntry } from "@multica/core/types";
+import { issueKeys } from "@multica/core/issues/queries";
+import { renderWithI18n } from "../../test/i18n";
+
+const mutateAsync = vi.fn();
+let isPending = false;
+
+vi.mock("@multica/core/issues/mutations", () => ({
+  useAnswerCommentQuestion: () => ({ mutateAsync, isPending }),
+}));
+vi.mock("@multica/core/workspace/hooks", () => ({
+  useActorName: () => ({ getActorName: () => "Elon" }),
+}));
+vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+const toastWarning = vi.fn();
+vi.mock("sonner", () => ({ toast: { warning: (...args: unknown[]) => toastWarning(...args), error: vi.fn() } }));
+vi.mock("../../editor", () => ({
+  ReadonlyContent: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
+}));
+
+import { CommentBodyContent, IssueQuestionHeaderChip } from "./agent-question-card";
+
+const ISSUE = "issue-1";
+
+function questionEntry(extra: Partial<TimelineEntry> = {}): TimelineEntry {
+  return {
+    type: "comment",
+    id: "q-1",
+    actor_type: "agent",
+    actor_id: "agent-1",
+    content: "markdown copy of the question",
+    parent_id: "c-0",
+    created_at: "2026-12-16T08:00:00Z",
+    question: {
+      text: "The filter decides how the export is built.",
+      questions: [
+        {
+          id: "scope",
+          type: "single",
+          title: "Which orders should the export include?",
+          options: [
+            { id: "filtered", label: "Current filter", recommended: true },
+            { id: "all", label: "All orders", description: "Built in the background" },
+          ],
+          allow_other: true,
+        },
+        {
+          id: "fields",
+          type: "multiple",
+          title: "Which extra columns?",
+          options: [
+            { id: "items", label: "Items" },
+            { id: "refund", label: "Refund status" },
+          ],
+          allow_other: false,
+        },
+      ],
+    },
+    ...extra,
+  };
+}
+
+function render(entry: TimelineEntry, timeline: TimelineEntry[] = [entry]) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(issueKeys.timeline(ISSUE), timeline);
+  return renderWithI18n(
+    <QueryClientProvider client={qc}>
+      <CommentBodyContent issueId={ISSUE} entry={entry} />
+    </QueryClientProvider>,
+  );
+}
+
+describe("agent question card", () => {
+  beforeEach(() => {
+    mutateAsync.mockReset();
+    mutateAsync.mockResolvedValue({});
+    toastWarning.mockReset();
+    isPending = false;
+  });
+
+  it("shows the agent's text and the card instead of the Markdown copy", () => {
+    render(questionEntry());
+    expect(screen.getByText("The filter decides how the export is built.")).toBeTruthy();
+    expect(screen.queryByText("markdown copy of the question")).toBeNull();
+    expect(screen.getAllByText("Which orders should the export include?").length).toBeGreaterThan(0);
+    expect(screen.getByText("Recommended")).toBeTruthy();
+  });
+
+  it("walks every question and submits the whole card once", () => {
+    render(questionEntry());
+    const card = screen.getByTestId("agent-question-card");
+
+    // Number keys pick options; Next stays disabled until the step is answered.
+    const next = screen.getByRole("button", { name: "Next" }) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    fireEvent.keyDown(card, { key: "2" });
+    expect(screen.getByRole("radio", { name: /All orders/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(next);
+
+    expect(screen.getByText("Choose one or more.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Refund status/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [
+        { question_id: "scope", option_ids: ["all"] },
+        { question_id: "fields", option_ids: ["items", "refund"] },
+      ],
+    });
+  });
+
+  it("leaves Enter on Back and the tabs to the buttons themselves", () => {
+    render(questionEntry());
+    const card = screen.getByTestId("agent-question-card");
+    fireEvent.keyDown(card, { key: "1" });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
+
+    // Both questions are answered; Enter on Back or a tab must not submit.
+    fireEvent.keyDown(screen.getByRole("button", { name: "Back" }), { key: "Enter" });
+    fireEvent.keyDown(screen.getAllByRole("tab")[0]!, { key: "Enter" });
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    // Enter on the card itself still submits.
+    fireEvent.keyDown(card, { key: "Enter" });
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the answer is saved but the agent did not start", async () => {
+    mutateAsync.mockResolvedValue({ agent_started: false });
+    render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
+    fireEvent.click(screen.getByRole("radio", { name: /All orders/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+    await vi.waitFor(() => expect(toastWarning).toHaveBeenCalledTimes(1));
+    expect(String(toastWarning.mock.calls[0]![0])).toContain("Reply in the thread");
+  });
+
+  it("needs a written answer once Other is chosen", () => {
+    render(questionEntry({
+      question: { questions: [questionEntry().question!.questions[0]!] },
+    }));
+    fireEvent.click(screen.getByRole("radio", { name: /Other/ }));
+    const submit = screen.getByRole("button", { name: "Submit answer" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: "Write your answer" }), { target: { value: " only paid orders " } });
+    fireEvent.click(submit);
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [{ question_id: "scope", option_ids: [], other: "only paid orders" }],
+    });
+  });
+
+  it("collapses an answered question and shows what was chosen", () => {
+    const answer: TimelineEntry = {
+      type: "comment",
+      id: "a-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      actor_name: "Bohan",
+      content: "Answered the question: ...",
+      parent_id: "q-1",
+      created_at: "2026-12-16T08:01:00Z",
+      question_answer: {
+        question_comment_id: "q-1",
+        answers: [
+          { question_id: "scope", option_ids: ["filtered"] },
+          { question_id: "fields", option_ids: ["refund"], other: undefined },
+        ],
+      },
+    };
+    const question = questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_answer_comment_id: "a-1" });
+    render(question, [question, answer]);
+    expect(screen.queryByTestId("agent-question-card")).toBeNull();
+    const toggle = screen.getByRole("button", { name: /Answered by Bohan/ });
+    fireEvent.click(toggle);
+    expect(screen.getByText("Current filter")).toBeTruthy();
+    expect(screen.getByText("Refund status")).toBeTruthy();
+  });
+
+  it("renders an answer as a summary of the question it answers", () => {
+    const question = questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_answer_comment_id: "a-1" });
+    const answer: TimelineEntry = {
+      type: "comment",
+      id: "a-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      content: "Answered the question: markdown",
+      parent_id: "q-1",
+      created_at: "2026-12-16T08:01:00Z",
+      question_answer: { question_comment_id: "q-1", answers: [{ question_id: "scope", option_ids: ["filtered"] }, { question_id: "fields", option_ids: ["items"] }] },
+    };
+    render(answer, [question, answer]);
+    expect(screen.getByText("Answered Elon's question")).toBeTruthy();
+    expect(screen.queryByText("Answered the question: markdown")).toBeNull();
+  });
+
+  it("falls back to the Markdown copy without a readable question", () => {
+    render(questionEntry({ question: null }));
+    expect(screen.getByTestId("markdown").textContent).toBe("markdown copy of the question");
+    expect(screen.queryByTestId("agent-question-card")).toBeNull();
+  });
+});
+
+describe("issue question header chip", () => {
+  it("counts open questions and jumps to the oldest", () => {
+    const onJump = vi.fn();
+    const open1 = questionEntry({ id: "q-1" });
+    const open2 = questionEntry({ id: "q-2" });
+    const answered = questionEntry({ id: "q-3", question_answered_at: "2026-12-16T08:01:00Z" });
+    const deleted = questionEntry({ id: "q-4", deleted_at: "2026-12-16T08:02:00Z" });
+    renderWithI18n(<IssueQuestionHeaderChip timeline={[open1, answered, open2, deleted]} onJump={onJump} />);
+    fireEvent.click(screen.getByTestId("issue-question-header-chip"));
+    expect(screen.getByTestId("issue-question-header-chip").textContent).toContain("2");
+    expect(onJump).toHaveBeenCalledWith("q-1");
+  });
+
+  it("hides with nothing open", () => {
+    const { container } = renderWithI18n(<IssueQuestionHeaderChip timeline={[]} onJump={vi.fn()} />);
+    expect(container.textContent).toBe("");
+  });
+});

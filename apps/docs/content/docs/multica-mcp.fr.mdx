@@ -100,12 +100,22 @@ Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`
 
 Chaque appel applique vos droits de membre, les ACL des projets/documents privés et les garde-fous des identifiants machine. Les autorisations en lecture seule masquent les outils d'écriture et les refusent côté serveur.
 
+### Lire les longs documents et les discussions
+
+`resources/read` tronque le Markdown au-delà de 60 000 octets. Pour lire la suite, utilisez l’outil correspondant en gardant le même identifiant de document ou de tâche à chaque appel.
+
+- Pour lire un **document**, appelez `get_doc` avec `doc_id`. Tant que la réponse contient `next_offset`, passez sa valeur dans `offset` à l’appel suivant.
+- Pour parcourir une **discussion**, appelez `get_issue` avec `issue` pour obtenir les résumés des fils. Pour ouvrir un fil, indiquez l’identifiant du commentaire initial dans `thread_id`. Pour lire les fils ou réponses plus anciens, passez `next_cursor` dans `cursor` sans changer `thread_id`. Pour les commentaires épinglés plus anciens, faites un appel séparé avec `pinned_next_cursor` dans `cursor`.
+- Pour continuer à lire une **description ou un commentaire**, appelez `get_issue`. Donnez à `content_of` la valeur `"description"` ou l’identifiant du commentaire et passez respectivement `description_next_offset` ou `content_next_offset` dans `offset`. Pour un champ de `omitted_issue_fields`, indiquez son nom dans `content_of`, commencez à l’octet 0 et renvoyez le `digest` du premier fragment à chaque appel suivant. Suivez `next_offset` jusqu’à sa disparition.
+
+Les décalages sont en octets. Si la révision change ou si l’empreinte ne correspond plus, ignorez les fragments déjà lus et recommencez à l’octet 0.
+
 ### Ressources MCP en lecture seule
 
-Les clients prenant en charge les mentions `@` ou le parcours de ressources peuvent lire directement en Markdown via `resources/templates/list`, `resources/list` (20 éléments actifs récents) et `resources/read` :
+Les clients prenant en charge les mentions `@` ou le parcours de ressources peuvent lire directement en Markdown via `resources/templates/list`, `resources/list` (jusqu’à 10 tâches, 5 documents et 5 projets) et `resources/read` :
 
 - `multica://w/{slug}/issues/{identifier}` — métadonnées du ticket, description, commentaires épinglés et résumés des discussions récentes
-- `multica://w/{slug}/docs/{id}` — métadonnées et contenu Markdown complet du document
+- `multica://w/{slug}/docs/{id}` — métadonnées et contenu Markdown du document
 - `multica://w/{slug}/projects/{id}` — aperçu du projet, documents liés et tickets actifs
 
 ## Clients connectés et journaux

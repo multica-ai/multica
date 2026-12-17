@@ -317,6 +317,7 @@ function ShortcutRow({
     "openSearch",
     "toggleRightSidebar",
     "archiveInboxItem",
+    "markDoneArchiveInboxItem",
     "unsubscribeArchiveInboxItem",
     "snoozeInboxItem",
     "markInboxUnread",

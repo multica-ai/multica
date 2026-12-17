@@ -113,6 +113,21 @@ SELECT EXISTS (
 -- Changes committed in the target snapshot but not in the since snapshot, in
 -- keyset order. An entity rewritten after the target snapshot carries a newer
 -- xid, drops out of this range, and is returned by the next catch-up instead.
+--
+-- An xid is missing from the since snapshot exactly when it is at or above the
+-- snapshot's xmax or is one of its in-progress xids (pg_snapshot_xip, always
+-- below xmax). The query reads three disjoint parts, each a direct index seek:
+-- the rest of the keyset's own xid, later xids from xmax up, and later
+-- in-progress xids. A catch-up so skips [xmin, xmax), which the caller has
+-- already consumed and which spans every xid assigned while the oldest open
+-- transaction ran, and a page that ends inside one xid's changes resumes
+-- where it stopped.
+--
+-- No part compares (change_xid, entity_type, entity_id) as one row: btree
+-- would start the scan at that row's bound rather than at the change_xid
+-- bound, and a first page, whose keyset starts at zero, would walk every
+-- change the workspace has ever logged.
+--
 -- stored_bytes sizes the entity's text so the caller can cut the page before
 -- reading any body: octet_length reads the stored length without
 -- decompressing TOAST, and jsonb columns count their stored size. A deleted
@@ -130,14 +145,37 @@ SELECT c.entity_type, c.entity_id, c.change_xid::text AS change_xid,
                SELECT octet_length(p.title) + COALESCE(octet_length(p.description), 0)
                FROM project p WHERE p.id = c.entity_id AND p.workspace_id = c.workspace_id)
        END, 0)::bigint AS stored_bytes
-FROM search_index_change c
-WHERE c.workspace_id = @workspace_id
-  AND c.change_xid >= pg_snapshot_xmin((@since_snapshot::text)::pg_snapshot)
-  AND c.change_xid < pg_snapshot_xmax((@target_snapshot::text)::pg_snapshot)
-  AND NOT pg_visible_in_snapshot(c.change_xid, (@since_snapshot::text)::pg_snapshot)
-  AND pg_visible_in_snapshot(c.change_xid, (@target_snapshot::text)::pg_snapshot)
-  AND (c.change_xid, c.entity_type, c.entity_id)
-      > ((@after_xid::text)::xid8, @after_type::text, @after_id::uuid)
+FROM (
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = @workspace_id
+       AND sic.change_xid = (@after_xid::text)::xid8
+       AND (sic.entity_type, sic.entity_id) > (@after_type::text, @after_id::uuid)
+       AND NOT pg_visible_in_snapshot((@after_xid::text)::xid8, (@since_snapshot::text)::pg_snapshot)
+       AND pg_visible_in_snapshot((@after_xid::text)::xid8, (@target_snapshot::text)::pg_snapshot)
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT @page_limit)
+    UNION ALL
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = @workspace_id
+       AND sic.change_xid > (@after_xid::text)::xid8
+       AND sic.change_xid >= pg_snapshot_xmax((@since_snapshot::text)::pg_snapshot)
+       AND sic.change_xid < pg_snapshot_xmax((@target_snapshot::text)::pg_snapshot)
+       AND pg_visible_in_snapshot(sic.change_xid, (@target_snapshot::text)::pg_snapshot)
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT @page_limit)
+    UNION ALL
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = @workspace_id
+       AND sic.change_xid = ANY(ARRAY(
+           SELECT xip.x FROM pg_snapshot_xip((@since_snapshot::text)::pg_snapshot) AS xip(x)
+           WHERE xip.x > (@after_xid::text)::xid8
+             AND pg_visible_in_snapshot(xip.x, (@target_snapshot::text)::pg_snapshot)))
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT @page_limit)
+) c
 ORDER BY c.change_xid, c.entity_type, c.entity_id
 LIMIT @page_limit;
 

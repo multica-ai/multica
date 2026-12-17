@@ -341,6 +341,8 @@ A new profile belongs only to the computer selected when you create it. Only tha
 
 For older profiles, **Machine** in **Edit custom runtime** is optional: leave **Keep current machines** selected to change only the name, command, or other settings. Selecting a machine removes unused copies on other machines; active agents or unfinished tasks there block the binding. Archived agents and task history are preserved. Until the profile is bound, instances on machines owned by its creator are kept so the daemon can reconnect. Other members’ unused copies follow the normal seven-day offline cleanup.
 
+Before binding an older profile to one machine, ask the creators of unfinished Agent Builder conversations on the other machines to switch those conversations to a runtime that will remain available. Saving the binding deletes the conversations on the removed instances.
+
 The command field takes an executable and arguments, not a shell script. Plain arguments, quotes, and backslash escapes work; pipes, redirects, `&&`, `;`, backticks, and environment variable expansion do not. When you need those behaviors, put them in a wrapper script and use that script as the command.
 
 Version checks and Pi model discovery run in an empty temporary directory so sandbox wrappers can refuse launches from your home directory. Your home environment and user-level configuration remain available. Use absolute paths for scripts or configuration files in fixed arguments; probes do not discover configuration relative to the daemon's launch directory. Task execution still uses the task's working directory.
@@ -377,7 +379,7 @@ multica runtime profile unset-path <profile-id>
 Editing a profile only affects runs claimed afterwards.
 
 - **Retire one machine.** Stop the daemon on the retired machine. Once the instance is offline and has no active user agents or unfinished runs, a workspace owner or admin can run `multica runtime delete <runtime-id>` to remove that instance immediately; `--cascade` is not available for it. The profile and its other instances stay available. Unfinished Agent Builder conversations on that instance are kept, and their creators choose another runtime before continuing. A returning daemon can register again. An offline instance is eligible for automatic cleanup after 7 days, once it has no active agents or unfinished runs. If a legacy profile still keeps a copy on its creator’s machine, that copy cannot be retired this way: edit the profile and select the machine that should keep it.
-- **Retire the profile.** Deleting a profile removes its runtimes on every registered machine. First move active agents to runtimes outside the profile, or archive agents that can be retired. If you cannot manage a blocking agent, ask its owner to move or archive it.
+- **Retire the profile.** Deleting a profile removes its runtimes on every registered machine and deletes unfinished Agent Builder conversations on those runtimes. First move active agents to runtimes outside the profile, or archive agents that can be retired. If you cannot manage a blocking agent, ask its owner to move or archive it. Ask the creators of unfinished conversations to switch to a runtime outside the profile before you delete it.
 
 ## Qoder Cloud Agents remote runtime
 

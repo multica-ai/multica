@@ -76,7 +76,15 @@ vi.mock("@multica/core/onboarding", async () => {
   };
 });
 vi.mock("@multica/core/notification-preferences/mutations", () => ({
-  useResolveAutoArchivePrompt: () => ({ mutate: h.resolveAutoArchive }),
+  // The prompt stays open until mutateAsync settles. The fork records the
+  // answer only after that promise resolves.
+  useResolveAutoArchivePrompt: () => ({
+    mutate: h.resolveAutoArchive,
+    mutateAsync: (preferences: unknown) => {
+      h.resolveAutoArchive(preferences);
+      return Promise.resolve();
+    },
+  }),
 }));
 vi.mock("../navigation", () => ({
   useNavigation: () => ({
@@ -102,6 +110,13 @@ const USER_NEEDS_SOURCE = {
 
 function openDialogCount(): number {
   return document.querySelectorAll('[role="dialog"][data-open]').length;
+}
+
+async function dismissAutoArchivePrompt() {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await vi.advanceTimersByTimeAsync(0);
+  });
 }
 
 function makeQueryClient() {
@@ -308,7 +323,7 @@ describe("LaunchOfferDialog coordination with sibling dialogs", () => {
     expect(h.captureLaunchOfferAction).not.toHaveBeenCalled();
 
     // Closing AutoArchivePromptDialog opens LaunchOfferDialog once and reports shown once.
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await dismissAutoArchivePrompt();
     expect(openDialogCount()).toBe(1);
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "Introducing Multica plans",
@@ -328,7 +343,7 @@ describe("LaunchOfferDialog coordination with sibling dialogs", () => {
     ).toHaveLength(1);
   });
 
-  it("never stacks even when AutoArchivePromptDialog and cached billing summary arrive in the same commit", () => {
+  it("never stacks even when AutoArchivePromptDialog and cached billing summary arrive in the same commit", async () => {
     const qc = makeQueryClient();
     h.workspace = { id: "ws-b", name: "Beta Co", slug: "beta" };
     installDefaultApi();
@@ -352,7 +367,7 @@ describe("LaunchOfferDialog coordination with sibling dialogs", () => {
     );
     expect(h.captureLaunchOfferAction).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await dismissAutoArchivePrompt();
     expect(openDialogCount()).toBe(1);
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "Introducing Multica plans",
@@ -442,7 +457,7 @@ describe("LaunchOfferDialog coordination with sibling dialogs", () => {
     expect(openDialogCount()).toBe(1);
 
     // Once AutoArchivePromptDialog closes, LaunchOfferDialog stays closed because the trial succeeded.
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await dismissAutoArchivePrompt();
     expect(openDialogCount()).toBe(0);
   });
 
@@ -519,7 +534,7 @@ describe("LaunchOfferDialog coordination with sibling dialogs", () => {
     expect(openDialogCount()).toBe(1);
 
     // Closing AutoArchivePromptDialog brings LaunchOfferDialog back so the user can retry.
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await dismissAutoArchivePrompt();
     expect(openDialogCount()).toBe(1);
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "Introducing Multica plans",
