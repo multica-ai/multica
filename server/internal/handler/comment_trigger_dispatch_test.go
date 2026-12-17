@@ -193,10 +193,10 @@ func countQueuedLeaderTasksForIssue(t *testing.T, issueID, leaderID string) int 
 }
 
 // TestCompleteTask_SynthesizedCommentWithoutMentionDoesNotWakeSquadLeader pins
-// the explicit-mentions-only contract: an agent that completes a worker task
-// on a squad-assigned issue without posting its own comment and without any
-// explicit @agent / @squad mention in its output must not implicitly wake the
-// squad leader.
+// the no-mention skip: an agent that completes a worker task on a
+// squad-assigned issue without posting its own comment and without any explicit
+// @agent / @squad mention in its output must not implicitly wake the squad
+// leader.
 func TestCompleteTask_SynthesizedCommentWithoutMentionDoesNotWakeSquadLeader(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -241,11 +241,11 @@ func TestCompleteTask_SynthesizedCommentExplicitMentionQueuesTarget(t *testing.T
 	}
 }
 
-// TestCompleteTask_SynthesizedCommentRefusedMentionDoesNotFallBackToLeader
-// covers the all-refused fallback: when every explicit mention in a synthesized
-// completion comment is refused, the comment must not fall back to the
-// assigned squad leader.
-func TestCompleteTask_SynthesizedCommentRefusedMentionDoesNotFallBackToLeader(t *testing.T) {
+// TestCompleteTask_SynthesizedCommentRefusedMentionFallsBackToSquadLeader
+// covers the preserved all-refused fallback: when a synthesized completion
+// comment carries explicit mentions and every one is refused, it still falls
+// back to the assigned squad leader so the worker handoff is not silently lost.
+func TestCompleteTask_SynthesizedCommentRefusedMentionFallsBackToSquadLeader(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
@@ -262,16 +262,77 @@ func TestCompleteTask_SynthesizedCommentRefusedMentionDoesNotFallBackToLeader(t 
 	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND author_id=$2 AND type='comment'`, issueID, fx.OtherID); n != 1 {
 		t.Fatalf("synthesized comments = %d, want 1", n)
 	}
-	if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 0 {
-		t.Fatalf("all-refused synthesized completion queued %d leader tasks, want 0", n)
+	if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 1 {
+		t.Fatalf("all-refused synthesized completion queued %d leader tasks, want 1", n)
+	}
+}
+
+// TestCompleteTask_SynthesizedCommentRefusedMentionFallsBackToGuestSquadLeader
+// proves the all-refused fallback still uses the reply's parent comment: a
+// worker of a guest squad (the issue is assigned to a member) completes a task
+// triggered by the guest leader's delegation comment, and its final output
+// carries only a refused mention. The fallback must wake that guest squad's
+// leader through the thread-parent route, which is only reachable when the
+// dispatcher loads the synthesized comment's parent.
+func TestCompleteTask_SynthesizedCommentRefusedMentionFallsBackToGuestSquadLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newSquadCommentTriggerFixture(t)
+	issueID := uuidToString(fx.Issue.ID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
+	})
+	// Member-assigned issue: the assigned-squad fallback cannot fire, so only
+	// the parent-dependent guest squad-leader fallback can wake the leader.
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'member', assignee_id = $2 WHERE id = $1`, issueID, testUserID)
+	leaderTaskID := dbfx.Task(t, fx.LeaderID, testutil.Cols{
+		"runtime_id":          testRuntimeID,
+		"issue_id":            issueID,
+		"status":              "completed",
+		"is_leader_task":      true,
+		"squad_id":            fx.SquadID,
+		"originator_user_id":  testUserID,
+		"accountable_user_id": testUserID,
+	})
+	delegationID := dbfx.Comment(t, issueID, "delegate to guest worker", testutil.Cols{
+		"author_type":    "agent",
+		"author_id":      fx.LeaderID,
+		"source_task_id": leaderTaskID,
+	})
+	workerTaskID := dbfx.Task(t, fx.OtherID, testutil.Cols{
+		"runtime_id":          testRuntimeID,
+		"issue_id":            issueID,
+		"status":              "running",
+		"is_leader_task":      false,
+		"trigger_comment_id":  delegationID,
+		"squad_id":            fx.SquadID,
+		"started_at":          testutil.Raw("now() - interval '1 minute'"),
+		"originator_user_id":  testUserID,
+		"accountable_user_id": testUserID,
+	})
+
+	w := completeTaskViaHandler(t, workerTaskID,
+		"done. [@Ghost](mention://agent/00000000-0000-0000-0000-000000000001) please check")
+	if w.Code != http.StatusOK {
+		t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND author_id=$2 AND type='comment'`, issueID, fx.OtherID); n != 1 {
+		t.Fatalf("synthesized comments = %d, want 1", n)
+	}
+	if n := dbfx.Count(t, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued' AND is_leader_task = TRUE AND squad_id = $3
+	`, issueID, fx.LeaderID, fx.SquadID); n != 1 {
+		t.Fatalf("all-refused synthesized completion queued %d guest leader tasks, want 1", n)
 	}
 }
 
 // TestCreateComment_PlainCommentStillWakesSquadLeader guards the explicit
-// comment path: the explicit-mentions-only restriction applies to synthesized
-// completion comments only, so a member's plain comment on the same
-// squad-assigned issue must still wake the squad leader through the implicit
-// fallback.
+// comment path: the no-mention skip applies to synthesized completion comments
+// only, so a member's plain comment on the same squad-assigned issue must still
+// wake the squad leader through the implicit fallback.
 func TestCreateComment_PlainCommentStillWakesSquadLeader(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
