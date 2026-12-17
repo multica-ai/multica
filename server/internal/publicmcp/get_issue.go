@@ -32,14 +32,18 @@ const (
 
 const contentOfDescription = "description"
 
+// A typical 60 KB result holds fewer than 100 thread summaries. Read a
+// little ahead without materializing the entire 2,000-root API window.
+const issueRootWindow = 128
+
 // issueCursor is get_issue's next_cursor or pinned_next_cursor. A comment
-// page is cut from one backend window: up to the backend cap of thread
+// page is cut from one backend window: a bounded list of thread
 // summaries, or in thread mode Limit replies, older than the backend cursor
 // Before/BeforeID (the newest when unset). After is the oldest comment of that
 // window already returned, so the next page continues right below it.
-// Positions are comment IDs, not timestamps, because the API reports
-// created_at to the second only. A Pinned cursor pages the pinned comments,
-// which are one list, the same way.
+// A root page can seek directly by its exact (time, ID) key. Older cursors
+// and reply pages use After within the window. Pinned cursors use After
+// within the full list of pinned comments.
 type issueCursor struct {
 	Pinned   bool   `json:"pinned,omitempty"`
 	Thread   string `json:"thread,omitempty"`
@@ -139,10 +143,14 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 		issueID = issueRef
 	}
 	window := *cursor
+	var rootTimes map[string]string
 	comments := &pagedList{
 		nextKey: "next_cursor",
 		after:   cursor.After,
 		cursorAt: func(after string) string {
+			if at := rootTimes[after]; at != "" {
+				return issueCursor{Before: at, BeforeID: after}.encode()
+			}
 			window.After = after
 			return window.encode()
 		},
@@ -167,9 +175,22 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 			page.preview(root, "content", threadRootPreviewBytes)
 		}
 	} else {
-		replies, next, err = s.fetchCommentThreads(ctx, cc, ws, issueID, cursor.Before, cursor.BeforeID)
+		// Old cursors name an item inside a full backend window. Replay that
+		// window so a previous cursor beyond the new limit still resolves.
+		limit := issueRootWindow
+		if cursor.After != "" {
+			limit = 0
+		}
+		replies, next, err = s.fetchCommentThreads(ctx, cc, ws, issueID, cursor.Before, cursor.BeforeID, limit)
 		if err != nil {
 			return nil, err
+		}
+		// The public created_at loses subsecond precision. Keep the exact
+		// key for seeking without exposing it on each summary.
+		rootTimes = make(map[string]string, len(replies))
+		for _, row := range replies {
+			rootTimes[stringVal(row["id"])] = stringVal(row["root_cursor_at"])
+			delete(row, "root_cursor_at")
 		}
 		comments.key = "comment_threads"
 	}
@@ -214,12 +235,15 @@ func (s *Service) fetchIssue(ctx context.Context, cc *callContext, ws workspaceS
 
 // fetchCommentThreads reads the summaries of the newest thread roots older
 // than the backend cursor before/beforeID (the newest overall when unset), up
-// to the backend cap, oldest first. next is the backend cursor of the roots
-// left below, nil when none are.
-func (s *Service) fetchCommentThreads(ctx context.Context, cc *callContext, ws workspaceSummary, issueID, before, beforeID string) ([]map[string]any, *issueCursor, error) {
+// to limit roots, oldest first. Zero uses the backend cap. next points to
+// the remaining roots, or is nil on the last page.
+func (s *Service) fetchCommentThreads(ctx context.Context, cc *callContext, ws workspaceSummary, issueID, before, beforeID string, limit int) ([]map[string]any, *issueCursor, error) {
 	params := url.Values{}
 	params.Set("compact", "true")
 	params.Set("roots_only", "true")
+	if limit > 0 {
+		params.Set("root_limit", strconv.Itoa(limit))
+	}
 	params.Set("summary", "true")
 	if before != "" {
 		params.Set("before", before)

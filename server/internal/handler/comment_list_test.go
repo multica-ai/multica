@@ -1621,3 +1621,40 @@ func TestListComments_RootsOnlyResolutionSinceAndSummary(t *testing.T) {
 		t.Fatalf("summary: short resolution should be untruncated, got %v %v", s.ResolutionContentTruncated, s.ResolutionContent)
 	}
 }
+
+func TestListComments_RootLimitKeepsExactSeekKey(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issue := createIssueForTimeline(t, "root seek")
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	older := seedCommentRow(t, issue, base.Add(time.Microsecond), "old", nil, nil)
+	tie := base.Add(2 * time.Microsecond)
+	a := seedCommentRow(t, issue, tie, "a", nil, nil)
+	b := seedCommentRow(t, issue, tie, "b", nil, nil)
+	if a > b {
+		a, b = b, a
+	}
+	seedCommentRow(t, issue, tie, "reply", &b, nil)
+	_, all := listComments(t, issue, "roots_only=true")
+	eqIDs(t, ids(all), []string{older, a, b}, "default roots")
+	if all[0].RootCursorAt != "" {
+		t.Fatal("unbounded response exposed cursor metadata")
+	}
+	w, first := listComments(t, issue, "roots_only=true&root_limit=1")
+	eqIDs(t, ids(first), []string{b}, "newest root")
+	at, id := nextThreadCursor(w)
+	if at != tie.Format(time.RFC3339Nano) || first[0].RootCursorAt != at || id != b {
+		t.Fatalf("lost exact cursor (%s, %s)", at, id)
+	}
+	w, last := listComments(t, issue, "roots_only=true&root_limit=2&"+cursorQuery(0, at, id))
+	eqIDs(t, ids(last), []string{older, a}, "last two roots")
+	if at, id := nextThreadCursor(w); at != "" || id != "" {
+		t.Fatal("unexpected cursor at exact boundary")
+	}
+	for _, q := range []string{"root_limit=1", "roots_only=true&root_limit=0", "roots_only=true&root_limit=1&since=2026-01-01T00:00:00Z", "roots_only=true&root_limit=bad"} {
+		if w, _ := listComments(t, issue, q); w.Code != http.StatusBadRequest {
+			t.Errorf("%s returned %d", q, w.Code)
+		}
+	}
+}

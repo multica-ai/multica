@@ -30,6 +30,8 @@ import (
 )
 
 type CommentResponse struct {
+	// Only bounded root lists need the exact key for a page cut by the caller.
+	RootCursorAt   string  `json:"root_cursor_at,omitempty"`
 	ID             string  `json:"id"`
 	IssueID        string  `json:"issue_id"`
 	AuthorType     string  `json:"author_type"`
@@ -435,6 +437,16 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	rootLimit := 0
+	if raw := q.Get("root_limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || !rootsOnly || sinceTime.Valid {
+			writeError(w, http.StatusBadRequest, "root_limit requires a positive integer and roots_only without since")
+			return
+		}
+		rootLimit = min(n, commentHardCap)
+	}
+
 	// summary=true is an orthogonal content projection: it clips each comment's
 	// content to a fixed budget so an agent can scan a list without pulling full
 	// bodies into context. It is intentionally NOT mutually exclusive with any
@@ -587,6 +599,7 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		BeforeAt:      beforeCursor,
 		BeforeID:      beforeUUID,
 		RootsOnly:     rootsOnly,
+		RootLimit:     rootLimit,
 	})
 	if err != nil {
 		switch err {
@@ -631,6 +644,9 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	for i, c := range result.Comments {
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, grouped[cid], groupedAtt[cid])
+		if rootLimit > 0 {
+			resp[i].RootCursorAt = c.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
+		}
 		// Attach roots_only orientation stats when present (nil map elsewhere).
 		if st, ok := result.RootStats[cid]; ok {
 			rc := st.ReplyCount
@@ -728,6 +744,7 @@ type fetchCommentsArgs struct {
 	Issue         db.Issue
 	Since         pgtype.Timestamptz
 	RootsOnly     bool
+	RootLimit     int
 	ThreadAnchor  string
 	ThreadTail    int
 	ThreadTailSet bool
@@ -1117,6 +1134,10 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 
 		// A display read, so it may lag primary: the caller has already loaded
 		// and access-checked the issue on primary.
+		limit := commentHardCap
+		if args.RootLimit > 0 {
+			limit = min(limit, args.RootLimit)
+		}
 		rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessIssueCommentRoots, dbreader.EventualConsistency,
 			func(ctx context.Context, q *db.Queries) ([]db.ListRootCommentsForIssueRow, error) {
 				return q.ListRootCommentsForIssue(ctx, db.ListRootCommentsForIssueParams{
@@ -1125,13 +1146,13 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					HasCursor:   args.HasCursor,
 					BeforeAt:    args.BeforeAt,
 					BeforeID:    args.BeforeID,
-					RowLimit:    commentProbeLimit(),
+					RowLimit:    int32(limit) + 1,
 				})
 			})
 		if err != nil {
 			return fetchCommentsResult{}, err
 		}
-		truncated := len(rows) > commentHardCap
+		truncated := len(rows) > limit
 		if truncated {
 			// The SQL returns selected roots chronologically after taking the
 			// newest probe window, so the overflow row is the oldest.
