@@ -1,4 +1,4 @@
--- Validate the check migration 839 left behind.
+-- Validate the check migration 843 left behind.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -26,7 +26,8 @@
 -- 819_issue_origin_sharecrm_chat,
 -- 820_issue_origin_sharecrm_chat,
 -- 824_issue_origin_sharecrm_chat, or
--- 833_issue_origin_sharecrm_chat)
+-- 833_issue_origin_sharecrm_chat, or
+-- 839_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -51,12 +52,13 @@
 -- 820_issue_origin_sharecrm_chat_validate,
 -- 821_issue_origin_sharecrm_chat_validate,
 -- 825_issue_origin_sharecrm_chat_validate, or
--- 834_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 839 did not invalidate it and this statement
+-- 834_issue_origin_sharecrm_chat_validate, or
+-- 840_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 843 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 839 still NOT VALID (upstream 667/668 never
+-- A database that reaches 843 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 839's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 843's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -115,8 +117,15 @@
 -- 834_task_supplement_issue_idx,
 -- 835_issue_unread_issue_idx,
 -- 836_issue_child_event_child_idx,
--- 837_issue_child_event_parent_idx, and
--- 838_task_usage_task_covering_idx are unrelated upstream files.
+-- 837_issue_child_event_parent_idx,
+-- 838_task_usage_task_covering_idx,
+-- 839_comment_agent_question,
+-- 840_comment_delegated_failure_unsettled_task_idx,
+-- 841_skill_visibility, and
+-- 842_issue_status_parks_agent are unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
--- ShareCRM filenames.
+-- ShareCRM filenames. A database that already recorded
+-- 839_issue_origin_sharecrm_chat /
+-- 840_issue_origin_sharecrm_chat_validate still runs those upstream files:
+-- the ledger key is the whole filename, not the numeric prefix.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;
