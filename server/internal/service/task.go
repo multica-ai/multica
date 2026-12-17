@@ -8356,31 +8356,67 @@ func (s *TaskService) broadcastTaskEvent(ctx context.Context, eventType string, 
 		extra = append(extra, terminalTaskIssueFields(scope))
 	}
 	s.publishTaskEvent(eventType, scope.WorkspaceID, task, extra...)
+	if eventType == protocol.EventTaskCompleted {
+		s.publishTaskOwnerCompleted(scope, task)
+	}
+}
+
+// publishTaskOwnerCompleted notifies only the issue's member creator and/or
+// requester via member-private events so background clients can credit clean
+// completions without leaking private-project issue ownership on workspace-wide
+// task:completed broadcasts. The realtime layer still enforces private-project
+// read authorization before delivering each member-private frame.
+func (s *TaskService) publishTaskOwnerCompleted(scope TaskScope, task db.AgentTaskQueue) {
+	if scope.WorkspaceID == "" || !task.IssueID.Valid {
+		return
+	}
+	owners := issueOwnerUserIDs(scope)
+	if len(owners) == 0 {
+		return
+	}
+	taskID := util.UUIDToString(task.ID)
+	agentID := util.UUIDToString(task.AgentID)
+	issueID := util.UUIDToString(task.IssueID)
+	for _, ownerID := range owners {
+		s.Bus.Publish(events.Event{
+			Type:                protocol.EventTaskOwnerCompleted,
+			WorkspaceID:         scope.WorkspaceID,
+			ActorType:           "system",
+			TaskID:              taskID,
+			MemberPrivateUserID: ownerID,
+			IssueProjectKnown:   scope.IssueProjectKnown,
+			IssueProjectID:      scope.IssueProjectID,
+			Payload: map[string]any{
+				"task_id":  taskID,
+				"agent_id": agentID,
+				"issue_id": issueID,
+			},
+		})
+	}
+}
+
+func issueOwnerUserIDs(scope TaskScope) []string {
+	var owners []string
+	if scope.IssueCreatorType == "member" && scope.IssueCreatorID != "" {
+		owners = append(owners, scope.IssueCreatorID)
+	}
+	if scope.IssueRequesterID != "" && (len(owners) == 0 || owners[0] != scope.IssueRequesterID) {
+		owners = append(owners, scope.IssueRequesterID)
+	}
+	return owners
 }
 
 // terminalTaskIssueFields stamps a terminal task event with the issue revision
-// and member ownership read while resolving its workspace, after everything the
-// run wrote to the issue (its comments, the fallback output comment) has
-// committed. A client whose cached issue is already at that revision has seen
-// all of it and can skip the refetch it would otherwise make to cover a dropped
-// comment event (MUL-11004). Issue creator/requester IDs let background clients
-// attribute completed issue runs without requiring the issue detail to be open.
-// Empty for tasks without an issue.
+// read while resolving its workspace, after everything the run wrote to the
+// issue (its comments, the fallback output comment) has committed. A client
+// whose cached issue is already at that revision has seen all of it and can
+// skip the refetch it would otherwise make to cover a dropped comment event
+// (MUL-11004). Empty for tasks without an issue.
 func terminalTaskIssueFields(scope TaskScope) map[string]any {
-	fields := map[string]any{}
-	if scope.IssueRevision > 0 {
-		fields["issue_revision"] = scope.IssueRevision
-	}
-	if scope.IssueCreatorType == "member" && scope.IssueCreatorID != "" {
-		fields["issue_creator_id"] = scope.IssueCreatorID
-	}
-	if scope.IssueRequesterID != "" {
-		fields["issue_requester_id"] = scope.IssueRequesterID
-	}
-	if len(fields) == 0 {
+	if scope.IssueRevision <= 0 {
 		return nil
 	}
-	return fields
+	return map[string]any{"issue_revision": scope.IssueRevision}
 }
 
 // taskFailedFields adds the terminal failure context required by channel
@@ -8452,6 +8488,10 @@ type TaskScope struct {
 	// IssueRevision is the task's issue revision as read for the lookup, or 0
 	// when the workspace did not come from an issue.
 	IssueRevision int64
+	// IssueProjectKnown and IssueProjectID mirror the issue's project read
+	// during this lookup so private-project realtime filtering costs no extra query.
+	IssueProjectKnown bool
+	IssueProjectID    string
 	// IssueCreatorType, IssueCreatorID, and IssueRequesterID mirror the issue's
 	// ownership metadata when the workspace came from an issue, costing no
 	// extra query.
@@ -8491,11 +8531,13 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 		issue, err := s.Queries.GetIssue(ctx, task.IssueID)
 		if err == nil {
 			return TaskScope{
-				WorkspaceID:      util.UUIDToString(issue.WorkspaceID),
-				IssueRevision:    issue.Revision,
-				IssueCreatorType: issue.CreatorType,
-				IssueCreatorID:   util.UUIDToString(issue.CreatorID),
-				IssueRequesterID: util.UUIDToString(issue.RequesterUserID),
+				WorkspaceID:       util.UUIDToString(issue.WorkspaceID),
+				IssueRevision:     issue.Revision,
+				IssueProjectKnown: true,
+				IssueProjectID:    util.UUIDToString(issue.ProjectID),
+				IssueCreatorType:  issue.CreatorType,
+				IssueCreatorID:    util.UUIDToString(issue.CreatorID),
+				IssueRequesterID:  util.UUIDToString(issue.RequesterUserID),
 			}, nil
 		}
 		note(err)

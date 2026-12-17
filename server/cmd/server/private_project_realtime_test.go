@@ -487,3 +487,142 @@ func TestPrivateProjectRunIssueMoveOnAnotherReplicaNarrowsAtOnce(t *testing.T) {
 		t.Fatalf("3 messages read the issue %d times, want 3", q.issueCalls)
 	}
 }
+
+func TestRegisterListeners_TaskOwnerCompletedEnforcesPrivateProjectReadAccess(t *testing.T) {
+	t.Run("authorized private-project owner receives task:owner_completed while outsider gets only stripped task:completed", func(t *testing.T) {
+		bus := events.New()
+		fb := &fakeBroadcaster{}
+		registerListeners(bus, fb, newPrivateProjectAudience(fakeAudienceQuerier{}))
+
+		// Workspace-wide task:completed carries no user IDs.
+		bus.Publish(events.Event{
+			Type:        protocol.EventTaskCompleted,
+			WorkspaceID: ppWorkspace,
+			TaskID:      ppSecretTask,
+			Payload: map[string]any{
+				"task_id":        ppSecretTask,
+				"issue_id":       ppSecretIssue,
+				"agent_id":       "agent-1",
+				"status":         "completed",
+				"issue_revision": int64(2),
+			},
+		})
+		// Member-private owner attribution targets only the creator who is in ppPrivate.
+		bus.Publish(events.Event{
+			Type:                protocol.EventTaskOwnerCompleted,
+			WorkspaceID:         ppWorkspace,
+			TaskID:              ppSecretTask,
+			MemberPrivateUserID: ppMember,
+			IssueProjectKnown:   true,
+			IssueProjectID:      ppPrivate,
+			Payload: map[string]any{
+				"task_id":  ppSecretTask,
+				"issue_id": ppSecretIssue,
+				"agent_id": "agent-1",
+			},
+		})
+
+		if len(fb.workspaceCalls) != 1 {
+			t.Fatalf("workspaceCalls = %d, want 1 (only task:completed)", len(fb.workspaceCalls))
+		}
+		wsFrame := string(fb.workspaceCalls[0].msg)
+		if containsAny(wsFrame, ppMember, "issue_creator_id", "issue_requester_id") {
+			t.Fatalf("workspace task:completed leaked owner metadata: %s", wsFrame)
+		}
+		wantScopes := []string{realtime.WorkspaceMemberScopeID(ppWorkspace, ppMember)}
+		if got := privateAudienceScopes(fb); len(got) != 1 || got[0] != wantScopes[0] {
+			t.Fatalf("scoped recipients = %v, want %v (outsider %s must never receive task:owner_completed)", got, wantScopes, ppPlain)
+		}
+	})
+
+	t.Run("creator or requester outside the private project receives nothing", func(t *testing.T) {
+		for _, unauthorized := range []string{ppPlain, ppOther} {
+			bus := events.New()
+			fb := &fakeBroadcaster{}
+			registerListeners(bus, fb, newPrivateProjectAudience(fakeAudienceQuerier{}))
+
+			bus.Publish(events.Event{
+				Type:                protocol.EventTaskOwnerCompleted,
+				WorkspaceID:         ppWorkspace,
+				TaskID:              ppSecretTask,
+				MemberPrivateUserID: unauthorized,
+				IssueProjectKnown:   true,
+				IssueProjectID:      ppPrivate,
+				Payload: map[string]any{
+					"task_id":  ppSecretTask,
+					"issue_id": ppSecretIssue,
+					"agent_id": "agent-1",
+				},
+			})
+
+			if len(fb.workspaceCalls) != 0 || len(privateAudienceScopes(fb)) != 0 {
+				t.Fatalf("unauthorized user %s got workspace=%d scoped=%v, want 0", unauthorized, len(fb.workspaceCalls), privateAudienceScopes(fb))
+			}
+		}
+	})
+
+	t.Run("missing MemberPrivateUserID or audience lookup failure drops event fail-closed", func(t *testing.T) {
+		bus := events.New()
+		fb := &fakeBroadcaster{}
+		registerListeners(bus, fb, newPrivateProjectAudience(fakeAudienceQuerier{}))
+		bus.Publish(events.Event{
+			Type:              protocol.EventTaskOwnerCompleted,
+			WorkspaceID:       ppWorkspace,
+			TaskID:            ppSecretTask,
+			IssueProjectKnown: true,
+			IssueProjectID:    ppPrivate,
+			Payload:           map[string]any{"task_id": ppSecretTask, "issue_id": ppSecretIssue},
+		})
+		if len(fb.workspaceCalls) != 0 || len(privateAudienceScopes(fb)) != 0 {
+			t.Fatalf("missing recipient must drop, got workspace=%d scoped=%v", len(fb.workspaceCalls), privateAudienceScopes(fb))
+		}
+
+		busFail := events.New()
+		fbFail := &fakeBroadcaster{}
+		registerListeners(busFail, fbFail, newPrivateProjectAudience(fakeAudienceQuerier{fail: true}))
+		busFail.Publish(events.Event{
+			Type:                protocol.EventTaskOwnerCompleted,
+			WorkspaceID:         ppWorkspace,
+			TaskID:              ppSecretTask,
+			MemberPrivateUserID: ppMember,
+			IssueProjectKnown:   true,
+			IssueProjectID:      ppPrivate,
+			Payload:             map[string]any{"task_id": ppSecretTask, "issue_id": ppSecretIssue},
+		})
+		if len(fbFail.workspaceCalls) != 0 || len(privateAudienceScopes(fbFail)) != 0 {
+			t.Fatalf("audience error must fail closed, got workspace=%d scoped=%v", len(fbFail.workspaceCalls), privateAudienceScopes(fbFail))
+		}
+	})
+
+	t.Run("public issue delivers task:owner_completed only to the owner's member scope", func(t *testing.T) {
+		bus := events.New()
+		fb := &fakeBroadcaster{}
+		registerListeners(bus, fb, newPrivateProjectAudience(fakeAudienceQuerier{}))
+		bus.Publish(events.Event{
+			Type:                protocol.EventTaskOwnerCompleted,
+			WorkspaceID:         ppWorkspace,
+			TaskID:              ppSecretTask,
+			MemberPrivateUserID: ppPlain,
+			IssueProjectKnown:   true,
+			IssueProjectID:      ppPublic,
+			Payload:             map[string]any{"task_id": ppSecretTask, "issue_id": ppPublicIssue, "agent_id": "agent-1"},
+		})
+		wantScopes := []string{realtime.WorkspaceMemberScopeID(ppWorkspace, ppPlain)}
+		if len(fb.workspaceCalls) != 0 || len(privateAudienceScopes(fb)) != 1 || privateAudienceScopes(fb)[0] != wantScopes[0] {
+			t.Fatalf("public issue owner event got workspace=%d scoped=%v, want workspace=0 scoped=%v", len(fb.workspaceCalls), privateAudienceScopes(fb), wantScopes)
+		}
+	})
+}
+
+func containsAny(s string, needles ...string) bool {
+	for _, n := range needles {
+		if n != "" && len(s) >= len(n) {
+			for i := 0; i <= len(s)-len(n); i++ {
+				if s[i:i+len(n)] == n {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

@@ -194,34 +194,42 @@ describe("useRealtimeSync — star prompt ownership scoping", () => {
     });
   });
 
-  it("counts background issue task:completed via server ownership fields without any issue cache, while excluding bystanders", () => {
+  it("counts background issue completions via member-private task:owner_completed without any issue cache, while stripped task:completed leaves bystanders at 0", () => {
     const { ws, emit } = createRecordingWs();
     qc.setQueryData(workspaceKeys.agents("ws-1"), [{ id: "shared-agent", owner_id: "user-b" }]);
     renderHook(() => useRealtimeSync(ws, stores), { wrapper });
 
     act(() => {
-      // Teammate's issue on user-b's shared agent: never counts for user-b.
+      // Teammate's private or public issue on user-b's shared agent: user-b only
+      // sees the stripped workspace-wide task:completed (never task:owner_completed).
       emit("task:completed", {
         task_id: "t-bg-other",
         agent_id: "shared-agent",
         issue_id: "issue-bg-other",
-        issue_creator_id: "user-a",
         status: "completed",
       });
-      // User-b's own issues completing in the background (not open in detail or list).
-      emit("task:completed", {
+      // User-b's own issues completing in the background (not open in detail or list)
+      // arrive via member-private task:owner_completed.
+      emit("task:owner_completed", {
         task_id: "t-bg-1",
         agent_id: "shared-agent",
         issue_id: "issue-bg-1",
-        issue_creator_id: "user-b",
-        status: "completed",
       });
-      // Agent-created sub-issue requested by user-b.
+      emit("task:owner_completed", {
+        task_id: "t-bg-2",
+        agent_id: "shared-agent",
+        issue_id: "issue-bg-2",
+      });
+      // Duplicate delivery alongside a cached task:completed must still count once.
+      qc.setQueryData(issueKeys.detail("ws-1", "issue-bg-2"), {
+        id: "issue-bg-2",
+        creator_type: "member",
+        creator_id: "user-b",
+      } as Partial<Issue>);
       emit("task:completed", {
         task_id: "t-bg-2",
         agent_id: "shared-agent",
         issue_id: "issue-bg-2",
-        issue_requester_id: "user-b",
         status: "completed",
       });
     });

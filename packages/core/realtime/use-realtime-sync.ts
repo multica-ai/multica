@@ -1331,6 +1331,10 @@ export function useRealtimeSync(
       // state, so it refreshes neither run history nor any aggregate. No web
       // or desktop surface subscribes to it.
       "task:progress",
+      // task:owner_completed is a member-private attribution signal handled
+      // explicitly via ws.on("task:owner_completed"); task:completed already
+      // owns the task-prefix cache invalidation.
+      "task:owner_completed",
       // task:completed / task:failed deliberately NOT here. They reach both
       // onAny (task-prefix invalidation and bounded activity refresh) and the
       // chat-specific ws.on() handlers below through independent subscriptions.
@@ -1347,8 +1351,6 @@ export function useRealtimeSync(
           doc_id?: unknown;
           chat_session_id?: unknown;
           issue_revision?: unknown;
-          issue_creator_id?: unknown;
-          issue_requester_id?: unknown;
         };
         const taskId = typeof payload?.task_id === "string" && payload.task_id ? payload.task_id : null;
         const agentId = typeof payload?.agent_id === "string" && payload.agent_id ? payload.agent_id : null;
@@ -1389,30 +1391,16 @@ export function useRealtimeSync(
             if (msg.type === "task:completed" && wsId && taskId) {
               const myUserId = authStore.getState().user?.id;
               if (myUserId) {
-                const payloadCreatorId =
-                  typeof payload?.issue_creator_id === "string" && payload.issue_creator_id
-                    ? payload.issue_creator_id
-                    : null;
-                const payloadRequesterId =
-                  typeof payload?.issue_requester_id === "string" && payload.issue_requester_id
-                    ? payload.issue_requester_id
-                    : null;
-                // Prefer authoritative ownership fields from the server event so
-                // background/list completions count without opening issue detail,
-                // while falling back to all loaded issue caches for older servers.
-                let ownsIssue = false;
-                if (payloadCreatorId !== null || payloadRequesterId !== null) {
-                  ownsIssue =
-                    payloadCreatorId === myUserId || payloadRequesterId === myUserId;
-                } else {
-                  const cachedIssue = findCachedIssue(qc, wsId, issueId);
-                  ownsIssue = Boolean(
-                    cachedIssue &&
-                      ((cachedIssue.creator_type !== "agent" &&
-                        cachedIssue.creator_id === myUserId) ||
-                        cachedIssue.requester_id === myUserId),
-                  );
-                }
+                // Fallback for older servers that do not emit member-private
+                // `task:owner_completed` events: inspect only issues the user
+                // already loaded from authorized caches.
+                const cachedIssue = findCachedIssue(qc, wsId, issueId);
+                const ownsIssue = Boolean(
+                  cachedIssue &&
+                    ((cachedIssue.creator_type !== "agent" &&
+                      cachedIssue.creator_id === myUserId) ||
+                      cachedIssue.requester_id === myUserId),
+                );
                 if (ownsIssue) {
                   useStarPromptStore.getState().reportTaskCompleted({
                     wsId,
@@ -2417,6 +2405,21 @@ export function useRealtimeSync(
       invalidateSessionLists();
     });
 
+    const unsubTaskOwnerCompleted = ws.on("task:owner_completed", (p) => {
+      const payload = p as { task_id?: unknown; agent_id?: unknown; issue_id?: unknown };
+      const wsId = getCurrentWsId();
+      const taskId = typeof payload?.task_id === "string" && payload.task_id ? payload.task_id : null;
+      const issueId = typeof payload?.issue_id === "string" && payload.issue_id ? payload.issue_id : null;
+      const agentId = typeof payload?.agent_id === "string" && payload.agent_id ? payload.agent_id : null;
+      if (!wsId || !taskId || !issueId) return;
+      useStarPromptStore.getState().reportTaskCompleted({
+        wsId,
+        taskId,
+        agentId: agentId ?? undefined,
+        issueId,
+      });
+    });
+
     const unsubTaskCompleted = ws.on("task:completed", (p) => {
       const payload = p as TaskCompletedPayload;
       if (!payload.chat_session_id) return; // issue tasks handled elsewhere
@@ -2571,6 +2574,7 @@ export function useRealtimeSync(
       unsubTaskRunning();
       unsubTaskWaitingLocalDir();
       unsubTaskCancelled();
+      unsubTaskOwnerCompleted();
       unsubTaskCompleted();
       unsubTaskFailed();
       unsubChatSessionRead();
