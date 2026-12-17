@@ -195,3 +195,15 @@ func TestSquadLeaderCompletedDeliverySurvivesRestart(t *testing.T) {
 		t.Fatalf("restart must only retry completion: complete=%v failure=%v comments=%v evaluations=%v", h.complete, h.failure, h.comments, h.evaluations)
 	}
 }
+
+func TestBlankLeaderOutcomePreservesDelegation(t *testing.T) {
+	for _, output := range []string{
+		"OUTCOME:\nAction required: [@Bob](mention://agent/bob) check the logs.",
+		"**OUTCOME:** \t\r\nFailed build: [@Bob](mention://agent/bob) investigate.",
+	} {
+		outcome, reason, comment := parseLeaderOutput(output)
+		if outcome != "action" || reason != "" || comment != output {
+			t.Errorf("parseLeaderOutput(%q) = (%q, %q, %q), want action with the entire comment", output, outcome, reason, comment)
+		}
+	}
+}

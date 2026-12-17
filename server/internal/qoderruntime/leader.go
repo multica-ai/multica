@@ -39,7 +39,7 @@ REASON: <one short line>
 <the comment body to post on the issue, using the exact mention markdown from the Squad Roster; leave it empty for no_action>
 `
 
-var leaderOutcomeLine = regexp.MustCompile(`(?im)^\s*\**OUTCOME\**\s*:\s*\**\s*(action|no_action|failed)\b.*$`)
+var leaderOutcomeLine = regexp.MustCompile(`(?im)^[ \t]*\**OUTCOME\**[ \t]*:[ \t]*\**[ \t]*(action|no_action|failed)\b.*$`)
 var leaderReasonLine = regexp.MustCompile(`(?im)^\s*\**REASON\**\s*:\s*\**\s*(.*)$`)
 
 // parseLeaderOutput reads the contract in leaderBridgeNote. Output without an
