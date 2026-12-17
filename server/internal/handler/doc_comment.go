@@ -100,21 +100,23 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The body is read and checked before the transaction opens, but a
+	// rejected body is reported only after the access check below, so a
+	// caller who cannot see the doc gets 404 before any 400 or 403.
 	var req CreateDocCommentRequest
+	var reqStatus int
+	var reqError string
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
+		reqStatus, reqError = http.StatusBadRequest, "invalid request body"
 	}
 	content := strings.TrimSpace(strings.ReplaceAll(req.Content, "\x00", ""))
-	if content == "" || utf8.RuneCountInString(content) > docCommentMaxContent {
-		writeError(w, http.StatusBadRequest, "content must be 1 to 20000 characters")
-		return
+	if reqError == "" && (content == "" || utf8.RuneCountInString(content) > docCommentMaxContent) {
+		reqStatus, reqError = http.StatusBadRequest, "content must be 1 to 20000 characters"
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	if actorType != "member" && req.ParentID == nil {
-		writeError(w, http.StatusForbidden, "agents can only reply in an existing discussion")
-		return
+	if reqError == "" && actorType != "member" && req.ParentID == nil {
+		reqStatus, reqError = http.StatusForbidden, "agents can only reply in an existing discussion"
 	}
 	// Everything read through the pool (the viewer, the run's task) is read
 	// before the transaction opens, so the request never holds the doc row
@@ -134,6 +136,10 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 	qtx := h.Queries.WithTx(tx)
 	doc, ok := h.lockDocForWrite(w, r, qtx, wsUUID, viewer, "failed to create comment")
 	if !ok {
+		return
+	}
+	if reqError != "" {
+		writeError(w, reqStatus, reqError)
 		return
 	}
 	params := db.CreateDocCommentParams{
