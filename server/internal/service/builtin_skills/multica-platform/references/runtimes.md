@@ -64,10 +64,15 @@ trigger path refuses it with `agent_runtime_required`.
 
 Only a human workspace owner or admin can retire an instance of an existing
 custom runtime profile. It must be offline with no active agents or unfinished
-runs. Omit `--cascade`. For a legacy profile with no machine selected, choose a
-machine before retiring the profile creator's instance. The profile and its
-other instances stay, and unfinished Agent Builder conversations on it are kept
-for their creators to move to another runtime.
+runs. Omit `--cascade`. Retiring that single instance keeps the profile and its
+other instances, and keeps unfinished Agent Builder conversations on it for
+their creators to move to another runtime.
+
+For a legacy profile with no machine selected, the profile creator's instance
+cannot be retired this way. Edit the profile to choose the machine that should
+keep it: saving removes copies on other machines and deletes their unfinished
+Agent Builder conversations, so creators should move those conversations to
+another runtime first.
 
 `repo checkout` creates a dedicated branch in the task working directory. Most
 runtimes use a linked worktree; Linux and Windows Codex use task-local Git

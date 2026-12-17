@@ -760,11 +760,15 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// MUL-11392: custom runtime profile instances never cascade,
 				// require a human owner/admin, and keep a legacy unbound
 				// profile's creator instance until a machine is selected.
+				// Saving that machine binding removes other machines' copies
+				// without KeepBuilderConversations, unlike single-instance
+				// retirement.
 				"When the runtime does not belong to an existing custom runtime profile",
 				"Only a human workspace owner or admin can retire an instance of an existing custom runtime profile.",
 				"It must be offline with no active agents or unfinished runs. Omit `--cascade`.",
-				"For a legacy profile with no machine selected, choose a machine before retiring the profile creator's instance.",
-				"The profile and its other instances stay, and unfinished Agent Builder conversations on it are kept for their creators to move to another runtime.",
+				"Retiring that single instance keeps the profile and its other instances, and keeps unfinished Agent Builder conversations on it for their creators to move to another runtime.",
+				"For a legacy profile with no machine selected, the profile creator's instance cannot be retired this way.",
+				"Edit the profile to choose the machine that should keep it: saving removes copies on other machines and deletes their unfinished Agent Builder conversations, so creators should move those conversations to another runtime first.",
 			},
 		},
 		{
