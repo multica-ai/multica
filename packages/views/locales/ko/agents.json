@@ -403,6 +403,8 @@
       "agent_disabled_badge": "에이전트에서 꺼짐",
       "runtime_disabled_badge": "런타임에서 꺼짐",
       "runtime_overridden_badge": "Multica에서 재정의",
+      "runtime_conflict_badge": "이름 충돌",
+      "runtime_always_loaded_hint": "Antigravity는 실행할 때마다 이 서버들을 불러오며, 여기서 끌 수 없습니다. Multica에 같은 이름의 서버가 있으면 실행이 실패합니다.",
       "workspace_title": "워크스페이스 라이브러리에서",
       "workspace_action_failed": "이 에이전트의 MCP 서버를 업데이트하지 못했습니다",
       "workspace_removed_toast": "이 에이전트에서 MCP 서버를 제거했습니다",
