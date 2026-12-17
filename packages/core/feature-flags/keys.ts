@@ -37,3 +37,8 @@ export function isProjectWorkbenchEnabled(
   const flags = workspace?.feature_flags;
   return flags?.[NEW_PROJECT_FLAG] === true || flags?.[MULTICA_V1_FLAG] === true;
 }
+
+// Intents and the war table: an outcome every issue can hang under, and one
+// live screen of where each stands. Off by default; servers that predate it
+// never publish the key, which reads as off.
+export const INTENTS_V1_FLAG = "intents_v1";

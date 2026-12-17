@@ -1,0 +1,130 @@
+{
+  "page": {
+    "title": "Table de pilotage",
+    "create": "Nouvelle intention",
+    "error": "Impossible de charger la table de pilotage.",
+    "retry": "Réessayer",
+    "empty_title": "Aucune intention pour l’instant",
+    "empty_body": "Une intention est le résultat que sert un ensemble de travail. Créez-en une, associez-la à des tickets, et cette page montre où en est chacune.",
+    "updated": "Mis à jour {{time}}",
+    "unavailable": "Les intentions ne sont pas activées dans cet espace de travail."
+  },
+  "summary": {
+    "label": "En un coup d’œil",
+    "waiting_on_you": "Vous attendent",
+    "stuck": "Intentions bloquées",
+    "live_runs": "Exécutions en cours"
+  },
+  "status": {
+    "on_track": "Sur la bonne voie",
+    "at_risk": "À risque",
+    "stuck": "Bloquée",
+    "met": "Atteinte",
+    "paused": "En pause",
+    "unknown": "Inconnu",
+    "for": "depuis {{duration}}",
+    "change": "Changer le statut",
+    "error": "Impossible de changer le statut."
+  },
+  "duration": {
+    "minutes": "{{n}} min",
+    "hours": "{{n}} h",
+    "days": "{{n}} j"
+  },
+  "bar": {
+    "label": "Tickets par état",
+    "aria": "{{label}} : {{n}}",
+    "segments": {
+      "done_7d": "Terminés, 7 derniers jours",
+      "in_review": "En revue",
+      "in_progress": "En cours",
+      "todo": "À faire",
+      "blocked": "Bloqués"
+    }
+  },
+  "card": {
+    "open_detail": "Ouvrir {{title}}",
+    "working_now": "En cours de travail",
+    "stalled": "à l’arrêt",
+    "last_movement": "Dernier mouvement",
+    "waiting": "En attente d’une personne",
+    "you": "Vous",
+    "stuck": "Signaux de blocage",
+    "blocked": "Bloqués : {{n}}",
+    "stalled_runs": "Exécutions à l’arrêt : {{n}}",
+    "stale_reviews": "Revues de plus de 3 jours : {{n}}",
+    "tokens_7d": "Tokens, 7 derniers jours : {{n}}",
+    "open_issues": "Tickets ouverts : {{n}}",
+    "more": "+{{n}} de plus",
+    "sub_intents": "Sous-intentions de {{title}}"
+  },
+  "movement": {
+    "handback": "Rendu",
+    "landed": "Livré",
+    "pr_opened": "PR ouverte",
+    "pr_merged": "PR fusionnée",
+    "done": "Terminé",
+    "in_review": "Envoyé en revue",
+    "intent_created": "Intention créée",
+    "intent_status": "Statut modifié",
+    "intent_updated": "Intention modifiée",
+    "other": "Mise à jour"
+  },
+  "waiting_kind": {
+    "review": "Revue requise",
+    "decision": "Décision requise",
+    "action": "Action requise",
+    "blocked": "Bloqué"
+  },
+  "unassigned": {
+    "title": "Sans intention",
+    "measure": "Tickets ouverts qui ne relèvent encore d’aucune intention."
+  },
+  "detail": {
+    "issues": "Tickets",
+    "timeline": "Chronologie",
+    "decisions": "Décisions",
+    "decision_open": "Ouverte",
+    "decision_resolved": "Résolue",
+    "owner": "Responsable",
+    "target_date": "Date cible",
+    "parent": "Intention parente",
+    "measure": "Mesure",
+    "inherited": "Héritée",
+    "edit": "Modifier",
+    "delete": "Supprimer",
+    "more": "Plus d’actions",
+    "delete_title": "Supprimer cette intention ?",
+    "delete_body": "Ses tickets reprennent l’intention de leur ticket parent, ou aucune. Les sous-intentions perdent leur parente.",
+    "delete_confirm": "Supprimer",
+    "delete_error": "Impossible de supprimer l’intention.",
+    "cancel": "Annuler",
+    "not_found": "Cette intention n’existe pas ou a été supprimée.",
+    "status_change": "{{from}} vers {{to}}",
+    "buckets": {
+      "todo": "À faire",
+      "in_progress": "En cours",
+      "in_review": "En revue",
+      "blocked": "Bloqués",
+      "done": "Terminés, 7 derniers jours"
+    }
+  },
+  "form": {
+    "create_title": "Nouvelle intention",
+    "edit_title": "Modifier l’intention",
+    "title": "Résultat",
+    "title_placeholder": "Ce qui est vrai quand elle est atteinte",
+    "measure": "Mesure",
+    "measure_placeholder": "Comment vous saurez qu’elle est atteinte",
+    "status": "Statut",
+    "owner": "Responsable",
+    "target_date": "Date cible",
+    "parent": "Intention parente",
+    "none": "Aucune",
+    "save": "Enregistrer",
+    "create": "Créer",
+    "cancel": "Annuler",
+    "title_required": "Décrivez le résultat.",
+    "save_error": "Impossible d’enregistrer l’intention."
+  }
+}

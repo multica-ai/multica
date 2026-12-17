@@ -32,6 +32,8 @@ import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
+import { configStore } from "@multica/core/config";
+import { INTENTS_V1_FLAG } from "@multica/core/feature-flags";
 import type { Issue } from "@multica/core/types";
 import { DEFAULT_VOICE_SETTINGS, useVoiceSettingsStore } from "@multica/core/voice";
 import {
@@ -400,6 +402,7 @@ const rowText = (text: string) =>
 describe("SearchCommand", () => {
   beforeEach(() => {
     composio.available = true;
+    configStore.getState().setFeatureFlags({});
     queryData.clear();
     requestedKeys.clear();
     apiFns.clear();
@@ -586,6 +589,8 @@ describe("SearchCommand", () => {
     });
 
     it("offers every workspace nav page, not a hand-maintained subset", async () => {
+      // Flag-gated pages (intents) are on here so the full registry is checked.
+      configStore.getState().setFeatureFlags({ [INTENTS_V1_FLAG]: true });
       const user = userEvent.setup();
       renderSearch();
       // The Pages group is generated from WORKSPACE_PAGES — the registry the
@@ -595,6 +600,13 @@ describe("SearchCommand", () => {
         await user.type(input(), enLayout.nav[page.navKey]);
         await waitFor(() => expect(renderedValues()).toContain(`page:${key}`));
       }
+    });
+
+    it("leaves Intents out while its feature flag is off", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), enLayout.nav.intents);
+      await waitFor(() => expect(renderedValues()).not.toContain("page:intents"));
     });
 
     it("leaves Apps out when the server has no connected apps", async () => {
