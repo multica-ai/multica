@@ -2,9 +2,12 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -271,4 +274,68 @@ func TestProbeTimeoutReapsProcessTreePromptly(t *testing.T) {
 			t.Fatalf("probeCodexRateLimits took %v on 100ms timeout (grandchild held stdout open)", elapsed)
 		}
 	})
+}
+
+func TestReadClaudeOAuthToken_CustomConfigDirDoesNotFallbackToKeychain(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Keychain fallback test")
+	}
+	// Put a mock `security` binary ahead of PATH that returns a personal OAuth credential.
+	binDir := t.TempDir()
+	mockSec := filepath.Join(binDir, "security")
+	script := "#!/bin/sh\nprintf '%s' '{\"claudeAiOauth\":{\"accessToken\":\"tok-keychain\",\"subscriptionType\":\"max\"}}'\n"
+	if err := os.WriteFile(mockSec, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ANTHROPIC_API_KEY", "")
+
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	customDir := t.TempDir()
+
+	// 1. Isolated CLAUDE_CONFIG_DIR with no credentials file must NOT fall back to default Keychain.
+	t.Setenv("CLAUDE_CONFIG_DIR", customDir)
+	if tok, plan := readClaudeOAuthToken(context.Background()); tok != "" || plan != "" {
+		t.Fatalf("isolated CLAUDE_CONFIG_DIR leaked keychain token: (%q, %q)", tok, plan)
+	}
+
+	// 2. Isolated CLAUDE_CONFIG_DIR with its own .credentials.json reads that file.
+	if err := os.WriteFile(filepath.Join(customDir, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"tok-custom","subscriptionType":"pro"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if tok, plan := readClaudeOAuthToken(context.Background()); tok != "tok-custom" || plan != "pro" {
+		t.Fatalf("isolated CLAUDE_CONFIG_DIR with file = (%q, %q), want (tok-custom, pro)", tok, plan)
+	}
+
+	// 3. Default config dir (CLAUDE_CONFIG_DIR unset) still reads the macOS Keychain fallback.
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if tok, plan := readClaudeOAuthToken(context.Background()); tok != "tok-keychain" || plan != "max" {
+		t.Fatalf("default config dir keychain fallback = (%q, %q), want (tok-keychain, max)", tok, plan)
+	}
+}
+
+func TestProbeAntigravityRateLimits_OverflowTriggersPermanentSkip(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script test")
+	}
+	usageLine := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":0.8}]}]}}}`
+	padding513K := strings.Repeat("x", 513*1024)
+	script := filepath.Join(t.TempDir(), "fake-agy")
+	body := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "agy 1.5.22"
+  exit 0
+fi
+printf '%%s\n' '%s'
+printf '%%s\n' '%s'
+printf '%%s\n' '{"status":"SUCCESS","num_turns":1}'
+`, usageLine, padding513K)
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := probeAntigravityRateLimits(context.Background(), Command{Path: script})
+	if !errors.Is(err, ErrRateLimitProbePermanentSkip) || snap != nil {
+		t.Fatalf("overflowed antigravity stdout = (%+v, %v), want (nil, ErrRateLimitProbePermanentSkip)", snap, err)
+	}
 }

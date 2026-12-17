@@ -100,11 +100,17 @@ func (d *Daemon) recordPostedRateLimits(runtimeID string, snap agent.RateLimitSn
 		return
 	}
 	d.rateLimitMu.Lock()
+	defer d.rateLimitMu.Unlock()
 	if d.rateLimitLastPosted == nil {
 		d.rateLimitLastPosted = make(map[string]agent.RateLimitSnapshot)
 	}
+	if prev, ok := d.rateLimitLastPosted[runtimeID]; ok && !prev.ObservedAt.IsZero() && !snap.ObservedAt.IsZero() && snap.ObservedAt.Before(prev.ObservedAt) {
+		// Match server UpsertRuntimeRateLimit (WHERE observed_at <= EXCLUDED.observed_at):
+		// a delayed response for an older observation cannot overwrite a newer
+		// snapshot already stored on the server.
+		return
+	}
 	d.rateLimitLastPosted[runtimeID] = snap
-	d.rateLimitMu.Unlock()
 }
 
 func (d *Daemon) hasPostedRateLimits(runtimeID string, snap agent.RateLimitSnapshot) bool {

@@ -347,3 +347,123 @@ func TestProbeRateLimitsRestoresWeeklyAfterPartialTaskReport(t *testing.T) {
 		t.Fatalf("server window counts across [probe, task, probe] = %v, want [2 1 2]", got)
 	}
 }
+
+func TestProbeRateLimitsRestoresWeeklyAfterOutOfOrderTaskReport(t *testing.T) {
+	probe1Stored := make(chan struct{})
+	probe1Release := make(chan struct{})
+
+	var (
+		mu             sync.Mutex
+		serverWindows  []int
+		storedSnapshot agent.RateLimitSnapshot
+		probePosts     int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			RateLimits agent.RateLimitSnapshot `json:"rate_limits"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		isFirstProbe := strings.Contains(r.URL.Path, "/runtimes/") && probePosts == 0
+		if strings.Contains(r.URL.Path, "/runtimes/") {
+			probePosts++
+		}
+		// Simulate server UpsertRuntimeRateLimit: newest ObservedAt wins.
+		if storedSnapshot.ObservedAt.IsZero() || !body.RateLimits.ObservedAt.Before(storedSnapshot.ObservedAt) {
+			storedSnapshot = body.RateLimits
+		}
+		serverWindows = append(serverWindows, len(body.RateLimits.Windows))
+		mu.Unlock()
+
+		if isFirstProbe {
+			close(probe1Stored)
+			<-probe1Release
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	d := &Daemon{
+		cfg: Config{
+			Agents: map[string]AgentEntry{
+				"claude": {Path: "/usr/local/bin/claude"},
+			},
+		},
+		client: NewClient(srv.URL),
+		logger: slog.Default(),
+		workspaces: map[string]*workspaceState{
+			"ws-1": {runtimeIDs: []string{"rt-1"}},
+		},
+		runtimeIndex: map[string]Runtime{
+			"rt-1": {ID: "rt-1", Provider: "claude"},
+		},
+	}
+
+	t1 := time.Date(2026, 12, 18, 4, 0, 0, 0, time.UTC)
+	t2 := t1.Add(5 * time.Second)
+	t3 := t1.Add(10 * time.Second)
+
+	sessionPct := 40.0
+	weeklyPct := 97.0
+	makeTwoWindow := func(at time.Time) agent.RateLimitSnapshot {
+		return agent.RateLimitSnapshot{
+			Status: agent.RateLimitStatusWarning,
+			Windows: []agent.RateLimitWindow{
+				{Kind: agent.RateLimitWindowSession, UsedPercent: &sessionPct, WindowMinutes: 300},
+				{Kind: agent.RateLimitWindowWeekly, UsedPercent: &weeklyPct, WindowMinutes: 10080, Status: agent.RateLimitStatusWarning},
+			},
+			ObservedAt: at,
+		}
+	}
+
+	origProbe := probeRateLimits
+	t.Cleanup(func() { probeRateLimits = origProbe })
+	probeCall := 0
+	probeRateLimits = func(_ context.Context, _ string, _ agent.Command) (*agent.RateLimitSnapshot, error) {
+		probeCall++
+		at := t1
+		if probeCall >= 2 {
+			at = t3
+		}
+		s := makeTwoWindow(at)
+		return &s, nil
+	}
+
+	state := newRateLimitProbeState()
+
+	// 1. Start probe 1 (t1, 2 windows); server stores it and delays the response.
+	probe1Done := make(chan struct{})
+	go func() {
+		defer close(probe1Done)
+		d.probeRateLimitsRound(context.Background(), state)
+	}()
+	<-probe1Stored
+
+	// 2. Newer task report (t2 > t1, session-only 1 window) completes FIRST.
+	observe, stop := d.startRateLimitFlush(context.Background(), "task-1", "rt-1", slog.Default())
+	observe(rateLimitSnap(sessionPct, t2))
+	stop()
+
+	// 3. Delayed probe 1 response (t1 < t2) now arrives; daemon must NOT roll
+	// back lastPosted from t2 (1 window) to t1 (2 windows).
+	close(probe1Release)
+	<-probe1Done
+
+	// 4. Next probe (t3 > t2, same 2 windows) must NOT be deduped and must
+	// re-upload both windows so the 3%-remaining weekly alert is restored.
+	d.probeRateLimitsRound(context.Background(), state)
+
+	mu.Lock()
+	got := append([]int(nil), serverWindows...)
+	finalWins := len(storedSnapshot.Windows)
+	mu.Unlock()
+	if len(got) != 3 || got[0] != 2 || got[1] != 1 || got[2] != 2 {
+		t.Fatalf("server window counts after out-of-order response = %v, want [2 1 2]", got)
+	}
+	if finalWins != 2 {
+		t.Fatalf("final stored window count = %d, want 2 (weekly alert restored)", finalWins)
+	}
+}

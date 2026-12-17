@@ -44,6 +44,11 @@ import (
 // non-interactive usage subcommand).
 var ErrRateLimitProbePermanentSkip = errors.New("rate limit probe unsupported for this runtime")
 
+// errProbeOutputOverflow is returned when a probe subprocess writes more bytes
+// to stdout than rateLimitProbeMaxBodyBytes, making it impossible to confirm
+// that trailing safety markers were not truncated.
+var errProbeOutputOverflow = errors.New("rate limit probe stdout exceeded limit")
+
 const (
 	claudeOAuthUsageURL        = "https://api.anthropic.com/api/oauth/usage"
 	claudeKeychainServiceName  = "Claude Code-credentials"
@@ -260,14 +265,30 @@ func runProbeCommand(ctx context.Context, timeout time.Duration, extraEnv []stri
 	col.stdout.max = rateLimitProbeMaxBodyBytes
 	col.stdout.mu.Unlock()
 
+	finalize := func(runErr error) ([]byte, []byte, error) {
+		out := col.stdout.snapshot()
+		errOut := col.stderr.snapshot()
+		overflowed := col.stdout.overflowed() || len(out) > rateLimitProbeMaxBodyBytes
+		if len(out) > rateLimitProbeMaxBodyBytes {
+			out = out[:rateLimitProbeMaxBodyBytes]
+		}
+		if overflowed {
+			if runErr != nil {
+				return out, errOut, fmt.Errorf("%w: %w", runErr, errProbeOutputOverflow)
+			}
+			return out, errOut, errProbeOutputOverflow
+		}
+		return out, errOut, runErr
+	}
+
 	select {
 	case <-col.waitDone:
 		col.awaitOutputAfterExit(cmdCtx, nil)
 		col.finish()
-		return col.stdout.snapshot(), col.stderr.snapshot(), col.waitErr
+		return finalize(col.waitErr)
 	case <-cmdCtx.Done():
 		col.finish()
-		return col.stdout.snapshot(), col.stderr.snapshot(), cmdCtx.Err()
+		return finalize(cmdCtx.Err())
 	}
 }
 
@@ -310,11 +331,15 @@ func readClaudeOAuthToken(ctx context.Context) (token, planType string) {
 	if strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
 		return "", ""
 	}
-	configDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	var defaultDir string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		defaultDir = filepath.Join(home, ".claude")
+	}
+	envDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	isCustomConfigDir := envDir != "" && (defaultDir == "" || !sameExecutablePath(envDir, defaultDir))
+	configDir := envDir
 	if configDir == "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			configDir = filepath.Join(home, ".claude")
-		}
+		configDir = defaultDir
 	}
 	if configDir != "" {
 		if data, err := os.ReadFile(filepath.Join(configDir, ".credentials.json")); err == nil {
@@ -323,7 +348,11 @@ func readClaudeOAuthToken(ctx context.Context) (token, planType string) {
 			}
 		}
 	}
-	if runtime.GOOS == "darwin" {
+	// Only fall back to macOS's default personal Keychain item when using the
+	// default ~/.claude config directory. When an isolated CLAUDE_CONFIG_DIR is
+	// explicitly set and has no credentials file, skip probing rather than
+	// attributing the default personal subscription to a separate account.
+	if runtime.GOOS == "darwin" && !isCustomConfigDir {
 		stdout, _, err := runProbeCommand(ctx, 5*time.Second, nil, "security", "find-generic-password", "-s", claudeKeychainServiceName, "-w")
 		if err == nil && len(bytes.TrimSpace(stdout)) > 0 {
 			if tok, plan := parseClaudeCredentialsJSON(bytes.TrimSpace(stdout)); tok != "" {
@@ -461,7 +490,10 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 	}
 	proc.Stdin = stdinR
 	proc.Stdout = stdoutW
-	proc.Stderr = io.Discard
+	// Leave Stderr nil so os/exec wires fd 2 directly to os.DevNull with no
+	// extra pipe or io.Copy goroutine (io.Discard creates a pipe that blocks
+	// proc.Wait() if a detached grandchild inherits stderr).
+	proc.Stderr = nil
 
 	if err := startOwnedProcessTree(proc, slog.Default()); err != nil {
 		releaseProcessGroup(proc)
@@ -774,6 +806,12 @@ func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSna
 		usageArgs = append(append([]string{}, cmd.Prefix...), "-p", "/usage", "--output-format", "json", "--print-timeout", "20s")
 	}
 	stdout, _, err := runProbeCommand(ctx, antigravityUsageTimeout, env, bin, usageArgs...)
+	if errors.Is(err, errProbeOutputOverflow) {
+		// Stdout was truncated, so trailing billed-turn evidence may have been
+		// dropped. Fail closed: discard any partial snapshot and permanently
+		// skip further automatic retries.
+		return nil, ErrRateLimitProbePermanentSkip
+	}
 	snap, ranTurn, parseErr := parseAntigravityUsageStdout(stdout, time.Now())
 	if ranTurn {
 		return nil, ErrRateLimitProbePermanentSkip
@@ -876,6 +914,9 @@ func parseCopilotUserResponse(raw []byte, now time.Time) (*RateLimitSnapshot, er
 }
 
 func probeCopilotRateLimits(ctx context.Context) (*RateLimitSnapshot, error) {
+	if host := strings.TrimSpace(os.Getenv("GH_HOST")); host != "" && !strings.EqualFold(host, "github.com") {
+		return nil, nil
+	}
 	ghPath, err := exec.LookPath("gh")
 	if err != nil {
 		return nil, nil
