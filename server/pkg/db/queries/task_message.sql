@@ -234,7 +234,7 @@ SET transcript_purged_at = COALESCE(q.transcript_purged_at, now()),
     result = (
         SELECT jsonb_object_agg(e.key, e.value)
         FROM jsonb_each(CASE WHEN jsonb_typeof(q.result) = 'object' THEN q.result ELSE '{}'::jsonb END) AS e
-        WHERE e.key IN ('process_cleanup_pending', 'process_cleanup_capability')
+        WHERE e.key IN ('process_cleanup_pending', 'process_cleanup_capability', 'process_cleanup_confirmed', 'process_cleanup_check_until')
     ),
     error = NULL,
     work_dir = NULL,

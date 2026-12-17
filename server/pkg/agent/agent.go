@@ -342,6 +342,10 @@ type Result struct {
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool
+	// ResidualProcesses accompanies Status "cleanup_unconfirmed" only when
+	// discovery was complete and the listed processes outlived forced cleanup.
+	// Their verified exit later proves the run left no process behind.
+	ResidualProcesses []ProcessIdentity
 
 	// QuotaRefusedModel identifies the model when the provider refused the
 	// first request before any model work. Empty leaves usage undetermined.
