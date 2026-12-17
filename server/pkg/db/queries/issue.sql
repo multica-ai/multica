@@ -780,3 +780,18 @@ SET assignee_type = 'agent',
 WHERE id = @id::uuid
   AND workspace_id = @workspace_id::uuid
 RETURNING *;
+
+-- name: GetBatchIssueParent :one
+-- A batch has one proposed parent. Return the path needed for cycle checks
+-- without loading issue bodies. UNION stops on a pre-existing parent loop.
+WITH RECURSIVE ancestors AS (
+    SELECT id, parent_issue_id FROM issue
+    WHERE id = @parent_id AND workspace_id = @workspace_id
+    UNION
+    SELECT i.id, i.parent_issue_id FROM issue i
+    JOIN ancestors a ON i.id = a.parent_issue_id
+    WHERE i.workspace_id = @workspace_id
+)
+SELECT p.number, p.project_id, ARRAY(SELECT id FROM ancestors)::uuid[] AS ancestor_ids
+FROM issue p
+WHERE p.id = @parent_id AND p.workspace_id = @workspace_id;

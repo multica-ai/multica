@@ -762,6 +762,40 @@ func (q *Queries) FindRecentAutopilotDuplicateIssue(ctx context.Context, arg Fin
 	return i, err
 }
 
+const getBatchIssueParent = `-- name: GetBatchIssueParent :one
+WITH RECURSIVE ancestors AS (
+    SELECT id, parent_issue_id FROM issue
+    WHERE id = $1 AND workspace_id = $2
+    UNION
+    SELECT i.id, i.parent_issue_id FROM issue i
+    JOIN ancestors a ON i.id = a.parent_issue_id
+    WHERE i.workspace_id = $2
+)
+SELECT p.number, p.project_id, ARRAY(SELECT id FROM ancestors)::uuid[] AS ancestor_ids
+FROM issue p
+WHERE p.id = $1 AND p.workspace_id = $2
+`
+
+type GetBatchIssueParentParams struct {
+	ParentID    pgtype.UUID `json:"parent_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+type GetBatchIssueParentRow struct {
+	Number      int32         `json:"number"`
+	ProjectID   pgtype.UUID   `json:"project_id"`
+	AncestorIds []pgtype.UUID `json:"ancestor_ids"`
+}
+
+// A batch has one proposed parent. Return the path needed for cycle checks
+// without loading issue bodies. UNION stops on a pre-existing parent loop.
+func (q *Queries) GetBatchIssueParent(ctx context.Context, arg GetBatchIssueParentParams) (GetBatchIssueParentRow, error) {
+	row := q.db.QueryRow(ctx, getBatchIssueParent, arg.ParentID, arg.WorkspaceID)
+	var i GetBatchIssueParentRow
+	err := row.Scan(&i.Number, &i.ProjectID, &i.AncestorIds)
+	return i, err
+}
+
 const getIssue = `-- name: GetIssue :one
 SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
 WHERE id = $1

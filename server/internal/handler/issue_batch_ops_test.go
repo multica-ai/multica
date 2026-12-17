@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 type batchUpdateTestResponse struct {
@@ -392,5 +393,94 @@ func TestBatchUpdateRejectsInvalidLabelAndPropertyOps(t *testing.T) {
 				t.Errorf("rejected request wrote labels: %v", got)
 			}
 		})
+	}
+}
+
+func TestBatchParentValidationReadsOnePathPerSnapshot(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	root := dbfx.Issue(t, "root")
+	parent := root
+	for range 12 {
+		parent = dbfx.Issue(t, "level", testutil.Cols{"parent_issue_id": parent})
+	}
+	a, b := dbfx.Issue(t, "one"), dbfx.Issue(t, "two")
+	for _, dry := range []bool{true, false} {
+		spy := &queryNameSpy{DBTX: testPool}
+		h := *testHandler
+		h.Queries = handlerOn(spy).Queries
+		selected := []string{parent, a, b, a}
+		if dry {
+			selected = append(selected, root)
+		}
+		req := newRequest("POST", "/api/issues/batch-update", map[string]any{"issue_ids": selected, "updates": map[string]any{"parent_issue_id": parent}, "dry_run": dry})
+		resp := testutil.Decode[batchUpdateTestResponse](t, h.BatchUpdateIssues, req, http.StatusOK)
+		if resultFor(t, resp, parent).Code != "parent_self" {
+			t.Fatal("expected parent_self")
+		}
+		if dry && resultFor(t, resp, root).Code != "parent_cycle" {
+			t.Error("missed ancestor beyond ten levels")
+		}
+		if dry && (resp.Updated != 0 || resultFor(t, resp, a).Outcome != batchOutcomeWouldUpdate || resultFor(t, resp, b).Outcome != batchOutcomeWouldUpdate) {
+			t.Fatalf("preview = %+v", resp)
+		}
+		if !dry && resp.Updated != 2 {
+			t.Fatalf("write = %+v", resp)
+		}
+		reads := 0
+		for _, name := range spy.take() {
+			if name == "GetIssue" || name == "GetBatchIssueParent" {
+				reads++
+			}
+		}
+		want := 2
+		if dry {
+			want = 1
+		}
+		if reads != want {
+			t.Errorf("dry_run=%t: got %d parent path reads, want %d", dry, reads, want)
+		}
+	}
+}
+
+func TestBatchParentValidationScopesAndClearsParent(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	foreign := dbfx.Issue(t, "foreign", testutil.Cols{"workspace_id": createOtherTestWorkspace(t)})
+	child := dbfx.Issue(t, "child", testutil.Cols{"parent_issue_id": f.publicIssue})
+	for _, id := range []string{foreign, f.secretIssue, uuid.NewString()} {
+		req := asUser(newRequest("POST", "/api/issues/batch-update", map[string]any{"issue_ids": []string{child}, "updates": map[string]any{"parent_issue_id": id}}), f.outsider)
+		resp := testutil.Decode[batchUpdateTestResponse](t, testHandler.BatchUpdateIssues, req, http.StatusOK)
+		if got := resultFor(t, resp, child); got.Code != "parent_not_found" || resp.Updated != 0 {
+			t.Fatalf("unavailable parent: %+v", got)
+		}
+	}
+	code, resp, body := batchUpdate(t, map[string]any{"issue_ids": []string{child}, "updates": map[string]any{"parent_issue_id": nil}})
+	if code != http.StatusOK || resp.Updated != 1 {
+		t.Fatalf("clear parent: %d %s", code, body)
+	}
+	var cleared bool
+	if err := testPool.QueryRow(t.Context(), "SELECT parent_issue_id IS NULL FROM issue WHERE id=$1", child).Scan(&cleared); err != nil || !cleared {
+		t.Fatalf("cleared=%t, err=%v", cleared, err)
+	}
+}
+
+func TestBatchParentValidationStopsAtExistingLoop(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	a := dbfx.Issue(t, "first")
+	b := dbfx.Issue(t, "second", testutil.Cols{"parent_issue_id": a})
+	dbfx.Exec(t, "UPDATE issue SET parent_issue_id=$1 WHERE id=$2", b, a)
+	t.Cleanup(func() {
+		dbfx.Exec(t, "UPDATE issue SET parent_issue_id=NULL WHERE id=$1", a)
+	})
+	code, resp, body := batchUpdate(t, map[string]any{
+		"issue_ids": []string{b},
+		"updates":   map[string]any{"parent_issue_id": a},
+		"dry_run":   true,
+	})
+	if code != http.StatusOK || resultFor(t, resp, b).Code != "parent_cycle" {
+		t.Fatalf("existing loop: %d %s", code, body)
 	}
 }

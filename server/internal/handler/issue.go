@@ -5368,6 +5368,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A preview can share a single parent path. Live updates commit separately,
+	// so read the current path again before each write.
+	var previewParent *db.GetBatchIssueParentRow
 	seen := make(map[pgtype.UUID]bool, len(req.IssueIDs))
 	for _, issueID := range req.IssueIDs {
 		issueUUID, err := util.ParseUUID(issueID)
@@ -5473,31 +5476,22 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					skip(issueID, identifier, "parent_self", "an issue cannot be its own parent")
 					continue
 				}
-				// Validate parent exists in the same workspace.
-				newParent, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{
-					ID:          newParentID,
-					WorkspaceID: prevIssue.WorkspaceID,
-				})
-				if err != nil || !hidden.CanSeeProject(newParent.ProjectID) {
-					skip(issueID, identifier, "parent_not_found", "parent issue not found in this workspace")
-					continue
-				}
-				// Cycle detection: walk up from the new parent to ensure we don't reach this issue.
-				cycleDetected := false
-				cursor := newParentID
-				for depth := 0; depth < 10; depth++ {
-					ancestor, err := h.Queries.GetIssue(r.Context(), cursor)
-					if err != nil || !ancestor.ParentIssueID.Valid {
-						break
+				parent := previewParent
+				if parent == nil {
+					row, err := h.Queries.GetBatchIssueParent(r.Context(), db.GetBatchIssueParentParams{
+						ParentID: newParentID, WorkspaceID: wsUUID,
+					})
+					if err != nil || !hidden.CanSeeProject(row.ProjectID) {
+						skip(issueID, identifier, "parent_not_found", "parent issue not found in this workspace")
+						continue
 					}
-					if ancestor.ParentIssueID == prevIssue.ID {
-						cycleDetected = true
-						break
+					parent = &row
+					if req.DryRun {
+						previewParent = parent
 					}
-					cursor = ancestor.ParentIssueID
 				}
-				if cycleDetected {
-					skip(issueID, identifier, "parent_cycle", fmt.Sprintf("%s is a descendant of this issue, so making it the parent would create a cycle", identifierOf(newParent)))
+				if slices.Contains(parent.AncestorIds, prevIssue.ID) {
+					skip(issueID, identifier, "parent_cycle", fmt.Sprintf("%s-%d is a descendant of this issue, so making it the parent would create a cycle", prefix, parent.Number))
 					continue
 				}
 				params.ParentIssueID = newParentID
