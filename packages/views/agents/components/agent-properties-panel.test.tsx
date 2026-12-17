@@ -21,6 +21,7 @@ const activityRef = vi.hoisted(() => ({
   current: new Map<string, unknown>(),
 }));
 const mockInitiateListModels = vi.hoisted(() => vi.fn());
+const mockListQoderModels = vi.hoisted(() => vi.fn());
 const appsApi = vi.hoisted(() => ({
   listAgentApps: vi.fn(),
   getAppsOverview: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock("@multica/core/api", () => ({
   api: {
     initiateListModels: (...args: unknown[]) => mockInitiateListModels(...args),
     getListModelsResult: vi.fn(),
+    listQoderModels: (...args: unknown[]) => mockListQoderModels(...args),
     ...appsApi,
   },
 }));
@@ -151,6 +153,8 @@ beforeEach(() => {
   pickers.model = null;
   activityRef.current = new Map();
   mockInitiateListModels.mockReset();
+  mockListQoderModels.mockReset();
+  mockListQoderModels.mockResolvedValue([]);
   configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: false });
 });
 afterEach(cleanup);
@@ -213,17 +217,18 @@ describe("AgentPropertiesPanel", () => {
     expect(pickers.runtime?.runtimes.map((r) => r.id)).toEqual(["rt-claude"]);
   });
 
-  it("locks the runtime and shows the Qoder agent instead of a model on Qoder", () => {
+  it("locks the runtime and offers Qoder model overrides", () => {
     renderPanel(qoder, {
       agent: agentOn(qoder, { runtime_config: { qoder_agent_id: "qa-42" } }),
     });
 
     expect(pickers.runtime?.canEdit).toBe(false);
     expect(pickers.model).toBeNull();
-    expect(screen.queryByText("Model")).not.toBeInTheDocument();
+    expect(screen.getByText("Model")).toBeInTheDocument();
     expect(screen.getByText("Remote agent")).toBeInTheDocument();
     expect(screen.getByText("qa-42")).toBeInTheDocument();
     expect(mockInitiateListModels).not.toHaveBeenCalled();
+    expect(mockListQoderModels).toHaveBeenCalled();
   });
 
   it("opens the access form from the Access value", () => {

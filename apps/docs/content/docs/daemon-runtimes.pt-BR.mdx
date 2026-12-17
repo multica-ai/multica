@@ -386,7 +386,7 @@ O Qoder Cloud Agents executa tarefas atribuídas por meio de sessões remotas. O
 ### Antes de começar
 
 - Você precisa ser administrador do espaço de trabalho. Cada espaço de trabalho tem uma conexão Qoder.
-- Crie um token de acesso pessoal (PAT) do Qoder, pelo menos um ambiente e os agentes que deseja usar no Qoder Cloud Agents. Modelos, ferramentas e skills são configurados no agente remoto no Qoder Cloud Agents, não no Multica.
+- Crie um token de acesso pessoal (PAT) do Qoder, pelo menos um ambiente e os agentes que deseja usar no Qoder Cloud Agents. Ferramentas e skills são configurados no agente remoto no Qoder Cloud Agents. Um agente Multica também pode escolher modelo, esforço de raciocínio e janela de contexto; essas opções se aplicam apenas às sessões desse agente e não alteram o agente Qoder compartilhado.
 - Instalações auto-hospedadas devem definir `MULTICA_VCS_SECRET_KEY` no servidor: uma chave de 32 bytes codificada em base64 que permaneça igual entre reinicializações. Sem ela, Qoder Cloud Agents não aparece no menu **Adicionar**.
 
 ### Conectar o Qoder
@@ -410,7 +410,7 @@ Na página do Qoder Cloud Agents, administradores podem editar a conexão e os r
 
 Execuções além do limite de concorrência aguardam na fila. Uma continuação na mesma tarefa retoma a sessão anterior do agente no Qoder quando ela estiver ociosa. Um agente pode definir um repositório padrão, usado quando o projeto da tarefa não tiver nenhum. O agente recebe instruções para enviar um branch com o identificador da tarefa e colocar esse identificador como prefixo no título do pull request, para que o pull request fique vinculado à tarefa.
 
-Esta primeira versão suporta execuções de tarefas, chat, líderes de squad, criação de tarefas com agente, relato de progresso, cancelamento e recuperação a partir de um diário de execução persistido. Configure modelos, ferramentas e skills no Qoder. Arquivos e imagens anexados a tarefas e mensagens de chat chegam à sessão, incluindo PDFs e documentos do Office, até 5 MB por arquivo; arquivos maiores não são encaminhados, e o agente é avisado de que eles existem. Diretórios locais e criação de agentes no Qoder Cloud Agents a partir do Multica não são suportados. A página Runtimes separa runtimes remotos de computadores conectados. No chat, arquivos que o agente entrega com DeliverArtifacts, de até 10 MB cada, são anexados à resposta dele.
+Esta primeira versão suporta execuções de tarefas, chat, líderes de squad, criação de tarefas com agente, relato de progresso, cancelamento e recuperação a partir de um diário de execução persistido. Configure ferramentas e skills no Qoder; modelo, esforço de raciocínio e janela de contexto escolhidos no agente Multica são aplicados a cada sessão antes do envio da mensagem. Arquivos e imagens anexados a tarefas e mensagens de chat chegam à sessão, incluindo PDFs e documentos do Office, até 5 MB por arquivo; arquivos maiores não são encaminhados, e o agente é avisado de que eles existem. Diretórios locais e criação de agentes no Qoder Cloud Agents a partir do Multica não são suportados. A página Runtimes separa runtimes remotos de computadores conectados. No chat, arquivos que o agente entrega com DeliverArtifacts, de até 10 MB cada, são anexados à resposta dele.
 
 Para configuração de ponte standalone e limitações operacionais, veja o [README do runtime Qoder](https://github.com/multica-ai/multica/blob/main/server/cmd/qoder-runtime/README.md).
 

@@ -151,7 +151,7 @@
   "inspector": {
     "section_profile": "プロフィール",
     "section_execution": "実行設定",
-    "qoder_execution_note": "モデル、ツール、スキルは Qoder Cloud Agents のエージェントで設定します。",
+    "qoder_execution_note": "ツールとスキルは Qoder Cloud Agents のエージェントで設定します。ここで選ぶモデル、推論の強さ、コンテキストウィンドウはこの Multica エージェントのセッションにのみ適用されます。空欄にすると Qoder エージェントの設定に従います。",
     "section_access": "アクセス",
     "section_properties": "プロパティ",
     "prop_runtime": "ランタイム",

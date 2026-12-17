@@ -1695,9 +1695,18 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, err.Error())
 			return
 		}
-		overrides := qoderOverrides{skills: len(req.SkillIDs), customEnv: len(req.CustomEnv), customArgs: len(req.CustomArgs), mcpConfig: req.McpConfig, model: req.Model, thinkingLevel: req.ThinkingLevel, serviceTier: req.ServiceTier}
+		overrides := qoderOverrides{skills: len(req.SkillIDs), customEnv: len(req.CustomEnv), customArgs: len(req.CustomArgs), mcpConfig: req.McpConfig, serviceTier: req.ServiceTier}
 		if err := overrides.validate(); err != nil {
 			writeError(w, 400, err.Error())
+			return
+		}
+		contextWindow, err := qoderContextWindow(req.RuntimeConfig)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		if status, err := h.validateQoderModelSelection(r.Context(), uuidToString(wsUUID), req.Model, req.ThinkingLevel, contextWindow); err != nil {
+			writeError(w, status, err.Error())
 			return
 		}
 	}
@@ -2424,17 +2433,34 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			if req.McpConfig != nil {
 				overrides.mcpConfig = *req.McpConfig
 			}
-			if req.Model != nil {
-				overrides.model = *req.Model
-			}
-			if req.ThinkingLevel != nil {
-				overrides.thinkingLevel = *req.ThinkingLevel
-			}
 			if req.ServiceTier != nil {
 				overrides.serviceTier = *req.ServiceTier
 			}
 			if err := overrides.validate(); err != nil {
 				writeError(w, 400, err.Error())
+				return
+			}
+			// Validate the model/effort/context the agent will end up with,
+			// not only the fields present in this request.
+			effectiveModel := existing.Model.String
+			if req.Model != nil {
+				effectiveModel = *req.Model
+			}
+			effectiveThinking := existing.ThinkingLevel.String
+			if req.ThinkingLevel != nil {
+				effectiveThinking = *req.ThinkingLevel
+			}
+			var rawRuntimeConfig any = existing.RuntimeConfig
+			if req.RuntimeConfig != nil {
+				rawRuntimeConfig = req.RuntimeConfig
+			}
+			contextWindow, err := qoderContextWindow(rawRuntimeConfig)
+			if err != nil {
+				writeError(w, 400, err.Error())
+				return
+			}
+			if status, err := h.validateQoderModelSelection(r.Context(), uuidToString(existing.WorkspaceID), effectiveModel, effectiveThinking, contextWindow); err != nil {
+				writeError(w, status, err.Error())
 				return
 			}
 		}

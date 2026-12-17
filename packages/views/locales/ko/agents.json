@@ -151,7 +151,7 @@
   "inspector": {
     "section_profile": "프로필",
     "section_execution": "실행 설정",
-    "qoder_execution_note": "모델, 도구, 스킬은 Qoder Cloud Agents의 에이전트에서 설정합니다.",
+    "qoder_execution_note": "도구와 스킬은 Qoder Cloud Agents의 에이전트에서 설정합니다. 여기서 선택한 모델, 추론 강도, 컨텍스트 창은 이 Multica 에이전트의 세션에만 적용되며, 비워 두면 Qoder 에이전트 설정을 따릅니다.",
     "section_access": "접근 권한",
     "section_properties": "속성",
     "prop_runtime": "런타임",

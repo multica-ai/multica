@@ -33,6 +33,7 @@ import { ServiceTierSettingField } from "../components/inspector/service-tier-se
 import { ThinkingSettingField } from "../components/inspector/thinking-prop-row";
 import { ModelDropdown } from "../components/model-dropdown";
 import { QoderAgentSelect } from "../components/qoder-agent-select";
+import { QoderModelFields } from "../components/qoder-model-fields";
 import { RuntimePicker } from "../components/runtime-picker";
 import { SkillMultiSelect } from "../components/skill-multi-select";
 import { ConversationStartersEditor } from "../components/conversation-starters-editor";
@@ -476,6 +477,7 @@ export function AgentExecutionOverrides({
   const { t } = useT("agents");
   const runtimeOnline = runtime?.status === "online";
   const modelsQuery = useQuery(runtimeModelsOptions(runtimeOnline && thinkingLevelRequiredForProvider(runtime?.provider ?? "") ? runtime?.id ?? null : null));
+  const qoder = runtime?.provider === "qoder_cloud";
   useEffect(() => {
     if (disabled || !thinkingLevelRequiredForProvider(runtime?.provider ?? "")) return;
     if (draft.thinkingLevel || !draft.model || !modelsQuery.isSuccess || !modelsQuery.data?.supported) return;
@@ -483,6 +485,28 @@ export function AgentExecutionOverrides({
     const level = entry?.thinking?.default_level ?? entry?.thinking?.supported_levels[0]?.value;
     if (level) onChange({ ...draft, thinkingLevel: level });
   }, [disabled, draft, modelsQuery.data, modelsQuery.isSuccess, onChange, runtime?.provider]);
+
+  if (qoder) {
+    return (
+      <QoderModelFields
+        stacked
+        disabled={disabled}
+        value={{
+          model: draft.model,
+          thinkingLevel: draft.thinkingLevel,
+          contextWindow: draft.qoderContextWindow,
+        }}
+        onChange={(next) =>
+          onChange({
+            ...draft,
+            model: next.model,
+            thinkingLevel: next.thinkingLevel,
+            qoderContextWindow: next.contextWindow,
+          })
+        }
+      />
+    );
+  }
 
   return (
     <>

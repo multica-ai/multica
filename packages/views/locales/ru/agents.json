@@ -175,7 +175,7 @@
   "inspector": {
     "section_profile": "Профиль",
     "section_execution": "Выполнение",
-    "qoder_execution_note": "Модель, инструменты и навыки настраиваются у агента в Qoder Cloud Agents.",
+    "qoder_execution_note": "Инструменты и навыки настраиваются у агента в Qoder Cloud Agents. Модель, усилие и окно контекста здесь применяются только к сессиям этого агента Multica; оставьте их пустыми, чтобы использовать настройки агента Qoder.",
     "section_access": "Доступ",
     "section_properties": "Свойства",
     "prop_runtime": "Среда выполнения",

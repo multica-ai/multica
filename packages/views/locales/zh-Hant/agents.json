@@ -151,7 +151,7 @@
   "inspector": {
     "section_profile": "資料",
     "section_execution": "執行配置",
-    "qoder_execution_note": "模型、工具和 skill 在 Qoder Cloud Agents 中的 AI 代理上設定。",
+    "qoder_execution_note": "工具和 skill 在 Qoder Cloud Agents 中的 AI 代理上設定。此處選擇的模型、思考強度與上下文大小僅套用於此 Multica Agent 的 Session；留空則跟隨 Qoder Agent 的設定。",
     "section_access": "訪問權限",
     "section_properties": "屬性",
     "prop_runtime": "執行時",

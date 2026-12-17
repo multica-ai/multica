@@ -599,6 +599,16 @@ func (b *Bridge) stepRun(ctx context.Context, r *run) error {
 			}
 		}
 	}
+	if r.Phase == "created" && r.modelPatchFingerprint() != "" && r.AppliedModelPatch != r.modelPatchFingerprint() {
+		if err := b.applyModelPatch(ctx, r); err != nil {
+			return err
+		}
+		// A transient failure or a rejection stops here: the user message
+		// must not go out before the override is in place.
+		if r.Phase != "created" || r.AppliedModelPatch != r.modelPatchFingerprint() {
+			return nil
+		}
+	}
 	if r.Phase == "created" {
 		// Save intent before POST. After an ambiguous response/restart, never resend automatically.
 		r.Phase = "sending"
@@ -640,6 +650,63 @@ func (b *Bridge) stepRun(ctx context.Context, r *run) error {
 	return b.events(ctx, r)
 }
 
+const (
+	// Qoder's Session agent patch is a beta endpoint.
+	sessionAgentPatchBeta = "session-agent-patch-2026-07-21"
+	// modelPatchMetadataKey records the model override a session was last
+	// given, so a follow-up run with the same configuration skips the patch
+	// and a cleared override starts a fresh session instead of inheriting it.
+	modelPatchMetadataKey = "multica_model_patch"
+)
+
+// modelPatchFingerprint identifies the model override a run must apply.
+// Empty means "follow the Qoder Agent defaults, send no patch".
+func (r *run) modelPatchFingerprint() string {
+	if r.Model == "" {
+		return ""
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "multica-qoder-model-v1\n%s\x00%s\x00%d\n", r.Model, r.ThinkingLevel, r.ContextWindow)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// applyModelPatch overrides the model, effort and context window of this run's
+// session. The shared Qoder Agent is never modified. Returns after persisting;
+// a transient failure leaves the run in "created" so the message is not sent
+// before the override lands.
+func (b *Bridge) applyModelPatch(ctx context.Context, r *run) error {
+	fingerprint := r.modelPatchFingerprint()
+	model := map[string]any{"id": r.Model}
+	if r.ThinkingLevel != "" {
+		model["effort"] = r.ThinkingLevel
+	}
+	if r.ContextWindow != 0 {
+		model["context_window"] = r.ContextWindow
+	}
+	body := map[string]any{
+		"agent":    map[string]any{"model": model},
+		"metadata": map[string]any{modelPatchMetadataKey: fingerprint},
+	}
+	err := b.qoder.callHeaders(ctx, http.MethodPost, "/sessions/"+url.PathEscape(r.SessionID),
+		map[string]string{"x-qoder-beta": sessionAgentPatchBeta}, body, nil)
+	if err != nil {
+		if definitelyRejected(err) {
+			var rejected *apiError
+			errors.As(err, &rejected)
+			if rejected != nil && (rejected.Status == http.StatusUnauthorized || rejected.Status == http.StatusForbidden) {
+				return b.reject(ctx, r, "Qoder refused the model override; reconnect the Qoder PAT and confirm the model is available to this account")
+			}
+			return b.reject(ctx, r, "Qoder rejected the model override; check the selected model, effort and context window")
+		}
+		// Rate limits and provider outages keep the run "created", so the
+		// user message is not sent until the override is applied.
+		r.RetryAt = time.Now().Add(30 * time.Second)
+		return b.persist()
+	}
+	r.AppliedModelPatch = fingerprint
+	return b.persist()
+}
+
 // createSession moves the run to "created" on success. A rate-limited request
 // leaves it "prepared" for a later retry; a definite refusal finalizes it.
 func (b *Bridge) createSession(ctx context.Context, r *run, resources []map[string]any, fingerprint string) error {
@@ -651,6 +718,9 @@ func (b *Bridge) createSession(ctx context.Context, r *run, resources []map[stri
 		return err
 	}
 	metadata := map[string]string{"source": "multica", "multica_task_id": r.TaskID, "multica_workspace_id": b.cfg.WorkspaceID, resourcesMetadataKey: fingerprint}
+	if patch := r.modelPatchFingerprint(); patch != "" {
+		metadata[modelPatchMetadataKey] = patch
+	}
 	if err := b.qoder.call(ctx, http.MethodPost, "/sessions", map[string]any{"agent": r.AgentID, "environment_id": b.cfg.EnvironmentID, "title": "Multica run " + r.TaskID, "metadata": metadata, "resources": resources}, &session); err != nil {
 		if rateLimited(err) {
 			r.Phase = "prepared"
@@ -739,6 +809,19 @@ func (b *Bridge) continueSession(ctx context.Context, r *run, fingerprint string
 
 	if s.Metadata[resourcesMetadataKey] != fingerprint {
 		return false, nil
+	}
+	patch := s.Metadata[modelPatchMetadataKey]
+	if patch != r.modelPatchFingerprint() {
+		// A session that carries a model override cannot be reused for a run
+		// that asks for the Qoder Agent defaults: the patch is sticky until
+		// the session ends, and clearing it would require the source Agent's
+		// current model. Start a fresh session instead.
+		if r.modelPatchFingerprint() == "" {
+			return false, nil
+		}
+	} else {
+		// The same override is already applied; no second patch is needed.
+		r.AppliedModelPatch = patch
 	}
 	r.Credits = runCredits{}
 	if total := s.total(); total != nil {
