@@ -142,7 +142,13 @@ async function invokeIpcFrom(
   return handler({ sender }, ...args);
 }
 
-function makeWindow(options?: { focused?: boolean }) {
+function emitApp(event: string, ...args: unknown[]) {
+  for (const handler of ctx.appHandlers.get(event) ?? []) {
+    handler(...args);
+  }
+}
+
+function makeWindow(options?: { focused?: boolean; minimized?: boolean }) {
   const send = vi.fn();
   const closedListeners: Array<() => void> = [];
   let destroyed = false;
@@ -153,6 +159,7 @@ function makeWindow(options?: { focused?: boolean }) {
   const win = {
     isDestroyed: () => destroyed,
     isFocused: () => Boolean(options?.focused),
+    isMinimized: () => Boolean(options?.minimized),
     once: (event: string, listener: () => void) => {
       if (event === "closed") closedListeners.push(listener);
     },
@@ -387,6 +394,75 @@ describe("setupAutoUpdater", () => {
 
     expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
+      shouldAutoOpen: true,
+      dismissed: false,
+    });
+  });
+
+  it("follows focus to another main window before the prompt is shown, then locks once shown", async () => {
+    const first = makeWindow({ focused: true });
+    const second = makeWindow();
+    setupAutoUpdater(() => [first.win, second.win]);
+    await invokeIpc("updater:get-preferences");
+
+    emitUpdater("update-downloaded", { version: "0.18.2" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: true,
+      dismissed: false,
+    });
+    expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: false,
+      dismissed: false,
+    });
+
+    // User switches to window B before window A finishes its quiet settle.
+    first.send.mockClear();
+    second.send.mockClear();
+    emitApp("browser-window-focus", {}, second.win);
+
+    expect(first.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: false,
+      dismissed: false,
+    });
+    expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: true,
+      dismissed: false,
+    });
+
+    // Window B actually displays the prompt and reports mark-prompt-shown.
+    await invokeIpcFrom(second.win.webContents, "updater:mark-prompt-shown", "0.18.2");
+
+    // Switching focus back to window A must NOT prompt a second time for the same version.
+    first.send.mockClear();
+    second.send.mockClear();
+    emitApp("browser-window-focus", {}, first.win);
+    expect(first.send).not.toHaveBeenCalled();
+    expect(second.send).not.toHaveBeenCalled();
+  });
+
+  it("prefers a non-minimized window when selecting the initial prompt target", async () => {
+    const minimized = makeWindow({ focused: true, minimized: true });
+    const visible = makeWindow();
+    setupAutoUpdater(() => [minimized.win, visible.win], {
+      getPreferredPromptWindow: () => minimized.win,
+    });
+    await invokeIpc("updater:get-preferences");
+
+    emitUpdater("update-downloaded", { version: "0.18.2" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(minimized.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: false,
+      dismissed: false,
+    });
+    expect(visible.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
       shouldAutoOpen: true,
       dismissed: false,
     });

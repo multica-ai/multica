@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +26,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@multica/ui/components/ui/popover";
+import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { ArrowDownToLine, ArrowUpRight, RefreshCw, X } from "@multica/ui/icons";
 import {
   UI_EASE_IN,
@@ -47,6 +49,22 @@ import type { UpdatePromptState } from "../../../shared/updater-types";
 export const UPDATE_PROMPT_SETTLE_MS = 1000;
 /** Retry interval while the user is typing, reading a modal, or another card holds the corner. */
 export const UPDATE_PROMPT_RETRY_MS = 5000;
+/** Safety upper bound to release the corner if a throttled window pauses exit rAF. */
+const EXIT_RELEASE_FALLBACK_MS = Math.round(UI_MOTION_DURATION.micro * 1000) + 40;
+
+/**
+ * Surfaces whose click should NOT permanently dismiss the Stage 1 bottom-right
+ * card on wide windows — e.g. opening Floating Chat (which temporarily yields
+ * and restores the card) or clicking an undo toast.
+ */
+const OUTSIDE_DISMISS_EXCLUSION_SELECTOR = [
+  "[data-slot='chat-bar']",
+  "[data-chat-anchor]",
+  "[data-chat-anchor-trigger]",
+  "[data-mc='chat-window']",
+  "[data-sonner-toast]",
+  "[data-mc='toaster']",
+].join(", ");
 
 interface UpdatePromptContextValue {
   version: string | null;
@@ -282,6 +300,7 @@ function CornerUpdateCardSurface({
   version,
   label,
   launcherVisible,
+  dismissOnOutsideClick,
   prefersReducedMotion,
   onClose,
   onLater,
@@ -290,6 +309,7 @@ function CornerUpdateCardSurface({
   version: string;
   label: string;
   launcherVisible: boolean;
+  dismissOnOutsideClick: boolean;
   prefersReducedMotion: boolean;
   onClose: () => void;
   onLater: () => void;
@@ -297,8 +317,10 @@ function CornerUpdateCardSurface({
 }) {
   const isPresent = useIsPresent();
   const titleId = useId();
+  const cardRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
+    if (!isPresent) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) {
         return;
@@ -307,10 +329,33 @@ function CornerUpdateCardSurface({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [isPresent, onClose]);
+
+  // On wide windows (>= md), clicking outside the card folds it into AppRail
+  // just like the previous Popover did, while ignoring temporary-yield
+  // triggers (opening Floating Chat, interacting with a Sonner toast).
+  useEffect(() => {
+    if (!isPresent || !dismissOnOutsideClick) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (cardRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest(OUTSIDE_DISMISS_EXCLUSION_SELECTOR)
+      ) {
+        return;
+      }
+      onClose();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [isPresent, dismissOnOutsideClick, onClose]);
 
   return (
     <motion.section
+      ref={cardRef}
       role="region"
       aria-labelledby={titleId}
       aria-live="polite"
@@ -356,7 +401,10 @@ function CornerUpdateCardSurface({
 
 const noopSubscribe = () => () => {};
 
-function useChatStateSafe<T>(selector: (state: { isOpen: boolean; floatingChatEnabled: boolean }) => T, fallback: T): T {
+function useChatStateSafe<T>(
+  selector: (state: { isOpen: boolean; floatingChatEnabled: boolean }) => T,
+  fallback: T,
+): T {
   return useSyncExternalStore(
     typeof useChatStore.subscribe === "function" ? useChatStore.subscribe : noopSubscribe,
     () => (typeof useChatStore.getState === "function" ? selector(useChatStore.getState()) : fallback),
@@ -372,37 +420,109 @@ function useChatStateSafe<T>(selector: (state: { isOpen: boolean; floatingChatEn
 export function UpdatePromptCornerCard() {
   const { t } = useT("settings");
   const prefersReducedMotion = useReducedMotion();
+  const isCompact = useIsCompact();
   const { version, shouldAutoOpen, dismiss, install } = useUpdatePromptSafe();
   const chatOpen = useChatStateSafe((s) => s.isOpen, false);
   const floatingChatEnabled = useChatStateSafe((s) => s.floatingChatEnabled, false);
   const { pathname } = useNavigation();
   const chatPath = useWorkspacePaths().chat();
   const guest = useIsGuest(useCurrentWorkspace()?.id);
-  const launcherVisible =
-    !guest &&
-    floatingChatEnabled &&
-    !chatOpen &&
-    !isFloatingChatRouteSuppressed(pathname, chatPath);
+
+  // Mirror `FloatingChat`'s own mount gates so navigating onto `/chat` (or
+  // disabling floating chat) immediately stops treating `chatOpen` as covering
+  // the bottom-right corner.
+  const floatingChatSuppressed =
+    guest || !floatingChatEnabled || isFloatingChatRouteSuppressed(pathname, chatPath);
+  const floatingChatVisible = chatOpen && !floatingChatSuppressed;
+  const launcherVisible = !chatOpen && !floatingChatSuppressed;
 
   const [showing, setShowing] = useState(false);
   const showingRef = useRef(false);
   showingRef.current = showing;
+  const versionRef = useRef<string | null>(null);
+  versionRef.current = version;
+  const shouldAutoOpenRef = useRef(false);
+  shouldAutoOpenRef.current = shouldAutoOpen;
+  const floatingChatVisibleRef = useRef(false);
+  floatingChatVisibleRef.current = floatingChatVisible;
 
-  // Release the corner immediately whenever Stage 1 is no longer active
-  // (dismissed locally, dismissed from another window, or version cleared).
-  useEffect(() => {
-    if (version !== null && shouldAutoOpen) return;
+  const cardVisible =
+    version !== null && shouldAutoOpen && showing && !floatingChatVisible;
+  const cardVisibleRef = useRef(false);
+  cardVisibleRef.current = cardVisible;
+  // Tracks whether AnimatePresence currently has a mounted corner card whose
+  // exit animation must finish before releasing the shared corner slot.
+  const mountedInCornerRef = useRef(false);
+  const exitFallbackTimerRef = useRef<number | null>(null);
+  if (cardVisible) {
+    mountedInCornerRef.current = true;
+    if (exitFallbackTimerRef.current !== null) {
+      window.clearTimeout(exitFallbackTimerRef.current);
+      exitFallbackTimerRef.current = null;
+    }
+  }
+
+  const clearExitFallback = useCallback(() => {
+    if (exitFallbackTimerRef.current !== null) {
+      window.clearTimeout(exitFallbackTimerRef.current);
+      exitFallbackTimerRef.current = null;
+    }
+  }, []);
+
+  const releaseCornerSlot = useCallback(() => {
+    clearExitFallback();
+    mountedInCornerRef.current = false;
+    const store = useSessionPromptStore.getState();
+    store.releaseCorner("update");
+    store.setUpdatePending(false);
+  }, [clearExitFallback]);
+
+  const scheduleExitReleaseFallback = useCallback(() => {
+    clearExitFallback();
+    exitFallbackTimerRef.current = window.setTimeout(() => {
+      exitFallbackTimerRef.current = null;
+      if (
+        !showingRef.current ||
+        !shouldAutoOpenRef.current ||
+        versionRef.current === null
+      ) {
+        releaseCornerSlot();
+      }
+    }, prefersReducedMotion ? 0 : EXIT_RELEASE_FALLBACK_MS);
+  }, [clearExitFallback, prefersReducedMotion, releaseCornerSlot]);
+
+  // Reserve higher priority in `useSessionPromptStore` before sibling corner
+  // cards run their effects, and release immediately only when no exit
+  // animation is playing; otherwise `onExitComplete` (with a throttled-rAF
+  // fallback) releases once the card has left the corner.
+  useLayoutEffect(() => {
+    const store = useSessionPromptStore.getState();
+    if (version !== null && shouldAutoOpen) {
+      clearExitFallback();
+      store.setUpdatePending(true);
+      return;
+    }
     if (showingRef.current) {
       setShowing(false);
     }
-    useSessionPromptStore.getState().releaseCorner("update");
-  }, [version, shouldAutoOpen]);
+    if (!mountedInCornerRef.current) {
+      releaseCornerSlot();
+    } else {
+      scheduleExitReleaseFallback();
+    }
+  }, [
+    version,
+    shouldAutoOpen,
+    clearExitFallback,
+    releaseCornerSlot,
+    scheduleExitReleaseFallback,
+  ]);
 
   useEffect(() => {
     return () => {
-      useSessionPromptStore.getState().releaseCorner("update");
+      releaseCornerSlot();
     };
-  }, []);
+  }, [releaseCornerSlot]);
 
   useEffect(() => {
     if (version === null || !shouldAutoOpen || showing) return;
@@ -422,7 +542,7 @@ export function UpdatePromptCornerCard() {
     const isSurfaceReady = () => {
       if (!tracker.isQuiet(QUIET_TYPING_WINDOW_MS)) return false;
       if (!isQuietMoment()) return false;
-      if (typeof useChatStore.getState === "function" && useChatStore.getState().isOpen) return false;
+      if (floatingChatVisibleRef.current) return false;
       const session = useSessionPromptStore.getState();
       if (session.surveyPending) return false;
       if (session.corner !== null && session.corner !== "update") return false;
@@ -444,6 +564,9 @@ export function UpdatePromptCornerCard() {
           return;
         }
         setShowing(true);
+        void window.updater?.markPromptShown?.(version)?.catch(() => {
+          // Ignore transient IPC errors — the card is already visible locally.
+        });
       }, effectiveDelay);
     };
 
@@ -483,27 +606,44 @@ export function UpdatePromptCornerCard() {
       window.removeEventListener("focusout", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [version, shouldAutoOpen, showing]);
+  }, [version, shouldAutoOpen, showing, floatingChatVisible]);
+
+  const handleExitComplete = useCallback(() => {
+    clearExitFallback();
+    mountedInCornerRef.current = false;
+    // Only release the corner slot once Stage 1 is genuinely over. When the
+    // card exited temporarily because Floating Chat opened over the corner,
+    // keep holding `corner = "update"` so it restores cleanly when chat closes.
+    if (
+      !showingRef.current ||
+      !shouldAutoOpenRef.current ||
+      versionRef.current === null
+    ) {
+      releaseCornerSlot();
+    }
+  }, [clearExitFallback, releaseCornerSlot]);
 
   const handleDefer = useCallback(() => {
     setShowing(false);
-    useSessionPromptStore.getState().releaseCorner("update");
     dismiss(true);
-  }, [dismiss]);
+    if (!mountedInCornerRef.current) {
+      releaseCornerSlot();
+    } else {
+      scheduleExitReleaseFallback();
+    }
+  }, [dismiss, releaseCornerSlot, scheduleExitReleaseFallback]);
 
   const label = t(($) => $.desktop.updates.banner_title);
-  // Floating Chat covers this corner while open; keep holding the corner slot
-  // without dismissing so the update card restores seamlessly once chat closes.
-  const cardVisible = version !== null && shouldAutoOpen && showing && !chatOpen;
 
   return (
-    <AnimatePresence initial={false}>
+    <AnimatePresence initial={false} onExitComplete={handleExitComplete}>
       {cardVisible && (
         <CornerUpdateCardSurface
           key={`update-corner-${version}`}
           version={version}
           label={label}
           launcherVisible={launcherVisible}
+          dismissOnOutsideClick={!isCompact}
           prefersReducedMotion={prefersReducedMotion}
           onClose={handleDefer}
           onLater={handleDefer}

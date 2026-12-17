@@ -3,6 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@multica/ui/components/ui/dialog";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import { QUIET_TYPING_WINDOW_MS } from "@multica/views/common/quiet-moment";
 import { RESOURCES } from "@multica/views/locales";
@@ -32,9 +38,11 @@ const mocks = vi.hoisted(() => ({
   openExternal: vi.fn(),
   getDownloadState: vi.fn<() => Promise<UpdaterDownloadState>>(),
   getPromptState: vi.fn<() => Promise<UpdatePromptState>>(),
+  markPromptShown: vi.fn<(version: string) => Promise<void>>(),
   dismissPrompt: vi.fn<(version: string) => Promise<void>>(),
   reducedMotion: false,
-  quietMoment: true,
+  isCompact: false,
+  quietMomentOverride: null as boolean | null,
   pathname: "/acme/issues",
   guest: false,
 }));
@@ -46,6 +54,11 @@ vi.mock("@multica/core/appearance", async (importOriginal) => {
     useReducedMotion: () => mocks.reducedMotion,
   };
 });
+
+vi.mock("@multica/ui/hooks/use-mobile", () => ({
+  useIsCompact: () => mocks.isCompact,
+  useIsMobile: () => mocks.isCompact,
+}));
 
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => ({ id: "ws-1", slug: "acme" }),
@@ -64,15 +77,19 @@ vi.mock("@multica/views/navigation", () => ({
 
 vi.mock("@multica/views/common/quiet-moment", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/views/common/quiet-moment")>();
+  const effectiveQuiet = () =>
+    mocks.quietMomentOverride !== null
+      ? mocks.quietMomentOverride
+      : actual.isQuietMoment();
   return {
     ...actual,
-    isQuietMoment: () => mocks.quietMoment,
+    isQuietMoment: effectiveQuiet,
     createQuietTypingTracker: (onActivity?: () => void) => {
       const inner = actual.createQuietTypingTracker(onActivity);
       return {
         ...inner,
         isQuiet: (windowMs?: number) =>
-          mocks.quietMoment && inner.msUntilQuiet(windowMs) === 0,
+          effectiveQuiet() && inner.msUntilQuiet(windowMs) === 0,
       };
     },
   };
@@ -86,30 +103,40 @@ import {
   UpdateRailEntry,
 } from "./update-notification";
 
-function renderUpdateFlow(locale: "en" | "zh-Hans" = "en") {
-  return render(
+function UpdateFlowTree({
+  locale = "en",
+  extra,
+}: {
+  locale?: "en" | "zh-Hans";
+  extra?: React.ReactNode;
+}) {
+  return (
     <I18nProvider locale={locale} resources={RESOURCES}>
       <TooltipProvider>
         <UpdatePromptProvider>
+          <div data-testid="canvas-whitespace">Canvas whitespace</div>
+          <div data-slot="chat-bar">
+            <button type="button" data-chat-anchor="new">
+              Ask Multica
+            </button>
+          </div>
           <div data-testid="rail-slot">
             <UpdateRailEntry />
           </div>
           <div data-testid="canvas-slot">
             <UpdatePromptCornerCard />
           </div>
+          {extra}
         </UpdatePromptProvider>
       </TooltipProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
 }
 
-/**
- * Mounts with the mocked `getPromptState` hydration and returns the rail
- * trigger once it can be clicked. Base UI's PopoverTrigger first renders with
- * a placeholder floating context and only picks up the real one in a
- * re-render driven by its store subscription, which React runs as a passive
- * effect.
- */
+function renderUpdateFlow(locale: "en" | "zh-Hans" = "en", extra?: React.ReactNode) {
+  return render(<UpdateFlowTree locale={locale} extra={extra} />);
+}
+
 async function renderHydratedDeferred() {
   await act(async () => {
     renderUpdateFlow();
@@ -130,9 +157,11 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     mocks.getPromptState
       .mockReset()
       .mockResolvedValue({ version: null, shouldAutoOpen: false, dismissed: false });
+    mocks.markPromptShown.mockReset().mockResolvedValue(undefined);
     mocks.dismissPrompt.mockReset().mockResolvedValue(undefined);
     mocks.reducedMotion = true;
-    mocks.quietMoment = true;
+    mocks.isCompact = false;
+    mocks.quietMomentOverride = null;
     mocks.pathname = "/acme/issues";
     mocks.guest = false;
 
@@ -141,6 +170,7 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
       deckDealt: false,
       surveyPending: false,
       activeDialogs: [],
+      updatePending: false,
       corner: null,
     });
     chatStore.current.setState({
@@ -161,6 +191,7 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
           promptStateListener = listener;
           return vi.fn();
         },
+        markPromptShown: mocks.markPromptShown,
         dismissPrompt: mocks.dismissPrompt,
         onUpdateDownloaded: () => vi.fn(),
         installUpdate: mocks.installUpdate,
@@ -173,7 +204,7 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     vi.useRealTimers();
   });
 
-  it("opens in the bottom-right corner with AppRail clean during Stage 1, then folds into AppRail on Later and recalls beside the rail", async () => {
+  it("opens in the bottom-right corner with AppRail clean during Stage 1, reports markPromptShown, folds into AppRail on Later, and recalls beside the rail", async () => {
     renderUpdateFlow();
     expect(screen.queryByRole("button", { name: "Update ready" })).toBeNull();
     expect(
@@ -188,8 +219,10 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
       }),
     );
 
-    // Stage 1: AppRail must stay clean (zero duplicate cue) before and during bottom-right prompt.
+    // Stage 1: AppRail stays clean (zero duplicate cue) and updatePending blocks lower-priority cards.
     expect(screen.queryByRole("button", { name: "Update ready" })).toBeNull();
+    expect(useSessionPromptStore.getState().updatePending).toBe(true);
+    expect(useSessionPromptStore.getState().claimCorner("trial")).toBe(false);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_SETTLE_MS);
@@ -201,6 +234,7 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     expect(cornerCard).toBeInTheDocument();
     expect(cornerCard).toHaveClass("above-chat-launcher");
     expect(screen.queryByRole("button", { name: "Update ready" })).toBeNull();
+    expect(mocks.markPromptShown).toHaveBeenCalledExactlyOnceWith("0.18.2");
     expect(useSessionPromptStore.getState().corner).toBe("update");
     // System update prompt must NOT spend the marketing session prompt budget.
     expect(useSessionPromptStore.getState().prompted).toBe(false);
@@ -217,13 +251,15 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
       "https://multica.ai/changelog#release-0-18-2",
     );
 
-    // Deferring closes Stage 1, releases corner slot, and reveals Stage 2 AppRail icon.
+    // Deferring closes Stage 1; corner + updatePending release after exit completes.
     fireEvent.click(laterButton);
     expect(mocks.dismissPrompt).toHaveBeenCalledExactlyOnceWith("0.18.2");
-    expect(useSessionPromptStore.getState().corner).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50);
     });
+    expect(useSessionPromptStore.getState().corner).toBeNull();
+    expect(useSessionPromptStore.getState().updatePending).toBe(false);
+    expect(useSessionPromptStore.getState().claimCorner("trial")).toBe(true);
     expect(
       document.querySelector('[data-slot="update-notification-corner"]'),
     ).toBeNull();
@@ -246,6 +282,105 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     expect(mocks.installUpdate).toHaveBeenCalledOnce();
   });
 
+  it("holds the corner until the exit animation completes so a queued card never overlaps mid-exit", async () => {
+    mocks.reducedMotion = false;
+    renderUpdateFlow();
+
+    act(() =>
+      promptStateListener({
+        version: "0.18.2",
+        shouldAutoOpen: true,
+        dismissed: false,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_SETTLE_MS);
+    });
+    expect(useSessionPromptStore.getState().corner).toBe("update");
+
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+
+    // While exit animation is in flight (e.g. at 66ms), corner must remain held.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(66);
+    });
+    expect(useSessionPromptStore.getState().corner).toBe("update");
+    expect(useSessionPromptStore.getState().updatePending).toBe(true);
+    expect(useSessionPromptStore.getState().claimCorner("trial")).toBe(false);
+
+    // Once the exit finishes, corner and updatePending release cleanly.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    expect(useSessionPromptStore.getState().corner).toBeNull();
+    expect(useSessionPromptStore.getState().updatePending).toBe(false);
+    expect(useSessionPromptStore.getState().claimCorner("trial")).toBe(true);
+  });
+
+  it("dismisses Stage 1 on outside whitespace click on wide windows while ignoring chat-bar triggers and compact windows", async () => {
+    renderUpdateFlow();
+    act(() =>
+      promptStateListener({
+        version: "0.18.2",
+        shouldAutoOpen: true,
+        dismissed: false,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_SETTLE_MS);
+    });
+    expect(
+      document.querySelector('[data-slot="update-notification-corner"]'),
+    ).toBeInTheDocument();
+
+    // Clicking the chat bar trigger (temporary Floating Chat yield) must NOT dismiss Stage 1.
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Ask Multica" }), {
+      button: 0,
+      pointerType: "mouse",
+    });
+    expect(mocks.dismissPrompt).not.toHaveBeenCalled();
+
+    // Clicking canvas whitespace on wide window dismisses Stage 1 and folds into AppRail.
+    fireEvent.pointerDown(screen.getByTestId("canvas-whitespace"), {
+      button: 0,
+      pointerType: "mouse",
+    });
+    expect(mocks.dismissPrompt).toHaveBeenCalledExactlyOnceWith("0.18.2");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(
+      document.querySelector('[data-slot="update-notification-corner"]'),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Update ready" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not dismiss Stage 1 on outside click in compact mode", async () => {
+    mocks.isCompact = true;
+    renderUpdateFlow();
+    act(() =>
+      promptStateListener({
+        version: "0.18.2",
+        shouldAutoOpen: true,
+        dismissed: false,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_SETTLE_MS);
+    });
+
+    fireEvent.pointerDown(screen.getByTestId("canvas-whitespace"), {
+      button: 0,
+      pointerType: "mouse",
+    });
+    expect(mocks.dismissPrompt).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[data-slot="update-notification-corner"]'),
+    ).toBeInTheDocument();
+  });
+
   it("defers Stage 1 on Escape and moves to AppRail", async () => {
     renderUpdateFlow();
     act(() =>
@@ -265,15 +400,66 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     fireEvent.keyDown(document, { key: "Escape" });
 
     expect(mocks.dismissPrompt).toHaveBeenCalledExactlyOnceWith("0.18.2");
-    expect(useSessionPromptStore.getState().corner).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50);
     });
+    expect(useSessionPromptStore.getState().corner).toBeNull();
     expect(
       document.querySelector('[data-slot="update-notification-corner"]'),
     ).toBeNull();
     expect(
       screen.getByRole("button", { name: "Update ready" }),
+    ).toBeInTheDocument();
+  });
+
+  it("waits behind a real @multica/ui modal Dialog with focused button and opens once closed", async () => {
+    const view = renderUpdateFlow(
+      "en",
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>Project settings</DialogTitle>
+          <DialogDescription>Edit project</DialogDescription>
+          <button type="button">Save</button>
+        </DialogContent>
+      </Dialog>,
+    );
+
+    screen.getByRole("button", { name: "Save" }).focus();
+
+    act(() =>
+      promptStateListener({
+        version: "0.18.2",
+        shouldAutoOpen: true,
+        dismissed: false,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_SETTLE_MS);
+    });
+    expect(
+      document.querySelector('[data-slot="update-notification-corner"]'),
+    ).toBeNull();
+
+    // Close the real modal Dialog -> update card opens on next retry.
+    view.rerender(
+      <UpdateFlowTree
+        extra={
+          <Dialog open={false}>
+            <DialogContent>
+              <DialogTitle>Project settings</DialogTitle>
+              <DialogDescription>Edit project</DialogDescription>
+              <button type="button">Save</button>
+            </DialogContent>
+          </Dialog>
+        }
+      />,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_RETRY_MS);
+    });
+    expect(
+      document.querySelector('[data-slot="update-notification-corner"]'),
     ).toBeInTheDocument();
   });
 
@@ -309,8 +495,8 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     ).toBeInTheDocument();
   });
 
-  it("yields to an open Floating Chat window without dismissing and restores once chat closes", async () => {
-    renderUpdateFlow();
+  it("yields to an open Floating Chat window and restores both when chat closes and when navigating onto the full-page /chat route", async () => {
+    const view = renderUpdateFlow();
     act(() =>
       promptStateListener({
         version: "0.18.2",
@@ -342,9 +528,29 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(mocks.dismissPrompt).not.toHaveBeenCalled();
 
-    // Closing floating chat restores the Stage 1 bottom-right card.
-    act(() => {
-      chatStore.current.setState({ isOpen: false });
+    // Navigating to full-page /chat suppresses FloatingChat even while chatStore.isOpen stays true:
+    // the update card must immediately restore instead of staying invisibly hidden.
+    mocks.pathname = "/acme/chat";
+    view.rerender(<UpdateFlowTree />);
+    expect(
+      document.querySelector('[data-slot="update-notification-corner"]'),
+    ).toBeInTheDocument();
+  });
+
+  it("opens Stage 1 on the /chat route even when chatStore.isOpen was previously true", async () => {
+    chatStore.current.setState({ isOpen: true, floatingChatEnabled: true });
+    mocks.pathname = "/acme/chat";
+    renderUpdateFlow();
+
+    act(() =>
+      promptStateListener({
+        version: "0.18.2",
+        shouldAutoOpen: true,
+        dismissed: false,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_SETTLE_MS);
     });
     expect(
       document.querySelector('[data-slot="update-notification-corner"]'),
@@ -352,7 +558,7 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
   });
 
   it("waits while busy or typing and retries until quiet before opening", async () => {
-    mocks.quietMoment = false;
+    mocks.quietMomentOverride = false;
     renderUpdateFlow();
 
     act(() =>
@@ -370,7 +576,7 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
       document.querySelector('[data-slot="update-notification-corner"]'),
     ).toBeNull();
 
-    mocks.quietMoment = true;
+    mocks.quietMomentOverride = true;
     fireEvent.keyDown(window, { key: "a" });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_SETTLE_MS);

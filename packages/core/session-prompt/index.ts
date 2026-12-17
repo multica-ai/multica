@@ -22,11 +22,14 @@ interface SessionPromptStore {
    * is present so two dialogs never stack.
    */
   activeDialogs: readonly string[];
+  /** True while a higher-priority desktop update card is waiting for or holding the corner. */
+  updatePending: boolean;
   corner: CornerCard | null;
   markPrompted: () => void;
   markDeckDealt: () => void;
   setSurveyPending: (pending: boolean) => void;
   setDialogOpen: (id: string, open: boolean) => void;
+  setUpdatePending: (pending: boolean) => void;
   /** True when the corner is now `card`'s, false when another card holds it. */
   claimCorner: (card: CornerCard) => boolean;
   releaseCorner: (card: CornerCard) => void;
@@ -44,6 +47,7 @@ export const useSessionPromptStore = create<SessionPromptStore>((set, get) => ({
   deckDealt: false,
   surveyPending: false,
   activeDialogs: [],
+  updatePending: false,
   corner: null,
   markPrompted: () => set({ prompted: true }),
   markDeckDealt: () => set({ deckDealt: true }),
@@ -58,8 +62,12 @@ export const useSessionPromptStore = create<SessionPromptStore>((set, get) => ({
           : state.activeDialogs.filter((entry) => entry !== id),
       };
     }),
+  setUpdatePending: (pending) => {
+    if (get().updatePending !== pending) set({ updatePending: pending });
+  },
   claimCorner: (card) => {
-    const { corner } = get();
+    const { corner, updatePending } = get();
+    if (card !== "update" && updatePending) return false;
     if (corner !== null && corner !== card) return false;
     if (corner !== card) set({ corner: card });
     return true;
