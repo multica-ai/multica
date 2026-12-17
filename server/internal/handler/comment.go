@@ -4394,7 +4394,13 @@ var errTaskSupplementInFlight = errors.New("additional message is still being de
 // that is left without replies. Nothing here relies on the parent_id cascade.
 //
 // Returns pgx.ErrNoRows when the comment is already gone or already deleted.
-func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgtype.UUID) (commentDeletion, error) {
+// commentDeleteGuard runs inside the delete transaction right after the
+// comment row is locked; an error aborts the delete. With the row locked, no
+// task can start referencing the comment until the delete commits, so a guard
+// that reads the task queue sees the final word.
+type commentDeleteGuard func(qtx *db.Queries, target db.Comment) error
+
+func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgtype.UUID, guards ...commentDeleteGuard) (commentDeletion, error) {
 	var out commentDeletion
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
@@ -4409,6 +4415,11 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 	})
 	if err != nil {
 		return out, err
+	}
+	for _, guard := range guards {
+		if err := guard(qtx, target); err != nil {
+			return out, err
+		}
 	}
 	// Keep receipt admission locked through deletion so a concurrent retry
 	// cannot resurrect or deliver the content being removed.

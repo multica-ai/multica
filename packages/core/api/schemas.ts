@@ -1624,11 +1624,15 @@ export const EMPTY_COMMENT: Comment = {
 export const AnswerCommentQuestionResponseSchema = z.object({
   question: CommentSchema,
   answer: CommentSchema,
+  // False only when the answer is saved but the asking agent did not start.
+  // Servers before this field always started it.
+  agent_started: z.boolean().optional().catch(undefined).transform((v) => v ?? true),
 }).loose();
 
 export const EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE = {
   question: EMPTY_COMMENT,
   answer: EMPTY_COMMENT,
+  agent_started: true,
 };
 
 const CommentTriggerPreviewAgentSchema = z.object({

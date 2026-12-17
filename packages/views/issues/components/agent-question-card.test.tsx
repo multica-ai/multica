@@ -15,6 +15,8 @@ vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Elon" }),
 }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+const toastWarning = vi.fn();
+vi.mock("sonner", () => ({ toast: { warning: (...args: unknown[]) => toastWarning(...args), error: vi.fn() } }));
 vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
 }));
@@ -75,6 +77,7 @@ describe("agent question card", () => {
   beforeEach(() => {
     mutateAsync.mockReset();
     mutateAsync.mockResolvedValue({});
+    toastWarning.mockReset();
     isPending = false;
   });
 
@@ -127,6 +130,15 @@ describe("agent question card", () => {
     // Enter on the card itself still submits.
     fireEvent.keyDown(card, { key: "Enter" });
     expect(mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the answer is saved but the agent did not start", async () => {
+    mutateAsync.mockResolvedValue({ agent_started: false });
+    render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
+    fireEvent.click(screen.getByRole("radio", { name: /All orders/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+    await vi.waitFor(() => expect(toastWarning).toHaveBeenCalledTimes(1));
+    expect(String(toastWarning.mock.calls[0]![0])).toContain("Reply in the thread");
   });
 
   it("needs a written answer once Other is chosen", () => {

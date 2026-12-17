@@ -801,6 +801,7 @@
       "submit": "提交回答",
       "submit_failed": "回答没有发出，请重试。",
       "already_answered": "这个问题已经有人回答了。",
+      "saved_not_started": "回答已保存，但 {{name}} 没能启动。在讨论里回复即可启动它。",
       "not_allowed": "你没有启动 {{name}} 的权限，所以不能回答这个问题。请让有权限的人来回答。",
       "agent_unavailable": "{{name}} 现在无法继续工作，回答没有保存。",
       "answered": "已回答",

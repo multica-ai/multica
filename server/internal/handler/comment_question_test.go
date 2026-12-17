@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -314,6 +315,8 @@ func TestWithdrawQuestionAnswerReopensAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The start failed: no run carries the answer.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() WHERE trigger_comment_id = $1`, answer.ID)
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
 	ctx, stop := context.WithTimeout(context.WithoutCancel(gone), questionFollowUpTimeout)
@@ -372,5 +375,42 @@ func TestAgentQuestionExplicitMentionStillStartsTheAgent(t *testing.T) {
 	}
 	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
 		t.Fatalf("an explicit mention must start the asker, got %d runs", n)
+	}
+}
+
+// A run that took the answer while it was being withdrawn (a completion
+// replay of the asking run can) wins: the answer stands, the question stays
+// answered, and the run keeps its trigger.
+func TestWithdrawQuestionAnswerKeepsAnAnswerARunTook(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&answered)
+	if !answered.AgentStarted {
+		t.Fatal("a normal answer reports the agent as started")
+	}
+
+	issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := testHandler.Queries.GetComment(context.Background(), parseUUID(answered.Answer.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, answer); !errors.Is(err, errAnswerTaken) {
+		t.Fatalf("withdraw must yield to the run carrying the answer, got %v", err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 1 {
+		t.Fatal("the answer a run took must stay")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE trigger_comment_id = $1 AND status = 'queued'`, answer.ID); n != 1 {
+		t.Fatal("the run must keep its trigger")
+	}
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 0 {
+		t.Fatal("the question must stay answered")
 	}
 }

@@ -72,6 +72,10 @@ type AnswerCommentQuestionRequest struct {
 type AnswerCommentQuestionResponse struct {
 	Question CommentResponse `json:"question"`
 	Answer   CommentResponse `json:"answer"`
+	// AgentStarted is false only when the answer is saved but the asking
+	// agent could not be started and the answer could not be taken back
+	// either. A reply under the answered question starts the agent.
+	AgentStarted bool `json:"agent_started"`
 }
 
 // AnswerCommentQuestion records a member's answer to an agent question.
@@ -262,20 +266,24 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	if !started {
 		slog.Warn("answer question: asking agent not started; withdrawing the answer", append(logger.RequestAttrs(r),
 			"question_comment_id", uuidToString(question.ID), "agent_id", uuidToString(agent.ID))...)
-		if err := h.withdrawQuestionAnswer(ctx, issue, answer); err != nil {
-			// The answer could not be taken back, so it stands: tell everyone
-			// it exists and say so. A reply under the answered question starts
-			// the agent again.
+		switch err := h.withdrawQuestionAnswer(ctx, issue, answer); {
+		case err == nil:
+			writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
+			return
+		case errors.Is(err, errAnswerTaken):
+			// A run took the answer after all: the agent has started.
+			started = true
+		default:
+			// The answer could not be taken back, so it stands. It is saved,
+			// which is a success for the caller; agent_started says the agent
+			// did not start, and a reply under the answered question starts it.
 			slog.Error("answer question: withdraw failed; the answer stands", append(logger.RequestAttrs(r),
 				"question_comment_id", uuidToString(question.ID), "answer_comment_id", uuidToString(answer.ID), "error", err)...)
-			h.publishQuestionAnswer(r.WithContext(ctx), issue, result.question, result.answer, actorType, actorID)
-			writeError(w, http.StatusInternalServerError, "your answer was saved but the agent could not be started; reply in the thread to start it")
-			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
-		return
 	}
-	h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
+	if started {
+		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
+	}
 
 	questionResp, answerResp := h.publishQuestionAnswer(r.WithContext(ctx), issue, result.question, result.answer, actorType, actorID)
 
@@ -294,8 +302,9 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		"issue_id", uuidToString(issue.ID),
 	)...)
 	writeJSON(w, http.StatusCreated, AnswerCommentQuestionResponse{
-		Question: questionResp,
-		Answer:   answerResp,
+		Question:     questionResp,
+		Answer:       answerResp,
+		AgentStarted: started,
 	})
 }
 
@@ -329,12 +338,30 @@ func (h *Handler) publishQuestionAnswer(r *http.Request, issue db.Issue, questio
 	return questionResp, answerResp
 }
 
+// errAnswerTaken reports that a run took the answer while it was being
+// withdrawn, so the answer stands and the agent has started.
+var errAnswerTaken = errors.New("a run has taken the answer")
+
 // withdrawQuestionAnswer takes back an answer whose agent could not be
 // started. Nobody has been told about the answer yet. Deleting it goes
 // through the comment delete transaction, which reopens the question in the
-// same commit, so the question is never left closed without an answer. A
+// same commit. Inside that transaction, with the answer row locked, it checks
+// once more whether a run has taken the answer meanwhile (a completion replay
+// of the asking run can): then the answer stands and errAnswerTaken is
+// returned. A run cannot take the answer after that check, because linking a
+// task to the answer waits for the row lock and then finds it gone. A
 // transient store error is retried.
 func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, answer db.Comment) error {
+	taken := func(qtx *db.Queries, target db.Comment) error {
+		n, err := qtx.CountActiveTasksCarryingComment(ctx, target.ID)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return errAnswerTaken
+		}
+		return nil
+	}
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -344,12 +371,12 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, an
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			}
 		}
-		if _, cancelErr := h.TaskService.CancelTasksByTriggerComment(ctx, answer.ID); cancelErr != nil {
-			slog.Warn("withdraw answer: cancel tasks failed", "comment_id", uuidToString(answer.ID), "error", cancelErr)
-		}
-		_, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID)
+		_, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID, taken)
 		if err == nil || errors.Is(err, pgx.ErrNoRows) {
 			return nil
+		}
+		if errors.Is(err, errAnswerTaken) {
+			return err
 		}
 	}
 	return err

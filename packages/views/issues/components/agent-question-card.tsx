@@ -115,9 +115,17 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
   const submit = () => {
     if (!allComplete || answer.isPending) return;
     const answers = questions.map((q) => toAnswer(q, drafts[q.id]!));
-    answer.mutateAsync({ commentId: entry.id, answers }).catch((err: unknown) => {
-      toast.error(answerErrorMessage(err, agentName, t));
-    });
+    answer.mutateAsync({ commentId: entry.id, answers }).then(
+      (result) => {
+        // Saved, but the agent did not start: a reply in the thread starts it.
+        if (result?.agent_started === false) {
+          toast.warning(t(($) => $.comment.question.saved_not_started, { name: agentName }));
+        }
+      },
+      (err: unknown) => {
+        toast.error(answerErrorMessage(err, agentName, t));
+      },
+    );
   };
 
   const advance = () => {

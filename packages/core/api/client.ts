@@ -2374,7 +2374,7 @@ export class ApiClient {
   async answerCommentQuestion(
     commentId: string,
     answers: AgentQuestionAnswerItem[],
-  ): Promise<{ question: Comment; answer: Comment }> {
+  ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
     const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
       method: "POST",
       body: JSON.stringify({ answers }),

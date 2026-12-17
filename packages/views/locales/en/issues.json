@@ -823,6 +823,7 @@
       "submit": "Submit answer",
       "submit_failed": "Couldn't send your answer. Try again.",
       "already_answered": "This question was already answered.",
+      "saved_not_started": "Your answer is saved, but {{name}} didn't start. Reply in the thread to start it.",
       "not_allowed": "You can't start {{name}}, so you can't answer this question. Ask someone who can.",
       "agent_unavailable": "{{name}} can't continue right now, so the answer wasn't saved.",
       "answered": "Answered",
