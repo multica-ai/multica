@@ -525,9 +525,10 @@ export function ManualCreatePanel({
       // own unmount: that later write would judge the continuation as
       // untouched first, and after an isolated session ended it would land in
       // the restored ordinary draft. A stale session's edit is dropped.
-      // The live handle is read at close on purpose: "Create another" remounts
-      // the editor, and its handle is still attached while this parent cleanup
-      // runs.
+      // The live handle is read at close on purpose: the editor initializes
+      // after first paint, so a handle captured at mount can still point at
+      // an instance without a document. The child's handle stays attached
+      // while this parent cleanup runs.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       const pendingDesc = descEditorRef.current?.flushPendingUpdate?.();
       const store = useIssueDraftStore.getState();
