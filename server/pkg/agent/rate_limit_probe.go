@@ -10,10 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,9 +31,10 @@ import (
 //     CLI handle its own authentication.
 //   - Strictly bounded: every subprocess runs in an owned process tree with an
 //     explicit timeout and stdout byte limit.
-//   - Zero billed prompts: Antigravity requires >= 1.1.11, rejects truncated
-//     output (fail-closed on stdout overflow), and permanently skips if any
-//     output envelope reports model-turn evidence; API-key sessions skip cleanly.
+//   - Zero billed prompts: Antigravity requires >= 1.5.22 (`agy usage --output-format json`,
+//     never `-p`), rejects truncated output (fail-closed on stdout overflow), and
+//     permanently skips if any output envelope reports model-turn evidence; API-key
+//     sessions skip cleanly.
 
 // ErrRateLimitProbePermanentSkip tells the daemon to stop probing a runtime
 // until the daemon restarts (for example, an older CLI build that lacks the
@@ -547,96 +545,6 @@ func parseAntigravityUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapsh
 	return nil, false, nil
 }
 
-func parseAntigravitySettingsDisablesSlash(raw []byte) (disabled bool, ok bool) {
-	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
-	var cfg struct {
-		DisableSlashCommands *bool `json:"disableSlashCommands"`
-	}
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return true, false
-	}
-	if cfg.DisableSlashCommands != nil && *cfg.DisableSlashCommands {
-		return true, true
-	}
-	return false, true
-}
-
-func antigravitySettingsFileDisablesSlash(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		// Missing user settings file means default (slash commands enabled);
-		// any other read error fails closed.
-		return !os.IsNotExist(err)
-	}
-	disabled, ok := parseAntigravitySettingsDisablesSlash(data)
-	return !ok || disabled
-}
-
-func sameProbeExecutablePath(a, b string) bool {
-	absA, errA := filepath.Abs(a)
-	absB, errB := filepath.Abs(b)
-	if errA != nil || errB != nil {
-		return filepath.Clean(a) == filepath.Clean(b)
-	}
-	if evalA, err := filepath.EvalSymlinks(absA); err == nil {
-		absA = evalA
-	}
-	if evalB, err := filepath.EvalSymlinks(absB); err == nil {
-		absB = evalB
-	}
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(absA, absB)
-	}
-	return absA == absB
-}
-
-func isDirectBuiltInAgyCommand(cmd Command) bool {
-	if cmd.customProfile || len(cmd.Prefix) > 0 {
-		return false
-	}
-	p := strings.TrimSpace(cmd.Path)
-	if p == "" {
-		return true
-	}
-	base := strings.ToLower(filepath.Base(p))
-	base = strings.TrimSuffix(base, ".exe")
-	base = strings.TrimSuffix(base, ".cmd")
-	base = strings.TrimSuffix(base, ".bat")
-	if base != "agy" {
-		return false
-	}
-	if filepath.Base(p) != p {
-		if looked, err := exec.LookPath("agy"); err == nil && !sameProbeExecutablePath(p, looked) {
-			return false
-		}
-	}
-	return true
-}
-
-// antigravityLegacySlashProbeUnsafe reports whether invoking legacy
-// `agy -p /usage` (< 1.5.22) could send "/usage" as a billed model prompt
-// because the command is a custom wrapper/profile (which may inject HOME or
-// --disable-slash-commands internally) or because slash commands are disabled
-// via CLI flags or settings.json. Fails closed whenever safety cannot be proven.
-func antigravityLegacySlashProbeUnsafe(cmd Command) bool {
-	if !isDirectBuiltInAgyCommand(cmd) {
-		return true
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return true
-	}
-	for _, path := range []string{
-		filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"),
-		filepath.Join(home, ".gemini", "settings.json"),
-	} {
-		if antigravitySettingsFileDisablesSlash(path) {
-			return true
-		}
-	}
-	return false
-}
-
 func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, antigravityVersionTimeout+antigravityUsageTimeout)
 	defer cancel()
@@ -652,19 +560,13 @@ func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSna
 		return nil, err
 	}
 	verStr := strings.TrimSpace(string(verOut))
-	if !semverAtLeast(verStr, 1, 1, 11) {
+	// Require >= 1.5.22 so background probing only ever uses the dedicated
+	// read-only `agy usage` subcommand and never risks sending `-p /usage` as a
+	// billed prompt when a wrapper or config disables slash commands.
+	if !semverAtLeast(verStr, 1, 5, 22) {
 		return nil, ErrRateLimitProbePermanentSkip
 	}
-	var usageArgs []string
-	if semverAtLeast(verStr, 1, 5, 22) {
-		usageArgs = []string{"usage", "--output-format", "json"}
-	} else {
-		if antigravityLegacySlashProbeUnsafe(probeCmd) {
-			return nil, ErrRateLimitProbePermanentSkip
-		}
-		usageArgs = []string{"-p", "/usage", "--output-format", "json", "--print-timeout", "20s"}
-	}
-	stdout, _, err := runProbeCommand(probeCtx, antigravityUsageTimeout, env, probeCmd, usageArgs...)
+	stdout, _, err := runProbeCommand(probeCtx, antigravityUsageTimeout, env, probeCmd, "usage", "--output-format", "json")
 	if errors.Is(err, errProbeOutputOverflow) {
 		// Stdout was truncated, so trailing billed-turn evidence may have been
 		// dropped. Fail closed: discard any partial snapshot and permanently

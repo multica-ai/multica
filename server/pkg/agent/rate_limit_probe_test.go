@@ -210,7 +210,7 @@ printf '%%s\n' '{"status":"SUCCESS","num_turns":1}'
 	}
 }
 
-func TestProbeAntigravityRateLimits_SkipsLegacyWhenSlashCommandsDisabled(t *testing.T) {
+func TestProbeAntigravityRateLimits_RequiresNativeUsageSubcommand(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script test")
 	}
@@ -246,118 +246,38 @@ exit 1
 		return script
 	}
 
-	// Legacy versions (< 1.5.22) must NEVER invoke `-p /usage` when slash
-	// commands are disabled via flags, settings.json, or any custom command/profile.
-	for _, tc := range []struct {
-		name         string
-		binName      string
-		version      string
-		prefix       []string
-		custom       bool
-		settingsJSON string
-	}{
-		{
-			name:    "1.2.11 bare --disable-slash-commands",
-			binName: "agy",
-			version: "1.2.11",
-			prefix:  []string{"--disable-slash-commands"},
-		},
-		{
-			name:    "1.5.21 --disable-slash-commands=true",
-			binName: "agy",
-			version: "1.5.21",
-			prefix:  []string{"--disable-slash-commands=true"},
-		},
-		{
-			name:    "1.5.21 inline --settings disableSlashCommands",
-			binName: "agy",
-			version: "1.5.21",
-			prefix:  []string{"--settings", `{"disableSlashCommands":true}`},
-		},
-		{
-			name:    "1.5.21 custom profile wrapper named agy",
-			binName: "agy",
-			version: "1.5.21",
-			custom:  true,
-		},
-		{
-			name:         "1.5.21 user settings.json disableSlashCommands=true",
-			binName:      "agy",
-			version:      "1.5.21",
-			settingsJSON: `{"disableSlashCommands": true}`,
-		},
-		{
-			name:         "1.5.21 malformed user settings.json fails closed",
-			binName:      "agy",
-			version:      "1.5.21",
-			settingsJSON: `{invalid json`,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	// Any agy < 1.5.22 (built-in or wrapped) must skip permanently with zero `-p` calls.
+	for _, ver := range []string{"1.1.11", "1.2.11", "1.5.21"} {
+		t.Run("legacy_"+ver+"_skipped_with_zero_prompt_calls", func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
-			if tc.settingsJSON != "" {
-				dir := filepath.Join(home, ".gemini", "antigravity-cli")
-				if err := os.MkdirAll(dir, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.settingsJSON), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
 			marker := filepath.Join(t.TempDir(), "prompt-called")
-			script := makeFakeAgy(t, tc.binName, tc.version, marker)
+			script := makeFakeAgy(t, "agy", ver, marker)
 			t.Setenv("PATH", filepath.Dir(script)+string(os.PathListSeparator)+os.Getenv("PATH"))
-			cmd := Command{Path: script, Prefix: tc.prefix}
-			if tc.custom {
-				cmd = cmd.WithCustomProfile()
-			}
-			snap, err := probeAntigravityRateLimits(context.Background(), cmd)
+
+			snap, err := probeAntigravityRateLimits(context.Background(), Command{Path: script})
 			if !errors.Is(err, ErrRateLimitProbePermanentSkip) || snap != nil {
-				t.Fatalf("got (%+v, %v), want (nil, ErrRateLimitProbePermanentSkip)", snap, err)
+				t.Fatalf("agy %s = (%+v, %v), want (nil, ErrRateLimitProbePermanentSkip)", ver, snap, err)
 			}
 			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-				t.Fatalf("legacy -p /usage was invoked despite unsafe legacy configuration")
+				t.Fatalf("agy %s invoked -p /usage", ver)
 			}
 		})
 	}
 
-	// Built-in agy (< 1.5.22) with default clean settings still works on -p /usage.
-	t.Run("1.5.21 built-in agy with clean settings uses legacy -p /usage", func(t *testing.T) {
+	// 1.5.22+ uses the dedicated `agy usage --output-format json` subcommand
+	// cleanly even with --disable-slash-commands and settings.json disabled.
+	t.Run("1.5.22+_uses_native_usage_subcommand", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 		marker := filepath.Join(t.TempDir(), "prompt-called")
-		script := makeFakeAgy(t, "agy", "1.5.21", marker)
-		t.Setenv("PATH", filepath.Dir(script)+string(os.PathListSeparator)+os.Getenv("PATH"))
-		snap, err := probeAntigravityRateLimits(context.Background(), Command{Path: script})
-		if err != nil || snap == nil || len(snap.Windows) != 1 {
-			t.Fatalf("built-in 1.5.21 clean settings = (%+v, %v), want 1 window", snap, err)
-		}
-		if _, statErr := os.Stat(marker); statErr != nil {
-			t.Fatalf("expected built-in 1.5.21 to invoke -p /usage")
-		}
-	})
-
-	// 1.5.22+ uses the dedicated `agy usage` subcommand and still works even
-	// for custom profiles or when --disable-slash-commands and settings.json are set.
-	t.Run("1.5.22+ still uses agy usage subcommand", func(t *testing.T) {
-		home := t.TempDir()
-		t.Setenv("HOME", home)
-		dir := filepath.Join(home, ".gemini", "antigravity-cli")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"disableSlashCommands": true}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		marker := filepath.Join(t.TempDir(), "prompt-called")
-		script := makeFakeAgy(t, "fake-agy", "1.5.22", marker)
+		script := makeFakeAgy(t, "agy", "1.5.22", marker)
 		snap, err := probeAntigravityRateLimits(context.Background(), Command{
 			Path:   script,
 			Prefix: []string{"--disable-slash-commands=true"},
-		}.WithCustomProfile())
+		})
 		if err != nil || snap == nil || len(snap.Windows) != 1 {
-			t.Fatalf("1.5.22+ with disableSlashCommands = (%+v, %v), want 1 window", snap, err)
+			t.Fatalf("1.5.22+ = (%+v, %v), want 1 window", snap, err)
 		}
 		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
 			t.Fatalf("1.5.22+ must use `usage` subcommand, not `-p`")

@@ -487,19 +487,16 @@ func TestProbeRateLimitsRestoresWeeklyAfterOutOfOrderTaskReport(t *testing.T) {
 	}
 }
 
-func TestProbeRateLimitsRound_CustomAntigravitySkipsLegacyPromptAndKeepsNativeUsage(t *testing.T) {
+func TestProbeRateLimitsRound_AntigravityRequires1522AndDeduplicatesSharedCommand(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX env/wrapper shell script test")
 	}
 
-	// Build a fake `agy` whose version is configurable, logs any `-p` call,
-	// and serves valid JSON for `usage --output-format json`.
-	setupCase := func(t *testing.T, version string) (d *Daemon, postedByRuntime func() map[string]int, promptLog string) {
+	setupCase := func(t *testing.T, version string) (d *Daemon, getPosted func() map[string]int, promptLog, usageCountFile, fractionFile string) {
 		t.Helper()
 		daemonHome := t.TempDir()
 		t.Setenv("HOME", daemonHome)
 
-		// Case 1: `env HOME=<isolated> agy` where ONLY isolated HOME disables slash commands.
 		isolatedHome := t.TempDir()
 		isoSettingsDir := filepath.Join(isolatedHome, ".gemini", "antigravity-cli")
 		if err := os.MkdirAll(isoSettingsDir, 0o755); err != nil {
@@ -509,10 +506,15 @@ func TestProbeRateLimitsRound_CustomAntigravitySkipsLegacyPromptAndKeepsNativeUs
 			t.Fatal(err)
 		}
 
-		binDir := t.TempDir()
+		realBinDir := t.TempDir()
 		promptLog = filepath.Join(t.TempDir(), "prompt-calls.log")
-		usageJSON := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":0.8}]}]}}}`
-		realAgy := filepath.Join(binDir, "agy")
+		usageCountFile = filepath.Join(t.TempDir(), "usage-calls.log")
+		fractionFile = filepath.Join(t.TempDir(), "fraction.txt")
+		if err := os.WriteFile(fractionFile, []byte("0.8"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		realAgy := filepath.Join(realBinDir, "real-agy")
 		realAgyBody := fmt.Sprintf(`#!/bin/sh
 for arg in "$@"; do
   case "$arg" in
@@ -526,23 +528,30 @@ for arg in "$@"; do
       exit 0
       ;;
     usage)
-      printf '%%s\n' '%s'
+      echo "usage" >> '%s'
+      frac=$(cat '%s')
+      printf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":%%s}]}]}}}\n' "$frac"
       exit 0
       ;;
   esac
 done
 exit 1
-`, version, promptLog, usageJSON)
+`, version, promptLog, usageCountFile, fractionFile)
 		if err := os.WriteFile(realAgy, []byte(realAgyBody), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
-		// Case 2: wrapper script injecting `--disable-slash-commands` internally.
-		wrapperScript := filepath.Join(t.TempDir(), "agy-wrapper")
+		// Wrapper named `agy` that injects `--disable-slash-commands` internally,
+		// discovered as a built-in runtime (via PATH / MULTICA_ANTIGRAVITY_PATH)
+		// AND shared by a custom runtime profile pointing to the same command.
+		pathDir := t.TempDir()
+		wrappedAgy := filepath.Join(pathDir, "agy")
 		wrapperBody := fmt.Sprintf("#!/bin/sh\nexec '%s' --disable-slash-commands \"$@\"\n", realAgy)
-		if err := os.WriteFile(wrapperScript, []byte(wrapperBody), 0o755); err != nil {
+		if err := os.WriteFile(wrappedAgy, []byte(wrapperBody), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		t.Setenv("PATH", pathDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("MULTICA_ANTIGRAVITY_PATH", wrappedAgy)
 
 		var (
 			mu     sync.Mutex
@@ -557,18 +566,24 @@ exit 1
 		t.Cleanup(srv.Close)
 
 		d = &Daemon{
+			cfg: Config{
+				Agents: map[string]AgentEntry{
+					"antigravity": {Path: wrappedAgy},
+				},
+			},
 			client: NewClient(srv.URL),
 			logger: slog.Default(),
 			workspaces: map[string]*workspaceState{
-				"ws-1": {runtimeIDs: []string{"rt-env-home", "rt-wrapper"}},
+				"ws-1": {runtimeIDs: []string{"rt-builtin", "rt-shared-custom", "rt-env-home"}},
 			},
 			runtimeIndex: map[string]Runtime{
-				"rt-env-home": {ID: "rt-env-home", Provider: "antigravity", ProfileID: "prof-env-home"},
-				"rt-wrapper":  {ID: "rt-wrapper", Provider: "antigravity", ProfileID: "prof-wrapper"},
+				"rt-builtin":       {ID: "rt-builtin", Provider: "antigravity"},
+				"rt-shared-custom": {ID: "rt-shared-custom", Provider: "antigravity", ProfileID: "prof-shared"},
+				"rt-env-home":      {ID: "rt-env-home", Provider: "antigravity", ProfileID: "prof-env-home"},
 			},
 			profileLaunchSpecs: map[string]profileLaunchSpec{
-				"prof-env-home": {path: "/usr/bin/env", fixedArgs: []string{"HOME=" + isolatedHome, realAgy}},
-				"prof-wrapper":  {path: wrapperScript},
+				"prof-shared":   {path: wrappedAgy},
+				"prof-env-home": {path: "/usr/bin/env", fixedArgs: []string{"HOME=" + isolatedHome, wrappedAgy}},
 			},
 		}
 		return d, func() map[string]int {
@@ -579,38 +594,61 @@ exit 1
 				cp[k] = v
 			}
 			return cp
-		}, promptLog
+		}, promptLog, usageCountFile, fractionFile
 	}
 
-	// Legacy versions (1.2.11 and 1.5.21): ZERO `-p` invocations from round 1 onward.
+	// Legacy versions (1.2.11 and 1.5.21): built-in PATH/env wrapper and custom
+	// profiles ALL have ZERO `-p` invocations from round 1 onward.
 	for _, ver := range []string{"1.2.11", "1.5.21"} {
-		t.Run("legacy_"+ver+"_zero_prompt_calls", func(t *testing.T) {
-			d, getPosted, promptLog := setupCase(t, ver)
+		t.Run("legacy_"+ver+"_zero_prompt_calls_builtin_and_custom", func(t *testing.T) {
+			d, getPosted, promptLog, _, _ := setupCase(t, ver)
 			state := newRateLimitProbeState()
 			d.probeRateLimitsRound(context.Background(), state)
 			d.probeRateLimitsRound(context.Background(), state)
 
 			if data, err := os.ReadFile(promptLog); err == nil {
-				t.Fatalf("legacy custom agy %s invoked -p /usage:\n%s", ver, string(data))
+				t.Fatalf("legacy agy %s invoked -p /usage:\n%s", ver, string(data))
 			}
 			if got := getPosted(); len(got) != 0 {
-				t.Fatalf("legacy custom agy %s unexpectedly posted snapshots: %v", ver, got)
+				t.Fatalf("legacy agy %s unexpectedly posted snapshots: %v", ver, got)
 			}
 		})
 	}
 
-	// Modern version (1.5.22+): both custom profiles succeed via native `agy usage` with zero `-p`.
-	t.Run("modern_1.5.22_uses_native_usage", func(t *testing.T) {
-		d, getPosted, promptLog := setupCase(t, "1.5.22")
+	// Modern version (1.5.22+): built-in and custom profile sharing the exact
+	// same command deduplicate to 1 probe per round (2 probes across 2 rounds for
+	// the shared target + 2 for the distinct env-HOME target = 4 total, NOT 6)
+	// and fan out reports to all 3 runtimes.
+	t.Run("modern_1.5.22_deduplicates_shared_builtin_and_custom_command", func(t *testing.T) {
+		d, getPosted, promptLog, usageCountFile, fractionFile := setupCase(t, "1.5.22")
 		state := newRateLimitProbeState()
+
+		// Round 1 (fraction = 0.8)
+		d.probeRateLimitsRound(context.Background(), state)
+		// Round 2 (fraction = 0.6 so both rounds post changed snapshots)
+		if err := os.WriteFile(fractionFile, []byte("0.6"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		d.probeRateLimitsRound(context.Background(), state)
 
 		if data, err := os.ReadFile(promptLog); err == nil {
-			t.Fatalf("modern custom agy 1.5.22 invoked -p:\n%s", string(data))
+			t.Fatalf("modern agy 1.5.22 invoked -p:\n%s", string(data))
+		}
+		rawCalls, err := os.ReadFile(usageCountFile)
+		if err != nil {
+			t.Fatalf("read usage calls: %v", err)
+		}
+		usageCalls := len(strings.Split(strings.TrimSpace(string(rawCalls)), "\n"))
+		// 2 distinct targets (shared built-in+custom, plus env-HOME) * 2 rounds = 4 calls.
+		// If built-in and custom were split into separate targets, this would be 6 calls.
+		if usageCalls != 4 {
+			t.Fatalf("usage probe count across 2 rounds = %d, want 4 (shared built-in/custom deduplicated)", usageCalls)
 		}
 		got := getPosted()
-		if got["/api/daemon/runtimes/rt-env-home/rate-limits"] != 1 || got["/api/daemon/runtimes/rt-wrapper/rate-limits"] != 1 {
-			t.Fatalf("modern custom agy 1.5.22 posts = %v, want 1 for both rt-env-home and rt-wrapper", got)
+		for _, rid := range []string{"rt-builtin", "rt-shared-custom", "rt-env-home"} {
+			if got["/api/daemon/runtimes/"+rid+"/rate-limits"] != 2 {
+				t.Fatalf("posts for %s = %d, want 2 (got %v)", rid, got["/api/daemon/runtimes/"+rid+"/rate-limits"], got)
+			}
 		}
 	})
 }
