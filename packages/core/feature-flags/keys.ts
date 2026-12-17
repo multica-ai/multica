@@ -16,3 +16,7 @@ export const DASHBOARD_HISTORY_365D_FLAG = "dashboard_history_365d";
 // reducible either way, and the plan then decides through the
 // "skill_access_members" paid feature.
 export const SKILL_MEMBER_ACCESS_FLAG = "skill_member_access";
+// Intents and the war table: an outcome every issue can hang under, and one
+// live screen of where each stands. Off by default; servers that predate it
+// never publish the key, which reads as off.
+export const INTENTS_V1_FLAG = "intents_v1";

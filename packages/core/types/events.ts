@@ -7,6 +7,7 @@ import type { TimelineEntry } from "./activity";
 import type { Workspace, MemberWithUser, Invitation } from "./workspace";
 import type { Project, ProjectResource } from "./project";
 import type { Label } from "./label";
+import type { Intent } from "./intent";
 
 // WebSocket event types (matching Go server protocol/events.go)
 export type WSEventType =
@@ -91,6 +92,10 @@ export type WSEventType =
   | "label:updated"
   | "label:deleted"
   | "issue_labels:changed"
+  | "intent:created"
+  | "intent:updated"
+  | "intent:deleted"
+  | "issue_intent:changed"
   | "issue_unread:changed"
   | "app_request:changed"
   | "app_call:created"
@@ -735,6 +740,10 @@ export interface WSEventPayloadMap {
   "issue:deleted": IssueDeletedPayload;
   "issue_attachments:changed": IssueAttachmentsChangedPayload;
   "issue_labels:changed": IssueLabelsChangedPayload;
+  "intent:created": { intent: Intent };
+  "intent:updated": { intent: Intent };
+  "intent:deleted": { intent_id: string };
+  "issue_intent:changed": { issue_id: string; intent_id: string | null };
   "issue_unread:changed": IssueUnreadChangedPayload;
   "issue_properties:changed": IssuePropertiesChangedPayload;
   "property:created": PropertyChangedPayload;

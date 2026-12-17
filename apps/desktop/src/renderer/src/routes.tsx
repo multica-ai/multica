@@ -41,6 +41,8 @@ const DesktopChooseRuntimePage = lazy(() => import("./components/desktop-choose-
 const AgentCreatedPage = lazy(() => import("./pages/agent-created-page").then((m) => ({ default: m.AgentCreatedPage })));
 const SquadsPage = lazy(() => import("@multica/views/squads/components").then((m) => ({ default: m.SquadsPage })));
 const SquadDetailPageView = lazy(() => import("@multica/views/squads/components").then((m) => ({ default: m.SquadDetailPage })));
+const WarTablePage = lazy(() => import("@multica/views/intents").then((m) => ({ default: m.WarTablePage })));
+const IntentDetailPage = lazy(() => import("@multica/views/intents").then((m) => ({ default: m.IntentDetailPage })));
 const AllViewsPage = lazy(() => import("@multica/views/issue-views").then((m) => ({ default: m.AllViewsPage })));
 const InboxPage = lazy(() => import("@multica/views/inbox").then((m) => ({ default: m.InboxPage })));
 const ChatPage = lazy(() => import("@multica/views/chat").then((m) => ({ default: m.ChatPage })));
@@ -158,6 +160,8 @@ export const appRoutes: RouteObject[] = [
           { path: "squads", element: <SquadsPage /> },
           { path: "views", element: <AllViewsPage /> },
           { path: "squads/:id", element: <SquadDetailPageView /> },
+          { path: "intents", element: <WarTablePage /> },
+          { path: "intents/:id", element: <IntentDetailPage /> },
           { path: "inbox", element: <InboxPage /> },
           { path: "chat", element: <ChatPage /> },
           { path: "attachments/:id/preview", element: <AttachmentPreviewRoute /> },

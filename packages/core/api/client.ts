@@ -346,6 +346,27 @@ import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
+import {
+  EMPTY_INTENT,
+  EMPTY_INTENT_DETAIL,
+  EMPTY_INTENT_WAR_TABLE,
+  EMPTY_ISSUE_INTENT_ASSIGNMENT,
+  EMPTY_LIST_INTENTS_RESPONSE,
+  IntentDetailSchema,
+  IntentSchema,
+  IntentWarTableSchema,
+  IssueIntentAssignmentSchema,
+  ListIntentsResponseSchema,
+} from "./intent-schemas";
+import type {
+  CreateIntentRequest,
+  Intent,
+  IntentDetail,
+  IntentWarTable,
+  IssueIntentAssignment,
+  ListIntentsResponse,
+  UpdateIntentRequest,
+} from "../types/intent";
 import { getApiRequestObserver } from "./request-observer";
 import { ApiError, errorCode } from "./errors";
 import {
@@ -5585,6 +5606,78 @@ export class ApiClient {
 
   async deleteLabel(id: string): Promise<void> {
     await this.fetch(`/api/labels/${id}`, { method: "DELETE" });
+  }
+
+  // Intents and the war table. Every route answers 404 while the server's
+  // intents flag is off; callers gate on INTENTS_V1_FLAG before asking.
+  async listIntents(): Promise<ListIntentsResponse> {
+    const raw = await this.fetch<unknown>(`/api/intents`);
+    return parseWithFallback(raw, ListIntentsResponseSchema, EMPTY_LIST_INTENTS_RESPONSE, {
+      endpoint: "GET /api/intents",
+    });
+  }
+
+  async getIntent(id: string): Promise<Intent> {
+    const raw = await this.fetch<unknown>(`/api/intents/${encodeURIComponent(id)}`);
+    return parseWithFallback(raw, IntentSchema, EMPTY_INTENT, {
+      endpoint: "GET /api/intents/{id}",
+    });
+  }
+
+  async createIntent(data: CreateIntentRequest): Promise<Intent> {
+    const raw = await this.fetch<unknown>(`/api/intents`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, IntentSchema, EMPTY_INTENT, {
+      endpoint: "POST /api/intents",
+    });
+  }
+
+  async updateIntent(id: string, data: UpdateIntentRequest): Promise<Intent> {
+    const raw = await this.fetch<unknown>(`/api/intents/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, IntentSchema, EMPTY_INTENT, {
+      endpoint: "PATCH /api/intents/{id}",
+    });
+  }
+
+  async deleteIntent(id: string): Promise<void> {
+    await this.fetch(`/api/intents/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  async getIntentWarTable(): Promise<IntentWarTable> {
+    const raw = await this.fetch<unknown>(`/api/intents/war-table`);
+    return parseWithFallback(raw, IntentWarTableSchema, EMPTY_INTENT_WAR_TABLE, {
+      endpoint: "GET /api/intents/war-table",
+    });
+  }
+
+  /** `id` is an intent id, or `"unassigned"` for the issues with no intent. */
+  async getIntentDetail(id: string): Promise<IntentDetail> {
+    const raw = await this.fetch<unknown>(`/api/intents/${encodeURIComponent(id)}/detail`);
+    return parseWithFallback(raw, IntentDetailSchema, EMPTY_INTENT_DETAIL, {
+      endpoint: "GET /api/intents/{id}/detail",
+    });
+  }
+
+  async getIssueIntent(issueId: string): Promise<IssueIntentAssignment> {
+    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/intent`);
+    return parseWithFallback(raw, IssueIntentAssignmentSchema, EMPTY_ISSUE_INTENT_ASSIGNMENT, {
+      endpoint: "GET /api/issues/{id}/intent",
+    });
+  }
+
+  async setIssueIntent(issueId: string, intentId: string | null): Promise<IssueIntentAssignment> {
+    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/intent`, {
+      method: "PUT",
+      body: JSON.stringify({ intent_id: intentId }),
+    });
+    return parseWithFallback(raw, IssueIntentAssignmentSchema, EMPTY_ISSUE_INTENT_ASSIGNMENT, {
+      endpoint: "PUT /api/issues/{id}/intent",
+    });
   }
 
   // Workspace workflows (MUL-7420). Any workspace member may read and create

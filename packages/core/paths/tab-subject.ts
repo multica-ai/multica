@@ -108,6 +108,9 @@ export function parseTabSubject(url: string): TabSubject {
         : { kind: "page", page: "squads" };
     case "usage":
       return { kind: "page", page: "usage" };
+    case "intents":
+      // The board and an intent's detail share the page presentation.
+      return { kind: "page", page: "intents" };
     case "inbox":
       return {
         kind: "inbox",
