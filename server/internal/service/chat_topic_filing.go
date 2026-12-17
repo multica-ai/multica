@@ -295,14 +295,18 @@ type ChatTopicRouterAnswer struct {
 }
 
 var (
-	chatTopicRouterHitRe = regexp.MustCompile(`^[Tt]([0-9]{1,9})$`)
+	chatTopicRouterHitRe = regexp.MustCompile(`^[Tt]([0-9]{1,9})(?:\s*:.*)?$`)
 	chatTopicRouterNewRe = regexp.MustCompile(`^(?i:new)\s*:\s*(.+)$`)
+	// chatTopicRouterGeneralRe accepts "general" alone or followed by a
+	// colon and a reason.
+	chatTopicRouterGeneralRe = regexp.MustCompile(`^(?i:general)(?:\s*:.*)?$`)
 )
 
 // ParseChatTopicRouterAnswer accepts exactly one of "T<n>", "new: <title>" or
 // "general" on a single line. Surrounding whitespace, wrapping quotes or
-// backticks and one trailing period are tolerated; anything else is a
-// failure.
+// backticks and one trailing period are tolerated, and so is a colon followed
+// by an echoed title or a reason after "T<n>" or "general" ("T2: Billing
+// export"), which small models often add. Anything else is a failure.
 func ParseChatTopicRouterAnswer(raw string) (ChatTopicRouterAnswer, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" || strings.ContainsAny(s, "\r\n") {
@@ -310,7 +314,7 @@ func ParseChatTopicRouterAnswer(raw string) (ChatTopicRouterAnswer, bool) {
 	}
 	s = strings.TrimSpace(strings.Trim(s, "`\"'"))
 	s = strings.TrimSpace(strings.TrimSuffix(s, "."))
-	if strings.EqualFold(s, ChatTopicGeneral) {
+	if chatTopicRouterGeneralRe.MatchString(s) {
 		return ChatTopicRouterAnswer{Kind: ChatTopicRouterGeneral}, true
 	}
 	if m := chatTopicRouterHitRe.FindStringSubmatch(s); m != nil {
