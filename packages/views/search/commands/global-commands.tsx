@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { toast } from "sonner";
 import {
   Archive,
+  ArrowLeftRight,
   CheckCheck,
   FolderPlus,
   MessageCircleQuestion,
@@ -12,6 +13,7 @@ import {
   SquarePen,
   Zap,
 } from "@multica/ui/icons";
+import { nextContentWidth, useAppearanceStore } from "@multica/core/appearance";
 import { useChatStore } from "@multica/core/chat";
 import type { CommandBarContext } from "@multica/core/command-bar";
 import { useArchiveAllReadInbox, useMarkAllInboxRead } from "@multica/core/inbox/mutations";
@@ -35,11 +37,13 @@ const MEMBER_ONLY_COMMAND_IDS = new Set(["new-issue", "chat-with-agent", "new-pr
 export function useGlobalCommands(contexts: readonly CommandBarContext[]): PaletteCommand[] {
   const { t } = useT("search");
   const { t: tInbox } = useT("inbox");
+  const { t: tSettings } = useT("settings");
   const palette = usePalette();
   const p = useWorkspacePaths();
   const navigation = useNavigation();
   const createIssueShortcut = useShortcut("createIssue");
   const toggleChatShortcut = useShortcut("toggleChat");
+  const cyclePageWidthShortcut = useShortcut("cyclePageWidth");
   const markAllRead = useMarkAllInboxRead();
   const archiveAllRead = useArchiveAllReadInbox();
   // A guest (MUL-9420) creates nothing and never chats with agents.
@@ -141,6 +145,24 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
         page: { type: "theme" },
       },
       {
+        id: "cycle-page-width",
+        label: t(($) => $.commands.cycle_page_width),
+        icon: ArrowLeftRight,
+        keywords: ["width", "page width", "wide", "full width", "margin", "compact", "页面宽度", "宽屏", "铺满", "留白", "边距"],
+        shortcut: cyclePageWidthShortcut,
+        run: () => {
+          const state = useAppearanceStore.getState();
+          const next = nextContentWidth(state.contentWidth);
+          state.set({ contentWidth: next });
+          toast(
+            tSettings(($) => $.appearance.content_width.switched_toast, {
+              width: tSettings(($) => $.appearance.content_width[next]),
+            }),
+            { id: "content-width-toast" },
+          );
+        },
+      },
+      {
         id: "feedback",
         label: t(($) => $.commands.send_feedback),
         icon: MessageCircleQuestion,
@@ -152,6 +174,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
   }, [
     archiveAllRead,
     createIssueShortcut,
+    cyclePageWidthShortcut,
     guest,
     inbox,
     markAllRead,
@@ -162,6 +185,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
     projectId,
     t,
     tInbox,
+    tSettings,
     toggleChatShortcut,
   ]);
 }

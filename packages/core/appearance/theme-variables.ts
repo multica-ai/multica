@@ -284,8 +284,14 @@ const LAYOUT: Entry[] = [
   ["space-xl", "Spacing step: an object page's top padding, the issue page's padding.", "2rem"],
   ["page-padding-x", "Side padding of page headers, the toolbars under them and full-width lists.", "var(--space-md, 1rem)"],
   ["sidebar-panel-width", "Starting width of the navigation panel, kept between 200px and 320px. Once the person drags its edge, their width wins.", "280px"],
-  ["content-max-width", "Widest the reading column gets on an issue page and in chat.", "clamp(56rem, 70cqi, 70rem)"],
+  ["content-max-width", "Widest the reading column gets on an issue page, document, and in chat.", "clamp(56rem, 70cqi, 70rem)"],
   ["object-page-max-width", "Widest the body of a project, agent, squad, runtime or other object page gets.", "760px"],
+  ["reading-gutter-desktop", "Side padding of the reading column on wide panes (issue, document, and chat).", "3.5rem"],
+  ["detail-page-padding-y", "Top and bottom padding of issue, document, and object detail pages.", "var(--space-xl, 2rem)"],
+  ["detail-section-gap", "Vertical gap between major sections on detail pages.", "1.5rem"],
+  ["comment-card-padding-x", "Side padding inside comment cards.", "1rem"],
+  ["comment-card-padding-y", "Top and bottom padding inside comment cards.", "0.75rem"],
+  ["comment-body-indent", "Left indent of comment bodies under the author avatar on wide panes.", "2rem"],
 ];
 
 const ISSUES: Entry[] = [

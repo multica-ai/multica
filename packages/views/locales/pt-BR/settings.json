@@ -368,9 +368,17 @@
     "layout": {
       "title": "Layout e acessibilidade"
     },
+    "content_width": {
+      "title": "Largura da página",
+      "description": "Largura de leitura em tarefas, documentos, chat e páginas de detalhes. Ajusta automaticamente em painéis estreitos.",
+      "standard": "Padrão",
+      "wide": "Larga",
+      "full": "Total",
+      "switched_toast": "Largura da página: {{width}}"
+    },
     "density": {
       "title": "Densidade",
-      "description": "Altura das linhas em listas de tarefas, busca e barra lateral, e espaçamento no quadro.",
+      "description": "Altura das linhas em listas, busca e barra lateral, além do espaçamento em quadros e páginas de detalhes.",
       "compact": "Compacta",
       "default": "Padrão",
       "comfortable": "Confortável"
@@ -435,6 +443,10 @@
       "toggleRightSidebar": {
         "label": "Alternar barra lateral direita",
         "description": "Disponível em páginas com barra lateral direita."
+      },
+      "cyclePageWidth": {
+        "label": "Alternar largura da página",
+        "description": "Alterna a largura de leitura entre Padrão, Larga e Total."
       },
       "toggleChat": {
         "label": "Alternar janela de chat",

@@ -41,6 +41,7 @@
     "new_autopilot": "새 오토파일럿",
     "chat_with_agent": "에이전트와 채팅",
     "change_theme": "테마 변경...",
+    "cycle_page_width": "페이지 너비 전환",
     "send_feedback": "피드백 보내기",
     "copy_issue_link": "태스크 링크 복사",
     "copy_identifier": "식별자 복사 ({{identifier}})",
