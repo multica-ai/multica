@@ -21,18 +21,28 @@ var updateCmd = &cobra.Command{
 
 func init() {
 	updateCmd.Flags().DurationVar(&updateDownloadTimeout, "download-timeout", cli.DefaultUpdateDownloadTimeout, "Maximum time to wait for the release archive download")
+	updateCmd.Flags().String("channel", string(cli.ReleaseChannelStable), "Release channel to install: stable (published release) or candidate (latest pre-release build)")
 }
 
-func runUpdate(_ *cobra.Command, _ []string) error {
+func runUpdate(cmd *cobra.Command, _ []string) error {
 	if updateDownloadTimeout <= 0 {
 		return fmt.Errorf("download timeout must be greater than zero")
+	}
+
+	channelName, _ := cmd.Flags().GetString("channel")
+	channel, err := cli.ParseReleaseChannel(channelName)
+	if err != nil {
+		return err
 	}
 
 	fmt.Fprintf(os.Stderr, "Current version: %s (commit: %s, built: %s)\n", version, commit, date)
 
 	// Check the configured release source.
-	latest, err := cli.FetchLatestRelease()
+	latest, err := cli.FetchLatestReleaseInChannel(channel)
 	if err != nil {
+		if channel == cli.ReleaseChannelCandidate {
+			return fmt.Errorf("could not find a candidate build: %w", err)
+		}
 		fmt.Fprintf(os.Stderr, "Warning: could not check latest version: %v\n", err)
 	} else {
 		latestVer := strings.TrimPrefix(latest.TagName, "v")
@@ -41,11 +51,18 @@ func runUpdate(_ *cobra.Command, _ []string) error {
 			fmt.Fprintln(os.Stderr, "Already up to date.")
 			return nil
 		}
-		fmt.Fprintf(os.Stderr, "Latest version:  %s\n\n", latest.TagName)
+		if channel == cli.ReleaseChannelCandidate {
+			fmt.Fprintf(os.Stderr, "Latest candidate: %s\n\n", latest.TagName)
+		} else {
+			fmt.Fprintf(os.Stderr, "Latest version:  %s\n\n", latest.TagName)
+		}
 	}
 
 	// Detect installation method and update accordingly.
 	if cli.IsBrewInstall() {
+		if channel == cli.ReleaseChannelCandidate {
+			return fmt.Errorf("a Homebrew install cannot take a candidate build; install the candidate archive over the CLI instead")
+		}
 		fmt.Fprintln(os.Stderr, "Updating via Homebrew...")
 		output, err := cli.UpdateViaBrew()
 		if err != nil {

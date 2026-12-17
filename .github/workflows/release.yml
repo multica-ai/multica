@@ -7,6 +7,10 @@ on:
       # tags broadly at the trigger layer, then enforce strict semver below.
       - "v*.*.*"
       - "!v*-dirty*"
+      # Candidate tags are published by candidate-release.yml as pre-releases.
+      # They must not run through the stable pipeline as well, or the same tag
+      # would be released twice.
+      - "!v*-candidate.*"
 
 permissions:
   contents: write

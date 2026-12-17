@@ -1,0 +1,135 @@
+name: Candidate release
+
+# Publishes a pre-release build of the CLI for the candidate channel, so a fix
+# can be exercised on a real machine before it ships in a stable release. The
+# release is a GitHub pre-release: it never becomes the "latest" release, and
+# the Homebrew tap is left alone.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Base version of the candidate (e.g. 0.14.3)"
+        required: true
+        type: string
+      ref:
+        description: "Ref to build the candidate from"
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache-dependency-path: server/go.sum
+
+      - name: Record Go toolchain
+        run: go version
+
+      - name: Run Go tests
+        run: bash scripts/test-go.sh
+
+      - name: Scan Go vulnerabilities
+        working-directory: server
+        run: go tool govulncheck ./...
+
+      - name: Compute candidate tag
+        id: candidate
+        shell: bash
+        env:
+          BASE_VERSION: ${{ inputs.version }}
+        run: |
+          base="${BASE_VERSION#v}"
+          if [[ ! "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like X.Y.Z; got '$BASE_VERSION'."
+            exit 1
+          fi
+          tag="v${base}-candidate.${GITHUB_RUN_NUMBER}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Tag the candidate build
+        shell: bash
+        env:
+          TAG: ${{ steps.candidate.outputs.tag }}
+        run: git tag "$TAG" "$GITHUB_SHA"
+
+      - name: Build release artifacts
+        # The changelog is skipped: it compares the previous tag with the
+        # candidate tag on GitHub, and the candidate tag does not exist there
+        # yet. The release notes below carry the same information.
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean --skip=publish,changelog
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The Homebrew publisher is skipped for a candidate, but the release
+          # config still references this variable. An empty placeholder keeps
+          # the tap out of reach: a candidate never publishes a formula.
+          HOMEBREW_TAP_GITHUB_TOKEN: ""
+
+      - name: Verify the candidate artifacts
+        shell: bash
+        env:
+          TAG: ${{ steps.candidate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          archives=()
+          for asset in dist/*.tar.gz dist/*.zip; do
+            [ -e "$asset" ] || continue
+            archives+=("$asset")
+          done
+          if [ "${#archives[@]}" -eq 0 ]; then
+            echo "::error::no release archives were built"
+            exit 1
+          fi
+          if [ ! -f dist/checksums.txt ]; then
+            (cd dist && shasum -a 256 ./*.tar.gz ./*.zip > checksums.txt)
+          fi
+          for asset in "${archives[@]}"; do
+            name="$(basename "$asset")"
+            grep -q " $name$" dist/checksums.txt || {
+              echo "::error::checksums.txt has no entry for $name"
+              exit 1
+            }
+          done
+          ls -l dist
+
+      - name: Publish the candidate pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.candidate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          assets=()
+          for asset in dist/*.tar.gz dist/*.zip; do
+            [ -e "$asset" ] || continue
+            assets+=("$asset")
+          done
+          assets+=(dist/checksums.txt)
+          notes="Candidate build of $GITHUB_SHA."
+          notes="$notes Install it on a runtime with: multica runtime update <runtime-id> --channel candidate --wait"
+          gh release create "$TAG" \
+            --prerelease \
+            --title "$TAG" \
+            --target "$GITHUB_SHA" \
+            --notes "$notes" \
+            "${assets[@]}"

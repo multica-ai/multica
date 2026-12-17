@@ -65,6 +65,13 @@ type GitHubRelease struct {
 	TagName string               `json:"tag_name"`
 	HTMLURL string               `json:"html_url"`
 	Assets  []GitHubReleaseAsset `json:"assets"`
+	// Prerelease marks a candidate build, such as v0.14.3-candidate.1.
+	// GitHub keeps pre-releases out of the "latest" release, so the stable
+	// channel never resolves to one.
+	Prerelease bool `json:"prerelease"`
+	// Draft marks an unpublished release. Drafts are not installable and
+	// are skipped when a channel picks a build.
+	Draft bool `json:"draft"`
 }
 
 // IsReleaseVersion reports whether v looks like a tagged release version
@@ -92,6 +99,19 @@ func IsReleaseVersion(v string) bool {
 		}
 	}
 	return true
+}
+
+// IsPrereleaseVersion reports whether v carries a pre-release suffix (for
+// example "0.14.3-candidate.1"), the shape a candidate build is published
+// under. A plain "0.14.3" is not a pre-release.
+func IsPrereleaseVersion(v string) bool {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), "v"))
+	base, suffix, found := strings.Cut(s, "-")
+	if !found || suffix == "" {
+		return false
+	}
+	_, ok := parseReleaseVersion(base)
+	return ok
 }
 
 // IsNewerVersion reports whether latest is strictly newer than current. Both
@@ -254,7 +274,7 @@ func verifyAssetSHA256(data []byte, expectedHex, assetName string) error {
 
 func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
 	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
-	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/tags/"+url.PathEscape(tag), nil)
+	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/"+releaseRepo()+"/releases/tags/"+url.PathEscape(tag), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +300,7 @@ func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
 // FetchLatestRelease fetches the latest release tag from the multica GitHub repo.
 func FetchLatestRelease() (*GitHubRelease, error) {
 	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
-	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/latest", nil)
+	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/"+releaseRepo()+"/releases/latest", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -399,6 +419,14 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 		return "", fmt.Errorf("resolve symlink: %w", err)
 	}
 
+	return installReleaseBinary(exePath, targetVersion, downloadTimeout)
+}
+
+// installReleaseBinary downloads targetVersion's release archive and replaces
+// the binary at exePath. It is split out from UpdateViaDownloadWithTimeout so
+// the install path can be exercised against a throwaway binary in tests
+// instead of the running executable.
+func installReleaseBinary(exePath, targetVersion string, downloadTimeout time.Duration) (string, error) {
 	tag := normalizeReleaseTag(targetVersion)
 	release, err := fetchReleaseByTag(tag)
 	if err != nil {
