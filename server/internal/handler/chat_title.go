@@ -167,7 +167,7 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 		return db.ChatSession{}, false, err
 	}
 
-	title := sanitizeChatTitle(raw)
+	title := sanitizeChatTitle(chatTitleAnswer(raw))
 	if title == "" {
 		// Model returned only quotes/punctuation/whitespace — treat as "no
 		// usable title" and fall back silently to the original.
@@ -188,6 +188,27 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 		return db.ChatSession{}, false, err
 	}
 	return updated, true, nil
+}
+
+// Some gateways include thinking blocks in content. Strip them before the
+// title length cap can discard the answer. A template may supply the opening
+// tag itself, leaving only a closing tag in the response. Preserve literal
+// tag pairs in the middle of a title.
+func chatTitleAnswer(raw string) string {
+	text := strings.TrimSpace(raw)
+	if !strings.Contains(text, "<think>") {
+		if _, answer, ok := strings.Cut(text, "</think>"); ok {
+			return answer
+		}
+	}
+	for strings.HasPrefix(text, "<think>") {
+		_, answer, ok := strings.Cut(text, "</think>")
+		if !ok {
+			return ""
+		}
+		text = strings.TrimSpace(answer)
+	}
+	return text
 }
 
 // chatTitleLabelPrefixes are leading labels a model sometimes prepends despite
