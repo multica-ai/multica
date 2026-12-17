@@ -201,17 +201,62 @@ describe("childIssuesOptions", () => {
     unsubDisabled();
     qc.clear();
   });
+
+  it("retries when a secondary observer mounts after a failed background refresh (MUL-11438)", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const parentId = "parent-1";
+    const newChild = makeIssue(1, { parent_issue_id: parentId });
+    const listChildIssues = vi
+      .fn()
+      .mockResolvedValueOnce({ issues: [] })
+      .mockRejectedValueOnce(new Error("503 Service Unavailable"))
+      .mockResolvedValueOnce({ issues: [newChild] });
+    installFakeChildApi(listChildIssues);
+
+    // Primary observer loads initial empty list.
+    const primary = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubPrimary = primary.subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(listChildIssues).toHaveBeenCalledTimes(1);
+      expect(primary.getCurrentResult().data).toEqual([]);
+    });
+
+    // Background refresh fails with 503, leaving cached data invalidated/errored.
+    await qc.invalidateQueries({ queryKey: issueKeys.children(WS_ID, parentId) });
+    await vi.waitFor(() => {
+      expect(listChildIssues).toHaveBeenCalledTimes(2);
+      expect(primary.getCurrentResult().isError).toBe(true);
+    });
+
+    // Reopening a secondary observer (e.g. header ⋯ menu) retries and heals the list.
+    const secondary = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubSecondary = secondary.subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(listChildIssues).toHaveBeenCalledTimes(3);
+      expect(primary.getCurrentResult().data).toEqual([newChild]);
+      expect(secondary.getCurrentResult().data).toEqual([newChild]);
+      expect(secondary.getCurrentResult().isError).toBe(false);
+    });
+
+    unsubSecondary();
+    unsubPrimary();
+    qc.clear();
+  });
 });
 
 describe("issueDuplicatesOptions", () => {
-  it("refetches on first active mount but not when a secondary observer mounts alongside it", async () => {
+  it("keeps refetchOnMount: always so expanding the sidebar refreshes renamed duplicate titles", async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     });
     const issueId = "issue-1";
-    const listIssueDuplicates = vi.fn().mockResolvedValue({ duplicate_of: null, duplicates: [] });
+    const listIssueDuplicates = vi
+      .fn()
+      .mockResolvedValueOnce({ duplicate_of: null, duplicates: [] })
+      .mockResolvedValueOnce({ duplicate_of: null, duplicates: [] });
     setApiInstance({ listIssueDuplicates } as unknown as ApiClient);
-    qc.setQueryData(issueKeys.duplicates(WS_ID, issueId), { duplicate_of: null, duplicates: [] });
 
     const primary = new QueryObserver(qc, issueDuplicatesOptions(WS_ID, issueId));
     const unsubPrimary = primary.subscribe(() => {});
@@ -222,8 +267,9 @@ describe("issueDuplicatesOptions", () => {
 
     const secondary = new QueryObserver(qc, issueDuplicatesOptions(WS_ID, issueId));
     const unsubSecondary = secondary.subscribe(() => {});
-    expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
-    expect(secondary.getCurrentResult().isFetching).toBe(false);
+    await vi.waitFor(() => {
+      expect(listIssueDuplicates).toHaveBeenCalledTimes(2);
+    });
 
     unsubSecondary();
     unsubPrimary();

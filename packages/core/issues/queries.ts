@@ -547,25 +547,6 @@ export function childIssueProgressOptions(wsId: string) {
   });
 }
 
-/**
- * Refetch a `staleTime: Infinity` issue relation when the first active observer
- * mounts (e.g. returning to an issue after a write happened while another
- * workspace held the realtime subscription), without re-fetching — and flipping
- * `isFetching` for every live observer — whenever a secondary surface (such as
- * the header `⋯` menu or a modal) mounts alongside an already-active observer.
- */
-function refetchOnFirstActiveMount<TQuery extends { observers: ReadonlyArray<{ options: { enabled?: unknown } }> }>(
-  query: TQuery,
-): "always" | false {
-  const activeObservers = query.observers.filter((observer) => {
-    const enabled = observer.options.enabled;
-    return typeof enabled === "function"
-      ? (enabled as (q: TQuery) => boolean)(query) !== false
-      : enabled !== false;
-  }).length;
-  return activeObservers <= 1 ? "always" : false;
-}
-
 /** Both sides of an issue's duplicate relation: its original and its duplicates. */
 export function issueDuplicatesOptions(wsId: string, id: string) {
   return queryOptions({
@@ -574,7 +555,7 @@ export function issueDuplicatesOptions(wsId: string, id: string) {
     // Same reason as childIssuesOptions: a mark written while this workspace
     // is not the active realtime subscription would otherwise leave the
     // Infinity-stale snapshot wrong when the issue is opened again.
-    refetchOnMount: refetchOnFirstActiveMount,
+    refetchOnMount: "always",
   });
 }
 
@@ -587,10 +568,20 @@ export function childIssuesOptions(wsId: string, id: string) {
     // desktop tab is showing another workspace). The global Infinity
     // staleTime would otherwise reuse an incomplete children snapshot when
     // the parent is opened again, with no later event guaranteed to heal it.
-    // Scoped to the first active observer so secondary surfaces mounting on an
-    // already-open issue (e.g. the Inbox header `⋯` menu) reuse the live query
-    // instead of firing a redundant refetch and flashing `isFetching` (MUL-11438).
-    refetchOnMount: refetchOnFirstActiveMount,
+    // Force a refetch on the first active observer, and fall back to `true`
+    // (refetch only when invalidated/errored) when a secondary surface such as
+    // the Inbox header `⋯` menu mounts alongside a live observer — avoiding a
+    // redundant refetch and `isFetching` flash on fresh data while still
+    // recovering after a failed refresh or outdated mark (MUL-11438).
+    refetchOnMount: (query) => {
+      const activeObservers = query.observers.filter((observer) => {
+        const enabled = observer.options.enabled;
+        return typeof enabled === "function"
+          ? enabled(query) !== false
+          : enabled !== false;
+      }).length;
+      return activeObservers <= 1 ? "always" : true;
+    },
     // Pinned rather than inherited: readers take `isStale` to mean a realtime
     // event marked the list outdated (see outdated-child-lists.ts), which
     // holds only while nothing goes stale by age.
