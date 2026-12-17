@@ -292,10 +292,13 @@ multica skill get <skill-id>
 multica skill import --url <skill-url>
 multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
+multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
 複数のスキルを外すには、`remove` に ID をカンマ区切りで渡します。最初のエラーで停止し、それまでに外したスキルは元に戻りません。再試行の前に `multica agent skills list <agent-id>` で確認してください。
+
+`set` はエージェントのスキル一覧全体を渡した ID で置き換え、一覧にないスキルは外されます。一覧に残るスキルは現在の有効・無効の状態を保ち、新しく追加したスキルは有効な状態で始まります。
 
 インポートで同名のスキルに当たった場合、デフォルトでは既存の内容を変更せずに停止します。意図に応じて選択してください:
 
