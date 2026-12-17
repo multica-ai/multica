@@ -21,4 +21,4 @@ CREATE TABLE IF NOT EXISTS wakeup_callback (
     outcome JSONB
 );
 
--- The token index is built concurrently in 834.
+-- The token index is built concurrently in 880.
