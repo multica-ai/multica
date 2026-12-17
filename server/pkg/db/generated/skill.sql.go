@@ -932,12 +932,22 @@ func (q *Queries) RemoveAgentSkill(ctx context.Context, arg RemoveAgentSkillPara
 	return err
 }
 
-const removeAllAgentSkills = `-- name: RemoveAllAgentSkills :exec
-DELETE FROM agent_skill WHERE agent_id = $1
+const removeAgentSkillsNotIn = `-- name: RemoveAgentSkillsNotIn :exec
+DELETE FROM agent_skill
+WHERE agent_id = $1
+  AND skill_id <> ALL(COALESCE($2::uuid[], '{}'::uuid[]))
 `
 
-func (q *Queries) RemoveAllAgentSkills(ctx context.Context, agentID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, removeAllAgentSkills, agentID)
+type RemoveAgentSkillsNotInParams struct {
+	AgentID      pgtype.UUID   `json:"agent_id"`
+	KeepSkillIds []pgtype.UUID `json:"keep_skill_ids"`
+}
+
+// Unbinds every skill not in keep_skill_ids. Bindings that stay are left
+// untouched, so their enabled flag survives a full replace. A NULL list is
+// treated as empty and removes everything.
+func (q *Queries) RemoveAgentSkillsNotIn(ctx context.Context, arg RemoveAgentSkillsNotInParams) error {
+	_, err := q.db.Exec(ctx, removeAgentSkillsNotIn, arg.AgentID, arg.KeepSkillIds)
 	return err
 }
 

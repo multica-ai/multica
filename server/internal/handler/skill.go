@@ -3126,7 +3126,8 @@ func (h *Handler) ListAgentSkills(w http.ResponseWriter, r *http.Request) {
 }
 
 // SetAgentSkills replaces the agent's skills with the requested set. A skill
-// the caller cannot see may stay only if it is already bound.
+// the caller cannot see may stay only if it is already bound. Skills that are
+// in both the old and new set keep their binding, including a disabled state.
 func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	agent, ok := h.loadAgentForUser(w, r, id)
@@ -3167,8 +3168,11 @@ func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.Queries.WithTx(tx)
 
-	if err := qtx.RemoveAllAgentSkills(r.Context(), agent.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to clear agent skills")
+	if err := qtx.RemoveAgentSkillsNotIn(r.Context(), db.RemoveAgentSkillsNotInParams{
+		AgentID:      agent.ID,
+		KeepSkillIds: skillUUIDs,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to remove agent skills")
 		return
 	}
 
