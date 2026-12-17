@@ -938,7 +938,9 @@
       "tooltip_title": "Publicado via MCP externo",
       "tooltip_client": "Cliente: {{client}}",
       "tooltip_view_log": "Ver log MCP"
-    }
+    },
+    "trigger_blocked_issue_agent_consecutive_failures": "Execuções automáticas pausadas após três falhas consecutivas. Para retomar, inicie uma execução manual e deixe-a terminar com sucesso.",
+    "trigger_blocked_short_issue_agent_consecutive_failures": "Execuções automáticas pausadas"
   },
   "reply": {
     "recipients_changed": "O destino da resposta mudou. Revise os destinatários antes de enviar novamente.",
