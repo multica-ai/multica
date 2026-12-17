@@ -818,6 +818,10 @@ func TestClassifyTokenWindowNeedsExplicitWording(t *testing.T) {
 		{"413 byte limit from token slug is not overflow", "API Error: 413 acmetokenproxy: Request too large (max 32 MB)", ReasonAgentUnknown},
 		{"403 per-minute quota stays rate limit", "API Error: 403 quota exceeded for tokens per minute limit", ReasonAgentProviderCapacityOrRateLimit},
 		{"403 per-minute quota without limit word is rate limit", "API Error: 403 quota exceeded for tokens per minute", ReasonAgentProviderCapacityOrRateLimit},
+		{"403 quota with explicit overflow stays overflow", "API Error: 403 quota exceeded: prompt is too long: 250000 tokens > 200000 maximum", ReasonAgentContextOverflow},
+		{"403 quota with token limit wording stays overflow", "API Error: 403 quota exceeded: input exceeds the token limit of the model", ReasonAgentContextOverflow},
+		{"403 balance is too low is quota", "API Error: 403 balance is too low, please recharge", ReasonAgentProviderQuotaLimit},
+		{"403 usage limit keeps precedence over overflow wording", "API Error: 403 You've reached your usage limit (prompt is too long)", ReasonAgentProviderQuotaLimit},
 		{"403 RPM quota is rate limit", "API Error: 403 quota exceeded (RPM: 60)", ReasonAgentProviderCapacityOrRateLimit},
 		{"403 usage limit keeps quota precedence over per-minute wording", "API Error: 403 You've reached your usage limit (60 requests per minute)", ReasonAgentProviderQuotaLimit},
 		{"413 byte limit with RPM label is not overflow", "API Error: 413 Request too large (max 32 MB); RPM: 60", ReasonAgentUnknown},
@@ -867,6 +871,8 @@ func TestNormalizeDaemonReasonUpgradesTokenSubstringQuota(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{
+		"API Error: 403 quota exceeded: prompt is too long: 250000 tokens > 200000 maximum",
+		"API Error: 403 quota exceeded: input exceeds the token limit of the model",
 		"you exceeded the token limit",
 		"token limit reached; check your quota",
 		"API Error: 400 prompt token count of 210000 exceeds the limit of 200000",

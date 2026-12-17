@@ -78,11 +78,15 @@ func isProviderContentFilter(lower string) bool {
 // Except for "usage limit", which has always beaten the per-minute guard, a
 // witness yields to explicit per-minute wording: "403 quota exceeded for
 // tokens per minute limit" is a rate limit to wait out, not a balance to top up.
+// Explicit overflow wording also wins over these witnesses: "403 quota
+// exceeded: prompt is too long" would hit the same overlong input after a
+// top-up, so it stays a resume-unsafe overflow.
 var quotaRejection403Witnesses = []string{
 	"quota exceeded",
 	"exceeded your current quota",
 	"insufficient balance",
 	"insufficient_balance",
+	"balance is too low",
 }
 
 // isQuotaRejection403 is shared by Classify and NormalizeDaemonReason so new
@@ -92,7 +96,8 @@ func isQuotaRejection403(lower string) bool {
 		return false
 	}
 	return strings.Contains(lower, "usage limit") ||
-		containsAny(lower, quotaRejection403Witnesses...) && !isTokenRateLimit(lower)
+		containsAny(lower, quotaRejection403Witnesses...) && !isTokenRateLimit(lower) &&
+			!explicitContextOverflow(lower) && !isTokenWindowOverflow(lower)
 }
 
 // isPerMinuteQuota403 is the per-minute half of the same 403 witnesses:
