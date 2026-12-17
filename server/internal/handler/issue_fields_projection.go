@@ -51,9 +51,31 @@ func knownIssueResponseFields() map[string]bool {
 	return issueResponseFields
 }
 
-// validateIssueFields rejects unknown ?fields names with a 400, so an API or
-// CLI caller gets an error instead of a silently empty response object.
-func validateIssueFields(w http.ResponseWriter, fields []string) bool {
+// issueListUnsupportedFields are IssueResponse keys that GET /api/issues never
+// fills: detail-only sections and the update-only run outcome. Accepting them
+// would return a `{}` row for every issue instead of an error.
+var issueListUnsupportedFields = map[string]bool{
+	"description_revision": true,
+	"blocking":             true,
+	"reactions":            true,
+	"attachments":          true,
+	"source_context":       true,
+	"autopilot_origin":     true,
+	"pinned_comments":      true,
+	"run_outcome":          true,
+}
+
+// issueDetailUnsupportedFields are IssueResponse keys that GET
+// /api/issues/{id} never fills: only the update response emits run_outcome.
+var issueDetailUnsupportedFields = map[string]bool{
+	"run_outcome": true,
+}
+
+// validateIssueFields rejects ?fields names the endpoint cannot return with a
+// 400 — unknown keys, and keys IssueResponse has but this endpoint never fills
+// (unsupported) — so an API or CLI caller gets an error instead of a silently
+// empty response object.
+func validateIssueFields(w http.ResponseWriter, fields []string, unsupported map[string]bool) bool {
 	if len(fields) == 0 {
 		return true
 	}
@@ -61,6 +83,10 @@ func validateIssueFields(w http.ResponseWriter, fields []string) bool {
 	for _, f := range fields {
 		if !known[f] {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid fields parameter: unknown field %q", f))
+			return false
+		}
+		if unsupported[f] {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid fields parameter: field %q is not returned by this endpoint", f))
 			return false
 		}
 	}

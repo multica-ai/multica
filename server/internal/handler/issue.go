@@ -1556,7 +1556,7 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	// Explicit ?fields projection. Parsed up front so the SQL can skip reading
 	// the description column when the response will not carry it.
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
-	if !validateIssueFields(w, fields) {
+	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
 		return
 	}
 	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
@@ -2769,7 +2769,7 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !validateIssueFields(w, fields) {
+	if !validateIssueFields(w, fields, issueDetailUnsupportedFields) {
 		return
 	}
 	// Agents quote the description back in edits; give them what people

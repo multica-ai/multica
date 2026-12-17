@@ -33,15 +33,51 @@ func TestValidateIssueFields(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
-	if !validateIssueFields(rec, []string{"id", "title"}) {
+	if !validateIssueFields(rec, []string{"id", "title"}, issueListUnsupportedFields) {
 		t.Fatalf("valid fields rejected: %s", rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	if validateIssueFields(rec, []string{"bogus_field"}) {
+	if validateIssueFields(rec, []string{"bogus_field"}, issueDetailUnsupportedFields) {
 		t.Fatal("unknown field accepted")
 	}
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+// TestValidateIssueFields_PerEndpoint pins that each endpoint only accepts the
+// IssueResponse keys it actually fills: a key the endpoint never populates
+// must be a 400, not a silently empty `{}` per row.
+func TestValidateIssueFields_PerEndpoint(t *testing.T) {
+	for _, f := range []string{"blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "description_revision", "run_outcome"} {
+		rec := httptest.NewRecorder()
+		if validateIssueFields(rec, []string{"id", f}, issueListUnsupportedFields) {
+			t.Errorf("list accepted %q, which it never fills", f)
+		} else if rec.Code != http.StatusBadRequest {
+			t.Errorf("list %q status = %d, want 400", f, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	if validateIssueFields(rec, []string{"id", "run_outcome"}, issueDetailUnsupportedFields) {
+		t.Error("detail accepted run_outcome, which only the update response emits")
+	} else if rec.Code != http.StatusBadRequest {
+		t.Errorf("detail run_outcome status = %d, want 400", rec.Code)
+	}
+	for _, f := range []string{"blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "description_revision", "labels"} {
+		rec := httptest.NewRecorder()
+		if !validateIssueFields(rec, []string{f}, issueDetailUnsupportedFields) {
+			t.Errorf("detail rejected %q: %s", f, rec.Body.String())
+		}
+	}
+	for f := range issueListUnsupportedFields {
+		if !knownIssueResponseFields()[f] {
+			t.Errorf("issueListUnsupportedFields has %q, which IssueResponse does not emit", f)
+		}
+	}
+	for f := range issueDetailUnsupportedFields {
+		if !knownIssueResponseFields()[f] {
+			t.Errorf("issueDetailUnsupportedFields has %q, which IssueResponse does not emit", f)
+		}
 	}
 }
 
@@ -187,6 +223,10 @@ func TestGetIssue_FieldsProjection(t *testing.T) {
 
 	badReq := withURLParam(newRequest(http.MethodGet, "/api/issues/"+fx.IssueID+"?fields=bogus_field", nil), "id", fx.IssueID)
 	testutil.Call(t, testHandler.GetIssue, badReq).Want(http.StatusBadRequest)
+
+	// run_outcome is an IssueResponse key, but only the update response fills it.
+	runOutcomeReq := withURLParam(newRequest(http.MethodGet, "/api/issues/"+fx.IssueID+"?fields=id,run_outcome", nil), "id", fx.IssueID)
+	testutil.Call(t, testHandler.GetIssue, runOutcomeReq).Want(http.StatusBadRequest)
 }
 
 // TestGetIssue_FieldsSkipsUnneededReads pins that a fields whitelist skips the
@@ -296,6 +336,11 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 	}
 	badReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&fields=bogus", nil)
 	testutil.Call(t, testHandler.ListIssues, badReq).Want(http.StatusBadRequest)
+
+	// blocking is a detail-only IssueResponse key the list never fills; it
+	// must be rejected instead of returning `{}` for every row.
+	blockingReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&fields=blocking", nil)
+	testutil.Call(t, testHandler.ListIssues, blockingReq).Want(http.StatusBadRequest)
 }
 
 // TestGetIssue_DefaultResponseKeysUnchanged pins the full default detail key

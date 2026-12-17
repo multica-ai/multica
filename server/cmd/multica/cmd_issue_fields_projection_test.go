@@ -125,6 +125,97 @@ func TestRunIssueGetCompactDropsEmptyValues(t *testing.T) {
 	}
 }
 
+// TestRunIssueGetCompactWithPinnedIsOneRequest pins that --compact with
+// pinned comments wanted costs a single request on a current server even when
+// the issue has no pins. Server-side compact would drop the empty
+// pinned_comments array, which the CLI reads as an older server and refetches
+// from /pinned-comments (re-reading the whole issue), so the CLI must keep
+// compact on its side when it needs the pins.
+func TestRunIssueGetCompactWithPinnedIsOneRequest(t *testing.T) {
+	requests := 0
+	var gotQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if strings.HasSuffix(r.URL.Path, "/pinned-comments") {
+			json.NewEncoder(w).Encode([]any{})
+			return
+		}
+		gotQuery = r.URL.Query()
+		// Mirrors the current server: a successful pin read is `[]`, and
+		// compact=true drops empty arrays.
+		issue := map[string]any{"id": "issue-1", "parent_issue_id": nil}
+		if r.URL.Query().Get("compact") != "true" {
+			issue["pinned_comments"] = []any{}
+		}
+		json.NewEncoder(w).Encode(issue)
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	for _, fields := range []string{"id,pinned_comments", ""} {
+		requests = 0
+		cmd := newIssueGetFieldsTestCmd()
+		if fields != "" {
+			_ = cmd.Flags().Set("fields", fields)
+		}
+		_ = cmd.Flags().Set("compact", "true")
+		out, err := captureStdout(t, func() error { return runIssueGet(cmd, []string{"MUL-1"}) })
+		if err != nil {
+			t.Fatalf("fields=%q: runIssueGet: %v", fields, err)
+		}
+		if requests != 1 {
+			t.Errorf("fields=%q: %d requests, want 1", fields, requests)
+		}
+		if got := gotQuery.Get("compact"); got != "" {
+			t.Errorf("fields=%q: compact query = %q, want it left to the client when pins are wanted", fields, got)
+		}
+		var issue map[string]any
+		if err := json.Unmarshal([]byte(out), &issue); err != nil {
+			t.Fatalf("unmarshal output: %v\n%s", err, out)
+		}
+		if _, present := issue["parent_issue_id"]; present {
+			t.Errorf("fields=%q: client-side compact kept null parent_issue_id: %#v", fields, issue)
+		}
+	}
+}
+
+// TestRunIssueGetResolvePropertiesNeedsPropertiesField pins that `issue get`
+// rejects --resolve-properties with a --fields list that drops properties
+// before any request, like `issue list` does.
+func TestRunIssueGetResolvePropertiesNeedsPropertiesField(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "properties": map[string]any{}})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	cmd := newIssueGetFieldsTestCmd()
+	_ = cmd.Flags().Set("fields", "id")
+	_ = cmd.Flags().Set("resolve-properties", "true")
+	err := runIssueGet(cmd, []string{"MUL-1"})
+	if err == nil || !strings.Contains(err.Error(), "--resolve-properties needs the properties field") {
+		t.Fatalf("err = %v, want --resolve-properties/--fields conflict", err)
+	}
+	if requests != 0 {
+		t.Fatalf("%d requests sent, want 0 (reject before reading)", requests)
+	}
+
+	// Table output ignores both flags, so the pair must not block it.
+	tableCmd := newIssueGetFieldsTestCmd()
+	_ = tableCmd.Flags().Set("output", "table")
+	_ = tableCmd.Flags().Set("fields", "id")
+	_ = tableCmd.Flags().Set("resolve-properties", "true")
+	if _, err := captureStdout(t, func() error { return runIssueGet(tableCmd, []string{"MUL-1"}) }); err != nil {
+		t.Fatalf("table output with --fields/--resolve-properties: %v", err)
+	}
+}
+
 func TestRunIssueGetFieldsRejectsUnknownField(t *testing.T) {
 	t.Setenv("MULTICA_SERVER_URL", "http://127.0.0.1:1")
 	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")

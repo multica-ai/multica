@@ -1064,21 +1064,9 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 		if outputFormat, _ := cmd.Flags().GetString("output"); outputFormat == "json" {
 			params.Set("fields", strings.Join(fields, ","))
 		}
-		keepsProperties := slices.Contains(fields, "properties")
-		// --fields without `properties` deletes the very key
-		// --resolve-properties rewrites, so the pair would either cost two
-		// requests for output nobody sees or leave the flag silently doing
-		// nothing. A passed-but-ignored flag is a footgun in scripts (the
-		// same reason --fields rejects "assignee" instead of dropping it),
-		// so say so instead of picking one of those.
-		//
-		// Only in JSON mode, though: both flags document themselves as having
-		// no effect on --output table, so a table reader who leaves them on
-		// the command line must still get their table.
 		outputFormat, _ := cmd.Flags().GetString("output")
-		resolve, _ := cmd.Flags().GetBool("resolve-properties")
-		if outputFormat == "json" && resolve && !keepsProperties {
-			return fmt.Errorf("--resolve-properties needs the properties field, but --fields does not include it; add properties to --fields or drop --resolve-properties")
+		if err := checkResolvePropertiesFields(cmd, fields, outputFormat == "json"); err != nil {
+			return err
 		}
 	}
 
@@ -1456,6 +1444,12 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	compact, _ := cmd.Flags().GetBool("compact")
+	// Checked before any request, the same way `issue list` does: otherwise a
+	// new server would silently drop the resolution with the projection, and
+	// an old one would still pay for (and could fail on) the property catalog.
+	if err := checkResolvePropertiesFields(cmd, fields, output != "table"); err != nil {
+		return err
+	}
 	// Pinned comments ride this response only when the caller wants them: by
 	// default (no --fields) or when --fields names pinned_comments. A narrow
 	// --fields otherwise pays for a section the projection would drop.
@@ -1471,7 +1465,11 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 		if len(fields) > 0 {
 			query.Set("fields", strings.Join(fields, ","))
 		}
-		if compact {
+		// Server-side compact drops an empty pinned_comments array, which the
+		// fallback below cannot tell apart from an older server that ignored
+		// include=pinned_comments, so it would refetch the pins. When the pins
+		// are wanted, compact only on the client (below) and keep the key.
+		if compact && !wantPinned {
 			query.Set("compact", "true")
 		}
 		if len(query) > 0 {
@@ -4412,6 +4410,27 @@ func parseIssueFieldsFlag(cmd *cobra.Command) ([]string, error) {
 		fields = append(fields, f)
 	}
 	return fields, nil
+}
+
+// checkResolvePropertiesFields rejects --resolve-properties combined with a
+// --fields list that drops `properties`: --fields deletes the very key
+// --resolve-properties rewrites, so the pair would either cost extra requests
+// for output nobody sees or leave the flag silently doing nothing. A
+// passed-but-ignored flag is a footgun in scripts (the same reason --fields
+// rejects "assignee" instead of dropping it), so say so instead of picking one
+// of those.
+//
+// Only in JSON mode, though: both flags document themselves as having no
+// effect on --output table, so a table reader who leaves them on the command
+// line must still get their table.
+func checkResolvePropertiesFields(cmd *cobra.Command, fields []string, jsonOutput bool) error {
+	if len(fields) == 0 || !jsonOutput || slices.Contains(fields, "properties") {
+		return nil
+	}
+	if resolve, _ := cmd.Flags().GetBool("resolve-properties"); resolve {
+		return fmt.Errorf("--resolve-properties needs the properties field, but --fields does not include it; add properties to --fields or drop --resolve-properties")
+	}
+	return nil
 }
 
 // parseIssueDetailFieldsFlag validates --fields against validIssueDetailFields
