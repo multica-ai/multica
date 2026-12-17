@@ -187,7 +187,7 @@ export function StarPrompt() {
     (tracker: ReturnType<typeof createQuietTypingTracker> | null) => {
       if (!tracker || !tracker.isQuiet(STAR_PROMPT_DELAY_MS)) return false;
       const session = useSessionPromptStore.getState();
-      if (session.corner !== null || session.surveyPending) return false;
+      if (session.corner !== null || session.surveyPending || session.updatePending) return false;
       if (useChatStore.getState().isOpen) return false;
       return true;
     },
@@ -423,6 +423,7 @@ export function StarPrompt() {
     const unsubSession = useSessionPromptStore.subscribe((state, prev) => {
       if (
         (prev.surveyPending && !state.surveyPending) ||
+        (prev.updatePending && !state.updatePending) ||
         (prev.corner !== null && state.corner === null)
       ) {
         resumeIfPending();
