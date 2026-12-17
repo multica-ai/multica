@@ -498,8 +498,8 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "roots_only and tail are mutually exclusive")
 		return
 	}
-	if rootsOnly && (beforeTimeStr != "" || beforeIDStr != "") {
-		writeError(w, http.StatusBadRequest, "roots_only does not support before / before_id")
+	if rootsOnly && sinceTime.Valid && (beforeTimeStr != "" || beforeIDStr != "") {
+		writeError(w, http.StatusBadRequest, "roots_only with since does not support before / before_id")
 		return
 	}
 	if threadStr != "" && recentStr != "" {
@@ -514,13 +514,13 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "before and before_id must be set together (composite cursor)")
 		return
 	}
-	// Cursor needs either a recent window (thread cursor) or a tailed thread
-	// (reply cursor). A bare cursor would otherwise fall through to the
-	// default / since path — returning a full timeline that the caller did
-	// not ask for. Reject loudly so the API surface matches the documented
-	// semantics.
-	if beforeTimeStr != "" && recentStr == "" && (threadStr == "" || tailStr == "") {
-		writeError(w, http.StatusBadRequest, "before / before_id require recent (thread cursor) or thread + tail (reply cursor)")
+	// Cursor needs a recent window (thread cursor), a tailed thread (reply
+	// cursor), or roots_only (root cursor). A bare cursor would otherwise fall
+	// through to the default / since path — returning a full timeline that the
+	// caller did not ask for. Reject loudly so the API surface matches the
+	// documented semantics.
+	if beforeTimeStr != "" && recentStr == "" && (threadStr == "" || tailStr == "") && !rootsOnly {
+		writeError(w, http.StatusBadRequest, "before / before_id require recent (thread cursor), thread + tail (reply cursor), or roots_only (root cursor)")
 		return
 	}
 
@@ -687,6 +687,33 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// GetIssueComment returns one comment of an issue with its full content. The
+// public MCP gateway reads a comment too long for one tool result through it,
+// in parts. Access follows the issue, exactly as for ListComments.
+func (h *Handler) GetIssueComment(w http.ResponseWriter, r *http.Request) {
+	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	commentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "commentId"), "comment id")
+	if !ok {
+		return
+	}
+	c, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+		ID:          commentUUID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && c.IssueID != issue.ID) {
+		writeError(w, http.StatusNotFound, "comment not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load comment")
+		return
+	}
+	writeJSON(w, http.StatusOK, h.commentResponseWithExtras(r, c))
 }
 
 // fetchCommentsArgs bundles the parsed query params so fetchCommentsForList
@@ -1095,6 +1122,9 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				return q.ListRootCommentsForIssue(ctx, db.ListRootCommentsForIssueParams{
 					IssueID:     issue.ID,
 					WorkspaceID: issue.WorkspaceID,
+					HasCursor:   args.HasCursor,
+					BeforeAt:    args.BeforeAt,
+					BeforeID:    args.BeforeID,
 					RowLimit:    commentProbeLimit(),
 				})
 			})
@@ -1125,9 +1155,16 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ResolutionContent: r.ResolutionContent,
 			}
 		}
-		return fetchCommentsResult{
+		res := fetchCommentsResult{
 			Comments: comments, RootStats: stats, CommentsTruncated: truncated,
-		}, nil
+		}
+		if truncated {
+			// The root cursor reads the roots older than this window.
+			oldest := rows[0]
+			res.NextBefore = oldest.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
+			res.NextBeforeID = uuidToString(oldest.ID)
+		}
+		return res, nil
 	}
 
 	// Since reads keep their chronological page shape. A probe makes the cap
