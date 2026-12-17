@@ -232,6 +232,42 @@ WHERE pr.workspace_id = sqlc.arg('workspace_id')
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
 ORDER BY pr_created_at DESC;
 
+-- name: ListMergedPullRequestBranches :many
+-- The merged pull request that carried each of the given branches, GitHub and
+-- self-hosted providers together, newest merge first. A local folder asks with
+-- the branch names it still has unmerged, so work that already landed upstream
+-- is labelled instead of looking forgotten; the folder itself never comes from
+-- here. Only links on issues in private projects the caller cannot see are left
+-- out, as in the issue lists; an unlinked PR belongs to no project.
+SELECT
+    pr.branch, 'github'::text AS provider, pr.repo_owner, pr.repo_name,
+    pr.pr_number, pr.title, pr.html_url, pr.merged_at
+FROM github_pull_request pr
+WHERE pr.workspace_id = sqlc.arg('workspace_id')
+  AND pr.state = 'merged'
+  AND pr.branch = ANY(sqlc.arg('branches')::text[])
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_pull_request ipr
+      JOIN issue i ON i.id = ipr.issue_id
+      WHERE ipr.pull_request_id = pr.id
+        AND i.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+  )
+UNION ALL
+SELECT
+    pr.branch, pr.provider, pr.repo_owner, pr.repo_name,
+    pr.pr_number, pr.title, pr.html_url, pr.merged_at
+FROM vcs_pull_request pr
+WHERE pr.workspace_id = sqlc.arg('workspace_id')
+  AND pr.state = 'merged'
+  AND pr.branch = ANY(sqlc.arg('branches')::text[])
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_vcs_pull_request ipr
+      JOIN issue i ON i.id = ipr.issue_id
+      WHERE ipr.pull_request_id = pr.id
+        AND i.project_id = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+  )
+ORDER BY merged_at DESC NULLS LAST;
+
 -- name: GetIssueReviewHeadSha :one
 -- Returns the head SHA of the commit currently "under review" for an issue:
 -- the most-recently-updated linked PR that still has an open/draft state and a

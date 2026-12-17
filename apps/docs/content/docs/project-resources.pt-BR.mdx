@@ -134,6 +134,22 @@ Há uma branch por conversa, e não uma por execução: `agent/<agent>/<issue>` 
 Uma execução que falhou no meio do caminho ainda relata sua branch: os commits do agente estão nela, e o que ficou sem commit é preservado conforme descrito em [Nada é descartado silenciosamente](#nothing-is-silently-lost).
 
 </Accordion>
+<Accordion title="Uma branch esquecida aparece na linha da pasta" id="unmerged-branches-are-visible">
+
+As branches que uma pasta recebeu e o estado de mesclagem de cada uma são lidos direto do repositório dessa pasta pelo app de desktop — nenhum servidor participa, então o selo só aparece para a pasta deste computador. Uma pasta ligada a outro computador não mostra nada aqui, e o app web, sem sistema de arquivos, também não mostra nada.
+
+Cada linha também diz o que a mesclagem traria — quantos arquivos, quantas linhas — e lista esses arquivos, com as letras A/M/D do git, a um clique.
+
+Cada branch não mesclada tem um botão **Mesclar**: ele mescla a branch na branch em que a pasta está. Suas alterações não commitadas atravessam a mesclagem em vez de bloqueá-la, então nada precisa ser commitado antes; ela só para por um arquivo não rastreado cujo conteúdo difere do da branch (um resto idêntico é removido, já que a mesclagem o recriaria), e uma mesclagem com conflito é desfeita, deixando a pasta como estava. Nada é enviado para um remoto e nenhum pull request é aberto.
+
+Quando o workspace está conectado ao seu host de código, uma branch cuja pull request já foi mesclada no remoto indica isso, com um link para essa pull request. Até alguém fazer pull, a branch continua parecendo não mesclada aqui, e mesclá-la de novo traria trabalho que já entrou.
+
+Uma tarefa cuja execução entregou uma branch assim a lista na própria barra lateral, com o mesmo estado e o mesmo botão **Mesclar**, então a branch também aparece a partir do trabalho que a originou.
+
+Quando o git não consegue terminar — um conflito real, ou um arquivo cujo conteúdo difere do da branch — a linha oferece entregar a mesclagem a quem a tarefa está atribuída: o agente recebe um comentário com a instrução, resolve a mesclagem na própria execução e entrega uma branch que você pode mesclar.
+
+</Accordion>
+
 <Accordion title="Uma continuação retoma de onde a última execução parou" id="follow-ups-continue-the-branch">
 
 A próxima rodada no mesmo tópico (ou na linha de atribuição) faz checkout dessa mesma branch novamente, para que o agente parta do trabalho que acabou de entregar em vez de recomeçar do `HEAD` deixando as próprias alterações isoladas em outra branch. Tópicos de comentários separados na mesma tarefa recebem suas próprias branches `agent/<agent>/<issue>-<thread>` para executar simultaneamente sem conflito. Um tópico novo começa a partir do seu `HEAD`, como uma primeira execução, e não da branch de outro tópico ou da execução de atribuição. Apenas o que você alterou no seu diretório desde a última execução é reproduzido por cima; a branch já carrega o restante. Faça merge da branch e a execução seguinte volta a partir do seu `HEAD`.

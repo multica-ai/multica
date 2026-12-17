@@ -658,6 +658,89 @@ func (q *Queries) ListIssuePullRequestSummaries(ctx context.Context, arg ListIss
 	return items, nil
 }
 
+const listMergedPullRequestBranches = `-- name: ListMergedPullRequestBranches :many
+SELECT
+    pr.branch, 'github'::text AS provider, pr.repo_owner, pr.repo_name,
+    pr.pr_number, pr.title, pr.html_url, pr.merged_at
+FROM github_pull_request pr
+WHERE pr.workspace_id = $1
+  AND pr.state = 'merged'
+  AND pr.branch = ANY($2::text[])
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_pull_request ipr
+      JOIN issue i ON i.id = ipr.issue_id
+      WHERE ipr.pull_request_id = pr.id
+        AND i.project_id = ANY($3::uuid[])
+  )
+UNION ALL
+SELECT
+    pr.branch, pr.provider, pr.repo_owner, pr.repo_name,
+    pr.pr_number, pr.title, pr.html_url, pr.merged_at
+FROM vcs_pull_request pr
+WHERE pr.workspace_id = $1
+  AND pr.state = 'merged'
+  AND pr.branch = ANY($2::text[])
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_vcs_pull_request ipr
+      JOIN issue i ON i.id = ipr.issue_id
+      WHERE ipr.pull_request_id = pr.id
+        AND i.project_id = ANY($3::uuid[])
+  )
+ORDER BY merged_at DESC NULLS LAST
+`
+
+type ListMergedPullRequestBranchesParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	Branches         []string      `json:"branches"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type ListMergedPullRequestBranchesRow struct {
+	Branch    pgtype.Text        `json:"branch"`
+	Provider  string             `json:"provider"`
+	RepoOwner string             `json:"repo_owner"`
+	RepoName  string             `json:"repo_name"`
+	PrNumber  int32              `json:"pr_number"`
+	Title     string             `json:"title"`
+	HtmlUrl   string             `json:"html_url"`
+	MergedAt  pgtype.Timestamptz `json:"merged_at"`
+}
+
+// The merged pull request that carried each of the given branches, GitHub and
+// self-hosted providers together, newest merge first. A local folder asks with
+// the branch names it still has unmerged, so work that already landed upstream
+// is labelled instead of looking forgotten; the folder itself never comes from
+// here. Only links on issues in private projects the caller cannot see are left
+// out, as in the issue lists; an unlinked PR belongs to no project.
+func (q *Queries) ListMergedPullRequestBranches(ctx context.Context, arg ListMergedPullRequestBranchesParams) ([]ListMergedPullRequestBranchesRow, error) {
+	rows, err := q.db.Query(ctx, listMergedPullRequestBranches, arg.WorkspaceID, arg.Branches, arg.HiddenProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMergedPullRequestBranchesRow{}
+	for rows.Next() {
+		var i ListMergedPullRequestBranchesRow
+		if err := rows.Scan(
+			&i.Branch,
+			&i.Provider,
+			&i.RepoOwner,
+			&i.RepoName,
+			&i.PrNumber,
+			&i.Title,
+			&i.HtmlUrl,
+			&i.MergedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPullRequestsByIssue = `-- name: ListPullRequestsByIssue :many
 WITH issue_prs AS (
     SELECT pr.id, pr.snapshot_head_sha

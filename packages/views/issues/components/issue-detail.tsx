@@ -143,6 +143,7 @@ import { useWakeupText } from "./wakeup-presentation";
 import { QuickActionsSection } from "./quick-actions-section";
 import { PluginPanelSection } from "../../plugins";
 import { PullRequestsSection } from "./pull-requests-section";
+import { IssueBranchesSection } from "./issue-branches-section";
 import { IssueEnvironmentsSection } from "./issue-environments-section";
 import { useGitHubSettings } from "@multica/core/github";
 import { useFeatureEnabled } from "@multica/core/config";
@@ -3636,6 +3637,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         onOpenChange={setPullRequestsOpen}
         reveal={sidebarReveal === "pull_requests"}
         onRevealEnd={endSidebarReveal}
+      />
+    ),
+    // The branches this issue's runs delivered into a folder, and whether they
+    // have been merged since. Names come with the runs; only the folder's own
+    // computer can say more.
+    branches: (
+      <IssueBranchesSection
+        issueId={id}
+        assigneeType={issue.assignee_type}
+        assigneeId={issue.assignee_id}
       />
     ),
     // Environments the issue's runs left running, and the "+" that starts one.

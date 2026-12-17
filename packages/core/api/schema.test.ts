@@ -1205,6 +1205,78 @@ describe("ApiClient schema fallback", () => {
     });
   });
 
+  describe("listMergedPullRequestBranches", () => {
+    it("asks by branch name and keeps every field the label needs", async () => {
+      stubFetchJson({
+        branches: [
+          {
+            branch: "agent/eng-1/fix-pricing",
+            provider: "github",
+            repo_owner: "acme",
+            repo_name: "widget",
+            number: 12,
+            title: "Fix pricing",
+            html_url: "https://github.com/acme/widget/pull/12",
+            merged_at: "2026-08-01T10:00:00Z",
+          },
+        ],
+      });
+      const client = new ApiClient("https://api.example.test");
+
+      await expect(
+        client.listMergedPullRequestBranches(["agent/eng-1/fix-pricing"]),
+      ).resolves.toEqual({
+        branches: [
+          {
+            branch: "agent/eng-1/fix-pricing",
+            provider: "github",
+            repo_owner: "acme",
+            repo_name: "widget",
+            number: 12,
+            title: "Fix pricing",
+            html_url: "https://github.com/acme/widget/pull/12",
+            merged_at: "2026-08-01T10:00:00Z",
+          },
+        ],
+      });
+      const calls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+      const url = String(calls[0]?.[0] ?? "");
+      expect(url).toContain("branch=agent%2Feng-1%2Ffix-pricing");
+    });
+
+    it("drops a malformed row instead of hiding the answer for every branch", async () => {
+      stubFetchJson({
+        branches: [{ branch: "agent/eng-1/fix-pricing" }, { number: 3 }],
+      });
+      const client = new ApiClient("https://api.example.test");
+
+      await expect(
+        client.listMergedPullRequestBranches(["agent/eng-1/fix-pricing"]),
+      ).resolves.toEqual({
+        branches: [
+          {
+            branch: "agent/eng-1/fix-pricing",
+            provider: "github",
+            repo_owner: "",
+            repo_name: "",
+            number: 0,
+            title: "",
+            html_url: "",
+            merged_at: null,
+          },
+        ],
+      });
+    });
+
+    it("does not call the server when there is nothing to ask", async () => {
+      stubFetchJson({ branches: [] });
+      const client = new ApiClient("https://api.example.test");
+
+      await expect(client.listMergedPullRequestBranches([])).resolves.toEqual({ branches: [] });
+      expect(fetch).not.toHaveBeenCalled();
+    });
+  });
+
   describe("listAutopilotDeliveries", () => {
     it("falls back to an empty list when the body is null", async () => {
       stubFetchJson(null);
