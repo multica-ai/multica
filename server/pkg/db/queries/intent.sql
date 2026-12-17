@@ -236,7 +236,7 @@ SELECT * FROM (
            c.created_at,
            c.author_type::text,
            c.author_id,
-           LEFT(LTRIM(c.content, E' \t\r\n*_#>'), 160)::text,
+           LEFT(LTRIM(c.content, E' \t\r\n*_#>'), 600)::text,
            c.id
     FROM comment c
     WHERE c.workspace_id = sqlc.arg('workspace_id')

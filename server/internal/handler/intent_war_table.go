@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -424,8 +425,49 @@ func movementOf(prefix string, st *warTableIssueState, m db.ListWarTableMovement
 		IssueTitle:      st.row.Title,
 		ActorType:       nonEmptyPtr(m.ActorType),
 		ActorID:         uuidToPtr(m.ActorID),
-		Summary:         m.Summary,
+		Summary:         movementSummary(m.Kind, m.Summary),
 	}
+}
+
+var (
+	markdownLinkRe   = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	markdownMarkRe   = regexp.MustCompile("[*_`~]+")
+	markdownLeadRe   = regexp.MustCompile(`(?m)^[ \t]*(?:#{1,6}|>|[-+]|\d+\.)[ \t]+`)
+	handbackPrefixRe = regexp.MustCompile(`(?i)^(review needed|decision needed|human action needed)[\s:.,\x{2014}-]*`)
+	whitespaceRe     = regexp.MustCompile(`\s+`)
+)
+
+// movementSummary is the line shown under a movement. A status change needs
+// none: its kind already says where the issue went, and the raw status keys
+// are not for display. A hand-back comment's opening becomes one plain line:
+// links and mentions keep only their label, Markdown marks go, the hand-back
+// prefix (already shown as the kind) is dropped with the rest starting in
+// upper case, and it ends at 160 runes.
+func movementSummary(kind, summary string) string {
+	switch kind {
+	case "in_review", "done":
+		return ""
+	case "handback":
+		return plainExcerpt(summary, 160)
+	}
+	return summary
+}
+
+func plainExcerpt(text string, limit int) string {
+	text = markdownLinkRe.ReplaceAllString(text, "$1")
+	text = markdownLeadRe.ReplaceAllString(text, "")
+	text = markdownMarkRe.ReplaceAllString(text, "")
+	text = strings.TrimSpace(whitespaceRe.ReplaceAllString(text, " "))
+	if stripped := handbackPrefixRe.ReplaceAllString(text, ""); stripped != text {
+		text = stripped
+		if r := []rune(text); len(r) > 0 {
+			text = string(unicode.ToUpper(r[0])) + string(r[1:])
+		}
+	}
+	if r := []rune(text); len(r) > limit {
+		text = strings.TrimSpace(string(r[:limit-1])) + "\u2026"
+	}
+	return text
 }
 
 // buildIntentDetail narrows the aggregated table to one intent (intentID
@@ -515,7 +557,7 @@ func buildIntentDetail(in warTableInput, intentID string, events []db.IntentEven
 				IssueID: issueID, IssueIdentifier: ident, IssueTitle: title,
 				CommentID: uuidToPtr(m.CommentID), At: mv.At,
 				AuthorType: mv.ActorType, AuthorID: mv.ActorID,
-				Excerpt: m.Summary, Open: open,
+				Excerpt: mv.Summary, Open: open,
 			})
 		}
 	}
