@@ -976,7 +976,7 @@ func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Sub-issue Creation\n\n")
 	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner such as a human step or another agent — and slice by user-visible behavior, never by layer: a backend / frontend split of one feature loses the discussion behind it and cannot be verified end to end until every piece lands. A PR that is large to review is not a reason to split; organize it into commits and give reviewers a guide in its description.\n\n")
 	b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; `--status backlog` parks it for later promotion; `--stage <N>` groups children into ordered stages.")
-	if where, ok := subIssueContractsSkill(modelVisibleSkills(ctx.AgentSkills)); ok {
+	if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "sub-issues.md"); ok {
 		b.WriteString(" Before creating sub-issues, read " + where + " — it covers when to split, ordering with stages, promotion, and stage wake semantics.")
 	}
 	b.WriteString("\n\n")
@@ -993,17 +993,18 @@ const platformSkillName = "multica-platform"
 // the description, so a new reference cannot ship without reaching the brief.
 const platformSkillDomains = "issue and PR contracts, sub-issues, batch changes, saved views, comment charts and files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, skill import, themes"
 
-// subIssueContractsSkill returns how the brief should refer to the skill
-// carrying the sub-issue contracts, and whether any such skill is installed.
+// platformReference returns how the brief should refer to one reference file of
+// the skill carrying the platform contracts, and whether any such skill is
+// installed.
 //
 // Naming a skill the agent does not have is worse than saying nothing: it sends
 // the agent hunting, and on a miss it may skip the contract entirely. So an
 // unrecognised skill set yields no pointer rather than a guess. A server older
 // than this daemon ships the same contracts in references/issues.md, which the
 // skill's routing table names.
-func subIssueContractsSkill(skills []SkillContextForEnv) (string, bool) {
+func platformReference(skills []SkillContextForEnv, file string) (string, bool) {
 	if slug, ok := builtinSlug(skills, platformSkillName); ok {
-		return "`references/sub-issues.md` in the `" + slug + "` skill", true
+		return "`references/" + file + "` in the `" + slug + "` skill", true
 	}
 	return "", false
 }
@@ -1240,7 +1241,11 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		} else {
 			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`.** The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
 		}
-		b.WriteString("**Post only your final result, before this turn exits — one comment, or one reply per thread when the per-turn message lists several threads.** One exception: if a mention link in your comment was wrong (malformed, or a UUID not on the roster) and that agent still needs to act, post one follow-up in the same thread with only the corrected mention; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
+		b.WriteString("**Post only your final result, before this turn exits — one comment, or one reply per thread when the per-turn message lists several threads.** One exception: if a mention link in your comment was wrong (malformed, or a UUID not on the roster) and that agent still needs to act, post one follow-up in the same thread with only the corrected mention, or edit the comment in place only when it provably reached no other agent")
+		if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "mentions.md"); ok {
+			b.WriteString(" (" + where + " says how to tell)")
+		}
+		b.WriteString("; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
 		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
 		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
 		writeInlineBlocksPolicy(b)
