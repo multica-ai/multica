@@ -215,6 +215,11 @@ func runContext(ctx context.Context, timeout time.Duration) (context.Context, co
 	return context.WithCancel(ctx)
 }
 
+// ErrSupplementTurnMissed means the adapter can prove the turn finished
+// without consuming the input. A missing acknowledgement is not proof:
+// the server may schedule another run on the strength of this error.
+var ErrSupplementTurnMissed = errors.New("turn finished without consuming the message")
+
 // ErrSupplementTurnEnded is returned (wrapped) by a Session.Supplement whose
 // target turn finished before the provider accepted the message. The daemon
 // reports it as turn_ended rather than as a provider rejection.

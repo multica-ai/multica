@@ -62,7 +62,9 @@ Quand le destinataire est en cours d'exécution, une étiquette sous la zone de 
 | Arrêter et recommencer | Arrête l'exécution en cours et recommence à partir de ce message. |
 | Ne démarrera pas cette fois | Publie le commentaire sans déclencher cet agent. |
 
-Après l'envoi, le commentaire affiche d'abord « En attente de lecture par … », puis « Lu par … » une fois le message lu. La liste des étapes du journal d'exécution indique aussi à quelle étape il a été lu. Si la remise échoue, vous pouvez réessayer ou l'envoyer comme nouvelle exécution.
+Après l'envoi, le commentaire affiche d'abord « En attente de lecture par … », puis « Lu par … » une fois le message lu. La liste des étapes du journal d'exécution indique aussi à quelle étape il a été lu.
+
+Si l’exécution se termine avant que le démon ne récupère votre commentaire, Multica le met en attente pour la prochaine exécution du même agent. Il en va de même si Pi confirme que l’exécution s’est terminée sans lire le commentaire. En cas de doute sur la remise, vérifiez le journal avant de renvoyer le commentaire. Si la remise échoue, vous pouvez réessayer ou l'envoyer comme nouvelle exécution.
 
 Ouvrez le journal complet pour voir chaque message remis avec son texte intégral, son auteur et son heure de remise, parmi les étapes de l’exécution. Ces messages sont recherchables et inclus dans la copie du journal.
 

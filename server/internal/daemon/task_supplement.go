@@ -180,6 +180,11 @@ func taskSupplementFailureReason(ctx context.Context, err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return protocol.TaskSupplementFailureTimeout
 	}
+	// Completion can cancel the loop just after the adapter settled.
+	// Preserve a definitive miss, never infer one from cancellation.
+	if errors.Is(err, agent.ErrSupplementTurnMissed) {
+		return protocol.TaskSupplementFailureTurnMissed
+	}
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, agent.ErrSupplementTurnEnded) {
 		return protocol.TaskSupplementFailureTurnEnded
 	}

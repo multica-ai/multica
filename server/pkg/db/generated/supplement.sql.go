@@ -57,7 +57,7 @@ func (q *Queries) AckTaskSupplementDelivered(ctx context.Context, arg AckTaskSup
 
 const ackTaskSupplementFailed = `-- name: AckTaskSupplementFailed :one
 UPDATE task_supplement
-SET status = 'failed',
+SET status = CASE WHEN $1::text = 'turn_missed' THEN 'delivering' ELSE 'failed' END,
     failure_reason = $1,
     updated_at = now()
 WHERE task_id = $2
@@ -72,6 +72,8 @@ type AckTaskSupplementFailedParams struct {
 	CommentID     pgtype.UUID `json:"comment_id"`
 }
 
+// Keep a confirmed miss in flight until terminal settlement. Don't invite
+// a manual resend while completion is about to restore the trigger.
 func (q *Queries) AckTaskSupplementFailed(ctx context.Context, arg AckTaskSupplementFailedParams) (TaskSupplement, error) {
 	row := q.db.QueryRow(ctx, ackTaskSupplementFailed, arg.FailureReason, arg.TaskID, arg.CommentID)
 	var i TaskSupplement
@@ -459,7 +461,7 @@ type DeleteUndeliveredTaskSupplementForRunParams struct {
 	TaskID    pgtype.UUID `json:"task_id"`
 }
 
-// Drops the receipt of an agent comment that completion replayed: the comment
+// Drops the receipt of a comment that completion replayed: the comment
 // is now handled by the follow-up run like any other mention, so no client
 // should offer to resend it.
 func (q *Queries) DeleteUndeliveredTaskSupplementForRun(ctx context.Context, arg DeleteUndeliveredTaskSupplementForRunParams) (int64, error) {
@@ -775,8 +777,8 @@ SELECT comment_id FROM task_supplement
 WHERE task_id = $1 AND status <> 'delivered'
 `
 
-// Comments bound to this run that it never read. Completion replays the
-// agent-authored ones as the mention they replaced.
+// Completion checks these against the eligible comments from
+// ListReconcilableCommentsForIssueSince before restoring a trigger.
 func (q *Queries) ListUndeliveredTaskSupplementCommentIDs(ctx context.Context, taskID pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listUndeliveredTaskSupplementCommentIDs, taskID)
 	if err != nil {
@@ -923,7 +925,16 @@ func (q *Queries) RetryTaskSupplement(ctx context.Context, arg RetryTaskSuppleme
 const settleTerminalTaskSupplements = `-- name: SettleTerminalTaskSupplements :execrows
 UPDATE task_supplement AS supplement
 SET status = 'failed',
-    failure_reason = 'turn_ended',
+    -- Ordinary steers bind with the comment id as their request key. An
+    -- explicit run-only supplement or a retry must never start a new run.
+    failure_reason = CASE
+        WHEN task.status = 'completed'
+         AND supplement.client_request_id = supplement.comment_id
+         AND ((supplement.status = 'pending' AND supplement.attempt_count = 0)
+           OR (supplement.failure_reason = 'turn_missed' AND supplement.attempt_count = 1))
+        THEN 'turn_missed'
+        ELSE 'turn_ended'
+    END,
     updated_at = now()
 FROM agent_task_queue AS task
 WHERE supplement.task_id = task.id

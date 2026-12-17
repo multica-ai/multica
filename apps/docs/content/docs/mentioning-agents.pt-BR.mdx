@@ -62,7 +62,9 @@ Enquanto o destinatário está em execução, um rótulo abaixo da caixa de come
 | Parar e recomeçar | Interrompe a execução atual agora e recomeça a partir desta mensagem. |
 | Não iniciar desta vez | Publica o comentário sem disparar este agente. |
 
-Após o envio, o comentário mostra "Aguardando … ler", que muda para "Lido por …" assim que o agente faz a leitura. A lista de etapas no registro de execução também marca a etapa em que a mensagem foi lida. Se a entrega falhar, você pode tentar novamente ou enviá-la como uma nova execução.
+Após o envio, o comentário mostra "Aguardando … ler", que muda para "Lido por …" assim que o agente faz a leitura. A lista de etapas no registro de execução também marca a etapa em que a mensagem foi lida.
+
+Se a execução terminar antes que o daemon obtenha seu comentário na issue, o Multica coloca o comentário na fila da próxima execução do mesmo agente. Isso também ocorre se o Pi confirmar que a execução terminou sem ler o comentário. Em caso de dúvida sobre a entrega, consulte o registro antes de reenviar o comentário. Se a entrega falhar, você pode tentar novamente ou enviá-la como uma nova execução.
 
 Abra o registro completo para ver cada mensagem entregue junto às etapas da execução, com o texto completo, o autor e o horário da entrega. Você pode pesquisar essas mensagens, que também são incluídas ao copiar o registro.
 

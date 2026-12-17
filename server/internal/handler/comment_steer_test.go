@@ -83,9 +83,10 @@ func TestCreateCommentSteersTheThreadAgentsRunningTurn(t *testing.T) {
 				t.Fatalf("steering created %d runs, want the running turn only", n)
 			}
 
+			// The turn completed before the daemon ever claimed the comment.
 			completeTaskViaDaemon(t, f.taskID)
-			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, f.issueID); n != 1 {
-				t.Fatalf("completion replayed a steered comment into %d runs", n)
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1 AND trigger_comment_id = $2`, f.agentID, created.ID); n != 1 {
+				t.Fatalf("unclaimed steer got %d follow-ups, want 1", n)
 			}
 		})
 	}
@@ -225,6 +226,7 @@ func TestCompletionReplaysASteeredCommentOnlyForAgentsItDidNotSteer(t *testing.T
 		t.Fatalf("receipts = %+v, want the steered agent only", created.Supplements)
 	}
 
+	dbfx.Exec(t, `UPDATE task_supplement SET status = 'delivered', delivered_at = now() WHERE task_id = $1`, f.taskID)
 	completeTaskViaDaemon(t, otherTaskID)
 	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1 AND trigger_comment_id = $2`, otherAgentID, created.ID); n != 1 {
 		t.Fatalf("unsteered recipient got %d follow-ups, want 1", n)
@@ -232,6 +234,69 @@ func TestCompletionReplaysASteeredCommentOnlyForAgentsItDidNotSteer(t *testing.T
 	completeTaskViaDaemon(t, f.taskID)
 	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1`, f.agentID); n != 1 {
 		t.Fatalf("steered recipient has %d runs, want no follow-up", n)
+	}
+}
+
+// A normal comment can steer a run from a different thread. Only a
+// definitive miss should restore its ordinary trigger, never an absent ACK.
+func TestMemberSteerCompletionHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason          string
+		direct, retry, replay bool
+	}{
+		{name: "missed", reason: "turn_missed", replay: true},
+		{name: "explicit run only", reason: "turn_missed", direct: true},
+		{name: "manual retry", reason: "turn_missed", retry: true},
+		{name: "lost ack"},
+		{name: "cancelled injection", reason: "turn_ended"},
+		{name: "timeout", reason: "timeout"},
+		{name: "rejected", reason: "provider_rejected"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSupplementFixture(t, "pi", "running", true)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
+			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+			var c CommentResponse
+			content := agentMention("Pi", f.agentID) + " follow up"
+			if tc.direct {
+				supplementRequest(t, f, "0199a4e8-22ce-7b01-bba5-888888888888", content).Want(http.StatusCreated).JSON(&c)
+			} else {
+				postSteeredComment(t, f.issueID, "", content, f.taskID).Want(http.StatusCreated).JSON(&c)
+			}
+			if tc.retry {
+				// RetryTaskSupplement reopens a failed row without resetting the attempt count.
+				dbfx.Exec(t, "UPDATE task_supplement SET attempt_count = 1 WHERE task_id = $1", f.taskID)
+			}
+			testutil.Call(t, testHandler.ClaimTaskSupplement, withURLParam(
+				newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", f.taskID)).Want(http.StatusOK)
+			ack := func(delivered bool) {
+				t.Helper()
+				testutil.Call(t, testHandler.AckTaskSupplement, withURLParams(
+					newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{"delivered": delivered, "error": tc.reason}),
+					"taskId", f.taskID, "commentId", c.ID)).Want(http.StatusOK)
+			}
+			if tc.reason != "" {
+				ack(false)
+			}
+			completeTaskViaDaemon(t, f.taskID)
+			completeTaskViaDaemon(t, f.taskID) // duplicate terminal callback
+			if tc.reason == "" {
+				ack(true) // the provider had accepted the message
+				if n := dbfx.Count(t, "SELECT count(*) FROM task_supplement WHERE task_id = $1 AND status = 'delivered'", f.taskID); n != 1 {
+					t.Fatal("late delivery was not recorded")
+				}
+			}
+			want := 0
+			if tc.replay {
+				want = 1
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1 AND trigger_comment_id = $2`, f.agentID, c.ID); n != want {
+				t.Fatalf("follow-ups = %d, want %d", n, want)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM task_supplement WHERE task_id = $1 AND comment_id = $2`, f.taskID, c.ID); n != 1-want {
+				t.Fatalf("remaining receipts = %d, want %d", n, 1-want)
+			}
+		})
 	}
 }
 
