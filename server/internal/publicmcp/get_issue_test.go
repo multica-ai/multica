@@ -240,6 +240,9 @@ func readText(t *testing.T, svc *Service, contentOf string, wantRevision int) st
 			return b.String()
 		}
 		args = map[string]any{"issue": "ACM-42", "content_of": contentOf, "offset": next}
+		if digest, ok := payload["digest"]; ok {
+			args["digest"] = digest
+		}
 	}
 }
 
@@ -609,5 +612,42 @@ func TestGetIssueLeavesOutLargeFields(t *testing.T) {
 	}
 	if got := readText(t, svc, "source_context", 9); got != string(want) {
 		t.Fatalf("source_context read back as %d bytes, want %d", len(got), len(want))
+	}
+}
+
+// A field can change while the issue revision stays the same, so a later part
+// must name the field's digest, and a changed field fails rather than join
+// two versions.
+func TestGetIssueFieldReadRejectsChangedField(t *testing.T) {
+	f := &issueFixture{source: map[string]any{"title": "Source v1", "snapshot": strings.Repeat("line\n", 30_000)}}
+	svc := f.service(t)
+	first := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "content_of": "source_context"})
+	digest, _ := first["digest"].(string)
+	next, ok := first["next_offset"]
+	if digest == "" || !ok {
+		t.Fatalf("first part = digest %q, next_offset %v; want both", digest, next)
+	}
+
+	cases := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"without digest", map[string]any{"offset": next}, "needs the digest"},
+		{"field changed", map[string]any{"offset": next, "digest": digest}, "read it again from offset 0"},
+	}
+	f.source["title"] = "Source v2"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := copyArgs(tc.args)
+			args["issue"], args["content_of"] = "ACM-42", "source_context"
+			payload, _, isErr := callGetIssue(t, svc, args)
+			if !isErr || !strings.Contains(stringVal(payload["error"]), tc.want) {
+				t.Fatalf("got %v, want an error mentioning %q", payload, tc.want)
+			}
+		})
+	}
+	if got := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "content_of": "source_context"})["digest"]; got == digest {
+		t.Fatalf("digest %v did not change with the field", got)
 	}
 }

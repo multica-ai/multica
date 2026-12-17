@@ -2,7 +2,9 @@ package publicmcp
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -77,7 +79,7 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 		return nil, fmt.Errorf("issue is required")
 	}
 	if contentOf := strings.TrimSpace(stringArg(args, "content_of")); contentOf != "" {
-		return s.readIssueContent(ctx, cc, ws, issueRef, contentOf, intArg(args, "offset", 0))
+		return s.readIssueContent(ctx, cc, ws, issueRef, contentOf, intArg(args, "offset", 0), strings.TrimSpace(stringArg(args, "digest")))
 	}
 	includeComments := boolArg(args, "include_comments", true)
 	threadID := strings.TrimSpace(stringArg(args, "thread_id"))
@@ -286,8 +288,12 @@ func commentsBefore(comments []map[string]any, after string) ([]map[string]any, 
 // readIssueContent returns the issue description, another issue field left
 // out of a result (as JSON), or one of the issue's comments from a byte
 // offset, as much as fits one result, with next_offset when more is left.
-// revision lets the reader notice an edit between parts.
-func (s *Service) readIssueContent(ctx context.Context, cc *callContext, ws workspaceSummary, issueRef, contentOf string, offset int) (any, error) {
+// revision lets the reader notice an edit between parts. An issue field can
+// change while the issue revision does not (source_context reflects its
+// source), so a field read also returns the digest of the whole field, and a
+// later part must pass it back: a changed field fails instead of joining two
+// versions.
+func (s *Service) readIssueContent(ctx context.Context, cc *callContext, ws workspaceSummary, issueRef, contentOf string, offset int, digest string) (any, error) {
 	issue, _, err := s.fetchIssue(ctx, cc, ws, issueRef, false)
 	if err != nil {
 		return nil, err
@@ -308,6 +314,14 @@ func (s *Service) readIssueContent(ctx context.Context, cc *callContext, ws work
 		}
 		content = string(raw)
 		out["revision"] = issue["revision"]
+		sum := sha256.Sum256(raw)
+		out["digest"] = hex.EncodeToString(sum[:8])
+		if offset > 0 && digest != out["digest"] {
+			if digest == "" {
+				return nil, fmt.Errorf("reading %s from an offset needs the digest returned with its first part", contentOf)
+			}
+			return nil, fmt.Errorf("%s changed since the part with digest %s; read it again from offset 0", contentOf, digest)
+		}
 	} else {
 		issueID := stringVal(issue["id"])
 		if issueID == "" {
