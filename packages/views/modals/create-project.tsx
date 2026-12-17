@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useLayoutEffect } from "react";
 import { CalendarClock, CalendarDays, Check, ChevronRight, FolderOpen, GitBranch, Maximize2, Minimize2, MoreHorizontal, Pencil, Search, X as XIcon, User, UserMinus } from "@multica/ui/icons";
 
 /**
@@ -24,6 +24,8 @@ function GithubIcon({ className }: { className?: string }) {
 import { useQuery } from "@tanstack/react-query";
 import { useCreateProject } from "@multica/core/projects/mutations";
 import { useProjectDraftStore } from "@multica/core/projects";
+import { useAuthStore } from "@multica/core/auth";
+import { getCurrentWsId } from "@multica/core/platform";
 import {
   PROJECT_STATUS_CONFIG,
   PROJECT_STATUS_ORDER,
@@ -145,6 +147,9 @@ function RepoUrlText({
   );
 }
 
+// The mounted create-project dialog, if any. See `dialogToken` below.
+let activeProjectDialog: object | null = null;
+
 export function CreateProjectModal({
   open = true,
   onClose,
@@ -178,6 +183,27 @@ export function CreateProjectModal({
   const [draft] = useState(() => useProjectDraftStore.getState().draft);
   const setDraft = useProjectDraftStore((s) => s.setDraft);
   const clearDraft = useProjectDraftStore((s) => s.clearDraft);
+
+  // The project draft is a singleton store that outlives this dialog. A dialog
+  // only writes it while it is still the newest one, in the workspace and
+  // session it was opened in: a slow create from an earlier dialog must not
+  // clear, close or navigate away from a reopened one, and an editor flushing
+  // on unmount after a workspace switch must not write into the other
+  // workspace's draft.
+  const [dialogToken] = useState(() => ({}));
+  const [openScope] = useState(() => ({
+    wsId: getCurrentWsId(),
+    userId: useAuthStore.getState().user?.id,
+  }));
+  useLayoutEffect(() => {
+    activeProjectDialog = dialogToken;
+    return () => {
+      if (activeProjectDialog === dialogToken) activeProjectDialog = null;
+    };
+  }, [dialogToken]);
+  const inScope = () =>
+    getCurrentWsId() === openScope.wsId &&
+    useAuthStore.getState().user?.id === openScope.userId;
 
   // The title editor owns its text. The form keeps the latest value in a ref
   // and re-renders only when the title flips between empty and non-empty.
@@ -445,12 +471,18 @@ export function CreateProjectModal({
         ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),
       });
       if (folderId && folders.canFile) folders.moveProject(project.id, folderId);
-      const late = descEditorRef.current?.flushPendingUpdate?.();
-      if (late != null) setDraft({ description: late });
-      if (useProjectDraftStore.getState().draft === submitted) clearDraft();
-      onClose();
+      const mounted = activeProjectDialog === dialogToken;
+      // A newer dialog (or another workspace) now owns the draft: leave it and
+      // the user's current screen alone.
+      const superseded = !inScope() || (activeProjectDialog !== null && !mounted);
+      if (!superseded) {
+        const late = descEditorRef.current?.flushPendingUpdate?.();
+        if (late != null) setDraft({ description: late });
+        if (useProjectDraftStore.getState().draft === submitted) clearDraft();
+      }
+      if (mounted) onClose();
       toast.success(t(($) => $.create_project.toast_created));
-      router.push(wsPaths.projectDetail(project.id));
+      if (!superseded) router.push(wsPaths.projectDetail(project.id));
     } catch (err) {
       toast.error(
         paidFeatureError(
@@ -622,7 +654,9 @@ export function CreateProjectModal({
             ref={descEditorRef}
             defaultValue={draft.description}
             placeholder={t(($) => $.create_project.description_placeholder)}
-            onUpdate={(md) => setDraft({ description: md })}
+            onUpdate={(md) => {
+              if (inScope()) setDraft({ description: md });
+            }}
             debounceMs={500}
             flushPendingOnUnmount
           />
