@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, CalendarX, Clock, FolderMinus, Lock, Network, Sun, Undo2, UserMinus, X, Zap } from "@multica/ui/icons";
+import { CalendarClock, CalendarX, Clock, FolderMinus, Lock, Network, Undo2, UserMinus, X, Zap } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
@@ -29,7 +29,7 @@ import { PriorityIcon } from "../../issues/components/priority-icon";
 import { useQuickActionRunner } from "../../issues/hooks/use-quick-action-runner";
 import { useIssueStatusOptions } from "../../issues/utils/status-options";
 import { ProjectIcon } from "../../projects/components/project-icon";
-import { isMorningSnoozePreset, useSnoozePresetLabel } from "../../inbox/components/inbox-snooze-menu";
+import { useSnoozePresetLabel } from "../../inbox/components/inbox-snooze-menu";
 import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
 import { useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useLocale, useT } from "../../i18n";
@@ -587,12 +587,11 @@ export function IssueQuickActionPage({ issue, query }: { issue: Issue; query: st
 }
 
 const SNOOZE_PRESET_KEYWORDS: Record<InboxSnoozePreset, string[]> = {
-  hours_1: ["1 hour", "1h", "1小时"],
-  hours_3: ["3 hours", "3h", "3小时"],
-  this_morning: ["this morning", "morning", "today", "今天上午", "今早", "上午"],
-  tomorrow_morning: ["tomorrow morning", "tomorrow", "morning", "1 day", "明天上午", "明早", "明天", "1天"],
-  days_3: ["3 days", "3d", "3天"],
-  weeks_1: ["1 week", "1w", "next week", "1周"],
+  hours_1: ["in 1 hour", "1 hour", "1h", "1小时", "1小时后"],
+  hours_3: ["in 3 hours", "3 hours", "3h", "3小时", "3小时后"],
+  today: ["today", "this morning", "morning", "今天", "今早", "今天上午"],
+  tomorrow: ["tomorrow", "tomorrow morning", "morning", "1 day", "明天", "明早", "明天上午", "1天"],
+  next_week: ["next week", "next monday", "monday", "1 week", "1w", "下周", "下周一", "1周"],
 };
 
 export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string }) {
@@ -611,7 +610,7 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
     label: string;
     hint?: string;
     keywords: string[];
-    icon: "cancel" | "unsnooze" | "morning" | "preset";
+    icon: "cancel" | "unsnooze" | "preset";
     run: () => void;
   };
 
@@ -639,11 +638,9 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
     entries.push({
       id: option.preset,
       label,
-      hint: formatSnoozeTime(option.until, now, locale, {
-        preferWeekday: option.preset === "tomorrow_morning",
-      }),
+      hint: formatSnoozeTime(option.until, now, locale, { preferWeekday: true }),
       keywords: [option.preset.replace(/_/g, " "), ...SNOOZE_PRESET_KEYWORDS[option.preset]],
-      icon: isMorningSnoozePreset(option.preset) ? "morning" : "preset",
+      icon: "preset",
       run: () => snoozeIssue(issue, option.until),
     });
   }
@@ -673,8 +670,6 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
             <X className={ROW_ICON_CLASS} />
           ) : entry.icon === "unsnooze" ? (
             <Undo2 className={ROW_ICON_CLASS} />
-          ) : entry.icon === "morning" ? (
-            <Sun className={ROW_ICON_CLASS} />
           ) : (
             <Clock className={ROW_ICON_CLASS} />
           )}

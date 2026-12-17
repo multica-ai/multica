@@ -1,27 +1,25 @@
 import type { InboxItem } from "../types";
 
 /** How long the Inbox offers to snooze an issue for. */
-export type InboxSnoozePreset =
-  | "hours_1"
-  | "hours_3"
-  | "this_morning"
-  | "tomorrow_morning"
-  | "days_3"
-  | "weeks_1";
+export type InboxSnoozePreset = "hours_1" | "hours_3" | "today" | "tomorrow" | "next_week";
+
+/** Visual and semantic grouping of snooze presets. */
+export type InboxSnoozeGroup = "relative" | "calendar";
 
 export interface InboxSnoozeOption {
   preset: InboxSnoozePreset;
+  group: InboxSnoozeGroup;
   until: Date;
 }
 
 /** The server refuses a snooze further out than this. */
 export const INBOX_SNOOZE_MAX_DAYS = 366;
 
-/** Where day-level snooze presets and the date picker's default time land. */
+/** Where calendar snooze presets and the date picker's default time land. */
 export const INBOX_SNOOZE_MORNING = "09:00";
 
 const MORNING_HOUR = 9;
-// Between midnight and this hour, the morning preset targets later this same morning.
+// Between midnight and this hour, the first calendar preset targets today at 9:00.
 const LATE_NIGHT_END_HOUR = 6;
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -29,23 +27,32 @@ function atMorning(now: Date, daysAhead: number): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysAhead, MORNING_HOUR, 0, 0, 0);
 }
 
+/** Next Monday at 9:00 strictly after `after` (skips to the following Monday on Sundays). */
+function nextMondayMorning(now: Date, after: Date): Date {
+  const daysToMonday = (1 - now.getDay() + 7) % 7 || 7;
+  const candidate = atMorning(now, daysToMonday);
+  return candidate.getTime() <= after.getTime() ? atMorning(now, daysToMonday + 7) : candidate;
+}
+
 /**
  * Snooze choices for `now`, in the viewer's own time zone, soonest first.
  *
- * Hours are added as they are. Day-level presets always anchor to 9:00 local
- * time so an evening snooze wakes up in the morning rather than the next
- * evening; between 00:00 and 05:59 the morning preset targets today at 9:00.
+ * Two groups:
+ * - `relative`: +1h and +3h from `now` for intraday follow-ups.
+ * - `calendar`: anchored to 9:00 local time — `tomorrow` (or `today` between
+ *   00:00 and 05:59) and `next_week` (next Monday 9:00, shifted a week ahead
+ *   when tomorrow is already Monday).
  */
 export function inboxSnoozeOptions(now: Date): InboxSnoozeOption[] {
   const lateNight = now.getHours() < LATE_NIGHT_END_HOUR;
+  const firstCalendar: InboxSnoozeOption = lateNight
+    ? { preset: "today", group: "calendar", until: atMorning(now, 0) }
+    : { preset: "tomorrow", group: "calendar", until: atMorning(now, 1) };
   return [
-    { preset: "hours_1", until: new Date(now.getTime() + HOUR_MS) },
-    { preset: "hours_3", until: new Date(now.getTime() + 3 * HOUR_MS) },
-    lateNight
-      ? { preset: "this_morning", until: atMorning(now, 0) }
-      : { preset: "tomorrow_morning", until: atMorning(now, 1) },
-    { preset: "days_3", until: atMorning(now, 3) },
-    { preset: "weeks_1", until: atMorning(now, 7) },
+    { preset: "hours_1", group: "relative", until: new Date(now.getTime() + HOUR_MS) },
+    { preset: "hours_3", group: "relative", until: new Date(now.getTime() + 3 * HOUR_MS) },
+    firstCalendar,
+    { preset: "next_week", group: "calendar", until: nextMondayMorning(now, firstCalendar.until) },
   ];
 }
 

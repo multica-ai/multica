@@ -1292,12 +1292,11 @@ describe("SearchCommand", () => {
         expect(renderedValues()).toEqual([
           "snooze:hours_1",
           "snooze:hours_3",
-          "snooze:tomorrow_morning",
-          "snooze:days_3",
-          "snooze:weeks_1",
+          "snooze:tomorrow",
+          "snooze:next_week",
         ]);
         await user.type(screen.getByRole("combobox"), "1 day");
-        expect(renderedValues()).toEqual(["snooze:tomorrow_morning"]);
+        expect(renderedValues()).toEqual(["snooze:tomorrow"]);
       } finally {
         vi.useRealTimers();
       }

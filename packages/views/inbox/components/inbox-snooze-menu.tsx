@@ -8,7 +8,7 @@ import {
   inboxSnoozePickedTime,
   type InboxSnoozePreset,
 } from "@multica/core/inbox/snooze";
-import { AlarmClock, ArrowLeft, CalendarDays, ChevronRight, Clock, Sun, Undo2, X } from "@multica/ui/icons";
+import { AlarmClock, ArrowLeft, CalendarDays, ChevronRight, Undo2, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   DropdownMenu,
@@ -25,10 +25,6 @@ import { TimeInput } from "@multica/ui/components/ui/time-input";
 import { useLocale, useT } from "../../i18n";
 import { formatSnoozeTime } from "./inbox-snooze-time";
 
-export function isMorningSnoozePreset(preset: InboxSnoozePreset): boolean {
-  return preset === "this_morning" || preset === "tomorrow_morning";
-}
-
 export function useSnoozePresetLabel(): (preset: InboxSnoozePreset) => string {
   const { t } = useT("inbox");
   return (preset) => {
@@ -37,14 +33,12 @@ export function useSnoozePresetLabel(): (preset: InboxSnoozePreset) => string {
         return t(($) => $.snooze.hours_1);
       case "hours_3":
         return t(($) => $.snooze.hours_3);
-      case "this_morning":
-        return t(($) => $.snooze.this_morning);
-      case "tomorrow_morning":
-        return t(($) => $.snooze.tomorrow_morning);
-      case "days_3":
-        return t(($) => $.snooze.days_3);
-      case "weeks_1":
-        return t(($) => $.snooze.weeks_1);
+      case "today":
+        return t(($) => $.snooze.today);
+      case "tomorrow":
+        return t(($) => $.snooze.tomorrow);
+      case "next_week":
+        return t(($) => $.snooze.next_week);
     }
   };
 }
@@ -94,7 +88,7 @@ export function InboxSnoozeMenu({
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger render={trigger} />
-      <DropdownMenuContent side={side} align={align} className={picking ? "w-auto" : "w-68"}>
+      <DropdownMenuContent side={side} align={align} className={picking ? "w-auto" : "w-64"}>
         {picking ? (
           <SnoozeTimePicker
             now={now}
@@ -142,6 +136,17 @@ function SnoozeChoices({
   const { t } = useT("inbox");
   const locale = useLocale();
   const presetLabel = useSnoozePresetLabel();
+  const options = inboxSnoozeOptions(now);
+  const relativeOptions = options.filter((o) => o.group === "relative");
+  const calendarOptions = options.filter((o) => o.group === "calendar");
+  const renderPresetItem = (option: (typeof options)[number]) => (
+    <DropdownMenuItem key={option.preset} onClick={() => onSnooze(option.until)}>
+      <span className="min-w-0 flex-1">{presetLabel(option.preset)}</span>
+      <DropdownMenuShortcut className="shrink-0 pl-3 tracking-normal whitespace-nowrap tabular-nums">
+        {formatSnoozeTime(option.until, now, locale, { preferWeekday: true })}
+      </DropdownMenuShortcut>
+    </DropdownMenuItem>
+  );
   return (
     <>
       {snoozed && (onCancel || onUnsnooze) && (
@@ -165,18 +170,10 @@ function SnoozeChoices({
         <DropdownMenuLabel>
           {snoozed ? t(($) => $.snooze.change_time) : t(($) => $.snooze.menu_title)}
         </DropdownMenuLabel>
-        {inboxSnoozeOptions(now).map((option) => (
-          <DropdownMenuItem key={option.preset} onClick={() => onSnooze(option.until)}>
-            {isMorningSnoozePreset(option.preset) ? <Sun className="size-4" /> : <Clock className="size-4" />}
-            <span className="min-w-0 flex-1">{presetLabel(option.preset)}</span>
-            <DropdownMenuShortcut className="shrink-0 pl-3 tracking-normal whitespace-nowrap tabular-nums">
-              {formatSnoozeTime(option.until, now, locale, {
-                preferWeekday: option.preset === "tomorrow_morning",
-              })}
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        ))}
+        {relativeOptions.map(renderPresetItem)}
       </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>{calendarOptions.map(renderPresetItem)}</DropdownMenuGroup>
       <DropdownMenuSeparator />
       <DropdownMenuItem closeOnClick={false} onClick={onPick}>
         <CalendarDays className="size-4" />
