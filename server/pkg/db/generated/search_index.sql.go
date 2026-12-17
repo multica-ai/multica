@@ -95,14 +95,29 @@ SELECT c.entity_type, c.entity_id, c.change_xid::text AS change_xid,
                SELECT octet_length(p.title) + COALESCE(octet_length(p.description), 0)
                FROM project p WHERE p.id = c.entity_id AND p.workspace_id = c.workspace_id)
        END, 0)::bigint AS stored_bytes
-FROM search_index_change c
-WHERE c.workspace_id = $1
-  AND c.change_xid >= pg_snapshot_xmin(($2::text)::pg_snapshot)
-  AND c.change_xid < pg_snapshot_xmax(($3::text)::pg_snapshot)
-  AND NOT pg_visible_in_snapshot(c.change_xid, ($2::text)::pg_snapshot)
-  AND pg_visible_in_snapshot(c.change_xid, ($3::text)::pg_snapshot)
-  AND (c.change_xid, c.entity_type, c.entity_id)
-      > (($4::text)::xid8, $5::text, $6::uuid)
+FROM (
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = $1
+       AND sic.change_xid >= GREATEST(pg_snapshot_xmax(($2::text)::pg_snapshot), ($3::text)::xid8)
+       AND sic.change_xid < pg_snapshot_xmax(($4::text)::pg_snapshot)
+       AND pg_visible_in_snapshot(sic.change_xid, ($4::text)::pg_snapshot)
+       AND (sic.change_xid > ($3::text)::xid8
+            OR (sic.entity_type, sic.entity_id) > ($5::text, $6::uuid))
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT $7)
+    UNION ALL
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = $1
+       AND sic.change_xid = ANY(ARRAY(SELECT pg_snapshot_xip(($2::text)::pg_snapshot)))
+       AND sic.change_xid >= ($3::text)::xid8
+       AND pg_visible_in_snapshot(sic.change_xid, ($4::text)::pg_snapshot)
+       AND (sic.change_xid > ($3::text)::xid8
+            OR (sic.entity_type, sic.entity_id) > ($5::text, $6::uuid))
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT $7)
+) c
 ORDER BY c.change_xid, c.entity_type, c.entity_id
 LIMIT $7
 `
@@ -110,8 +125,8 @@ LIMIT $7
 type ListSearchIndexChangesParams struct {
 	WorkspaceID    pgtype.UUID `json:"workspace_id"`
 	SinceSnapshot  string      `json:"since_snapshot"`
-	TargetSnapshot string      `json:"target_snapshot"`
 	AfterXid       string      `json:"after_xid"`
+	TargetSnapshot string      `json:"target_snapshot"`
 	AfterType      string      `json:"after_type"`
 	AfterID        pgtype.UUID `json:"after_id"`
 	PageLimit      int32       `json:"page_limit"`
@@ -127,6 +142,19 @@ type ListSearchIndexChangesRow struct {
 // Changes committed in the target snapshot but not in the since snapshot, in
 // keyset order. An entity rewritten after the target snapshot carries a newer
 // xid, drops out of this range, and is returned by the next catch-up instead.
+//
+// An xid is missing from the since snapshot exactly when it is at or above the
+// snapshot's xmax or is one of its in-progress xids (pg_snapshot_xip; always
+// below xmax, so the two parts never overlap). Each part reads only its own
+// xids from the index, so a catch-up skips [xmin, xmax), which the caller has
+// already consumed and which spans every xid assigned while the oldest open
+// transaction ran.
+//
+// The keyset is written as a change_xid bound plus a filter, not as one row
+// comparison: btree starts a scan at a row comparison's bound in preference
+// to the change_xid bound, so a first page, whose keyset starts at zero,
+// would walk every change the workspace has ever logged.
+//
 // stored_bytes sizes the entity's text so the caller can cut the page before
 // reading any body: octet_length reads the stored length without
 // decompressing TOAST, and jsonb columns count their stored size. A deleted
@@ -135,8 +163,8 @@ func (q *Queries) ListSearchIndexChanges(ctx context.Context, arg ListSearchInde
 	rows, err := q.db.Query(ctx, listSearchIndexChanges,
 		arg.WorkspaceID,
 		arg.SinceSnapshot,
-		arg.TargetSnapshot,
 		arg.AfterXid,
+		arg.TargetSnapshot,
 		arg.AfterType,
 		arg.AfterID,
 		arg.PageLimit,

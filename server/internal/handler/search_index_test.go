@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -251,6 +253,215 @@ func TestSearchIndexChangesDeliverLateCommits(t *testing.T) {
 	}
 	second := searchIndexChanges(t, wsID, first.Cursor, 100)
 	assertIDs(t, "comments after the slow commit", commentIDs(second.Comments), []string{lateID})
+}
+
+// searchIndexChangesBySnapshotDefinition is the catch-up read as first
+// written: every change of the workspace from the since snapshot's xmin up,
+// kept when the since snapshot does not see it and the target snapshot does.
+const searchIndexChangesBySnapshotDefinition = `
+SELECT c.entity_type, c.entity_id::text, c.change_xid::text
+FROM search_index_change c
+WHERE c.workspace_id = $1
+  AND c.change_xid >= pg_snapshot_xmin(($2::text)::pg_snapshot)
+  AND c.change_xid < pg_snapshot_xmax(($3::text)::pg_snapshot)
+  AND NOT pg_visible_in_snapshot(c.change_xid, ($2::text)::pg_snapshot)
+  AND pg_visible_in_snapshot(c.change_xid, ($3::text)::pg_snapshot)
+  AND (c.change_xid, c.entity_type, c.entity_id) > (($4::text)::xid8, $5::text, $6::uuid)
+ORDER BY c.change_xid, c.entity_type, c.entity_id
+LIMIT $7`
+
+// ListSearchIndexChanges reads the since snapshot's xmax onward and its
+// in-progress xids separately. Between real snapshots taken around open
+// writers, it must return the same pages, row for row, as the plain
+// definition, including pages that cross from one part into the other.
+func TestSearchIndexChangesMatchSnapshotDefinition(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	wsID := searchIndexWorkspace(t, "SIQ")
+	issue := dbfx.Issue(t, "Snapshot definition issue", testutil.Cols{"workspace_id": wsID})
+	snapshot := func() string {
+		var s string
+		if err := testPool.QueryRow(ctx, `SELECT pg_current_snapshot()::text`).Scan(&s); err != nil {
+			t.Fatalf("snapshot: %v", err)
+		}
+		return s
+	}
+	// openWriter starts a transaction that writes n comments and stays open.
+	openWriter := func(n int) (pgx.Tx, string, []string) {
+		tx, err := testPool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin writer: %v", err)
+		}
+		t.Cleanup(func() { tx.Rollback(context.Background()) })
+		var ids []string
+		for i := 0; i < n; i++ {
+			var id string
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type)
+				VALUES ($1, $2, 'member', $3, 'open writer comment', 'comment') RETURNING id
+			`, issue, wsID, testUserID).Scan(&id); err != nil {
+				t.Fatalf("insert open comment: %v", err)
+			}
+			t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM comment WHERE id = $1`, id) })
+			ids = append(ids, id)
+		}
+		var xid string
+		if err := tx.QueryRow(ctx, `SELECT pg_current_xact_id()::text`).Scan(&xid); err != nil {
+			t.Fatalf("writer xid: %v", err)
+		}
+		return tx, xid, ids
+	}
+
+	snaps := []string{snapshot()}
+	a, aXid, aComments := openWriter(2)
+	dbfx.Comment(t, issue, "committed 1", testutil.Cols{"workspace_id": wsID})
+	dbfx.Exec(t, `UPDATE issue SET title = 'Snapshot definition issue renamed' WHERE id = $1`, issue)
+	snaps = append(snaps, snapshot()) // a in progress
+	b, _, _ := openWriter(3)
+	dbfx.Comment(t, issue, "committed 2", testutil.Cols{"workspace_id": wsID})
+	snaps = append(snaps, snapshot()) // a and b in progress
+	if err := a.Commit(ctx); err != nil {
+		t.Fatalf("commit a: %v", err)
+	}
+	dbfx.Comment(t, issue, "committed 3", testutil.Cols{"workspace_id": wsID})
+	snaps = append(snaps, snapshot()) // b in progress
+	if err := b.Commit(ctx); err != nil {
+		t.Fatalf("commit b: %v", err)
+	}
+	dbfx.Comment(t, issue, "committed 4", testutil.Cols{"workspace_id": wsID})
+	snaps = append(snaps, snapshot())
+	if !strings.Contains(","+strings.SplitN(snaps[1], ":", 3)[2]+",", ","+aXid+",") {
+		t.Fatalf("snapshot %s does not list writer %s as in progress", snaps[1], aXid)
+	}
+
+	q := db.New(testPool)
+	pages := func(since, target string, limit int32, fromDefinition bool) []string {
+		var out []string
+		after := []string{"0", "", "00000000-0000-0000-0000-000000000000"}
+		for n := 0; ; n++ {
+			if n > 50 {
+				t.Fatal("paging did not terminate")
+			}
+			var page []string
+			if fromDefinition {
+				rows, err := testPool.Query(ctx, searchIndexChangesBySnapshotDefinition, wsID, since, target, after[0], after[1], after[2], limit)
+				if err != nil {
+					t.Fatalf("definition query: %v", err)
+				}
+				for rows.Next() {
+					var typ, id, xid string
+					if err := rows.Scan(&typ, &id, &xid); err != nil {
+						t.Fatalf("scan definition row: %v", err)
+					}
+					page = append(page, xid+"/"+typ+"/"+id)
+				}
+				if err := rows.Err(); err != nil {
+					t.Fatalf("definition rows: %v", err)
+				}
+			} else {
+				afterID, _ := parseUUIDStrict(after[2])
+				rows, err := q.ListSearchIndexChanges(ctx, db.ListSearchIndexChangesParams{
+					WorkspaceID: parseUUID(wsID), SinceSnapshot: since, TargetSnapshot: target,
+					AfterXid: after[0], AfterType: after[1], AfterID: afterID, PageLimit: limit,
+				})
+				if err != nil {
+					t.Fatalf("ListSearchIndexChanges: %v", err)
+				}
+				for _, r := range rows {
+					page = append(page, r.ChangeXid+"/"+r.EntityType+"/"+uuidToString(r.EntityID))
+				}
+			}
+			out = append(out, strings.Join(page, " "))
+			if len(page) < int(limit) {
+				return out
+			}
+			after = strings.SplitN(page[len(page)-1], "/", 3)
+		}
+	}
+
+	for i := range snaps {
+		for j := i; j < len(snaps); j++ {
+			for _, limit := range []int32{1, 2, 3, 100} {
+				want := pages(snaps[i], snaps[j], limit, true)
+				got := pages(snaps[i], snaps[j], limit, false)
+				if fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Fatalf("since %d, target %d, limit %d:\n got  %q\n want %q", i, j, limit, got, want)
+				}
+			}
+		}
+	}
+	// The writer that was open at snapshot 1 is delivered from its
+	// in-progress xid once it has committed.
+	delivered := strings.Join(pages(snaps[1], snaps[3], 100, false), " ")
+	for _, id := range aComments {
+		if !strings.Contains(delivered, aXid+"/comment/"+id) {
+			t.Fatalf("comment %s of writer %s missing from %q", id, aXid, delivered)
+		}
+	}
+}
+
+// A catch-up seeks to what the since snapshot has not seen instead of walking
+// every change the workspace has logged: with nothing new, it reads a few
+// pages however long the workspace's history is.
+func TestSearchIndexChangesSkipConsumedHistory(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	wsID := searchIndexWorkspace(t, "SIH")
+	dbfx.Exec(t, `
+		INSERT INTO search_index_change (entity_type, entity_id, workspace_id, change_xid)
+		SELECT 'comment', gen_random_uuid(), $1, (1000 + g)::text::xid8 FROM generate_series(1, 50000) g
+	`, wsID)
+	dbfx.Exec(t, `ANALYZE search_index_change`)
+
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	for _, stmt := range []string{"SET LOCAL enable_seqscan = off", "SET LOCAL enable_bitmapscan = off"} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	// A snapshot with nothing in progress, so the count does not depend on
+	// what other tests are writing.
+	var xmax string
+	if err := tx.QueryRow(ctx, `SELECT pg_snapshot_xmax(pg_current_snapshot())::text`).Scan(&xmax); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	snap := xmax + ":" + xmax + ":"
+	// Every page this backend has read of the table and its indexes.
+	blocks := func() int64 {
+		var n int64
+		if err := tx.QueryRow(ctx, `
+			SELECT sum(pg_stat_get_xact_blocks_fetched(oid))::bigint FROM pg_class
+			WHERE oid = 'search_index_change'::regclass
+			   OR oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = 'search_index_change'::regclass)
+		`).Scan(&n); err != nil {
+			t.Fatalf("blocks fetched: %v", err)
+		}
+		return n
+	}
+	before := blocks()
+	rows, err := db.New(tx).ListSearchIndexChanges(ctx, db.ListSearchIndexChangesParams{
+		WorkspaceID: parseUUID(wsID), SinceSnapshot: snap, TargetSnapshot: snap,
+		AfterXid: "0", AfterType: "", AfterID: pgtype.UUID{Valid: true}, PageLimit: 501,
+	})
+	if err != nil {
+		t.Fatalf("ListSearchIndexChanges: %v", err)
+	}
+	read := blocks() - before
+	if len(rows) != 0 {
+		t.Fatalf("got %d changes, want none", len(rows))
+	}
+	// Walking 50,000 index entries reads a few hundred pages.
+	if read > 20 {
+		t.Fatalf("catch-up read %d blocks, want a seek past the logged history", read)
+	}
 }
 
 func TestSearchIndexChangesExpireAfterPruning(t *testing.T) {
