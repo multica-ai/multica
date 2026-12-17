@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func exportQuestionBody(parentID string) map[string]any {
@@ -231,5 +234,97 @@ func TestAgentQuestionReopensWhenAnswerIsDeleted(t *testing.T) {
 	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}}).Want(http.StatusCreated)
 	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
 		t.Fatalf("expected one run for the new answer, got %d", n)
+	}
+}
+
+func TestDiscussesOpenQuestionOnlyJudgesFreshReplies(t *testing.T) {
+	open := &db.Comment{Question: []byte(`{"questions":[]}`)}
+	answered := &db.Comment{Question: []byte(`{"questions":[]}`), QuestionAnsweredAt: pgtype.Timestamptz{Valid: true}}
+	fresh := commentTriggerComputeOptions{FreshReply: true}
+	if !discussesOpenQuestion(open, fresh) {
+		t.Fatal("a fresh reply under an open question is discussion")
+	}
+	if discussesOpenQuestion(answered, fresh) || discussesOpenQuestion(open, commentTriggerComputeOptions{FreshReply: true, QuestionAnswer: true}) {
+		t.Fatal("an answered question or the answer itself is not discussion")
+	}
+	// A replay never re-judges: the question may have been answered,
+	// reopened and answered again since the reply was written.
+	if discussesOpenQuestion(open, commentTriggerComputeOptions{}) {
+		t.Fatal("replays must rely on the reply's recorded suppression")
+	}
+}
+
+// A follow-up written after the question was answered is real input for the
+// agent's run. Deleting the answer reopens the question and cancels that run;
+// the follow-up must still come back, not be mistaken for discussion.
+func TestAgentQuestionFollowUpSurvivesAnswerDeletion(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	// A discussion reply while the question is open records the asker as
+	// not-to-start, so no replay ever starts it.
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{"content": "checking with finance", "parent_id": question.ID})
+	var discussion CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&discussion)
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, discussion.ID, f.agentID); n != 1 {
+		t.Fatal("discussion under an open question must record the asking agent as not-to-start")
+	}
+
+	var first AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&first)
+
+	req = newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{"content": "also include the notes column", "parent_id": question.ID})
+	var followUp CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&followUp)
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, followUp.ID, f.agentID); n != 0 {
+		t.Fatal("a reply under an answered question is not discussion")
+	}
+
+	del := newRequest(http.MethodDelete, "/api/comments/"+first.Answer.ID, nil)
+	testutil.Call(t, testHandler.DeleteComment, withURLParam(del, "commentId", first.Answer.ID)).Want(http.StatusNoContent)
+
+	carried := dbfx.Count(t, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND status IN ('queued', 'dispatched')
+		  AND (trigger_comment_id = $3 OR $3::uuid = ANY(coalesced_comment_ids))
+	`, f.issueID, f.agentID, followUp.ID)
+	if carried != 1 {
+		t.Fatalf("the follow-up must survive the answer's deletion, got %d runs carrying it", carried)
+	}
+}
+
+// Taking an answer back after its agent failed to start reopens the question
+// in the same commit as the delete, even when the request is already gone.
+func TestWithdrawQuestionAnswerReopensAtomically(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&answered)
+
+	issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := testHandler.Queries.GetComment(context.Background(), parseUUID(answered.Answer.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	ctx, stop := context.WithTimeout(context.WithoutCancel(gone), questionFollowUpTimeout)
+	defer stop()
+	if err := testHandler.withdrawQuestionAnswer(ctx, issue, answer); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
+		t.Fatal("withdrawing the answer must reopen the question")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 0 {
+		t.Fatal("the withdrawn answer must be gone")
 	}
 }

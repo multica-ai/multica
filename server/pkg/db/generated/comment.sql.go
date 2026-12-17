@@ -2607,7 +2607,7 @@ func (q *Queries) PinComment(ctx context.Context, arg PinCommentParams) (Comment
 	return i, err
 }
 
-const reopenCommentQuestion = `-- name: ReopenCommentQuestion :one
+const reopenCommentQuestion = `-- name: ReopenCommentQuestion :many
 UPDATE comment
 SET question_answered_at = NULL,
     question_answer_comment_id = NULL,
@@ -2627,41 +2627,54 @@ type ReopenCommentQuestionParams struct {
 // Opens an agent question again after its accepted answer was deleted: the
 // answer's follow-up run is cancelled with it, so the question must take a
 // new answer instead of staying closed with nothing acting on it.
-func (q *Queries) ReopenCommentQuestion(ctx context.Context, arg ReopenCommentQuestionParams) (Comment, error) {
-	row := q.db.QueryRow(ctx, reopenCommentQuestion, arg.WorkspaceID, arg.AnswerCommentID)
-	var i Comment
-	err := row.Scan(
-		&i.ID,
-		&i.IssueID,
-		&i.AuthorType,
-		&i.AuthorID,
-		&i.Content,
-		&i.Type,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.ParentID,
-		&i.WorkspaceID,
-		&i.ResolvedAt,
-		&i.ResolvedByType,
-		&i.ResolvedByID,
-		&i.SourceTaskID,
-		&i.QuickActionID,
-		&i.ViaPluginID,
-		&i.Revision,
-		&i.RecoverySettledAt,
-		&i.DeletedAt,
-		&i.SuppressedAgentIds,
-		&i.PinnedAt,
-		&i.PinnedByType,
-		&i.PinnedByID,
-		&i.ActorSource,
-		&i.ActorSourceLabel,
-		&i.Question,
-		&i.QuestionAnswer,
-		&i.QuestionAnsweredAt,
-		&i.QuestionAnswerCommentID,
-	)
-	return i, err
+func (q *Queries) ReopenCommentQuestion(ctx context.Context, arg ReopenCommentQuestionParams) ([]Comment, error) {
+	rows, err := q.db.Query(ctx, reopenCommentQuestion, arg.WorkspaceID, arg.AnswerCommentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Comment{}
+	for rows.Next() {
+		var i Comment
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.Content,
+			&i.Type,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ParentID,
+			&i.WorkspaceID,
+			&i.ResolvedAt,
+			&i.ResolvedByType,
+			&i.ResolvedByID,
+			&i.SourceTaskID,
+			&i.QuickActionID,
+			&i.ViaPluginID,
+			&i.Revision,
+			&i.RecoverySettledAt,
+			&i.DeletedAt,
+			&i.SuppressedAgentIds,
+			&i.PinnedAt,
+			&i.PinnedByType,
+			&i.PinnedByID,
+			&i.ActorSource,
+			&i.ActorSourceLabel,
+			&i.Question,
+			&i.QuestionAnswer,
+			&i.QuestionAnsweredAt,
+			&i.QuestionAnswerCommentID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const resolveComment = `-- name: ResolveComment :one

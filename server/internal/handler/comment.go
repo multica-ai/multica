@@ -1610,29 +1610,50 @@ type commentTriggerComputeOptions struct {
 	// handoffPlan collects the squad handoffs this comment records once its
 	// routing is enqueued. Nil for previews, which must not record anything.
 	handoffPlan *squadHandoffPlan
-	// QuestionAnswer marks the accepted answer to an agent question, and
-	// CommentCreatedAt is when the comment was written (zero for a preview).
-	// Together they tell an answer from discussion under the question card;
-	// see discussesOpenQuestion (MUL-7067).
-	QuestionAnswer   bool
-	CommentCreatedAt pgtype.Timestamptz
+	// QuestionAnswer marks the accepted answer to an agent question.
+	// FreshReply marks routing decided as the comment is written, edited or
+	// previewed, as opposed to replaying input a run already accepted. Only a
+	// fresh reply is judged against the question's current state; see
+	// discussesOpenQuestion (MUL-7067).
+	QuestionAnswer bool
+	FreshReply     bool
 }
 
-// discussesOpenQuestion reports whether a reply directly under an agent
-// question is discussion of a question that was still open when the reply was
-// written. Only the accepted answer continues the asking agent; talking it
-// over first ("let me check") must not start a run that answers nothing.
-// Judged by the reply's own time, so the completion replay of a reply written
-// before the answer stays quiet after the question is answered. An explicit
-// @mention is resolved before this and still starts its target.
+// discussesOpenQuestion reports whether a reply being written directly under
+// an open agent question is discussion rather than its answer. Only the
+// accepted answer continues the asking agent; talking it over first ("let me
+// check") must not start a run that answers nothing. An explicit @mention is
+// resolved before this and still starts its target.
+//
+// The judgement is made once, as the reply is written, and recorded in the
+// reply's suppressed_agent_ids (suppressOpenQuestionAsker), which every replay
+// honours. Replays do not judge again: the question may have been answered,
+// reopened and answered again since, which says nothing about this reply.
 func discussesOpenQuestion(parent *db.Comment, opts commentTriggerComputeOptions) bool {
-	if parent == nil || parent.Question == nil || opts.QuestionAnswer {
-		return false
+	return opts.FreshReply && !opts.QuestionAnswer &&
+		parent != nil && parent.Question != nil && !parent.QuestionAnsweredAt.Valid && !parent.DeletedAt.Valid
+}
+
+// suppressOpenQuestionAsker adds the asking agent to a member reply's
+// "don't start" list when the reply is discussion under an open question and
+// does not name that agent, so a later replay of the reply leaves it alone too.
+func suppressOpenQuestionAsker(parent *db.Comment, content string, isAnswer bool, suppress []pgtype.UUID) []pgtype.UUID {
+	if isAnswer || !discussesOpenQuestion(parent, commentTriggerComputeOptions{FreshReply: true}) ||
+		parent.AuthorType != "agent" || !parent.AuthorID.Valid {
+		return suppress
 	}
-	if !parent.QuestionAnsweredAt.Valid {
-		return true
+	asker := uuidToString(parent.AuthorID)
+	for _, m := range util.ParseMentions(content) {
+		if m.Type == "agent" && m.ID == asker {
+			return suppress
+		}
 	}
-	return opts.CommentCreatedAt.Valid && opts.CommentCreatedAt.Time.Before(parent.QuestionAnsweredAt.Time)
+	for _, id := range suppress {
+		if id == parent.AuthorID {
+			return suppress
+		}
+	}
+	return append(suppress, parent.AuthorID)
 }
 
 func commentAgentTriggerReason(trigger commentAgentTrigger) string {
@@ -1737,6 +1758,7 @@ func (h *Handler) PreviewCommentTriggers(w http.ResponseWriter, r *http.Request)
 
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
 	opts.OriginatorUserID = h.invokeOriginatorFromRequest(r, actorType, actorID)
+	opts.FreshReply = true
 	if actorType == "agent" {
 		opts.AuthoringTaskID = h.commentSourceTaskID(r)
 	}
@@ -2021,6 +2043,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if authorType == "member" {
+		suppressAgentIDs = suppressOpenQuestionAsker(parentComment, req.Content, false, suppressAgentIDs)
+	}
 	createParams := db.CreateCommentParams{
 		ID:               dbid.NewV7(),
 		IssueID:          issue.ID,
@@ -2223,7 +2248,7 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 		OriginatorUserID:        originatorUserID,
 		handoffPlan:             handoffPlan,
 		QuestionAnswer:          comment.QuestionAnswer != nil,
-		CommentCreatedAt:        comment.CreatedAt,
+		FreshReply:              true,
 	})
 	triggers = filterSuppressedCommentAgentTriggers(triggers, suppressAgentIDs)
 	h.noteBlockedRuntimeTargets(ctx, issue, targets)
@@ -3927,6 +3952,13 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// An edit re-decides what the reply starts, so it re-decides whether it is
+	// discussion under an open question too (see CreateComment).
+	if actorType == "member" && existing.ParentID.Valid {
+		if parent, err := h.Queries.GetComment(r.Context(), existing.ParentID); err == nil {
+			suppressAgentIDs = suppressOpenQuestionAsker(&parent, req.Content, existing.QuestionAnswer != nil, suppressAgentIDs)
+		}
+	}
 	updateParams := db.UpdateCommentParams{
 		ID:           commentUUID,
 		Content:      req.Content,
@@ -4186,19 +4218,28 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	// agent does not run with the now-deleted content already embedded. Must
 	// run before the delete: a removed row would nullify trigger_comment_id
 	// through ON DELETE SET NULL and orphan those tasks in queued.
-	cancelled, cancelErr := h.TaskService.CancelTasksByTriggerComment(r.Context(), comment.ID)
+	opCtx := r.Context()
+	if comment.QuestionAnswer != nil {
+		// Cancelling an answer's run, deleting the answer and reopening its
+		// question must finish together: a client that disconnects halfway
+		// would otherwise leave the question closed with its run cancelled.
+		var cancelOp context.CancelFunc
+		opCtx, cancelOp = context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
+		defer cancelOp()
+	}
+	cancelled, cancelErr := h.TaskService.CancelTasksByTriggerComment(opCtx, comment.ID)
 	if cancelErr != nil {
 		slog.Warn("cancel tasks for deleted trigger comment failed", append(logger.RequestAttrs(r), "error", cancelErr, "comment_id", commentId)...)
 	}
 
-	deleted, err := h.deleteComment(r.Context(), comment.ID, comment.WorkspaceID)
+	deleted, err := h.deleteComment(opCtx, comment.ID, comment.WorkspaceID)
 	if err != nil {
 		slog.Warn("delete comment failed", append(logger.RequestAttrs(r), "error", err, "comment_id", commentId)...)
 		// Cancellation already committed but deletion did not. If the parent
 		// issue still exists, rebuild the complete cancelled batch (including
 		// this trigger) before reporting the storage error or concurrent no-op.
 		if hasIssue {
-			h.retriggerCancelledTaskSurvivors(r.Context(), issue, cancelled, pgtype.UUID{})
+			h.retriggerCancelledTaskSurvivors(opCtx, issue, cancelled, pgtype.UUID{})
 		}
 		if errors.Is(err, errTaskSupplementInFlight) {
 			writeError(w, http.StatusConflict, "additional message is still being delivered")
@@ -4243,8 +4284,8 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	if hasIssue {
 		h.retriggerCancelledTaskSurvivors(r.Context(), issue, cancelled, comment.ID)
 	}
-	if comment.QuestionAnswer != nil {
-		h.reopenQuestionAfterAnswerDeleted(r, comment, actorType, actorID)
+	for _, question := range deleted.ReopenedQuestions {
+		h.announceReopenedQuestion(r, question, actorType, actorID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -4265,6 +4306,9 @@ type commentDeletion struct {
 	// the delete touched it, broadcast with IssueRevision.
 	IssueUpdatedAt      pgtype.Timestamptz
 	IssueLastActivityAt pgtype.Timestamptz
+	// ReopenedQuestions holds the agent question the deleted comment had
+	// answered, opened again in the same transaction.
+	ReopenedQuestions []db.Comment
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4453,6 +4497,20 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		}
 	}
 
+	// Deleting an agent question's accepted answer opens the question again,
+	// in this transaction: the answer's run is cancelled with it, and a
+	// question left closed would have nothing acting on it (MUL-7067).
+	if target.QuestionAnswer != nil {
+		reopened, err := qtx.ReopenCommentQuestion(ctx, db.ReopenCommentQuestionParams{
+			WorkspaceID:     target.WorkspaceID,
+			AnswerCommentID: target.ID,
+		})
+		if err != nil {
+			return out, err
+		}
+		out.ReopenedQuestions = reopened
+	}
+
 	// The comment's content is gone whether it was removed or tombstoned, so a
 	// wakeup scheduled from it no longer points at it.
 	if err := qtx.DetachWakeupsFromComments(ctx, db.DetachWakeupsFromCommentsParams{
@@ -4565,7 +4623,6 @@ func (h *Handler) retriggerCancelledTaskSurvivors(ctx context.Context, issue db.
 			AuthoringTaskID:         comment.SourceTaskID,
 			OriginatorUserID:        originatorUserID,
 			QuestionAnswer:          comment.QuestionAnswer != nil,
-			CommentCreatedAt:        comment.CreatedAt,
 		})
 		targets := targetsByComment[uuidToString(comment.ID)]
 		scoped := make([]commentAgentTrigger, 0, len(targets))

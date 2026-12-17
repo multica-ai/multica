@@ -675,7 +675,7 @@ WHERE id = @id
   AND deleted_at IS NULL
 RETURNING *;
 
--- name: ReopenCommentQuestion :one
+-- name: ReopenCommentQuestion :many
 -- Opens an agent question again after its accepted answer was deleted: the
 -- answer's follow-up run is cancelled with it, so the question must take a
 -- new answer instead of staying closed with nothing acting on it.

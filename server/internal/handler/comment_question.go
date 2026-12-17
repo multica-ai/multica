@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -228,25 +230,33 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 
 	answer := result.answer.Comment()
 
+	// The answer is committed. From here the work must finish even if the
+	// client goes away, so it runs on a context detached from the request.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
+	defer cancel()
+
 	// Start the asking agent before anyone hears about the answer. If no run
 	// takes it (the agent lost its runtime a moment ago, a store error), the
 	// answer is taken back and the question reopened, so the card stays
 	// answerable instead of closed with nothing acting on it.
-	triggers, _ := h.computeCommentAgentTriggers(r.Context(), issue, answer.Content, &result.question, actorType, actorID, commentTriggerComputeOptions{
+	triggers, _ := h.computeCommentAgentTriggers(ctx, issue, answer.Content, &result.question, actorType, actorID, commentTriggerComputeOptions{
 		ExcludeTriggerCommentID: answer.ID,
 		OriginatorUserID:        originatorUserID,
 		QuestionAnswer:          true,
-		CommentCreatedAt:        answer.CreatedAt,
+		FreshReply:              true,
 	})
-	enqueued := h.enqueueCommentAgentTriggers(r.Context(), issue, answer.ID, triggers)
+	enqueued := h.enqueueCommentAgentTriggers(ctx, issue, answer.ID, triggers)
 	if !commentResultsTriggeredAgent(enqueued) {
-		slog.Warn("answer question: asking agent not started; reopening", append(logger.RequestAttrs(r),
+		slog.Warn("answer question: asking agent not started; withdrawing the answer", append(logger.RequestAttrs(r),
 			"question_comment_id", uuidToString(question.ID), "agent_id", uuidToString(agent.ID))...)
-		h.withdrawQuestionAnswer(r, issue, answer)
+		if err := h.withdrawQuestionAnswer(ctx, issue, answer); err != nil {
+			slog.Error("answer question: withdraw failed; question stays answered", append(logger.RequestAttrs(r),
+				"question_comment_id", uuidToString(question.ID), "answer_comment_id", uuidToString(answer.ID), "error", err)...)
+		}
 		writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
 		return
 	}
-	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
+	h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
 
 	answerResp := commentToResponse(answer, nil, nil)
 	answerResp.IssueRevision = result.answer.IssueRevision
@@ -260,18 +270,18 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 	service.AddCommentIssueTouch(createdPayload, result.answer.IssueUpdatedAt, result.answer.IssueLastActivityAt)
 
-	questionResp := h.questionCommentResponse(r, result.question)
+	questionResp := h.questionCommentResponse(r.WithContext(ctx), result.question)
 	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": questionResp})
 	h.publish(protocol.EventCommentCreated, workspaceID, actorType, actorID, createdPayload)
 
 	var root *db.Comment
-	if rootRow, err := h.Queries.GetThreadRoot(r.Context(), db.GetThreadRootParams{
+	if rootRow, err := h.Queries.GetThreadRoot(ctx, db.GetThreadRootParams{
 		CommentID:   question.ID,
 		WorkspaceID: issue.WorkspaceID,
 	}); err == nil {
 		root = &rootRow
 	}
-	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), root, workspaceID, actorType, actorID, h.wakeupSourceTaskID(r))
+	h.TaskService.AutoUnresolveThreadOnReply(ctx, root, workspaceID, actorType, actorID, h.wakeupSourceTaskID(r))
 
 	slog.Info("question answered", append(logger.RequestAttrs(r),
 		"question_comment_id", uuidToString(question.ID),
@@ -284,43 +294,47 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// questionFollowUpTimeout bounds the work after an answer commits: starting
+// the agent, or taking the answer back when that fails.
+const questionFollowUpTimeout = 30 * time.Second
+
 // withdrawQuestionAnswer takes back an answer whose agent could not be
-// started: it removes the answer comment, which nobody has been told about
-// yet, and reopens the question.
-func (h *Handler) withdrawQuestionAnswer(r *http.Request, issue db.Issue, answer db.Comment) {
-	if _, err := h.TaskService.CancelTasksByTriggerComment(r.Context(), answer.ID); err != nil {
-		slog.Warn("withdraw answer: cancel tasks failed", "comment_id", uuidToString(answer.ID), "error", err)
+// started. Nobody has been told about the answer yet. Deleting it goes
+// through the comment delete transaction, which reopens the question in the
+// same commit, so the question is never left closed without an answer. A
+// transient store error is retried.
+func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, answer db.Comment) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
+			}
+		}
+		if _, cancelErr := h.TaskService.CancelTasksByTriggerComment(ctx, answer.ID); cancelErr != nil {
+			slog.Warn("withdraw answer: cancel tasks failed", "comment_id", uuidToString(answer.ID), "error", cancelErr)
+		}
+		_, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID)
+		if err == nil || errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 	}
-	if _, err := h.deleteComment(r.Context(), answer.ID, issue.WorkspaceID); err != nil {
-		slog.Error("withdraw answer: delete failed", "comment_id", uuidToString(answer.ID), "error", err)
-	}
-	if _, err := h.Queries.ReopenCommentQuestion(r.Context(), db.ReopenCommentQuestionParams{
-		WorkspaceID:     issue.WorkspaceID,
-		AnswerCommentID: answer.ID,
-	}); err != nil {
-		slog.Error("withdraw answer: reopen failed", "comment_id", uuidToString(answer.ID), "error", err)
-	}
+	return err
 }
 
-// reopenQuestionAfterAnswerDeleted opens a question again when its accepted
-// answer is deleted: deleting the answer cancels the run it started, so the
-// question must take a new answer and its reminder comes back.
-func (h *Handler) reopenQuestionAfterAnswerDeleted(r *http.Request, answer db.Comment, actorType, actorID string) {
-	question, err := h.Queries.ReopenCommentQuestion(r.Context(), db.ReopenCommentQuestionParams{
-		WorkspaceID:     answer.WorkspaceID,
-		AnswerCommentID: answer.ID,
-	})
-	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.Warn("reopen question after answer delete failed", "comment_id", uuidToString(answer.ID), "error", err)
-		}
-		return
-	}
+// announceReopenedQuestion tells clients a question is open again after its
+// answer was deleted, and brings back its reminder. The reopen itself was
+// committed with the delete; this is the notification side.
+func (h *Handler) announceReopenedQuestion(r *http.Request, question db.Comment, actorType, actorID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
+	defer cancel()
 	workspaceID := uuidToString(question.WorkspaceID)
 	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{
-		"comment": h.questionCommentResponse(r, question),
+		"comment": h.questionCommentResponse(r.WithContext(ctx), question),
 	})
-	rows, err := h.Queries.UnarchiveInboxByIssueTypeAndComment(r.Context(), db.UnarchiveInboxByIssueTypeAndCommentParams{
+	rows, err := h.Queries.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
 		WorkspaceID: question.WorkspaceID,
 		IssueID:     question.IssueID,
 		Type:        "agent_question",
