@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -18,8 +19,8 @@ import (
 
 // memberSkillCandidate pairs a server-authenticated human member sender with
 // the raw markdown text they authored for this turn. Only direct chat member
-// messages and member-authored issue comments qualify — never agent/system
-// comments, wakeups, autopilots, or channel-ingested messages.
+// messages and delivered member-authored issue comments qualify — never
+// agent/system comments, wakeups, autopilots, or channel-ingested messages.
 type memberSkillCandidate struct {
 	senderID pgtype.UUID
 	content  string
@@ -79,13 +80,60 @@ func extractEphemeralSkillRequests(
 	return out
 }
 
+// taskRunSkillViewer builds the run-scoped skillViewer for an agent task using
+// the exact same RunPrincipals rule as agentRunSkillViewer in skill_access.go,
+// without marking unbound ephemeral skills as bound. Every principal the run
+// acts for (agent owner, task originator, etc.) must be a non-guest workspace
+// member who can view a restricted skill before it may be mounted ephemerally.
+func (h *Handler) taskRunSkillViewer(
+	ctx context.Context,
+	workspaceID pgtype.UUID,
+	task db.AgentTaskQueue,
+	agentOwnerID pgtype.UUID,
+) (skillViewer, error) {
+	v := skillViewer{agentRun: true, bound: map[[16]byte]bool{}}
+	var principals []skillPrincipal
+	for _, p := range projectaccess.RunPrincipals(task, agentOwnerID) {
+		if !p.Valid || slices.ContainsFunc(principals, func(x skillPrincipal) bool { return x.userID == p }) {
+			continue
+		}
+		m, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+			UserID:      p,
+			WorkspaceID: workspaceID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// A missing principal fails closed for restricted skills (empty principals).
+			return v, nil
+		}
+		if err != nil {
+			return skillViewer{}, fmt.Errorf("lookup run principal for ephemeral skill: %w", err)
+		}
+		if projectaccess.IsGuestRole(m.Role) {
+			return v, nil
+		}
+		principals = append(principals, skillPrincipal{
+			userID: p,
+			admin:  roleAllowed(m.Role, "owner", "admin"),
+		})
+	}
+	v.principals = principals
+	return v, nil
+}
+
 // resolveAuthorizedEphemeralSkills loads workspace skills explicitly requested
-// by human members for this run and filters them through the sender's exact
-// skill-visibility check (skill_access.go). Guests, non-members, cross-workspace
-// IDs, and restricted skills the sender cannot view are silently skipped.
+// by human members for this run and authorizes each one against BOTH:
+//   1. the human sender's own visibility permission (memberCanViewSkill), AND
+//   2. the run's full principal set (taskRunSkillViewer / RunPrincipals), so a
+//      restricted skill can never be mounted into a run whose agent owner or
+//      originator is not allowed to see it.
+//
+// Guests, non-members, cross-workspace IDs, and unauthorized restricted skills
+// are silently skipped (fail-closed).
 func (h *Handler) resolveAuthorizedEphemeralSkills(
 	ctx context.Context,
 	workspaceID pgtype.UUID,
+	task db.AgentTaskQueue,
+	agentOwnerID pgtype.UUID,
 	candidates []memberSkillCandidate,
 	alreadyBound map[string]bool,
 	filterIDs map[string]bool,
@@ -129,6 +177,21 @@ func (h *Handler) resolveAuthorizedEphemeralSkills(
 		return auth, nil
 	}
 
+	var runViewerLoaded bool
+	var runViewer skillViewer
+	ensureRunViewer := func() (skillViewer, error) {
+		if runViewerLoaded {
+			return runViewer, nil
+		}
+		v, err := h.taskRunSkillViewer(ctx, workspaceID, task, agentOwnerID)
+		if err != nil {
+			return skillViewer{}, err
+		}
+		runViewer = v
+		runViewerLoaded = true
+		return runViewer, nil
+	}
+
 	skillCache := make(map[string]*db.Skill)
 	authorizedIDs := make(map[string]bool)
 	var authorized []db.Skill
@@ -163,8 +226,18 @@ func (h *Handler) resolveAuthorizedEphemeralSkills(
 		if sk == nil {
 			continue
 		}
-		if !memberCanViewSkill(skillAccessOf(*sk), req.senderID, auth.admin) {
+		access := skillAccessOf(*sk)
+		if !memberCanViewSkill(access, req.senderID, auth.admin) {
 			continue
+		}
+		if access.restricted() {
+			rv, err := ensureRunViewer()
+			if err != nil {
+				return nil, err
+			}
+			if !rv.canViewSkill(access) {
+				continue
+			}
 		}
 		authorizedIDs[req.rawID] = true
 		authorized = append(authorized, *sk)
@@ -180,6 +253,7 @@ func (h *Handler) attachClaimEphemeralSkills(
 	ctx context.Context,
 	task *db.AgentTaskQueue,
 	workspaceID pgtype.UUID,
+	agentOwnerID pgtype.UUID,
 	resp *AgentTaskResponse,
 	candidates []memberSkillCandidate,
 	useSkillRefs bool,
@@ -202,7 +276,7 @@ func (h *Handler) attachClaimEphemeralSkills(
 		}
 	}
 
-	authorized, err := h.resolveAuthorizedEphemeralSkills(ctx, workspaceID, candidates, alreadyBound, nil)
+	authorized, err := h.resolveAuthorizedEphemeralSkills(ctx, workspaceID, *task, agentOwnerID, candidates, alreadyBound, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -222,7 +296,13 @@ func (h *Handler) attachClaimEphemeralSkills(
 }
 
 // loadTaskEphemeralSkillCandidates reconstructs the server-authenticated human
-// member inputs for an already-dispatched task during /skill-bundles/resolve.
+// member inputs actually delivered for an already-dispatched task during
+// /skill-bundles/resolve.
+//
+// For issue comments, ONLY task.DeliveredCommentIds (persisted by
+// FinalizeTaskClaim) are considered — never undelivered CoalescedCommentIds —
+// and comments edited after task.DispatchedAt are ignored so post-claim edits
+// cannot expand resolve authorization beyond what was delivered at claim time.
 func (h *Handler) loadTaskEphemeralSkillCandidates(
 	ctx context.Context,
 	task db.AgentTaskQueue,
@@ -251,6 +331,16 @@ func (h *Handler) loadTaskEphemeralSkillCandidates(
 			var msgs []db.ChatMessage
 			msgs, err = h.Queries.ListChatMessagesForLegacyTask(ctx, cs.ID)
 			if err == nil {
+				if task.DispatchedAt.Valid {
+					filtered := make([]db.ChatMessage, 0, len(msgs))
+					for _, m := range msgs {
+						if m.CreatedAt.Valid && m.CreatedAt.Time.After(task.DispatchedAt.Time) {
+							continue
+						}
+						filtered = append(filtered, m)
+					}
+					msgs = filtered
+				}
 				unanswered = trailingUserMessages(msgs)
 			}
 		}
@@ -264,22 +354,30 @@ func (h *Handler) loadTaskEphemeralSkillCandidates(
 		return []memberSkillCandidate{{senderID: cs.CreatorID, content: *msg}}, nil
 	}
 
-	// Issue comment turn: only member-authored trigger / coalesced comments qualify.
+	// Issue comment turn: strictly bounded to the comments actually delivered in
+	// this claim (task.DeliveredCommentIds), excluding post-claim edits.
 	if task.IssueID.Valid && !task.ChatSessionID.Valid && task.TriggerCommentID.Valid {
-		planned := append([]pgtype.UUID{}, task.CoalescedCommentIds...)
-		planned = append(planned, task.TriggerCommentID)
-		loaded, err := h.buildCoalescedCommentData(ctx, workspaceID, planned)
+		if len(task.DeliveredCommentIds) == 0 {
+			return nil, nil
+		}
+		loaded, err := h.buildCoalescedCommentData(ctx, workspaceID, task.DeliveredCommentIds)
 		if err != nil {
-			return nil, fmt.Errorf("load issue comments for ephemeral skills: %w", err)
+			return nil, fmt.Errorf("load delivered comments for ephemeral skills: %w", err)
 		}
 		candidates := make([]memberSkillCandidate, 0, len(loaded))
 		for _, c := range loaded {
-			if c.AuthorType == "member" && c.Content != "" && c.source.AuthorID.Valid {
-				candidates = append(candidates, memberSkillCandidate{
-					senderID: c.source.AuthorID,
-					content:  c.Content,
-				})
+			if c.AuthorType != "member" || c.Content == "" || !c.source.AuthorID.Valid {
+				continue
 			}
+			// Reject comments edited after this claim was dispatched so a
+			// post-claim edit cannot expand resolve authorization.
+			if task.DispatchedAt.Valid && c.source.UpdatedAt.Valid && c.source.UpdatedAt.Time.After(task.DispatchedAt.Time) {
+				continue
+			}
+			candidates = append(candidates, memberSkillCandidate{
+				senderID: c.source.AuthorID,
+				content:  c.Content,
+			})
 		}
 		return candidates, nil
 	}
@@ -289,7 +387,7 @@ func (h *Handler) loadTaskEphemeralSkillCandidates(
 
 // resolveTaskEphemeralSkillBundles resolves any missing workspace skill refs in
 // ResolveTaskSkillBundles that were ephemerally authorized for this task's
-// human-authored explicit skill selections.
+// delivered human-authored explicit skill selections.
 func (h *Handler) resolveTaskEphemeralSkillBundles(
 	ctx context.Context,
 	task db.AgentTaskQueue,
@@ -306,7 +404,14 @@ func (h *Handler) resolveTaskEphemeralSkillBundles(
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	authorized, err := h.resolveAuthorizedEphemeralSkills(ctx, workspaceID, candidates, nil, missingIDs)
+	agent, err := h.Queries.GetAgent(ctx, task.AgentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load agent for ephemeral skill resolve: %w", err)
+	}
+	authorized, err := h.resolveAuthorizedEphemeralSkills(ctx, workspaceID, task, agent.OwnerID, candidates, nil, missingIDs)
 	if err != nil {
 		return nil, err
 	}

@@ -244,6 +244,8 @@ interface ContentEditorBaseProps {
   slashCommandMode?: "skill" | "command" | "blocks";
   /** Disable the `$` skill picker (e.g. external feedback dialog). */
   disableSkills?: boolean;
+  /** "execute" for Chat & Issue comments; "reference" elsewhere (descriptions, docs, autopilots). */
+  skillPickerMode?: "execute" | "reference";
   /** Target agent's enabled skills pinned first in the `$` picker. */
   slashSkills?: AgentSkillSummary[];
   /**
@@ -457,6 +459,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       enableSlashCommands = false,
       slashCommandMode = "skill",
       disableSkills = false,
+      skillPickerMode = "reference",
       slashSkills,
       showBlockHandles = false,
       quickActionMenu,
@@ -698,6 +701,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         enableSlashCommands,
         slashCommandMode,
         disableSkills,
+        skillPickerMode,
         getSlashSkills: () => slashSkillsRef.current,
         quickActionMenu: {
           getQuickActions: () => quickActionMenuRef.current?.getQuickActions?.() ?? [],

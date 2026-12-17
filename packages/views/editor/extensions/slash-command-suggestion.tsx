@@ -312,7 +312,10 @@ export function quickActionIdFromItem(item: SlashCommandItem): string {
 }
 
 function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
+  if (from < 0 || from > doc.content.size) return false;
   const $pos = doc.resolve(from);
+  if ($pos.parent.type.spec.code) return false;
+  if ($pos.marks().some((m) => m.type.spec.code || m.type.name === "code")) return false;
   const textBefore = $pos.parent.textBetween(0, $pos.parentOffset, "\uFFFC", "\uFFFC");
   return isSlashTriggerBoundaryAfter(textBefore);
 }
@@ -372,9 +375,10 @@ export function createBuiltinCommandSuggestion(
     pluginKey,
     allowedPrefixes: null,
     // Only open over a `/` the user actually typed at a valid command boundary.
-    shouldShow: ({ editor, range }) =>
-      isTriggerArmedAt(editor, range.from) &&
-      isSlashBoundary(editor.state.doc, range.from),
+    shouldShow: ({ editor, range, transaction }) => {
+      const doc = transaction?.doc ?? editor.state.doc;
+      return isTriggerArmedAt(editor, range.from) && isSlashBoundary(doc, range.from);
+    },
     items: ({ query }) => buildBuiltinCommandItems(
       query,
       options.getQuickActions?.() ?? [],

@@ -199,7 +199,10 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
 );
 
 function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
+  if (from < 0 || from > doc.content.size) return false;
   const $pos = doc.resolve(from);
+  if ($pos.parent.type.spec.code) return false;
+  if ($pos.marks().some((m) => m.type.spec.code || m.type.name === "code")) return false;
   const textBefore = $pos.parent.textBetween(0, $pos.parentOffset, "\uFFFC", "\uFFFC");
   return isSlashTriggerBoundaryAfter(textBefore);
 }
@@ -218,9 +221,10 @@ export function createBlockInsertSuggestion(
     allowedPrefixes: null,
     // Only open over a `/` the user typed (or asked for through the block
     // handle) at a valid command boundary, never over a pasted path or URL.
-    shouldShow: ({ editor, range }) =>
-      isTriggerArmedAt(editor, range.from) &&
-      isSlashBoundary(editor.state.doc, range.from),
+    shouldShow: ({ editor, range, transaction }) => {
+      const doc = transaction?.doc ?? editor.state.doc;
+      return isTriggerArmedAt(editor, range.from) && isSlashBoundary(doc, range.from);
+    },
     items: () =>
       BLOCK_MENU_ITEMS.filter((item) => !item.needsUpload || !!uploadRef?.current),
     command: ({ editor, range, props }) => {

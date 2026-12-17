@@ -43,9 +43,12 @@ export interface SkillPickerItem {
   group: "agent" | "workspace";
 }
 
+export type SkillPickerMode = "execute" | "reference";
+
 interface SkillPickerListProps {
   items: SkillPickerItem[];
   query: string;
+  mode: SkillPickerMode;
   command: (item: SkillPickerItem) => void;
 }
 
@@ -53,7 +56,25 @@ export interface SkillPickerListRef {
   onKeyDown: (props: { event: KeyboardEvent }) => boolean;
 }
 
-function isDollarBoundary(doc: ProseMirrorNode, from: number): boolean {
+function isInsideCodeContext(doc: ProseMirrorNode, pos: number): boolean {
+  if (pos < 0 || pos > doc.content.size) return true;
+  const $pos = doc.resolve(pos);
+  if ($pos.parent.type.spec.code) return true;
+  if ($pos.marks().some((m) => m.type.spec.code || m.type.name === "code")) {
+    return true;
+  }
+  // Also guard right after an inline code mark (marks at pos-1 or pos+1 when
+  // cursor is inside a code span's inclusive boundary).
+  const nodeBefore = $pos.nodeBefore;
+  if (nodeBefore && nodeBefore.marks.some((m) => m.type.spec.code || m.type.name === "code")) {
+    return true;
+  }
+  return false;
+}
+
+export function isDollarBoundary(doc: ProseMirrorNode, from: number): boolean {
+  if (from < 0 || from > doc.content.size) return false;
+  if (isInsideCodeContext(doc, from)) return false;
   const $pos = doc.resolve(from);
   const textBefore = $pos.parent.textBetween(0, $pos.parentOffset, "\uFFFC", "\uFFFC");
   // Never trigger on `$$` block math syntax.
@@ -119,7 +140,7 @@ export function buildSkillPickerItems(
 }
 
 export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListProps>(
-  function SkillPickerList({ items, query, command }, ref) {
+  function SkillPickerList({ items, query, mode, command }, ref) {
     const { t } = useT("editor");
     const [selectedIndex, setSelectedIndex] = useState(0);
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -194,7 +215,9 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
             <div className="px-3 py-1 text-micro font-medium text-muted-foreground">
               {section.group === "agent"
                 ? t(($) => $.skill_picker.group_enabled)
-                : t(($) => $.skill_picker.group_workspace)}
+                : mode === "execute"
+                  ? t(($) => $.skill_picker.group_workspace)
+                  : t(($) => $.skill_picker.group_workspace_reference)}
             </div>
             {section.items.map((item) => {
               const index = runningIndex++;
@@ -269,6 +292,8 @@ function insertDollarSkill(
 
 export interface SkillSuggestionExtensionOptions {
   queryClient?: QueryClient;
+  /** "execute" for Chat & Issue comments (ephemeral mounting); "reference" elsewhere. */
+  mode?: SkillPickerMode;
   /** Enabled skills of the target agent(s), read lazily on every keystroke. */
   getTargetSkills?: (editor: Editor) => AgentSkillSummary[];
   /** Live invalidation hook when target agent skills change while the menu is open. */
@@ -338,11 +363,15 @@ export function createSkillSuggestionExtension(
         pluginKey,
         allowedPrefixes: null,
         allowSpaces: false,
-        shouldShow: ({ editor, range, query }) =>
-          !isCurrentUserGuest() &&
-          isTriggerArmedAt(editor, range.from) &&
-          isDollarBoundary(editor.state.doc, range.from) &&
-          isDollarSkillQueryValid(query),
+        shouldShow: ({ editor, range, query, transaction }) => {
+          const doc = transaction?.doc ?? editor.state.doc;
+          return (
+            !isCurrentUserGuest() &&
+            isTriggerArmedAt(editor, range.from) &&
+            isDollarBoundary(doc, range.from) &&
+            isDollarSkillQueryValid(query)
+          );
+        },
         items: ({ editor, query }) =>
           buildSkillPickerItems(
             options.getTargetSkills?.(editor) ?? [],
@@ -368,6 +397,7 @@ export function createSkillSuggestionExtension(
               props.query,
             ),
             query: props.query,
+            mode: options.mode ?? "reference",
             command: props.command,
           }),
           onKeyDown: (ref, props) => ref?.onKeyDown(props) ?? false,

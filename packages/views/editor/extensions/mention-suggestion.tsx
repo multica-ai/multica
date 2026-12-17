@@ -629,6 +629,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       [recentIssues],
     );
     const [activeTab, setActiveTab] = useState<MentionFilterTab>("all");
+    const [tabsAvailable, setTabsAvailable] = useState(false);
     // Selection is tracked by item identity, NOT by a positional index. The
     // list is re-bucketed by groupItems() and grows asynchronously (server
     // search results), so a slot index is not a stable target — the row under
@@ -723,7 +724,16 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       return false;
     }, [items]);
 
-    const effectiveTab: MentionFilterTab = hasBothCategories ? activeTab : "all";
+    useEffect(() => {
+      if (hasBothCategories) {
+        setTabsAvailable(true);
+      }
+    }, [hasBothCategories]);
+
+    // Never silently drop a user's explicit category choice when a query narrows
+    // sync items to another category or while async server search is in flight.
+    const showCategoryTabs = hasBothCategories || tabsAvailable || activeTab !== "all";
+    const effectiveTab: MentionFilterTab = activeTab;
 
     const matchesTab = useCallback(
       (item: MentionItem): boolean => {
@@ -826,7 +836,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         // Cycle category tabs with Left/Right only when the query is empty so
         // caret movement inside a typed search string is never hijacked.
         if (
-          hasBothCategories &&
+          showCategoryTabs &&
           normalizedQuery === "" &&
           !event.metaKey &&
           !event.ctrlKey &&
@@ -883,10 +893,63 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       },
     }));
 
+    const categoryTabsBar = showCategoryTabs ? (
+      <div
+        role="tablist"
+        data-slot="mention-category-tabs"
+        className="flex shrink-0 items-center gap-1 border-b border-border/70 bg-muted/30 px-2 py-1.5"
+      >
+        {(
+          [
+            { id: "all", label: t(($) => $.mention.tab_all) },
+            { id: "actors", label: t(($) => $.mention.tab_people) },
+            { id: "objects", label: t(($) => $.mention.tab_objects) },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === tab.id}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setActiveTab(tab.id);
+              setSelectedKey(null);
+            }}
+            className={cn(
+              "rounded-sm px-2 py-0.5 text-micro font-medium transition-colors",
+              effectiveTab === tab.id
+                ? "bg-surface text-foreground border border-border/80"
+                : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+    ) : null;
+
     if (orderedItems.length === 0) {
       const isWaitingForServer =
         normalizedQuery !== "" &&
         (isSearching || searchedQuery !== normalizedQuery);
+
+      if (categoryTabsBar) {
+        return (
+          <div
+            data-mc="editor-menu"
+            data-kind="mention"
+            className="flex w-72 flex-col overflow-hidden rounded-md border bg-popover shadow-menu"
+          >
+            {categoryTabsBar}
+            <div className="p-2 text-caption text-muted-foreground">
+              {isWaitingForServer
+                ? t(($) => $.mention.searching)
+                : t(($) => $.mention.no_results)}
+            </div>
+          </div>
+        );
+      }
 
       return (
         <div className="rounded-md border bg-popover p-2 text-caption text-muted-foreground shadow-menu">
@@ -964,41 +1027,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
             : "max-h-[min(320px,var(--suggestion-available-height,320px))] w-72 rounded-md shadow-menu",
         )}
       >
-        {hasBothCategories && (
-          <div
-            role="tablist"
-            data-mc="mention-category-tabs"
-            className="flex shrink-0 items-center gap-1 border-b border-border/70 bg-muted/30 px-2 py-1.5"
-          >
-            {(
-              [
-                { id: "all", label: t(($) => $.mention.tab_all) },
-                { id: "actors", label: t(($) => $.mention.tab_people) },
-                { id: "objects", label: t(($) => $.mention.tab_objects) },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={effectiveTab === tab.id}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  setSelectedKey(null);
-                }}
-                className={cn(
-                  "rounded-sm px-2 py-0.5 text-micro font-medium transition-colors",
-                  effectiveTab === tab.id
-                    ? "bg-surface text-foreground shadow-xs border border-border/80"
-                    : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        )}
+        {categoryTabsBar}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
           {groups.map((group) => (
             <div key={group.label}>

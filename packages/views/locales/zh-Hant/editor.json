@@ -334,6 +334,7 @@
   },
   "skill_picker": {
     "group_enabled": "目前智能體已啟用",
-    "group_workspace": "工作區 skill（本次臨時掛載）"
+    "group_workspace": "工作區 skill（本次臨時掛載）",
+    "group_workspace_reference": "工作區 skill（僅引用）"
   }
 }

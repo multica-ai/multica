@@ -4878,7 +4878,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// verifying the sender's skill-visibility permission.
 	if len(ephemeralSkillCandidates) > 0 {
 		ephemeralCount, ephemeralErr := h.attachClaimEphemeralSkills(
-			r.Context(), task, parseUUID(resp.WorkspaceID), &resp, ephemeralSkillCandidates, useSkillRefs,
+			r.Context(), task, parseUUID(resp.WorkspaceID), agent.OwnerID, &resp, ephemeralSkillCandidates, useSkillRefs,
 		)
 		if ephemeralErr != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, ephemeralErr)

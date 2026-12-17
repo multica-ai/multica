@@ -341,6 +341,7 @@
   },
   "skill_picker": {
     "group_enabled": "Enabled on agent",
-    "group_workspace": "Workspace skills (for this run)"
+    "group_workspace": "Workspace skills (for this run)",
+    "group_workspace_reference": "Workspace skills (reference only)"
   }
 }
