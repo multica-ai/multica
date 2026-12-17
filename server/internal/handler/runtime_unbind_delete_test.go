@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -262,8 +261,7 @@ func TestRuntimeDeleteLockBlocksConcurrentAgentBinding(t *testing.T) {
 }
 
 func TestRuntimeTeardownLetsInFlightChatEnqueueFinish(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	agentID, sessionID, runtimeID, _ := setupDirectChatSession(t, context.Background(), "enqueued during runtime teardown")
 	session, err := testHandler.Queries.GetChatSession(ctx, parseUUID(sessionID))
 	if err != nil {

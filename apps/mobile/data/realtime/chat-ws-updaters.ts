@@ -364,8 +364,7 @@ export function reconcileAcceptedChatSend(
  *
  * Mirrors `packages/core/realtime/use-realtime-sync.ts` ~675-689 (web's
  * single global handler). Mobile attaches per-session via
- * `use-chat-session-realtime` instead — see the WS strategy note in
- * `apps/mobile/CLAUDE.md` for why mobile prefers per-record mounts.
+ * `use-chat-session-realtime` instead (per-record mount lifecycle).
  */
 export function appendTaskMessage(
   qc: QueryClient,

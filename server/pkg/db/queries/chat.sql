@@ -19,6 +19,14 @@ WHERE id = $1;
 SELECT * FROM chat_session
 WHERE id = $1 AND workspace_id = $2;
 
+-- name: ListChatSessionGCStatuses :many
+-- Daemon GC batch lookup. Scoped to the workspace so IDs owned by another
+-- workspace read the same as deleted rows.
+SELECT id, status, updated_at
+FROM chat_session
+WHERE workspace_id = sqlc.arg('workspace_id')
+  AND id = ANY(sqlc.arg('session_ids')::uuid[]);
+
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
@@ -951,9 +959,11 @@ WHERE message.chat_session_id = @chat_session_id
           )
       )
   )
-  AND (
-    sqlc.narg('before_created_at')::timestamptz IS NULL
-    OR (message.created_at, message.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE(sqlc.narg('before_created_at')::timestamptz, 'infinity'::timestamptz),
+    sqlc.narg('before_id')::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT @page_limit;
@@ -1123,9 +1133,11 @@ WHERE message.chat_session_id = $1
         )
     )
   )
-  AND (
-    sqlc.narg('before_created_at')::timestamptz IS NULL
-    OR (message.created_at, message.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE(sqlc.narg('before_created_at')::timestamptz, 'infinity'::timestamptz),
+    sqlc.narg('before_id')::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $2;
@@ -1619,10 +1631,12 @@ FOR UPDATE;
 
 -- name: LockRuntimeTeardownChatSessions :exec
 -- Serialize session writers without blocking task inserts that need session
--- FK KEY SHARE while holding an agent lock.
+-- FK KEY SHARE while holding an agent lock. User sessions can also reference
+-- the runtime directly: its deletion detaches those references.
 SELECT cs.id FROM chat_session cs
-JOIN agent a ON a.id = cs.agent_id
-WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+LEFT JOIN agent a ON a.id = cs.agent_id
+WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
+   OR (a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system')
 ORDER BY cs.id
 FOR NO KEY UPDATE OF cs;
 
@@ -1630,8 +1644,9 @@ FOR NO KEY UPDATE OF cs;
 -- A session created before we locked its carrier may have been missed by
 -- the first scan. Fail without waiting if a writer now holds that session.
 SELECT cs.id FROM chat_session cs
-JOIN agent a ON a.id = cs.agent_id
-WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+LEFT JOIN agent a ON a.id = cs.agent_id
+WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
+   OR (a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system')
 ORDER BY cs.id
 FOR UPDATE OF cs NOWAIT;
 

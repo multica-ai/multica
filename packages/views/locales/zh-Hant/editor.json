@@ -100,7 +100,20 @@
     "table_columns_other": "{{count}} 列",
     "address": "地址",
     "address_hint": "?引數",
-    "reload": "重新整理"
+    "reload": "重新整理",
+    "view_diff": "差異",
+    "view_notebook": "筆記本",
+    "spreadsheet_sheets": "工作表",
+    "spreadsheet_truncated": "僅顯示前 {{max}} 列",
+    "docx_empty": "此文件為空。",
+    "archive_empty": "此壓縮檔為空。",
+    "archive_filter": "篩選檔案...",
+    "archive_no_matches": "沒有符合的檔案",
+    "archive_select_file": "選擇一個檔案以預覽",
+    "archive_truncated": "已截斷",
+    "archive_files_other": "{{count}} 個檔案",
+    "diff_files_other": "{{count}} 個變更檔案",
+    "notebook_cells_other": "{{count}} 個儲存格"
   },
   "link_hover": {
     "copy_link": "複製連結",
@@ -110,6 +123,8 @@
   },
   "mention": {
     "group_users": "成員",
+    "group_agents": "AI 代理",
+    "group_recent_mentions": "最近",
     "group_issues": "任務",
     "group_projects": "專案",
     "group_docs": "文件",
@@ -296,5 +311,20 @@
   "toggle": {
     "expand": "展開摺疊區塊",
     "collapse": "收合摺疊區塊"
+  },
+  "inline_create_issue": {
+    "trigger": "建立任務",
+    "dialog_label": "建立任務",
+    "title_label": "任務標題",
+    "title_placeholder": "任務標題...",
+    "full_form": "完整表單",
+    "cancel": "取消",
+    "submit": "建立任務",
+    "submitting": "建立中...",
+    "retry": "重試建立",
+    "long_selection_hint": "選取內容較長，將替換為任務標籤；如需在描述保留原文請點「完整表單」。",
+    "created_from_doc": "建立自文件 {{doc}}。",
+    "create_failed": "建立任務失敗，請重試。",
+    "create_failed_with_reason": "建立任務失敗：{{reason}}"
   }
 }

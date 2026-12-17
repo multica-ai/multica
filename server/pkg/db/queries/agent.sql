@@ -3,6 +3,10 @@ SELECT * FROM agent
 WHERE workspace_id = $1 AND archived_at IS NULL AND kind = 'user'
 ORDER BY created_at ASC;
 
+-- name: ListActiveAgentAvatars :many
+SELECT avatar_url FROM agent
+WHERE workspace_id = $1 AND archived_at IS NULL AND kind = 'user';
+
 -- name: ListAllAgents :many
 SELECT * FROM agent
 WHERE workspace_id = $1 AND kind = 'user'
@@ -128,6 +132,35 @@ SET runtime_id = @runtime_id,
 WHERE id = @id AND kind = 'system' AND system_key LIKE 'agent_builder:%'
 RETURNING *;
 
+-- name: UnbindAgentBuilderCarriersWithWorkByRuntime :execrows
+-- Retiring one custom runtime instance, and retention GC, keep every Builder
+-- conversation its creator can still return to: an active session with a
+-- message or a saved configuration. Its carrier becomes unbound (the same state
+-- a runtime access revocation leaves) instead of being deleted with the
+-- runtime's other system agents, so the session, its draft and its task history
+-- survive and the creator picks a runtime they can use before the next message.
+-- Archived and untouched sessions match nothing here and are still removed by
+-- the system-agent cleanup that follows.
+--
+-- Callers MUST lock the runtime's system-agent chat sessions first
+-- (LockChatSessionsBySystemRuntimeAgents): a Builder send or runtime switch
+-- locks the session before the carrier, and taking the carrier first could
+-- deadlock with it.
+UPDATE agent a
+SET runtime_id = NULL, updated_at = now()
+WHERE a.runtime_id = @runtime_id
+  AND a.kind = 'system'
+  AND a.system_key LIKE 'agent_builder:%'
+  AND EXISTS (
+    SELECT 1 FROM chat_session cs
+    WHERE cs.agent_id = a.id
+      AND cs.status = 'active'
+      AND (
+        EXISTS (SELECT 1 FROM chat_message m WHERE m.chat_session_id = cs.id)
+        OR EXISTS (SELECT 1 FROM agent_builder_draft d WHERE d.chat_session_id = cs.id)
+      )
+  );
+
 -- name: UpdateAgent :one
 -- composio_toolkit_allowlist is set wholesale: the API layer is responsible
 -- for normalising the request payload to either (a) the new slug list — sent
@@ -172,8 +205,9 @@ RETURNING *;
 -- name: GetAgentToolDetailsReaders :one
 -- Who may read the inputs and outputs of the agent's tool calls. Readers is
 -- only filled when the agent restricts them: the agent's owner and the
--- workspace's owners and admins. Read on every message batch a run reports,
--- so it is one indexed lookup and costs nothing more for unrestricted agents.
+-- workspace's owners and admins. One indexed lookup that costs nothing more
+-- for unrestricted agents. GetTaskMessageReportTarget builds the same list
+-- for a run's message batches; keep the two in step.
 SELECT
     a.tool_details_visibility,
     CASE WHEN a.tool_details_visibility = 'restricted' THEN
@@ -301,6 +335,15 @@ ORDER BY name ASC;
 SELECT id FROM agent
 WHERE runtime_id = $1 AND kind = 'user'
 ORDER BY id;
+
+-- name: ListUserAgentsByRuntimeForUpdate :many
+-- Retirement and retention GC call this after their runtime FOR UPDATE and
+-- dependency NOWAIT gate. Keep this read non-blocking as well; explicit
+-- deletion uses LockRuntimeTeardowns instead.
+SELECT * FROM agent
+WHERE runtime_id = $1 AND kind = 'user'
+ORDER BY id
+FOR UPDATE NOWAIT;
 
 -- name: LockRuntimeTeardownAgents :exec
 -- Include archived agents and system carriers, which can also own tasks.
@@ -764,6 +807,24 @@ WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
+-- name: CountRunsTakingComment :one
+-- Whether a run of the agent on the issue has taken a comment: an active task
+-- will act on it (as its trigger or a coalesced / planned input), or any task,
+-- finished or not, has already received it (its delivery receipt). A task
+-- that ended without ever receiving the comment does not count. The agent
+-- question answer path checks it before taking an answer back, so an answer a
+-- run already acted on is never withdrawn and asked again (MUL-7067).
+SELECT count(*) FROM agent_task_queue
+WHERE issue_id = @issue_id
+  AND agent_id = @agent_id
+  AND (
+      (
+          (trigger_comment_id = @comment_id OR @comment_id = ANY(coalesced_comment_ids))
+          AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+      OR @comment_id = ANY(delivered_comment_ids)
+  );
+
 -- name: CancelAgentTasksByChatSession :many
 -- Cancels active tasks belonging to a chat session. Called from
 -- DeleteChatSession so the daemon doesn't keep running work whose result
@@ -779,6 +840,17 @@ RETURNING *;
 -- name: GetAgentTask :one
 SELECT * FROM agent_task_queue
 WHERE id = $1;
+
+-- name: ListTaskGCStatuses :many
+-- Daemon GC batch lookup. Tasks are authorized through the runtime they ran
+-- on (MUL-8154), so the runtime must belong to the workspace and the caller
+-- checks its binding. A task with no runtime has no provable executor and
+-- reads as not found, matching the single-task gc-check endpoint.
+SELECT t.id, t.status, t.completed_at, rt.daemon_id, rt.owner_id
+FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+WHERE rt.workspace_id = sqlc.arg('workspace_id')
+  AND t.id = ANY(sqlc.arg('task_ids')::uuid[]);
 
 -- name: GetAgentTaskStatus :one
 -- Hot-path status polling needs only the task status and the owning agent's
@@ -863,8 +935,28 @@ WHERE id = (
                 OR r.visibility = 'private'
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
+      )
+      -- An earlier run's daemon is still checking that run's leftover
+      -- processes: leave later automatic work queued, holding no capacity,
+      -- instead of starting it into the process-cleanup fence. Keep in sync
+      -- with TaskHeldByProcessCleanupCheck.
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue checking
+          WHERE checking.agent_id = atq.agent_id
+            AND checking.runtime_id = atq.runtime_id
+            AND checking.failure_reason = 'cleanup_unconfirmed'
+            AND checking.status = 'failed'
+            AND checking.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+            AND (checking.result->>'process_cleanup_check_until')::timestamptz > now()
+            AND NOT EXISTS (
+                SELECT 1 FROM agent_task_queue manual
+                WHERE manual.agent_id = atq.agent_id
+                  AND manual.runtime_id = atq.runtime_id
+                  AND manual.rerun_of_task_id IS NOT NULL
+                  AND manual.retry_of_task_id IS NULL
+                  AND manual.created_at > checking.completed_at
+                  AND (manual.id = atq.id OR manual.status = 'completed')
+            )
       )
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue active
@@ -1019,8 +1111,6 @@ WHERE id = (
                 )
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT 1
@@ -1072,8 +1162,6 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT @max_tasks::int
@@ -1125,8 +1213,6 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT @max_tasks::int
@@ -1161,11 +1247,7 @@ WHERE status = 'dispatched'
   -- A scalar subquery, unlike EXISTS, cannot become a hashed SubPlan, so
   -- generic plans also look the runtime up by primary key.
   AND COALESCE((
-    SELECT (
-        r.status = 'online'
-        AND COALESCE(r.last_seen_at, r.updated_at) >=
-            now() - make_interval(secs => @runtime_stale_secs::double precision)
-      )
+    SELECT r.status = 'online'
       OR COALESCE(r.last_seen_at, r.updated_at) <
          now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
     FROM agent_runtime r
@@ -1459,15 +1541,19 @@ RETURNING *;
 --   * Dispatched: `prepare_lease_expires_at` is refreshed every 15s by the
 --     daemon between claim and StartTask (see startTaskPrepareLeaseExtender).
 --     A live lease excludes the row. An expired lease may fail immediately on
---     a healthy runtime, but a disconnected runtime gets the same reconnect
+--     an online runtime, but a disconnected runtime gets the same reconnect
 --     grace as a running task.
 --
 --   * Running: no per-task lease is renewed once StartTask fires, so we key
---     off the daemon-wide heartbeat instead — `agent_runtime.last_seen_at`,
---     which the daemon bumps every ~15s while it is up. A running task is not
---     killed until that heartbeat has been absent for the full reconnect
---     grace, even when its own wall-clock timeout elapsed earlier. This keeps
+--     off the runtime instead. An online runtime is alive; an offline one is
+--     given the full reconnect grace counted from `agent_runtime.last_seen_at`,
+--     which every offline transition stamps with the last moment the runtime
+--     was known alive. A running task is not killed until that grace has
+--     elapsed, even when its own wall-clock timeout elapsed earlier. This keeps
 --     healthy multi-hour work alive through a network partition.
+--
+-- Liveness is agent_runtime.status, never heartbeat age: last_seen_at is not
+-- a heartbeat clock for online rows (MUL-10946).
 --
 -- The daemon-dead case is recovered immediately when that daemon restarts via
 -- RecoverOrphanedTasksForRuntime. Until then, this query and
@@ -1498,11 +1584,7 @@ WHERE (
     AND dispatched_at < now() - make_interval(secs => @dispatch_timeout_secs::double precision)
     AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
     AND COALESCE((
-      SELECT (
-          r.status = 'online'
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => @runtime_stale_secs::double precision)
-        )
+      SELECT r.status = 'online'
         OR COALESCE(r.last_seen_at, r.updated_at) <
            now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
       FROM agent_runtime r
@@ -1513,7 +1595,8 @@ WHERE (
     status = 'running'
     AND started_at < now() - make_interval(secs => @running_timeout_secs::double precision)
     AND NOT COALESCE((
-      SELECT COALESCE(r.last_seen_at, r.updated_at) >=
+      SELECT r.status = 'online'
+           OR COALESCE(r.last_seen_at, r.updated_at) >=
              now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
       FROM agent_runtime r
       WHERE r.id = agent_task_queue.runtime_id
@@ -1522,10 +1605,11 @@ WHERE (
 RETURNING *;
 
 -- name: ExpireStaleQueuedTasks :many
--- Expire queued work only when both the task's waiting age and the runtime's
--- heartbeat age exceed reconnect grace. Busy but heartbeating runtimes keep their
--- queues regardless of length. Read heartbeat age directly so a stale online
--- status cannot strand tasks. Missing runtime references are handled defensively.
+-- Expire queued work only when the task has waited beyond reconnect grace AND
+-- its runtime has been offline for longer than that grace (last_seen_at on an
+-- offline row is the last moment it was known alive). Online runtimes keep
+-- their queues regardless of length. Missing runtime references are handled
+-- defensively.
 --
 -- runtime_offline retries have a separate reconnect expiry policy and are exempt.
 -- Select bounded victims with SKIP LOCKED, then re-check status and liveness in
@@ -1542,6 +1626,7 @@ WITH victims AS (
           OR EXISTS (
               SELECT 1 FROM agent_runtime r
               WHERE r.id = agent_task_queue.runtime_id
+                AND r.status <> 'online'
                 AND COALESCE(r.last_seen_at, r.updated_at) <
                     now() - make_interval(secs => @reconnect_grace_secs::double precision)
           )
@@ -1571,6 +1656,7 @@ WHERE t.id = v.id
       OR EXISTS (
           SELECT 1 FROM agent_runtime r
           WHERE r.id = t.runtime_id
+            AND r.status <> 'online'
             AND COALESCE(r.last_seen_at, r.updated_at) <
                 now() - make_interval(secs => @reconnect_grace_secs::double precision)
       )
@@ -1601,8 +1687,6 @@ WITH victims AS (
           SELECT 1 FROM agent_runtime runtime
           WHERE runtime.id = retry.runtime_id
             AND runtime.status = 'online'
-            AND COALESCE(runtime.last_seen_at, runtime.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY retry.fire_at, retry.created_at
     LIMIT @max_per_tick::int
@@ -1628,8 +1712,6 @@ WHERE retry.id = victims.id
       SELECT 1 FROM agent_runtime runtime
       WHERE runtime.id = retry.runtime_id
         AND runtime.status = 'online'
-        AND COALESCE(runtime.last_seen_at, runtime.updated_at) >=
-            now() - make_interval(secs => @runtime_stale_secs::double precision)
   )
 RETURNING retry.*;
 
@@ -1900,6 +1982,27 @@ SELECT count(*) > 0 AS has_pending FROM agent_task_queue
 WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
   AND (
     status IN ('queued', 'dispatched')
+    OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+  )
+  AND (
+    COALESCE(sqlc.narg('head_sha')::text, '') = ''
+    OR context->>'head_sha' = sqlc.narg('head_sha')::text
+  );
+
+-- name: HasUnstartedTaskForIssueAndAgent :one
+-- Returns true when the agent already holds a run for the issue that has not
+-- started executing: queued, dispatched, or parked in waiting_local_directory
+-- behind a busy local directory (plus the explicitly-marked channel-media
+-- deferred task). Status promotion (backlog -> active) uses this to reuse an
+-- existing run instead of queueing a second one that would start as soon as the
+-- first finishes (#12644). Unlike HasPendingTaskForIssueAndAgent it includes
+-- waiting_local_directory, because that run is already claimed and will still
+-- execute for this (issue, agent); it keeps the same TEN-356 head_sha keying and
+-- ignores wakeup-owned rows.
+SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
+WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
+  AND (
+    status IN ('queued', 'dispatched', 'waiting_local_directory')
     OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
   )
   AND (
@@ -2476,8 +2579,6 @@ WITH due AS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id
           AND r.status = 'online'
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
       AND NOT EXISTS (
         SELECT 1 FROM agent_task_queue occupant
@@ -2528,7 +2629,7 @@ ORDER BY atq.priority DESC, atq.created_at ASC;
 -- name: NextDeferredTaskFireAtForRuntimes :one
 -- Returns the next future deferred task for a daemon's authorized runtime set,
 -- or an eligible task that crossed fire_at during this claim. Overdue tasks
--- whose runtime is offline/stale or that are blocked by an existing issue+agent
+-- whose runtime is offline or that are blocked by an existing issue+agent
 -- occupant are omitted so they cannot cause a tight poll loop. Keep both fences
 -- in sync with PromoteDueDeferredTasksForRuntimes: a task that cannot be
 -- promoted must not advertise an immediate follow-up claim. The response
@@ -2542,8 +2643,6 @@ WHERE t.runtime_id = ANY(@runtime_ids::uuid[])
     SELECT 1 FROM agent_runtime r
     WHERE r.id = t.runtime_id
       AND r.status = 'online'
-      AND COALESCE(r.last_seen_at, r.updated_at) >=
-          now() - make_interval(secs => @runtime_stale_secs::double precision)
   )
   AND (
     t.fire_at > now()
@@ -2579,8 +2678,6 @@ WITH due AS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id
           AND r.status = 'online'
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
       AND NOT EXISTS (
         SELECT 1 FROM agent_task_queue occupant
@@ -2914,6 +3011,44 @@ WHERE NOT sqlc.arg(active_only)::boolean
    OR atq.status IN ('queued', 'dispatched', 'waiting_local_directory', 'running')
 ORDER BY atq.created_at DESC, atq.id;
 
+-- name: ListIssueTimelineTasks :many
+-- The timeline only displays result.comment. Leave provider output and
+-- handoff notes in the database until the caller opens full run history.
+-- UNION deduplicates IDs, so even a corrupt parent cycle terminates.
+-- Constrain every recursive step to the authorized root's workspace.
+WITH RECURSIVE subtree(id) AS (
+    SELECT root.id FROM issue root
+    WHERE root.id = sqlc.arg(root_issue_id) AND root.workspace_id = sqlc.arg(workspace_id)
+    UNION
+    SELECT child.id FROM issue child
+    JOIN subtree parent ON child.parent_issue_id = parent.id
+    WHERE child.workspace_id = sqlc.arg(workspace_id) AND @include_descendants::boolean
+)
+SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
+       atq.dispatched_at, atq.started_at, atq.completed_at,
+       CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
+            THEN jsonb_build_object('comment', atq.result->'comment')
+       END::jsonb AS result,
+       atq.error, atq.created_at, atq.context, atq.runtime_id, atq.work_dir,
+       atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
+       atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
+       atq.trigger_summary, atq.is_leader_task, atq.squad_id, atq.escalation_for_task_id,
+       atq.originator_user_id, atq.coalesced_comment_ids, atq.delivered_comment_ids,
+       atq.originator_source, atq.delegated_from_task_id, atq.retry_of_task_id,
+       atq.rerun_of_task_id, atq.rule_version_id, atq.trigger_evidence_kind,
+       atq.trigger_evidence_ref_id, atq.accountable_user_id, atq.branch_name,
+       atq.durable_work_dir, atq.cancelled_by_type, atq.cancelled_by_id,
+       atq.cancelled_by_name, atq.usage_squad_id, atq.doc_id, atq.doc_thread_id,
+       atq.doc_comment_id, atq.transcript_purged_at, atq.transcript_purged_by,
+       i.title AS issue_title, i.number AS issue_number, w.issue_prefix
+FROM agent_task_queue atq
+JOIN subtree ON subtree.id = atq.issue_id
+JOIN issue i ON i.id = atq.issue_id
+JOIN workspace w ON w.id = i.workspace_id
+WHERE NOT sqlc.arg(active_only)::boolean
+   OR atq.status IN ('queued', 'dispatched', 'waiting_local_directory', 'running')
+ORDER BY atq.created_at DESC, atq.id;
+
 -- name: RefreshAgentStatusFromTasks :one
 -- Persisted agent.status has no queued/resource-wait bucket. Keep dispatched
 -- as working because the daemon is actively preparing that task, but do not
@@ -2939,8 +3074,8 @@ RETURNING a.*;
 -- nothing server-side may key off it.
 --
 -- Archived rows are included (an active row wins): an archived Mika still holds
--- the workspace's slot and her name, so callers must see it to refuse a second
--- one rather than insert past it.
+-- the workspace's slot, so callers must see it to refuse a second one rather
+-- than insert past it.
 SELECT * FROM agent
 WHERE workspace_id = $1 AND system_key = $2
 ORDER BY (archived_at IS NOT NULL) ASC, created_at ASC, id ASC
@@ -2972,23 +3107,6 @@ RETURNING *;
 
 -- name: GetCommentThreadRootID :one
 SELECT comment_thread_root_id(@comment_id::uuid)::uuid AS id;
-
--- name: TaskPassedWorkOn :one
--- Whether a run posted a comment on its issue, started another agent run
--- there, or left an enabled wakeup waiting on it: a squad leader run that did
--- none of these ended its squad's chain of handoffs.
-SELECT (
-    EXISTS (
-        SELECT 1 FROM comment c
-        WHERE c.issue_id = @issue_id::uuid AND c.source_task_id = @task_id::uuid
-    ) OR EXISTS (
-        SELECT 1 FROM agent_task_queue t
-        WHERE t.issue_id = @issue_id::uuid AND t.delegated_from_task_id = @task_id::uuid
-    ) OR EXISTS (
-        SELECT 1 FROM issue_wakeup w
-        WHERE w.issue_id = @issue_id::uuid AND w.source_task_id = @task_id::uuid AND w.enabled
-    )
-)::boolean AS passed_on;
 
 -- name: LockQueuedIssueTaskForReassign :one
 -- Locks an issue-linked task before reassigning it so a concurrent daemon

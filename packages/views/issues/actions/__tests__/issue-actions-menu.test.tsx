@@ -5,10 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Issue, QuickAction } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../../locales/en/common.json";
+import enInbox from "../../../locales/en/inbox.json";
 import enIssues from "../../../locales/en/issues.json";
 import { useAssigneePicksStore } from "@multica/core/issues/stores/assignee-picks-store";
 
-const TEST_RESOURCES = { en: { common: enCommon, issues: enIssues } };
+const TEST_RESOURCES = { en: { common: enCommon, inbox: enInbox, issues: enIssues } };
 
 // ---------------------------------------------------------------------------
 // Mocks — same pattern as the issue-detail test suite.
@@ -430,6 +431,7 @@ describe("IssueActionsDropdown", () => {
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent?.trim())).toEqual([
       "Open in new tab",
       "Pin to sidebar",
+      "Snooze",
       "Copy link",
       "Copy link with title",
       "Copy issue ID",
@@ -873,6 +875,7 @@ describe("Sidebar variant (MUL-8425)", () => {
       "AssigneeTest User",
       "Open in new tab",
       "Pin to sidebar",
+      "Snooze",
       "Mark as unread",
       "Copy link",
       "Copy link with title",

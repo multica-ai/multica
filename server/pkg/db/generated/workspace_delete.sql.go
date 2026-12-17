@@ -345,6 +345,9 @@ deleted_child_events AS (
 deleted_unread AS (
  DELETE FROM issue_unread WHERE workspace_id=$1
 ),
+deleted_notify_cursors AS (
+ DELETE FROM issue_notify_cursor WHERE workspace_id=$1
+),
 deleted_description_collab_state AS (
  DELETE FROM issue_description_collab_state WHERE workspace_id=$1
 ),
@@ -613,6 +616,10 @@ deleted_remote_app_connections AS (
     DELETE FROM remote_app_connection
     WHERE (scope = 'team' AND owner_id = $1) OR workspace_id = $1
 ),
+deleted_lark_app_connections AS (
+    DELETE FROM lark_app_connection
+    WHERE (scope = 'team' AND owner_id = $1) OR workspace_id = $1
+),
 deleted_personal_composio_connections AS (
     DELETE FROM user_composio_connection WHERE workspace_id = $1
 ),
@@ -693,6 +700,64 @@ WHERE channel_media_pending_object.workspace_id = $1
 func (q *Queries) DeleteWorkspaceLeafData(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteWorkspaceLeafData, workspaceID)
 	return err
+}
+
+const deleteWorkspaceMCPCallLogs = `-- name: DeleteWorkspaceMCPCallLogs :exec
+DELETE FROM mcp_call_log
+WHERE workspace_id = $1
+`
+
+func (q *Queries) DeleteWorkspaceMCPCallLogs(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceMCPCallLogs, workspaceID)
+	return err
+}
+
+const deleteWorkspaceMCPOAuthData = `-- name: DeleteWorkspaceMCPOAuthData :exec
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.workspace_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.workspace_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.workspace_id = $1
+`
+
+// Delete workspace-bound MCP OAuth auth codes, tokens, and grants.
+func (q *Queries) DeleteWorkspaceMCPOAuthData(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceMCPOAuthData, workspaceID)
+	return err
+}
+
+const deleteWorkspacePersonalAccessTokens = `-- name: DeleteWorkspacePersonalAccessTokens :many
+DELETE FROM personal_access_token
+WHERE workspace_id = $1
+RETURNING token_hash
+`
+
+// Delete PATs pinned to the deleted workspace (leaving global PATs with
+// workspace_id IS NULL untouched) and return their hashes for cache eviction.
+func (q *Queries) DeleteWorkspacePersonalAccessTokens(ctx context.Context, workspaceID pgtype.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteWorkspacePersonalAccessTokens, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var token_hash string
+		if err := rows.Scan(&token_hash); err != nil {
+			return nil, err
+		}
+		items = append(items, token_hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteWorkspacePluginData = `-- name: DeleteWorkspacePluginData :exec
@@ -832,6 +897,39 @@ WHERE parent_task_id = ANY($1::uuid[])
 func (q *Queries) DetachTaskBatchReferences(ctx context.Context, taskIds []pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, detachTaskBatchReferences, taskIds)
 	return err
+}
+
+const listIssueOwnersWithTasks = `-- name: ListIssueOwnersWithTasks :many
+SELECT owner.id::uuid AS id
+FROM unnest($1::uuid[]) AS owner(id)
+CROSS JOIN LATERAL (
+    SELECT 1 FROM agent_task_queue WHERE issue_id = owner.id LIMIT 1
+) AS task
+ORDER BY owner.id
+`
+
+// Screen a bounded, already-fenced owner page on the server. The lateral
+// limit keeps each probe a single issue_id lookup instead of estimating a
+// join over all tasks. This is a hint only: the sweep still rechecks and locks
+// tasks before deletion, so a task that moved away is never deleted here.
+func (q *Queries) ListIssueOwnersWithTasks(ctx context.Context, issueIds []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listIssueOwnersWithTasks, issueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTaskIDsByAgentFirstPage = `-- name: ListTaskIDsByAgentFirstPage :many

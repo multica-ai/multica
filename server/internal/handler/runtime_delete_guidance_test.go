@@ -43,60 +43,6 @@ func conflictMessage(t *testing.T, body map[string]any) string {
 	return msg
 }
 
-// An offline profile-backed instance is the GH #8456 shape: the row the user
-// wants gone, on a machine that is never coming back. The refusal has to tell
-// them it is reclaimed on its own, because that is the whole answer — every
-// other route they could take from here is destructive.
-func TestDeleteAgentRuntime_OfflineProfileInstanceRefusalPointsAtAutoCleanup(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
-	}
-	ctx := context.Background()
-
-	runtimeID, _ := createProfileBackedRuntime(t, ctx, "Retired Test Machine")
-	if _, err := testPool.Exec(ctx,
-		`UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, runtimeID); err != nil {
-		t.Fatalf("mark runtime offline: %v", err)
-	}
-
-	w := httptest.NewRecorder()
-	req := newRequest("DELETE", "/api/runtimes/"+runtimeID, nil)
-	req = withURLParam(req, "runtimeId", runtimeID)
-	testHandler.DeleteAgentRuntime(w, req)
-
-	if w.Code != http.StatusConflict {
-		t.Fatalf("expected 409, got %d: %s", w.Code, w.Body.String())
-	}
-	body := decodeConflict(t, w)
-	msg := conflictMessage(t, body)
-
-	if got, _ := body["code"].(string); got != "runtime_profile_instance_delete_unsupported" {
-		t.Fatalf("code changed, installed clients branch on it: %q", got)
-	}
-	if !strings.Contains(msg, "automatically") {
-		t.Fatalf("refusal must say the row is reclaimed automatically, got: %s", msg)
-	}
-	if !strings.Contains(msg, "Retired Test Machine Profile") {
-		t.Fatalf("refusal must name the owning profile, got: %s", msg)
-	}
-	// The old advice. Sending a user to a workspace-wide delete to clean up one
-	// machine is the defect; a message may mention the profile's blast radius,
-	// but must not recommend it as the fix.
-	if strings.Contains(msg, "delete its runtime profile instead") {
-		t.Fatalf("refusal still recommends deleting the shared profile: %s", msg)
-	}
-
-	if got, _ := body["auto_cleanup_after_days"].(float64); int(got) != service.OfflineRuntimeTTLDays() {
-		t.Fatalf("auto_cleanup_after_days = %v, want %d", got, service.OfflineRuntimeTTLDays())
-	}
-	if got, _ := body["runtime_status"].(string); got != "offline" {
-		t.Fatalf("runtime_status = %q, want offline", got)
-	}
-	if got, _ := body["profile_name"].(string); got != "Retired Test Machine Profile" {
-		t.Fatalf("profile_name = %q", got)
-	}
-}
-
 func TestDeleteAgentRuntime_LegacyProfileExplainsMachineBinding(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -120,7 +66,7 @@ func TestDeleteAgentRuntime_LegacyProfileExplainsMachineBinding(t *testing.T) {
 	}
 }
 
-func TestDeleteAgentRuntime_OtherMembersLegacyCopyExplainsAutoCleanup(t *testing.T) {
+func TestDeleteAgentRuntime_OtherMembersLegacyCopyCanBeRetired(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -129,18 +75,7 @@ func TestDeleteAgentRuntime_OtherMembersLegacyCopyExplainsAutoCleanup(t *testing
 	dbfx.Exec(t, `UPDATE runtime_profile SET daemon_id = NULL, created_by = $2 WHERE id = $1`, profileID, creator)
 	dbfx.Exec(t, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, runtimeID)
 	req := withURLParam(newRequest("DELETE", "/", nil), "runtimeId", runtimeID)
-	w := httptest.NewRecorder()
-	testHandler.DeleteAgentRuntime(w, req)
-	if w.Code != http.StatusConflict {
-		t.Fatalf("status=%d: %s", w.Code, w.Body.String())
-	}
-	body := decodeConflict(t, w)
-	if msg := conflictMessage(t, body); !strings.Contains(msg, "automatically after") {
-		t.Fatalf("other member copy must remain eligible for automatic cleanup: %s", msg)
-	}
-	if body["requires_machine_binding"] == true || body["auto_cleanup_after_days"] != float64(service.OfflineRuntimeTTLDays()) {
-		t.Fatalf("cleanup contract=%v", body)
-	}
+	testutil.Call(t, testHandler.DeleteAgentRuntime, req).Want(http.StatusOK)
 }
 
 // Online is the one case where waiting is not the answer — the daemon would
@@ -198,11 +133,31 @@ func TestUnbindAgentsAndDeleteRuntime_ProfileInstanceRefusalCarriesGuidance(t *t
 	}
 	body := decodeConflict(t, w)
 	msg := conflictMessage(t, body)
-	if !strings.Contains(msg, "automatically") {
-		t.Fatalf("cascade refusal must carry the same guidance, got: %s", msg)
+
+	if got, _ := body["code"].(string); got != "runtime_profile_instance_delete_unsupported" {
+		t.Fatalf("code changed, installed clients branch on it: %q", got)
 	}
+	if !strings.Contains(msg, "automatically") {
+		t.Fatalf("refusal must say the row is reclaimed automatically, got: %s", msg)
+	}
+	if !strings.Contains(msg, "Cascade Guidance Machine Profile") {
+		t.Fatalf("refusal must name the owning profile, got: %s", msg)
+	}
+	// The old advice. Sending a user to a workspace-wide delete to clean up one
+	// machine is the defect; a message may mention the profile's blast radius,
+	// but must not recommend it as the fix.
+	if strings.Contains(msg, "delete its runtime profile instead") {
+		t.Fatalf("refusal still recommends deleting the shared profile: %s", msg)
+	}
+
 	if got, _ := body["auto_cleanup_after_days"].(float64); int(got) != service.OfflineRuntimeTTLDays() {
-		t.Fatalf("auto_cleanup_after_days = %v", got)
+		t.Fatalf("auto_cleanup_after_days = %v, want %d", got, service.OfflineRuntimeTTLDays())
+	}
+	if got, _ := body["runtime_status"].(string); got != "offline" {
+		t.Fatalf("runtime_status = %q, want offline", got)
+	}
+	if got, _ := body["profile_name"].(string); got != "Cascade Guidance Machine Profile" {
+		t.Fatalf("profile_name = %q", got)
 	}
 }
 
@@ -730,6 +685,11 @@ func TestDeleteAgentRuntime_OfflineInstanceWithUnfinishedTaskDoesNotPromiseClean
 		if strings.Contains(msg, "without any action from you") {
 			t.Errorf("cascade=%v: GC excludes this 8-day-old runtime with a deferred task, but guidance promises cleanup: %s", cascade, msg)
 		}
+		var pinnedTo, status string
+		dbfx.QueryRow(t, `SELECT runtime_id::text, status FROM agent_task_queue WHERE id=$1`, taskID).Scan(&pinnedTo, &status)
+		if pinnedTo != runtimeID || status != "deferred" {
+			t.Fatalf("cascade=%v: refusal changed task: runtime=%s status=%s", cascade, pinnedTo, status)
+		}
 	}
 }
 
@@ -935,16 +895,18 @@ func TestDeleteAgentRuntime_OfflineInstanceMatchesTheRealGCDrainGate(t *testing.
 	runtimeID, _ := createProfileBackedRuntime(t, ctx, "Review Archived Agent Host")
 	otherID := newTestRuntime(t, "Review Original Task Host", "online")
 	agentID := createCascadeFixtureAgent(t, ctx, otherID, "Review Archived Agent")
-	issueID := dbfx.Issue(t, "Review cross-runtime deferred task")
-	taskID := dbfx.Task(t, agentID, testutil.Cols{
-		"runtime_id": otherID, "issue_id": issueID, "status": "deferred",
-		"fire_at": testutil.Raw("now() + interval '30 days'"),
-	})
 	w := httptest.NewRecorder()
 	testHandler.UpdateAgent(w, withURLParam(newRequest("PATCH", "/api/agents/"+agentID, map[string]any{"runtime_id": runtimeID}), "id", agentID))
 	if w.Code != http.StatusOK {
 		t.Fatalf("rebind: %d %s", w.Code, w.Body.String())
 	}
+	// Rebinding also moves deferred work. Seed an outstanding run pinned to
+	// the old machine after that move so only the agent-side drain can see it.
+	issueID := dbfx.Issue(t, "Review cross-runtime deferred task")
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": otherID, "issue_id": issueID, "status": "deferred",
+		"fire_at": testutil.Raw("now() + interval '30 days'"),
+	})
 	// The real archive handler commits archive first and only logs a failure
 	// of its subsequent task-cancellation transaction. It still returns 200.
 	h := *testHandler
@@ -1000,6 +962,11 @@ func TestDeleteAgentRuntime_OfflineInstanceMatchesTheRealGCDrainGate(t *testing.
 		msg := conflictMessage(t, body)
 		if strings.Contains(msg, "without any action from you") {
 			t.Errorf("cascade=%v: actual GC drain count=1, but active_agent_count=%v undrained_task_count=%v: %s", cascade, body["active_agent_count"], body["undrained_task_count"], msg)
+		}
+		var pinnedTo, status string
+		dbfx.QueryRow(t, `SELECT runtime_id::text, status FROM agent_task_queue WHERE id=$1`, taskID).Scan(&pinnedTo, &status)
+		if pinnedTo != otherID || status != "deferred" {
+			t.Fatalf("cascade=%v: refusal changed task: runtime=%s status=%s", cascade, pinnedTo, status)
 		}
 	}
 }
@@ -1060,14 +1027,7 @@ func TestMikaRemedyMatchesWhatMikaCanDo(t *testing.T) {
 	w = httptest.NewRecorder()
 	testHandler.DeleteAgentRuntime(w, withURLParam(
 		newRequest("DELETE", "/api/runtimes/"+source, nil), "runtimeId", source))
-	if w.Code != http.StatusConflict {
-		t.Fatalf("expected 409, got %d: %s", w.Code, w.Body.String())
-	}
-	body := decodeConflict(t, w)
-	if got, _ := body["active_agent_count"].(float64); int(got) != 0 {
-		t.Fatalf("after the rebind the source should hold no agents, got %v", got)
-	}
-	if msg := conflictMessage(t, body); strings.Contains(msg, "Mika can be archived") {
-		t.Fatalf("Mika moved away but is still named as a blocker: %s", msg)
+	if w.Code != http.StatusOK {
+		t.Fatalf("retire source after rebind: %d %s", w.Code, w.Body.String())
 	}
 }

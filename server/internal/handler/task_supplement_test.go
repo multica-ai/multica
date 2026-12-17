@@ -636,16 +636,23 @@ func TestTaskSupplementTerminalWriteRollsBackWhenSettlementFails(t *testing.T) {
 	supplementRequest(t, fixture, "0199a4e8-22ce-7b01-bba5-aaaaaaaaaaaa", "must settle atomically").
 		Want(http.StatusCreated).JSON(&comment)
 
-	dbfx.Exec(t, `
+	// Scoped to this fixture's task: other packages update task_supplement in
+	// the same database while the trigger exists.
+	if err := testutil.ExecDDL(context.Background(), testPool, `
 		CREATE OR REPLACE FUNCTION reject_task_supplement_settlement() RETURNS trigger AS $$
 		BEGIN RAISE EXCEPTION 'settlement rejected'; END;
 		$$ LANGUAGE plpgsql;
 		CREATE TRIGGER reject_task_supplement_settlement
 		BEFORE UPDATE OF status ON task_supplement
-		FOR EACH ROW EXECUTE FUNCTION reject_task_supplement_settlement()
-	`)
+		FOR EACH ROW WHEN (OLD.task_id = '`+fixture.taskID+`'::uuid)
+		EXECUTE FUNCTION reject_task_supplement_settlement()
+	`); err != nil {
+		t.Fatalf("install settlement failure trigger: %v", err)
+	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DROP TRIGGER IF EXISTS reject_task_supplement_settlement ON task_supplement`)
+		if err := testutil.ExecDDL(context.Background(), testPool, `DROP TRIGGER IF EXISTS reject_task_supplement_settlement ON task_supplement`); err != nil {
+			t.Errorf("drop settlement failure trigger: %v", err)
+		}
 		_, _ = testPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS reject_task_supplement_settlement()`)
 	})
 

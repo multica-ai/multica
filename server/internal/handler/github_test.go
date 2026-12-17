@@ -23,6 +23,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1039,6 +1041,126 @@ func linkedPRCountForTest(t *testing.T, issueID string) int {
 type issuePullRequestsBodyForTest struct {
 	PullRequests []GitHubPullRequestResponse `json:"pull_requests"`
 	AutoComplete prAutoCompleteResponse      `json:"auto_complete"`
+	AutoLink     *prAutoLinkResponse         `json:"auto_link"`
+}
+
+// TestListPullRequestsForIssueReportsAutoLink pins when the PR list reports
+// auto-link as active. PRs only arrive through a GitHub App installation or a
+// Git host connection, so with neither the list must not read as "waiting for
+// a PR".
+func TestListPullRequestsForIssueReportsAutoLink(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	wantAutoLink := func(t *testing.T, issueID string, want prAutoLinkResponse) {
+		t.Helper()
+		got := listIssuePRsForTest(t, issueID).AutoLink
+		if got == nil || *got != want {
+			t.Fatalf("auto_link = %+v, want %+v", got, want)
+		}
+	}
+	restoreSettings := func(t *testing.T) {
+		t.Helper()
+		var previous []byte
+		dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous)
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `UPDATE workspace SET settings = $1 WHERE id = $2`, previous, testWorkspaceID)
+		})
+	}
+
+	t.Run("no integration", func(t *testing.T) {
+		issue := prAutoCompleteTestIssue(t, "auto-link status: no integration", 0)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Reason: prAutoLinkReasonNoIntegration})
+	})
+
+	t.Run("GitHub App installation", func(t *testing.T) {
+		issue := prAutoCompleteTestIssue(t, "auto-link status: GitHub", 88_120_161)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Active: true})
+	})
+
+	t.Run("GitHub auto-link turned off in settings", func(t *testing.T) {
+		restoreSettings(t)
+		issue := prAutoCompleteTestIssue(t, "auto-link status: GitHub off", 88_120_162)
+		dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_auto_link_prs_enabled": false}'::jsonb WHERE id = $1`, testWorkspaceID)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Reason: prAutoLinkReasonDisabled})
+	})
+
+	t.Run("Git host connection links regardless of GitHub settings", func(t *testing.T) {
+		restoreSettings(t)
+		box := withVCSBox(t)
+		seedVCSConnection(t, ctx, box, "gitea", "https://gitea.auto-link-status.test")
+		t.Cleanup(func() { cleanupVCS(context.Background(), "") })
+		issue := prAutoCompleteTestIssue(t, "auto-link status: Git host", 0)
+		dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_enabled": false}'::jsonb WHERE id = $1`, testWorkspaceID)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Active: true})
+	})
+}
+
+// TestListPullRequestsForIssueRefreshesOnlyOpenPRs pins MUL-11316: reading the
+// PR list asks for a snapshot refresh only for open and draft PRs. A merged or
+// closed card shows only its state, so viewing it must not spend GitHub API
+// quota or trigger a broadcast that makes every client read the list again.
+func TestListPullRequestsForIssueRefreshesOnlyOpenPRs(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	pemBytes, _ := generateTestRSAKeyPEM(t)
+	t.Setenv("GITHUB_APP_ID", "424242")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	client, err := ghsnapshot.NewClientFromEnv()
+	if err != nil || !client.Enabled() {
+		t.Fatalf("snapshot client not enabled: %v", err)
+	}
+	// The workers never start, so a requested refresh only waits in the queue.
+	prevRefresh, prevMetrics := testHandler.PRRefresh, testHandler.Metrics
+	m := obsmetrics.NewBusinessMetrics()
+	testHandler.PRRefresh = ghsnapshot.NewManager(client, testHandler.Queries, testPool, nil)
+	testHandler.Metrics = m
+	t.Cleanup(func() { testHandler.PRRefresh, testHandler.Metrics = prevRefresh, prevMetrics })
+	viewRefreshes := func() float64 {
+		return counterValue(t, m, "multica_github_pr_snapshot_view_refresh_total")
+	}
+
+	empty := prAutoCompleteTestIssue(t, "view refresh: no PR", 0)
+	if got := len(listIssuePRsForTest(t, empty.ID).PullRequests); got != 0 {
+		t.Fatalf("pull requests = %d, want 0", got)
+	}
+
+	issue := prAutoCompleteTestIssue(t, "view refresh: merged then open", 0)
+	linkMergedGitHubPRForTest(t, issue.ID, "view-refresh-merged")
+	if got := len(listIssuePRsForTest(t, issue.ID).PullRequests); got != 1 {
+		t.Fatalf("pull requests = %d, want 1", got)
+	}
+	if got := viewRefreshes(); got != 0 {
+		t.Fatalf("viewing a merged PR requested %v refreshes, want 0", got)
+	}
+
+	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	open, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID), InstallationID: 1, RepoOwner: "acme", RepoName: "view-refresh-open",
+		PrNumber: 2, Title: "open work", State: "open", HtmlUrl: "https://github.com/acme/view-refresh-open/pull/2",
+		HeadSha: "abc", PrCreatedAt: now, PrUpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("upsert open pr: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE pull_request_id = $1`, open.ID)
+		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE id = $1`, open.ID)
+	})
+	if _, err := testHandler.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: parseUUID(issue.ID), PullRequestID: open.ID}); err != nil {
+		t.Fatalf("link open pr: %v", err)
+	}
+	listIssuePRsForTest(t, issue.ID)
+	if got := viewRefreshes(); got != 1 {
+		t.Fatalf("viewing an open PR without a snapshot requested %v refreshes, want 1", got)
+	}
+	if got := counterValue(t, m, "multica_issue_pull_request_list_total"); got != 3 {
+		t.Fatalf("list responses counted = %v, want 3", got)
+	}
 }
 
 func listIssuePRsForTest(t *testing.T, issueID string) issuePullRequestsBodyForTest {
@@ -3682,5 +3804,30 @@ func TestParseCIEventTargets(t *testing.T) {
 				t.Fatalf("numbers=%v sha=%q, want numbers=%v sha=%q", numbers, sha, tc.wantNumbers, tc.wantSHA)
 			}
 		})
+	}
+}
+
+func TestIssueNumberForPrefixRejectsOutOfRangeNumbers(t *testing.T) {
+	cases := []struct {
+		identifier string
+		want       int32
+		wantOK     bool
+	}{
+		{"MUL-42", 42, true},
+		{"mul-2147483647", 2147483647, true},
+		// 2^32+1 would wrap to 1 and 2^31 to a negative number.
+		{"MUL-4294967297", 0, false},
+		{"MUL-2147483648", 0, false},
+		{"MUL-99999999999999999999", 0, false},
+		{"ABC-1", 0, false},
+		{"MUL-0", 0, false},
+		{"MUL-", 0, false},
+		{"MUL-+5", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := issueNumberForPrefix(tc.identifier, "MUL")
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("issueNumberForPrefix(%q) = (%d, %v), want (%d, %v)", tc.identifier, got, ok, tc.want, tc.wantOK)
+		}
 	}
 }

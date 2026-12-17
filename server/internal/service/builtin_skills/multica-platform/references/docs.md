@@ -24,8 +24,10 @@ discussion reply, or final output.
 ## Read first
 
 ```bash
-multica doc list --output json                     # every folder and doc
-multica doc search "release runbook" --output json # titles and content
+multica doc list --output json                     # workspace docs and folders (default for agent runs)
+multica doc list --scope private --output json     # triggering user's private docs and folders
+multica doc search "release runbook" --output json # titles and content (workspace by default)
+multica doc search "draft" --scope private --output json
 multica doc get <doc-id> --output json             # content plus current revision
 multica doc get <doc-id> --output content          # Markdown only
 multica doc comment list <doc-id>                  # open review threads
@@ -36,6 +38,29 @@ multica doc history <doc-id> --version 3 --output content
 Doc and folder arguments take a full id or a unique id prefix from
 `doc list`. A doc's `revision` is what writes check against; a `version` is a
 saved snapshot in its history. They are different numbers.
+
+## Private (personal) docs
+
+Docs and folders have `visibility`: `workspace` (shared with non-guest members)
+or `private` (visible only to `owner_id`, and to agent runs triggered by that
+person using their own or an unowned agent).
+
+- By default, `doc list` and `doc search` return `workspace` docs only for
+  agent runs so private drafts are never pulled into public threads by mistake.
+  Pass `--scope private` or `--scope all` only when the user asks about their
+  personal docs or you are replying in their private doc or 1-on-1 chat.
+- Never quote or copy content from a `private` doc into a shared issue, team
+  doc, or public channel unless the user explicitly asks you to publish it.
+- When neither `--folder`/`--parent` nor `--visibility` is given, the server
+  defaults new docs and folders to `private` (owned by the triggering user)
+  during 1-on-1 chats and private doc discussions, and to `workspace` in
+  issues, workspace docs, and autopilots.
+- Pass `--visibility private` explicitly to create a personal doc/folder from a
+  shared issue or workspace doc, or `--visibility workspace` (or a workspace
+  `--folder`) when the user explicitly asks for a team doc from a 1-on-1 chat
+  (placing an item inside a folder always inherits that folder's visibility).
+- Changing visibility between `private` and `workspace` is human-only (`403`
+  for agent credentials); moving within the same scope works normally.
 
 ## Write
 

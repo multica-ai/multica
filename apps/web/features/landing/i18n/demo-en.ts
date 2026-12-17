@@ -178,7 +178,7 @@ export const enDemoCopy: DemoDict = {
       server: "Linux · Leo Park",
       laptop: "Mia’s MacBook Pro",
       thisDevice: "This device",
-      sandboxes: "Cloud sandboxes",
+      sandboxes: "Cloud sandboxes · Coming soon",
     },
     workflow: {
       breadcrumb: "Workflows",

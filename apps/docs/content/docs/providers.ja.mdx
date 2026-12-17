@@ -21,7 +21,7 @@ Multica は 31 種類の AI コーディングツールに対応しています�
 
 | ツール | 検出コマンド | セッション再開 | Multica による MCP 管理 | Multica でのモデル選択 | スキルの注入先 |
 |---|---|---:|---:|---:|---|
-| Antigravity | `agy` | ✓ | — | ✓ | `.agents/skills/` |
+| Antigravity | `agy` | ✓ | ✓ | ✓ | `.agents/skills/` |
 | Claude Code | `claude` | ✓ | ✓ | ✓ | `.claude/skills/` |
 | CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
 | CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
@@ -34,7 +34,7 @@ Multica は 31 種類の AI コーディングツールに対応しています�
 | Hermes | `hermes` | ✓ | ✓ | ✓ | 1 回の実行専用の `HERMES_HOME/skills/` |
 | Kimi CLI | `kimi` | ✓ | ✓ | ✓ | `.kimi/skills/` |
 | Kiro CLI | `kiro-cli` | ✓ | ✓ | ✓ | `.kiro/skills/` |
-| MiniMax Code | `mcode` | — | ✓ | ✓ | `.minimax/skills/` |
+| MiniMax Code | `mcode` | ✓ | ✓ | ✓ | `.minimax/skills/` |
 | Muse Code | `muse` | ✓ | — | ✓ | `.agents/skills/` |
 | Devin CLI | `devin` | ✓ | ✓ | ✓ | `.devin/skills/` |
 | OpenClaw | `openclaw` | ✓ | ✓ | ✓ | `skills/` |
@@ -131,7 +131,7 @@ DeepSeek Harness のモデルカタログはランタイム自身が提供しま
 
 ## セッション再開
 
-表で ✓ が付いたツールは、後続の実行で既存のセッションを続行できます。前提は、元のセッションが残っていて、そのセッションにアクセスできるランタイムが実行を処理することです。MiniMax Code 0.1.2 は ACP でセッション読み込み機能を通知しないため、後続の実行では新しい MCode セッションを開始します。
+表で ✓ が付いたツールは、後続の実行で既存のセッションを続行できます。前提は、元のセッションが残っていて、そのセッションにアクセスできるランタイムが実行を処理することです。MiniMax Code は 0.1.3 以降で ACP のセッション読み込み機能を通知します。通知しない古い CLI では、後続の実行で新しい MCode セッションを開始します。
 
 Multica はツールから返されたセッション識別子を保存します。次に同じタスクで作業を続けるとき、ランタイムはそのセッションの再開を試みます。再開できない場合は、新しいセッションを作成して実行を続けます。Pi はローカルのセッションファイルパスを保存するため、元のコンピューターとファイルへの依存度が高くなります。
 
@@ -143,9 +143,11 @@ Claude Code および組み込みの Qoder CLI ランタイムでは、ローカ
 
 ## MCP 設定
 
-Amp、Factory Droid、Antigravity、GitHub Copilot CLI、DevEco Code、Muse Code、ZeroClaw は、現時点ではエージェントの MCP 設定を読み取らないため、これらのツールではエージェント作成画面にこの項目が表示されません。
+Amp、Factory Droid、GitHub Copilot CLI、DevEco Code、Muse Code、ZeroClaw は、現時点ではエージェントの MCP 設定を読み取らないため、これらのツールではエージェント作成画面にこの項目が表示されません。
 
 Pi への管理 MCP 設定の引き渡しには Pi 0.99.0 以降が必要です。それより古い Pi でも、MCP 設定のないエージェントは引き続き実行できます。
+
+Antigravity への管理 MCP 設定の引き渡しには `agy` 1.5.31 以降が必要です。それより古いバージョンでも、MCP 設定のないエージェントは引き続き実行できます。Antigravity が接続できるのは、ローカル（stdio）と Streamable HTTP の MCP サーバーだけです。従来の SSE トランスポートを使うサーバーはその実行から除外され、エージェントにはそのサーバーが利用できないことが伝えられます。
 
 <Callout type="warning">
 MCP server のコマンド、引数、環境変数は、エージェント設定の一部としてサーバーに保存されます。共有する必要がないローカルの認証情報を設定へ直接入力しないでください。

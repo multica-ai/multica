@@ -500,11 +500,77 @@ function RichDetails({
   );
 }
 
+type HastChild = NonNullable<ExtraProps["node"]>["children"][number];
+
+/**
+ * True when a remark-gfm `li.task-list-item` starts (after its checkbox input
+ * and whitespace) with an issue mention link AND has non-whitespace inline
+ * content following it (ignoring nested lists). Matches the editor's
+ * `TaskPrefixChipExtension` rule so readonly and editable renders stay aligned.
+ */
+function hasLeadingTaskIssuePrefix(node: ExtraProps["node"]): boolean {
+  if (!node?.children?.length) return false;
+  const firstEl = node.children.find(
+    (c): c is Extract<HastChild, { type: "element" }> => c.type === "element",
+  );
+  // Loose task items wrap their inline content in a leading `<p>`.
+  const inlineChildren: HastChild[] =
+    firstEl?.tagName === "p" ? firstEl.children : node.children;
+
+  let sawLeadingIssue = false;
+  for (const child of inlineChildren) {
+    if (child.type === "element" && child.tagName === "input") continue;
+    if (child.type === "element" && (child.tagName === "ul" || child.tagName === "ol")) {
+      break;
+    }
+    if (!sawLeadingIssue) {
+      if (child.type === "text" && !child.value.trim()) continue;
+      if (
+        child.type === "element" &&
+        child.tagName === "a" &&
+        typeof child.properties?.href === "string" &&
+        child.properties.href.startsWith("mention://issue/")
+      ) {
+        sawLeadingIssue = true;
+        continue;
+      }
+      return false;
+    }
+    if (child.type === "text") {
+      if (child.value.trim().length > 0) return true;
+    } else if (child.type === "element") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function RichListItem({
+  node,
+  className,
+  children,
+  ...props
+}: ComponentPropsWithoutRef<"li"> & ExtraProps) {
+  const isTaskItem =
+    typeof className === "string" && className.split(/\s+/).includes("task-list-item");
+  const hasPrefixChip = isTaskItem && hasLeadingTaskIssuePrefix(node);
+  return (
+    <li
+      {...props}
+      className={className}
+      data-task-prefix-chip={hasPrefixChip ? "true" : undefined}
+    >
+      {children}
+    </li>
+  );
+}
+
 // The components map is module-level and static: it never depends on density,
 // phase or the fence gate, so its identity is stable for the lifetime of the
 // app and react-markdown can bail out of unchanged subtrees.
 const COMPONENTS: Partial<Components> = {
   a: RichLink,
+  li: RichListItem,
 
   // Images — unified through <Attachment>. The resolver context provided by
   // AttachmentDownloadProvider turns a CDN URL into a full record when
@@ -669,6 +735,8 @@ export interface RichContentProps {
    * render busts the memo.
    */
   attachments?: Attachment[];
+  /** True while the caller's attachment inventory is still being fetched. */
+  attachmentsLoading?: boolean;
   /** CSS density only — never changes the semantic DOM. */
   density?: RichContentDensity;
   /**
@@ -730,7 +798,7 @@ function PlainTextContent(props: RichContentProps) {
 }
 
 function MarkdownContent(props: RichContentProps) {
-  const { content, attachments, phase = "settled" } = props;
+  const { content, attachments, attachmentsLoading = false, phase = "settled" } = props;
   // Subscribed, not read once. The CDN config is fetched asynchronously after
   // auth, so content that renders first would otherwise keep its legacy CDN
   // links as plain anchors permanently — the preprocess step that turns them
@@ -768,7 +836,7 @@ function MarkdownContent(props: RichContentProps) {
   );
 
   return (
-    <AttachmentDownloadProvider attachments={attachments}>
+    <AttachmentDownloadProvider attachments={attachments} loading={attachmentsLoading}>
       <div ref={wrapperRef} {...contentWrapperProps(props)}>
         {markdown}
         <LinkHoverCard {...hover} />

@@ -151,6 +151,60 @@ func TestChatSupplementSendClaimAck(t *testing.T) {
 	}
 }
 
+// A chat message carrying attachments steers the running turn. The claim
+// returns the message's attachment metadata, and content that binds an
+// attachment without referencing it gains the inline reference.
+func TestChatSupplementSteersWithAttachments(t *testing.T) {
+	sessionID, taskID, _ := newChatSupplementFixture(t, true)
+	attachmentID := dbfx.Insert(t, "attachment", testutil.Cols{
+		"workspace_id":  testWorkspaceID,
+		"uploader_type": "member", "uploader_id": testUserID,
+		"filename": "chart.png", "url": "https://example.test/chart.png",
+		"content_type": "image/png", "size_bytes": 9,
+	})
+	dbfx.Cleanup(t, `DELETE FROM attachment WHERE id=$1`, attachmentID)
+	body := map[string]any{
+		"steer":          true,
+		"content":        "use this data",
+		"attachment_ids": []string{attachmentID},
+		"submission_id":  uuid.NewString(),
+	}
+	sent := sendChatGuidance(t, sessionID, body)
+	if !sent.Steered || sent.Queued {
+		t.Fatalf("attachment send = %+v, want steered", sent)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id=$1`, sessionID); n != 1 {
+		t.Fatalf("steering created another run: %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE id=$1 AND chat_message_id=$2`, attachmentID, sent.MessageID); n != 1 {
+		t.Fatalf("steered message did not bind its attachment")
+	}
+
+	req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", taskID)
+	var wire struct {
+		CommentID   string `json:"comment_id"`
+		Content     string `json:"content"`
+		Attachments []struct {
+			ID          string `json:"id"`
+			Filename    string `json:"filename"`
+			ContentType string `json:"content_type"`
+			SizeBytes   int64  `json:"size_bytes"`
+		} `json:"attachments"`
+	}
+	testutil.Call(t, testHandler.ClaimTaskSupplement, req).Want(http.StatusOK).JSON(&wire)
+	if wire.CommentID != sent.MessageID {
+		t.Fatalf("claim comment = %s, want %s", wire.CommentID, sent.MessageID)
+	}
+	if len(wire.Attachments) != 1 || wire.Attachments[0].ID != attachmentID || wire.Attachments[0].Filename != "chart.png" {
+		t.Fatalf("claim attachments = %+v, want the bound file", wire.Attachments)
+	}
+	// The composer inlines the reference itself; content that never names the
+	// attachment gains it at claim time so any daemon version carries it.
+	if !strings.Contains(wire.Content, "![](/api/attachments/"+attachmentID+"/download)") {
+		t.Fatalf("claim content missing the injected reference: %q", wire.Content)
+	}
+}
+
 func TestChatSupplementFallbacks(t *testing.T) {
 	for _, reason := range []string{"completed", "failed", "cancelled", "provider_rejected"} {
 		t.Run(reason, func(t *testing.T) {

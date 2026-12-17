@@ -3,6 +3,7 @@ package execenv
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -50,7 +51,10 @@ type CodexHomeOptions struct {
 	// means unknown; on macOS, unknown is treated as "probably broken" so the
 	// daemon falls back to danger-full-access for network access. See
 	// codex_sandbox.go for details.
-	CodexVersion string
+	CodexVersion     string
+	InheritUserHooks bool
+	// HooksFallback records a task-local opt-out for the daemon notice.
+	HooksFallback *string
 	// GOOS overrides the target platform when deciding the sandbox policy.
 	// Empty means use runtime.GOOS. Primarily exists so tests can exercise
 	// both macOS and Linux paths deterministically.
@@ -253,7 +257,8 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 		logger.Warn("execenv: codex-home sanitize config failed", "error", err)
 	}
 
-	if err := syncCodexReferencedFiles(codexHome, sharedHome); err != nil {
+	requiresHooks, err := syncCodexReferencedFiles(codexHome, sharedHome, opts.InheritUserHooks)
+	if err != nil {
 		return fmt.Errorf("sync codex config file references: %w", err)
 	}
 
@@ -325,6 +330,30 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 		logger.Warn("execenv: codex-home ensure memory config failed", "error", err)
 	}
 
+	// Apply trust to the final task config after all managed edits.
+	if opts.HooksFallback != nil {
+		*opts.HooksFallback = ""
+	}
+	if err := syncCodexUserHooks(codexHome, sharedHome, opts.InheritUserHooks, configSyncErr); err != nil {
+		// Fallback cannot safely remove a task-owned definition.
+		if !opts.InheritUserHooks || configSyncErr != nil || errors.Is(err, errUnmanagedHooks) {
+			return fmt.Errorf("sync Codex user hooks: %w", err)
+		}
+		// Trust remapping is the last atomic write. On failure config.toml
+		// still contains the ordinary task config. Only continue after removing
+		// managed definitions and verifying the default config can stand alone.
+		if cleanupErr := syncCodexUserHooks(codexHome, sharedHome, false, nil); cleanupErr != nil {
+			return fmt.Errorf("cannot restore default Codex hook state after %v: %w", err, cleanupErr)
+		}
+		// Never replay reference writes over the managed sandbox configuration.
+		if requiresHooks {
+			return fmt.Errorf("cannot fall back: a config reference requires hooks.json: %w", err)
+		}
+		logger.Warn(codexHookFallbackNotice(err), "error", err)
+		if opts.HooksFallback != nil {
+			*opts.HooksFallback = codexHookFallbackNotice(err)
+		}
+	}
 	return nil
 }
 
@@ -859,14 +888,14 @@ func linkCodexRollout(src, dst string) error {
 // mention would turn any user config into a channel for pulling arbitrary host
 // files into a task sandbox, and copying the whole shared home would drag
 // auth.json and the machine's session history along with it.
-func syncCodexReferencedFiles(codexHome, sharedHome string) error {
+func syncCodexReferencedFiles(codexHome, sharedHome string, inheritUserHooks bool) (requiresHooks bool, err error) {
 	configPath := filepath.Join(codexHome, "config.toml")
 	data, err := os.ReadFile(configPath)
 	if os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read %s: %w", configPath, err)
+		return false, fmt.Errorf("read %s: %w", configPath, err)
 	}
 
 	var cfg struct {
@@ -878,7 +907,7 @@ func syncCodexReferencedFiles(codexHome, sharedHome string) error {
 		ExperimentalInstructionsFile string `toml:"experimental_instructions_file"`
 	}
 	if err := toml.Unmarshal(data, &cfg); err != nil {
-		return fmt.Errorf("parse %s: %w", configPath, err)
+		return false, fmt.Errorf("parse %s: %w", configPath, err)
 	}
 
 	for _, ref := range []struct{ key, path string }{
@@ -886,11 +915,24 @@ func syncCodexReferencedFiles(codexHome, sharedHome string) error {
 		{"model_instructions_file", cfg.ModelInstructionsFile},
 		{"experimental_instructions_file", cfg.ExperimentalInstructionsFile},
 	} {
+		// A regular reference must not install an auto-discovered hook file
+		// or overwrite the ownership marker. Enabled hooks supply their own copy.
+		name := filepath.Clean(strings.TrimSpace(ref.path))
+		if name == "hooks.json" && inheritUserHooks {
+			if _, err := os.Stat(filepath.Join(sharedHome, name)); err != nil {
+				return false, fmt.Errorf("%s references hooks.json: %w", ref.key, err)
+			}
+			requiresHooks = true
+			continue
+		}
+		if strings.EqualFold(name, "hooks.json") || strings.EqualFold(name, codexHooksMarker) {
+			return false, fmt.Errorf("%s cannot use reserved path %q; choose a different filename", ref.key, name)
+		}
 		if err := syncCodexReferencedFile(codexHome, sharedHome, ref.key, ref.path); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return requiresHooks, nil
 }
 
 // syncCodexReferencedFile copies one config-referenced file from the shared
