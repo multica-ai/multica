@@ -50,6 +50,18 @@ func TestParseAntigravityUsageStdout(t *testing.T) {
 						"buckets": [
 							{"id": "3p-5h", "window": "5h", "remaining_fraction": 0.0, "reset_time": "2026-12-18T03:00:00Z"}
 						]
+					},
+					{
+						"name": "Unused Model",
+						"buckets": [
+							{"id": "unused-5h", "window": "5h", "remaining_fraction": 1.0, "reset_time": "0001-01-01T00:00:00Z"}
+						]
+					},
+					{
+						"name": "Epoch Model",
+						"buckets": [
+							{"id": "epoch-5h", "window": "5h", "remaining_fraction": 1.0, "reset_time": "1970-01-01T00:00:00Z"}
+						]
 					}
 				]
 			}
@@ -59,18 +71,27 @@ func TestParseAntigravityUsageStdout(t *testing.T) {
 	if err != nil || ranTurn {
 		t.Fatalf("err=%v ranTurn=%v", err, ranTurn)
 	}
-	if snap == nil || len(snap.Windows) != 3 {
+	if snap == nil || len(snap.Windows) != 5 {
 		t.Fatalf("snap = %+v", snap)
 	}
-	// Disabled bucket must be excluded; remaining_fraction 0.0 becomes 100% used rejected.
+	// Disabled bucket must be excluded; remaining_fraction 0.0 becomes 100% used rejected;
+	// zero/epoch timestamps normalize to nil so unused 100%-remaining windows do not appear reset.
 	foundRejected := false
+	foundUnusedNilReset := false
+	foundEpochNilReset := false
 	for _, w := range snap.Windows {
 		if w.Label == "Claude / GPT" && *w.UsedPercent == 100 && w.Status == RateLimitStatusRejected {
 			foundRejected = true
 		}
+		if w.Label == "Unused Model" && *w.UsedPercent == 0 && w.ResetsAt == nil {
+			foundUnusedNilReset = true
+		}
+		if w.Label == "Epoch Model" && *w.UsedPercent == 0 && w.ResetsAt == nil {
+			foundEpochNilReset = true
+		}
 	}
-	if !foundRejected {
-		t.Fatalf("expected rejected Claude / GPT bucket in %+v", snap.Windows)
+	if !foundRejected || !foundUnusedNilReset || !foundEpochNilReset {
+		t.Fatalf("expected rejected + nil-reset unused/epoch buckets in %+v", snap.Windows)
 	}
 
 	// Safety guard: any conversation_id or num_turns must trigger ranTurn.
@@ -134,7 +155,7 @@ func TestProbeTimeoutReapsProcessTreePromptly(t *testing.T) {
 	// reap the process group and unblock pipe reads well under 500ms.
 	t.Run("runProbeCommand", func(t *testing.T) {
 		start := time.Now()
-		_, _, err := runProbeCommand(context.Background(), 100*time.Millisecond, nil, "/bin/sh", "-c", "sleep 2 & wait")
+		_, _, err := runProbeCommand(context.Background(), 100*time.Millisecond, nil, Command{Path: "/bin/sh"}, "-c", "sleep 2 & wait")
 		elapsed := time.Since(start)
 		if err == nil {
 			t.Fatal("expected timeout error")
@@ -187,4 +208,123 @@ printf '%%s\n' '{"status":"SUCCESS","num_turns":1}'
 	if !errors.Is(err, ErrRateLimitProbePermanentSkip) || snap != nil {
 		t.Fatalf("overflowed antigravity stdout = (%+v, %v), want (nil, ErrRateLimitProbePermanentSkip)", snap, err)
 	}
+}
+
+func TestProbeAntigravityRateLimits_SkipsLegacyWhenSlashCommandsDisabled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script test")
+	}
+
+	makeFakeAgy := func(t *testing.T, version string, promptMarker string) string {
+		t.Helper()
+		usageJSON := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":0.75}]}]}}}`
+		script := filepath.Join(t.TempDir(), "fake-agy")
+		body := fmt.Sprintf(`#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --version)
+      echo "agy %s"
+      exit 0
+      ;;
+    -p)
+      echo "called" > '%s'
+      exit 0
+      ;;
+    usage)
+      printf '%%s\n' '%s'
+      exit 0
+      ;;
+  esac
+done
+exit 1
+`, version, promptMarker, usageJSON)
+		if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return script
+	}
+
+	// Legacy versions (< 1.5.22) must NEVER invoke `-p /usage` when slash
+	// commands are disabled via CLI flags, --settings, or user settings.json.
+	for _, tc := range []struct {
+		name         string
+		version      string
+		prefix       []string
+		settingsJSON string
+	}{
+		{
+			name:    "1.2.11 bare --disable-slash-commands",
+			version: "1.2.11",
+			prefix:  []string{"--disable-slash-commands"},
+		},
+		{
+			name:    "1.5.21 --disable-slash-commands=true",
+			version: "1.5.21",
+			prefix:  []string{"--disable-slash-commands=true"},
+		},
+		{
+			name:    "1.5.21 inline --settings disableSlashCommands",
+			version: "1.5.21",
+			prefix:  []string{"--settings", `{"disableSlashCommands":true}`},
+		},
+		{
+			name:         "1.5.21 user settings.json disableSlashCommands=true",
+			version:      "1.5.21",
+			settingsJSON: `{"disableSlashCommands": true}`,
+		},
+		{
+			name:         "1.5.21 malformed user settings.json fails closed",
+			version:      "1.5.21",
+			settingsJSON: `{invalid json`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			if tc.settingsJSON != "" {
+				dir := filepath.Join(home, ".gemini", "antigravity-cli")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.settingsJSON), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			marker := filepath.Join(t.TempDir(), "prompt-called")
+			script := makeFakeAgy(t, tc.version, marker)
+			snap, err := probeAntigravityRateLimits(context.Background(), Command{Path: script, Prefix: tc.prefix})
+			if !errors.Is(err, ErrRateLimitProbePermanentSkip) || snap != nil {
+				t.Fatalf("got (%+v, %v), want (nil, ErrRateLimitProbePermanentSkip)", snap, err)
+			}
+			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+				t.Fatalf("legacy -p /usage was invoked despite slash commands being disabled")
+			}
+		})
+	}
+
+	// 1.5.22+ uses the dedicated `agy usage` subcommand and still works even
+	// when --disable-slash-commands and settings.json disableSlashCommands are set.
+	t.Run("1.5.22+ still uses agy usage subcommand", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		dir := filepath.Join(home, ".gemini", "antigravity-cli")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"disableSlashCommands": true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(t.TempDir(), "prompt-called")
+		script := makeFakeAgy(t, "1.5.22", marker)
+		snap, err := probeAntigravityRateLimits(context.Background(), Command{
+			Path:   script,
+			Prefix: []string{"--disable-slash-commands=true"},
+		})
+		if err != nil || snap == nil || len(snap.Windows) != 1 {
+			t.Fatalf("1.5.22+ with disableSlashCommands = (%+v, %v), want 1 window", snap, err)
+		}
+		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+			t.Fatalf("1.5.22+ must use `usage` subcommand, not `-p`")
+		}
+	})
 }

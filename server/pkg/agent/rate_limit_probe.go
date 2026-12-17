@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -142,6 +143,9 @@ func parseFlexibleTimestamp(raw any) *time.Time {
 		for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02"} {
 			if t, err := time.Parse(layout, s); err == nil {
 				u := t.UTC()
+				if u.IsZero() || u.Unix() <= 0 {
+					return nil
+				}
 				return &u
 			}
 		}
@@ -149,14 +153,34 @@ func parseFlexibleTimestamp(raw any) *time.Time {
 	return nil
 }
 
-func runProbeCommand(ctx context.Context, timeout time.Duration, extraEnv []string, bin string, args ...string) ([]byte, []byte, error) {
+// prepareProbeCommand isolates a rate-limit probe in an empty temporary working
+// directory (never the daemon's inherited HOME) and runs the same Unix mise shim
+// pre-check + offline env used by detectCLIVersion so missing mise-managed tools
+// never trigger an automatic download during background probing.
+func prepareProbeCommand(ctx context.Context, cmd Command, defaultBin string) (Command, []string, func(), error) {
+	if strings.TrimSpace(cmd.Path) == "" {
+		cmd.Path = defaultBin
+	}
+	probeCmd, cleanup, err := cmd.withProbeDirectory()
+	if err != nil {
+		return cmd, nil, nil, err
+	}
+	miseEnv, err := probeCmd.miseVersionProbeEnv(ctx)
+	if err != nil {
+		cleanup()
+		return cmd, nil, nil, err
+	}
+	return probeCmd, miseEnv, cleanup, nil
+}
+
+func runProbeCommand(ctx context.Context, timeout time.Duration, extraEnv []string, cmd Command, args ...string) ([]byte, []byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var env []string
 	if len(extraEnv) > 0 {
 		env = append(os.Environ(), extraEnv...)
 	}
-	proc := Command{Path: bin}.exec(cmdCtx, args...)
+	proc := cmd.exec(cmdCtx, args...)
 	col, err := startCollector(proc, env)
 	if err != nil {
 		return nil, nil, err
@@ -198,14 +222,19 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 	if strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != "" {
 		return nil, nil
 	}
-	bin := cmd.Path
-	if bin == "" {
-		bin = "codex"
-	}
 	probeCtx, cancel := context.WithTimeout(ctx, codexRPCProbeTimeout)
 	defer cancel()
 
-	proc := Command{Path: bin, Prefix: cmd.Prefix}.exec(probeCtx, "app-server")
+	probeCmd, miseEnv, cleanup, err := prepareProbeCommand(probeCtx, cmd, "codex")
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	proc := probeCmd.exec(probeCtx, "app-server")
+	if len(miseEnv) > 0 {
+		proc.Env = append(os.Environ(), miseEnv...)
+	}
 	hideAgentWindow(proc)
 
 	stdinR, stdinW, err := os.Pipe()
@@ -514,14 +543,112 @@ func parseAntigravityUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapsh
 	return nil, false, nil
 }
 
-func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot, error) {
-	bin := cmd.Path
-	if bin == "" {
-		bin = "agy"
+func parseAntigravitySettingsDisablesSlash(raw []byte) (disabled bool, ok bool) {
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	var cfg struct {
+		DisableSlashCommands *bool `json:"disableSlashCommands"`
 	}
-	env := []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}
-	verArgs := append(append([]string{}, cmd.Prefix...), "--version")
-	verOut, _, err := runProbeCommand(ctx, antigravityVersionTimeout, env, bin, verArgs...)
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return true, false
+	}
+	if cfg.DisableSlashCommands != nil && *cfg.DisableSlashCommands {
+		return true, true
+	}
+	return false, true
+}
+
+func antigravitySettingsFileDisablesSlash(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// Missing user settings file means default (slash commands enabled);
+		// any other read error fails closed.
+		return !os.IsNotExist(err)
+	}
+	disabled, ok := parseAntigravitySettingsDisablesSlash(data)
+	return !ok || disabled
+}
+
+// antigravityLegacySlashProbeUnsafe reports whether invoking legacy
+// `agy -p /usage` (< 1.5.22) could send "/usage" as a billed model prompt
+// because slash commands are disabled via CLI flags or settings.json. Fails
+// closed when a settings source cannot be read or parsed.
+func antigravityLegacySlashProbeUnsafe(prefix []string) bool {
+	for i := 0; i < len(prefix); i++ {
+		arg := unshellQuoteArg(prefix[i])
+		if arg == "--disable-slash-commands" {
+			if i+1 < len(prefix) {
+				next := strings.ToLower(strings.TrimSpace(unshellQuoteArg(prefix[i+1])))
+				if next == "false" || next == "0" {
+					i++
+					continue
+				}
+			}
+			return true
+		}
+		if strings.HasPrefix(arg, "--disable-slash-commands=") {
+			val := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(arg, "--disable-slash-commands=")))
+			if val != "false" && val != "0" {
+				return true
+			}
+			continue
+		}
+		var settingsArg string
+		hasSettingsArg := false
+		if arg == "--settings" && i+1 < len(prefix) {
+			settingsArg = strings.TrimSpace(unshellQuoteArg(prefix[i+1]))
+			hasSettingsArg = true
+			i++
+		} else if strings.HasPrefix(arg, "--settings=") {
+			settingsArg = strings.TrimSpace(strings.TrimPrefix(arg, "--settings="))
+			hasSettingsArg = true
+		}
+		if hasSettingsArg {
+			if strings.HasPrefix(settingsArg, "{") {
+				disabled, ok := parseAntigravitySettingsDisablesSlash([]byte(settingsArg))
+				if !ok || disabled {
+					return true
+				}
+			} else {
+				// Custom --settings file path: fail closed if missing, unreadable,
+				// malformed, or explicitly disabling slash commands.
+				data, err := os.ReadFile(settingsArg)
+				if err != nil {
+					return true
+				}
+				disabled, ok := parseAntigravitySettingsDisablesSlash(data)
+				if !ok || disabled {
+					return true
+				}
+			}
+		}
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return true
+	}
+	for _, path := range []string{
+		filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"),
+		filepath.Join(home, ".gemini", "settings.json"),
+	} {
+		if antigravitySettingsFileDisablesSlash(path) {
+			return true
+		}
+	}
+	return false
+}
+
+func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, antigravityVersionTimeout+antigravityUsageTimeout)
+	defer cancel()
+	probeCmd, miseEnv, cleanup, err := prepareProbeCommand(probeCtx, cmd, "agy")
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	env := append([]string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}, miseEnv...)
+	verOut, _, err := runProbeCommand(probeCtx, antigravityVersionTimeout, env, probeCmd, "--version")
 	if err != nil {
 		return nil, err
 	}
@@ -531,11 +658,14 @@ func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSna
 	}
 	var usageArgs []string
 	if semverAtLeast(verStr, 1, 5, 22) {
-		usageArgs = append(append([]string{}, cmd.Prefix...), "usage", "--output-format", "json")
+		usageArgs = []string{"usage", "--output-format", "json"}
 	} else {
-		usageArgs = append(append([]string{}, cmd.Prefix...), "-p", "/usage", "--output-format", "json", "--print-timeout", "20s")
+		if antigravityLegacySlashProbeUnsafe(probeCmd.Prefix) {
+			return nil, ErrRateLimitProbePermanentSkip
+		}
+		usageArgs = []string{"-p", "/usage", "--output-format", "json", "--print-timeout", "20s"}
 	}
-	stdout, _, err := runProbeCommand(ctx, antigravityUsageTimeout, env, bin, usageArgs...)
+	stdout, _, err := runProbeCommand(probeCtx, antigravityUsageTimeout, env, probeCmd, usageArgs...)
 	if errors.Is(err, errProbeOutputOverflow) {
 		// Stdout was truncated, so trailing billed-turn evidence may have been
 		// dropped. Fail closed: discard any partial snapshot and permanently
@@ -604,12 +734,15 @@ func parseGrokUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapshot, err
 }
 
 func probeGrokRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot, error) {
-	bin := cmd.Path
-	if bin == "" {
-		bin = "grok"
+	probeCtx, cancel := context.WithTimeout(ctx, grokUsageTimeout)
+	defer cancel()
+	probeCmd, miseEnv, cleanup, err := prepareProbeCommand(probeCtx, cmd, "grok")
+	if err != nil {
+		return nil, err
 	}
-	args := append(append([]string{}, cmd.Prefix...), "usage", "--json")
-	stdout, stderr, err := runProbeCommand(ctx, grokUsageTimeout, nil, bin, args...)
+	defer cleanup()
+
+	stdout, stderr, err := runProbeCommand(probeCtx, grokUsageTimeout, miseEnv, probeCmd, "usage", "--json")
 	if err != nil {
 		msg := strings.ToLower(string(stderr) + " " + string(stdout))
 		if strings.Contains(msg, "unknown command") || strings.Contains(msg, "unrecognized subcommand") {
