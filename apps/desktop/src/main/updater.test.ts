@@ -152,6 +152,7 @@ function makeWindow(options?: { focused?: boolean; minimized?: boolean }) {
   const send = vi.fn();
   const closedListeners: Array<() => void> = [];
   let destroyed = false;
+  let minimized = Boolean(options?.minimized);
   const webContents = {
     isDestroyed: () => destroyed,
     send,
@@ -159,7 +160,7 @@ function makeWindow(options?: { focused?: boolean; minimized?: boolean }) {
   const win = {
     isDestroyed: () => destroyed,
     isFocused: () => Boolean(options?.focused),
-    isMinimized: () => Boolean(options?.minimized),
+    isMinimized: () => minimized,
     once: (event: string, listener: () => void) => {
       if (event === "closed") closedListeners.push(listener);
     },
@@ -169,6 +170,9 @@ function makeWindow(options?: { focused?: boolean; minimized?: boolean }) {
   return {
     win,
     send,
+    setMinimized: (next: boolean) => {
+      minimized = next;
+    },
     close: () => {
       destroyed = true;
       for (const listener of closedListeners.splice(0)) listener();
@@ -463,6 +467,52 @@ describe("setupAutoUpdater", () => {
     });
     expect(visible.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.18.2",
+      shouldAutoOpen: true,
+      dismissed: false,
+    });
+  });
+
+  it("keeps ownership pinned to the shown window across minimization, new window queries, and duplicate download events", async () => {
+    const first = makeWindow({ focused: true });
+    const windows: BrowserWindow[] = [first.win];
+    setupAutoUpdater(() => windows);
+    await invokeIpc("updater:get-preferences");
+
+    emitUpdater("update-downloaded", { version: "0.18.2" });
+    await vi.advanceTimersByTimeAsync(0);
+    await invokeIpcFrom(first.win.webContents, "updater:mark-prompt-shown", "0.18.2");
+
+    // Minimize A after it showed 0.18.2, then open/reload B.
+    first.setMinimized(true);
+    const second = makeWindow({ focused: true });
+    windows.push(second.win);
+
+    await expect(
+      invokeIpcFrom(second.win.webContents, "updater:get-prompt-state"),
+    ).resolves.toEqual({ version: "0.18.2", shouldAutoOpen: false, dismissed: false });
+    await expect(
+      invokeIpcFrom(first.win.webContents, "updater:get-prompt-state"),
+    ).resolves.toEqual({ version: "0.18.2", shouldAutoOpen: true, dismissed: false });
+
+    // Focusing B and receiving a duplicate update-downloaded for the SAME version must not re-prompt in B.
+    first.send.mockClear();
+    second.send.mockClear();
+    emitApp("browser-window-focus", {}, second.win);
+    emitUpdater("update-downloaded", { version: "0.18.2" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: false,
+      dismissed: false,
+    });
+
+    // A genuinely newer version re-arms in the active non-minimized window B.
+    second.send.mockClear();
+    emitUpdater("update-downloaded", { version: "0.18.3" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.3",
       shouldAutoOpen: true,
       dismissed: false,
     });

@@ -412,19 +412,20 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     ).toBeInTheDocument();
   });
 
-  it("waits behind a real @multica/ui modal Dialog with focused button and opens once closed", async () => {
+  it("waits behind a real @multica/ui modal Dialog with custom data-slot, never defers on clicking inside it, and opens once closed", async () => {
     const view = renderUpdateFlow(
       "en",
       <Dialog open>
-        <DialogContent>
-          <DialogTitle>Project settings</DialogTitle>
-          <DialogDescription>Edit project</DialogDescription>
-          <button type="button">Save</button>
+        <DialogContent data-slot="trial-ended">
+          <DialogTitle>Trial ended</DialogTitle>
+          <DialogDescription>Choose how to continue</DialogDescription>
+          <button type="button">Continue with Free</button>
         </DialogContent>
       </Dialog>,
     );
 
-    screen.getByRole("button", { name: "Save" }).focus();
+    const freeButton = screen.getByRole("button", { name: "Continue with Free" });
+    freeButton.focus();
 
     act(() =>
       promptStateListener({
@@ -439,16 +440,22 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     expect(
       document.querySelector('[data-slot="update-notification-corner"]'),
     ).toBeNull();
+    expect(mocks.markPromptShown).not.toHaveBeenCalled();
+
+    // Interacting with the business modal must not mark the update deferred.
+    fireEvent.pointerDown(freeButton, { button: 0, pointerType: "mouse" });
+    fireEvent.click(freeButton);
+    expect(mocks.dismissPrompt).not.toHaveBeenCalled();
 
     // Close the real modal Dialog -> update card opens on next retry.
     view.rerender(
       <UpdateFlowTree
         extra={
           <Dialog open={false}>
-            <DialogContent>
-              <DialogTitle>Project settings</DialogTitle>
-              <DialogDescription>Edit project</DialogDescription>
-              <button type="button">Save</button>
+            <DialogContent data-slot="trial-ended">
+              <DialogTitle>Trial ended</DialogTitle>
+              <DialogDescription>Choose how to continue</DialogDescription>
+              <button type="button">Continue with Free</button>
             </DialogContent>
           </Dialog>
         }
@@ -461,6 +468,71 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     expect(
       document.querySelector('[data-slot="update-notification-corner"]'),
     ).toBeInTheDocument();
+    expect(mocks.markPromptShown).toHaveBeenCalledExactlyOnceWith("0.18.2");
+  });
+
+  it("does not defer an already-open update card when the user clicks inside an overlaid business modal", async () => {
+    const view = renderUpdateFlow();
+    act(() =>
+      promptStateListener({
+        version: "0.18.2",
+        shouldAutoOpen: true,
+        dismissed: false,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_SETTLE_MS);
+    });
+    expect(
+      document.querySelector('[data-slot="update-notification-corner"]'),
+    ).toBeInTheDocument();
+
+    // A business modal with a custom data-slot opens over the visible update card.
+    view.rerender(
+      <UpdateFlowTree
+        extra={
+          <Dialog open>
+            <DialogContent data-slot="trial-ended">
+              <DialogTitle>Trial ended</DialogTitle>
+              <DialogDescription>Choose how to continue</DialogDescription>
+              <button type="button">Continue with Free</button>
+            </DialogContent>
+          </Dialog>
+        }
+      />,
+    );
+
+    const freeButton = screen.getByRole("button", { name: "Continue with Free" });
+    fireEvent.pointerDown(freeButton, { button: 0, pointerType: "mouse" });
+    expect(mocks.dismissPrompt).not.toHaveBeenCalled();
+  });
+
+  it("reports markPromptShown for the new version when an already-open card upgrades in place", async () => {
+    renderUpdateFlow();
+    act(() =>
+      promptStateListener({
+        version: "0.18.2",
+        shouldAutoOpen: true,
+        dismissed: false,
+      }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UPDATE_PROMPT_SETTLE_MS);
+    });
+    expect(mocks.markPromptShown).toHaveBeenCalledExactlyOnceWith("0.18.2");
+
+    // While 0.18.2 is still visible on screen, 0.18.3 finishes downloading.
+    act(() =>
+      promptStateListener({
+        version: "0.18.3",
+        shouldAutoOpen: true,
+        dismissed: false,
+      }),
+    );
+    expect(
+      screen.getByText("v0.18.3 will be applied on next launch."),
+    ).toBeInTheDocument();
+    expect(mocks.markPromptShown).toHaveBeenNthCalledWith(2, "0.18.3");
   });
 
   it("coordinates with other bottom-right corner cards and claims immediately when the corner frees up", async () => {

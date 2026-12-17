@@ -64,6 +64,12 @@ const OUTSIDE_DISMISS_EXCLUSION_SELECTOR = [
   "[data-mc='chat-window']",
   "[data-sonner-toast]",
   "[data-mc='toaster']",
+  "[data-modal-surface]",
+  "[data-slot='dialog-overlay']",
+  "[data-slot='alert-dialog-overlay']",
+  "[data-slot='sheet-overlay']",
+  "[role='dialog'][aria-modal='true']",
+  "[role='alertdialog']",
 ].join(", ");
 
 interface UpdatePromptContextValue {
@@ -445,9 +451,24 @@ export function UpdatePromptCornerCard() {
   shouldAutoOpenRef.current = shouldAutoOpen;
   const floatingChatVisibleRef = useRef(false);
   floatingChatVisibleRef.current = floatingChatVisible;
+  const reportedShownVersionRef = useRef<string | null>(null);
 
   const cardVisible =
     version !== null && shouldAutoOpen && showing && !floatingChatVisible;
+
+  // Report `markPromptShown` whenever the card is actually visible on screen
+  // for a version — including when a newer version replaces an already-open card.
+  useEffect(() => {
+    if (version === null) {
+      reportedShownVersionRef.current = null;
+      return;
+    }
+    if (!cardVisible || reportedShownVersionRef.current === version) return;
+    reportedShownVersionRef.current = version;
+    void window.updater?.markPromptShown?.(version)?.catch(() => {
+      // Ignore transient IPC errors — the card is already visible locally.
+    });
+  }, [cardVisible, version]);
   const cardVisibleRef = useRef(false);
   cardVisibleRef.current = cardVisible;
   // Tracks whether AnimatePresence currently has a mounted corner card whose
@@ -564,9 +585,6 @@ export function UpdatePromptCornerCard() {
           return;
         }
         setShowing(true);
-        void window.updater?.markPromptShown?.(version)?.catch(() => {
-          // Ignore transient IPC errors — the card is already visible locally.
-        });
       }, effectiveDelay);
     };
 

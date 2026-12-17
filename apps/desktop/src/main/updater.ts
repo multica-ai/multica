@@ -336,6 +336,17 @@ export function setupAutoUpdater(
 
   const resolvePromptWindow = (fallback?: BrowserWindow | null): BrowserWindow | null => {
     const live = getMainWindows().filter((win) => !win.isDestroyed());
+    // Once a window has actually shown this version, keep ownership pinned to
+    // it while it remains alive (even if minimized) so new/reloaded windows do
+    // not show a duplicate Stage 1 prompt for the same version.
+    if (
+      promptWindow &&
+      live.includes(promptWindow) &&
+      downloadState.status === "downloaded" &&
+      promptShownVersion === downloadState.version
+    ) {
+      return promptWindow;
+    }
     const visible = live.filter((win) => !isMinimized(win));
     const candidates = visible.length > 0 ? visible : live;
     if (promptWindow && candidates.includes(promptWindow)) return promptWindow;
@@ -515,8 +526,18 @@ export function setupAutoUpdater(
 
   autoUpdater.on("update-downloaded", (info: UpdateDownloadedEvent) => {
     updateReadyToInstall = true;
-    promptWindow = null;
-    promptShownVersion = null;
+    // Duplicate download events for a version that is already shown in a live
+    // window must preserve ownership instead of re-prompting in another window.
+    const sameShownInLiveWindow =
+      promptShownVersion === info.version &&
+      promptWindow !== null &&
+      !promptWindow.isDestroyed();
+    if (!sameShownInLiveWindow) {
+      promptWindow = null;
+      if (promptShownVersion !== info.version) {
+        promptShownVersion = null;
+      }
+    }
     setDownloadState({ status: "downloaded", version: info.version });
     broadcast("updater:update-downloaded", {
       version: info.version,

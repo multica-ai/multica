@@ -5,15 +5,18 @@ export const QUIET_TYPING_WINDOW_MS = 1500;
 
 /**
  * Modal overlays that occupy the user's attention. Base UI's `Dialog.Popup`,
- * `AlertDialog.Popup`, and `Sheet` do not set `aria-modal="true"`, so match
- * their open `data-slot` elements alongside standard WAI-ARIA modal roles.
+ * `AlertDialog.Popup`, and `Sheet` do not set `aria-modal="true"`, and callers
+ * frequently pass custom `data-slot` names (e.g. `trial-ended`, `compact-nav-sheet`).
+ * Match the immutable `data-modal-surface` attribute stamped on `@multica/ui`
+ * dialog/alert-dialog/sheet popups, plus their backdrop slots and WAI-ARIA roles.
  */
 const MODAL_OVERLAY_SELECTOR = [
   "[role='dialog'][aria-modal='true']",
   "[role='alertdialog']",
-  "[data-slot='dialog-content']:not([data-closed])",
-  "[data-slot='alert-dialog-content']:not([data-closed])",
-  "[data-slot='sheet-content']:not([data-closed])",
+  "[data-modal-surface]:not([data-closed])",
+  "[data-slot='dialog-overlay']:not([data-closed])",
+  "[data-slot='alert-dialog-overlay']:not([data-closed])",
+  "[data-slot='sheet-overlay']:not([data-closed])",
 ].join(", ");
 
 /**
