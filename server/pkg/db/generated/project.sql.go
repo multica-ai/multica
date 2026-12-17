@@ -554,28 +554,37 @@ func (q *Queries) ListIssueStatusChangesSince(ctx context.Context, arg ListIssue
 }
 
 const listProjectActivity = `-- name: ListProjectActivity :many
+WITH page AS (
+    SELECT f.id, i.number, i.title, i.status
+    FROM issue i
+    CROSS JOIN LATERAL (
+        SELECT a.id, a.created_at
+        FROM activity_log a
+        WHERE a.issue_id = i.id
+          AND a.action IN ('created', 'status_changed', 'assignee_changed', 'priority_changed',
+                           'start_date_changed', 'due_date_changed', 'title_changed', 'duplicate_marked')
+          AND (a.created_at, a.id) < ($1::timestamptz, $2::uuid)
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT $3
+    ) f
+    WHERE i.workspace_id = $4::uuid
+      AND i.project_id = $5::uuid
+    ORDER BY f.created_at DESC, f.id DESC
+    LIMIT $3
+)
 SELECT a.id, a.issue_id, a.actor_type, a.actor_id, a.action, a.details, a.created_at,
-       i.number AS issue_number, i.title AS issue_title, i.status AS issue_status
-FROM activity_log a
-JOIN issue i ON i.id = a.issue_id
-WHERE i.workspace_id = $1::uuid
-  AND i.project_id = $2::uuid
-  AND a.action = ANY($3::text[])
-  AND (
-      $4::timestamptz IS NULL
-      OR (a.created_at, a.id) < ($4::timestamptz, $5::uuid)
-  )
+       page.number AS issue_number, page.title AS issue_title, page.status AS issue_status
+FROM page
+JOIN activity_log a ON a.id = page.id
 ORDER BY a.created_at DESC, a.id DESC
-LIMIT $6
 `
 
 type ListProjectActivityParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	ProjectID   pgtype.UUID        `json:"project_id"`
-	Actions     []string           `json:"actions"`
 	BeforeAt    pgtype.Timestamptz `json:"before_at"`
 	BeforeID    pgtype.UUID        `json:"before_id"`
 	RowLimit    int32              `json:"row_limit"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
 }
 
 type ListProjectActivityRow struct {
@@ -592,16 +601,20 @@ type ListProjectActivityRow struct {
 }
 
 // The newest activity on a project's issues, newest first, keyset-paged on
-// (created_at, id). Only the given actions are read, so autosaves and run
-// bookkeeping stay out of the project feed. A zero cursor reads from the top.
+// (created_at, id). An infinite before_at reads the first page. Only the
+// changes a person following the project acts on are read, so description
+// autosaves, run bookkeeping and squad evaluations stay on the issue's own
+// timeline. The action list must match the predicate of
+// idx_activity_log_project_feed (migration 983) word for word: the page is
+// picked from that index alone, each issue's newest rows first, and only the
+// rows on the page are read from the heap. (MUL-11444)
 func (q *Queries) ListProjectActivity(ctx context.Context, arg ListProjectActivityParams) ([]ListProjectActivityRow, error) {
 	rows, err := q.db.Query(ctx, listProjectActivity,
-		arg.WorkspaceID,
-		arg.ProjectID,
-		arg.Actions,
 		arg.BeforeAt,
 		arg.BeforeID,
 		arg.RowLimit,
+		arg.WorkspaceID,
+		arg.ProjectID,
 	)
 	if err != nil {
 		return nil, err
