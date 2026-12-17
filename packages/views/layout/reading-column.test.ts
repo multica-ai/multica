@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { DOC_READING_GUTTER, ISSUE_READING_GUTTER, READING_COLUMN } from "./reading-column";
 import { OBJECT_PAGE_BODY } from "./object-page";
