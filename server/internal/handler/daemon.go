@@ -7326,7 +7326,31 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	var err error
 	type issueLabel struct{ identifier, title string }
 	labels := make(map[string]issueLabel)
-	if scope == "subtree" {
+	if view == "timeline" {
+		params := db.ListIssueTimelineTasksParams{
+			RootIssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
+			ActiveOnly: activeOnly, IncludeDescendants: scope == "subtree",
+		}
+		var rows []db.ListIssueTimelineTasksRow
+		// Match the history read below. Only the single-issue history may lag.
+		if activeOnly || scope == "subtree" {
+			rows, err = h.Queries.ListIssueTimelineTasks(r.Context(), params)
+		} else {
+			rows, err = dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessIssueTaskRuns, dbreader.EventualConsistency,
+				func(ctx context.Context, q *db.Queries) ([]db.ListIssueTimelineTasksRow, error) {
+					return q.ListIssueTimelineTasks(ctx, params)
+				})
+		}
+		tasks = make([]db.AgentTaskQueue, len(rows))
+		for i, row := range rows {
+			tasks[i] = timelineTask(row)
+			if scope == "subtree" {
+				labels[uuidToString(row.IssueID)] = issueLabel{
+					identifier: service.IssueIdentifier(row.IssuePrefix, row.IssueNumber), title: row.IssueTitle,
+				}
+			}
+		}
+	} else if scope == "subtree" {
 		rows, queryErr := h.Queries.ListTasksByIssueSubtree(r.Context(), db.ListTasksByIssueSubtreeParams{
 			RootIssueID: issue.ID, WorkspaceID: issue.WorkspaceID, ActiveOnly: activeOnly,
 		})
