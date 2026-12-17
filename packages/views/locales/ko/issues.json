@@ -1556,7 +1556,7 @@
       "progress": "{{done}}/{{total}} 완료",
       "waiting_on": "남은 항목 {{ids}}",
       "skip_title": "건너뛰는 경우",
-      "skip": "태스크가 백로그일 때. 백로그를 벗어나면 한 번 보충합니다",
+      "skip": "태스크가 보류 상태일 때는 건너뛰고, 벗어나면 한 번 보충합니다",
       "source": "시스템 규칙 · 하위 태스크가 있으면 적용",
       "enable": "이 태스크에서 사용",
       "toggle": "하위 태스크 완료 시 담당자 깨우기",
@@ -1574,7 +1574,7 @@
       "chip_notify": "모두 끝나면 {{name}}에게 알림",
       "chip_assignee": "모두 끝나면 담당자 깨우기",
       "chip_off": "완료 후 깨우기 꺼짐",
-      "blocked_backlog": "백로그 상태라 지금은 깨우지 않음",
+      "blocked_backlog": "{{status}} 상태라 지금은 깨우지 않음",
       "blocked_none": "에이전트 담당자가 없어 깨우지 않음"
     },
     "cond": {
@@ -2204,7 +2204,7 @@
     "count": "작업 {{count}}개 대기 중",
     "count_other": "작업 {{count}}개 대기 중",
     "hint": "모두 종료되면 담당자가 자동으로 시작하거나 알림을 받습니다.",
-    "hint_backlog": "백로그에 있어 자동으로 시작되지 않습니다.",
+    "hint_backlog": "{{status}} 상태에서는 자동으로 시작되지 않습니다.",
     "picker_hint": "이 작업보다 먼저 종료되어야 하는 작업을 선택하세요.",
     "restricted": "볼 수 없는 선행 작업 {{count}}개",
     "ended": "대기 중인 작업 종료",
@@ -2227,5 +2227,16 @@
     "project_updated": "프로젝트가 업데이트되었습니다",
     "issue_moved": "이슈가 이동되었습니다",
     "issue_updated": "이슈가 업데이트되었습니다"
+  },
+  "parked_status": {
+    "picker_hint": "자동 실행 안 함",
+    "heading_tooltip": "보류 상태: 할당된 에이전트는 활성 상태로 이동할 때까지 대기합니다.",
+    "paused_badge": "대기 중",
+    "paused_tooltip": "{{name}}이(가) {{status}}에서 대기 중 — 할 일로 이동하면 시작합니다",
+    "banner_agent": "{{name}} 대기 중 · {{status}} 상태의 이슈는 자동으로 시작되지 않습니다",
+    "banner_blocked": "{{name}} 대기 중 · 선행 차단을 해제하고 {{status}}에서 이동하면 시작합니다",
+    "banner_unavailable": "{{name}}이(가) {{status}}에서 대기 중입니다 (런타임 사용 불가)",
+    "banner_move_and_start": "할 일로 이동 후 시작",
+    "banner_move_to_todo": "할 일로 이동"
   }
 }

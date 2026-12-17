@@ -365,6 +365,7 @@ type TaskIssueStatusData struct {
 	Name        string `json:"name"`
 	Category    string `json:"category"`
 	Description string `json:"description,omitempty"`
+	ParksAgent  bool   `json:"parks_agent,omitempty"`
 }
 
 // TaskProjectWorkflowData is the workflow of the project a task's issue
@@ -448,6 +449,11 @@ type AgentTaskResponse struct {
 	// the cap, so the brief can say the list is incomplete instead of
 	// presenting a truncated catalog as the whole one.
 	IssueStatusesOmitted int `json:"issue_statuses_omitted,omitempty"`
+	// ParkedStatusKeys lists active status keys in this workspace configured
+	// with parks_agent=true (MUL-11419). Non-nil empty slice means no status
+	// parks agents (e.g. new workspaces where backlog auto-starts); nil means
+	// an older server that did not send this field (legacy backlog parking).
+	ParkedStatusKeys *[]string `json:"parked_status_keys,omitempty"`
 	// ProjectWorkflow is the issue's project workflow, when it has one other
 	// than the Default (MUL-7420). Absent keeps the brief unchanged.
 	ProjectWorkflow    *TaskProjectWorkflowData `json:"project_workflow,omitempty"`

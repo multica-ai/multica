@@ -1556,7 +1556,7 @@
       "progress": "{{done}}/{{total}} 已結束",
       "waiting_on": "還差 {{ids}}",
       "skip_title": "不會觸發",
-      "skip": "任務在待規劃中；移出後會補一次",
+      "skip": "任務處於暫存狀態時跳過，移出後補一次",
       "source": "系統規則 · 有子任務時自動生效",
       "enable": "在此任務上啟用",
       "toggle": "子任務結束時喚醒負責人",
@@ -1574,7 +1574,7 @@
       "chip_notify": "結束後通知 {{name}}",
       "chip_assignee": "結束後喚醒負責人",
       "chip_off": "結束後喚醒已關閉",
-      "blocked_backlog": "任務在待規劃中，暫不喚醒",
+      "blocked_backlog": "任務在{{status}}中，暫不喚醒",
       "blocked_none": "沒有 AI 代理負責人，不會喚醒"
     },
     "cond": {
@@ -2204,7 +2204,7 @@
     "count": "等待 {{count}} 個任務",
     "count_other": "等待 {{count}} 個任務",
     "hint": "全部結束後，負責人將自動開始或收到通知。",
-    "hint_backlog": "在待規劃中，不會自動開始。",
+    "hint_backlog": "在{{status}}中，不會自動開始。",
     "picker_hint": "選擇一個必須先結束的任務。",
     "restricted": "{{count}} 個無權查看的前置任務",
     "ended": "等待的任務已結束",
@@ -2227,5 +2227,16 @@
     "project_updated": "專案已更新",
     "issue_moved": "任務已移動",
     "issue_updated": "任務已更新"
+  },
+  "parked_status": {
+    "picker_hint": "不自動執行",
+    "heading_tooltip": "暫存狀態：指派的智能體在此保持待命，移至活躍狀態後開始。",
+    "paused_badge": "待命",
+    "paused_tooltip": "{{name}} 處於待命狀態（「{{status}}」不會自動開始，移至待辦後啟動）",
+    "banner_agent": "{{name}} 處於待命狀態 · 「{{status}}」中的任務不會自動開始",
+    "banner_blocked": "{{name}} 處於待命狀態 · 需先解除前置阻塞並移出「{{status}}」後開始",
+    "banner_unavailable": "{{name}} 在 {{status}} 中處於待命狀態（目前無可用執行環境）",
+    "banner_move_and_start": "移至待辦並開始",
+    "banner_move_to_todo": "移至待辦"
   }
 }

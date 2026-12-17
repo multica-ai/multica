@@ -1618,7 +1618,7 @@
       "progress": "{{done}}/{{total}} concluídas",
       "waiting_on": "aguardando {{ids}}",
       "skip_title": "Ignorada quando",
-      "skip": "A tarefa está no backlog; ela é retomada assim que sair do backlog",
+      "skip": "A tarefa está em um status estacionado; ela é retomada assim que sair dele",
       "source": "Regra do sistema · ativa para tarefas com subtarefas",
       "enable": "Ativada para esta tarefa",
       "toggle": "Acionar o responsável quando as subtarefas terminarem",
@@ -1636,7 +1636,7 @@
       "chip_notify": "Notifica {{name}} quando todas terminarem",
       "chip_assignee": "Aciona o responsável quando todas terminarem",
       "chip_off": "Retomada de subtarefas desativada",
-      "blocked_backlog": "A tarefa está no backlog; sem retomada por enquanto",
+      "blocked_backlog": "A tarefa está em {{status}}; sem retomada por enquanto",
       "blocked_none": "Nenhum agente responsável; ninguém é acionado"
     },
     "cond": {
@@ -2295,7 +2295,7 @@
     "remove": "Remover {{identifier}}",
     "count": "Aguardando {{count}} tarefas",
     "hint": "Depois que estas tarefas terminarem, o responsável inicia automaticamente ou recebe uma notificação.",
-    "hint_backlog": "Não inicia automaticamente enquanto estiver no Backlog.",
+    "hint_backlog": "Não inicia automaticamente enquanto estiver em {{status}}.",
     "picker_hint": "Selecione uma tarefa que deve terminar antes que esta possa começar.",
     "restricted": "{{count}} pré-requisitos restritos",
     "ended": "As tarefas aguardadas terminaram",
@@ -2322,5 +2322,16 @@
     "project_updated": "Projeto atualizado",
     "issue_moved": "Tarefa movida",
     "issue_updated": "Tarefa atualizada"
+  },
+  "parked_status": {
+    "picker_hint": "Sem início auto",
+    "heading_tooltip": "Status pausado: agentes atribuídos ficam aguardando até a tarefa ir para um status ativo.",
+    "paused_badge": "Pausado",
+    "paused_tooltip": "{{name}} está pausado em {{status}} — mova para A fazer para iniciar",
+    "banner_agent": "{{name}} está pausado · Tarefas em {{status}} não iniciam automaticamente",
+    "banner_blocked": "{{name}} está pausado · Remova bloqueios e saia de {{status}} para iniciar",
+    "banner_unavailable": "{{name}} está pausado em {{status}} (runtime indisponível)",
+    "banner_move_and_start": "Mover para A fazer e iniciar",
+    "banner_move_to_todo": "Mover para A fazer"
   }
 }

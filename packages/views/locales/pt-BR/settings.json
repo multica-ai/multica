@@ -75,14 +75,25 @@
       "in_review": "Entregue, aguardando revisão humana. Finaliza a execução da automação.",
       "blocked": "Parada por uma dependência externa.",
       "done": "Concluída.",
-      "cancelled": "Decidido não fazer."
+      "cancelled": "Decidido não fazer.",
+      "backlog_auto_start": "Não iniciado. Atribuir um agente ou squad inicia o trabalho imediatamente."
     },
     "pr_auto_complete_badge": "Definido ao mesclar PRs",
     "built_in_locked": "Os status internos controlam o comportamento do sistema, portanto não podem ser editados nem arquivados. Você ainda pode reordená-los.",
     "builtin_badge": "Interno",
     "workflow_usage_one": "Usado em {{count}} fluxo de trabalho",
     "workflow_usage_other": "Usado em {{count}} fluxos de trabalho",
-    "workflow_usage_none": "Em nenhum fluxo de trabalho"
+    "workflow_usage_none": "Em nenhum fluxo de trabalho",
+    "auto_start_column": "Início auto",
+    "auto_start_label": "Iniciar agentes automaticamente",
+    "auto_start_on_hint": "Atribuir um agente ou squad inicia uma execução imediatamente.",
+    "auto_start_off_hint": "Pausado. Atribuir um agente ou squad aqui não inicia automaticamente.",
+    "auto_start_safety_note": "Aplica-se apenas a atribuições e mudanças de status futuras. Tarefas existentes não são disparadas.",
+    "auto_start_locked_todo": "Status inicial padrão do fluxo; sempre inicia automaticamente.",
+    "auto_start_locked_builtin": "Status integrados mantêm o comportamento padrão.",
+    "auto_start_locked_terminal": "Status finais nunca iniciam execuções.",
+    "auto_start_toggle_aria": "Início automático de agentes para {{name}}",
+    "auto_start_update_failed": "Falha ao atualizar o início automático"
   },
   "quick_actions": {
     "title": "Ações rápidas",

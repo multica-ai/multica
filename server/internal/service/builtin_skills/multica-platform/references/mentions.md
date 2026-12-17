@@ -24,14 +24,16 @@ its `reason_code` too:
 - `queued` or `coalesced`: a run is arranged.
 - `deferred`, reason `already_active`: no new run; the assignee's active run on
   this issue covers the change.
-- `deferred`, reason `deferred`: no run; the issue is in backlog and nothing
+- `deferred`, reason `deferred`: no run; the issue is in a parked status (such
+  as `backlog` when parking is enabled, or a custom parked status) and nothing
   starts until it moves to an active status.
 - `deferred`, reason `run_suppressed`: no run; `--no-start` held it back.
 - `blocked`: no run; `reason_code` says why.
 
 When a queued, coalesced or active run covers the next step, do not also
 mention that agent: assignment-triggered and comment-triggered runs queue
-separately, so the step can run twice. Backlog, `run_suppressed` and `blocked`
+separately, so the step can run twice. Parked statuses, `run_suppressed` and
+`blocked`
 arrange nothing: if the step still needs someone, report the reason instead
 of using a mention to get around it. `run_outcome` belongs to status and
 assign writes; a comment reports each mention in `trigger_outcomes` instead

@@ -1529,7 +1529,7 @@
       "progress": "{{done}}/{{total}} terminadas",
       "waiting_on": "esperando a {{ids}}",
       "skip_title": "Omitida cuando",
-      "skip": "La tarea está en backlog; se pone al día al salir de backlog",
+      "skip": "La tarea está en un estado en pausa; se pone al día al salir de él",
       "source": "Regla del sistema · activa en tareas con subtareas",
       "enable": "Activada para esta tarea",
       "toggle": "Activar al asignado cuando terminen las subtareas",
@@ -1547,7 +1547,7 @@
       "chip_notify": "Avisa a {{name}} al terminar",
       "chip_assignee": "Activa al responsable al terminar",
       "chip_off": "Activación al terminar desactivada",
-      "blocked_backlog": "La tarea está en backlog; sin activación por ahora",
+      "blocked_backlog": "La tarea está en {{status}}; sin activación por ahora",
       "blocked_none": "No hay agente asignado; nadie se activa"
     },
     "cond": {
@@ -2297,7 +2297,7 @@
     "count_one": "Esperando {{count}} tarea",
     "count_other": "Esperando {{count}} tareas",
     "hint": "Al terminar estas tareas, el responsable comienza automáticamente o recibe una notificación.",
-    "hint_backlog": "No comenzará automáticamente mientras esté en Backlog.",
+    "hint_backlog": "No comenzará automáticamente mientras esté en {{status}}.",
     "picker_hint": "Selecciona una tarea que deba terminar antes que esta.",
     "restricted": "{{count}} requisitos restringidos",
     "ended": "Las tareas en espera terminaron",
@@ -2322,5 +2322,16 @@
     "project_updated": "Proyecto actualizado",
     "issue_moved": "Tarea movida",
     "issue_updated": "Tarea actualizada"
+  },
+  "parked_status": {
+    "picker_hint": "Sin inicio auto",
+    "heading_tooltip": "Estado en pausa: los agentes asignados esperan aquí hasta mover la tarea a un estado activo.",
+    "paused_badge": "En pausa",
+    "paused_tooltip": "{{name}} está en pausa en {{status}} — mueve a Por hacer para iniciar",
+    "banner_agent": "{{name}} está en pausa · Las tareas en {{status}} no inician automáticamente",
+    "banner_blocked": "{{name}} está en pausa · Desbloquea las dependencias y sal de {{status}} para iniciar",
+    "banner_unavailable": "{{name}} está en pausa en {{status}} (entorno no disponible)",
+    "banner_move_and_start": "Mover a Por hacer e iniciar",
+    "banner_move_to_todo": "Mover a Por hacer"
   }
 }

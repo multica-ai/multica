@@ -1556,7 +1556,7 @@
       "progress": "{{done}}/{{total}} 完了",
       "waiting_on": "残り {{ids}}",
       "skip_title": "発火しない場合",
-      "skip": "タスクがバックログ中。外れたときに一度だけ補います",
+      "skip": "タスクが保留ステータスの間はスキップし、解除されたときに一度だけ補います",
       "source": "システムルール · サブタスクがあると有効",
       "enable": "このタスクで有効",
       "toggle": "サブタスク完了時に担当者を起こす",
@@ -1574,7 +1574,7 @@
       "chip_notify": "完了後に {{name}} に通知",
       "chip_assignee": "完了後に担当者を起動",
       "chip_off": "完了後の起動はオフ",
-      "blocked_backlog": "バックログ中のため起こしません",
+      "blocked_backlog": "{{status}}中のため起こしません",
       "blocked_none": "エージェントの担当者がいないため起こしません"
     },
     "cond": {
@@ -2204,7 +2204,7 @@
     "count": "{{count}} 件のタスクを待機中",
     "count_other": "{{count}} 件のタスクを待機中",
     "hint": "すべて終了すると、担当者が自動的に開始するか通知を受け取ります。",
-    "hint_backlog": "バックログにあるため、自動では開始しません。",
+    "hint_backlog": "{{status}}にあるため、自動では開始しません。",
     "picker_hint": "このタスクの前に終了する必要があるタスクを選択してください。",
     "restricted": "閲覧できない先行タスク {{count}} 件",
     "ended": "待機中のタスクが終了しました",
@@ -2227,5 +2227,16 @@
     "project_updated": "プロジェクトを更新しました",
     "issue_moved": "イシューを移動しました",
     "issue_updated": "イシューを更新しました"
+  },
+  "parked_status": {
+    "picker_hint": "自動開始なし",
+    "heading_tooltip": "保留ステータス：割り当てられたエージェントはアクティブなステータスへ移動するまで待機します。",
+    "paused_badge": "待機中",
+    "paused_tooltip": "{{name}} は「{{status}}」で待機中 — Todoに移動すると開始します",
+    "banner_agent": "{{name}} は待機中です · 「{{status}}」のタスクは自動開始しません",
+    "banner_blocked": "{{name}} は待機中です · ブロッカーを解除して「{{status}}」から移動すると開始します",
+    "banner_unavailable": "{{name}} は「{{status}}」で待機中です（ランタイム利用不可）",
+    "banner_move_and_start": "Todoに移動して開始",
+    "banner_move_to_todo": "Todoに移動"
   }
 }

@@ -75,14 +75,25 @@
       "in_review": "Livré, en attente d'une relecture humaine. Clôt l'exécution de l'autopilote.",
       "blocked": "À l'arrêt, en attente d'une dépendance extérieure.",
       "done": "Terminé.",
-      "cancelled": "Abandonné."
+      "cancelled": "Abandonné.",
+      "backlog_auto_start": "Non démarré. Assigner un agent ou une équipe lance le travail immédiatement."
     },
     "pr_auto_complete_badge": "Définie à la fusion des PR",
     "built_in_locked": "Les états intégrés pilotent le comportement du système : ils ne peuvent être ni modifiés ni archivés, mais vous pouvez les réordonner.",
     "builtin_badge": "Intégré",
     "workflow_usage_one": "{{count}} workflow l’utilise",
     "workflow_usage_other": "{{count}} workflows l’utilisent",
-    "workflow_usage_none": "Dans aucun workflow"
+    "workflow_usage_none": "Dans aucun workflow",
+    "auto_start_column": "Démarrage auto",
+    "auto_start_label": "Démarrer les agents automatiquement",
+    "auto_start_on_hint": "Assigner un agent ou une équipe lance une exécution immédiatement.",
+    "auto_start_off_hint": "En attente. Assigner un agent ou une équipe ici ne démarre pas automatiquement.",
+    "auto_start_safety_note": "S’applique uniquement aux futures assignations et transitions. Les tâches existantes ne sont pas déclenchées.",
+    "auto_start_locked_todo": "Statut de départ par défaut ; démarre toujours automatiquement.",
+    "auto_start_locked_builtin": "Les statuts intégrés conservent leur comportement par défaut.",
+    "auto_start_locked_terminal": "Les statuts finaux ne lancent jamais d’exécution.",
+    "auto_start_toggle_aria": "Démarrage automatique des agents pour {{name}}",
+    "auto_start_update_failed": "Impossible de mettre à jour le démarrage automatique"
   },
   "quick_actions": {
     "title": "Actions rapides",
