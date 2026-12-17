@@ -125,6 +125,22 @@ describe("LocalSearchIndexClient", () => {
     expect(results).toContainEqual(expect.objectContaining({ id: 2, ok: false, status: 404 }));
   });
 
+  it("passes the error code of a failed request to the worker", async () => {
+    const api = fakeApi();
+    vi.mocked(api.getSearchIndexManifest).mockRejectedValueOnce(
+      new ApiError("too large", 404, "Not Found", { error: "too large", code: "search_index_too_large" }),
+    );
+    const worker = fakeChannel();
+    const client = new LocalSearchIndexClient(() => api, () => worker.channel);
+    client.attach(target);
+
+    worker.deliver({ type: "fetch", id: 1, op: "manifest", workspaceSlug: "acme", params: {} });
+    await vi.waitFor(() => expect(worker.posted.filter((m) => m.type === "fetch-result")).toHaveLength(1));
+    expect(worker.posted).toContainEqual(
+      expect.objectContaining({ id: 1, ok: false, status: 404, code: "search_index_too_large" }),
+    );
+  });
+
   it("stops using a worker that failed", async () => {
     const worker = fakeChannel();
     const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);

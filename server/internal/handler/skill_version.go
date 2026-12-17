@@ -364,6 +364,6 @@ func (h *Handler) RestoreSkillVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	wsID := uuidToString(skill.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
-	h.publishSkillChanged(protocol.EventSkillUpdated, wsID, actorType, actorID, resp)
+	h.publishSkillChanged(protocol.EventSkillUpdated, wsID, actorType, actorID, resp.SkillResponse)
 	writeJSON(w, http.StatusOK, resp)
 }

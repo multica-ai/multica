@@ -39,6 +39,8 @@ multica skill import --file ./review-helper.skill
 
 Si un skill portant le même nom existe déjà dans l'espace de travail, l'import peut s'arrêter, écraser le contenu existant, enregistrer sous un nouveau nom ou ignorer le skill. L'écrasement par import est réservé au créateur du skill ; un `admin` de l'espace de travail qui peut modifier le skill dans l'application ne peut pas pour autant l'écraser par import. Pour récupérer une version plus récente d'un skill déjà présent dans l'espace de travail, utilisez plutôt [Mettre à jour un skill importé](#mettre-à-jour-un-skill-importé).
 
+Pour les imports depuis une URL, `HTTPS://` et `https://` sont équivalents. Les majuscules et minuscules des noms de dépôt, de branche et des chemins de fichiers sont conservées.
+
 ## Mettre à jour un skill importé
 
 Un skill importé depuis GitHub, ClawHub ou Skills.sh conserve une référence à sa source. Pour récupérer la dernière version, utilisez **Mettre à jour** sur la page du skill (ou « Mettre à jour depuis la source » dans le menu de la ligne, dans la liste), ou le CLI :

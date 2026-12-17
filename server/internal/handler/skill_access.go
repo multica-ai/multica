@@ -387,13 +387,13 @@ func (h *Handler) requireSkillVisible(w http.ResponseWriter, r *http.Request, sk
 // publishSkillChanged announces a skill create or update. Clients refetch
 // through the access-checked endpoints on any skill event, so a skill only
 // specific members may view is announced to the workspace by id alone and
-// its content never reaches members who cannot see it.
-func (h *Handler) publishSkillChanged(eventType, workspaceID, actorType, actorID string, resp SkillWithFilesResponse) {
+// its metadata never reaches members who cannot see it.
+func (h *Handler) publishSkillChanged(eventType, workspaceID, actorType, actorID string, resp SkillResponse) {
 	if resp.Visibility == skillVisibilityMembers {
 		h.publish(eventType, workspaceID, actorType, actorID, map[string]any{"skill_id": resp.ID})
 		return
 	}
-	h.publish(eventType, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+	h.publish(eventType, workspaceID, actorType, actorID, skillRealtimePayload(resp))
 }
 
 // skillAccessOfSummary is skillAccess for a row read without the skill body.

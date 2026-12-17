@@ -74,28 +74,6 @@ func (q *Queries) DeleteProjectResource(ctx context.Context, id pgtype.UUID) err
 	return err
 }
 
-const getProjectResource = `-- name: GetProjectResource :one
-SELECT id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by FROM project_resource
-WHERE id = $1
-`
-
-func (q *Queries) GetProjectResource(ctx context.Context, id pgtype.UUID) (ProjectResource, error) {
-	row := q.db.QueryRow(ctx, getProjectResource, id)
-	var i ProjectResource
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.WorkspaceID,
-		&i.ResourceType,
-		&i.ResourceRef,
-		&i.Label,
-		&i.Position,
-		&i.CreatedAt,
-		&i.CreatedBy,
-	)
-	return i, err
-}
-
 const getProjectResourceCounts = `-- name: GetProjectResourceCounts :many
 SELECT project_id, count(*)::bigint AS resource_count
 FROM project_resource
@@ -194,42 +172,6 @@ ORDER BY position ASC, created_at ASC
 
 func (q *Queries) ListProjectResources(ctx context.Context, projectID pgtype.UUID) ([]ProjectResource, error) {
 	rows, err := q.db.Query(ctx, listProjectResources, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ProjectResource{}
-	for rows.Next() {
-		var i ProjectResource
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.WorkspaceID,
-			&i.ResourceType,
-			&i.ResourceRef,
-			&i.Label,
-			&i.Position,
-			&i.CreatedAt,
-			&i.CreatedBy,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listProjectResourcesForProjects = `-- name: ListProjectResourcesForProjects :many
-SELECT id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by FROM project_resource
-WHERE project_id = ANY($1::uuid[])
-ORDER BY project_id, position ASC, created_at ASC
-`
-
-func (q *Queries) ListProjectResourcesForProjects(ctx context.Context, projectIds []pgtype.UUID) ([]ProjectResource, error) {
-	rows, err := q.db.Query(ctx, listProjectResourcesForProjects, projectIds)
 	if err != nil {
 		return nil, err
 	}

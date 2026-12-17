@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 func TestTaskEnvFileOverlay(t *testing.T) {
@@ -199,6 +201,15 @@ func TestNewWarmSessionPoolFromEnvDisableSwitch(t *testing.T) {
 }
 
 func TestCodexWarmPoolReuseAndTokenIsolation(t *testing.T) {
+	testCodexWarmPoolReuse(t, false)
+}
+
+func TestCodexHookWarmPoolReuse(t *testing.T) {
+	testCodexWarmPoolReuse(t, true)
+}
+
+func testCodexWarmPoolReuse(t *testing.T, inherit bool) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake binary requires a POSIX shell")
 	}
@@ -218,7 +229,7 @@ func TestCodexWarmPoolReuseAndTokenIsolation(t *testing.T) {
 	// cumulative thread token usage.
 	fakeCodex := filepath.Join(dir, "codex")
 	script := `#!/bin/sh
-printf '%s\n' "$$" >> '` + spawnLog + `'
+printf '%s %s\n' "$$" "$TMPDIR" >> '` + spawnLog + `'
 turn_num=0
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -232,10 +243,17 @@ while IFS= read -r line; do
     *'"method":"thread/resume"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"thread":{"id":"thr-warm-1"}}}\n' "$id"
       ;;
+    *'"method":"hooks/list"'*)
+      echo check >> "$(dirname "$0")/checks"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"data":[{"hooks":[]}]}}\n' "$id"
+      ;;
     *'"method":"turn/start"'*)
       turn_num=$((turn_num + 1))
       printf '{"jsonrpc":"2.0","id":%s,"result":{"turn":{"id":"turn-%s"}}}\n' "$id" "$turn_num"
       printf '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-warm-1","turn":{"id":"turn-%s"}}}\n' "$turn_num"
+      for event in preToolUse postToolUse; do
+        printf '{"jsonrpc":"2.0","method":"hook/completed","params":{"threadId":"thr-warm-1","turnId":"turn-%s","run":{"source":"user","eventName":"%s","status":"failed"}}}\n' "$turn_num" "$event"
+      done
       tok=$(sed -n 's/.*"MULTICA_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
       tid=$(sed -n 's/.*"MULTICA_TASK_ID":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
       static_tok="${MULTICA_TOKEN:-EMPTY}"
@@ -257,19 +275,28 @@ done
 	})
 	defer pool.Close()
 
+	// The daemon's per-task TMPDIR; the pooled child must not keep it, because
+	// it is removed when Task 1 ends while the process lives on.
+	taskTempDir := filepath.Join(dir, "task-tmp")
+	if err := os.MkdirAll(taskTempDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
 	runTurn := func(taskID, token, resumeID, model, briefHash string) Result {
 		t.Helper()
 		b, err := New("codex", Config{
-			ExecutablePath: fakeCodex,
-			Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
-			TaskID:         taskID,
-			WarmPool:       pool,
+			ExecutablePath:        fakeCodex,
+			CodexInheritUserHooks: inherit,
+			Logger:                slog.New(slog.NewTextHandler(io.Discard, nil)),
+			TaskID:                taskID,
+			WarmPool:              pool,
 			Env: map[string]string{
 				"CODEX_HOME":           codexHome,
 				"MULTICA_TOKEN":        token,
 				"MULTICA_TASK_ID":      taskID,
 				"MULTICA_AGENT_ID":     "agent-1",
 				"MULTICA_WORKSPACE_ID": "ws-1",
+				"TMPDIR":               taskTempDir,
 			},
 		})
 		if err != nil {
@@ -285,7 +312,14 @@ done
 		if err != nil {
 			t.Fatalf("Execute(%s): %v", taskID, err)
 		}
-		for range sess.Messages {
+		notices := 0
+		for msg := range sess.Messages {
+			if msg.Type == MessageNotice {
+				notices++
+			}
+		}
+		if (inherit && notices != 1) || (!inherit && notices != 0) {
+			t.Fatalf("task %s received %d hook notices, inheritance=%t", taskID, notices, inherit)
 		}
 		return <-sess.Result
 	}
@@ -315,8 +349,36 @@ done
 		t.Fatalf("idle task-env.json leaked Turn 1 token: %s", string(idleData))
 	}
 
+	// A first pooled launch gets the session's own TMPDIR, created under the
+	// canonical temp base (long names on Windows, #12853), and it stays usable
+	// after Task 1's per-task temp dir is gone.
+	spawns, err := os.ReadFile(spawnLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTmp := filepath.Join(parked.sessionDir, "tmp")
+	if lines := splitNonEmptyLines(string(spawns)); len(lines) != 1 || !strings.HasSuffix(lines[0], " "+wantTmp) {
+		t.Fatalf("first pooled spawn log = %v, want TMPDIR %q", lines, wantTmp)
+	}
+	if got, want := filepath.Dir(parked.sessionDir), filepath.Clean(util.CanonicalTempDir()); got != want {
+		t.Fatalf("warm session dir parent = %q, want canonical temp base %q", got, want)
+	}
+	if err := os.RemoveAll(taskTempDir); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(wantTmp); err != nil || !info.IsDir() {
+		t.Fatalf("session TMPDIR %q not usable after task temp removal: %v", wantTmp, err)
+	}
+
 	// Turn 2: warm hit on SAME PID with Turn 2's fresh token and delta usage!
 	r2 := runTurn("task-2", "mat_turn_2", "thr-warm-1", "gpt-6.1-sol", "brief-v1")
+	checks, checkErr := os.ReadFile(filepath.Join(dir, "checks"))
+	if inherit && (checkErr != nil || string(checks) != "check\n") {
+		t.Fatalf("expected a single hooks/list across cold and warm turns: %q, %v", checks, checkErr)
+	}
+	if !inherit && !os.IsNotExist(checkErr) {
+		t.Fatal("unexpected hooks/list with inheritance off")
+	}
 	if r2.Status != "completed" || r2.SessionID != "thr-warm-1" {
 		t.Fatalf("Turn 2 result = %+v", r2)
 	}
@@ -327,7 +389,7 @@ done
 		t.Fatalf("Turn 2 delta usage = %+v, want input=100 output=10 (no double counting)", u)
 	}
 
-	spawns, err := os.ReadFile(spawnLog)
+	spawns, err = os.ReadFile(spawnLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,13 +841,13 @@ func TestCachedDiscoveryStaleWhileRevalidate(t *testing.T) {
 
 	var calls atomic.Int32
 	refreshReady := make(chan struct{})
-	refreshDone := make(chan struct{})
 
 	fn := func(ctx context.Context) (Catalog, error) {
 		n := calls.Add(1)
 		if n == 2 {
 			<-refreshReady
-			defer close(refreshDone)
+			// Exercise a scheduling gap before the worker publishes the result.
+			defer runtime.Gosched()
 			return Catalog{Models: []Model{{ID: "m-v2", Label: "V2"}}}, nil
 		}
 		return Catalog{Models: []Model{{ID: "m-v1", Label: "V1"}}}, nil
@@ -819,10 +881,24 @@ func TestCachedDiscoveryStaleWhileRevalidate(t *testing.T) {
 		t.Fatalf("second stale hit = (%+v, %v)", c4, err)
 	}
 	close(refreshReady)
-	select {
-	case <-refreshDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for background refresh")
+	// Discovery returning precedes cache publication. Join the worker before
+	// checking the value or allowing cleanup to reset the global cache clock.
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for {
+		modelCacheMu.Lock()
+		refreshing := modelCacheInflight["test-swr"]
+		modelCacheMu.Unlock()
+		if !refreshing {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("timed out waiting for background refresh")
+		case <-poll.C:
+		}
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("expected single-flight background refresh (calls=2), got %d", calls.Load())
@@ -832,5 +908,38 @@ func TestCachedDiscoveryStaleWhileRevalidate(t *testing.T) {
 	c5, err := cachedDiscoveryWithContext(context.Background(), "test-swr", fn)
 	if err != nil || c5.Models[0].ID != "m-v2" {
 		t.Fatalf("post-refresh hit = (%+v, %v)", c5, err)
+	}
+}
+
+func TestCodexWarmFingerprintTracksHookDefinitions(t *testing.T) {
+	home := t.TempDir()
+	b := codexBackend{cfg: Config{Env: map[string]string{"CODEX_HOME": home}}}
+	fingerprint := func() string { return b.warmFingerprint("codex", Command{}, nil, ExecOptions{}) }
+	absent := fingerprint()
+	path := filepath.Join(home, "hooks.json")
+	if err := os.WriteFile(path, []byte(`{"hooks":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := fingerprint()
+	if first == absent || first != fingerprint() {
+		t.Fatal("expected distinct, stable fingerprint with hooks.json")
+	}
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 1})
+	defer pool.Close()
+	proc := newFakeWarmProc(first)
+	if !pool.Park("codex", "thread", proc) {
+		t.Fatal("park failed")
+	}
+	if err := os.WriteFile(path, []byte(`{"hooks":{"Stop":[]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if pool.Acquire("codex", "thread", fingerprint()) != nil || proc.Alive() {
+		t.Fatal("reused process with stale hooks")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint() != absent {
+		t.Fatal("fingerprint did not reset after hooks removal")
 	}
 }

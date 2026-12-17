@@ -25,8 +25,7 @@
       "title": "一致なし",
       "with_query": "「{{query}}」に一致するスキルがありません{{filterSuffix}}。",
       "with_query_filter_suffix": "（このフィルター内）",
-      "filter_only": "このフィルターに一致するスキルがありません。",
-      "try_different": " 別の検索語を試してください。"
+      "filter_only": "このフィルターに一致するスキルがありません。"
     },
     "list_error": {
       "title": "スキルを読み込めませんでした",

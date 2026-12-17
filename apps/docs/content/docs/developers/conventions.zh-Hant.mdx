@@ -35,7 +35,7 @@ monorepo 的包邊界是硬約束：
 | `apps/desktop/.../platform/` | `react-router-dom`、electron | 其他 app |
 | `apps/mobile/` | `@multica/core` 的類型和純函式，透過各模組自己的子路徑匯入 | Web/Desktop 的 React 頁面、store 和平臺實現，以及重新匯出它們的 core barrel |
 
-包邊界及其少數例外以根目錄 `AGENTS.md` 為準，修改時兩處同步。`packages/core` 這一行由 `packages/core/eslint.config.mjs` 透過 lint 強制，`packages/views` 的 store 規則由 `packages/views/eslint.config.mjs` 強制，mobile 對 core 的匯入由 `apps/mobile/eslint.config.js` 強制。
+包邊界及其少數例外以根目錄 `AGENTS.md` 為準，修改時兩處同步。`packages/core`（`packages/core/eslint.config.mjs`）、`packages/ui`（`packages/ui/eslint.config.mjs`）、`packages/views` 的 store 與路由規則（`packages/views/eslint.config.mjs`）以及 mobile 對 core 的匯入（`apps/mobile/eslint.config.js`）均由 lint 強制。
 
 Web 和 Desktop 都有的邏輯，**必須**抽到共享包。"小段重複"也不算例外。Mobile 擁有獨立的 UI、資料層和發布流程，只共享類型與純函式。
 

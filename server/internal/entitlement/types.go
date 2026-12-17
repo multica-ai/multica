@@ -30,6 +30,10 @@ const (
 	// has no period. It is named apart from FeatureGuests, which decides
 	// whether the plan offers guests at all; this gate decides how many.
 	GateGuestCount GateName = "guest_count"
+	// GateAPIRequests is the hourly request limit for each person's personal
+	// access tokens in a workspace (MUL-11336). It is a rate, not a budget: a
+	// limit and no period.
+	GateAPIRequests GateName = "api_requests"
 )
 
 // MaxDashboardHistoryDays is the largest dashboard_history_days limit Cloud
@@ -38,7 +42,7 @@ const MaxDashboardHistoryDays = 365
 
 func (n GateName) valid() bool {
 	switch n {
-	case GateAutopilotRuns, GateMembers, GateStorageBytes, GateDashboardHistoryDays, GateAppToolCalls, GateGuestCount:
+	case GateAutopilotRuns, GateMembers, GateStorageBytes, GateDashboardHistoryDays, GateAppToolCalls, GateGuestCount, GateAPIRequests:
 		return true
 	default:
 		return false

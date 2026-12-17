@@ -70,6 +70,10 @@
     "original_input": "Saisie d'origine",
     "retry_with_context": "Réessayer avec le contexte",
     "edit_advanced": "Ouvrir le formulaire complet",
+    "quick_create_failed_title": "Impossible de créer la tâche",
+    "quick_create_failed_body": "L'agent n'a pas créé la tâche cette fois-ci. Votre texte est conservé ci-dessous : vous pouvez le soumettre à nouveau.",
+    "technical_details": "Détails techniques",
+    "resubmit": "Soumettre à nouveau",
     "autopilot_quota_exceeded_body": "Cet espace de travail a atteint sa limite de {{limit}} exécutions d'autopilot pour la période en cours. Les exécutions suivantes ne démarreront pas avant la réinitialisation de l'allocation {{resetAt}}, ou avant que l'espace de travail change de forfait ou achète des exécutions.",
     "app_tool_calls_quota_exceeded_body": "Cet espace de travail a utilisé ses {{limit}} appels d'apps de ce mois. Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation {{resetAt}}, ou tant que l'espace de travail n'est pas passé à un plan supérieur ou n'a pas ajouté de places.",
     "app_tool_calls_quota_action": "Gérer la facturation",
@@ -119,7 +123,8 @@
     "app_action_result": "Résultat d'action d'app",
     "doc_comment": "Nouveau commentaire sur un document",
     "doc_mentioned": "Mentionné dans un document",
-    "blockers_done": "Les tâches attendues sont terminées"
+    "blockers_done": "Les tâches attendues sont terminées",
+    "issue_snoozed": "Rappel reporté"
   },
   "labels": {
     "set_status_to": "Statut défini sur",
@@ -133,7 +138,6 @@
     "reacted_to_comment": "A réagi {{emoji}} à votre commentaire",
     "commented": "A commenté",
     "created_with_agent": "Créé avec un agent : {{identifier}}",
-    "failed_with_detail": "Échec : {{detail}}",
     "autopilot_quota_blocked": "Exécution bloquée car la limite a été atteinte",
     "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps ce mois-ci",
     "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées"
@@ -182,7 +186,8 @@
     "filters_load_failed": "Impossible de charger les filtres",
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
-    "undo_unsubscribe_failed": "Échec de l'annulation"
+    "undo_unsubscribe_failed": "Échec de l'annulation",
+    "quick_create_recovery_failed": "Impossible de restaurer les pièces jointes d’origine. Réessayez."
   },
   "delete_dialog": {
     "title": "Supprimer la notification ?",
@@ -235,7 +240,9 @@
     "failed": "Impossible de reporter",
     "unsnooze_failed": "Impossible de faire revenir",
     "view_empty": "Rien de reporté",
-    "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour."
+    "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour.",
+    "cancel": "Annuler le report",
+    "toast_cancelled": "Report annulé"
   },
   "auto_archive_prompt": {
     "title": "Archiver les notifications une fois traitées",

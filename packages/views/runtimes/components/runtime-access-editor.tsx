@@ -1,6 +1,9 @@
 "use client";
 
-import { useMemo, useState, type ComponentProps } from "react";
+import { useId, useMemo, useState, type ComponentProps } from "react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
 import { Globe, Lock, Users } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -132,6 +135,7 @@ export function useRuntimeAccess(runtime: AgentRuntime) {
   };
 
   return {
+    wsId,
     current,
     persisted,
     recipients,
@@ -156,10 +160,12 @@ export function useRuntimeAccess(runtime: AgentRuntime) {
 export function RuntimeAccessEditor({ runtime }: { runtime: AgentRuntime }) {
   const { t } = useT("runtimes");
   const {
-    current, persisted, recipients, candidates, memberSharing, membersDisabled,
+    wsId, current, persisted, recipients, candidates, memberSharing, membersDisabled,
     saving, disabled, apply, revokeDialog,
   } = useRuntimeAccess(runtime);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const scopeIndicatorId = useId();
+  const reduceMotion = useReducedMotion();
 
   return (
     <div className="space-y-2">
@@ -174,6 +180,8 @@ export function RuntimeAccessEditor({ runtime }: { runtime: AgentRuntime }) {
             scope={scope}
             active={current === scope}
             disabled={disabled}
+            indicatorId={scopeIndicatorId}
+            reduceMotion={reduceMotion}
             onClick={() => {
               if (current !== scope) apply(scope, []);
             }}
@@ -181,7 +189,15 @@ export function RuntimeAccessEditor({ runtime }: { runtime: AgentRuntime }) {
         ))}
         <Popover open={pickerOpen} onOpenChange={(open) => setPickerOpen(open && !disabled && !membersDisabled)}>
           <PopoverTrigger
-            render={<ScopeButton scope="members" active={current === "members"} disabled={disabled || membersDisabled} />}
+            render={
+              <ScopeButton
+                scope="members"
+                active={current === "members"}
+                disabled={disabled || membersDisabled}
+                indicatorId={scopeIndicatorId}
+                reduceMotion={reduceMotion}
+              />
+            }
           />
           <PopoverContent align="end" className="w-72 p-0">
             {pickerOpen ? (
@@ -222,7 +238,7 @@ export function RuntimeAccessEditor({ runtime }: { runtime: AgentRuntime }) {
         // The badge sits with the notice, not in the scope switcher: the
         // properties column is too narrow for both without truncating labels.
         <div className="flex items-start justify-between gap-2">
-          <PaidFeatureNotice state={memberSharing.state} />
+          <PaidFeatureNotice state={memberSharing.state} feature="runtime_member_sharing" workspaceId={wsId} />
           <PaidFeatureUpgradeBadge feature="runtime_member_sharing" className="shrink-0" />
         </div>
       ) : null}
@@ -235,11 +251,15 @@ function ScopeButton({
   scope,
   active,
   disabled,
+  indicatorId,
+  reduceMotion,
   ...props
 }: {
   scope: RuntimeAccessScope;
   active: boolean;
   disabled: boolean;
+  indicatorId: string;
+  reduceMotion: boolean;
 } & ComponentProps<"button">) {
   const { t } = useT("runtimes");
   const Icon = SCOPE_ICON[scope];
@@ -252,14 +272,23 @@ function ScopeButton({
             {...props}
             aria-pressed={active}
             disabled={disabled}
-            className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xs px-2 py-1 text-caption font-medium transition-colors ${
+            className={`relative inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xs px-2 py-1 text-caption font-medium transition-colors ${
               active
-                ? "bg-background text-foreground shadow-sm"
+                ? "text-foreground"
                 : "text-muted-foreground hover:text-foreground"
             } disabled:cursor-not-allowed disabled:opacity-60`}
           >
-            <Icon className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{t(($) => $.detail.visibility_choice[scope])}</span>
+            {active && (
+              <motion.span
+                layoutId={indicatorId}
+                transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
+                aria-hidden="true"
+                data-slot="scope-indicator"
+                className="pointer-events-none absolute inset-0 rounded-xs bg-background shadow-surface"
+              />
+            )}
+            <Icon className="relative z-10 size-3 shrink-0" aria-hidden="true" />
+            <span className="relative z-10 truncate">{t(($) => $.detail.visibility_choice[scope])}</span>
           </button>
         }
       />
