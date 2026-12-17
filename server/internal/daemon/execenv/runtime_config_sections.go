@@ -635,7 +635,7 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	if hasSparse {
 		b.WriteString("\nA repository listing sparse paths is checked out in cone mode automatically (root files plus the listed directories). ")
 		b.WriteString("To read or edit other directories, run `git sparse-checkout add <dir>` inside the checkout, or `git sparse-checkout disable` to expand it fully. ")
-		b.WriteString("`--no-sparse` takes effect only when `multica repo checkout` creates or recreates a checkout; a checkout it keeps stays sparse.\n")
+		b.WriteString("`--no-sparse` applies only when `multica repo checkout` creates or recreates a checkout. A kept checkout retains its current sparse or full state.\n")
 	}
 	if pinned {
 		// A project pins a repo because its work lives on that line, so a pull
