@@ -234,6 +234,7 @@ Some features are switched with `FF_<FLAG_KEY>` variables: `true`, `false` (or `
 |----------|---------|-------------|
 | `FF_LOCAL_SEARCH_INDEX` | on | Web and Desktop keep a local search index per workspace. Set `off` to make clients search through the server again. |
 | `FF_DASHBOARD_HISTORY_365D` | on | The 365-day range on the Analytics page. Set `off` if year-long dashboard queries are too slow for your database. |
+| `FF_AGENT_QUESTIONS` | on | Agent briefs teach `multica issue question ask`, so agents can ask a question card that people answer with a click. Set `off` to take that guidance out of new briefs; posted questions stay answerable. |
 
 With Docker Compose, set them in `.env` and run `make selfhost` (or `docker compose -f docker-compose.selfhost.yml up -d`) again. `docker-compose.selfhost.yml` passes only the flags listed above, and only when they are set, so leave a flag out of `.env` to keep its default: a flag set to an empty value is off.
 

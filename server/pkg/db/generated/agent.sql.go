@@ -2243,6 +2243,38 @@ func (q *Queries) CountRunningTasks(ctx context.Context, agentID pgtype.UUID) (i
 	return count, err
 }
 
+const countRunsTakingComment = `-- name: CountRunsTakingComment :one
+SELECT count(*) FROM agent_task_queue
+WHERE issue_id = $1
+  AND agent_id = $2
+  AND (
+      (
+          (trigger_comment_id = $3 OR $3 = ANY(coalesced_comment_ids))
+          AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+      OR $3 = ANY(delivered_comment_ids)
+  )
+`
+
+type CountRunsTakingCommentParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+// Whether a run of the agent on the issue has taken a comment: an active task
+// will act on it (as its trigger or a coalesced / planned input), or any task,
+// finished or not, has already received it (its delivery receipt). A task
+// that ended without ever receiving the comment does not count. The agent
+// question answer path checks it before taking an answer back, so an answer a
+// run already acted on is never withdrawn and asked again (MUL-7067).
+func (q *Queries) CountRunsTakingComment(ctx context.Context, arg CountRunsTakingCommentParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRunsTakingComment, arg.IssueID, arg.AgentID, arg.CommentID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAgent = `-- name: CreateAgent :one
 INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode,
@@ -6396,7 +6428,7 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 }
 
 const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
-SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label
+SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
 JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
@@ -6541,6 +6573,10 @@ func (q *Queries) ListPendingDelegatedFailureRecoveries(ctx context.Context, max
 			&i.PinnedByID,
 			&i.ActorSource,
 			&i.ActorSourceLabel,
+			&i.Question,
+			&i.QuestionAnswer,
+			&i.QuestionAnsweredAt,
+			&i.QuestionAnswerCommentID,
 		); err != nil {
 			return nil, err
 		}

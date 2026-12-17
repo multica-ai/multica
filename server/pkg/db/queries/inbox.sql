@@ -239,6 +239,23 @@ WHERE item.workspace_id = target.workspace_id
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false;
 
+-- name: ArchiveInboxByIssueKeepingQuestions :execrows
+-- The actor auto-archive (acting on an issue clears your own notifications
+-- for it) without the agent_question rows: acting on the issue, even
+-- answering one question, does not answer another agent's question. Those
+-- rows are archived when their own question is answered (MUL-7067).
+UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND type <> 'agent_question';
+
+-- name: UnarchiveInboxByIssueTypeAndComment :many
+-- Brings back one comment's rows of a type, e.g. an agent question's rows
+-- when its answer is deleted and the question is open again.
+UPDATE inbox_item SET archived = false, returned_at = now()
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND type = @type AND archived = true
+  AND details->>'comment_id' = @comment_id::text
+RETURNING id, recipient_type, recipient_id;
+
 -- name: UnarchiveInboxItem :one
 -- Deliberately does not touch `read`: unarchiving restores an item to the main
 -- inbox in the exact read/unread state it was archived in, so restoring an
@@ -261,6 +278,14 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_
 -- name: ArchiveInboxByIssueAndType :many
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = false
+RETURNING recipient_type, recipient_id;
+
+-- name: ArchiveInboxByIssueTypeAndComment :many
+-- Archives one comment's rows of a type, e.g. the agent_question rows of a
+-- question once it is answered, leaving other questions on the issue open.
+UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND type = @type AND archived = false
+  AND details->>'comment_id' = @comment_id::text
 RETURNING recipient_type, recipient_id;
 
 -- name: CountUnreadInbox :one

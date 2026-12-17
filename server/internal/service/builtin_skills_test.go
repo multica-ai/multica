@@ -358,17 +358,20 @@ func TestPlatformSkillDescriptionNamesEveryDomain(t *testing.T) {
 		// MUL-1"), and the description has no room left under its cap.
 		"references/dependencies.md":  "issue",
 		"references/batch-changes.md": "batch",
-		"references/mentions.md":      "mention",
-		"references/agents.md":        "agent",
-		"references/squads.md":        "squad",
-		"references/autopilots.md":    "autopilot",
-		"references/projects.md":      "project",
-		"references/runtimes.md":      "runtime",
-		"references/environments.md":  "local environment",
-		"references/skill-import.md":  "skill import",
-		"references/themes.md":        "theme",
-		"references/inbox.md":         "inbox",
-		"references/docs.md":          "docs",
+		// Asking for a decision happens inside issue work, and the brief that
+		// offers `issue question ask` already points at the command.
+		"references/questions.md":    "issue",
+		"references/mentions.md":     "mention",
+		"references/agents.md":       "agent",
+		"references/squads.md":       "squad",
+		"references/autopilots.md":   "autopilot",
+		"references/projects.md":     "project",
+		"references/runtimes.md":     "runtime",
+		"references/environments.md": "local environment",
+		"references/skill-import.md": "skill import",
+		"references/themes.md":       "theme",
+		"references/inbox.md":        "inbox",
+		"references/docs.md":         "docs",
 	}
 
 	skill, ok := findSkill(t, PlatformSkillName)

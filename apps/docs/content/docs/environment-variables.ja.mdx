@@ -49,6 +49,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | オフラインのランタイムが処理中の作業を失敗させずに再接続できる猶予時間。`150s` 未満は `150s` に補正されます |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web と Desktop がワークスペースごとにローカル検索インデックスを保持します。コメントの合計が 16 MiB を超えるタスクはコメントなしでインデックスされるため、ローカル検索ではそれらのコメントの内容は見つかりません。`off` にするとクライアントはサーバー経由の検索に切り替わります |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 分析ページで 365 日の期間を有効にします。1 年分の集計クエリがデータベースに重い場合は `off` にしてください |
+| `FF_AGENT_QUESTIONS` | `on` | エージェントが `multica issue question ask` で質問カードを投稿できるようにします。`off` にすると新しいエージェント指示からこの説明を外します（投稿済みの質問には引き続き回答できます） |
 
 Kubernetes で shutdown hold を設定する場合、`terminationGracePeriodSeconds` は hold と実際のシャットダウンにかかる時間の合計より大きくしてください。
 

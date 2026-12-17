@@ -790,6 +790,26 @@
     "replied_preview": "回复了：{{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "可多选。",
+      "other": "其他",
+      "other_placeholder": "写下你的回答",
+      "recommended": "推荐",
+      "continues": "回答后 {{name}} 会接着做",
+      "previous": "上一题",
+      "next": "下一题",
+      "submit": "提交回答",
+      "submit_failed": "回答没有发出，请重试。",
+      "already_answered": "这个问题已经有人回答了。",
+      "saved_not_started": "回答已保存，但 {{name}} 没能启动。在讨论里回复即可启动它。",
+      "not_allowed": "你没有启动 {{name}} 的权限，所以不能回答这个问题。请让有权限的人来回答。",
+      "agent_unavailable": "{{name}} 现在无法继续工作，回答没有保存。",
+      "answered": "已回答",
+      "answered_by": "已由 {{name}} 回答",
+      "answered_question_of": "回答了 {{name}} 的提问",
+      "list_separator": "、",
+      "header_chip": "待回答 {{count}}"
+    },
     "add_reaction": "添加表情回应",
     "collapse_thread": "收起讨论",
     "expand_thread": "展开讨论",
