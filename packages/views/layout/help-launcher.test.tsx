@@ -11,6 +11,7 @@ import {
 } from "@multica/core/star-prompt";
 import enLayout from "../locales/en/layout.json";
 import { isDesktopShell } from "../platform/local-directory";
+import { checkDirectGithubStar } from "../platform/github-star";
 import { HelpLauncher } from "./help-launcher";
 
 const openExternalMock = vi.hoisted(() => vi.fn());
@@ -95,7 +96,11 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
       children: ReactNode;
       onOpenChange?: (open: boolean) => void;
     }) => (
-      <div data-testid="mock-help-menu" onMouseEnter={() => onOpenChange?.(true)}>
+      <div
+        data-testid="mock-help-menu"
+        onMouseEnter={() => onOpenChange?.(true)}
+        onMouseLeave={() => onOpenChange?.(false)}
+      >
         {children}
       </div>
     ),
@@ -417,5 +422,50 @@ describe("HelpLauncher", () => {
     });
     expect(markStarPromptStarred).not.toHaveBeenCalled();
     expect(useGithubStarLocalStore.getState().status).toBe("not_starred");
+  });
+
+  it("keeps Help's own probe grant isolated from another surface's probe while sharing starred state", async () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    const checkGithubStarViaDaemon = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "not_starred" as const, probe_token: "probe-help-a" })
+      .mockResolvedValueOnce({ status: "not_starred" as const, probe_token: "probe-card-b" });
+    const starGithubRepoViaDaemon = vi.fn(async (probeToken: string) => ({
+      ok: probeToken === "probe-card-b",
+    }));
+    setApiInstance({
+      checkGithubStarViaDaemon,
+      starGithubRepoViaDaemon,
+    } as unknown as ApiClient);
+
+    // Pre-existing "not_starred" in the shared store must NOT unlock direct star
+    // in Help before Help finishes its own probe.
+    useGithubStarLocalStore.getState().setStatus("not_starred");
+    render(<HelpLauncher />);
+    expect(screen.getByRole("link", { name: /Star on GitHub/ })).toBeInTheDocument();
+
+    // Opening Help runs its own probe (machine A).
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    const item = await screen.findByRole("menuitem", { name: /Star on GitHub/ });
+
+    // Another surface probes machine B before Help is clicked.
+    const cardProbe = await checkDirectGithubStar({ force: true });
+    expect(cardProbe.grant?.probeToken).toBe("probe-card-b");
+
+    // Clicking Help uses machine A's grant; since A is offline (ok: false),
+    // Help degrades to the external link instead of starring machine B.
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    expect(starGithubRepoViaDaemon).toHaveBeenCalledTimes(1);
+    expect(starGithubRepoViaDaemon).toHaveBeenCalledWith("probe-help-a");
+    expect(openExternalMock).toHaveBeenCalledWith("https://github.com/multica-ai/multica");
+    expect(markStarPromptStarred).not.toHaveBeenCalled();
+
+    // Sharing starred state across surfaces still works immediately.
+    await act(async () => {
+      useGithubStarLocalStore.getState().setStatus("starred");
+    });
+    expect(screen.getByRole("link", { name: /Starred on GitHub/ })).toBeInTheDocument();
   });
 });

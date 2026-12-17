@@ -40,8 +40,9 @@ import { useNavigation } from "../navigation";
 import { GitHubIcon } from "../onboarding/components/brand-icons";
 import {
   checkDirectGithubStar,
-  hasDesktopGithubStarBridge,
+  hasDirectGithubStarBridge,
   starDirectGithubRepo,
+  type DirectGithubStarGrant,
 } from "../platform/github-star";
 
 const logger = createLogger("star-prompt");
@@ -60,6 +61,7 @@ interface Showing {
   agentName: string | null;
   count: number;
   mode: PromptMode;
+  probeGrant: DirectGithubStarGrant | null;
   degraded: boolean;
   starring: boolean;
   dismissing: boolean;
@@ -72,6 +74,7 @@ interface PreparedPrompt {
   agentName: string | null;
   count: number;
   mode: PromptMode;
+  probeGrant: DirectGithubStarGrant | null;
   /** True once the server granted a showing slot so delayed reveals reuse it. */
   claimed: boolean;
 }
@@ -265,7 +268,7 @@ export function StarPrompt() {
         // before claiming a showing so already-starred users retire silently
         // without spending a showing or interrupting their work.
         const probeUserId = user?.id ?? null;
-        const ghStatus = await checkDirectGithubStar({ force: true });
+        const probe = await checkDirectGithubStar({ force: true });
         if (
           !mountedRef.current ||
           wsIdRef.current !== activeWsId ||
@@ -274,7 +277,7 @@ export function StarPrompt() {
           return;
         }
 
-        if (ghStatus === "starred") {
+        if (probe.status === "starred") {
           clearPendingWork();
           markStarPromptStarred().catch((err) => logger.warn("failed to record existing star", err));
           return;
@@ -284,7 +287,8 @@ export function StarPrompt() {
           wsId: activeWsId,
           agentName,
           count,
-          mode: ghStatus === "not_starred" ? "gh" : "web",
+          mode: probe.status === "not_starred" && probe.grant ? "gh" : "web",
+          probeGrant: probe.status === "not_starred" ? probe.grant : null,
           claimed: false,
         };
         preparedRef.current = ready;
@@ -365,6 +369,7 @@ export function StarPrompt() {
         agentName: ready.agentName,
         count: ready.count,
         mode: ready.mode,
+        probeGrant: ready.probeGrant,
         degraded: false,
         starring: false,
         dismissing: false,
@@ -485,17 +490,32 @@ export function StarPrompt() {
       setShowing({
         agentName: "Dev agent",
         count: STAR_PROMPT_MIN_CLEAN_TASKS,
-        mode:
-          hasDesktopGithubStarBridge() ||
-          useGithubStarLocalStore.getState().status === "not_starred"
-            ? "gh"
-            : "web",
+        mode: "web",
+        probeGrant: null,
         degraded: false,
         starring: false,
         dismissing: false,
         confirmed: false,
         leaving: false,
       });
+      if (hasDirectGithubStarBridge()) {
+        const previewUserId = useAuthStore.getState().user?.id ?? null;
+        void checkDirectGithubStar({ force: true }).then((probe) => {
+          if (
+            !mountedRef.current ||
+            (useAuthStore.getState().user?.id ?? null) !== previewUserId
+          ) {
+            return;
+          }
+          if (probe.status === "not_starred" && probe.grant) {
+            setShowing((prev) =>
+              prev && !prev.confirmed && !prev.leaving && !prev.degraded
+                ? { ...prev, mode: "gh", probeGrant: probe.grant }
+                : prev,
+            );
+          }
+        });
+      }
     };
     answer();
     return useDevPromptStore.subscribe(answer);
@@ -541,7 +561,7 @@ export function StarPrompt() {
     }
     const activeUserId = useAuthStore.getState().user?.id ?? null;
     setShowing((prev) => (prev ? { ...prev, starring: true } : prev));
-    const ok = await starDirectGithubRepo();
+    const ok = await starDirectGithubRepo(current.probeGrant);
     if (!mountedRef.current || (useAuthStore.getState().user?.id ?? null) !== activeUserId) {
       return;
     }
@@ -549,7 +569,7 @@ export function StarPrompt() {
     if (!ok) {
       // Graceful in-place fallback to explicit GitHub link when local gh write fails.
       setShowing((prev) =>
-        prev ? { ...prev, mode: "web", degraded: true, starring: false } : prev,
+        prev ? { ...prev, mode: "web", probeGrant: null, degraded: true, starring: false } : prev,
       );
       return;
     }

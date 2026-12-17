@@ -16,17 +16,34 @@ interface DesktopGithubStarAPI {
 
 const WEB_UNAVAILABLE_COOLDOWN_MS = 60_000;
 
+export interface DirectGithubStarGrant {
+  readonly kind: "desktop" | "web_relay";
+  readonly userId: string | null;
+  readonly epoch: number;
+  readonly probeToken?: string;
+}
+
+export interface DirectGithubStarProbeResult {
+  status: GithubStarStatus;
+  /**
+   * Present only when `status === "not_starred"`. Each surface retains its own
+   * grant from the probe it triggered and passes it explicitly to
+   * `starDirectGithubRepo(grant)` so another surface's later probe can never
+   * overwrite the target machine.
+   */
+  grant: DirectGithubStarGrant | null;
+}
+
 interface InFlightWebCheck {
   userId: string;
   epoch: number;
-  promise: Promise<GithubStarStatus>;
+  promise: Promise<DirectGithubStarProbeResult>;
 }
 
 let sessionEpoch = 0;
 let lastObservedUserId: string | null = null;
 let webInFlightCheck: InFlightWebCheck | null = null;
 let webLastUnavailable: { userId: string; epoch: number; at: number } | null = null;
-let webProbeGrant: { userId: string; epoch: number; token: string } | null = null;
 
 // Invalidate in-memory relay caches/grants whenever the local store is reset
 // or the signed-in user changes (including A -> null -> A while a check is still
@@ -61,7 +78,6 @@ function bumpSessionEpoch(userId: string | null): number {
   lastObservedUserId = userId;
   webInFlightCheck = null;
   webLastUnavailable = null;
-  webProbeGrant = null;
   return sessionEpoch;
 }
 
@@ -78,7 +94,7 @@ function isCurrentSession(userId: string | null, epoch: number): boolean {
 }
 
 /** True when Electron's local `gh` IPC bridge is available directly in this shell. */
-export function hasDesktopGithubStarBridge(): boolean {
+function hasDesktopGithubStarBridge(): boolean {
   const desktop = readDesktopGithubStarAPI();
   return (
     typeof desktop?.checkGithubStar === "function" &&
@@ -114,24 +130,34 @@ function normalizeStatus(raw: unknown): GithubStarStatus {
  * starred Multica. Prefers Desktop IPC directly; on Web, relays through the
  * signed-in user's own online local daemon (returning `"unavailable"` cleanly
  * when no personal local daemon is online).
+ *
+ * Returns a probe-scoped `grant` alongside `"not_starred"` so each UI surface
+ * binds its later star click to the exact probe/machine it inspected.
  */
 export async function checkDirectGithubStar(options?: {
   force?: boolean;
-}): Promise<GithubStarStatus> {
+}): Promise<DirectGithubStarProbeResult> {
   const { userId, epoch } = syncSessionScope();
+  if (useGithubStarLocalStore.getState().status === "starred") {
+    return { status: "starred", grant: null };
+  }
+
   const desktop = readDesktopGithubStarAPI();
   if (desktop?.checkGithubStar) {
     try {
       const result = await desktop.checkGithubStar();
       if (!isCurrentSession(userId, epoch)) {
-        return "unavailable";
+        return { status: "unavailable", grant: null };
       }
       const status = normalizeStatus(result?.status);
       if (useGithubStarLocalStore.getState().status === "starred") {
-        return "starred";
+        return { status: "starred", grant: null };
       }
       useGithubStarLocalStore.getState().setStatus(status);
-      return status;
+      return {
+        status,
+        grant: status === "not_starred" ? { kind: "desktop", userId, epoch } : null,
+      };
     } catch {
       if (
         isCurrentSession(userId, epoch) &&
@@ -139,12 +165,12 @@ export async function checkDirectGithubStar(options?: {
       ) {
         useGithubStarLocalStore.getState().setStatus("unavailable");
       }
-      return "unavailable";
+      return { status: "unavailable", grant: null };
     }
   }
 
   if (!userId || !hasWebDaemonGithubStarRelay()) {
-    return "unavailable";
+    return { status: "unavailable", grant: null };
   }
 
   const storeStatus = useGithubStarLocalStore.getState().status;
@@ -156,7 +182,7 @@ export async function checkDirectGithubStar(options?: {
     webLastUnavailable.epoch === epoch &&
     Date.now() - webLastUnavailable.at < WEB_UNAVAILABLE_COOLDOWN_MS
   ) {
-    return "unavailable";
+    return { status: "unavailable", grant: null };
   }
   if (
     webInFlightCheck &&
@@ -169,13 +195,13 @@ export async function checkDirectGithubStar(options?: {
   const entry: InFlightWebCheck = {
     userId,
     epoch,
-    promise: Promise.resolve("unavailable"),
+    promise: Promise.resolve({ status: "unavailable", grant: null }),
   };
   entry.promise = (async () => {
     try {
       const result = await api.checkGithubStarViaDaemon();
       if (!isCurrentSession(userId, epoch)) {
-        return "unavailable" as const;
+        return { status: "unavailable", grant: null } satisfies DirectGithubStarProbeResult;
       }
       let status = normalizeStatus(result?.status);
       const probeToken =
@@ -188,32 +214,32 @@ export async function checkDirectGithubStar(options?: {
         status = "unavailable";
       }
 
-      if (status === "not_starred" && probeToken) {
-        webProbeGrant = { userId, epoch, token: probeToken };
-        webLastUnavailable = null;
-      } else if (status === "unavailable") {
-        webProbeGrant = null;
+      if (status === "unavailable") {
         webLastUnavailable = { userId, epoch, at: Date.now() };
       } else {
-        webProbeGrant = null;
         webLastUnavailable = null;
       }
 
       // Never downgrade a confirmed starred status from a stale probe.
       if (useGithubStarLocalStore.getState().status === "starred") {
-        return "starred" as const;
+        return { status: "starred", grant: null } satisfies DirectGithubStarProbeResult;
       }
       useGithubStarLocalStore.getState().setStatus(status);
-      return status;
+      return {
+        status,
+        grant:
+          status === "not_starred" && probeToken
+            ? { kind: "web_relay", userId, epoch, probeToken }
+            : null,
+      } satisfies DirectGithubStarProbeResult;
     } catch {
       if (isCurrentSession(userId, epoch)) {
-        webProbeGrant = null;
         webLastUnavailable = { userId, epoch, at: Date.now() };
         if (useGithubStarLocalStore.getState().status !== "starred") {
           useGithubStarLocalStore.getState().setStatus("unavailable");
         }
       }
-      return "unavailable" as const;
+      return { status: "unavailable", grant: null } satisfies DirectGithubStarProbeResult;
     } finally {
       if (webInFlightCheck === entry) {
         webInFlightCheck = null;
@@ -226,14 +252,23 @@ export async function checkDirectGithubStar(options?: {
 }
 
 /**
- * Attempts a 1-click local GitHub star via Desktop IPC or Web's personal
- * online local daemon relay. Returns true only on confirmed boolean success
- * within the same signed-in session.
+ * Attempts a 1-click local GitHub star using the caller's own probe grant.
+ * Returns true only on confirmed boolean success within the same signed-in
+ * session; never falls back to another surface's grant or another machine.
  */
-export async function starDirectGithubRepo(): Promise<boolean> {
+export async function starDirectGithubRepo(
+  grant: DirectGithubStarGrant | null,
+): Promise<boolean> {
   const { userId, epoch } = syncSessionScope();
-  const desktop = readDesktopGithubStarAPI();
-  if (desktop?.starGithubRepo) {
+  if (!grant || grant.userId !== userId || grant.epoch !== epoch) {
+    return false;
+  }
+
+  if (grant.kind === "desktop") {
+    const desktop = readDesktopGithubStarAPI();
+    if (!desktop?.starGithubRepo) {
+      return false;
+    }
     try {
       const result = await desktop.starGithubRepo();
       if (!isCurrentSession(userId, epoch)) {
@@ -249,21 +284,16 @@ export async function starDirectGithubRepo(): Promise<boolean> {
     }
   }
 
-  if (!userId || !hasWebDaemonGithubStarRelay()) {
-    return false;
-  }
-  const grant = webProbeGrant;
-  if (!grant || grant.userId !== userId || grant.epoch !== epoch || !grant.token) {
+  if (!userId || !hasWebDaemonGithubStarRelay() || !grant.probeToken) {
     return false;
   }
 
   try {
-    const result = await api.starGithubRepoViaDaemon(grant.token);
+    const result = await api.starGithubRepoViaDaemon(grant.probeToken);
     if (!isCurrentSession(userId, epoch)) {
       return false;
     }
     if (result?.ok === true) {
-      webProbeGrant = null;
       webLastUnavailable = null;
       useGithubStarLocalStore.getState().setStatus("starred");
       return true;
