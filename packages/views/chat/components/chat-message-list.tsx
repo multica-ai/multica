@@ -83,6 +83,7 @@ import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
 import { useLocale, useT } from "../../i18n";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
 import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./chat-wakeups";
+import { ChatMessageTopicChip } from "./chat-message-topic-chip";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -666,6 +667,7 @@ const MessageBubble = memo(function MessageBubble({
 
   if (message.role === "user") {
     return (
+      <>
       <div className="flex justify-end">
         <div
           data-mc="chat-bubble"
@@ -689,6 +691,12 @@ const MessageBubble = memo(function MessageBubble({
           />
         </div>
       </div>
+      {message.topic_id && (
+        <div className="mt-0.5 flex justify-end">
+          <ChatMessageTopicChip message={message} />
+        </div>
+      )}
+      </>
     );
   }
 
@@ -1136,9 +1144,10 @@ function MessageFooter({
   const copyContent = extractCopyText(message, timeline, transformContent);
   const showCopy = !isPending && !isNoResponse && copyContent.trim().length > 0;
   const timeLabel = formatMessageTime(message.created_at, locale);
-  if (message.elapsed_ms == null && !showCopy && !timeLabel) return null;
+  if (message.elapsed_ms == null && !showCopy && !timeLabel && !message.topic_id) return null;
   return (
     <div className="flex items-center gap-1.5">
+      <ChatMessageTopicChip message={message} />
       {message.elapsed_ms != null ? (
         <ElapsedCaption
           variant={isNoResponse ? "finished" : "replied"}

@@ -45,6 +45,7 @@ import {
 import { useChatDraftRestore } from "./use-chat-draft-restore";
 import { useChatTaskActions } from "./use-chat-task-actions";
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
+import { useChatTopicsEnabled } from "./use-chat-topics";
 import { createLogger } from "@multica/core/logger";
 import type {
   Agent,
@@ -189,7 +190,19 @@ const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
  * currently on screen — which gates auto-mark-read so a background overlay
  * doesn't silently clear unread state the user hasn't actually seen.
  */
-export function useChatController(opts?: { isActive?: boolean }) {
+export function useChatController(opts?: {
+  isActive?: boolean;
+  /**
+   * Show one topic's messages (a topic id, or "general"); null or omitted
+   * shows the whole chat. The server filters, so pagination stays intact.
+   */
+  topicFilter?: string | null;
+  /**
+   * Where the next send is filed: a topic id or "general". Omitted lets the
+   * server file it automatically.
+   */
+  sendTopicId?: string;
+}) {
   const isActive = opts?.isActive ?? true;
   const { t } = useT("chat");
   const wsId = useWorkspaceId();
@@ -212,6 +225,12 @@ export function useChatController(opts?: { isActive?: boolean }) {
   const { data: projects = [], isSuccess: projectsLoaded } = useQuery(
     projectListOptions(wsId),
   );
+  // Topic filtering and filing apply only to a chat that offers topics.
+  const topicsEnabled = useChatTopicsEnabled(
+    activeSessionId ? sessions.find((s) => s.id === activeSessionId) : null,
+  );
+  const topicFilter = topicsEnabled && activeSessionId ? opts?.topicFilter ?? null : null;
+  const sendTopicId = topicsEnabled ? opts?.sendTopicId : undefined;
   const {
     data: rawMessagePages,
     isLoading: messagesLoading,
@@ -219,7 +238,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     hasNextPage: hasOlderMessages,
     isFetchingNextPage: isFetchingOlderMessages,
   } = useInfiniteQuery({
-    ...chatMessagesPageOptions(activeSessionId ?? ""),
+    ...chatMessagesPageOptions(activeSessionId ?? "", 50, topicFilter),
     // The floating window stays mounted while closed; it must not load a
     // persisted session's transcript nobody is looking at.
     enabled: !!activeSessionId && isActive,
@@ -601,6 +620,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
         result = await api.sendChatMessage(sessionId, finalContent, attachmentIds, {
           queue: options?.queue,
           workspace: { workspaceId: wsId },
+          // Topics belong to an existing chat; a new chat files nothing.
+          topicId: isNewSession ? undefined : sendTopicId,
         });
       } catch (err) {
         apiLogger.error("sendChatMessage.error", { sessionId, err });
@@ -641,6 +662,13 @@ export function useChatController(opts?: { isActive?: boolean }) {
         task_id: result.message_task_id ?? result.task_id,
         created_at: result.message_created_at ?? result.created_at,
         attachments: draftAttachments,
+        // An explicit target is where the server files it; automatic filing
+        // stays unknown until the chat:message echo or the refetch says.
+        ...(!isNewSession && sendTopicId
+          ? sendTopicId === "general"
+            ? { topic_id: null, topic_filed_by: null }
+            : { topic_id: sendTopicId, topic_filed_by: "person" as const }
+          : {}),
       };
       // Single door into the message caches (MUL-5711): idempotent by id, so
       // this row and the chat:message echo of the same send converge in either
@@ -714,6 +742,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       qc,
       setActiveSession,
       t,
+      sendTopicId,
     ],
   );
 
@@ -912,6 +941,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
   return {
     // identity / lists
     wsId,
+    topicsEnabled,
+    topicFilter,
     user,
     agents,
     availableAgents,
