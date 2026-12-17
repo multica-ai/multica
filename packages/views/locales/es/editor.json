@@ -143,14 +143,19 @@
     "group_current": "Página actual",
     "group_recent": "Vistos recientemente",
     "group_search": "Resultados de búsqueda",
-    "group_cancelled": "Cancelado"
+    "group_cancelled": "Cancelado",
+    "tab_all": "Todo",
+    "tab_people": "Personas",
+    "tab_objects": "Tareas y docs"
   },
   "slash_command": {
     "no_skills_configured": "No hay skills configuradas",
     "no_results": "Ninguna skill coincide",
     "commands": {
       "note": "Añadir una nota: no activará ningún agente"
-    }
+    },
+    "group_quick_actions": "Acciones rápidas",
+    "group_commands": "Comandos"
   },
   "code_block": {
     "html_preview": "Vista previa HTML",
@@ -333,5 +338,10 @@
     "created_from_doc": "Creada desde el documento {{doc}}.",
     "create_failed": "No se pudo crear la incidencia. Inténtalo de nuevo.",
     "create_failed_with_reason": "No se pudo crear la incidencia: {{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "Activo en el agente",
+    "group_workspace": "Skills del espacio (para esta ejecución, si ambas partes tienen acceso)",
+    "group_workspace_reference": "Skills del espacio (solo referencia)"
   }
 }

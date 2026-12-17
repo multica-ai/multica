@@ -748,6 +748,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                           placeholder={t(($) => $.editor.placeholder)}
                           enableSlashCommands
                           slashCommandMode="blocks"
+                          mentionHideGuests
                           showBlockHandles
                           onUploadFile={uploadFile}
                           className="min-h-80"
@@ -766,6 +767,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                   placeholder={t(($) => $.editor.placeholder)}
                   enableSlashCommands
                   slashCommandMode="blocks"
+                  mentionHideGuests
                   showBlockHandles
                   onUploadFile={uploadFile}
                   className="min-h-80"
