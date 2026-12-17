@@ -1,30 +1,106 @@
 -- name: LockRunningChatTaskForSupplement :one
 SELECT t.* FROM agent_task_queue t
 JOIN task_supplement_capability cap ON cap.task_id = t.id
+LEFT JOIN agent_task_queue origin ON origin.id = COALESCE(t.chat_input_task_id, t.id)
 WHERE t.chat_session_id = @chat_session_id AND t.status = 'running'
   AND t.regenerate_quick_actions_for IS NULL
+  AND COALESCE(t.context->>'chat_command', '') != 'compact'
+  AND COALESCE(origin.context->>'chat_command', '') != 'compact'
   AND cap.capability = 'task-supplement-v1'
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
-  -- Never steer a post-/clear message back into a turn that started before the
-  -- context boundary (either a context_reset divider or a queued force-fresh turn).
+  -- Never steer a post-/clear message back into a turn (or its auto-retry)
+  -- whose logical origin started before an unconsumed context_reset divider.
+  -- A /compact divider already consumed by this turn via compacted_from_task_id
+  -- belongs to this turn's own fresh epoch and must still allow steering.
   AND NOT EXISTS (
     SELECT 1 FROM chat_message m
     WHERE m.chat_session_id = t.chat_session_id
       AND m.message_kind = 'context_reset'
-      AND (m.created_at > t.created_at OR (m.created_at = t.created_at AND m.id > t.id))
+      AND (
+        m.task_id IS NULL
+        OR (
+          COALESCE(t.context->>'compacted_from_task_id', '') != m.task_id::text
+          AND COALESCE(origin.context->>'compacted_from_task_id', '') != m.task_id::text
+        )
+      )
+      AND (
+        m.created_at > COALESCE(origin.created_at, t.created_at)
+        OR (
+          m.created_at = COALESCE(origin.created_at, t.created_at)
+          AND m.id > COALESCE(origin.id, t.id)
+        )
+      )
   )
   AND NOT EXISTS (
     SELECT 1 FROM agent_task_queue q
     WHERE q.chat_session_id = t.chat_session_id
       AND q.id != t.id
+      AND q.id != COALESCE(origin.id, t.id)
       AND q.status != 'cancelled'
       AND q.force_fresh_session = true
       AND q.retry_of_task_id IS NULL
-      AND (q.created_at > t.created_at OR (q.created_at = t.created_at AND q.id > t.id))
+      AND (
+        q.created_at > COALESCE(origin.created_at, t.created_at)
+        OR (
+          q.created_at = COALESCE(origin.created_at, t.created_at)
+          AND q.id > COALESCE(origin.id, t.id)
+        )
+      )
   )
 ORDER BY t.created_at, t.id
 LIMIT 1
 FOR UPDATE OF t;
+
+-- name: HasPostTaskContextBoundary :one
+-- Reports whether a newer unconsumed context_reset divider or non-retry
+-- force-fresh turn exists strictly after this task's logical turn origin.
+-- Matches LockRunningChatTaskForSupplement so GET /pending-task's
+-- can_supplement and POST /messages's steered always agree.
+SELECT EXISTS (
+  SELECT 1
+  FROM agent_task_queue t
+  LEFT JOIN agent_task_queue origin ON origin.id = COALESCE(t.chat_input_task_id, t.id)
+  WHERE t.id = @task_id
+    AND (
+      COALESCE(t.context->>'chat_command', '') = 'compact'
+      OR COALESCE(origin.context->>'chat_command', '') = 'compact'
+      OR EXISTS (
+        SELECT 1 FROM chat_message m
+        WHERE m.chat_session_id = t.chat_session_id
+          AND m.message_kind = 'context_reset'
+          AND (
+            m.task_id IS NULL
+            OR (
+              COALESCE(t.context->>'compacted_from_task_id', '') != m.task_id::text
+              AND COALESCE(origin.context->>'compacted_from_task_id', '') != m.task_id::text
+            )
+          )
+          AND (
+            m.created_at > COALESCE(origin.created_at, t.created_at)
+            OR (
+              m.created_at = COALESCE(origin.created_at, t.created_at)
+              AND m.id > COALESCE(origin.id, t.id)
+            )
+          )
+      )
+      OR EXISTS (
+        SELECT 1 FROM agent_task_queue q
+        WHERE q.chat_session_id = t.chat_session_id
+          AND q.id != t.id
+          AND q.id != COALESCE(origin.id, t.id)
+          AND q.status != 'cancelled'
+          AND q.force_fresh_session = true
+          AND q.retry_of_task_id IS NULL
+          AND (
+            q.created_at > COALESCE(origin.created_at, t.created_at)
+            OR (
+              q.created_at = COALESCE(origin.created_at, t.created_at)
+              AND q.id > COALESCE(origin.id, t.id)
+            )
+          )
+      )
+    )
+)::boolean;
 
 -- name: CreateChatTaskSupplement :exec
 INSERT INTO chat_task_supplement (task_id, message_id, chat_session_id, workspace_id, author_id, status)

@@ -129,6 +129,65 @@ func (q *Queries) HasChatTaskAssistantOutcome(ctx context.Context, taskID pgtype
 	return exists, err
 }
 
+const hasPostTaskContextBoundary = `-- name: HasPostTaskContextBoundary :one
+SELECT EXISTS (
+  SELECT 1
+  FROM agent_task_queue t
+  LEFT JOIN agent_task_queue origin ON origin.id = COALESCE(t.chat_input_task_id, t.id)
+  WHERE t.id = $1
+    AND (
+      COALESCE(t.context->>'chat_command', '') = 'compact'
+      OR COALESCE(origin.context->>'chat_command', '') = 'compact'
+      OR EXISTS (
+        SELECT 1 FROM chat_message m
+        WHERE m.chat_session_id = t.chat_session_id
+          AND m.message_kind = 'context_reset'
+          AND (
+            m.task_id IS NULL
+            OR (
+              COALESCE(t.context->>'compacted_from_task_id', '') != m.task_id::text
+              AND COALESCE(origin.context->>'compacted_from_task_id', '') != m.task_id::text
+            )
+          )
+          AND (
+            m.created_at > COALESCE(origin.created_at, t.created_at)
+            OR (
+              m.created_at = COALESCE(origin.created_at, t.created_at)
+              AND m.id > COALESCE(origin.id, t.id)
+            )
+          )
+      )
+      OR EXISTS (
+        SELECT 1 FROM agent_task_queue q
+        WHERE q.chat_session_id = t.chat_session_id
+          AND q.id != t.id
+          AND q.id != COALESCE(origin.id, t.id)
+          AND q.status != 'cancelled'
+          AND q.force_fresh_session = true
+          AND q.retry_of_task_id IS NULL
+          AND (
+            q.created_at > COALESCE(origin.created_at, t.created_at)
+            OR (
+              q.created_at = COALESCE(origin.created_at, t.created_at)
+              AND q.id > COALESCE(origin.id, t.id)
+            )
+          )
+      )
+    )
+)::boolean
+`
+
+// Reports whether a newer unconsumed context_reset divider or non-retry
+// force-fresh turn exists strictly after this task's logical turn origin.
+// Matches LockRunningChatTaskForSupplement so GET /pending-task's
+// can_supplement and POST /messages's steered always agree.
+func (q *Queries) HasPostTaskContextBoundary(ctx context.Context, taskID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPostTaskContextBoundary, taskID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listChatGuidanceInProviderSession = `-- name: ListChatGuidanceInProviderSession :many
 SELECT s.message_id FROM chat_task_supplement s
 JOIN agent_task_queue t ON t.id = s.task_id
@@ -172,26 +231,51 @@ func (q *Queries) ListChatGuidanceInProviderSession(ctx context.Context, arg Lis
 const lockRunningChatTaskForSupplement = `-- name: LockRunningChatTaskForSupplement :one
 SELECT t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at FROM agent_task_queue t
 JOIN task_supplement_capability cap ON cap.task_id = t.id
+LEFT JOIN agent_task_queue origin ON origin.id = COALESCE(t.chat_input_task_id, t.id)
 WHERE t.chat_session_id = $1 AND t.status = 'running'
   AND t.regenerate_quick_actions_for IS NULL
+  AND COALESCE(t.context->>'chat_command', '') != 'compact'
+  AND COALESCE(origin.context->>'chat_command', '') != 'compact'
   AND cap.capability = 'task-supplement-v1'
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
-  -- Never steer a post-/clear message back into a turn that started before the
-  -- context boundary (either a context_reset divider or a queued force-fresh turn).
+  -- Never steer a post-/clear message back into a turn (or its auto-retry)
+  -- whose logical origin started before an unconsumed context_reset divider.
+  -- A /compact divider already consumed by this turn via compacted_from_task_id
+  -- belongs to this turn's own fresh epoch and must still allow steering.
   AND NOT EXISTS (
     SELECT 1 FROM chat_message m
     WHERE m.chat_session_id = t.chat_session_id
       AND m.message_kind = 'context_reset'
-      AND (m.created_at > t.created_at OR (m.created_at = t.created_at AND m.id > t.id))
+      AND (
+        m.task_id IS NULL
+        OR (
+          COALESCE(t.context->>'compacted_from_task_id', '') != m.task_id::text
+          AND COALESCE(origin.context->>'compacted_from_task_id', '') != m.task_id::text
+        )
+      )
+      AND (
+        m.created_at > COALESCE(origin.created_at, t.created_at)
+        OR (
+          m.created_at = COALESCE(origin.created_at, t.created_at)
+          AND m.id > COALESCE(origin.id, t.id)
+        )
+      )
   )
   AND NOT EXISTS (
     SELECT 1 FROM agent_task_queue q
     WHERE q.chat_session_id = t.chat_session_id
       AND q.id != t.id
+      AND q.id != COALESCE(origin.id, t.id)
       AND q.status != 'cancelled'
       AND q.force_fresh_session = true
       AND q.retry_of_task_id IS NULL
-      AND (q.created_at > t.created_at OR (q.created_at = t.created_at AND q.id > t.id))
+      AND (
+        q.created_at > COALESCE(origin.created_at, t.created_at)
+        OR (
+          q.created_at = COALESCE(origin.created_at, t.created_at)
+          AND q.id > COALESCE(origin.id, t.id)
+        )
+      )
   )
 ORDER BY t.created_at, t.id
 LIMIT 1

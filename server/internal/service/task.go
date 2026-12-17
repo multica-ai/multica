@@ -2683,6 +2683,31 @@ func mergeTaskContextKey(raw []byte, key, value string) []byte {
 	return encoded
 }
 
+// resolveChatTaskOrigin returns the logical turn's root (created_at, id) for a
+// chat task. Auto-retry clones carry a newer created_at and id, but inherit
+// chat_input_task_id from their root turn; ordering against manual /clear
+// dividers and queued follow-ups must compare against the root turn so a late
+// retry cannot leap over a /clear issued after the original turn began.
+func resolveChatTaskOrigin(ctx context.Context, q *db.Queries, t db.AgentTaskQueue) (pgtype.Timestamptz, pgtype.UUID, error) {
+	originID := t.ID
+	if t.ChatInputTaskID.Valid && t.ChatInputTaskID != t.ID {
+		originID = t.ChatInputTaskID
+	} else if t.RetryOfTaskID.Valid && t.RetryOfTaskID != t.ID {
+		originID = t.RetryOfTaskID
+	}
+	if originID == t.ID {
+		return t.CreatedAt, t.ID, nil
+	}
+	origin, err := q.GetAgentTask(ctx, originID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return t.CreatedAt, t.ID, nil
+		}
+		return pgtype.Timestamptz{}, pgtype.UUID{}, err
+	}
+	return origin.CreatedAt, origin.ID, nil
+}
+
 // ClearDirectChatContext atomically clears a direct chat's LLM resume pointer
 // and appends a visible context_reset divider row (no agent task enqueued).
 // The next message sent to this session consumes the divider and starts a fresh
@@ -5753,23 +5778,42 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		}
 
 		if t.ChatSessionID.Valid {
+			originCreatedAt, originID, originErr := resolveChatTaskOrigin(ctx, qtx, t)
+			if originErr != nil {
+				return fmt.Errorf("resolve chat task origin: %w", originErr)
+			}
+			firstClear, clearErr := qtx.GetEarliestPostTaskManualClear(ctx, db.GetEarliestPostTaskManualClearParams{
+				ChatSessionID:  t.ChatSessionID,
+				AfterCreatedAt: originCreatedAt,
+				AfterID:        originID,
+			})
+			hasManualClear := clearErr == nil
+			if clearErr != nil && !errors.Is(clearErr, pgx.ErrNoRows) {
+				return fmt.Errorf("check post-task manual clear: %w", clearErr)
+			}
+
 			// Pin the chat_session's runtime_id alongside the session_id so the
 			// next claim can apply the runtime-guard. Both fields move together:
 			// when there's no session_id to record, leave runtime_id untouched
 			// (NULL → COALESCE keeps the existing value).
-			var sessionRuntimeID pgtype.UUID
-			if sessionID != "" {
-				sessionRuntimeID = t.RuntimeID
-			}
-			// COALESCE in SQL guarantees empty inputs don't wipe the
-			// existing resume pointer; we still surface DB errors.
-			if err := qtx.UpdateChatSessionSession(ctx, db.UpdateChatSessionSessionParams{
-				ID:        t.ChatSessionID,
-				SessionID: pgtype.Text{String: sessionID, Valid: sessionID != ""},
-				WorkDir:   pgtype.Text{String: workDir, Valid: workDir != ""},
-				RuntimeID: sessionRuntimeID,
-			}); err != nil {
-				return fmt.Errorf("update chat session resume pointer: %w", err)
+			// Skip when the user explicitly ran /clear after this logical turn
+			// started — otherwise a pre-clear turn (or its auto-retry) finishing
+			// late would resurrect the cleared provider session.
+			if !hasManualClear {
+				var sessionRuntimeID pgtype.UUID
+				if sessionID != "" {
+					sessionRuntimeID = t.RuntimeID
+				}
+				// COALESCE in SQL guarantees empty inputs don't wipe the
+				// existing resume pointer; we still surface DB errors.
+				if err := qtx.UpdateChatSessionSession(ctx, db.UpdateChatSessionSessionParams{
+					ID:        t.ChatSessionID,
+					SessionID: pgtype.Text{String: sessionID, Valid: sessionID != ""},
+					WorkDir:   pgtype.Text{String: workDir, Valid: workDir != ""},
+					RuntimeID: sessionRuntimeID,
+				}); err != nil {
+					return fmt.Errorf("update chat session resume pointer: %w", err)
+				}
 			}
 			// A turn that recovered by abandoning its session still has to
 			// retire it here. The COALESCE above cannot: a fresh retry that
@@ -5809,19 +5853,10 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 				if chatAssistantMsg != nil &&
 					chatAssistantMsg.MessageKind == protocol.ChatMessageKindMessage &&
 					strings.TrimSpace(chatAssistantMsg.Content) != "" {
-					// Check whether the user ran an explicit /clear AFTER this
-					// /compact was created. Any turns after that /clear must
-					// start clean without inheriting this in-flight summary.
-					firstClear, clearErr := qtx.GetEarliestPostTaskManualClear(ctx, db.GetEarliestPostTaskManualClearParams{
-						ChatSessionID:  t.ChatSessionID,
-						AfterCreatedAt: t.CreatedAt,
-						AfterID:        t.ID,
-					})
-					hasManualClear := clearErr == nil
-					if clearErr != nil && !errors.Is(clearErr, pgx.ErrNoRows) {
-						return fmt.Errorf("check post-compact manual clear: %w", clearErr)
-					}
-
+					// Use the logical turn origin (not a later auto-retry row's
+					// timestamp): if the user ran /clear after the original
+					// /compact was created, do not emit a duplicate divider or
+					// inject the stale summary into turns after that /clear.
 					if !hasManualClear {
 						resetRow, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
 							ID:            dbid.NewV7(),
@@ -5844,8 +5879,8 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 					// stale pre-compact session.
 					nextParams := db.GetEarliestQueuedChatTaskAfterParams{
 						ChatSessionID:  t.ChatSessionID,
-						AfterCreatedAt: t.CreatedAt,
-						AfterID:        t.ID,
+						AfterCreatedAt: originCreatedAt,
+						AfterID:        originID,
 					}
 					if hasManualClear {
 						nextParams.BeforeCreatedAt = firstClear.CreatedAt
@@ -6438,17 +6473,32 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			// next claim can apply the runtime-guard. Both fields move together:
 			// when there's no session_id to record, leave runtime_id untouched
 			// (NULL → COALESCE keeps the existing value).
-			var sessionRuntimeID pgtype.UUID
-			if report.SessionID != "" {
-				sessionRuntimeID = t.RuntimeID
+			originCreatedAt, originID, originErr := resolveChatTaskOrigin(ctx, qtx, t)
+			if originErr != nil {
+				return fmt.Errorf("resolve chat task origin: %w", originErr)
 			}
-			if err := qtx.UpdateChatSessionSession(ctx, db.UpdateChatSessionSessionParams{
-				ID:        t.ChatSessionID,
-				SessionID: pgtype.Text{String: report.SessionID, Valid: report.SessionID != ""},
-				WorkDir:   pgtype.Text{String: report.WorkDir, Valid: report.WorkDir != ""},
-				RuntimeID: sessionRuntimeID,
-			}); err != nil {
-				return fmt.Errorf("update chat session resume pointer: %w", err)
+			_, clearErr := qtx.GetEarliestPostTaskManualClear(ctx, db.GetEarliestPostTaskManualClearParams{
+				ChatSessionID:  t.ChatSessionID,
+				AfterCreatedAt: originCreatedAt,
+				AfterID:        originID,
+			})
+			hasManualClear := clearErr == nil
+			if clearErr != nil && !errors.Is(clearErr, pgx.ErrNoRows) {
+				return fmt.Errorf("check post-task manual clear: %w", clearErr)
+			}
+			if !hasManualClear {
+				var sessionRuntimeID pgtype.UUID
+				if report.SessionID != "" {
+					sessionRuntimeID = t.RuntimeID
+				}
+				if err := qtx.UpdateChatSessionSession(ctx, db.UpdateChatSessionSessionParams{
+					ID:        t.ChatSessionID,
+					SessionID: pgtype.Text{String: report.SessionID, Valid: report.SessionID != ""},
+					WorkDir:   pgtype.Text{String: report.WorkDir, Valid: report.WorkDir != ""},
+					RuntimeID: sessionRuntimeID,
+				}); err != nil {
+					return fmt.Errorf("update chat session resume pointer: %w", err)
+				}
 			}
 		}
 

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -675,6 +675,41 @@ func TestDirectChatCommands_NoSteerAfterClear(t *testing.T) {
 	})
 }
 
+// boundedPoolBarrierTxStarter forces `target` concurrent Begin calls to hold
+// transactions simultaneously before any continues, deterministically
+// exhausting a `MaxConns = target` pool if any handler borrows a second conn.
+type boundedPoolBarrierTxStarter struct {
+	pool    *pgxpool.Pool
+	mu      sync.Mutex
+	waiting int
+	target  int
+	release chan struct{}
+}
+
+func (b *boundedPoolBarrierTxStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := b.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	b.waiting++
+	waiting := b.waiting
+	ch := b.release
+	if waiting == b.target {
+		close(ch)
+	}
+	b.mu.Unlock()
+	if waiting < b.target {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			_ = tx.Rollback(context.Background())
+			return nil, ctx.Err()
+		}
+	}
+	return tx, nil
+}
+
 func TestDirectChatCommands_IssueBoundedPoolConcurrency(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -683,28 +718,33 @@ func TestDirectChatCommands_IssueBoundedPoolConcurrency(t *testing.T) {
 	if dsn == "" {
 		t.Skip("DATABASE_URL not set")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	ctx := t.Context()
 
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatalf("parse pool config: %v", err)
 	}
-	// Strictly cap the pool at 4 connections: if `/issue` held an outer tx
-	// while acquiring a second connection for lookup/IssueService.Create, 4
-	// concurrent requests with distinct submission_ids would immediately
-	// exhaust the pool and deadlock until timeout.
-	cfg.MaxConns = 4
+	// Strictly cap the pool at 4 connections and synchronize all 4 Begin calls
+	// at a barrier: if `/issue` held an outer tx while acquiring a second
+	// connection for lookup/IssueService.Create, all 4 connections are held
+	// simultaneously and the test blocks deterministically (caught by go test -timeout).
+	const workers = 4
+	cfg.MaxConns = workers
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatalf("create bounded pool: %v", err)
 	}
 	defer pool.Close()
 
+	barrier := &boundedPoolBarrierTxStarter{
+		pool:    pool,
+		target:  workers,
+		release: make(chan struct{}),
+	}
 	boundedQueries := db.New(pool)
 	boundedHandler := New(
 		boundedQueries,
-		pool,
+		barrier,
 		testHandler.Hub,
 		testHandler.Bus,
 		service.NewEmailService(),
@@ -716,7 +756,6 @@ func TestDirectChatCommands_IssueBoundedPoolConcurrency(t *testing.T) {
 
 	_, sessionID, _, _ := setupDirectChatSession(t, ctx, "bounded pool /issue")
 
-	const workers = 4
 	start := make(chan struct{})
 	results := make([]SendChatMessageResponse, workers)
 	var wg sync.WaitGroup
@@ -726,15 +765,13 @@ func TestDirectChatCommands_IssueBoundedPoolConcurrency(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-start
-			reqCtx, reqCancel := context.WithTimeout(ctx, 8*time.Second)
-			defer reqCancel()
 			body := map[string]any{
 				"content":                   "/issue " + prefix + "-" + string(rune('A'+idx)),
 				"submission_id":             uuid.NewString(),
 				"supports_control_commands": true,
 			}
 			req := withChatTestWorkspaceCtx(t, withURLParam(
-				newRequest("POST", "/api/chat/sessions/"+sessionID+"/messages", body).WithContext(reqCtx),
+				newRequest("POST", "/api/chat/sessions/"+sessionID+"/messages", body).WithContext(ctx),
 				"sessionId",
 				sessionID,
 			))
@@ -755,6 +792,208 @@ func TestDirectChatCommands_IssueBoundedPoolConcurrency(t *testing.T) {
 	}
 	if len(seen) != workers {
 		t.Fatalf("got %d distinct issues across %d distinct submission_ids, want %d", len(seen), workers, workers)
+	}
+}
+
+func TestDirectChatCommands_RetryDoesNotBypassClear(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+
+	assertPendingCanSupplement := func(t *testing.T, sessionID string, want bool) {
+		t.Helper()
+		req := withChatTestWorkspaceCtx(t, withURLParam(
+			newRequest("GET", "/api/chat/sessions/"+sessionID+"/pending-task", nil),
+			"sessionId",
+			sessionID,
+		))
+		var pending PendingChatTaskResponse
+		testutil.Call(t, testHandler.GetPendingChatTask, req).Want(http.StatusOK).JSON(&pending)
+		if pending.CanSupplement != want {
+			t.Fatalf("pending can_supplement = %v, want %v (pending=%+v)", pending.CanSupplement, want, pending)
+		}
+	}
+
+	t.Run("plain task auto-retry after bare clear neither accepts steering nor revives prior session", func(t *testing.T) {
+		_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "plain retry after clear")
+		dbfx.Exec(t, `UPDATE agent_runtime SET provider = 'codex' WHERE id = $1`, runtimeID)
+		dbfx.Exec(t, `UPDATE chat_session SET session_id = 'prov-pre-clear', runtime_id = $2 WHERE id = $1`, sessionID, runtimeID)
+
+		initial := sendDirectChatJSON(t, sessionID, map[string]any{"content": "initial work"}, http.StatusCreated)
+		claimedInitial := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimedInitial == nil || claimedInitial.ID != initial.TaskID {
+			t.Fatalf("claimed initial = %+v, want %s", claimedInitial, initial.TaskID)
+		}
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(initial.TaskID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+			t.Fatalf("StartTask initial: %v", err)
+		}
+		assertPendingCanSupplement(t, sessionID, true)
+
+		// User runs bare /clear while the old turn is running.
+		cleared := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear"}, http.StatusCreated)
+		if cleared.Command != "clear" {
+			t.Fatalf("unexpected bare /clear response: %+v", cleared)
+		}
+		assertPendingCanSupplement(t, sessionID, false)
+
+		// Old turn fails with a retryable network error -> creates an auto-retry clone
+		// whose created_at is AFTER the /clear divider, inheriting chat_input_task_id = initial.TaskID.
+		if _, err := testHandler.TaskService.FailTask(ctx, parseUUID(initial.TaskID), "connection reset", "prov-pre-clear", "/work", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+		var retryID string
+		if err := testPool.QueryRow(ctx, `SELECT id::text FROM agent_task_queue WHERE parent_task_id = $1`, initial.TaskID).Scan(&retryID); err != nil {
+			t.Fatalf("find retry child: %v", err)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'dispatched', fire_at = NULL WHERE id = $1`, retryID)
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(retryID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+			t.Fatalf("StartTask retry: %v", err)
+		}
+
+		// During the retry: can_supplement MUST remain false and a plain send MUST queue (not steer into retry).
+		assertPendingCanSupplement(t, sessionID, false)
+		afterClear := sendDirectChatJSON(t, sessionID, map[string]any{
+			"steer":   true,
+			"content": "fresh topic after clear during retry",
+		}, http.StatusCreated)
+		if afterClear.Steered || !afterClear.Queued || afterClear.TaskID == retryID {
+			t.Fatalf("post-clear message steered into old task retry %s: %+v", retryID, afterClear)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM chat_task_supplement WHERE task_id = $1`, retryID); n != 0 {
+			t.Fatalf("retry task received %d supplement(s), want 0", n)
+		}
+
+		// Finish the old retry reporting its pre-clear provider session.
+		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(retryID), []byte(`{"output":"old retry reply"}`), "prov-pre-clear", "/work", "", false, "", ""); err != nil {
+			t.Fatalf("CompleteTask retry: %v", err)
+		}
+
+		// Next turn (queued after /clear) MUST start fresh with empty prior_session_id.
+		claimed := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimed == nil || claimed.ID != afterClear.TaskID {
+			t.Fatalf("claimed task = %+v, want %s", claimed, afterClear.TaskID)
+		}
+		if claimed.PriorSessionID != "" {
+			t.Fatalf("post-clear turn resumed stale prior_session_id = %q after old retry finished", claimed.PriorSessionID)
+		}
+	})
+
+	t.Run("compact auto-retry after bare clear neither duplicates divider nor re-injects summary", func(t *testing.T) {
+		_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "compact retry after clear")
+		dbfx.Exec(t, `UPDATE chat_session SET session_id = 'prov-before-compact', runtime_id = $2 WHERE id = $1`, sessionID, runtimeID)
+
+		compactResp := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/compact focus on auth"}, http.StatusCreated)
+		compactClaim := claimDirectChatTask(t, runtimeID, daemonID)
+		if compactClaim == nil || compactClaim.ID != compactResp.TaskID {
+			t.Fatalf("claimed = %+v, want compact task %s", compactClaim, compactResp.TaskID)
+		}
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(compactResp.TaskID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+			t.Fatalf("StartTask compact: %v", err)
+		}
+
+		// User explicitly runs bare /clear while /compact is running.
+		sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear"}, http.StatusCreated)
+
+		// /compact fails with a network error -> auto-retries with a newer created_at.
+		if _, err := testHandler.TaskService.FailTask(ctx, parseUUID(compactResp.TaskID), "connection reset", "prov-before-compact", "/work", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask compact: %v", err)
+		}
+		var retryID string
+		if err := testPool.QueryRow(ctx, `SELECT id::text FROM agent_task_queue WHERE parent_task_id = $1`, compactResp.TaskID).Scan(&retryID); err != nil {
+			t.Fatalf("find compact retry child: %v", err)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'dispatched', fire_at = NULL WHERE id = $1`, retryID)
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(retryID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+			t.Fatalf("StartTask compact retry: %v", err)
+		}
+		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(retryID), []byte(`{"output":"STALE_PRE_CLEAR_SUMMARY"}`), "prov-before-compact", "/work", "", false, "", ""); err != nil {
+			t.Fatalf("CompleteTask compact retry: %v", err)
+		}
+
+		// Must NOT have inserted a second context_reset divider.
+		if n := dbfx.Count(t, `SELECT count(*) FROM chat_message WHERE chat_session_id = $1 AND message_kind = 'context_reset'`, sessionID); n != 1 {
+			t.Fatalf("got %d context_reset dividers after compact retry completed post-/clear, want 1", n)
+		}
+
+		// Follow-up sent after retry completes must start clean with NO stale summary and NO prior_session_id.
+		nextResp := sendDirectChatJSON(t, sessionID, map[string]any{"content": "brand new question"}, http.StatusCreated)
+		nextClaim := claimDirectChatTask(t, runtimeID, daemonID)
+		if nextClaim == nil || nextClaim.ID != nextResp.TaskID {
+			t.Fatalf("claimed = %+v, want %s", nextClaim, nextResp.TaskID)
+		}
+		if nextClaim.PriorSessionID != "" {
+			t.Fatalf("post-clear turn got prior_session_id=%q, want empty", nextClaim.PriorSessionID)
+		}
+		if strings.Contains(nextClaim.ChatMessage, "STALE_PRE_CLEAR_SUMMARY") {
+			t.Fatalf("post-clear turn leaked stale summary from retried /compact: %q", nextClaim.ChatMessage)
+		}
+	})
+}
+
+func TestDirectChatCommands_CompactPromotedTurnAllowsSteering(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "compact promoted steer")
+	dbfx.Exec(t, `UPDATE agent_runtime SET provider = 'codex' WHERE id = $1`, runtimeID)
+	dbfx.Exec(t, `UPDATE chat_session SET session_id = 'prov-old', runtime_id = $2 WHERE id = $1`, sessionID, runtimeID)
+
+	// 1. Start running /compact.
+	compactResp := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/compact"}, http.StatusCreated)
+	compactClaim := claimDirectChatTask(t, runtimeID, daemonID)
+	if compactClaim == nil || compactClaim.ID != compactResp.TaskID {
+		t.Fatalf("claimed = %+v, want compact task %s", compactClaim, compactResp.TaskID)
+	}
+	if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(compactResp.TaskID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+		t.Fatalf("StartTask compact: %v", err)
+	}
+
+	// 2. Queue a normal follow-up BEFORE /compact finishes (so its created_at < compact divider created_at).
+	queuedResp := sendDirectChatJSON(t, sessionID, map[string]any{
+		"steer":   true,
+		"content": "continue after compact",
+	}, http.StatusCreated)
+	if queuedResp.Steered || !queuedResp.Queued {
+		t.Fatalf("follow-up while /compact runs must queue, got %+v", queuedResp)
+	}
+
+	// 3. Complete /compact -> inserts context_reset divider (with task_id = compact) and promotes queuedResp.
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(compactResp.TaskID), []byte(`{"output":"COMPACTED_SUMMARY_BODY"}`), "prov-old", "/work", "", false, "", ""); err != nil {
+		t.Fatalf("CompleteTask compact: %v", err)
+	}
+
+	// 4. Claim & start the promoted follow-up with supplement capability.
+	promotedClaim := claimDirectChatTask(t, runtimeID, daemonID)
+	if promotedClaim == nil || promotedClaim.ID != queuedResp.TaskID {
+		t.Fatalf("claimed = %+v, want promoted %s", promotedClaim, queuedResp.TaskID)
+	}
+	if !strings.Contains(promotedClaim.ChatMessage, "COMPACTED_SUMMARY_BODY") {
+		t.Fatalf("promoted turn missing compacted summary: %q", promotedClaim.ChatMessage)
+	}
+	if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(promotedClaim.ID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+		t.Fatalf("StartTask promoted: %v", err)
+	}
+
+	// 5. Both GET /pending-task and POST /messages MUST agree that steering is allowed.
+	req := withChatTestWorkspaceCtx(t, withURLParam(
+		newRequest("GET", "/api/chat/sessions/"+sessionID+"/pending-task", nil),
+		"sessionId",
+		sessionID,
+	))
+	var pending PendingChatTaskResponse
+	testutil.Call(t, testHandler.GetPendingChatTask, req).Want(http.StatusOK).JSON(&pending)
+	if !pending.CanSupplement {
+		t.Fatalf("pending can_supplement = false for compact-promoted running turn, want true (%+v)", pending)
+	}
+
+	steeredResp := sendDirectChatJSON(t, sessionID, map[string]any{
+		"steer":   true,
+		"content": "additional detail while promoted turn runs",
+	}, http.StatusCreated)
+	if !steeredResp.Steered || steeredResp.Queued || steeredResp.TaskID != promotedClaim.ID {
+		t.Fatalf("follow-up while compact-promoted turn runs did not steer: got %+v (want task %s)", steeredResp, promotedClaim.ID)
 	}
 }
 

@@ -1156,9 +1156,9 @@ LIMIT $2;
 
 -- name: GetLatestPendingContextReset :one
 -- Returns the newest context_reset divider in a direct chat when no subsequent
--- non-cancelled task has consumed it yet (ignoring the compact task that
--- authored the divider itself, and treating any already-queued task promoted
--- with compacted_from_task_id = m.task_id as having consumed the divider).
+-- non-cancelled logical turn (origin row) has consumed it yet. Auto-retry
+-- clones inherit chat_input_task_id from their pre-reset root turn, so their
+-- later created_at must not consume a divider written after the root turn.
 SELECT m.id, m.task_id, m.created_at
 FROM chat_message m
 WHERE m.chat_session_id = $1
@@ -1166,11 +1166,21 @@ WHERE m.chat_session_id = $1
   AND NOT EXISTS (
     SELECT 1
     FROM agent_task_queue t
+    LEFT JOIN agent_task_queue origin
+      ON origin.id = COALESCE(t.chat_input_task_id, t.id)
     WHERE t.chat_session_id = $1
       AND t.status != 'cancelled'
-      AND (m.task_id IS NULL OR t.id != m.task_id)
+      AND t.retry_of_task_id IS NULL
       AND (
-        t.created_at >= m.created_at
+        m.task_id IS NULL
+        OR (t.id != m.task_id AND COALESCE(t.chat_input_task_id, t.id) != m.task_id)
+      )
+      AND (
+        COALESCE(origin.created_at, t.created_at) > m.created_at
+        OR (
+          COALESCE(origin.created_at, t.created_at) = m.created_at
+          AND COALESCE(origin.id, t.id) >= m.id
+        )
         OR (m.task_id IS NOT NULL AND t.context->>'compacted_from_task_id' = m.task_id::text)
       )
   )

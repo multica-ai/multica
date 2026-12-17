@@ -1121,13 +1121,17 @@ export function useChatController(opts?: { isActive?: boolean }) {
     if (pendingTask?.can_supplement === undefined) return undefined;
     if (!pendingTask.can_supplement || !pendingTask.task_id) return false;
     const taskStartedMs = pendingTask.created_at ? Date.parse(pendingTask.created_at) : NaN;
-    const hasPostTaskReset = messages.some((m) => {
-      if (m.message_kind !== "context_reset") return false;
+    // Only manual `/clear` dividers (task_id === null) force a local override;
+    // `/compact`-authored dividers carry a task_id and may already have been
+    // consumed by the running turn (via compacted_from_task_id), which the
+    // server evaluates authoritatively in `pendingTask.can_supplement`.
+    const hasPostTaskManualReset = messages.some((m) => {
+      if (m.message_kind !== "context_reset" || m.task_id) return false;
       if (Number.isNaN(taskStartedMs)) return true;
       const msgMs = Date.parse(m.created_at);
       return Number.isNaN(msgMs) || msgMs >= taskStartedMs;
     });
-    return !hasPostTaskReset;
+    return !hasPostTaskManualReset;
   }, [pendingTask, messages]);
 
   return {

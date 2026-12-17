@@ -78,6 +78,7 @@ const h = vi.hoisted(() => {
     agents: [] as Agent[],
     projects: [] as Project[],
     pendingTask: null as ChatPendingTask | null,
+    messagesPages: undefined as { messages: Record<string, unknown>[]; has_more: boolean }[] | undefined,
     messagesQueryEnabled: undefined as boolean | undefined,
     draftRestores: null as
       | { restores: { id: string; chat_session_id: string; content: string }[] }
@@ -184,7 +185,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
     useInfiniteQuery: (options: { enabled?: boolean }) => {
       h.messagesQueryEnabled = options.enabled;
       return {
-        data: undefined,
+        data: h.messagesPages ? { pages: h.messagesPages } : undefined,
         isLoading: false,
         fetchNextPage: vi.fn(),
         hasNextPage: false,
@@ -1689,5 +1690,37 @@ describe("useChatController revoked invoke permission", () => {
     expect(pendingCall).toBeDefined();
     const updated = (pendingCall![1] as (old?: ChatPendingTask) => ChatPendingTask)(runningTask);
     expect(updated.can_supplement).toBe(false);
+  });
+
+  it("keeps canSteerWhileRunning true when only a /compact-authored context_reset divider (task_id set) follows pendingTask.created_at", () => {
+    invokableAgentIds.current = ["agent-a"];
+    const promotedTask: ChatPendingTask = {
+      task_id: "task-promoted-after-compact",
+      status: "running",
+      created_at: "2026-04-02T00:00:10Z",
+      supports_queue: true,
+      can_supplement: true,
+    };
+    // Seed a /compact-authored divider whose timestamp is AFTER the queued task's
+    // created_at (because the task was queued while /compact was still running).
+    h.messagesPages = [
+      {
+        messages: [
+          {
+            id: "msg-compact-divider",
+            chat_session_id: "revoked",
+            role: "assistant",
+            content: "",
+            task_id: "task-compact-1",
+            message_kind: "context_reset",
+            created_at: "2026-04-02T00:00:20Z",
+          },
+        ],
+        has_more: false,
+      },
+    ];
+    const result = setup("revoked", [revokedSession], [agentA], promotedTask);
+    expect(result.current.canSteerWhileRunning).toBe(true);
+    h.messagesPages = undefined;
   });
 });

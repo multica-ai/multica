@@ -47,6 +47,7 @@ vi.mock("../../editor", () => ({
   ContentEditor: forwardRef<
     unknown,
     {
+      defaultValue?: string;
       placeholder: string;
       onUpdate: (md: string) => void;
       quickActionMenu?: {
@@ -56,9 +57,9 @@ vi.mock("../../editor", () => ({
       };
     }
   >(
-    function ContentEditor({ placeholder, onUpdate, quickActionMenu }, ref) {
+    function ContentEditor({ defaultValue = "", placeholder, onUpdate, quickActionMenu }, ref) {
       capturedQuickActionMenus.set(placeholder, quickActionMenu);
-      const [value, setValue] = useState("");
+      const [value, setValue] = useState(defaultValue);
       useImperativeHandle(ref, () => ({
         getMarkdown: () => value,
         clearContent: () => setValue(""),
@@ -249,4 +250,43 @@ it("wires /status in an open discussion reply composer to resolve the thread (an
 
   replyMenu?.onCommandAction?.("status");
   await waitFor(() => expect(resolveMock).toHaveBeenCalledWith({ commentId: "c1", resolved: true }));
+});
+
+it("preserves an unsent reply draft when resolving via /status and reopening the discussion", async () => {
+  resolveMock.mockResolvedValue({});
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const handlers = { onActivate: vi.fn(), onDeactivate: vi.fn(), onDraftDone: vi.fn(), onClose: vi.fn() };
+  const makeTree = (resolvedAt: string | null) => (
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocCommentsPanel
+          docId="d1"
+          threads={discussion(resolvedAt ? { resolvedAt, resolvedByType: "member", resolvedById: "me" } : {})}
+          missing={new Set()}
+          activeId="c1"
+          draft={null}
+          {...handlers}
+        />
+      </I18nProvider>
+    </QueryClientProvider>
+  );
+
+  const { rerender } = render(makeTree(null));
+  const replyBox = screen.getByRole("textbox", { name: "Reply, or @ someone..." }) as HTMLTextAreaElement;
+  fireEvent.change(replyBox, { target: { value: "Keep this unsent note" } });
+  expect(replyBox.value).toBe("Keep this unsent note");
+
+  // Trigger `/status` -> resolves discussion, which unmounts the reply composer.
+  capturedQuickActionMenus.get("Reply, or @ someone...")?.onCommandAction?.("status");
+  await waitFor(() => expect(resolveMock).toHaveBeenCalledWith({ commentId: "c1", resolved: true }));
+
+  rerender(makeTree("2026-11-25T10:00:00Z"));
+  expect(screen.queryByRole("textbox", { name: "Reply, or @ someone..." })).toBeNull();
+
+  // Click Reopen on the resolved discussion, then rerender as open -> composer remounts with preserved draft.
+  fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+  await waitFor(() => expect(resolveMock).toHaveBeenCalledWith({ commentId: "c1", resolved: false }));
+  rerender(makeTree(null));
+  const reopenedBox = screen.getByRole("textbox", { name: "Reply, or @ someone..." }) as HTMLTextAreaElement;
+  expect(reopenedBox.value).toBe("Keep this unsent note");
 });

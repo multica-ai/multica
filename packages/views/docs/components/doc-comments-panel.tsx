@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -53,6 +53,8 @@ function Composer({
   placeholder,
   submitLabel,
   autoFocus,
+  initialDraft = "",
+  onDraftChange,
   onSubmit,
   onCancel,
   onResolve,
@@ -60,13 +62,15 @@ function Composer({
   placeholder: string;
   submitLabel: string;
   autoFocus?: boolean;
+  initialDraft?: string;
+  onDraftChange?: (content: string) => void;
   onSubmit: (content: string) => Promise<unknown>;
   onCancel?: () => void;
   onResolve?: () => void;
 }) {
   const { t } = useT("docs");
   const ref = useRef<ContentEditorRef>(null);
-  const [empty, setEmpty] = useState(true);
+  const [empty, setEmpty] = useState(!initialDraft.trim());
   const [pending, setPending] = useState(false);
   const quickActionMenu = useMemo<BuiltinCommandSuggestionOptions | undefined>(() => {
     if (!onResolve) return undefined;
@@ -75,10 +79,15 @@ function Composer({
       getActionDescription: (action) =>
         action === "status" ? t(($) => $.comments.resolve) : undefined,
       onCommandAction: (action) => {
-        if (action === "status") onResolve();
+        if (action === "status") {
+          // Persist any unsent text remaining after `/status` is deleted so
+          // unmounting the reply box on resolve never loses the user's draft.
+          onDraftChange?.(ref.current?.getMarkdown() ?? "");
+          onResolve();
+        }
       },
     };
-  }, [onResolve, t]);
+  }, [onDraftChange, onResolve, t]);
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
@@ -89,6 +98,7 @@ function Composer({
     onSubmit(content).then(
       () => {
         ref.current?.clearContent();
+        onDraftChange?.("");
         setEmpty(true);
         setPending(false);
       },
@@ -104,14 +114,17 @@ function Composer({
     <div className="mt-3 flex items-end gap-1 rounded-lg border border-input bg-background py-1 pr-1 pl-2.5 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 motion-reduce:transition-none">
       <ContentEditor
         ref={ref}
-        defaultValue=""
+        defaultValue={initialDraft}
         placeholder={placeholder}
         mentionHideGuests
         mentionHideSquads
         enableSlashCommands
         slashCommandMode="command"
         quickActionMenu={quickActionMenu}
-        onUpdate={(md) => setEmpty(!md.trim())}
+        onUpdate={(md) => {
+          setEmpty(!md.trim());
+          onDraftChange?.(md);
+        }}
         onSubmit={submit}
         debounceMs={0}
         className="max-h-48 min-h-7 min-w-0 flex-1 overflow-y-auto py-1 text-body"
@@ -288,6 +301,8 @@ function ThreadCard({
   runs,
   active,
   missing,
+  replyDraft,
+  onReplyDraftChange,
   onActivate,
   onResolvedChange,
 }: {
@@ -297,6 +312,8 @@ function ThreadCard({
   runs: DocTaskRun[];
   active: boolean;
   missing: boolean;
+  replyDraft: string;
+  onReplyDraftChange: (content: string) => void;
   onActivate: () => void;
   onResolvedChange: (resolved: boolean) => void;
 }) {
@@ -419,6 +436,8 @@ function ThreadCard({
           <Composer
             placeholder={t(($) => $.comments.reply_placeholder)}
             submitLabel={t(($) => $.comments.reply)}
+            initialDraft={replyDraft}
+            onDraftChange={onReplyDraftChange}
             onSubmit={(content) => reply.mutateAsync({ content, parentId: thread.root.id })}
             onResolve={() => {
               if (!resolve.isPending) void setResolved(true);
@@ -499,6 +518,23 @@ export function DocCommentsPanel({
   const wsId = useWorkspaceId();
   const { data: runs = NO_RUNS } = useQuery(docTaskRunsOptions(wsId, docId));
   const [tab, setTab] = useState<"open" | "resolved">("open");
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const setReplyDraft = useCallback(
+    (threadId: string, content: string) => {
+      const key = `${docId}:${threadId}`;
+      setReplyDrafts((prev) => {
+        if (!content) {
+          if (!(key in prev)) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        }
+        if (prev[key] === content) return prev;
+        return { ...prev, [key]: content };
+      });
+    },
+    [docId],
+  );
   const open = threads.filter((th) => !th.root.resolvedAt);
   const resolved = threads.filter((th) => th.root.resolvedAt);
   const activeResolved = !!activeId && resolved.some((th) => th.root.id === activeId);
@@ -586,6 +622,8 @@ export function DocCommentsPanel({
                 runs={docThreadRuns(runs, thread.root.id)}
                 active={thread.root.id === activeId}
                 missing={missing.has(thread.root.id)}
+                replyDraft={replyDrafts[`${docId}:${thread.root.id}`] ?? ""}
+                onReplyDraftChange={(content) => setReplyDraft(thread.root.id, content)}
                 onActivate={() => onActivate(thread.root.id)}
                 onResolvedChange={(resolved) => {
                   // Resolving keeps you on the open list for the next discussion;
