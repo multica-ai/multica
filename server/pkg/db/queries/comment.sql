@@ -83,9 +83,10 @@ LIMIT $4;
 -- discussion but also triage which thread to drill into (biggest / most
 -- recently active) before fetching any specific reply thread.
 --
--- `selected_roots` takes the newest @row_limit roots. The final SELECT restores
+-- `selected_roots` takes the newest @row_limit roots, older than the
+-- (created_at, id) cursor when @has_cursor is set. The final SELECT restores
 -- chronological order, so the defensive cap drops the oldest roots without
--- changing the wire order. The recursive `membership` walk only expands those
+-- changing the wire order, and the cursor reads past it. The recursive `membership` walk only expands those
 -- selected threads rather than every thread in the issue, and labels every
 -- descendant with its root so the stats stay correct at any reply depth.
 --
@@ -111,6 +112,10 @@ selected_roots AS (
     FROM issue_comments ic
     WHERE ic.in_workspace
       AND ic.parent_id IS NULL
+      AND (
+          @has_cursor::boolean = FALSE
+          OR (ic.created_at, ic.id) < (@before_at::timestamptz, @before_id::uuid)
+      )
     ORDER BY ic.created_at DESC, ic.id DESC
     LIMIT @row_limit
 ),

@@ -1693,8 +1693,12 @@ selected_roots AS (
     FROM issue_comments ic
     WHERE ic.in_workspace
       AND ic.parent_id IS NULL
+      AND (
+          $3::boolean = FALSE
+          OR (ic.created_at, ic.id) < ($4::timestamptz, $5::uuid)
+      )
     ORDER BY ic.created_at DESC, ic.id DESC
-    LIMIT $3
+    LIMIT $6
 ),
 membership(id, root_id, comment_created_at, resolved_at) AS (
     SELECT sr.id, sr.id AS root_id, sr.created_at, sr.resolved_at
@@ -1738,9 +1742,12 @@ ORDER BY c.created_at ASC, c.id ASC
 `
 
 type ListRootCommentsForIssueParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	RowLimit    int32       `json:"row_limit"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	HasCursor   bool               `json:"has_cursor"`
+	BeforeAt    pgtype.Timestamptz `json:"before_at"`
+	BeforeID    pgtype.UUID        `json:"before_id"`
+	RowLimit    int32              `json:"row_limit"`
 }
 
 type ListRootCommentsForIssueRow struct {
@@ -1779,9 +1786,10 @@ type ListRootCommentsForIssueRow struct {
 // discussion but also triage which thread to drill into (biggest / most
 // recently active) before fetching any specific reply thread.
 //
-// `selected_roots` takes the newest @row_limit roots. The final SELECT restores
+// `selected_roots` takes the newest @row_limit roots, older than the
+// (created_at, id) cursor when @has_cursor is set. The final SELECT restores
 // chronological order, so the defensive cap drops the oldest roots without
-// changing the wire order. The recursive `membership` walk only expands those
+// changing the wire order, and the cursor reads past it. The recursive `membership` walk only expands those
 // selected threads rather than every thread in the issue, and labels every
 // descendant with its root so the stats stay correct at any reply depth.
 //
@@ -1797,7 +1805,14 @@ type ListRootCommentsForIssueRow struct {
 // planner assume almost no rows survive, which turns the walk into a nested
 // loop that rescans the work table once per comment at every depth.
 func (q *Queries) ListRootCommentsForIssue(ctx context.Context, arg ListRootCommentsForIssueParams) ([]ListRootCommentsForIssueRow, error) {
-	rows, err := q.db.Query(ctx, listRootCommentsForIssue, arg.WorkspaceID, arg.IssueID, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listRootCommentsForIssue,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.HasCursor,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

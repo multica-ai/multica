@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -231,6 +232,49 @@ func TestListComments_RootsOnlyHardCapKeepsNewestRoots(t *testing.T) {
 	}
 	if _, ok := present[newestID]; !ok {
 		t.Error("newest root was dropped by the roots-only cap")
+	}
+}
+
+// TestListComments_RootsOnlyCursorReadsPastTheCap pins the root cursor: the
+// window's oldest root, at full timestamp precision, reads the roots the cap
+// left out, so every root is reachable exactly once even when several share a
+// second.
+func TestListComments_RootsOnlyCursorReadsPastTheCap(t *testing.T) {
+	shrinkListCapsForTest(t)
+	issueID := createIssueForTimeline(t, "roots only cursor")
+
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	var want []string
+	for i := 0; i < 2*commentHardCap+5; i++ {
+		want = append(want, seedCommentRow(t, issueID, base.Add(time.Duration(i)*time.Millisecond), "root", nil, nil))
+	}
+
+	var pages [][]string
+	query := "roots_only=true"
+	for len(pages) < 10 {
+		w, rows := listComments(t, issueID, query)
+		if rows == nil {
+			t.Fatalf("query %q failed: %d %s", query, w.Code, w.Body.String())
+		}
+		pages = append(pages, ids(rows))
+		before, beforeID := nextThreadCursor(w)
+		if before == "" {
+			break
+		}
+		if beforeID != rows[0].ID {
+			t.Fatalf("cursor id = %s, want the window's oldest root %s", beforeID, rows[0].ID)
+		}
+		query = "roots_only=true&" + cursorQuery(0, before, beforeID)
+	}
+	if len(pages) != 3 {
+		t.Fatalf("read %d windows, want 3 for %d roots under a cap of %d", len(pages), len(want), commentHardCap)
+	}
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		got = append(got, pages[i]...)
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("windows joined to %d roots, want all %d once and in order", len(got), len(want))
 	}
 }
 
