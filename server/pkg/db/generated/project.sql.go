@@ -374,6 +374,37 @@ func (q *Queries) ListProjectActivity(ctx context.Context, arg ListProjectActivi
 	return items, nil
 }
 
+const listProjectIDsInWorkspace = `-- name: ListProjectIDsInWorkspace :many
+SELECT id FROM project
+WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListProjectIDsInWorkspaceParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+// The projects of @ids that exist in this workspace.
+func (q *Queries) ListProjectIDsInWorkspace(ctx context.Context, arg ListProjectIDsInWorkspaceParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listProjectIDsInWorkspace, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectProgressIssues = `-- name: ListProjectProgressIssues :many
 SELECT id, status, assignee_type, assignee_id, created_at,
        ARRAY(

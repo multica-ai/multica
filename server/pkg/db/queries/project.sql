@@ -30,6 +30,11 @@ RETURNING *;
 SELECT * FROM project
 WHERE id = $1 AND workspace_id = $2;
 
+-- name: ListProjectIDsInWorkspace :many
+-- The projects of @ids that exist in this workspace.
+SELECT id FROM project
+WHERE workspace_id = sqlc.arg('workspace_id') AND id = ANY(sqlc.arg('ids')::uuid[]);
+
 -- name: LockProjectForChatSessionCreate :one
 -- Conflicts with project deletion so a chat session cannot commit a soft
 -- project reference after the delete transaction has swept existing sessions.

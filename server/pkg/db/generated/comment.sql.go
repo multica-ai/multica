@@ -1047,6 +1047,44 @@ func (q *Queries) ListCommentAncestorPath(ctx context.Context, arg ListCommentAn
 	return items, nil
 }
 
+const listCommentIssueIDsInWorkspace = `-- name: ListCommentIssueIDsInWorkspace :many
+SELECT id, issue_id FROM comment
+WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+  AND deleted_at IS NULL
+`
+
+type ListCommentIssueIDsInWorkspaceParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+type ListCommentIssueIDsInWorkspaceRow struct {
+	ID      pgtype.UUID `json:"id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+// Comment -> issue for the comments of @ids that still exist (not deleted)
+// in this workspace.
+func (q *Queries) ListCommentIssueIDsInWorkspace(ctx context.Context, arg ListCommentIssueIDsInWorkspaceParams) ([]ListCommentIssueIDsInWorkspaceRow, error) {
+	rows, err := q.db.Query(ctx, listCommentIssueIDsInWorkspace, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCommentIssueIDsInWorkspaceRow{}
+	for rows.Next() {
+		var i ListCommentIssueIDsInWorkspaceRow
+		if err := rows.Scan(&i.ID, &i.IssueID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommentOriginsForIssue = `-- name: ListCommentOriginsForIssue :many
 SELECT id, author_type, author_id, created_at FROM comment
 WHERE id = ANY($1::uuid[])
