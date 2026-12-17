@@ -1693,6 +1693,13 @@ export class ApiClient {
     });
   }
 
+  async dismissStarPrompt(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/dismiss", { method: "POST" });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "POST /api/me/star-prompt/dismiss",
+    });
+  }
+
   // Account deletion (MUL-10578). Session-only on the server: a personal
   // access token or an agent task token is refused with 403.
 

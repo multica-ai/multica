@@ -95,7 +95,8 @@ import {
   type SystemNotificationPayload,
 } from "../platform/system-notification";
 import type { Workspace } from "../types/workspace";
-import type { AgentTask } from "../types/agent";
+import type { Agent, AgentTask } from "../types/agent";
+import { useStarPromptStore } from "../star-prompt";
 import {
   chatKeys,
   isTaskMessageTimelineHeld,
@@ -1375,6 +1376,28 @@ export function useRealtimeSync(
             refreshIssueRuns(issueId);
           }
           if (isTerminalTaskEvent && issueId) {
+            if (msg.type === "task:completed" && wsId && taskId) {
+              const myUserId = authStore.getState().user?.id;
+              if (myUserId) {
+                const cachedAgents = qc.getQueryData<Agent[]>(workspaceKeys.agents(wsId));
+                const ownsAgent = Boolean(
+                  agentId && cachedAgents?.some((a) => a.id === agentId && a.owner_id === myUserId),
+                );
+                const cachedIssue = qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId));
+                const ownsIssue = Boolean(
+                  cachedIssue &&
+                    (cachedIssue.creator_id === myUserId || cachedIssue.requester_id === myUserId),
+                );
+                if (ownsAgent || ownsIssue) {
+                  useStarPromptStore.getState().reportTaskCompleted({
+                    wsId,
+                    taskId,
+                    agentId: agentId ?? undefined,
+                    issueId,
+                  });
+                }
+              }
+            }
             const terminalIssueRevision =
               typeof payload.issue_revision === "number" && payload.issue_revision > 0
                 ? payload.issue_revision
@@ -2364,6 +2387,15 @@ export function useRealtimeSync(
         task_id: payload.task_id,
         chat_session_id: payload.chat_session_id,
       });
+      const chatWsId = getCurrentWsId();
+      if (chatWsId && payload.task_id) {
+        useStarPromptStore.getState().reportTaskCompleted({
+          wsId: chatWsId,
+          taskId: payload.task_id,
+          agentId: payload.agent_id,
+          chatSessionId: payload.chat_session_id,
+        });
+      }
       const pendingKey = chatKeys.pendingTask(payload.chat_session_id);
       // chat:done normally clears this turn and refreshes its reply. If the
       // turn is still pending locally, recover the persisted outcome here.

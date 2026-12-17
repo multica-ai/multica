@@ -1668,8 +1668,9 @@ describe("useUpdateIssue — star prompt moment", () => {
       { id: "issue-1", status: "done" },
       makeIssue(1, { status: "done", assignee_type: "agent", assignee_id: "agent-1" }),
     );
-    expect(useStarPromptStore.getState().moment).toEqual({
+    expect(useStarPromptStore.getState().moment).toMatchObject({
       wsId: WS_ID,
+      source: "issue_done",
       agentId: "agent-1",
       issueId: "issue-1",
     });
