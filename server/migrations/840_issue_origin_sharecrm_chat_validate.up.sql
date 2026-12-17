@@ -1,4 +1,4 @@
--- Validate the check migration 833 left behind.
+-- Validate the check migration 839 left behind.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -24,8 +24,9 @@
 -- 814_issue_origin_sharecrm_chat,
 -- 816_issue_origin_sharecrm_chat,
 -- 819_issue_origin_sharecrm_chat,
--- 820_issue_origin_sharecrm_chat, or
--- 824_issue_origin_sharecrm_chat)
+-- 820_issue_origin_sharecrm_chat,
+-- 824_issue_origin_sharecrm_chat, or
+-- 833_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -48,13 +49,14 @@
 -- 815_issue_origin_sharecrm_chat_validate,
 -- 817_issue_origin_sharecrm_chat_validate,
 -- 820_issue_origin_sharecrm_chat_validate,
--- 821_issue_origin_sharecrm_chat_validate, or
--- 825_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 833 did not invalidate it and this statement
+-- 821_issue_origin_sharecrm_chat_validate,
+-- 825_issue_origin_sharecrm_chat_validate, or
+-- 834_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 839 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 833 still NOT VALID (upstream 667/668 never
+-- A database that reaches 839 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 833's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 839's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -107,8 +109,14 @@
 -- 828_cli_login_code_challenge_idx,
 -- 829_cli_login_code_user_idx,
 -- 830_cli_login_code_unredeemed_expires_idx,
--- 831_cli_login_code_consumed_idx, and
--- 832_activity_log_status_changed_idx are unrelated upstream files.
+-- 831_cli_login_code_consumed_idx,
+-- 832_activity_log_status_changed_idx,
+-- 833_task_supplement_capability_issue_idx,
+-- 834_task_supplement_issue_idx,
+-- 835_issue_unread_issue_idx,
+-- 836_issue_child_event_child_idx,
+-- 837_issue_child_event_parent_idx, and
+-- 838_task_usage_task_covering_idx are unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
 -- ShareCRM filenames.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;

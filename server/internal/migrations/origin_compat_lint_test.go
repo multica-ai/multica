@@ -9,7 +9,7 @@ import (
 
 // historicalShareCRMOriginVersions are ledger keys already applied by older
 // ShareCRM releases. The runner stores the full filename, so these strings
-// are not 833/834. 819 creates cli_login_code. 820 builds idx_issue_wakeup_pr_conflicts_issue. 821 recomputes each dirty usage hour from that hour's task_usage rows. 822 indexes open and draft pull requests. 823 indexes incomplete check runs. 824 builds agent_workspace_active_name_unique. 825 drops agent_workspace_name_unique. 826 is that constraint's rollback index. 827 adds cli_login_code.consumed_at. 828-831 index cli_login_code. 832 builds idx_activity_log_status_changed. 816 builds idx_channel_chat_session_binding_chat.
+// are not 839/840. 819 creates cli_login_code. 820 builds idx_issue_wakeup_pr_conflicts_issue. 821 recomputes each dirty usage hour from that hour's task_usage rows. 822 indexes open and draft pull requests. 823 indexes incomplete check runs. 824 builds agent_workspace_active_name_unique. 825 drops agent_workspace_name_unique. 826 is that constraint's rollback index. 827 adds cli_login_code.consumed_at. 828-831 index cli_login_code. 832 builds idx_activity_log_status_changed. 833 builds idx_task_supplement_capability_issue. 834 builds idx_task_supplement_issue. 835 builds idx_issue_unread_issue. 836 builds idx_issue_child_event_child. 837 builds idx_issue_child_event_parent. 838 builds idx_task_usage_task_covering. 816 builds idx_channel_chat_session_binding_chat.
 // 817 builds idx_lark_app_connection_workspace. 818 adds
 // lark_app_connection.auth_version. 814/815 are upstream lark_app_connection and its
 // owner/workspace index. The files must not return: a database that never recorded
@@ -77,7 +77,7 @@ import (
 // 685/686, 695/696, 697/698,
 // 703/704, 711/712, 732/733, 735/736, 743/744, 754/755, 756/757, 757/758,
 // 762/763, 763/764, 764/765, 779/780, 781/782, 782/783, 783/784, 786/787,
-// 791/792, 795/796, 807/808, 808/809, 814/815, 816/817, 819/820, 820/821, and 824/825 below are previous fork ShareCRM origin filenames.
+// 791/792, 795/796, 807/808, 808/809, 814/815, 816/817, 819/820, 820/821, 824/825, and 833/834 below are previous fork ShareCRM origin filenames.
 var historicalShareCRMOriginVersions = []string{
 	"649_issue_origin_sharecrm_chat",
 	"650_issue_origin_sharecrm_chat_validate",
@@ -149,11 +149,13 @@ var historicalShareCRMOriginVersions = []string{
 	"821_issue_origin_sharecrm_chat_validate",
 	"824_issue_origin_sharecrm_chat",
 	"825_issue_origin_sharecrm_chat_validate",
+	"833_issue_origin_sharecrm_chat",
+	"834_issue_origin_sharecrm_chat_validate",
 }
 
 func TestHistoricalShareCRMOriginFilesStayRetired(t *testing.T) {
 	dir := realMigrationsDir(t)
-	recorded := readMigrationFile(t, "833_issue_origin_sharecrm_chat.up.sql")
+	recorded := readMigrationFile(t, "839_issue_origin_sharecrm_chat.up.sql")
 	for _, version := range historicalShareCRMOriginVersions {
 		for _, suffix := range []string{".up.sql", ".down.sql"} {
 			path := filepath.Join(dir, version+suffix)
@@ -162,14 +164,14 @@ func TestHistoricalShareCRMOriginFilesStayRetired(t *testing.T) {
 			}
 		}
 		if !strings.Contains(recorded, version) {
-			t.Errorf("833 up migration must name retired ledger key %s", version)
+			t.Errorf("839 up migration must name retired ledger key %s", version)
 		}
 	}
 }
 
 func TestIssueOriginRepairDoesNotValidateInsideTheExclusiveSwap(t *testing.T) {
 	up667 := readMigrationFile(t, "667_issue_origin_weixin_chat.up.sql")
-	up703 := readMigrationFile(t, "833_issue_origin_sharecrm_chat.up.sql")
+	up703 := readMigrationFile(t, "839_issue_origin_sharecrm_chat.up.sql")
 	up668 := readMigrationFile(t, "668_issue_origin_weixin_chat_validate.up.sql")
 	for _, sql := range []string{up667, up703} {
 		if strings.Contains(sql, "VALIDATE CONSTRAINT") || strings.Contains(sql, "COMMIT") {
@@ -186,7 +188,7 @@ func TestIssueOriginRepairDoesNotValidateInsideTheExclusiveSwap(t *testing.T) {
 	}
 	for _, name := range []string{
 		"667_issue_origin_weixin_chat.down.sql",
-		"833_issue_origin_sharecrm_chat.down.sql",
+		"839_issue_origin_sharecrm_chat.down.sql",
 	} {
 		sql := readMigrationFile(t, name)
 		if strings.Contains(sql, "COMMIT") {
