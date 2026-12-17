@@ -48,11 +48,6 @@ const draftStore = vi.hoisted(() => {
 });
 const contentEditorRenders = vi.hoisted(() => ({ count: 0 }));
 
-// The access picker needs the signed-in creator when deriving draft members.
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (selector: (state: { user: { id: string } }) => unknown) =>
-    selector({ user: { id: "user-1" } }),
-}));
 
 vi.mock("@multica/core/projects/mutations", () => ({
   useCreateProject: () => ({ mutateAsync: createProjectMock }),
@@ -390,6 +385,42 @@ describe("CreateProjectModal", () => {
     unmount();
 
     expect(draftStore.state.draft.description).toBe("");
+  });
+
+  // Desktop can keep the dialog mounted while the window switches workspace;
+  // the store then holds the other workspace's draft.
+  const switchWorkspace = () => {
+    platformState.wsId = "workspace-2";
+    draftStore.state.draft = { ...draftStore.empty(), title: "Workspace 2 draft" };
+    return draftStore.state.draft;
+  };
+
+  it("drops a form submitted after a workspace switch without writing or sending it", () => {
+    createProjectMock.mockClear();
+    const close = vi.fn();
+    renderWithI18n(<CreateProjectModal onClose={close} />);
+    fireEvent.change(titleInput(), { target: { value: "Workspace 1 project" } });
+    fireEvent.change(descriptionInput(), { target: { value: "Pending" } });
+    const otherDraft = switchWorkspace();
+    fireEvent.change(titleInput(), { target: { value: "Typed after switch" } });
+    submit();
+
+    expect(createProjectMock).not.toHaveBeenCalled();
+    expect(draftStore.state.draft).toBe(otherDraft);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("leaves the new workspace alone when a create sent before the switch succeeds", async () => {
+    const finish = holdCreate();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    fireEvent.change(titleInput(), { target: { value: "Submitted" } });
+    submit();
+    const otherDraft = switchWorkspace();
+    await finish();
+
+    expect(clearProjectDraftMock).not.toHaveBeenCalled();
+    expect(draftStore.state.draft).toBe(otherDraft);
+    expect(pushMock).not.toHaveBeenCalled();
   });
 
   it("saves a pending description when the dialog closes in its own workspace", () => {

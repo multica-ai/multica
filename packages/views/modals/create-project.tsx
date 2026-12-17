@@ -181,7 +181,7 @@ export function CreateProjectModal({
   // on every title input event (IME composition updates included), which made
   // typing lag on slower machines (MUL-10485).
   const [draft] = useState(() => useProjectDraftStore.getState().draft);
-  const setDraft = useProjectDraftStore((s) => s.setDraft);
+  const storeSetDraft = useProjectDraftStore((s) => s.setDraft);
   const clearDraft = useProjectDraftStore((s) => s.clearDraft);
 
   // The project draft is a singleton store that outlives this dialog. A dialog
@@ -204,6 +204,12 @@ export function CreateProjectModal({
   const inScope = () =>
     getCurrentWsId() === openScope.wsId &&
     useAuthStore.getState().user?.id === openScope.userId;
+  // Every draft write goes through here. On desktop the dialog can stay
+  // mounted across a workspace switch; the form then belongs to the workspace
+  // it was opened in and must not touch the new one's draft.
+  const setDraft = (patch: Parameters<typeof storeSetDraft>[0]) => {
+    if (inScope()) storeSetDraft(patch);
+  };
 
   // The title editor owns its text. The form keeps the latest value in a ref
   // and re-renders only when the title flips between empty and non-empty.
@@ -414,6 +420,12 @@ export function CreateProjectModal({
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
     if (!titleRef.current.trim() || submitting) return;
+    // A form opened in another workspace or session must not be sent from
+    // this one; drop it instead.
+    if (!inScope()) {
+      onClose();
+      return;
+    }
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
@@ -654,9 +666,7 @@ export function CreateProjectModal({
             ref={descEditorRef}
             defaultValue={draft.description}
             placeholder={t(($) => $.create_project.description_placeholder)}
-            onUpdate={(md) => {
-              if (inScope()) setDraft({ description: md });
-            }}
+            onUpdate={(md) => setDraft({ description: md })}
             debounceMs={500}
             flushPendingOnUnmount
           />
