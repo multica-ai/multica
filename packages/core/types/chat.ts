@@ -24,7 +24,9 @@ export type ChatMessageKind =
   | "no_response"
   | "onboarding_kickoff"
   | "onboarding_opening"
-  | "wakeup";
+  | "wakeup"
+  | "context_reset"
+  | "command_result";
 
 /**
  * A concise follow-up offered by an assistant reply. `label` is rendered in
@@ -222,6 +224,15 @@ export interface SendChatMessageResponse {
    * compat with servers that predate the field.
    */
   attachment_ids?: string[];
+  /** Present when the message was handled as a direct-chat slash control command (MUL-11460 M2). */
+  command?: string;
+  /** Human-readable output for inline commands such as /help or /issue confirmation. */
+  command_output?: string;
+  /** New session id created by /new. */
+  new_session_id?: string;
+  /** Created issue metadata for /issue. */
+  created_issue_id?: string;
+  created_issue_identifier?: string;
 }
 
 export interface StartMikaOnboardingResponse {

@@ -139,7 +139,7 @@
     "no_target_hint": "Publica uma mensagem sem mencionar ninguém.",
     "field_prompt": "Prompt",
     "field_prompt_placeholder": "Revise o código vinculado a esta tarefa. Foque na corretude e em casos extremos.",
-    "prompt_hint": "Enviado exatamente como escrito. O agente já vê a tarefa.",
+    "prompt_hint": "Enviado como escrito. Digite $ para anexar uma skill ou @ para vincular um documento, tarefa ou projeto.",
     "template_not_supported": "Variáveis ainda não são suportadas — remova {{token}}. O agente já lê esta tarefa.",
     "delete_title": "Excluir esta ação rápida?",
     "delete_description": "Ela desaparece da barra lateral de todas as tarefas. Execuções anteriores permanecem no registro de execuções. Arquive em vez de excluir se puder querer restaurá-la depois."

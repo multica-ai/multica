@@ -1365,7 +1365,7 @@ function matchesMentionQuery(item: MentionItem, query: string): boolean {
 }
 
 interface MentionSuggestionOptions {
-  mode?: "default" | "context";
+  mode?: "default" | "context" | "objects";
   getContextItems?: () => MentionItem[];
   /** Leave guests out of the member list, where the mention leads somewhere they cannot open. */
   hideGuests?: boolean;
@@ -1522,6 +1522,10 @@ export function createMentionSuggestion(
     if (!docTree) void qc.prefetchQuery(docTreeOptions(wsId));
     const recentDocIds = getRecentDocIdSet(wsId);
     const docItems = matchDocMentions(docTree?.docs ?? [], query, { recency, recentDocIds });
+
+    if (options.mode === "objects") {
+      return [...docItems, ...projectItems, ...issueItems];
+    }
 
     return [...allItem, ...rankedAiItems, ...rankedMemberItems, ...docItems, ...projectItems, ...issueItems];
   }

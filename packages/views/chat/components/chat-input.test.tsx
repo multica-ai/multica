@@ -2108,3 +2108,37 @@ describe("ChatInput draft insert request", () => {
     expect(onDraftInsertApplied).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ChatInput M2 slash commands and command notice", () => {
+  it("marks leading chat control commands as queued (Start after this run) while running", () => {
+    const props = {
+      isRunning: true,
+      allowSubmitWhileRunning: true,
+      canSteerWhileRunning: true,
+    };
+    const { rerender } = renderInput(props);
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "follow up note" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "/plan refactor auth" } });
+    rerender(element(props));
+    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "/clear start fresh" } });
+    rerender(element(props));
+    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
+  });
+
+  it("renders and dismisses an inline commandNotice (/help or /issue usage)", () => {
+    const onDismissCommandNotice = vi.fn();
+    renderInput({
+      commandNotice: { command: "help", output: "Available commands: /compact, /clear" },
+      onDismissCommandNotice,
+    });
+
+    expect(screen.getByText(/Available commands/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(onDismissCommandNotice).toHaveBeenCalledOnce();
+  });
+});

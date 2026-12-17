@@ -48,7 +48,8 @@
     "change_project_context": "Cambiar contexto del proyecto",
     "remove_project_context": "Quitar contexto del proyecto",
     "no_projects": "Aún no hay proyectos",
-    "project_context_unsupported": "La descripción del proyecto no se aplicará: el daemon de este agente necesita una actualización"
+    "project_context_unsupported": "La descripción del proyecto no se aplicará: el daemon de este agente necesita una actualización",
+    "dismiss_command_notice": "Cerrar"
   },
   "queue": {
     "title_one": "{{count}} mensaje en cola",
@@ -110,7 +111,8 @@
     "quick_actions_regenerate": "Regenerar sugerencias",
     "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo.",
     "quick_actions_edit": "Editar",
-    "quick_actions_send": "Enviar"
+    "quick_actions_send": "Enviar",
+    "context_cleared": "Contexto reiniciado"
   },
   "session_history": {
     "untitled": "Sin título",
@@ -255,7 +257,8 @@
     "archived_title": "Archivado",
     "row_actions_aria": "Acciones del chat",
     "wakeup_preview": "Volvió a informar",
-    "wakeup_active": "Esperando para informar"
+    "wakeup_active": "Esperando para informar",
+    "context_cleared_preview": "Contexto reiniciado"
   },
   "header": {
     "rename": "Renombrar chat",

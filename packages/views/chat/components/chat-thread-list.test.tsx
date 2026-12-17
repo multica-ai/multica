@@ -207,6 +207,20 @@ describe("ChatThreadList no_response preview (MUL-4351)", () => {
       screen.queryByText("The agent finished this turn without a text reply."),
     ).not.toBeInTheDocument();
   });
+
+  it("renders localized Context cleared preview when last message is context_reset", () => {
+    const session = makeSession({
+      id: "cr1",
+      last_message: {
+        content: "",
+        role: "assistant",
+        created_at: "2026-07-08T03:00:00Z",
+        message_kind: "context_reset",
+      },
+    });
+    renderList(null, { renderedSessions: [session] });
+    expect(screen.getByText(enChat.list.context_cleared_preview)).toBeInTheDocument();
+  });
 });
 
 describe("ChatThreadList agent identity", () => {

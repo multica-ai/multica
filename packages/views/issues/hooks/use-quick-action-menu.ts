@@ -19,6 +19,7 @@ import {
   memberListOptions,
   squadListOptions,
 } from "@multica/core/workspace/queries";
+import type { IssueCommandActionKey } from "../../editor/extensions/slash-command-suggestion";
 import { useT } from "../../i18n";
 import { commentTriggerPreviewSignature, type UseCommentTriggerPreviewResult } from "./use-comment-trigger-preview";
 
@@ -200,12 +201,14 @@ export function resolvePreviewSlashSkills(
  */
 export function useQuickActionMenu(
   issueId?: string,
-  { enabled = true, parentId, targetMissing = false, triggerPreview, previewContent = "" }: {
+  { enabled = true, parentId, targetMissing = false, triggerPreview, previewContent = "", supportedActions, onCommandAction }: {
     enabled?: boolean;
     parentId?: string;
     targetMissing?: boolean;
     triggerPreview?: Pick<UseCommentTriggerPreviewResult, "agents" | "isCurrent">;
     previewContent?: string;
+    supportedActions?: readonly IssueCommandActionKey[];
+    onCommandAction?: (action: IssueCommandActionKey) => void;
   } = {},
 ) {
   const { t } = useT("issues");
@@ -287,8 +290,19 @@ export function useQuickActionMenu(
     });
   }, [hasIssueContext, issue, agents, squads, members, queryClient, issueId, parentId, targetMissing, hasCurrentPreview, previewAgents]);
 
+  const getSupportedActions = useCallback(
+    () => (guest ? [] : (supportedActions ?? [])),
+    [guest, supportedActions],
+  );
+
   return useMemo(
-    () => ({ getQuickActions, getQuickActionContent, getSkills }),
-    [getQuickActions, getQuickActionContent, getSkills],
+    () => ({
+      getQuickActions,
+      getQuickActionContent,
+      getSkills,
+      getSupportedActions,
+      onCommandAction,
+    }),
+    [getQuickActions, getQuickActionContent, getSkills, getSupportedActions, onCommandAction],
   );
 }

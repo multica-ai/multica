@@ -1477,4 +1477,28 @@ describe("ChatMessageList onboarding starter cards", () => {
     ).toBeEnabled();
     expect(screen.getByRole("button", { name: "Later chip" })).toBeEnabled();
   });
+
+  it("renders context_reset as a divider and command_result as a confirmation", async () => {
+    const resetMsg = {
+      id: "reset-1",
+      chat_session_id: "s1",
+      role: "assistant" as const,
+      content: "",
+      task_id: null,
+      message_kind: "context_reset" as const,
+      created_at: new Date(1).toISOString(),
+    };
+    const resultMsg = {
+      id: "cmd-1",
+      chat_session_id: "s1",
+      role: "assistant" as const,
+      content: "Created issue MUL-42 — Fix timeout",
+      task_id: null,
+      message_kind: "command_result" as const,
+      created_at: new Date(2).toISOString(),
+    };
+    renderCards({ messages: [resetMsg, resultMsg] });
+    expect(await screen.findByText("Context cleared")).toBeInTheDocument();
+    expect(screen.getByText(/Created issue MUL-42/)).toBeInTheDocument();
+  });
 });

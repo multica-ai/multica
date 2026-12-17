@@ -152,10 +152,19 @@
     "no_skills_configured": "Nenhuma skill configurada",
     "no_results": "Nenhuma skill correspondente",
     "commands": {
-      "note": "Adicionar uma nota — não aciona nenhum agente"
+      "note": "Adicionar uma nota — não aciona nenhum agente",
+      "status": "Alterar status da tarefa",
+      "wakeup": "Agendar um despertar da tarefa",
+      "compact": "Resumir a conversa e abrir um novo contexto",
+      "clear": "Redefinir o contexto do agente mantendo o histórico",
+      "new": "Iniciar um novo chat com este agente",
+      "plan": "Pedir um plano passo a passo antes de fazer alterações",
+      "issue": "Criar uma tarefa atribuída a este agente",
+      "help": "Mostrar os comandos disponíveis do chat"
     },
     "group_quick_actions": "Ações rápidas",
-    "group_commands": "Comandos"
+    "group_commands": "Comandos",
+    "group_blocks": "Blocos"
   },
   "code_block": {
     "html_preview": "Visualização HTML",

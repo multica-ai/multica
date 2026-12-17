@@ -145,10 +145,19 @@
     "no_skills_configured": "暂无配置的 skill",
     "no_results": "没有匹配的 skill",
     "commands": {
-      "note": "添加备注——不触发任何智能体"
+      "note": "添加备注——不触发任何智能体",
+      "status": "修改任务状态",
+      "wakeup": "设置任务定时唤醒",
+      "compact": "压缩当前对话并带着摘要开启新上下文",
+      "clear": "清空智能体上下文，保留可见历史记录",
+      "new": "与该智能体发起新对话",
+      "plan": "先输出执行方案，确认后再动手修改",
+      "issue": "新建任务并指派给该智能体",
+      "help": "查看可用对话指令"
     },
     "group_quick_actions": "快捷指令",
-    "group_commands": "控制指令"
+    "group_commands": "控制指令",
+    "group_blocks": "内容块"
   },
   "code_block": {
     "html_preview": "HTML 预览",

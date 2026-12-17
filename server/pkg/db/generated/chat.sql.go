@@ -167,6 +167,22 @@ func (q *Queries) ClearChatSessionProjectByProject(ctx context.Context, arg Clea
 	return err
 }
 
+const clearChatSessionResumePointer = `-- name: ClearChatSessionResumePointer :exec
+UPDATE chat_session
+SET session_id = NULL,
+    runtime_id = NULL,
+    updated_at = now()
+WHERE id = $1
+`
+
+// Unconditionally drops the chat session's resume pointer when a user invokes
+// /clear (under LockChatSessionForRuntimeBind). work_dir stays reusable; only
+// the LLM conversation pointer is cleared.
+func (q *Queries) ClearChatSessionResumePointer(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, clearChatSessionResumePointer, id)
+	return err
+}
+
 const clearChatSessionSessionIfMatches = `-- name: ClearChatSessionSessionIfMatches :exec
 UPDATE chat_session
 SET session_id = NULL,
@@ -856,6 +872,31 @@ func (q *Queries) GetChannelMediaPendingUntil(ctx context.Context, arg GetChanne
 	return channel_media_pending_until, err
 }
 
+const getChatAssistantReplyByTask = `-- name: GetChatAssistantReplyByTask :one
+SELECT content
+FROM chat_message
+WHERE chat_session_id = $1
+  AND task_id = $2
+  AND role = 'assistant'
+  AND message_kind = 'message'
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetChatAssistantReplyByTaskParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	TaskID        pgtype.UUID `json:"task_id"`
+}
+
+// Loads the assistant reply produced by a specific task inside this chat
+// session (scoped to chat_session_id so a cross-session task id cannot leak).
+func (q *Queries) GetChatAssistantReplyByTask(ctx context.Context, arg GetChatAssistantReplyByTaskParams) (string, error) {
+	row := q.db.QueryRow(ctx, getChatAssistantReplyByTask, arg.ChatSessionID, arg.TaskID)
+	var content string
+	err := row.Scan(&content)
+	return content, err
+}
+
 const getChatMessage = `-- name: GetChatMessage :one
 SELECT id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, channel_media_pending_until, channel_ingested, quick_actions, channel_context_revision, channel_outbound_type, channel_outbound_installation_id, channel_outbound_chat_id, channel_outbound_message_ids, channel_typing_settled, wakeup_id FROM chat_message
 WHERE id = $1
@@ -1172,6 +1213,39 @@ func (q *Queries) GetLatestAssistantChatMessageForSession(ctx context.Context, c
 		&i.ChannelTypingSettled,
 		&i.WakeupID,
 	)
+	return i, err
+}
+
+const getLatestPendingContextReset = `-- name: GetLatestPendingContextReset :one
+SELECT m.id, m.task_id, m.created_at
+FROM chat_message m
+WHERE m.chat_session_id = $1
+  AND m.message_kind = 'context_reset'
+  AND NOT EXISTS (
+    SELECT 1
+    FROM agent_task_queue t
+    WHERE t.chat_session_id = $1
+      AND t.status != 'cancelled'
+      AND (m.task_id IS NULL OR t.id != m.task_id)
+      AND t.created_at >= m.created_at
+  )
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT 1
+`
+
+type GetLatestPendingContextResetRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	TaskID    pgtype.UUID        `json:"task_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Returns the newest context_reset divider in a direct chat when no subsequent
+// non-cancelled task has consumed it yet (ignoring the compact task that
+// authored the divider itself).
+func (q *Queries) GetLatestPendingContextReset(ctx context.Context, chatSessionID pgtype.UUID) (GetLatestPendingContextResetRow, error) {
+	row := q.db.QueryRow(ctx, getLatestPendingContextReset, chatSessionID)
+	var i GetLatestPendingContextResetRow
+	err := row.Scan(&i.ID, &i.TaskID, &i.CreatedAt)
 	return i, err
 }
 
@@ -1744,6 +1818,7 @@ SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_
             ELSE (SELECT count(*) FROM chat_message m
                     WHERE m.chat_session_id = cs.id
                       AND m.role = 'assistant'
+                      AND m.message_kind != 'context_reset'
                       AND m.created_at > cs.last_read_at)
        END::int AS unread_count,
        COALESCE(lm.content, '') AS last_message_content,
@@ -2416,6 +2491,7 @@ SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_
        (SELECT count(*) FROM chat_message m
           WHERE m.chat_session_id = cs.id
             AND m.role = 'assistant'
+            AND m.message_kind != 'context_reset'
             AND m.created_at > cs.last_read_at)::int AS unread_count,
        COALESCE(lm.content, '') AS last_message_content,
        COALESCE(lm.role, '') AS last_message_role,

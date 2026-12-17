@@ -152,10 +152,19 @@
     "no_skills_configured": "No hay skills configuradas",
     "no_results": "Ninguna skill coincide",
     "commands": {
-      "note": "Añadir una nota: no activará ningún agente"
+      "note": "Añadir una nota: no activará ningún agente",
+      "status": "Cambiar estado del issue",
+      "wakeup": "Programar un recordatorio del issue",
+      "compact": "Resumir la conversación y abrir un nuevo contexto",
+      "clear": "Reiniciar el contexto del agente manteniendo el historial",
+      "new": "Iniciar un nuevo chat con este agente",
+      "plan": "Pedir un plan paso a paso antes de hacer cambios",
+      "issue": "Crear un issue asignado a este agente",
+      "help": "Mostrar los comandos disponibles del chat"
     },
     "group_quick_actions": "Acciones rápidas",
-    "group_commands": "Comandos"
+    "group_commands": "Comandos",
+    "group_blocks": "Bloques"
   },
   "code_block": {
     "html_preview": "Vista previa HTML",

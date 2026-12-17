@@ -22,6 +22,7 @@ In the web or desktop app, there are two ways to use an action:
 |---|---|
 | **Quick Actions** in the issue sidebar | Click an action to post its saved request immediately. If it has an agent or squad, it asks them to work on this issue. |
 | Type `/` in the comment box | Choose an action to insert its request as a draft. Edit it for this issue, then send when ready. Nothing is posted just by choosing it. |
+| Type `/` in **Chat** | Choose an action under **Quick actions** to insert its saved prompt directly into your chat draft without adding an `@agent` prefix. |
 
 When the issue sidebar is closed, the issue's header shows its status, assignee and a **Quick Actions** menu, so you can use an action without reopening the sidebar.
 
@@ -56,7 +57,7 @@ Choose an agent or squad under **Runs as**, or choose **No target** to save a me
 </Step>
 <Step>
 
-Write the **Prompt** as you want it sent, then save. It is sent as written; variables are not supported.
+Write the **Prompt** as you want it sent, then save. You can type `$` to attach a [skill](/skills) and `@` to link a doc, issue, or project; template variables such as `{{...}}` are not supported.
 
 </Step>
 </Steps>

@@ -138,7 +138,7 @@
     "no_target_hint": "发布消息，不提及任何人。",
     "field_prompt": "提示词",
     "field_prompt_placeholder": "请审查这个任务关联的代码，重点关注正确性和边界情况。",
-    "prompt_hint": "原样发送。智能体本来就能看到这个任务。",
+    "prompt_hint": "按原文发送。输入 $ 可挂载 skill，输入 @ 可关联文档、任务或项目。",
     "template_not_supported": "暂不支持变量，请删除 {{token}}。智能体本来就能读到这个任务。",
     "delete_title": "删除这条快捷操作？",
     "delete_description": "它会从所有任务侧边栏消失，历史运行记录仍保留在执行日志中。如果以后可能还要用，建议改为归档。"

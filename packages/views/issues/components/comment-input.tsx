@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useEffect, useMemo } from "react";
+import { useCallback, useRef, useState, useEffect, useMemo } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { Info } from "@multica/ui/icons";
 import { useCurrentWorkspace } from "@multica/core/paths";
@@ -37,6 +37,9 @@ import { useRecipientActions } from "../hooks/use-recipient-actions";
 import { useStopRunsBeforeSend } from "./use-stop-runs-before-send";
 import { useCommentUploads } from "./use-comment-uploads";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
+import { useIssueSlashActions } from "./issue-slash-actions-context";
+import { StatusPicker } from "./pickers/status-picker";
+import type { IssueCommandActionKey } from "../../editor/extensions/slash-command-suggestion";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
 import { registerComposerFocus } from "./composer-focus";
 
@@ -141,7 +144,29 @@ function CommentInput({
   activateRef.current = lazy.activate;
   useEffect(() => registerComposerFocus(issueId, () => activateRef.current()), [issueId]);
   // Inactive shells must not mount query observers or duplicate cold reads.
-  const quickActionMenu = useQuickActionMenu(issueId, { enabled: lazy.active, triggerPreview, previewContent });
+  const slashActions = useIssueSlashActions();
+  const [slashStatusOpen, setSlashStatusOpen] = useState(false);
+  const supportedSlashActions = useMemo<readonly IssueCommandActionKey[]>(() => {
+    if (!slashActions || guest) return [];
+    return slashActions.canOpenWakeup ? ["status", "wakeup"] : ["status"];
+  }, [guest, slashActions]);
+  const handleSlashCommandAction = useCallback(
+    (action: IssueCommandActionKey) => {
+      if (action === "status") {
+        setSlashStatusOpen(true);
+      } else if (action === "wakeup") {
+        slashActions?.onOpenWakeup();
+      }
+    },
+    [slashActions],
+  );
+  const quickActionMenu = useQuickActionMenu(issueId, {
+    enabled: lazy.active,
+    triggerPreview,
+    previewContent,
+    supportedActions: supportedSlashActions,
+    onCommandAction: handleSlashCommandAction,
+  });
   const { isDragOver, dropZoneProps } = useFileDropZone({
     onDrop: lazy.uploadOrQueue,
   });
@@ -330,6 +355,26 @@ function CommentInput({
       ref={voice.rootRef}
       onFocusCapture={voice.onFocusCapture}
     >
+      {slashActions && !guest && (
+        <div className="pointer-events-none absolute top-0 left-3 h-0 w-0 overflow-hidden">
+          <StatusPicker
+            open={slashStatusOpen}
+            onOpenChange={(next) => {
+              setSlashStatusOpen(next);
+              if (!next) {
+                window.requestAnimationFrame(() => editorRef.current?.focus());
+              }
+            }}
+            status={slashActions.status}
+            onUpdate={slashActions.onUpdateStatus}
+            projectId={slashActions.projectId}
+            issue={slashActions.issue}
+            side="top"
+            align="start"
+            trigger={<span className="sr-only" />}
+          />
+        </div>
+      )}
       {annotations.length > 0 && <div className="px-3 pt-2">
         <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={submitting}
           onEditAnnotation={onEditAnnotation} />

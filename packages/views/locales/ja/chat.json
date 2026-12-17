@@ -46,7 +46,8 @@
     "change_project_context": "プロジェクトコンテキストを変更",
     "remove_project_context": "プロジェクトコンテキストを削除",
     "no_projects": "プロジェクトがまだありません",
-    "project_context_unsupported": "プロジェクトの説明は適用されません——このエージェントのデーモンのアップグレードが必要です"
+    "project_context_unsupported": "プロジェクトの説明は適用されません——このエージェントのデーモンのアップグレードが必要です",
+    "dismiss_command_notice": "閉じる"
   },
   "queue": {
     "title_other": "キュー内のメッセージ {{count}} 件",
@@ -105,7 +106,8 @@
     "quick_actions_regenerate": "候補を再生成",
     "quick_actions_regenerate_failed": "候補を再生成できませんでした。もう一度お試しください。",
     "quick_actions_edit": "編集",
-    "quick_actions_send": "送信"
+    "quick_actions_send": "送信",
+    "context_cleared": "コンテキストをリセットしました"
   },
   "session_history": {
     "untitled": "無題",
@@ -250,7 +252,8 @@
     "archived_title": "アーカイブ済み",
     "row_actions_aria": "チャットの操作",
     "wakeup_preview": "報告に戻りました",
-    "wakeup_active": "報告待ち"
+    "wakeup_active": "報告待ち",
+    "context_cleared_preview": "コンテキストをリセットしました"
   },
   "header": {
     "agent_settings": "エージェント設定",

@@ -2555,15 +2555,94 @@ func (s *TaskService) PromoteDeferredChannelIssueTask(ctx context.Context, taskI
 // DirectChatSendResult carries the rows a transactional direct-chat send
 // persisted, so the handler can broadcast the user message and shape its
 // response without re-reading them.
+// DirectChatSendOptions configures direct-chat slash-command semantics on a
+// normal direct-chat turn (MUL-11460 M2). Zero value preserves ordinary sends.
+type DirectChatSendOptions struct {
+	// ForceFresh clears the chat session's resume pointer, inserts a visible
+	// context_reset divider, forces ForceFreshSession on the new task, and
+	// disables steering so /clear <message> starts a clean LLM session.
+	ForceFresh bool
+	// ChatCommand records an explicit slash command ("clear", "compact",
+	// "plan") on the task context and submission receipt.
+	ChatCommand string
+	// CommandArgs carries optional command arguments (e.g. /compact focus).
+	CommandArgs string
+}
+
 type DirectChatSendResult struct {
-	Replayed           bool
-	Acceptance         *ChatSubmissionResponse
-	Task               db.AgentTaskQueue
-	Message            db.ChatMessage
-	BoundAttachmentIDs []pgtype.UUID
-	Queued             bool
-	Steered            bool
-	InitialTitle       string
+	Replayed            bool
+	Acceptance          *ChatSubmissionResponse
+	Task                db.AgentTaskQueue
+	Message             db.ChatMessage
+	ContextResetMessage *db.ChatMessage
+	BoundAttachmentIDs  []pgtype.UUID
+	Queued              bool
+	Steered             bool
+	InitialTitle        string
+}
+
+// taskChatCommand returns the chat_command recorded in task.Context (if any).
+func taskChatCommand(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var meta struct {
+		ChatCommand string `json:"chat_command"`
+	}
+	if json.Unmarshal(raw, &meta) != nil {
+		return ""
+	}
+	return meta.ChatCommand
+}
+
+// ClearDirectChatContext atomically clears a direct chat's LLM resume pointer
+// and appends a visible context_reset divider row (no agent task enqueued).
+// The next message sent to this session consumes the divider and starts a fresh
+// LLM session.
+func (s *TaskService) ClearDirectChatContext(
+	ctx context.Context,
+	session db.ChatSession,
+) (db.ChatMessage, error) {
+	var resetMsg db.ChatMessage
+	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		if _, err := qtx.LockChatSessionForRuntimeBind(ctx, session.ID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrChatSessionNotFound
+			}
+			return fmt.Errorf("lock chat session for clear: %w", err)
+		}
+		currentSession, err := qtx.GetChatSession(ctx, session.ID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrChatSessionNotFound
+			}
+			return fmt.Errorf("reload chat session for clear: %w", err)
+		}
+		if currentSession.Status != "active" {
+			return ErrChatSessionArchived
+		}
+		if err := qtx.ClearChatSessionResumePointer(ctx, session.ID); err != nil {
+			return fmt.Errorf("clear chat session resume pointer: %w", err)
+		}
+		msg, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+			ID:            dbid.NewV7(),
+			ChatSessionID: session.ID,
+			Role:          "assistant",
+			Content:       "",
+			MessageKind:   pgtype.Text{String: protocol.ChatMessageKindContextReset, Valid: true},
+		})
+		if err != nil {
+			return fmt.Errorf("create context_reset message: %w", err)
+		}
+		if err := qtx.TouchChatSession(ctx, session.ID); err != nil {
+			return fmt.Errorf("touch chat session after clear: %w", err)
+		}
+		resetMsg = msg
+		return nil
+	}); err != nil {
+		return db.ChatMessage{}, err
+	}
+	return resetMsg, nil
 }
 
 var ErrChatSessionAlreadyStarted = errors.New("chat session already has a user message")
@@ -2590,7 +2669,7 @@ func (s *TaskService) SendDirectChatMessage(
 	uploaderID pgtype.UUID,
 	steer ...bool,
 ) (*DirectChatSendResult, error) {
-	return s.sendDirectChatMessage(ctx, session, agent, initiatorUserID, content, attachmentIDs, uploaderType, uploaderID, nil, len(steer) > 0 && steer[0])
+	return s.sendDirectChatMessage(ctx, session, agent, initiatorUserID, content, attachmentIDs, uploaderType, uploaderID, nil, len(steer) > 0 && steer[0], DirectChatSendOptions{})
 }
 
 func (s *TaskService) sendDirectChatMessage(
@@ -2604,6 +2683,7 @@ func (s *TaskService) sendDirectChatMessage(
 	uploaderID pgtype.UUID,
 	submission *chatSubmission,
 	steer bool,
+	opts DirectChatSendOptions,
 ) (*DirectChatSendResult, error) {
 	// Build the per-task Composio overlay before the transaction — it can do
 	// network I/O and must not run with a DB transaction open.
@@ -2684,15 +2764,40 @@ func (s *TaskService) sendDirectChatMessage(
 		}
 		out.Queued = queued
 
+		forceFresh := opts.ForceFresh
+		compactedFromTaskID := ""
+		if forceFresh {
+			if err := qtx.ClearChatSessionResumePointer(ctx, session.ID); err != nil {
+				return fmt.Errorf("clear chat session resume pointer: %w", err)
+			}
+			resetRow, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+				ID:            dbid.NewV7(),
+				ChatSessionID: session.ID,
+				Role:          "assistant",
+				Content:       "",
+				MessageKind:   pgtype.Text{String: protocol.ChatMessageKindContextReset, Valid: true},
+			})
+			if err != nil {
+				return fmt.Errorf("create context_reset divider: %w", err)
+			}
+			out.ContextResetMessage = &resetRow
+		} else {
+			if pendingReset, rerr := qtx.GetLatestPendingContextReset(ctx, session.ID); rerr == nil {
+				forceFresh = true
+				if pendingReset.TaskID.Valid {
+					compactedFromTaskID = util.UUIDToString(pendingReset.TaskID)
+				}
+			} else if !errors.Is(rerr, pgx.ErrNoRows) {
+				return fmt.Errorf("check pending context reset: %w", rerr)
+			}
+		}
+
 		// Plain human messages use the text-only supplement transport, minus
-		// a member's explicit skill selection: the injection cannot invoke a
-		// skill, so that message needs its own turn. Attachments ride fine —
-		// the composer inlines each one's `/api/attachments/<id>/download`
-		// markdown into the content, so a steered turn reads the references
-		// like any channel-ingested message. Locking the turn serializes the
-		// binding with every terminal transition.
+		// a member's explicit skill selection, a fresh-context boundary, or an
+		// explicit slash control command (/compact, /plan, /clear): each needs
+		// its own turn rather than steering a prior session.
 		var task db.AgentTaskQueue
-		if steer && uploaderType == "member" && !util.HasActiveSkillRef(content) {
+		if steer && !forceFresh && opts.ChatCommand == "" && uploaderType == "member" && !util.HasActiveSkillRef(content) {
 			task, err = qtx.LockRunningChatTaskForSupplement(ctx, session.ID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find running chat turn: %w", err)
@@ -2706,7 +2811,17 @@ func (s *TaskService) sendDirectChatMessage(
 			// using the chat API can have a human originator too. Old tasks without
 			// this stamp keep text-only skill hints. Retries copy the task context.
 			// A string-to-string map has no fallible JSON encoders.
-			chatContext, _ := json.Marshal(map[string]string{"chat_input_actor_type": uploaderType})
+			ctxMap := map[string]string{"chat_input_actor_type": uploaderType}
+			if opts.ChatCommand != "" {
+				ctxMap["chat_command"] = opts.ChatCommand
+			}
+			if opts.CommandArgs != "" {
+				ctxMap["chat_command_args"] = opts.CommandArgs
+			}
+			if compactedFromTaskID != "" {
+				ctxMap["compacted_from_task_id"] = compactedFromTaskID
+			}
+			chatContext, _ := json.Marshal(ctxMap)
 			task, err = qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
 				Context:              chatContext,
 				ID:                   dbid.NewV7(),
@@ -2717,7 +2832,7 @@ func (s *TaskService) sendDirectChatMessage(
 				InitiatorUserID:      initiatorUserID,
 				OriginatorUserID:     attr.UserID,
 				AccountableUserID:    attr.AccountableUserID,
-				ForceFreshSession:    pgtype.Bool{Bool: false, Valid: true},
+				ForceFreshSession:    pgtype.Bool{Bool: forceFresh, Valid: true},
 				RuntimeMcpOverlay:    overlay.Overlay,
 				RuntimeConnectedApps: overlay.ConnectedApps,
 				OriginatorSource:     attrSource,
@@ -2832,7 +2947,7 @@ func (s *TaskService) sendDirectChatMessage(
 			return fmt.Errorf("touch chat session: %w", err)
 		}
 		if submission != nil {
-			return submission.store(ctx, qtx, &out, len(attachmentIDs) > 0)
+			return submission.store(ctx, qtx, &out, len(attachmentIDs) > 0, opts.ChatCommand)
 		}
 		return nil
 	}); err != nil {
@@ -5262,6 +5377,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// task inside the completion transaction below. It is broadcast (chat:done)
 	// only after the transaction commits.
 	var chatAssistantMsg *db.ChatMessage
+	var compactResetMsg *db.ChatMessage
 	var queuedChat []db.AgentTaskQueue
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
@@ -5340,6 +5456,26 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 				return fmt.Errorf("write chat assistant outcome: %w", err)
 			}
 			chatAssistantMsg = msg
+			if chatAssistantMsg != nil &&
+				chatAssistantMsg.MessageKind == protocol.ChatMessageKindMessage &&
+				strings.TrimSpace(chatAssistantMsg.Content) != "" &&
+				taskChatCommand(t.Context) == string(util.ChatCommandCompact) {
+				if err := qtx.ClearChatSessionResumePointer(ctx, t.ChatSessionID); err != nil {
+					return fmt.Errorf("clear chat resume pointer after compact: %w", err)
+				}
+				resetRow, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+					ID:            dbid.NewV7(),
+					ChatSessionID: t.ChatSessionID,
+					Role:          "assistant",
+					Content:       "",
+					TaskID:        t.ID,
+					MessageKind:   pgtype.Text{String: protocol.ChatMessageKindContextReset, Valid: true},
+				})
+				if err != nil {
+					return fmt.Errorf("create post-compact context_reset divider: %w", err)
+				}
+				compactResetMsg = &resetRow
+			}
 		}
 		return nil
 	}); err != nil {
@@ -5459,6 +5595,28 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		// actually about to run.
 		suggest := s.chatQuickActionsEligible(ctx, task, chatAssistantMsg)
 		s.broadcastChatDone(ctx, task, chatAssistantMsg, suggest)
+		if compactResetMsg != nil {
+			scope := s.ResolveTaskScope(ctx, task)
+			if scope.WorkspaceID != "" && s.Bus != nil {
+				s.Bus.Publish(events.Event{
+					Type:               protocol.EventChatMessage,
+					WorkspaceID:        scope.WorkspaceID,
+					ActorType:          "agent",
+					ActorID:            util.UUIDToString(task.AgentID),
+					ChatSessionID:      util.UUIDToString(task.ChatSessionID),
+					ChatSessionOwnerID: scope.ChatSessionOwnerID,
+					Payload: protocol.ChatMessagePayload{
+						ChatSessionID: util.UUIDToString(task.ChatSessionID),
+						MessageID:     util.UUIDToString(compactResetMsg.ID),
+						Role:          "assistant",
+						Content:       "",
+						MessageKind:   protocol.ChatMessageKindContextReset,
+						TaskID:        util.UUIDToString(task.ID),
+						CreatedAt:     util.TimestampToString(compactResetMsg.CreatedAt),
+					},
+				})
+			}
+		}
 		if suggest {
 			// Detached: the reply is already delivered and the user's next turn
 			// must never wait on suggestions.

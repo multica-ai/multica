@@ -396,6 +396,7 @@ type ChatMessagePayload struct {
 	Role          string `json:"role"`
 	Content       string `json:"content"`
 	TaskID        string `json:"task_id,omitempty"`
+	MessageKind   string `json:"message_kind,omitempty"`
 	CreatedAt     string `json:"created_at"`
 }
 
@@ -422,6 +423,13 @@ const (
 	// wakeup started. Its content is for the runtime; clients render a
 	// divider naming the wakeup (wakeup_id) instead of the text.
 	ChatMessageKindWakeup = "wakeup"
+	// ChatMessageKindContextReset marks a /clear or post-/compact context
+	// boundary in a direct chat. History above stays readable; the next turn
+	// starts a fresh LLM session.
+	ChatMessageKindContextReset = "context_reset"
+	// ChatMessageKindCommandResult marks a server-authored result for a direct
+	// chat slash command (e.g. /issue created confirmation).
+	ChatMessageKindCommandResult = "command_result"
 )
 
 // ChatDonePayload is broadcast when an agent finishes responding to a chat

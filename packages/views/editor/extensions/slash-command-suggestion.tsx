@@ -5,8 +5,10 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import type { Editor } from "@tiptap/core";
 import type { SuggestionOptions } from "@tiptap/suggestion";
@@ -16,6 +18,7 @@ import { closeHistory } from "@tiptap/pm/history";
 import { isImeComposing } from "@multica/core/utils";
 import { isSlashTriggerBoundaryAfter } from "@multica/core/markdown";
 import type { AgentSkillSummary } from "@multica/core/types";
+import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { matchesPinyin } from "./pinyin-match";
 import {
@@ -26,16 +29,34 @@ import {
   pickerNavigationDirection,
 } from "../../common/picker-keys";
 import { isTriggerArmedAt } from "./suggestion-trigger-arming";
+import {
+  BLOCK_MENU_ITEMS,
+  filterBlockMenuItems,
+  type BlockMenuItem,
+} from "./block-insert-suggestion";
+import { insertBlock, type InsertBlockKind, type UploadHandler } from "./block-commands";
 
 const MAX_ITEMS = 20;
 
 /** Known built-in command ids — the keys under editor `slash_command.commands`. */
-export type BuiltinCommandKey = "note";
+export type BuiltinCommandKey =
+  | "note"
+  | "status"
+  | "wakeup"
+  | "compact"
+  | "clear"
+  | "new"
+  | "plan"
+  | "issue"
+  | "help";
+
+/** Issue comment keyboard-flow actions triggered directly via `/` without inserting text. */
+export type IssueCommandActionKey = "status" | "wakeup";
 
 export interface SlashCommandItem {
   id: string;
   label: string;
-  /** Raw description (skill picker). Built-in commands use descriptionKey. */
+  /** Raw description (skill picker / quick actions). Built-in commands use descriptionKey. */
   description?: string;
   /**
    * For built-in commands: the i18n key under editor `slash_command.commands`.
@@ -43,6 +64,16 @@ export interface SlashCommandItem {
    * so the visible string stays localized (the typed `/label` does not).
    */
   descriptionKey?: BuiltinCommandKey;
+  /** Optional localized/pinyin search aliases for built-in commands. */
+  keywords?: readonly string[];
+  /**
+   * For Chat control commands: when true, selecting from an otherwise-empty
+   * composer executes immediately instead of inserting `/label ` and waiting
+   * for a second Enter.
+   */
+  immediate?: boolean;
+  /** Present on block-insert items in the unified Chat `/` menu. */
+  block?: BlockMenuItem;
 }
 
 interface SlashCommandListProps {
@@ -125,10 +156,10 @@ export const SlashCommandList = forwardRef<
   }
 
   // Built-in commands carry an i18n key so the visible description stays
-  // localized; skills carry a raw description string from their config.
+  // localized; quick actions / skills carry a raw description string.
   const describe = (item: SlashCommandItem): string | undefined =>
-    item.descriptionKey === "note"
-      ? t(($) => $.slash_command.commands.note)
+    item.descriptionKey
+      ? t(($) => $.slash_command.commands[item.descriptionKey!])
       : item.description;
 
     return (
@@ -288,17 +319,69 @@ export function createSlashCommandSuggestion(getSkills: () => AgentSkillSummary[
 // Built-in command menu (issue comments)
 
 /**
- * Built-in slash commands offered in the issue comment composer. Unlike the
- * chat `/` picker (which lists the active agent's skills), these are a fixed,
- * hand-curated set. Currently only `/note`, which marks a comment as a
- * human-only note that won't trigger the assigned agent — mirrors the backend
- * `noteCommentPrefix` in server/internal/handler/comment.go.
+ * Built-in slash commands offered in the issue comment composer.
+ * - `/note` inserts a plain-text prefix that marks a human-only note.
+ * - `/status` opens the anchored issue status picker without leaving the keyboard.
+ * - `/wakeup` opens the issue wakeup scheduler.
  */
 export const BUILTIN_COMMANDS: SlashCommandItem[] = [
-  { id: "note", label: "note", descriptionKey: "note" },
+  { id: "note", label: "note", descriptionKey: "note", keywords: ["note", "private", "备注", "bz"] },
+  { id: "status", label: "status", descriptionKey: "status", keywords: ["status", "state", "状态", "zt"] },
+  { id: "wakeup", label: "wakeup", descriptionKey: "wakeup", keywords: ["wakeup", "wake", "schedule", "timer", "唤醒", "定时", "hx"] },
+];
+
+/**
+ * Built-in control commands offered at the top of the Chat `/` menu, matching
+ * external IM channels (`/compact`, `/clear`, `/new`, `/plan`, `/issue`, `/help`).
+ */
+export const CHAT_CONTROL_COMMANDS: SlashCommandItem[] = [
+  {
+    id: "chat-cmd:compact",
+    label: "compact",
+    descriptionKey: "compact",
+    keywords: ["compact", "summarize", "summary", "compress", "压缩", "总结", "ys"],
+    immediate: true,
+  },
+  {
+    id: "chat-cmd:clear",
+    label: "clear",
+    descriptionKey: "clear",
+    keywords: ["clear", "reset", "fresh", "清空", "重置", "qk"],
+    immediate: true,
+  },
+  {
+    id: "chat-cmd:new",
+    label: "new",
+    descriptionKey: "new",
+    keywords: ["new", "chat", "session", "新对话", "新建", "xdh"],
+    immediate: true,
+  },
+  {
+    id: "chat-cmd:plan",
+    label: "plan",
+    descriptionKey: "plan",
+    keywords: ["plan", "design", "spec", "规划", "方案", "gh"],
+    immediate: false,
+  },
+  {
+    id: "chat-cmd:issue",
+    label: "issue",
+    descriptionKey: "issue",
+    keywords: ["issue", "task", "ticket", "任务", "建单", "rw"],
+    immediate: false,
+  },
+  {
+    id: "chat-cmd:help",
+    label: "help",
+    descriptionKey: "help",
+    keywords: ["help", "commands", "帮助", "指令", "bz"],
+    immediate: true,
+  },
 ];
 
 const SKILL_ITEM_PREFIX = "skill:";
+const CHAT_COMMAND_ITEM_PREFIX = "chat-cmd:";
+const BLOCK_ITEM_PREFIX = "block:";
 
 /** Marks a menu entry as a configured quick action rather than a built-in. */
 export const QUICK_ACTION_ITEM_PREFIX = "quick-action:";
@@ -309,6 +392,18 @@ export function isQuickActionItem(item: SlashCommandItem): boolean {
 
 export function quickActionIdFromItem(item: SlashCommandItem): string {
   return item.id.slice(QUICK_ACTION_ITEM_PREFIX.length);
+}
+
+function isIssueCommandActionKey(id: string): id is IssueCommandActionKey {
+  return id === "status" || id === "wakeup";
+}
+
+function matchesBuiltinCommand(command: SlashCommandItem, q: string): boolean {
+  if (!q) return true;
+  if (command.label.toLowerCase().startsWith(q)) return true;
+  return (command.keywords ?? []).some(
+    (keyword) => keyword.toLowerCase().startsWith(q) || matchesPinyin(keyword, q),
+  );
 }
 
 function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
@@ -329,14 +424,16 @@ function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
 }
 
 // Option A: `/` in comments is strictly for verbs — workspace Quick Actions
-// and built-in commands (`/note`). Skills moved cleanly to `$` so `/` never
-// collides with skills or hides them behind non-empty queries.
+// and built-in commands (`/note`, plus `/status` and `/wakeup` when supported
+// by the host). Skills moved cleanly to `$` so `/` never collides with skills.
 export function buildBuiltinCommandItems(
   query: string,
   quickActions: { id: string; name: string; description?: string }[] = [],
   _skills: AgentSkillSummary[] = [],
+  supportedActions: readonly IssueCommandActionKey[] = [],
 ): SlashCommandItem[] {
   const q = query.trim().toLowerCase();
+  const allowedActions = new Set<string>(supportedActions);
   const actionItems: SlashCommandItem[] = quickActions
     .filter(
       (action) =>
@@ -350,9 +447,12 @@ export function buildBuiltinCommandItems(
       label: action.name,
       description: action.description || undefined,
     }));
-  const builtinItems = BUILTIN_COMMANDS.filter((command) =>
-    command.label.toLowerCase().startsWith(q),
-  );
+  const builtinItems = BUILTIN_COMMANDS.filter((command) => {
+    if (isIssueCommandActionKey(command.id) && !allowedActions.has(command.id)) {
+      return false;
+    }
+    return matchesBuiltinCommand(command, q);
+  });
   const cap = Math.max(0, MAX_ITEMS - builtinItems.length);
   return actionItems.slice(0, cap).concat(builtinItems);
 }
@@ -371,6 +471,12 @@ export interface BuiltinCommandSuggestionOptions {
    * leaves the composer untouched when an action or its target is unavailable.
    */
   getQuickActionContent?: (quickActionId: string) => string;
+  /** Host-supported issue slash actions (e.g. `["status", "wakeup"]`). */
+  getSupportedActions?: () => readonly IssueCommandActionKey[];
+  /** Invoked when the user picks a host-handled issue action like `/status` or `/wakeup`. */
+  onCommandAction?: (action: IssueCommandActionKey) => void;
+  /** Invoked in Chat `/` mode when picking an immediate control command (`/clear`, `/new`, `/compact`, `/help`) on an empty draft. */
+  onImmediateCommand?: (command: string) => void;
 }
 
 export function createBuiltinCommandSuggestion(
@@ -390,6 +496,8 @@ export function createBuiltinCommandSuggestion(
     items: ({ query }) => buildBuiltinCommandItems(
       query,
       options.getQuickActions?.() ?? [],
+      [],
+      options.getSupportedActions?.() ?? [],
     ),
     command: ({ editor, range, props }) => {
       if (isQuickActionItem(props)) {
@@ -407,6 +515,12 @@ export function createBuiltinCommandSuggestion(
           .insertContentAt(range, content, { contentType: "markdown" })
           .run();
         window.getSelection()?.collapseToEnd();
+        return;
+      }
+
+      if (isIssueCommandActionKey(props.id)) {
+        editor.chain().focus().deleteRange(range).run();
+        options.onCommandAction?.(props.id);
         return;
       }
 
@@ -442,12 +556,305 @@ export function createBuiltinCommandSuggestion(
         items: buildBuiltinCommandItems(
           props.query,
           options.getQuickActions?.() ?? [],
+          [],
+          options.getSupportedActions?.() ?? [],
         ),
         query: props.query,
         command: props.command,
         hideOnEmpty: true,
       }),
       onKeyDown: (ref, props) => ref?.onKeyDown(props) ?? false,
+    }),
+  };
+}
+
+// Unified Chat `/` menu (Commands + Quick Actions + Blocks)
+
+type ChatSlashGroup = "command" | "quick_action" | "block";
+
+function chatSlashGroupOf(item: SlashCommandItem): ChatSlashGroup {
+  if (item.id.startsWith(BLOCK_ITEM_PREFIX)) return "block";
+  if (isQuickActionItem(item)) return "quick_action";
+  return "command";
+}
+
+interface ChatSlashCommandListProps {
+  query: string;
+  quickActions: { id: string; name: string; description?: string }[];
+  blocks: BlockMenuItem[];
+  command: (item: SlashCommandItem) => void;
+}
+
+interface ChatSlashCommandListRef {
+  onKeyDown: (props: { event: KeyboardEvent; query?: string }) => boolean;
+}
+
+function buildChatSlashVisibleItems(
+  query: string,
+  quickActions: { id: string; name: string; description?: string }[],
+  blocks: BlockMenuItem[],
+  blockLabelOf: (kind: InsertBlockKind) => string,
+  commandDescOf: (key: BuiltinCommandKey) => string,
+): SlashCommandItem[] {
+  const q = query.trim().toLowerCase();
+  const cmdItems = CHAT_CONTROL_COMMANDS.filter((cmd) => {
+    if (matchesBuiltinCommand(cmd, q)) return true;
+    if (!cmd.descriptionKey) return false;
+    const desc = commandDescOf(cmd.descriptionKey);
+    return desc.toLowerCase().includes(q) || matchesPinyin(desc, q);
+  });
+  const qaItems: SlashCommandItem[] = quickActions
+    .filter(
+      (action) =>
+        !q ||
+        action.name.toLowerCase().includes(q) ||
+        matchesPinyin(action.name, q) ||
+        (action.description ?? "").toLowerCase().includes(q),
+    )
+    .map((action) => ({
+      id: `${QUICK_ACTION_ITEM_PREFIX}${action.id}`,
+      label: action.name,
+      description: action.description || undefined,
+    }));
+  const blockItems: SlashCommandItem[] = filterBlockMenuItems(blocks, query, blockLabelOf).map(
+    (block) => ({
+      id: `${BLOCK_ITEM_PREFIX}${block.kind}`,
+      label: blockLabelOf(block.kind),
+      block,
+    }),
+  );
+  return [...cmdItems, ...qaItems, ...blockItems];
+}
+
+const ChatSlashCommandList = forwardRef<
+  ChatSlashCommandListRef,
+  ChatSlashCommandListProps
+>(function ChatSlashCommandList({ query, quickActions, blocks, command }, ref) {
+  const { t } = useT("editor");
+  const blockLabelOf = useCallback(
+    (kind: InsertBlockKind) => t(($) => $.block_menu.blocks[kind]),
+    [t],
+  );
+  const commandDescOf = useCallback(
+    (key: BuiltinCommandKey) => t(($) => $.slash_command.commands[key]),
+    [t],
+  );
+  const visible = useMemo(
+    () => buildChatSlashVisibleItems(query, quickActions, blocks, blockLabelOf, commandDescOf),
+    [query, quickActions, blocks, blockLabelOf, commandDescOf],
+  );
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [visible]);
+
+  useEffect(() => {
+    itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex]);
+
+  useImperativeHandle(ref, () => ({
+    onKeyDown: ({ event, query: liveQuery = query }) => {
+      if (isImeComposing(event)) return false;
+      const stale = liveQuery !== query;
+      const current = stale
+        ? buildChatSlashVisibleItems(liveQuery, quickActions, blocks, blockLabelOf, commandDescOf)
+        : visible;
+      if (current.length === 0) return false;
+      const direction = pickerNavigationDirection(event);
+      if (direction !== null) {
+        const delta = direction === "next" ? 1 : current.length - 1;
+        setSelectedIndex((i) => (i + delta) % current.length);
+        return true;
+      }
+      if (isPickerAcceptKey(event)) {
+        const item = current[stale ? 0 : selectedIndex];
+        if (item) command(item);
+        return true;
+      }
+      return false;
+    },
+  }));
+
+  if (visible.length === 0) return null;
+
+  const groupTitle = (group: ChatSlashGroup) => {
+    if (group === "command") return t(($) => $.slash_command.group_commands);
+    if (group === "quick_action") return t(($) => $.slash_command.group_quick_actions);
+    return t(($) => $.slash_command.group_blocks);
+  };
+
+  return (
+    <div
+      data-mc="editor-menu"
+      data-kind="slash"
+      role="listbox"
+      className="w-72 max-h-[min(320px,var(--suggestion-available-height,320px))] overflow-y-auto rounded-md border bg-popover py-1 shadow-menu"
+    >
+      {visible.map((item, index) => {
+        const isSelected = selectedIndex === index;
+        const group = chatSlashGroupOf(item);
+        const prevGroup = index > 0 ? chatSlashGroupOf(visible[index - 1]!) : null;
+        const showGroupHeader = index === 0 || group !== prevGroup;
+        const description = item.descriptionKey
+          ? commandDescOf(item.descriptionKey)
+          : item.description;
+        return (
+          <div key={item.id}>
+            {showGroupHeader && (
+              <div
+                className={cn(
+                  "px-3 py-1 text-micro font-medium text-muted-foreground",
+                  index > 0 && "mt-1 border-t border-border/60 pt-1.5",
+                )}
+              >
+                {groupTitle(group)}
+              </div>
+            )}
+            {item.block ? (
+              <button
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                data-selected={isSelected || undefined}
+                className={cn(
+                  "flex w-full items-center gap-2 px-3 py-1 text-left text-caption transition-colors",
+                  isSelected ? "bg-accent" : "hover:bg-accent/50",
+                )}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setSelectedIndex(index)}
+                onClick={() => command(item)}
+              >
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-sm border bg-background text-muted-foreground">
+                  <item.block.icon className="size-3" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.block.shortcut && (
+                  <kbd className="shrink-0 font-mono text-micro text-muted-foreground">
+                    {item.block.shortcut}
+                  </kbd>
+                )}
+              </button>
+            ) : (
+              <button
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                data-selected={isSelected || undefined}
+                className={cn(
+                  "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left text-caption transition-colors",
+                  isSelected ? "bg-accent" : "hover:bg-accent/50",
+                )}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setSelectedIndex(index)}
+                onClick={() => command(item)}
+              >
+                <span className="font-medium">/{item.label}</span>
+                {description && (
+                  <span className="truncate text-muted-foreground">
+                    {description}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+/**
+ * Unified Chat `/` picker (MUL-11460 M2):
+ * 1. Control commands (`/compact`, `/clear`, `/new`, `/plan`, `/issue`, `/help`)
+ * 2. Workspace Quick Actions (inserting `action.prompt` directly)
+ * 3. Document Blocks (headings, lists, code, tables, uploads)
+ */
+export function createChatSlashCommandSuggestion(
+  options: BuiltinCommandSuggestionOptions = {},
+  uploadRef?: RefObject<UploadHandler | undefined>,
+): Omit<SuggestionOptions<SlashCommandItem>, "editor"> {
+  const pluginKey = new PluginKey("chatSlashCommandSuggestion");
+  const getBlocks = () =>
+    BLOCK_MENU_ITEMS.filter((item) => !item.needsUpload || !!uploadRef?.current);
+
+  return {
+    char: "/",
+    pluginKey,
+    allowedPrefixes: null,
+    shouldShow: ({ editor, range, transaction }) => {
+      const doc = transaction?.doc ?? editor.state.doc;
+      return isTriggerArmedAt(editor, range.from) && isSlashBoundary(doc, range.from);
+    },
+    items: () => CHAT_CONTROL_COMMANDS,
+    command: ({ editor, range, props }) => {
+      if (props.block) {
+        insertBlock(editor, range, props.block.kind, { upload: uploadRef?.current });
+        return;
+      }
+
+      if (isQuickActionItem(props)) {
+        const content = options.getQuickActionContent?.(quickActionIdFromItem(props));
+        if (!content) return;
+        editor
+          .chain()
+          .focus()
+          .command(({ tr }) => {
+            closeHistory(tr);
+            return true;
+          })
+          .insertContentAt(range, content, { contentType: "markdown" })
+          .run();
+        window.getSelection()?.collapseToEnd();
+        return;
+      }
+
+      if (props.id.startsWith(CHAT_COMMAND_ITEM_PREFIX)) {
+        // Immediate commands (/compact, /clear, /new, /help) run right away when
+        // the trigger is the entire draft; otherwise (or for arg-taking /plan,
+        // /issue) insert `/label ` so the user can type arguments before sending.
+        const beforeText = editor.state.doc.textBetween(0, range.from, "\n", "\uFFFC").trim();
+        const afterText = editor.state.doc.textBetween(range.to, editor.state.doc.content.size, "\n", "\uFFFC").trim();
+        if (props.immediate && !beforeText && !afterText && options.onImmediateCommand) {
+          editor.chain().focus().deleteRange(range).run();
+          options.onImmediateCommand(`/${props.label}`);
+          return;
+        }
+        editor
+          .chain()
+          .focus()
+          .insertContentAt(range, [{ type: "text", text: `/${props.label} ` }])
+          .run();
+        window.getSelection()?.collapseToEnd();
+      }
+    },
+    render: createSuggestionPopupRender<
+      SlashCommandItem,
+      SlashCommandItem,
+      ChatSlashCommandListRef,
+      ChatSlashCommandListProps
+    >({
+      pluginKey,
+      component: ChatSlashCommandList,
+      subscribe: options.subscribeQuickActions,
+      getProps: (props) => ({
+        query: props.query,
+        quickActions: options.getQuickActions?.() ?? [],
+        blocks: getBlocks(),
+        command: props.command,
+      }),
+      onKeyDown: (ref, props) =>
+        ref?.onKeyDown({
+          event: props.event,
+          query: props.view.state.doc.textBetween(props.range.from + 1, props.range.to),
+        }) ?? false,
     }),
   };
 }

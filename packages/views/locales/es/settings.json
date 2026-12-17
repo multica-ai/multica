@@ -137,7 +137,7 @@
     "field_target": "Se ejecuta como",
     "field_prompt": "Prompt",
     "field_prompt_placeholder": "Revisa el código vinculado a esta tarea. Céntrate en la corrección y los casos límite.",
-    "prompt_hint": "Se envía tal cual. El agente ya ve la tarea.",
+    "prompt_hint": "Se envía tal como está escrito. Escribe $ para adjuntar una skill o @ para vincular un documento, issue o proyecto.",
     "template_not_supported": "Las variables aún no se admiten: elimina {{token}}. El agente ya lee esta tarea.",
     "delete_title": "¿Eliminar esta acción rápida?",
     "delete_description": "Desaparecerá del panel lateral de todas las tareas. Las ejecuciones anteriores quedan en el registro de ejecución. Archívala si puede que la quieras recuperar.",

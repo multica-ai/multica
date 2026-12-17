@@ -226,8 +226,8 @@ interface ContentEditorBaseProps {
    * prompts) but *preserving* an existing one still matters.
    */
   disableMentions?: boolean;
-  /** Chat can surface current/recent issue/project suggestions. Other editors use default mention behavior. */
-  mentionMode?: "default" | "context";
+  /** Chat can surface current/recent issue/project suggestions; Quick Actions uses object-only references. */
+  mentionMode?: "default" | "context" | "objects";
   mentionContextItems?: MentionItem[];
   /** Leave guests out of the @ list, for places guests cannot open (docs). */
   mentionHideGuests?: boolean;
@@ -236,12 +236,12 @@ interface ContentEditorBaseProps {
   /** Enable the `/` command picker. Defaults false. */
   enableSlashCommands?: boolean;
   /**
-   * Which `/` menu to show when enableSlashCommands is true: "skill" (default)
-   * lists the active agent's skills (chat); "command" merges Issue quick
-   * actions, skills matching a nonempty query, and built-ins such as /note;
+   * Which `/` menu to show when enableSlashCommands is true: "skill" (default);
+   * "command" merges Issue quick actions and built-ins (/note, /status, /wakeup);
+   * "chat" merges Chat control commands, quick actions, and blocks;
    * "blocks" inserts document blocks (Docs).
    */
-  slashCommandMode?: "skill" | "command" | "blocks";
+  slashCommandMode?: "skill" | "command" | "chat" | "blocks";
   /** Disable the `$` skill picker (e.g. external feedback dialog). */
   disableSkills?: boolean;
   /** "execute" for Chat & Issue comments; "reference" elsewhere (descriptions, docs, autopilots). */
@@ -712,6 +712,12 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           },
           getQuickActionContent: (id: string) =>
             quickActionMenuRef.current?.getQuickActionContent?.(id) ?? "",
+          getSupportedActions: () =>
+            quickActionMenuRef.current?.getSupportedActions?.() ?? [],
+          onCommandAction: (action) =>
+            quickActionMenuRef.current?.onCommandAction?.(action),
+          onImmediateCommand: (cmd) =>
+            quickActionMenuRef.current?.onImmediateCommand?.(cmd),
         },
         resolveIssueIdentifierRef,
         collaboration,

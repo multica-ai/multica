@@ -46,7 +46,8 @@
     "change_project_context": "更改專案上下文",
     "remove_project_context": "移除專案上下文",
     "no_projects": "還沒有專案",
-    "project_context_unsupported": "專案描述不會生效——該 AI 代理的守護程序版本過舊，需要升級"
+    "project_context_unsupported": "專案描述不會生效——該 AI 代理的守護程序版本過舊，需要升級",
+    "dismiss_command_notice": "關閉"
   },
   "queue": {
     "title_other": "{{count}} 條排隊訊息",
@@ -105,7 +106,8 @@
     "quick_actions_regenerate": "重新生成建議",
     "quick_actions_regenerate_failed": "無法重新生成建議，請重試。",
     "quick_actions_edit": "編輯",
-    "quick_actions_send": "傳送"
+    "quick_actions_send": "傳送",
+    "context_cleared": "上下文已清空"
   },
   "session_history": {
     "untitled": "無標題",
@@ -250,7 +252,8 @@
     "archived_title": "已歸檔",
     "row_actions_aria": "聊天操作",
     "wakeup_preview": "回來匯報",
-    "wakeup_active": "等待回來匯報"
+    "wakeup_active": "等待回來匯報",
+    "context_cleared_preview": "上下文已清空"
   },
   "header": {
     "agent_settings": "AI 代理設定",

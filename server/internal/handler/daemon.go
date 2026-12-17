@@ -4584,7 +4584,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				})
 			}
 		}
-		resp.ChatMessage = strings.Join(parts, "\n\n")
+		resp.ChatMessage = h.applyChatCommandPromptContext(r.Context(), task, cs.ID, strings.Join(parts, "\n\n"))
 		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, unanswered)
 		if !task.IssueID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
 			!resp.ChatIntro && resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" && cs.CreatorID.Valid {

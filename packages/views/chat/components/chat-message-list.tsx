@@ -329,7 +329,15 @@ export function ChatMessageList({
   const latestAssistantMessageId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
-      if (m && m.role === "assistant" && m.task_id) return m.id;
+      if (
+        m &&
+        m.role === "assistant" &&
+        m.task_id &&
+        m.message_kind !== "context_reset" &&
+        m.message_kind !== "command_result"
+      ) {
+        return m.id;
+      }
     }
     return null;
   }, [messages]);
@@ -661,6 +669,30 @@ const MessageBubble = memo(function MessageBubble({
   // A wakeup turn's input is the runtime's, not something the person wrote.
   if (message.message_kind === "wakeup") {
     return <ChatWakeupDivider message={message} wakeup={wakeup} />;
+  }
+
+  // A /clear or post-/compact context boundary: history above remains readable
+  // while the next turn starts a fresh LLM context window.
+  if (message.message_kind === "context_reset") {
+    return <ChatContextResetDivider />;
+  }
+
+  // A server-authored confirmation for a direct-chat slash command (e.g. /issue).
+  if (message.message_kind === "command_result") {
+    return (
+      <div
+        data-slot="chat-command-result"
+        className="flex justify-center py-1"
+      >
+        <div className="max-w-[90%] rounded-md border border-surface-border bg-surface-raised px-3 py-1.5 text-caption text-muted-foreground">
+          <RichContent
+            content={message.content}
+            density="compact"
+            phase="settled"
+          />
+        </div>
+      </div>
+    );
   }
 
   if (message.role === "user") {
@@ -1783,6 +1815,20 @@ function ErrorRow({ item }: { item: ChatTimelineItem }) {
     <div className="flex items-start gap-1.5 px-1 -mx-1 py-0.5 text-caption">
       <AlertCircle className="h-3 w-3 shrink-0 text-destructive mt-0.5" />
       <span className="text-destructive">{item.content}</span>
+    </div>
+  );
+}
+
+function ChatContextResetDivider() {
+  const { t } = useT("chat");
+  return (
+    <div
+      data-slot="chat-context-reset-divider"
+      className="flex items-center gap-2 py-1 text-caption text-muted-foreground"
+    >
+      <span aria-hidden className="h-px flex-1 bg-surface-border" />
+      <span className="shrink-0">{t(($) => $.message_list.context_cleared)}</span>
+      <span aria-hidden className="h-px flex-1 bg-surface-border" />
     </div>
   );
 }

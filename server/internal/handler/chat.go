@@ -1043,13 +1043,6 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "chat agent is archived")
 		return
 	}
-	// Shared verdict: an unbound agent and a machine whose CLI cannot run are
-	// both refusals here, with their own codes. A merely offline runtime is not
-	// checked at all — chat messages queue for it, as they always have.
-	if verdict, err := service.AgentReadiness(r.Context(), h.runtimeLookup(obsmetrics.RuntimeLookupSourceChat), agent); err == nil && verdict.Blocked() {
-		h.writeDispatchBlocked(w, http.StatusConflict, verdict.Reason)
-		return
-	}
 
 	// Re-run the INVOKE gate on every send, not just the softer view gate in
 	// gatePublicChatSessionForUser (MUL-4525). canAccessPrivateAgent lets a workspace
@@ -1063,6 +1056,26 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
 		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+		return
+	}
+
+	// Direct-chat leading slash control commands (/help, /clear, /new,
+	// /compact, /plan, /issue) run for verified human members after the invoke
+	// gate. Commands that do not enqueue a chat turn (/help, bare /clear, bare
+	// /new, /issue) succeed even if the agent runtime is momentarily unready;
+	// turn-enqueuing commands enforce AgentReadiness inside the handler.
+	if actorType == "member" {
+		if cmd, ok := util.ParseChatControlCommand(req.Content); ok {
+			h.handleDirectChatControlCommand(w, r, session, agent, userID, workspaceID, actorType, actorID, req, attachmentIDs, submissionID, cmd)
+			return
+		}
+	}
+
+	// Shared verdict: an unbound agent and a machine whose CLI cannot run are
+	// both refusals here, with their own codes. A merely offline runtime is not
+	// checked at all — chat messages queue for it, as they always have.
+	if verdict, err := service.AgentReadiness(r.Context(), h.runtimeLookup(obsmetrics.RuntimeLookupSourceChat), agent); err == nil && verdict.Blocked() {
+		h.writeDispatchBlocked(w, http.StatusConflict, verdict.Reason)
 		return
 	}
 
@@ -2398,6 +2411,10 @@ func normalizeMessageKind(kind string) string {
 		return protocol.ChatMessageKindOnboardingOpening
 	case protocol.ChatMessageKindWakeup:
 		return protocol.ChatMessageKindWakeup
+	case protocol.ChatMessageKindContextReset:
+		return protocol.ChatMessageKindContextReset
+	case protocol.ChatMessageKindCommandResult:
+		return protocol.ChatMessageKindCommandResult
 	default:
 		return protocol.ChatMessageKindMessage
 	}

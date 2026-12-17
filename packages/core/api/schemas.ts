@@ -1168,7 +1168,15 @@ export const ChatMessageSchema = z.object({
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
   message_kind: z
-    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "wakeup"])
+    .enum([
+      "message",
+      "no_response",
+      "onboarding_kickoff",
+      "onboarding_opening",
+      "wakeup",
+      "context_reset",
+      "command_result",
+    ])
     .catch("message")
     .optional(),
   // Optional additive data degrades independently: a malformed suggestion
@@ -2791,6 +2799,8 @@ const ChatLastMessageSchema = z.object({
     "onboarding_kickoff",
     "onboarding_opening",
     "wakeup",
+    "context_reset",
+    "command_result",
   ]).optional().catch(undefined),
 }).loose();
 
@@ -2927,13 +2937,23 @@ export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> =
   steered: z.boolean().optional().catch(undefined),
   message_created_at: z.string().optional().catch(undefined),
   message_task_id: z.string().optional().catch(undefined),
-  message_id: z.string().min(1),
-  task_id: z.string().min(1),
+  message_id: z.string().default(""),
+  task_id: z.string().default(""),
   supports_queue: z.boolean().optional(),
   queued: z.boolean().optional().catch(undefined),
-  created_at: z.string().min(1),
+  created_at: z.string().default(""),
   attachment_ids: z.array(z.string()).nullish().transform((ids) => ids ?? undefined),
-}).loose();
+  command: z.string().optional().catch(undefined),
+  command_output: z.string().optional().catch(undefined),
+  new_session_id: z.string().optional().catch(undefined),
+  created_issue_id: z.string().optional().catch(undefined),
+  created_issue_identifier: z.string().optional().catch(undefined),
+}).loose().refine(
+  (v) =>
+    Boolean(v.command) ||
+    (v.message_id.length > 0 && v.task_id.length > 0 && v.created_at.length > 0),
+  { message: "expected either a slash command outcome or message_id, task_id, and created_at" },
+);
 
 // `started` is the only field the flow branches on, and a malformed response
 // must not be read as "the opening landed" — parseWithFallback's fallback says

@@ -131,6 +131,7 @@ import { SourceContextBadge } from "./source-context-viewer";
 import { AutopilotDescriptionBlock } from "./autopilot-description-block";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { CommentInput } from "./comment-input";
+import { IssueSlashActionsContext, type IssueSlashActions } from "./issue-slash-actions-context";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
@@ -3277,6 +3278,31 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [resolvedIssueId, resolvedIssueIdentifier],
   );
 
+  const handleOpenWakeupFromSlash = useCallback(() => {
+    if (isMobile) {
+      setMobileSidebarOpen(true);
+    } else {
+      const panel = sidebarRef.current;
+      if (panel?.isCollapsed()) {
+        beginDesktopSidebarToggle(true);
+        window.requestAnimationFrame(() => panel.expand());
+      }
+    }
+    setSidebarReveal("wakeups");
+  }, [beginDesktopSidebarToggle, isMobile, sidebarRef]);
+
+  const issueSlashActions = useMemo<IssueSlashActions | null>(() => {
+    if (!issue || guest) return null;
+    return {
+      status: issue.status,
+      projectId: issue.project_id ?? null,
+      issue: { id: issue.id, identifier: issue.identifier },
+      canOpenWakeup: !issueClosed,
+      onUpdateStatus: handleUpdateField,
+      onOpenWakeup: handleOpenWakeupFromSlash,
+    };
+  }, [guest, handleOpenWakeupFromSlash, handleUpdateField, issue, issueClosed]);
+
   if (issueReadState.loadFailed) {
     return (
       <IssueLoadError
@@ -3901,6 +3927,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
+    <IssueSlashActionsContext.Provider value={issueSlashActions}>
     <div
       data-mc="issue-detail"
       data-status={issue.status}
@@ -4978,6 +5005,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           />
         )}
       </div>
+    </IssueSlashActionsContext.Provider>
     </CurrentIssueRenderContextProvider>
   );
 

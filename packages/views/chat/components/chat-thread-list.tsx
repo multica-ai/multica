@@ -373,6 +373,12 @@ export function ChatThreadList({
           {t(($) => $.list.wakeup_preview)}
         </span>
       );
+    } else if (last?.message_kind === "context_reset") {
+      previewNode = (
+        <span className="block truncate italic text-muted-foreground">
+          {t(($) => $.list.context_cleared_preview)}
+        </span>
+      );
     } else if (last?.message_kind === "no_response") {
       // A no_response turn stores a non-empty English fallback as its content,
       // so the preview is never blank even on older clients; new clients show a

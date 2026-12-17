@@ -30,6 +30,7 @@ import {
   DashboardUsageByAgentListSchema,
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
+  ChatMessageSchema,
   ChatPendingTaskSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
@@ -211,6 +212,68 @@ describe("ChatSessionSchema", () => {
 
     expect(parsed.map((session) => session.id)).toEqual(["chat-1", "onboarding-chat"]);
     expect(parsed[1]?.last_message?.message_kind).toBe("onboarding_opening");
+  });
+
+  it("preserves context_reset and command_result message kinds and slash-command send responses", () => {
+    const resetMsg = ChatMessageSchema.parse({
+      id: "m-reset",
+      chat_session_id: "chat-1",
+      role: "assistant",
+      content: "",
+      message_kind: "context_reset",
+      created_at: "2026-08-18T00:00:00Z",
+    });
+    expect(resetMsg.message_kind).toBe("context_reset");
+
+    const resultMsg = ChatMessageSchema.parse({
+      id: "m-res",
+      chat_session_id: "chat-1",
+      role: "assistant",
+      content: "Created issue [MUL-42](mention://issue/i-1) — Fix timeout",
+      message_kind: "command_result",
+      created_at: "2026-08-18T00:00:01Z",
+    });
+    expect(resultMsg.message_kind).toBe("command_result");
+
+    const sessionList = ChatSessionListSchema.parse([
+      {
+        ...baseSession,
+        id: "cleared-chat",
+        last_message: {
+          content: "",
+          role: "assistant",
+          created_at: "2026-08-18T00:00:00Z",
+          message_kind: "context_reset",
+        },
+      },
+    ]);
+    expect(sessionList[0]?.last_message?.message_kind).toBe("context_reset");
+
+    expect(
+      SendChatMessageResponseSchema.parse({
+        command: "help",
+        command_output: "Available commands...",
+        supports_queue: true,
+      }).command,
+    ).toBe("help");
+
+    expect(
+      SendChatMessageResponseSchema.parse({
+        command: "clear",
+        message_id: "m-reset",
+        task_id: "",
+        created_at: "",
+        supports_queue: true,
+      }).message_id,
+    ).toBe("m-reset");
+
+    expect(
+      SendChatMessageResponseSchema.safeParse({
+        message_id: "",
+        task_id: "",
+        created_at: "",
+      }).success,
+    ).toBe(false);
   });
 });
 describe("IssueSchema (via ListIssuesResponseSchema)", () => {

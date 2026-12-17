@@ -29,7 +29,9 @@ import { useChatStore, DRAFT_NEW_SESSION } from "@multica/core/chat";
 import { getCurrentWsId } from "@multica/core/platform";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import { createLogger } from "@multica/core/logger";
-import { hasActiveSkillRef } from "@multica/core/markdown";
+import { hasActiveSkillRef, isChatControlCommand } from "@multica/core/markdown";
+import type { BuiltinCommandSuggestionOptions } from "../../editor/extensions/slash-command-suggestion";
+import { RichContent } from "../../rich-content";
 import { useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
@@ -187,6 +189,11 @@ interface ChatInputProps {
   hidden?: boolean;
   /** Saved quotes from this session's replies, sent ahead of the typed text. */
   annotations?: Pick<ChatAnnotations, "draftKey" | "composer" | "editAnnotation">;
+  /** Active workspace quick actions offered under the unified Chat `/` menu. */
+  quickActions?: { id: string; name: string; description?: string; prompt: string }[];
+  /** Inline dismissible notice returned by non-persisted slash commands (/help, /issue usage). */
+  commandNotice?: { command: string; output: string } | null;
+  onDismissCommandNotice?: () => void;
 }
 
 const PAGE_CONTEXT_SHORTCUT = {
@@ -227,6 +234,9 @@ export function ChatInput({
   editorKeyOverride,
   hidden = false,
   annotations: annotationSlot,
+  quickActions = [],
+  commandNotice,
+  onDismissCommandNotice,
 }: ChatInputProps) {
   const { t } = useT("chat");
   const { t: tEditor } = useT("editor");
@@ -814,8 +824,49 @@ export function ChatInput({
   const showRunHint = isRunning && allowSubmitWhileRunning && canSteerWhileRunning !== undefined
     && !hasNothingToSend && !disabled && !noAgent;
   // Attachments ride the running turn (the server inlines their references);
-  // only an active member skill capsule (outside quotes/code) needs its own turn.
-  const willSteer = canSteerWhileRunning && !hasActiveSkillRef(inputDraft);
+  // active member skill capsules and leading slash control commands need their own turn.
+  const willSteer =
+    canSteerWhileRunning &&
+    !hasActiveSkillRef(inputDraft) &&
+    !isChatControlCommand(inputDraft);
+
+  const chatSlashMenu = useMemo<BuiltinCommandSuggestionOptions | undefined>(() => {
+    if (slashSkills === undefined) return undefined;
+    return {
+      getQuickActions: () =>
+        quickActions.map((a) => ({
+          id: a.id,
+          name: a.name,
+          description: a.description || undefined,
+        })),
+      getQuickActionContent: (quickActionId: string) =>
+        quickActions.find((a) => a.id === quickActionId)?.prompt ?? "",
+      onImmediateCommand: (cmd: string) => {
+        if (submitting || disabled || noAgent || (isRunning && !allowSubmitWhileRunning)) {
+          return;
+        }
+        // Defer past ProseMirror's suggestion-command dispatch so the popup
+        // closes and `deleteRange` settles before adopting and submitting `cmd`.
+        window.setTimeout(() => {
+          commitDraft(draftKey, cmd);
+          editorRef.current?.adoptContent(cmd);
+          setIsEmpty(false);
+          void submit();
+        }, 0);
+      },
+    };
+  }, [
+    quickActions,
+    allowSubmitWhileRunning,
+    commitDraft,
+    disabled,
+    draftKey,
+    isRunning,
+    noAgent,
+    slashSkills,
+    submit,
+    submitting,
+  ]);
   const voice = useComposerVoice({
     insert: (text) => editorRef.current?.insertText(text) ?? false,
     submit: canSubmitNow ? () => void submit() : undefined,
@@ -892,6 +943,27 @@ export function ChatInput({
           togglePageContext();
         }}
       >
+        {commandNotice && commandNotice.output && (
+          <div
+            role="status"
+            data-slot="chat-command-notice"
+            className="mx-2 mt-2 flex items-start gap-2 rounded-md border border-surface-border bg-surface-raised px-3 py-2 text-caption"
+          >
+            <div className="min-w-0 flex-1">
+              <RichContent content={commandNotice.output} density="compact" phase="settled" />
+            </div>
+            {onDismissCommandNotice && (
+              <button
+                type="button"
+                onClick={onDismissCommandNotice}
+                aria-label={t(($) => $.input.dismiss_command_notice)}
+                className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              >
+                <X aria-hidden className="size-3.5" />
+              </button>
+            )}
+          </div>
+        )}
         {showRunHint && (
           <p role="status" className={cn("px-3 pt-2 text-caption", willSteer ? "text-brand" : "text-muted-foreground")}>
             {willSteer
@@ -989,7 +1061,8 @@ export function ChatInput({
             mentionMode={contextItems ? "context" : "default"}
             mentionContextItems={contextItems}
             enableSlashCommands={slashSkills !== undefined}
-            slashCommandMode="blocks"
+            slashCommandMode={slashSkills !== undefined ? "chat" : "blocks"}
+            quickActionMenu={chatSlashMenu}
             disableSkills={slashSkills === undefined}
             skillPickerMode="execute"
             slashSkills={slashSkills}

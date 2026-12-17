@@ -55,7 +55,11 @@ import {
   type IssueIdentifierResolver,
 } from "./issue-identifier-autolink";
 import { SlashCommandExtension } from "./slash-command-extension";
-import { createSlashCommandSuggestion, createBuiltinCommandSuggestion } from "./slash-command-suggestion";
+import {
+  createSlashCommandSuggestion,
+  createBuiltinCommandSuggestion,
+  createChatSlashCommandSuggestion,
+} from "./slash-command-suggestion";
 import type { BuiltinCommandSuggestionOptions } from "./slash-command-suggestion";
 import { createSkillSuggestionExtension, type SkillPickerMode } from "./skill-suggestion";
 import { createBlockInsertSuggestion } from "./block-insert-suggestion";
@@ -143,8 +147,8 @@ export interface EditorExtensionsOptions {
    * system prompts) but *preserving* an existing one still matters.
    */
   disableMentions?: boolean;
-  /** Override @ behavior for chat context suggestions. */
-  mentionMode?: "default" | "context";
+  /** Override @ behavior for chat context suggestions or object-only templates. */
+  mentionMode?: "default" | "context" | "objects";
   getMentionContextItems?: () => MentionItem[];
   mentionHideGuests?: boolean;
   mentionHideSquads?: boolean;
@@ -152,11 +156,12 @@ export interface EditorExtensionsOptions {
   enableSlashCommands?: boolean;
   /**
    * Which `/` menu to attach when enableSlashCommands is true:
-   * - "skill" (default) — the chat picker listing `getSlashSkills()`.
-   * - "command" — Issue quick actions, skills matching a nonempty query, and /note.
+   * - "skill" (default) — legacy skill picker listing `getSlashSkills()`.
+   * - "command" — Issue quick actions and built-ins (`/note`, `/status`, `/wakeup`).
+   * - "chat" — Chat control commands (`/compact`, `/clear`, `/new`, `/plan`, `/issue`, `/help`), quick actions, and blocks.
    * - "blocks" — the document block menu: headings, lists, code, tables, uploads.
    */
-  slashCommandMode?: "skill" | "command" | "blocks";
+  slashCommandMode?: "skill" | "command" | "chat" | "blocks";
   /** Disable the `$` skill picker (e.g. external feedback modal or squad instructions). */
   disableSkills?: boolean;
   /** "execute" for Chat & Issue comments; "reference" for descriptions, docs, and autopilots. */
@@ -290,9 +295,11 @@ export function createEditorExtensions(
         ? { char: "/", allow: () => false }
         : options.slashCommandMode === "blocks"
           ? createBlockInsertSuggestion(options.onUploadFileRef)
-          : options.slashCommandMode === "command"
-            ? createBuiltinCommandSuggestion(options.quickActionMenu)
-            : createSlashCommandSuggestion(options.getSlashSkills ?? (() => [])),
+          : options.slashCommandMode === "chat"
+            ? createChatSlashCommandSuggestion(options.quickActionMenu, options.onUploadFileRef)
+            : options.slashCommandMode === "command"
+              ? createBuiltinCommandSuggestion(options.quickActionMenu)
+              : createSlashCommandSuggestion(options.getSlashSkills ?? (() => [])),
     }),
     // `$` Skill picker — orthogonal to `/`, offering target-agent enabled
     // skills first followed by all viewer-accessible workspace skills mounted

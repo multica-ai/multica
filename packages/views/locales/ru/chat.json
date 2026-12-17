@@ -52,7 +52,8 @@
     "change_project_context": "Изменить контекст проекта",
     "remove_project_context": "Удалить контекст проекта",
     "no_projects": "Пока нет проектов",
-    "project_context_unsupported": "Описание проекта не применится — демону этого агента нужно обновление"
+    "project_context_unsupported": "Описание проекта не применится — демону этого агента нужно обновление",
+    "dismiss_command_notice": "Закрыть"
   },
   "queue": {
     "title_one": "{{count}} сообщение в очереди",
@@ -120,7 +121,8 @@
     "tools_few": "{{count}} инструмента",
     "tools_many": "{{count}} инструментов",
     "process_steps_few": "{{count}} шага",
-    "process_steps_many": "{{count}} шагов"
+    "process_steps_many": "{{count}} шагов",
+    "context_cleared": "Контекст сброшен"
   },
   "session_history": {
     "untitled": "Без названия",
@@ -265,7 +267,8 @@
     "archived_title": "Архив",
     "row_actions_aria": "Действия с чатом",
     "wakeup_preview": "Вернулся с отчётом",
-    "wakeup_active": "Ждёт, чтобы вернуться с отчётом"
+    "wakeup_active": "Ждёт, чтобы вернуться с отчётом",
+    "context_cleared_preview": "Контекст сброшен"
   },
   "header": {
     "agent_settings": "Настройки агента",

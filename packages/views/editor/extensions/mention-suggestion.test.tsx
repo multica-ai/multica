@@ -2300,5 +2300,26 @@ describe("MentionList cancelled demotion", () => {
       });
       expect(command).not.toHaveBeenCalled();
     });
+
+    it("excludes members, agents, squads, and @all when mode is objects (Quick Action prompt templates)", () => {
+      const qc = fakeQc({
+        members: [{ user_id: "u-1", name: "Alice", role: "member" }],
+        agents: [{ id: "a-1", name: "Lambda", archived_at: null }],
+        projects: [{ id: "p-1", title: "Core Platform", status: "in_progress", archived_at: null }],
+        docs: [{ id: "d-1", title: "Runbook", updatedAt: "2026-06-01T00:00:00Z" }],
+      });
+      const suggestion = createMentionSuggestion(qc, { mode: "objects" });
+      const items = suggestion.items!(itemArgs("")) as MentionItem[];
+      expect(items.map((item) => item.type)).toEqual(["doc", "project"]);
+      expect(
+        items.some(
+          (item) =>
+            item.type === "member" ||
+            item.type === "agent" ||
+            item.type === "squad" ||
+            item.type === "all",
+        ),
+      ).toBe(false);
+    });
   });
 });

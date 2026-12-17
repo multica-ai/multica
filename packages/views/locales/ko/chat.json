@@ -46,7 +46,8 @@
     "change_project_context": "프로젝트 컨텍스트 변경",
     "remove_project_context": "프로젝트 컨텍스트 제거",
     "no_projects": "아직 프로젝트가 없습니다",
-    "project_context_unsupported": "프로젝트 설명이 적용되지 않습니다 — 이 에이전트의 데몬 업그레이드가 필요합니다"
+    "project_context_unsupported": "프로젝트 설명이 적용되지 않습니다 — 이 에이전트의 데몬 업그레이드가 필요합니다",
+    "dismiss_command_notice": "닫기"
   },
   "queue": {
     "title_other": "대기 중인 메시지 {{count}}개",
@@ -105,7 +106,8 @@
     "quick_actions_regenerate": "제안 다시 생성",
     "quick_actions_regenerate_failed": "제안을 다시 생성하지 못했습니다. 다시 시도해 주세요.",
     "quick_actions_edit": "수정",
-    "quick_actions_send": "보내기"
+    "quick_actions_send": "보내기",
+    "context_cleared": "컨텍스트가 초기화되었습니다"
   },
   "session_history": {
     "untitled": "제목 없음",
@@ -250,7 +252,8 @@
     "archived_title": "보관됨",
     "row_actions_aria": "채팅 작업",
     "wakeup_preview": "보고하러 돌아옴",
-    "wakeup_active": "보고 대기 중"
+    "wakeup_active": "보고 대기 중",
+    "context_cleared_preview": "컨텍스트가 초기화되었습니다"
   },
   "header": {
     "agent_settings": "에이전트 설정",

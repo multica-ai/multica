@@ -12,7 +12,10 @@ import { useT } from "../../i18n";
 /** Persisted assistant answers are the only annotatable chat text. */
 export function isAnnotatableChatMessage(message: ChatMessage): boolean {
   return message.role === "assistant" && !message.failure_reason &&
-    message.message_kind !== "no_response" && !!message.content.trim();
+    message.message_kind !== "no_response" &&
+    message.message_kind !== "context_reset" &&
+    message.message_kind !== "command_result" &&
+    !!message.content.trim();
 }
 
 /**

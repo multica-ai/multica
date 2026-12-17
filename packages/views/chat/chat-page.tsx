@@ -492,6 +492,9 @@ export function ChatPage() {
 
       <ChatInput
         onSend={c.handleSend}
+        quickActions={c.quickActions}
+        commandNotice={c.commandNotice}
+        onDismissCommandNotice={c.dismissCommandNotice}
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}

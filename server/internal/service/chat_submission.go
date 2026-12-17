@@ -45,6 +45,13 @@ type ChatSubmissionResponse struct {
 	// real created_at. Returning it here means the pill renders 0s from
 	// the start with a stable anchor.
 	CreatedAt string `json:"created_at"`
+	// Direct chat slash-command fields (MUL-11460 M2). Additive and omitempty
+	// so older clients ignore them safely.
+	Command                string `json:"command,omitempty"`
+	CommandOutput          string `json:"command_output,omitempty"`
+	NewSessionID           string `json:"new_session_id,omitempty"`
+	CreatedIssueID         string `json:"created_issue_id,omitempty"`
+	CreatedIssueIdentifier string `json:"created_issue_identifier,omitempty"`
 }
 
 type chatSubmission struct {
@@ -102,25 +109,82 @@ func (s *TaskService) LookupDirectChatSubmission(ctx context.Context, session db
 // SendDirectChatMessageWithSubmission requires a real transaction even for
 // callers which construct TaskService without its usual database wiring.
 func (s *TaskService) SendDirectChatMessageWithSubmission(ctx context.Context, session db.ChatSession, agent db.Agent, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, steer ...bool) (*DirectChatSendResult, error) {
-	if !submissionID.Valid {
-		return nil, errors.New("submission_id is required for keyed chat send")
-	}
-	if s.TxStarter == nil {
-		return nil, errors.New("chat submission requires a transaction starter")
-	}
-	submission := newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer...)
-	if response, err := submission.lookup(ctx, s.Queries); err != nil {
-		return nil, err
-	} else if response != nil {
-		return &DirectChatSendResult{Replayed: true, Acceptance: response}, nil
-	}
-	return s.sendDirectChatMessage(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, &submission, len(steer) > 0 && steer[0])
+	return s.SendDirectChatMessageWithOptions(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, submissionID, len(steer) > 0 && steer[0], DirectChatSendOptions{})
 }
 
-func (submission chatSubmission) store(ctx context.Context, q *db.Queries, sent *DirectChatSendResult, attachmentsRequested bool) error {
+// SendDirectChatMessageWithOptions atomically persists one direct-chat turn with
+// optional idempotency key (submissionID) and slash-command options (ForceFresh,
+// ChatCommand, CommandArgs).
+func (s *TaskService) SendDirectChatMessageWithOptions(
+	ctx context.Context,
+	session db.ChatSession,
+	agent db.Agent,
+	userID pgtype.UUID,
+	content string,
+	attachmentIDs []pgtype.UUID,
+	actorType string,
+	actorID pgtype.UUID,
+	submissionID pgtype.UUID,
+	steer bool,
+	opts DirectChatSendOptions,
+) (*DirectChatSendResult, error) {
+	var submission *chatSubmission
+	if submissionID.Valid {
+		if s.TxStarter == nil {
+			return nil, errors.New("chat submission requires a transaction starter")
+		}
+		sub := newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer)
+		if response, err := sub.lookup(ctx, s.Queries); err != nil {
+			return nil, err
+		} else if response != nil {
+			return &DirectChatSendResult{Replayed: true, Acceptance: response}, nil
+		}
+		submission = &sub
+	}
+	return s.sendDirectChatMessage(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, submission, steer, opts)
+}
+
+// StoreDirectChatCommandSubmission records an idempotency receipt for a direct
+// chat slash command that did not enqueue an ordinary chat turn (e.g. bare
+// /clear, /new, /issue) so network retries replay the original outcome instead
+// of creating duplicate sessions or issues.
+func (s *TaskService) StoreDirectChatCommandSubmission(
+	ctx context.Context,
+	session db.ChatSession,
+	userID pgtype.UUID,
+	content string,
+	attachmentIDs []pgtype.UUID,
+	actorType string,
+	actorID pgtype.UUID,
+	submissionID pgtype.UUID,
+	steer bool,
+	response ChatSubmissionResponse,
+) error {
+	if !submissionID.Valid {
+		return nil
+	}
+	sub := newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer)
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		return err
+	}
+	return s.Queries.CreateChatSubmissionReceipt(ctx, db.CreateChatSubmissionReceiptParams{
+		ChatSessionID:      sub.key.ChatSessionID,
+		WorkspaceID:        sub.key.WorkspaceID,
+		InitiatorUserID:    sub.key.InitiatorUserID,
+		ActorType:          sub.key.ActorType,
+		ActorID:            sub.key.ActorID,
+		SubmissionID:       sub.key.SubmissionID,
+		RequestFingerprint: sub.fingerprint,
+		Response:           encoded,
+	})
+}
+
+func (submission chatSubmission) store(ctx context.Context, q *db.Queries, sent *DirectChatSendResult, attachmentsRequested bool, command string) error {
 	response := ChatSubmissionResponse{
 		MessageID: util.UUIDToString(sent.Message.ID), TaskID: util.UUIDToString(sent.Task.ID),
 		SupportsQueue: true, Queued: sent.Queued, Steered: sent.Steered, MessageTaskID: util.UUIDToString(sent.Message.TaskID), MessageCreatedAt: util.TimestampToString(sent.Message.CreatedAt), CreatedAt: util.TimestampToString(sent.Task.CreatedAt),
+		Command: command,
 	}
 	if attachmentsRequested {
 		response.AttachmentIDs = make([]string, 0, len(sent.BoundAttachmentIDs))

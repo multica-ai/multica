@@ -152,10 +152,19 @@
     "no_skills_configured": "No skills configured",
     "no_results": "No matching skills",
     "commands": {
-      "note": "Add a note — won't trigger any agents"
+      "note": "Add a note — won't trigger any agents",
+      "status": "Change issue status",
+      "wakeup": "Schedule an issue wakeup",
+      "compact": "Summarize conversation and start a fresh context",
+      "clear": "Reset agent context while keeping chat history",
+      "new": "Start a new chat with this agent",
+      "plan": "Ask the agent for a plan before making edits",
+      "issue": "Create an issue assigned to this agent",
+      "help": "Show available chat commands"
     },
     "group_quick_actions": "Quick actions",
-    "group_commands": "Commands"
+    "group_commands": "Commands",
+    "group_blocks": "Blocks"
   },
   "code_block": {
     "html_preview": "HTML preview",

@@ -139,7 +139,7 @@
     "no_target_hint": "Publie un message sans mentionner personne.",
     "field_prompt": "Invite",
     "field_prompt_placeholder": "Relire le code lié à cette tâche. Se concentrer sur la justesse et les cas limites.",
-    "prompt_hint": "Envoyée telle quelle. L'agent voit déjà la tâche.",
+    "prompt_hint": "Envoyé tel quel. Tapez $ pour associer un skill ou @ pour lier un document, un ticket ou un projet.",
     "template_not_supported": "Les variables ne sont pas encore prises en charge — retirez {{token}}. L'agent lit déjà cette tâche.",
     "delete_title": "Supprimer cette action rapide ?",
     "delete_description": "Elle disparaît de la barre latérale de toutes les tâches. Les exécutions passées restent dans le journal d'exécution. Archivez-la plutôt si vous pensez la réutiliser."

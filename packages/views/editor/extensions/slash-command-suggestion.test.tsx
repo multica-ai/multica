@@ -25,9 +25,11 @@ import {
   SlashCommandList,
   type SlashCommandListRef,
   createSlashCommandSuggestion,
+  createChatSlashCommandSuggestion,
   type SlashCommandItem,
   buildBuiltinCommandItems,
   BUILTIN_COMMANDS,
+  CHAT_CONTROL_COMMANDS,
   createBuiltinCommandSuggestion,
   QUICK_ACTION_ITEM_PREFIX,
 } from "./slash-command-suggestion";
@@ -527,6 +529,106 @@ describe("builtin `/` menu — cached quick action content", () => {
     expect(chain.insertContentAt).toHaveBeenCalledWith(range, [
       { type: "text", text: "/note " },
     ]);
+    collapse.mockRestore();
+  });
+
+  it("offers /status and /wakeup only when supported and invokes onCommandAction after deleting range", () => {
+    expect(buildBuiltinCommandItems("", [], [], []).map((c) => c.id)).toEqual(["note"]);
+    expect(buildBuiltinCommandItems("", [], [], ["status", "wakeup"]).map((c) => c.id)).toEqual([
+      "note",
+      "status",
+      "wakeup",
+    ]);
+    expect(buildBuiltinCommandItems("zt", [], [], ["status", "wakeup"]).map((c) => c.id)).toEqual([
+      "status",
+    ]);
+    expect(buildBuiltinCommandItems("hx", [], [], ["status", "wakeup"]).map((c) => c.id)).toEqual([
+      "wakeup",
+    ]);
+
+    const onCommandAction = vi.fn();
+    const chain = {
+      focus: vi.fn(() => chain),
+      deleteRange: vi.fn(() => chain),
+      run: vi.fn(() => true),
+    };
+    const editor = { chain: () => chain };
+    const suggestion = createBuiltinCommandSuggestion({
+      getSupportedActions: () => ["status", "wakeup"],
+      onCommandAction,
+    });
+    suggestion.command!({ editor, range, props: { id: "status", label: "status" } } as never);
+    expect(chain.deleteRange).toHaveBeenCalledWith(range);
+    expect(onCommandAction).toHaveBeenCalledWith("status");
+  });
+});
+
+describe("chat `/` command suggestion (MUL-11460 M2)", () => {
+  const range = { from: 1, to: 7 };
+
+  function fakeChatEditor(docTextBefore = "", docTextAfter = "") {
+    const chain = {
+      focus: vi.fn(() => chain),
+      command: vi.fn(() => chain),
+      deleteRange: vi.fn(() => chain),
+      insertContentAt: vi.fn(() => chain),
+      run: vi.fn(() => true),
+    };
+    return {
+      chain,
+      editor: {
+        chain: () => chain,
+        state: {
+          doc: {
+            content: { size: 10 },
+            textBetween: (from: number) => (from === 0 ? docTextBefore : docTextAfter),
+          },
+        },
+        view: { state: { selection: { $to: { nodeAfter: null } } } },
+      },
+    };
+  }
+
+  it("runs immediate control commands directly on an empty draft and inserts `/label ` for arg-taking commands", () => {
+    const onImmediateCommand = vi.fn();
+    const selection = window.getSelection()!;
+    const collapse = vi.spyOn(selection, "collapseToEnd").mockImplementation(() => {});
+    const suggestion = createChatSlashCommandSuggestion({ onImmediateCommand });
+
+    const { editor: emptyEditor, chain: emptyChain } = fakeChatEditor("", "");
+    const clearCmd = CHAT_CONTROL_COMMANDS.find((c) => c.label === "clear")!;
+    suggestion.command!({ editor: emptyEditor, range, props: clearCmd } as never);
+    expect(emptyChain.deleteRange).toHaveBeenCalledWith(range);
+    expect(onImmediateCommand).toHaveBeenCalledWith("/clear");
+
+    const { editor: planEditor, chain: planChain } = fakeChatEditor("", "");
+    const planCmd = CHAT_CONTROL_COMMANDS.find((c) => c.label === "plan")!;
+    suggestion.command!({ editor: planEditor, range, props: planCmd } as never);
+    expect(planChain.insertContentAt).toHaveBeenCalledWith(range, [
+      { type: "text", text: "/plan " },
+    ]);
+    expect(onImmediateCommand).toHaveBeenCalledTimes(1);
+    collapse.mockRestore();
+  });
+
+  it("inserts Quick Action prompts as parsed markdown inside Chat `/`", () => {
+    const selection = window.getSelection()!;
+    const collapse = vi.spyOn(selection, "collapseToEnd").mockImplementation(() => {});
+    const { editor, chain } = fakeChatEditor();
+    const suggestion = createChatSlashCommandSuggestion({
+      getQuickActionContent: (id) =>
+        id === "qa-1" ? "Use [$review](slash://skill/s1) on [Spec](mention://doc/d1)" : "",
+    });
+    suggestion.command!({
+      editor,
+      range,
+      props: { id: `${QUICK_ACTION_ITEM_PREFIX}qa-1`, label: "Review" },
+    } as never);
+    expect(chain.insertContentAt).toHaveBeenCalledWith(
+      range,
+      "Use [$review](slash://skill/s1) on [Spec](mention://doc/d1)",
+      { contentType: "markdown" },
+    );
     collapse.mockRestore();
   });
 });

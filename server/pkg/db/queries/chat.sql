@@ -60,6 +60,7 @@ SELECT cs.*,
        (SELECT count(*) FROM chat_message m
           WHERE m.chat_session_id = cs.id
             AND m.role = 'assistant'
+            AND m.message_kind != 'context_reset'
             AND m.created_at > cs.last_read_at)::int AS unread_count,
        COALESCE(lm.content, '') AS last_message_content,
        COALESCE(lm.role, '') AS last_message_role,
@@ -96,6 +97,7 @@ SELECT cs.*,
             ELSE (SELECT count(*) FROM chat_message m
                     WHERE m.chat_session_id = cs.id
                       AND m.role = 'assistant'
+                      AND m.message_kind != 'context_reset'
                       AND m.created_at > cs.last_read_at)
        END::int AS unread_count,
        COALESCE(lm.content, '') AS last_message_content,
@@ -297,6 +299,16 @@ SET session_id = COALESCE(sqlc.narg('session_id'), session_id),
     runtime_id = COALESCE(sqlc.narg('runtime_id'), runtime_id),
     updated_at = now()
 WHERE id = sqlc.arg('id');
+
+-- name: ClearChatSessionResumePointer :exec
+-- Unconditionally drops the chat session's resume pointer when a user invokes
+-- /clear (under LockChatSessionForRuntimeBind). work_dir stays reusable; only
+-- the LLM conversation pointer is cleared.
+UPDATE chat_session
+SET session_id = NULL,
+    runtime_id = NULL,
+    updated_at = now()
+WHERE id = $1;
 
 -- name: ClearChatSessionSessionIfMatches :exec
 -- Drops the chat session's resume pointer, but only while it still points at
@@ -1141,6 +1153,37 @@ WHERE message.chat_session_id = $1
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $2;
+
+-- name: GetLatestPendingContextReset :one
+-- Returns the newest context_reset divider in a direct chat when no subsequent
+-- non-cancelled task has consumed it yet (ignoring the compact task that
+-- authored the divider itself).
+SELECT m.id, m.task_id, m.created_at
+FROM chat_message m
+WHERE m.chat_session_id = $1
+  AND m.message_kind = 'context_reset'
+  AND NOT EXISTS (
+    SELECT 1
+    FROM agent_task_queue t
+    WHERE t.chat_session_id = $1
+      AND t.status != 'cancelled'
+      AND (m.task_id IS NULL OR t.id != m.task_id)
+      AND t.created_at >= m.created_at
+  )
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT 1;
+
+-- name: GetChatAssistantReplyByTask :one
+-- Loads the assistant reply produced by a specific task inside this chat
+-- session (scoped to chat_session_id so a cross-session task id cannot leak).
+SELECT content
+FROM chat_message
+WHERE chat_session_id = $1
+  AND task_id = $2
+  AND role = 'assistant'
+  AND message_kind = 'message'
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
 
 -- name: GetChatMessage :one
 SELECT * FROM chat_message

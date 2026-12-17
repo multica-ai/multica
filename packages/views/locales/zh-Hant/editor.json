@@ -145,10 +145,19 @@
     "no_skills_configured": "暫無配置的技能",
     "no_results": "沒有匹配的技能",
     "commands": {
-      "note": "新增備註——不觸發任何 AI 代理"
+      "note": "新增備註——不觸發任何 AI 代理",
+      "status": "修改任務狀態",
+      "wakeup": "設定任務定時喚醒",
+      "compact": "壓縮目前對話並帶著摘要開啟新上下文",
+      "clear": "清空智能體上下文，保留可見歷史記錄",
+      "new": "與該智能體發起新對話",
+      "plan": "先輸出執行方案，確認後再動手修改",
+      "issue": "新建任務並指派給該智能體",
+      "help": "查看可用對話指令"
     },
     "group_quick_actions": "快捷指令",
-    "group_commands": "控制指令"
+    "group_commands": "控制指令",
+    "group_blocks": "內容區塊"
   },
   "code_block": {
     "html_preview": "HTML 預覽",

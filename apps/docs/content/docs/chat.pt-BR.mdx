@@ -86,6 +86,21 @@ Uma conversa tenta continuar a sessão original na ferramenta de código com IA,
 
 Se a sessão local não existir mais, o contexto não puder ser continuado ou o erro anterior não dever ser reutilizado, o runtime inicia a partir de uma sessão nova. O histórico de mensagens da conversa é mantido de qualquer forma.
 
+## Comandos de barra
+
+Digite `/` no campo de mensagem do chat para abrir um menu dividido em três grupos: **Comandos**, **Ações rápidas** e **Blocos**.
+
+| Comando | O que faz |
+|---|---|
+| `/compact [focus]` | Resume a conversa e inicia um novo contexto carregando o resumo. |
+| `/clear [message]` | Redefine o contexto do agente mantendo o histórico visível após o divisor **Contexto redefinido**. |
+| `/new [message]` | Inicia um novo chat com este agente, opcionalmente já enviando a primeira mensagem. |
+| `/plan [task]` | Pede ao agente um plano passo a passo antes de fazer alterações. |
+| `/issue <título>` | Cria uma tarefa atribuída a este agente (descrição opcional nas linhas seguintes) e exibe um link de confirmação. |
+| `/help` | Mostra os comandos disponíveis inline sem gravar no histórico. |
+
+Comandos de controle entram na fila em vez de interromper uma resposta em andamento. Você também pode inserir [ações rápidas](/quick-actions) pelo mesmo menu `/`, ou digitar `$` para anexar uma [skill](/skills).
+
 ## Acompanhar e parar uma execução
 
 Enquanto o agente executa, a interface exibe a fase atual e a atividade de ferramentas. Expanda **Ver detalhes** para inspecionar a execução completa.

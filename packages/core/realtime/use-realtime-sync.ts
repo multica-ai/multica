@@ -255,13 +255,19 @@ export function applyChatMessageToCache(
   payload: ChatMessageEventPayload,
 ) {
   const sessionId = payload.chat_session_id;
-  if (payload.role === "user" && payload.message_id) {
+  if (
+    payload.message_id &&
+    (payload.role === "user" ||
+      payload.message_kind === "context_reset" ||
+      payload.message_kind === "command_result")
+  ) {
     upsertChatMessageToCaches(qc, sessionId, {
       id: payload.message_id,
       chat_session_id: sessionId,
-      role: "user",
+      role: payload.role === "assistant" ? "assistant" : "user",
       content: payload.content ?? "",
       task_id: payload.task_id ?? null,
+      ...(payload.message_kind ? { message_kind: payload.message_kind } : {}),
       created_at: payload.created_at ?? new Date().toISOString(),
     });
   }

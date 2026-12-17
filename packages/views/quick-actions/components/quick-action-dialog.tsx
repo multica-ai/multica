@@ -1,19 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import { Globe, Info, Lock } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
 import { useCreateQuickAction } from "@multica/core/quick-actions";
+import { agentListOptions } from "@multica/core/workspace/queries";
+import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import type { QuickAction, QuickActionAssigneeType, QuickActionVisibility } from "@multica/core/types";
 import { findQuickActionTemplateToken } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
-import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Label as FieldLabel } from "@multica/ui/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@multica/ui/components/ui/dialog";
 import { cn } from "@multica/ui/lib/utils";
+import { ContentEditor } from "../../editor";
 import { AgentPicker } from "../../autopilots/components/pickers/agent-picker";
 import { useT } from "../../i18n";
 
@@ -25,6 +28,10 @@ interface FormState {
   prompt: string;
   visibility: QuickActionVisibility;
 }
+
+const NOOP_QUERY_CLIENT = new QueryClient({
+  defaultOptions: { queries: { enabled: false, retry: false } },
+});
 
 const EMPTY_FORM: FormState = {
   name: "",
@@ -57,16 +64,35 @@ export function QuickActionDialog({
   onOpenChange: (open: boolean) => void;
   onSubmit: (form: FormState) => Promise<void>;
 }) {
+  const queryClient = useContext(QueryClientContext);
   const { t } = useT("settings");
-  const { role } = useCurrentMember(useWorkspaceId());
+  const wsId = useWorkspaceId();
+  const { role } = useCurrentMember(wsId);
   const canPublish = role === "owner" || role === "admin";
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [editorResetKey, setEditorResetKey] = useState(0);
+  const { data: agents = [] } = useQuery(
+    {
+      ...agentListOptions(wsId),
+      enabled: !!queryClient && open && !!wsId,
+    },
+    queryClient ?? NOOP_QUERY_CLIENT,
+  );
 
   useEffect(() => {
     if (!open) return;
     setForm(action ? toFormState(action) : EMPTY_FORM);
+    setEditorResetKey((k) => k + 1);
   }, [open, action]);
+
+  // Pin the selected target agent's enabled skills at the top of the `$` picker
+  // while still letting the author attach any viewer-accessible workspace skill.
+  const targetAgentSkills = useMemo(() => {
+    if (form.assigneeType !== "agent" || !form.assigneeId) return [];
+    const agent = agents.find((a) => a.id === form.assigneeId);
+    return (agent?.skills ?? []).filter(isSlashPickableSkill);
+  }, [agents, form.assigneeId, form.assigneeType]);
 
   // Mirror the server's rejection inline so the author sees it while typing
   // instead of on submit. The server stays the authority; this is an
@@ -194,14 +220,27 @@ export function QuickActionDialog({
           </div>
 
           <div className="space-y-1.5">
-            <FieldLabel htmlFor="qa-prompt">{t(($) => $.quick_actions.field_prompt)}</FieldLabel>
-            <Textarea
-              id="qa-prompt"
-              value={form.prompt}
-              rows={5}
-              placeholder={t(($) => $.quick_actions.field_prompt_placeholder)}
-              onChange={(e) => setForm((f) => ({ ...f, prompt: e.target.value }))}
-            />
+            <FieldLabel id="qa-prompt-label">{t(($) => $.quick_actions.field_prompt)}</FieldLabel>
+            <div
+              data-slot="quick-action-prompt-editor"
+              className="min-h-[120px] max-h-60 overflow-y-auto rounded-md border border-input bg-transparent px-3 py-2 text-body transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
+            >
+              <ContentEditor
+                key={`qa-prompt-${action?.id ?? "new"}-${editorResetKey}`}
+                ariaLabel={t(($) => $.quick_actions.field_prompt)}
+                value={form.prompt}
+                placeholder={t(($) => $.quick_actions.field_prompt_placeholder)}
+                onUpdate={(md) => setForm((f) => ({ ...f, prompt: md }))}
+                debounceMs={50}
+                mentionMode="objects"
+                disableSkills={false}
+                skillPickerMode="execute"
+                slashSkills={targetAgentSkills}
+                enableSlashCommands={false}
+                showBubbleMenu={false}
+                className="min-h-[100px]"
+              />
+            </div>
             {templateToken !== null ? (
               <p className="text-caption text-destructive">
                 {t(($) => $.quick_actions.template_not_supported, { token: templateToken })}

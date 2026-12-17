@@ -540,6 +540,7 @@ export interface ChatMessageEventPayload {
   role: "user" | "assistant";
   content: string;
   task_id?: string;
+  message_kind?: import("./chat").ChatMessageKind;
   created_at: string;
 }
 

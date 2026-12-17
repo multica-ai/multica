@@ -138,7 +138,7 @@
     "no_target_hint": "釋出訊息，不提及任何人。",
     "field_prompt": "提示詞",
     "field_prompt_placeholder": "請審查這個任務關聯的程式碼，重點關注正確性和邊界情況。",
-    "prompt_hint": "原樣傳送。AI 代理本來就能看到這個任務。",
+    "prompt_hint": "按原文傳送。輸入 $ 可掛載技能，輸入 @ 可關聯文件、任務或專案。",
     "template_not_supported": "暫不支援變數，請刪除 {{token}}。AI 代理本來就能讀到這個任務。",
     "delete_title": "刪除這條快捷操作？",
     "delete_description": "它會從所有任務側邊欄消失，歷史執行記錄仍保留在執行日誌中。如果以後可能還要用，建議改為歸檔。"

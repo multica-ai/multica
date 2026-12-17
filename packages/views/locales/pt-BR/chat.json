@@ -48,7 +48,8 @@
     "change_project_context": "Alterar contexto do projeto",
     "remove_project_context": "Remover contexto do projeto",
     "no_projects": "Nenhum projeto ainda",
-    "project_context_unsupported": "A descrição do projeto não será aplicada — o daemon deste agente precisa de atualização"
+    "project_context_unsupported": "A descrição do projeto não será aplicada — o daemon deste agente precisa de atualização",
+    "dismiss_command_notice": "Fechar"
   },
   "queue": {
     "title_one": "{{count}} mensagem na fila",
@@ -110,7 +111,8 @@
     "quick_actions_regenerate": "Gerar novas sugestões",
     "quick_actions_regenerate_failed": "Não foi possível atualizar as sugestões. Tente novamente.",
     "quick_actions_edit": "Editar",
-    "quick_actions_send": "Enviar"
+    "quick_actions_send": "Enviar",
+    "context_cleared": "Contexto redefinido"
   },
   "session_history": {
     "untitled": "Sem título",
@@ -255,7 +257,8 @@
     "archived_title": "Arquivados",
     "row_actions_aria": "Ações do chat",
     "wakeup_preview": "Voltou para reportar",
-    "wakeup_active": "Aguardando para reportar"
+    "wakeup_active": "Aguardando para reportar",
+    "context_cleared_preview": "Contexto redefinido"
   },
   "header": {
     "agent_settings": "Configurações do agente",

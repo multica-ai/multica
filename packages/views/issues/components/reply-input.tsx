@@ -42,6 +42,9 @@ import { useCommentUploads } from "./use-comment-uploads";
 import { useIsGuest } from "@multica/core/permissions";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
+import { useIssueSlashActions } from "./issue-slash-actions-context";
+import { StatusPicker } from "./pickers/status-picker";
+import type { IssueCommandActionKey } from "../../editor/extensions/slash-command-suggestion";
 
 // Types
 
@@ -182,12 +185,30 @@ function ReplyInput({
       editorRef.current?.adoptContent?.(persistedDraft);
     }
   }, [content, draftKey, lazy, persistedDraft]);
+  const slashActions = useIssueSlashActions();
+  const [slashStatusOpen, setSlashStatusOpen] = useState(false);
+  const supportedSlashActions = useMemo<readonly IssueCommandActionKey[]>(() => {
+    if (!slashActions || guest) return [];
+    return slashActions.canOpenWakeup ? ["status", "wakeup"] : ["status"];
+  }, [guest, slashActions]);
+  const handleSlashCommandAction = useCallback(
+    (action: IssueCommandActionKey) => {
+      if (action === "status") {
+        setSlashStatusOpen(true);
+      } else if (action === "wakeup") {
+        slashActions?.onOpenWakeup();
+      }
+    },
+    [slashActions],
+  );
   const quickActionMenu = useQuickActionMenu(issueId, {
     enabled: lazy.active,
     parentId: previewParentId,
     targetMissing,
     triggerPreview,
     previewContent,
+    supportedActions: supportedSlashActions,
+    onCommandAction: handleSlashCommandAction,
   });
   useImperativeHandle(handleRef, () => ({ focus: () => lazy.activate() }), [lazy]);
   const { isDragOver, dropZoneProps } = useFileDropZone({
@@ -364,6 +385,26 @@ function ReplyInput({
         className="relative flex min-w-0 flex-1 flex-col"
         onFocusCapture={voice.onFocusCapture}
       >
+        {slashActions && !guest && (
+          <div className="pointer-events-none absolute top-0 left-0 h-0 w-0 overflow-hidden">
+            <StatusPicker
+              open={slashStatusOpen}
+              onOpenChange={(next) => {
+                setSlashStatusOpen(next);
+                if (!next) {
+                  window.requestAnimationFrame(() => editorRef.current?.focus());
+                }
+              }}
+              status={slashActions.status}
+              onUpdate={slashActions.onUpdateStatus}
+              projectId={slashActions.projectId}
+              issue={slashActions.issue}
+              side="top"
+              align="start"
+              trigger={<span className="sr-only" />}
+            />
+          </div>
+        )}
         {draftKey && annotations.length > 0 && <>
           {targetMissing && <p role="alert" className="mb-2 text-caption text-destructive">{t(($) => $.reply.annotations.target_deleted)}</p>}
           <ReplyAnnotations draftKey={draftKey} annotations={annotations}

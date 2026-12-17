@@ -48,7 +48,8 @@
     "change_project_context": "Change project context",
     "remove_project_context": "Remove project context",
     "no_projects": "No projects yet",
-    "project_context_unsupported": "Project description won't apply — this agent's daemon needs an upgrade"
+    "project_context_unsupported": "Project description won't apply — this agent's daemon needs an upgrade",
+    "dismiss_command_notice": "Dismiss"
   },
   "queue": {
     "title_one": "{{count}} queued message",
@@ -110,7 +111,8 @@
     "quick_actions_regenerate": "Regenerate suggestions",
     "quick_actions_regenerate_failed": "Couldn't refresh suggestions. Please try again.",
     "quick_actions_edit": "Edit",
-    "quick_actions_send": "Send"
+    "quick_actions_send": "Send",
+    "context_cleared": "Context cleared"
   },
   "session_history": {
     "untitled": "Untitled",
@@ -255,7 +257,8 @@
     "archived_title": "Archived",
     "row_actions_aria": "Chat actions",
     "wakeup_preview": "Came back to report",
-    "wakeup_active": "Waiting to report back"
+    "wakeup_active": "Waiting to report back",
+    "context_cleared_preview": "Context cleared"
   },
   "header": {
     "agent_settings": "Agent settings",

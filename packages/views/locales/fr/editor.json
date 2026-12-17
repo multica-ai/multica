@@ -152,10 +152,19 @@
     "no_skills_configured": "Aucun skill configuré",
     "no_results": "Aucun skill correspondant",
     "commands": {
-      "note": "Ajouter une note — ne déclenchera aucun agent"
+      "note": "Ajouter une note — ne déclenchera aucun agent",
+      "status": "Modifier le statut du ticket",
+      "wakeup": "Planifier un réveil sur le ticket",
+      "compact": "Résumer la conversation et repartir sur un nouveau contexte",
+      "clear": "Réinitialiser le contexte de l'agent en gardant l'historique",
+      "new": "Démarrer une nouvelle discussion avec cet agent",
+      "plan": "Demander un plan détaillé avant toute modification",
+      "issue": "Créer un ticket assigné à cet agent",
+      "help": "Afficher les commandes de discussion disponibles"
     },
     "group_quick_actions": "Actions rapides",
-    "group_commands": "Commandes"
+    "group_commands": "Commandes",
+    "group_blocks": "Blocs"
   },
   "code_block": {
     "html_preview": "Aperçu HTML",

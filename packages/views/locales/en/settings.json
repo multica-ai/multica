@@ -139,7 +139,7 @@
     "no_target_hint": "Posts a message without mentioning anyone.",
     "field_prompt": "Prompt",
     "field_prompt_placeholder": "Review the code linked to this issue. Focus on correctness and edge cases.",
-    "prompt_hint": "Sent as written. The agent already sees the issue.",
+    "prompt_hint": "Sent as written. Type $ to attach a skill or @ to link a doc, issue, or project.",
     "template_not_supported": "Variables aren’t supported yet — remove {{token}}. The agent already reads this issue.",
     "delete_title": "Delete this quick action?",
     "delete_description": "It disappears from every issue sidebar. Past runs stay in the execution log. Archive instead if you may want it back."

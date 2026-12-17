@@ -2,11 +2,37 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
 
-const state = vi.hoisted(() => ({ role: "member" as string, create: vi.fn() }));
+const state = vi.hoisted(() => ({
+  role: "member" as string,
+  create: vi.fn(),
+  lastEditorProps: null as Record<string, unknown> | null,
+}));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/permissions", () => ({ useCurrentMember: () => ({ role: state.role }) }));
 vi.mock("@multica/core/quick-actions", () => ({ useCreateQuickAction: () => ({ mutateAsync: state.create }) }));
 vi.mock("../../autopilots/components/pickers/agent-picker", () => ({ AgentPicker: () => null }));
+vi.mock("../../editor", () => ({
+  ContentEditor: (props: {
+    ariaLabel?: string;
+    value?: string;
+    placeholder?: string;
+    onUpdate?: (md: string) => void;
+    mentionMode?: string;
+    disableSkills?: boolean;
+    skillPickerMode?: string;
+    enableSlashCommands?: boolean;
+  }) => {
+    state.lastEditorProps = props;
+    return (
+      <textarea
+        aria-label={props.ariaLabel}
+        value={props.value ?? ""}
+        placeholder={props.placeholder}
+        onChange={(e) => props.onUpdate?.(e.target.value)}
+      />
+    );
+  },
+}));
 import type { QuickAction } from "@multica/core/types";
 import { CreateQuickActionDialog, QuickActionDialog } from "./quick-action-dialog";
 
@@ -78,6 +104,30 @@ describe("shared quick action creation", () => {
     expect(screen.getByRole("button", { name: /Just me/ })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("configures ContentEditor with object-only mentions and executable $skills and saves rich prompts", async () => {
+    const close = vi.fn();
+    renderWithI18n(<CreateQuickActionDialog onClose={close} />);
+    expect(state.lastEditorProps).toEqual(
+      expect.objectContaining({
+        mentionMode: "objects",
+        disableSkills: false,
+        skillPickerMode: "execute",
+        enableSlashCommands: false,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Audit" } });
+    fireEvent.change(screen.getByLabelText("Prompt"), {
+      target: { value: "Run [$sec-audit](slash://skill/s1) against [Spec](mention://doc/d1)" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(state.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "Run [$sec-audit](slash://skill/s1) against [Spec](mention://doc/d1)",
+      }),
+    );
   });
 
 });

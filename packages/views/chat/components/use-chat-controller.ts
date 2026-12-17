@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useInfiniteQuery,
   useQuery,
@@ -12,6 +12,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { getCurrentWsId } from "@multica/core/platform";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
+import { quickActionListOptions } from "@multica/core/quick-actions";
 import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
 import { api, dispatchReasonCode } from "@multica/core/api";
 import {
@@ -28,6 +29,9 @@ import {
   isTaskMessageTaskId,
   sortChatSessions,
 } from "@multica/core/chat/queries";
+import { issueKeys } from "@multica/core/issues/queries";
+import { parseChatControlCommand } from "@multica/core/markdown";
+import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import {
   useCreateChatSession,
   useMarkChatSessionRead,
@@ -35,7 +39,6 @@ import {
   useSetChatSessionArchived,
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
-import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { refetchChatSessionsAfterCommit } from "@multica/core/chat/session-list";
 import {
   enqueuePendingChatTask,
@@ -210,6 +213,15 @@ export function useChatController(opts?: { isActive?: boolean }) {
   );
   const { data: projects = [], isSuccess: projectsLoaded } = useQuery(
     projectListOptions(wsId),
+  );
+  const isGuest = members.some((m) => m.user_id === user?.id && m.role === "guest");
+  const { data: rawQuickActions } = useQuery({
+    ...quickActionListOptions(wsId),
+    enabled: !!wsId && isActive && !isGuest,
+  });
+  const quickActions = useMemo(
+    () => (Array.isArray(rawQuickActions) ? rawQuickActions.filter((a) => a.status === "active") : []),
+    [rawQuickActions],
   );
   const {
     data: rawMessagePages,
@@ -497,6 +509,13 @@ export function useChatController(opts?: { isActive?: boolean }) {
     setActiveSession(null);
   }, [wsId, activeSessionId, sessionsLoaded, sessions, qc, setActiveSession]);
 
+  // Inline notice for non-persisted chat slash commands (/help, /issue usage).
+  const [commandNotice, setCommandNotice] = useState<{ command: string; output: string } | null>(null);
+  const dismissCommandNotice = useCallback(() => setCommandNotice(null), []);
+  useEffect(() => {
+    setCommandNotice(null);
+  }, [activeSessionId, wsId]);
+
   // Upload transport moved into the coordinated-upload engine inside ChatInput
   // (MUL-5181 L2); surfaces only forward whether the affordance exists.
   const uploadEnabled = !!activeAgent;
@@ -541,12 +560,20 @@ export function useChatController(opts?: { isActive?: boolean }) {
         });
         return false;
       }
-      if (!isAgentRuntimeBound) {
+      const finalContent = content;
+      const parsedCommand = parseChatControlCommand(finalContent);
+      const commandSkipsRuntimeCheck =
+        parsedCommand !== null &&
+        (parsedCommand.kind === "help" ||
+          parsedCommand.kind === "issue" ||
+          (parsedCommand.kind === "clear" && parsedCommand.args === "") ||
+          (parsedCommand.kind === "new" && parsedCommand.args === ""));
+
+      if (!isAgentRuntimeBound && !commandSkipsRuntimeCheck) {
         toast.error(t(($) => $.input.runtime_required_toast));
         return false;
       }
 
-      const finalContent = content;
       const isNewSession = !activeSessionId;
 
       apiLogger.info("sendChatMessage.start", {
@@ -622,7 +649,138 @@ export function useChatController(opts?: { isActive?: boolean }) {
         sessionId,
         messageId: result.message_id,
         taskId: result.task_id,
+        command: result.command,
       });
+
+      const stillInSourceWorkspace = getCurrentWsId() === wsId;
+
+      // Handle direct-chat slash control commands (/help, /clear, /new, /issue)
+      // whose server response differs from an ordinary user-message turn.
+      if (result.command === "help" || result.command === "issue_usage") {
+        if (stillInSourceWorkspace) {
+          setCommandNotice({
+            command: result.command,
+            output: result.command_output ?? "",
+          });
+          const live = useChatStore.getState();
+          const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
+          if (stillOnSourceSession) {
+            setActiveSession(sessionId);
+          }
+          commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
+        }
+        return true;
+      }
+
+      if (stillInSourceWorkspace) {
+        setCommandNotice(null);
+      }
+
+      if (result.command === "clear" && !result.task_id) {
+        if (result.message_id) {
+          upsertChatMessageToCaches(
+            qc,
+            sessionId,
+            {
+              id: result.message_id,
+              chat_session_id: sessionId,
+              role: "assistant",
+              content: "",
+              task_id: null,
+              message_kind: "context_reset",
+              created_at: result.message_created_at ?? new Date().toISOString(),
+            },
+            { seedIfMissing: true },
+          );
+        }
+        if (stillInSourceWorkspace) {
+          const live = useChatStore.getState();
+          const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
+          if (stillOnSourceSession) {
+            setActiveSession(sessionId);
+          }
+          commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
+        }
+        return true;
+      }
+
+      if (result.command === "new" && result.new_session_id) {
+        const nextSessionId = result.new_session_id;
+        const openingContent = parsedCommand?.kind === "new" ? parsedCommand.args : "";
+        if (result.task_id && result.message_id && openingContent) {
+          upsertChatMessageToCaches(
+            qc,
+            nextSessionId,
+            {
+              id: result.message_id,
+              chat_session_id: nextSessionId,
+              role: "user",
+              content: openingContent,
+              task_id: result.message_task_id ?? result.task_id,
+              created_at: result.message_created_at ?? result.created_at,
+              attachments: draftAttachments,
+            },
+            { seedIfMissing: true },
+          );
+          seedAcceptedPendingTask(qc, nextSessionId, {
+            task_id: result.task_id,
+            created_at: result.created_at,
+            message_id: result.message_id,
+            content: openingContent,
+            supports_queue: result.supports_queue,
+            queued: result.queued,
+          });
+        }
+        void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
+        if (stillInSourceWorkspace) {
+          const live = useChatStore.getState();
+          const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
+          if (stillOnSourceSession) {
+            setActiveSession(nextSessionId);
+          }
+          commitInput?.({
+            extraDraftKeys: [sessionId, nextSessionId],
+            clearEditor: stillOnSourceSession,
+          });
+        }
+        return true;
+      }
+
+      if (result.command === "issue" && result.created_issue_id) {
+        if (result.message_id && result.command_output) {
+          upsertChatMessageToCaches(
+            qc,
+            sessionId,
+            {
+              id: result.message_id,
+              chat_session_id: sessionId,
+              role: "assistant",
+              content: result.command_output,
+              task_id: null,
+              message_kind: "command_result",
+              created_at: result.message_created_at ?? new Date().toISOString(),
+            },
+            { seedIfMissing: true },
+          );
+        }
+        void qc.invalidateQueries({ queryKey: issueKeys.all(wsId) });
+        if (stillInSourceWorkspace) {
+          const live = useChatStore.getState();
+          const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
+          if (stillOnSourceSession) {
+            setActiveSession(sessionId);
+          }
+          commitInput?.({ extraDraftKeys: [sessionId], clearEditor: stillOnSourceSession });
+        }
+        return true;
+      }
+
+      // For `/clear <message>`, the server strips `/clear ` when persisting the
+      // user message and inserts a `context_reset` divider immediately before it.
+      const displayContent =
+        result.command === "clear" && parsedCommand?.kind === "clear" && parsedCommand.args
+          ? parsedCommand.args
+          : finalContent;
 
       // Render the accepted message from the server response. Prime the message
       // caches BEFORE publishing the session so the first useQuery read after
@@ -635,7 +793,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
         id: result.message_id,
         chat_session_id: sessionId,
         role: "user",
-        content: finalContent,
+        content: displayContent,
         task_id: result.message_task_id ?? result.task_id,
         created_at: result.message_created_at ?? result.created_at,
         attachments: draftAttachments,
@@ -645,12 +803,17 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // arrival order, and this richer row (it carries the draft attachments)
       // is never downgraded by the echo, which has no attachments field.
       upsertChatMessageToCaches(qc, sessionId, sent, { seedIfMissing: true });
+      if (result.command === "clear") {
+        // Reconcile the context_reset divider that precedes this fresh message.
+        void qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
+        void qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
+      }
       if (result.steered !== true) {
         seedAcceptedPendingTask(qc, sessionId, {
           task_id: result.task_id,
           created_at: result.created_at,
           message_id: result.message_id,
-          content: finalContent,
+          content: displayContent,
           supports_queue: result.supports_queue,
           queued: result.queued,
         });
@@ -661,7 +824,6 @@ export function useChatController(opts?: { isActive?: boolean }) {
       }
       // Both workspaces can have a null session for a new chat. Only the
       // source workspace can publish the session or consume its draft.
-      const stillInSourceWorkspace = getCurrentWsId() === wsId;
       if (stillInSourceWorkspace) {
         const live = useChatStore.getState();
         const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
@@ -929,6 +1091,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     isAgentRuntimeBound,
     activeAgent,
     slashSkills,
+    quickActions,
     noAgent,
     availability,
     // messages
@@ -954,6 +1117,8 @@ export function useChatController(opts?: { isActive?: boolean }) {
     handleDraftInsertApplied,
     insertIntoDraft,
     // actions
+    commandNotice,
+    dismissCommandNotice,
     handleSend,
     handleStop,
     handleSendQueuedTaskNow,
