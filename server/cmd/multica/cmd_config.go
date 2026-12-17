@@ -67,7 +67,7 @@ var configSetCmd = &cobra.Command{
 		"disable_auto_update, auto_update_check_interval, disable_auto_reload, disable_tls_mlkem, log_level.\n\n" +
 		"The daemon keys (device_name, runtime_name, workspaces_root, max_concurrent_tasks, " +
 		"poll_interval, ws_claim_poll_interval, heartbeat_interval, agent_timeout, agent_idle_watchdog, agent_tool_watchdog, " +
-		"codex_semantic_inactivity_timeout, codex_handshake_timeout, codex_inherit_user_hooks, " +
+		"codex_semantic_inactivity_timeout, codex_handshake_timeout, " +
 		"disable_auto_update, auto_update_check_interval, disable_auto_reload) mirror their " +
 		"--flag / env counterparts and are read by `daemon start` when " +
 		"neither the flag nor the env var is set. " +
@@ -75,7 +75,9 @@ var configSetCmd = &cobra.Command{
 		"The daemon_log_max_size_mb, daemon_log_max_backups, and daemon_log_max_age_days keys " +
 		"take positive integers (MB, files, and days). Valid MULTICA_DAEMON_LOG_MAX_* env values " +
 		"override them; invalid env values fall back to config.json, then defaults (20 MB, 5 files, 30 days). " +
-		"codex_inherit_user_hooks accepts true or false (default false). Restart the daemon to apply. MULTICA_CODEX_INHERIT_USER_HOOKS overrides the profile. " +
+		"codex_inherit_user_hooks accepts true or false (default false). " +
+		"MULTICA_CODEX_INHERIT_USER_HOOKS overrides the profile. There is no startup flag. " +
+		"Restart the daemon to apply changes. " +
 		"Duration keys take a Go duration (e.g. '10s', '500ms', '1m30s'); " +
 		"most keys require a positive value, while agent_timeout, agent_idle_watchdog, " +
 		"and agent_tool_watchdog also accept '0s' to disable their limit. " +

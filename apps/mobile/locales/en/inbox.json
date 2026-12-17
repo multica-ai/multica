@@ -85,6 +85,7 @@
     "run_limit_blocked": "Run blocked because the limit was reached",
     "app_tool_calls_limit_blocked": "Agents can no longer run app tools this month",
     "app_action_requested": "Needs your confirmation",
+    "agent_question": "Waiting for your answer",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
     "app_action_result": "App action result",

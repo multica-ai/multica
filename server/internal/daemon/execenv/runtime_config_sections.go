@@ -77,11 +77,13 @@ func writeBackgroundTaskSafetySlim(b *strings.Builder, provider string) {
 	if provider == "antigravity" {
 		b.WriteString("Multica marks the task terminal when the `agy -p` process exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. Non-daemon `task-XXX` commands and subagents managed by agy keep `agy -p` alive and deliver completion notifications in the same process. Stop calling tools and yield the model subturn while waiting, without polling `manage_task` or task logs. Processes detached from agy (such as `&` or `nohup`) have no such wakeup; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. For detached work, never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	} else if provider == "claude" {
-		// The Claude backend holds a run open until the background tasks
-		// Claude Code tracks have ended and their reports are handled
-		// (server/pkg/agent/claude_background.go). Work detached outside that
-		// tracking has no such wakeup.
-		b.WriteString("Multica marks the task terminal once your run's work has settled. A background task Claude Code itself tracks (`run_in_background`, a background agent, Monitor) keeps the run open until it ends and its report is handled, so its result still reaches this run; one that never ends, such as a dev server or file watcher, holds the run until the idle watchdog fails it, so stop it before you finish or use the persistent service handoff below. Anything you start outside that tracking (`&`, `nohup`, `setsid`) is different: any run-owned work still active is orphaned when the run ends, its result lost, and the final comment you meant to post never sends. There is no background-completion wakeup for such work, whatever a tool response promises; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. Never background-and-yield untracked work: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
+		// When Claude Code reports session state, the Claude backend holds a
+		// run open until the non-ambient background tasks it tracks have ended
+		// and their reports are handled (server/pkg/agent/claude_background.go).
+		// A CLI that reports none ends the run at its first result and fails it
+		// if such a task is still live. Work detached outside that tracking
+		// has no such wakeup.
+		b.WriteString("Multica marks the task terminal once your run's work has settled. When Claude Code reports session state, a non-ambient background task it tracks itself (`run_in_background`, a background agent, Monitor) keeps the run open until it ends and its report is handled, so its result still reaches this run; one that never ends, such as a dev server or file watcher, holds the run until the idle watchdog fails it, so stop it before you finish or use the persistent service handoff below. Without session state, the run ends at your first result and fails if a non-ambient tracked task is still running then. If unsure which applies, collect required results inside foreground tool calls. Anything you start outside that tracking (`&`, `nohup`, `setsid`) is different: any run-owned work still active is orphaned when the run ends, its result lost, and the final comment you meant to post never sends. There is no background-completion wakeup for such work, whatever a tool response promises; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. Never background-and-yield untracked work: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	} else {
 		b.WriteString("Multica marks the task terminal the moment your top-level turn exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. There is no background-completion wakeup, whatever a tool response promises; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. Never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	}
@@ -413,6 +415,9 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs and folders (the shared knowledge base / SSOT; `doc folder list|update|move`). `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions. Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
 	}
 	b.WriteString("- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>]` — post a comment. Agent-authored bodies MUST use `--content-file` with a file inside your working directory; full flags: `multica issue comment add --help`.\n")
+	if askQuestionsInBrief(ctx) {
+		b.WriteString(askQuestionCommandLine)
+	}
 	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n\n")
 	// Squad maintenance is squad-leader surface: an agent that leads no squad
 	// has no squad to change roles in, so this shipped to every run as dead
@@ -633,7 +638,7 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	if hasSparse {
 		b.WriteString("\nA repository listing sparse paths is checked out in cone mode automatically (root files plus the listed directories). ")
 		b.WriteString("To read or edit other directories, run `git sparse-checkout add <dir>` inside the checkout, or `git sparse-checkout disable` to expand it fully. ")
-		b.WriteString("`--no-sparse` takes effect only when `multica repo checkout` creates or recreates a checkout; a checkout it keeps stays sparse.\n")
+		b.WriteString("`--no-sparse` applies only when `multica repo checkout` creates or recreates a checkout. A kept checkout retains its current sparse or full state.\n")
 	}
 	if pinned {
 		// A project pins a repo because its work lives on that line, so a pull
@@ -976,7 +981,7 @@ func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Sub-issue Creation\n\n")
 	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner such as a human step or another agent — and slice by user-visible behavior, never by layer: a backend / frontend split of one feature loses the discussion behind it and cannot be verified end to end until every piece lands. A PR that is large to review is not a reason to split; organize it into commits and give reviewers a guide in its description.\n\n")
 	b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; `--status backlog` parks it for later promotion; `--stage <N>` groups children into ordered stages.")
-	if where, ok := subIssueContractsSkill(modelVisibleSkills(ctx.AgentSkills)); ok {
+	if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "sub-issues.md"); ok {
 		b.WriteString(" Before creating sub-issues, read " + where + " — it covers when to split, ordering with stages, promotion, and stage wake semantics.")
 	}
 	b.WriteString("\n\n")
@@ -993,17 +998,18 @@ const platformSkillName = "multica-platform"
 // the description, so a new reference cannot ship without reaching the brief.
 const platformSkillDomains = "issue and PR contracts, sub-issues, batch changes, saved views, comment charts and files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, skill import, themes"
 
-// subIssueContractsSkill returns how the brief should refer to the skill
-// carrying the sub-issue contracts, and whether any such skill is installed.
+// platformReference returns how the brief should refer to one reference file of
+// the skill carrying the platform contracts, and whether any such skill is
+// installed.
 //
 // Naming a skill the agent does not have is worse than saying nothing: it sends
 // the agent hunting, and on a miss it may skip the contract entirely. So an
 // unrecognised skill set yields no pointer rather than a guess. A server older
 // than this daemon ships the same contracts in references/issues.md, which the
 // skill's routing table names.
-func subIssueContractsSkill(skills []SkillContextForEnv) (string, bool) {
+func platformReference(skills []SkillContextForEnv, file string) (string, bool) {
 	if slug, ok := builtinSlug(skills, platformSkillName); ok {
-		return "`references/sub-issues.md` in the `" + slug + "` skill", true
+		return "`references/" + file + "` in the `" + slug + "` skill", true
 	}
 	return "", false
 }
@@ -1240,7 +1246,11 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		} else {
 			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`.** The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
 		}
-		b.WriteString("**Post only your final result, before this turn exits — one comment, or one reply per thread when the per-turn message lists several threads.** One exception: if a mention link in your comment was wrong (malformed, or a UUID not on the roster) and that agent still needs to act, post one follow-up in the same thread with only the corrected mention; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
+		b.WriteString("**Post only your final result, before this turn exits — one comment, or one reply per thread when the per-turn message lists several threads.** One exception: if a mention link in your comment was wrong (malformed, or a UUID not on the roster) and that agent still needs to act, post one follow-up in the same thread with only the corrected mention, or edit the comment in place only when it provably reached no other agent")
+		if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "mentions.md"); ok {
+			b.WriteString(" (" + where + " says how to tell)")
+		}
+		b.WriteString("; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
 		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
 		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
 		writeInlineBlocksPolicy(b)
@@ -1367,6 +1377,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		writeWorkflowAutopilot(&b)
 	case kindIssue:
 		writeWorkflowIssue(&b, ctx)
+		if askQuestionsInBrief(ctx) {
+			writeAskingForDecision(&b)
+		}
 	}
 
 	if taskKind.hasIssueContext() && ctx.IssueID != "" {

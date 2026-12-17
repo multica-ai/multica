@@ -812,6 +812,26 @@
     "replied_preview": "a répondu : {{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "Plusieurs choix possibles.",
+      "other": "Autre",
+      "other_placeholder": "Écrivez votre réponse",
+      "recommended": "Recommandé",
+      "continues": "{{name}} reprend dès votre réponse",
+      "previous": "Retour",
+      "next": "Suivant",
+      "submit": "Envoyer la réponse",
+      "submit_failed": "Votre réponse n'a pas été envoyée. Réessayez.",
+      "already_answered": "Quelqu'un a déjà répondu à cette question.",
+      "saved_not_started": "Votre réponse est enregistrée, mais {{name}} n'a pas démarré. Répondez dans la discussion pour le lancer.",
+      "not_allowed": "Vous ne pouvez pas lancer {{name}}, donc pas répondre à cette question. Demandez à quelqu'un qui le peut.",
+      "agent_unavailable": "{{name}} ne peut pas continuer pour le moment ; la réponse n'a pas été enregistrée.",
+      "answered": "Répondu",
+      "answered_by": "Répondu par {{name}}",
+      "answered_question_of": "A répondu à la question de {{name}}",
+      "list_separator": ", ",
+      "header_chip": "En attente de réponse · {{count}}"
+    },
     "add_reaction": "Ajouter une réaction",
     "collapse_thread": "Replier le fil",
     "expand_thread": "Développer le fil",
