@@ -614,6 +614,15 @@ var validIssueFields = []string{
 	"labels",
 }
 
+// validIssueDetailFields are the top-level keys `multica issue get --fields`
+// accepts: the issue-list fields plus the detail-only sections GetIssue can
+// populate. `run_outcome` is intentionally absent: only the update response
+// emits it, never GetIssue.
+var validIssueDetailFields = append(append([]string{}, validIssueFields...),
+	"description_revision", "blocking", "reactions", "attachments",
+	"source_context", "autopilot_origin", "pinned_comments",
+)
+
 // directionalIssueSortColumns are the sort keys for which --direction is
 // meaningful: every valid column except "position". Derived from
 // validIssueSortColumns so the two stay in sync.
@@ -718,12 +727,14 @@ func init() {
 	issueListCmd.Flags().Int("offset", 0, "Number of issues to skip (for pagination; while --output json reports has_more, advance it by the number of issues in that same response)")
 	issueListCmd.Flags().String("sort", "", "Sort column: position (default, manual board order), title, created_at, start_date, due_date, priority, or property:<name-or-id> to sort by a custom property (select properties sort by option order)")
 	issueListCmd.Flags().String("direction", "", "Sort direction (asc or desc); requires --sort to be a non-position column or a property sort (position is always ascending)")
-	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). Filtering happens client-side after the full response is fetched, so this shrinks CLI output size and agent context cost, not network/server-side cost. Omit for the full issue object (default, unchanged). Valid fields: "+strings.Join(validIssueFields, ", "))
+	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter (and skips reading description when omitted), and the CLI still filters client-side for older servers. Omit for the full issue object (default, unchanged). Valid fields: "+strings.Join(validIssueFields, ", "))
 	issueListCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
 
 	// issue get
 	issueGetCmd.Flags().String("output", "json", "Output format: table or json")
 	issueGetCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
+	issueGetCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,description). The server filters the response and skips reads for excluded fields; omit for the full issue object. Valid fields: "+strings.Join(validIssueDetailFields, ", "))
+	issueGetCmd.Flags().Bool("compact", false, "JSON output only: drop null-valued keys and empty arrays/objects from the response to shrink the payload an agent reads.")
 
 	// issue pull-requests
 	issuePullRequestsCmd.Flags().String("output", "table", "Output format: table or json")
@@ -1047,21 +1058,16 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if len(fields) > 0 {
-		keepsProperties := slices.Contains(fields, "properties")
-		// --fields without `properties` deletes the very key
-		// --resolve-properties rewrites, so the pair would either cost two
-		// requests for output nobody sees or leave the flag silently doing
-		// nothing. A passed-but-ignored flag is a footgun in scripts (the
-		// same reason --fields rejects "assignee" instead of dropping it),
-		// so say so instead of picking one of those.
-		//
-		// Only in JSON mode, though: both flags document themselves as having
-		// no effect on --output table, so a table reader who leaves them on
-		// the command line must still get their table.
+		// Ask the server to project the page as well: the client-side filter
+		// below still runs for older servers, but on a current server the
+		// omitted fields are not transferred at all. Only in JSON mode: the
+		// flag documents itself as JSON-only.
+		if outputFormat, _ := cmd.Flags().GetString("output"); outputFormat == "json" {
+			params.Set("fields", strings.Join(fields, ","))
+		}
 		outputFormat, _ := cmd.Flags().GetString("output")
-		resolve, _ := cmd.Flags().GetBool("resolve-properties")
-		if outputFormat == "json" && resolve && !keepsProperties {
-			return fmt.Errorf("--resolve-properties needs the properties field, but --fields does not include it; add properties to --fields or drop --resolve-properties")
+		if err := checkResolvePropertiesFields(cmd, fields, outputFormat == "json"); err != nil {
+			return err
 		}
 	}
 
@@ -1434,11 +1440,42 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 	}
 
 	output, _ := cmd.Flags().GetString("output")
+	fields, err := parseIssueDetailFieldsFlag(cmd)
+	if err != nil {
+		return err
+	}
+	compact, _ := cmd.Flags().GetBool("compact")
+	// Checked before any request, the same way `issue list` does: otherwise a
+	// new server would silently drop the resolution with the projection, and
+	// an old one would still pay for (and could fail on) the property catalog.
+	if err := checkResolvePropertiesFields(cmd, fields, output != "table"); err != nil {
+		return err
+	}
+	// Pinned comments ride this response only when the caller wants them: by
+	// default (no --fields) or when --fields names pinned_comments. A narrow
+	// --fields otherwise pays for a section the projection would drop.
+	wantPinned := len(fields) == 0 || slices.Contains(fields, "pinned_comments")
 	path := "/api/issues/" + issueRef.ID
 	if output != "table" {
-		// JSON output carries pinned_comments; take them from this response
-		// instead of a second request (MUL-11318).
-		path += "?include=pinned_comments"
+		query := url.Values{}
+		if wantPinned {
+			// JSON output carries pinned_comments; take them from this response
+			// instead of a second request (MUL-11318).
+			query.Set("include", "pinned_comments")
+		}
+		if len(fields) > 0 {
+			query.Set("fields", strings.Join(fields, ","))
+		}
+		// Server-side compact drops an empty pinned_comments array, which the
+		// fallback below cannot tell apart from an older server that ignored
+		// include=pinned_comments, so it would refetch the pins. When the pins
+		// are wanted, compact only on the client (below) and keep the key.
+		if compact && !wantPinned {
+			query.Set("compact", "true")
+		}
+		if len(query) > 0 {
+			path += "?" + query.Encode()
+		}
 	}
 	var issue map[string]any
 	if err := client.GetJSON(ctx, path, &issue); err != nil {
@@ -1480,19 +1517,29 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	pinned, ok := issue["pinned_comments"].([]any)
-	if !ok {
-		// Servers older than ?include=pinned_comments ignore it, and a newer
-		// one leaves the field out when loading the pins failed.
-		pinned, ok = loadPinnedComments(ctx, client, issueID)
-	}
-	if ok {
-		for _, c := range pinned {
-			if m, isMap := c.(map[string]any); isMap {
-				delete(m, "reactions")
-			}
+	if wantPinned {
+		pinned, ok := issue["pinned_comments"].([]any)
+		if !ok {
+			// Servers older than ?include=pinned_comments ignore it, and a newer
+			// one leaves the field out when loading the pins failed.
+			pinned, ok = loadPinnedComments(ctx, client, issueID)
 		}
-		issue["pinned_comments"] = pinned
+		if ok {
+			for _, c := range pinned {
+				if m, isMap := c.(map[string]any); isMap {
+					delete(m, "reactions")
+				}
+			}
+			issue["pinned_comments"] = pinned
+		}
+	}
+	// Client-side fallback for servers that ignore the fields/compact query
+	// parameters: the output still matches the requested projection.
+	if len(fields) > 0 {
+		filterIssueFields([]any{issue}, fields)
+	}
+	if compact {
+		compactIssueJSONMap(issue)
 	}
 	return cli.PrintJSON(os.Stdout, issue)
 }
@@ -4369,6 +4416,95 @@ func parseIssueFieldsFlag(cmd *cobra.Command) ([]string, error) {
 		fields = append(fields, f)
 	}
 	return fields, nil
+}
+
+// checkResolvePropertiesFields rejects --resolve-properties combined with a
+// --fields list that drops `properties`: --fields deletes the very key
+// --resolve-properties rewrites, so the pair would either cost extra requests
+// for output nobody sees or leave the flag silently doing nothing. A
+// passed-but-ignored flag is a footgun in scripts (the same reason --fields
+// rejects "assignee" instead of dropping it), so say so instead of picking one
+// of those.
+//
+// Only in JSON mode, though: both flags document themselves as having no
+// effect on --output table, so a table reader who leaves them on the command
+// line must still get their table.
+func checkResolvePropertiesFields(cmd *cobra.Command, fields []string, jsonOutput bool) error {
+	if len(fields) == 0 || !jsonOutput || slices.Contains(fields, "properties") {
+		return nil
+	}
+	if resolve, _ := cmd.Flags().GetBool("resolve-properties"); resolve {
+		return fmt.Errorf("--resolve-properties needs the properties field, but --fields does not include it; add properties to --fields or drop --resolve-properties")
+	}
+	return nil
+}
+
+// parseIssueDetailFieldsFlag validates --fields against validIssueDetailFields
+// for `issue get`; nil means the flag was not given.
+func parseIssueDetailFieldsFlag(cmd *cobra.Command) ([]string, error) {
+	v, _ := cmd.Flags().GetString("fields")
+	if v == "" {
+		return nil, nil
+	}
+	var fields []string
+	for _, f := range strings.Split(v, ",") {
+		f = strings.TrimSpace(f)
+		if !slices.Contains(validIssueDetailFields, f) {
+			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(validIssueDetailFields, ", "))
+		}
+		fields = append(fields, f)
+	}
+	return fields, nil
+}
+
+// compactIssueJSONMap drops null values and empty arrays/objects from an issue
+// payload recursively. It mirrors the server's compact projection and acts as
+// a client-side fallback for servers that ignore the compact query parameter.
+func compactIssueJSONMap(m map[string]any) {
+	for k, v := range m {
+		if v == nil {
+			delete(m, k)
+			continue
+		}
+		if arr, ok := v.([]any); ok && len(arr) == 0 {
+			delete(m, k)
+			continue
+		}
+		cleaned := compactJSONValue(v)
+		if obj, ok := cleaned.(map[string]any); ok && len(obj) == 0 {
+			delete(m, k)
+			continue
+		}
+		m[k] = cleaned
+	}
+}
+
+func compactJSONValue(v any) any {
+	switch vv := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(vv))
+		for k, val := range vv {
+			if val == nil {
+				continue
+			}
+			if arr, ok := val.([]any); ok && len(arr) == 0 {
+				continue
+			}
+			compact := compactJSONValue(val)
+			if obj, ok := compact.(map[string]any); ok && len(obj) == 0 {
+				continue
+			}
+			out[k] = compact
+		}
+		return out
+	case []any:
+		out := make([]any, len(vv))
+		for i := range vv {
+			out[i] = compactJSONValue(vv[i])
+		}
+		return out
+	}
+	return v
 }
 
 // filterIssueFields keeps only the requested top-level keys on each issue,
