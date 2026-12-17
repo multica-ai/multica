@@ -1362,13 +1362,14 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 			}
 			if tc.name == "claude" {
 				// Tasks Claude Code tracks hold the run open only when it
-				// reports session state; without it a live task fails the
-				// run. Work detached outside that tracking keeps the generic
+				// reports session state; without it a live non-ambient task
+				// fails the run. Work detached outside that tracking keeps the generic
 				// restriction.
 				providerPins = append(providerPins,
 					"When Claude Code reports session state",
 					"keeps the run open until it ends and its report is handled",
-					"Without session state, the run ends at your first result and fails if a tracked task is still running then",
+					"a non-ambient background task it tracks itself",
+					"Without session state, the run ends at your first result and fails if a non-ambient tracked task is still running then",
 					"If unsure which applies, collect required results inside foreground tool calls",
 					"Anything you start outside that tracking",
 					"Never background-and-yield untracked work",
