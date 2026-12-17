@@ -359,6 +359,7 @@
     },
     "message_chip": {
       "aria": "Sujet {{topic}}. {{reason}}",
+      "aria_plain": "Sujet {{topic}}",
       "move": "Déplacer vers un sujet",
       "move_failed": "Impossible de déplacer le message"
     },
@@ -394,6 +395,26 @@
       "conflict": "Cette note a changé ailleurs. La version la plus récente est affichée.",
       "save_failed": "Impossible d'enregistrer la note",
       "dismiss": "Fermer"
+    },
+    "context": {
+      "menu": "Contexte des sujets...",
+      "title": "Contexte des sujets",
+      "restart_label": "Relancer les longs sujets à partir de leurs notes",
+      "budget_label": "Jetons d'historique avant qu'un sujet reparte de zéro",
+      "help": "Le tour suivant d'un sujet qui dépasse cette taille ouvre une nouvelle session de l'agent à partir de la note du sujet et de ses derniers messages.",
+      "invalid": "Saisissez un nombre entier entre 1 et {{max}}.",
+      "use_default": "Utiliser la valeur par défaut",
+      "cancel": "Annuler",
+      "save": "Enregistrer",
+      "saving": "Enregistrement...",
+      "save_failed": "Impossible d'enregistrer le contexte des sujets"
+    },
+    "restarted": "Relancé à partir des notes · {{time}}",
+    "empty": {
+      "title": "Aucun message dans {{topic}} pour l'instant",
+      "title_unknown": "Aucun message dans ce sujet pour l'instant",
+      "description": "Les messages classés ici apparaîtront dans ce sujet.",
+      "general_description": "Les messages sans sujet apparaîtront ici."
     }
   }
 }

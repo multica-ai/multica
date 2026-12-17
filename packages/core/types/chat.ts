@@ -227,6 +227,11 @@ export interface ChatTopic {
   updated_at: string;
   created_by_type: string;
   created_by_id: string | null;
+  /**
+   * When a turn last started the topic's agent session fresh from its note
+   * because the history passed the chat's context budget; null if never.
+   */
+  restarted_at: string | null;
 }
 
 export interface ChatTopicDecision {

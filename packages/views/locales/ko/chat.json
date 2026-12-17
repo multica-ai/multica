@@ -353,6 +353,7 @@
     },
     "message_chip": {
       "aria": "토픽 {{topic}}. {{reason}}",
+      "aria_plain": "토픽 {{topic}}",
       "move": "토픽으로 이동",
       "move_failed": "메시지를 이동하지 못했습니다"
     },
@@ -388,6 +389,26 @@
       "conflict": "이 메모가 다른 곳에서 변경되었습니다. 최신 버전을 표시합니다.",
       "save_failed": "메모를 저장하지 못했습니다",
       "dismiss": "닫기"
+    },
+    "context": {
+      "menu": "토픽 컨텍스트...",
+      "title": "토픽 컨텍스트",
+      "restart_label": "긴 토픽은 메모에서 새로 시작",
+      "budget_label": "토픽을 새로 시작하기 전 기록의 토큰 수",
+      "help": "이 크기를 넘은 토픽의 다음 턴은 토픽의 메모와 최근 메시지로 새 에이전트 세션을 시작합니다.",
+      "invalid": "1부터 {{max}}까지의 정수를 입력하세요.",
+      "use_default": "기본값 사용",
+      "cancel": "취소",
+      "save": "저장",
+      "saving": "저장 중...",
+      "save_failed": "토픽 컨텍스트 설정을 저장하지 못했습니다"
+    },
+    "restarted": "메모에서 새로 시작함 · {{time}}",
+    "empty": {
+      "title": "{{topic}}에 아직 메시지가 없습니다",
+      "title_unknown": "이 토픽에 아직 메시지가 없습니다",
+      "description": "여기로 분류된 메시지가 이 토픽에 표시됩니다.",
+      "general_description": "토픽이 없는 메시지가 여기에 표시됩니다."
     }
   }
 }

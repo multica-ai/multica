@@ -359,6 +359,7 @@
     },
     "message_chip": {
       "aria": "Tema {{topic}}. {{reason}}",
+      "aria_plain": "Tema {{topic}}",
       "move": "Mover a un tema",
       "move_failed": "No se pudo mover el mensaje"
     },
@@ -394,6 +395,26 @@
       "conflict": "Esta nota cambió en otro lugar. Se muestra la versión más reciente.",
       "save_failed": "No se pudo guardar la nota",
       "dismiss": "Descartar"
+    },
+    "context": {
+      "menu": "Contexto de los temas...",
+      "title": "Contexto de los temas",
+      "restart_label": "Reiniciar los temas largos desde sus notas",
+      "budget_label": "Tokens de historial antes de que un tema se reinicie",
+      "help": "El siguiente turno de un tema que supere este tamaño inicia una nueva sesión del agente a partir de la nota del tema y sus mensajes más recientes.",
+      "invalid": "Introduce un número entero entre 1 y {{max}}.",
+      "use_default": "Usar el valor predeterminado",
+      "cancel": "Cancelar",
+      "save": "Guardar",
+      "saving": "Guardando...",
+      "save_failed": "No se pudo guardar el contexto de los temas"
+    },
+    "restarted": "Reiniciado desde las notas · {{time}}",
+    "empty": {
+      "title": "Aún no hay mensajes en {{topic}}",
+      "title_unknown": "Aún no hay mensajes en este tema",
+      "description": "Los mensajes archivados aquí aparecerán en este tema.",
+      "general_description": "Los mensajes sin tema aparecerán aquí."
     }
   }
 }

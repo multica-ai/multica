@@ -359,6 +359,7 @@
     },
     "message_chip": {
       "aria": "Topic {{topic}}. {{reason}}",
+      "aria_plain": "Topic {{topic}}",
       "move": "Move to topic",
       "move_failed": "Couldn't move the message"
     },
@@ -394,6 +395,26 @@
       "conflict": "This note changed elsewhere. Showing the latest version.",
       "save_failed": "Couldn't save the note",
       "dismiss": "Dismiss"
+    },
+    "context": {
+      "menu": "Topic context...",
+      "title": "Topic context",
+      "restart_label": "Start long topics fresh from their notes",
+      "budget_label": "Tokens of history before a topic starts fresh",
+      "help": "The next turn of a topic past this size starts a new agent session from the topic's note and latest messages.",
+      "invalid": "Enter a whole number from 1 to {{max}}.",
+      "use_default": "Use default",
+      "cancel": "Cancel",
+      "save": "Save",
+      "saving": "Saving...",
+      "save_failed": "Couldn't save the topic context setting"
+    },
+    "restarted": "Started fresh from notes · {{time}}",
+    "empty": {
+      "title": "No messages in {{topic}} yet",
+      "title_unknown": "No messages in this topic yet",
+      "description": "Messages filed here will show up in this topic.",
+      "general_description": "Messages without a topic will show up here."
     }
   }
 }

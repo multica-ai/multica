@@ -35,6 +35,7 @@ import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
+import { ChatTopicEmptyState, isEmptyTopicView } from "./components/chat-topic-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatAnnotations } from "./components/use-chat-annotations";
@@ -491,6 +492,15 @@ export function ChatPage() {
           annotations={annotations}
           wakeups={wakeups}
         />
+      ) : c.activeSessionId &&
+        topicFilter &&
+        isEmptyTopicView({ topicsEnabled, topicFilter, session: c.currentSession }) ? (
+        <div
+          key={`${c.activeSessionId}:${topicFilter}`}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          <ChatTopicEmptyState sessionId={c.activeSessionId} filter={topicFilter} />
+        </div>
       ) : (
         <div
           key={c.activeSessionId ?? "new"}

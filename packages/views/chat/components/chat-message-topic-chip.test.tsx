@@ -41,6 +41,7 @@ function topic(overrides: Partial<ChatTopic> & Pick<ChatTopic, "id" | "number">)
     updated_at: "2026-07-10T00:00:00Z",
     created_by_type: "member",
     created_by_id: "user-1",
+    restarted_at: null,
     ...overrides,
   };
 }
@@ -90,6 +91,12 @@ describe("ChatMessageTopicChip", () => {
     const chip = screen.getByRole("button", { name: chipName });
     expect(chip).toHaveTextContent("T7");
     expect(chip).toHaveTextContent("Billing export");
+  });
+
+  it("names only the topic when the message has no filing reason, as an agent's reply", () => {
+    renderChip({ ...filed, topic_filed_by: null });
+    const chip = screen.getByRole("button", { name: "Topic T7 Billing export" });
+    expect(chip.getAttribute("aria-label")).toBe("Topic T7 Billing export");
   });
 
   it("moves the message to another topic or back to General", async () => {

@@ -353,6 +353,7 @@
     },
     "message_chip": {
       "aria": "話題 {{topic}}。{{reason}}",
+      "aria_plain": "話題 {{topic}}",
       "move": "移到話題",
       "move_failed": "無法移動訊息"
     },
@@ -388,6 +389,26 @@
       "conflict": "此筆記已在別處變更，現顯示最新版本。",
       "save_failed": "無法儲存筆記",
       "dismiss": "關閉"
+    },
+    "context": {
+      "menu": "話題上下文...",
+      "title": "話題上下文",
+      "restart_label": "長話題從筆記重新開始",
+      "budget_label": "話題重新開始前的歷史 token 數",
+      "help": "超過此大小的話題，下一輪會根據話題筆記和最新訊息開啟新的 AI 代理會話。",
+      "invalid": "請輸入 1 到 {{max}} 之間的整數。",
+      "use_default": "使用預設值",
+      "cancel": "取消",
+      "save": "儲存",
+      "saving": "儲存中...",
+      "save_failed": "無法儲存話題上下文設定"
+    },
+    "restarted": "已從筆記重新開始 · {{time}}",
+    "empty": {
+      "title": "{{topic}} 中還沒有訊息",
+      "title_unknown": "此話題中還沒有訊息",
+      "description": "歸類到這裡的訊息會顯示在此話題中。",
+      "general_description": "沒有話題的訊息會顯示在這裡。"
     }
   }
 }

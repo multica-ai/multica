@@ -385,6 +385,46 @@ export function useSetChatSessionProject() {
 }
 
 /**
+ * Sets the chat's topic context budget: the history size, in tokens, after
+ * which a topic's next turn starts a fresh agent session from its note. Null
+ * returns to the server default and 0 never restarts. The optimistic patch
+ * keeps the settings in place; failures restore the old row.
+ */
+export function useSetChatSessionTopicContextBudget() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: (data: { sessionId: string; budget: number | null }) => {
+      logger.info("setChatSessionTopicContextBudget.start", data);
+      return api.updateChatSession(data.sessionId, { topic_context_budget: data.budget });
+    },
+    onMutate: async ({ sessionId, budget }) => {
+      await qc.cancelQueries({ queryKey: chatKeys.sessions(wsId) });
+
+      const prevSessions = qc.getQueryData<ChatSession[]>(chatKeys.sessions(wsId));
+      const patch = (old?: ChatSession[]) =>
+        old?.map((session) =>
+          session.id === sessionId ? { ...session, topic_context_budget: budget } : session,
+        );
+      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), patch);
+
+      return { prevSessions };
+    },
+    onError: (err, vars, ctx) => {
+      logger.error("setChatSessionTopicContextBudget.error.rollback", {
+        sessionId: vars.sessionId,
+        err,
+      });
+      if (ctx?.prevSessions) qc.setQueryData(chatKeys.sessions(wsId), ctx.prevSessions);
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    },
+  });
+}
+
+/**
  * Pins or unpins a chat. Optimistically flips `pinned` and re-sorts the cached
  * list (pinned first, then by activity) so the row jumps to / from the top
  * instantly; rolls back on error. The matching `chat:session_updated` WS event
