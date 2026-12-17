@@ -78,8 +78,12 @@ type sourceContextDetailResponse struct {
 }
 
 type sourceContextChangeDetails struct {
-	ChangedCommentIDs            []string                                   `json:"changed_comment_ids"`
-	AddedComments                []service.SourceContextCommentSnapshot     `json:"added_comments,omitempty"`
+	ChangedCommentIDs []string                               `json:"changed_comment_ids"`
+	AddedComments     []service.SourceContextCommentSnapshot `json:"added_comments,omitempty"`
+	// AddedCommentsTruncated is set when the added-comment payload was clipped
+	// or shortened to sourceContextAddedCommentsMaxBytes. Omitted otherwise,
+	// so unchanged responses keep their existing shape.
+	AddedCommentsTruncated       bool                                       `json:"added_comments_truncated,omitempty"`
 	RemovedCommentIDs            []string                                   `json:"removed_comment_ids,omitempty"`
 	DescriptionAttachmentChanges []sourceContextDescriptionAttachmentChange `json:"description_attachment_changes"`
 }
@@ -246,6 +250,35 @@ func sourceContextThreadChangeReasons(captured, current service.SourceContextSna
 	return sourceContextThreadChangeDetails(captured, current).Reasons
 }
 
+// capSourceContextAddedComments bounds change_details.added_comments so a
+// source thread that grew past its capture limits cannot echo unbounded
+// comment text on every detail read. Comments past the budget are dropped and
+// the last kept comment may have its content clipped; either sets
+// AddedCommentsTruncated so the reader knows the change list is partial.
+func capSourceContextAddedComments(details *sourceContextChangeDetails, maxBytes int) {
+	if details == nil || len(details.AddedComments) == 0 || maxBytes <= 0 {
+		return
+	}
+	out := make([]service.SourceContextCommentSnapshot, 0, len(details.AddedComments))
+	used := 0
+	truncated := false
+	for _, comment := range details.AddedComments {
+		remaining := maxBytes - used
+		if remaining <= 0 {
+			truncated = true
+			break
+		}
+		if len(comment.Content) > remaining {
+			comment.Content = truncateUTF8ToBytes(comment.Content, remaining) + "…"
+			truncated = true
+		}
+		used += len(comment.Content)
+		out = append(out, comment)
+	}
+	details.AddedComments = out
+	details.AddedCommentsTruncated = truncated
+}
+
 // issueSourceContextDetail renders an issue's frozen source context for one
 // reader. hidden is the reader's hidden projects: when the live source issue
 // is in one, only the frozen snapshot is returned and the live source reads as
@@ -338,6 +371,7 @@ func (h *Handler) sourceContextDetailForRow(ctx context.Context, issue db.Issue,
 		response.ChangeDetails.ChangedCommentIDs = threadChanges.ChangedCommentIDs
 		response.ChangeDetails.AddedComments = threadChanges.AddedComments
 		response.ChangeDetails.RemovedCommentIDs = threadChanges.RemovedCommentIDs
+		capSourceContextAddedComments(&response.ChangeDetails, sourceContextAddedCommentsMaxBytes)
 		response.ChangeReasons = append(response.ChangeReasons, threadChanges.Reasons...)
 		if len(threadChanges.Reasons) > 0 {
 			response.CommentThreadState = "changed"
@@ -355,6 +389,7 @@ func (h *Handler) sourceContextDetailForRow(ctx context.Context, issue db.Issue,
 			response.ChangeDetails.ChangedCommentIDs = threadChanges.ChangedCommentIDs
 			response.ChangeDetails.AddedComments = threadChanges.AddedComments
 			response.ChangeDetails.RemovedCommentIDs = threadChanges.RemovedCommentIDs
+			capSourceContextAddedComments(&response.ChangeDetails, sourceContextAddedCommentsMaxBytes)
 			response.ChangeReasons = append(response.ChangeReasons, threadChanges.Reasons...)
 		} else {
 			response.ChangeReasons = append(response.ChangeReasons, sourceContextChangeCommentThread)

@@ -134,33 +134,58 @@ type issueDetailReads struct {
 // trip. The issue's blockers go to requestReads, where the status filler's
 // blocker projection finds them.
 //
-// The source context comes first: a failed statement ends the batch, and the
-// source context is the one read whose failure fails the request, so a
-// failure in an optional read never takes it down.
-func (h *Handler) readIssueDetail(ctx context.Context, issue db.Issue) issueDetailReads {
+// The source context comes first when requested: a failed statement ends the
+// batch, and the source context is the one read whose failure fails the
+// request, so a failure in an optional read never takes it down.
+//
+// Reads whose field the response will not carry are skipped entirely:
+// projection callers pass the needs they actually have, so an agent detail
+// read that omits source_context and reactions never loads those rows.
+func (h *Handler) readIssueDetail(ctx context.Context, issue db.Issue, needs issueDetailReadNeeds) issueDetailReads {
 	var d issueDetailReads
 	var blockers blockerRead
 	ids := []pgtype.UUID{issue.ID}
 	b := newReadBatch(h.Queries)
-	queueRead(b, &d.sourceContext, &d.sourceContextErr, func(ctx context.Context, q *db.Queries) (db.IssueSourceContext, error) {
-		return q.GetIssueSourceContextByIssue(ctx, db.GetIssueSourceContextByIssueParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
-	})
+	if needs.SourceContext {
+		queueRead(b, &d.sourceContext, &d.sourceContextErr, func(ctx context.Context, q *db.Queries) (db.IssueSourceContext, error) {
+			return q.GetIssueSourceContextByIssue(ctx, db.GetIssueSourceContextByIssueParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+		})
+	}
 	queueRead(b, &blockers.rows, &blockers.err, func(ctx context.Context, q *db.Queries) ([]db.ListIssueBlockersRow, error) {
 		return q.ListIssueBlockers(ctx, db.ListIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueIds: ids})
 	})
-	queueRead(b, &d.dependents, &d.dependentsErr, func(ctx context.Context, q *db.Queries) ([]db.ListIssueDependentsRow, error) {
-		return q.ListIssueDependents(ctx, db.ListIssueDependentsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
-	})
-	queueRead(b, &d.labels, &d.labelsErr, func(ctx context.Context, q *db.Queries) ([]db.ListLabelsForIssuesRow, error) {
-		return q.ListLabelsForIssues(ctx, db.ListLabelsForIssuesParams{IssueIds: ids, WorkspaceID: issue.WorkspaceID})
-	})
-	queueRead(b, &d.reactions, &d.reactionsErr, func(ctx context.Context, q *db.Queries) ([]db.IssueReaction, error) {
-		return q.ListIssueReactions(ctx, issue.ID)
-	})
-	queueRead(b, &d.attachments, &d.attachmentsErr, func(ctx context.Context, q *db.Queries) ([]db.Attachment, error) {
-		return q.ListAttachmentsByIssue(ctx, db.ListAttachmentsByIssueParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID})
-	})
+	if needs.Dependents {
+		queueRead(b, &d.dependents, &d.dependentsErr, func(ctx context.Context, q *db.Queries) ([]db.ListIssueDependentsRow, error) {
+			return q.ListIssueDependents(ctx, db.ListIssueDependentsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+		})
+	}
+	if needs.Labels {
+		queueRead(b, &d.labels, &d.labelsErr, func(ctx context.Context, q *db.Queries) ([]db.ListLabelsForIssuesRow, error) {
+			return q.ListLabelsForIssues(ctx, db.ListLabelsForIssuesParams{IssueIds: ids, WorkspaceID: issue.WorkspaceID})
+		})
+	}
+	if needs.Reactions {
+		queueRead(b, &d.reactions, &d.reactionsErr, func(ctx context.Context, q *db.Queries) ([]db.IssueReaction, error) {
+			return q.ListIssueReactions(ctx, issue.ID)
+		})
+	}
+	if needs.Attachments {
+		queueRead(b, &d.attachments, &d.attachmentsErr, func(ctx context.Context, q *db.Queries) ([]db.Attachment, error) {
+			return q.ListAttachmentsByIssue(ctx, db.ListAttachmentsByIssueParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID})
+		})
+	}
 	b.send(ctx)
 	requestReadsFrom(ctx).blockers().set(issueKey{issue.WorkspaceID, issue.ID}, blockers)
 	return d
+}
+
+// issueDetailReadNeeds selects which optional issue-detail reads a request
+// actually needs. Every field defaults to false; callers that want the
+// historical full-detail read set all of them.
+type issueDetailReadNeeds struct {
+	SourceContext bool
+	Reactions     bool
+	Dependents    bool
+	Labels        bool
+	Attachments   bool
 }

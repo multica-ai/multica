@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"golang.org/x/sync/singleflight"
 )
 
 // chatTitleGenTimeout bounds the whole best-effort title generation (LLM call
@@ -146,6 +149,14 @@ func (h *Handler) maybeGenerateChatTitleAsync(workspaceID, userID string, sessio
 	}()
 }
 
+// chatTitleFlightKey identifies one title generation flight: same session,
+// same base title and same source text collapse; a different message never
+// shares a title generated from another message.
+func chatTitleFlightKey(sessionID pgtype.UUID, currentTitle, sourceText string) string {
+	sourceSum := sha256.Sum256([]byte(sourceText))
+	return uuidToString(sessionID) + "\x00" + currentTitle + "\x00" + hex.EncodeToString(sourceSum[:8])
+}
+
 // generateChatSessionTitle performs the synchronous core of title generation:
 // call the LLM, sanitize the output, and compare-and-swap it onto the session.
 // It is separated from the goroutine wrapper so it can be unit-tested directly.
@@ -159,10 +170,59 @@ func (h *Handler) maybeGenerateChatTitleAsync(workspaceID, userID string, sessio
 //     the CAS write hit a real DB error. Callers treat this as best-effort and
 //     keep the original title.
 func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype.UUID, currentTitle, sourceText string) (db.ChatSession, bool, error) {
+	// Collapse concurrent generations for the same session, base title and
+	// source text: a retried trigger or rapid duplicate call should share one
+	// LLM request instead of paying for a second one. The source text is part
+	// of the key so two triggers with different messages never share a title
+	// generated from the other message.
+	key := chatTitleFlightKey(sessionID, currentTitle, sourceText)
+	v, err, _ := chatTitleFlight.Do(key, func() (any, error) {
+		// Detach from the first caller's cancellation/timeout: a waiting
+		// caller with a live context should not inherit the first caller's
+		// deadline. The flight keeps the same bounded timeout the detached
+		// goroutine uses.
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatTitleGenTimeout)
+		defer cancel()
+		session, applied, err := h.generateChatSessionTitleOnce(flightCtx, sessionID, currentTitle, sourceText)
+		return chatTitleResult{session: session, applied: applied}, err
+	})
+	if err != nil {
+		return db.ChatSession{}, false, err
+	}
+	res := v.(chatTitleResult)
+	return res.session, res.applied, nil
+}
+
+// chatTitleResult is the value chatTitleFlight shares between callers.
+type chatTitleResult struct {
+	session db.ChatSession
+	applied bool
+}
+
+// chatTitleFlight deduplicates concurrent title generations per
+// (session, current title, source text).
+var chatTitleFlight singleflight.Group
+
+// chatTitleSourceMaxRunes bounds the opening message sent to the title model.
+// A title summarizes the topic, so the head carries the signal; a pasted log
+// or long body would otherwise spend tokens and latency on text the title
+// never uses.
+const chatTitleSourceMaxRunes = 2000
+
+// chatTitleSourceText clips the title source to chatTitleSourceMaxRunes.
+func chatTitleSourceText(sourceText string) string {
+	runes := []rune(sourceText)
+	if len(runes) <= chatTitleSourceMaxRunes {
+		return sourceText
+	}
+	return string(runes[:chatTitleSourceMaxRunes]) + "…"
+}
+
+func (h *Handler) generateChatSessionTitleOnce(ctx context.Context, sessionID pgtype.UUID, currentTitle, sourceText string) (db.ChatSession, bool, error) {
 	// DefaultModel() is used implicitly by GenerateText when model == "": a
 	// deployment configures MULTICA_LLM_DEFAULT_MODEL (or the built-in
 	// gpt-6-luna fallback) — no model is threaded through from the frontend.
-	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, sourceText)
+	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, chatTitleSourceText(sourceText))
 	if err != nil {
 		return db.ChatSession{}, false, err
 	}

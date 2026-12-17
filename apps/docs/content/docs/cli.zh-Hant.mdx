@@ -229,9 +229,12 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--summary` 把每條內容截成預覽。
 - `--compact` 只作用於 JSON 輸出，去掉不帶資訊的欄位（例如重複的 `issue_id`、空陣列）。
 - `--recent N` 返回最近活躍的 N 個執行緒，每個執行緒帶上全部回覆，回覆多時輸出可能很長。
+- `--roots-only --limit N` 只掃描最新的 N 條根評論；省略了更早的根評論時伺服端會設定 `X-Comments-Truncated`。在智慧代理執行中，整個回應的評論內容還有總位元組預算（64 KiB）：超出的回覆仍會保留，但內容會被截斷並標記 `content_truncated`。
 - 已解決的執行緒預設摺疊成首條評論和結論，需要原文時加 `--full`。
 
-列表也可以只取需要的欄位：`multica issue list --output json --fields id,identifier,title,status`。篩選在 CLI 本地完成，減少的是輸出和上下文，不是請求量。
+列表也可以只取需要的欄位：`multica issue list --output json --fields id,identifier,title,status`。伺服端支援 `fields` 參數時直接在伺服端裁剪回應，舊伺服器則由 CLI 本地篩選；兩種方式都能減少輸出和上下文。
+
+智慧代理執行時傳入 `--fields` 也會由伺服端裁剪回應；`issue get` 預設省略 `source_context`（除非傳入 `--include source_context`），對置頂評論做摘要，並支援 `--fields` 和 `--compact`。
 
 ### 喚醒
 

@@ -229,9 +229,12 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--summary` réduit chaque commentaire à un court aperçu.
 - `--compact` s'applique à la sortie JSON et retire les champs sans information (comme l'`issue_id` répété et les tableaux vides).
 - `--recent N` renvoie les N fils les plus récemment actifs avec toutes leurs réponses, ce qui peut être long.
+- `--roots-only --limit N` limite le parcours aux N fils racine les plus récents ; le serveur définit `X-Comments-Truncated` lorsque des racines plus anciennes sont omises. Dans une exécution d'agent, la réponse est aussi soumise à un budget total de contenu de commentaires (64 Kio) : les réponses trop longues gardent leur place mais leur contenu est tronqué avec `content_truncated`.
 - Les fils résolus sont repliés par défaut sur le premier commentaire et la conclusion ; ajoutez `--full` pour le texte complet.
 
-Les listes peuvent aussi se limiter aux champs utiles : `multica issue list --output json --fields id,identifier,title,status`. Le filtrage a lieu dans la CLI : il réduit la sortie et le contexte, pas la requête.
+Les listes peuvent aussi se limiter aux champs utiles : `multica issue list --output json --fields id,identifier,title,status`. Le serveur projette la page lorsqu'il prend en charge le paramètre `fields`, sinon la CLI filtre côté client ; dans les deux cas la sortie et le contexte sont réduits.
+
+Lorsqu'une exécution d'agent passe `--fields`, le serveur projette aussi la page. `issue get` en mode agent omet `source_context` sauf avec `--include source_context`, résume les commentaires épinglés et prend en charge `--fields` et `--compact`.
 
 Pour lister les tâches selon leur dernière mise à jour, fournissez ensemble `--updated-since` et `--updated-until` au format RFC3339. Le serveur renvoie les tâches dont la valeur actuelle de `updated_at` est supérieure ou égale à `since` et strictement inférieure à `until` : `[since, until)`. Ces options se combinent avec les filtres, le tri et la pagination existants. Gardez les mêmes bornes entre les pages ; des mises à jour simultanées peuvent modifier les résultats, car la pagination ne fournit pas d'instantané.
 

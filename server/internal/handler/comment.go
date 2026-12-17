@@ -78,7 +78,7 @@ type CommentResponse struct {
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
 	Reactions        []ReactionResponse   `json:"reactions"`
-	Attachments   []AttachmentResponse `json:"attachments"`
+	Attachments      []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
 	// existing callers. ReplyCount is the number of descendants in the thread;
@@ -145,33 +145,33 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		attachments = []AttachmentResponse{}
 	}
 	return CommentResponse{
-		ID:             uuidToString(c.ID),
-		IssueID:        uuidToString(c.IssueID),
-		AuthorType:     c.AuthorType,
-		AuthorID:       uuidToString(c.AuthorID),
-		Content:        c.Content,
-		Type:           c.Type,
-		ParentID:       uuidToPtr(c.ParentID),
-		CreatedAt:      timestampToString(c.CreatedAt),
-		UpdatedAt:      timestampToString(c.UpdatedAt),
-		Revision:       c.Revision,
-		ResolvedAt:     timestampToPtr(c.ResolvedAt),
-		ResolvedByType: textToPtr(c.ResolvedByType),
-		ResolvedByID:   uuidToPtr(c.ResolvedByID),
-		PinnedAt:       timestampToPtr(c.PinnedAt),
-		PinnedByType:   textToPtr(c.PinnedByType),
-		PinnedByID:     uuidToPtr(c.PinnedByID),
-		SourceTaskID:     uuidToPtr(c.SourceTaskID),
-		DeletedAt:        timestampToPtr(c.DeletedAt),
-		QuickActionID:    uuidToPtr(c.QuickActionID),
+		ID:                      uuidToString(c.ID),
+		IssueID:                 uuidToString(c.IssueID),
+		AuthorType:              c.AuthorType,
+		AuthorID:                uuidToString(c.AuthorID),
+		Content:                 c.Content,
+		Type:                    c.Type,
+		ParentID:                uuidToPtr(c.ParentID),
+		CreatedAt:               timestampToString(c.CreatedAt),
+		UpdatedAt:               timestampToString(c.UpdatedAt),
+		Revision:                c.Revision,
+		ResolvedAt:              timestampToPtr(c.ResolvedAt),
+		ResolvedByType:          textToPtr(c.ResolvedByType),
+		ResolvedByID:            uuidToPtr(c.ResolvedByID),
+		PinnedAt:                timestampToPtr(c.PinnedAt),
+		PinnedByType:            textToPtr(c.PinnedByType),
+		PinnedByID:              uuidToPtr(c.PinnedByID),
+		SourceTaskID:            uuidToPtr(c.SourceTaskID),
+		DeletedAt:               timestampToPtr(c.DeletedAt),
+		QuickActionID:           uuidToPtr(c.QuickActionID),
 		Question:                jsonOrNil(c.Question),
 		QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
-		ActorSource:      textToPtr(c.ActorSource),
-		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
-		Reactions:        reactions,
-		Attachments:    attachments,
+		ActorSource:             textToPtr(c.ActorSource),
+		ActorSourceLabel:        textToPtr(c.ActorSourceLabel),
+		Reactions:               reactions,
+		Attachments:             attachments,
 	}
 }
 
@@ -213,9 +213,20 @@ const summaryContentRunes = 200
 // full []rune for the whole body — so a pathologically long comment costs only
 // the budget, not its full length, under summary mode.
 func summarizeContent(content string) (string, bool) {
+	return summarizeContentN(content, summaryContentRunes)
+}
+
+// summarizeContentN is summarizeContent with a caller-chosen rune budget. It
+// scans by rune and stops at the (budget+1)th rune rather than allocating a
+// full []rune for the whole body, so a pathologically long comment costs only
+// the budget, not its full length.
+func summarizeContentN(content string, maxRunes int) (string, bool) {
+	if maxRunes < 0 {
+		maxRunes = 0
+	}
 	count := 0
 	for byteOffset := range content { // range over a string yields rune start offsets
-		if count == summaryContentRunes {
+		if count == maxRunes {
 			return content[:byteOffset] + "…", true
 		}
 		count++
@@ -369,6 +380,13 @@ var commentHardCap = 2000
 // header: /comments has several projections (roots, one thread, since) whose
 // truncation cannot be described as a timeline activity kind.
 const HeaderCommentsTruncated = "X-Comments-Truncated"
+
+// HeaderCommentsBudgetTruncated tells a caller of the agent context budget
+// (ClientCapabilityAgentContextV1) that some comment content was clipped to
+// fit the response budget. Clipped comments also carry content_truncated in
+// the body; the header lets the CLI surface a single warning without walking
+// every comment.
+const HeaderCommentsBudgetTruncated = "X-Comments-Budget-Truncated"
 
 // commentProbeLimit reads one row past the cap so a truncated read can be told
 // apart from an issue holding exactly commentHardCap comments. The difference
@@ -603,6 +621,14 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		threadTailSet = true
 	}
 
+	// Agent callers get a default root window when they did not pass
+	// root_limit, so a default orientation scan cannot pull every root's
+	// metadata into their context. root_limit itself only applies to
+	// roots_only reads without since (upstream validation enforces that).
+	if rootsOnly && rootLimit == 0 && !sinceTime.Valid && agentContextRequested(r) {
+		rootLimit = min(agentCommentRootsDefaultLimit, commentHardCap)
+	}
+
 	result, err := h.fetchCommentsForList(r.Context(), fetchCommentsArgs{
 		Issue:         issue,
 		Since:         sinceTime,
@@ -700,6 +726,14 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			resp[i].Content = clipped
 			resp[i].ContentTruncated = &truncated
 		}
+	}
+
+	// Agent context budget: bound the total content bytes of the response so
+	// one long thread cannot blow the model's context window in a single
+	// read. Clipped comments carry content_truncated and the header lets the
+	// CLI surface one warning.
+	if agentContextRequested(r) && applyCommentContentBudget(resp, agentCommentListContentBudgetBytes) {
+		w.Header().Set(HeaderCommentsBudgetTruncated, "true")
 	}
 
 	// Emit the next cursor as response headers when the page is likely not
@@ -857,22 +891,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			replies := make([]db.Comment, 0, len(rows))
 			for _, r := range rows {
 				c := db.Comment{
-					ID:             r.ID,
-					IssueID:        r.IssueID,
-					AuthorType:     r.AuthorType,
-					AuthorID:       r.AuthorID,
-					Content:        r.Content,
-					Type:           r.Type,
-					CreatedAt:      r.CreatedAt,
-					UpdatedAt:      r.UpdatedAt,
-					ParentID:       r.ParentID,
-					WorkspaceID:    r.WorkspaceID,
-					ResolvedAt:     r.ResolvedAt,
-					ResolvedByType: r.ResolvedByType,
-					ResolvedByID:   r.ResolvedByID,
-					PinnedAt:       r.PinnedAt,
-					PinnedByType:   r.PinnedByType,
-					PinnedByID:     r.PinnedByID,
+					ID:               r.ID,
+					IssueID:          r.IssueID,
+					AuthorType:       r.AuthorType,
+					AuthorID:         r.AuthorID,
+					Content:          r.Content,
+					Type:             r.Type,
+					CreatedAt:        r.CreatedAt,
+					UpdatedAt:        r.UpdatedAt,
+					ParentID:         r.ParentID,
+					WorkspaceID:      r.WorkspaceID,
+					ResolvedAt:       r.ResolvedAt,
+					ResolvedByType:   r.ResolvedByType,
+					ResolvedByID:     r.ResolvedByID,
+					PinnedAt:         r.PinnedAt,
+					PinnedByType:     r.PinnedByType,
+					PinnedByID:       r.PinnedByID,
 					SourceTaskID:     r.SourceTaskID,
 					QuickActionID:    r.QuickActionID,
 					ActorSource:      r.ActorSource,
@@ -957,22 +991,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		replies := make([]db.Comment, 0, len(rows))
 		for _, r := range rows {
 			c := db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -1051,22 +1085,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				continue
 			}
 			comments = append(comments, db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,

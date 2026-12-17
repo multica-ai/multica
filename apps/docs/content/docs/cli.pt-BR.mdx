@@ -229,9 +229,12 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--summary` recorta cada comentário em uma prévia curta.
 - `--compact` aplica-se à saída JSON e remove campos que não carregam informação (como `issue_id` repetido e arrays vazios).
 - `--recent N` retorna os N tópicos com atividade mais recente junto com todas as respostas, o que pode ser extenso.
+- `--roots-only --limit N` limita a varredura aos N tópicos raiz mais recentes; o servidor define `X-Comments-Truncated` quando raízes mais antigas foram omitidas. Em uma execução de agente, a resposta também respeita um orçamento total de conteúdo de comentários (64 KiB): respostas acima do limite mantêm seu lugar, mas o conteúdo é cortado e marcado com `content_truncated`.
 - Tópicos resolvidos são recolhidos para a raiz e a conclusão por padrão; adicione `--full` para obter o texto completo.
 
-Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. A filtragem acontece na CLI, portanto reduz a saída e o contexto, não a requisição.
+Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. O servidor projeta a página quando aceita o parâmetro `fields`, e a CLI filtra no cliente caso contrário; de qualquer forma a saída e o contexto são reduzidos.
+
+Quando uma execução de agente passa `--fields`, o servidor também projeta a página. O `issue get` em modo agente omite `source_context` salvo com `--include source_context`, resume comentários fixados e aceita `--fields` e `--compact`.
 
 Para listar tarefas pela data da última atualização, passe tanto `--updated-since` quanto `--updated-until` como timestamps RFC3339. O servidor retorna tarefas cujo `updated_at` atual é maior ou igual a `since` e menor que `until`: `[since, until)`. Essas flags funcionam com os filtros, ordenação e paginação existentes. Mantenha os mesmos limites entre páginas; atualizações simultâneas podem alterar o conjunto de resultados porque a paginação não oferece snapshot.
 

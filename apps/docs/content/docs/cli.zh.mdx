@@ -229,9 +229,12 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--summary` 把每条内容截成预览。
 - `--compact` 只作用于 JSON 输出，去掉不带信息的字段（例如重复的 `issue_id`、空数组）。
 - `--recent N` 返回最近活跃的 N 个线程，每个线程带上全部回复，回复多时输出可能很长。
+- `--roots-only --limit N` 只扫描最新的 N 条根评论；省略了更早的根评论时服务端会设置 `X-Comments-Truncated`。在智能体运行中，整个响应的评论内容还有总字节预算（64 KiB）：超出的回复仍会保留，但内容会被截断并标记 `content_truncated`。
 - 已解决的线程默认折叠成首条评论和结论，需要原文时加 `--full`。
 
-列表也可以只取需要的字段：`multica issue list --output json --fields id,identifier,title,status`。筛选在 CLI 本地完成，减少的是输出和上下文，不是请求量。
+列表也可以只取需要的字段：`multica issue list --output json --fields id,identifier,title,status`。服务器支持 `fields` 参数时直接在服务端裁剪响应，旧服务器则由 CLI 本地筛选；两种方式都能减少输出和上下文。
+
+智能体运行时传入 `--fields` 也会由服务端裁剪响应；`issue get` 默认省略 `source_context`（除非传入 `--include source_context`），对置顶评论做摘要，并支持 `--fields` 和 `--compact`。
 
 按最近更新时间列出任务时，同时传入 RFC3339 时间戳 `--updated-since` 和 `--updated-until`。服务端返回当前 `updated_at` 大于等于 `since`、小于 `until` 的任务，即 `[since, until)`。这两个参数可与现有筛选、排序和分页参数组合使用。翻页时保持时间范围一致；分页不提供快照，并发更新可能改变结果集。
 

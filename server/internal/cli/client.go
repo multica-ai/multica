@@ -261,8 +261,29 @@ var DefaultTransport = sync.OnceValue(func() http.RoundTripper {
 // which the server hides from clients that cannot render the guest role.
 const clientCapabilities = "stable_attachment_urls,workspace-guests-v1"
 
+// ClientCapabilityAgentContextV1 asks read responses for the agent context
+// projection: smaller issue/comment payloads (dropped UI-only fields and
+// description on lists, summarized pinned comments, no inline source_context
+// unless asked for, bounded comment content bytes). It is advertised only by
+// a CLI running inside a daemon task, where the server can safely assume an
+// agent is the reader; an interactive CLI keeps today's full payloads.
+//
+// Keep the value in sync with handler.ClientCapabilityAgentContextV1.
+const ClientCapabilityAgentContextV1 = "agent-context-v1"
+
+// requestCapabilities is the X-Client-Capabilities value for this client.
+func (c *APIClient) requestCapabilities() string {
+	if c == nil {
+		return clientCapabilities
+	}
+	if c.AgentID != "" || c.TaskID != "" {
+		return clientCapabilities + "," + ClientCapabilityAgentContextV1
+	}
+	return clientCapabilities
+}
+
 func (c *APIClient) setHeaders(req *http.Request) {
-	req.Header.Set("X-Client-Capabilities", clientCapabilities)
+	req.Header.Set("X-Client-Capabilities", c.requestCapabilities())
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}

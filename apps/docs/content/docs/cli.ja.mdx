@@ -229,9 +229,12 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--summary` は各コメントを短いプレビューに切り詰めます。
 - `--compact` は JSON 出力にだけ効き、情報のないフィールド（繰り返される `issue_id`、空の配列など）を省きます。
 - `--recent N` は最近動きのあった N 件のスレッドを、すべての返信付きで返します。返信が多いと出力は長くなります。
+- `--roots-only --limit N` は新しい上位 N 件のルートスレッドだけを返します。古いルートが省略された場合、サーバーは `X-Comments-Truncated` を設定します。エージェント実行では、レスポンス全体のコメント本文に 64 KiB の予算も適用され、超えた返信は位置を保ちつつ内容が切り詰められて `content_truncated` が付きます。
 - 解決済みのスレッドは既定で最初のコメントと結論に折りたたまれます。全文が必要なら `--full` を付けます。
 
-一覧も必要なフィールドだけに絞れます：`multica issue list --output json --fields id,identifier,title,status`。絞り込みは CLI 側で行われるので、減るのは出力とコンテキストで、リクエストの量は変わりません。
+一覧も必要なフィールドだけに絞れます：`multica issue list --output json --fields id,identifier,title,status`。サーバーが `fields` パラメーターに対応していればサーバー側でページを射影し、古いサーバーでは CLI 側で絞り込みます。どちらも出力とコンテキストを減らします。
+
+エージェント実行で `--fields` を渡すとサーバー側でもページを射影します。エージェントの `issue get` は `--include source_context` を指定しない限り `source_context` を省き、ピン留めコメントを要約し、`--fields` と `--compact` に対応します。
 
 最終更新日時でタスクを絞り込むには、RFC3339 形式の `--updated-since` と `--updated-until` を両方指定します。サーバーは、現在の `updated_at` が `since` 以上、`until` 未満のタスクを返します：`[since, until)`。既存のフィルター、並べ替え、ページネーションと組み合わせて使えます。ページ間で同じ期間を指定してください。ページネーションはスナップショットを提供しないため、同時に更新が行われると結果が変わる場合があります。
 

@@ -693,3 +693,37 @@ func TestHTTPErrorKeepsLargeStructuredBody(t *testing.T) {
 		t.Fatalf("code = %q, required = %d; want the full plan", got.Code, len(got.Plan.Required))
 	}
 }
+
+// TestSetHeaders_AgentContextOnlyInsideDaemonTask pins the capability
+// negotiation for the agent context projection: a CLI running inside a daemon
+// task (MULTICA_AGENT_ID / MULTICA_TASK_ID populate AgentID/TaskID) advertises
+// agent-context-v1, while an interactive CLI keeps the base capability list so
+// human-facing output stays byte-identical.
+func TestSetHeaders_AgentContextOnlyInsideDaemonTask(t *testing.T) {
+	const wantAgent = "stable_attachment_urls,workspace-guests-v1,agent-context-v1"
+
+	capture := func(t *testing.T, configure func(*APIClient)) string {
+		t.Helper()
+		var got string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("X-Client-Capabilities")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		defer srv.Close()
+		client := NewAPIClient(srv.URL, "ws-1", "mat_test-token")
+		configure(client)
+		var out map[string]any
+		if err := client.GetJSON(context.Background(), "/api/issues/x", &out); err != nil {
+			t.Fatalf("GetJSON: %v", err)
+		}
+		return got
+	}
+
+	if got := capture(t, func(c *APIClient) {}); got != "stable_attachment_urls,workspace-guests-v1" {
+		t.Errorf("interactive CLI capabilities = %q, want base list only", got)
+	}
+	if got := capture(t, func(c *APIClient) { c.AgentID = "agent-1"; c.TaskID = "task-1" }); got != wantAgent {
+		t.Errorf("daemon task capabilities = %q, want %q", got, wantAgent)
+	}
+}

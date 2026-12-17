@@ -614,6 +614,15 @@ var validIssueFields = []string{
 	"labels",
 }
 
+// validIssueDetailFields are the top-level keys `multica issue get --fields`
+// accepts: the issue-list fields plus the detail-only sections GetIssue can
+// populate. `run_outcome` is intentionally absent: only the update response
+// emits it, never GetIssue.
+var validIssueDetailFields = append(append([]string{}, validIssueFields...),
+	"description_revision", "blocking", "reactions", "attachments",
+	"source_context", "autopilot_origin", "pinned_comments",
+)
+
 // directionalIssueSortColumns are the sort keys for which --direction is
 // meaningful: every valid column except "position". Derived from
 // validIssueSortColumns so the two stay in sync.
@@ -718,12 +727,16 @@ func init() {
 	issueListCmd.Flags().Int("offset", 0, "Number of issues to skip (for pagination; while --output json reports has_more, advance it by the number of issues in that same response)")
 	issueListCmd.Flags().String("sort", "", "Sort column: position (default, manual board order), title, created_at, start_date, due_date, priority, or property:<name-or-id> to sort by a custom property (select properties sort by option order)")
 	issueListCmd.Flags().String("direction", "", "Sort direction (asc or desc); requires --sort to be a non-position column or a property sort (position is always ascending)")
-	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). Filtering happens client-side after the full response is fetched, so this shrinks CLI output size and agent context cost, not network/server-side cost. Omit for the full issue object (default, unchanged). Valid fields: "+strings.Join(validIssueFields, ", "))
+	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter, and the CLI still filters client-side for older servers. Omit for the full issue object (default, unchanged). Valid fields: "+strings.Join(validIssueFields, ", "))
+	issueListCmd.Flags().String("include", "", "JSON output only: comma-separated extra fields to include beyond the agent default projection (agent runs omit description). Currently: description")
 	issueListCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
 
 	// issue get
 	issueGetCmd.Flags().String("output", "json", "Output format: table or json")
 	issueGetCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
+	issueGetCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,description). The server filters the response, so omitted fields are not sent over the wire; omit for the full issue object. Valid fields: "+strings.Join(validIssueDetailFields, ", "))
+	issueGetCmd.Flags().Bool("compact", false, "JSON output only: drop null-valued keys and empty arrays/objects from the response to shrink the payload an agent reads.")
+	issueGetCmd.Flags().String("include", "", "JSON output only: comma-separated extra detail sections to include: source_context, pinned_comments. pinned_comments is included by default (unless --fields excludes it); source_context is omitted for agent runs (MULTICA_TASK_ID set) unless requested here.")
 
 	// issue pull-requests
 	issuePullRequestsCmd.Flags().String("output", "table", "Output format: table or json")
@@ -819,6 +832,7 @@ func init() {
 	issueCommentListCmd.Flags().Int("tail", 0, "Only valid with --thread. Cap reply count to the N most recent replies; the thread root is always included (even with --tail 0). Use --before/--before-id to scroll to older replies.")
 	issueCommentListCmd.Flags().Int("recent", 0, "Return the N most recently active threads. N caps THREADS, not comments: every thread carries its root plus EVERY descendant with no per-thread cap, so on an issue with fewer than N root threads this returns the entire history (minus folded resolved threads). Prefer two bounded reads: scan with --roots-only --summary, then open selected threads with --thread <id> --tail N. Use --before/--before-id from the previous response to scroll to older threads.")
 	issueCommentListCmd.Flags().Bool("roots-only", false, "Only return top-level comments (parent_id is null). Each root also carries reply_count + last_activity_at so you can triage which thread to open.")
+	issueCommentListCmd.Flags().Int("limit", 0, "Only valid with --roots-only (and not --since). Return at most N root threads (sent as root_limit); when older roots were omitted the server sets X-Comments-Truncated. Omit for the defensive cap (agent runs default to 50).")
 	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, and empty arrays. Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
 	issueCommentListCmd.Flags().Bool("summary", false, "Clip each comment's content to a short preview (sets content_truncated) so you can scan a list without pulling full bodies. Composes with any mode.")
 	issueCommentListCmd.Flags().Bool("full", false, "Escape hatch: return every comment in resolved threads verbatim. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. Pass --full when you need the folded discussion. No effect on --since/--tail/--roots-only reads, which are never folded.")
@@ -1045,7 +1059,22 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	includeRaw, _ := cmd.Flags().GetString("include")
+	includeNames := splitCommaList(includeRaw)
+	fields = appendIncludeFields(fields, includeNames)
+	if len(includeNames) > 0 {
+		if outputFormat, _ := cmd.Flags().GetString("output"); outputFormat == "json" {
+			params.Set("include", strings.Join(includeNames, ","))
+		}
+	}
 	if len(fields) > 0 {
+		// Ask the server to project the page as well: the client-side filter
+		// below still runs for older servers, but on a current server the
+		// omitted fields are not transferred at all. Only in JSON mode: the
+		// flag documents itself as JSON-only.
+		if outputFormat, _ := cmd.Flags().GetString("output"); outputFormat == "json" {
+			params.Set("fields", strings.Join(fields, ","))
+		}
 		keepsProperties := slices.Contains(fields, "properties")
 		// --fields without `properties` deletes the very key
 		// --resolve-properties rewrites, so the pair would either cost two
@@ -1433,11 +1462,59 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 	}
 
 	output, _ := cmd.Flags().GetString("output")
+	fields, err := parseIssueDetailFieldsFlag(cmd)
+	if err != nil {
+		return err
+	}
+	compact, _ := cmd.Flags().GetBool("compact")
+	includeRaw, _ := cmd.Flags().GetString("include")
+	includeNames := splitCommaList(includeRaw)
+	includeSet := make(map[string]bool, len(includeNames))
+	for _, name := range includeNames {
+		includeSet[name] = true
+	}
+	// Pinned comments ride this response only when the caller wants them: by
+	// default (no --fields), when --fields names pinned_comments, or when
+	// --include asks for it. A narrow --fields otherwise pays for a section
+	// the projection would drop.
+	wantPinned := len(fields) == 0 || slices.Contains(fields, "pinned_comments") || includeSet["pinned_comments"]
+	// An explicit --fields whitelist must also keep sections named by
+	// --include; merge them so include is never silently discarded.
+	effectiveFields := fields
+	if len(fields) > 0 {
+		extra := make([]string, 0, len(includeNames))
+		for _, name := range includeNames {
+			if !slices.Contains(effectiveFields, name) {
+				extra = append(extra, name)
+			}
+		}
+		slices.Sort(extra)
+		effectiveFields = append(append([]string(nil), fields...), extra...)
+	}
 	path := "/api/issues/" + issueRef.ID
 	if output != "table" {
-		// JSON output carries pinned_comments; take them from this response
-		// instead of a second request (MUL-11318).
-		path += "?include=pinned_comments"
+		includes := make([]string, 0, len(includeNames)+1)
+		if wantPinned {
+			includes = append(includes, "pinned_comments")
+		}
+		for _, name := range includeNames {
+			if name != "pinned_comments" {
+				includes = append(includes, name)
+			}
+		}
+		query := url.Values{}
+		if len(includes) > 0 {
+			query.Set("include", strings.Join(includes, ","))
+		}
+		if len(effectiveFields) > 0 {
+			query.Set("fields", strings.Join(effectiveFields, ","))
+		}
+		if compact {
+			query.Set("compact", "true")
+		}
+		if len(query) > 0 {
+			path += "?" + query.Encode()
+		}
 	}
 	var issue map[string]any
 	if err := client.GetJSON(ctx, path, &issue); err != nil {
@@ -1479,19 +1556,29 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	pinned, ok := issue["pinned_comments"].([]any)
-	if !ok {
-		// Servers older than ?include=pinned_comments ignore it, and a newer
-		// one leaves the field out when loading the pins failed.
-		pinned, ok = loadPinnedComments(ctx, client, issueID)
-	}
-	if ok {
-		for _, c := range pinned {
-			if m, isMap := c.(map[string]any); isMap {
-				delete(m, "reactions")
-			}
+	if wantPinned {
+		pinned, ok := issue["pinned_comments"].([]any)
+		if !ok {
+			// Servers older than ?include=pinned_comments ignore it, and a newer
+			// one leaves the field out when loading the pins failed.
+			pinned, ok = loadPinnedComments(ctx, client, issueID)
 		}
-		issue["pinned_comments"] = pinned
+		if ok {
+			for _, c := range pinned {
+				if m, isMap := c.(map[string]any); isMap {
+					delete(m, "reactions")
+				}
+			}
+			issue["pinned_comments"] = pinned
+		}
+	}
+	// Client-side fallback for servers that ignore the fields/compact query
+	// parameters: the output still matches the requested projection.
+	if len(effectiveFields) > 0 {
+		filterIssueFields([]any{issue}, effectiveFields)
+	}
+	if compact {
+		compactIssueJSONMap(issue)
 	}
 	return cli.PrintJSON(os.Stdout, issue)
 }
@@ -2939,6 +3026,8 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	rootsOnly, _ := cmd.Flags().GetBool("roots-only")
 	summary, _ := cmd.Flags().GetBool("summary")
 	full, _ := cmd.Flags().GetBool("full")
+	limit, _ := cmd.Flags().GetInt("limit")
+	limitSet := cmd.Flags().Changed("limit")
 	// Flags().Changed distinguishes "user did not pass --recent" from
 	// "user explicitly passed --recent 0" (or a negative value). The
 	// GetInt zero-value collapses both cases, which would otherwise
@@ -2975,6 +3064,15 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	if rootsOnly && before != "" {
 		return fmt.Errorf("--roots-only does not support --before / --before-id")
 	}
+	if limitSet && !rootsOnly {
+		return fmt.Errorf("--limit is only supported with --roots-only")
+	}
+	if limitSet && since != "" {
+		return fmt.Errorf("--limit cannot be combined with --since")
+	}
+	if limitSet && limit <= 0 {
+		return fmt.Errorf("--limit must be a positive integer")
+	}
 	if tailSet && thread == "" {
 		return fmt.Errorf("--tail requires --thread (it is a thread-scoped limit)")
 	}
@@ -2991,6 +3089,10 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	}
 	if rootsOnly {
 		params.Set("roots_only", "true")
+	}
+	if limitSet {
+		// Reuse the server's root_limit parameter (also used by MCP get_issue).
+		params.Set("root_limit", fmt.Sprintf("%d", limit))
 	}
 	if summary {
 		params.Set("summary", "true")
@@ -3045,6 +3147,12 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 			}
 			fmt.Fprintf(os.Stderr, "%s: --before %s --before-id %s\n", label, nb, nbid)
 		}
+	}
+	if respHeaders.Get("X-Comments-Truncated") == "true" {
+		fmt.Fprintln(os.Stderr, "warning: the server omitted comments (see --help for paging/limits); narrow the read with --roots-only --limit N, --thread <id> --tail N, or --before/--before-id")
+	}
+	if respHeaders.Get("X-Comments-Budget-Truncated") == "true" {
+		fmt.Fprintln(os.Stderr, "warning: comment content was clipped to the context budget (comments marked content_truncated); narrow the read with --thread <id> --tail N, --roots-only --limit N, or --summary")
 	}
 
 	output, _ := cmd.Flags().GetString("output")
@@ -4384,6 +4492,107 @@ func filterIssueFields(issuesRaw []any, fields []string) {
 			}
 		}
 	}
+}
+
+// splitCommaList splits a flag value into trimmed, non-empty, de-duplicated
+// names in input order.
+func splitCommaList(raw string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		v := strings.TrimSpace(part)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+// appendIncludeFields merges explicitly included sections into an explicit
+// --fields whitelist so `--fields id,title --include description` keeps the
+// included section. An empty fields list is returned unchanged (include has
+// its own default behavior there).
+func appendIncludeFields(fields, include []string) []string {
+	if len(fields) == 0 || len(include) == 0 {
+		return fields
+	}
+	out := append([]string(nil), fields...)
+	for _, name := range include {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// parseIssueDetailFieldsFlag validates --fields against validIssueDetailFields
+// for `issue get`; nil means the flag was not given.
+func parseIssueDetailFieldsFlag(cmd *cobra.Command) ([]string, error) {
+	v, _ := cmd.Flags().GetString("fields")
+	if v == "" {
+		return nil, nil
+	}
+	var fields []string
+	for _, f := range strings.Split(v, ",") {
+		f = strings.TrimSpace(f)
+		if !slices.Contains(validIssueDetailFields, f) {
+			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(validIssueDetailFields, ", "))
+		}
+		fields = append(fields, f)
+	}
+	return fields, nil
+}
+
+// compactIssueJSONMap drops null values and empty arrays/objects from an issue
+// payload recursively. It mirrors the server's compact projection and acts as
+// a client-side fallback for servers that ignore the compact query parameter.
+func compactIssueJSONMap(m map[string]any) {
+	for k, v := range m {
+		if v == nil {
+			delete(m, k)
+			continue
+		}
+		if arr, ok := v.([]any); ok && len(arr) == 0 {
+			delete(m, k)
+			continue
+		}
+		cleaned := compactJSONValue(v)
+		if obj, ok := cleaned.(map[string]any); ok && len(obj) == 0 {
+			delete(m, k)
+			continue
+		}
+		m[k] = cleaned
+	}
+}
+
+func compactJSONValue(v any) any {
+	switch vv := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(vv))
+		for k, val := range vv {
+			if val == nil {
+				continue
+			}
+			if arr, ok := val.([]any); ok && len(arr) == 0 {
+				continue
+			}
+			compact := compactJSONValue(val)
+			if obj, ok := compact.(map[string]any); ok && len(obj) == 0 {
+				continue
+			}
+			out[k] = compact
+		}
+		return out
+	case []any:
+		out := make([]any, len(vv))
+		for i := range vv {
+			out[i] = compactJSONValue(vv[i])
+		}
+		return out
+	}
+	return v
 }
 
 func truncateID(id string) string {

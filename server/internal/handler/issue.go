@@ -1553,6 +1553,18 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Agent context projection / explicit field selection for this read.
+	// Parsed up front so the SQL can skip reading the description column when
+	// the response will not carry it.
+	agentProfile := agentContextRequested(r)
+	include := parseIncludeParam(r.URL.Query().Get("include"))
+	fields := withIncludedFields(parseFieldsParam(r.URL.Query().Get("fields")), include)
+	if !validateIssueFields(w, fields) {
+		return
+	}
+	selectDescription := slices.Contains(fields, "description") ||
+		(len(fields) == 0 && (!agentProfile || include["description"]))
+
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
 	// the query return an empty result set (or worse, match a NULL row).
@@ -2009,14 +2021,20 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
+	descriptionColumn := "i.description"
+	if !selectDescription {
+		// The caller asked for a projection without description: skip reading
+		// the (up to 64k-char) column from the database at all.
+		descriptionColumn = "NULL::text AS description"
+	}
+	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
 	   i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, descriptionColumn, whereSql, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
@@ -2055,6 +2073,16 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 		resp[i].Labels = &labels
 	}
 	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
+
+	if agentProfile || len(fields) > 0 {
+		projected := projectIssueListPayloads(resp, agentProfile, fields, include)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
+			"issues":             projected,
+			"total":              total,
+		})
+		return
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
@@ -2743,20 +2771,47 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	// workspace row and the issue's blockers (MUL-11329).
 	r = h.withBlockerViewer(withRequestReads(r))
 	id := chi.URLParam(r, "id")
-	issue, ok := h.loadIssueForUser(w, r, id)
+	agentProfile := agentContextRequested(r)
+	include := parseIncludeParam(r.URL.Query().Get("include"))
+	fields := withIncludedFields(parseFieldsParam(r.URL.Query().Get("fields")), include)
+	// Determine whether this response can carry description before loading the
+	// row, so an explicit fields whitelist without it never reads the column.
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription)
 	if !ok {
 		return
 	}
+	if !validateIssueFields(w, fields) {
+		return
+	}
 	// Agents quote the description back in edits; give them what people
-	// have typed, not the last autosave.
-	issue = h.flushIssueDescriptionCollab(r, issue)
+	// have typed, not the last autosave. Skipped when description is not in
+	// the response (the flush exists for the description value).
+	if selectDescription {
+		issue = h.flushIssueDescriptionCollab(r, issue)
+	}
 	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(issue.WorkspaceID))
 	if !ok {
 		return
 	}
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
 	resp := issueToResponse(issue, prefix)
-	detail := h.readIssueDetail(r.Context(), issue)
+	compact := parseBoolQuery(r, "compact")
+	// Agents get the detail without the potentially huge inline source
+	// snapshot unless they explicitly ask for it; every other caller keeps
+	// the existing always-included behavior unless an explicit fields
+	// whitelist excludes it.
+	wantSourceContext := include["source_context"] || slices.Contains(fields, "source_context") ||
+		(!agentProfile && len(fields) == 0)
+	detail := h.readIssueDetail(r.Context(), issue, issueDetailReadNeeds{
+		SourceContext: wantSourceContext,
+		// Agent runs omit reactions by default, so an agent's default detail
+		// read does not need the reactions query at all.
+		Reactions:   slices.Contains(fields, "reactions") || (len(fields) == 0 && !agentProfile),
+		Dependents:  len(fields) == 0 || slices.Contains(fields, "blocking"),
+		Labels:      len(fields) == 0 || slices.Contains(fields, "labels"),
+		Attachments: len(fields) == 0 || slices.Contains(fields, "attachments"),
+	})
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
 	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
 	if detailLabels == nil {
@@ -2797,27 +2852,29 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var sourceContext *sourceContextDetailResponse
-	err := detail.sourceContextErr
-	if err == nil {
-		sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
-	}
-	if err == nil {
-		resp.SourceContext = sourceContext
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		if writeQueryCancellation(w, r, err) {
+	if wantSourceContext {
+		err := detail.sourceContextErr
+		if err == nil {
+			sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
+		}
+		if err == nil {
+			resp.SourceContext = sourceContext
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			if writeQueryCancellation(w, r, err) {
+				return
+			}
+			slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+			// The frozen context is part of the issue's execution contract, not an
+			// optional decoration. Returning a successful detail response without it
+			// would let agents run with silently incomplete instructions.
+			writeError(w, http.StatusInternalServerError, "failed to load issue source context")
 			return
 		}
-		slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
-		// The frozen context is part of the issue's execution contract, not an
-		// optional decoration. Returning a successful detail response without it
-		// would let agents run with silently incomplete instructions.
-		writeError(w, http.StatusInternalServerError, "failed to load issue source context")
-		return
 	}
 
 	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
 
-	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") {
+	if include["pinned_comments"] || slices.Contains(fields, "pinned_comments") {
 		pinned, err := h.pinnedCommentResponses(r, issue)
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -2831,6 +2888,10 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if writeQueryCancellation(w, r, r.Context().Err()) {
+		return
+	}
+	if agentProfile || len(fields) > 0 || compact {
+		writeJSON(w, http.StatusOK, projectIssueDetailPayload(resp, agentProfile, fields, compact))
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)

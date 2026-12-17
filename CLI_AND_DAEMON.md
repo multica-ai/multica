@@ -715,7 +715,7 @@ Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into 
 
 If the server cannot count the matching issues, the list request fails with `failed to count issues` instead of returning the page length as a fabricated total. Successful response fields are unchanged. This trades availability of a partial page for an explicit failure that callers can retry.
 
-`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, unchanged from before this flag existed. Filtering happens client-side after the CLI fetches the full response, so this shrinks CLI output size and agent context cost — not network transfer or server-side work. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
+`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, unchanged from before this flag existed. The server projects the page when it supports the `fields` query parameter, and the CLI still filters client-side as a fallback for older servers; either way the output shrinks agent context cost. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`. Inside an agent run (`MULTICA_TASK_ID` set) the JSON response omits `description` by default unless `--fields` names it or `--include description` is passed.
 
 Results come back in board order (`position`, ascending) by default. Pass `--sort` to change the column (`position`, `title`, `created_at`, `start_date`, `due_date`, `priority`, or `property:<name-or-id>` for a custom property — select properties order by option order, and issues without the property sort last) and `--direction asc|desc` to flip the order. `position` is always ascending (it is the manual drag order), so `--direction` is rejected when `--sort` is `position` or omitted — use it only with `title`, `created_at`, `start_date`, `due_date`, `priority`, or a `property:` sort.
 
@@ -760,7 +760,18 @@ multica issue list --output json --resolve-properties | jq '.issues[] | {identif
 multica issue get <id>
 multica issue get <id> --output json
 multica issue get <id> --resolve-properties   # property names beside the ids, as in issue list
+multica issue get <id> --fields id,title,status,description --compact
+multica issue get <id> --include source_context
 ```
+
+JSON reads inside an agent run (`MULTICA_TASK_ID` set) use the agent context
+projection: UI-only keys (`workspace_id`, `position`, `reactions`, `run_outcome`)
+and ephemeral attachment URLs are dropped, pinned comments are clipped to 2,000
+runes (`content_truncated` marks a clip), and `source_context` is omitted
+unless `--include source_context` is passed. Pass `--fields` (comma-separated
+top-level issue keys) to have the server project the response, and `--compact`
+to drop nulls and empty arrays/objects. Both flags are JSON-only; interactive
+CLI output is unchanged.
 
 ### Create Issue
 
@@ -860,6 +871,21 @@ description or attachment changes. Moving the issue to any other status removes 
 # long-running issues prefer one of the thread-aware reads below to keep
 # context windows tight.
 multica issue comment list <issue-id>
+
+# Scan root threads only, newest N, from newest back to oldest roots. Pair
+# with --summary --compact for a bounded orientation read; the server sets
+# X-Comments-Truncated when older roots were omitted (the CLI prints a warning
+# on stderr). Inside an agent run (MULTICA_TASK_ID set) --roots-only defaults
+# to 50 roots when --limit is omitted.
+multica issue comment list <issue-id> --roots-only --limit 50 --summary --compact
+
+# Inside an agent run, comment-list responses are additionally bounded by a
+# total text budget (64 KiB, including resolution_content plus a per-row
+# structural allowance): over-budget replies keep their place but get their
+# content clipped and marked content_truncated (or resolution_content_truncated),
+# and the response carries X-Comments-Budget-Truncated. Root, pinned and newest
+# replies keep a larger share than older replies. Narrow the read with
+# --thread <id> --tail N or --roots-only --limit N when you see the warning.
 
 # Single thread (root + every descendant). Anchor may be the root itself
 # or any reply inside the thread — the server walks up to the root.
