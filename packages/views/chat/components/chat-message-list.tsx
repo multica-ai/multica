@@ -143,6 +143,12 @@ interface ChatMessageListProps {
   annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef">;
   /** The conversation's wakeups: dividers for wakeup turns, cards under the replies that made them. */
   wakeups?: ChatWakeup[];
+  /**
+   * The messages are a placeholder: the previous topic filter's, kept on
+   * screen while the new filter's first page loads. The list dims and takes
+   * no input, so nothing acts on rows that are about to be replaced.
+   */
+  stale?: boolean;
 }
 
 // ─── Virtuoso chrome ─────────────────────────────────────────────────────
@@ -284,6 +290,7 @@ export function ChatMessageList({
   quickActionsPendingMessageId = null,
   annotations,
   wakeups,
+  stale = false,
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
@@ -449,7 +456,15 @@ export function ChatMessageList({
      *  pinned above the composer instead of scrolling with the rows. */}
     <div ref={annotations?.cardRef} {...annotations?.captureProps} className="relative flex min-h-0 flex-1 flex-col">
     {annotations?.popup}
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      data-stale={stale || undefined}
+      aria-busy={stale || undefined}
+      inert={stale || undefined}
+      className={cn(
+        "flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+        stale && "opacity-60",
+      )}
+    >
     <div
       ref={setScrollContainerRef}
       data-tab-scroll-root

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  useInfiniteQuery,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -22,7 +21,6 @@ import {
 import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import {
   chatSessionsOptions,
-  chatMessagesPageOptions,
   pendingChatTaskOptions,
   chatKeys,
   isTaskMessageTaskId,
@@ -46,6 +44,7 @@ import { useChatDraftRestore } from "./use-chat-draft-restore";
 import { useChatTaskActions } from "./use-chat-task-actions";
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
 import { useChatTopicsEnabled } from "./use-chat-topics";
+import { useChatMessagePages } from "./use-chat-message-pages";
 import { createLogger } from "@multica/core/logger";
 import type {
   Agent,
@@ -231,20 +230,17 @@ export function useChatController(opts?: {
   );
   const topicFilter = topicsEnabled && activeSessionId ? opts?.topicFilter ?? null : null;
   const sendTopicId = topicsEnabled ? opts?.sendTopicId : undefined;
+  // The floating window stays mounted while closed; it must not load a
+  // persisted session's transcript nobody is looking at.
   const {
-    data: rawMessagePages,
+    pages: messagePages,
     isLoading: messagesLoading,
-    fetchNextPage: fetchOlderMessages,
-    hasNextPage: hasOlderMessages,
-    isFetchingNextPage: isFetchingOlderMessages,
-  } = useInfiniteQuery({
-    ...chatMessagesPageOptions(activeSessionId ?? "", 50, topicFilter),
-    // The floating window stays mounted while closed; it must not load a
-    // persisted session's transcript nobody is looking at.
-    enabled: !!activeSessionId && isActive,
-  });
-
-  const messagePages = activeSessionId ? rawMessagePages?.pages ?? [] : [];
+    stale: messagesStale,
+    shownFilter: messagesFilter,
+    hasOlder: hasOlderMessages,
+    isFetchingOlder: isFetchingOlderMessages,
+    fetchOlder: fetchOlderMessages,
+  } = useChatMessagePages(activeSessionId, topicFilter, isActive);
   const allMessages = [...messagePages].reverse().flatMap((page) => page.messages);
 
   const { data: pendingTask, isLoading: pendingTaskLoading } = useQuery(
@@ -943,6 +939,10 @@ export function useChatController(opts?: {
     wsId,
     topicsEnabled,
     topicFilter,
+    /** The filter of the messages on screen; differs from topicFilter while they are a placeholder. */
+    messagesFilter,
+    /** True while the list shows the previous filter's messages as a placeholder. */
+    messagesStale,
     user,
     agents,
     availableAgents,

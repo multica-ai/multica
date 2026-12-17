@@ -11,7 +11,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { useMutationState } from "@tanstack/react-query";
+import { useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { toast } from "sonner";
 import {
@@ -49,6 +49,7 @@ import {
   useMergeChatTopic,
   useUpdateChatTopic,
 } from "@multica/core/chat/topics";
+import { prefetchChatMessagesPage } from "@multica/core/chat/queries";
 import type { ChatTopic } from "@multica/core/types";
 import { useT } from "../../i18n";
 import {
@@ -281,6 +282,12 @@ export function ChatTopicsRail({
   const createTopic = useCreateChatTopic();
   const updateTopic = useUpdateChatTopic();
   const mergeTopic = useMergeChatTopic();
+  const qc = useQueryClient();
+  // Warm a filter's first page as its row is pointed at or reached by the
+  // keyboard, so selecting it usually renders from cache.
+  const prefetch = (option: RailOption) => {
+    void prefetchChatMessagesPage(qc, sessionId, optionValue(option));
+  };
   const [draft, setDraft] = useState("");
   const [actionsOpen, setActionsOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -450,6 +457,7 @@ export function ChatTopicsRail({
         onRename={readOnly ? undefined : (option) => setRenamingId(option.id)}
         onOpenActions={readOnly ? undefined : openActions}
         busyIds={mergingIds}
+        onPrefetch={prefetch}
         renamingId={renamingId}
         onRenameCommit={rename}
         onRenameCancel={() => {
@@ -483,6 +491,7 @@ export function ChatTopicsRail({
               onRename={readOnly ? undefined : (option) => setRenamingId(option.id)}
               onOpenActions={readOnly ? undefined : openActions}
               busyIds={mergingIds}
+              onPrefetch={prefetch}
               renamingId={renamingId}
               onRenameCommit={rename}
               onRenameCancel={() => setRenamingId(null)}
@@ -593,6 +602,8 @@ const RailListbox = forwardRef<
     onOpenActions?: (option: RailOption) => void;
     /** Topics with a merge in flight. */
     busyIds?: ReadonlySet<string>;
+    /** Warms an option's messages: on hover, and as keyboard focus reaches it. */
+    onPrefetch?: (option: RailOption) => void;
     renamingId: string | null;
     onRenameCommit: (topic: ChatTopic, title: string) => void;
     onRenameCancel: () => void;
@@ -607,6 +618,7 @@ const RailListbox = forwardRef<
     onRename,
     onOpenActions,
     busyIds,
+    onPrefetch,
     renamingId,
     onRenameCommit,
     onRenameCancel,
@@ -670,6 +682,8 @@ const RailListbox = forwardRef<
     }
     event.preventDefault();
     setActive(next);
+    const nextOption = options[next];
+    if (nextOption) onPrefetch?.(nextOption);
     document.getElementById(optionId(next))?.scrollIntoView({ block: "nearest" });
   };
 
@@ -681,6 +695,10 @@ const RailListbox = forwardRef<
       aria-label={label}
       aria-activedescendant={options.length > 0 ? optionId(activeIndex) : undefined}
       onKeyDown={onKeyDown}
+      onFocus={(event) => {
+        const option = options[activeIndex];
+        if (event.target === event.currentTarget && option) onPrefetch?.(option);
+      }}
       className="group/listbox flex shrink-0 flex-col gap-px rounded-md outline-none focus-visible:ring-1 focus-visible:ring-brand"
     >
       {options.map((option, index) => (
@@ -692,6 +710,7 @@ const RailListbox = forwardRef<
           active={index === activeIndex}
           renaming={option.kind === "topic" && renamingId === option.id}
           busy={option.kind === "topic" && !!busyIds?.has(option.id)}
+          onPointerEnter={onPrefetch ? () => onPrefetch(option) : undefined}
           onSelect={() => {
             setActive(index);
             onSelect(option);
@@ -733,6 +752,7 @@ function RailRow({
   renaming,
   busy = false,
   onSelect,
+  onPointerEnter,
   onContextMenu,
   onRenameCommit,
   onRenameCancel,
@@ -744,6 +764,7 @@ function RailRow({
   renaming: boolean;
   busy?: boolean;
   onSelect: () => void;
+  onPointerEnter?: () => void;
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void;
   onRenameCommit: (topic: ChatTopic, title: string) => void;
   onRenameCancel: () => void;
@@ -759,7 +780,14 @@ function RailRow({
   if (option.kind !== "topic") {
     const Icon = option.kind === "all" ? Layers : MessagesSquare;
     return (
-      <div id={id} role="option" aria-selected={selected} onClick={onSelect} className={rowClass}>
+      <div
+        id={id}
+        role="option"
+        aria-selected={selected}
+        onClick={onSelect}
+        onPointerEnter={onPointerEnter}
+        className={rowClass}
+      >
         <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">
           {option.kind === "all" ? t(($) => $.topics.all_messages) : t(($) => $.topics.general)}
@@ -777,6 +805,7 @@ function RailRow({
       aria-selected={selected}
       aria-busy={busy || undefined}
       onClick={renaming ? undefined : onSelect}
+      onPointerEnter={onPointerEnter}
       onContextMenu={onContextMenu}
       className={cn(rowClass, topic.status === "closed" && !selected && "text-muted-foreground")}
     >

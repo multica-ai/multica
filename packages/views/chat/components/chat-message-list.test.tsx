@@ -755,6 +755,37 @@ describe("ChatMessageList footer spacing", () => {
   });
 });
 
+describe("ChatMessageList placeholder rows", () => {
+  const message = {
+    id: "assistant-old-filter",
+    chat_session_id: "session-1",
+    role: "assistant" as const,
+    content: "Reply from the previous filter",
+    task_id: null,
+    created_at: "2026-08-12T00:00:00Z",
+  };
+  const view = (stale: boolean) => (
+    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatMessageList messages={[message]} pendingTask={null} availability="online" stale={stale} />
+      </QueryClientProvider>
+    </I18nProvider>
+  );
+
+  it("keeps the rows on screen, dimmed and inert, while they are a placeholder", () => {
+    const { container, rerender } = render(view(true));
+    expect(screen.getByText("Reply from the previous filter")).toBeInTheDocument();
+    const body = container.querySelector("[data-stale]");
+    expect(body).toHaveAttribute("inert");
+    expect(body).toHaveAttribute("aria-busy", "true");
+    expect(body).toHaveClass("opacity-60");
+
+    rerender(view(false));
+    expect(container.querySelector("[data-stale]")).toBeNull();
+    expect(container.querySelector("[inert]")).toBeNull();
+  });
+});
+
 describe("ChatMessageList quick actions", () => {
   it("renders up to three suggestions and sends the hidden prompt", async () => {
     const qc = new QueryClient();
