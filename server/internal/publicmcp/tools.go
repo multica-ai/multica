@@ -276,7 +276,7 @@ func init() {
 			write: true,
 			definition: map[string]any{
 				"name":        toolUpdateIssue,
-				"description": "Update an existing issue's fields (status, assignee, title, priority, project, description) or apply targeted find-and-replace description_edits.",
+				"description": "Update an existing issue's fields (status, assignee, title, priority, project, start date, due date, description) or apply targeted find-and-replace description_edits.",
 				"annotations": writeAnnotations(true),
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -290,6 +290,8 @@ func init() {
 						"parent_issue_id":           strProp("Parent issue UUID (pass empty string to clear)."),
 						"assignee_type":             strProp("Assignee kind: member, agent, or squad (pass empty string to unassign)."),
 						"assignee_id":               strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads. Pass empty string to unassign."),
+						"due_date":                  map[string]any{"type": []string{"string", "null"}, "description": "Due date in YYYY-MM-DD format (pass empty string or null to clear)."},
+						"start_date":                map[string]any{"type": []string{"string", "null"}, "description": "Start date in YYYY-MM-DD format (pass empty string or null to clear)."},
 						"description":               strProp("Full replacement Markdown description (prefer description_edits for partial edits)."),
 						"description_base_revision": intProp("description_revision read from get_issue when replacing description."),
 						"description_edits":         textEditsProp("Targeted find-and-replace edits to apply to the description safely during concurrent editing."),
