@@ -4615,15 +4615,18 @@ func (d *Daemon) syncWorkspacesWithStartupRetry(ctx context.Context) error {
 func (d *Daemon) listWorkspacesWithStartupRetry(ctx context.Context) ([]WorkspaceInfo, error) {
 	workspaces, err := d.client.ListWorkspaces(ctx)
 	for _, delay := range startupSyncRetryDelays {
-		if err == nil || !isTransientSyncError(err) || ctx.Err() != nil {
+		if err == nil || !isTransientSyncError(err) {
 			return workspaces, err
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 		d.logger.Warn("workspace sync failed at startup; retrying", "error", err, "retry_in", delay)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, err
+			return nil, ctx.Err()
 		case <-timer.C:
 		}
 		workspaces, err = d.client.ListWorkspaces(ctx)
