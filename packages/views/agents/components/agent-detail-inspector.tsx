@@ -180,6 +180,10 @@ export function AgentDetailInspector({
     enabled: canEdit && showStarters && startersComplete,
     isEqual: startersEqual,
   });
+  // The inspector can disappear before the debounce fires. The stable flush
+  // callback reads the latest value and skips incomplete or unchanged starters.
+  const flushStarters = startersAutoSave.flush;
+  useEffect(() => flushStarters, [flushStarters]);
   const startersFocus = useConversationStartersFocus(agent.id, showStarters);
   const nameInvalid = name.trim().length === 0;
 

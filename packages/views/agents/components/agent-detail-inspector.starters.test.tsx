@@ -100,6 +100,21 @@ describe("AgentDetailInspector conversation starters", () => {
     );
   });
 
+  it.each([true, false])("flushes only complete suggestions on exit (complete=%s)", async (complete) => {
+    const user = userEvent.setup();
+    const update = renderInspector();
+    await user.click(screen.getByRole("button", { name: "Customize" }));
+    await user.type(screen.getByLabelText("Suggestion 1 label"), "Review");
+    if (complete) await user.type(screen.getByLabelText("Suggestion 1 prompt"), "Check it");
+    cleanup();
+    expect(update).toHaveBeenCalledTimes(complete ? 1 : 0);
+    if (complete) {
+      expect(update).toHaveBeenCalledWith("agent-1", {
+        conversation_starters: [{ label: "Review", prompt: "Check it" }],
+      });
+    }
+  });
+
   it("offers starters and a chat preview for a Qoder agent", () => {
     renderInspector({
       runtime: { id: "runtime-1", provider: "qoder_cloud" } as AgentRuntime,
