@@ -82,7 +82,7 @@ export interface WorkspaceIndexOptions {
    * this long, doubling with each timeout in a row up to `tooLargeRecheckMs`.
    */
   timedOutRecheckMs: number;
-  /** After losing access (or the kill switch), wait this long before trying again. */
+  /** After losing access, a kill switch or repeated 410s, wait this long before trying again. */
   unavailableRetryMs: number;
   /** Catch up at least this often while attached. */
   pollIntervalMs: number;
@@ -132,6 +132,8 @@ export class WorkspaceIndex {
    * says the same; this copy holds the wait when storing it failed.
    */
   private declinedUntil: number | null = null;
+  /** Retry a failed invalidation before loading anything from disk. */
+  private pendingRebuildAfter: number | null = null;
   private failures = 0;
   private running: Promise<void> | null = null;
   private rerun = false;
@@ -245,15 +247,31 @@ export class WorkspaceIndex {
 
   private async syncOnce(): Promise<void> {
     if (this.state === "disposed") return;
+    let meta: IndexMeta | null = null;
     try {
-      let meta = await this.store.readMeta();
-      if (!meta || meta.schemaVersion !== SEARCH_INDEX_SCHEMA_VERSION) {
+      meta = await this.store.readMeta();
+      if (this.pendingRebuildAfter !== null) {
+        const rebuildAfter = Math.max(this.pendingRebuildAfter, meta?.rebuildAfter ?? 0);
+        meta = { ...emptyIndexMeta(), rebuildAfter };
+        await this.store.reset(meta);
+        this.pendingRebuildAfter = null;
+      } else if (!meta || meta.schemaVersion !== SEARCH_INDEX_SCHEMA_VERSION) {
         meta = emptyIndexMeta();
         await this.store.reset(meta);
         this.forgetLoaded();
       }
       if (this.state === "unavailable" && this.lastErrorAt !== null) {
         if (this.options.now() - this.lastErrorAt < this.options.unavailableRetryMs) return;
+      }
+      // Another worker may have invalidated the copy. Check under the workspace
+      // lock on every path, including queued syncs and foreground wakeups.
+      if (meta.rebuildAfter !== undefined) {
+        this.lastSyncOkAt = null;
+        if (this.options.now() < meta.rebuildAfter) {
+          this.forgetLoaded();
+          this.setState("loading");
+          return;
+        }
       }
       if (!meta.cursor) {
         if (meta.tooLargeAt !== null && this.options.now() - meta.tooLargeAt < this.options.tooLargeRecheckMs) {
@@ -287,12 +305,13 @@ export class WorkspaceIndex {
       const code = declineCode(err);
       if (err instanceof OverBudgetError || code === TOO_LARGE_CODE) await this.declineTooLarge();
       else if (code === TIMED_OUT_CODE) await this.declineTimedOut();
-      else await this.handleFailure(err);
+      else await this.handleFailure(err, meta?.rebuildAfter);
       this.options.onChange?.();
     }
   }
 
   private async bootstrap(meta: IndexMeta): Promise<IndexMeta> {
+    const fresh = { ...emptyIndexMeta(), rebuildAfter: meta.rebuildAfter };
     let progress = meta.bootstrap;
     if (progress) {
       // Resume: pages written before the interruption are already stored.
@@ -302,7 +321,7 @@ export class WorkspaceIndex {
       const manifest = await this.fetcher.manifest();
       if (manifest.text_bytes > this.options.maxTextBytes) throw new OverBudgetError();
       progress = { cursor: manifest.cursor, afterNumber: 0 };
-      await this.store.reset({ ...emptyIndexMeta(), bootstrap: progress });
+      await this.store.reset({ ...fresh, bootstrap: progress });
       this.forgetLoaded();
     }
     this.setState("bootstrapping");
@@ -311,8 +330,8 @@ export class WorkspaceIndex {
       if (this.state === "disposed") return meta;
       const page = await this.fetcher.snapshot(progress.afterNumber, SNAPSHOT_PAGE_SIZE);
       const next: IndexMeta = page.done
-        ? { ...emptyIndexMeta(), cursor: progress.cursor }
-        : { ...emptyIndexMeta(), bootstrap: { cursor: progress.cursor, afterNumber: page.next_after_number } };
+        ? { ...fresh, cursor: progress.cursor }
+        : { ...fresh, bootstrap: { cursor: progress.cursor, afterNumber: page.next_after_number } };
       await this.store.write({ issues: page.issues, comments: page.comments, projects: page.projects, meta: next });
       this.applyUpserts(page.issues, page.comments, page.projects);
       this.checkBudget();
@@ -336,7 +355,11 @@ export class WorkspaceIndex {
         deletedIssues: changes.deleted.issues,
         deletedComments: changes.deleted.comments,
         deletedProjects: changes.deleted.projects,
-        meta: { ...emptyIndexMeta(), cursor: changes.cursor },
+        meta: {
+          ...emptyIndexMeta(),
+          cursor: changes.cursor,
+          rebuildAfter: changes.has_more ? meta.rebuildAfter : undefined,
+        },
       });
       this.engine.deleteIssues(changes.deleted.issues);
       changes.deleted.comments.forEach((id) => this.engine.deleteComment(id));
@@ -401,18 +424,24 @@ export class WorkspaceIndex {
   private forgetLoaded(): void {
     this.engine.clear();
     this.loadedCursor = null;
+    this.lastSyncOkAt = null;
   }
 
-  private async handleFailure(err: unknown): Promise<void> {
+  private async handleFailure(err: unknown, rebuildAfter?: number): Promise<void> {
     if (this.state === "disposed") return;
     this.lastErrorAt = this.options.now();
     const status = err instanceof IndexFetchError ? err.status : undefined;
     if (status === 410) {
-      // Retention pruning passed our snapshot: rebuild from a fresh manifest.
-      await this.store.reset(emptyIndexMeta()).catch(() => undefined);
+      // A 410 can revoke access. Drop the copy immediately, but if even a
+      // fresh cursor expires, use server search between rebuild attempts.
       this.forgetLoaded();
       this.setState("loading");
-      this.scheduleRetry(0);
+      const delay = rebuildAfter === undefined ? 0 : this.options.unavailableRetryMs;
+      const reset = { ...emptyIndexMeta(), rebuildAfter: this.lastErrorAt + delay };
+      await this.store.reset(reset).catch(() => {
+        this.pendingRebuildAfter = reset.rebuildAfter;
+      });
+      this.scheduleRetry(delay);
       return;
     }
     if (status === 403 || status === 404) {

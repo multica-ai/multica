@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryIndexStore, SEARCH_INDEX_SCHEMA_VERSION } from "./store";
 import { IndexFetchError, WorkspaceIndex, type WorkspaceIndexOptions } from "./sync";
 import { FakeServer, commentRecord, issueRecord } from "./testing";
@@ -25,6 +25,7 @@ async function started(index: WorkspaceIndex): Promise<void> {
 
 afterEach(async () => {
   await Promise.all(indexes.splice(0).map((index) => index.dispose()));
+  vi.useRealTimers();
 });
 
 describe("WorkspaceIndex", () => {
@@ -211,6 +212,101 @@ describe("WorkspaceIndex", () => {
 
     expect(server.calls.filter((c) => c === "manifest")).toHaveLength(2);
     expect(index.isServing()).toBe(true);
+  });
+
+  it("cools down repeated 410s across polls, wakeups and worker restarts until catch-up succeeds", async () => {
+    vi.useFakeTimers();
+    const server = new FakeServer();
+    for (let n = 1; n <= 3; n++) server.apply({ kind: "issue", record: issueRecord(n, `Issue ${n}`) });
+    const options = { now: () => Date.now(), unavailableRetryMs: 1_000, pollIntervalMs: 100, syncDebounceMs: 5 };
+    const { index, store } = makeIndex(server, undefined, options);
+    const expired = new IndexFetchError("expired", 410);
+    const round = ["manifest", "snapshot", "snapshot", "changes"];
+
+    server.failNext.changes = expired;
+    await index.start();
+    server.failNext.changes = expired;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.calls).toEqual([...round, ...round]);
+    expect(store.issues.size).toBe(0);
+    expect(await index.searchIssues({ q: "issue" })).toBeNull();
+
+    await index.sync();
+    await index.dispose();
+    const restarted = makeIndex(server, store, options).index;
+    await restarted.start();
+    restarted.requestSync();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(server.calls).toHaveLength(2 * round.length);
+
+    server.failNext.changes = expired;
+    await vi.advanceTimersByTimeAsync(1);
+    await restarted.sync();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(server.calls).toHaveLength(3 * round.length);
+    expect(restarted.isServing()).toBe(false);
+
+    // A complete catch-up restores both local search and the one immediate retry.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(restarted.isServing()).toBe(true);
+    server.failNext.changes = expired;
+    await restarted.sync();
+    expect(restarted.isServing()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(server.calls.slice(4 * round.length)).toEqual(["changes", ...round]);
+    expect(restarted.isServing()).toBe(true);
+  });
+
+  it("does not serve a rejected copy or retry on a queued sync after an access change", async () => {
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "Private title") });
+    const { index, store } = makeIndex(server);
+    await index.start();
+    const changed = new IndexFetchError("access changed", 410);
+    server.failNext.changes = changed;
+    await index.sync();
+    expect(store.issues.size).toBe(0);
+
+    const changes = server.changes.bind(server);
+    let servingDuringRebuild: boolean | undefined;
+    server.changes = async (cursor) => {
+      server.changes = changes;
+      servingDuringRebuild = index.isServing();
+      void index.sync();
+      server.failNext.changes = changed;
+      return changes(cursor);
+    };
+    await index.sync();
+    expect(servingDuringRebuild).toBe(false);
+    expect(server.calls.filter((c) => c === "manifest")).toHaveLength(2);
+    expect(store.issues.size).toBe(0);
+    expect(await index.searchIssues({ q: "private" })).toBeNull();
+  });
+
+  it("keeps the 410 cooldown through a failed reset and an interrupted multi-page catch-up", async () => {
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "Private title") });
+    const { index, store } = makeIndex(server);
+    await index.start();
+    const expired = new IndexFetchError("expired", 410);
+    vi.spyOn(store, "reset").mockRejectedValueOnce(new Error("write failed"));
+    server.failNext.changes = expired;
+    await index.sync();
+    expect(index.isServing()).toBe(false);
+
+    const changes = server.changes.bind(server);
+    vi.spyOn(server, "changes")
+      .mockImplementationOnce(async (cursor) => ({ ...(await changes(cursor)), has_more: true }))
+      .mockRejectedValueOnce(new Error("offline"));
+    await index.sync();
+    expect(server.calls.filter((c) => c === "manifest")).toHaveLength(2);
+    expect(index.isServing()).toBe(false);
+
+    server.failNext.changes = expired;
+    await index.sync();
+    await index.sync();
+    expect(store.issues.size).toBe(0);
+    expect(server.calls.filter((c) => c === "manifest")).toHaveLength(2);
   });
 
   it("drops the local copy when the workspace is no longer accessible", async () => {

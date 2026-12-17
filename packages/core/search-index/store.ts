@@ -28,6 +28,8 @@ export interface IndexMeta {
    */
   timedOutAt?: number;
   timeoutStreak?: number;
+  /** Earliest rebuild after a 410 (epoch ms). Present until a full catch-up succeeds. */
+  rebuildAfter?: number;
 }
 
 export function emptyIndexMeta(): IndexMeta {

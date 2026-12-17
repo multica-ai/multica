@@ -521,6 +521,37 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 Set `DATABASE_URL` in your `.env` and remove the `postgres` service from the compose file.
 
+### Local search after a logical restore to another PostgreSQL cluster
+
+If a complete snapshot repeatedly leads straight to HTTP 410 on
+`POST /api/search-index/changes`, check the error reason. One rebuild after
+pruning or an access change is expected. For persistent failures, set
+[`FF_LOCAL_SEARCH_INDEX=off`](#feature-flags-optional) to use server search
+while investigating, especially with older clients.
+
+[Transaction IDs](https://www.postgresql.org/docs/current/transaction-id.html)
+stored in application columns can survive a logical restore, but the new
+cluster has its own transaction history. For a **cursor expired** response,
+compare the global prune mark with a fresh snapshot on the destination.
+This query is read-only.
+
+```sql
+SELECT pruned_through_xid, pg_snapshot_xmin(pg_current_snapshot()) AS xmin
+FROM search_index_prune_mark WHERE singleton;
+```
+
+A mark at or above that snapshot's `xmin` invalidates it. A long-running
+transaction can also hold back `xmin`, so check again over time. Inspect the
+restore history and `search_index_change.change_xid` too. Pruning imported
+rows can raise the mark again. For **access changed**, review
+`member_search_access.changed_xid` and actual permission changes separately.
+
+Back up first and rehearse recovery on an isolated copy. Plan with your DBA
+to rebuild derived sync state consistently and invalidate pre-restore client
+copies while writes and pruning are paused. Never just lower the mark, delete
+access records or accept old cursors. Verify a fresh bootstrap, successive
+successful change requests, and permission changes before resuming local search.
+
 ### Running Migrations Manually
 
 The Docker Compose setup runs migrations automatically. If you need to run them manually:
