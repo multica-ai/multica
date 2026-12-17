@@ -72,9 +72,16 @@ type ContextReceipt struct {
 	ResumedSession bool `json:"resumed_session"`
 	// FreshRetry marks the receipt rewritten for the cold retry after a
 	// resume was rejected; it replaces the first attempt's receipt.
-	FreshRetry bool                   `json:"fresh_retry,omitempty"`
-	MCPServers []string               `json:"mcp_servers"`
-	Sources    []ContextReceiptSource `json:"sources"`
+	FreshRetry bool     `json:"fresh_retry,omitempty"`
+	MCPServers []string `json:"mcp_servers"`
+	// MCPToolCount / MCPSchemaBytes are the largest tools/list schema measured
+	// by the CLI MCP bridge during this run (the fixed tool-definition cost).
+	MCPToolCount   int `json:"mcp_tool_count,omitempty"`
+	MCPSchemaBytes int `json:"mcp_schema_bytes,omitempty"`
+	// ToolReads is the metadata of reads the agent's CLI made during the run;
+	// reported on the final receipt at task end.
+	ToolReads []TaskToolRead         `json:"tool_reads,omitempty"`
+	Sources   []ContextReceiptSource `json:"sources"`
 }
 
 // ContextReceiptSource is one row of the receipt.

@@ -304,6 +304,11 @@ func newAPIClient(cmd *cobra.Command) (*cli.APIClient, error) {
 	if taskID := os.Getenv("MULTICA_TASK_ID"); taskID != "" {
 		client.TaskID = taskID
 	}
+	if cmd != nil {
+		// Stable human-readable label for the tool-read attribution log; the
+		// daemon's read-only log is not written outside daemon tasks.
+		client.Command = strings.TrimSpace(strings.TrimPrefix(cmd.CommandPath(), "multica"))
+	}
 	return client, nil
 }
 

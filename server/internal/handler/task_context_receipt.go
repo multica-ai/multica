@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -19,6 +21,9 @@ const (
 	maxContextReceiptSources   = 512
 	maxContextReceiptMCP       = 128
 	maxContextReceiptString    = 512
+	maxContextReceiptToolReads = 2000
+	maxToolReadCommandLen      = 128
+	maxToolReadDigestLen       = 64
 )
 
 // contextReceipt is the stored shape. Decoding into it (rather than storing
@@ -35,7 +40,20 @@ type contextReceipt struct {
 	ResumedSession bool                   `json:"resumed_session"`
 	FreshRetry     bool                   `json:"fresh_retry,omitempty"`
 	MCPServers     []string               `json:"mcp_servers"`
+	MCPToolCount   int                    `json:"mcp_tool_count,omitempty"`
+	MCPSchemaBytes int                    `json:"mcp_schema_bytes,omitempty"`
+	ToolReads      []taskToolRead         `json:"tool_reads,omitempty"`
 	Sources        []contextReceiptSource `json:"sources"`
+}
+
+// taskToolRead is one read's metadata reported with the receipt. Content
+// never reaches the server; these rows power the token attribution view.
+type taskToolRead struct {
+	Command     string `json:"command"`
+	ArgsDigest  string `json:"args_digest,omitempty"`
+	ResultBytes int64  `json:"result_bytes"`
+	Truncated   bool   `json:"truncated,omitempty"`
+	DurationMS  int64  `json:"duration_ms"`
 }
 
 type contextReceiptSource struct {
@@ -54,11 +72,18 @@ func (c *contextReceipt) valid() bool {
 	if c.SchemaVersion < 1 || c.Runtime == "" {
 		return false
 	}
-	if len(c.Sources) > maxContextReceiptSources || len(c.MCPServers) > maxContextReceiptMCP {
+	if len(c.Sources) > maxContextReceiptSources || len(c.MCPServers) > maxContextReceiptMCP ||
+		len(c.ToolReads) > maxContextReceiptToolReads {
 		return false
 	}
-	if c.PromptBytes < 0 || c.BriefBytes < 0 {
+	if c.PromptBytes < 0 || c.BriefBytes < 0 || c.MCPToolCount < 0 || c.MCPSchemaBytes < 0 {
 		return false
+	}
+	for _, tr := range c.ToolReads {
+		if tr.Command == "" || len(tr.Command) > maxToolReadCommandLen || len(tr.ArgsDigest) > maxToolReadDigestLen ||
+			tr.ResultBytes < 0 || tr.DurationMS < 0 {
+			return false
+		}
 	}
 	for _, s := range []string{c.Runtime, c.RuntimeVersion, c.Model, c.BriefDelivery} {
 		if len(s) > maxContextReceiptString {
@@ -109,6 +134,10 @@ func (h *Handler) ReportTaskContextReceipt(w http.ResponseWriter, r *http.Reques
 	if req.Receipt.Sources == nil {
 		req.Receipt.Sources = []contextReceiptSource{}
 	}
+	toolReads := req.Receipt.ToolReads
+	// Tool reads are stored in their own table; keep the receipt JSON to the
+	// source/delivery record it has always been.
+	req.Receipt.ToolReads = nil
 	stored, err := json.Marshal(req.Receipt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode receipt")
@@ -124,7 +153,48 @@ func (h *Handler) ReportTaskContextReceipt(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to store receipt")
 		return
 	}
+	if toolReads != nil {
+		if err := h.replaceTaskToolReads(r.Context(), task, workspaceID, toolReads); err != nil {
+			slog.Warn("store task tool reads failed", "task_id", uuidToString(task.ID), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to store tool reads")
+			return
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// replaceTaskToolReads replaces the task's tool-read rows with the latest
+// reported set. Runs in one transaction so a report can never leave a
+// half-written attribution list behind.
+func (h *Handler) replaceTaskToolReads(ctx context.Context, task db.AgentTaskQueue, workspaceID string, reads []taskToolRead) error {
+	wsUUID, err := util.ParseUUID(workspaceID)
+	if err != nil {
+		return err
+	}
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	if err := qtx.DeleteTaskToolReads(ctx, task.ID); err != nil {
+		return err
+	}
+	for _, read := range reads {
+		if err := qtx.InsertTaskToolRead(ctx, db.InsertTaskToolReadParams{
+			TaskID:      task.ID,
+			WorkspaceID: wsUUID,
+			IssueID:     task.IssueID,
+			Command:     read.Command,
+			ArgsDigest:  read.ArgsDigest,
+			ResultBytes: read.ResultBytes,
+			Truncated:   read.Truncated,
+			DurationMs:  read.DurationMS,
+		}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // GetTaskContextReceipt returns a run's receipt to a member who may read the

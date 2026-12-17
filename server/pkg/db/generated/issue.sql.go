@@ -460,6 +460,9 @@ cleared_environment_configs AS (
 cleared_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE issue_id IN (SELECT target.id FROM target)
 ),
+cleared_task_tool_reads AS (
+    DELETE FROM task_tool_read WHERE issue_id IN (SELECT target.id FROM target)
+),
 cleared_description_collab_state AS (
     DELETE FROM issue_description_collab_state WHERE issue_id IN (SELECT target.id FROM target)
 ),
