@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -10,7 +10,7 @@ import type { GanttZoom } from "@multica/core/issues/stores/view-store";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { Issue, IssueStatusCategory } from "@multica/core/types";
 import { issueStatusCategory, statusColumnKeys } from "@multica/core/issues";
-import { dateOnlyToUTCDate } from "@multica/core/issues/date";
+import { dateOnlyToUTCDate, todayDateOnly } from "@multica/core/issues/date";
 import { cn } from "@multica/ui/lib/utils";
 import {
   Tooltip,
@@ -455,6 +455,29 @@ function ScheduledRow({
 
 // GanttView — public component
 
+// Issue dates live on a UTC-aligned axis, but the viewer's calendar
+// determines which column means today. Recheck on return from sleep.
+function useGanttToday() {
+  const [day, setDay] = useState(todayDateOnly);
+  useEffect(() => {
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setDay(todayDateOnly());
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = window.setTimeout(refresh, midnight.getTime() - now.getTime());
+    }
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  return useMemo(() => dateOnlyToUTCDate(day)!, [day]);
+}
+
 const GANTT_SCROLL_KEY = "gantt";
 
 export function GanttView({ issues }: { issues: Issue[] }) {
@@ -469,7 +492,7 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   const statusCatalog = useIssueStatuses(useWorkspaceId());
   const statusOrder = useMemo(() => statusColumnKeys(statusCatalog, true), [statusCatalog]);
 
-  const today = useMemo(() => startOfDayUTC(new Date()), []);
+  const today = useGanttToday();
   const dayPx = DAY_PX_BY_ZOOM[zoom];
 
   // `issues` is already the canvas set: the surface applies the shared
@@ -505,7 +528,7 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   // restored horizontal offset replaces the jump to today on mount.
   const restoreScrollRef = useRestoredScrollRef(GANTT_SCROLL_KEY);
   const restoredLeft = useRestoredScrollEntry(GANTT_SCROLL_KEY)?.left ?? 0;
-  const keepRestoredLeftRef = useRef(restoredLeft > 0);
+  const previousAxis = useRef<{ start: Date; dayPx: number } | null>(null);
   const attachScroller = useCallback(
     (el: HTMLDivElement | null) => {
       scrollRef.current = el;
@@ -516,13 +539,18 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (keepRestoredLeftRef.current) {
-      keepRestoredLeftRef.current = false;
+    const prev = previousAxis.current;
+    previousAxis.current = { start: range.start, dayPx };
+    if (!prev && restoredLeft > 0) return;
+    if (prev && prev.dayPx === dayPx) {
+      // Keep the same dates in view when midnight shifts the range.
+      el.scrollLeft += daysBetween(range.start, prev.start) * dayPx;
       return;
     }
-    const target = Math.max(0, LEFT_COL_WIDTH + todayOffsetDays * dayPx - 240);
-    el.scrollLeft = target;
-  }, [todayOffsetDays, dayPx]);
+    // The sticky issue column covers the first LEFT_COL_WIDTH pixels.
+    const visibleWidth = Math.max(0, el.clientWidth - LEFT_COL_WIDTH);
+    el.scrollLeft = Math.max(0, todayOffsetDays * dayPx - Math.min(240, visibleWidth / 2));
+  }, [range.start, dayPx, todayOffsetDays, restoredLeft]);
 
   if (scheduled.length === 0) {
     return (

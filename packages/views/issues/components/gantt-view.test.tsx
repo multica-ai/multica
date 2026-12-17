@@ -5,7 +5,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
 import { describe, expect, it, vi, beforeAll, afterAll } from "vitest";
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import {
   type IssueViewState,
   viewStoreSlice,
@@ -40,10 +40,12 @@ vi.mock("../../navigation", () => ({
   AppLink: ({
     children,
     href,
+    style,
   }: {
     children: React.ReactNode;
     href: string;
-  }) => <a href={href}>{children}</a>,
+    style?: React.CSSProperties;
+  }) => <a href={href} style={style}>{children}</a>,
   useNavigation: () => ({ push: vi.fn(), pathname: "/issues" }),
   resolveClickIntent: () => "push",
   useIntentNavigate: () => () => {},
@@ -171,5 +173,56 @@ describe("GanttView date localization", () => {
 
     expect(screen.getByText("Mar 2026")).toBeTruthy();
     expect(container.textContent ?? "").not.toMatch(/年/);
+  });
+});
+
+describe("GanttView today", () => {
+  it("moves both markers past a fixed date at local midnight", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 2, 2, 23, 59, 59));
+    const { container, unmount } = renderGantt("en");
+    try {
+      // The bar starts on March 2. Measure relative to it because the
+      // visible range may itself move when the calendar rolls over.
+      function offsets() {
+        const bar = container.querySelector<HTMLElement>("a[style*=left]")!;
+        const markers = container.querySelectorAll<HTMLElement>("div.w-px[class*='bg-brand']");
+        return Array.from(markers, (line) => parseFloat(line.style.left) - parseFloat(bar.style.left));
+      }
+
+      const scroller = container.querySelector<HTMLElement>('[data-tab-scroll-root="gantt"]')!;
+      const marker = container.querySelector<HTMLElement>("div.w-px.bg-brand")!;
+      expect(scroller.scrollLeft).toBeLessThanOrEqual(parseFloat(marker.style.left));
+      scroller.scrollLeft = 500;
+      expect(offsets()).toEqual([0, 0]);
+      act(() => vi.advanceTimersByTime(1000));
+      expect(offsets()).toEqual([14, 14]);
+      expect(scroller.scrollLeft).toBe(486);
+      act(() => vi.advanceTimersByTime(new Date(2026, 2, 4).getTime() - Date.now()));
+      expect(offsets()).toEqual([28, 28]);
+      vi.setSystemTime(new Date(2026, 2, 6, 10));
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(offsets()).toEqual([56, 56]);
+
+      // These days last 23 and 25 hours in America/Los_Angeles.
+      for (const month of [2, 10]) {
+        const date = month === 2 ? 8 : 1;
+        vi.setSystemTime(new Date(2026, month, date));
+        act(() => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        const before = offsets();
+        const next = new Date(2026, month, date + 1);
+        act(() => vi.advanceTimersByTime(next.getTime() - Date.now() - 1));
+        expect(offsets()).toEqual(before);
+        act(() => vi.advanceTimersByTime(1));
+        expect(offsets()).toEqual(before.map((x) => x + 14));
+      }
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
   });
 });
