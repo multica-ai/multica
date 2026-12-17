@@ -1631,6 +1631,22 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The caller supplies its calendar day. Neither the API nor the database
+	// knows which time zone the caller uses.
+	var overdueBefore time.Time
+	days, overdue := r.URL.Query()["overdue_before"]
+	if overdue {
+		overdueBefore, ok = parseIssueTableToday(days[0])
+		if len(days) != 1 || !ok || overdueBefore.Year() < 1 {
+			writeError(w, http.StatusBadRequest, "overdue_before must be a single date (YYYY-MM-DD)")
+			return
+		}
+		if r.URL.Query().Get("open_only") == "true" {
+			writeError(w, http.StatusBadRequest, "overdue_before cannot be combined with open_only")
+			return
+		}
+	}
+
 	// open_only=true returns all non-done/cancelled issues (no limit).
 	if r.URL.Query().Get("open_only") == "true" {
 		// Serialize the parsed AND-of-ORs groups into the single jsonb param
@@ -1836,6 +1852,15 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	if ids := hidden.Param(); ids != nil {
 		where = append(where, hiddenProjectPredicate("i.project_id", addArg(ids)))
+	}
+	if overdue {
+		terminal, err := h.terminalIssueStatusKeys(ctx, wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve status categories")
+			return
+		}
+		where = append(where, issueTableDueDatePredicate("overdue", overdueBefore, addArg),
+			fmt.Sprintf("i.status <> ALL(%s::text[])", addArg(terminal)))
 	}
 	if len(statusCategoriesFilter) > 0 {
 		// Expanded to concrete status keys rather than filtered through
@@ -2056,6 +2081,9 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 	}
 	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
 
+	if overdue {
+		w.Header().Set("X-Multica-Overdue-Before", overdueBefore.Format(time.DateOnly))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
 		"issues":             resp,

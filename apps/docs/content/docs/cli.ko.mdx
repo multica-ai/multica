@@ -233,6 +233,8 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 
 목록도 필요한 필드만 받을 수 있습니다: `multica issue list --output json --fields id,identifier,title,status`. 필터링은 CLI에서 이루어지므로 줄어드는 것은 출력과 컨텍스트이고 요청량은 그대로입니다.
 
+기존 예약 오토파일럿에서 `multica issue list --overdue --assignee "Support" --limit 100 --output json`을 실행하면 Support 스쿼드에 직접 할당된 태스크 중 조회 권한이 있는 항목을 확인할 수 있습니다. 이름이 같으면 `--assignee-id`에 스쿼드 UUID를 지정하세요. CLI 현지 날짜로 오늘보다 마감일이 이른 태스크만 표시하며 선행 작업을 기다리는 태스크도 포함합니다. `--include-closed`를 사용해도 `done` 및 `closed` 범주는 제외합니다. `has_more`가 true인 동안 반환된 태스크 수만큼 `--offset`을 늘리세요. 조회 시 알림이 발송되지 않습니다. 조회 결과만으로 자동 멘션이나 메시지를 보내지 마세요.
+
 마지막 업데이트 시각으로 태스크를 필터링하려면 RFC3339 타임스탬프로 `--updated-since`와 `--updated-until`을 함께 지정하세요. 서버는 현재 `updated_at`이 `since` 이상, `until` 미만인 태스크를 반환합니다: `[since, until)`. 기존 필터, 정렬, 페이지네이션과 함께 사용할 수 있습니다. 페이지를 넘길 때 같은 범위를 유지하세요. 페이지네이션은 스냅샷을 제공하지 않으므로 동시에 업데이트가 발생하면 결과가 달라질 수 있습니다.
 
 ```bash
@@ -521,7 +523,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 
 | 명령 | 하위 명령 | 용도 | 주요 flag |
 | --- | --- | --- | --- |
-| `issue` | `list` | 태스크 목록 | `--status`, `--include-closed`(기본으로 숨겨지는 취소된 태스크도 포함), `--priority`, `--assignee`, `--project`, `--blocked`(끝나지 않은 선행 작업이나 앞 단계를 기다리는 태스크만), `--updated-since` / `--updated-until`(RFC3339 범위, 함께 지정), `--metadata`(반복 가능), `--property`(반복 가능, `"이름=값"` 또는 `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"` 같은 비교; `__none__`은 미설정과 일치), `--limit`, `--offset`, `--sort`(`property:<이름 또는 id>` 지원), `--full-id`, `--resolve-properties`(JSON 전용; 저장된 id와 함께 속성, 옵션, 멤버 이름을 반환), `--fields`(JSON 전용. 남길 필드를 쉼표로 구분) |
+| `issue` | `list` | 태스크 목록 | `--status`, `--include-closed`(기본으로 숨겨지는 취소된 태스크도 포함), `--priority`, `--assignee`, `--project`, `--overdue`, `--blocked`(끝나지 않은 선행 작업이나 앞 단계를 기다리는 태스크만), `--updated-since` / `--updated-until`(RFC3339 범위, 함께 지정), `--metadata`(반복 가능), `--property`(반복 가능, `"이름=값"` 또는 `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"` 같은 비교; `__none__`은 미설정과 일치), `--limit`, `--offset`, `--sort`(`property:<이름 또는 id>` 지원), `--full-id`, `--resolve-properties`(JSON 전용; 저장된 id와 함께 속성, 옵션, 멤버 이름을 반환), `--fields`(JSON 전용. 남길 필드를 쉼표로 구분) |
 | | `get <id>` | 태스크 하나 확인(JSON 출력에만 `pinned_comments` 포함) | `--resolve-properties`(JSON 전용; 저장된 id와 함께 속성, 옵션, 멤버 이름을 반환) |
 | | `create` | 태스크 생성 | `--title`(필수), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by`(반복 가능; 시작 전에 기다릴 태스크 키 또는 UUID), `--project`, `--start-date`, `--due-date`, `--attachment`(반복 가능), `--property`(반복 가능), `--allow-duplicate`(같은 제목의 닫히지 않은 태스크가 있어도 생성) |
 | | `update <id>` | 태스크 필드 업데이트 | `create`와 같은 종류의 필드에 `--remove-blocked-by`(반복 가능; 수동 선행 작업 제거), `--description-base-revision`(`issue get`의 값; 설명이 변경되었으면 덮어쓰기 거부), `--position`, `--no-start`, `--duplicate-of` 추가 |
