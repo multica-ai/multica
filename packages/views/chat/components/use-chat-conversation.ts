@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
-  useInfiniteQuery,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -20,7 +19,6 @@ import {
 } from "@multica/core/agents";
 import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import {
-  chatMessagesPageOptions,
   chatWakeupsOptions,
   pendingChatTaskOptions,
   chatKeys,
@@ -36,6 +34,7 @@ import {
   hideQueuedChatMessages,
 } from "@multica/core/chat/pending";
 import { useChatDraftRestore } from "./use-chat-draft-restore";
+import { useChatMessagePages } from "./use-chat-message-pages";
 import { useChatTaskActions } from "./use-chat-task-actions";
 import type { ChatInputHandle } from "./chat-input";
 import {
@@ -66,7 +65,6 @@ const apiLogger = createLogger("chat.api");
 
 const EMPTY_WAKEUPS: ChatWakeup[] = [];
 const EMPTY_QUEUED_TASKS: ChatQueuedTask[] = [];
-const EMPTY_MESSAGE_PAGES: readonly ChatMessagesPage[] = [];
 const EMPTY_MESSAGES: readonly ChatMessage[] = [];
 const NEW_SESSION_OPTIMISTIC_KEY = "__new__";
 
@@ -406,19 +404,15 @@ export function useChatSessionMessages({
     [allOptimisticMessages, topicFilter],
   );
   const {
-    data: rawMessagePages,
+    pages: messagePages,
     isLoading: messagesLoading,
-    fetchNextPage: fetchOlderMessages,
-    hasNextPage: hasOlderMessages,
-    isFetchingNextPage: isFetchingOlderMessages,
-  } = useInfiniteQuery({
-    ...chatMessagesPageOptions(sessionId ?? "", 50, topicFilter),
-    enabled: Boolean(sessionId) && enabled,
-  });
+    stale: messagesStale,
+    shownFilter: messagesFilter,
+    hasOlder: hasOlderMessages,
+    isFetchingOlder: isFetchingOlderMessages,
+    fetchOlder: fetchOlderMessages,
+  } = useChatMessagePages(sessionId, topicFilter, enabled);
 
-  const messagePages = sessionId
-    ? rawMessagePages?.pages ?? EMPTY_MESSAGE_PAGES
-    : EMPTY_MESSAGE_PAGES;
   const allMessages = useMemo(
     () => [...messagePages].reverse().flatMap((page) => page.messages),
     [messagePages],
@@ -449,11 +443,11 @@ export function useChatSessionMessages({
 
   const messagePagesSource = useMemo<ChatAnnotationPagesSource>(
     () => ({
-      pages: sessionId ? rawMessagePages?.pages : undefined,
-      hasNextPage: Boolean(hasOlderMessages),
+      pages: messagePages,
+      hasNextPage: hasOlderMessages,
       fetchNextPage: fetchOlderMessages,
     }),
-    [sessionId, rawMessagePages?.pages, hasOlderMessages, fetchOlderMessages],
+    [messagePages, hasOlderMessages, fetchOlderMessages],
   );
 
   return {
@@ -461,10 +455,14 @@ export function useChatSessionMessages({
     visibleMessages,
     showSkeleton,
     hasMessages,
-    hasOlderMessages: Boolean(hasOlderMessages),
+    hasOlderMessages,
     isFetchingOlderMessages,
     fetchOlderMessages,
     messagePagesSource,
+    /** The filter of these messages; differs from `topicFilter` while they are a placeholder. */
+    messagesFilter,
+    /** True while these are the previous filter's messages, kept as a placeholder. */
+    messagesStale,
   };
 }
 

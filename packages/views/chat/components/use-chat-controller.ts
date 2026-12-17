@@ -652,6 +652,8 @@ export function useChatController(opts?: {
     conversation,
     topicFilter,
     messages: sessionMessages.messages,
+    messagesFilter: sessionMessages.messagesFilter,
+    messagesStale: sessionMessages.messagesStale,
     showSkeleton: sessionMessages.showSkeleton,
     hasMessages: sessionMessages.hasMessages,
     hasOlderMessages: sessionMessages.hasOlderMessages,

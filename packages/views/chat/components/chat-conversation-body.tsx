@@ -88,8 +88,8 @@ export interface ChatConversationBodyProps {
   /** Reveal readiness callback (used by ChatWindow open reveal). */
   onMessagesReady?: () => void;
   /**
-   * Which slice of the chat the messages are (ChatPage's topic filter). The
-   * list starts clean at the newest message when it changes.
+   * Which slice of the chat the messages are (ChatPage's topic filter). Each
+   * slice is a list of its own, with its own reading position.
    */
   messageListScope?: string | null;
   /** Directional enter transition (used by ChatPage archive advance). */
@@ -202,6 +202,7 @@ export function ChatConversationBody({
     isFetchingOlderMessages = false,
     fetchOlderMessages,
     messagePagesSource,
+    messagesStale = false,
     wakeups,
     handleSend,
     handleStop,
@@ -456,6 +457,10 @@ export function ChatConversationBody({
           <ChatMessageList
             key={messageListKey}
             revealKey={sessionId}
+            scrollMemoryKey={
+              sessionId && messageListScope ? `${sessionId}:${messageListScope}` : sessionId
+            }
+            stale={messagesStale}
             enterTransition={enterTransition}
             messages={messages}
             pendingTask={pendingTask}
