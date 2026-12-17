@@ -268,6 +268,7 @@ function SortableTabItem({
   // as an unpinned tab. Pin/Unpin is reachable via the hover action button
   // below and the right-click menu.
   const showCloseButton = !tab.pinned && !isOnly;
+  const actionSlotKey = showCloseButton ? "with-close" : "pin-only";
   const [isEntering, setIsEntering] = useState(isNew && !shouldReduceMotion);
   const [showAddedHighlight, setShowAddedHighlight] = useState(isNew);
 
@@ -324,11 +325,12 @@ function SortableTabItem({
       <ResourceLeadingVisual visual={visual} />
       {/* Reserve right clearance before Pin/Close fade in, and hold it until
           they fade out, so the title's own mask never overlaps the icons on
-          any transition frame or translucent/glass tab. Keying on
-          showCloseButton resyncs padding in the same commit when Close mounts
-          or unmounts while hovered (sole tab -> 2 tabs, pin/unpin). */}
+          any transition frame or translucent/glass tab. Keying both the title
+          slot and action cluster on actionSlotKey keeps them in lockstep when
+          Close mounts or unmounts (sole tab -> 2 tabs while hovered, or
+          moving quickly from a sole tab to click New Tab mid-fade-out). */}
       <span
-        key={showCloseButton ? "with-close" : "pin-only"}
+        key={actionSlotKey}
         data-tab-title-slot
         className={cn(
           "min-w-0 flex-1 transition-[padding-right] duration-75 delay-75 ease-ui-out motion-reduce:transition-none",
@@ -353,6 +355,7 @@ function SortableTabItem({
           pointerdown (electron/electron#55100); that drops :hover, hides the
           button before mouseup, and the click lands on the tab instead. */}
       <span
+        key={`actions-${actionSlotKey}`}
         data-tab-actions
         className={cn(
           "pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5",

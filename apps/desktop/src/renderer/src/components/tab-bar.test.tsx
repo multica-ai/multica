@@ -313,14 +313,17 @@ describe("TabBar hover action buttons", () => {
     }
     unmount();
 
-    // Sole unpinned tab -> adding a second tab mounts Close synchronously and
-    // remounts the title slot so pr-7 applies on frame 0 without lagging behind Pin.
+    // Sole unpinned tab -> adding a second tab mounts Close and remounts both
+    // the title slot and action cluster together so pr-7/opacity stay in sync
+    // whether the tab is still hovered or mid-hover-out toward the New Tab button.
     state.byWorkspace.acme.tabs = [
       { id: "tSolo", url: "/acme/issues", title: "Solo Tab", pinned: false },
     ];
     state.byWorkspace.acme.activeTabId = "tSolo";
     const solo = render(<TabBar />);
-    const soloSlotBefore = solo.getByLabelText("Solo Tab").querySelector("[data-tab-title-slot]");
+    const soloTabBefore = solo.getByLabelText("Solo Tab");
+    const soloSlotBefore = soloTabBefore.querySelector("[data-tab-title-slot]");
+    const soloActionsBefore = soloTabBefore.querySelector("[data-tab-actions]");
     expect(soloSlotBefore).toHaveClass("group-hover:pr-3", "group-active:pr-3");
 
     state.byWorkspace.acme.tabs = [
@@ -328,9 +331,12 @@ describe("TabBar hover action buttons", () => {
       { id: "tSecond", url: "/acme/projects", title: "Second Tab", pinned: false },
     ];
     solo.rerender(englishTabBar());
-    const soloSlotAfter = solo.getByLabelText("Solo Tab").querySelector("[data-tab-title-slot]");
+    const soloTabAfter = solo.getByLabelText("Solo Tab");
+    const soloSlotAfter = soloTabAfter.querySelector("[data-tab-title-slot]");
+    const soloActionsAfter = soloTabAfter.querySelector("[data-tab-actions]");
     expect(soloSlotAfter).toHaveClass("group-hover:pr-7", "group-active:pr-7");
     expect(soloSlotAfter).not.toBe(soloSlotBefore);
+    expect(soloActionsAfter).not.toBe(soloActionsBefore);
   });
 
   it("keeps the full title visible on a pinned tab (no icon-only collapse)", () => {
