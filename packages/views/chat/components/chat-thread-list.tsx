@@ -83,8 +83,8 @@ function toPreview(content: string): string {
  * name + last-message preview + time, with a red unread *count* badge. An
  * in-flight agent shows a "typing…" indicator; a failed last reply shows a
  * destructive hint. Rows are rendered in the server's order (most-recent
- * activity first). Renaming lives in the conversation header's ⋯ menu, not
- * here.
+ * activity first). Renaming lives in the row's own ⋯/right-click menu and a
+ * double-click on the title, not the conversation header.
  *
  * Two views, toggled locally: the default "history" view lists active chats and
  * hovering a row reveals pin + archive (or stop, while running) — archiving is
@@ -488,7 +488,21 @@ export function ChatThreadList({
                 />
               </div>
             ) : (
-              <span className={cn("min-w-0 flex-1 truncate text-body", unread > 0 ? "font-semibold text-foreground" : "font-medium")}>
+              <span
+                // Archived chats keep the menu's "rename" entry hidden (see
+                // menuActionsFor), so the double-click shortcut stays off too.
+                onDoubleClick={
+                  view === "archived" || isConfirmingAction
+                    ? undefined
+                    : (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setRenamingId(session.id);
+                      }
+                }
+                title={view === "archived" ? undefined : t(($) => $.header.rename)}
+                className={cn("min-w-0 flex-1 truncate text-body", unread > 0 ? "font-semibold text-foreground" : "font-medium")}
+              >
                 {titleText}
               </span>
             )}

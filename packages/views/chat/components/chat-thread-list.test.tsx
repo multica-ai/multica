@@ -396,6 +396,35 @@ describe("ChatThreadList right-click menu", () => {
   });
 });
 
+describe("ChatThreadList double-click rename (MUL-11484)", () => {
+  beforeEach(() => {
+    setActiveSession.mockClear();
+  });
+
+  it("opens the inline rename input on a title double-click", () => {
+    const { onSelectSession } = renderList("s1");
+
+    fireEvent.doubleClick(screen.getByText("Chat s2"));
+
+    const input = screen.getByLabelText(enChat.session_history.row_rename_aria);
+    expect(input).toHaveValue("Chat s2");
+    // The row's own click-to-select handler must not also fire.
+    expect(onSelectSession).not.toHaveBeenCalled();
+  });
+
+  it("does not open rename from a double-click in the archived view", () => {
+    const archived = [makeSession({ id: "a1", status: "archived" })];
+    renderList(null, { renderedSessions: [...sessions, ...archived] });
+    fireEvent.click(screen.getByRole("button", { name: /Archived.*1/ }));
+
+    fireEvent.doubleClick(screen.getByText("Chat a1"));
+
+    expect(
+      screen.queryByLabelText(enChat.session_history.row_rename_aria),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("ChatThreadList prefetch and smooth exit", () => {
   it("triggers onPrefetchSession when hovering or focusing a row", () => {
     const { onPrefetchSession } = renderList("s1");
