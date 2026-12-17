@@ -557,6 +557,11 @@ cleared_description_collab_state AS (
 ),
 cleared_description_revisions AS (
     DELETE FROM issue_description_revision WHERE issue_id IN (SELECT target.id FROM target)
+),
+-- issue_intent has no FK; the issue's explicit intent goes with it. Its
+-- sub-issues then inherit from the next ancestor up, as if it had none.
+cleared_issue_intent AS (
+    DELETE FROM issue_intent WHERE issue_id IN (SELECT target.id FROM target)
 )
 DELETE FROM issue WHERE issue.id IN (SELECT target.id FROM target);
 

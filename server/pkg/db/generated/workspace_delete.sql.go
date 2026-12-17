@@ -354,6 +354,15 @@ deleted_description_collab_state AS (
 deleted_description_revisions AS (
  DELETE FROM issue_description_revision WHERE workspace_id=$1
 ),
+deleted_issue_intents AS (
+    DELETE FROM issue_intent WHERE issue_intent.workspace_id = $1
+),
+deleted_intent_events AS (
+    DELETE FROM intent_event WHERE intent_event.workspace_id = $1
+),
+deleted_intents AS (
+    DELETE FROM intent WHERE intent.workspace_id = $1
+),
 deleted_issues AS (
     DELETE FROM issue WHERE issue.workspace_id = $1
 ),
