@@ -15,7 +15,7 @@ const testAgentID = "0f0e0d0c-0b0a-4909-8807-060504030201"
 
 func testCatalog() map[string]CatalogEntry {
 	return map[string]CatalogEntry{
-		"backlog":     {Key: "backlog", Name: "Backlog", Category: "unstarted"},
+		"backlog":     {Key: "backlog", Name: "Backlog", Category: "unstarted", ParksAgent: true},
 		"todo":        {Key: "todo", Name: "Todo", Category: "unstarted"},
 		"implement":   {Key: "implement", Name: "Implement", Category: "started"},
 		"code_review": {Key: "code_review", Name: "Code review", Category: "started"},
@@ -113,8 +113,8 @@ func TestValidateHandoff(t *testing.T) {
 		"needs an id":       {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerAgent}}, want: "choose a agent"},
 		"squad needs an id": {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerSquad}}, want: "choose a squad"},
 		"unknown handler":   {step: Step{StatusKey: "implement", Handler: Handler{Type: "robot"}}, want: "unknown handler"},
-		"backlog parks":     {step: Step{StatusKey: "backlog", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
 		"done finishes":     {step: Step{StatusKey: "done", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
+		"cancelled closes":  {step: Step{StatusKey: "cancelled", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
 		"next outside flow": {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerProjectLead}, NextStatusKey: "in_review"}, want: "not another status"},
 		"next is itself":    {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerProjectLead}, NextStatusKey: "implement"}, want: "not another status"},
 	}
@@ -131,6 +131,35 @@ func TestValidateHandoff(t *testing.T) {
 	}
 	if err := ValidateHandoff(Step{StatusKey: "implement", Handler: Handler{Type: HandlerSquad, ID: testAgentID}}, def); err != nil {
 		t.Fatalf("squad may receive a handoff: %v", err)
+	}
+}
+
+func TestValidateParkedStatusHandoffMutualExclusion(t *testing.T) {
+	cat := testCatalog()
+	cat["icebox"] = CatalogEntry{Key: "icebox", Name: "Icebox", Category: "unstarted", ParksAgent: true}
+	name, desc, steps := Normalize("Flow", "", []Step{
+		{StatusKey: "backlog", Handler: Handler{Type: HandlerProjectLead}},
+		{StatusKey: "todo"},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := Validate(name, desc, steps, false, cat); err == nil || !strings.Contains(err.Error(), "parked status") {
+		t.Fatalf("parked backlog handoff = %v, want parked status error", err)
+	}
+	// When backlog auto-starts (parks_agent=false), workflow handoffs are permitted.
+	cat["backlog"] = CatalogEntry{Key: "backlog", Name: "Backlog", Category: "unstarted", ParksAgent: false}
+	if err := Validate(name, desc, steps, false, cat); err != nil {
+		t.Fatalf("unparked backlog handoff = %v, want nil", err)
+	}
+	// Custom parked statuses also reject workflow handoffs.
+	name2, desc2, steps2 := Normalize("Flow 2", "", []Step{
+		{StatusKey: "icebox", Handler: Handler{Type: HandlerProjectLead}},
+		{StatusKey: "todo"},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := Validate(name2, desc2, steps2, false, cat); err == nil || !strings.Contains(err.Error(), "parked status") {
+		t.Fatalf("custom parked handoff = %v, want parked status error", err)
 	}
 }
 

@@ -237,10 +237,11 @@ func (h *Handler) workflowStatusCatalog(ctx context.Context, q *db.Queries, wsUU
 		// in_progress onto in_review because both are "started".
 		category, _ := issuestatus.ParseCategory(row.Category)
 		out[row.Key] = issueworkflow.CatalogEntry{
-			Key:      row.Key,
-			Name:     row.Name,
-			Category: category,
-			Archived: row.ArchivedAt.Valid,
+			Key:        row.Key,
+			Name:       row.Name,
+			Category:   category,
+			Archived:   row.ArchivedAt.Valid,
+			ParksAgent: row.ParksAgent,
 		}
 	}
 	return out, nil

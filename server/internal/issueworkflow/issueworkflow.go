@@ -87,10 +87,11 @@ func IsFixed(key string) bool {
 }
 
 // AcceptsHandoff reports whether entering the status can hand an issue off.
-// Parking, finishing and cancelling an issue never reassign it.
+// Finishing and cancelling an issue never reassign it. Parked statuses are
+// rejected against the workspace catalog in Validate.
 func AcceptsHandoff(key string) bool {
 	switch key {
-	case issuestatus.Backlog, issuestatus.Done, issuestatus.Cancelled:
+	case issuestatus.Done, issuestatus.Cancelled:
 		return false
 	}
 	return true
@@ -434,10 +435,11 @@ func (d Definition) handlerlessSpan(key string, effective func(string) string) h
 
 // CatalogEntry is the slice of an issue_status row validation needs.
 type CatalogEntry struct {
-	Key      string
-	Name     string
-	Category string
-	Archived bool
+	Key        string
+	Name       string
+	Category   string
+	Archived   bool
+	ParksAgent bool
 }
 
 // Normalize trims free text and handoffs and puts the steps in board order.
@@ -494,6 +496,16 @@ func Validate(name, description string, steps []Step, isDefault bool, catalog ma
 	for _, s := range steps {
 		if err := ValidateHandoff(s, def); err != nil {
 			return err
+		}
+		if s.HandsOff() {
+			entry, ok := catalog[s.StatusKey]
+			if ok && (entry.Category == issuestatus.CategoryDone || entry.Category == issuestatus.CategoryClosed) {
+				return invalid("issues entering %q cannot be handed off", s.StatusKey)
+			}
+			parked := (ok && entry.ParksAgent) || (!ok && s.StatusKey == issuestatus.Backlog)
+			if parked {
+				return invalid("parked status %q cannot have a workflow handoff; enable auto-start for it first", s.StatusKey)
+			}
 		}
 	}
 	return nil

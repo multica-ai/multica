@@ -532,11 +532,17 @@ func writeIssueStatusCommand(b *strings.Builder, ctx TaskContextForEnv) {
 			name := sanitizeNameForBriefMarkdown(s.Name)
 			desc := sanitizeNameForBriefMarkdown(s.Description)
 			fmt.Fprintf(b, ", `%s`", sanitizeBriefCodeToken(s.Key))
+			parkedTag := ""
+			if s.ParksAgent {
+				parkedTag = " [parked]"
+			}
 			switch {
 			case name != "" && desc != "":
-				fmt.Fprintf(b, " (%s — %s)", name, desc)
+				fmt.Fprintf(b, " (%s — %s)%s", name, desc, parkedTag)
 			case name != "":
-				fmt.Fprintf(b, " (%s)", name)
+				fmt.Fprintf(b, " (%s)%s", name, parkedTag)
+			case parkedTag != "":
+				b.WriteString(parkedTag)
 			}
 		}
 		b.WriteString("\n")
@@ -980,7 +986,23 @@ func writeIssueStatusRulesForStatusMap(b *strings.Builder, ctx TaskContextForEnv
 func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Sub-issue Creation\n\n")
 	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner such as a human step or another agent — and slice by user-visible behavior, never by layer: a backend / frontend split of one feature loses the discussion behind it and cannot be verified end to end until every piece lands. A PR that is large to review is not a reason to split; organize it into commits and give reviewers a guide in its description.\n\n")
-	b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; `--status backlog` parks it for later promotion; `--stage <N>` groups children into ordered stages.")
+	if ctx.ParkedStatusKeys == nil {
+		b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; `--status backlog` parks it for later promotion; `--stage <N>` groups children into ordered stages.")
+	} else if len(*ctx.ParkedStatusKeys) == 0 {
+		b.WriteString("`--status todo` (and `backlog`, which auto-starts in this workspace) starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; to park a later stage for parent review before starting, omit `--assignee` (and assign it when promoting) or pass `--no-start` on create; `--stage <N>` groups children into ordered stages.")
+	} else {
+		sanitized := make([]string, 0, len(*ctx.ParkedStatusKeys))
+		for _, k := range *ctx.ParkedStatusKeys {
+			if tok := sanitizeBriefCodeToken(k); tok != "" {
+				sanitized = append(sanitized, "`"+tok+"`")
+			}
+		}
+		if len(sanitized) == 0 {
+			b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; omit `--assignee` or pass `--no-start` to park a child for later promotion; `--stage <N>` groups children into ordered stages.")
+		} else {
+			fmt.Fprintf(b, "`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; parked statuses (%s) hold it for later promotion (or omit `--assignee` / pass `--no-start`); `--stage <N>` groups children into ordered stages.", strings.Join(sanitized, ", "))
+		}
+	}
 	if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "sub-issues.md"); ok {
 		b.WriteString(" Before creating sub-issues, read " + where + " — it covers when to split, ordering with stages, promotion, and stage wake semantics.")
 	}

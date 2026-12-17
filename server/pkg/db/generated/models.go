@@ -1450,6 +1450,7 @@ type IssueStatus struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 	Icon        string             `json:"icon"`
+	ParksAgent  bool               `json:"parks_agent"`
 }
 
 type IssueSubscriber struct {

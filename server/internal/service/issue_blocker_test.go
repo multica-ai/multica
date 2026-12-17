@@ -257,13 +257,23 @@ func TestIssueBlockerReparentChecksMovedDescendants(t *testing.T) {
 }
 
 func TestStageProgressAutomaticStagesSkipParentCheckpoint(t *testing.T) {
-	children := []subIssue{{Stage: pgtype.Int4{Int32: 1, Valid: true}, Closed: true}, {Stage: pgtype.Int4{Int32: 2, Valid: true}}}
-	if met, _, _ := stageProgress(children); met {
-		t.Fatal("todo stage woke the parent")
+	children := []subIssue{
+		{Stage: pgtype.Int4{Int32: 1, Valid: true}, Closed: true, HasAssignee: true},
+		{Stage: pgtype.Int4{Int32: 2, Valid: true}, HasAssignee: true},
 	}
-	children[1].Backlog = true
+	if met, _, _ := stageProgress(children); met {
+		t.Fatal("assigned non-parked todo stage woke the parent")
+	}
+	children[1].Parked = true
 	if met, _, _ := stageProgress(children); !met {
-		t.Fatal("backlog stage lost the parent checkpoint")
+		t.Fatal("parked stage lost the parent checkpoint")
+	}
+	// In workspaces with no parked status, an unassigned later stage acts as the
+	// parent checkpoint so the parent can review and assign it (MUL-11419).
+	children[1].Parked = false
+	children[1].HasAssignee = false
+	if met, _, _ := stageProgress(children); !met {
+		t.Fatal("unassigned stage lost the parent checkpoint")
 	}
 }
 

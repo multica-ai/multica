@@ -36,18 +36,25 @@ Each child's run gets a `[Parent issue]` block that points it at the parent,
 so the child's description carries its scope and acceptance criteria; it does
 not need to restate every decision made on the parent.
 
-## Sub-issues: todo starts once unblocked, backlog parks it
+## Sub-issues: auto-start statuses start once unblocked, parked or unassigned waits
 
-On an agent-assigned issue, create status decides whether the assignee fires.
-A non-backlog status (e.g. `todo`) enqueues the agent as soon as every earlier
-stage and `--blocked-by` issue it waits on reaches done or closed. `backlog`
-sets the assignee without triggering, even after those waits end.
+On an agent-assigned issue, the status's parking configuration decides whether
+the assignee fires (configured per status in **Settings → Issue Statuses**).
+Any non-parked status (e.g. `todo`, and `backlog` in workspaces where `backlog`
+auto-starts) enqueues the agent as soon as every earlier stage and
+`--blocked-by` issue it waits on reaches done or closed. A parked status (such
+as `backlog` when parking is enabled, or a custom parked status) sets the
+assignee without triggering, even after those waits end. In workspaces with no
+parked status, omit `--assignee` on later stages (or pass `--no-start` on
+`issue create`) so the parent is woken to review and assign them when earlier
+stages close.
 
 | Need | Create the child with |
 |---|---|
 | Children that run in parallel | `--status todo`, no stage |
 | Children that run in order, each starting on its own | `--stage <N>` and `--status todo` |
-| A step the parent reviews results before starting | that step's stage with `--status backlog` |
+| A step the parent reviews results before starting | that step's stage in a parked status (e.g. `--status backlog` if parked) or without `--assignee` |
+| An assigned child that shouldn't start immediately | `--no-start` (or a parked status) |
 | A wait on an issue outside this parent, or on one sibling rather than a whole stage | `--blocked-by <issue>` (`references/dependencies.md`) |
 
 Order sub-issues of one parent with stages, not with `--blocked-by` chains.

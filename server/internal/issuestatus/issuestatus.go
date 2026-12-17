@@ -371,6 +371,67 @@ func Ensure(ctx context.Context, q Querier, workspaceID pgtype.UUID) error {
 	return q.SeedIssueStatusEntries(ctx, workspaceID)
 }
 
+// EnsureNewWorkspace idempotently seeds a newly created workspace's 7 built-in
+// statuses with backlog configured to auto-start agents (parks_agent = false,
+// MUL-11419).
+func EnsureNewWorkspace(ctx context.Context, q interface {
+	SeedNewWorkspaceIssueStatusEntries(ctx context.Context, workspaceID pgtype.UUID) error
+}, workspaceID pgtype.UUID) error {
+	return q.SeedNewWorkspaceIssueStatusEntries(ctx, workspaceID)
+}
+
+// CanConfigureParking reports whether an admin may toggle parks_agent on a
+// status. Built-in todo stays auto-start (every workflow requires it as the
+// default entry point), terminal categories never start runs, and other
+// built-in started statuses keep standard execution semantics. Built-in
+// backlog and all custom non-terminal statuses are configurable.
+func CanConfigureParking(key, category string, isSystem bool) bool {
+	if normalized, ok := ParseCategory(category); ok {
+		category = normalized
+	}
+	if category == CategoryDone || category == CategoryClosed {
+		return false
+	}
+	if isSystem {
+		return key == Backlog
+	}
+	return category == CategoryUnstarted || category == CategoryStarted
+}
+
+// IsParked reports whether status parks agent/squad automation in workspaceID.
+// Built-ins other than backlog never park and resolve without DB I/O. Unseeded
+// workspaces fall back to parking backlog so legacy behavior stays intact.
+func IsParked(ctx context.Context, q Querier, workspaceID pgtype.UUID, status string) bool {
+	parked, err := IsParkedWithError(ctx, q, workspaceID, status)
+	if err != nil {
+		// Fail safe to legacy parking on transient catalog read errors.
+		return status == Backlog
+	}
+	return parked
+}
+
+// IsParkedWithError is IsParked for callers that must retry on catalog read
+// errors rather than guessing.
+func IsParkedWithError(ctx context.Context, q Querier, workspaceID pgtype.UUID, status string) (bool, error) {
+	if IsBuiltIn(status) && status != Backlog {
+		return false, nil
+	}
+	entry, err := q.GetIssueStatusEntryByKey(ctx, db.GetIssueStatusEntryByKeyParams{
+		WorkspaceID: workspaceID,
+		Key:         status,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return status == Backlog, nil
+		}
+		return false, fmt.Errorf("resolve issue status %q parking: %w", status, err)
+	}
+	if entry.Category == CategoryDone || entry.Category == CategoryClosed {
+		return false, nil
+	}
+	return entry.ParksAgent, nil
+}
+
 // Effective maps a status key to the canonical key whose platform behavior it
 // carries. This is THE function that keeps existing logic correct:
 //
@@ -486,6 +547,7 @@ func builtInEntry(workspaceID pgtype.UUID, key string) db.IssueStatus {
 		Key:         key,
 		Category:    category,
 		IsSystem:    true,
+		ParksAgent:  key == Backlog,
 	}
 }
 
@@ -567,6 +629,7 @@ type Resolver struct {
 	names       map[string]string
 	descs       map[string]string
 	archived    map[string]bool
+	parked      map[string]bool
 	loaded      bool
 	loadErr     error
 }
@@ -598,12 +661,16 @@ func (r *Resolver) load(ctx context.Context, q Querier) {
 	r.names = make(map[string]string, len(entries))
 	r.descs = make(map[string]string, len(entries))
 	r.archived = make(map[string]bool)
+	r.parked = make(map[string]bool)
 	for _, e := range entries {
 		r.categories[e.Key] = e.Category
 		r.names[e.Key] = e.Name
 		r.descs[e.Key] = e.Description
 		if e.ArchivedAt.Valid {
 			r.archived[e.Key] = true
+		}
+		if e.ParksAgent && e.Category != CategoryDone && e.Category != CategoryClosed {
+			r.parked[e.Key] = true
 		}
 	}
 }
@@ -613,6 +680,22 @@ func (r *Resolver) load(ctx context.Context, q Querier) {
 // is required to try again after a failed read.
 func (r *Resolver) Err() error {
 	return r.loadErr
+}
+
+// IsParked reports whether status parks agent/squad automation while sharing
+// the Resolver's single catalog read across a batch or list.
+func (r *Resolver) IsParked(ctx context.Context, q Querier, status string) bool {
+	if IsBuiltIn(status) && status != Backlog {
+		return false
+	}
+	r.load(ctx, q)
+	if r.loadErr != nil {
+		return status == Backlog
+	}
+	if _, exists := r.categories[status]; !exists {
+		return status == Backlog
+	}
+	return r.parked[status]
 }
 
 // Effective mirrors the package-level Effective, but amortizes the catalog read

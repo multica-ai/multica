@@ -7323,7 +7323,11 @@ func canDispatchDelegatedFailureRecovery(ctx context.Context, q *db.Queries, iss
 	if err != nil {
 		return false, err
 	}
-	return issue.Status != issuestatus.Backlog &&
+	parked, err := issuestatus.IsParkedWithError(ctx, q, issue.WorkspaceID, issue.Status)
+	if err != nil {
+		return false, err
+	}
+	return !parked &&
 		(category == issuestatus.CategoryUnstarted || category == issuestatus.CategoryStarted), nil
 }
 
