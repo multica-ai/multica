@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/thumbnail"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -168,8 +170,14 @@ func (h *Handler) retryAccountDeletion(ctx context.Context, row db.AccountDeleti
 		slog.Warn("account deletion cleanup step failed", attrs...)
 	}
 	msg := cause.Error()
+	// A partial rune would make Postgres reject the entire update.
+	msg = util.SanitizeTextForPostgres(msg)
 	if len(msg) > 2000 {
-		msg = msg[:2000]
+		end := 2000
+		for !utf8.RuneStart(msg[end]) {
+			end--
+		}
+		msg = msg[:end]
 	}
 	raw, _ := json.Marshal(report)
 	if err := h.Queries.RetryAccountDeletion(ctx, db.RetryAccountDeletionParams{
