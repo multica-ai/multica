@@ -4799,6 +4799,7 @@ export class ApiClient {
     if (params?.client) query.set("client", params.client);
     if (params?.comment_id) query.set("comment_id", params.comment_id);
     if (params?.before) query.set("before", params.before);
+    if (params?.include_clients === false) query.set("include_clients", "false");
     if (params?.limit) query.set("limit", String(params.limit));
     const qs = query.toString();
     const path = qs ? `/api/mcp/logs?${qs}` : "/api/mcp/logs";

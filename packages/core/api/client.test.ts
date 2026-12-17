@@ -12,6 +12,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("only opts out of MCP client options when requested", async () => {
+  const fetchMock = vi.fn(async (_url: string) =>
+    Response.json({ logs: [], clients: [], has_more: false }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new ApiClient("https://api.example.test");
+  await client.listMcpCallLogs({ before: "cursor" });
+  await client.listMcpCallLogs({ before: "cursor", include_clients: false });
+  const params = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams);
+  expect(params[0]!.has("include_clients")).toBe(false);
+  expect(params[1]!.get("include_clients")).toBe("false");
+  expect(params[1]!.get("before")).toBe("cursor");
+});
+
 describe("ApiClient agent avatar suggestion", () => {
   it("uses the server path and lets old or malformed servers default on create", async () => {
     const url = "/api/agent-avatars/v1/25.png";

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -477,8 +478,8 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 	})
 
 	// 2. Execute MCP calls for owner (read-only PAT: 1 ok + 1 scope_denied) and member (rw PAT: 1 resource read ok).
-	ownerPAT := mintScopedPATDirect(t, fx.UserID, []string{auth.PATScopeMCPRead}, wsID)
-	memberPAT := mintScopedPATDirect(t, memberUser, []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}, wsID)
+	ownerPAT := mintNamedScopedPATDirect(t, fx.UserID, "owner-client", []string{auth.PATScopeMCPRead}, wsID)
+	memberPAT := mintNamedScopedPATDirect(t, memberUser, "member-client", []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}, wsID)
 
 	callMCP := func(token, clientHeader string, payload map[string]any) {
 		t.Helper()
@@ -518,6 +519,15 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 		return rec
 	}
 
+	// Another workspace has a log for the same user. Neither scope should
+	// include it in this workspace's rows or client options.
+	otherWS := fx.Workspace(t, "Other audit workspace", "other-"+uuid.NewString()[:8])
+	fx.Exec(t, `INSERT INTO mcp_call_log (id, workspace_id, user_id, token_name, tool_name, action_kind, status)
+ VALUES (gen_random_uuid(),$1,$2,'other-client','get_issue','read','ok')`, otherWS, fx.UserID)
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), "DELETE FROM mcp_call_log WHERE workspace_id=$1", otherWS)
+	})
+
 	// 3. Owner scope=me sees own 2 calls and can_view_workspace=true.
 	meRec := getLogs(ownerJWT, "?scope=me")
 	if meRec.Code != http.StatusOK {
@@ -525,7 +535,7 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 	}
 	var meResp handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(meRec.Body.Bytes(), &meResp)
-	if !meResp.CanViewWorkspace || len(meResp.Logs) != 2 {
+	if !meResp.CanViewWorkspace || len(meResp.Logs) != 2 || !reflect.DeepEqual(meResp.Clients, []string{"owner-client"}) {
 		t.Fatalf("unexpected owner scope=me response: %+v", meResp)
 	}
 
@@ -541,11 +551,36 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected owner scope=workspace page 1: %+v", wsResp)
 	}
 
-	wsPage2Rec := getLogs(ownerJWT, "?scope=workspace&limit=2&before="+url.QueryEscape(wsResp.NextCursor))
+	page2 := "?scope=workspace&limit=2&before=" + url.QueryEscape(wsResp.NextCursor)
+	wsPage2Rec := getLogs(ownerJWT, page2)
 	var wsPage2 handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(wsPage2Rec.Body.Bytes(), &wsPage2)
 	if len(wsPage2.Logs) != 1 || wsPage2.HasMore {
 		t.Fatalf("unexpected owner scope=workspace page 2: %+v", wsPage2)
+	}
+
+	wantClients := []string{"member-client", "owner-client"}
+	if !reflect.DeepEqual(wsResp.Clients, wantClients) || !reflect.DeepEqual(wsPage2.Clients, wantClients) {
+		t.Fatalf("default requests must include workspace clients on both pages: %v, %v", wsResp.Clients, wsPage2.Clients)
+	}
+	admin := fx.User(t, "Audit Admin", "audit-admin-"+uuid.NewString()+"@example.test")
+	fx.Member(t, wsID, admin, "admin")
+	adminJWT := signJWT(admin, "admin@example.test")
+	// An opt-out only changes the clients array. A cursor grants no access.
+	leanPage := page2 + "&include_clients=false"
+	wsPage2.Clients = []string{}
+	for _, token := range []string{ownerJWT, adminJWT} {
+		rec := getLogs(token, leanPage)
+		var got handler.ListMCPCallLogsResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || !reflect.DeepEqual(got, wsPage2) {
+			t.Fatalf("unexpected workspace page without clients: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if rec := getLogs(memberJWT, leanPage); rec.Code != http.StatusForbidden {
+		t.Fatalf("member workspace pagination returned %d, want 403", rec.Code)
+	}
+	if rec := getLogs(outsiderJWT, leanPage); rec.Code != http.StatusNotFound {
+		t.Fatalf("outsider pagination returned %d, want 404", rec.Code)
 	}
 
 	deniedRec := getLogs(ownerJWT, "?scope=workspace&status=denied")
@@ -563,8 +598,17 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 	}
 	var memberMeResp handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(memberMeRec.Body.Bytes(), &memberMeResp)
-	if memberMeResp.CanViewWorkspace || len(memberMeResp.Logs) != 1 || memberMeResp.Logs[0].ToolName != "resources/read" {
+	if memberMeResp.CanViewWorkspace || len(memberMeResp.Logs) != 1 || memberMeResp.Logs[0].ToolName != "resources/read" || !reflect.DeepEqual(memberMeResp.Clients, []string{"member-client"}) {
 		t.Fatalf("unexpected member scope=me: %+v", memberMeResp)
+	}
+	memberPage := getLogs(memberJWT, "?scope=me&include_clients=false")
+	memberMeResp.Clients = []string{}
+	var memberLean handler.ListMCPCallLogsResponse
+	if memberPage.Code != http.StatusOK || json.Unmarshal(memberPage.Body.Bytes(), &memberLean) != nil || !reflect.DeepEqual(memberLean, memberMeResp) {
+		t.Fatalf("unexpected member response without clients: %d %s", memberPage.Code, memberPage.Body)
+	}
+	if rec := getLogs(ownerPAT, leanPage); rec.Code != http.StatusForbidden {
+		t.Fatalf("mcp-only PAT pagination returned %d, want 403", rec.Code)
 	}
 	if rec := getLogs(memberJWT, "?scope=workspace"); rec.Code != http.StatusForbidden {
 		t.Fatalf("member scope=workspace status = %d, want 403", rec.Code)
