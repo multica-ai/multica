@@ -7861,6 +7861,11 @@ func (s *TaskService) ReconcileAgentStatus(ctx context.Context, agentID pgtype.U
 }
 
 func (s *TaskService) publishAgentStatus(agent db.Agent) {
+	// Private execution carriers have no catalog entry; their task events
+	// carry run status without introducing an unavailable agent profile.
+	if agent.Kind == "system" && agent.SystemKey.Valid && strings.HasPrefix(agent.SystemKey.String, OneShotAgentSystemKeyPrefix) {
+		return
+	}
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventAgentStatus,
 		WorkspaceID: util.UUIDToString(agent.WorkspaceID),
@@ -8254,8 +8259,8 @@ func (s *TaskService) notifyRuntimeMayHaveWork(runtimeID pgtype.UUID, taskID str
 }
 
 func (s *TaskService) broadcastTaskDispatch(ctx context.Context, task db.AgentTaskQueue) {
-	// Dispatch is a workspace-wide invalidation hint. Task context may contain
-	// private prompts; the daemon receives it through the claim response.
+	// Dispatch carries identifiers; task context reaches the daemon through
+	// the claim response. Preserve member-private scopes on this hint.
 	payload := map[string]any{
 		"task_id":    util.UUIDToString(task.ID),
 		"runtime_id": util.UUIDToString(task.RuntimeID),
@@ -8269,16 +8274,17 @@ func (s *TaskService) broadcastTaskDispatch(ctx context.Context, task db.AgentTa
 		payload["chat_session_id"] = util.UUIDToString(task.ChatSessionID)
 	}
 
-	workspaceID := s.ResolveTaskWorkspaceID(ctx, task)
-	if workspaceID == "" {
+	scope := s.ResolveTaskScope(ctx, task)
+	if scope.WorkspaceID == "" {
 		return
 	}
 	s.Bus.Publish(events.Event{
-		Type:        protocol.EventTaskDispatch,
-		WorkspaceID: workspaceID,
-		ActorType:   "system",
-		ActorID:     "",
-		Payload:     payload,
+		Type:                protocol.EventTaskDispatch,
+		WorkspaceID:         scope.WorkspaceID,
+		ActorType:           "system",
+		ActorID:             "",
+		MemberPrivateUserID: scope.MemberPrivateUserID,
+		Payload:             payload,
 	})
 }
 
@@ -8306,6 +8312,7 @@ func taskEvent(eventType, workspaceID string, task db.AgentTaskQueue, extra ...m
 		payload["chat_session_id"] = chatSessionID
 		e.ChatSessionID = chatSessionID
 	}
+	e.MemberPrivateUserID = OneShotOwner(task)
 	// doc_id lets an open doc refresh its discussions' run status.
 	if task.DocID.Valid {
 		payload["doc_id"] = util.UUIDToString(task.DocID)
@@ -8433,7 +8440,8 @@ func (s *TaskService) ResolveTaskWorkspaceIDChecked(ctx context.Context, task db
 
 // TaskScope is where a task's realtime events belong.
 type TaskScope struct {
-	WorkspaceID string
+	WorkspaceID         string
+	MemberPrivateUserID string
 	// IssueRevision is the task's issue revision as read for the lookup, or 0
 	// when the workspace did not come from an issue.
 	IssueRevision int64
@@ -8493,6 +8501,12 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 			note(apErr)
 		}
 		note(err)
+	}
+	if ctx, ok := ParseOneShotContext(task); ok {
+		if !task.OriginatorUserID.Valid {
+			return TaskScope{}, fmt.Errorf("one-shot run has no originator")
+		}
+		return TaskScope{WorkspaceID: ctx.WorkspaceID, MemberPrivateUserID: util.UUIDToString(task.OriginatorUserID)}, nil
 	}
 	// Quick-create tasks have no issue / chat / autopilot link — workspace
 	// lives in the context JSONB. Returning "" here is what blocked

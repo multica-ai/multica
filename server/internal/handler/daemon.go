@@ -23,9 +23,9 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
-	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -428,8 +428,8 @@ type DaemonRegisterRequest struct {
 	// may have registered under before switching to a persistent UUID. The
 	// handler merges any matching runtime rows into the new row so agents
 	// and tasks keep working without manual intervention.
-	LegacyDaemonIDs []string `json:"legacy_daemon_ids"`
-	DeviceName      string   `json:"device_name"`
+	LegacyDaemonIDs []string                          `json:"legacy_daemon_ids"`
+	DeviceName      string                            `json:"device_name"`
 	CLIVersion      string                            `json:"cli_version"` // multica CLI version
 	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
 	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
@@ -4671,6 +4671,22 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 	}
 
+	if agent.Kind == "system" && agent.SystemKey.Valid && strings.HasPrefix(agent.SystemKey.String, service.OneShotAgentSystemKeyPrefix) {
+		ctx, valid := service.ParseOneShotContext(*task)
+		if !valid || ctx.RuntimeID != runtimeID || !task.OriginatorUserID.Valid || agent.OwnerID != task.OriginatorUserID {
+			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "Invalid one-shot run context", taskfailure.ReasonAgentUnknown, "invalid_oneshot", http.StatusConflict, "invalid one-shot run context")
+		}
+		if !requestHasClientCapability(r, protocol.DaemonCapabilityOneShotRunsV1) {
+			if _, err := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), *task); err != nil {
+				return resp, nil, nil, 0, 0, &claimBuildFailure{outcome: "oneshot_requeue_failed", status: http.StatusInternalServerError, message: "failed to defer one-shot task"}
+			}
+			return resp, nil, nil, 0, 0, &claimBuildFailure{outcome: "oneshot_unsupported", status: http.StatusConflict, message: "upgrade the daemon to run one-shot tasks"}
+		}
+		resp.WorkspaceID = ctx.WorkspaceID
+		resp.OneShotPrompt = ctx.UserPrompt
+		resp.ThreadName = "One-shot run"
+	}
+
 	// Quick-create task: no issue / chat / autopilot link — workspace and
 	// prompt come from the task's context JSONB. Resolve workspace from
 	// there so the isolation check below has something to compare.
@@ -6463,11 +6479,12 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
 		h.Bus.Publish(events.Event{
-			Type:          protocol.EventTaskUsage,
-			WorkspaceID:   workspaceID,
-			ActorType:     "system",
-			TaskID:        uuidToString(task.ID),
-			ChatSessionID: uuidToString(task.ChatSessionID),
+			Type:                protocol.EventTaskUsage,
+			MemberPrivateUserID: service.OneShotOwner(task),
+			WorkspaceID:         workspaceID,
+			ActorType:           "system",
+			TaskID:              uuidToString(task.ID),
+			ChatSessionID:       uuidToString(task.ChatSessionID),
 			Payload: protocol.TaskUsageUpdatedPayload{
 				TaskID:        uuidToString(task.ID),
 				IssueID:       uuidToString(task.IssueID),
@@ -6671,11 +6688,10 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Broadcast reach is deliberately unchanged: only issue- and chat-backed
-	// tasks streamed live messages before, and widening that to autopilot /
-	// quick-create tasks is a product decision, not part of this optimization.
+	// One-shot messages go only to the submitting member. Other standalone
+	// task kinds retain their existing broadcast reach.
 	workspaceID := ""
-	if task.IssueID.Valid || task.ChatSessionID.Valid {
+	if task.IssueID.Valid || task.ChatSessionID.Valid || scope.MemberPrivateUserID != "" {
 		workspaceID = scope.WorkspaceID
 	}
 
@@ -6794,7 +6810,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		if task.ChatSessionID.Valid {
 			chatSessionID = uuidToString(task.ChatSessionID)
 		}
-		memberPrivateUserID := ""
+		memberPrivateUserID := scope.MemberPrivateUserID
 		if scope.DocPrivate {
 			if scope.DocOwnerID == "" {
 				slog.Warn("dropping private doc task messages without resolved owner", "task_id", taskID)
@@ -7585,6 +7601,10 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 	// be indistinguishable from one that does not exist.
 	wsID := scope.WorkspaceID
 	if wsID == "" || wsID != middleware.WorkspaceIDFromContext(r.Context()) {
+		writeError(w, http.StatusNotFound, "task not found")
+		return db.AgentTaskQueue{}, false
+	}
+	if _, oneShot := service.ParseOneShotContext(task); oneShot && (!task.OriginatorUserID.Valid || uuidToString(task.OriginatorUserID) != requestUserID(r) || isMachineCredentialActor(r)) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return db.AgentTaskQueue{}, false
 	}

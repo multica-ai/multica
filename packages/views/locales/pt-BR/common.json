@@ -144,5 +144,12 @@
   },
   "navigation": {
     "open_in_new_tab": "Abrir em nova aba"
+  },
+  "oneshot": {
+    "title": "Execução avulsa",
+    "loading": "Carregando execução...",
+    "load_failed": "Não foi possível carregar esta execução.",
+    "retry": "Tentar novamente",
+    "open_log": "Ver registro da execução"
   }
 }

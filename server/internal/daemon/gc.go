@@ -636,7 +636,7 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 				attrs = append(attrs, "chat_session", checkedMeta.ChatSessionID)
 			case execenv.GCKindAutopilotRun:
 				attrs = append(attrs, "autopilot_run", checkedMeta.AutopilotRunID)
-			case execenv.GCKindQuickCreate:
+			case execenv.GCKindQuickCreate, execenv.GCKindOneShot:
 				attrs = append(attrs, "task", checkedMeta.TaskID)
 			case execenv.GCKindDoc:
 				attrs = append(attrs, "doc", checkedMeta.DocID)
@@ -1030,7 +1030,7 @@ func (d *Daemon) shouldCleanTaskDirForKindWithContext(ctx context.Context, taskD
 		return d.gcDecisionChatWithContext(ctx, taskDir, meta, rc)
 	case execenv.GCKindAutopilotRun:
 		return d.gcDecisionAutopilotRunWithContext(ctx, taskDir, meta, rc)
-	case execenv.GCKindQuickCreate:
+	case execenv.GCKindQuickCreate, execenv.GCKindOneShot:
 		return d.gcDecisionQuickCreateWithContext(ctx, taskDir, meta, rc)
 	case execenv.GCKindDoc:
 		return d.gcDecisionDoc(taskDir, meta)
