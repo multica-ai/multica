@@ -189,7 +189,10 @@ describe("ChatTopicNotes", () => {
     );
     expect(screen.getByText("Plan agreed")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: N.links })).toBeInTheDocument();
-    expect(screen.getByText("[Spec](https://example.com/spec)")).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Spec" });
+    expect(link).toHaveAttribute("href", "https://example.com/spec");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.queryByRole("button", { name: N.add })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: N.status_label })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: N.remove })).not.toBeInTheDocument();
