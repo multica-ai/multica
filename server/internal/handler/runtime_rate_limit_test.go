@@ -156,3 +156,66 @@ func TestRuntimeRateLimits_DeletedWithRuntime(t *testing.T) {
 		t.Fatalf("rate-limit rows after runtime delete = %d, want 0", n)
 	}
 }
+
+func TestRuntimeRateLimits_ReportByRuntimeAndWorkspaceList(t *testing.T) {
+	ownRuntimeID := dbfx.Runtime(t, "rate-limits own runtime")
+	otherUserID := dbfx.User(t, "rate-limits-other@example.com", "Other Member")
+	dbfx.Member(t, testWorkspaceID, otherUserID, "member")
+	privateOtherRuntimeID := dbfx.Runtime(t, "rate-limits private other", testutil.Cols{
+		"owner_id":   otherUserID,
+		"visibility": "private",
+	})
+	publicOtherRuntimeID := dbfx.Runtime(t, "rate-limits public other", testutil.Cols{
+		"owner_id":   otherUserID,
+		"visibility": "public",
+	})
+	dbfx.Cleanup(t, `DELETE FROM runtime_rate_limit WHERE runtime_id = ANY($1::uuid[])`,
+		[]string{ownRuntimeID, privateOtherRuntimeID, publicOtherRuntimeID})
+
+	now := time.Now().Add(-time.Minute).Truncate(time.Second)
+	snap := map[string]any{
+		"plan_type": "max_20x",
+		"status":    "allowed",
+		"windows": []map[string]any{
+			{"kind": "session", "used_percent": 32, "window_minutes": 300, "resets_at": "2026-11-16T06:00:00Z"},
+			{"kind": "monthly", "label": "Premium requests", "used_percent": 15, "window_minutes": 43200},
+		},
+		"observed_at": now.UTC().Format(time.RFC3339Nano),
+	}
+
+	// Report via runtime-scoped daemon endpoint for ownRuntimeID.
+	req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+ownRuntimeID+"/rate-limits",
+		map[string]any{"rate_limits": snap}), "runtimeId", ownRuntimeID)
+	testutil.Call(t, testHandler.ReportRuntimeRateLimits, req).Want(http.StatusNoContent)
+
+	// Seed snapshots directly for the other two runtimes.
+	for _, rid := range []string{privateOtherRuntimeID, publicOtherRuntimeID} {
+		if _, err := testPool.Exec(context.Background(),
+			`INSERT INTO runtime_rate_limit (runtime_id, workspace_id, snapshot, observed_at)
+			 VALUES ($1, $2, '{"windows":[{"kind":"session","used_percent":55,"window_minutes":300}],"observed_at":"2026-11-16T05:00:00Z"}'::jsonb, $3)`,
+			rid, testWorkspaceID, now,
+		); err != nil {
+			t.Fatalf("seed rate limit for %s: %v", rid, err)
+		}
+	}
+
+	var listResp struct {
+		RateLimits map[string]*runtimeRateLimitSnapshot `json:"rate_limits"`
+	}
+	listReq := newRequest(http.MethodGet, "/api/runtimes/rate-limits", nil)
+	testutil.Call(t, testHandler.ListRuntimeRateLimits, listReq).Want(http.StatusOK).JSON(&listResp)
+
+	gotOwn := listResp.RateLimits[ownRuntimeID]
+	if gotOwn == nil || len(gotOwn.Windows) != 2 {
+		t.Fatalf("own runtime snapshot = %+v, want 2 windows", gotOwn)
+	}
+	if gotOwn.Windows[1].Kind != "monthly" || gotOwn.Windows[1].Label != "Premium requests" {
+		t.Fatalf("monthly window = %+v", gotOwn.Windows[1])
+	}
+	if listResp.RateLimits[publicOtherRuntimeID] == nil {
+		t.Fatalf("expected public runtime snapshot to be included")
+	}
+	if listResp.RateLimits[privateOtherRuntimeID] != nil {
+		t.Fatalf("private runtime belonging to another member leaked into workspace list: %+v", listResp.RateLimits[privateOtherRuntimeID])
+	}
+}

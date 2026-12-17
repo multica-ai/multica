@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // Runtime rate limits (MUL-9427). While a task runs, the daemon forwards the
@@ -36,6 +37,7 @@ var rateLimitWindowKinds = map[string]bool{
 	"weekly":        true,
 	"weekly_opus":   true,
 	"weekly_sonnet": true,
+	"monthly":       true,
 	"other":         true,
 }
 
@@ -59,6 +61,7 @@ type runtimeRateLimitSnapshot struct {
 
 type runtimeRateLimitWindow struct {
 	Kind          string     `json:"kind"`
+	Label         string     `json:"label,omitempty"`
 	UsedPercent   *float64   `json:"used_percent,omitempty"`
 	WindowMinutes int64      `json:"window_minutes,omitempty"`
 	ResetsAt      *time.Time `json:"resets_at,omitempty"`
@@ -93,7 +96,7 @@ func (s *runtimeRateLimitSnapshot) normalize(now time.Time) bool {
 		if !rateLimitWindowKinds[w.Kind] {
 			continue
 		}
-		if !rateLimitStatuses[w.Status] || w.WindowMinutes < 0 || w.WindowMinutes > maxRateLimitWindowMins {
+		if !rateLimitStatuses[w.Status] || w.WindowMinutes < 0 || w.WindowMinutes > maxRateLimitWindowMins || len(w.Label) > maxRateLimitString {
 			return false
 		}
 		if w.UsedPercent != nil {
@@ -112,19 +115,7 @@ func (s *runtimeRateLimitSnapshot) normalize(now time.Time) bool {
 	return true
 }
 
-// ReportTaskRateLimits stores the rate-limit snapshot the daemon observed
-// while running a task, as the latest state of that task's runtime.
-func (h *Handler) ReportTaskRateLimits(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRateLimitBodyBytes)
-	task, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, chi.URLParam(r, "taskId"))
-	if !ok {
-		return
-	}
-	if !task.RuntimeID.Valid {
-		writeError(w, http.StatusConflict, "task has no runtime")
-		return
-	}
-
+func (h *Handler) storeRuntimeRateLimits(w http.ResponseWriter, r *http.Request, runtimeID pgtype.UUID, workspaceID string, logAttrKey, logAttrVal string) {
 	var req struct {
 		RateLimits *runtimeRateLimitSnapshot `json:"rate_limits"`
 	}
@@ -142,16 +133,105 @@ func (h *Handler) ReportTaskRateLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.Queries.UpsertRuntimeRateLimit(r.Context(), db.UpsertRuntimeRateLimitParams{
-		RuntimeID:   task.RuntimeID,
+		RuntimeID:   runtimeID,
 		WorkspaceID: parseUUID(workspaceID),
 		Snapshot:    stored,
 		ObservedAt:  pgtype.Timestamptz{Time: req.RateLimits.ObservedAt, Valid: true},
 	}); err != nil {
-		slog.Warn("store runtime rate limits failed", "task_id", uuidToString(task.ID), "runtime_id", uuidToString(task.RuntimeID), "error", err)
+		slog.Warn("store runtime rate limits failed", logAttrKey, logAttrVal, "runtime_id", uuidToString(runtimeID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to store rate limits")
 		return
 	}
+	// Publish only the runtime id (never the snapshot payload) so workspace
+	// broadcast never leaks private runtime quota data; clients refetch through
+	// the per-member authorized endpoint.
+	h.publish(protocol.EventRuntimeRateLimitsUpdated, workspaceID, "system", "", map[string]any{
+		"runtime_id": uuidToString(runtimeID),
+	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ReportTaskRateLimits stores the rate-limit snapshot the daemon observed
+// while running a task, as the latest state of that task's runtime.
+func (h *Handler) ReportTaskRateLimits(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRateLimitBodyBytes)
+	task, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, chi.URLParam(r, "taskId"))
+	if !ok {
+		return
+	}
+	if !task.RuntimeID.Valid {
+		writeError(w, http.StatusConflict, "task has no runtime")
+		return
+	}
+	h.storeRuntimeRateLimits(w, r, task.RuntimeID, workspaceID, "task_id", uuidToString(task.ID))
+}
+
+// ReportRuntimeRateLimits stores a rate-limit snapshot probed directly by the
+// daemon for a registered runtime (even when no task is currently running).
+func (h *Handler) ReportRuntimeRateLimits(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRateLimitBodyBytes)
+	rt, ok := h.requireDaemonRuntimeAccess(w, r, chi.URLParam(r, "runtimeId"))
+	if !ok {
+		return
+	}
+	h.storeRuntimeRateLimits(w, r, rt.ID, uuidToString(rt.WorkspaceID), "daemon_id", rt.DaemonID.String)
+}
+
+// ListRuntimeRateLimits returns the latest rate-limit snapshots for every
+// runtime in the workspace that the caller is permitted to read. This serves
+// the bottom-bar quota popover and runtime list in a single request without
+// N+1 polling, while enforcing the exact same per-runtime access gate as
+// GetRuntimeRateLimits.
+func (h *Handler) ListRuntimeRateLimits(w http.ResponseWriter, r *http.Request) {
+	workspaceID := h.resolveWorkspaceID(r)
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
+		return
+	}
+	wsUUID := parseUUID(workspaceID)
+	runtimes, err := h.Queries.ListVisibleAgentRuntimes(r.Context(), db.ListVisibleAgentRuntimesParams{
+		WorkspaceID: wsUUID,
+		OwnerID:     parseUUID(userID),
+	})
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		slog.Warn("list runtimes for rate limits failed", "workspace_id", workspaceID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load rate limits")
+		return
+	}
+	allowed := make(map[string]struct{}, len(runtimes))
+	for _, rt := range runtimes {
+		if h.canUseRuntimeForAgent(r, member, rt) {
+			allowed[uuidToString(rt.ID)] = struct{}{}
+		}
+	}
+	if len(allowed) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"rate_limits": map[string]json.RawMessage{}})
+		return
+	}
+	rows, err := h.Queries.ListWorkspaceRuntimeRateLimits(r.Context(), wsUUID)
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		slog.Warn("list workspace runtime rate limits failed", "workspace_id", workspaceID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load rate limits")
+		return
+	}
+	result := make(map[string]json.RawMessage, len(rows))
+	for _, row := range rows {
+		rid := uuidToString(row.RuntimeID)
+		if _, ok := allowed[rid]; ok {
+			result[rid] = json.RawMessage(row.Snapshot)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rate_limits": result})
 }
 
 // GetRuntimeRateLimits returns a runtime's latest rate-limit snapshot to a
