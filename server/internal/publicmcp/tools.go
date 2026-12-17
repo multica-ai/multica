@@ -183,13 +183,14 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolListDocs,
-				"description": "List workspace and personal docs and folders.",
+				"description": "List workspace and personal docs and folders. A long list comes back in pages: when next_offset is present, call again with it as offset and the same scope for the rest; docs added or removed in between can be skipped or repeated.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"workspace": wsProp,
 						"scope":     strProp("Visibility filter: all (default), workspace, or private."),
+						"offset":    intProp("next_offset from a previous list_docs call, to list the rest of the docs."),
 					},
 				},
 			},

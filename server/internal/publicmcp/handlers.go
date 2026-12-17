@@ -585,21 +585,61 @@ func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws worksp
 	if encoded := params.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
-	var tree map[string]any
+	var tree struct {
+		Folders []map[string]any `json:"folders"`
+		Docs    []map[string]any `json:"docs"`
+	}
 	if err := s.invokeJSON(ctx, cc, http.MethodGet, path, ws.ID, nil, nil, &tree); err != nil {
 		return nil, err
 	}
-	if docs, ok := tree["docs"].([]any); ok {
-		for _, raw := range docs {
-			if m, ok := raw.(map[string]any); ok {
-				if u := s.docURL(ws.Slug, stringVal(m["id"])); u != "" {
-					m["url"] = u
-				}
-			}
+	offset := intArg(args, "offset", 0)
+	if offset < 0 || offset > len(tree.Docs) {
+		return nil, fmt.Errorf("offset %d is outside the doc list (%d docs)", offset, len(tree.Docs))
+	}
+	docs := tree.Docs[offset:]
+	for _, m := range docs {
+		if u := s.docURL(ws.Slug, stringVal(m["id"])); u != "" {
+			m["url"] = u
 		}
 	}
-	tree["workspace"] = ws.Slug
-	return tree, nil
+	out := map[string]any{
+		"workspace":  ws.Slug,
+		"folders":    nonNilSlice(tree.Folders),
+		"docs":       []map[string]any{},
+		"total_docs": len(tree.Docs),
+	}
+	noRoom := fmt.Errorf("the %d folders leave no room for docs; pass scope to list fewer", len(tree.Folders))
+	// First try the rest of the list without a cursor, so a last page that
+	// fits exactly is not refused for a next_offset it would never carry.
+	kept, err := countFitting(out, docs)
+	if err != nil {
+		return nil, err
+	}
+	if kept < len(docs) {
+		// Sized with the largest possible value so that only docs give way.
+		out["next_offset"] = len(tree.Docs)
+		if kept, err = countFitting(out, docs); err != nil {
+			return nil, err
+		}
+		if kept == 0 {
+			return nil, noRoom
+		}
+		out["next_offset"] = offset + kept
+	}
+	out["docs"] = nonNilSlice(docs[:kept])
+	// countFitting only measures docs against the budget; an empty page
+	// (no docs left) whose folders alone pass it must not reach the cut in
+	// toolJSONResult.
+	if kept == 0 {
+		encoded, err := marshalToolJSON(out)
+		if err != nil {
+			return nil, err
+		}
+		if len(encoded) > maxToolResultBytes {
+			return nil, noRoom
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
@@ -740,6 +780,31 @@ func marshalToolJSON(v any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSpace(buf.Bytes()), nil
+}
+
+// countFitting returns how many leading items fit in the still empty list of
+// out without the encoded result exceeding maxToolResultBytes, so
+// toolJSONResult never cuts JSON mid-payload.
+func countFitting(out map[string]any, items []map[string]any) (int, error) {
+	baseBytes, err := marshalToolJSON(out)
+	if err != nil {
+		return 0, err
+	}
+	usedBytes := len(baseBytes)
+	for i, item := range items {
+		itemBytes, err := marshalToolJSON(item)
+		if err != nil {
+			return 0, err
+		}
+		usedBytes += len(itemBytes)
+		if i > 0 {
+			usedBytes++ // JSON array comma separator
+		}
+		if usedBytes > maxToolResultBytes {
+			return i, nil
+		}
+	}
+	return len(items), nil
 }
 
 func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
