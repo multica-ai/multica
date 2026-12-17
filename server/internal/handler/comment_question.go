@@ -231,48 +231,53 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	answer := result.answer.Comment()
 
 	// The answer is committed. From here the work must finish even if the
-	// client goes away, so it runs on a context detached from the request.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
-	defer cancel()
+	// client goes away, so it runs on contexts detached from the request.
+	startCtx, cancelStart := context.WithTimeout(context.WithoutCancel(r.Context()), questionStartTimeout)
+	defer cancelStart()
 
 	// Start the asking agent before anyone hears about the answer. If no run
 	// takes it (the agent lost its runtime a moment ago, a store error), the
 	// answer is taken back and the question reopened, so the card stays
 	// answerable instead of closed with nothing acting on it.
-	triggers, _ := h.computeCommentAgentTriggers(ctx, issue, answer.Content, &result.question, actorType, actorID, commentTriggerComputeOptions{
+	triggers, _ := h.computeCommentAgentTriggers(startCtx, issue, answer.Content, &result.question, actorType, actorID, commentTriggerComputeOptions{
 		ExcludeTriggerCommentID: answer.ID,
 		OriginatorUserID:        originatorUserID,
 		QuestionAnswer:          true,
 		FreshReply:              true,
 	})
-	enqueued := h.enqueueCommentAgentTriggers(ctx, issue, answer.ID, triggers)
-	if !commentResultsTriggeredAgent(enqueued) {
+	started := commentResultsTriggeredAgent(h.enqueueCommentAgentTriggers(startCtx, issue, answer.ID, triggers))
+
+	// Everything after the start attempt has its own deadline, so a start
+	// that used up its time cannot also starve the follow-up.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
+	defer cancel()
+	if !started {
+		// The start may have failed only from our side: an enqueue that was
+		// still committing when its deadline passed. A run that carries the
+		// answer is a started agent.
+		if n, err := h.Queries.CountActiveTasksCarryingComment(ctx, answer.ID); err == nil && n > 0 {
+			started = true
+		}
+	}
+	if !started {
 		slog.Warn("answer question: asking agent not started; withdrawing the answer", append(logger.RequestAttrs(r),
 			"question_comment_id", uuidToString(question.ID), "agent_id", uuidToString(agent.ID))...)
 		if err := h.withdrawQuestionAnswer(ctx, issue, answer); err != nil {
-			slog.Error("answer question: withdraw failed; question stays answered", append(logger.RequestAttrs(r),
+			// The answer could not be taken back, so it stands: tell everyone
+			// it exists and say so. A reply under the answered question starts
+			// the agent again.
+			slog.Error("answer question: withdraw failed; the answer stands", append(logger.RequestAttrs(r),
 				"question_comment_id", uuidToString(question.ID), "answer_comment_id", uuidToString(answer.ID), "error", err)...)
+			h.publishQuestionAnswer(r.WithContext(ctx), issue, result.question, result.answer, actorType, actorID)
+			writeError(w, http.StatusInternalServerError, "your answer was saved but the agent could not be started; reply in the thread to start it")
+			return
 		}
 		writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
 		return
 	}
 	h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
 
-	answerResp := commentToResponse(answer, nil, nil)
-	answerResp.IssueRevision = result.answer.IssueRevision
-	createdPayload := map[string]any{
-		"comment":             answerResp,
-		"issue_title":         issue.Title,
-		"issue_assignee_type": textToPtr(issue.AssigneeType),
-		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
-		"issue_status":        issue.Status,
-		"issue_revision":      result.answer.IssueRevision,
-	}
-	service.AddCommentIssueTouch(createdPayload, result.answer.IssueUpdatedAt, result.answer.IssueLastActivityAt)
-
-	questionResp := h.questionCommentResponse(r.WithContext(ctx), result.question)
-	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": questionResp})
-	h.publish(protocol.EventCommentCreated, workspaceID, actorType, actorID, createdPayload)
+	questionResp, answerResp := h.publishQuestionAnswer(r.WithContext(ctx), issue, result.question, result.answer, actorType, actorID)
 
 	var root *db.Comment
 	if rootRow, err := h.Queries.GetThreadRoot(ctx, db.GetThreadRootParams{
@@ -294,9 +299,35 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// questionFollowUpTimeout bounds the work after an answer commits: starting
-// the agent, or taking the answer back when that fails.
-const questionFollowUpTimeout = 30 * time.Second
+// questionStartTimeout bounds starting the asking agent after an answer
+// commits; questionFollowUpTimeout bounds what comes after: confirming the
+// start, taking the answer back, telling clients. Separate budgets, so a slow
+// start cannot leave no time to undo it.
+const (
+	questionStartTimeout    = 2 * time.Minute
+	questionFollowUpTimeout = 30 * time.Second
+)
+
+// publishQuestionAnswer tells clients about an accepted answer: the question
+// now answered, and the member's answer comment.
+func (h *Handler) publishQuestionAnswer(r *http.Request, issue db.Issue, question db.Comment, created db.CreateCommentRow, actorType, actorID string) (CommentResponse, CommentResponse) {
+	workspaceID := uuidToString(issue.WorkspaceID)
+	answerResp := commentToResponse(created.Comment(), nil, nil)
+	answerResp.IssueRevision = created.IssueRevision
+	createdPayload := map[string]any{
+		"comment":             answerResp,
+		"issue_title":         issue.Title,
+		"issue_assignee_type": textToPtr(issue.AssigneeType),
+		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
+		"issue_status":        issue.Status,
+		"issue_revision":      created.IssueRevision,
+	}
+	service.AddCommentIssueTouch(createdPayload, created.IssueUpdatedAt, created.IssueLastActivityAt)
+	questionResp := h.questionCommentResponse(r, question)
+	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": questionResp})
+	h.publish(protocol.EventCommentCreated, workspaceID, actorType, actorID, createdPayload)
+	return questionResp, answerResp
+}
 
 // withdrawQuestionAnswer takes back an answer whose agent could not be
 // started. Nobody has been told about the answer yet. Deleting it goes

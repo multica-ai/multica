@@ -1635,18 +1635,17 @@ func discussesOpenQuestion(parent *db.Comment, opts commentTriggerComputeOptions
 }
 
 // suppressOpenQuestionAsker adds the asking agent to a member reply's
-// "don't start" list when the reply is discussion under an open question and
-// does not name that agent, so a later replay of the reply leaves it alone too.
+// "don't start" list when the reply is discussion under an open question, so a
+// later replay of the reply leaves it alone too. A reply that names any agent
+// or squad routes by those mentions alone and never reaches the implicit
+// thread-parent route, so it records nothing: suppressing the asker there
+// would also cancel an explicit @mention of the asker, or of a squad it
+// leads. The author's own unchecked agents stay in the list.
 func suppressOpenQuestionAsker(parent *db.Comment, content string, isAnswer bool, suppress []pgtype.UUID) []pgtype.UUID {
 	if isAnswer || !discussesOpenQuestion(parent, commentTriggerComputeOptions{FreshReply: true}) ||
-		parent.AuthorType != "agent" || !parent.AuthorID.Valid {
+		parent.AuthorType != "agent" || !parent.AuthorID.Valid ||
+		hasAgentOrSquadMention(util.ParseMentions(content)) {
 		return suppress
-	}
-	asker := uuidToString(parent.AuthorID)
-	for _, m := range util.ParseMentions(content) {
-		if m.Type == "agent" && m.ID == asker {
-			return suppress
-		}
 	}
 	for _, id := range suppress {
 		if id == parent.AuthorID {
@@ -4282,7 +4281,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		h.publish(protocol.EventCommentDeleted, workspaceID, actorType, actorID, eventPayload)
 	}
 	if hasIssue {
-		h.retriggerCancelledTaskSurvivors(r.Context(), issue, cancelled, comment.ID)
+		h.retriggerCancelledTaskSurvivors(opCtx, issue, cancelled, comment.ID)
 	}
 	for _, question := range deleted.ReopenedQuestions {
 		h.announceReopenedQuestion(r, question, actorType, actorID)

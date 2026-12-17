@@ -328,3 +328,49 @@ func TestWithdrawQuestionAnswerReopensAtomically(t *testing.T) {
 		t.Fatal("the withdrawn answer must be gone")
 	}
 }
+
+func TestSuppressOpenQuestionAskerLeavesExplicitMentionsAlone(t *testing.T) {
+	asker := parseUUID("00000000-0000-4000-8000-0000000000a1")
+	open := &db.Comment{AuthorType: "agent", AuthorID: asker, Question: []byte(`{"questions":[]}`)}
+	if got := suppressOpenQuestionAsker(open, "let me check", false, nil); len(got) != 1 || got[0] != asker {
+		t.Fatalf("plain discussion must record the asker, got %v", got)
+	}
+	for _, content := range []string{
+		"[@Asker](mention://agent/00000000-0000-4000-8000-0000000000a1) go ahead",
+		"[@Squad](mention://squad/00000000-0000-4000-8000-0000000000b2) go ahead",
+		"[@Other](mention://agent/00000000-0000-4000-8000-0000000000c3) take this",
+	} {
+		if got := suppressOpenQuestionAsker(open, content, false, nil); len(got) != 0 {
+			t.Fatalf("a reply that names an agent or squad routes by its mentions; recorded %v for %q", got, content)
+		}
+	}
+	unchecked := []pgtype.UUID{parseUUID("00000000-0000-4000-8000-0000000000d4")}
+	if got := suppressOpenQuestionAsker(open, "let me check", false, unchecked); len(got) != 2 || got[0] != unchecked[0] {
+		t.Fatalf("the author's own unchecked agents must stay, got %v", got)
+	}
+	if got := suppressOpenQuestionAsker(open, "answer", true, nil); len(got) != 0 {
+		t.Fatal("the answer itself is never suppressed")
+	}
+}
+
+// Naming the asking agent under its open question is a direct request: it
+// starts the agent, now and on replay.
+func TestAgentQuestionExplicitMentionStillStartsTheAgent(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":   agentMention("Asker", f.agentID) + " skip the question, export everything",
+		"parent_id": question.ID,
+	})
+	var reply CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&reply)
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, reply.ID, f.agentID); n != 0 {
+		t.Fatal("an explicit mention of the asker must not be recorded as not-to-start")
+	}
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+		t.Fatalf("an explicit mention must start the asker, got %d runs", n)
+	}
+}

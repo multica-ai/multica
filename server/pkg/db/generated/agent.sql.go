@@ -2188,6 +2188,23 @@ func (q *Queries) CompleteAgentTask(ctx context.Context, arg CompleteAgentTaskPa
 	return i, err
 }
 
+const countActiveTasksCarryingComment = `-- name: CountActiveTasksCarryingComment :one
+SELECT count(*) FROM agent_task_queue
+WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
+  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+`
+
+// Whether an active task will act on a comment, as its trigger or as a
+// coalesced / planned input. The agent question answer path checks it before
+// taking an answer back, so an enqueue that committed after its caller gave up
+// is still honoured (MUL-7067).
+func (q *Queries) CountActiveTasksCarryingComment(ctx context.Context, commentID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveTasksCarryingComment, commentID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countDelegatedFailureRecoveryTasks = `-- name: CountDelegatedFailureRecoveryTasks :one
 SELECT count(*)
 FROM agent_task_queue

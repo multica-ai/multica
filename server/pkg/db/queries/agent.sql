@@ -810,6 +810,15 @@ WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
+-- name: CountActiveTasksCarryingComment :one
+-- Whether an active task will act on a comment, as its trigger or as a
+-- coalesced / planned input. The agent question answer path checks it before
+-- taking an answer back, so an enqueue that committed after its caller gave up
+-- is still honoured (MUL-7067).
+SELECT count(*) FROM agent_task_queue
+WHERE (trigger_comment_id = @comment_id OR @comment_id = ANY(coalesced_comment_ids))
+  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred');
+
 -- name: CancelAgentTasksByChatSession :many
 -- Cancels active tasks belonging to a chat session. Called from
 -- DeleteChatSession so the daemon doesn't keep running work whose result
