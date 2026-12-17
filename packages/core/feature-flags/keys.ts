@@ -37,3 +37,7 @@ export function isProjectWorkbenchEnabled(
   const flags = workspace?.feature_flags;
   return flags?.[NEW_PROJECT_FLAG] === true || flags?.[MULTICA_V1_FLAG] === true;
 }
+
+// Topics inside a chat: the rail, filtering, notes and chips. Off by default;
+// a server that predates it does not publish the key, which reads as off.
+export const CHAT_TOPICS_FLAG = "chat_topics";

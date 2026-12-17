@@ -121,6 +121,7 @@ import {
   saveChatScroll,
   sentRowId,
 } from "./chat-view-memory";
+import { ChatMessageTopicChip } from "./chat-message-topic-chip";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -1410,6 +1411,7 @@ function UserMessageBubble({
           )}
         </div>
       </div>
+      {message.topic_id && <ChatMessageTopicChip message={message} />}
     </div>
   );
 }
@@ -1897,9 +1899,10 @@ function MessageFooter({
   const showCopy = !isPending && !isNoResponse && copyContent.trim().length > 0;
   const timeLabel = formatMessageTime(message.created_at, locale);
   const showElapsed = !hideElapsed && message.elapsed_ms != null;
-  if (!showElapsed && !showCopy && !timeLabel) return null;
+  if (!showElapsed && !showCopy && !timeLabel && !message.topic_id) return null;
   return (
     <div className="flex items-center gap-1.5">
+      <ChatMessageTopicChip message={message} />
       {showElapsed ? (
         <ElapsedCaption
           variant={isNoResponse ? "finished" : "replied"}

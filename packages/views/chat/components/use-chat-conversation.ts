@@ -28,6 +28,7 @@ import {
   usePendingChatTurnPolling,
 } from "@multica/core/chat/queries";
 import { useMarkChatSessionRead } from "@multica/core/chat/mutations";
+import { GENERAL_TOPIC } from "@multica/core/chat/topics";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import {
   enqueuePendingChatTask,
@@ -66,6 +67,7 @@ const apiLogger = createLogger("chat.api");
 const EMPTY_WAKEUPS: ChatWakeup[] = [];
 const EMPTY_QUEUED_TASKS: ChatQueuedTask[] = [];
 const EMPTY_MESSAGE_PAGES: readonly ChatMessagesPage[] = [];
+const EMPTY_MESSAGES: readonly ChatMessage[] = [];
 const NEW_SESSION_OPTIMISTIC_KEY = "__new__";
 
 export interface OptimisticChatEntry {
@@ -311,6 +313,25 @@ export interface SendAcceptedContext {
   commitInput?: (options?: ChatCommitInputOptions) => void;
 }
 
+/**
+ * The topic fields of a message sent to `topicId`. An explicit target is where
+ * the server files it; automatic filing stays unknown until the server says.
+ */
+function filedTopicFields(
+  topicId: string | undefined,
+): Pick<ChatMessage, "topic_id" | "topic_filed_by"> {
+  if (!topicId) return {};
+  return topicId === GENERAL_TOPIC
+    ? { topic_id: null, topic_filed_by: null }
+    : { topic_id: topicId, topic_filed_by: "person" };
+}
+
+/** Whether a sent message belongs in a topic's view; unknown filing stays visible. */
+function matchesTopicFilter(message: ChatMessage, topicFilter: string | null): boolean {
+  if (!topicFilter || message.topic_id === undefined) return true;
+  return (message.topic_id ?? GENERAL_TOPIC) === topicFilter;
+}
+
 export interface UseChatConversationCoreOptions {
   /** Resolved session ID, or null when composing a lazy-created chat. */
   sessionId: string | null;
@@ -344,6 +365,11 @@ export interface UseChatConversationCoreOptions {
   filterQueuedTask?: (task: ChatQueuedTask) => boolean;
   /** Optional external composer handle ref; defaults to an internal ref exposed as `inputRef`. */
   inputRef?: RefObject<ChatInputHandle | null>;
+  /**
+   * Where sends to an existing chat are filed: a topic id or "general".
+   * Omitted lets the server file them automatically.
+   */
+  sendTopicId?: string;
 }
 
 export interface UseChatConversationOptions extends UseChatConversationCoreOptions {
@@ -362,8 +388,9 @@ export function useChatSessionMessages({
   enabled = true,
   pendingTask,
   pendingTaskLoading = false,
-  optimisticMessages = [],
+  optimisticMessages: allOptimisticMessages = EMPTY_MESSAGES,
   optimisticBaselineById,
+  topicFilter = null,
 }: {
   sessionId: string | null;
   enabled?: boolean;
@@ -371,7 +398,13 @@ export function useChatSessionMessages({
   pendingTaskLoading?: boolean;
   optimisticMessages?: readonly ChatMessage[];
   optimisticBaselineById?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Show one topic's messages (a topic id or "general"); null shows the whole chat. */
+  topicFilter?: string | null;
 }) {
+  const optimisticMessages = useMemo(
+    () => allOptimisticMessages.filter((message) => matchesTopicFilter(message, topicFilter)),
+    [allOptimisticMessages, topicFilter],
+  );
   const {
     data: rawMessagePages,
     isLoading: messagesLoading,
@@ -379,7 +412,7 @@ export function useChatSessionMessages({
     hasNextPage: hasOlderMessages,
     isFetchingNextPage: isFetchingOlderMessages,
   } = useInfiniteQuery({
-    ...chatMessagesPageOptions(sessionId ?? ""),
+    ...chatMessagesPageOptions(sessionId ?? "", 50, topicFilter),
     enabled: Boolean(sessionId) && enabled,
   });
 
@@ -460,6 +493,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     isStillActiveForRead,
     filterQueuedTask,
     inputRef: externalInputRef,
+    sendTopicId,
   } = options;
 
   const { t } = useT("chat");
@@ -1087,6 +1121,8 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
 
       const finalContent = content;
       const isNewSession = !sessionId;
+      // Topics belong to an existing chat; a new chat files nothing.
+      const topicId = isNewSession ? undefined : sendTopicId;
 
       apiLogger.info("sendChatMessage.start", {
         sessionId,
@@ -1116,11 +1152,14 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       // deduplication if realtime WS delivers this send before HTTP settles.
       const baselineIds = new Set<string>();
       if (sessionId) {
-        const pageData = qc.getQueryData<{ pages: ChatMessagesPage[] }>(
-          chatKeys.messagesPage(sessionId),
-        );
-        for (const page of pageData?.pages ?? []) {
-          for (const msg of page.messages) baselineIds.add(msg.id);
+        // The prefix covers the whole chat and every topic-filtered view of it.
+        const cachedPages = qc.getQueriesData<{ pages: ChatMessagesPage[] }>({
+          queryKey: chatKeys.messagesPage(sessionId),
+        });
+        for (const [, pageData] of cachedPages) {
+          for (const page of pageData?.pages ?? []) {
+            for (const msg of page.messages) baselineIds.add(msg.id);
+          }
         }
       }
       for (const q of livePendingAtStart?.queued_tasks ?? []) {
@@ -1168,6 +1207,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
           created_at: optimisticCreatedAt,
           attachments: draftAttachments,
           quoted_message: sendOptions?.quotedMessage,
+          ...filedTopicFields(topicId),
         },
       };
       updateOptimisticEntries((prev) => [...prev, optimisticEntry]);
@@ -1266,6 +1306,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
           result = await api.sendChatMessage(targetSessionId, finalContent, attachmentIds, {
             ...sendOptions,
             workspace: { workspaceId: wsId },
+            ...(topicId ? { topicId } : {}),
           });
         } catch (err) {
           clearOptimistic();
@@ -1326,6 +1367,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
           created_at: result.message_created_at ?? result.created_at,
           attachments: draftAttachments,
           quoted_message: sendOptions?.quotedMessage,
+          ...filedTopicFields(topicId),
         };
         if (result.steered === true) {
           markSteeredMessageId(result.message_id);
@@ -1434,6 +1476,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       isReadOnly,
       onSendAccepted,
       qc,
+      sendTopicId,
       sessionId,
       t,
       updateOptimisticEntries,

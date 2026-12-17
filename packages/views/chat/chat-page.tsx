@@ -12,6 +12,8 @@ import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
 import { sortChatSessions } from "@multica/core/chat/queries";
+import { useFeatureEnabled } from "@multica/core/config";
+import { CHAT_TOPICS_FLAG } from "@multica/core/feature-flags";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { ActorAvatar } from "../common/actor-avatar";
 import { CollectionPageState } from "../layout/collection-page";
@@ -39,6 +41,20 @@ import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { ChatPeekScope } from "./components/chat-peek-scope";
+import {
+  ChatTopicsHeaderButton,
+  ChatTopicsRail,
+  ChatTopicsSplit,
+  useChatTopicsRail,
+} from "./components/chat-topics-rail";
+import { ChatTopicComposerChip } from "./components/chat-topic-composer-chip";
+import {
+  sendTopicIdForTarget,
+  topicTargetForFilter,
+  useChatTopicMerges,
+  type ChatTopicFilter,
+  type ChatTopicTarget,
+} from "./components/use-chat-topics";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -73,9 +89,57 @@ export function ChatPage() {
   const isCompact = useIsCompact();
 
   const isSurfaceActive = isCurrentChatRoute && getCurrentSlug() === workspaceSlug;
+
+  // Topics (behind the chat_topics flag, never for channel-bound chats). The
+  // selected topic lives in the URL (`&topic=<id|general>`) and filters the
+  // transcript on the server; the composer chip says where the next message
+  // goes and follows the selection. The controller drops both when the open
+  // chat has no topics.
+  const topicsFlag = useFeatureEnabled(CHAT_TOPICS_FLAG, false);
+  const urlTopic = searchParams.get("topic") || null;
+  const [composerTarget, setComposerTarget] = useState<ChatTopicTarget>(() =>
+    topicTargetForFilter(urlTopic),
+  );
+
   const c = useChatController({
     isActive: isSurfaceActive,
+    topicFilter: urlTopic,
+    sendTopicId: sendTopicIdForTarget(composerTarget),
   });
+  const topicsEnabled = c.topicsEnabled ?? false;
+  const topicFilter: ChatTopicFilter = c.topicFilter ?? null;
+  const targetScope = `${c.activeSessionId ?? ""}:${topicFilter ?? ""}`;
+  const [prevTargetScope, setPrevTargetScope] = useState(targetScope);
+  if (targetScope !== prevTargetScope) {
+    setPrevTargetScope(targetScope);
+    setComposerTarget(topicTargetForFilter(topicFilter));
+  }
+  // A merged topic's view and composer target follow it into the target,
+  // whether this client merged it or another one did.
+  const topicMerges = useChatTopicMerges(c.activeSessionId, topicsEnabled);
+  const filterMergedInto = topicFilter ? topicMerges[topicFilter] : undefined;
+  const targetMergedInto = topicMerges[composerTarget];
+  if (targetMergedInto && !filterMergedInto) setComposerTarget(targetMergedInto);
+  const topicsRail = useChatTopicsRail({ openOnMount: !!topicFilter });
+  const setTopicRailOpen = topicsRail.setOpen;
+  // A deep link to a topic (a mention chip) opens the rail on it.
+  useEffect(() => {
+    if (topicFilter && !topicsRail.isMobile) setTopicRailOpen(true, { focus: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open on a new selection, not on a layout change
+  }, [topicFilter, setTopicRailOpen]);
+  const setTopicFilter = (filter: ChatTopicFilter) => {
+    if (!c.activeSessionId) return;
+    replace(
+      filter
+        ? wsPaths.chatTopic(c.activeSessionId, filter)
+        : wsPaths.chatSession(c.activeSessionId),
+    );
+  };
+  const activeSessionId = c.activeSessionId;
+  useEffect(() => {
+    if (!filterMergedInto || !activeSessionId || !isSurfaceActive) return;
+    replace(wsPaths.chatTopic(activeSessionId, filterMergedInto));
+  }, [filterMergedInto, activeSessionId, isSurfaceActive, replace, wsPaths]);
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
     sessions: c.sessions,
@@ -459,6 +523,60 @@ export function ChatPage() {
     </IconButton>
   ) : null;
 
+  // The conversation below its header: the transcript, banners, queue and
+  // composer. Beside the topics rail when the chat offers topics.
+  const conversationBody = (
+    <ChatConversationBody
+      conversation={c.conversation}
+      messageListScope={topicFilter}
+      enterTransition={activeTransition}
+      allowBodyFocusRedirect
+      onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
+      inputContextItems={contextItems}
+      extraFocusRequest={composerFocus.focusRequest}
+      appliedFocusRequest={composerFocus.appliedFocusRequest}
+      onFocusRequestApplied={composerFocus.onFocusRequestApplied}
+      onComposerDraftLoaded={composerFocus.onDraftLoaded}
+      inputLeftAdornment={
+        topicsEnabled && c.activeSessionId ? (
+          <ChatTopicComposerChip
+            sessionId={c.activeSessionId}
+            target={composerTarget}
+            onTargetChange={setComposerTarget}
+            disabled={c.isSessionArchived}
+          />
+        ) : undefined
+      }
+      emptyState={
+        <div
+          key={c.activeSessionId ?? "new"}
+          className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
+        >
+          <EmptyState
+            agent={c.activeAgent}
+            hasSessions={c.sessions.length > 0}
+            onPickPrompt={c.sendConversationStarter}
+          />
+        </div>
+      }
+      hideActiveWakeupCards
+      beforeQueueSlot={
+        <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
+          {v1Enabled && c.activeSessionId ? (
+            <V1ChatFollowupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+          ) : (
+            <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+          )}
+        </CollapsibleSlot>
+      }
+      inputProjects={c.projects}
+      inputProjectId={c.activeProjectId}
+      inputProjectContextUnsupported={c.projectContextUnsupported}
+      onInputProjectChange={changeProjectContext}
+      inputIsProjectUpdating={c.isProjectUpdating}
+    />
+  );
+
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
@@ -486,6 +604,16 @@ export function ChatPage() {
           agentLoading={c.agentsLoading}
           agent={c.activeAgent}
           onArchive={handleArchive}
+          topicsControl={
+            topicsEnabled ? (
+              <ChatTopicsHeaderButton
+                ref={topicsRail.buttonRef}
+                sessionId={c.currentSession.id}
+                open={topicsRail.open}
+                onToggle={topicsRail.toggle}
+              />
+            ) : undefined
+          }
         />
       ) : !isCompact && !effectiveListCollapsed && c.activeSessionId ? (
         // Keep the 48px header band reserved while the active session row
@@ -495,45 +623,28 @@ export function ChatPage() {
           {null}
         </PageHeader>
       ) : null}
-
-      <ChatConversationBody
-        conversation={c.conversation}
-        enterTransition={activeTransition}
-        allowBodyFocusRedirect
-        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
-        inputContextItems={contextItems}
-        extraFocusRequest={composerFocus.focusRequest}
-        appliedFocusRequest={composerFocus.appliedFocusRequest}
-        onFocusRequestApplied={composerFocus.onFocusRequestApplied}
-        onComposerDraftLoaded={composerFocus.onDraftLoaded}
-        emptyState={
-          <div
-            key={c.activeSessionId ?? "new"}
-            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
-          >
-            <EmptyState
-              agent={c.activeAgent}
-              hasSessions={c.sessions.length > 0}
-              onPickPrompt={c.sendConversationStarter}
-            />
-          </div>
-        }
-        hideActiveWakeupCards
-        beforeQueueSlot={
-          <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
-            {v1Enabled && c.activeSessionId ? (
-              <V1ChatFollowupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
-            ) : (
-              <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
-            )}
-          </CollapsibleSlot>
-        }
-        inputProjects={c.projects}
-        inputProjectId={c.activeProjectId}
-        inputProjectContextUnsupported={c.projectContextUnsupported}
-        onInputProjectChange={changeProjectContext}
-        inputIsProjectUpdating={c.isProjectUpdating}
-      />
+      {topicsFlag ? (
+        <ChatTopicsSplit
+          controller={topicsRail}
+          railLabel={t(($) => $.topics.rail_title)}
+          rail={
+            topicsEnabled && c.activeSessionId ? (
+              <ChatTopicsRail
+                sessionId={c.activeSessionId}
+                filter={topicFilter}
+                onFilterChange={setTopicFilter}
+                onClose={() => topicsRail.setOpen(false, { returnFocus: true })}
+                focusRequest={topicsRail.focusRequest}
+                readOnly={c.isSessionArchived}
+              />
+            ) : null
+          }
+        >
+          {conversationBody}
+        </ChatTopicsSplit>
+      ) : (
+        conversationBody
+      )}
     </div>
   );
 

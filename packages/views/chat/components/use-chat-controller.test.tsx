@@ -56,6 +56,7 @@ const h = vi.hoisted(() => {
   };
   const queryClient = {
     getQueryData: vi.fn(),
+    getQueriesData: vi.fn(() => []),
     setQueryData: vi.fn(),
     invalidateQueries: vi.fn(),
     cancelQueries: vi.fn(),
