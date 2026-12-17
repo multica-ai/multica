@@ -3475,6 +3475,8 @@ func newIssueCommentListTestCmd() *cobra.Command {
 	cmd.Flags().Int("tail", 0, "")
 	cmd.Flags().String("before", "", "")
 	cmd.Flags().String("before-id", "", "")
+	cmd.Flags().String("after", "", "")
+	cmd.Flags().Int64("since-revision", 0, "")
 	return cmd
 }
 

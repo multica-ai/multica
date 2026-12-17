@@ -105,6 +105,9 @@ type CommentResponse struct {
 	// pulls the folded comments back with `comment list --full`.
 	ThreadResolved *bool `json:"thread_resolved,omitempty"`
 	FoldedCount    *int  `json:"folded_count,omitempty"`
+	// RootMaxRevision is the thread's highest per-comment revision, set only
+	// on roots_only since_revision reads.
+	RootMaxRevision *int64 `json:"root_max_revision,omitempty"`
 	// TriggerOutcomes is the per-target result of every EXPLICIT @agent / @squad
 	// mention in this comment (MUL-4525 §2). It is additive and populated only on
 	// create/edit responses: old clients ignore it. A saved comment whose mention
@@ -433,6 +436,11 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		// Accept hyphenated alias to match CLI flag convention.
 		beforeIDStr = q.Get("before-id")
 	}
+	afterStr := q.Get("after")
+	sinceRevisionStr := q.Get("since_revision")
+	if sinceRevisionStr == "" {
+		sinceRevisionStr = q.Get("since-revision")
+	}
 
 	rootsOnlyStr := q.Get("roots_only")
 	if rootsOnlyStr == "" {
@@ -460,6 +468,39 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rootLimit = min(n, commentHardCap)
+	}
+
+	// Incremental comment reads. `after=<comment-id>` returns replies newer
+	// than that comment inside the requested thread; `since_revision=N`
+	// returns only comments (or root threads) with a per-comment revision > N.
+	if afterStr != "" {
+		if threadStr == "" {
+			writeError(w, http.StatusBadRequest, "after requires thread")
+			return
+		}
+		if tailStr != "" || recentStr != "" || sinceTime.Valid || beforeTimeStr != "" || sinceRevisionStr != "" || rootsOnly {
+			writeError(w, http.StatusBadRequest, "after cannot be combined with tail, recent, since, before, roots_only, or since_revision")
+			return
+		}
+	}
+	sinceRevision := int64(0)
+	sinceRevisionSet := false
+	if sinceRevisionStr != "" {
+		n, err := strconv.ParseInt(sinceRevisionStr, 10, 64)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "invalid since_revision parameter; expected non-negative integer")
+			return
+		}
+		if sinceTime.Valid || beforeTimeStr != "" || tailStr != "" || recentStr != "" {
+			writeError(w, http.StatusBadRequest, "since_revision cannot be combined with since, before, tail, or recent")
+			return
+		}
+		if !rootsOnly && threadStr == "" {
+			writeError(w, http.StatusBadRequest, "since_revision requires thread or roots_only")
+			return
+		}
+		sinceRevision = n
+		sinceRevisionSet = true
 	}
 
 	// summary=true is an orthogonal content projection: it clips each comment's
@@ -603,6 +644,43 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		threadTailSet = true
 	}
 
+	var afterAt pgtype.Timestamptz
+	var afterCommentID pgtype.UUID
+	afterSet := false
+	if afterStr != "" {
+		id, err := util.ParseUUID(afterStr)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid after parameter; expected UUID")
+			return
+		}
+		afterComment, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+			ID:          id,
+			WorkspaceID: issue.WorkspaceID,
+		})
+		if err != nil || afterComment.IssueID != issue.ID {
+			writeError(w, http.StatusNotFound, "after comment not found in this issue")
+			return
+		}
+		threadAnchor, err := util.ParseUUID(threadStr)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid thread parameter; expected UUID")
+			return
+		}
+		threadRoot, err := h.Queries.GetCommentThreadRootID(r.Context(), threadAnchor)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "thread anchor not found in this issue")
+			return
+		}
+		afterRoot, err := h.Queries.GetCommentThreadRootID(r.Context(), id)
+		if err != nil || afterRoot != threadRoot {
+			writeError(w, http.StatusBadRequest, "after comment is not in the requested thread")
+			return
+		}
+		afterAt = afterComment.CreatedAt
+		afterCommentID = id
+		afterSet = true
+	}
+
 	result, err := h.fetchCommentsForList(r.Context(), fetchCommentsArgs{
 		Issue:         issue,
 		Since:         sinceTime,
@@ -615,6 +693,11 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		BeforeID:      beforeUUID,
 		RootsOnly:     rootsOnly,
 		RootLimit:     rootLimit,
+		AfterAt:          afterAt,
+		AfterID:          afterCommentID,
+		AfterSet:         afterSet,
+		SinceRevision:    sinceRevision,
+		SinceRevisionSet: sinceRevisionSet,
 	})
 	if err != nil {
 		switch err {
@@ -628,6 +711,13 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to list comments")
 			return
 		}
+	}
+
+	if result.MaxRevision == 0 {
+		result.MaxRevision = maxRevisionOf(result.Comments)
+	}
+	if result.MaxRevision > 0 && (threadStr != "" || sinceRevisionSet) {
+		w.Header().Set("X-Multica-Max-Revision", strconv.FormatInt(result.MaxRevision, 10))
 	}
 
 	result.Comments = filterHiddenDelegatedFailureComments(result.Comments, result.RootStats, threadStr, rootsOnly)
@@ -669,6 +759,10 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			if st.LastActivityAt.Valid {
 				la := timestampToString(st.LastActivityAt)
 				resp[i].LastActivityAt = &la
+			}
+			if st.MaxRevision > 0 {
+				mr := st.MaxRevision
+				resp[i].RootMaxRevision = &mr
 			}
 			if c.ResolvedAt.Valid || st.ResolutionID.Valid {
 				resolved := true
@@ -767,6 +861,11 @@ type fetchCommentsArgs struct {
 	HasCursor     bool
 	BeforeAt      pgtype.Timestamptz
 	BeforeID      pgtype.UUID
+	AfterAt          pgtype.Timestamptz
+	AfterID          pgtype.UUID
+	AfterSet         bool
+	SinceRevision    int64
+	SinceRevisionSet bool
 }
 
 // fetchCommentsResult carries both the materialised comments and (for the
@@ -787,6 +886,9 @@ type fetchCommentsResult struct {
 	// Truncation alone does not imply this: completeCommentThreads makes the
 	// default newest window safe to fold by restoring or dropping whole threads.
 	FoldUnsafe bool
+	// MaxRevision is the highest per-comment revision in this response (or
+	// the highest thread max_revision on roots_only since_revision reads).
+	MaxRevision int64
 }
 
 // rootStat is the per-thread orientation metadata attached to each root comment
@@ -796,6 +898,9 @@ type rootStat struct {
 	LastActivityAt    pgtype.Timestamptz
 	ResolutionID      pgtype.UUID
 	ResolutionContent pgtype.Text
+	// MaxRevision is set by the since_revision roots query (max per-comment
+	// revision across the thread); zero on other roots_only paths.
+	MaxRevision int64
 }
 
 var (
@@ -818,6 +923,35 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		anchor, err := util.ParseUUID(args.ThreadAnchor)
 		if err != nil {
 			return fetchCommentsResult{}, errCommentThreadBadID
+		}
+		if args.AfterSet {
+			rows, err := h.Queries.ListThreadCommentsAfterForIssue(ctx, db.ListThreadCommentsAfterForIssueParams{
+				AnchorID:    anchor,
+				IssueID:     issue.ID,
+				WorkspaceID: issue.WorkspaceID,
+				AfterAt:     args.AfterAt,
+				AfterID:     args.AfterID,
+				RowLimit:    int32(commentHardCap),
+			})
+			if err != nil {
+				return fetchCommentsResult{}, err
+			}
+			comments := commentsFromAfterRows(rows)
+			return fetchCommentsResult{Comments: comments, MaxRevision: maxRevisionOf(comments)}, nil
+		}
+		if args.SinceRevisionSet {
+			rows, err := h.Queries.ListThreadCommentsSinceRevisionForIssue(ctx, db.ListThreadCommentsSinceRevisionForIssueParams{
+				AnchorID:      anchor,
+				IssueID:       issue.ID,
+				WorkspaceID:   issue.WorkspaceID,
+				SinceRevision: args.SinceRevision,
+				RowLimit:      int32(commentHardCap),
+			})
+			if err != nil {
+				return fetchCommentsResult{}, err
+			}
+			comments := commentsFromSinceRevisionRows(rows)
+			return fetchCommentsResult{Comments: comments, MaxRevision: maxRevisionOf(comments)}, nil
 		}
 		// Tailed path: paged query that returns root + the @reply_limit
 		// most recent replies (per (created_at, id)). The thread root is
@@ -1108,6 +1242,47 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		// they need reply context. Each root carries reply_count +
 		// last_activity_at so the reader can triage which thread to drill into.
 		stats := map[string]rootStat{}
+		if args.SinceRevisionSet {
+			rows, err := h.Queries.ListRootCommentsChangedSinceRevisionForIssue(ctx, db.ListRootCommentsChangedSinceRevisionForIssueParams{
+				IssueID:       issue.ID,
+				WorkspaceID:   issue.WorkspaceID,
+				SinceRevision: args.SinceRevision,
+				RowLimit:      commentProbeLimit(),
+			})
+			if err != nil {
+				return fetchCommentsResult{}, err
+			}
+			truncated := len(rows) > commentHardCap
+			if truncated {
+				rows = rows[:commentHardCap]
+			}
+			comments := make([]db.Comment, len(rows))
+			var maxRev int64
+			for i, r := range rows {
+				comments[i] = db.Comment{
+					ID: r.ID, IssueID: r.IssueID, AuthorType: r.AuthorType, AuthorID: r.AuthorID,
+					Content: r.Content, Type: r.Type, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+					ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
+					ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
+					PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
+					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
+					DeletedAt: r.DeletedAt,
+				}
+				stats[uuidToString(r.ID)] = rootStat{
+					ReplyCount:        int(r.ReplyCount),
+					LastActivityAt:    r.LastActivityAt,
+					ResolutionID:      r.ResolutionID,
+					ResolutionContent: r.ResolutionContent,
+					MaxRevision:       r.MaxRevision,
+				}
+				if r.MaxRevision > maxRev {
+					maxRev = r.MaxRevision
+				}
+			}
+			return fetchCommentsResult{
+				Comments: comments, RootStats: stats, CommentsTruncated: truncated, MaxRevision: maxRev,
+			}, nil
+		}
 		if args.Since.Valid {
 			rows, err := h.Queries.ListRootCommentsSinceForIssue(ctx, db.ListRootCommentsSinceForIssueParams{
 				IssueID:     issue.ID,
@@ -4920,4 +5095,46 @@ func filterHiddenDelegatedFailureComments(
 		}
 	}
 	return filtered
+}
+
+func commentsFromAfterRows(rows []db.ListThreadCommentsAfterForIssueRow) []db.Comment {
+	out := make([]db.Comment, len(rows))
+	for i, r := range rows {
+		out[i] = db.Comment{
+			ID: r.ID, IssueID: r.IssueID, AuthorType: r.AuthorType, AuthorID: r.AuthorID,
+			Content: r.Content, Type: r.Type, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
+			ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
+			PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
+			SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
+			DeletedAt: r.DeletedAt,
+		}
+	}
+	return out
+}
+
+func commentsFromSinceRevisionRows(rows []db.ListThreadCommentsSinceRevisionForIssueRow) []db.Comment {
+	out := make([]db.Comment, len(rows))
+	for i, r := range rows {
+		out[i] = db.Comment{
+			ID: r.ID, IssueID: r.IssueID, AuthorType: r.AuthorType, AuthorID: r.AuthorID,
+			Content: r.Content, Type: r.Type, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
+			ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
+			PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
+			SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
+			DeletedAt: r.DeletedAt,
+		}
+	}
+	return out
+}
+
+func maxRevisionOf(comments []db.Comment) int64 {
+	var max int64
+	for _, c := range comments {
+		if c.Revision > max {
+			max = c.Revision
+		}
+	}
+	return max
 }

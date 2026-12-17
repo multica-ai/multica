@@ -304,6 +304,145 @@ FROM (
 ) combined
 ORDER BY created_at ASC, id ASC;
 
+-- name: ListThreadCommentsAfterForIssue :many
+-- Replies in the thread containing @anchor_id that are strictly newer than
+-- the (created_at, id) cursor of @after_id. Powers `comment list --thread
+-- <id> --after <comment-id>` for incremental thread reads; the root itself is
+-- not returned (the caller already has it).
+WITH RECURSIVE root_of AS (
+    SELECT c.id, c.parent_id
+    FROM comment c
+    WHERE c.id = @anchor_id AND c.issue_id = @issue_id AND c.workspace_id = @workspace_id
+    UNION ALL
+    SELECT p.id, p.parent_id
+    FROM comment p
+    JOIN root_of r ON p.id = r.parent_id
+    WHERE p.issue_id = @issue_id AND p.workspace_id = @workspace_id
+),
+thread_root AS (
+    SELECT id FROM root_of WHERE parent_id IS NULL LIMIT 1
+),
+descendants AS (
+    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
+           c.created_at, c.updated_at, c.parent_id, c.workspace_id,
+           c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
+           c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at
+    FROM comment c
+    JOIN thread_root tr ON c.id = tr.id
+    UNION ALL
+    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
+           c.created_at, c.updated_at, c.parent_id, c.workspace_id,
+           c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
+           c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at
+    FROM comment c
+    JOIN descendants d ON c.parent_id = d.id
+    WHERE c.issue_id = @issue_id AND c.workspace_id = @workspace_id
+)
+SELECT d.id, d.issue_id, d.author_type, d.author_id, d.content, d.type,
+       d.created_at, d.updated_at, d.parent_id, d.workspace_id,
+       d.resolved_at, d.resolved_by_type, d.resolved_by_id, d.pinned_at, d.pinned_by_type, d.pinned_by_id,
+       d.source_task_id, d.quick_action_id, d.actor_source, d.actor_source_label, d.revision, d.deleted_at
+FROM descendants d
+WHERE d.id NOT IN (SELECT id FROM thread_root)
+  AND (d.created_at, d.id) > (@after_at::timestamptz, @after_id::uuid)
+ORDER BY d.created_at ASC, d.id ASC
+LIMIT @row_limit;
+
+-- name: ListThreadCommentsSinceRevisionForIssue :many
+-- Comments in the thread containing @anchor_id whose per-comment revision is
+-- greater than @since_revision (edited, resolved or newly touched comments).
+-- The root is included only when its own revision changed.
+WITH RECURSIVE root_of AS (
+    SELECT c.id, c.parent_id
+    FROM comment c
+    WHERE c.id = @anchor_id AND c.issue_id = @issue_id AND c.workspace_id = @workspace_id
+    UNION ALL
+    SELECT p.id, p.parent_id
+    FROM comment p
+    JOIN root_of r ON p.id = r.parent_id
+    WHERE p.issue_id = @issue_id AND p.workspace_id = @workspace_id
+),
+thread_root AS (
+    SELECT id FROM root_of WHERE parent_id IS NULL LIMIT 1
+),
+descendants AS (
+    SELECT c.id, c.parent_id, c.created_at, c.revision
+    FROM comment c
+    JOIN thread_root tr ON c.id = tr.id
+    UNION ALL
+    SELECT c.id, c.parent_id, c.created_at, c.revision
+    FROM comment c
+    JOIN descendants d ON c.parent_id = d.id
+    WHERE c.issue_id = @issue_id AND c.workspace_id = @workspace_id
+)
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
+       c.created_at, c.updated_at, c.parent_id, c.workspace_id,
+       c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
+       c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at
+FROM comment c
+JOIN descendants d ON d.id = c.id
+WHERE d.revision > @since_revision::bigint
+ORDER BY c.created_at ASC, c.id ASC
+LIMIT @row_limit;
+
+-- name: ListRootCommentsChangedSinceRevisionForIssue :many
+-- Root threads with any comment whose per-comment revision is greater than
+-- @since_revision, annotated with thread stats including max_revision.
+WITH RECURSIVE issue_comments AS MATERIALIZED (
+    SELECT c.id, c.parent_id, c.created_at, c.resolved_at, c.revision,
+           c.workspace_id = @workspace_id AS in_workspace
+    FROM comment c
+    WHERE c.issue_id = @issue_id
+),
+membership(id, root_id, comment_created_at, resolved_at, comment_revision) AS (
+    SELECT ic.id, ic.id, ic.created_at, ic.resolved_at, ic.revision
+    FROM issue_comments ic
+    WHERE ic.in_workspace AND ic.parent_id IS NULL
+    UNION ALL
+    SELECT ic.id, m.root_id, ic.created_at, ic.resolved_at, ic.revision
+    FROM issue_comments ic
+    JOIN membership m ON ic.parent_id = m.id
+    WHERE ic.in_workspace
+),
+thread_stats AS (
+    SELECT root_id,
+           (COUNT(*) - 1)::int AS reply_count,
+           MAX(comment_created_at)::timestamptz AS last_activity_at,
+           MAX(comment_revision)::bigint AS max_revision
+    FROM membership
+    GROUP BY root_id
+),
+thread_resolutions AS (
+    SELECT DISTINCT ON (m.root_id)
+           m.root_id,
+           m.id AS resolution_id
+    FROM membership m
+    WHERE m.id <> m.root_id
+      AND m.resolved_at IS NOT NULL
+    ORDER BY m.root_id, m.resolved_at DESC, m.comment_created_at ASC, m.id ASC
+),
+selected AS (
+    SELECT ts.root_id, ts.reply_count, ts.last_activity_at, ts.max_revision
+    FROM thread_stats ts
+    WHERE ts.max_revision > @since_revision::bigint
+    ORDER BY ts.last_activity_at DESC, ts.root_id DESC
+    LIMIT @row_limit
+)
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
+       c.created_at, c.updated_at, c.parent_id, c.workspace_id,
+       c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
+       c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at,
+       s.reply_count AS reply_count,
+       s.last_activity_at AS last_activity_at,
+       tr.resolution_id AS resolution_id,
+       rc.content AS resolution_content,
+       s.max_revision AS max_revision
+FROM selected s
+JOIN comment c ON c.id = s.root_id
+LEFT JOIN thread_resolutions tr ON tr.root_id = s.root_id
+LEFT JOIN comment rc ON rc.id = tr.resolution_id
+ORDER BY c.created_at ASC, c.id ASC;
+
 -- name: ListRecentThreadCommentsForIssue :many
 -- Returns the N most recently active threads (root + every descendant) rather
 -- than the N most recent rows. A thread's "last activity" is MAX(created_at)

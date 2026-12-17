@@ -540,6 +540,13 @@ func runDocGet(cmd *cobra.Command, args []string) error {
 	if err := client.GetJSON(ctx, "/api/docs/"+id+"?flush=true", &doc); err != nil {
 		return fmt.Errorf("get doc: %w", err)
 	}
+	if readCacheEnabled() {
+		if rev, ok := doc["revision"].(float64); ok {
+			cache := loadReadCache()
+			cache.Docs[id] = cachedDoc{Revision: int64(rev)}
+			saveReadCache(cache)
+		}
+	}
 	if output, _ := cmd.Flags().GetString("output"); output == "content" {
 		_, err := fmt.Fprint(os.Stdout, strVal(doc, "content"))
 		return err

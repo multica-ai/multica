@@ -230,6 +230,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--compact` aplica-se à saída JSON e remove campos que não carregam informação (como `issue_id` repetido e arrays vazios).
 - `--recent N` retorna os N tópicos com atividade mais recente junto com todas as respostas, o que pode ser extenso.
 - Tópicos resolvidos são recolhidos para a raiz e a conclusão por padrão; adicione `--full` para obter o texto completo.
+- `--after <comment-id>` (com `--thread`) retorna apenas respostas mais recentes que esse comentário; `--since-revision N` (com `--thread` ou `--roots-only`) retorna apenas comentários ou tópicos alterados. Em uma execução de agente, a CLI guarda o último id de comentário por tópico em `.multica/read-cache.json` e o reutiliza automaticamente.
 
 Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. O servidor projeta a página quando aceita o parâmetro `fields`, e a CLI filtra no cliente caso contrário; de qualquer forma a saída e o contexto são reduzidos.
 

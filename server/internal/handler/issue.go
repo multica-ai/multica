@@ -2783,6 +2783,36 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
+
+	// Incremental read fast paths, before the detail batch. Only full reads
+	// (no fields/compact projection) carry the ETag/delta contract.
+	if len(fields) == 0 && !compact {
+		if rawRev := r.URL.Query().Get("if_revision"); rawRev != "" {
+			rev, err := strconv.ParseInt(strings.TrimSpace(rawRev), 10, 64)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid if_revision parameter; expected integer")
+				return
+			}
+			if rev == issue.Revision {
+				writeJSON(w, http.StatusOK, issueUnchangedPayload(issue))
+				return
+			}
+		}
+		if rawETag := r.Header.Get("If-None-Match"); rawETag != "" && selectDescription {
+			if rev, snap, ok := parseIssueETag(rawETag); ok {
+				if rev == issue.Revision {
+					writeJSON(w, http.StatusOK, issueUnchangedPayload(issue))
+					return
+				}
+				resp := issueToResponse(issue, prefix)
+				changed := truncatedIssueStateSnapshot(issue).changedFieldsSince(snap)
+				w.Header().Set("ETag", issueETagValue(issue))
+				writeJSON(w, http.StatusOK, buildIssueDeltaResponse(issue, resp, changed))
+				return
+			}
+		}
+	}
+
 	resp := issueToResponse(issue, prefix)
 	needs := allIssueDetailReadNeeds()
 	if len(fields) > 0 {
@@ -2793,6 +2823,9 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 			Labels:        slices.Contains(fields, "labels"),
 			Attachments:   slices.Contains(fields, "attachments"),
 		}
+	}
+	if selectDescription && len(fields) == 0 && !compact {
+		w.Header().Set("ETag", issueETagValue(issue))
 	}
 	detail := h.readIssueDetail(r.Context(), issue, needs)
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)

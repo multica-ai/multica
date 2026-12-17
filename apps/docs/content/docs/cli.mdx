@@ -230,6 +230,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--compact` applies to JSON output and drops fields that carry no information (such as the echoed `issue_id` and empty arrays).
 - `--recent N` returns the N most recently active threads with every reply, which can be long.
 - Resolved threads are folded to their root and conclusion by default; add `--full` for the complete text.
+- `--after <comment-id>` (with `--thread`) returns only replies newer than that comment; `--since-revision N` (with `--thread` or `--roots-only`) returns only changed comments or threads. Inside a daemon task the CLI caches the last comment id per thread in `.multica/read-cache.json` and reuses it automatically.
 
 Lists can be trimmed to the fields you need, too: `multica issue list --output json --fields id,identifier,title,status`. The server projects the page when it supports the `fields` parameter, and the CLI filters client-side otherwise — either way it shrinks output and context.
 

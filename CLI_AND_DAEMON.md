@@ -925,6 +925,13 @@ multica issue comment unpin <comment-id>
 multica issue comment delete <comment-id>
 ```
 
+Incremental comment reads: `--thread <id> --after <comment-id>` returns only replies newer than that
+comment; `--thread <id> --since-revision N` returns comments whose per-comment revision is above N;
+`--roots-only --since-revision N` returns only threads with a changed comment (each root carries
+`root_max_revision`, and `X-Multica-Max-Revision` reports the page's highest revision). Inside a
+daemon task the CLI keeps the last comment id per thread in `.multica/read-cache.json` and sends
+`--after` automatically on a subsequent read of the same thread.
+
 Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic. If a canonical `@agent` or `@squad` mention cannot be triggered (for example, blocked by permissions or routing), the comment is still saved and the CLI prints `Mention not triggered: <type> <id> was blocked (<reason_code>).` to stderr.
 
 **`--before` / `--before-id` semantics depend on the paging mode**, by

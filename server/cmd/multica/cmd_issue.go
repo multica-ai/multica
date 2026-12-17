@@ -831,6 +831,8 @@ func init() {
 	issueCommentListCmd.Flags().Int("tail", 0, "Only valid with --thread. Cap reply count to the N most recent replies; the thread root is always included (even with --tail 0). Use --before/--before-id to scroll to older replies.")
 	issueCommentListCmd.Flags().Int("recent", 0, "Return the N most recently active threads. N caps THREADS, not comments: every thread carries its root plus EVERY descendant with no per-thread cap, so on an issue with fewer than N root threads this returns the entire history (minus folded resolved threads). Prefer two bounded reads: scan with --roots-only --summary, then open selected threads with --thread <id> --tail N. Use --before/--before-id from the previous response to scroll to older threads.")
 	issueCommentListCmd.Flags().Bool("roots-only", false, "Only return top-level comments (parent_id is null). Each root also carries reply_count + last_activity_at so you can triage which thread to open.")
+	issueCommentListCmd.Flags().String("after", "", "Only valid with --thread: return only replies newer than this comment id (incremental thread read).")
+	issueCommentListCmd.Flags().Int64("since-revision", 0, "Only valid with --thread or --roots-only: return only comments (or root threads) with a comment revision greater than N.")
 	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, and empty arrays. Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
 	issueCommentListCmd.Flags().Bool("summary", false, "Clip each comment's content to a short preview (sets content_truncated) so you can scan a list without pulling full bodies. Composes with any mode.")
 	issueCommentListCmd.Flags().Bool("full", false, "Escape hatch: return every comment in resolved threads verbatim. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. Pass --full when you need the folded discussion. No effect on --since/--tail/--roots-only reads, which are never folded.")
@@ -1455,6 +1457,14 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 	// default (no --fields) or when --fields names pinned_comments. A narrow
 	// --fields otherwise pays for a section the projection would drop.
 	wantPinned := len(fields) == 0 || slices.Contains(fields, "pinned_comments")
+	resolveProps, _ := cmd.Flags().GetBool("resolve-properties")
+	cacheEnabled := readCacheEnabled() && output != "table" && len(fields) == 0 && !compact && !resolveProps
+	cache := readCache{}
+	var cachedIssueEntry cachedIssue
+	if cacheEnabled {
+		cache = loadReadCache()
+		cachedIssueEntry = cache.Issues[issueRef.ID]
+	}
 	path := "/api/issues/" + issueRef.ID
 	if output != "table" {
 		query := url.Values{}
@@ -1473,13 +1483,51 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 		if compact && !wantPinned {
 			query.Set("compact", "true")
 		}
+		if cacheEnabled && cachedIssueEntry.Revision > 0 && cachedIssueEntry.ETag == "" {
+			query.Set("if_revision", fmt.Sprintf("%d", cachedIssueEntry.Revision))
+		}
 		if len(query) > 0 {
 			path += "?" + query.Encode()
 		}
 	}
 	var issue map[string]any
-	if err := client.GetJSON(ctx, path, &issue); err != nil {
+	var respHeaders http.Header
+	if cacheEnabled && cachedIssueEntry.ETag != "" {
+		respHeaders, err = client.GetJSONWithRequestHeaders(ctx, path, map[string]string{"If-None-Match": cachedIssueEntry.ETag}, &issue)
+	} else if cacheEnabled {
+		respHeaders, err = client.GetJSONWithHeaders(ctx, path, &issue)
+	} else {
+		err = client.GetJSON(ctx, path, &issue)
+	}
+	if err != nil {
 		return fmt.Errorf("get issue: %w", err)
+	}
+	// Incremental responses: unchanged issues and changed-field deltas carry no
+	// pinned_comments/description unless changed; return them as-is and refresh
+	// the cache cursor.
+	if cacheEnabled {
+		if unchanged, _ := issue["unchanged"].(bool); unchanged {
+			if rev, ok := issue["revision"].(float64); ok {
+				cachedIssueEntry.Revision = int64(rev)
+			}
+			cache.Issues[issueRef.ID] = cachedIssueEntry
+			saveReadCache(cache)
+			return cli.PrintJSON(os.Stdout, issue)
+		}
+		if changed, _ := issue["changed"].(bool); changed {
+			if rev, ok := issue["revision"].(float64); ok {
+				cachedIssueEntry.Revision = int64(rev)
+			}
+			if dr, ok := issue["description_revision"].(float64); ok {
+				cachedIssueEntry.DescriptionRevision = int64(dr)
+			}
+			if et := respHeaders.Get("ETag"); et != "" {
+				cachedIssueEntry.ETag = et
+			}
+			cache.Issues[issueRef.ID] = cachedIssueEntry
+			saveReadCache(cache)
+			return cli.PrintJSON(os.Stdout, issue)
+		}
 	}
 	issueID := strVal(issue, "id")
 	if issueID == "" {
@@ -1540,6 +1588,24 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 	}
 	if compact {
 		compactIssueJSONMap(issue)
+	}
+	if cacheEnabled {
+		if rev, ok := issue["revision"].(float64); ok {
+			cachedIssueEntry.Revision = int64(rev)
+		}
+		if dr, ok := issue["description_revision"].(float64); ok {
+			cachedIssueEntry.DescriptionRevision = int64(dr)
+		}
+		if respHeaders != nil {
+			if et := respHeaders.Get("ETag"); et != "" {
+				cachedIssueEntry.ETag = et
+			}
+		}
+		cache.Issues[issueRef.ID] = cachedIssueEntry
+		if issueID != issueRef.ID {
+			cache.Issues[issueID] = cachedIssueEntry
+		}
+		saveReadCache(cache)
 	}
 	return cli.PrintJSON(os.Stdout, issue)
 }
@@ -3003,6 +3069,10 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	tailSet := cmd.Flags().Changed("tail")
 	before, _ := cmd.Flags().GetString("before")
 	beforeID, _ := cmd.Flags().GetString("before-id")
+	after, _ := cmd.Flags().GetString("after")
+	afterSet := cmd.Flags().Changed("after")
+	sinceRevision, _ := cmd.Flags().GetInt64("since-revision")
+	sinceRevisionSet := cmd.Flags().Changed("since-revision")
 
 	// Mirror the server-side combination rules client-side so the user gets
 	// a clear local error instead of a 400 round-trip. These match the
@@ -3036,6 +3106,37 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	}
 	if before != "" && !recentSet && !(thread != "" && tailSet) {
 		return fmt.Errorf("--before / --before-id require --recent (thread cursor) or --thread + --tail (reply cursor)")
+	}
+	if afterSet {
+		if thread == "" {
+			return fmt.Errorf("--after requires --thread")
+		}
+		if tailSet || recentSet || since != "" || before != "" || rootsOnly || sinceRevisionSet {
+			return fmt.Errorf("--after cannot be combined with --tail, --recent, --since, --before, --roots-only, or --since-revision")
+		}
+	}
+	if sinceRevisionSet {
+		if since != "" || before != "" || tailSet || recentSet {
+			return fmt.Errorf("--since-revision cannot be combined with --since, --before, --tail, or --recent")
+		}
+		if !rootsOnly && thread == "" {
+			return fmt.Errorf("--since-revision requires --thread or --roots-only")
+		}
+		if sinceRevision < 0 {
+			return fmt.Errorf("--since-revision must be a non-negative integer")
+		}
+	}
+
+	cacheEnabled := readCacheEnabled()
+	cache := readCache{}
+	autoAfterID := ""
+	if cacheEnabled {
+		cache = loadReadCache()
+		if thread != "" && !afterSet && since == "" && !tailSet && before == "" && !sinceRevisionSet && !rootsOnly && !full {
+			if entry, ok := cache.Threads[thread]; ok && entry.LastCommentID != "" {
+				autoAfterID = entry.LastCommentID
+			}
+		}
 	}
 
 	params := url.Values{}
@@ -3073,6 +3174,14 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 		params.Set("before", before)
 		params.Set("before_id", beforeID)
 	}
+	if afterSet {
+		params.Set("after", after)
+	} else if autoAfterID != "" {
+		params.Set("after", autoAfterID)
+	}
+	if sinceRevisionSet {
+		params.Set("since_revision", fmt.Sprintf("%d", sinceRevision))
+	}
 
 	path := "/api/issues/" + issueRef.ID + "/comments"
 	if len(params) > 0 {
@@ -3097,6 +3206,64 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 				label = "Next reply cursor"
 			}
 			fmt.Fprintf(os.Stderr, "%s: --before %s --before-id %s\n", label, nb, nbid)
+		}
+	}
+
+	if cacheEnabled {
+		if thread != "" {
+			entry := cache.Threads[thread]
+			entryChanged := false
+			if !sinceRevisionSet && len(comments) > 0 {
+				if id := strVal(comments[len(comments)-1], "id"); id != "" && id != entry.LastCommentID {
+					entry.LastCommentID = id
+					entryChanged = true
+				}
+			}
+			if autoAfterID == "" && !sinceRevisionSet && !afterSet && !tailSet && before == "" {
+				n := len(comments) - 1
+				if n < 0 {
+					n = 0
+				}
+				if entry.ReplyCount != n {
+					entry.ReplyCount = n
+					entryChanged = true
+				}
+			}
+			if mr := respHeaders.Get("X-Multica-Max-Revision"); mr != "" {
+				if v, err := strconv.ParseInt(mr, 10, 64); err == nil && v != entry.Revision {
+					entry.Revision = v
+					entryChanged = true
+				}
+			}
+			if entryChanged {
+				cache.Threads[thread] = entry
+				saveReadCache(cache)
+			}
+		} else if rootsOnly && len(comments) > 0 {
+			anyChanged := false
+			for _, c := range comments {
+				id := strVal(c, "id")
+				if id == "" {
+					continue
+				}
+				entry := cache.Threads[id]
+				entryChanged := false
+				if rc, ok := c["reply_count"].(float64); ok && int(rc) != entry.ReplyCount {
+					entry.ReplyCount = int(rc)
+					entryChanged = true
+				}
+				if mr, ok := c["root_max_revision"].(float64); ok && int64(mr) != entry.Revision {
+					entry.Revision = int64(mr)
+					entryChanged = true
+				}
+				if entryChanged {
+					cache.Threads[id] = entry
+					anyChanged = true
+				}
+			}
+			if anyChanged {
+				saveReadCache(cache)
+			}
 		}
 	}
 

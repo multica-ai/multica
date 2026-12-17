@@ -230,6 +230,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--compact` 只作用于 JSON 输出，去掉不带信息的字段（例如重复的 `issue_id`、空数组）。
 - `--recent N` 返回最近活跃的 N 个线程，每个线程带上全部回复，回复多时输出可能很长。
 - 已解决的线程默认折叠成首条评论和结论，需要原文时加 `--full`。
+- `--after <comment-id>`（配合 `--thread`）只返回比该评论更新的回复；`--since-revision N`（配合 `--thread` 或 `--roots-only`）只返回有变化的评论或线程。智能体任务内 CLI 会把每个线程最后看到的评论 ID 缓存在 `.multica/read-cache.json` 并自动复用。
 
 列表也可以只取需要的字段：`multica issue list --output json --fields id,identifier,title,status`。服务器支持 `fields` 参数时直接在服务端裁剪响应，旧服务器则由 CLI 本地筛选；两种方式都能减少输出和上下文。
 
