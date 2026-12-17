@@ -19,6 +19,35 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
+func cleanupCreatedIssues(t *testing.T, issueIDs ...string) {
+	t.Helper()
+	t.Cleanup(func() {
+		cleanCtx := context.Background()
+		for _, id := range issueIDs {
+			if id == "" {
+				continue
+			}
+			_, _ = testPool.Exec(cleanCtx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, id)
+			_, _ = testPool.Exec(cleanCtx, `DELETE FROM issue WHERE id = $1`, id)
+		}
+	})
+}
+
+func cleanupCreatedChatSessions(t *testing.T, sessionIDs ...string) {
+	t.Helper()
+	t.Cleanup(func() {
+		cleanCtx := context.Background()
+		for _, id := range sessionIDs {
+			if id == "" {
+				continue
+			}
+			_, _ = testPool.Exec(cleanCtx, `DELETE FROM chat_task_supplement WHERE chat_session_id = $1`, id)
+			_, _ = testPool.Exec(cleanCtx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, id)
+			_, _ = testPool.Exec(cleanCtx, `DELETE FROM chat_session WHERE id = $1`, id)
+		}
+	})
+}
+
 func sendDirectChatJSON(t *testing.T, sessionID string, body map[string]any, wantStatus int) SendChatMessageResponse {
 	t.Helper()
 	payload := make(map[string]any, len(body)+1)
@@ -116,19 +145,20 @@ func TestDirectChatCommands_HelpAndClear(t *testing.T) {
 	}
 
 	// Simulate an in-flight turn completing right after /clear and re-writing session_id.
-	// The next user turn MUST still get force_fresh_session=true because of the pending context_reset.
+	// The next user turn belongs to the new context_reset_id epoch, so claiming it
+	// ignores the un-scoped chat_session pointer and starts with an empty prior_session_id.
 	dbfx.Exec(t, `UPDATE chat_session SET session_id = 'prov-stale-race' WHERE id = $1`, sessionID)
 
 	nextResp := sendDirectChatJSON(t, sessionID, map[string]any{"content": "fresh topic"}, http.StatusCreated)
 	if nextResp.TaskID == "" {
 		t.Fatalf("expected task after /clear, got %+v", nextResp)
 	}
-	var forceFresh bool
-	if err := testPool.QueryRow(ctx, `SELECT force_fresh_session FROM agent_task_queue WHERE id = $1`, nextResp.TaskID).Scan(&forceFresh); err != nil {
+	var resetEpochID string
+	if err := testPool.QueryRow(ctx, `SELECT COALESCE(context->>'context_reset_id', '') FROM agent_task_queue WHERE id = $1`, nextResp.TaskID).Scan(&resetEpochID); err != nil {
 		t.Fatal(err)
 	}
-	if !forceFresh {
-		t.Fatalf("expected force_fresh_session=true on first turn after bare /clear")
+	if resetEpochID != clearResp.MessageID {
+		t.Fatalf("context_reset_id = %q, want %q", resetEpochID, clearResp.MessageID)
 	}
 	claimed := claimDirectChatTask(t, runtimeID, daemonID)
 	if claimed == nil || claimed.PriorSessionID != "" || claimed.ChatMessage != "fresh topic" {
@@ -157,6 +187,7 @@ func TestDirectChatCommands_ClearWithMessageAndNew(t *testing.T) {
 	// Bare `/new` creates a new explicitly-created session without enqueuing a task,
 	// and includes inline new_session metadata so clients can seed cache before switching.
 	newBare := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/new"}, http.StatusCreated)
+	cleanupCreatedChatSessions(t, newBare.NewSessionID)
 	if newBare.Command != "new" || newBare.NewSessionID == "" || newBare.NewSessionID == sessionID || newBare.TaskID != "" {
 		t.Fatalf("unexpected bare /new response: %+v", newBare)
 	}
@@ -173,6 +204,7 @@ func TestDirectChatCommands_ClearWithMessageAndNew(t *testing.T) {
 
 	// `/new <msg>` creates another session and enqueues the opening message on it.
 	newWithMsg := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/new investigate slow query"}, http.StatusCreated)
+	cleanupCreatedChatSessions(t, newWithMsg.NewSessionID)
 	if newWithMsg.Command != "new" || newWithMsg.NewSessionID == "" || newWithMsg.TaskID == "" {
 		t.Fatalf("unexpected /new <msg> response: %+v", newWithMsg)
 	}
@@ -268,6 +300,7 @@ func TestDirectChatCommands_IssueAndIdempotency(t *testing.T) {
 		"submission_id": subID,
 	}
 	created := sendDirectChatJSON(t, sessionID, payload, http.StatusCreated)
+	cleanupCreatedIssues(t, created.CreatedIssueID)
 	if created.Command != "issue" || created.CreatedIssueID == "" || created.CreatedIssueIdentifier == "" {
 		t.Fatalf("unexpected /issue response: %+v", created)
 	}
@@ -379,9 +412,11 @@ func TestDirectChatCommands_IssuePrivateProjectFailClosed(t *testing.T) {
 		t.Fatalf("insert private project: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, privProjID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM project_member WHERE project_id = $1`, privProjID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, privProjID)
+		cleanCtx := context.Background()
+		_, _ = testPool.Exec(cleanCtx, `DELETE FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE project_id = $1)`, privProjID)
+		_, _ = testPool.Exec(cleanCtx, `DELETE FROM issue WHERE project_id = $1`, privProjID)
+		_, _ = testPool.Exec(cleanCtx, `DELETE FROM project_member WHERE project_id = $1`, privProjID)
+		_, _ = testPool.Exec(cleanCtx, `DELETE FROM project WHERE id = $1`, privProjID)
 	})
 	dbfx.Exec(t, `INSERT INTO project_member (project_id, workspace_id, user_id) VALUES ($1, $2, $3)`, privProjID, testWorkspaceID, otherUserID)
 	dbfx.Exec(t, `INSERT INTO project_member (project_id, workspace_id, user_id) VALUES ($1, $2, $3)`, privProjID, testWorkspaceID, testUserID)
@@ -569,6 +604,9 @@ func TestDirectChatCommands_ConcurrentSubmissionIdempotency(t *testing.T) {
 		before := dbfx.Count(t, `SELECT count(*) FROM chat_session WHERE agent_id = $1`, agentID)
 		subID := uuid.NewString()
 		res := runConcurrent(t, sessionID, map[string]any{"content": "/new", "submission_id": subID})
+		for _, r := range res {
+			cleanupCreatedChatSessions(t, r.NewSessionID)
+		}
 		for i := 1; i < workers; i++ {
 			if res[i].NewSessionID == "" || res[i].NewSessionID != res[0].NewSessionID {
 				t.Fatalf("worker %d NewSessionID=%q != %q", i, res[i].NewSessionID, res[0].NewSessionID)
@@ -585,6 +623,9 @@ func TestDirectChatCommands_ConcurrentSubmissionIdempotency(t *testing.T) {
 		subID := uuid.NewString()
 		title := "Concurrent issue " + uuid.NewString()[:8]
 		res := runConcurrent(t, sessionID, map[string]any{"content": "/issue " + title, "submission_id": subID})
+		for _, r := range res {
+			cleanupCreatedIssues(t, r.CreatedIssueID)
+		}
 		for i := 1; i < workers; i++ {
 			if res[i].CreatedIssueID == "" || res[i].CreatedIssueID != res[0].CreatedIssueID {
 				t.Fatalf("worker %d CreatedIssueID=%q != %q", i, res[i].CreatedIssueID, res[0].CreatedIssueID)
@@ -754,7 +795,9 @@ func TestDirectChatCommands_IssueBoundedPoolConcurrency(t *testing.T) {
 		Config{AllowSignup: true},
 	)
 
-	_, sessionID, _, _ := setupDirectChatSession(t, ctx, "bounded pool /issue")
+	// Pass context.Background() (not t.Context()) into fixture setup because
+	// t.Context() is already cancelled before t.Cleanup callbacks execute.
+	_, sessionID, _, _ := setupDirectChatSession(t, context.Background(), "bounded pool /issue")
 
 	start := make(chan struct{})
 	results := make([]SendChatMessageResponse, workers)
@@ -784,12 +827,15 @@ func TestDirectChatCommands_IssueBoundedPoolConcurrency(t *testing.T) {
 	wg.Wait()
 
 	seen := map[string]bool{}
+	createdIDs := make([]string, 0, workers)
 	for i, r := range results {
 		if r.CreatedIssueID == "" {
 			t.Fatalf("worker %d returned empty CreatedIssueID: %+v", i, r)
 		}
 		seen[r.CreatedIssueID] = true
+		createdIDs = append(createdIDs, r.CreatedIssueID)
 	}
+	cleanupCreatedIssues(t, createdIDs...)
 	if len(seen) != workers {
 		t.Fatalf("got %d distinct issues across %d distinct submission_ids, want %d", len(seen), workers, workers)
 	}
@@ -816,7 +862,7 @@ func TestDirectChatCommands_RetryDoesNotBypassClear(t *testing.T) {
 	}
 
 	t.Run("plain task auto-retry after bare clear neither accepts steering nor revives prior session", func(t *testing.T) {
-		_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "plain retry after clear")
+		_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, context.Background(), "plain retry after clear")
 		dbfx.Exec(t, `UPDATE agent_runtime SET provider = 'codex' WHERE id = $1`, runtimeID)
 		dbfx.Exec(t, `UPDATE chat_session SET session_id = 'prov-pre-clear', runtime_id = $2 WHERE id = $1`, sessionID, runtimeID)
 
@@ -880,7 +926,7 @@ func TestDirectChatCommands_RetryDoesNotBypassClear(t *testing.T) {
 	})
 
 	t.Run("compact auto-retry after bare clear neither duplicates divider nor re-injects summary", func(t *testing.T) {
-		_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "compact retry after clear")
+		_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, context.Background(), "compact retry after clear")
 		dbfx.Exec(t, `UPDATE chat_session SET session_id = 'prov-before-compact', runtime_id = $2 WHERE id = $1`, sessionID, runtimeID)
 
 		compactResp := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/compact focus on auth"}, http.StatusCreated)
@@ -936,9 +982,23 @@ func TestDirectChatCommands_CompactPromotedTurnAllowsSteering(t *testing.T) {
 		t.Skip("database not available")
 	}
 	ctx := t.Context()
-	_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "compact promoted steer")
+	_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, context.Background(), "compact promoted steer")
 	dbfx.Exec(t, `UPDATE agent_runtime SET provider = 'codex' WHERE id = $1`, runtimeID)
 	dbfx.Exec(t, `UPDATE chat_session SET session_id = 'prov-old', runtime_id = $2 WHERE id = $1`, sessionID, runtimeID)
+
+	assertPendingCanSupplement := func(t *testing.T, want bool) {
+		t.Helper()
+		req := withChatTestWorkspaceCtx(t, withURLParam(
+			newRequest("GET", "/api/chat/sessions/"+sessionID+"/pending-task", nil),
+			"sessionId",
+			sessionID,
+		))
+		var pending PendingChatTaskResponse
+		testutil.Call(t, testHandler.GetPendingChatTask, req).Want(http.StatusOK).JSON(&pending)
+		if pending.CanSupplement != want {
+			t.Fatalf("pending can_supplement = %v, want %v (%+v)", pending.CanSupplement, want, pending)
+		}
+	}
 
 	// 1. Start running /compact.
 	compactResp := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/compact"}, http.StatusCreated)
@@ -949,52 +1009,272 @@ func TestDirectChatCommands_CompactPromotedTurnAllowsSteering(t *testing.T) {
 	if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(compactResp.TaskID), service.TaskStartCapabilities{Supplement: true}); err != nil {
 		t.Fatalf("StartTask compact: %v", err)
 	}
+	assertPendingCanSupplement(t, false)
 
-	// 2. Queue a normal follow-up BEFORE /compact finishes (so its created_at < compact divider created_at).
-	queuedResp := sendDirectChatJSON(t, sessionID, map[string]any{
+	// 2. Queue TWO normal follow-ups (A and B) BEFORE /compact finishes.
+	queuedA := sendDirectChatJSON(t, sessionID, map[string]any{
 		"steer":   true,
-		"content": "continue after compact",
+		"content": "queued turn A after compact",
 	}, http.StatusCreated)
-	if queuedResp.Steered || !queuedResp.Queued {
-		t.Fatalf("follow-up while /compact runs must queue, got %+v", queuedResp)
+	if queuedA.Steered || !queuedA.Queued {
+		t.Fatalf("follow-up A while /compact runs must queue, got %+v", queuedA)
+	}
+	queuedB := sendDirectChatJSON(t, sessionID, map[string]any{
+		"steer":   true,
+		"content": "queued turn B after compact",
+	}, http.StatusCreated)
+	if queuedB.Steered || !queuedB.Queued {
+		t.Fatalf("follow-up B while /compact runs must queue, got %+v", queuedB)
 	}
 
-	// 3. Complete /compact -> inserts context_reset divider (with task_id = compact) and promotes queuedResp.
+	// 3. Complete /compact -> inserts context_reset divider and moves BOTH A and B into the new epoch.
 	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(compactResp.TaskID), []byte(`{"output":"COMPACTED_SUMMARY_BODY"}`), "prov-old", "/work", "", false, "", ""); err != nil {
 		t.Fatalf("CompleteTask compact: %v", err)
 	}
 
-	// 4. Claim & start the promoted follow-up with supplement capability.
-	promotedClaim := claimDirectChatTask(t, runtimeID, daemonID)
-	if promotedClaim == nil || promotedClaim.ID != queuedResp.TaskID {
-		t.Fatalf("claimed = %+v, want promoted %s", promotedClaim, queuedResp.TaskID)
+	// 4. Claim & start A -> fresh session with compacted summary, steering allowed.
+	claimA := claimDirectChatTask(t, runtimeID, daemonID)
+	if claimA == nil || claimA.ID != queuedA.TaskID {
+		t.Fatalf("claimed = %+v, want A %s", claimA, queuedA.TaskID)
 	}
-	if !strings.Contains(promotedClaim.ChatMessage, "COMPACTED_SUMMARY_BODY") {
-		t.Fatalf("promoted turn missing compacted summary: %q", promotedClaim.ChatMessage)
+	if claimA.PriorSessionID != "" || !strings.Contains(claimA.ChatMessage, "COMPACTED_SUMMARY_BODY") {
+		t.Fatalf("turn A must start fresh with compacted summary, got %+v", claimA)
 	}
-	if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(promotedClaim.ID), service.TaskStartCapabilities{Supplement: true}); err != nil {
-		t.Fatalf("StartTask promoted: %v", err)
+	if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(claimA.ID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+		t.Fatalf("StartTask A: %v", err)
 	}
-
-	// 5. Both GET /pending-task and POST /messages MUST agree that steering is allowed.
-	req := withChatTestWorkspaceCtx(t, withURLParam(
-		newRequest("GET", "/api/chat/sessions/"+sessionID+"/pending-task", nil),
-		"sessionId",
-		sessionID,
-	))
-	var pending PendingChatTaskResponse
-	testutil.Call(t, testHandler.GetPendingChatTask, req).Want(http.StatusOK).JSON(&pending)
-	if !pending.CanSupplement {
-		t.Fatalf("pending can_supplement = false for compact-promoted running turn, want true (%+v)", pending)
-	}
-
-	steeredResp := sendDirectChatJSON(t, sessionID, map[string]any{
+	assertPendingCanSupplement(t, true)
+	steeredA := sendDirectChatJSON(t, sessionID, map[string]any{
 		"steer":   true,
-		"content": "additional detail while promoted turn runs",
+		"content": "steer into A",
 	}, http.StatusCreated)
-	if !steeredResp.Steered || steeredResp.Queued || steeredResp.TaskID != promotedClaim.ID {
-		t.Fatalf("follow-up while compact-promoted turn runs did not steer: got %+v (want task %s)", steeredResp, promotedClaim.ID)
+	if !steeredA.Steered || steeredA.Queued || steeredA.TaskID != claimA.ID {
+		t.Fatalf("follow-up while A runs did not steer: got %+v (want task %s)", steeredA, claimA.ID)
 	}
+	// Mark A's supplement delivered (as the daemon acks before completing A) so
+	// CompleteTask does not requeue the supplement ahead of B.
+	dbfx.Exec(t, `UPDATE chat_task_supplement SET status = 'delivered' WHERE task_id = $1`, claimA.ID)
+
+	// Complete A establishing a fresh provider session S_new in the post-compact epoch.
+	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(claimA.ID), []byte(`{"output":"A done"}`), "prov-post-compact-new", "/work", "", false, "", ""); err != nil {
+		t.Fatalf("CompleteTask A: %v", err)
+	}
+
+	// 5. Claim & start B -> resumes S_new (no duplicate summary) AND steering MUST be allowed.
+	claimB := claimDirectChatTask(t, runtimeID, daemonID)
+	if claimB == nil || claimB.ID != queuedB.TaskID {
+		t.Fatalf("claimed = %+v, want B %s", claimB, queuedB.TaskID)
+	}
+	if claimB.PriorSessionID != "prov-post-compact-new" {
+		t.Fatalf("turn B prior_session_id = %q, want prov-post-compact-new", claimB.PriorSessionID)
+	}
+	if strings.Contains(claimB.ChatMessage, "COMPACTED_SUMMARY_BODY") {
+		t.Fatalf("turn B must not re-inject compacted summary when resuming S_new: %q", claimB.ChatMessage)
+	}
+	if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(claimB.ID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+		t.Fatalf("StartTask B: %v", err)
+	}
+	assertPendingCanSupplement(t, true)
+	steeredB := sendDirectChatJSON(t, sessionID, map[string]any{
+		"steer":   true,
+		"content": "steer into B",
+	}, http.StatusCreated)
+	if !steeredB.Steered || steeredB.Queued || steeredB.TaskID != claimB.ID {
+		t.Fatalf("follow-up while second compact-queued turn B runs did not steer: got %+v (want task %s)", steeredB, claimB.ID)
+	}
+}
+
+func TestDirectChatCommands_ResetEpochAcrossRetriesAndQueueChanges(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+
+	// Helper: finish one initial turn that records provider session S on both
+	// chat_session and agent_task_queue so fallback history contains S.
+	seedPriorSessionS := func(t *testing.T, label string) (sessionID, runtimeID, daemonID string) {
+		t.Helper()
+		_, sessionID, runtimeID, daemonID = setupDirectChatSession(t, context.Background(), label)
+		dbfx.Exec(t, `UPDATE agent_runtime SET provider = 'codex' WHERE id = $1`, runtimeID)
+		first := sendDirectChatJSON(t, sessionID, map[string]any{"content": "initial turn"}, http.StatusCreated)
+		claimed := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimed == nil || claimed.ID != first.TaskID {
+			t.Fatalf("claim initial: got %+v, want %s", claimed, first.TaskID)
+		}
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(first.TaskID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+			t.Fatalf("start initial: %v", err)
+		}
+		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(first.TaskID), []byte(`{"output":"initial reply"}`), "prov-session-S", "/work", "", false, "", ""); err != nil {
+			t.Fatalf("complete initial: %v", err)
+		}
+		return sessionID, runtimeID, daemonID
+	}
+
+	failAndClaimRetry := func(t *testing.T, taskID, runtimeID, daemonID, partialSessionID string) *struct {
+		ID             string `json:"id"`
+		ChatMessage    string `json:"chat_message"`
+		PriorSessionID string `json:"prior_session_id"`
+	} {
+		t.Helper()
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(taskID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+			t.Fatalf("start task %s: %v", taskID, err)
+		}
+		if _, err := testHandler.TaskService.FailTask(ctx, parseUUID(taskID), "connection reset", partialSessionID, "/work", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("fail task %s: %v", taskID, err)
+		}
+		var retryID string
+		if err := testPool.QueryRow(ctx, `SELECT id::text FROM agent_task_queue WHERE parent_task_id = $1`, taskID).Scan(&retryID); err != nil {
+			t.Fatalf("find retry of %s: %v", taskID, err)
+		}
+		// Make deferred retry immediately claimable through the real ClaimTaskByRuntime path.
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'queued', fire_at = NULL WHERE id = $1`, retryID)
+		claimed := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimed == nil || claimed.ID != retryID {
+			t.Fatalf("claimed retry = %+v, want %s", claimed, retryID)
+		}
+		return claimed
+	}
+
+	t.Run("clear with message retry before new session stays fresh, retry after new session resumes new session", func(t *testing.T) {
+		sessionID, runtimeID, daemonID := seedPriorSessionS(t, "epoch clear-msg retry")
+		respA := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear topic A"}, http.StatusCreated)
+		claimA1 := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimA1 == nil || claimA1.ID != respA.TaskID || claimA1.PriorSessionID != "" {
+			t.Fatalf("initial /clear A claim = %+v, want fresh session", claimA1)
+		}
+		// Attempt 1 fails BEFORE recording a new provider session -> retry MUST NOT resume S.
+		claimA2 := failAndClaimRetry(t, claimA1.ID, runtimeID, daemonID, "")
+		if claimA2.PriorSessionID != "" {
+			t.Fatalf("retry of /clear A before new session got prior_session_id=%q, want empty", claimA2.PriorSessionID)
+		}
+		// Attempt 2 records a new session S_new before failing -> retry MUST resume S_new (not S, not empty).
+		claimA3 := failAndClaimRetry(t, claimA2.ID, runtimeID, daemonID, "prov-session-new-A")
+		if claimA3.PriorSessionID != "prov-session-new-A" {
+			t.Fatalf("retry of /clear A after recording S_new got prior_session_id=%q, want prov-session-new-A", claimA3.PriorSessionID)
+		}
+	})
+
+	t.Run("bare clear then A retry before new session stays fresh", func(t *testing.T) {
+		sessionID, runtimeID, daemonID := seedPriorSessionS(t, "epoch bare-clear retry")
+		sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear"}, http.StatusCreated)
+		respA := sendDirectChatJSON(t, sessionID, map[string]any{"content": "topic A"}, http.StatusCreated)
+		claimA1 := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimA1 == nil || claimA1.ID != respA.TaskID || claimA1.PriorSessionID != "" {
+			t.Fatalf("initial A after bare /clear = %+v, want fresh session", claimA1)
+		}
+		claimA2 := failAndClaimRetry(t, claimA1.ID, runtimeID, daemonID, "")
+		if claimA2.PriorSessionID != "" {
+			t.Fatalf("retry of A after bare /clear got prior_session_id=%q, want empty", claimA2.PriorSessionID)
+		}
+	})
+
+	t.Run("compact then A retry before new session stays fresh with summary, after new session resumes without summary", func(t *testing.T) {
+		sessionID, runtimeID, daemonID := seedPriorSessionS(t, "epoch compact retry")
+		compactResp := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/compact"}, http.StatusCreated)
+		compactClaim := claimDirectChatTask(t, runtimeID, daemonID)
+		if compactClaim == nil || compactClaim.ID != compactResp.TaskID {
+			t.Fatalf("claim compact = %+v", compactClaim)
+		}
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(compactClaim.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(compactClaim.ID), []byte(`{"output":"COMPACT_EPOCH_SUMMARY"}`), "prov-session-S", "/work", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+
+		respA := sendDirectChatJSON(t, sessionID, map[string]any{"content": "topic A"}, http.StatusCreated)
+		claimA1 := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimA1 == nil || claimA1.ID != respA.TaskID || claimA1.PriorSessionID != "" || !strings.Contains(claimA1.ChatMessage, "COMPACT_EPOCH_SUMMARY") {
+			t.Fatalf("initial A after /compact = %+v, want fresh with summary", claimA1)
+		}
+		// Retry before new session ID -> STILL fresh AND STILL carries summary.
+		claimA2 := failAndClaimRetry(t, claimA1.ID, runtimeID, daemonID, "")
+		if claimA2.PriorSessionID != "" || !strings.Contains(claimA2.ChatMessage, "COMPACT_EPOCH_SUMMARY") {
+			t.Fatalf("retry of A before new session = %+v, want fresh with summary", claimA2)
+		}
+		// Retry after recording S_new -> resumes S_new WITHOUT re-injecting summary.
+		claimA3 := failAndClaimRetry(t, claimA2.ID, runtimeID, daemonID, "prov-compact-new")
+		if claimA3.PriorSessionID != "prov-compact-new" {
+			t.Fatalf("retry of A after S_new got prior_session_id=%q, want prov-compact-new", claimA3.PriorSessionID)
+		}
+		if strings.Contains(claimA3.ChatMessage, "COMPACT_EPOCH_SUMMARY") {
+			t.Fatalf("retry of A resuming S_new must not re-inject summary: %q", claimA3.ChatMessage)
+		}
+	})
+
+	t.Run("remove queued A after clear leaves queued B in fresh epoch", func(t *testing.T) {
+		sessionID, runtimeID, daemonID := seedPriorSessionS(t, "epoch remove A")
+		// Start an old pre-clear running turn T0.
+		t0 := sendDirectChatJSON(t, sessionID, map[string]any{"content": "running pre-clear turn"}, http.StatusCreated)
+		claimT0 := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimT0 == nil || claimT0.ID != t0.TaskID {
+			t.Fatalf("claim T0 = %+v", claimT0)
+		}
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(t0.TaskID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+			t.Fatal(err)
+		}
+
+		// User runs bare /clear, queues A, then queues B.
+		sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear"}, http.StatusCreated)
+		respA := sendDirectChatJSON(t, sessionID, map[string]any{"steer": true, "content": "queued A"}, http.StatusCreated)
+		respB := sendDirectChatJSON(t, sessionID, map[string]any{"steer": true, "content": "queued B"}, http.StatusCreated)
+
+		// User removes/cancels A before T0 finishes.
+		cancelReq := withChatTestWorkspaceCtx(t, withURLParam(
+			newRequest("POST", "/api/tasks/"+respA.TaskID+"/cancel", nil),
+			"taskId",
+			respA.TaskID,
+		))
+		testutil.Call(t, testHandler.CancelTaskByUser, cancelReq).Want(http.StatusOK)
+
+		// Finish T0 -> now B claims first in the post-clear epoch -> MUST NOT resume S!
+		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t0.TaskID), []byte(`{"output":"old done"}`), "prov-session-S", "/work", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		claimB := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimB == nil || claimB.ID != respB.TaskID {
+			t.Fatalf("claimed = %+v, want B %s", claimB, respB.TaskID)
+		}
+		if claimB.PriorSessionID != "" {
+			t.Fatalf("queued B after removing A resumed stale session %q, want empty", claimB.PriorSessionID)
+		}
+	})
+
+	t.Run("prioritize (Send Now) queued B ahead of A after clear keeps B in fresh epoch", func(t *testing.T) {
+		sessionID, runtimeID, daemonID := seedPriorSessionS(t, "epoch prioritize B")
+		t0 := sendDirectChatJSON(t, sessionID, map[string]any{"content": "running pre-clear turn"}, http.StatusCreated)
+		claimT0 := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimT0 == nil || claimT0.ID != t0.TaskID {
+			t.Fatalf("claim T0 = %+v", claimT0)
+		}
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(t0.TaskID), service.TaskStartCapabilities{Supplement: true}); err != nil {
+			t.Fatal(err)
+		}
+
+		// User runs bare /clear, queues A, then queues B.
+		sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear"}, http.StatusCreated)
+		_ = sendDirectChatJSON(t, sessionID, map[string]any{"steer": true, "content": "queued A"}, http.StatusCreated)
+		respB := sendDirectChatJSON(t, sessionID, map[string]any{"steer": true, "content": "queued B"}, http.StatusCreated)
+
+		// User clicks "Send Now" on B -> prioritizes B ahead of A, then T0 finishes/stops.
+		prioReq := withChatTestWorkspaceCtx(t, withURLParams(
+			newRequest("POST", "/api/chat/sessions/"+sessionID+"/queued-tasks/"+respB.TaskID+"/prioritize", nil),
+			"sessionId", sessionID,
+			"taskId", respB.TaskID,
+		))
+		testutil.Call(t, testHandler.PrioritizeQueuedChatTask, prioReq).Want(http.StatusOK)
+
+		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(t0.TaskID), []byte(`{"output":"old done"}`), "prov-session-S", "/work", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		claimB := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimB == nil || claimB.ID != respB.TaskID {
+			t.Fatalf("claimed = %+v, want prioritized B %s", claimB, respB.TaskID)
+		}
+		if claimB.PriorSessionID != "" {
+			t.Fatalf("prioritized B resumed stale session %q, want empty", claimB.PriorSessionID)
+		}
+	})
 }
 
 func TestApplyChatCommandPromptContext_PreservesEarlierBatchMessages(t *testing.T) {
@@ -1005,7 +1285,7 @@ func TestApplyChatCommandPromptContext_PreservesEarlierBatchMessages(t *testing.
 	got := h.applyChatCommandPromptContext(context.Background(), task, parseUUID(uuid.NewString()), []string{
 		"check the billing logs first",
 		"/plan migrate oauth",
-	})
+	}, false)
 	if !strings.Contains(got, "check the billing logs first") ||
 		!strings.Contains(got, "[Plan Mode]") ||
 		!strings.Contains(got, "migrate oauth") {

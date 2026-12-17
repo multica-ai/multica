@@ -8,54 +8,31 @@ WHERE t.chat_session_id = @chat_session_id AND t.status = 'running'
   AND COALESCE(origin.context->>'chat_command', '') != 'compact'
   AND cap.capability = 'task-supplement-v1'
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
-  -- Never steer a post-/clear message back into a turn (or its auto-retry)
-  -- whose logical origin started before an unconsumed context_reset divider.
-  -- A /compact divider already consumed by this turn via compacted_from_task_id
-  -- belongs to this turn's own fresh epoch and must still allow steering.
-  AND NOT EXISTS (
-    SELECT 1 FROM chat_message m
-    WHERE m.chat_session_id = t.chat_session_id
-      AND m.message_kind = 'context_reset'
-      AND (
-        m.task_id IS NULL
-        OR (
-          COALESCE(t.context->>'compacted_from_task_id', '') != m.task_id::text
-          AND COALESCE(origin.context->>'compacted_from_task_id', '') != m.task_id::text
-        )
-      )
-      AND (
-        m.created_at > COALESCE(origin.created_at, t.created_at)
-        OR (
-          m.created_at = COALESCE(origin.created_at, t.created_at)
-          AND m.id > COALESCE(origin.id, t.id)
-        )
-      )
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM agent_task_queue q
-    WHERE q.chat_session_id = t.chat_session_id
-      AND q.id != t.id
-      AND q.id != COALESCE(origin.id, t.id)
-      AND q.status != 'cancelled'
-      AND q.force_fresh_session = true
-      AND q.retry_of_task_id IS NULL
-      AND (
-        q.created_at > COALESCE(origin.created_at, t.created_at)
-        OR (
-          q.created_at = COALESCE(origin.created_at, t.created_at)
-          AND q.id > COALESCE(origin.id, t.id)
-        )
-      )
+  -- A running turn (or its auto-retry) may only accept live steering when it
+  -- belongs to the session's current context_reset epoch. Pre-reset turns and
+  -- their retries carry an older context_reset_id, while every turn queued in
+  -- the current epoch (including multiple turns promoted after /compact)
+  -- carries the active divider id.
+  AND COALESCE(t.context->>'context_reset_id', origin.context->>'context_reset_id', '') = COALESCE(
+    (
+      SELECT m.id::text
+      FROM chat_message m
+      WHERE m.chat_session_id = t.chat_session_id
+        AND m.message_kind = 'context_reset'
+      ORDER BY m.created_at DESC, m.id DESC
+      LIMIT 1
+    ),
+    ''
   )
 ORDER BY t.created_at, t.id
 LIMIT 1
 FOR UPDATE OF t;
 
 -- name: HasPostTaskContextBoundary :one
--- Reports whether a newer unconsumed context_reset divider or non-retry
--- force-fresh turn exists strictly after this task's logical turn origin.
--- Matches LockRunningChatTaskForSupplement so GET /pending-task's
--- can_supplement and POST /messages's steered always agree.
+-- Reports whether this running task is ineligible for steering because it is
+-- a /compact turn or belongs to an older context_reset epoch than the session's
+-- active context_reset divider. Matches LockRunningChatTaskForSupplement so
+-- GET /pending-task's can_supplement and POST /messages's steered always agree.
 SELECT EXISTS (
   SELECT 1
   FROM agent_task_queue t
@@ -64,40 +41,16 @@ SELECT EXISTS (
     AND (
       COALESCE(t.context->>'chat_command', '') = 'compact'
       OR COALESCE(origin.context->>'chat_command', '') = 'compact'
-      OR EXISTS (
-        SELECT 1 FROM chat_message m
-        WHERE m.chat_session_id = t.chat_session_id
-          AND m.message_kind = 'context_reset'
-          AND (
-            m.task_id IS NULL
-            OR (
-              COALESCE(t.context->>'compacted_from_task_id', '') != m.task_id::text
-              AND COALESCE(origin.context->>'compacted_from_task_id', '') != m.task_id::text
-            )
-          )
-          AND (
-            m.created_at > COALESCE(origin.created_at, t.created_at)
-            OR (
-              m.created_at = COALESCE(origin.created_at, t.created_at)
-              AND m.id > COALESCE(origin.id, t.id)
-            )
-          )
-      )
-      OR EXISTS (
-        SELECT 1 FROM agent_task_queue q
-        WHERE q.chat_session_id = t.chat_session_id
-          AND q.id != t.id
-          AND q.id != COALESCE(origin.id, t.id)
-          AND q.status != 'cancelled'
-          AND q.force_fresh_session = true
-          AND q.retry_of_task_id IS NULL
-          AND (
-            q.created_at > COALESCE(origin.created_at, t.created_at)
-            OR (
-              q.created_at = COALESCE(origin.created_at, t.created_at)
-              AND q.id > COALESCE(origin.id, t.id)
-            )
-          )
+      OR COALESCE(t.context->>'context_reset_id', origin.context->>'context_reset_id', '') != COALESCE(
+        (
+          SELECT m.id::text
+          FROM chat_message m
+          WHERE m.chat_session_id = t.chat_session_id
+            AND m.message_kind = 'context_reset'
+          ORDER BY m.created_at DESC, m.id DESC
+          LIMIT 1
+        ),
+        ''
       )
     )
 )::boolean;

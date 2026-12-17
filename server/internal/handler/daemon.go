@@ -4417,15 +4417,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
-		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
+		epochID := taskContextResetID(task.Context)
+		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid && epochID == "" {
 			// Resume chat sessions only when the stored pointer was produced
-			// by the same runtime as the claiming task. When the chat_session
-			// pointer is missing (legacy NULL runtime_id), stale (last task
-			// failed before reporting completion), or runtime-mismatched, fall
-			// back to the most recent task row that recorded a session_id —
-			// otherwise a single failed turn would silently drop the entire
-			// conversation memory on the next message. The fallback also
-			// requires runtime to match.
+			// by the same runtime as the claiming task. Turns belonging to a
+			// post-/clear or post-/compact reset epoch (epochID != "") resolve
+			// strictly from epoch-scoped task history below so an un-scoped
+			// chat_session pointer can never cross a reset boundary.
 			if cs.SessionID.Valid && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
 				resp.PriorSessionID = cs.SessionID.String
 			}
@@ -4480,18 +4478,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if task.ChannelContextRevision.Valid {
 				contextRevision = task.ChannelContextRevision
 			}
+			contextResetFilter := pgtype.Text{String: epochID, Valid: true}
 			// GetLastChatTaskSession currently has exactly two consumers: the
 			// prior session and prior workdir fields. Keep this guard coupled to
 			// both so adding a third consumer cannot silently skip its fallback.
-			// Context-scoped channel tasks always resolve both fields from task
-			// rows in their own generation; the Chat-wide pointer may belong to a
-			// different generation when independent debounce timers race.
-			if task.ChannelContextRevision.Valid || chatSessionResumeFallbackNeeded(resp.PriorSessionID, resp.PriorWorkDir) {
+			// Context-scoped channel tasks and reset-epoch direct tasks always
+			// resolve both fields strictly from rows in their own generation/epoch.
+			if task.ChannelContextRevision.Valid || epochID != "" || chatSessionResumeFallbackNeeded(resp.PriorSessionID, resp.PriorWorkDir) {
 				h.Metrics.RecordChatClaimSessionFallbackNeeded()
 				started := time.Now()
 				prior, err := h.Queries.GetLastChatTaskSession(r.Context(), db.GetLastChatTaskSessionParams{
 					ChatSessionID:          cs.ID,
 					ChannelContextRevision: contextRevision,
+					ContextResetID:         contextResetFilter,
 				})
 				h.Metrics.ObserveChatClaimLastSessionQuery(time.Since(started).Seconds())
 				switch {
@@ -4516,11 +4515,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 
 			// MUL-5305: continuity-gap disclosure is independent of whether
 			// either pointer field needed fallback, so this query stays
-			// unconditional for non-force-fresh chat claims.
+			// unconditional for non-force-fresh chat claims, scoped to the
+			// active reset epoch so pre-clear gaps never leak past a reset.
 			started := time.Now()
 			missing, err := h.Queries.GetLatestChatTaskRolloutMissing(r.Context(), db.GetLatestChatTaskRolloutMissingParams{
 				ChatSessionID:          cs.ID,
 				ChannelContextRevision: contextRevision,
+				ContextResetID:         contextResetFilter,
 			})
 			h.Metrics.ObserveChatClaimRolloutMissingQuery(time.Since(started).Seconds())
 			if err == nil && missing {
@@ -4584,7 +4585,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				})
 			}
 		}
-		resp.ChatMessage = h.applyChatCommandPromptContext(r.Context(), task, cs.ID, parts)
+		resp.ChatMessage = h.applyChatCommandPromptContext(r.Context(), task, cs.ID, parts, resp.PriorSessionID != "")
 		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, unanswered)
 		if !task.IssueID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
 			!resp.ChatIntro && resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" && cs.CreatorID.Valid {

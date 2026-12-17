@@ -1129,7 +1129,12 @@ export function useChatController(opts?: { isActive?: boolean }) {
       if (m.message_kind !== "context_reset" || m.task_id) return false;
       if (Number.isNaN(taskStartedMs)) return true;
       const msgMs = Date.parse(m.created_at);
-      return Number.isNaN(msgMs) || msgMs >= taskStartedMs;
+      if (Number.isNaN(msgMs)) return true;
+      if (msgMs !== taskStartedMs) return msgMs > taskStartedMs;
+      // Same-millisecond tie-break: `/clear <msg>` creates its divider before
+      // its own task (divider UUIDv7 < task UUIDv7), whereas a later `/clear`
+      // minted after this task has divider UUIDv7 > task UUIDv7.
+      return m.id > pendingTask.task_id!;
     });
     return !hasPostTaskManualReset;
   }, [pendingTask, messages]);

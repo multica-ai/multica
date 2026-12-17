@@ -40,10 +40,14 @@ func requeueChatTaskSupplements(ctx context.Context, q *db.Queries, task db.Agen
 		}
 		attr := attribution.DirectHumanRun(row.AuthorID, attribution.EvidenceChat, row.ChatSessionID)
 		source, _, evidenceKind, evidenceRef := attributionCreateParams(attr)
+		// Only members create supplements; the requeued turn keeps both the
+		// verified member stamp and the parent turn's context_reset_id epoch.
+		requeueCtx := []byte(`{"chat_input_actor_type":"member"}`)
+		if resetID := taskContextResetID(task.Context); resetID != "" {
+			requeueCtx = mergeTaskContextKey(requeueCtx, "context_reset_id", resetID)
+		}
 		next, err := q.CreateChatTask(ctx, db.CreateChatTaskParams{
-			// Only members create supplements; the requeued turn keeps the
-			// verified member stamp an explicit skill selection requires.
-			Context: []byte(`{"chat_input_actor_type":"member"}`), ID: dbid.NewV7(), AgentID: task.AgentID, RuntimeID: task.RuntimeID,
+			Context: requeueCtx, ID: dbid.NewV7(), AgentID: task.AgentID, RuntimeID: task.RuntimeID,
 			Priority: 3, ChatSessionID: task.ChatSessionID, InitiatorUserID: row.AuthorID,
 			OriginatorUserID: row.AuthorID, AccountableUserID: row.AuthorID,
 			OriginatorSource: source, TriggerEvidenceKind: evidenceKind,

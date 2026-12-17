@@ -1154,37 +1154,16 @@ WHERE message.chat_session_id = $1
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $2;
 
--- name: GetLatestPendingContextReset :one
--- Returns the newest context_reset divider in a direct chat when no subsequent
--- non-cancelled logical turn (origin row) has consumed it yet. Auto-retry
--- clones inherit chat_input_task_id from their pre-reset root turn, so their
--- later created_at must not consume a divider written after the root turn.
-SELECT m.id, m.task_id, m.created_at
-FROM chat_message m
-WHERE m.chat_session_id = $1
-  AND m.message_kind = 'context_reset'
-  AND NOT EXISTS (
-    SELECT 1
-    FROM agent_task_queue t
-    LEFT JOIN agent_task_queue origin
-      ON origin.id = COALESCE(t.chat_input_task_id, t.id)
-    WHERE t.chat_session_id = $1
-      AND t.status != 'cancelled'
-      AND t.retry_of_task_id IS NULL
-      AND (
-        m.task_id IS NULL
-        OR (t.id != m.task_id AND COALESCE(t.chat_input_task_id, t.id) != m.task_id)
-      )
-      AND (
-        COALESCE(origin.created_at, t.created_at) > m.created_at
-        OR (
-          COALESCE(origin.created_at, t.created_at) = m.created_at
-          AND COALESCE(origin.id, t.id) >= m.id
-        )
-        OR (m.task_id IS NOT NULL AND t.context->>'compacted_from_task_id' = m.task_id::text)
-      )
-  )
-ORDER BY m.created_at DESC, m.id DESC
+-- name: GetLatestChatContextReset :one
+-- Returns the newest context_reset divider in a chat session (the active reset
+-- epoch boundary). Every logical direct-chat turn created after this divider
+-- records context->>'context_reset_id' = id so session resume, retries, queue
+-- edits/reordering, and live steering all enforce the exact same epoch boundary.
+SELECT id, task_id, created_at
+FROM chat_message
+WHERE chat_session_id = $1
+  AND message_kind = 'context_reset'
+ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: GetEarliestPostTaskManualClear :one
@@ -1235,6 +1214,27 @@ WHERE chat_session_id = @chat_session_id
 ORDER BY created_at ASC, id ASC
 LIMIT 1
 FOR UPDATE;
+
+-- name: PromoteQueuedChatTasksAfterCompact :exec
+-- Moves every queued/deferred non-retry chat turn created after a completing
+-- /compact turn (and strictly before any later manual /clear) into the new
+-- compaction context_reset epoch so every queued turn (A, B, ...) shares the
+-- boundary across retries, queue removals, prioritization, and live steering.
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('context_reset_id', @context_reset_id::text)
+WHERE chat_session_id = @chat_session_id
+  AND id != @after_id
+  AND status IN ('queued', 'deferred')
+  AND retry_of_task_id IS NULL
+  AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
+  AND (
+    sqlc.narg('before_created_at')::timestamptz IS NULL
+    OR created_at < sqlc.narg('before_created_at')::timestamptz
+    OR (
+      created_at = sqlc.narg('before_created_at')::timestamptz
+      AND id < sqlc.narg('before_id')::uuid
+    )
+  );
 
 -- name: PromoteQueuedChatTaskAfterCompact :exec
 UPDATE agent_task_queue
@@ -1384,6 +1384,10 @@ WITH retired_sessions AS (
         sqlc.narg('channel_context_revision')::bigint IS NULL
         OR COALESCE(r.channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint
       )
+      AND (
+        sqlc.narg('context_reset_id')::text IS NULL
+        OR COALESCE(r.context->>'context_reset_id', '') = sqlc.narg('context_reset_id')::text
+      )
       AND r.retired_session_id IS NOT NULL
 ), resume_overflow_at AS (
     -- completed_at alone, where the issue-side twin coalesces four columns:
@@ -1396,6 +1400,10 @@ WITH retired_sessions AS (
       AND (
         sqlc.narg('channel_context_revision')::bigint IS NULL
         OR COALESCE(t.channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint
+      )
+      AND (
+        sqlc.narg('context_reset_id')::text IS NULL
+        OR COALESCE(t.context->>'context_reset_id', '') = sqlc.narg('context_reset_id')::text
       )
       AND t.status = 'failed'
       AND (
@@ -1413,6 +1421,10 @@ WITH retired_sessions AS (
       AND (
         sqlc.narg('channel_context_revision')::bigint IS NULL
         OR COALESCE(t.channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint
+      )
+      AND (
+        sqlc.narg('context_reset_id')::text IS NULL
+        OR COALESCE(t.context->>'context_reset_id', '') = sqlc.narg('context_reset_id')::text
       )
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')

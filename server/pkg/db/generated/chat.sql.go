@@ -1134,6 +1134,10 @@ WITH retired_sessions AS (
         $2::bigint IS NULL
         OR COALESCE(r.channel_context_revision, 1) = $2::bigint
       )
+      AND (
+        $3::text IS NULL
+        OR COALESCE(r.context->>'context_reset_id', '') = $3::text
+      )
       AND r.retired_session_id IS NOT NULL
 ), resume_overflow_at AS (
     -- completed_at alone, where the issue-side twin coalesces four columns:
@@ -1146,6 +1150,10 @@ WITH retired_sessions AS (
       AND (
         $2::bigint IS NULL
         OR COALESCE(t.channel_context_revision, 1) = $2::bigint
+      )
+      AND (
+        $3::text IS NULL
+        OR COALESCE(t.context->>'context_reset_id', '') = $3::text
       )
       AND t.status = 'failed'
       AND (
@@ -1163,6 +1171,10 @@ WITH retired_sessions AS (
       AND (
         $2::bigint IS NULL
         OR COALESCE(t.channel_context_revision, 1) = $2::bigint
+      )
+      AND (
+        $3::text IS NULL
+        OR COALESCE(t.context->>'context_reset_id', '') = $3::text
       )
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
@@ -1218,6 +1230,7 @@ LIMIT 1
 type GetLastChatTaskSessionParams struct {
 	ChatSessionID          pgtype.UUID `json:"chat_session_id"`
 	ChannelContextRevision pgtype.Int8 `json:"channel_context_revision"`
+	ContextResetID         pgtype.Text `json:"context_reset_id"`
 }
 
 type GetLastChatTaskSessionRow struct {
@@ -1267,7 +1280,7 @@ type GetLastChatTaskSessionRow struct {
 // poisoned row invalidates the whole session, while a genuinely different
 // healthy session stays eligible.
 func (q *Queries) GetLastChatTaskSession(ctx context.Context, arg GetLastChatTaskSessionParams) (GetLastChatTaskSessionRow, error) {
-	row := q.db.QueryRow(ctx, getLastChatTaskSession, arg.ChatSessionID, arg.ChannelContextRevision)
+	row := q.db.QueryRow(ctx, getLastChatTaskSession, arg.ChatSessionID, arg.ChannelContextRevision, arg.ContextResetID)
 	var i GetLastChatTaskSessionRow
 	err := row.Scan(&i.SessionID, &i.WorkDir, &i.RuntimeID)
 	return i, err
@@ -1311,49 +1324,28 @@ func (q *Queries) GetLatestAssistantChatMessageForSession(ctx context.Context, c
 	return i, err
 }
 
-const getLatestPendingContextReset = `-- name: GetLatestPendingContextReset :one
-SELECT m.id, m.task_id, m.created_at
-FROM chat_message m
-WHERE m.chat_session_id = $1
-  AND m.message_kind = 'context_reset'
-  AND NOT EXISTS (
-    SELECT 1
-    FROM agent_task_queue t
-    LEFT JOIN agent_task_queue origin
-      ON origin.id = COALESCE(t.chat_input_task_id, t.id)
-    WHERE t.chat_session_id = $1
-      AND t.status != 'cancelled'
-      AND t.retry_of_task_id IS NULL
-      AND (
-        m.task_id IS NULL
-        OR (t.id != m.task_id AND COALESCE(t.chat_input_task_id, t.id) != m.task_id)
-      )
-      AND (
-        COALESCE(origin.created_at, t.created_at) > m.created_at
-        OR (
-          COALESCE(origin.created_at, t.created_at) = m.created_at
-          AND COALESCE(origin.id, t.id) >= m.id
-        )
-        OR (m.task_id IS NOT NULL AND t.context->>'compacted_from_task_id' = m.task_id::text)
-      )
-  )
-ORDER BY m.created_at DESC, m.id DESC
+const getLatestChatContextReset = `-- name: GetLatestChatContextReset :one
+SELECT id, task_id, created_at
+FROM chat_message
+WHERE chat_session_id = $1
+  AND message_kind = 'context_reset'
+ORDER BY created_at DESC, id DESC
 LIMIT 1
 `
 
-type GetLatestPendingContextResetRow struct {
+type GetLatestChatContextResetRow struct {
 	ID        pgtype.UUID        `json:"id"`
 	TaskID    pgtype.UUID        `json:"task_id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
-// Returns the newest context_reset divider in a direct chat when no subsequent
-// non-cancelled logical turn (origin row) has consumed it yet. Auto-retry
-// clones inherit chat_input_task_id from their pre-reset root turn, so their
-// later created_at must not consume a divider written after the root turn.
-func (q *Queries) GetLatestPendingContextReset(ctx context.Context, chatSessionID pgtype.UUID) (GetLatestPendingContextResetRow, error) {
-	row := q.db.QueryRow(ctx, getLatestPendingContextReset, chatSessionID)
-	var i GetLatestPendingContextResetRow
+// Returns the newest context_reset divider in a chat session (the active reset
+// epoch boundary). Every logical direct-chat turn created after this divider
+// records context->>'context_reset_id' = id so session resume, retries, queue
+// edits/reordering, and live steering all enforce the exact same epoch boundary.
+func (q *Queries) GetLatestChatContextReset(ctx context.Context, chatSessionID pgtype.UUID) (GetLatestChatContextResetRow, error) {
+	row := q.db.QueryRow(ctx, getLatestChatContextReset, chatSessionID)
+	var i GetLatestChatContextResetRow
 	err := row.Scan(&i.ID, &i.TaskID, &i.CreatedAt)
 	return i, err
 }
@@ -3412,6 +3404,49 @@ type PromoteQueuedChatTaskAfterCompactParams struct {
 
 func (q *Queries) PromoteQueuedChatTaskAfterCompact(ctx context.Context, arg PromoteQueuedChatTaskAfterCompactParams) error {
 	_, err := q.db.Exec(ctx, promoteQueuedChatTaskAfterCompact, arg.ID, arg.Context)
+	return err
+}
+
+const promoteQueuedChatTasksAfterCompact = `-- name: PromoteQueuedChatTasksAfterCompact :exec
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('context_reset_id', $1::text)
+WHERE chat_session_id = $2
+  AND id != $3
+  AND status IN ('queued', 'deferred')
+  AND retry_of_task_id IS NULL
+  AND (created_at > $4 OR (created_at = $4 AND id > $3))
+  AND (
+    $5::timestamptz IS NULL
+    OR created_at < $5::timestamptz
+    OR (
+      created_at = $5::timestamptz
+      AND id < $6::uuid
+    )
+  )
+`
+
+type PromoteQueuedChatTasksAfterCompactParams struct {
+	ContextResetID  string             `json:"context_reset_id"`
+	ChatSessionID   pgtype.UUID        `json:"chat_session_id"`
+	AfterID         pgtype.UUID        `json:"after_id"`
+	AfterCreatedAt  pgtype.Timestamptz `json:"after_created_at"`
+	BeforeCreatedAt pgtype.Timestamptz `json:"before_created_at"`
+	BeforeID        pgtype.UUID        `json:"before_id"`
+}
+
+// Moves every queued/deferred non-retry chat turn created after a completing
+// /compact turn (and strictly before any later manual /clear) into the new
+// compaction context_reset epoch so every queued turn (A, B, ...) shares the
+// boundary across retries, queue removals, prioritization, and live steering.
+func (q *Queries) PromoteQueuedChatTasksAfterCompact(ctx context.Context, arg PromoteQueuedChatTasksAfterCompactParams) error {
+	_, err := q.db.Exec(ctx, promoteQueuedChatTasksAfterCompact,
+		arg.ContextResetID,
+		arg.ChatSessionID,
+		arg.AfterID,
+		arg.AfterCreatedAt,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+	)
 	return err
 }
 

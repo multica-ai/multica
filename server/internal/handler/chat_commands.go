@@ -511,6 +511,21 @@ func (h *Handler) sendDirectChatWithOptions(
 	writeJSON(w, http.StatusCreated, resp)
 }
 
+// taskContextResetID extracts the context_reset_id epoch stamped on a chat
+// task's JSON context (empty string for turns before any /clear or /compact).
+func taskContextResetID(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var meta struct {
+		ContextResetID string `json:"context_reset_id"`
+	}
+	if json.Unmarshal(raw, &meta) != nil {
+		return ""
+	}
+	return meta.ContextResetID
+}
+
 // applyChatCommandPromptContext augments a claimed direct-chat task's prompt
 // message for /compact, /plan, and post-compaction fresh-session handoffs.
 // Applied server-side in ClaimNextTask so every provider and already-installed
@@ -520,6 +535,7 @@ func (h *Handler) applyChatCommandPromptContext(
 	task *db.AgentTaskQueue,
 	chatSessionID pgtype.UUID,
 	parts []string,
+	hasPriorSession bool,
 ) string {
 	message := strings.Join(parts, "\n\n")
 	if task == nil || len(task.Context) == 0 {
@@ -529,6 +545,7 @@ func (h *Handler) applyChatCommandPromptContext(
 		ChatCommand         string `json:"chat_command"`
 		ChatCommandArgs     string `json:"chat_command_args"`
 		CompactedFromTaskID string `json:"compacted_from_task_id"`
+		ContextResetID      string `json:"context_reset_id"`
 	}
 	if json.Unmarshal(task.Context, &meta) != nil {
 		return message
@@ -581,8 +598,29 @@ func (h *Handler) applyChatCommandPromptContext(
 		}
 	}
 
-	if meta.CompactedFromTaskID != "" {
-		if srcTaskID, err := util.ParseUUID(meta.CompactedFromTaskID); err == nil {
+	// Inject the compacted summary ONLY when this turn is starting a fresh
+	// provider session (no prior session exists in this reset epoch yet).
+	// Resolving via ContextResetID guarantees retries, queue removals, and
+	// "Send Now" prioritization all hand the summary to whichever turn opens
+	// the fresh post-compaction session, without ever re-injecting it once a
+	// new session ID has been established.
+	if !hasPriorSession && h.Queries != nil {
+		var srcTaskID pgtype.UUID
+		if meta.CompactedFromTaskID != "" {
+			if parsed, err := util.ParseUUID(meta.CompactedFromTaskID); err == nil {
+				srcTaskID = parsed
+			}
+		} else if meta.ContextResetID != "" {
+			if resetID, err := util.ParseUUID(meta.ContextResetID); err == nil {
+				if divider, err := h.Queries.GetChatMessage(ctx, resetID); err == nil &&
+					divider.ChatSessionID == chatSessionID &&
+					divider.MessageKind == protocol.ChatMessageKindContextReset &&
+					divider.TaskID.Valid {
+					srcTaskID = divider.TaskID
+				}
+			}
+		}
+		if srcTaskID.Valid {
 			if summary, err := h.Queries.GetChatAssistantReplyByTask(ctx, db.GetChatAssistantReplyByTaskParams{
 				ChatSessionID: chatSessionID,
 				TaskID:        srcTaskID,

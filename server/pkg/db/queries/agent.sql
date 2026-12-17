@@ -656,7 +656,8 @@ SELECT
          ELSE p.session_id END,
     p.work_dir,
     p.attempt + 1, COALESCE(sqlc.narg(max_attempts)::int, p.max_attempts), p.id,
-    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity',
+    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+      OR (p.force_fresh_session AND p.session_id IS NULL),
     p.is_leader_task,
     p.squad_id,
     p.usage_squad_id,
@@ -1457,6 +1458,10 @@ WHERE chat_session_id = sqlc.arg('chat_session_id')
   AND (
     sqlc.narg('channel_context_revision')::bigint IS NULL
     OR COALESCE(channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint
+  )
+  AND (
+    sqlc.narg('context_reset_id')::text IS NULL
+    OR COALESCE(context->>'context_reset_id', '') = sqlc.narg('context_reset_id')::text
   )
   AND status IN ('completed', 'failed')
   AND started_at IS NOT NULL

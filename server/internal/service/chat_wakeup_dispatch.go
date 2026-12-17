@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -80,7 +81,15 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 		forceFresh = generation.PendingFresh
 	}
 
+	var wakeupContext []byte
+	if latestReset, rerr := qtx.GetLatestChatContextReset(ctx, session.ID); rerr == nil {
+		wakeupContext = mergeTaskContextKey(nil, "context_reset_id", util.UUIDToString(latestReset.ID))
+	} else if !errors.Is(rerr, pgx.ErrNoRows) {
+		return db.AgentTaskQueue{}, fmt.Errorf("check latest chat context reset for wakeup: %w", rerr)
+	}
+
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
+		Context:              wakeupContext,
 		ID:                   dbid.NewV7(),
 		AgentID:              session.AgentID,
 		RuntimeID:            agent.RuntimeID,

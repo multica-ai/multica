@@ -2341,20 +2341,17 @@ func (s *TaskService) enqueueChatTaskTx(
 		forceFreshSession = true
 	}
 
-	compactedFromTaskID := ""
+	contextResetID := ""
 	if !forceFreshSession {
-		if pendingReset, rerr := qtx.GetLatestPendingContextReset(ctx, chatSession.ID); rerr == nil {
-			forceFreshSession = true
-			if pendingReset.TaskID.Valid {
-				compactedFromTaskID = util.UUIDToString(pendingReset.TaskID)
-			}
+		if latestReset, rerr := qtx.GetLatestChatContextReset(ctx, chatSession.ID); rerr == nil {
+			contextResetID = util.UUIDToString(latestReset.ID)
 		} else if !errors.Is(rerr, pgx.ErrNoRows) {
-			return db.AgentTaskQueue{}, fmt.Errorf("check pending channel context reset: %w", rerr)
+			return db.AgentTaskQueue{}, fmt.Errorf("check latest channel context reset: %w", rerr)
 		}
 	}
 
 	var taskContext []byte
-	if chatCommand != "" || compactedFromTaskID != "" {
+	if chatCommand != "" || contextResetID != "" {
 		ctxMap := make(map[string]string, 3)
 		if chatCommand != "" {
 			ctxMap["chat_command"] = chatCommand
@@ -2362,8 +2359,8 @@ func (s *TaskService) enqueueChatTaskTx(
 		if chatCommandArgs != "" {
 			ctxMap["chat_command_args"] = chatCommandArgs
 		}
-		if compactedFromTaskID != "" {
-			ctxMap["compacted_from_task_id"] = compactedFromTaskID
+		if contextResetID != "" {
+			ctxMap["context_reset_id"] = contextResetID
 		}
 		taskContext, _ = json.Marshal(ctxMap)
 	}
@@ -2668,6 +2665,20 @@ func taskChatCommand(raw []byte) string {
 		return ""
 	}
 	return meta.ChatCommand
+}
+
+// taskContextResetID returns the context_reset_id epoch recorded in task.Context (if any).
+func taskContextResetID(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var meta struct {
+		ContextResetID string `json:"context_reset_id"`
+	}
+	if json.Unmarshal(raw, &meta) != nil {
+		return ""
+	}
+	return meta.ContextResetID
 }
 
 // mergeTaskContextKey merges a single string key/value into an existing JSON
@@ -3133,7 +3144,7 @@ func (s *TaskService) sendDirectChatMessage(
 		out.Queued = queued
 
 		forceFresh := opts.ForceFresh
-		compactedFromTaskID := ""
+		contextResetID := ""
 		if forceFresh {
 			if err := qtx.ClearChatSessionResumePointer(ctx, session.ID); err != nil {
 				return fmt.Errorf("clear chat session resume pointer: %w", err)
@@ -3149,14 +3160,12 @@ func (s *TaskService) sendDirectChatMessage(
 				return fmt.Errorf("create context_reset divider: %w", err)
 			}
 			out.ContextResetMessage = &resetRow
+			contextResetID = util.UUIDToString(resetRow.ID)
 		} else {
-			if pendingReset, rerr := qtx.GetLatestPendingContextReset(ctx, session.ID); rerr == nil {
-				forceFresh = true
-				if pendingReset.TaskID.Valid {
-					compactedFromTaskID = util.UUIDToString(pendingReset.TaskID)
-				}
+			if latestReset, rerr := qtx.GetLatestChatContextReset(ctx, session.ID); rerr == nil {
+				contextResetID = util.UUIDToString(latestReset.ID)
 			} else if !errors.Is(rerr, pgx.ErrNoRows) {
-				return fmt.Errorf("check pending context reset: %w", rerr)
+				return fmt.Errorf("check latest context reset: %w", rerr)
 			}
 		}
 
@@ -3186,8 +3195,8 @@ func (s *TaskService) sendDirectChatMessage(
 			if opts.CommandArgs != "" {
 				ctxMap["chat_command_args"] = opts.CommandArgs
 			}
-			if compactedFromTaskID != "" {
-				ctxMap["compacted_from_task_id"] = compactedFromTaskID
+			if contextResetID != "" {
+				ctxMap["context_reset_id"] = contextResetID
 			}
 			chatContext, _ := json.Marshal(ctxMap)
 			task, err = qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
@@ -5870,33 +5879,42 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 							return fmt.Errorf("create post-compact context_reset divider: %w", err)
 						}
 						compactResetMsg = &resetRow
-					}
-
-					// If a follow-up turn was already queued while /compact was
-					// running (and strictly before any later /clear), promote
-					// that earliest queued turn so it starts a fresh session
-					// carrying this compacted summary instead of resuming the
-					// stale pre-compact session.
-					nextParams := db.GetEarliestQueuedChatTaskAfterParams{
-						ChatSessionID:  t.ChatSessionID,
-						AfterCreatedAt: originCreatedAt,
-						AfterID:        originID,
-					}
-					if hasManualClear {
-						nextParams.BeforeCreatedAt = firstClear.CreatedAt
-						nextParams.BeforeID = firstClear.ID
-					}
-					nextTask, nextErr := qtx.GetEarliestQueuedChatTaskAfter(ctx, nextParams)
-					if nextErr == nil {
-						updatedCtx := mergeTaskContextKey(nextTask.Context, "compacted_from_task_id", util.UUIDToString(t.ID))
-						if err := qtx.PromoteQueuedChatTaskAfterCompact(ctx, db.PromoteQueuedChatTaskAfterCompactParams{
-							ID:      nextTask.ID,
-							Context: updatedCtx,
+						// Move every queued follow-up created while /compact was
+						// running into the new reset epoch so all of them share
+						// the boundary across retries, queue edits/reordering,
+						// and live steering (whichever runs first with no session
+						// in this epoch injects the compacted summary).
+						if err := qtx.PromoteQueuedChatTasksAfterCompact(ctx, db.PromoteQueuedChatTasksAfterCompactParams{
+							ChatSessionID:  t.ChatSessionID,
+							AfterCreatedAt: originCreatedAt,
+							AfterID:        originID,
+							ContextResetID: util.UUIDToString(resetRow.ID),
 						}); err != nil {
-							return fmt.Errorf("promote queued chat task after compact: %w", err)
+							return fmt.Errorf("promote queued chat tasks after compact: %w", err)
 						}
-					} else if !errors.Is(nextErr, pgx.ErrNoRows) {
-						return fmt.Errorf("find queued chat task after compact: %w", nextErr)
+					} else {
+						// A later manual /clear supersedes this compaction for
+						// turns after that /clear, so do not create a duplicate
+						// divider. Still hand the summary to any single turn
+						// queued strictly between /compact and that /clear.
+						nextTask, nextErr := qtx.GetEarliestQueuedChatTaskAfter(ctx, db.GetEarliestQueuedChatTaskAfterParams{
+							ChatSessionID:   t.ChatSessionID,
+							AfterCreatedAt:  originCreatedAt,
+							AfterID:         originID,
+							BeforeCreatedAt: firstClear.CreatedAt,
+							BeforeID:        firstClear.ID,
+						})
+						if nextErr == nil {
+							updatedCtx := mergeTaskContextKey(nextTask.Context, "compacted_from_task_id", util.UUIDToString(t.ID))
+							if err := qtx.PromoteQueuedChatTaskAfterCompact(ctx, db.PromoteQueuedChatTaskAfterCompactParams{
+								ID:      nextTask.ID,
+								Context: updatedCtx,
+							}); err != nil {
+								return fmt.Errorf("promote queued chat task after compact: %w", err)
+							}
+						} else if !errors.Is(nextErr, pgx.ErrNoRows) {
+							return fmt.Errorf("find queued chat task after compact: %w", nextErr)
+						}
 					}
 				}
 			}
