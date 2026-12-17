@@ -321,7 +321,7 @@ func TestWithdrawQuestionAnswerReopensAtomically(t *testing.T) {
 	cancel()
 	ctx, stop := context.WithTimeout(context.WithoutCancel(gone), questionFollowUpTimeout)
 	defer stop()
-	if err := testHandler.withdrawQuestionAnswer(ctx, issue, answer); err != nil {
+	if err := testHandler.withdrawQuestionAnswer(ctx, issue, questionAgent(t, f.agentID), answer); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
 	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
@@ -401,7 +401,7 @@ func TestWithdrawQuestionAnswerKeepsAnAnswerARunTook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, answer); !errors.Is(err, errAnswerTaken) {
+	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); !errors.Is(err, errAnswerTaken) {
 		t.Fatalf("withdraw must yield to the run carrying the answer, got %v", err)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 1 {
@@ -412,5 +412,43 @@ func TestWithdrawQuestionAnswerKeepsAnAnswerARunTook(t *testing.T) {
 	}
 	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 0 {
 		t.Fatal("the question must stay answered")
+	}
+}
+
+func questionAgent(t *testing.T, agentID string) db.Agent {
+	t.Helper()
+	agent, err := testHandler.Queries.GetAgent(context.Background(), parseUUID(agentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agent
+}
+
+// A run that already received the answer and finished has acted on it:
+// withdrawing the answer then would have the agent act on a second answer.
+func TestWithdrawQuestionAnswerKeepsAnAnswerAFinishedRunReceived(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&answered)
+	// The run took the answer and finished.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now(), delivered_comment_ids = ARRAY[trigger_comment_id] WHERE trigger_comment_id = $1`, answered.Answer.ID)
+
+	issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := testHandler.Queries.GetComment(context.Background(), parseUUID(answered.Answer.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); !errors.Is(err, errAnswerTaken) {
+		t.Fatalf("an answer a finished run received must stand, got %v", err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 1 {
+		t.Fatal("the delivered answer must stay")
 	}
 }

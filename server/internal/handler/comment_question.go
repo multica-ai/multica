@@ -259,14 +259,14 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		// The start may have failed only from our side: an enqueue that was
 		// still committing when its deadline passed. A run that carries the
 		// answer is a started agent.
-		if n, err := h.Queries.CountActiveTasksCarryingComment(ctx, answer.ID); err == nil && n > 0 {
+		if taken, err := answerTakenByRun(ctx, h.Queries, issue, agent, answer.ID); err == nil && taken {
 			started = true
 		}
 	}
 	if !started {
 		slog.Warn("answer question: asking agent not started; withdrawing the answer", append(logger.RequestAttrs(r),
 			"question_comment_id", uuidToString(question.ID), "agent_id", uuidToString(agent.ID))...)
-		switch err := h.withdrawQuestionAnswer(ctx, issue, answer); {
+		switch err := h.withdrawQuestionAnswer(ctx, issue, agent, answer); {
 		case err == nil:
 			writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
 			return
@@ -338,6 +338,20 @@ func (h *Handler) publishQuestionAnswer(r *http.Request, issue db.Issue, questio
 	return questionResp, answerResp
 }
 
+// answerTakenByRun reports whether a run of the asking agent has taken the
+// answer: one will act on it, or one already received it, even if that run
+// has since finished. Only an answer no run ever took may be withdrawn and
+// asked again; withdrawing one the agent already acted on would have it act
+// on a second answer too.
+func answerTakenByRun(ctx context.Context, q *db.Queries, issue db.Issue, agent db.Agent, answerID pgtype.UUID) (bool, error) {
+	n, err := q.CountRunsTakingComment(ctx, db.CountRunsTakingCommentParams{
+		IssueID:   issue.ID,
+		AgentID:   agent.ID,
+		CommentID: answerID,
+	})
+	return n > 0, err
+}
+
 // errAnswerTaken reports that a run took the answer while it was being
 // withdrawn, so the answer stands and the agent has started.
 var errAnswerTaken = errors.New("a run has taken the answer")
@@ -351,13 +365,13 @@ var errAnswerTaken = errors.New("a run has taken the answer")
 // returned. A run cannot take the answer after that check, because linking a
 // task to the answer waits for the row lock and then finds it gone. A
 // transient store error is retried.
-func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, answer db.Comment) error {
+func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, agent db.Agent, answer db.Comment) error {
 	taken := func(qtx *db.Queries, target db.Comment) error {
-		n, err := qtx.CountActiveTasksCarryingComment(ctx, target.ID)
+		taken, err := answerTakenByRun(ctx, qtx, issue, agent, target.ID)
 		if err != nil {
 			return err
 		}
-		if n > 0 {
+		if taken {
 			return errAnswerTaken
 		}
 		return nil
