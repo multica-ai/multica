@@ -1,0 +1,13 @@
+# Plumber configuration: only the changes to its default checks.
+extends: plumber:default
+
+github:
+  controls:
+    githubActionMustComeFromAuthorizedSources:
+      includePlumberDefaults: true
+      trustedGithubActions:
+        - dorny/paths-filter # path filters of the CI changes job
+    # The release-tags ruleset covers v* only, older desktop-v* tags sit
+    # outside it. Delete these two lines once a tag ruleset covers all tags.
+    tagMustBeProtected:
+      enabled: false
