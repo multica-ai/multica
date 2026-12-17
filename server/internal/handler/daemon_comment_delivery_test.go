@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1139,4 +1140,107 @@ func TestClaimTaskByRuntime_CommentReadFailurePreservesInputs(t *testing.T) {
 	if task.ID != fixture.taskID || !slices.Equal(task.DeliveredCommentIDs, fixture.commentID) || !slices.Equal(deliveredCommentIDsForTask(t, fixture.taskID), fixture.commentID) {
 		t.Fatalf("reclaimed task %s delivered %v, want %v", task.ID, task.DeliveredCommentIDs, fixture.commentID)
 	}
+}
+
+// A batch claim whose comment read keeps failing must not requeue the task:
+// an immediate requeue resets first_dispatched_at, so the task would bounce
+// forever and never reach the delivery-window timeout. Left dispatched, it is
+// retried by stale reclaim under the original window and failed once it closes.
+func TestClaimTasksByRuntime_CommentReadFailureKeepsDeliveryWindow(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	failing := *testHandler
+	failing.Queries = db.New(failQueryDBTX{DBTX: testPool, failOn: "ListClaimComments", err: errors.New("comment read failed")})
+	claim := func(h *Handler, runtimeID string) []string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ClaimTasksByRuntime(w, batchClaimRequest(testWorkspaceID, []string{runtimeID}, 5, protocol.DaemonCapabilityCoalescedCommentsV1))
+		if w.Code != http.StatusOK {
+			t.Fatalf("batch claim: %d %s", w.Code, w.Body.String())
+		}
+		var resp batchClaimResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode batch claim: %v", err)
+		}
+		ids := make([]string, 0, len(resp.Tasks))
+		for _, task := range resp.Tasks {
+			ids = append(ids, task.ID)
+		}
+		return ids
+	}
+	load := func(taskID string) db.AgentTaskQueue {
+		t.Helper()
+		task, err := testHandler.Queries.GetAgentTask(ctx, util.MustParseUUID(taskID))
+		if err != nil {
+			t.Fatalf("load task: %v", err)
+		}
+		return task
+	}
+	// Age the current generation past the reclaim interval, as the next poll
+	// would see it, without waiting in real time.
+	ageDispatch := func(taskID string, closeWindow bool) {
+		dbfx.Exec(t, `UPDATE agent_task_queue SET dispatched_at = now() - interval '2 minutes', prepare_lease_expires_at = NULL,
+			first_dispatched_at = CASE WHEN $2 THEN now() - interval '1 hour' ELSE first_dispatched_at END WHERE id = $1`, taskID, closeWindow)
+	}
+
+	t.Run("retries under the first dispatch and recovers once", func(t *testing.T) {
+		fixture := createCommentDeliveryFixture(t, "Batch comment read failure")
+		otherAgent, otherIssue := createClaimReclaimAgentAndIssue(t, ctx, fixture.runtimeID, "Batch comment read neighbor")
+		otherTask := seedQueuedIssueTask(t, ctx, otherAgent, fixture.runtimeID, otherIssue)
+
+		if got := claim(&failing, fixture.runtimeID); !slices.Equal(got, []string{otherTask}) {
+			t.Fatalf("first claim delivered %v, want only the unaffected task %s", got, otherTask)
+		}
+		first := load(fixture.taskID)
+		if first.Status != "dispatched" || !first.FirstDispatchedAt.Valid || len(first.DeliveredCommentIds) != 0 {
+			t.Fatalf("after failed claim: status=%s first_dispatched=%v receipt=%v", first.Status, first.FirstDispatchedAt, first.DeliveredCommentIds)
+		}
+
+		ageDispatch(fixture.taskID, false)
+		if got := claim(&failing, fixture.runtimeID); len(got) != 0 {
+			t.Fatalf("repeated failure delivered %v", got)
+		}
+		again := load(fixture.taskID)
+		if again.Status != "dispatched" || !again.FirstDispatchedAt.Time.Equal(first.FirstDispatchedAt.Time) || len(again.DeliveredCommentIds) != 0 {
+			t.Fatalf("repeated failure reset the delivery window: status=%s first_dispatched=%v -> %v receipt=%v",
+				again.Status, first.FirstDispatchedAt, again.FirstDispatchedAt, again.DeliveredCommentIds)
+		}
+
+		ageDispatch(fixture.taskID, false)
+		if got := claim(testHandler, fixture.runtimeID); !slices.Equal(got, []string{fixture.taskID}) {
+			t.Fatalf("recovered claim delivered %v, want %s", got, fixture.taskID)
+		}
+		if receipt := deliveredCommentIDsForTask(t, fixture.taskID); !slices.Equal(receipt, fixture.commentID) {
+			t.Fatalf("recovered receipt %v, want %v", receipt, fixture.commentID)
+		}
+		if got := claim(testHandler, fixture.runtimeID); len(got) != 0 {
+			t.Fatalf("recovered task delivered again: %v", got)
+		}
+	})
+
+	t.Run("times out once the delivery window closes", func(t *testing.T) {
+		fixture := createCommentDeliveryFixture(t, "Batch comment read timeout")
+		if got := claim(&failing, fixture.runtimeID); len(got) != 0 {
+			t.Fatalf("failed claim delivered %v", got)
+		}
+		ageDispatch(fixture.taskID, true)
+		if got := claim(&failing, fixture.runtimeID); len(got) != 0 {
+			t.Fatalf("claim past the delivery window delivered %v", got)
+		}
+		if task := load(fixture.taskID); task.Status != "dispatched" {
+			t.Fatalf("task past the delivery window is %s, want dispatched for the sweeper", task.Status)
+		}
+		if _, err := testHandler.Queries.FailUndeliveredDispatchedTasks(ctx, db.FailUndeliveredDispatchedTasksParams{
+			DeliveryWindowSecs:        service.DispatchDeliveryWindow.Seconds(),
+			DispatchTimeoutSecs:       60,
+			RuntimeReconnectGraceSecs: 600,
+		}); err != nil {
+			t.Fatalf("fail undelivered: %v", err)
+		}
+		if task := load(fixture.taskID); task.Status != "failed" || len(task.DeliveredCommentIds) != 0 {
+			t.Fatalf("after sweep: status=%s receipt=%v, want failed with no receipt", task.Status, task.DeliveredCommentIds)
+		}
+	})
 }
