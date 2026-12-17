@@ -104,7 +104,7 @@ type CreateAgentPresetParams struct {
 	CreatedBy   pgtype.UUID `json:"created_by"`
 }
 
-// Agent presets: named layers of agent settings (migration 833). No DB FKs;
+// Agent presets: named layers of agent settings (migration 881). No DB FKs;
 // relational integrity (workspace, parent, bindings, selections) is enforced
 // in the handler.
 func (q *Queries) CreateAgentPreset(ctx context.Context, arg CreateAgentPresetParams) (AgentPreset, error) {
