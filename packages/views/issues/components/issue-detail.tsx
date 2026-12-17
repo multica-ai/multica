@@ -2112,12 +2112,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const pending = range.endIndex < timelineItemCountRef.current - 1;
     setTimelineTail((prev) => (prev.issueId === id && prev.pending === pending ? prev : { issueId: id, pending }));
   }, [id]);
+  const timelineTailPending = timelineTail.issueId === id && timelineTail.pending;
   // Mobile shows it only near the top of the page, where it covers the text
   // column the least; desktop shows it whenever the latest entry is more than
   // a screen away.
   const jumpToLatest = useJumpToLatest(scrollContainerEl, {
     nearTopOnly: isMobile,
-    tailPending: timelineTail.issueId === id && timelineTail.pending,
+    tailPending: timelineTailPending,
   });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
@@ -4952,6 +4953,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               targetId: descriptionSectionId,
               title: issue.title,
               onJump: () => {
+                jumpToLatest.cancel();
                 if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
               },
             }}
@@ -4959,10 +4961,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               targetId: subIssuesSectionId,
               done: doneChildCount,
               total: childIssues.length,
-              onJump: jumpToSubIssues,
+              onJump: () => {
+                jumpToLatest.cancel();
+                jumpToSubIssues();
+              },
             } : undefined}
             scrollContainerEl={scrollContainerEl}
-            onJump={jumpToMinimapTarget}
+            onJump={(commentId) => {
+              jumpToLatest.cancel();
+              jumpToMinimapTarget(commentId);
+            }}
+            onJumpToBottom={jumpToLatest.jump}
+            tailPending={timelineTailPending}
             className="absolute bottom-0 right-3 top-12"
           />
         )}
