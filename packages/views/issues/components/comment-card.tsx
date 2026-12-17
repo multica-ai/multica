@@ -1277,6 +1277,7 @@ type AgentRunCommentProps = {
   run: CommentRun;
   managedAnchor?: boolean;
   standalone?: boolean;
+  onSteer?: (task: AgentTask, agentName: string) => void;
   entering?: boolean;
   commentProps?: CommentCardProps;
   /** The input this run answers, shown when the thread no longer places the two together. */
@@ -1313,7 +1314,7 @@ function agentRunCommentPropsEqual(prev: AgentRunCommentProps, next: AgentRunCom
 /** A run without a persisted reply still belongs to the agent, never its trigger author. */
 export const AgentRunComment = memo(AgentRunCommentImpl, agentRunCommentPropsEqual);
 
-function AgentRunCommentImpl({ run, standalone = false, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false, hasDraftAnnotations = false, exemptFromAutoFold = false }: AgentRunCommentProps) {
+function AgentRunCommentImpl({ run, standalone = false, onSteer, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false, hasDraftAnnotations = false, exemptFromAutoFold = false }: AgentRunCommentProps) {
   const viewState = useInlineCommentRunState();
   const replyEntry = commentProps?.entry;
   // A deleted reply renders nothing in a run slot either (see CommentRow), so
@@ -1350,7 +1351,7 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
           runHeader={<PlacedInlineCommentRun run={run} viewState={viewState} presentation="header" />}
           runMetadata={<PlacedInlineCommentRun run={run} viewState={viewState} />} />
       ) : <div className="px-4 max-md:px-3">
-        <InlineCommentRun run={run} viewState={viewState} showIdentity replyTo={replyTo} replacesFailureNotice={!!notice} />
+        <InlineCommentRun run={run} viewState={viewState} showIdentity onSteer={standalone ? onSteer : undefined} replyTo={replyTo} replacesFailureNotice={!!notice} />
       </div>}
     </div>
   );

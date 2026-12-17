@@ -7,8 +7,14 @@ import { createTestApi } from "./helpers";
 // Steering matrices live in the Go handler and composer tests. This browser
 // regression covers the real path: a reply in a running agent's thread goes
 // into that turn by default, and its receipt follows delivery.
-for (const provider of ["codex", "pi"]) {
-  test(`a reply steers the ${provider} thread agent's running turn and shows its receipt`, async ({ page }, testInfo) => {
+for (const { provider, standalone } of [
+  { provider: "codex", standalone: false },
+  { provider: "pi", standalone: false },
+  { provider: "codex", standalone: true },
+]) {
+  const title = standalone ? "steers a standalone run from its card"
+    : `a reply steers the ${provider} thread agent's running turn and shows its receipt`;
+  test(title, async ({ page }, testInfo) => {
     test.setTimeout(120_000);
     const api = await createTestApi();
     const db = new pg.Client(process.env.DATABASE_URL);
@@ -40,8 +46,8 @@ for (const provider of ["codex", "pi"]) {
       const rootId = root.rows[0]!.id;
       const turn = await db.query<{ id: string }>(
         `INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, trigger_comment_id, delivered_comment_ids, status, dispatched_at, started_at)
-         VALUES ($1, $2, $3, $4, ARRAY[$4]::uuid[], 'running', now() - interval '2 minutes', now() - interval '2 minutes') RETURNING id`,
-        [agentId, runtimeId, issue.id, rootId],
+         VALUES ($1, $2, $3, $4, array_remove(ARRAY[$4]::uuid[], NULL), 'running', now() - interval '2 minutes', now() - interval '2 minutes') RETURNING id`,
+        [agentId, runtimeId, issue.id, standalone ? null : rootId],
       );
       const turnId = turn.rows[0]!.id;
       await db.query(
@@ -57,14 +63,24 @@ for (const provider of ["codex", "pi"]) {
       await page.goto(`/${workspace.slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
       await expect(page.locator(`[data-run-id="${turnId}"]`)).toBeVisible({ timeout: 45_000 });
 
-      const shell = page.getByTestId("reply-composer-shell").first();
-      // The empty box makes no claim about who a reply goes to; the chip says
-      // so once there is text and the recipient is known.
-      await expect(shell).toHaveText("Leave a reply...");
-      await shell.click();
-      const placeholder = "Leave a reply...";
-      const editor = page.locator(`.ProseMirror[data-placeholder="${placeholder}"], .ProseMirror:has([data-placeholder="${placeholder}"])`).first();
-      await editor.fill("This PR only fixes web; leave the desktop login page alone.");
+      if (standalone) {
+        const card = page.locator(`[data-run-slot-id="${turnId}"]`);
+        const steer = card.getByRole("button", { name: "Add to current run" });
+        await expect(steer).toBeVisible();
+        await card.screenshot({ path: testInfo.outputPath("standalone-run.png") });
+        await steer.click();
+        const editor = page.locator('[data-mc="comment-composer"] .ProseMirror');
+        await expect(editor).toBeFocused();
+        await expect(editor).toContainText("Lambda");
+        await page.keyboard.type(" Please check the regression test.");
+      } else {
+        const shell = page.getByTestId("reply-composer-shell").first();
+        await expect(shell).toHaveText("Leave a reply...");
+        await shell.click();
+        const placeholder = "Leave a reply...";
+        const editor = page.locator(`.ProseMirror[data-placeholder="${placeholder}"], .ProseMirror:has([data-placeholder="${placeholder}"])`).first();
+        await editor.fill("This PR only fixes web; leave the desktop login page alone.");
+      }
       const chip = page.getByRole("button", { name: "Lambda trigger: Add to current run" });
       await expect(chip).toBeVisible({ timeout: 15_000 });
       await page.screenshot({ path: testInfo.outputPath("steer-composer.png") });
@@ -74,7 +90,8 @@ for (const provider of ["codex", "pi"]) {
       await page.keyboard.press("Escape");
 
       const posted = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith(`/api/issues/${issue.id}/comments`));
-      await page.getByRole("button", { name: "Send", exact: true }).first().click();
+      const composer = standalone ? page.locator('[data-mc="comment-composer"]') : page;
+      await composer.getByRole("button", { name: "Send", exact: true }).first().click();
       const response = await posted;
       expect(response.status()).toBe(201);
       const reply = await response.json();

@@ -38,6 +38,7 @@ export function useRecipientActions({
   allowSteer,
   steerByDefault: steerHere,
   resetKey,
+  selectedSteerTaskId,
 }: {
   issueId: string;
   agents: CommentTriggerPreviewAgent[];
@@ -47,6 +48,7 @@ export function useRecipientActions({
   steerByDefault: (task: AgentTask) => boolean;
   /** Choices reset when the composer's context changes. */
   resetKey: string;
+  selectedSteerTaskId?: string;
 }) {
   // Every comment row mounts this hook for its edit composer, so it reads only
   // the active runs of its own recipients: with none (the usual idle row) it
@@ -93,10 +95,11 @@ export function useRecipientActions({
     return {
       agent,
       state,
-      action: resolveRecipientAction(state, chosen[agent.id], opts),
+      action: resolveRecipientAction(state, state.kind === "running" && state.task.id === selectedSteerTaskId
+        ? "steer" : chosen[agent.id], opts),
       actions: recipientActions(state, opts),
     };
-  }), [agents, tasks, chosen, allowSteer, steerByDefault]);
+  }), [agents, tasks, chosen, allowSteer, steerByDefault, selectedSteerTaskId]);
 
   const setAction = useCallback((agentId: string, action: RecipientAction) => {
     setChosen((prev) => (prev[agentId] === action ? prev : { ...prev, [agentId]: action }));
