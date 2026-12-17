@@ -5,13 +5,14 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
 import { describe, expect, it, vi, beforeAll, afterAll } from "vitest";
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import {
   type IssueViewState,
   viewStoreSlice,
 } from "@multica/core/issues/stores/view-store";
 import { ViewStoreProvider } from "@multica/core/issues/stores/view-store-context";
 import type { Issue } from "@multica/core/types";
+import { toDateOnly } from "@multica/core/issues/date";
 import { renderWithI18n } from "../../test/i18n";
 import {
   ScrollRestorationProvider,
@@ -88,21 +89,27 @@ const ISSUE = {
   updated_at: "2026-03-01T00:00:00Z",
 } as unknown as Issue;
 
+function ganttTree(
+  issues: Issue[],
+  scroll: ScrollRestorationAdapter = { get: () => undefined },
+  store = createStore<IssueViewState>()(viewStoreSlice),
+) {
+  return (
+    <ViewStoreProvider store={store}>
+      <ScrollRestorationProvider adapter={scroll}>
+        <IssueContextMenuProvider>
+          <GanttView issues={issues} />
+        </IssueContextMenuProvider>
+      </ScrollRestorationProvider>
+    </ViewStoreProvider>
+  );
+}
+
 function renderGantt(
   locale: "en" | "zh-Hans",
   scroll: ScrollRestorationAdapter = { get: () => undefined },
 ) {
-  const store = createStore<IssueViewState>()(viewStoreSlice);
-  return renderWithI18n(
-    <ViewStoreProvider store={store}>
-      <ScrollRestorationProvider adapter={scroll}>
-        <IssueContextMenuProvider>
-          <GanttView issues={[ISSUE]} />
-        </IssueContextMenuProvider>
-      </ScrollRestorationProvider>
-    </ViewStoreProvider>,
-    { locale },
-  );
+  return renderWithI18n(ganttTree([ISSUE], scroll), { locale });
 }
 
 describe("GanttView scroll restoration", () => {
@@ -194,6 +201,7 @@ describe("GanttView today", () => {
       const marker = container.querySelector<HTMLElement>("div.w-px.bg-brand")!;
       expect(scroller.scrollLeft).toBeLessThanOrEqual(parseFloat(marker.style.left));
       scroller.scrollLeft = 500;
+      fireEvent.scroll(scroller);
       expect(offsets()).toEqual([0, 0]);
       act(() => vi.advanceTimersByTime(1000));
       expect(offsets()).toEqual([14, 14]);
@@ -220,6 +228,107 @@ describe("GanttView today", () => {
         act(() => vi.advanceTimersByTime(1));
         expect(offsets()).toEqual(before.map((x) => x + 14));
       }
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("GanttView keeps the dates in view", () => {
+  // jsdom has no layout: give the scroller a width and clamp scrollLeft the
+  // way a browser does as soon as the content gets narrower.
+  function withBrowserScroll(scroller: HTMLElement) {
+    let left = scroller.scrollLeft;
+    const max = () => {
+      const content = scroller.firstElementChild as HTMLElement;
+      return Math.max(0, parseFloat(content.style.minWidth) - 800);
+    };
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 800 });
+    Object.defineProperty(scroller, "scrollLeft", {
+      configurable: true,
+      get: () => (left = Math.min(left, max())),
+      set: (value: number) => {
+        left = Math.max(0, Math.min(value, max()));
+      },
+    });
+  }
+
+  function issueOn(n: number, day: Date, status = "todo"): Issue {
+    const date = toDateOnly(day);
+    return {
+      ...ISSUE,
+      id: `issue-${n}`,
+      identifier: `MUL-${n}`,
+      number: n,
+      status,
+      start_date: date,
+      due_date: date,
+    } as Issue;
+  }
+
+  function scroller() {
+    return document.querySelector<HTMLElement>('[data-tab-scroll-root="gantt"]')!;
+  }
+
+  // Where the bar sits inside the visible part of the scroller.
+  function onScreen(identifier: string) {
+    const bar = document.querySelector<HTMLElement>(`a[href$="${identifier}"][style*=left]`)!;
+    return 320 + parseFloat(bar.style.left) - scroller().scrollLeft;
+  }
+
+  it("keeps today's bar in place when hiding an early issue shortens the axis", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 2, 4, 12));
+    const today = issueOn(2, new Date(2026, 2, 4));
+    const early = issueOn(3, new Date(2026, 2, 4 - 100), "done");
+    const store = createStore<IssueViewState>()(viewStoreSlice);
+    store.getState().setGanttZoom("day");
+    const { rerender, unmount } = renderWithI18n(
+      ganttTree([today, early], undefined, store),
+    );
+    try {
+      withBrowserScroll(scroller());
+      scroller().scrollLeft = parseFloat(
+        document.querySelector<HTMLElement>('a[href$="MUL-2"][style*=left]')!.style.left,
+      ) - 240;
+      fireEvent.scroll(scroller());
+      const before = onScreen("MUL-2");
+      expect(before).toBe(560);
+
+      // The axis now starts 79 days later and is too short for the old
+      // offset, which the browser clamps before the view can shift it.
+      rerender(ganttTree([today], undefined, store));
+      expect(scroller().scrollLeft).toBe(660);
+      expect(onScreen("MUL-2")).toBe(before);
+
+      rerender(ganttTree([today, early], undefined, store));
+      expect(onScreen("MUL-2")).toBe(before);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens on today again after the view was empty", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 2, 4, 12));
+    const today = issueOn(2, new Date(2026, 2, 4));
+    const early = issueOn(3, new Date(2026, 2, 4 - 100));
+    const store = createStore<IssueViewState>()(viewStoreSlice);
+    const { rerender, unmount } = renderWithI18n(ganttTree([early], undefined, store));
+    try {
+      expect(scroller().scrollLeft).toBeGreaterThan(0);
+
+      rerender(ganttTree([], undefined, store));
+      expect(scroller()).toBeNull();
+
+      rerender(ganttTree([today], undefined, store));
+      const marker = document.querySelector<HTMLElement>("div.w-px.bg-brand")!;
+      // Same landing as a first mount. jsdom reports no width, so today sits
+      // right at the edge of the sticky issue column.
+      expect(scroller().scrollLeft).toBeGreaterThan(0);
+      expect(parseFloat(marker.style.left) - scroller().scrollLeft).toBe(0);
     } finally {
       unmount();
       vi.useRealTimers();

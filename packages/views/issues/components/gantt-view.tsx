@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -528,29 +528,45 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   // restored horizontal offset replaces the jump to today on mount.
   const restoreScrollRef = useRestoredScrollRef(GANTT_SCROLL_KEY);
   const restoredLeft = useRestoredScrollEntry(GANTT_SCROLL_KEY)?.left ?? 0;
-  const previousAxis = useRef<{ start: Date; dayPx: number } | null>(null);
+  const previousAxis = useRef<{ el: HTMLDivElement; start: Date; dayPx: number } | null>(null);
+  // The offset the scroller was last left at. A shorter axis commits before
+  // any effect runs and the browser clamps scrollLeft right away, so reading
+  // it back would lose the dates that were in view.
+  const lastLeft = useRef(0);
+  const keepRestoredLeft = useRef(restoredLeft > 0);
   const attachScroller = useCallback(
     (el: HTMLDivElement | null) => {
       scrollRef.current = el;
       restoreScrollRef(el);
+      if (el && el !== previousAxis.current?.el) lastLeft.current = el.scrollLeft;
     },
     [restoreScrollRef],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const prev = previousAxis.current;
-    previousAxis.current = { start: range.start, dayPx };
-    if (!prev && restoredLeft > 0) return;
-    if (prev && prev.dayPx === dayPx) {
-      // Keep the same dates in view when midnight shifts the range.
-      el.scrollLeft += daysBetween(range.start, prev.start) * dayPx;
+    // The empty state unmounts the scroller; a new one starts fresh.
+    const prev = previousAxis.current?.el === el ? previousAxis.current : null;
+    previousAxis.current = { el, start: range.start, dayPx };
+    if (!prev && keepRestoredLeft.current) {
+      keepRestoredLeft.current = false;
+      lastLeft.current = el.scrollLeft;
       return;
     }
-    // The sticky issue column covers the first LEFT_COL_WIDTH pixels.
-    const visibleWidth = Math.max(0, el.clientWidth - LEFT_COL_WIDTH);
-    el.scrollLeft = Math.max(0, todayOffsetDays * dayPx - Math.min(240, visibleWidth / 2));
-  }, [range.start, dayPx, todayOffsetDays, restoredLeft]);
+    keepRestoredLeft.current = false;
+    if (prev && prev.dayPx === dayPx) {
+      const shift = daysBetween(range.start, prev.start) * dayPx;
+      if (shift === 0) return;
+      // Keep the same dates in view when midnight or the issue set shifts
+      // the range.
+      el.scrollLeft = Math.max(0, lastLeft.current + shift);
+    } else {
+      // The sticky issue column covers the first LEFT_COL_WIDTH pixels.
+      const visibleWidth = Math.max(0, el.clientWidth - LEFT_COL_WIDTH);
+      el.scrollLeft = Math.max(0, todayOffsetDays * dayPx - Math.min(240, visibleWidth / 2));
+    }
+    lastLeft.current = el.scrollLeft;
+  }, [range.start, dayPx, todayOffsetDays]);
 
   if (scheduled.length === 0) {
     return (
@@ -601,6 +617,9 @@ export function GanttView({ issues }: { issues: Issue[] }) {
       {/* Body — single scroll container drives both vertical + horizontal */}
       <div
         ref={attachScroller}
+        onScroll={(e) => {
+          lastLeft.current = e.currentTarget.scrollLeft;
+        }}
         data-tab-scroll-root={GANTT_SCROLL_KEY}
         className="flex-1 min-h-0 overflow-auto"
       >
