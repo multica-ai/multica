@@ -236,3 +236,32 @@ func TestBlankLeaderOutcomePreservesDelegation(t *testing.T) {
 		}
 	}
 }
+
+func TestSquadLeaderSplitOutcomeDelivery(t *testing.T) {
+	const delegation = "[@Bob](mention://agent/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb) check the logs."
+	for _, tc := range []struct {
+		outcome, reply, reason, comment string
+	}{
+		{"no_action", "OUTCOME:\nno_action\nREASON: progress only\n" + delegation, "progress only", ""},
+		{"failed", "**OUTCOME:** \t\r\n **FAILED** \r\nREASON: Could not delegate", "Could not delegate", ""},
+		{"action", "OUTCOME:\naction\nREASON: API work\n" + delegation, "API work", delegation},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			h := leaderRun(t, tc.reply)
+			if tc.comment == "" {
+				if len(h.comments) != 0 {
+					t.Errorf("unexpected delegation: %v", h.comments)
+				}
+			} else if len(h.comments) != 1 || h.comments[0]["content"] != tc.comment {
+				t.Errorf("want one comment %q, got %v", tc.comment, h.comments)
+			}
+			if len(h.evaluations) != 1 || h.evaluations[0]["outcome"] != tc.outcome || h.evaluations[0]["reason"] != tc.reason {
+				t.Errorf("unexpected evaluation: %v", h.evaluations)
+			}
+			wantFailure := tc.outcome == "failed"
+			if (h.failure != nil) != wantFailure || (h.complete != nil) == wantFailure {
+				t.Errorf("complete=%v failure=%v", h.complete, h.failure)
+			}
+		})
+	}
+}
