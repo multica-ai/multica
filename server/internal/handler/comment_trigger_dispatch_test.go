@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // TestCompleteTask_SynthesizedCommentDispatchesMentionedAgent covers the
@@ -355,5 +357,86 @@ func TestCreateComment_PlainCommentStillWakesSquadLeader(t *testing.T) {
 	}
 	if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 1 {
 		t.Fatalf("plain member comment queued %d leader tasks, want 1", n)
+	}
+}
+
+// TestCompleteTask_SynthesizedCommentMemberOrAllMentionOnlyDoesNotWakeLeader
+// pins the narrow mention semantics for synthesized output that mentions only
+// people or @all: neither is an explicit @agent / @squad mention, so the
+// comment is saved and no implicit squad-leader fallback runs.
+func TestCompleteTask_SynthesizedCommentMemberOrAllMentionOnlyDoesNotWakeLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "member mention only",
+			content: "FYI [@Human](mention://member/" + testUserID + ") please take a look",
+		},
+		{
+			name:    "all mention only",
+			content: "[@all](mention://all/all) heads up",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx, taskID := newSynthesizedSquadWorkerFixture(t)
+			issueID := uuidToString(fx.Issue.ID)
+
+			w := completeTaskViaHandler(t, taskID, tc.content)
+			if w.Code != http.StatusOK {
+				t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND author_id=$2 AND type='comment'`, issueID, fx.OtherID); n != 1 {
+				t.Fatalf("synthesized comments = %d, want 1", n)
+			}
+			if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 0 {
+				t.Fatalf("non-agent mention synthesized completion queued %d leader tasks, want 0", n)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND status='queued'`, issueID); n != 0 {
+				t.Fatalf("non-agent mention synthesized completion queued %d tasks, want 0", n)
+			}
+		})
+	}
+}
+
+// TestTriggerTasksForCommentMode_AllRefusedReportsFallbackEnqueue pins the
+// fallback enqueue count surfaced to the synthesized dispatch summary, so an
+// all-refused mention whose fallback queues the squad leader is not logged as
+// zero enqueues.
+func TestTriggerTasksForCommentMode_AllRefusedReportsFallbackEnqueue(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	fx := newSquadCommentTriggerFixture(t)
+	issueID := uuidToString(fx.Issue.ID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
+	})
+	commentID := dbfx.Comment(t, issueID,
+		"done. [@Ghost](mention://agent/00000000-0000-0000-0000-000000000001) please check",
+		testutil.Cols{"author_type": "agent", "author_id": fx.OtherID})
+	comment, err := testHandler.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+		ID:          util.MustParseUUID(commentID),
+		WorkspaceID: fx.Issue.WorkspaceID,
+	})
+	if err != nil {
+		t.Fatalf("load comment: %v", err)
+	}
+
+	outcomes, _, fallbackEnqueued := testHandler.triggerTasksForCommentMode(ctx, fx.Issue, comment, nil, "agent", fx.OtherID, testUserID, nil, commentSteerRequest{}, true)
+	if len(outcomes) != 1 || outcomes[0].Status != DispatchBlocked {
+		t.Fatalf("explicit mention outcomes = %+v, want one blocked target", outcomes)
+	}
+	if fallbackEnqueued != 1 {
+		t.Fatalf("fallback enqueued = %d, want 1", fallbackEnqueued)
+	}
+	if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 1 {
+		t.Fatalf("all-refused fallback queued %d leader tasks, want 1", n)
 	}
 }

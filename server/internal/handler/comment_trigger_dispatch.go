@@ -22,9 +22,12 @@ import (
 // conversation continuation) when the output names no explicit agent or squad,
 // so a silent completion wakes nobody. When the output does carry an explicit
 // mention, routing is the normal explicit-comment behavior, including the
-// all-refused fallback that routes the comment as if those mentions were absent
-// (thread parent and guest squad-leader fallback need the parent comment, which
-// is loaded below for that reason). Notes (`/note`) still dispatch nothing.
+// all-refused fallback that routes the comment as if those mentions were absent.
+// That fallback consults the parent comment through routeGuestSquadLeaderFallback
+// (the guest squad-leader reply route, whose trigger source is thread_parent);
+// there is no generic thread-parent fallback for an agent-authored comment, and
+// the parent is loaded below only for that guest route. Notes (`/note`) still
+// dispatch nothing.
 // Only "comment" rows reach this path: a "system" row is a failure or repair
 // notice whose text can contain '@' without meaning a mention.
 //
@@ -53,10 +56,11 @@ import (
 func (h *Handler) DispatchSynthesizedCommentTriggers(ctx context.Context, issue db.Issue, comment db.Comment) {
 	var parentComment *db.Comment
 	if comment.ParentID.Valid {
-		// Thread membership decides thread_parent routing, so resolve the parent
-		// the way the reconcile path does. A missing parent (deleted) leaves the
-		// comment routed as a root rather than aborting the dispatch. The
-		// all-refused fallback also consults it for guest squad-leader replies.
+		// The all-refused fallback passes this parent to
+		// routeGuestSquadLeaderFallback, which recognizes a worker reply to a
+		// guest squad leader's delegation from that delegation comment. Resolve
+		// it the way the reconcile path does; a missing parent leaves the
+		// fallback without a guest route rather than aborting the dispatch.
 		parent, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
 			ID:          comment.ParentID,
 			WorkspaceID: issue.WorkspaceID,
@@ -76,7 +80,7 @@ func (h *Handler) DispatchSynthesizedCommentTriggers(ctx context.Context, issue 
 	// the daemon comment path does; a chain with no human stays empty rather
 	// than borrowing the author as a stand-in originator.
 	originatorUserID := uuidToString(h.TaskService.ResolveOriginatorFromTriggerComment(ctx, issue.WorkspaceID, comment.ID))
-	outcomes, noAgentRoute := h.triggerTasksForCommentMode(ctx, issue, comment, parentComment, "agent", uuidToString(comment.AuthorID), originatorUserID, nil, commentSteerRequest{}, true)
+	outcomes, noAgentRoute, fallbackEnqueued := h.triggerTasksForCommentMode(ctx, issue, comment, parentComment, "agent", uuidToString(comment.AuthorID), originatorUserID, nil, commentSteerRequest{}, true)
 	if isNoteComment(comment.Content) {
 		return
 	}
@@ -86,8 +90,10 @@ func (h *Handler) DispatchSynthesizedCommentTriggers(ctx context.Context, issue 
 	// for a reason nobody will be told about. Every other outcome — including a
 	// deliberate refusal such as self_trigger_suppressed or target_unavailable —
 	// is a real answer and folds into the one summary line, which also records
-	// whether the comment had no agent route at all.
-	enqueued, blocked := 0, 0
+	// whether the comment had no agent route at all. Any run handled by the
+	// all-refused fallback is added to enqueued and reported separately as
+	// fallback_enqueued, since it has no explicit-mention outcome of its own.
+	enqueued, blocked := fallbackEnqueued, 0
 	for _, outcome := range outcomes {
 		switch outcome.Status {
 		case DispatchQueued, DispatchCoalesced, DispatchSteered:
@@ -110,6 +116,7 @@ func (h *Handler) DispatchSynthesizedCommentTriggers(ctx context.Context, issue 
 		"author_agent_id", uuidToString(comment.AuthorID),
 		"targets", len(outcomes),
 		"enqueued", enqueued,
+		"fallback_enqueued", fallbackEnqueued,
 		"blocked", blocked,
 		"no_agent_route", noAgentRoute)
 }

@@ -2159,7 +2159,8 @@ func isNoteComment(content string) bool {
 // steer names the running turns the author chose: a recipient whose chosen
 // turn is still running receives this comment there instead of a follow-up run.
 func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool) {
-	return h.triggerTasksForCommentMode(ctx, issue, comment, parentComment, actorType, actorID, originatorUserID, suppressAgentIDs, steer, false)
+	outcomes, noAgentRoute, _ := h.triggerTasksForCommentMode(ctx, issue, comment, parentComment, actorType, actorID, originatorUserID, suppressAgentIDs, steer, false)
+	return outcomes, noAgentRoute
 }
 
 // triggerTasksForCommentMode is triggerTasksForComment with the no-mention
@@ -2169,9 +2170,13 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 // comment that carries an explicit mention keeps the normal routing, including
 // the fallback used when every explicit mention was refused or failed to
 // resolve.
-func (h *Handler) triggerTasksForCommentMode(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest, skipImplicitWithoutMentions bool) ([]CommentTriggerOutcome, bool) {
+// The third result counts the all-refused fallback triggers that resolved to a
+// handled run (same success-shaped statuses as the summary's enqueued count), so
+// a caller with no receipt for this comment can report them. Explicit comment
+// callers ignore it: their outcomes already tell the poster what happened.
+func (h *Handler) triggerTasksForCommentMode(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest, skipImplicitWithoutMentions bool) ([]CommentTriggerOutcome, bool, int) {
 	if isNoteComment(comment.Content) {
-		return nil, false
+		return nil, false, 0
 	}
 	handoffPlan := &squadHandoffPlan{}
 	triggers, targets := h.computeCommentAgentTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
@@ -2195,6 +2200,7 @@ func (h *Handler) triggerTasksForCommentMode(ctx context.Context, issue db.Issue
 	// no one. Route it the way the same comment without those mentions would
 	// go; the mention outcomes stay as they were. An agent already tried for a
 	// mention is not tried again.
+	fallbackEnqueued := 0
 	if commentMentionsAllRefused(targets, outcomes, enqueued) {
 		var fallback []commentAgentTrigger
 		for _, trigger := range h.agentCommentFallbackTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
@@ -2211,9 +2217,15 @@ func (h *Handler) triggerTasksForCommentMode(ctx context.Context, issue db.Issue
 		fallback, fallbackSteered := h.steerCommentAgentTriggers(ctx, issue, comment, actorType, actorID, originatorUserID, fallback, steer)
 		for agentID, result := range h.enqueueCommentAgentTriggers(ctx, issue, comment.ID, fallback) {
 			enqueued[agentID] = result
+			if commentEnqueueResultHandled(result) {
+				fallbackEnqueued++
+			}
 		}
 		for agentID, result := range fallbackSteered {
 			enqueued[agentID] = result
+			if commentEnqueueResultHandled(result) {
+				fallbackEnqueued++
+			}
 		}
 	}
 	h.recordSquadHandoffs(ctx, issue, comment, handoffPlan, enqueued)
@@ -2225,7 +2237,18 @@ func (h *Handler) triggerTasksForCommentMode(ctx context.Context, issue db.Issue
 	// handoffs to a person intentionally leave the agent queue empty.
 	noAgentRoute := actorType == "agent" && comment.Type == "comment" &&
 		len(targets) == 0 && len(enqueued) == 0 && len(suppressAgentIDs) == 0 && len(handoffPlan.records) == 0
-	return outcomes, noAgentRoute
+	return outcomes, noAgentRoute, fallbackEnqueued
+}
+
+// commentEnqueueResultHandled reports whether an enqueue result means the
+// comment is attached to a run that will address it (excluding deferred, which
+// the synthesized summary also keeps out of its enqueued count).
+func commentEnqueueResultHandled(result commentEnqueueResult) bool {
+	switch result.status {
+	case DispatchQueued, DispatchCoalesced, DispatchSteered:
+		return true
+	}
+	return false
 }
 
 // noteBlockedRuntimeTargets leaves one system comment per agent refused for an
