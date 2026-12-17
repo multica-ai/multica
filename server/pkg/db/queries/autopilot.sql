@@ -258,11 +258,20 @@ UPDATE autopilot_trigger SET
     timezone = COALESCE(sqlc.narg('timezone'), timezone),
     -- Only schedule edits invalidate history. Renames, publisher changes
     -- and the scheduler's own next_run_at writes must allow normal catch-up.
+    -- A timezone change counts only while the column is the effective zone:
+    -- a TZ=/CRON_TZ= cron prefix overrides it, except TZ=Local, which defers
+    -- to the column (robfig's Parser.Parse and service.parseCronSchedule).
+    -- The cron is unchanged whenever this branch decides, so the stored
+    -- value is the one that applies.
     schedule_changed_at = CASE
       WHEN kind = 'schedule' AND (
         cron_expression IS DISTINCT FROM COALESCE(sqlc.narg('cron_expression'), cron_expression)
-        OR COALESCE(NULLIF(timezone, ''), 'UTC') IS DISTINCT FROM
-           COALESCE(NULLIF(COALESCE(sqlc.narg('timezone'), timezone), ''), 'UTC')
+        OR (
+          (COALESCE(cron_expression, '') !~ '^(CRON_)?TZ='
+            OR COALESCE(cron_expression, '') ~ '^(CRON_)?TZ=Local ')
+          AND COALESCE(NULLIF(timezone, ''), 'UTC') IS DISTINCT FROM
+              COALESCE(NULLIF(COALESCE(sqlc.narg('timezone'), timezone), ''), 'UTC')
+        )
       ) THEN clock_timestamp()
       ELSE schedule_changed_at
     END,

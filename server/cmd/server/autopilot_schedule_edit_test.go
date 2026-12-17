@@ -20,6 +20,12 @@ func TestScheduleEditBoundary(t *testing.T) {
 		{"cron", "0 20 * * *", "0 10 * * *", "UTC", 0},
 		{"timezone", "0 11 * * *", "0 11 * * *", "Europe/Paris", 0},
 		{"unchanged", "0 10 * * *", "0 10 * * *", "UTC", 1},
+		// A TZ=/CRON_TZ= prefix overrides the timezone column, so changing only
+		// the column leaves the effective schedule alone and keeps catch-up.
+		{"TZ prefix ignores column", "TZ=UTC 0 10 * * *", "TZ=UTC 0 10 * * *", "Asia/Tokyo", 1},
+		{"CRON_TZ prefix ignores column", "CRON_TZ=UTC 0 10 * * *", "CRON_TZ=UTC 0 10 * * *", "Asia/Tokyo", 1},
+		// TZ=Local defers to the column, so a column change is a real edit.
+		{"TZ=Local follows column", "TZ=Local 0 11 * * *", "TZ=Local 0 11 * * *", "Europe/Paris", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			trigger, _, svc := setupAutopilotScheduleJob(t, tc.old)
