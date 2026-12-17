@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiClient, setApiInstance } from "@multica/core/api";
+import { createAuthStore, registerAuthStore } from "@multica/core/auth";
+import { defaultStorage } from "@multica/core/platform";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   createShortcutChord,
   configureShortcutPlatform,
@@ -21,6 +24,35 @@ describe("KeyboardShortcutsTab", () => {
     configureShortcutPlatform(null);
     configureShortcutRuntime(null);
     useShortcutStore.getState().resetAll();
+  });
+
+  it("saves Send to the account without changing the next user's device fallback", async () => {
+    const api = new ApiClient("");
+    setApiInstance(api);
+    const auth = createAuthStore({ api, storage: defaultStorage });
+    registerAuthStore(auth);
+    const user = {
+      id: "one", email: "one@example.com", name: "One", avatar_url: null,
+      onboarded_at: null, onboarding_questionnaire: {}, language: null,
+      profile_description: "", timezone: null, send_shortcut: null,
+      created_at: "", updated_at: "",
+    };
+    auth.getState().setUser(user);
+    const patch = vi.spyOn(api, "updateMe").mockResolvedValueOnce({ ...user, send_shortcut: "enter" });
+    renderWithI18n(<KeyboardShortcutsTab />);
+    const recorder = screen.getByRole("button", { name: "Change shortcut for Send" });
+    fireEvent.click(recorder);
+    fireEvent.keyDown(recorder, { key: "Enter" });
+    await waitFor(() => expect(getShortcut("send")).toEqual(createShortcutChord("Enter")));
+    expect(patch).toHaveBeenCalledWith({ send_shortcut: "enter" });
+    expect(useShortcutStore.getState().overrides.send).toBeUndefined();
+    act(() => auth.getState().setUser({ ...user, id: "two", send_shortcut: "disabled" }));
+    expect(getShortcut("send")).toBeNull();
+    act(() => auth.getState().setUser({ ...user, id: "three" }));
+    expect(getShortcut("send")).toEqual(createShortcutChord("Enter", { primary: true }));
+    cleanup();
+    auth.setState({ user: null });
+    patch.mockRestore();
   });
 
   it("shows distinct left and right sidebar actions", () => {
@@ -260,7 +292,7 @@ describe("KeyboardShortcutsTab", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Restore defaults" }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent(
-      "This will remove every custom shortcut and restore the defaults on this device.",
+      "Reset Send for your account and all other shortcuts on this device?",
     );
     expect(getShortcut("openSearch")).toEqual(
       createShortcutChord("J", { primary: true }),

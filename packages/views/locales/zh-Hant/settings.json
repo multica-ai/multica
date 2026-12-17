@@ -369,12 +369,12 @@
   },
   "shortcuts": {
     "title": "快捷鍵",
-    "description": "點選快捷鍵後按下新組合鍵；僅儲存在本裝置。",
+    "description": "點選快捷鍵，然後按下新的組合鍵。只有「傳送」會在裝置間同步。",
     "search_placeholder": "搜尋操作...",
     "reset_all": "恢復預設設定",
     "reset_confirm": {
       "title": "恢復所有快捷鍵的預設設定？",
-      "description": "這會清除當前裝置上的所有自定義快捷鍵，並恢復預設設定。",
+      "description": "要重設帳號的「傳送」快捷鍵和此裝置上的其他快捷鍵嗎？",
       "cancel": "取消",
       "confirm": "恢復全部預設設定"
     },
@@ -583,7 +583,7 @@
     "cheatsheet": {
       "title": "快捷鍵",
       "current_page": "目前頁面",
-      "footer_prefix": "快捷鍵僅儲存在本裝置，可在 ",
+      "footer_prefix": "在這裡變更快捷鍵：",
       "footer_link": "設定 › 快捷鍵",
       "footer_suffix": " 中修改。",
       "groups": {

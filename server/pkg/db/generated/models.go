@@ -2352,6 +2352,7 @@ type User struct {
 	GithubLogin           pgtype.Text        `json:"github_login"`
 	GitName               pgtype.Text        `json:"git_name"`
 	GitEmail              pgtype.Text        `json:"git_email"`
+	SendShortcut          pgtype.Text        `json:"send_shortcut"`
 }
 
 type UserComposioConnection struct {

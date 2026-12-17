@@ -375,12 +375,12 @@
   },
   "shortcuts": {
     "title": "Raccourcis clavier",
-    "description": "Cliquez sur un raccourci, puis appuyez sur une nouvelle combinaison. Enregistré sur cet appareil.",
+    "description": "Cliquez sur un raccourci, puis appuyez sur une nouvelle combinaison. Seul le raccourci Envoyer est synchronisé entre vos appareils.",
     "search_placeholder": "Rechercher des actions...",
     "reset_all": "Rétablir les valeurs par défaut",
     "reset_confirm": {
       "title": "Rétablir tous les raccourcis par défaut ?",
-      "description": "Tous les raccourcis personnalisés seront supprimés et les valeurs par défaut rétablies sur cet appareil.",
+      "description": "Réinitialiser Envoyer pour votre compte et les autres raccourcis sur cet appareil ?",
       "cancel": "Annuler",
       "confirm": "Tout rétablir"
     },
@@ -589,7 +589,7 @@
     "cheatsheet": {
       "title": "Raccourcis clavier",
       "current_page": "page actuelle",
-      "footer_prefix": "Les raccourcis sont enregistrés sur cet appareil. Modifiez-les dans ",
+      "footer_prefix": "Modifiez les raccourcis dans ",
       "footer_link": "Paramètres › Raccourcis",
       "footer_suffix": ".",
       "groups": {

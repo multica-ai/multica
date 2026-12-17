@@ -1161,6 +1161,14 @@ describe("UserSchema timezone drift", () => {
     email: "ada@example.com",
   };
 
+  it("distinguishes unset Send from old or malformed server responses", () => {
+    expect(UserSchema.parse(base).send_shortcut).toBeUndefined();
+    for (const send_shortcut of [null, "disabled", "enter", "mod_enter"]) {
+      expect(UserSchema.parse({ ...base, send_shortcut }).send_shortcut).toBe(send_shortcut);
+    }
+    expect(UserSchema.parse({ ...base, send_shortcut: "unknown" }).send_shortcut).toBeUndefined();
+  });
+
   it("defaults timezone to null when the field is absent", () => {
     const parsed = UserSchema.parse(base);
     expect(parsed.timezone).toBe(null);

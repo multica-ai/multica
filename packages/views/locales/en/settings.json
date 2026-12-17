@@ -375,12 +375,12 @@
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
-    "description": "Click a shortcut, then press a new combination. Saved on this device.",
+    "description": "Click a shortcut, then press a new combination. Send syncs across devices. Other shortcuts stay on this device.",
     "search_placeholder": "Search actions...",
     "reset_all": "Restore defaults",
     "reset_confirm": {
       "title": "Restore all shortcut defaults?",
-      "description": "This will remove every custom shortcut and restore the defaults on this device.",
+      "description": "Reset Send for your account and all other shortcuts on this device?",
       "cancel": "Cancel",
       "confirm": "Restore all defaults"
     },
@@ -589,7 +589,7 @@
     "cheatsheet": {
       "title": "Keyboard shortcuts",
       "current_page": "current page",
-      "footer_prefix": "Shortcuts are saved on this device. Change them in ",
+      "footer_prefix": "Change shortcuts in ",
       "footer_link": "Settings › Shortcuts",
       "footer_suffix": ".",
       "groups": {

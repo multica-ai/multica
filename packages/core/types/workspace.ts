@@ -59,6 +59,8 @@ export interface Member {
   created_at: string;
 }
 
+export type SendShortcut = "enter" | "mod_enter" | "disabled";
+
 export interface User {
   id: string;
   name: string;
@@ -83,6 +85,8 @@ export interface User {
   profile_description: string;
   /** Pinned IANA tz; null means "use browser-detected tz at render time". */
   timezone: string | null;
+  /** Missing on older servers; null keeps the existing device binding until edited. */
+  send_shortcut?: SendShortcut | null;
   /** Linked personal GitHub login used for PR attribution (MUL-10855). */
   github_login?: string | null;
   /** GitHub noreply commit email derived from linked GitHub user id + login. */

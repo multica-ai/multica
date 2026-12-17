@@ -375,12 +375,12 @@
   },
   "shortcuts": {
     "title": "Atajos de teclado",
-    "description": "Haz clic en un atajo y pulsa una nueva combinación. Se guarda en este dispositivo.",
+    "description": "Haz clic en un atajo y pulsa una nueva combinación. Solo Enviar se sincroniza entre dispositivos.",
     "search_placeholder": "Buscar acciones...",
     "reset_all": "Restaurar valores predeterminados",
     "reset_confirm": {
       "title": "¿Restaurar todos los atajos predeterminados?",
-      "description": "Esto eliminará todos los atajos personalizados y restaurará los valores predeterminados de este dispositivo.",
+      "description": "¿Restablecer Enviar en tu cuenta y los demás atajos en este dispositivo?",
       "cancel": "Cancelar",
       "confirm": "Restaurar todo"
     },
@@ -589,7 +589,7 @@
     "cheatsheet": {
       "title": "Atajos de teclado",
       "current_page": "página actual",
-      "footer_prefix": "Los atajos se guardan en este dispositivo. Cámbialos en ",
+      "footer_prefix": "Cambia los atajos en ",
       "footer_link": "Configuración › Atajos",
       "footer_suffix": ".",
       "groups": {

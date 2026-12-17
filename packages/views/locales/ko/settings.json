@@ -369,12 +369,12 @@
   },
   "shortcuts": {
     "title": "키보드 단축키",
-    "description": "단축키를 클릭하고 새 키 조합을 누르세요. 이 기기에 저장됩니다.",
+    "description": "단축키를 클릭하고 새 키 조합을 누르세요. 보내기만 기기 간에 동기화됩니다.",
     "search_placeholder": "동작 검색...",
     "reset_all": "기본값 복원",
     "reset_confirm": {
       "title": "모든 단축키를 기본값으로 복원할까요?",
-      "description": "이 기기의 모든 사용자 지정 단축키를 삭제하고 기본 설정으로 복원합니다.",
+      "description": "보내기는 계정 전체에서, 다른 단축키는 이 기기에서 초기화할까요?",
       "cancel": "취소",
       "confirm": "모두 기본값으로 복원"
     },
@@ -583,7 +583,7 @@
     "cheatsheet": {
       "title": "키보드 단축키",
       "current_page": "현재 페이지",
-      "footer_prefix": "단축키는 이 기기에 저장됩니다. ",
+      "footer_prefix": "단축키 변경: ",
       "footer_link": "설정 › 단축키",
       "footer_suffix": "에서 바꿀 수 있습니다.",
       "groups": {

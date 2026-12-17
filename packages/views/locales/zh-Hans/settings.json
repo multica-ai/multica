@@ -369,12 +369,12 @@
   },
   "shortcuts": {
     "title": "快捷键",
-    "description": "点击快捷键后按下新组合键；仅保存在本设备。",
+    "description": "点击快捷键，然后按下新的组合键。仅“发送”会在设备间同步。",
     "search_placeholder": "搜索操作...",
     "reset_all": "恢复默认设置",
     "reset_confirm": {
       "title": "恢复所有快捷键的默认设置？",
-      "description": "这会清除当前设备上的所有自定义快捷键，并恢复默认设置。",
+      "description": "要重置账号的“发送”快捷键和此设备上的其他快捷键吗？",
       "cancel": "取消",
       "confirm": "恢复全部默认设置"
     },
@@ -583,7 +583,7 @@
     "cheatsheet": {
       "title": "快捷键",
       "current_page": "当前页面",
-      "footer_prefix": "快捷键仅保存在本设备，可在 ",
+      "footer_prefix": "在此处更改快捷键：",
       "footer_link": "设置 › 快捷键",
       "footer_suffix": " 中修改。",
       "groups": {

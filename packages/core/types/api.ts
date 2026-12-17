@@ -1,6 +1,6 @@
 import type { Issue, IssueMetadata, IssueStatus, IssueStatusCategory, IssuePriority, IssueAssigneeType } from "./issue";
 import type { IssuePropertyValues, PropertyFilterValue } from "./property";
-import type { MemberRole } from "./workspace";
+import type { MemberRole, SendShortcut } from "./workspace";
 import type { Project, ProjectStatus } from "./project";
 
 // Issue API
@@ -648,6 +648,7 @@ export interface SearchIndexChanges {
 }
 
 export interface UpdateMeRequest {
+  send_shortcut?: SendShortcut;
   name?: string;
   avatar_url?: string;
   language?: string;

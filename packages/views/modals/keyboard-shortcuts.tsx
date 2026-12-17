@@ -9,7 +9,7 @@ import { useIsGuest } from "@multica/core/permissions";
 import {
   createShortcutChord,
   resolveShortcut,
-  useShortcutStore,
+  useShortcutOverrides,
   type ShortcutActionId,
   type ShortcutChord,
 } from "@multica/core/shortcuts";
@@ -150,7 +150,7 @@ export function KeyboardShortcutsModal({
   const { t } = useT("settings");
   const { t: tIssues } = useT("issues");
   const [query, setQuery] = useState("");
-  const overrides = useShortcutStore((state) => state.overrides);
+  const overrides = useShortcutOverrides();
   const current = useCurrentGroups();
   const p = useWorkspacePaths();
   const guest = useIsGuest(useCurrentWorkspace()?.id);
