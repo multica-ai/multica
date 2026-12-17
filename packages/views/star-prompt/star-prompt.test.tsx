@@ -601,10 +601,10 @@ describe("StarPrompt coordination with SourceBackfillModal", () => {
 });
 
 describe("StarPrompt for a workspace that finishes work in custom done statuses", () => {
-  function customDoneIssues() {
+  function customDoneIssues(total = 3) {
     listIssues.mockImplementation(async (params: { status_categories?: string[] }) => ({
       issues: [],
-      total: params.status_categories?.includes("done") ? 3 : 0,
+      total: params.status_categories?.includes("done") ? total : 0,
     }));
   }
 
@@ -646,5 +646,103 @@ describe("StarPrompt for a workspace that finishes work in custom done statuses"
 
     expect(await screen.findByText("Lambda has completed 3 issues")).toBeInTheDocument();
     expect(screen.queryByText("How did you hear about Multica?")).not.toBeInTheDocument();
+  });
+
+  it("never opens SourceBackfillModal in the same session after StarPrompt was already shown", async () => {
+    // New user owes survey, starts with 0 Done issues so survey does not open.
+    customDoneIssues(0);
+    stores.auth.setState({ user: { ...eligibleUser(), onboarding_questionnaire: { source: [] } } });
+
+    renderSession();
+    // Wait for initial survey done-count query (0 < 3) to settle.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(screen.queryByText("How did you hear about Multica?")).not.toBeInTheDocument();
+
+    // User completes 3 chat tasks and sees + closes StarPrompt.
+    await act(async () => {
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "c-1" });
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "c-2" });
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "c-3" });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS + 50);
+    });
+    expect(screen.getByText("Your agents have completed 3 tasks")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STAR_PROMPT_EXIT_MS + 50);
+    });
+    expect(screen.queryByText("Your agents have completed 3 tasks")).not.toBeInTheDocument();
+
+    // Workspace agent done count later rises from 0 to 3 in the same session:
+    // SourceBackfillModal must stay silent because this session already prompted.
+    customDoneIssues(3);
+    await act(async () => {
+      await qc.invalidateQueries();
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.queryByText("How did you hear about Multica?")).not.toBeInTheDocument();
+  });
+
+  it("cancels a claimed-but-deferred prompt when the user stars from the Help menu before it reveals", async () => {
+    let resolveClaim: ((claimed: boolean) => void) | null = null;
+    vi.mocked(claimStarPromptShowing).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveClaim = resolve;
+        }),
+    );
+
+    renderSession();
+    await act(async () => {
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "d-1" });
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "d-2" });
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "d-3" });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS + 50);
+    });
+    expect(claimStarPromptShowing).toHaveBeenCalledTimes(1);
+
+    // User resumes typing while /claim is in flight so reveal is deferred.
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+    fireEvent.keyDown(input, { key: "a" });
+
+    await act(async () => {
+      stores.auth.setState({
+        user: {
+          ...eligibleUser(),
+          star_prompt_shown_count: 1,
+          star_prompt_last_shown_at: new Date().toISOString(),
+        },
+      });
+      resolveClaim?.(true);
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("Your agents have completed 3 tasks")).not.toBeInTheDocument();
+
+    // Before the typing quiet window elapses, user stars directly from Help menu.
+    await act(async () => {
+      useGithubStarLocalStore.getState().setStatus("starred");
+      stores.auth.setState({
+        user: {
+          ...stores.auth.getState().user!,
+          star_prompt_starred_at: new Date().toISOString(),
+        },
+      });
+    });
+
+    // User stops typing and blurs input — deferred prompt must stay cancelled.
+    input.blur();
+    fireEvent.focusOut(input);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS * 3);
+    });
+    expect(screen.queryByText("Your agents have completed 3 tasks")).not.toBeInTheDocument();
+    input.remove();
   });
 });

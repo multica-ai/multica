@@ -193,4 +193,108 @@ describe("useRealtimeSync — star prompt ownership scoping", () => {
       completedCount: 1,
     });
   });
+
+  it("counts background issue task:completed via server ownership fields without any issue cache, while excluding bystanders", () => {
+    const { ws, emit } = createRecordingWs();
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [{ id: "shared-agent", owner_id: "user-b" }]);
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper });
+
+    act(() => {
+      // Teammate's issue on user-b's shared agent: never counts for user-b.
+      emit("task:completed", {
+        task_id: "t-bg-other",
+        agent_id: "shared-agent",
+        issue_id: "issue-bg-other",
+        issue_creator_id: "user-a",
+        status: "completed",
+      });
+      // User-b's own issues completing in the background (not open in detail or list).
+      emit("task:completed", {
+        task_id: "t-bg-1",
+        agent_id: "shared-agent",
+        issue_id: "issue-bg-1",
+        issue_creator_id: "user-b",
+        status: "completed",
+      });
+      // Agent-created sub-issue requested by user-b.
+      emit("task:completed", {
+        task_id: "t-bg-2",
+        agent_id: "shared-agent",
+        issue_id: "issue-bg-2",
+        issue_requester_id: "user-b",
+        status: "completed",
+      });
+    });
+
+    expect(getCleanTaskCount("user-b")).toBe(2);
+    expect(useStarPromptStore.getState().moment).toMatchObject({
+      wsId: "ws-1",
+      source: "task_completed",
+      issueId: "issue-bg-2",
+      completedCount: 2,
+    });
+  });
+
+  it("falls back to loaded tableRows list cache when server omits ownership fields", () => {
+    const { ws, emit } = createRecordingWs();
+    qc.setQueryData(
+      issueKeys.tableRows(
+        "ws-1",
+        { scope: { kind: "workspace" }, filters: {}, sort: { field: "position", direction: "asc" } },
+        { kind: "none" },
+        null,
+        false,
+        null,
+      ),
+      {
+      query_fingerprint: "fp",
+      group_key: null,
+      parent_id: null,
+      total: 2,
+      branch_total: 2,
+      next_cursor: null,
+      rows: [
+        {
+          issue: {
+            id: "list-issue-mine",
+            creator_type: "member",
+            creator_id: "user-b",
+          } as Partial<Issue>,
+          direct_child_count: 0,
+        },
+        {
+          issue: {
+            id: "list-issue-other",
+            creator_type: "member",
+            creator_id: "user-a",
+          } as Partial<Issue>,
+          direct_child_count: 0,
+        },
+      ],
+    });
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper });
+
+    act(() => {
+      emit("task:completed", {
+        task_id: "t-list-other",
+        agent_id: "shared-agent",
+        issue_id: "list-issue-other",
+        status: "completed",
+      });
+      emit("task:completed", {
+        task_id: "t-list-mine",
+        agent_id: "shared-agent",
+        issue_id: "list-issue-mine",
+        status: "completed",
+      });
+    });
+
+    expect(getCleanTaskCount("user-b")).toBe(1);
+    expect(useStarPromptStore.getState().moment).toMatchObject({
+      wsId: "ws-1",
+      source: "task_completed",
+      issueId: "list-issue-mine",
+      completedCount: 1,
+    });
+  });
 });

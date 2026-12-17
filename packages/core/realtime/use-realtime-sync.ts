@@ -23,6 +23,7 @@ import { clearWorkspaceStorage } from "../platform/storage-cleanup";
 import { defaultStorage } from "../platform/storage";
 import { getCurrentWsId, getCurrentSlug } from "../platform/workspace-storage";
 import { issueKeys } from "../issues/queries";
+import { findCachedIssue } from "../issues/undo";
 import type { SidebarIssuesRequest } from "../issues/sidebar-list";
 import { refreshIssueUnread } from "../issues/unread";
 import { refreshSubscribedIssues, subscribedIssueKeys } from "../issues/subscribed";
@@ -1339,7 +1340,16 @@ export function useRealtimeSync(
       if (specificEvents.has(msg.type)) return;
       const prefix = msg.type.split(":")[0] ?? "";
       if (prefix === "task") {
-        const payload = msg.payload as { task_id?: unknown; agent_id?: unknown; issue_id?: unknown; doc_id?: unknown; chat_session_id?: unknown; issue_revision?: unknown };
+        const payload = msg.payload as {
+          task_id?: unknown;
+          agent_id?: unknown;
+          issue_id?: unknown;
+          doc_id?: unknown;
+          chat_session_id?: unknown;
+          issue_revision?: unknown;
+          issue_creator_id?: unknown;
+          issue_requester_id?: unknown;
+        };
         const taskId = typeof payload?.task_id === "string" && payload.task_id ? payload.task_id : null;
         const agentId = typeof payload?.agent_id === "string" && payload.agent_id ? payload.agent_id : null;
         const issueId = typeof payload?.issue_id === "string" && payload.issue_id ? payload.issue_id : null;
@@ -1379,14 +1389,30 @@ export function useRealtimeSync(
             if (msg.type === "task:completed" && wsId && taskId) {
               const myUserId = authStore.getState().user?.id;
               if (myUserId) {
-                const cachedIssue = qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId));
-                // Require confirmed issue ownership (creator/requester) rather than
-                // agent ownership so a teammate's run on a shared agent never counts
-                // toward this user's completions.
-                const ownsIssue = Boolean(
-                  cachedIssue &&
-                    (cachedIssue.creator_id === myUserId || cachedIssue.requester_id === myUserId),
-                );
+                const payloadCreatorId =
+                  typeof payload?.issue_creator_id === "string" && payload.issue_creator_id
+                    ? payload.issue_creator_id
+                    : null;
+                const payloadRequesterId =
+                  typeof payload?.issue_requester_id === "string" && payload.issue_requester_id
+                    ? payload.issue_requester_id
+                    : null;
+                // Prefer authoritative ownership fields from the server event so
+                // background/list completions count without opening issue detail,
+                // while falling back to all loaded issue caches for older servers.
+                let ownsIssue = false;
+                if (payloadCreatorId !== null || payloadRequesterId !== null) {
+                  ownsIssue =
+                    payloadCreatorId === myUserId || payloadRequesterId === myUserId;
+                } else {
+                  const cachedIssue = findCachedIssue(qc, wsId, issueId);
+                  ownsIssue = Boolean(
+                    cachedIssue &&
+                      ((cachedIssue.creator_type !== "agent" &&
+                        cachedIssue.creator_id === myUserId) ||
+                        cachedIssue.requester_id === myUserId),
+                  );
+                }
                 if (ownsIssue) {
                   useStarPromptStore.getState().reportTaskCompleted({
                     wsId,

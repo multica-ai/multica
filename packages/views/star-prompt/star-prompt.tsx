@@ -51,8 +51,8 @@ export const STAR_PROMPT_DELAY_MS = QUIET_TYPING_WINDOW_MS;
 const BUSY_RETRY_MS = 2500;
 const MAX_BUSY_RETRIES = 12;
 const STARRED_AUTO_HIDE_MS = 3500;
-/** Exit fade duration (shorter than the 200ms entry, per packages/ui/docs/motion.md). */
-export const STAR_PROMPT_EXIT_MS = 120;
+/** Exit fade duration (matches `duration-150`, shorter than the 200ms entry). */
+export const STAR_PROMPT_EXIT_MS = 150;
 
 type PromptMode = "gh" | "web";
 
@@ -76,6 +76,13 @@ interface PreparedPrompt {
   claimed: boolean;
 }
 
+function isAlreadyStarred(): boolean {
+  return (
+    Boolean(useAuthStore.getState().user?.star_prompt_starred_at) ||
+    useGithubStarLocalStore.getState().status === "starred"
+  );
+}
+
 /**
  * "Star us on GitHub" card. Appears after a quiet typing pause once the user's
  * own agents have completed enough clean tasks. When local `gh` is available
@@ -91,6 +98,7 @@ export function StarPrompt() {
   const qc = useQueryClient();
   const moment = useStarPromptStore((s) => s.moment);
   const shownCount = useAuthStore((s) => s.user?.star_prompt_shown_count ?? 1);
+  const userStarredAt = useAuthStore((s) => s.user?.star_prompt_starred_at ?? null);
   const localStarStatus = useGithubStarLocalStore((s) => s.status);
   const chatOpen = useChatStore((s) => s.isOpen);
   const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
@@ -200,6 +208,10 @@ export function StarPrompt() {
       return;
     }
     const user = useAuthStore.getState().user;
+    if (isAlreadyStarred()) {
+      clearPendingWork();
+      return;
+    }
     // If a showing was already claimed earlier in this session and deferred for
     // typing/chat, bypass `starPromptDue` (which would now see the fresh
     // `star_prompt_last_shown_at` from our own claim).
@@ -277,6 +289,10 @@ export function StarPrompt() {
         clearPendingWork();
         return;
       }
+      if (isAlreadyStarred()) {
+        clearPendingWork();
+        return;
+      }
       if (!isSurfaceReady(tracker)) {
         if (busyRetriesRef.current >= MAX_BUSY_RETRIES) {
           clearPendingWork();
@@ -308,6 +324,10 @@ export function StarPrompt() {
         return;
       }
       if (useSessionPromptStore.getState().prompted) {
+        clearPendingWork();
+        return;
+      }
+      if (isAlreadyStarred()) {
         clearPendingWork();
         return;
       }
@@ -421,6 +441,10 @@ export function StarPrompt() {
     if (!moment || !wsId) return;
     useStarPromptStore.getState().clearMoment();
     if (moment.wsId !== wsId || showingRef.current) return;
+    if (isAlreadyStarred()) {
+      clearPendingWork();
+      return;
+    }
 
     pendingMomentRef.current = moment;
     // Preserve an already-claimed prepared prompt if one is waiting to reveal.
@@ -429,17 +453,19 @@ export function StarPrompt() {
     }
     busyRetriesRef.current = 0;
     scheduleEvaluation(STAR_PROMPT_DELAY_MS);
-  }, [moment, wsId, scheduleEvaluation]);
+  }, [moment, wsId, clearPendingWork, scheduleEvaluation]);
 
-  // Keep StarPrompt synchronized when the user stars from the Help menu while
-  // the card is open: retire immediately so the card can never be clicked twice.
+  // Keep StarPrompt synchronized when the user stars from the Help menu (or
+  // another synced surface): cancel any deferred/claimed pending prompt AND
+  // retire an open card immediately so it can never appear or be clicked twice.
   useEffect(() => {
-    if (localStarStatus !== "starred") return;
+    if (localStarStatus !== "starred" && !userStarredAt) return;
+    clearPendingWork();
     const current = showingRef.current;
     if (current && !current.confirmed && !current.leaving && !current.starring) {
       beginClose();
     }
-  }, [localStarStatus, beginClose]);
+  }, [localStarStatus, userStarredAt, clearPendingWork, beginClose]);
 
   // Dev toolbar preview trigger (bypasses server showing count).
   useEffect(() => {

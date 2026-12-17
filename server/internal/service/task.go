@@ -8359,16 +8359,28 @@ func (s *TaskService) broadcastTaskEvent(ctx context.Context, eventType string, 
 }
 
 // terminalTaskIssueFields stamps a terminal task event with the issue revision
-// read while resolving its workspace, after everything the run wrote to the
-// issue (its comments, the fallback output comment) has committed. A client
-// whose cached issue is already at that revision has seen all of it and can
-// skip the refetch it would otherwise make to cover a dropped comment event
-// (MUL-11004). Empty for tasks without an issue.
+// and member ownership read while resolving its workspace, after everything the
+// run wrote to the issue (its comments, the fallback output comment) has
+// committed. A client whose cached issue is already at that revision has seen
+// all of it and can skip the refetch it would otherwise make to cover a dropped
+// comment event (MUL-11004). Issue creator/requester IDs let background clients
+// attribute completed issue runs without requiring the issue detail to be open.
+// Empty for tasks without an issue.
 func terminalTaskIssueFields(scope TaskScope) map[string]any {
-	if scope.IssueRevision <= 0 {
+	fields := map[string]any{}
+	if scope.IssueRevision > 0 {
+		fields["issue_revision"] = scope.IssueRevision
+	}
+	if scope.IssueCreatorType == "member" && scope.IssueCreatorID != "" {
+		fields["issue_creator_id"] = scope.IssueCreatorID
+	}
+	if scope.IssueRequesterID != "" {
+		fields["issue_requester_id"] = scope.IssueRequesterID
+	}
+	if len(fields) == 0 {
 		return nil
 	}
-	return map[string]any{"issue_revision": scope.IssueRevision}
+	return fields
 }
 
 // taskFailedFields adds the terminal failure context required by channel
@@ -8440,6 +8452,12 @@ type TaskScope struct {
 	// IssueRevision is the task's issue revision as read for the lookup, or 0
 	// when the workspace did not come from an issue.
 	IssueRevision int64
+	// IssueCreatorType, IssueCreatorID, and IssueRequesterID mirror the issue's
+	// ownership metadata when the workspace came from an issue, costing no
+	// extra query.
+	IssueCreatorType string
+	IssueCreatorID   string
+	IssueRequesterID string
 	// ChatSessionOwnerID is the chat session creator when the workspace was
 	// resolved through the task's chat session, and "" otherwise.
 	ChatSessionOwnerID string
@@ -8472,7 +8490,13 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	if task.IssueID.Valid {
 		issue, err := s.Queries.GetIssue(ctx, task.IssueID)
 		if err == nil {
-			return TaskScope{WorkspaceID: util.UUIDToString(issue.WorkspaceID), IssueRevision: issue.Revision}, nil
+			return TaskScope{
+				WorkspaceID:      util.UUIDToString(issue.WorkspaceID),
+				IssueRevision:    issue.Revision,
+				IssueCreatorType: issue.CreatorType,
+				IssueCreatorID:   util.UUIDToString(issue.CreatorID),
+				IssueRequesterID: util.UUIDToString(issue.RequesterUserID),
+			}, nil
 		}
 		note(err)
 	}

@@ -473,6 +473,10 @@ export interface TaskCompletedPayload {
   status: string;
   /** The issue revision after the run's last write. Absent from older servers. */
   issue_revision?: number;
+  /** Member creator ID when the task belongs to a member-created issue. Absent from older servers. */
+  issue_creator_id?: string;
+  /** Human requester ID when the task belongs to an issue with an explicit requester. Absent from older servers. */
+  issue_requester_id?: string;
 }
 
 export interface TaskFailedPayload {

@@ -89,6 +89,12 @@ export function getCleanTaskCount(userId: string | undefined): number {
   return readCleanTasks(userId).count;
 }
 
+export function hasRecordedCleanTask(key: string): boolean {
+  const userId = currentUserId();
+  if (!userId || !key) return false;
+  return readCleanTasks(userId).recentKeys.includes(key);
+}
+
 export function recordCleanTaskKey(userId: string | undefined, key: string): number {
   if (!userId || !key) return 0;
   const prev = readCleanTasks(userId);
