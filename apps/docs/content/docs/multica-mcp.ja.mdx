@@ -100,9 +100,19 @@ CI やスクリプトなどブラウザ認可が使えない環境では、**設
 
 すべての呼び出しでワークスペース権限、非公開プロジェクト・ドキュメントの ACL、マシン認証ガードが適用されます。読み取り専用権限では書き込みツールは一覧から除外され、呼び出しも拒否されます。
 
+### 長いドキュメントや議論を読む
+
+`resources/read` は 60,000 バイトを超える Markdown を切り詰めます。全文を読むには、対応するツールを使い、毎回同じドキュメント ID またはタスク ID を指定します。
+
+- **ドキュメント**を読むには、`doc_id` を指定して `get_doc` を呼び出します。`next_offset` が返る間は、その値を次の `offset` に指定します。
+- **議論**の概要を確認するには、`get_issue` に `issue` を渡すとスレッドの要約が返ります。スレッドを展開するには、親コメントの ID を `thread_id` に指定します。古いスレッドや返信を読むには、`thread_id` を変えずに `next_cursor` を `cursor` に渡します。古いピン留めコメントは別の呼び出しで `pinned_next_cursor` を `cursor` に渡して取得します。
+- **タスクの説明やコメント**の続きを読むには、`get_issue` の `content_of` に `"description"` またはコメント ID を指定し、それぞれ `description_next_offset` または `content_next_offset` を `offset` に渡します。`omitted_issue_fields` にあるフィールドは、その名前を `content_of` に指定してオフセット 0 から読み、以後は最初に返った `digest` を毎回渡します。`next_offset` が返る限り読み進めます。
+
+オフセットはバイト単位です。リビジョンが変わった場合やダイジェストが一致しない場合は、取得済みの内容を破棄してオフセット 0 から読み直してください。
+
 ### 読み取り専用 MCP Resources
 
-`@` メンションやリソース参照に対応したクライアントは、`resources/templates/list`、`resources/list`（直近のアクティブ 20 件）、`resources/read` 経由で Markdown として参照できます。
+`@` メンションやリソース参照に対応したクライアントは、`resources/templates/list`、`resources/list`（タスク最大 10 件、ドキュメント最大 5 件、プロジェクト最大 5 件）、`resources/read` 経由で Markdown として参照できます。
 
 - `multica://w/{slug}/issues/{identifier}` — Issue のメタデータ、本文、ピン留めコメント、最近の議論要約
 - `multica://w/{slug}/docs/{id}` — ドキュメントのメタデータと Markdown 本文

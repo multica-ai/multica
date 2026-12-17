@@ -1438,14 +1438,20 @@ export function useRealtimeSync(
       // offline or comes back sends daemon:register to the whole workspace,
       // so they take the same coalesced refresh. agent:* includes the
       // agent:status sent whenever a run starts or ends.
-      if (prefix === "agent" || prefix === "daemon" || msg.type === "skill:deleted") {
+      if (
+        prefix === "agent" ||
+        prefix === "daemon" ||
+        msg.type === "skill:updated" ||
+        msg.type === "skill:deleted"
+      ) {
         const wsId = getCurrentWsId();
         if (wsId) {
           // daemon:*: shared agents may carry a redacted runtime liveness
           // projection, so the agent list refreshes even when the private
           // runtime is absent from this member's runtime list.
-          // skill:deleted: agent lists and details embed skill summaries used
-          // by duplication.
+          // skill:updated / skill:deleted: agent lists and details embed
+          // skill summaries (description, restricted flag) used by the skills
+          // tab and duplication; an edit or a visibility change rewrites them.
           const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
           if (prefix === "daemon") filters.push({ queryKey: runtimeKeys.all(wsId) });
           markForCoalescedRefresh(qc, wsId, filters);

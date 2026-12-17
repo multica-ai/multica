@@ -710,6 +710,9 @@ func TestOutputForbidsMidRunProgressComments(t *testing.T) {
 		// blocked, wakes the squad leader fallback again.
 		"if a mention link in your comment was wrong",
 		"post one follow-up in the same thread with only the corrected mention",
+		// MUL-11391: the edit-in-place path matches the mentions reference,
+		// which says how to tell that nobody else received the comment.
+		"or edit the comment in place only when it provably reached no other agent",
 		"a blocked target is reported with its `reason_code`, never mentioned again",
 		"Do NOT post progress updates",
 	}
@@ -926,7 +929,7 @@ func TestConnectedAppsBlockRemoteAppUsesItsOwnServer(t *testing.T) {
 	for _, want := range []string{
 		"- Mobbin (`mobbin`) via MCP server `mobbin` — account of the person who triggered this run, read only, not connected",
 		"Call the tools of an app on its own MCP server directly.",
-		"call `apps_request_connection` on `multica_apps`",
+		"If the task needs a `not connected` account, call `apps_request_connection` on `multica_apps` and end your turn.",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("missing %q in\n%s", want, block)
@@ -1020,7 +1023,9 @@ func TestConnectedAppsBlockScopesChannelInstructionPerApp(t *testing.T) {
 
 // Only a ready CLI app gets an invocation; not connected, proxy unavailable
 // and binary missing each say why the CLI is unusable, never fall back to
-// PATH, and keep the config/auth/subscribe ban (MUL-11230).
+// PATH, and keep the config/auth/subscribe ban (MUL-11230). The apps list
+// comes from the agent's bindings, not the task, so each unusable state
+// escalates only when the task requires Feishu / Lark (MUL-11390).
 func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 	t.Parallel()
 	invoke := larkCLICommand() + " skills list"
@@ -1040,7 +1045,7 @@ func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 		want string
 	}{
 		{"ready", base, invoke},
-		{"not connected", notConnected, "Call `apps_request_connection` on `multica_apps` and end your turn."},
+		{"not connected", notConnected, "If this task requires Feishu / Lark, call `apps_request_connection` on `multica_apps` and end your turn; otherwise continue the task."},
 		{"proxy unavailable", proxyDown, "Multica could not start its authentication proxy"},
 		{"binary missing", missing, "multica daemon ensure-lark-cli"},
 	}
@@ -1053,6 +1058,9 @@ func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 		}
 		if tc.name != "ready" && strings.Contains(block, "LARK_CLI_PATH\" skills") {
 			t.Errorf("%s: must not print an invocation when the CLI is not ready:\n%s", tc.name, block)
+		}
+		if tc.name != "ready" && !strings.Contains(block, "If this task requires Feishu / Lark, ") {
+			t.Errorf("%s: an unusable CLI must escalate only when the task requires it:\n%s", tc.name, block)
 		}
 		if strings.Contains(block, "pre-configures proxy authentication") != (tc.name == "ready") {
 			t.Errorf("%s: proxy-ready claim must appear only when ready:\n%s", tc.name, block)
@@ -1090,7 +1098,8 @@ func TestConnectedAppsBlockWithoutManagedMCP(t *testing.T) {
 			"needs to be reconnected in Multica",
 		}},
 		{"cli not connected", []runtimeapps.ConnectedApp{notConnected}, []string{
-			"needs to be connected in Multica, and end your turn",
+			"If this task requires Feishu / Lark, tell the person who triggered this run",
+			"needs to be connected in Multica, and end your turn; otherwise continue the task.",
 		}},
 	}
 	for _, tc := range cases {
@@ -1155,7 +1164,7 @@ func TestConnectedAppsBlockRunsDirectly(t *testing.T) {
 			Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "gmail",
 			AccountScope: "personal", Level: level, AccountStatus: "not_connected",
 		}})
-		for _, want := range []string{"can write", "Allowed calls run immediately", "apps_request_connection", "not connected"} {
+		for _, want := range []string{"can write", "Allowed calls run immediately", "If the task needs a `not connected` account, call `apps_request_connection` and end your turn."} {
 			if !strings.Contains(block, want) {
 				t.Errorf("level %s: missing %q in %s", level, want, block)
 			}
@@ -2689,8 +2698,8 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 
 // TestBriefCarriesTheWhenToSplitRule pins the two halves of MUL-8441 that live
 // in the cached brief: the default against splitting a feature into sub-issues,
-// and the step-1 hook that makes reading a sub-issue's parent part of reading
-// the issue. Both must hold without the platform skill installed.
+// and the step-1 hook that delegates parent reads to the per-turn block.
+// Both must hold without the platform skill installed.
 func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 	t.Parallel()
 
@@ -2699,7 +2708,7 @@ func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 		"Default to one issue, one PR.",
 		"slice by user-visible behavior, never by layer",
 		"A PR that is large to review is not a reason to split",
-		"When the per-turn message carries a `[Parent issue]` block, this issue is a sub-issue",
+		"For sub-issues, follow the `[Parent issue]` block for parent reads.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief lost %q:\n%s", want, out)

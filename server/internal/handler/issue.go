@@ -3420,6 +3420,7 @@ type CreateIssueRequest struct {
 
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
+	SuppressRun            bool `json:"suppress_run,omitempty"`
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3878,6 +3879,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		ActorID:          actualCreatorID,
 		AnalyticsAgentID: analyticsAgentID,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
+		SuppressRun:      req.SuppressRun,
 		BroadcastPayload: func(issue db.Issue, atts []db.Attachment, labels []db.IssueLabel) map[string]any {
 			payload := issueToResponse(issue, prefix)
 			// The event other tabs receive must carry the category too — filling
@@ -3961,7 +3963,47 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
+	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, creatorType, actualCreatorID, workspaceID)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
+}
+
+func (h *Handler) createIssueRunOutcome(
+	r *http.Request,
+	issue db.Issue,
+	assignedTaskID pgtype.UUID,
+	suppressRun bool,
+	creatorType, creatorID, workspaceID string,
+) *IssueRunOutcome {
+	if !issue.AssigneeType.Valid || (issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad") || !issue.AssigneeID.Valid {
+		return nil
+	}
+	if assignedTaskID.Valid {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     DispatchQueued,
+			ReasonCode: ReasonQueued,
+		}
+	}
+	probe := h.issueTriggerPreviewProbe(r, creatorType, creatorID, workspaceID, issue)
+	trigger, wouldRun := h.IssueService.WillEnqueueRun(r.Context(), service.IssueTriggerInput{Issue: issue, IsCreate: true}, probe)
+	if suppressRun && wouldRun {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     DispatchDeferred,
+			ReasonCode: ReasonRunSuppressed,
+		}
+	}
+	if !wouldRun && trigger.DeclineReason != "" {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     declinedRunStatus(trigger.DeclineReason),
+			ReasonCode: trigger.DeclineReason,
+		}
+	}
+	return nil
 }
 
 // UpdateIssueRequest leaves out blocked_by and remove_blocked_by: they are

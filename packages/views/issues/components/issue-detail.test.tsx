@@ -1655,12 +1655,46 @@ describe("IssueDetail (shared)", () => {
       );
     }
 
-    it("opens the issue page on its own, with no Inbox crumb in the header", async () => {
+    it("opens the issue page from the compact identifier link, revealing the title only once H1 leaves the viewport, with no Inbox crumb", async () => {
       const { container } = renderWithArchive();
 
-      const open = await screen.findByRole("button", { name: enIssues.detail.open_issue_page });
-      expect(open).toHaveAttribute("href", "/test/issues/TES-1");
+      const openLink = await screen.findByRole("link", { name: enIssues.detail.open_issue_page });
+      const header = container.querySelector("header")!;
+      expect(openLink.closest("header")).toBe(header);
+      expect(openLink).toHaveAttribute("href", "/test/issues/TES-1");
+      expect(openLink).toHaveClass("overflow-hidden");
+      expect(openLink).toHaveTextContent("TES-1");
+      expect(openLink).not.toHaveTextContent("Implement authentication");
+      expect(screen.queryByRole("button", { name: enIssues.detail.open_issue_page })).not.toBeInTheDocument();
       expect(container.querySelector('header a[href="/test/inbox"]')).toBeNull();
+
+      // Simulate a two-line H1 whose bottom is still 47px inside the scroll container
+      // after scrolling 49px — the header must NOT duplicate the title yet.
+      const scrollEl = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      const titleEl = container.querySelector<HTMLElement>('[data-mc="issue-title"]')!;
+      let titleBottom = 95;
+      vi.spyOn(scrollEl, "getBoundingClientRect").mockImplementation(
+        () => ({ top: 48, bottom: 530, left: 0, right: 900, width: 900, height: 482, x: 0, y: 48, toJSON: () => ({}) }),
+      );
+      vi.spyOn(titleEl, "getBoundingClientRect").mockImplementation(
+        () => ({ top: titleBottom - 72, bottom: titleBottom, left: 0, right: 600, width: 600, height: 72, x: 0, y: titleBottom - 72, toJSON: () => ({}) }),
+      );
+
+      Object.defineProperty(scrollEl, "scrollTop", { value: 49, configurable: true });
+      fireEvent.scroll(scrollEl);
+      expect(openLink).not.toHaveTextContent("Implement authentication");
+
+      // Once the title bottom scrolls past the scroll container top, the header reveals it.
+      titleBottom = 46;
+      Object.defineProperty(scrollEl, "scrollTop", { value: 110, configurable: true });
+      fireEvent.scroll(scrollEl);
+      await waitFor(() => expect(openLink).toHaveTextContent("Implement authentication"));
+
+      // Scrolling back up hides the header title again.
+      titleBottom = 120;
+      Object.defineProperty(scrollEl, "scrollTop", { value: 0, configurable: true });
+      fireEvent.scroll(scrollEl);
+      await waitFor(() => expect(openLink).not.toHaveTextContent("Implement authentication"));
     });
 
     it("leaves the issue page without either", async () => {
@@ -1687,7 +1721,7 @@ describe("IssueDetail (shared)", () => {
       expect(within(headerActions).getByText(enIssues.status.in_progress)).toBeInTheDocument();
     });
 
-    it("places the notification's actions inline in the header after the issue's own, never above the composer", async () => {
+    it("keeps Inbox triage actions in the header and places status and assignee inline below the title", async () => {
       const { container } = renderWithArchive();
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
@@ -1697,22 +1731,25 @@ describe("IssueDetail (shared)", () => {
       expect(bar.closest("[data-composer-dock]")).toBeNull();
       expect(within(bar).queryByText(enInbox.labels.commented)).toBeNull();
 
-      const headerActions = container.querySelector<HTMLElement>('[data-testid="issue-header-actions"]')!;
-      expect(headerActions.closest("header")).toBe(header);
-      expect(within(headerActions).getByText(enIssues.status.in_progress)).toBeInTheDocument();
-      expect(headerActions.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(container.querySelector('[data-testid="issue-header-actions"]')).toBeNull();
+      const inlineMeta = container.querySelector<HTMLElement>('[data-testid="inbox-inline-meta"]')!;
+      expect(inlineMeta).not.toBeNull();
+      expect(inlineMeta.closest("header")).toBeNull();
+      expect(within(inlineMeta).getByText(enIssues.status.in_progress)).toBeInTheDocument();
+      const titleEl = container.querySelector<HTMLElement>('[data-mc="issue-title"]')!;
+      expect(titleEl.compareDocumentPosition(inlineMeta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Mark as done" })).not.toBeInTheDocument();
     });
 
-    it("omits duplicate issue chips from the header while the properties sidebar is open, keeping Inbox actions", async () => {
+    it("omits duplicate inline metadata while the properties sidebar is open, keeping Inbox actions in the header", async () => {
       const { container } = renderWithArchive(() => {}, { defaultSidebarOpen: true });
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
       expect(archive.closest("header")).not.toBeNull();
-      expect(container.querySelector('[data-testid="issue-header-actions"]')).toBeNull();
+      expect(container.querySelector('[data-testid="inbox-inline-meta"]')).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: enIssues.detail.sidebar_tooltip }));
-      await waitFor(() => expect(container.querySelector('[data-testid="issue-header-actions"]')).not.toBeNull());
+      await waitFor(() => expect(container.querySelector('[data-testid="inbox-inline-meta"]')).not.toBeNull());
     });
 
     it("prepends inbox menu items into the header's single More actions menu", async () => {

@@ -88,7 +88,19 @@
     "toast_failed": "Échec de l'action",
     "create_will_start": "{{name}} commencera à travailler juste après la création.",
     "create_will_start_squad": "Le chef de {{name}} l'examinera et commencera à répartir le travail juste après la création.",
-    "create_parked": "Assigné — ne démarrera pas tant que la tâche est dans À planifier."
+    "create_parked": "Assigné — ne démarrera pas tant que la tâche est dans À planifier.",
+    "title_assign_parked": "La tâche est dans {{status}}",
+    "assign_parked_single": "Assigner cette tâche à {{name}}. Les agents restent en pause tant qu’elle est dans {{status}}.",
+    "keep_parked": "Assigner dans {{status}}",
+    "move_todo_and_start": "Passer à Faire et démarrer",
+    "title_assign_batch_parked": "Les tâches sont dans un statut en attente",
+    "assign_batch_all_parked": "Les {{count}} tâches sélectionnées sont en attente. Assigner {{name}} ne les démarrera pas automatiquement.",
+    "keep_batch_parked": "Assigner sans démarrer",
+    "assign_batch_mixed": "Assigner {{count}} tâches à {{name}}. {{parkedCount}} sont en attente et ne démarreront pas automatiquement.",
+    "promote_batch_parked_checkbox": "Déplacer aussi ces {{parkedCount}} tâches vers À faire et démarrer",
+    "confirm_assign_and_move": "Assigner et passer à Faire",
+    "create_parked_status": "Assigné à {{name}}, mais {{status}} est en attente et ne démarrera pas automatiquement.",
+    "switch_to_todo": "Passer à Faire"
   },
   "create_squad": {
     "title": "Créer un squad",
@@ -266,7 +278,11 @@
       "error_daemon_version": "Le CLI du daemon de cet agent ({{current}}) est inférieur au minimum requis {{min}}. Mettez le daemon à jour pour utiliser la création avec un agent.",
       "error_unknown": "Échec de l'envoi. Réessayez.",
       "sub_issue_of": "Sous-tâche de {{identifier}}"
-    }
+    },
+    "submit_parked": "Créer en attente",
+    "toast_created_parked": "Tâche créée (en pause dans {{status}})",
+    "toast_move_todo_and_start": "Passer à Faire et démarrer",
+    "toast_created_suppressed": "Tâche créée (non démarrée)"
   },
   "mark_duplicate": {
     "title": "Marquer comme doublon",

@@ -42,7 +42,8 @@
     "unarchive": "Desarquivar",
     "open_in_new_tab": "Abrir em nova aba",
     "delete": "Excluir",
-    "unsubscribe_archive": "Cancelar inscrição e arquivar"
+    "unsubscribe_archive": "Cancelar inscrição e arquivar",
+    "mark_done_archive": "Marcar como concluído e arquivar"
   },
   "list": {
     "loading_selection": "Carregando notificação...",
@@ -89,7 +90,8 @@
     "autopilot_quota_portal_action": "Gerenciar faturamento",
     "autopilot_quota_contact_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para atualizar o plano.",
     "autopilot_quota_contact_addon": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções.",
-    "autopilot_quota_contact_addon_or_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano."
+    "autopilot_quota_contact_addon_or_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano.",
+    "mark_done": "Concluir"
   },
   "types": {
     "issue_assigned": "Atribuída",
@@ -118,6 +120,7 @@
     "autopilot_quota_exceeded": "Limite de execuções de automação atingido",
     "app_tool_calls_quota_exceeded": "Limite de chamadas de apps atingido",
     "app_action_requested": "Precisa da sua confirmação",
+    "agent_question": "Aguarda sua resposta",
     "app_action_reminder": "Confirmação expirando em breve",
     "app_connect_requested": "Conectar um app",
     "app_action_result": "Resultado da ação do app",
@@ -152,7 +155,10 @@
     "unsubscribed_archived": "Inscrição cancelada e arquivada",
     "unsubscribed_archived_subtree": "Inscrição cancelada nesta tarefa e em suas subtarefas",
     "unsubscribed_hint": "As atualizações dela não chegarão à sua caixa de entrada. @menções continuarão chegando.",
-    "undo": "Desfazer"
+    "undo": "Desfazer",
+    "done_archived": "{{label}} marcado como concluído e arquivado",
+    "done_archived_undo_hint": "Desfazer restaura o status para {{status}} e devolve à caixa de entrada",
+    "done_archived_partial_undo_hint": "Desfazer restaura o status para {{status}}"
   },
   "kept": {
     "archived": "Arquivada",
@@ -187,7 +193,11 @@
     "delete_failed": "Falha ao excluir a notificação. Tente novamente.",
     "unsubscribe_archive_failed": "Falha ao cancelar inscrição",
     "undo_unsubscribe_failed": "Falha ao desfazer",
-    "quick_create_recovery_failed": "Não foi possível recuperar os anexos originais. Tente novamente."
+    "quick_create_recovery_failed": "Não foi possível recuperar os anexos originais. Tente novamente.",
+    "done_archive_failed": "Falha ao marcar como concluído",
+    "undo_done_archive_failed": "Falha ao desfazer",
+    "undo_done_conflict": "Este item foi alterado em outro lugar — atualizado para o estado mais recente",
+    "done_archived_partial": "{{label}} marcado como concluído, mas o arquivamento falhou"
   },
   "delete_dialog": {
     "title": "Excluir notificação?",
@@ -216,11 +226,11 @@
     "menu_title": "Adiar até...",
     "unsnooze": "Trazer de volta agora",
     "change_time": "Alterar horário",
-    "hours_1": "1 hora",
-    "hours_3": "3 horas",
-    "days_1": "1 dia",
-    "days_3": "3 dias",
-    "weeks_1": "1 semana",
+    "hours_1": "Em 1 hora",
+    "hours_3": "Em 3 horas",
+    "today": "Hoje",
+    "tomorrow": "Amanhã",
+    "next_week": "Próxima semana",
     "pick_time": "Escolher data e hora...",
     "picker_title": "Escolher data e hora",
     "picker_back": "Voltar",
@@ -268,6 +278,7 @@
     "filtered_remaining_one": "Mais {{count}} notificação na sua caixa de entrada",
     "filtered_remaining_other": "Mais {{count}} notificações na sua caixa de entrada",
     "clear_and_continue": "Limpar filtros e continuar",
-    "undo_item": "Desfazer {{label}}"
+    "undo_item": "Desfazer {{label}}",
+    "just_done_archived": "{{label}} marcado como concluído e arquivado"
   }
 }

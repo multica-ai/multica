@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { Attachment, Comment, TimelineEntry } from "../../types";
+import { createSafeId } from "../../utils";
 import { sortTimelineEntriesAsc } from "../timeline-sort";
 
 export type PendingCommentStatus = "pending" | "failed";
@@ -25,6 +26,12 @@ export interface PendingComment {
    * finishes reconciling steer receipts and removes the record cleanly.
    */
   serverId?: string;
+  /**
+   * Stable Idempotency-Key for this composed message (GH #12953). Generated
+   * once on enqueue and reused on retry so a timed-out POST that already
+   * committed server-side cannot create a duplicate comment.
+   */
+  idempotencyKey: string;
 }
 
 export interface EnqueuePendingCommentInput {
@@ -38,6 +45,8 @@ export interface EnqueuePendingCommentInput {
   suppressAgentIds?: string[];
   steerTaskIds?: string[];
   createdAt?: string;
+  /** Optional pre-generated Idempotency-Key; otherwise created here. */
+  idempotencyKey?: string;
 }
 
 interface PendingCommentsStore {
@@ -110,6 +119,7 @@ export const usePendingCommentsStore = create<PendingCommentsStore>((set, get) =
       steerTaskIds: input.steerTaskIds,
       createdAt: input.createdAt ?? new Date().toISOString(),
       status: "pending",
+      idempotencyKey: input.idempotencyKey ?? createSafeId(),
     };
     set((state) => {
       const current = state.byIssue[input.issueId] ?? [];
