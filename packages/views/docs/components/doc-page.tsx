@@ -273,7 +273,7 @@ function DocPageSkeleton({
           )
         }
       />
-      <div className="@container min-h-0 flex-1 overflow-auto">
+      <div className="@container min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable_both-edges]">
         <div aria-busy className="mx-auto max-w-4xl px-6 py-8 @3xl:px-16">
           {children ?? (
             <>
@@ -662,7 +662,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
       <div
         ref={attachScrollRef}
         data-tab-scroll-root={restoreScroll ? "doc-body" : undefined}
-        className="@container min-h-0 min-w-0 flex-1 overflow-auto"
+        className="@container min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable_both-edges]"
       >
         <div className="flex min-h-full">
           <div className="min-w-0 flex-1">

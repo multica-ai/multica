@@ -149,7 +149,7 @@ export function ProjectOverviewBody({
 
   if (readOnly) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
         <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
           <div className="flex items-center gap-3">
             <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border bg-muted/50 text-2xl">
@@ -171,7 +171,7 @@ export function ProjectOverviewBody({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
       <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
         <div className="flex items-center gap-3">
           <Popover open={iconPickerOpen} onOpenChange={setIconPickerOpen}>

@@ -211,7 +211,7 @@ const PAGINATION = {
 function renderListView(
   issues: Issue[] = ISSUES,
   visibleStatuses: IssueStatus[] = ["todo"],
-  onMoveIssue = vi.fn(),
+  onMoveIssue: ((...args: any[]) => void) | undefined = vi.fn(),
   statuses: IssueStatusEntry[] = [],
   scrollAdapter: ScrollRestorationAdapter = { get: () => undefined },
   onCreateIssue?: (defaults: IssueCreateDefaults) => void,
@@ -356,6 +356,17 @@ describe("ListView status header collapse", () => {
     expect(header).toHaveClass("bg-issue-group-header", "rounded-issue-group-header");
     expect(header).not.toHaveClass("sticky");
     expect(header?.parentElement).toHaveClass("sticky", "top-0", "z-10", "bg-page-canvas");
+  });
+
+  it.each([
+    { label: "draggable", onMoveIssue: vi.fn() },
+    { label: "read-only", onMoveIssue: undefined },
+  ])("reserves vertical scrollbar gutter without blocking horizontal scroll in $label mode", ({ onMoveIssue }) => {
+    const { container } = renderListView(ISSUES, ["todo"], onMoveIssue);
+
+    const scroller = container.querySelector<HTMLElement>('[data-tab-scroll-root="list"]');
+    expect(scroller).toHaveClass("overflow-y-auto", "scrollbar-gutter-panel");
+    expect(scroller).not.toHaveClass("overflow-x-hidden");
   });
 });
 

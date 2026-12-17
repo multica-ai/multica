@@ -154,7 +154,7 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
     <div
       ref={attachBody}
       data-tab-scroll-root={OBJECT_PAGE_SCROLL_KEY}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]"
     >
       {children}
     </div>
