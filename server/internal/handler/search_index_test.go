@@ -169,6 +169,60 @@ func TestSearchIndexBootstrapThenCatchUp(t *testing.T) {
 	}
 }
 
+func TestSearchIndexChangesBatchesCommentProjects(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newPrivateProjectFixture(t)
+	project := dbfx.Project(t, "visible project")
+	issue := dbfx.Issue(t, "visible issue", testutil.Cols{"project_id": project})
+	cursor := func(user string) string {
+		return testutil.Decode[SearchIndexManifestResponse](t, testHandler.GetSearchIndexManifest,
+			asUser(searchIndexRequest(http.MethodGet, "/api/search-index/manifest", testWorkspaceID, nil), user), http.StatusOK).Cursor
+	}
+	inside, outside := cursor(f.insider), cursor(f.outsider)
+	first := dbfx.Comment(t, issue, "first")
+	secret := dbfx.Comment(t, f.secretIssue, "private")
+	unassigned := dbfx.Comment(t, f.publicIssue, "no project")
+	second := dbfx.Comment(t, issue, "second")
+	removed := dbfx.Comment(t, issue, "removed")
+	dbfx.Exec(t, "UPDATE comment SET deleted_at = now() WHERE id = $1", removed)
+
+	request := func(user, since string) *http.Request {
+		return asUser(searchIndexRequest(http.MethodPost, "/api/search-index/changes", testWorkspaceID,
+			map[string]any{"cursor": since}), user)
+	}
+	for _, tc := range []struct {
+		name, user, since string
+		live, deleted     []string
+		lookups           int
+	}{
+		{"hidden project", f.outsider, outside, []string{first, second, unassigned}, []string{secret, removed}, 1},
+		{"all projects visible", f.insider, inside, []string{first, second, secret, unassigned}, []string{removed}, 0},
+		{"no changes", f.outsider, cursor(f.outsider), nil, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &queryNameSpy{DBTX: testPool}
+			got := testutil.Decode[SearchIndexChangesResponse](t, handlerOn(spy).ListSearchIndexChanges,
+				request(tc.user, tc.since), http.StatusOK)
+			assertIDs(t, "live comments", commentIDs(got.Comments), tc.live)
+			assertIDs(t, "deleted comments", sortedIDs(got.Deleted.Comments...), tc.deleted)
+			lookups := 0
+			for _, name := range spy.take() {
+				if name == "GetIssueProjectID" || name == "ListIssueProjectIDs" {
+					lookups++
+				}
+			}
+			if lookups != tc.lookups {
+				t.Errorf("issue project lookups = %d, want %d", lookups, tc.lookups)
+			}
+		})
+	}
+
+	broken := handlerOn(failQueryDBTX{DBTX: testPool, failOn: "IssueProjectID", err: fmt.Errorf("lookup failed")})
+	testutil.Call(t, broken.ListSearchIndexChanges, request(f.outsider, outside)).Want(http.StatusInternalServerError)
+}
+
 func TestSearchIndexChangesPagesThroughKeyset(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
