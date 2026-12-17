@@ -76,6 +76,19 @@ describe("InboxMoreMenu", () => {
     expect(onConfirm).toHaveBeenCalledWith("issue");
   });
 
+  it("does not refetch children or flash the scope group when opening the menu after initial load (MUL-11438)", async () => {
+    const listChildIssues = vi.fn(async () => ({ issues: [] }));
+    const { qc } = setup({ extra: { listChildIssues } });
+    await waitFor(() => expect(listChildIssues).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+
+    openMenu();
+    // Direct item is present synchronously on the first frame — no scope group flash.
+    expect(screen.getByRole("menuitem", { name: /^Unsubscribe & archive/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "This issue only" })).toBeNull();
+    expect(listChildIssues).toHaveBeenCalledTimes(1);
+  });
+
   it("runs on Shift+E", async () => {
     const { onConfirm } = setup();
     await directItem();

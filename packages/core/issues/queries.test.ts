@@ -23,6 +23,7 @@ import {
   PROJECT_GANTT_PAGE_LIMIT,
   childrenByParentsOptions,
   childIssuesOptions,
+  issueDuplicatesOptions,
   fetchIssueByRef,
   flattenIssueBuckets,
   issueEnvironmentsOptions,
@@ -134,6 +135,98 @@ describe("childIssuesOptions", () => {
     });
 
     unsubscribe();
+    qc.clear();
+  });
+
+  it("does not refetch or flip isFetching when a secondary observer mounts alongside a live observer (MUL-11438)", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const parentId = "parent-1";
+    const listChildIssues = vi.fn().mockResolvedValue({ issues: [] });
+    installFakeChildApi(listChildIssues);
+
+    // First active observer (e.g. IssueDetail) fetches once on mount.
+    const primary = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubPrimary = primary.subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(listChildIssues).toHaveBeenCalledTimes(1);
+      expect(primary.getCurrentResult().isFetching).toBe(false);
+    });
+
+    // Secondary observer (e.g. header ⋯ menu) mounts while primary is live:
+    // must reuse the live result without firing a second request or flipping isFetching.
+    const secondary = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubSecondary = secondary.subscribe(() => {});
+    expect(listChildIssues).toHaveBeenCalledTimes(1);
+    expect(primary.getCurrentResult().isFetching).toBe(false);
+    expect(secondary.getCurrentResult().isFetching).toBe(false);
+
+    unsubSecondary();
+    unsubPrimary();
+
+    // After every observer unmounts, revisiting the issue refetches again.
+    const revisit = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubRevisit = revisit.subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(listChildIssues).toHaveBeenCalledTimes(2);
+    });
+
+    unsubRevisit();
+    qc.clear();
+  });
+
+  it("still refetches when a disabled observer is mounted before the first active observer", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const parentId = "parent-1";
+    const child = makeIssue(1, { parent_issue_id: parentId });
+    const listChildIssues = vi.fn().mockResolvedValue({ issues: [child] });
+    installFakeChildApi(listChildIssues);
+    qc.setQueryData(issueKeys.children(WS_ID, parentId), []);
+
+    const disabled = new QueryObserver(qc, { ...childIssuesOptions(WS_ID, parentId), enabled: false });
+    const unsubDisabled = disabled.subscribe(() => {});
+    expect(listChildIssues).not.toHaveBeenCalled();
+
+    const active = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubActive = active.subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(listChildIssues).toHaveBeenCalledTimes(1);
+      expect(active.getCurrentResult().data).toEqual([child]);
+    });
+
+    unsubActive();
+    unsubDisabled();
+    qc.clear();
+  });
+});
+
+describe("issueDuplicatesOptions", () => {
+  it("refetches on first active mount but not when a secondary observer mounts alongside it", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const issueId = "issue-1";
+    const listIssueDuplicates = vi.fn().mockResolvedValue({ duplicate_of: null, duplicates: [] });
+    setApiInstance({ listIssueDuplicates } as unknown as ApiClient);
+    qc.setQueryData(issueKeys.duplicates(WS_ID, issueId), { duplicate_of: null, duplicates: [] });
+
+    const primary = new QueryObserver(qc, issueDuplicatesOptions(WS_ID, issueId));
+    const unsubPrimary = primary.subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
+      expect(primary.getCurrentResult().isFetching).toBe(false);
+    });
+
+    const secondary = new QueryObserver(qc, issueDuplicatesOptions(WS_ID, issueId));
+    const unsubSecondary = secondary.subscribe(() => {});
+    expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
+    expect(secondary.getCurrentResult().isFetching).toBe(false);
+
+    unsubSecondary();
+    unsubPrimary();
     qc.clear();
   });
 });
