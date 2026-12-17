@@ -238,16 +238,29 @@ describe("TabBar hover action buttons", () => {
     // In full screen on a secondary display, Electron fires an offset
     // pointermove right after pointerdown (electron/electron#55100), which
     // drops :hover before mouseup. :active survives it.
-    const { getAllByLabelText } = render(<TabBar />);
+    const { container, getAllByLabelText } = render(<TabBar />);
+    const actionClusters = container.querySelectorAll("[data-tab-actions]");
+    expect(actionClusters).toHaveLength(2);
+    for (const cluster of actionClusters) {
+      expect(cluster).toHaveClass(
+        "opacity-0",
+        "group-hover:opacity-100",
+        "group-active:opacity-100",
+      );
+    }
     for (const button of [
       ...getAllByLabelText("Pin tab"),
       ...getAllByLabelText("Close tab"),
     ]) {
-      expect(button).toHaveClass("opacity-0", "group-hover:opacity-100", "group-active:opacity-100");
+      expect(button).toHaveClass(
+        "pointer-events-none",
+        "group-hover:pointer-events-auto",
+        "group-active:pointer-events-auto",
+      );
     }
   });
 
-  it("clears the title slot for hover actions without painting a background scrim", () => {
+  it("stages title clearance around action visibility and resyncs when Close mounts", () => {
     state.byWorkspace.acme.tabs = [
       { id: "tA", url: "/acme/issues", title: "Pinned Tab", pinned: true },
       { id: "tB", url: "/acme/projects", title: "Active Tab", pinned: false },
@@ -261,36 +274,63 @@ describe("TabBar hover action buttons", () => {
     const inactiveTab = getByLabelText("Inactive Tab");
 
     expect(pinnedTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "delay-75",
+      "group-hover:delay-0",
+      "group-active:delay-0",
       "group-hover:pr-3",
       "group-active:pr-3",
+      "motion-reduce:transition-none",
     );
     expect(activeTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "delay-75",
+      "group-hover:delay-0",
+      "group-active:delay-0",
       "group-hover:pr-7",
       "group-active:pr-7",
+      "motion-reduce:transition-none",
     );
     expect(inactiveTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "delay-75",
+      "group-hover:delay-0",
+      "group-active:delay-0",
       "group-hover:pr-7",
       "group-active:pr-7",
+      "motion-reduce:transition-none",
     );
 
-    // No background-color gradient scrim over the title text (which bled text
-    // through under Pin and tinted translucent inactive/glass pills).
+    // Actions wait for title clearance on hover-in, exit before title restores,
+    // and paint no background-color gradient scrim over the title text.
     for (const tab of [pinnedTab, activeTab, inactiveTab]) {
-      const actionCluster = tab.querySelector('[role="button"]')?.parentElement;
+      const actionCluster = tab.querySelector("[data-tab-actions]");
       expect(actionCluster).toBeTruthy();
+      expect(actionCluster).toHaveClass(
+        "delay-0",
+        "group-hover:delay-75",
+        "group-active:delay-75",
+        "motion-reduce:transition-none",
+      );
       expect(actionCluster).not.toHaveClass("bg-gradient-to-l");
     }
     unmount();
 
-    // Sole unpinned tab suppresses Close, so it reserves single-button clearance.
+    // Sole unpinned tab -> adding a second tab mounts Close synchronously and
+    // remounts the title slot so pr-7 applies on frame 0 without lagging behind Pin.
     state.byWorkspace.acme.tabs = [
       { id: "tSolo", url: "/acme/issues", title: "Solo Tab", pinned: false },
     ];
     state.byWorkspace.acme.activeTabId = "tSolo";
     const solo = render(<TabBar />);
-    expect(
-      solo.getByLabelText("Solo Tab").querySelector("[data-tab-title-slot]"),
-    ).toHaveClass("group-hover:pr-3", "group-active:pr-3");
+    const soloSlotBefore = solo.getByLabelText("Solo Tab").querySelector("[data-tab-title-slot]");
+    expect(soloSlotBefore).toHaveClass("group-hover:pr-3", "group-active:pr-3");
+
+    state.byWorkspace.acme.tabs = [
+      { id: "tSolo", url: "/acme/issues", title: "Solo Tab", pinned: false },
+      { id: "tSecond", url: "/acme/projects", title: "Second Tab", pinned: false },
+    ];
+    solo.rerender(englishTabBar());
+    const soloSlotAfter = solo.getByLabelText("Solo Tab").querySelector("[data-tab-title-slot]");
+    expect(soloSlotAfter).toHaveClass("group-hover:pr-7", "group-active:pr-7");
+    expect(soloSlotAfter).not.toBe(soloSlotBefore);
   });
 
   it("keeps the full title visible on a pinned tab (no icon-only collapse)", () => {

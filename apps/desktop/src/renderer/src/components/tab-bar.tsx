@@ -322,14 +322,17 @@ function SortableTabItem({
       )}
     >
       <ResourceLeadingVisual visual={visual} />
-      {/* Reserve right clearance on hover/press so the title's own fade mask
-          stops before Pin/Close instead of painting a background-color scrim
-          over the text (which bled through under Pin, double-tinted inactive
-          translucent pills, and broke on glass themes). */}
+      {/* Reserve right clearance before Pin/Close fade in, and hold it until
+          they fade out, so the title's own mask never overlaps the icons on
+          any transition frame or translucent/glass tab. Keying on
+          showCloseButton resyncs padding in the same commit when Close mounts
+          or unmounts while hovered (sole tab -> 2 tabs, pin/unpin). */}
       <span
+        key={showCloseButton ? "with-close" : "pin-only"}
         data-tab-title-slot
         className={cn(
-          "min-w-0 flex-1 transition-[padding-right] duration-150 ease-ui-out motion-reduce:transition-none",
+          "min-w-0 flex-1 transition-[padding-right] duration-75 delay-75 ease-ui-out motion-reduce:transition-none",
+          "group-hover:duration-75 group-hover:delay-0 group-active:duration-75 group-active:delay-0",
           showCloseButton
             ? "group-hover:pr-7 group-active:pr-7"
             : "group-hover:pr-3 group-active:pr-3",
@@ -349,14 +352,22 @@ function SortableTabItem({
           secondary display, Electron sends an offset pointermove right after
           pointerdown (electron/electron#55100); that drops :hover, hides the
           button before mouseup, and the click lands on the tab instead. */}
-      <span className="pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5">
+      <span
+        data-tab-actions
+        className={cn(
+          "pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5",
+          "opacity-0 transition-opacity duration-[60ms] delay-0 ease-ui-in motion-reduce:transition-none",
+          "group-hover:opacity-100 group-hover:duration-100 group-hover:delay-75 group-hover:ease-ui-out",
+          "group-active:opacity-100 group-active:duration-100 group-active:delay-75 group-active:ease-ui-out",
+        )}
+      >
         <span
           onClick={handleTogglePin}
           onPointerDown={stopDragOnAction}
           role="button"
           aria-label={pinLabel}
           title={pinLabel}
-          className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-150 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-hover:opacity-100 group-active:pointer-events-auto group-active:opacity-100 hover:bg-muted-foreground/20 hover:text-foreground"
+          className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors duration-100 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-active:pointer-events-auto hover:bg-muted-foreground/20 hover:text-foreground"
         >
           {tab.pinned ? <PinOff className="size-2.5" /> : <Pin className="size-2.5" />}
         </span>
@@ -366,7 +377,7 @@ function SortableTabItem({
             onPointerDown={stopDragOnAction}
             role="button"
             aria-label={closeLabel}
-            className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-150 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-hover:opacity-100 group-active:pointer-events-auto group-active:opacity-100 hover:bg-muted-foreground/20 hover:text-foreground"
+            className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors duration-100 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-active:pointer-events-auto hover:bg-muted-foreground/20 hover:text-foreground"
           >
             <X className="size-2.5" />
           </span>
