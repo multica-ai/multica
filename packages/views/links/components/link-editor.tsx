@@ -5,6 +5,7 @@ import { useCurrentWorkspace } from "@multica/core/paths";
 import type { WorkspaceLink } from "@multica/core/types";
 import { LINK_ICON_KEYS, expandLinkUrl, validateLinkUrl, useCreateLink, useUpdateLink } from "@multica/core/links";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
 import {
   Dialog,
@@ -178,7 +179,7 @@ export function LinkEditor({
           {mode === "embed" && (
             <div className="grid gap-1">
               <label className="flex gap-2 text-caption">
-                <input type="checkbox" checked={session} onChange={(e) => setSession(e.target.checked)} />
+                <Checkbox checked={session} onCheckedChange={setSession} aria-label={t(($) => $.links.session)} />
                 {t(($) => $.links.session)}
               </label>
               <p className="text-caption text-muted-foreground">{t(($) => $.links.warning)}</p>
