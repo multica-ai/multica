@@ -64,6 +64,8 @@ import { useChatTopics, type ChatTopicFilter } from "./use-chat-topics";
 import { useFormatTimeAgo } from "./use-format-time-ago";
 
 const RAIL_LAYOUT_ID = "chat-topics-rail";
+/** The rail's default width in pixels, the same as the issue sidebar. */
+const RAIL_DEFAULT_SIZE = 320;
 
 // ─── Open / close ─────────────────────────────────────────────────────────
 
@@ -85,6 +87,11 @@ export function useChatTopicsRail({ openOnMount }: { openOnMount: boolean }) {
     openOnMount || getAnimatedRightSidebarInitialOpen(false, defaultLayout),
   );
   const [mobileOpen, setMobileOpen] = useState(false);
+  // expand() restores a panel's most recent size, which is its minimum when it
+  // has never been open. The first open without a saved layout uses the default.
+  const openedRef = useRef(
+    desktop.open || (typeof defaultLayout?.sidebar === "number" && defaultLayout.sidebar > 0),
+  );
   const open = isMobile ? mobileOpen : desktop.open;
   const { beginToggle } = desktop;
 
@@ -103,8 +110,13 @@ export function useChatTopicsRail({ openOnMount }: { openOnMount: boolean }) {
         if (panel && changes) {
           beginToggle(next);
           window.requestAnimationFrame(() => {
-            if (next) panel.expand();
-            else panel.collapse();
+            if (next) {
+              panel.expand();
+              if (!openedRef.current) panel.resize(RAIL_DEFAULT_SIZE);
+              openedRef.current = true;
+            } else {
+              panel.collapse();
+            }
           });
         }
       }
@@ -166,7 +178,7 @@ export function ChatTopicsSplit({
             id="sidebar"
             {...rightSidebarPanelMotionProps}
             data-right-sidebar-motion={desktop.motionEnabled ? "enabled" : undefined}
-            defaultSize={desktop.open ? 320 : 0}
+            defaultSize={desktop.open ? RAIL_DEFAULT_SIZE : 0}
             minSize={240}
             maxSize={420}
             collapsible
