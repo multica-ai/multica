@@ -434,6 +434,10 @@ var (
 	// shelling out to a real CLI. Mirrors the detectAgentVersion hook above.
 	listModels = agent.ListModels
 
+	// probeRateLimits is an indirection over agent.ProbeRateLimits so tests
+	// can exercise periodic runtime quota probing without spawning CLIs.
+	probeRateLimits = agent.ProbeRateLimits
+
 	// lookPath is an indirection over exec.LookPath so registration tests can
 	// resolve custom runtime-profile commands without manipulating the
 	// process PATH. Mirrors the detectAgentVersion hook above.
@@ -2398,6 +2402,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	taskWakeups := make(chan taskWakeup, 256)
 	go d.taskWakeupLoop(ctx, taskWakeups)
 	go d.heartbeatLoop(ctx)
+	go d.rateLimitProbeLoop(ctx)
 	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
 	go d.autoUpdateLoop(ctx)

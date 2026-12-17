@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -76,5 +77,94 @@ func TestRateLimitReporterStopsOnOlderServer(t *testing.T) {
 	r.flush(context.Background())
 	if calls != 1 {
 		t.Fatalf("calls = %d, want 1 (a 404 means the server has no endpoint)", calls)
+	}
+}
+
+func TestProbeRateLimitsRoundDeduplicatesAcrossWorkspaces(t *testing.T) {
+	var postedRuntimeIDs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path != "" {
+			postedRuntimeIDs = append(postedRuntimeIDs, r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	d := &Daemon{
+		cfg: Config{
+			Agents: map[string]AgentEntry{
+				"antigravity": {Path: "/usr/local/bin/agy"},
+			},
+		},
+		client: NewClient(srv.URL),
+		logger: slog.Default(),
+		workspaces: map[string]*workspaceState{
+			"ws-1": {runtimeIDs: []string{"rt-1"}},
+			"ws-2": {runtimeIDs: []string{"rt-2"}},
+		},
+		runtimeIndex: map[string]Runtime{
+			"rt-1": {ID: "rt-1", Provider: "antigravity"},
+			"rt-2": {ID: "rt-2", Provider: "antigravity"},
+		},
+	}
+
+	origProbe := probeRateLimits
+	t.Cleanup(func() { probeRateLimits = origProbe })
+	probeCalls := 0
+	probeRateLimits = func(_ context.Context, provider string, cmd agent.Command) (*agent.RateLimitSnapshot, error) {
+		probeCalls++
+		snap := rateLimitSnap(35, time.Now())
+		return &snap, nil
+	}
+
+	state := newRateLimitProbeState()
+	d.probeRateLimitsRound(context.Background(), state)
+	// Same provider+binary registered in 2 workspaces should probe once and post to both runtimes.
+	if probeCalls != 1 {
+		t.Fatalf("probeCalls = %d, want 1", probeCalls)
+	}
+	if len(postedRuntimeIDs) != 2 {
+		t.Fatalf("posted = %v, want 2 runtime posts", postedRuntimeIDs)
+	}
+
+	// Second round with identical snapshot skips re-posting.
+	d.probeRateLimitsRound(context.Background(), state)
+	if len(postedRuntimeIDs) != 2 {
+		t.Fatalf("posted after unchanged snapshot = %v, want 2", postedRuntimeIDs)
+	}
+}
+
+func TestProbeRateLimitsRoundPermanentSkip(t *testing.T) {
+	d := &Daemon{
+		cfg: Config{
+			Agents: map[string]AgentEntry{
+				"antigravity": {Path: "/usr/local/bin/agy"},
+			},
+		},
+		client: NewClient("http://127.0.0.1:1"),
+		logger: slog.Default(),
+		workspaces: map[string]*workspaceState{
+			"ws-1": {runtimeIDs: []string{"rt-1"}},
+		},
+		runtimeIndex: map[string]Runtime{
+			"rt-1": {ID: "rt-1", Provider: "antigravity"},
+		},
+	}
+
+	origProbe := probeRateLimits
+	t.Cleanup(func() { probeRateLimits = origProbe })
+	probeCalls := 0
+	probeRateLimits = func(_ context.Context, _ string, _ agent.Command) (*agent.RateLimitSnapshot, error) {
+		probeCalls++
+		return nil, agent.ErrRateLimitProbePermanentSkip
+	}
+
+	state := newRateLimitProbeState()
+	d.probeRateLimitsRound(context.Background(), state)
+	d.probeRateLimitsRound(context.Background(), state)
+	if probeCalls != 1 {
+		t.Fatalf("probeCalls = %d, want 1 after permanent skip", probeCalls)
 	}
 }

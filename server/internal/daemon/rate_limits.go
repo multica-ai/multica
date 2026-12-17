@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -112,4 +113,156 @@ func (d *Daemon) startRateLimitFlush(ctx context.Context, taskID string, taskLog
 		<-stopped
 		reporter.flush(context.WithoutCancel(ctx))
 	})
+}
+
+const (
+	rateLimitProbeInitialDelay = 5 * time.Second
+	rateLimitProbeInterval     = 10 * time.Minute
+)
+
+type rateLimitProbeTarget struct {
+	key        string
+	provider   string
+	cmd        agent.Command
+	runtimeIDs []string
+}
+
+type rateLimitProbeState struct {
+	disabled   bool
+	skipped    map[string]bool
+	lastPosted map[string]agent.RateLimitSnapshot
+}
+
+func newRateLimitProbeState() *rateLimitProbeState {
+	return &rateLimitProbeState{
+		skipped:    make(map[string]bool),
+		lastPosted: make(map[string]agent.RateLimitSnapshot),
+	}
+}
+
+func (d *Daemon) collectRateLimitProbeTargets(ctx context.Context) []rateLimitProbeTarget {
+	ids := d.allRuntimeIDs()
+	if len(ids) == 0 {
+		return nil
+	}
+	agents := d.agents()
+	byKey := make(map[string]*rateLimitProbeTarget)
+	var order []string
+	for _, id := range ids {
+		rt := d.findRuntime(id)
+		if rt == nil || !agent.SupportsRateLimitProbe(rt.Provider) {
+			continue
+		}
+		var execPath string
+		var fixedArgs []string
+		if customSpec, isCustom := d.customProfileLaunchForRuntime(rt.ID); isCustom {
+			execPath = customSpec.path
+			fixedArgs = agent.FilterLaunchPrefix(rt.Provider, customSpec.fixedArgs, d.logger)
+		} else if entry, ok := agents[rt.Provider]; ok {
+			entry, _ = d.resolveAgentEntry(ctx, rt.Provider, entry)
+			execPath = entry.Path
+		} else {
+			continue
+		}
+		key := rt.Provider + "\x00" + execPath + "\x00" + strings.Join(fixedArgs, "\x00")
+		t, ok := byKey[key]
+		if !ok {
+			t = &rateLimitProbeTarget{
+				key:      key,
+				provider: rt.Provider,
+				cmd:      agent.NewCommand(execPath, fixedArgs),
+			}
+			byKey[key] = t
+			order = append(order, key)
+		}
+		t.runtimeIDs = append(t.runtimeIDs, rt.ID)
+	}
+	targets := make([]rateLimitProbeTarget, 0, len(order))
+	for _, k := range order {
+		targets = append(targets, *byKey[k])
+	}
+	return targets
+}
+
+// probeRateLimitsRound probes each distinct (provider, command) once and fans
+// out changed snapshots to every local runtime sharing that CLI account.
+func (d *Daemon) probeRateLimitsRound(ctx context.Context, state *rateLimitProbeState) {
+	if state.disabled {
+		return
+	}
+	targets := d.collectRateLimitProbeTargets(ctx)
+	for _, target := range targets {
+		if ctx.Err() != nil || state.disabled {
+			return
+		}
+		if state.skipped[target.key] {
+			continue
+		}
+		snap, err := probeRateLimits(ctx, target.provider, target.cmd)
+		if errors.Is(err, agent.ErrRateLimitProbePermanentSkip) {
+			state.skipped[target.key] = true
+			d.logger.Debug("rate limit probe permanently skipped for runtime target", "provider", target.provider)
+			continue
+		}
+		if err != nil {
+			d.logger.Debug("rate limit probe failed", "provider", target.provider, "error", err)
+			continue
+		}
+		if snap == nil || (len(snap.Windows) == 0 && snap.Credits == nil) {
+			continue
+		}
+		for _, runtimeID := range target.runtimeIDs {
+			if ctx.Err() != nil || state.disabled {
+				return
+			}
+			if prev, ok := state.lastPosted[runtimeID]; ok && rateLimitSnapshotsEqual(*snap, prev) {
+				continue
+			}
+			postCtx, cancel := context.WithTimeout(ctx, rateLimitReportTimeout)
+			err := d.client.ReportRuntimeRateLimits(postCtx, runtimeID, *snap)
+			cancel()
+			if err == nil {
+				state.lastPosted[runtimeID] = *snap
+				continue
+			}
+			var reqErr *requestError
+			if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+				state.disabled = true
+				d.logger.Debug("server does not accept runtime rate limits; skipping periodic probe", "error", err)
+				return
+			}
+			d.logger.Warn("report runtime rate limits failed", "runtime_id", runtimeID, "provider", target.provider, "error", err)
+		}
+	}
+}
+
+// rateLimitProbeLoop periodically probes installed CLIs for subscription quota
+// and reports changes to the server so idle runtimes stay fresh in the bottom
+// bar and runtime pages.
+func (d *Daemon) rateLimitProbeLoop(ctx context.Context) {
+	state := newRateLimitProbeState()
+	runtimeSetCh, unsub := d.runtimeSet.Subscribe()
+	defer unsub()
+
+	initial := time.NewTimer(rateLimitProbeInitialDelay)
+	select {
+	case <-ctx.Done():
+		initial.Stop()
+		return
+	case <-initial.C:
+	}
+
+	d.probeRateLimitsRound(ctx, state)
+	ticker := time.NewTicker(rateLimitProbeInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			d.probeRateLimitsRound(ctx, state)
+		case <-runtimeSetCh:
+			d.probeRateLimitsRound(ctx, state)
+		}
+	}
 }
