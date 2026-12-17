@@ -80,6 +80,7 @@ export type {
   BatchUpdateAgentEnvResponse,
   Skill,
   SkillSummary,
+  SkillVisibility,
   AgentSkillSummary,
   DisabledRuntimeSkill,
   SetAgentRuntimeSkillEnabledRequest,
