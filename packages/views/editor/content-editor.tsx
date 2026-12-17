@@ -242,7 +242,9 @@ interface ContentEditorBaseProps {
    * "blocks" inserts document blocks (Docs).
    */
   slashCommandMode?: "skill" | "command" | "blocks";
-  /** Skills the "skill" `/` picker lists; the caller resolves the agent. */
+  /** Disable the `$` skill picker (e.g. external feedback dialog). */
+  disableSkills?: boolean;
+  /** Target agent's enabled skills pinned first in the `$` picker. */
   slashSkills?: AgentSkillSummary[];
   /**
    * Show a hover handle beside each block: "+" opens the block menu on a new
@@ -454,6 +456,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       mentionHideSquads = false,
       enableSlashCommands = false,
       slashCommandMode = "skill",
+      disableSkills = false,
       slashSkills,
       showBlockHandles = false,
       quickActionMenu,
@@ -694,6 +697,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         mentionHideSquads,
         enableSlashCommands,
         slashCommandMode,
+        disableSkills,
         getSlashSkills: () => slashSkillsRef.current,
         quickActionMenu: {
           getQuickActions: () => quickActionMenuRef.current?.getQuickActions?.() ?? [],

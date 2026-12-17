@@ -1755,7 +1755,7 @@ describe("MentionList cancelled demotion", () => {
       );
 
     const rowButtons = () =>
-      Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button:not([role='tab'])"));
 
     const rowLabels = () =>
       rowButtons()

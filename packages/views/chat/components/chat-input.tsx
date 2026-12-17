@@ -988,6 +988,8 @@ export function ChatInput({
             mentionMode={contextItems ? "context" : "default"}
             mentionContextItems={contextItems}
             enableSlashCommands={slashSkills !== undefined}
+            slashCommandMode="blocks"
+            disableSkills={slashSkills === undefined}
             slashSkills={slashSkills}
             // The bubble menu carries the only affordance that can strip
             // formatting — "Normal text" (setParagraph) plus the mark/list
