@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Loader2,
   Lock,
@@ -80,6 +80,14 @@ export function SkillsTab({
   const [selected, setSelected] = useState<SelectedSkill>(null);
   const selectedWorkspaceId = selected?.kind === "workspace" ? selected.id : "";
   const detailQuery = useQuery(skillDetailOptions(wsId, selectedWorkspaceId));
+  // A refetch that loses access keeps the previous data in the cache, so the
+  // dialog closes instead of showing a skill the viewer may no longer read.
+  const detailGone =
+    detailQuery.error instanceof ApiError &&
+    (detailQuery.error.status === 403 || detailQuery.error.status === 404);
+  useEffect(() => {
+    if (detailGone) setSelected(null);
+  }, [detailGone]);
 
   const refreshAgent = async () => {
     await qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
@@ -367,7 +375,7 @@ export function SkillsTab({
       <SkillDetailDialog
         selected={selected}
         onOpenChange={(open) => !open && setSelected(null)}
-        workspaceSkill={detailQuery.data}
+        workspaceSkill={detailQuery.isError ? undefined : detailQuery.data}
         loading={selected?.kind === "workspace" && detailQuery.isLoading}
       />
     </div>
