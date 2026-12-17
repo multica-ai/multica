@@ -49,7 +49,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 오프라인 런타임이 진행 중인 실행을 실패시키지 않고 재연결할 수 있는 유예 시간. `150s` 미만은 `150s`로 조정됨 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web과 Desktop이 워크스페이스별 로컬 검색 인덱스를 유지합니다. 댓글 합계가 16 MiB를 넘는 태스크는 댓글 없이 인덱싱되므로, 로컬 검색으로는 해당 댓글의 내용을 찾을 수 없습니다. `off`로 설정하면 클라이언트가 다시 서버를 통해 검색합니다 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 분석 페이지에서 365일 범위를 활성화합니다. 1년 단위 대시보드 쿼리가 데이터베이스에 너무 느리면 `off`로 설정하세요 |
-| `FF_AGENT_QUESTIONS` | `on` | 에이전트가 `multica issue question ask`로 질문 카드를 게시할 수 있게 합니다. `off`로 설정하면 새 에이전트 지침에서 이 안내를 뺍니다(이미 게시된 질문에는 계속 답할 수 있음) |
+| `FF_AGENT_QUESTIONS` | `on` | 새 태스크 지침에 `multica issue question ask`로 질문 카드를 게시하는 방법을 추가합니다. `off`로 설정하면 안내만 빠지며 에이전트는 계속 질문을 게시하고 멤버는 답변할 수 있습니다. |
 
 Kubernetes에서 shutdown hold를 설정하면 `terminationGracePeriodSeconds`가 hold와 실제 종료에 필요한 시간의 합보다 커야 합니다.
 
@@ -141,7 +141,9 @@ allowlist의 정확한 판단 순서는 [로그인과 가입](/auth-setup#가입
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | 텍스트 및 HTML 온라인 미리보기 본문의 최대 크기이며 상한은 `16MiB`입니다. 한도는 저장된 원본 파일 기준으로 판단합니다. UTF-16 파일은 미리보기 시 UTF-8로 변환되므로 응답이 최대 약 1.5배까지 커질 수 있습니다. 양의 정수 바이트 수 또는 `KB`/`KiB`, `MB`/`MiB`(이진 단위)를 지원합니다. `16MiB`를 초과하는 유효한 값은 `16MiB`로 제한되며 잘못된 값은 기본값을 사용합니다. 상한을 높이면 특히 구문 강조와 Markdown 렌더링 시 브라우저 미리보기가 느려질 수 있습니다. 변경 후 API를 재시작해야 하며 업로드 및 다운로드 제한은 바뀌지 않습니다. |
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | 텍스트 및 HTML 온라인 미리보기 본문의 최대 크기이며 상한은 `16MiB`입니다. 한도는 저장된 원본 파일 기준으로 판단합니다. 바이트 순서 표시(BOM)가 있는 UTF-16 파일은 미리보기 시 UTF-8로 변환되므로 응답이 최대 약 1.5배까지 커질 수 있습니다. 양의 정수 바이트 수 또는 `KB`/`KiB`, `MB`/`MiB`(이진 단위)를 지원합니다. `16MiB`를 초과하는 유효한 값은 `16MiB`로 제한되며 잘못된 값은 기본값을 사용합니다. 상한을 높이면 특히 구문 강조와 Markdown 렌더링 시 브라우저 미리보기가 느려질 수 있습니다. 변경 후 API를 재시작해야 하며 업로드 및 다운로드 제한은 바뀌지 않습니다. |
+
+Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, `.tgz`)의 미리보기 한도는 `16MiB`입니다. `MULTICA_MAX_PREVIEW_SIZE`를 `2MiB` 미만으로 설정한 경우에만 이 한도도 설정값으로 낮아집니다.
 
 ### S3 또는 호환 저장소
 
@@ -200,6 +202,8 @@ allowlist의 정확한 판단 순서는 [로그인과 가입](/auth-setup#가입
 reverse proxy 뒤에 배포한다면 실제 proxy 네트워크를 입력해야 합니다. 모든 출처를 그대로 신뢰하지 마세요. 클라이언트가 전달 IP를 위조할 수 있습니다.
 
 `REDIS_URL`이 비어 있으면 인증 rate limit은 제한된 단일 노드 인메모리 IP별 리미터(IPv6는 `/64` 단위로 집계)로 폴백하며, 초대 제한도 프로세스 메모리에서 동작합니다. `REDIS_URL`을 설정하면 둘 다 여러 replica가 공유하며, 설정된 Redis를 사용할 수 없는 경우 인증 경로와 초대 생성 모두 fail-closed로 동작해 재시도 가능한 `503`을 반환합니다.
+
+시간당 API 요청 한도(`RATE_LIMIT_API_*`)는 `REDIS_URL`을 설정해야 적용됩니다. Redis 조회가 실패하거나 시간이 초과되면 이 제한은 해당 요청을 차단하지 않고 횟수에도 포함하지 않습니다.
 
 ## 문서 실시간 공동 편집 [#live-doc-co-editing]
 
@@ -304,8 +308,8 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 첫 턴 무진행 상한의 명시적 재정의; `0` 은 기본값 유지. 실제 첫 턴 대기는 여전히 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 및 전체 실행 타임아웃으로 제한됨 — `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 을 이 값보다 엄격히 크게(여유를 두고) 설정해야 하며, 그렇지 않으면 대기가 그 값으로 잘리고 모델 카탈로그 시작 재시도가 건너뛰어짐. 값이 같으면 충분하지 않음: 의미 타이머가 먼저 시작되므로 값이 같을 때도 재시도가 손실될 수 있음 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`, `thread/start`·`thread/resume`: `60s` | Codex app-server 시작 handshake 상한. 명시적으로 설정한 값은 두 예산을 모두 일괄 재정의합니다 |
 | `MULTICA_CODEX_MEMORY` | 끔 | `1`, `true`, `yes`, `on` 중 하나로 설정하면 데몬이 관리하는 Codex 실행에서 Codex 기본 메모리를 유지합니다. 기본값은 실행마다 끄는 것입니다. [Codex 기본 메모리와 하위 에이전트](/daemon-runtimes#codex-memory) 참고 |
-| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 끔 | 데몬 환경에서 `1`로 설정하면 [사용자 훅을 상속](/daemon-runtimes#codex-hooks)합니다. |
 | `MULTICA_CODEX_MULTI_AGENT` | 끔 | 값은 위와 같으며 Codex 기본 하위 에이전트를 유지합니다. 상위 스레드가 끝나면 실행이 끝난 것으로 처리되므로 하위 에이전트가 아직 돌려주지 않은 결과는 사라집니다 |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 끔 | `1`, `true`, `yes`, `on` 중 하나를 설정하면 [Codex 사용자 훅을 상속](/daemon-runtimes#codex-hooks)합니다. `0`을 설정하면 프로필의 `codex_inherit_user_hooks`가 켜져 있어도 상속하지 않습니다. 변경 후 데몬을 다시 시작하세요. `daemon start`에는 이 설정에 해당하는 플래그가 없습니다. |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 취소 후 Codex app-server가 `turn/interrupt`를 확인하고 `turn/completed`를 보낼 때까지의 유예 시간입니다. 프로세스를 강제 정리하기 전에 최종 토큰 사용량을 보존합니다. 특히 느린 호스트에서는 daemon 로그에 기록된 인터럽트 지연을 기준으로 조정할 수 있습니다 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`, 자체 호스팅 `false` | CLI 자동 확인 및 업데이트 여부 |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 업데이트 확인 간격 |

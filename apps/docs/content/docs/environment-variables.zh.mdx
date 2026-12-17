@@ -49,7 +49,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 运行时离线后可重新连接且不终止在途运行的宽限时间；低于 `150s` 时按 `150s` 处理 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 为每个工作区维护本地搜索索引。评论总量超过 16 MiB 的任务只索引任务本身，本地搜索搜不到这些评论里的内容。设为 `off` 可切回由服务端搜索 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在数据统计页开启 365 天时间范围；如果整年统计查询对数据库压力过大可设为 `off` |
-| `FF_AGENT_QUESTIONS` | `on` | 允许智能体用 `multica issue question ask` 发提问卡片；设为 `off` 后新的智能体指令不再包含这项说明（已发的提问仍可回答） |
+| `FF_AGENT_QUESTIONS` | `on` | 在新任务简报中说明如何用 `multica issue question ask` 发送提问卡片。设为 `off` 只会隐藏这段说明，智能体仍可提问，成员仍可回答。 |
 
 在 Kubernetes 中设置 shutdown hold 时，`terminationGracePeriodSeconds` 要大于 hold 与实际退出所需时间之和。
 
@@ -141,7 +141,9 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | 文本和 HTML 在线预览的正文大小上限，最大 `16MiB`。上限按存储的原文件计算；UTF-16 文件预览时会转成 UTF-8，响应最多可达约 1.5 倍。支持正整数字节数或 `KB`/`KiB`、`MB`/`MiB`（均按二进制单位计算）。超过 `16MiB` 的有效值截断为 `16MiB`，非法值回退到默认值。调大上限可能拖慢浏览器预览，尤其是语法高亮和 Markdown 渲染。修改后需重启 API；不改变上传或下载限制。 |
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | 文本和 HTML 在线预览的正文大小上限，最大 `16MiB`。上限按存储的原文件计算；带字节顺序标记（BOM）的 UTF-16 文件预览时会转成 UTF-8，响应最多可达约 1.5 倍。支持正整数字节数或 `KB`/`KiB`、`MB`/`MiB`（均按二进制单位计算）。超过 `16MiB` 的有效值截断为 `16MiB`，非法值回退到默认值。调大上限可能拖慢浏览器预览，尤其是语法高亮和 Markdown 渲染。修改后需重启 API；不改变上传或下载限制。 |
+
+Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、`.tar.gz`、`.tgz`）的预览上限为 `16MiB`。仅当 `MULTICA_MAX_PREVIEW_SIZE` 小于 `2MiB` 时，这些文件的预览上限才会降到该值。
 
 ### S3 或兼容存储
 
@@ -200,6 +202,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 反向代理后的部署需要填写真实代理网段。不要直接信任所有来源，否则客户端可以伪造转发 IP。
 
 未配置 `REDIS_URL` 时，认证限流会回退到有界的单节点内存按 IP 限流器（IPv6 按 `/64` 聚合），邀请限流同样使用进程内存。配置 `REDIS_URL` 后，两者都在多个副本间共享额度；如果已配置的 Redis 不可用，认证接口与邀请创建都会快速失败（fail closed）并返回可重试的 `503`，避免在失去防护时放行请求。
+
+每小时的 API 限流（`RATE_LIMIT_API_*`）依赖 `REDIS_URL`。未配置时，这些限制不生效。查询 Redis 出错或超时时，限流器放行本次请求且不计数。
 
 ## 文档实时协同编辑 [#live-doc-co-editing]
 
@@ -304,8 +308,8 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 显式覆盖 Codex 首轮无进展上限；`0` 保持默认值。实际首轮等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和总执行超时限制——需将 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 设为严格大于此值（并留出余量），否则等待会被截断至该值，且会跳过模型目录启动重试。设为相等还不够：语义计时器先启动，两者相等时仍可能丢失该重试 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 启动握手上限；显式设置后会统一覆盖两类预算 |
 | `MULTICA_CODEX_MEMORY` | 关闭 | 设为 `1`、`true`、`yes` 或 `on` 时，在守护进程管理的 Codex 运行中保留 Codex 原生记忆；默认按运行关闭，见 [Codex 原生记忆与子智能体](/daemon-runtimes#codex-memory) |
-| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 关闭 | 在守护进程环境中设为 `1`，即可[继承用户级 Hooks](/daemon-runtimes#codex-hooks)。 |
 | `MULTICA_CODEX_MULTI_AGENT` | 关闭 | 取值同上，保留 Codex 原生子智能体。父线程结束时运行即判为结束，子智能体未交回的结果会丢失 |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 关闭 | 设为 `1`、`true`、`yes` 或 `on` 可[继承 Codex 用户级 Hooks](/daemon-runtimes#codex-hooks)。设为 `0` 可覆盖配置中的 `codex_inherit_user_hooks`，关闭继承。修改后重启守护进程。`daemon start` 没有对应参数。 |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 任务取消后等待 Codex app-server 确认 `turn/interrupt` 并发出 `turn/completed` 的宽限期，以便在强制清理进程前保留最终 token 用量。主机异常缓慢时，可根据 daemon 日志记录的中断延迟调整 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`；自托管 `false` | 是否自动检查并更新 CLI |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 检查更新的间隔 |

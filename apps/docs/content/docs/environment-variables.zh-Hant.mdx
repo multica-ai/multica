@@ -49,7 +49,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 執行時離線後可重新連線且不終止在途執行的寬限時間；低於 `150s` 時按 `150s` 處理 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 為每個工作區維護本地搜尋索引。評論總量超過 16 MiB 的任務只索引任務本身，本地搜尋搜不到這些評論裡的內容。設為 `off` 可切回由服務端搜尋 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在資料統計頁開啟 365 天時間範圍；如果整年統計查詢對資料庫壓力過大可設為 `off` |
-| `FF_AGENT_QUESTIONS` | `on` | 允許智能體用 `multica issue question ask` 送出提問卡片；設為 `off` 後新的智能體指令不再包含這項說明（已送出的提問仍可回答） |
+| `FF_AGENT_QUESTIONS` | `on` | 在新的任務簡報中說明如何用 `multica issue question ask` 傳送提問卡片。設為 `off` 只會隱藏這段說明，AI 代理仍可提問，成員仍可回答。 |
 
 在 Kubernetes 中設定 shutdown hold 時，`terminationGracePeriodSeconds` 要大於 hold 與實際退出所需時間之和。
 
@@ -139,6 +139,12 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 沒有設定 `S3_BUCKET` 時，Multica 使用本地磁碟。
 
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | 文字和 HTML 線上預覽的大小上限，按儲存的原始檔案計算。帶有位元組順序標記（BOM）的 UTF-16 檔案會轉成 UTF-8，回應大小最多約為原檔的 1.5 倍。可填正整數位元組數或使用 `KB`/`KiB`、`MB`/`MiB`（二進位單位）。超過 `16MiB` 時以 `16MiB` 為限，無效值則使用預設值。提高上限可能拖慢瀏覽器的語法醒目提示和 Markdown 顯示。變更後請重新啟動 API。上傳與下載限制不受影響。 |
+
+Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、`.tar.gz`、`.tgz`）的預覽上限為 `16MiB`。只有當 `MULTICA_MAX_PREVIEW_SIZE` 小於 `2MiB` 時，這些檔案的預覽上限才會降到該值。
+
 ### S3 或相容儲存
 
 | 變數 | 預設值 | 說明 |
@@ -196,6 +202,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 反向代理後的部署需要填寫真實代理網段。不要直接信任所有來源，否則客戶端可以偽造轉發 IP。
 
 未配置 `REDIS_URL` 時，認證限流會回退到有界的單節點記憶體按 IP 限流器（IPv6 按 `/64` 聚合），邀請限流同樣使用程序記憶體。配置 `REDIS_URL` 後，兩者都在多個副本間共享額度；如果已配置的 Redis 不可用，認證介面與邀請建立都會快速失敗（fail closed）並返回可重試的 `503`，避免在失去防護時放行請求。
+
+每小時的 API 限流（`RATE_LIMIT_API_*`）需要 `REDIS_URL`。未設定時，這些限制不會生效。查詢 Redis 發生錯誤或逾時時，限流器會放行這次請求且不計數。
 
 ## 文件即時協同編輯 [#live-doc-co-editing]
 
@@ -300,8 +308,8 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 顯式覆蓋 Codex 首輪無進展上限；`0` 保持預設值。實際首輪等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和總執行超時限制——需將 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 設為嚴格大於此值（並留出餘量），否則等待會被截斷至該值，且會跳過模型目錄啟動重試。設為相等還不夠：語義計時器先啟動，兩者相等時仍可能丟失該重試 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 啟動握手上限；顯式設定後會統一覆蓋兩類預算 |
 | `MULTICA_CODEX_MEMORY` | 關閉 | 設為 `1`、`true`、`yes` 或 `on` 時，在守護程序管理的 Codex 執行中保留 Codex 原生記憶；預設按執行關閉，見 [Codex 原生記憶與子 AI 代理](/daemon-runtimes#codex-memory) |
-| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 關閉 | 在常駐程式環境設為 `1` 即可[繼承使用者層級 Hooks](/daemon-runtimes#codex-hooks)。 |
 | `MULTICA_CODEX_MULTI_AGENT` | 關閉 | 取值同上，保留 Codex 原生子 AI 代理。父執行緒結束時執行即判為結束，子 AI 代理未交回的結果會丟失 |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 關閉 | 設為 `1`、`true`、`yes` 或 `on` 即可[繼承 Codex 使用者層級 Hooks](/daemon-runtimes#codex-hooks)。設為 `0` 可覆寫配置中的 `codex_inherit_user_hooks`，關閉繼承。變更後請重新啟動守護程序。`daemon start` 沒有對應參數。 |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 任務取消後等待 Codex app-server 確認 `turn/interrupt` 併發出 `turn/completed` 的寬限期，以便在強制清理程序前保留最終 token 用量。主機異常緩慢時，可根據 daemon 日誌記錄的中斷延遲調整 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`；自託管 `false` | 是否自動檢查並更新 CLI |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 檢查更新的間隔 |

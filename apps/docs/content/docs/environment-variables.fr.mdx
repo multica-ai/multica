@@ -49,7 +49,7 @@ Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Durée pendant laquelle un runtime hors ligne peut se reconnecter avant que ses exécutions en cours n'échouent ; les valeurs inférieures à `150s` sont relevées à ce plancher |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Le Web et le Desktop maintiennent un index de recherche local par espace de travail. Une tâche dont les commentaires dépassent 16 Mio au total est indexée sans eux : la recherche locale ne trouve pas le texte de ces commentaires. Définissez `off` pour renvoyer les recherches vers le serveur |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Active la plage de 365 jours sur la page Statistiques ; définissez `off` si les requêtes annuelles sont trop lentes pour votre base de données |
-| `FF_AGENT_QUESTIONS` | `on` | Permet aux agents de poser des cartes de question avec `multica issue question ask` ; définissez `off` pour retirer cette consigne des nouvelles instructions d'agent (les questions déjà posées restent répondables) |
+| `FF_AGENT_QUESTIONS` | `on` | Ajoute aux consignes des nouvelles tâches la marche à suivre pour publier une carte de question avec `multica issue question ask`. La valeur `off` retire uniquement ces instructions. Les agents peuvent toujours poser des questions et les membres y répondre. |
 
 Lorsque vous définissez un délai de maintien avant arrêt sur Kubernetes, `terminationGracePeriodSeconds` doit dépasser ce délai plus le temps nécessaire à l'arrêt proprement dit.
 
@@ -141,7 +141,9 @@ Lorsque `S3_BUCKET` n'est pas défini, Multica utilise le disque local.
 
 | Variable | Défaut | Description |
 |---|---|---|
-| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | Taille maximale du contenu des aperçus texte et HTML, plafonnée à `16MiB`. La limite s’applique au fichier stocké ; les fichiers UTF-16 sont convertis en UTF-8 pour l’aperçu, la réponse peut donc atteindre environ 1,5 fois cette taille. Accepte un entier positif en octets ou `KB`/`KiB`, `MB`/`MiB` (unités binaires). Les valeurs valides supérieures à `16MiB` sont ramenées à `16MiB` ; les valeurs invalides utilisent la valeur par défaut. Une limite plus élevée peut ralentir l’aperçu dans le navigateur, notamment la coloration syntaxique et le rendu Markdown. Redémarrer l’API après modification. Les limites de téléversement et de téléchargement restent inchangées. |
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | Taille maximale du contenu des aperçus texte et HTML, plafonnée à `16MiB`. La limite s’applique au fichier stocké ; les fichiers UTF-16 avec une marque d’ordre des octets (BOM) sont convertis en UTF-8 pour l’aperçu, la réponse peut donc atteindre environ 1,5 fois cette taille. Accepte un entier positif en octets ou `KB`/`KiB`, `MB`/`MiB` (unités binaires). Les valeurs valides supérieures à `16MiB` sont ramenées à `16MiB` ; les valeurs invalides utilisent la valeur par défaut. Une limite plus élevée peut ralentir l’aperçu dans le navigateur, notamment la coloration syntaxique et le rendu Markdown. Redémarrer l’API après modification. Les limites de téléversement et de téléchargement restent inchangées. |
+
+Les aperçus Word (`.docx`), Excel (`.xlsx`, `.xls`) et d’archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`) ont une limite distincte de `16MiB`. Seule une valeur de `MULTICA_MAX_PREVIEW_SIZE` inférieure à `2MiB` abaisse cette limite à la valeur configurée.
 
 ### S3 ou stockage compatible
 
@@ -200,6 +202,8 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 Les déploiements situés derrière un proxy inverse doivent lister les plages d'adresses réelles de leurs proxys. Ne faites pas confiance à toutes les sources sans distinction, sinon les clients peuvent falsifier les IP transmises.
 
 Sans `REDIS_URL`, les limites de débit d'authentification basculent vers un limiteur borné en mémoire par IP (nœud unique, avec agrégation IPv6 par `/64`), et les limites d'invitation fonctionnent également dans la mémoire locale du processus. Avec `REDIS_URL` configuré, les deux sont partagées entre les réplicas ; si le Redis configuré est indisponible, les routes d'authentification et la création d'invitations échouent en mode sécurisé (fail closed) avec une erreur `503` réessayable au lieu de laisser passer des requêtes non limitées.
+
+Les limites horaires de l’API (`RATE_LIMIT_API_*`) nécessitent `REDIS_URL`. Sans cette variable, elles sont désactivées. Si la vérification Redis échoue ou dépasse le délai imparti, le limiteur laisse passer la requête sans la compter.
 
 ## Co-édition en direct des documents [#live-doc-co-editing]
 
@@ -301,8 +305,8 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Surcharge explicite du plafond d'absence de progression du premier tour de Codex ; `0` conserve la valeur par défaut. L'attente effective du premier tour reste bornée par `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` et par le délai d'exécution global — définissez `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` strictement au-dessus de cette valeur (avec une certaine marge), sinon l'attente est tronquée à cette valeur et la nouvelle tentative de démarrage du catalogue de modèles est ignorée. Des valeurs égales ne suffisent pas : le minuteur sémantique est armé en premier, donc à durées égales la nouvelle tentative peut quand même être perdue |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s` ; `thread/start`, `thread/resume` : `60s` | Plafonds de la poignée de main au démarrage du Codex app-server. Une valeur explicite remplace globalement les deux budgets |
 | `MULTICA_CODEX_MEMORY` | désactivé | `1`, `true`, `yes` ou `on` conserve la mémoire native de Codex dans les exécutions Codex gérées par le daemon ; par défaut, elle est désactivée pour chaque exécution. Voir [Mémoire native et sous-agents de Codex](/daemon-runtimes#codex-memory) |
-| `MULTICA_CODEX_INHERIT_USER_HOOKS` | désactivé | Définissez `1` dans l’environnement du daemon pour [hériter des hooks utilisateur](/daemon-runtimes#codex-hooks). |
 | `MULTICA_CODEX_MULTI_AGENT` | désactivé | Mêmes valeurs ; conserve les sous-agents natifs de Codex. L'exécution est considérée comme terminée dès que le fil parent se termine, et les résultats que les sous-agents n'ont pas encore rendus sont perdus |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | désactivé | Définissez `1`, `true`, `yes` ou `on` pour [hériter des hooks utilisateur de Codex](/daemon-runtimes#codex-hooks). La valeur `0` désactive l’héritage même si `codex_inherit_user_hooks` est activé dans le profil. Redémarrez le daemon après toute modification. `daemon start` n’a pas d’option correspondante. |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Délai de grâce, après une annulation, accordé au Codex app-server pour accuser réception de `turn/interrupt` et émettre `turn/completed`, afin de conserver la consommation finale de tokens avant le nettoyage forcé du processus. Sur des hôtes inhabituellement lents, ajustez-le à partir de la latence d'interruption enregistrée dans les journaux du daemon |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true` ; auto-hébergé `false` | Vérifier et appliquer automatiquement ou non les mises à jour du CLI |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | Intervalle de vérification des mises à jour |

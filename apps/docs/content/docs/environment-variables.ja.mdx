@@ -49,7 +49,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | オフラインのランタイムが処理中の作業を失敗させずに再接続できる猶予時間。`150s` 未満は `150s` に補正されます |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web と Desktop がワークスペースごとにローカル検索インデックスを保持します。コメントの合計が 16 MiB を超えるタスクはコメントなしでインデックスされるため、ローカル検索ではそれらのコメントの内容は見つかりません。`off` にするとクライアントはサーバー経由の検索に切り替わります |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 分析ページで 365 日の期間を有効にします。1 年分の集計クエリがデータベースに重い場合は `off` にしてください |
-| `FF_AGENT_QUESTIONS` | `on` | エージェントが `multica issue question ask` で質問カードを投稿できるようにします。`off` にすると新しいエージェント指示からこの説明を外します（投稿済みの質問には引き続き回答できます） |
+| `FF_AGENT_QUESTIONS` | `on` | 新しいタスクの指示に `multica issue question ask` で質問カードを投稿する方法を追加します。`off` にすると説明だけが省かれ、エージェントは引き続き質問を投稿でき、メンバーは回答できます。 |
 
 Kubernetes で shutdown hold を設定する場合、`terminationGracePeriodSeconds` は hold と実際のシャットダウンにかかる時間の合計より大きくしてください。
 
@@ -141,7 +141,9 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 
 | 変数 | デフォルト | 説明 |
 |---|---|---|
-| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | テキストと HTML のオンラインプレビュー本文の上限。最大 `16MiB`。上限は保存された元のファイルに対して判定されます。UTF-16 のファイルはプレビュー時に UTF-8 に変換されるため、レスポンスは最大で約 1.5 倍になることがあります。正の整数のバイト数、`KB`/`KiB`、`MB`/`MiB`（二進単位）を指定できます。`16MiB` を超える有効な値は `16MiB` に制限され、不正な値はデフォルトに戻ります。上限を増やすと、特に構文ハイライトや Markdown の描画でブラウザーのプレビューが遅くなる場合があります。変更後は API を再起動してください。アップロードとダウンロードの制限は変わりません。 |
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | テキストと HTML のオンラインプレビュー本文の上限。最大 `16MiB`。上限は保存された元のファイルに対して判定されます。バイト順マーク（BOM）付きの UTF-16 ファイルはプレビュー時に UTF-8 に変換されるため、レスポンスは最大で約 1.5 倍になることがあります。正の整数のバイト数、`KB`/`KiB`、`MB`/`MiB`（二進単位）を指定できます。`16MiB` を超える有効な値は `16MiB` に制限され、不正な値はデフォルトに戻ります。上限を増やすと、特に構文ハイライトや Markdown の描画でブラウザーのプレビューが遅くなる場合があります。変更後は API を再起動してください。アップロードとダウンロードの制限は変わりません。 |
+
+Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.tar`、`.tar.gz`、`.tgz`）のプレビュー上限は `16MiB` です。`MULTICA_MAX_PREVIEW_SIZE` が `2MiB` 未満の場合にのみ、この上限も設定値まで下がります。
 
 ### S3 または互換ストレージ
 
@@ -200,6 +202,8 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 リバースプロキシ配下のデプロイでは、実際のプロキシのネットワーク範囲を設定してください。すべての送信元を無条件に信頼してはいけません。クライアントが転送元 IP を偽装できてしまいます。
 
 `REDIS_URL` が未設定の場合、認証レート制限は上限付きのシングルノード・インメモリ IP 単位リミッター（IPv6 は `/64` で集約）にフォールバックし、招待制限もプロセス内メモリで動作します。`REDIS_URL` を設定すると両方が複数レプリカで共有され、設定済みの Redis が利用できない場合は認証ルートと招待作成のどちらもフェイルクローズして再試行可能な `503` を返します。
+
+1 時間あたりの API 制限（`RATE_LIMIT_API_*`）には `REDIS_URL` が必要です。未設定の場合、この制限は無効です。Redis への問い合わせが失敗またはタイムアウトした場合、リクエストはカウントされずに通過します。
 
 ## ドキュメントのリアルタイム共同編集 [#live-doc-co-editing]
 
@@ -304,8 +308,8 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 初回ターンの無進捗上限を明示的に上書き；`0` はデフォルトを維持。実効の初回ターン待機は依然として `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` と全体の実行タイムアウトに制限される——`MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` をこの値より厳密に大きく（余裕を持たせて）設定すること。さもないと待機はその値で打ち切られ、モデルカタログの起動リトライがスキップされる。同値では不十分：セマンティックタイマーが先に起動するため、同値の場合でもリトライが失われることがある |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`、`thread/start`・`thread/resume`：`60s` | Codex app-server 起動ハンドシェイクの上限。明示的な値は両方の予算を一括で上書きします |
 | `MULTICA_CODEX_MEMORY` | オフ | `1`、`true`、`yes`、`on` のいずれかにすると、デーモンが管理する Codex の実行で Codex ネイティブのメモリを残します。既定では実行ごとにオフになります。[Codex のネイティブメモリとサブエージェント](/daemon-runtimes#codex-memory)を参照 |
-| `MULTICA_CODEX_INHERIT_USER_HOOKS` | オフ | デーモン環境で `1` にすると[ユーザーフックを継承](/daemon-runtimes#codex-hooks)します。 |
 | `MULTICA_CODEX_MULTI_AGENT` | オフ | 値は同上。Codex ネイティブのサブエージェントを残します。親スレッドが終わった時点で実行は終了扱いになり、サブエージェントがまだ返していない結果は失われます |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | オフ | `1`、`true`、`yes`、`on` のいずれかで [Codex のユーザーフックを継承](/daemon-runtimes#codex-hooks)します。`0` にするとプロファイルの `codex_inherit_user_hooks` が有効でも継承しません。変更後はデーモンを再起動してください。`daemon start` に対応するフラグはありません。 |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | キャンセル後に Codex app-server が `turn/interrupt` を確認し `turn/completed` を送信するまでの猶予時間。プロセスを強制終了する前に最終トークン使用量を保持します。特に遅いホストでは daemon ログに記録された割り込み遅延を基に調整できます |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud は `true`、セルフホストは `false` | CLI の更新を自動でチェックして適用するか |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 更新チェックの間隔 |
