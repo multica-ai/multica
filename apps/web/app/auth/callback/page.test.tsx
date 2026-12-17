@@ -380,7 +380,7 @@ describe("CallbackPage", () => {
     ]);
     renderCallback();
     await waitFor(() => {
-      expect(mockPush).toHaveBeenCalledWith(paths.workspace("acme").issues());
+      expect(mockPush).toHaveBeenCalledWith(paths.workspace("acme").start());
     });
     // Already-onboarded users skip the listMyInvitations check; new invites
     // surface in the sidebar instead of the wall.
@@ -719,7 +719,7 @@ describe("CallbackPage", () => {
     ]);
     renderCallback();
     await waitFor(() => {
-      expect(mockPush).toHaveBeenCalledWith(paths.workspace("acme").issues());
+      expect(mockPush).toHaveBeenCalledWith(paths.workspace("acme").start());
     });
   });
 });

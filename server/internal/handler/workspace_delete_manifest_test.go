@@ -129,6 +129,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"mcp_oauth_token":                    workspaceDelete,
 	"mcp_call_log":                       workspaceDelete,
 	"workspace_mcp_server":               workspaceDelete,
+	"workspace_link":                     workspaceDelete,
 	"workspace_object_purge":             workspaceDeleteSettle, // Durable purge intent for the deleted workspace's stored objects.
 	"notification_preference":            workspaceDelete,
 	"personal_access_token":              workspaceDelete, // workspace-bound PATs are deleted; global PATs (workspace_id IS NULL) stay
