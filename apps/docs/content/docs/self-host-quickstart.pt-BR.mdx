@@ -109,7 +109,7 @@ O contêiner do backend executa as migrações de banco de dados em toda inicial
 <Tabs items={["Acesso local", "Acesso remoto"]}>
 <Tab value="Acesso local">
 
-Abra [http://localhost:3000](http://localhost:3000) diretamente. Você também não precisará informar nenhuma URL ao executar `multica setup self-host` mais adiante.
+Abra [http://localhost:3000](http://localhost:3000). Sem endereços salvos nem URLs definidas, `multica setup self-host` usa o serviço local. Se você já usou outro servidor, confira os endereços antes de confirmar.
 
 </Tab>
 <Tab value="Acesso remoto" id="remote-access">
@@ -300,7 +300,9 @@ multica setup self-host \
 </Tab>
 </Tabs>
 
-Quando o serviço está em outra máquina, passe as duas URLs configuradas acima. O comando verifica primeiro `<server-url>/health` e depois abre o navegador para concluir o login. Após o login, ele salva as credenciais locais e inicia o daemon. Um erro `Server not reachable` nesta etapa significa que a verificação não obteve status 200 em `/health`. Há três causas prováveis: o proxy encaminha tudo para uma versão web que não repassa esse caminho; o proxy não roteia `/health` para o backend; ou houve uma falha em camada inferior (DNS, TLS, firewall, timeout ou 5xx do backend). Consulte [Solução de problemas](/troubleshooting#multica-setup-reports-the-server-is-not-reachable).
+Para um serviço remoto, informe as duas URLs configuradas acima. A CLI verifica `<server-url>/health` antes de salvar os endereços. Se a verificação falhar, a configuração anterior permanece intacta. Veja [Solução de problemas](/troubleshooting#multica-setup-reports-the-server-is-not-reachable).
+
+Por padrão, o navegador é aberto. Se estiver usando SSH, adicione `--remote` a `multica setup self-host`. Abra a URL exibida em um dispositivo com acesso ao aplicativo web, aprove o login e cole o código no terminal original. A CLI inicia o daemon após o login.
 
 Confirme a conexão:
 
@@ -465,8 +467,8 @@ O Helm tem seu próprio fluxo de atualização: defina `images.backend.tag` / `i
 | Sintoma | O que verificar primeiro |
 |---|---|
 | `/readyz` não retorna `ok` | Execute `docker compose -f docker-compose.selfhost.yml logs backend postgres`. |
-| Nenhum código de verificação chega | Solicite um código e procure por `Verification code` nos logs do backend. |
-| `setup self-host` informa que o servidor está inacessível | A partir do computador, faça uma requisição para `https://api.example.com/health` para confirmar que DNS, TLS e o proxy reverso estão acessíveis. Um 404 indica que o proxy envia `/health` para uma versão web antiga que não encaminha essa rota — roteie-a diretamente para o backend ([Solução de problemas](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)). |
+| Nenhum código de verificação chega | Se SMTP ou Resend estiver configurado, verifique a entrega do e-mail. Procure `Verification code` nos logs do backend apenas se nenhum dos dois estiver configurado. |
+| `setup self-host` informa que o servidor está inacessível | No computador que executa a CLI, verifique se `<server-url>/health` retorna HTTP 200 e um JSON com `"status":"ok"`. Veja [Solução de problemas](/troubleshooting#multica-setup-reports-the-server-is-not-reachable). |
 | O daemon não lista nenhum item em `Agents` | Confirme que as ferramentas de código com IA estão no `PATH` e conectadas, depois execute `multica daemon restart`. |
 | Tarefas permanecem na fila | Execute `multica daemon status` para confirmar se o daemon está em execução e conectado ao espaço de trabalho. |
 

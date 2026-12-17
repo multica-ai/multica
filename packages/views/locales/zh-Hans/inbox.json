@@ -40,7 +40,8 @@
     "unarchive": "取消归档",
     "open_in_new_tab": "在新标签页打开",
     "delete": "删除",
-    "unsubscribe_archive": "取消订阅并归档"
+    "unsubscribe_archive": "取消订阅并归档",
+    "mark_done_archive": "标为完成并归档"
   },
   "list": {
     "loading_selection": "正在加载通知...",
@@ -87,7 +88,8 @@
     "autopilot_quota_portal_action": "管理账单",
     "autopilot_quota_contact_upgrade": "请联系工作区所有者或管理员升级套餐。",
     "autopilot_quota_contact_addon": "请联系工作区所有者或管理员加购执行次数。",
-    "autopilot_quota_contact_addon_or_upgrade": "请联系工作区所有者或管理员加购执行次数或升级套餐。"
+    "autopilot_quota_contact_addon_or_upgrade": "请联系工作区所有者或管理员加购执行次数或升级套餐。",
+    "mark_done": "完成"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -116,6 +118,7 @@
     "autopilot_quota_exceeded": "自动化执行次数已用完",
     "app_tool_calls_quota_exceeded": "应用调用次数已用完",
     "app_action_requested": "等待你确认",
+    "agent_question": "等你回答",
     "app_action_reminder": "确认即将过期",
     "app_connect_requested": "请连接应用",
     "app_action_result": "应用操作结果",
@@ -149,7 +152,10 @@
     "unsubscribed_archived": "已取消订阅并归档",
     "unsubscribed_archived_subtree": "已取消订阅此任务及其子任务",
     "unsubscribed_hint": "之后的普通动态不会再进收件箱，@你时仍会通知",
-    "undo": "撤销"
+    "undo": "撤销",
+    "done_archived": "已将 {{label}} 标为完成并归档",
+    "done_archived_undo_hint": "撤销将同时恢复状态为 {{status}} 并移回收件箱",
+    "done_archived_partial_undo_hint": "撤销将恢复状态为 {{status}}"
   },
   "kept": {
     "archived": "已归档",
@@ -183,7 +189,12 @@
     "filters_load_failed": "无法加载筛选项",
     "delete_failed": "无法删除通知，请重试。",
     "unsubscribe_archive_failed": "取消订阅失败",
-    "undo_unsubscribe_failed": "撤销失败"
+    "undo_unsubscribe_failed": "撤销失败",
+    "quick_create_recovery_failed": "无法恢复原始附件，请重试。",
+    "done_archive_failed": "标为完成失败",
+    "undo_done_archive_failed": "撤销失败",
+    "undo_done_conflict": "任务已在别处更新，已刷新为最新状态",
+    "done_archived_partial": "已将 {{label}} 标为完成，但归档失败"
   },
   "delete_dialog": {
     "title": "删除通知？",
@@ -210,11 +221,11 @@
     "menu_title": "延后到...",
     "unsnooze": "立即移回收件箱",
     "change_time": "修改时间",
-    "hours_1": "1 小时",
-    "hours_3": "3 小时",
-    "days_1": "1 天",
-    "days_3": "3 天",
-    "weeks_1": "1 周",
+    "hours_1": "1 小时后",
+    "hours_3": "3 小时后",
+    "today": "今天",
+    "tomorrow": "明天",
+    "next_week": "下周",
     "pick_time": "选择日期和时间...",
     "picker_title": "选择日期和时间",
     "picker_back": "返回",
@@ -258,6 +269,7 @@
     "filtered_title": "当前筛选下的通知已处理完",
     "filtered_remaining_other": "收件箱里还有 {{count}} 条其他通知待处理",
     "clear_and_continue": "清除筛选，继续处理",
-    "undo_item": "撤销 {{label}}"
+    "undo_item": "撤销 {{label}}",
+    "just_done_archived": "刚将 {{label}} 标为完成并归档"
   }
 }

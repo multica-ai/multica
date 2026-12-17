@@ -43,6 +43,10 @@ import { RolesDemo } from "@/components/demos/roles-demo";
 
 需要一條能直接轉發的連結時，在**設定 → 成員**的**分享連結**中選擇角色和有效期後生成。拿到連結的人都可以以所選角色加入，直到連結過期或被撤銷。
 
+<Callout type="info">
+**Multica Cloud**：成員和待接受的邀請都計入套餐的成員上限：Free 最多 2 人，Pro 和 Business 不超過已購買的席位數。訪客不計入。見[套餐與計費](/billing#members)。
+</Callout>
+
 ## 從其他工作區匯入成員
 
 `owner` 和 `admin` 無需逐一邀請，就能把其他工作區的成員帶過來。在 **設定 → 成員** 中點擊 **從工作區匯入**，選擇來源工作區和人員後匯入。他們會立即加入，不會發送邀請或郵件。
@@ -50,6 +54,10 @@ import { RolesDemo } from "@/components/demos/roles-demo";
 你必須同時是兩個工作區的 `owner` 或 `admin`。匯入的成員保留原角色，但 `owner` 會以 `admin` 身分加入。訪客的權限綁定在來源工作區的專案上，因此不會被匯入。只有當你管理的其他工作區裡還有不是這裡成員的人時，才會顯示該按鈕。被匯入者若有待處理的邀請，會被標記為已接受。
 
 ## 訪客
+
+<Callout type="info">
+**Multica Cloud**：訪客需要 Business 套餐，每個工作區最多 50 位，不佔席位。沒有 Business 時，既有訪客保留存取權限，但不能邀請訪客、把成員設為訪客，或給訪客共享更多專案。見[套餐與計費](/billing#business-features)。
+</Callout>
 
 訪客只能看到分享給自己的專案。在這些專案裡，訪客可以查看任務、評論、加上表情回應和關注任務；不能建立或修改任務，不能執行或 @ agent，也不能開啟工作區設定，看不到其他專案、agent、autopilot 和 runtime。
 

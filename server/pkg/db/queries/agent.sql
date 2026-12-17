@@ -132,6 +132,35 @@ SET runtime_id = @runtime_id,
 WHERE id = @id AND kind = 'system' AND system_key LIKE 'agent_builder:%'
 RETURNING *;
 
+-- name: UnbindAgentBuilderCarriersWithWorkByRuntime :execrows
+-- Retiring one custom runtime instance, and retention GC, keep every Builder
+-- conversation its creator can still return to: an active session with a
+-- message or a saved configuration. Its carrier becomes unbound (the same state
+-- a runtime access revocation leaves) instead of being deleted with the
+-- runtime's other system agents, so the session, its draft and its task history
+-- survive and the creator picks a runtime they can use before the next message.
+-- Archived and untouched sessions match nothing here and are still removed by
+-- the system-agent cleanup that follows.
+--
+-- Callers MUST lock the runtime's system-agent chat sessions first
+-- (LockChatSessionsBySystemRuntimeAgents): a Builder send or runtime switch
+-- locks the session before the carrier, and taking the carrier first could
+-- deadlock with it.
+UPDATE agent a
+SET runtime_id = NULL, updated_at = now()
+WHERE a.runtime_id = @runtime_id
+  AND a.kind = 'system'
+  AND a.system_key LIKE 'agent_builder:%'
+  AND EXISTS (
+    SELECT 1 FROM chat_session cs
+    WHERE cs.agent_id = a.id
+      AND cs.status = 'active'
+      AND (
+        EXISTS (SELECT 1 FROM chat_message m WHERE m.chat_session_id = cs.id)
+        OR EXISTS (SELECT 1 FROM agent_builder_draft d WHERE d.chat_session_id = cs.id)
+      )
+  );
+
 -- name: UpdateAgent :one
 -- composio_toolkit_allowlist is set wholesale: the API layer is responsible
 -- for normalising the request payload to either (a) the new slug list — sent
@@ -176,8 +205,9 @@ RETURNING *;
 -- name: GetAgentToolDetailsReaders :one
 -- Who may read the inputs and outputs of the agent's tool calls. Readers is
 -- only filled when the agent restricts them: the agent's owner and the
--- workspace's owners and admins. Read on every message batch a run reports,
--- so it is one indexed lookup and costs nothing more for unrestricted agents.
+-- workspace's owners and admins. One indexed lookup that costs nothing more
+-- for unrestricted agents. GetTaskMessageReportTarget builds the same list
+-- for a run's message batches; keep the two in step.
 SELECT
     a.tool_details_visibility,
     CASE WHEN a.tool_details_visibility = 'restricted' THEN
@@ -780,6 +810,24 @@ WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
+-- name: CountRunsTakingComment :one
+-- Whether a run of the agent on the issue has taken a comment: an active task
+-- will act on it (as its trigger or a coalesced / planned input), or any task,
+-- finished or not, has already received it (its delivery receipt). A task
+-- that ended without ever receiving the comment does not count. The agent
+-- question answer path checks it before taking an answer back, so an answer a
+-- run already acted on is never withdrawn and asked again (MUL-7067).
+SELECT count(*) FROM agent_task_queue
+WHERE issue_id = @issue_id
+  AND agent_id = @agent_id
+  AND (
+      (
+          (trigger_comment_id = @comment_id OR @comment_id = ANY(coalesced_comment_ids))
+          AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+      OR @comment_id = ANY(delivered_comment_ids)
+  );
+
 -- name: CancelAgentTasksByChatSession :many
 -- Cancels active tasks belonging to a chat session. Called from
 -- DeleteChatSession so the daemon doesn't keep running work whose result
@@ -890,6 +938,28 @@ WHERE id = (
                 OR r.visibility = 'private'
             )
             AND r.status = 'online'
+      )
+      -- An earlier run's daemon is still checking that run's leftover
+      -- processes: leave later automatic work queued, holding no capacity,
+      -- instead of starting it into the process-cleanup fence. Keep in sync
+      -- with TaskHeldByProcessCleanupCheck.
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue checking
+          WHERE checking.agent_id = atq.agent_id
+            AND checking.runtime_id = atq.runtime_id
+            AND checking.failure_reason = 'cleanup_unconfirmed'
+            AND checking.status = 'failed'
+            AND checking.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+            AND (checking.result->>'process_cleanup_check_until')::timestamptz > now()
+            AND NOT EXISTS (
+                SELECT 1 FROM agent_task_queue manual
+                WHERE manual.agent_id = atq.agent_id
+                  AND manual.runtime_id = atq.runtime_id
+                  AND manual.rerun_of_task_id IS NOT NULL
+                  AND manual.retry_of_task_id IS NULL
+                  AND manual.created_at > checking.completed_at
+                  AND (manual.id = atq.id OR manual.status = 'completed')
+            )
       )
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue active
@@ -2322,9 +2392,13 @@ WHERE recovery.author_type = 'system'
   AND source.agent_id <> failed.agent_id
   AND source_agent.id <> failed.agent_id
   -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
-  -- for open work; parking belongs exclusively to the fixed Backlog status.
-  -- Built-ins resolve without catalog rows; unknown custom states stay pending.
-  AND source_issue.status <> 'backlog'
+  -- for open, non-parked work, and toggling parks_agent off must never
+  -- retroactively sweep pre-existing signals that were created while parked.
+  AND NOT COALESCE(source_status.parks_agent, source_issue.status = 'backlog')
+  AND (
+      source_status.parks_agent_disabled_at IS NULL
+      OR recovery.created_at > source_status.parks_agent_disabled_at
+  )
   -- A coordinator waiting in Triage is the entry's proposed owner, not its
   -- owner, so a worker failure must not wake it (MUL-7189 §2.3). Triage is not
   -- a status, so it is a predicate of its own rather than a CASE arm.
@@ -2936,6 +3010,44 @@ WITH RECURSIVE subtree(id) AS (
     WHERE child.workspace_id = sqlc.arg(workspace_id)
 )
 SELECT sqlc.embed(atq), i.title AS issue_title, i.number AS issue_number, w.issue_prefix
+FROM agent_task_queue atq
+JOIN subtree ON subtree.id = atq.issue_id
+JOIN issue i ON i.id = atq.issue_id
+JOIN workspace w ON w.id = i.workspace_id
+WHERE NOT sqlc.arg(active_only)::boolean
+   OR atq.status IN ('queued', 'dispatched', 'waiting_local_directory', 'running')
+ORDER BY atq.created_at DESC, atq.id;
+
+-- name: ListIssueTimelineTasks :many
+-- The timeline only displays result.comment. Leave provider output and
+-- handoff notes in the database until the caller opens full run history.
+-- UNION deduplicates IDs, so even a corrupt parent cycle terminates.
+-- Constrain every recursive step to the authorized root's workspace.
+WITH RECURSIVE subtree(id) AS (
+    SELECT root.id FROM issue root
+    WHERE root.id = sqlc.arg(root_issue_id) AND root.workspace_id = sqlc.arg(workspace_id)
+    UNION
+    SELECT child.id FROM issue child
+    JOIN subtree parent ON child.parent_issue_id = parent.id
+    WHERE child.workspace_id = sqlc.arg(workspace_id) AND @include_descendants::boolean
+)
+SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
+       atq.dispatched_at, atq.started_at, atq.completed_at,
+       CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
+            THEN jsonb_build_object('comment', atq.result->'comment')
+       END::jsonb AS result,
+       atq.error, atq.created_at, atq.context, atq.runtime_id, atq.work_dir,
+       atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
+       atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
+       atq.trigger_summary, atq.is_leader_task, atq.squad_id, atq.escalation_for_task_id,
+       atq.originator_user_id, atq.coalesced_comment_ids, atq.delivered_comment_ids,
+       atq.originator_source, atq.delegated_from_task_id, atq.retry_of_task_id,
+       atq.rerun_of_task_id, atq.rule_version_id, atq.trigger_evidence_kind,
+       atq.trigger_evidence_ref_id, atq.accountable_user_id, atq.branch_name,
+       atq.durable_work_dir, atq.cancelled_by_type, atq.cancelled_by_id,
+       atq.cancelled_by_name, atq.usage_squad_id, atq.doc_id, atq.doc_thread_id,
+       atq.doc_comment_id, atq.transcript_purged_at, atq.transcript_purged_by,
+       i.title AS issue_title, i.number AS issue_number, w.issue_prefix
 FROM agent_task_queue atq
 JOIN subtree ON subtree.id = atq.issue_id
 JOIN issue i ON i.id = atq.issue_id

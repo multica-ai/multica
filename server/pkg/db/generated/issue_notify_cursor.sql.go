@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const anyAgentRuntimeOnline = `-- name: AnyAgentRuntimeOnline :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_runtime
+    WHERE id = ANY($1::uuid[])
+      AND status = 'online'
+)::boolean AS any_online
+`
+
+// Second step of IssueHasActiveWork: a primary-key lookup, cheap to plan again
+// after each autovacuum pass on agent_runtime.
+func (q *Queries) AnyAgentRuntimeOnline(ctx context.Context, ids []pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, anyAgentRuntimeOnline, ids)
+	var any_online bool
+	err := row.Scan(&any_online)
+	return any_online, err
+}
+
 const clearPendingIssueNotify = `-- name: ClearPendingIssueNotify :exec
 UPDATE issue_notify_cursor
 SET pending_since = NULL,
@@ -45,92 +62,91 @@ func (q *Queries) GetIssueNotifyCursor(ctx context.Context, issueID pgtype.UUID)
 }
 
 const issueHasActiveWork = `-- name: IssueHasActiveWork :one
-SELECT (
-    EXISTS (
-        SELECT 1
-        FROM agent_task_queue t
-        LEFT JOIN agent_runtime r ON r.id = t.runtime_id
-        WHERE t.issue_id = $1::uuid
-          AND ($2::uuid IS NULL OR t.id <> $2::uuid)
-          AND (
-              t.status IN ('running', 'waiting_local_directory')
-              OR (
-                  t.status IN ('queued', 'dispatched', 'deferred')
-                  AND (t.runtime_id IS NULL OR r.status = 'online')
-              )
-          )
-    )
-    OR EXISTS (
-        SELECT 1
-        FROM issue_wakeup w
-        WHERE w.issue_id = $1::uuid
-          AND w.enabled
-          AND (
-              (
-                  w.system_rule IS NULL
-                  AND w.mode = 'once'
-                  AND w.expires_at IS NOT NULL
-                  AND w.expires_at > now()
-              )
-              OR (
-                  w.system_rule = 'child_done'
-                  AND EXISTS (
-                      SELECT 1
-                      FROM issue child
-                      JOIN agent_task_queue ct ON ct.issue_id = child.id
-                      LEFT JOIN agent_runtime cr ON cr.id = ct.runtime_id
-                      WHERE child.parent_issue_id = $1::uuid
-                        AND child.workspace_id = w.workspace_id
-                        AND child.status NOT IN ('done', 'cancelled')
-                        AND NOT EXISTS (
-                            SELECT 1 FROM issue_status s
-                            WHERE s.workspace_id = child.workspace_id
-                              AND s.key = child.status
-                              AND s.category IN ('done', 'closed')
-                        )
-                        AND (
-                            ct.status IN ('running', 'waiting_local_directory')
-                            OR (
-                                ct.status IN ('queued', 'dispatched', 'deferred')
-                                AND (ct.runtime_id IS NULL OR cr.status = 'online')
-                            )
-                        )
-                  )
-              )
-              OR (
-                  w.system_rule = 'blockers_done'
-                  AND EXISTS (
-                      SELECT 1
-                      FROM effective_issue_blocker b
-                      JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
-                      JOIN agent_task_queue bt ON bt.issue_id = blocker.id
-                      LEFT JOIN agent_runtime br ON br.id = bt.runtime_id
-                      WHERE b.workspace_id = w.workspace_id
-                        AND b.issue_id = w.issue_id
-                        AND blocker.status NOT IN ('done', 'cancelled')
-                        AND NOT EXISTS (
-                            SELECT 1 FROM issue_status s
-                            WHERE s.workspace_id = blocker.workspace_id
-                              AND s.key = blocker.status
-                              AND s.category IN ('done', 'closed')
-                        )
-                        AND (
-                            bt.status IN ('running', 'waiting_local_directory')
-                            OR (
-                                bt.status IN ('queued', 'dispatched', 'deferred')
-                                AND (bt.runtime_id IS NULL OR br.status = 'online')
-                            )
-                        )
-                  )
-              )
-          )
-    )
-)::boolean AS has_active_work
+WITH work AS (
+    SELECT t.status, t.runtime_id
+    FROM agent_task_queue t
+    WHERE t.issue_id = $1::uuid
+      AND ($2::uuid IS NULL OR t.id <> $2::uuid)
+      AND t.status IN ('running', 'waiting_local_directory', 'queued', 'dispatched', 'deferred')
+    UNION ALL
+    -- The issue has at most one wakeup per system rule
+    -- (issue_wakeup_system_rule_idx), and a scalar workspace_id lets the
+    -- planner use it as an index key on both branches below.
+    SELECT ct.status, ct.runtime_id
+    FROM issue child
+    JOIN agent_task_queue ct ON ct.issue_id = child.id
+    WHERE child.parent_issue_id = $1::uuid
+      AND child.workspace_id = (
+          SELECT w.workspace_id FROM issue_wakeup w
+          WHERE w.issue_id = $1::uuid AND w.enabled AND w.system_rule = 'child_done'
+      )
+      AND child.status NOT IN ('done', 'cancelled')
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_status s
+          WHERE s.workspace_id = child.workspace_id
+            AND s.key = child.status
+            AND s.category IN ('done', 'closed')
+      )
+      AND ct.status IN ('running', 'waiting_local_directory', 'queued', 'dispatched', 'deferred')
+    UNION ALL
+    SELECT bt.status, bt.runtime_id
+    FROM effective_issue_blocker b
+    JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
+    JOIN agent_task_queue bt ON bt.issue_id = blocker.id
+    WHERE b.issue_id = $1::uuid
+      AND b.workspace_id = (
+          SELECT w.workspace_id FROM issue_wakeup w
+          WHERE w.issue_id = $1::uuid AND w.enabled AND w.system_rule = 'blockers_done'
+      )
+      AND blocker.status NOT IN ('done', 'cancelled')
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_status s
+          WHERE s.workspace_id = blocker.workspace_id
+            AND s.key = blocker.status
+            AND s.category IN ('done', 'closed')
+      )
+      AND bt.status IN ('running', 'waiting_local_directory', 'queued', 'dispatched', 'deferred')
+),
+def AS MATERIALIZED (
+    SELECT (
+        EXISTS (
+            SELECT 1 FROM work
+            WHERE work.status IN ('running', 'waiting_local_directory')
+               OR work.runtime_id IS NULL
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM issue_wakeup w
+            WHERE w.issue_id = $1::uuid
+              AND w.enabled
+              AND w.system_rule IS NULL
+              AND w.mode = 'once'
+              AND w.expires_at IS NOT NULL
+              AND w.expires_at > now()
+        )
+    ) AS active
+)
+SELECT
+    def.active::boolean AS definitely_active,
+    CASE
+        WHEN def.active THEN '{}'::uuid[]
+        ELSE ARRAY(
+            SELECT DISTINCT work.runtime_id FROM work
+            WHERE work.status IN ('queued', 'dispatched', 'deferred')
+              AND work.runtime_id IS NOT NULL
+        )
+    END::uuid[] AS pending_runtime_ids
+FROM def
 `
 
 type IssueHasActiveWorkParams struct {
 	IssueID       pgtype.UUID `json:"issue_id"`
 	ExcludeTaskID pgtype.UUID `json:"exclude_task_id"`
+}
+
+type IssueHasActiveWorkRow struct {
+	DefinitelyActive  bool          `json:"definitely_active"`
+	PendingRuntimeIds []pgtype.UUID `json:"pending_runtime_ids"`
 }
 
 // Reports whether an issue still has in-flight autonomous work (MUL-10815):
@@ -151,15 +167,32 @@ type IssueHasActiveWorkParams struct {
 // recovery is a leader task (condition 1), and a recovery signal that was
 // never dispatched must not hold settlement until the max-silence fallback
 // (MUL-10967).
-func (q *Queries) IssueHasActiveWork(ctx context.Context, arg IssueHasActiveWorkParams) (bool, error) {
+//
+// The statement does not read agent_runtime (MUL-11289). Heartbeats rewrite
+// that table continuously, so autovacuum analyzes and vacuums it far more often
+// than the other tables here, and each pass invalidates every cached plan that
+// references it. This statement is expensive to plan, so it leaves the runtime
+// check to the caller instead:
+//   - definitely_active: work that counts whatever its runtime's status;
+//   - pending_runtime_ids: runtimes of the queued / dispatched / deferred tasks
+//     that count only while their runtime is online; empty when
+//     definitely_active is true.
+//
+// The issue has active work when definitely_active is true or
+// AnyAgentRuntimeOnline reports one of pending_runtime_ids online.
+// MATERIALIZED keeps the check in one place, so the two references below
+// evaluate it once.
+// Once some work is definitely active, the EXISTS above has stopped reading
+// work; skipping the runtime list keeps the rest of it unread.
+func (q *Queries) IssueHasActiveWork(ctx context.Context, arg IssueHasActiveWorkParams) (IssueHasActiveWorkRow, error) {
 	row := q.db.QueryRow(ctx, issueHasActiveWork, arg.IssueID, arg.ExcludeTaskID)
-	var has_active_work bool
-	err := row.Scan(&has_active_work)
-	return has_active_work, err
+	var i IssueHasActiveWorkRow
+	err := row.Scan(&i.DefinitelyActive, &i.PendingRuntimeIds)
+	return i, err
 }
 
 const latestLiveAgentCommentForTask = `-- name: LatestLiveAgentCommentForTask :one
-SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label
+SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id
 FROM comment
 WHERE issue_id = $1::uuid
   AND workspace_id = $2::uuid
@@ -207,6 +240,10 @@ func (q *Queries) LatestLiveAgentCommentForTask(ctx context.Context, arg LatestL
 		&i.PinnedByID,
 		&i.ActorSource,
 		&i.ActorSourceLabel,
+		&i.Question,
+		&i.QuestionAnswer,
+		&i.QuestionAnsweredAt,
+		&i.QuestionAnswerCommentID,
 	)
 	return i, err
 }

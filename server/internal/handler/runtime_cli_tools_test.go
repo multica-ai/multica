@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -271,5 +273,149 @@ func TestReportDaemonCLIToolsPersistsMetadata(t *testing.T) {
 	}
 	if !runtimeCLIToolReady(rawMeta, protocol.CLIToolLarkCLI) {
 		t.Fatalf("expected lark-cli ready in metadata, got %s", string(rawMeta))
+	}
+}
+
+func TestNudgeLarkCLIWarmupRequiresRuntimeManager(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	tests := []struct {
+		name       string
+		actor      string
+		publicRT   bool
+		sharedWith bool
+		wantNudge  bool
+	}{
+		{name: "runtime owner on private runtime", actor: "runtime_owner", wantNudge: true},
+		{name: "workspace admin on public runtime", actor: "workspace_admin", publicRT: true, wantNudge: true},
+		{name: "plain member on public runtime", actor: "plain_member", publicRT: true, wantNudge: false},
+		{name: "workspace admin on another private runtime", actor: "workspace_admin", wantNudge: false},
+		{name: "workspace admin on shared private runtime", actor: "workspace_admin", sharedWith: true, wantNudge: false},
+		{name: "plain member on shared private runtime", actor: "plain_member", sharedWith: true, wantNudge: false},
+	}
+
+	for _, path := range []string{"for_runtime", "for_user"} {
+		t.Run(path, func(t *testing.T) {
+			for _, tc := range tests {
+				t.Run(tc.name, func(t *testing.T) {
+					ctx := context.Background()
+					runtimeID, runtimeOwnerID, plainMemberID := runtimeVisibilityFixture(t)
+					metaJSON := `{"capabilities":["` + protocol.DaemonCapabilityLarkCLIAutoInstallV1 + `"]}`
+					if _, err := testPool.Exec(ctx, `UPDATE agent_runtime SET runtime_mode = 'local', status = 'online', metadata = $2::jsonb WHERE id = $1`, runtimeID, metaJSON); err != nil {
+						t.Fatalf("set runtime local online: %v", err)
+					}
+					if tc.publicRT {
+						if _, err := testPool.Exec(ctx, `UPDATE agent_runtime SET visibility = 'public' WHERE id = $1`, runtimeID); err != nil {
+							t.Fatalf("set runtime public: %v", err)
+						}
+					}
+					if tc.sharedWith {
+						if _, err := testPool.Exec(ctx, `UPDATE agent_runtime SET shared_with = ARRAY[$2::uuid] WHERE id = $1`, runtimeID, plainMemberID); err != nil {
+							t.Fatalf("share private runtime: %v", err)
+						}
+					}
+
+					actorID := runtimeOwnerID
+					actorRole := "member"
+					switch tc.actor {
+					case "workspace_admin":
+						promoteRuntimeTestMemberToAdmin(t, plainMemberID)
+						actorID = plainMemberID
+						actorRole = "admin"
+					case "plain_member":
+						actorID = plainMemberID
+					}
+
+					wsUUID := parseUUID(testWorkspaceID)
+					rtUUID := parseUUID(runtimeID)
+					actorUUID := parseUUID(actorID)
+					ownerUUID := parseUUID(runtimeOwnerID)
+
+					if path == "for_user" {
+						var agentID string
+						if err := testPool.QueryRow(ctx, `
+							INSERT INTO agent (
+								workspace_id, name, description, runtime_mode, runtime_config,
+								runtime_id, visibility, max_concurrent_tasks, owner_id,
+								instructions, custom_env, custom_args
+							)
+							VALUES ($1, $2, '', 'local', '{}'::jsonb, $3, 'workspace', 1, $4, '', '{}'::jsonb, '[]'::jsonb)
+							RETURNING id
+						`, testWorkspaceID, "lark-warmup-agent-"+tc.name, runtimeID, runtimeOwnerID).Scan(&agentID); err != nil {
+							t.Fatalf("create feishu agent: %v", err)
+						}
+						t.Cleanup(func() {
+							_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_app WHERE agent_id = $1`, agentID)
+							_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+						})
+						if _, err := testHandler.Queries.UpsertAgentApp(ctx, db.UpsertAgentAppParams{
+							WorkspaceID:  wsUUID,
+							AgentID:      parseUUID(agentID),
+							ToolkitSlug:  connectedapps.LarkAppSlug,
+							AccountScope: connectedapps.ScopePersonal,
+							Level:        connectedapps.LevelRead,
+							CreatedBy:    ownerUUID,
+						}); err != nil {
+							t.Fatalf("enable feishu app on agent: %v", err)
+						}
+					}
+
+					recorder := &cliToolPendingWorkRecorder{}
+					prev := testHandler.DaemonPendingWork
+					testHandler.DaemonPendingWork = recorder
+					t.Cleanup(func() { testHandler.DaemonPendingWork = prev })
+
+					member := db.Member{
+						WorkspaceID: wsUUID,
+						UserID:      actorUUID,
+						Role:        actorRole,
+					}
+					req := newRequestAs(actorID, http.MethodPost, "/api/apps/lark/auth/poll", nil)
+					if path == "for_runtime" {
+						testHandler.nudgeLarkCLIWarmupForRuntime(req, member, wsUUID, rtUUID)
+					} else {
+						testHandler.nudgeLarkCLIWarmupForUser(req, member, wsUUID)
+					}
+
+					var rawMeta []byte
+					if err := testPool.QueryRow(ctx, `SELECT metadata FROM agent_runtime WHERE id = $1`, runtimeID).Scan(&rawMeta); err != nil {
+						t.Fatalf("read runtime metadata: %v", err)
+					}
+					var parsed struct {
+						CLITools map[string]protocol.CLIToolStatus `json:"cli_tools"`
+					}
+					if err := json.Unmarshal(rawMeta, &parsed); err != nil {
+						t.Fatalf("unmarshal metadata: %v", err)
+					}
+
+					want := runtimeID + ":" + protocol.PendingWorkKindLarkCLIEnsure
+					if tc.wantNudge {
+						found := false
+						for _, got := range recorder.events {
+							if got == want {
+								found = true
+								break
+							}
+						}
+						if !found {
+							t.Fatalf("expected pending work nudge %q, got %v", want, recorder.events)
+						}
+						st, ok := parsed.CLITools[protocol.CLIToolLarkCLI]
+						if !ok || st.Status != protocol.CLIToolStatusDownloading || st.Step != cliToolStepQueued {
+							t.Fatalf("expected queued downloading status in metadata, got %+v", parsed.CLITools)
+						}
+					} else {
+						if len(recorder.events) > 0 {
+							t.Fatalf("unauthorized caller must not nudge daemon, got %v", recorder.events)
+						}
+						if len(parsed.CLITools) > 0 {
+							t.Fatalf("unauthorized caller must not mutate cli_tools metadata, got %+v", parsed.CLITools)
+						}
+					}
+				})
+			}
+		})
 	}
 }

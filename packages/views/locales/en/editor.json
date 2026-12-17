@@ -104,7 +104,23 @@
     "table_columns_other": "{{count}} columns",
     "address": "Address",
     "address_hint": "?query",
-    "reload": "Reload"
+    "reload": "Reload",
+    "view_diff": "Diff",
+    "view_notebook": "Notebook",
+    "spreadsheet_sheets": "Sheets",
+    "spreadsheet_truncated": "Showing first {{max}} rows",
+    "docx_empty": "This document is empty.",
+    "archive_empty": "This archive is empty.",
+    "archive_filter": "Filter files...",
+    "archive_no_matches": "No matching files",
+    "archive_select_file": "Select a file to preview",
+    "archive_truncated": "truncated",
+    "archive_files_one": "{{count}} file",
+    "archive_files_other": "{{count}} files",
+    "diff_files_one": "{{count}} file changed",
+    "diff_files_other": "{{count}} files changed",
+    "notebook_cells_one": "{{count}} cell",
+    "notebook_cells_other": "{{count}} cells"
   },
   "link_hover": {
     "copy_link": "Copy link",
@@ -114,6 +130,8 @@
   },
   "mention": {
     "group_users": "Members",
+    "group_agents": "Agents",
+    "group_recent_mentions": "Recent",
     "group_issues": "Issues",
     "group_projects": "Projects",
     "group_docs": "Docs",

@@ -815,7 +815,12 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 		// closed rather than guessing.
 		for _, m := range models {
 			if m.Default {
-				target = m.ID
+				// Normalise like the requested and catalog IDs: a Claude
+				// default reported with its context-window tag
+				// (`claude-opus-5[1m]`) would otherwise never match the
+				// normalised catalog entry, so every default-model task
+				// would drop the user's --effort (#12863).
+				target = modelIDForCapabilityLookup(providerType, m.ID)
 				break
 			}
 		}

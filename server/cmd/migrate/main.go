@@ -140,6 +140,17 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"851_user_identity_user_idx":                                "idx_user_identity_user",
+	"850_user_identity_issuer_subject_idx":                      "uq_user_identity_issuer_subject",
+	"847_autopilot_run_triggered_at_idx":                        "idx_autopilot_run_triggered_at",
+	"840_comment_delegated_failure_unsettled_task_idx":          "idx_comment_delegated_failure_unsettled_task",
+	"838_task_usage_task_covering_idx":                          "idx_task_usage_task_covering",
+	"837_issue_child_event_parent_idx":                          "idx_issue_child_event_parent",
+	"836_issue_child_event_child_idx":                           "idx_issue_child_event_child",
+	"835_issue_unread_issue_idx":                                "idx_issue_unread_issue",
+	"834_task_supplement_issue_idx":                             "idx_task_supplement_issue",
+	"833_task_supplement_capability_issue_idx":                  "idx_task_supplement_capability_issue",
+	"832_activity_log_status_changed_idx":                       "idx_activity_log_status_changed",
 	"831_cli_login_code_consumed_idx":                           "idx_cli_login_code_consumed",
 	"830_cli_login_code_unredeemed_expires_idx":                 "idx_cli_login_code_unredeemed_expires",
 	"829_cli_login_code_user_idx":                               "idx_cli_login_code_user",
@@ -148,8 +159,6 @@ var concurrentIndexCleanups = map[string]string{
 	"823_github_pr_check_run_incomplete_idx":                    "idx_github_pull_request_check_run_incomplete",
 	"822_github_pr_open_draft_idx":                              "idx_github_pull_request_open_draft",
 	"820_issue_wakeup_pr_conflicts_index":                       "idx_issue_wakeup_pr_conflicts_issue",
-	"819_user_identity_user_idx":                                "idx_user_identity_user",
-	"818_user_identity_issuer_subject_idx":                      "uq_user_identity_issuer_subject",
 	"817_lark_app_connection_workspace_idx":                     "idx_lark_app_connection_workspace",
 	"816_channel_chat_session_binding_chat_idx":                 "idx_channel_chat_session_binding_chat",
 	"815_lark_app_connection_owner_ws_idx":                      "uq_lark_app_connection_owner_ws",

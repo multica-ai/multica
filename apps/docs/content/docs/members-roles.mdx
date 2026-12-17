@@ -43,6 +43,10 @@ The invitation link appears only in the email; there is no place in the product 
 
 When you need a link you can pass along yourself, generate one under **Share links** in **Settings → Members** by choosing a role and an expiry. Anyone with the link can join with that role until it expires or is revoked.
 
+<Callout type="info">
+**Multica Cloud**: members and pending invitations count toward the plan's member limit: up to 2 on Free, and the seats you have bought on Pro and Business. Guests don't. See [Plans and billing](/billing#members).
+</Callout>
+
 ## Import members from another workspace
 
 `owner` and `admin` can bring people over from another workspace without inviting them one by one. In **Settings → Members**, click **Import from workspace**, pick the source workspace, select the people, and import. They join right away; no invitation or email is sent.
@@ -50,6 +54,10 @@ When you need a link you can pass along yourself, generate one under **Share lin
 You must be an `owner` or `admin` of both workspaces. Imported people keep their role, except that an `owner` joins as `admin`. Guests are not imported, because their access is tied to the source workspace's projects. The button appears only when another workspace you manage still has someone who is not a member here. A pending invitation for an imported person is marked accepted.
 
 ## Guests
+
+<Callout type="info">
+**Multica Cloud**: guests require the Business plan, with up to 50 per workspace, and don't take a seat. Without Business, existing guests keep their access, but you can't invite guests, make a member a guest, or share more projects with a guest. See [Plans and billing](/billing#business-features).
+</Callout>
 
 A guest sees only the projects shared with it. In those projects it can read issues, comment, react, and follow them; it cannot create or edit issues, run or mention agents, or open workspace settings, and it sees no other projects, agents, autopilots, or runtimes.
 

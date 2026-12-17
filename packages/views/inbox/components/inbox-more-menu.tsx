@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { BellOff, Check, CircleDot, ListTree, MoreHorizontal } from "@multica/ui/icons";
+import { BellOff, Check, CheckCircle2, CircleDot, ListTree, MoreHorizontal } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -63,6 +63,7 @@ export function InboxNotificationMenuItems({
   userId,
   read,
   onToggleRead,
+  onMarkDone,
   onUnsubscribe,
   sectionHeaders = false,
 }: {
@@ -70,6 +71,8 @@ export function InboxNotificationMenuItems({
   userId: string | undefined;
   read: boolean;
   onToggleRead: () => void;
+  /** Shown when the viewer can finish the issue and it is not already Done/Cancelled. */
+  onMarkDone?: () => void;
   onUnsubscribe: (scope: InboxUnsubscribeScope) => void;
   /** Prepended to the issue's own `⋯` menu: label Notification & Issue groups. */
   sectionHeaders?: boolean;
@@ -87,6 +90,15 @@ export function InboxNotificationMenuItems({
           <ActionShortcutKeycaps action="markInboxUnread" />
         </DropdownMenuShortcut>
       </DropdownMenuItem>
+      {onMarkDone && (
+        <DropdownMenuItem onClick={onMarkDone}>
+          <CheckCircle2 className="text-success" />
+          {t(($) => $.context_menu.mark_done_archive)}
+          <DropdownMenuShortcut>
+            <ActionShortcutKeycaps action="markDoneArchiveInboxItem" />
+          </DropdownMenuShortcut>
+        </DropdownMenuItem>
+      )}
       {offered && !asksScope && (
         <DropdownMenuItem onClick={() => onUnsubscribe("issue")}>
           <BellOff />

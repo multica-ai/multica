@@ -749,11 +749,12 @@ func init() {
 	issueCreateCmd.Flags().Bool("assignee-picker", false, "Assign to the agent or squad selected in Quick Create (requires quick-create task context; mutually exclusive with --assignee and --assignee-id)")
 	issueCreateCmd.Flags().String("parent", "", "Parent issue ID")
 	issueCreateCmd.Flags().StringArray("blocked-by", nil, "Issue to wait for before starting (repeatable; UUID or identifier)")
-	issueCreateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) grouping this sub-issue into an ordered barrier group under its parent; omit for unstaged. Later stages wait for all earlier stages. Use todo for automatic start, backlog for a parent checkpoint.")
+	issueCreateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) grouping this sub-issue into an ordered barrier group under its parent; omit for unstaged. Later stages wait for all earlier stages. Use todo for automatic start; for a parent checkpoint, use a parked status or leave the child unassigned in a status with no workflow handoff.")
 	issueCreateCmd.Flags().String("project", "", "Project ID")
 	issueCreateCmd.Flags().String("start-date", "", "Start date (calendar day, YYYY-MM-DD)")
 	issueCreateCmd.Flags().String("due-date", "", "Due date (calendar day, YYYY-MM-DD)")
 	issueCreateCmd.Flags().Bool("allow-duplicate", false, "Allow creating an issue even when an active duplicate exists")
+	issueCreateCmd.Flags().Bool("no-start", false, "Suppress starting an agent or squad run for this create write only (does not park the issue or stop later stage/blocker unblocks)")
 	issueCreateCmd.Flags().String("output", "json", "Output format: table or json")
 	issueCreateCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). Each file is uploaded and its markdown reference is appended to the description, which is what makes it render on the issue page. To place it inline instead, reference the same path in the description (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file")
 	issueCreateCmd.Flags().StringSlice("attachment-id", nil, "Existing attachment UUID(s) to bind to the created issue (can be specified multiple times)")
@@ -1432,8 +1433,15 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
 
+	output, _ := cmd.Flags().GetString("output")
+	path := "/api/issues/" + issueRef.ID
+	if output != "table" {
+		// JSON output carries pinned_comments; take them from this response
+		// instead of a second request (MUL-11318).
+		path += "?include=pinned_comments"
+	}
 	var issue map[string]any
-	if err := client.GetJSON(ctx, "/api/issues/"+issueRef.ID, &issue); err != nil {
+	if err := client.GetJSON(ctx, path, &issue); err != nil {
 		return fmt.Errorf("get issue: %w", err)
 	}
 	issueID := strVal(issue, "id")
@@ -1441,7 +1449,6 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 		issueID = issueRef.ID
 	}
 
-	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
 		actors := loadActorDisplayLookup(ctx, client)
 		assignee := formatAssignee(issue, actors)
@@ -1473,17 +1480,29 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	if pinned, ok := loadPinnedComments(ctx, client, issueID); ok {
+	pinned, ok := issue["pinned_comments"].([]any)
+	if !ok {
+		// Servers older than ?include=pinned_comments ignore it, and a newer
+		// one leaves the field out when loading the pins failed.
+		pinned, ok = loadPinnedComments(ctx, client, issueID)
+	}
+	if ok {
+		for _, c := range pinned {
+			if m, isMap := c.(map[string]any); isMap {
+				delete(m, "reactions")
+			}
+		}
 		issue["pinned_comments"] = pinned
 	}
 	return cli.PrintJSON(os.Stdout, issue)
 }
 
-// loadPinnedComments fetches the issue's pinned comments for `issue get`.
+// loadPinnedComments fetches the issue's pinned comments from their own
+// endpoint, for servers whose issue response does not carry them.
 // A failure leaves the field out rather than failing the read: the issue is
 // what was asked for, and servers older than the endpoint answer 404.
-func loadPinnedComments(ctx context.Context, client *cli.APIClient, issueID string) ([]map[string]any, bool) {
-	var pinned []map[string]any
+func loadPinnedComments(ctx context.Context, client *cli.APIClient, issueID string) ([]any, bool) {
+	var pinned []any
 	if err := client.GetJSON(ctx, "/api/issues/"+url.PathEscape(issueID)+"/pinned-comments", &pinned); err != nil {
 		var httpErr *cli.HTTPError
 		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
@@ -1492,10 +1511,7 @@ func loadPinnedComments(ctx context.Context, client *cli.APIClient, issueID stri
 		return nil, false
 	}
 	if pinned == nil {
-		pinned = []map[string]any{}
-	}
-	for _, c := range pinned {
-		delete(c, "reactions")
+		pinned = []any{}
 	}
 	return pinned, true
 }
@@ -1857,6 +1873,10 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	body := map[string]any{"title": title}
+	noStart, _ := cmd.Flags().GetBool("no-start")
+	if noStart {
+		body["suppress_run"] = true
+	}
 	if prAutoCompleteDisabled != nil {
 		body["pr_auto_complete_disabled"] = *prAutoCompleteDisabled
 	}
@@ -2015,6 +2035,7 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	if err := verifyIssueCreateProperties(createProperties, result); err != nil {
 		return fmt.Errorf("issue %s was created, but the server did not confirm its custom properties; review it before retrying: %w", issueDisplayKey(result), err)
 	}
+	reportIssueRunOutcome(os.Stderr, result, noStart)
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {

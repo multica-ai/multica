@@ -40,7 +40,7 @@ import type {
 } from "@multica/core/types";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -393,10 +393,15 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
 
   const {
-    data: skill,
+    data: cachedSkill,
     isLoading,
     error,
   } = useQuery(skillDetailOptions(wsId, skillId));
+  // A 403 means the skill is limited to members this user is not among. A
+  // failed refetch keeps the old data, so a revoked view must not keep
+  // rendering it.
+  const isForbidden = error instanceof ApiError && error.status === 403;
+  const skill = isForbidden ? undefined : cachedSkill;
   const { data: agents = [], error: agentsError } = useQuery(
     agentListOptions(wsId),
   );
@@ -533,6 +538,13 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
     // save bar is dirty-gated, so holding the conflict past that point would
     // leave the banner above stale text with no Discard left to press.
     if (sameSkill && hasLocalEdits(draftRef.current, baselineRef.current)) {
+      // A version that leaves the editable fields as the user found them
+      // (an access change, say) conflicts with nothing: move past it and
+      // keep the draft.
+      if (!hasLocalEdits(toDraft(skill), baselineRef.current)) {
+        seededKeyRef.current = `${wsId}:${skill.id}@${skill.updated_at}`;
+        return;
+      }
       setConflictPending(true);
       return;
     }
@@ -807,6 +819,35 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
             <Skeleton className="h-4 w-3/4" />
           </div>
         </div>
+      </ObjectPage>
+    );
+  }
+
+  if (isForbidden) {
+    return (
+      <ObjectPage
+        type="skill"
+        layoutId={SKILL_DETAIL_LAYOUT_ID}
+        segments={[listSegment]}
+        leaf={
+          <span className="truncate text-muted-foreground">
+            {t(($) => $.detail.no_access.title)}
+          </span>
+        }
+      >
+        <CollectionPageState
+          icon={Lock}
+          title={t(($) => $.detail.no_access.title)}
+          description={t(($) => $.detail.no_access.hint)}
+          actions={
+            <AppLink
+              href={paths.skills()}
+              className={buttonVariants({ variant: "outline", size: "xs" })}
+            >
+              {t(($) => $.detail.not_found.back)}
+            </AppLink>
+          }
+        />
       </ObjectPage>
     );
   }

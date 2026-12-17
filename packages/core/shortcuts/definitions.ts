@@ -14,6 +14,7 @@ export type ShortcutActionId =
   | "newChat"
   | "findInIssue"
   | "archiveInboxItem"
+  | "markDoneArchiveInboxItem"
   | "unsubscribeArchiveInboxItem"
   | "snoozeInboxItem"
   | "markInboxUnread"
@@ -141,6 +142,12 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     id: "archiveInboxItem",
     category: "general",
     defaultShortcut: createShortcutChord("E"),
+    allowInEditable: false,
+  },
+  {
+    id: "markDoneArchiveInboxItem",
+    category: "general",
+    defaultShortcut: createShortcutChord("D"),
     allowInEditable: false,
   },
   // Shift on archive: "archive, and stop telling me about this issue".

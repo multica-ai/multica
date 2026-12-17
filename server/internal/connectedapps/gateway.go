@@ -1,6 +1,7 @@
 package connectedapps
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -215,11 +216,8 @@ func (s *Service) dispatch(ctx context.Context, rn *run, req rpcRequest) (rpcRes
 	case "tools/list":
 		resp.Result = map[string]any{"tools": gatewayTools()}
 	case "tools/call":
-		var p struct {
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
-		}
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		p, err := decodeToolCall(req.Params)
+		if err != nil {
 			resp.Error = &rpcError{Code: -32602, Message: "invalid params"}
 			break
 		}
@@ -235,7 +233,7 @@ func (s *Service) dispatch(ctx context.Context, rn *run, req rpcRequest) (rpcRes
 
 const gatewayInstructions = "Multica apps. Use apps_list to see your apps, apps_search_tools to find a tool, apps_get_tool for its input schema, then apps_run_tool. " +
 	"Allowed calls run immediately and return their result. Never work around a blocked call. " +
-	"If an account is not connected, use apps_request_connection and end your turn; you will be resumed after it is connected. " +
+	"If the task needs an account that is not connected, use apps_request_connection and end your turn; you will be resumed after it is connected. " +
 	"If you need an app that apps_list does not show, call apps_request_connection with its slug (e.g. googlecalendar) and end your turn: " +
 	"the person who started the run may add it to you and connect their account."
 
@@ -314,6 +312,22 @@ func jsonResult(v any) map[string]any {
 		text = text[:maxResultBytes] + "\n…(truncated)"
 	}
 	return textResult(text, false)
+}
+
+type toolCallParams struct {
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments"`
+}
+
+// decodeToolCall keeps the numbers in a call's arguments as the agent wrote
+// them. As a float64, an integer ID above 2^53 changes its last digits and the
+// app acts on another record.
+func decodeToolCall(params json.RawMessage) (toolCallParams, error) {
+	var p toolCallParams
+	dec := json.NewDecoder(bytes.NewReader(params))
+	dec.UseNumber()
+	err := dec.Decode(&p)
+	return p, err
 }
 
 func argString(args map[string]any, key string) string {
