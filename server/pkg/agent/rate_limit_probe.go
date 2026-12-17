@@ -10,8 +10,10 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -176,11 +178,13 @@ func prepareProbeCommand(ctx context.Context, cmd Command, defaultBin string) (C
 func runProbeCommand(ctx context.Context, timeout time.Duration, extraEnv []string, cmd Command, args ...string) ([]byte, []byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	proc := cmd.exec(cmdCtx, args...)
 	var env []string
 	if len(extraEnv) > 0 {
-		env = append(os.Environ(), extraEnv...)
+		// Append to proc.Environ() (not os.Environ()) so PWD matches proc.Dir
+		// rather than leaking the daemon's inherited HOME.
+		env = append(proc.Environ(), extraEnv...)
 	}
-	proc := cmd.exec(cmdCtx, args...)
 	col, err := startCollector(proc, env)
 	if err != nil {
 		return nil, nil, err
@@ -233,7 +237,7 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 
 	proc := probeCmd.exec(probeCtx, "app-server")
 	if len(miseEnv) > 0 {
-		proc.Env = append(os.Environ(), miseEnv...)
+		proc.Env = append(proc.Environ(), miseEnv...)
 	}
 	hideAgentWindow(proc)
 
@@ -568,61 +572,56 @@ func antigravitySettingsFileDisablesSlash(path string) bool {
 	return !ok || disabled
 }
 
-// antigravityLegacySlashProbeUnsafe reports whether invoking legacy
-// `agy -p /usage` (< 1.5.22) could send "/usage" as a billed model prompt
-// because slash commands are disabled via CLI flags or settings.json. Fails
-// closed when a settings source cannot be read or parsed.
-func antigravityLegacySlashProbeUnsafe(prefix []string) bool {
-	for i := 0; i < len(prefix); i++ {
-		arg := unshellQuoteArg(prefix[i])
-		if arg == "--disable-slash-commands" {
-			if i+1 < len(prefix) {
-				next := strings.ToLower(strings.TrimSpace(unshellQuoteArg(prefix[i+1])))
-				if next == "false" || next == "0" {
-					i++
-					continue
-				}
-			}
-			return true
-		}
-		if strings.HasPrefix(arg, "--disable-slash-commands=") {
-			val := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(arg, "--disable-slash-commands=")))
-			if val != "false" && val != "0" {
-				return true
-			}
-			continue
-		}
-		var settingsArg string
-		hasSettingsArg := false
-		if arg == "--settings" && i+1 < len(prefix) {
-			settingsArg = strings.TrimSpace(unshellQuoteArg(prefix[i+1]))
-			hasSettingsArg = true
-			i++
-		} else if strings.HasPrefix(arg, "--settings=") {
-			settingsArg = strings.TrimSpace(strings.TrimPrefix(arg, "--settings="))
-			hasSettingsArg = true
-		}
-		if hasSettingsArg {
-			if strings.HasPrefix(settingsArg, "{") {
-				disabled, ok := parseAntigravitySettingsDisablesSlash([]byte(settingsArg))
-				if !ok || disabled {
-					return true
-				}
-			} else {
-				// Custom --settings file path: fail closed if missing, unreadable,
-				// malformed, or explicitly disabling slash commands.
-				data, err := os.ReadFile(settingsArg)
-				if err != nil {
-					return true
-				}
-				disabled, ok := parseAntigravitySettingsDisablesSlash(data)
-				if !ok || disabled {
-					return true
-				}
-			}
+func sameProbeExecutablePath(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	if evalA, err := filepath.EvalSymlinks(absA); err == nil {
+		absA = evalA
+	}
+	if evalB, err := filepath.EvalSymlinks(absB); err == nil {
+		absB = evalB
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(absA, absB)
+	}
+	return absA == absB
+}
+
+func isDirectBuiltInAgyCommand(cmd Command) bool {
+	if cmd.customProfile || len(cmd.Prefix) > 0 {
+		return false
+	}
+	p := strings.TrimSpace(cmd.Path)
+	if p == "" {
+		return true
+	}
+	base := strings.ToLower(filepath.Base(p))
+	base = strings.TrimSuffix(base, ".exe")
+	base = strings.TrimSuffix(base, ".cmd")
+	base = strings.TrimSuffix(base, ".bat")
+	if base != "agy" {
+		return false
+	}
+	if filepath.Base(p) != p {
+		if looked, err := exec.LookPath("agy"); err == nil && !sameProbeExecutablePath(p, looked) {
+			return false
 		}
 	}
+	return true
+}
 
+// antigravityLegacySlashProbeUnsafe reports whether invoking legacy
+// `agy -p /usage` (< 1.5.22) could send "/usage" as a billed model prompt
+// because the command is a custom wrapper/profile (which may inject HOME or
+// --disable-slash-commands internally) or because slash commands are disabled
+// via CLI flags or settings.json. Fails closed whenever safety cannot be proven.
+func antigravityLegacySlashProbeUnsafe(cmd Command) bool {
+	if !isDirectBuiltInAgyCommand(cmd) {
+		return true
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		return true
@@ -660,7 +659,7 @@ func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSna
 	if semverAtLeast(verStr, 1, 5, 22) {
 		usageArgs = []string{"usage", "--output-format", "json"}
 	} else {
-		if antigravityLegacySlashProbeUnsafe(probeCmd.Prefix) {
+		if antigravityLegacySlashProbeUnsafe(probeCmd) {
 			return nil, ErrRateLimitProbePermanentSkip
 		}
 		usageArgs = []string{"-p", "/usage", "--output-format", "json", "--print-timeout", "20s"}

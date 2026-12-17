@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -481,4 +485,132 @@ func TestProbeRateLimitsRestoresWeeklyAfterOutOfOrderTaskReport(t *testing.T) {
 	if finalWins != 2 {
 		t.Fatalf("final stored window count = %d, want 2 (weekly alert restored)", finalWins)
 	}
+}
+
+func TestProbeRateLimitsRound_CustomAntigravitySkipsLegacyPromptAndKeepsNativeUsage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX env/wrapper shell script test")
+	}
+
+	// Build a fake `agy` whose version is configurable, logs any `-p` call,
+	// and serves valid JSON for `usage --output-format json`.
+	setupCase := func(t *testing.T, version string) (d *Daemon, postedByRuntime func() map[string]int, promptLog string) {
+		t.Helper()
+		daemonHome := t.TempDir()
+		t.Setenv("HOME", daemonHome)
+
+		// Case 1: `env HOME=<isolated> agy` where ONLY isolated HOME disables slash commands.
+		isolatedHome := t.TempDir()
+		isoSettingsDir := filepath.Join(isolatedHome, ".gemini", "antigravity-cli")
+		if err := os.MkdirAll(isoSettingsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(isoSettingsDir, "settings.json"), []byte(`{"disableSlashCommands":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		binDir := t.TempDir()
+		promptLog = filepath.Join(t.TempDir(), "prompt-calls.log")
+		usageJSON := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":0.8}]}]}}}`
+		realAgy := filepath.Join(binDir, "agy")
+		realAgyBody := fmt.Sprintf(`#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --version)
+      echo "agy %s"
+      exit 0
+      ;;
+    -p)
+      printf 'PROMPT_CALLED HOME=%%s ARGS=%%s\n' "$HOME" "$*" >> '%s'
+      printf '{"status":"SUCCESS","num_turns":1}\n'
+      exit 0
+      ;;
+    usage)
+      printf '%%s\n' '%s'
+      exit 0
+      ;;
+  esac
+done
+exit 1
+`, version, promptLog, usageJSON)
+		if err := os.WriteFile(realAgy, []byte(realAgyBody), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		// Case 2: wrapper script injecting `--disable-slash-commands` internally.
+		wrapperScript := filepath.Join(t.TempDir(), "agy-wrapper")
+		wrapperBody := fmt.Sprintf("#!/bin/sh\nexec '%s' --disable-slash-commands \"$@\"\n", realAgy)
+		if err := os.WriteFile(wrapperScript, []byte(wrapperBody), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		var (
+			mu     sync.Mutex
+			posted = map[string]int{}
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			posted[r.URL.Path]++
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(srv.Close)
+
+		d = &Daemon{
+			client: NewClient(srv.URL),
+			logger: slog.Default(),
+			workspaces: map[string]*workspaceState{
+				"ws-1": {runtimeIDs: []string{"rt-env-home", "rt-wrapper"}},
+			},
+			runtimeIndex: map[string]Runtime{
+				"rt-env-home": {ID: "rt-env-home", Provider: "antigravity", ProfileID: "prof-env-home"},
+				"rt-wrapper":  {ID: "rt-wrapper", Provider: "antigravity", ProfileID: "prof-wrapper"},
+			},
+			profileLaunchSpecs: map[string]profileLaunchSpec{
+				"prof-env-home": {path: "/usr/bin/env", fixedArgs: []string{"HOME=" + isolatedHome, realAgy}},
+				"prof-wrapper":  {path: wrapperScript},
+			},
+		}
+		return d, func() map[string]int {
+			mu.Lock()
+			defer mu.Unlock()
+			cp := make(map[string]int, len(posted))
+			for k, v := range posted {
+				cp[k] = v
+			}
+			return cp
+		}, promptLog
+	}
+
+	// Legacy versions (1.2.11 and 1.5.21): ZERO `-p` invocations from round 1 onward.
+	for _, ver := range []string{"1.2.11", "1.5.21"} {
+		t.Run("legacy_"+ver+"_zero_prompt_calls", func(t *testing.T) {
+			d, getPosted, promptLog := setupCase(t, ver)
+			state := newRateLimitProbeState()
+			d.probeRateLimitsRound(context.Background(), state)
+			d.probeRateLimitsRound(context.Background(), state)
+
+			if data, err := os.ReadFile(promptLog); err == nil {
+				t.Fatalf("legacy custom agy %s invoked -p /usage:\n%s", ver, string(data))
+			}
+			if got := getPosted(); len(got) != 0 {
+				t.Fatalf("legacy custom agy %s unexpectedly posted snapshots: %v", ver, got)
+			}
+		})
+	}
+
+	// Modern version (1.5.22+): both custom profiles succeed via native `agy usage` with zero `-p`.
+	t.Run("modern_1.5.22_uses_native_usage", func(t *testing.T) {
+		d, getPosted, promptLog := setupCase(t, "1.5.22")
+		state := newRateLimitProbeState()
+		d.probeRateLimitsRound(context.Background(), state)
+
+		if data, err := os.ReadFile(promptLog); err == nil {
+			t.Fatalf("modern custom agy 1.5.22 invoked -p:\n%s", string(data))
+		}
+		got := getPosted()
+		if got["/api/daemon/runtimes/rt-env-home/rate-limits"] != 1 || got["/api/daemon/runtimes/rt-wrapper/rate-limits"] != 1 {
+			t.Fatalf("modern custom agy 1.5.22 posts = %v, want 1 for both rt-env-home and rt-wrapper", got)
+		}
+	})
 }

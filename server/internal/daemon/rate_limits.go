@@ -210,11 +210,13 @@ func (d *Daemon) collectRateLimitProbeTargets(ctx context.Context) []rateLimitPr
 		}
 		var execPath string
 		var fixedArgs []string
+		isCustom := false
 		if rt.ProfileID != "" {
-			customSpec, isCustom := d.customProfileLaunchForRuntime(rt.ID)
-			if !isCustom {
+			customSpec, ok := d.customProfileLaunchForRuntime(rt.ID)
+			if !ok {
 				continue
 			}
+			isCustom = true
 			execPath = customSpec.path
 			fixedArgs = agent.FilterLaunchPrefix(rt.Provider, customSpec.fixedArgs, d.logger)
 		} else if entry, ok := agents[rt.Provider]; ok {
@@ -223,13 +225,21 @@ func (d *Daemon) collectRateLimitProbeTargets(ctx context.Context) []rateLimitPr
 		} else {
 			continue
 		}
-		key := rt.Provider + "\x00" + execPath + "\x00" + strings.Join(fixedArgs, "\x00")
+		scope := "builtin"
+		if isCustom {
+			scope = "custom"
+		}
+		key := rt.Provider + "\x00" + scope + "\x00" + execPath + "\x00" + strings.Join(fixedArgs, "\x00")
 		t, ok := byKey[key]
 		if !ok {
+			cmd := agent.NewCommand(execPath, fixedArgs)
+			if isCustom {
+				cmd = cmd.WithCustomProfile()
+			}
 			t = &rateLimitProbeTarget{
 				key:      key,
 				provider: rt.Provider,
-				cmd:      agent.NewCommand(execPath, fixedArgs),
+				cmd:      cmd,
 			}
 			byKey[key] = t
 			order = append(order, key)

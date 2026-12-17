@@ -142,7 +142,8 @@ if [ "$name" = "mise" ] && [ "$1" = "which" ]; then
   echo "/fake/$3"
   exit 0
 fi
-printf '%%s|%%s|%%s|%%s|%%s\n' "$name" "$(pwd)" "$MISE_OFFLINE" "$MISE_AUTO_INSTALL" "$MISE_NOT_FOUND_AUTO_INSTALL" >> '%s'
+env_pwd=$(awk 'BEGIN{print ENVIRON["PWD"]}')
+printf '%%s|%%s|%%s|%%s|%%s|%%s\n' "$name" "$(pwd)" "$env_pwd" "$MISE_OFFLINE" "$MISE_AUTO_INSTALL" "$MISE_NOT_FOUND_AUTO_INSTALL" >> '%s'
 case "$name" in
   agy)
     for a in "$@"; do
@@ -204,12 +205,15 @@ esac
 		}
 		for _, line := range lines {
 			parts := strings.Split(line, "|")
-			if len(parts) != 5 {
+			if len(parts) != 6 {
 				t.Fatalf("unexpected invocation line: %q", line)
 			}
-			runDir, offline, autoInst, notFoundInst := parts[1], parts[2], parts[3], parts[4]
+			runDir, envPwd, offline, autoInst, notFoundInst := parts[1], parts[2], parts[3], parts[4], parts[5]
 			if runDir == home || runDir == cwd || !strings.Contains(filepath.Base(runDir), "multica-probe-") {
 				t.Fatalf("%s ran in non-isolated dir %q (home=%q cwd=%q)", parts[0], runDir, home, cwd)
+			}
+			if envPwd == home || envPwd == cwd || !strings.Contains(filepath.Base(envPwd), "multica-probe-") {
+				t.Fatalf("%s inherited non-isolated PWD=%q (home=%q cwd=%q)", parts[0], envPwd, home, cwd)
 			}
 			if offline != "true" || autoInst != "false" || notFoundInst != "false" {
 				t.Fatalf("%s missing offline mise env: offline=%q auto=%q notFound=%q", parts[0], offline, autoInst, notFoundInst)

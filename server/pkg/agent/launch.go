@@ -90,6 +90,18 @@ type Command struct {
 	// whose plain `--version` is not a cheap local read. Empty means
 	// `--version`. Set only through ForVersionProbe.
 	versionArgs []string
+	// customProfile marks a command backed by a user-defined runtime profile
+	// (wrapper script, `env HOME=...`, or custom executable) whose internal
+	// flags or settings cannot be statically verified by the daemon.
+	customProfile bool
+}
+
+// WithCustomProfile returns a copy of c marked as originating from a custom
+// runtime profile so safety-sensitive probes can fail closed on legacy paths
+// whose effective flags/settings cannot be proven from the outside.
+func (c Command) WithCustomProfile() Command {
+	c.customProfile = true
+	return c
 }
 
 // ForVersionProbe returns c set up to probe provider's version the way that
