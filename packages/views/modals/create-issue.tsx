@@ -1159,6 +1159,7 @@ export function ManualCreatePanel({
                 onUploadFile={handleUpload}
                 onUploadingChange={uploadGate.onUploadingChange}
                 debounceMs={500}
+                flushPendingOnUnmount
                 attachments={draftAttachments}
               />
               {descDragOver && <FileDropOverlay />}
