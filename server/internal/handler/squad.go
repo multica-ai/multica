@@ -40,6 +40,10 @@ type SquadResponse struct {
 	ArchivedBy    *string                      `json:"archived_by"`
 	MemberCount   int                          `json:"member_count"`
 	MemberPreview []SquadMemberPreviewResponse `json:"member_preview"`
+	// The squad's own direct handoff guard values;
+	// null inherits the workspace setting, then the default.
+	HandoffRoundLimit *int32 `json:"handoff_round_limit"`
+	HandoffDailyLimit *int32 `json:"handoff_daily_limit"`
 }
 
 type SquadMemberPreviewResponse struct {
@@ -80,6 +84,9 @@ func (h *Handler) squadToResponse(s db.Squad) SquadResponse {
 		ArchivedAt:    timestampToPtr(s.ArchivedAt),
 		ArchivedBy:    uuidToPtr(s.ArchivedBy),
 		MemberPreview: []SquadMemberPreviewResponse{},
+		// The squad's own handoff guard overrides; nil inherits.
+		HandoffRoundLimit: int4ToPtr(s.HandoffRoundLimit),
+		HandoffDailyLimit: int4ToPtr(s.HandoffDailyLimit),
 	}
 }
 
@@ -405,6 +412,9 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 		HandoffMode  *string `json:"handoff_mode"`
 		LeaderID     *string `json:"leader_id"`
 		AvatarURL    *string `json:"avatar_url"`
+		// Absent keeps, null clears, n >= 1 sets.
+		HandoffRoundLimit json.RawMessage `json:"handoff_round_limit"`
+		HandoffDailyLimit json.RawMessage `json:"handoff_daily_limit"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -412,6 +422,11 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name != nil && *req.Name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+
+	limitsUpdate, ok := parseSquadHandoffLimitsUpdate(w, req.HandoffRoundLimit, req.HandoffDailyLimit)
+	if !ok {
 		return
 	}
 
@@ -506,6 +521,13 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update squad")
 		return
+	}
+	if limitsUpdate != nil {
+		limitsUpdate.ID, limitsUpdate.WorkspaceID = squad.ID, wsUUID
+		if updated, err = qtx.UpdateSquadHandoffLimits(r.Context(), *limitsUpdate); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update squad")
+			return
+		}
 	}
 	var pausedAutopilots []db.Autopilot
 	if req.LeaderID != nil && !newLeaderRuntimeBound {

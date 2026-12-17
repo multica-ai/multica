@@ -60,6 +60,7 @@ type squadHandoffRecord struct {
 	toID    pgtype.UUID
 	round   int
 	reason  string
+	limit   int         // The guard value a redirect hit
 	agentID pgtype.UUID // the agent whose run carries this handoff, if any
 }
 
@@ -129,10 +130,13 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 		return triggers, targets
 	}
 
+	// Squad → workspace → default guard values.
+	limits := h.squadHandoffLimits(ctx, author.squad)
 	var history []db.ActivityLog
 	historyLoaded := false
 	var memberHandoffsToday int64 = -1
 	redirect := ""
+	redirectLimit := 0
 	kept := triggers[:0:0]
 	for _, trigger := range triggers {
 		if trigger.Source != commentTriggerSourceMentionAgent || trigger.Agent.ID == author.agentID ||
@@ -144,9 +148,11 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 			history, _ = h.Queries.ListRecentSquadHandoffs(ctx, db.ListRecentSquadHandoffsParams{IssueID: issue.ID, RowLimit: squadHandoffHistoryLimit})
 			historyLoaded = true
 		}
-		round := squadHandoffRound(history, author.agentID, trigger.Agent.ID)
+		// Follow the streak past the first page, since
+		// a configured round limit may exceed what that page holds.
+		round := h.squadHandoffRoundPaged(ctx, issue.ID, history, author.agentID, trigger.Agent.ID, limits.Round)
 		reason := ""
-		if round > service.SquadHandoffRoundLimit {
+		if round > limits.Round {
 			reason = squadHandoffReasonRoundLimit
 		} else {
 			if memberHandoffsToday < 0 {
@@ -155,7 +161,7 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 					Since:   pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
 				})
 			}
-			if memberHandoffsToday >= service.SquadHandoffDailyLimit {
+			if memberHandoffsToday >= int64(limits.Daily) {
 				reason = squadHandoffReasonDailyLimit
 			}
 		}
@@ -167,6 +173,11 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 		}
 		if redirect == "" {
 			redirect = reason
+			// Record the configured value the redirect hit.
+			redirectLimit = limits.Daily
+			if reason == squadHandoffReasonRoundLimit {
+				redirectLimit = limits.Round
+			}
 		}
 		agentID := uuidToString(trigger.Agent.ID)
 		for i := range targets {
@@ -188,14 +199,14 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 	}
 	for _, trigger := range kept {
 		if trigger.Agent.ID == author.squad.LeaderID {
-			plan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: author.squad.LeaderID, reason: redirect, agentID: author.squad.LeaderID})
+			plan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: author.squad.LeaderID, reason: redirect, limit: redirectLimit, agentID: author.squad.LeaderID})
 			return kept, targets
 		}
 	}
 	if leader, ok := h.routeAssignedSquadLeaderFallback(ctx, issue, "agent", uuidToString(author.agentID), opts); ok {
 		leader.NonLeaderAgentReply = true
 		kept = append(kept, leader)
-		plan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: author.squad.LeaderID, reason: redirect, agentID: author.squad.LeaderID})
+		plan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: author.squad.LeaderID, reason: redirect, limit: redirectLimit, agentID: author.squad.LeaderID})
 	}
 	return kept, targets
 }
@@ -267,6 +278,9 @@ func (h *Handler) recordSquadHandoffs(ctx context.Context, issue db.Issue, comme
 		}
 		if rec.reason != "" {
 			details["reason"] = rec.reason
+		}
+		if rec.limit > 0 { // The configured value the redirect hit
+			details["limit"] = strconv.Itoa(rec.limit)
 		}
 		h.createSquadHandoffActivity(ctx, issue, plan.author.agentID, details)
 	}

@@ -3092,6 +3092,9 @@ export const SquadSchema = z.object({
   member_preview: z.array(SquadMemberPreviewSchema).default([]),
   // Older backends predate handoff modes; they always routed through the leader.
   handoff_mode: z.enum(["leader", "direct"]).catch("leader").default("leader"),
+  // Per-squad guard overrides; null inherits.
+  handoff_round_limit: z.number().int().nullable().optional().catch(null).transform((v) => v ?? null),
+  handoff_daily_limit: z.number().int().nullable().optional().catch(null).transform((v) => v ?? null),
 }).loose();
 
 export const SquadListSchema = z.array(SquadSchema);
@@ -3112,6 +3115,8 @@ export const EMPTY_SQUAD: Squad = {
   member_count: 0,
   member_preview: [],
   handoff_mode: "leader",
+  handoff_round_limit: null,
+  handoff_daily_limit: null,
 };
 
 // Squad member status — backs the Squad detail page's Members tab. status

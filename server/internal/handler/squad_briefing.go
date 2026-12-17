@@ -259,8 +259,9 @@ const squadSteerRule = `- A worker already running on this issue gets a new comm
 
 // squadLeaderDirectHandoff tells the leader of a direct-handoff squad which
 // replies still reach it. It narrows responsibility 4's re-trigger list; the
-// guard numbers are the server's (service.SquadHandoff*Limit).
-var squadLeaderDirectHandoff = fmt.Sprintf(`## Handoff Mode: Direct
+// guard numbers are the squad's effective limits, filled in by
+// squadLeaderDirectHandoffText.
+const squadLeaderDirectHandoff = `## Handoff Mode: Direct
 
 Members of this squad hand the issue to each other directly: when a member
 finishes, it @mentions the next member (or a person) in its result comment,
@@ -270,8 +271,7 @@ exceptions. You are woken when:
 - a member's run fails;
 - the same two members pass the issue back and forth more than %d rounds;
 - the issue exceeds %d member handoffs in 24 hours.
-When you delegate the next step after one of these, the round count starts over.`,
-	service.SquadHandoffRoundLimit, service.SquadHandoffDailyLimit)
+When you delegate the next step after one of these, the round count starts over.`
 
 // squadOperatingProtocolFor assembles the protocol, selecting the parent-status
 // responsibility that matches this leader's actual authority over the issue
@@ -326,7 +326,7 @@ func buildSquadLeaderBriefing(ctx context.Context, q *db.Queries, squad db.Squad
 	}
 	if squad.HandoffMode == service.SquadHandoffModeDirect {
 		sb.WriteString("\n\n")
-		sb.WriteString(squadLeaderDirectHandoff)
+		sb.WriteString(squadLeaderDirectHandoffText(squadHandoffLimitsQ(ctx, q, squad)))
 	}
 	sb.WriteString("\n\n")
 	sb.WriteString(buildSquadRoster(ctx, q, squad))
@@ -577,7 +577,8 @@ func buildSquadMemberBriefing(ctx context.Context, q *db.Queries, squad db.Squad
 	}
 	sb.WriteString("\n")
 	if squad.HandoffMode == service.SquadHandoffModeDirect {
-		sb.WriteString(fmt.Sprintf(squadMemberHandoffDirect, leaderName, service.SquadHandoffRoundLimit, service.SquadHandoffDailyLimit))
+		limits := squadHandoffLimitsQ(ctx, q, squad)
+		sb.WriteString(fmt.Sprintf(squadMemberHandoffDirect, leaderName, limits.Round, limits.Daily))
 	} else {
 		sb.WriteString(fmt.Sprintf(squadMemberHandoffLeader, leaderName))
 	}

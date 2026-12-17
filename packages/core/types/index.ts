@@ -426,6 +426,14 @@ export type {
   SquadBriefsResponse,
 } from "./squad";
 export { SQUAD_HANDOFF_ROUND_LIMIT, SQUAD_HANDOFF_DAILY_LIMIT } from "./squad";
+export {
+  WORKSPACE_SQUAD_HANDOFF_ROUND_LIMIT_KEY,
+  WORKSPACE_SQUAD_HANDOFF_DAILY_LIMIT_KEY,
+  workspaceSquadHandoffLimits,
+  resolveSquadHandoffLimits,
+  recordedSquadHandoffRoundLimit,
+} from "./squad";
+export type { SquadHandoffLimits } from "./squad";
 export type {
   BillingBalance,
   BillingTransaction,

@@ -46,6 +46,9 @@ describe("squad handoff activity", () => {
     expect(squadHandoffNote(handoff({ kind: "leader" }), t)).toBeNull();
     expect(squadHandoffNote(handoff({ kind: "leader", reason: "round_limit" }), t))
       .toBe('activity.squad_handoff_reason_round_limit{"limit":3}');
+    // A row that recorded a configured limit shows it.
+    expect(squadHandoffNote(handoff({ kind: "leader", reason: "round_limit", limit: "30" }), t))
+      .toBe('activity.squad_handoff_reason_round_limit{"limit":30}');
     expect(squadHandoffNote(handoff({ kind: "leader", reason: "run_failed" }), t))
       .toBe("activity.squad_handoff_reason_run_failed");
   });

@@ -519,6 +519,11 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Optional squad handoff limits, saved with the rest.
+	handoffLimits, ok := readWorkspaceHandoffLimitsField(w, r)
+	if !ok {
+		return
+	}
 	var req UpdateWorkspaceRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -594,7 +599,12 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		params.AvatarUrl = pgtype.Text{String: accepted, Valid: true}
 	}
 
-	ws, err := h.Queries.UpdateWorkspace(r.Context(), params)
+	// The settings write keeps the squad handoff limits.
+	ws, err := h.updateWorkspaceKeepingHandoffLimits(r.Context(), params, handoffLimits)
+	if errors.Is(err, errWorkspaceSettingsNotObject) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		slog.Warn("update workspace failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to update workspace")

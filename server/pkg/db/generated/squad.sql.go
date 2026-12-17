@@ -46,7 +46,7 @@ func (q *Queries) AddSquadMember(ctx context.Context, arg AddSquadMemberParams) 
 const archiveSquad = `-- name: ArchiveSquad :one
 UPDATE squad SET archived_at = now(), archived_by = $2, updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode
+RETURNING id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode, handoff_round_limit, handoff_daily_limit
 `
 
 type ArchiveSquadParams struct {
@@ -71,6 +71,8 @@ func (q *Queries) ArchiveSquad(ctx context.Context, arg ArchiveSquadParams) (Squ
 		&i.AvatarUrl,
 		&i.Instructions,
 		&i.HandoffMode,
+		&i.HandoffRoundLimit,
+		&i.HandoffDailyLimit,
 	)
 	return i, err
 }
@@ -78,7 +80,7 @@ func (q *Queries) ArchiveSquad(ctx context.Context, arg ArchiveSquadParams) (Squ
 const createSquad = `-- name: CreateSquad :one
 INSERT INTO squad (workspace_id, name, description, leader_id, creator_id, avatar_url)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode
+RETURNING id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode, handoff_round_limit, handoff_daily_limit
 `
 
 type CreateSquadParams struct {
@@ -114,6 +116,8 @@ func (q *Queries) CreateSquad(ctx context.Context, arg CreateSquadParams) (Squad
 		&i.AvatarUrl,
 		&i.Instructions,
 		&i.HandoffMode,
+		&i.HandoffRoundLimit,
+		&i.HandoffDailyLimit,
 	)
 	return i, err
 }
@@ -141,7 +145,7 @@ func (q *Queries) DeleteSquadMembersByMember(ctx context.Context, arg DeleteSqua
 }
 
 const getSquad = `-- name: GetSquad :one
-SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode FROM squad WHERE id = $1
+SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode, handoff_round_limit, handoff_daily_limit FROM squad WHERE id = $1
 `
 
 func (q *Queries) GetSquad(ctx context.Context, id pgtype.UUID) (Squad, error) {
@@ -161,12 +165,14 @@ func (q *Queries) GetSquad(ctx context.Context, id pgtype.UUID) (Squad, error) {
 		&i.AvatarUrl,
 		&i.Instructions,
 		&i.HandoffMode,
+		&i.HandoffRoundLimit,
+		&i.HandoffDailyLimit,
 	)
 	return i, err
 }
 
 const getSquadInWorkspace = `-- name: GetSquadInWorkspace :one
-SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode FROM squad WHERE id = $1 AND workspace_id = $2
+SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode, handoff_round_limit, handoff_daily_limit FROM squad WHERE id = $1 AND workspace_id = $2
 `
 
 type GetSquadInWorkspaceParams struct {
@@ -191,6 +197,8 @@ func (q *Queries) GetSquadInWorkspace(ctx context.Context, arg GetSquadInWorkspa
 		&i.AvatarUrl,
 		&i.Instructions,
 		&i.HandoffMode,
+		&i.HandoffRoundLimit,
+		&i.HandoffDailyLimit,
 	)
 	return i, err
 }
@@ -466,7 +474,7 @@ func (q *Queries) ListSquadMembers(ctx context.Context, squadID pgtype.UUID) ([]
 }
 
 const listSquads = `-- name: ListSquads :many
-SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode FROM squad WHERE workspace_id = $1 AND archived_at IS NULL ORDER BY created_at ASC
+SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode, handoff_round_limit, handoff_daily_limit FROM squad WHERE workspace_id = $1 AND archived_at IS NULL ORDER BY created_at ASC
 `
 
 func (q *Queries) ListSquads(ctx context.Context, workspaceID pgtype.UUID) ([]Squad, error) {
@@ -492,6 +500,8 @@ func (q *Queries) ListSquads(ctx context.Context, workspaceID pgtype.UUID) ([]Sq
 			&i.AvatarUrl,
 			&i.Instructions,
 			&i.HandoffMode,
+			&i.HandoffRoundLimit,
+			&i.HandoffDailyLimit,
 		); err != nil {
 			return nil, err
 		}
@@ -504,7 +514,7 @@ func (q *Queries) ListSquads(ctx context.Context, workspaceID pgtype.UUID) ([]Sq
 }
 
 const lockSquadForAutopilotAssignment = `-- name: LockSquadForAutopilotAssignment :one
-SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode FROM squad
+SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode, handoff_round_limit, handoff_daily_limit FROM squad
 WHERE id = $1 AND workspace_id = $2
 FOR SHARE
 `
@@ -535,12 +545,14 @@ func (q *Queries) LockSquadForAutopilotAssignment(ctx context.Context, arg LockS
 		&i.AvatarUrl,
 		&i.Instructions,
 		&i.HandoffMode,
+		&i.HandoffRoundLimit,
+		&i.HandoffDailyLimit,
 	)
 	return i, err
 }
 
 const lockSquadForUpdate = `-- name: LockSquadForUpdate :one
-SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode FROM squad
+SELECT id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode, handoff_round_limit, handoff_daily_limit FROM squad
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE
 `
@@ -570,6 +582,8 @@ func (q *Queries) LockSquadForUpdate(ctx context.Context, arg LockSquadForUpdate
 		&i.AvatarUrl,
 		&i.Instructions,
 		&i.HandoffMode,
+		&i.HandoffRoundLimit,
+		&i.HandoffDailyLimit,
 	)
 	return i, err
 }
@@ -643,7 +657,7 @@ UPDATE squad SET
     handoff_mode = COALESCE($7, handoff_mode),
     updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode
+RETURNING id, workspace_id, name, description, leader_id, creator_id, created_at, updated_at, archived_at, archived_by, avatar_url, instructions, handoff_mode, handoff_round_limit, handoff_daily_limit
 `
 
 type UpdateSquadParams struct {
@@ -681,6 +695,8 @@ func (q *Queries) UpdateSquad(ctx context.Context, arg UpdateSquadParams) (Squad
 		&i.AvatarUrl,
 		&i.Instructions,
 		&i.HandoffMode,
+		&i.HandoffRoundLimit,
+		&i.HandoffDailyLimit,
 	)
 	return i, err
 }
