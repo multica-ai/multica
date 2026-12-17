@@ -177,3 +177,32 @@ func TestPiCleanupRuntimeExitBeforeToolOwnershipConfirmed(t *testing.T) {
 		t.Fatal("unfinished tool ownership was reported as confirmed after runtime exit")
 	}
 }
+
+func TestProcessesExitedChecksBirthIdentity(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	info, err := readCursorUnixProcessInfo(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := ProcessIdentity{PID: info.pid, Start: info.start}
+	if exited, err := ProcessesExited([]ProcessIdentity{live}); err != nil || exited {
+		t.Fatalf("live process: exited=%v err=%v", exited, err)
+	}
+	// The same PID with another start time is a different process.
+	reused := ProcessIdentity{PID: info.pid, Start: info.start + 1}
+	if exited, err := ProcessesExited([]ProcessIdentity{reused}); err != nil || !exited {
+		t.Fatalf("reused PID: exited=%v err=%v", exited, err)
+	}
+	if exited, err := ProcessesExited([]ProcessIdentity{{PID: info.pid}}); err == nil || exited {
+		t.Fatalf("identity without start time: exited=%v err=%v", exited, err)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if exited, err := ProcessesExited([]ProcessIdentity{live}); err != nil || !exited {
+		t.Fatalf("reaped process: exited=%v err=%v", exited, err)
+	}
+}

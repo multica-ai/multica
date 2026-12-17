@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"sync"
 	"time"
 
@@ -31,10 +32,10 @@ const ScopeKindAutopilotTrigger = "autopilot_trigger"
 const DefaultAutopilotScheduleTimezone = "UTC"
 
 // maxAutopilotScheduleLateness is the acceptance window for dispatching a
-// cron occurrence after its configured plan_time. Normal scheduler jitter is
-// tens of seconds; anything beyond this is a stale catch-up and should wait
-// for the next configured slot instead of firing at an arbitrary activation
-// time.
+// cron occurrence after it became due: its plan_time plus the trigger's
+// autopilotScheduleOffset. Normal tick lag is tens of seconds; anything beyond
+// this is a stale catch-up and should wait for the next configured slot
+// instead of firing at an arbitrary activation time.
 const maxAutopilotScheduleLateness = 5 * time.Minute
 
 // AutopilotScheduleDispatcher is the narrow contract this job needs
@@ -86,10 +87,15 @@ type AutopilotScheduleDispatcher interface {
 //     attempts < MaxAttempts lets the next tick steal the lease and
 //     re-enter dispatch — DispatchAutopilotForPlan's idempotent lookup
 //     then returns the already-created run rather than duplicating it.
+//
+// jitter spreads triggers that fire at minute 0 or 30: each one is
+// dispatched a fixed offset in [0, jitter) after its plan_time (see
+// autopilotScheduleOffset). Zero dispatches every trigger at its plan_time.
 func AutopilotScheduleDispatchJob(
 	pool *pgxpool.Pool,
 	queries *db.Queries,
 	dispatcher AutopilotScheduleDispatcher,
+	jitter time.Duration,
 ) JobSpec {
 	cache := newAutopilotScheduleCache()
 
@@ -115,7 +121,7 @@ func AutopilotScheduleDispatchJob(
 		MaxPlansPerTick: 5,
 
 		Scopes:        autopilotScopes(pool, queries, cache),
-		PlansForScope: autopilotPlansForScope(cache),
+		PlansForScope: autopilotPlansForScope(cache, jitter),
 		Handler:       autopilotHandler(queries, dispatcher),
 	}
 }
@@ -232,7 +238,13 @@ func autopilotScopes(
 // past the failed bucket and the occurrence would be lost — the
 // canonical bug from the #4444 review where a claim+crash sequence
 // could leak a scheduled occurrence (MUL-3551 acceptance ③).
-func autopilotPlansForScope(cache *autopilotScheduleCache) func(
+//
+// A trigger with a non-zero autopilotScheduleOffset is planned against a
+// clock that runs offset behind `now`: an occurrence becomes due offset
+// after its plan_time, and the lateness window is measured from then. The
+// returned plan_time is still the cron occurrence itself, so the
+// sys_cron_executions and autopilot_run idempotency keys do not change.
+func autopilotPlansForScope(cache *autopilotScheduleCache, jitter time.Duration) func(
 	ctx context.Context, scope Scope, now time.Time, latest LatestPlanInfo,
 ) ([]time.Time, error) {
 	return func(ctx context.Context, scope Scope, now time.Time, latest LatestPlanInfo) ([]time.Time, error) {
@@ -289,14 +301,15 @@ func autopilotPlansForScope(cache *autopilotScheduleCache) func(
 		default:
 			after = cfg.CreatedAt
 		}
+		dueBy := now.Add(-autopilotScheduleOffset(cfg.TriggerID, cfg.CronExpression, jitter))
 		// Enumerate only dispatchable history so the 1024-entry cap cannot
 		// hide recent occurrences after a long pause. Subtract 1ns because
 		// enumeration excludes `after`, but the lateness bound is inclusive.
-		if floor := now.Add(-maxAutopilotScheduleLateness); after.Before(floor) {
+		if floor := dueBy.Add(-maxAutopilotScheduleLateness); after.Before(floor) {
 			after = floor.Add(-time.Nanosecond)
 		}
 
-		occs, err := service.NextOccurrencesUTC(cfg.CronExpression, cfg.Timezone, after, now)
+		occs, err := service.NextOccurrencesUTC(cfg.CronExpression, cfg.Timezone, after, dueBy)
 		if err != nil {
 			return nil, fmt.Errorf("autopilot plans: cron eval for trigger %s: %w", scope.ID, err)
 		}
@@ -305,11 +318,28 @@ func autopilotPlansForScope(cache *autopilotScheduleCache) func(
 		}
 		// CatchUpLatestOnly: collapse missed fires to the most recent.
 		latestDue := occs[len(occs)-1]
-		if isAutopilotSchedulePlanStale(now, latestDue) {
+		if isAutopilotSchedulePlanStale(dueBy, latestDue) {
 			return nil, nil
 		}
 		return []time.Time{latestDue}, nil
 	}
+}
+
+// autopilotScheduleOffset is how long after each cron occurrence a trigger
+// is dispatched (MUL-11402). Schedules are commonly written for minute 0 or 30
+// ("0 9 * * *", "*/30 * * * *"), so dispatching them exactly on time starts
+// all of their runs in the same scheduler tick. A trigger whose cron fires
+// at minute 0 or 30 gets an offset in [0, jitter) derived from its ID —
+// stable across ticks, restarts, and replicas — and every other trigger
+// keeps running on time, which leaves a minute other than 0 or 30 as the way
+// to ask for an exact start.
+func autopilotScheduleOffset(triggerID, cronExpr string, jitter time.Duration) time.Duration {
+	if jitter <= 0 || !service.CronFiresOnHourOrHalfHour(cronExpr) {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(triggerID))
+	return time.Duration(h.Sum64() % uint64(jitter))
 }
 
 func isAutopilotSchedulePlanStale(now, planTime time.Time) bool {

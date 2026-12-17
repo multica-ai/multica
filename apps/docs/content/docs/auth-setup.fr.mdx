@@ -59,7 +59,9 @@ Modes de connexion courants :
 |---|---|
 | Relais anonyme interne | `SMTP_PORT=25`, laissez le nom d'utilisateur et le mot de passe vides |
 | STARTTLS | `SMTP_PORT=587` ; passe à TLS par défaut lorsque le serveur le prend en charge |
-| TLS implicite | `SMTP_PORT=465`, ou définissez explicitement `SMTP_TLS=implicit` |
+| TLS implicite | Définissez `SMTP_TLS=implicit`, ou utilisez `SMTP_PORT=465` sans définir `SMTP_TLS` |
+
+Laissez `SMTP_USERNAME` vide pour ignorer l'authentification. Utilisez TLS pour un relais distant qui exige une authentification. Si le relais annonce `LOGIN` mais pas `PLAIN`, Multica utilise directement `LOGIN`. Sinon, Multica essaie `PLAIN` et ne réessaie avec `LOGIN` que si le relais le propose et indique que `PLAIN` n'est pas pris en charge. Un mot de passe incorrect ne déclenche pas de nouvel essai.
 
 Si `SMTP_FROM_EMAIL` n'est pas défini, il se rabat sur `RESEND_FROM_EMAIL`. Avec une autorité de certification privée ou des certificats auto-signés, vous devez ajouter l'autorité de certification au magasin de confiance du conteneur ; `SMTP_TLS_INSECURE=true` désactive la vérification des certificats et ne doit être utilisé que temporairement, sur un réseau interne de confiance.
 

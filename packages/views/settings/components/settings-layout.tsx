@@ -396,7 +396,7 @@ export function SettingsViewTabs<T extends string>({
                 transition={transition}
                 aria-hidden="true"
                 data-slot="settings-view-tabs-indicator"
-                className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-sm"
+                className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface"
               />
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5">

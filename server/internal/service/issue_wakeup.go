@@ -593,7 +593,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		}
 	}
 	var activities []wakeupActivity
-	if !existingID.Valid {
+	if !existingID.Valid || enable != nil {
 		actorType, actorID := "member", member
 		if source.Valid {
 			var agentID pgtype.UUID
@@ -601,11 +601,15 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 				actorType, actorID = "agent", agentID
 			}
 		}
-		created, e := recordWakeupActivity(ctx, q, out, wakeupActivityCreated, actorType, actorID, nil)
+		action := wakeupActivityCreated
+		if enable != nil {
+			action = wakeupActivityEnabled
+		}
+		act, e := recordWakeupActivity(ctx, q, out, action, actorType, actorID, nil)
 		if e != nil {
 			return out, e
 		}
-		activities = append(activities, created)
+		activities = append(activities, act)
 	}
 	// Subscribe and inspect the concrete source under the same row lock. This
 	// closes the already-terminal race even if the caller exits immediately.
@@ -750,7 +754,19 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 	// claimed holds every rule visited or queued in this pass. Never nil:
 	// "id = ANY(NULL)" is NULL and would exclude every rule.
 	claimed := []pgtype.UUID{}
+	isClaimed := map[pgtype.UUID]bool{}
+	claim := func(rows []db.IssueWakeup) {
+		for _, w := range rows {
+			claimed = append(claimed, w.ID)
+			isClaimed[w.ID] = true
+		}
+	}
 	var inputQ, dueQ []db.IssueWakeup
+	// dueList holds the due lane's rules for the whole pass, oldest first. It
+	// is read once, on first use: scanning again for every batch repeated the
+	// whole due scan several times per pass (MUL-11136).
+	var dueList []db.IssueWakeup
+	dueRead := false
 	inputDrained, dueDrained := false, false
 	var inputSpent time.Duration
 	inputs, due := 0, 0
@@ -777,32 +793,40 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 			}
 			inputDrained = len(rows) < limit
 			inputQ = rows
-			for _, w := range rows {
-				claimed = append(claimed, w.ID)
-			}
+			claim(rows)
 			room -= len(rows)
 		}
 		if len(dueQ) == 0 && !dueDrained && room > 0 {
+			if !dueRead {
+				// The due scan only nominates rules, so it may lag primary.
+				// Dispatch locks each rule on primary and decides from that
+				// row, as it already must for a rule that changes between the
+				// scan and its turn in the pass: one already advanced is no
+				// longer due and does not fire again. A rule created, changed
+				// or newly due after the scan waits for the next pass, so it is
+				// late by the replication lag or by at most one pass.
+				rows, err := dbreader.Read(ctx, s.Tasks.readSelector(), dbreader.BusinessWakeupDueScan, dbreader.EventualConsistency,
+					func(ctx context.Context, q *db.Queries) ([]db.IssueWakeup, error) {
+						return q.ListDueWakeups(ctx, db.ListDueWakeupsParams{WorkspaceIds: workspaceIDs, RowLimit: wakeupTickMaxRules})
+					})
+				if err != nil {
+					return errors.Join(append(errs, err)...)
+				}
+				dueList, dueRead = rows, true
+			}
+			// Rules leave the list a batch at a time, as when each batch was
+			// its own scan: until its batch comes up, a due rule that also has
+			// inputs can still be taken by the input lane, and is then skipped
+			// here. A full list that runs out has filled the rule cap.
 			limit := min(wakeupTickBatch-len(inputQ), room)
-			// The due scan only nominates rules, so it may lag primary.
-			// Dispatch locks each rule on primary and decides from that row,
-			// as it already must for a rule that changes between the scan and
-			// its turn in the batch: one already advanced is no longer due and
-			// does not fire again. A rule created or changed after the
-			// replica's position waits for a pass that reads it, so it is late
-			// by the replication lag.
-			rows, err := dbreader.Read(ctx, s.Tasks.readSelector(), dbreader.BusinessWakeupDueScan, dbreader.EventualConsistency,
-				func(ctx context.Context, q *db.Queries) ([]db.IssueWakeup, error) {
-					return q.ListDueWakeups(ctx, db.ListDueWakeupsParams{WorkspaceIds: workspaceIDs, SkipIds: claimed, RowLimit: int32(limit)})
-				})
-			if err != nil {
-				return errors.Join(append(errs, err)...)
+			for len(dueQ) < limit && len(dueList) > 0 {
+				if w := dueList[0]; !isClaimed[w.ID] {
+					dueQ = append(dueQ, w)
+				}
+				dueList = dueList[1:]
 			}
-			dueDrained = len(rows) < limit
-			dueQ = rows
-			for _, w := range rows {
-				claimed = append(claimed, w.ID)
-			}
+			claim(dueQ)
+			dueDrained = len(dueList) == 0
 		}
 		// Due work is left while the lane has queued rules or can still fetch.
 		dueLeft := len(dueQ) > 0 || (!dueDrained && wakeupTickMaxRules > len(claimed))
@@ -1483,6 +1507,7 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	if out.SystemRule.Valid || (out.CreatedBy != member && membership.Role != "owner" && membership.Role != "admin") {
 		return db.IssueWakeup{}, ErrWakeupForbidden
 	}
+	wasEnabled := out.Enabled
 	_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),updated_at=now() WHERE id=$1", id)
 	if err != nil {
 		return out, err
@@ -1498,9 +1523,17 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	if err != nil {
 		return out, err
 	}
+	var disabledAct wakeupActivity
+	if wasEnabled {
+		disabledAct, err = recordWakeupActivity(ctx, q, out, wakeupActivityDisabled, "member", member, nil)
+		if err != nil {
+			return out, err
+		}
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, err
 	}
+	s.publishWakeupActivities(disabledAct)
 	for _, task := range tasks {
 		s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 	}

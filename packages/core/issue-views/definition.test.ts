@@ -191,3 +191,37 @@ describe("a created or updated date in a saved view", () => {
     expect(liveStateFor(broken).getState().dateFilter).toBeNull();
   });
 });
+
+describe("assignee type in a saved view (scope_variant)", () => {
+  it("reports unmodified when assigneeTypeFilter matches scope_variant and modified when it diverges", () => {
+    const view = { query: {}, display: {}, scope_variant: "agents" };
+    const store = liveStateFor(view);
+    store.getState().setAssigneeTypeFilter("agents");
+
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(false);
+    expect([...modifiedFilterDimensions(view, store.getState())]).toEqual([]);
+
+    store.getState().setAssigneeTypeFilter("members");
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(true);
+    expect([...modifiedFilterDimensions(view, store.getState())]).toEqual(["assigneeType"]);
+
+    store.getState().setAssigneeTypeFilter("all");
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(true);
+    expect([...modifiedFilterDimensions(view, store.getState())]).toEqual(["assigneeType"]);
+  });
+
+  it("reports setting assigneeTypeFilter on a variant-free view as modified, and ignores my-view variants", () => {
+    const workspaceView = { query: {}, display: {}, scope_variant: null };
+    const store = liveStateFor(workspaceView);
+    expect(isIssueViewModified(workspaceView, store.getState()).filters).toBe(false);
+
+    store.getState().setAssigneeTypeFilter("agents");
+    expect(isIssueViewModified(workspaceView, store.getState()).filters).toBe(true);
+    expect([...modifiedFilterDimensions(workspaceView, store.getState())]).toEqual(["assigneeType"]);
+
+    // My-issues views carry a relation variant ("assigned"), never an assignee type.
+    const myView = { query: {}, display: {}, scope_variant: "assigned" };
+    const myStore = liveStateFor(myView);
+    expect(isIssueViewModified(myView, myStore.getState()).filters).toBe(false);
+  });
+});

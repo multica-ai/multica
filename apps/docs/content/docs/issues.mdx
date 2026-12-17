@@ -23,6 +23,8 @@ An issue is Multica's basic unit for organizing work: a feature, a bug, an inves
 | **Activity and execution log** | Comments, status changes, runs, and results returned by agents. |
 | **Deliverables** | Files uploaded in comments, with re-uploads of the same file kept as versions. |
 
+Issue descriptions use the same block editor as [Workspace docs](/workspace-docs): type `/` to insert headings, lists, callouts, toggles, code blocks (with a searchable language picker), Mermaid diagrams, tables, or files, use block handles on the issue page or `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) to reorder blocks, drag image edges to resize and add captions, and type `#` to link another issue. The `/` block menu also works in the manual create dialog.
+
 ![Issue detail: description, discussion, properties on the right, and the execution log](/images/docs/quickstart-run-result.webp)
 
 ## Create an issue
@@ -33,7 +35,7 @@ Each issue has a number, such as `MUL-123`. The digits increment within the work
 
 ### Create with agent
 
-Describe the work, pick an agent or squad under **Created by**, and click **Create**. The dialog closes right away. The agent works in the background, turns the request into a title and description, and creates the issue; success or failure lands in your inbox. A failure notification has **Edit as advanced form**, which puts your original request into the manual form.
+Describe the work, pick an agent or squad under **Created by**, and click **Create**. The dialog closes right away. The agent works in the background, turns the request into a title and description, and creates the issue; success or failure lands in your inbox. A failure notification has **Edit as advanced form**, which puts your original request into the manual form. It also has **Submit again**, which reopens this dialog with your request and agent filled in; nothing is sent until you click **Create**. If the original attachments cannot be loaded because of a temporary error, neither form opens; try again in a moment. Attachments that were deleted or that you can no longer access are left out. A short, one-line reason is shown on the notification; longer output from the agent is under **Technical details**, collapsed by default.
 
 <IssueDraftDemo />
 
@@ -127,7 +129,7 @@ Archive a property you no longer use: it disappears from pickers and filters, th
 
 An issue is the persistent record of a piece of work; a [run](/tasks) is one concrete run by an agent. One issue can produce several runs over time — a first implementation, follow-up changes, another check. A completed run only means that run ended, and an agent answering a question does not mean the issue's work has been delivered; whether the issue is finished is determined by the issue's status.
 
-Activity entries and completed top-level runs that leave no comment (and no `result.comment` output) share one unified process track in the issue timeline. One or two consecutive process events stay visible directly (with a single quiet run rendered as a compact inline row rather than a full card). Three or more older process events collapse into a single summary line showing participating actors, the highest-signal change, any quiet-run count, and the time span; two or more consecutive quiet-only runs also fold at the end of the timeline, while a trailing activity block shows the 4 most recent events with a toggle to reveal earlier ones. Click a folded line to expand the rows in place, or follow a deep link or the header's run chip to open it automatically. Failed, cancelled, active, output-bearing, and in-thread runs stay visible outside the fold. When an issue has both comments and process activity, use the **All** / **Comments** / **Activity** filter in the Activity header to focus the timeline. In the **Activity** view, process events flatten into a single continuous stream (while still grouping two or more consecutive quiet runs) and show the 20 most recent rows by default with one top toggle for earlier entries.
+Activity entries and completed top-level runs that leave no comment (and no `result.comment` output) share one unified process track in the issue timeline. One or two consecutive process events stay visible directly (with a single quiet run rendered as a compact inline row rather than a full card). Three or more older process events collapse into a single summary line showing participating actors, the highest-signal change, any quiet-run count, and the time span; two or more consecutive quiet-only runs also fold at the end of the timeline, while a trailing activity block shows the 4 most recent events with a toggle to reveal earlier ones. Click a folded line to expand the rows in place, or follow a deep link or the header's run chip to open it automatically. Failed, cancelled, active, output-bearing, and in-thread runs stay visible outside the fold. When an issue has both comments and process activity, use the **All** / **Comments** / **Activity** filter in the Activity header to focus the timeline. **Activity** shows the full history in chronological order, including previews of comments and replies. Two or more consecutive quiet runs still share one expandable row.
 
 ## Deliverables
 
@@ -148,6 +150,8 @@ An issue's direct children are listed under **Sub-issues** below its description
 Creating a sub-issue from a parent prefills its project and, when set, its assignee. In manual create, **Copy parent fields** lets you choose priority, labels, dates, or individual custom properties to copy. Only the selected values replace your form values, once; later parent changes do not sync. The child keeps its own description and status. Labels, start date, and custom properties stay in the manual draft when switching to Create with agent.
 
 Sub-issues can be given a **stage** to advance in batches — 1, 2, 3. A later stage automatically waits for every sub-issue in all earlier stages to reach `done` or `cancelled`: sub-issues created in `todo` start automatically once earlier stages finish, while sub-issues parked in `backlog` stay parked and wake the parent's assignee to review and promote them. The parent is also woken when every sub-issue closes (sub-issues without a stage count as one batch and notify once when they all finish). See [Relations](#relations) and [Issue wakeups](/issue-wakeups) for the full rules.
+
+When creating or editing a sub-issue, open **Stage** to choose from stages 1–10 or type a whole number from 1 to 2147483647 and press Enter. The list expands for nearby stages and skips long gaps. Batch menus only offer the listed choices.
 
 ## Views and display settings [#switch-views]
 
@@ -191,6 +195,8 @@ If some issues cannot take a change, the others are still updated. The result na
 - When the selection spans several projects, the status menu offers only statuses every selected issue's workflow allows. An issue that does not support a change keeps its value, and the rest are updated.
 - Batch status changes apply directly. Agent-assigned issues that leave `backlog` start running as usual.
 - Batch-assigning to an agent or squad first asks you to confirm the runs that will start; if every selected issue is in `backlog`, the assignment applies directly.
+
+Reversible single-issue changes (status, assignee, priority, project), drag-and-drop moves on lists and boards, and batch attribute updates show an **Undo** toast for 8 seconds. Outside text fields and dialogs, pressing `⌘Z` (`Ctrl+Z` on Windows and Linux) or `Z` also reverts the latest change without starting agent runs.
 
 ## Relations [#relations]
 

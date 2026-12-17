@@ -74,8 +74,8 @@ type ModelListRequest struct {
 	// Status is already "completed" and Models is already populated, so a client
 	// that ignores this field behaves exactly as before. CachedAt carries the
 	// snapshot's capture time for clients that want to surface freshness.
-	// Neither field is ever persisted in the request store; they only exist on
-	// the synthetic cache-hit response.
+	// They are set on the synthetic cache-hit response, and on a live request
+	// whose fallback report was answered with the cached catalog instead.
 	Cached   bool       `json:"cached,omitempty"`
 	CachedAt *time.Time `json:"cached_at,omitempty"`
 }
@@ -177,7 +177,9 @@ type ModelListStore interface {
 	// PopPending handles "queue empty after probe" by returning nil.
 	HasPending(ctx context.Context, runtimeID string) (bool, error)
 	PopPending(ctx context.Context, runtimeID string) (*ModelListRequest, error)
-	Complete(ctx context.Context, id string, models []ModelEntry, unavailable []UnavailableModelEntry, supported bool) error
+	// Complete records a completed request. A non-nil cachedAt marks the result
+	// as served from the catalog cache captured at that time.
+	Complete(ctx context.Context, id string, models []ModelEntry, unavailable []UnavailableModelEntry, supported bool, cachedAt *time.Time) error
 	Fail(ctx context.Context, id string, errMsg string) error
 }
 
@@ -295,7 +297,7 @@ func (s *InMemoryModelListStore) PopPending(_ context.Context, runtimeID string)
 	return oldest, nil
 }
 
-func (s *InMemoryModelListStore) Complete(_ context.Context, id string, models []ModelEntry, unavailable []UnavailableModelEntry, supported bool) error {
+func (s *InMemoryModelListStore) Complete(_ context.Context, id string, models []ModelEntry, unavailable []UnavailableModelEntry, supported bool, cachedAt *time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -304,6 +306,8 @@ func (s *InMemoryModelListStore) Complete(_ context.Context, id string, models [
 		req.Models = models
 		req.UnavailableModels = unavailable
 		req.Supported = supported
+		req.Cached = cachedAt != nil
+		req.CachedAt = cachedAt
 		req.UpdatedAt = time.Now()
 	}
 	return nil
@@ -566,13 +570,26 @@ func (h *Handler) ReportModelListResult(w http.ResponseWriter, r *http.Request) 
 			supported = *body.Supported
 		}
 		partialEffort := body.Fallback && body.EffortDiscoveryIncomplete && supported && len(body.Models) > 0
-		models := body.Models
+		models, unavailable := body.Models, body.UnavailableModels
+		var cachedAt *time.Time
 		if partialEffort && rt.Provider == "hermes" {
 			if complete := h.cachedModelCatalog(r.Context(), runtimeID); complete != nil {
 				models = fillMissingModelThinking(models, complete.Models)
 			}
+		} else if body.Fallback && !partialEffort {
+			// An incomplete discovery is not a catalog: answering the refresh
+			// with it would replace the picker's complete list (and its
+			// reasoning levels) with whatever the degraded probe saw. Serve the
+			// last known good catalog instead, labelled as cached so clients
+			// keep revalidating it. With nothing cached, this report's models
+			// are still the best the picker can offer.
+			if cached, _ := h.currentModelCatalog(r.Context(), runtimeID, rt.Provider); cached != nil {
+				models, unavailable, supported = cached.Models, cached.UnavailableModels, cached.Supported
+				storedAt := cached.StoredAt
+				cachedAt = &storedAt
+			}
 		}
-		if err := h.ModelListStore.Complete(r.Context(), requestID, models, body.UnavailableModels, supported); err != nil {
+		if err := h.ModelListStore.Complete(r.Context(), requestID, models, unavailable, supported, cachedAt); err != nil {
 			// Surface the store failure as 5xx so the daemon can retry instead
 			// of swallowing the report (leaves the request stuck in running
 			// until the server-side timeout, which is exactly the "looks OK

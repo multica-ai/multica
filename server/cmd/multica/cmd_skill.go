@@ -139,6 +139,8 @@ func init() {
 	skillCreateCmd.Flags().Bool("content-stdin", false, "Read skill content from stdin. Mutually exclusive with --content and --content-file.")
 	skillCreateCmd.Flags().String("content-file", "", "Read skill content from a UTF-8 file. Mutually exclusive with --content and --content-stdin.")
 	skillCreateCmd.Flags().String("config", "", "Skill config as JSON string")
+	skillCreateCmd.Flags().String("visibility", "", "Who may view the skill: workspace (default) or members")
+	skillCreateCmd.Flags().StringSlice("visible-to", nil, "With --visibility members: member user id(s) who may view the skill besides you and workspace admins. Repeatable or comma-separated.")
 	skillCreateCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// skill update
@@ -148,6 +150,8 @@ func init() {
 	skillUpdateCmd.Flags().Bool("content-stdin", false, "Read new content from stdin. Mutually exclusive with --content and --content-file.")
 	skillUpdateCmd.Flags().String("content-file", "", "Read new content from a UTF-8 file. Mutually exclusive with --content and --content-stdin.")
 	skillUpdateCmd.Flags().String("config", "", "New config as JSON string")
+	skillUpdateCmd.Flags().String("visibility", "", "Who may view the skill: workspace (clears --visible-to) or members")
+	skillUpdateCmd.Flags().StringSlice("visible-to", nil, "Replace the member user id(s) who may view a members-only skill. Repeatable or comma-separated; pass \"\" to clear.")
 	skillUpdateCmd.Flags().Int64("base-revision", 0, "Revision from skill get; the update fails instead of overwriting if the skill changed since")
 	skillUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -327,13 +331,14 @@ func runSkillList(cmd *cobra.Command, _ []string) error {
 		return cli.PrintJSON(os.Stdout, skills)
 	}
 
-	headers := []string{"ID", "NAME", "DESCRIPTION", "CREATED_AT"}
+	headers := []string{"ID", "NAME", "DESCRIPTION", "VISIBILITY", "CREATED_AT"}
 	rows := make([][]string, 0, len(skills))
 	for _, s := range skills {
 		rows = append(rows, []string{
 			strVal(s, "id"),
 			strVal(s, "name"),
 			strVal(s, "description"),
+			skillVisibilityCell(s),
 			strVal(s, "created_at"),
 		})
 	}
@@ -360,11 +365,12 @@ func runSkillGet(cmd *cobra.Command, args []string) error {
 		return cli.PrintJSON(os.Stdout, skill)
 	}
 
-	headers := []string{"ID", "NAME", "DESCRIPTION", "REVISION", "CREATED_AT"}
+	headers := []string{"ID", "NAME", "DESCRIPTION", "VISIBILITY", "REVISION", "CREATED_AT"}
 	rows := [][]string{{
 		strVal(skill, "id"),
 		strVal(skill, "name"),
 		strVal(skill, "description"),
+		skillVisibilityCell(skill),
 		strVal(skill, "revision"),
 		strVal(skill, "created_at"),
 	}}
@@ -403,6 +409,9 @@ func runSkillCreate(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("--config must be valid JSON: %w", err)
 		}
 		body["config"] = config
+	}
+	if err := addSkillVisibilityFlags(cmd, body); err != nil {
+		return err
 	}
 
 	ctx, cancel := cli.APIContext(context.Background())
@@ -452,9 +461,12 @@ func runSkillUpdate(cmd *cobra.Command, args []string) error {
 		}
 		body["config"] = config
 	}
+	if err := addSkillVisibilityFlags(cmd, body); err != nil {
+		return err
+	}
 
 	if len(body) == 0 {
-		return fmt.Errorf("no fields to update; use --name, --description, --content, or --config")
+		return fmt.Errorf("no fields to update; use --name, --description, --content, --config, --visibility, or --visible-to")
 	}
 	base, hasBase, err := skillBaseRevision(cmd)
 	if err != nil {
@@ -479,6 +491,40 @@ func runSkillUpdate(cmd *cobra.Command, args []string) error {
 
 	fmt.Printf("Skill updated: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
 	return nil
+}
+
+// addSkillVisibilityFlags copies --visibility and --visible-to into a create
+// or update body. The server validates the values.
+func addSkillVisibilityFlags(cmd *cobra.Command, body map[string]any) error {
+	if cmd.Flags().Changed("visibility") {
+		v, _ := cmd.Flags().GetString("visibility")
+		if v != "workspace" && v != "members" {
+			return fmt.Errorf("--visibility must be workspace or members")
+		}
+		body["visibility"] = v
+	}
+	if cmd.Flags().Changed("visible-to") {
+		ids, _ := cmd.Flags().GetStringSlice("visible-to")
+		visibleTo := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if id = strings.TrimSpace(id); id != "" {
+				visibleTo = append(visibleTo, id)
+			}
+		}
+		body["visible_to"] = visibleTo
+	}
+	return nil
+}
+
+// skillVisibilityCell renders a skill's visibility for table output, with
+// the number of listed members for a members-only skill.
+func skillVisibilityCell(skill map[string]any) string {
+	visibility := strVal(skill, "visibility")
+	if visibility != "members" {
+		return visibility
+	}
+	listed, _ := skill["visible_to"].([]any)
+	return fmt.Sprintf("members (%d)", len(listed))
 }
 
 func runSkillDelete(cmd *cobra.Command, args []string) error {
