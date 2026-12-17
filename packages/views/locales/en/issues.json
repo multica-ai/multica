@@ -1618,7 +1618,7 @@
       "progress": "{{done}}/{{total}} finished",
       "waiting_on": "waiting on {{ids}}",
       "skip_title": "Skipped when",
-      "skip": "The issue is in backlog; it catches up once the issue leaves backlog",
+      "skip": "The issue is in a parked status; it catches up once the issue leaves it",
       "source": "System rule · on for issues with sub-issues",
       "enable": "On for this issue",
       "toggle": "Wake the assignee when sub-issues finish",

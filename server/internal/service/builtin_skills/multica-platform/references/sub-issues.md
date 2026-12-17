@@ -116,7 +116,7 @@ then promote the next stage:
 ```bash
 multica issue children <parent-id>                    # sub-issues grouped by stage
 multica issue status <parked-child-id> todo           # promote a parked child once deps are met
-multica issue assign <unassigned-child-id> <agent>    # start an unassigned todo child (setting status todo again does not start it)
+multica issue assign <unassigned-child-id> --to <agent> # start an unassigned todo child (setting status todo again does not start it)
 ```
 
 `issue children --output json` reports per-stage `done` counts, including custom

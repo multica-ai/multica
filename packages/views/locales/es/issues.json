@@ -1529,7 +1529,7 @@
       "progress": "{{done}}/{{total}} terminadas",
       "waiting_on": "esperando a {{ids}}",
       "skip_title": "Omitida cuando",
-      "skip": "La tarea está en backlog; se pone al día al salir de backlog",
+      "skip": "La tarea está en un estado en pausa; se pone al día al salir de él",
       "source": "Regla del sistema · activa en tareas con subtareas",
       "enable": "Activada para esta tarea",
       "toggle": "Activar al asignado cuando terminen las subtareas",

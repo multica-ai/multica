@@ -1618,7 +1618,7 @@
       "progress": "{{done}}/{{total}} concluídas",
       "waiting_on": "aguardando {{ids}}",
       "skip_title": "Ignorada quando",
-      "skip": "A tarefa está no backlog; ela é retomada assim que sair do backlog",
+      "skip": "A tarefa está em um status estacionado; ela é retomada assim que sair dele",
       "source": "Regra do sistema · ativa para tarefas com subtarefas",
       "enable": "Ativada para esta tarefa",
       "toggle": "Acionar o responsável quando as subtarefas terminarem",
