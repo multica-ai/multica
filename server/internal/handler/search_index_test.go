@@ -402,18 +402,25 @@ func TestSearchIndexChangesMatchSnapshotDefinition(t *testing.T) {
 	}
 }
 
-// A catch-up seeks to what the since snapshot has not seen instead of walking
-// every change the workspace has logged: with nothing new, it reads a few
-// pages however long the workspace's history is.
-func TestSearchIndexChangesSkipConsumedHistory(t *testing.T) {
+// A catch-up seeks straight to what it returns: it neither walks the
+// workspace's consumed history nor rereads the changes before the keyset
+// when a page ends inside one xid's changes (a project-wide touch writes
+// thousands under one xid).
+func TestSearchIndexChangesSeekInsteadOfRescanning(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	ctx := context.Background()
 	wsID := searchIndexWorkspace(t, "SIH")
+	// Made-up xids, read through made-up snapshots below, so the counts do
+	// not depend on the database's own xids or on other tests' writers:
+	// 50,000 consumed changes, then 5,000 under xid 55000 and 5,000 under
+	// xid 70000.
 	dbfx.Exec(t, `
 		INSERT INTO search_index_change (entity_type, entity_id, workspace_id, change_xid)
-		SELECT 'comment', gen_random_uuid(), $1, (1000 + g)::text::xid8 FROM generate_series(1, 50000) g
+		SELECT 'comment', gen_random_uuid(), $1::uuid, (1000 + g)::text::xid8 FROM generate_series(1, 50000) g
+		UNION ALL
+		SELECT 'comment', gen_random_uuid(), $1::uuid, x::text::xid8 FROM generate_series(1, 5000), (VALUES (55000), (70000)) v(x)
 	`, wsID)
 	dbfx.Exec(t, `ANALYZE search_index_change`)
 
@@ -427,13 +434,6 @@ func TestSearchIndexChangesSkipConsumedHistory(t *testing.T) {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
-	// A snapshot with nothing in progress, so the count does not depend on
-	// what other tests are writing.
-	var xmax string
-	if err := tx.QueryRow(ctx, `SELECT pg_snapshot_xmax(pg_current_snapshot())::text`).Scan(&xmax); err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
-	snap := xmax + ":" + xmax + ":"
 	// Every page this backend has read of the table and its indexes.
 	blocks := func() int64 {
 		var n int64
@@ -446,21 +446,47 @@ func TestSearchIndexChangesSkipConsumedHistory(t *testing.T) {
 		}
 		return n
 	}
-	before := blocks()
-	rows, err := db.New(tx).ListSearchIndexChanges(ctx, db.ListSearchIndexChangesParams{
-		WorkspaceID: parseUUID(wsID), SinceSnapshot: snap, TargetSnapshot: snap,
-		AfterXid: "0", AfterType: "", AfterID: pgtype.UUID{Valid: true}, PageLimit: 501,
-	})
-	if err != nil {
-		t.Fatalf("ListSearchIndexChanges: %v", err)
+	// keysetAt returns the keyset of the 4,900th change under xid.
+	keysetAt := func(xid string) db.ListSearchIndexChangesParams {
+		var typ, id string
+		if err := tx.QueryRow(ctx, `
+			SELECT entity_type, entity_id::text FROM search_index_change
+			WHERE workspace_id = $1 AND change_xid = $2::xid8
+			ORDER BY entity_type, entity_id OFFSET 4899 LIMIT 1
+		`, wsID, xid).Scan(&typ, &id); err != nil {
+			t.Fatalf("keyset under %s: %v", xid, err)
+		}
+		return db.ListSearchIndexChangesParams{AfterXid: xid, AfterType: typ, AfterID: parseUUID(id)}
 	}
-	read := blocks() - before
-	if len(rows) != 0 {
-		t.Fatalf("got %d changes, want none", len(rows))
-	}
-	// Walking 50,000 index entries reads a few hundred pages.
-	if read > 20 {
-		t.Fatalf("catch-up read %d blocks, want a seek past the logged history", read)
+	for _, tc := range []struct {
+		name          string
+		since, target string
+		after         db.ListSearchIndexChangesParams
+		wantXid       string
+	}{
+		{"nothing new after a long history", "52000:52000:", "52000:52000:",
+			db.ListSearchIndexChangesParams{AfterXid: "0", AfterID: pgtype.UUID{Valid: true}}, ""},
+		{"page ends inside an xid past xmax", "60000:60000:", "80000:80000:", keysetAt("70000"), "70000"},
+		{"page ends inside an in-progress xid", "55000:60000:55000", "80000:80000:", keysetAt("55000"), "55000"},
+	} {
+		params := tc.after
+		params.WorkspaceID = parseUUID(wsID)
+		params.SinceSnapshot = tc.since
+		params.TargetSnapshot = tc.target
+		params.PageLimit = 1
+		before := blocks()
+		rows, err := db.New(tx).ListSearchIndexChanges(ctx, params)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		read := blocks() - before
+		if tc.wantXid == "" && len(rows) != 0 || tc.wantXid != "" && (len(rows) != 1 || rows[0].ChangeXid != tc.wantXid) {
+			t.Fatalf("%s: got %+v, want one change under %q", tc.name, rows, tc.wantXid)
+		}
+		// Rescanning thousands of index entries reads hundreds of blocks.
+		if read > 30 {
+			t.Fatalf("%s: read %d blocks, want a seek", tc.name, read)
+		}
 	}
 }
 

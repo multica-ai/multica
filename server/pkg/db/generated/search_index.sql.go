@@ -99,22 +99,30 @@ FROM (
     (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
      FROM search_index_change sic
      WHERE sic.workspace_id = $1
-       AND sic.change_xid >= GREATEST(pg_snapshot_xmax(($2::text)::pg_snapshot), ($3::text)::xid8)
-       AND sic.change_xid < pg_snapshot_xmax(($4::text)::pg_snapshot)
-       AND pg_visible_in_snapshot(sic.change_xid, ($4::text)::pg_snapshot)
-       AND (sic.change_xid > ($3::text)::xid8
-            OR (sic.entity_type, sic.entity_id) > ($5::text, $6::uuid))
+       AND sic.change_xid = ($2::text)::xid8
+       AND (sic.entity_type, sic.entity_id) > ($3::text, $4::uuid)
+       AND NOT pg_visible_in_snapshot(($2::text)::xid8, ($5::text)::pg_snapshot)
+       AND pg_visible_in_snapshot(($2::text)::xid8, ($6::text)::pg_snapshot)
      ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
      LIMIT $7)
     UNION ALL
     (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
      FROM search_index_change sic
      WHERE sic.workspace_id = $1
-       AND sic.change_xid = ANY(ARRAY(SELECT pg_snapshot_xip(($2::text)::pg_snapshot)))
-       AND sic.change_xid >= ($3::text)::xid8
-       AND pg_visible_in_snapshot(sic.change_xid, ($4::text)::pg_snapshot)
-       AND (sic.change_xid > ($3::text)::xid8
-            OR (sic.entity_type, sic.entity_id) > ($5::text, $6::uuid))
+       AND sic.change_xid > ($2::text)::xid8
+       AND sic.change_xid >= pg_snapshot_xmax(($5::text)::pg_snapshot)
+       AND sic.change_xid < pg_snapshot_xmax(($6::text)::pg_snapshot)
+       AND pg_visible_in_snapshot(sic.change_xid, ($6::text)::pg_snapshot)
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT $7)
+    UNION ALL
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = $1
+       AND sic.change_xid = ANY(ARRAY(
+           SELECT xip.x FROM pg_snapshot_xip(($5::text)::pg_snapshot) AS xip(x)
+           WHERE xip.x > ($2::text)::xid8
+             AND pg_visible_in_snapshot(xip.x, ($6::text)::pg_snapshot)))
      ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
      LIMIT $7)
 ) c
@@ -124,11 +132,11 @@ LIMIT $7
 
 type ListSearchIndexChangesParams struct {
 	WorkspaceID    pgtype.UUID `json:"workspace_id"`
-	SinceSnapshot  string      `json:"since_snapshot"`
 	AfterXid       string      `json:"after_xid"`
-	TargetSnapshot string      `json:"target_snapshot"`
 	AfterType      string      `json:"after_type"`
 	AfterID        pgtype.UUID `json:"after_id"`
+	SinceSnapshot  string      `json:"since_snapshot"`
+	TargetSnapshot string      `json:"target_snapshot"`
 	PageLimit      int32       `json:"page_limit"`
 }
 
@@ -144,16 +152,18 @@ type ListSearchIndexChangesRow struct {
 // xid, drops out of this range, and is returned by the next catch-up instead.
 //
 // An xid is missing from the since snapshot exactly when it is at or above the
-// snapshot's xmax or is one of its in-progress xids (pg_snapshot_xip; always
-// below xmax, so the two parts never overlap). Each part reads only its own
-// xids from the index, so a catch-up skips [xmin, xmax), which the caller has
+// snapshot's xmax or is one of its in-progress xids (pg_snapshot_xip, always
+// below xmax). The query reads three disjoint parts, each a direct index seek:
+// the rest of the keyset's own xid, later xids from xmax up, and later
+// in-progress xids. A catch-up so skips [xmin, xmax), which the caller has
 // already consumed and which spans every xid assigned while the oldest open
-// transaction ran.
+// transaction ran, and a page that ends inside one xid's changes resumes
+// where it stopped.
 //
-// The keyset is written as a change_xid bound plus a filter, not as one row
-// comparison: btree starts a scan at a row comparison's bound in preference
-// to the change_xid bound, so a first page, whose keyset starts at zero,
-// would walk every change the workspace has ever logged.
+// No part compares (change_xid, entity_type, entity_id) as one row: btree
+// would start the scan at that row's bound rather than at the change_xid
+// bound, and a first page, whose keyset starts at zero, would walk every
+// change the workspace has ever logged.
 //
 // stored_bytes sizes the entity's text so the caller can cut the page before
 // reading any body: octet_length reads the stored length without
@@ -162,11 +172,11 @@ type ListSearchIndexChangesRow struct {
 func (q *Queries) ListSearchIndexChanges(ctx context.Context, arg ListSearchIndexChangesParams) ([]ListSearchIndexChangesRow, error) {
 	rows, err := q.db.Query(ctx, listSearchIndexChanges,
 		arg.WorkspaceID,
-		arg.SinceSnapshot,
 		arg.AfterXid,
-		arg.TargetSnapshot,
 		arg.AfterType,
 		arg.AfterID,
+		arg.SinceSnapshot,
+		arg.TargetSnapshot,
 		arg.PageLimit,
 	)
 	if err != nil {
