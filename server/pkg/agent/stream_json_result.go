@@ -21,6 +21,12 @@ type assistantTurn struct {
 	// the backend cannot tell whether the model delivered its answer inside
 	// that event, so an earlier fallback must not outlive it.
 	understood bool
+	// callID and callContext describe the main-conversation model call this
+	// event belongs to: its message id and its context size (input + cache
+	// read + cache write tokens). callContext is zero when the event carries
+	// no usage or comes from a subagent.
+	callID      string
+	callContext int64
 }
 
 // resolveFallback returns the empty-result fallback after this turn, given the

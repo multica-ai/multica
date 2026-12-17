@@ -637,6 +637,10 @@ WHERE id = sqlc.arg('id')
 -- nor chat_terminal_resume can replace it: this guard spans both in-flight and
 -- terminal tasks and compares created_at; the broader index also serves the
 -- chat_session foreign-key delete lookup.
+--
+-- A turn that belongs to a chat topic owns that topic's pointer instead
+-- (AdvanceCancelledChatTopicPointer), so it neither moves this one nor counts
+-- as a newer turn here.
 UPDATE chat_session cs
 SET session_id = t.session_id,
     runtime_id = t.runtime_id,
@@ -646,6 +650,7 @@ FROM agent_task_queue t
 WHERE t.id = sqlc.arg('task_id')
   AND t.chat_session_id = cs.id
   AND cs.agent_id = t.agent_id
+  AND t.chat_topic_id IS NULL
   AND t.status = 'cancelled'
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
@@ -655,6 +660,7 @@ WHERE t.id = sqlc.arg('task_id')
       SELECT 1 FROM agent_task_queue newer
       WHERE newer.chat_session_id = t.chat_session_id
         AND newer.agent_id = t.agent_id
+        AND newer.chat_topic_id IS NULL
         AND newer.id <> t.id
         AND newer.session_id IS NOT NULL
         AND newer.created_at > t.created_at
@@ -663,7 +669,8 @@ WHERE t.id = sqlc.arg('task_id')
 -- name: AdvanceCancelledChatSessionAgentState :exec
 -- Records a cancelled task's resume pointer strictly under its own
 -- (chat_session_id, agent_id) slot so a swapped-out Project Lead Agent keeps
--- its own resume state without touching chat_session for the active Lead.
+-- its own resume state without touching chat_session for the active Lead. A
+-- chat topic's turn owns the topic's pointer instead, as above.
 INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir, updated_at)
 SELECT t.chat_session_id, t.agent_id, t.runtime_id, t.session_id, t.work_dir, now()
 FROM agent_task_queue t
@@ -673,10 +680,12 @@ WHERE t.id = sqlc.arg('task_id')
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
   AND NOT COALESCE((t.context->>'isolated_session')::boolean, FALSE)
+  AND t.chat_topic_id IS NULL
   AND NOT EXISTS (
       SELECT 1 FROM agent_task_queue newer
       WHERE newer.chat_session_id = t.chat_session_id
         AND newer.agent_id = t.agent_id
+        AND newer.chat_topic_id IS NULL
         AND newer.id <> t.id
         AND newer.session_id IS NOT NULL
         AND newer.created_at > t.created_at
@@ -864,14 +873,33 @@ WHERE id = $1;
 -- (which omits it) keeps writing ordinary messages; the empty-reply path passes
 -- 'no_response' to mark a visible turn with no text output (MUL-4351).
 --
+-- topic_id is the chat topic the row belongs to. An assistant row written
+-- without one takes its turn's topic (followed through a merge), so every
+-- reply path lands in the topic its turn ran under. Writing a row into a topic
+-- also marks the topic active.
+--
 -- chat_session_id has no foreign key to lean on (MUL-11572), so the statement
 -- takes the FOR KEY SHARE lock on the session that the key used to take. A
 -- write racing the session's delete waits for it and then writes no row
 -- (pgx.ErrNoRows, where the key raised 23503).
+WITH resolved_topic AS (
+    SELECT COALESCE(
+        sqlc.narg(topic_id)::uuid,
+        CASE WHEN $2::text = 'assistant' THEN (
+            SELECT COALESCE(topic.merged_into_id, topic.id)
+            FROM agent_task_queue AS task
+            JOIN chat_topic AS topic ON topic.id = task.chat_topic_id
+            WHERE task.id = sqlc.narg(task_id)::uuid
+        ) END
+    ) AS topic_id
+), touched_topic AS (
+    UPDATE chat_topic SET last_activity_at = now()
+    WHERE id = (SELECT topic_id FROM resolved_topic)
+)
 INSERT INTO chat_message (
     chat_session_id, role, content, task_id, failure_reason, elapsed_ms,
     message_kind, quick_actions, channel_media_pending_until, channel_ingested,
-    channel_context_revision, id, wakeup_id, quoted_message_id
+    channel_context_revision, id, wakeup_id, quoted_message_id, topic_id, topic_filed_by
 )
 SELECT
     $1, $2, $3, sqlc.narg(task_id), sqlc.narg(failure_reason), sqlc.narg(elapsed_ms),
@@ -889,7 +917,9 @@ SELECT
     sqlc.narg(channel_context_revision),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
     sqlc.narg(wakeup_id)::uuid,
-    sqlc.narg(quoted_message_id)::uuid
+    sqlc.narg(quoted_message_id)::uuid,
+    (SELECT topic_id FROM resolved_topic),
+    sqlc.narg(topic_filed_by)::text
 WHERE EXISTS (SELECT 1 FROM chat_session WHERE chat_session.id = $1 FOR KEY SHARE)
 RETURNING *;
 
@@ -1526,6 +1556,9 @@ WHERE message.chat_session_id = $1
     COALESCE(sqlc.narg('before_created_at')::timestamptz, 'infinity'::timestamptz),
     sqlc.narg('before_id')::uuid
   )
+  -- Optional topic filter: one topic's rows, or only the general stream.
+  AND (sqlc.narg('topic_id')::uuid IS NULL OR message.topic_id = sqlc.narg('topic_id')::uuid)
+  AND (NOT sqlc.arg('general_only')::bool OR message.topic_id IS NULL)
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $2;
 
@@ -1844,7 +1877,7 @@ INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, chat_session_id,
     initiator_user_id, originator_user_id, accountable_user_id, force_fresh_session, runtime_mcp_overlay,
     runtime_connected_apps, originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
-    fire_at, channel_context_revision, id, context, autopilot_run_id
+    fire_at, channel_context_revision, id, context, autopilot_run_id, chat_topic_id
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL,
@@ -1862,7 +1895,8 @@ SELECT
     sqlc.narg('channel_context_revision')::bigint,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
     sqlc.narg('context')::jsonb,
-    sqlc.narg('autopilot_run_id')::uuid
+    sqlc.narg('autopilot_run_id')::uuid,
+    sqlc.narg('chat_topic_id')::uuid
 FROM enqueue_agent
 WHERE sqlc.narg(chat_session_id)::uuid IS NULL OR EXISTS (
     SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.narg(chat_session_id) FOR KEY SHARE
@@ -1946,6 +1980,11 @@ RETURNING *;
 -- session_id. Judging each session by its LATEST terminal state means a newer
 -- poisoned row invalidates the whole session, while a genuinely different
 -- healthy session stays eligible.
+--
+-- topic_scoped narrows the search to one chat topic's turns (chat_topic_id,
+-- or the general stream when it is NULL), so a topic turn never resumes
+-- another topic's session. not_before drops sessions recorded before a topic
+-- restart. Both are no-ops for a claim that ignores topics.
 WITH retired_sessions AS (
     SELECT DISTINCT r.retired_session_id AS session_id
     FROM agent_task_queue r
@@ -1967,6 +2006,7 @@ WITH retired_sessions AS (
         sqlc.narg('channel_context_revision')::bigint IS NULL
         OR COALESCE(t.channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint
       )
+      AND (NOT sqlc.arg('topic_scoped')::bool OR t.chat_topic_id IS NOT DISTINCT FROM sqlc.narg('chat_topic_id')::uuid)
       AND t.status = 'failed'
       AND (
         COALESCE(t.failure_reason, '') = 'codex_resume_oversized'
@@ -1988,6 +2028,7 @@ WITH retired_sessions AS (
         sqlc.narg('channel_context_revision')::bigint IS NULL
         OR COALESCE(t.channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint
       )
+      AND (NOT sqlc.arg('topic_scoped')::bool OR t.chat_topic_id IS NOT DISTINCT FROM sqlc.narg('chat_topic_id')::uuid)
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
       AND NOT COALESCE((t.context->>'isolated_session')::boolean, FALSE)
@@ -1996,7 +2037,9 @@ WITH retired_sessions AS (
 SELECT session_id, work_dir, runtime_id FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
   AND (
-    (SELECT cs.session_rollover_at FROM chat_session cs WHERE cs.id = sqlc.arg('chat_session_id')) IS NULL
+    -- The chat's cutoff covers its general stream; a topic's is not_before.
+    (sqlc.arg('topic_scoped')::bool AND sqlc.narg('chat_topic_id')::uuid IS NOT NULL)
+    OR (SELECT cs.session_rollover_at FROM chat_session cs WHERE cs.id = sqlc.arg('chat_session_id')) IS NULL
     OR completed_at > (SELECT cs.session_rollover_at FROM chat_session cs WHERE cs.id = sqlc.arg('chat_session_id'))
   )
   AND (
@@ -2046,6 +2089,7 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     (SELECT at FROM resume_overflow_at) IS NULL
     OR completed_at > (SELECT at FROM resume_overflow_at)
   )
+  AND (sqlc.narg('not_before')::timestamptz IS NULL OR completed_at > sqlc.narg('not_before')::timestamptz)
 ORDER BY completed_at DESC
 LIMIT 1;
 

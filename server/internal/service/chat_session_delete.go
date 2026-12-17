@@ -166,6 +166,9 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 	if err := qtx.DeleteChatSessionAgentStatesBySession(ctx, session.ID); err != nil {
 		return out, ChatDeleteStepError{"failed to delete chat session agent states", err}
 	}
+	if err := qtx.DeleteChatTopicsBySession(ctx, session.ID); err != nil {
+		return out, ChatDeleteStepError{"failed to delete chat session topics", err}
+	}
 
 	// Same no-FK chore, for the agent configuration a builder conversation was
 	// editing. A no-op for ordinary chats, which never have one.

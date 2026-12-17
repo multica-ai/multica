@@ -2,11 +2,12 @@
 INSERT INTO chat_wakeup (
     id, workspace_id, chat_session_id, agent_id, requester_id,
     source_task_id, source_message_id, title, instruction, kind,
-    condition, interval_seconds, fire_at, next_eval_at, expires_at
+    condition, interval_seconds, fire_at, next_eval_at, expires_at, topic_id
 ) VALUES (
     @id, @workspace_id, @chat_session_id, @agent_id, @requester_id,
     sqlc.narg(source_task_id), sqlc.narg(source_message_id), @title, @instruction, @kind,
-    sqlc.narg(condition), sqlc.narg(interval_seconds), sqlc.narg(fire_at), @next_eval_at, @expires_at
+    sqlc.narg(condition), sqlc.narg(interval_seconds), sqlc.narg(fire_at), @next_eval_at, @expires_at,
+    sqlc.narg(topic_id)
 )
 RETURNING *;
 

@@ -503,6 +503,17 @@ deleted_chat_session_agent_states AS (
 deleted_chat_wakeups AS (
     DELETE FROM chat_wakeup WHERE workspace_id = $1
 ),
+deleted_chat_topic_note_revisions AS (
+    DELETE FROM chat_topic_note_revision
+    WHERE topic_id IN (SELECT id FROM chat_topic WHERE chat_session_id IN (SELECT id FROM ws_sessions))
+),
+deleted_chat_topic_notes AS (
+    DELETE FROM chat_topic_note
+    WHERE topic_id IN (SELECT id FROM chat_topic WHERE chat_session_id IN (SELECT id FROM ws_sessions))
+),
+deleted_chat_topics AS (
+    DELETE FROM chat_topic WHERE chat_session_id IN (SELECT id FROM ws_sessions)
+),
 deleted_agent_builder_drafts AS (
     DELETE FROM agent_builder_draft WHERE workspace_id = $1
 ),
@@ -745,6 +756,9 @@ WHERE channel_media_pending_object.workspace_id = $1
 // = ANY(ARRAY(...)) probes the primary key once per session of this workspace.
 // With IN, a generic plan that expects a large session set hashes it and reads
 // every workspace's rows instead (MUL-11712).
+// chat_topic and its note tables have no foreign keys either. The note tables
+// carry no workspace_id, so they are matched through this workspace's topics,
+// which every CTE here still sees.
 // Same no-FK chore as chat_draft_restore above. Matched on workspace_id rather
 // than the session set because that column exists precisely so this statement
 // does not have to join through chat_session, which it deletes in this same CTE.

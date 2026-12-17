@@ -117,6 +117,20 @@ func (s *TaskService) LookupDirectChatSubmission(ctx context.Context, session db
 // SendDirectChatMessageWithSubmission requires a real transaction even for
 // callers which construct TaskService without its usual database wiring.
 func (s *TaskService) SendDirectChatMessageWithSubmission(ctx context.Context, session db.ChatSession, agent db.Agent, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, mode ChatSendMode) (*DirectChatSendResult, error) {
+	return s.sendDirectChatMessageWithSubmission(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, submissionID, mode, ChatTopicFiling{})
+}
+
+// SendFiledDirectChatMessage is SendDirectChatMessage (or, with a valid
+// submissionID, SendDirectChatMessageWithSubmission) for a message already
+// filed into a topic: the message and the turn it starts carry the topic.
+func (s *TaskService) SendFiledDirectChatMessage(ctx context.Context, session db.ChatSession, agent db.Agent, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, mode ChatSendMode, filing ChatTopicFiling) (*DirectChatSendResult, error) {
+	if submissionID.Valid {
+		return s.sendDirectChatMessageWithSubmission(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, submissionID, mode, filing)
+	}
+	return s.sendDirectChatMessage(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, nil, mode, filing)
+}
+
+func (s *TaskService) sendDirectChatMessageWithSubmission(ctx context.Context, session db.ChatSession, agent db.Agent, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, mode ChatSendMode, filing ChatTopicFiling) (*DirectChatSendResult, error) {
 	if !submissionID.Valid {
 		return nil, errors.New("submission_id is required for keyed chat send")
 	}
@@ -129,7 +143,7 @@ func (s *TaskService) SendDirectChatMessageWithSubmission(ctx context.Context, s
 	} else if response != nil {
 		return &DirectChatSendResult{Replayed: true, Acceptance: response}, nil
 	}
-	return s.sendDirectChatMessage(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, &submission, mode)
+	return s.sendDirectChatMessage(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, &submission, mode, filing)
 }
 
 func (submission chatSubmission) store(ctx context.Context, q *db.Queries, sent *DirectChatSendResult, attachmentsRequested bool) error {

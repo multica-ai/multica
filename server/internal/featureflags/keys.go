@@ -54,6 +54,11 @@ const (
 	// automation, and tour rollout (MUL-12443). Off by default; FF_NEW_PROJECT
 	// overrides globally.
 	NewProject = "new_project"
+	// ChatTopics splits a chat into topics, each with its own note and agent
+	// session. Off by default; FF_CHAT_TOPICS=true turns it on. It is a GLOBAL
+	// switch. Off, every topic endpoint answers 404, new messages are not
+	// filed and claims ignore topics; topics already stored stay in place.
+	ChatTopics = "chat_topics"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -83,6 +88,7 @@ var frontendPublicFlags = []string{
 	BillingWorkspaceSubscriptions,
 	ComposioMCPApps,
 	PluginsV1,
+	ChatTopics,
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -137,6 +143,10 @@ func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map
 		MulticaV1:  MulticaV1Enabled(ctx, flags),
 		NewProject: NewProjectEnabled(ctx, flags),
 	}
+}
+
+func ChatTopicsEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, ChatTopics, false)
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
