@@ -10037,6 +10037,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// is the one thing it cannot work out from its own context — tell it.
 	// Worktree mode is excluded: there the tree is this task's private checkout.
 	var promptOptions []PromptOption
+	if canPreloadAssignment(task) {
+		if opening := d.client.assignmentOpening(ctx, task); opening != "" {
+			promptOptions = append(promptOptions, func(o *promptOpts) { o.assignmentOpening = opening })
+		}
+	}
+	if localAssignment == nil && env.WorkDir == filepath.Join(env.RootDir, "workdir") && task.PriorWorkDir == "" {
+		if draft := stageQuickCreateRequest(env.WorkDir, task); draft != "" {
+			defer os.Remove(filepath.Join(env.WorkDir, draft))
+			promptOptions = append(promptOptions, func(o *promptOpts) { o.requestDraft = draft })
+		}
+	}
 	if localAssignment != nil && !localAssignment.UsesWorktree() && localDirectoryLockExempt(task) {
 		promptOptions = append(promptOptions, WithSharedLocalDirectory())
 	}

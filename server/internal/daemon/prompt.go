@@ -155,6 +155,8 @@ func buildJoinedWakeupsBlock(notes string) string {
 // daemon's own execution context can answer. Kept behind PromptOption so the
 // common BuildPrompt(task, provider) call sites stay unchanged.
 type promptOpts struct {
+	assignmentOpening           string
+	requestDraft                string
 	sharedLocalDirectory        bool
 	skillDirectories            map[string]string
 	omitChatMessage             bool
@@ -353,6 +355,14 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		apply(&opts)
 	}
 	body := buildPromptBodyWithOptions(task, provider, opts)
+	if task.PriorSessionID == "" && task.WakeupID == "" && task.TriggerCommentID == "" && (task.ChatSessionID != "" || opts.assignmentOpening != "") && !opts.sharedLocalDirectory && opts.worktreeBranch == "" {
+		if len(task.Repos) > 0 {
+			body += "\nFor repository work, use the listed checkout command directly with --ref for a requested revision. Check the returned path and revision before reading it. Batch independent source searches in the first available turn.\n"
+		}
+		if provider == "antigravity" {
+			body += "\nGroup related, independent file reads and searches in one bounded foreground run_command where permitted. Use targeted ranges and follow up on missing evidence.\n"
+		}
+	}
 	// Run-scoped context is appended, never prepended: everything ahead of it
 	// is stable across runs of a resumed session, and appending keeps it after
 	// the cached prefix (MUL-5377).
@@ -401,7 +411,11 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		return buildAutopilotPrompt(task)
 	}
 	if task.QuickCreatePrompt != "" {
-		return buildQuickCreatePrompt(task)
+		body := buildQuickCreatePrompt(task)
+		if opts.requestDraft != "" {
+			body += fmt.Sprintf("A verified UTF-8 file already contains exactly the user input above. If it is a complete description as written, use `--description-file ./%s` directly in the single create call. No file read or rewrite is needed. If routing, filler, CC, or added context requires edits, write your own description per the field rules instead.\n", opts.requestDraft)
+		}
+		return body
 	}
 	var b strings.Builder
 	b.WriteString("You are running as a local coding agent for a Multica workspace.\n\n")
@@ -414,6 +428,11 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 			fmt.Fprintf(&b, "> %s\n", line)
 		}
 		b.WriteString("\n")
+	}
+	if opts.assignmentOpening != "" {
+		b.WriteString("Workflow steps 1 and 2 completed at launch. The full issue record is quoted below and the complete root comment scan was empty. Use this data directly. Refresh if new activity arrives. Follow the normal status, work and delivery rules.\n")
+		b.WriteString("> " + opts.assignmentOpening + "\n")
+		return b.String()
 	}
 	// The issue read and the comment scan are independent, so this line asks
 	// for them in one turn rather than ordering them (MUL-9919, MUL-10028).

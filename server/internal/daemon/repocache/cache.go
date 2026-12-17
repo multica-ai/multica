@@ -1083,7 +1083,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// never collide with the refs/heads/agent/* branches that worktree creation
 	// locks in this same bare repo.
 	var fetchErr string
-	if err := gitFetchContext(ctx, barePath); err != nil {
+	if err := refreshForCheckout(ctx, barePath, params.Ref); err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
 		}
@@ -1784,6 +1784,22 @@ func checkoutNewBranchContext(ctx context.Context, repoPath, branchName, baseRef
 		return "", fmt.Errorf("git checkout -b (retry): %s: %w", strings.TrimSpace(string(out2)), err2)
 	}
 	return branchName, nil
+}
+
+var fullCommitID = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
+// A locally present, immutable commit needs no remote refresh. Preserve the
+// normal fetch for missing objects, abbreviated IDs and named refs, including
+// a branch or tag that shadows a hex ID in resolveBaseRefContext.
+func refreshForCheckout(ctx context.Context, barePath, ref string) error {
+	if fullCommitID.MatchString(ref) {
+		if resolved, err := resolveBaseRefContext(ctx, barePath, ref); err == nil && resolved == ref {
+			if typ, err := runGitOutputContext(ctx, "-C", barePath, "cat-file", "-t", ref); err == nil && strings.TrimSpace(string(typ)) == "commit" {
+				return nil
+			}
+		}
+	}
+	return gitFetchContext(ctx, barePath)
 }
 
 func resolveBaseRefContext(ctx context.Context, barePath, requestedRef string) (string, error) {
