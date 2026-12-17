@@ -2363,6 +2363,11 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// already run, so a missing token still fails fast before we begin serving.
 	go d.serveHealth(ctx, healthLn, time.Now())
 
+	// Before the workspace sync below has the server retry the tasks of an
+	// earlier daemon.
+	d.stopLeftoverAgents(ctx)
+	defer d.recordRunningAgents()()
+
 	// Renew the PAT before the first API call, then do the initial
 	// workspace sync. Both steps live in preflightAuth so the ordering
 	// invariant (renew first) is enforced at one site instead of
