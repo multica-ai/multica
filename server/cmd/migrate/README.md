@@ -245,3 +245,47 @@ Confirm the statistics landed:
 ```sql
 SELECT count(*) FROM pg_statistic WHERE starelid = 'idx_issue_properties_bigm'::regclass;
 ```
+
+## Turn off GIN fast update on the issue indexes
+
+Migrations 841–845 each set `fastupdate = off` on one GIN index of `issue`:
+`idx_issue_title_trgm`, `idx_issue_title_bigm`, `idx_issue_properties_bigm`,
+`idx_issue_metadata_gin` and `idx_issue_properties_gin`. The two pg_bigm
+indexes only exist where pg_bigm is installed; elsewhere their migrations are
+no-ops. With fast update on, the write that fills an index's pending list
+merges the whole list into the index before it commits, holding its row lock
+throughout. With it off, each write inserts its own keys.
+
+Each `ALTER INDEX` only changes the catalog, but it takes ACCESS EXCLUSIVE on
+the index. Statements that plan against `issue` or write to it wait while that
+lock is queued. The migrations give up after `lock_timeout = '2s'`, and the
+next start retries them. To choose when this happens, apply the change by hand
+in a low-traffic window before deploying, one index at a time:
+
+```sql
+SET lock_timeout = '2s';
+ALTER INDEX IF EXISTS idx_issue_title_trgm SET (fastupdate = off);
+```
+
+The migrations are then no-ops. Inserting keys directly touches more index
+pages per write than a batched merge. That is cheap while the indexes stay in
+the buffer cache, but costs reads on every write when they do not. Start with
+the largest index, and compare issue write latency and index reads before
+moving on:
+
+```sql
+SELECT indexrelname, idx_blks_read, idx_blks_hit
+FROM pg_statio_user_indexes
+WHERE relname = 'issue' AND indexrelname LIKE 'idx_issue_%';
+```
+
+Entries already in a pending list stay there until autovacuum processes the
+table. To merge them now, run this at a quiet time, because it reads the
+index:
+
+```sql
+SELECT gin_clean_pending_list('idx_issue_title_trgm'::regclass);
+```
+
+To roll back, run `ALTER INDEX ... RESET (fastupdate)` with the same
+`lock_timeout`. This is what the down migrations do.
