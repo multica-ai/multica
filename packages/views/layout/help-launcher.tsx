@@ -37,6 +37,7 @@ import {
   hasDirectGithubStarBridge,
   starDirectGithubRepo,
   useGithubStarLocalStore,
+  type DirectGithubStarGrant,
 } from "../platform/github-star";
 import { DISCORD_URL, DiscordIcon } from "./discord";
 import { GitHubIcon } from "../onboarding/components/brand-icons";
@@ -65,43 +66,87 @@ export function HelpLauncher() {
   const whatsNew = useWhatsNewMenuPanel();
   const [open, setOpen] = useState(false);
   const [starring, setStarring] = useState(false);
+  const [probeGrant, setProbeGrant] = useState<DirectGithubStarGrant | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Keep server-side no-nag history (`star_prompt_starred_at`, which legacy
   // builds wrote on plain browser-link clicks) separate from locally verified
   // GitHub star state. Only a verified local `gh` probe/mutation shows the
   // "Starred on GitHub" badge in the Help menu.
-  const userStarred = Boolean(useAuthStore((s) => s.user?.star_prompt_starred_at));
+  const userId = useAuthStore((s) => s.user?.id ?? null);
   const localStarStatus = useGithubStarLocalStore((s) => s.status);
   // Asked only once the menu opens, so closed sessions never call GitHub.
   const { data: stars } = useQuery({ ...githubStarsOptions(), enabled: open });
 
+  // Probe once per menu open and keep this menu's own probe grant isolated
+  // from StarPrompt so neither surface can overwrite the other's target machine.
   useEffect(() => {
-    if (!open || localStarStatus === "starred" || !hasDirectGithubStarBridge()) {
+    if (!open || !userId) {
+      setProbeGrant(null);
       return;
     }
-    void checkDirectGithubStar().then((status) => {
-      if (status === "starred" && !userStarred) {
-        markStarPromptStarred().catch((err) => logger.warn("failed to record existing star", err));
+    if (useGithubStarLocalStore.getState().status === "starred" || !hasDirectGithubStarBridge()) {
+      setProbeGrant(null);
+      return;
+    }
+    let cancelled = false;
+    const activeUserId = userId;
+    void checkDirectGithubStar().then((probe) => {
+      if (
+        cancelled ||
+        !mountedRef.current ||
+        (useAuthStore.getState().user?.id ?? null) !== activeUserId
+      ) {
+        return;
       }
+      if (probe.status === "starred") {
+        setProbeGrant(null);
+        if (!useAuthStore.getState().user?.star_prompt_starred_at) {
+          markStarPromptStarred().catch((err) => logger.warn("failed to record existing star", err));
+        }
+        return;
+      }
+      setProbeGrant(probe.status === "not_starred" ? probe.grant : null);
     });
-  }, [open, userStarred, localStarStatus]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, userId]);
 
   const isVerifiedStarred = localStarStatus === "starred";
   const canDirectStar =
-    !isVerifiedStarred && localStarStatus === "not_starred" && hasDirectGithubStarBridge();
+    !isVerifiedStarred && probeGrant !== null && hasDirectGithubStarBridge();
 
   const handleDirectStar = async () => {
-    if (starring || isVerifiedStarred) return;
+    if (starring || isVerifiedStarred || !probeGrant) return;
+    const activeUserId = useAuthStore.getState().user?.id ?? null;
+    const activeGrant = probeGrant;
     setStarring(true);
     try {
-      const ok = await starDirectGithubRepo();
+      const ok = await starDirectGithubRepo(activeGrant);
+      // Discard stale completions if the menu unmounted or another account
+      // signed in while the request was in flight: never credit the new user
+      // and never open an external browser tab on their behalf.
+      if (!mountedRef.current || (useAuthStore.getState().user?.id ?? null) !== activeUserId) {
+        return;
+      }
       if (ok) {
+        setProbeGrant(null);
         markStarPromptStarred().catch((err) => logger.warn("failed to record confirmed star", err));
         return;
       }
+      setProbeGrant(null);
       openExternal(MULTICA_GITHUB_URL);
       setOpen(false);
     } finally {
-      setStarring(false);
+      if (mountedRef.current) {
+        setStarring(false);
+      }
     }
   };
   return (
