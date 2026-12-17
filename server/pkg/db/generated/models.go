@@ -2268,6 +2268,19 @@ type TaskToken struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type TaskToolRead struct {
+	ID          int64              `json:"id"`
+	TaskID      pgtype.UUID        `json:"task_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Command     string             `json:"command"`
+	ArgsDigest  string             `json:"args_digest"`
+	ResultBytes int64              `json:"result_bytes"`
+	Truncated   bool               `json:"truncated"`
+	DurationMs  int64              `json:"duration_ms"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type TaskUsage struct {
 	ID               pgtype.UUID        `json:"id"`
 	TaskID           pgtype.UUID        `json:"task_id"`
