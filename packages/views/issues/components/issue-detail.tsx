@@ -4041,7 +4041,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               <IssueDetailActionsDropdown
                 issue={issue}
                 locateInSidebar={!isPeek}
-                showPageWidth={!isPeek}
                 align="end"
                 // When a parent passes `onDelete`, we detect deletion via effect
                 // above and skip navigation. Otherwise the modal takes us back
