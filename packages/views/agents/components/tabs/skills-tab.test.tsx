@@ -212,6 +212,58 @@ describe("SkillsTab", () => {
     expect(screen.queryByText("notes.md")).toBeNull();
   });
 
+  it("opens a skill on the first click after access comes back", async () => {
+    const user = userEvent.setup();
+    const body = {
+      id: "skill-1",
+      name: "Review changes",
+      description: "Review a patch",
+      content: "SECRET BODY",
+      files: [],
+    };
+    mockGetSkill.mockResolvedValue(body);
+    const { queryClient } = renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", description: "Review a patch", enabled: true }],
+    });
+
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("SECRET BODY")).toBeInTheDocument();
+    mockGetSkill.mockRejectedValue(new ApiError("forbidden", 403, "Forbidden"));
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Access restored: the cached 403 must not close the reopened dialog
+    // before its fresh request lands.
+    mockGetSkill.mockResolvedValue(body);
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("SECRET BODY")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("keeps an open skill readable when a background refresh fails for another reason", async () => {
+    const user = userEvent.setup();
+    mockGetSkill.mockResolvedValue({
+      id: "skill-1",
+      name: "Review changes",
+      description: "Review a patch",
+      content: "SECRET BODY",
+      files: [],
+    });
+    const { queryClient } = renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", description: "Review a patch", enabled: true }],
+    });
+
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("SECRET BODY")).toBeInTheDocument();
+
+    mockGetSkill.mockRejectedValue(new ApiError("slow down", 429, "Too Many Requests"));
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(mockGetSkill).toHaveBeenCalledTimes(2));
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("SECRET BODY")).toBeInTheDocument();
+  });
+
   it("disables an assigned skill without removing it", async () => {
     const user = userEvent.setup();
     renderSkillsTab({

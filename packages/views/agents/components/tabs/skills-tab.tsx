@@ -81,10 +81,14 @@ export function SkillsTab({
   const selectedWorkspaceId = selected?.kind === "workspace" ? selected.id : "";
   const detailQuery = useQuery(skillDetailOptions(wsId, selectedWorkspaceId));
   // A refetch that loses access keeps the previous data in the cache, so the
-  // dialog closes instead of showing a skill the viewer may no longer read.
-  const detailGone =
+  // old body is hidden at once. The dialog closes only when the latest request
+  // settles as 403/404: a cached denial from an earlier visit must not close a
+  // dialog whose fresh request may succeed. Other errors (a throttled
+  // background refresh) keep the body already shown.
+  const detailDenied =
     detailQuery.error instanceof ApiError &&
     (detailQuery.error.status === 403 || detailQuery.error.status === 404);
+  const detailGone = detailDenied && !detailQuery.isFetching;
   useEffect(() => {
     if (detailGone) setSelected(null);
   }, [detailGone]);
@@ -375,8 +379,11 @@ export function SkillsTab({
       <SkillDetailDialog
         selected={selected}
         onOpenChange={(open) => !open && setSelected(null)}
-        workspaceSkill={detailQuery.isError ? undefined : detailQuery.data}
-        loading={selected?.kind === "workspace" && detailQuery.isLoading}
+        workspaceSkill={detailDenied ? undefined : detailQuery.data}
+        loading={
+          selected?.kind === "workspace" &&
+          (detailQuery.isLoading || (detailDenied && detailQuery.isFetching))
+        }
       />
     </div>
   );
