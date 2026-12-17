@@ -313,7 +313,7 @@ func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext
 	if issueID == "" {
 		issueID = ref
 	}
-	threads, _, err := s.fetchCommentThreads(ctx, cc, ws, issueID, "", "")
+	threads, _, err := s.fetchCommentThreads(ctx, cc, ws, issueID, "", "", 0)
 	if err != nil {
 		return "", err
 	}
