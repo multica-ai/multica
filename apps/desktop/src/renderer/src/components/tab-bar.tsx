@@ -322,27 +322,34 @@ function SortableTabItem({
       )}
     >
       <ResourceLeadingVisual visual={visual} />
+      {/* Reserve right clearance on hover/press so the title's own fade mask
+          stops before Pin/Close instead of painting a background-color scrim
+          over the text (which bled through under Pin, double-tinted inactive
+          translucent pills, and broke on glass themes). */}
       <span
-        className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left"
-        style={{
-          maskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
-          WebkitMaskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
-        }}
+        data-tab-title-slot
+        className={cn(
+          "min-w-0 flex-1 transition-[padding-right] duration-150 ease-ui-out motion-reduce:transition-none",
+          showCloseButton
+            ? "group-hover:pr-7 group-active:pr-7"
+            : "group-hover:pr-3 group-active:pr-3",
+        )}
       >
-        {title}
+        <span
+          className="block w-full overflow-hidden whitespace-nowrap text-left"
+          style={{
+            maskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
+            WebkitMaskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
+          }}
+        >
+          {title}
+        </span>
       </span>
       {/* group-active keeps Pin/Close shown while pressed. In macOS fullscreen on a
           secondary display, Electron sends an offset pointermove right after
           pointerdown (electron/electron#55100); that drops :hover, hides the
           button before mouseup, and the click lands on the tab instead. */}
-      <span
-        className={cn(
-          "pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5 rounded-r-lg pl-3 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover:opacity-100 group-active:opacity-100",
-          isActive
-            ? "bg-gradient-to-l from-page-canvas via-page-canvas/95 to-transparent"
-            : "bg-gradient-to-l from-page-canvas/90 via-page-canvas/80 to-transparent",
-        )}
-      >
+      <span className="pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5">
         <span
           onClick={handleTogglePin}
           onPointerDown={stopDragOnAction}

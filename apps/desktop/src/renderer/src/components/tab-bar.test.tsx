@@ -247,6 +247,52 @@ describe("TabBar hover action buttons", () => {
     }
   });
 
+  it("clears the title slot for hover actions without painting a background scrim", () => {
+    state.byWorkspace.acme.tabs = [
+      { id: "tA", url: "/acme/issues", title: "Pinned Tab", pinned: true },
+      { id: "tB", url: "/acme/projects", title: "Active Tab", pinned: false },
+      { id: "tC", url: "/acme/agents", title: "Inactive Tab", pinned: false },
+    ];
+    state.byWorkspace.acme.activeTabId = "tB";
+    const { getByLabelText, unmount } = render(<TabBar />);
+
+    const pinnedTab = getByLabelText("Pinned Tab (pinned)");
+    const activeTab = getByLabelText("Active Tab");
+    const inactiveTab = getByLabelText("Inactive Tab");
+
+    expect(pinnedTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "group-hover:pr-3",
+      "group-active:pr-3",
+    );
+    expect(activeTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "group-hover:pr-7",
+      "group-active:pr-7",
+    );
+    expect(inactiveTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "group-hover:pr-7",
+      "group-active:pr-7",
+    );
+
+    // No background-color gradient scrim over the title text (which bled text
+    // through under Pin and tinted translucent inactive/glass pills).
+    for (const tab of [pinnedTab, activeTab, inactiveTab]) {
+      const actionCluster = tab.querySelector('[role="button"]')?.parentElement;
+      expect(actionCluster).toBeTruthy();
+      expect(actionCluster).not.toHaveClass("bg-gradient-to-l");
+    }
+    unmount();
+
+    // Sole unpinned tab suppresses Close, so it reserves single-button clearance.
+    state.byWorkspace.acme.tabs = [
+      { id: "tSolo", url: "/acme/issues", title: "Solo Tab", pinned: false },
+    ];
+    state.byWorkspace.acme.activeTabId = "tSolo";
+    const solo = render(<TabBar />);
+    expect(
+      solo.getByLabelText("Solo Tab").querySelector("[data-tab-title-slot]"),
+    ).toHaveClass("group-hover:pr-3", "group-active:pr-3");
+  });
+
   it("keeps the full title visible on a pinned tab (no icon-only collapse)", () => {
     state.byWorkspace.acme.tabs = [
       { id: "tA", url: "/acme/issues", title: "Issues", pinned: true },
