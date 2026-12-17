@@ -166,7 +166,7 @@ export function ChatTopicsSplit({
             id="sidebar"
             {...rightSidebarPanelMotionProps}
             data-right-sidebar-motion={desktop.motionEnabled ? "enabled" : undefined}
-            defaultSize={desktop.open ? 300 : 0}
+            defaultSize={desktop.open ? 320 : 0}
             minSize={240}
             maxSize={420}
             collapsible
