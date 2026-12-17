@@ -435,3 +435,35 @@ func TestHasMentionAll(t *testing.T) {
 		})
 	}
 }
+
+func TestCommentTriggerMentions(t *testing.T) {
+	const m = "[@A](mention://agent/abc)"
+	for _, tc := range []struct {
+		name, text string
+		active     int
+		struck     bool
+	}{
+		{"struck", "~~" + m + "~~", 0, true},
+		{"bold", "**~~" + m + "~~**", 0, true},
+		{"squad", "~~[@S](mention://squad/abc)~~", 0, true},
+		{"single", "~" + m + "~", 1, false},
+		{"escaped", "\\~~" + m + "~~", 1, false},
+		{"unclosed", "~~" + m, 1, false},
+		{"code", "`~~" + m + "~~`", 0, false},
+		{"live after", "~~" + m + "~~ " + m, 1, true},
+		{"live before", m + " ~~" + m + "~~", 1, true},
+		{"member", "~~[@M](mention://member/abc)~~", 1, false},
+		{"label only", "[~~@A~~](mention://agent/abc)", 0, true},
+		{"partial label", "[@A~~B~~](mention://agent/abc)", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, struck := ParseCommentTriggerMentions(tc.text)
+			if len(got) != tc.active || struck != tc.struck {
+				t.Fatalf("got %v struck=%t", got, struck)
+			}
+		})
+	}
+	if len(ParseMentions("~~"+m+"~~")) != 1 {
+		t.Fatal("general mention checks must still see the link")
+	}
+}
