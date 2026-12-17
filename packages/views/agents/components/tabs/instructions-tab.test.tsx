@@ -110,6 +110,26 @@ describe("InstructionsTab", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
+  it("syncs another agent's server copy while an earlier save is in flight", async () => {
+    let finish!: () => void;
+    const onSave = vi.fn(
+      () => new Promise<void>((resolve) => { finish = resolve; }),
+    );
+    const other: Agent = { ...baseAgent, id: "agent-2", instructions: "Old B" };
+    const { rerender } = renderWithI18n(tab(baseAgent, onSave));
+    const user = await typeInstructions("Submitted");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    rerender(tab({ ...baseAgent, instructions: "Submitted" }, onSave));
+
+    rerender(tab(other, onSave));
+    rerender(tab({ ...other, instructions: "New B" }, onSave));
+    await act(async () => finish());
+
+    expect(screen.getByLabelText("Instructions")).toHaveValue("New B");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
   it("saves only the instructions; starters live in General settings", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     renderWithI18n(tab(baseAgent, onSave));

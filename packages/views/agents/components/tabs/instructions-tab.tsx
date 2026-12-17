@@ -25,7 +25,9 @@ export function InstructionsTab({
   const { t } = useT("agents");
   const [value, setValue] = useState(agent.instructions ?? "");
   const [mode, setMode] = useState<EditorMode>("write");
-  const [saving, setSaving] = useState(false);
+  // The agent whose save is in flight; a reused editor may have moved on.
+  const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
+  const saving = savingAgentId !== null;
   const [systemOpen, setSystemOpen] = useState(false);
   const persisted = agent.instructions ?? "";
   const persistedRef = useRef({ agentId: agent.id, instructions: persisted });
@@ -58,7 +60,8 @@ export function InstructionsTab({
     // state, so keep the submitted value available for retry on failure.
     // A save finishing is not a server change either: only a copy that
     // arrives afterwards may replace the baseline the save left behind.
-    if (!switchingAgents && (saving || !persistedChanged)) return;
+    const savingThisAgent = savingAgentId === agent.id;
+    if (!switchingAgents && (savingThisAgent || !persistedChanged)) return;
 
     const wasLocallyDirty = localRef.current !== previous.instructions;
     persistedRef.current = { agentId: agent.id, instructions: persisted };
@@ -68,7 +71,7 @@ export function InstructionsTab({
     ) {
       setValue(persisted);
     }
-  }, [agent.id, persisted, saving]);
+  }, [agent.id, persisted, savingAgentId]);
 
   // Report dirty state up so the parent can guard tab switches.
   useEffect(() => {
@@ -82,7 +85,7 @@ export function InstructionsTab({
   }, [agent.id]);
 
   const handleSave = async () => {
-    setSaving(true);
+    setSavingAgentId(agent.id);
     try {
       await onSave({ instructions: value });
       if (activeAgent.current !== agent.id) return;
@@ -93,7 +96,7 @@ export function InstructionsTab({
     } catch {
       // toast handled by parent
     } finally {
-      setSaving(false);
+      setSavingAgentId(null);
     }
   };
 
