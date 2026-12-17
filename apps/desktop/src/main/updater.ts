@@ -349,15 +349,15 @@ export function setupAutoUpdater(
 
   const promptStateForWindow = (win: BrowserWindow | null): UpdatePromptState => {
     if (downloadState.status !== "downloaded") {
-      return { version: null, shouldAutoOpen: false };
+      return { version: null, shouldAutoOpen: false, dismissed: false };
     }
     const { version } = downloadState;
     if (dismissedVersion === version) {
-      return { version, shouldAutoOpen: false };
+      return { version, shouldAutoOpen: false, dismissed: true };
     }
     const target = resolvePromptWindow(win);
     const shouldAutoOpen = target !== null && (win === null || win === target);
-    return { version, shouldAutoOpen };
+    return { version, shouldAutoOpen, dismissed: false };
   };
 
   const broadcastPromptState = (): void => {

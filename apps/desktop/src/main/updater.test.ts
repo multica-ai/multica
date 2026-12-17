@@ -292,18 +292,20 @@ describe("setupAutoUpdater", () => {
     expect(focused.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: true,
+      dismissed: false,
     });
     expect(secondary.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: false,
     });
 
     await expect(
       invokeIpcFrom(focused.win.webContents, "updater:get-prompt-state"),
-    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: true });
+    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: true, dismissed: false });
     await expect(
       invokeIpcFrom(secondary.win.webContents, "updater:get-prompt-state"),
-    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: false });
+    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: false, dismissed: false });
 
     focused.send.mockClear();
     secondary.send.mockClear();
@@ -312,10 +314,12 @@ describe("setupAutoUpdater", () => {
     expect(focused.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: true,
     });
     expect(secondary.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: true,
     });
     expect(
       JSON.parse(
@@ -338,6 +342,7 @@ describe("setupAutoUpdater", () => {
     expect(focused.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.4",
       shouldAutoOpen: true,
+      dismissed: false,
     });
   });
 
@@ -356,10 +361,11 @@ describe("setupAutoUpdater", () => {
     expect(win.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: true,
     });
     await expect(
       invokeIpcFrom(win.win.webContents, "updater:get-prompt-state"),
-    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: false });
+    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: false, dismissed: true });
   });
 
   it("hands off the auto-open prompt to another open window if the target window closes undismissed", async () => {
@@ -373,6 +379,7 @@ describe("setupAutoUpdater", () => {
     expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: false,
     });
 
     second.send.mockClear();
@@ -381,6 +388,7 @@ describe("setupAutoUpdater", () => {
     expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: true,
+      dismissed: false,
     });
   });
 
