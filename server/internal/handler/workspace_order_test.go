@@ -123,14 +123,16 @@ func TestWorkspaceOrder(t *testing.T) {
 // must not be required in the submitted order either.
 func TestWorkspaceOrderSkipsUnknownRoleMembership(t *testing.T) {
 	ctx := context.Background()
-	if _, err := testPool.Exec(ctx, `ALTER TABLE member DROP CONSTRAINT IF EXISTS member_role_check,
+	if err := testutil.ExecDDL(ctx, testPool, `ALTER TABLE member DROP CONSTRAINT IF EXISTS member_role_check,
 		ADD CONSTRAINT member_role_check CHECK (role IN ('owner', 'admin', 'member', 'guest', 'future_role')) NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE role = 'future_role'`)
-		testPool.Exec(context.Background(), `ALTER TABLE member DROP CONSTRAINT IF EXISTS member_role_check,
-			ADD CONSTRAINT member_role_check CHECK (role IN ('owner', 'admin', 'member', 'guest')) NOT VALID`)
+		if err := testutil.ExecDDL(context.Background(), testPool, `ALTER TABLE member DROP CONSTRAINT IF EXISTS member_role_check,
+			ADD CONSTRAINT member_role_check CHECK (role IN ('owner', 'admin', 'member', 'guest')) NOT VALID`); err != nil {
+			t.Errorf("restore member_role_check: %v", err)
+		}
 	})
 	suffix := uuid.NewString()
 	user := dbfx.User(t, "Future role user", "future-order-"+suffix+"@example.test")

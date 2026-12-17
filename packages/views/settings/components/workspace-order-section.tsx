@@ -152,7 +152,7 @@ function WorkspaceRow({ workspace, disabled, onPin }: {
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
         "flex items-center gap-2 rounded-md px-2 py-2 text-body motion-reduce:transition-none!",
-        isDragging ? "relative z-10 bg-popover shadow-[var(--menu-shadow)]" : "hover:bg-accent/50",
+        isDragging ? "relative z-10 bg-popover shadow-menu" : "hover:bg-accent/50",
       )}
     >
       <button
