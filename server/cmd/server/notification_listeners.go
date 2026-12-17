@@ -1163,7 +1163,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		// The comment payload can come as handler.CommentResponse from the
 		// HTTP handler, or as map[string]any from the agent comment path in
 		// task.go. Handle both.
-		var issueID, commentID, commentContent, authorType, commentType, sourceTaskID string
+		var issueID, commentID, commentContent, authorType, authorID, commentType, sourceTaskID string
 		var parentID, answeredQuestionID string
 		var isQuestion bool
 		switch c := payload["comment"].(type) {
@@ -1172,6 +1172,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			commentID = c.ID
 			commentContent = c.Content
 			authorType = c.AuthorType
+			authorID = c.AuthorID
 			commentType = c.Type
 			if c.SourceTaskID != nil {
 				sourceTaskID = *c.SourceTaskID
@@ -1190,6 +1191,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			commentID, _ = c["id"].(string)
 			commentContent, _ = c["content"].(string)
 			authorType, _ = c["author_type"].(string)
+			authorID, _ = c["author_id"].(string)
 			commentType, _ = c["type"].(string)
 			switch st := c["source_task_id"].(type) {
 			case string:
@@ -1284,21 +1286,19 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			}
 		}
 
-		// Members newly auto-subscribed by this comment's @mention should start
-		// receiving subscriber notifications from subsequent comments, not this
-		// one — otherwise a member who muted mentions on an unfollowed issue
-		// would immediately receive new_comment on their first mention. Members
-		// who were already subscribed before this comment still receive it.
-		if newlySubbed, ok := payload[newlySubscribedByCommentMentionKey].(map[string]bool); ok {
-			for uid := range newlySubbed {
-				mentioned[uid] = true
-			}
-		}
-
 		notifySubscribers(ctx, queries, bus, issueID, issueStatus, e.WorkspaceID, e,
 			mentioned, "new_comment", "info",
 			issueTitle, commentContent,
 			newCommentDetails)
+
+		// Auto-subscribe @mentioned members AFTER dispatching notifications for
+		// this comment so existing subscriptions (issue, delegated, project)
+		// receive this comment's new_comment normally while newly mentioned
+		// members who muted mentions start following from subsequent comments.
+		if authorID == "" {
+			authorID = e.ActorID
+		}
+		subscribeCommentMentionedMembers(bus, queries, e.WorkspaceID, issueID, authorID, mentions)
 
 		// A quick action posts its prompt as the member's own comment, so
 		// running one counts the same as replying.

@@ -504,8 +504,7 @@ func TestExtractIssueFields_AutopilotMapCarriesTitleStatusProject(t *testing.T) 
 
 func TestSubscriberCommentCreated_InvalidMemberMentionDoesNotBreakValidSubscription(t *testing.T) {
 	queries := db.New(testPool)
-	bus := events.New()
-	registerSubscriberListeners(bus, testPool)
+	bus := newNotificationBus(t, queries)
 
 	validEmail := "subscriber-valid-mention@multica.ai"
 	validUserID := createTestUser(t, validEmail)

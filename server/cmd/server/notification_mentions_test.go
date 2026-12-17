@@ -110,11 +110,20 @@ func TestNotifyMentionedMembersOnlyMalformedIDs(t *testing.T) {
 
 func TestNotification_CommentMentionAutoSubscribesFromSubsequentCommentsOnly(t *testing.T) {
 	fx := workspaceFixture(t)
+	projectID := createTestProject(t)
+
+	projectSubID := fx.User(t, "Project sub muted", "mention-project-sub@multica.ai")
+	delegatedSubID := fx.User(t, "Delegated sub muted", "mention-delegated-sub@multica.ai")
+	manualSubID := fx.User(t, "Manual sub muted", "mention-manual-sub@multica.ai")
 	mutedNewID := fx.User(t, "Muted unsubscribed", "mention-muted-new@multica.ai")
-	mutedExistingID := fx.User(t, "Muted existing sub", "mention-muted-existing@multica.ai")
-	fx.Member(t, testWorkspaceID, mutedNewID, "member")
-	fx.Member(t, testWorkspaceID, mutedExistingID, "member")
-	for _, uid := range []string{mutedNewID, mutedExistingID} {
+	unmutedNewID := fx.User(t, "Unmuted unsubscribed", "mention-unmuted-new@multica.ai")
+	optedOutID := fx.User(t, "Opted out muted", "mention-opted-out@multica.ai")
+
+	for _, uid := range []string{projectSubID, delegatedSubID, manualSubID, mutedNewID, unmutedNewID, optedOutID} {
+		fx.Member(t, testWorkspaceID, uid, "member")
+	}
+	// Mute mentions (keeping comments enabled) for every muted test user.
+	for _, uid := range []string{projectSubID, delegatedSubID, manualSubID, mutedNewID, optedOutID} {
 		fx.Insert(t, "notification_preference", testutil.Cols{
 			"workspace_id": testWorkspaceID,
 			"user_id":      uid,
@@ -122,77 +131,132 @@ func TestNotification_CommentMentionAutoSubscribesFromSubsequentCommentsOnly(t *
 		})
 	}
 
-	issueID := fx.Issue(t, "Comment mention mute boundary")
+	issueID := fx.Issue(t, "Comment mention subscription matrix", testutil.Cols{
+		"project_id": projectID,
+	})
 	fx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, issueID)
 	fx.Cleanup(t, `DELETE FROM issue_subscriber WHERE issue_id = $1`, issueID)
+	fx.Cleanup(t, `DELETE FROM project_subscriber WHERE project_id = $1`, projectID)
 
 	queries := db.New(testPool)
-	// Pre-subscribe mutedExistingID before the comment; leave mutedNewID unsubscribed.
+
+	// 1. Project-level subscriber (no issue_subscriber row before Comment 2).
+	fx.InsertNoID(t, "project_subscriber", testutil.Cols{
+		"project_id":   projectID,
+		"workspace_id": testWorkspaceID,
+		"user_id":      projectSubID,
+	}, "project_id = $1 AND user_id = $2", projectID, projectSubID)
+
+	// 2. Delegated issue subscriber (reason = 'delegated', upgraded on direct mention).
 	if _, err := queries.AddIssueSubscriber(t.Context(), db.AddIssueSubscriberParams{
 		IssueID:  util.MustParseUUID(issueID),
 		UserType: "member",
-		UserID:   util.MustParseUUID(mutedExistingID),
+		UserID:   util.MustParseUUID(delegatedSubID),
+		Reason:   "delegated",
+	}); err != nil {
+		t.Fatalf("AddIssueSubscriber delegated: %v", err)
+	}
+
+	// 3. Manual issue subscriber.
+	if _, err := queries.AddIssueSubscriber(t.Context(), db.AddIssueSubscriberParams{
+		IssueID:  util.MustParseUUID(issueID),
+		UserType: "member",
+		UserID:   util.MustParseUUID(manualSubID),
 		Reason:   "manual",
 	}); err != nil {
-		t.Fatalf("AddIssueSubscriber: %v", err)
+		t.Fatalf("AddIssueSubscriber manual: %v", err)
 	}
+
+	// 4. Opted-out user (unsubscribed tombstone — must stay unsubscribed).
+	fx.InsertNoID(t, "issue_subscriber", testutil.Cols{
+		"issue_id":        issueID,
+		"user_type":       "member",
+		"user_id":         optedOutID,
+		"reason":          "manual",
+		"unsubscribed_at": testutil.Raw("now()"),
+		"opt_out_scope":   "issue",
+	}, "issue_id = $1 AND user_id = $2", issueID, optedOutID)
 
 	bus := newNotificationBus(t, queries)
-
-	// Comment 1 mentions both muted users.
-	c1Content := "[@MutedNew](mention://member/" + mutedNewID + ") [@MutedExisting](mention://member/" + mutedExistingID + ")"
-	c1ID := fx.Comment(t, issueID, c1Content)
-	payload1 := map[string]any{
-		"comment": handler.CommentResponse{
-			ID: c1ID, IssueID: issueID, AuthorType: "member",
-			AuthorID: testUserID, Content: c1Content, Type: "comment",
-		},
-		"issue_title":  "Comment mention mute boundary",
-		"issue_status": "todo",
-	}
-	bus.Publish(events.Event{
-		Type: protocol.EventCommentCreated, WorkspaceID: testWorkspaceID,
-		ActorType: "member", ActorID: testUserID,
-		Payload: payload1,
-	})
-
-	// Internal tracking key must never survive outbound WS projection.
-	projected := projectOutbound(protocol.EventCommentCreated, payload1).(map[string]any)
-	if _, leaked := projected[newlySubscribedByCommentMentionKey]; leaked {
-		t.Fatalf("outbound projection leaked %s", newlySubscribedByCommentMentionKey)
-	}
-
-	// mutedNewID was not subscribed before Comment 1 and muted mentions -> 0 items for Comment 1,
-	// yet is now subscribed for subsequent comments.
-	if items := inboxItemsForRecipient(t, queries, mutedNewID); len(items) != 0 {
-		t.Fatalf("first-time mentioned muted user got %d inbox items on comment 1, want 0: %+v", len(items), items)
-	}
-	if !isSubscribed(t, queries, issueID, "member", mutedNewID) {
-		t.Fatal("expected first-time mentioned member to be subscribed after comment 1")
-	}
-
-	// mutedExistingID was already subscribed before Comment 1 -> still receives new_comment.
-	if items := inboxItemsForRecipient(t, queries, mutedExistingID); len(items) != 1 || items[0].Type != "new_comment" {
-		t.Fatalf("already-subscribed muted user got %+v, want 1 new_comment", items)
-	}
-
-	// Comment 2 (plain comment, no mentions) now notifies mutedNewID as a subscriber.
-	c2Content := "Follow-up update without mentions"
-	c2ID := fx.Comment(t, issueID, c2Content)
-	bus.Publish(events.Event{
-		Type: protocol.EventCommentCreated, WorkspaceID: testWorkspaceID,
-		ActorType: "member", ActorID: testUserID,
-		Payload: map[string]any{
-			"comment": handler.CommentResponse{
-				ID: c2ID, IssueID: issueID, AuthorType: "member",
-				AuthorID: testUserID, Content: c2Content, Type: "comment",
+	publishComment := func(content string) {
+		t.Helper()
+		cid := fx.Comment(t, issueID, content)
+		bus.Publish(events.Event{
+			Type: protocol.EventCommentCreated, WorkspaceID: testWorkspaceID,
+			ActorType: "member", ActorID: testUserID,
+			Payload: map[string]any{
+				"comment": handler.CommentResponse{
+					ID: cid, IssueID: issueID, AuthorType: "member",
+					AuthorID: testUserID, Content: content, Type: "comment",
+				},
+				"issue_title":  "Comment mention subscription matrix",
+				"issue_status": "todo",
 			},
-			"issue_title":  "Comment mention mute boundary",
-			"issue_status": "todo",
-		},
-	})
+		})
+	}
 
-	if items := inboxItemsForRecipient(t, queries, mutedNewID); len(items) != 1 || items[0].Type != "new_comment" {
-		t.Fatalf("newly subscribed user got %+v on comment 2, want 1 new_comment", items)
+	// Comment 1: plain comment before any mention.
+	publishComment("Plain comment 1")
+
+	// Comment 2: first mention of all six users.
+	publishComment(
+		"[@Proj](mention://member/" + projectSubID + ") " +
+			"[@Deleg](mention://member/" + delegatedSubID + ") " +
+			"[@Manual](mention://member/" + manualSubID + ") " +
+			"[@MutedNew](mention://member/" + mutedNewID + ") " +
+			"[@UnmutedNew](mention://member/" + unmutedNewID + ") " +
+			"[@OptedOut](mention://member/" + optedOutID + ")",
+	)
+
+	// Comment 3: follow-up plain comment after the mention.
+	publishComment("Plain comment 3")
+
+	wantTypes := func(label, uid string, want ...string) {
+		t.Helper()
+		items := inboxItemsForRecipient(t, queries, uid)
+		got := make([]string, len(items))
+		for i, it := range items {
+			got[i] = it.Type
+		}
+		if len(got) != len(want) {
+			t.Fatalf("%s: got %d inbox items %v, want %v", label, len(got), got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s: item[%d] = %q (all=%v), want %v", label, i, got[i], got, want)
+			}
+		}
+	}
+
+	// Existing subscribers (project, delegated, manual) with muted mentions receive
+	// all 3 new_comment notifications — none dropped on the first mention.
+	wantTypes("project subscriber (muted mentions)", projectSubID, "new_comment", "new_comment", "new_comment")
+	wantTypes("delegated subscriber (muted mentions)", delegatedSubID, "new_comment", "new_comment", "new_comment")
+	wantTypes("manual subscriber (muted mentions)", manualSubID, "new_comment", "new_comment", "new_comment")
+
+	// Previously unsubscribed + muted mentions: 0 on C1, 0 on C2, 1 new_comment on C3.
+	wantTypes("unsubscribed (muted mentions)", mutedNewID, "new_comment")
+	if !isSubscribed(t, queries, issueID, "member", mutedNewID) {
+		t.Fatal("expected unsubscribed muted user to be subscribed after comment 2")
+	}
+
+	// Previously unsubscribed + unmuted mentions: 0 on C1, mentioned on C2, new_comment on C3.
+	// (inboxItemsForRecipient orders newest first -> new_comment then mentioned, or verify set/order.)
+	unmutedItems := inboxItemsForRecipient(t, queries, unmutedNewID)
+	if len(unmutedItems) != 2 {
+		t.Fatalf("unsubscribed (unmuted mentions): got %d items %+v, want 2", len(unmutedItems), unmutedItems)
+	}
+	seenUnmuted := map[string]int{}
+	for _, it := range unmutedItems {
+		seenUnmuted[it.Type]++
+	}
+	if seenUnmuted["mentioned"] != 1 || seenUnmuted["new_comment"] != 1 {
+		t.Fatalf("unsubscribed (unmuted mentions): got types %v, want 1 mentioned + 1 new_comment", seenUnmuted)
+	}
+
+	// Opted-out user: 0 notifications across all 3 comments and stays unsubscribed.
+	wantTypes("opted-out (muted mentions)", optedOutID)
+	if isSubscribed(t, queries, issueID, "member", optedOutID) {
+		t.Fatal("expected opted-out user to stay unsubscribed")
 	}
 }
