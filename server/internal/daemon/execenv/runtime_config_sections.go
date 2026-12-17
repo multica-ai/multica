@@ -1140,6 +1140,20 @@ func writeMentions(b *strings.Builder, docsEnabled bool, kind taskKind) {
 	}
 }
 
+// writeChatReferences explains read-only structured mention links in direct chat.
+func writeChatReferences(b *strings.Builder, docsEnabled bool) {
+	b.WriteString("## Mention References\n\n")
+	b.WriteString("In direct chat, `mention://` links (`member`, `agent`, `squad`, `issue`, `project`")
+	if docsEnabled {
+		b.WriteString(", `doc`")
+	}
+	b.WriteString(") are **read-only structured references** — they do NOT notify humans or enqueue other agents. Use the IDs inside them when fetching context (`multica issue get`, ")
+	if docsEnabled {
+		b.WriteString("`multica doc get`, ")
+	}
+	b.WriteString("etc.) or when the user asks you to create/assign an issue.\n\n")
+}
+
 // writeAttachments emits the Attachments pointer.
 func writeAttachments(b *strings.Builder) {
 	b.WriteString("## Attachments\n\n")
@@ -1415,6 +1429,8 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 
 	if taskKind == kindIssue || taskKind == kindDocComment {
 		writeMentions(&b, ctx.DocsEnabled, taskKind)
+	} else if taskKind == kindChat {
+		writeChatReferences(&b, ctx.DocsEnabled)
 	}
 	if taskKind == kindIssue {
 		writeAttachments(&b)

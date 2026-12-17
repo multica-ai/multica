@@ -2692,7 +2692,7 @@ func (s *TaskService) sendDirectChatMessage(
 		// like any channel-ingested message. Locking the turn serializes the
 		// binding with every terminal transition.
 		var task db.AgentTaskQueue
-		if steer && uploaderType == "member" && !strings.Contains(content, "](slash://skill/") {
+		if steer && uploaderType == "member" && !util.HasActiveSkillRef(content) {
 			task, err = qtx.LockRunningChatTaskForSupplement(ctx, session.ID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find running chat turn: %w", err)
@@ -7942,6 +7942,22 @@ func (s *TaskService) LoadAgentSkillBundles(ctx context.Context, agentID pgtype.
 	}
 	skills = append(skills, s.BuiltinSkills(agentSystemKey, legacyRedirects)...)
 	bundles, refs := BuildAgentSkillBundles(skills)
+	return bundles, refs, nil
+}
+
+// BuildWorkspaceSkillBundles loads supporting files for an explicit set of
+// workspace skills (such as human-selected ephemeral skills for a single run)
+// and builds canonical hashed bundles and slim refs. Fails closed on file read
+// errors for the same reason as LoadAgentSkills.
+func (s *TaskService) BuildWorkspaceSkillBundles(ctx context.Context, skills []db.Skill) ([]AgentSkillData, []AgentSkillRefData, error) {
+	if len(skills) == 0 {
+		return nil, nil, nil
+	}
+	loaded, err := s.skillsWithFiles(ctx, skills)
+	if err != nil {
+		return nil, nil, err
+	}
+	bundles, refs := BuildAgentSkillBundles(loaded)
 	return bundles, refs, nil
 }
 

@@ -107,15 +107,17 @@ func registerSubscriberListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		}
 
 		// Comments created via handler use CommentResponse; agent comments from task.go use map[string]any
-		var issueID, authorType, authorID string
+		var issueID, authorType, authorID, content string
 		if comment, ok := payload["comment"].(handler.CommentResponse); ok {
 			issueID = comment.IssueID
 			authorType = comment.AuthorType
 			authorID = comment.AuthorID
+			content = comment.Content
 		} else if commentMap, ok := payload["comment"].(map[string]any); ok {
 			issueID, _ = commentMap["issue_id"].(string)
 			authorType, _ = commentMap["author_type"].(string)
 			authorID, _ = commentMap["author_id"].(string)
+			content, _ = commentMap["content"].(string)
 		} else {
 			return
 		}
@@ -134,6 +136,16 @@ func registerSubscriberListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		}
 
 		addSubscriber(bus, queries, e.WorkspaceID, issueID, authorType, authorID, "commenter")
+
+		// Auto-subscribe @mentioned members in comments (matching issue
+		// descriptions) so tagged teammates continue receiving thread updates.
+		if content != "" {
+			for _, m := range parseMentions(content) {
+				if m.Type == "member" && m.ID != authorID {
+					addSubscriber(bus, queries, e.WorkspaceID, issueID, m.Type, m.ID, "mentioned")
+				}
+			}
+		}
 	})
 }
 
