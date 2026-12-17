@@ -21,6 +21,8 @@ export {
   checkDirectGithubStar,
   starDirectGithubRepo,
   useGithubStarLocalStore,
+  type DirectGithubStarGrant,
+  type DirectGithubStarProbeResult,
   type GithubStarStatus,
 } from "./github-star";
 export {

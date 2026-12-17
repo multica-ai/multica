@@ -557,13 +557,17 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
-	cfg        Config
-	client     *Client
-	repoCache  repoCacheBackend
-	skillCache *SkillBundleCache
-	warmPool         *agent.WarmSessionPool
-	larkCLIInstaller *larkCLIInstaller
-	logger           *slog.Logger
+	cfg                  Config
+	client               *Client
+	repoCache            repoCacheBackend
+	skillCache           *SkillBundleCache
+	warmPool             *agent.WarmSessionPool
+	larkCLIInstaller     *larkCLIInstaller
+	githubStarMu         sync.Mutex
+	githubStar           *githubStarService
+	githubStarClaiming   map[string]bool
+	githubStarClaimAgain map[string]bool
+	logger               *slog.Logger
 
 	// gitCALastErr is the last applyGitCACerts failure, so a persistent one
 	// (e.g. on Windows) is logged once rather than on every repo refresh.
@@ -5299,6 +5303,12 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 	if kind == protocol.PendingWorkKindLarkCLIEnsure {
 		if ctx := d.recoveryContext(); ctx.Err() == nil {
 			go d.ensureLarkCLIAndReport(ctx, runtimeID)
+		}
+		return
+	}
+	if kind == protocol.PendingWorkKindGithubStar {
+		if ctx := d.recoveryContext(); ctx.Err() == nil {
+			go d.handleGithubStarPendingWork(ctx, runtimeID)
 		}
 		return
 	}
