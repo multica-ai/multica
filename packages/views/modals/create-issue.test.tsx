@@ -383,7 +383,7 @@ vi.mock("../editor", async () => {
   const composer = await vi.importActual<typeof import("../editor/use-composer-submit")>(
     "../editor/use-composer-submit",
   );
-  const ContentEditor = forwardRef(({ defaultValue, onUpdate, flushPendingOnUnmount, onSubmit, onUploadFile, onUploadingChange, placeholder, attachments }: any, ref: any) => {
+  const ContentEditor = forwardRef(({ defaultValue, onUpdate, onSubmit, onUploadFile, onUploadingChange, placeholder, attachments }: any, ref: any) => {
     contentEditorRenders.count += 1;
     const valueRef = useRef(defaultValue || "");
     const [value, setValue] = useState(defaultValue || "");
@@ -425,7 +425,6 @@ vi.mock("../editor", async () => {
         <textarea
           value={value}
           placeholder={placeholder}
-          data-flush-on-unmount={flushPendingOnUnmount}
           data-attachments-count={attachments?.length ?? 0}
           onChange={(e) => {
             valueRef.current = e.target.value;
@@ -843,12 +842,6 @@ describe("CreateIssueModal", () => {
       priority: "high", start_date: "2026-11-05", due_date: undefined,
       properties: { "property-tier": "option-enterprise" }, parent_issue_id: "parent-copy",
     }));
-  });
-
-  it("asks the description editor to preserve pending text when dismissed", () => {
-    mockDraftStore.draft.manual.description = "Earlier draft";
-    renderModal(<CreateIssueModal onClose={vi.fn()} />);
-    expect(screen.getByDisplayValue("Earlier draft")).toHaveAttribute("data-flush-on-unmount", "true");
   });
 
   it("dictates into the description and leaves creating to the button", async () => {
