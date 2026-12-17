@@ -17,6 +17,8 @@ import {
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
+import { PageWidthMenuControl } from "../../common/page-width-menu-control";
+import { DOC_READING_GUTTER, READING_COLUMN } from "../../layout/reading-column";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
@@ -274,7 +276,7 @@ function DocPageSkeleton({
         }
       />
       <div className="@container min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable_both-edges]">
-        <div aria-busy className="mx-auto max-w-4xl px-6 py-8 @3xl:px-16">
+        <div aria-busy className={cn(READING_COLUMN, DOC_READING_GUTTER, "py-[var(--detail-page-padding-y,2rem)]")}>
           {children ?? (
             <>
               {summary ? (
@@ -565,7 +567,9 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
               >
                 <MoreHorizontal className="size-4" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent align="end" className="min-w-56">
+                <PageWidthMenuControl />
+                <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={copyLink}>
                   <LinkIcon />
                   {t(($) => $.actions.copy_link)}
@@ -666,7 +670,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
       >
         <div className="flex min-h-full">
           <div className="min-w-0 flex-1">
-            <div className="mx-auto max-w-4xl px-6 py-8 @3xl:px-16">
+            <div className={cn(READING_COLUMN, DOC_READING_GUTTER, "py-[var(--detail-page-padding-y,2rem)]")}>
               {draft.backup && (
                 <details className="mb-5 rounded-md border p-3 text-body">
                   <summary className="cursor-pointer">
@@ -691,7 +695,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 }
                 onBlur={solo ? undefined : liveTitle.blur}
               />
-              <div className="mt-3 mb-8 flex items-center gap-2 text-caption text-muted-foreground">
+              <div className="mt-3 mb-[var(--detail-section-gap,2rem)] flex items-center gap-2 text-caption text-muted-foreground">
                 <ActorAvatar
                   actorType={doc.updatedByType}
                   actorId={doc.updatedById}

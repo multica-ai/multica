@@ -362,9 +362,17 @@
     "layout": {
       "title": "레이아웃 및 접근성"
     },
+    "content_width": {
+      "title": "페이지 너비",
+      "description": "태스크, 문서, 채팅 및 상세 페이지의 본문 너비입니다. 좁은 화면에서는 여백이 자동으로 줄어듭니다.",
+      "standard": "표준",
+      "wide": "넓게",
+      "full": "전체",
+      "switched_toast": "페이지 너비: {{width}}"
+    },
     "density": {
       "title": "밀도",
-      "description": "이슈 목록, 검색 결과, 사이드바의 행 높이와 보드의 간격.",
+      "description": "목록, 검색, 사이드바의 행 높이와 보드 및 상세 페이지의 여백.",
       "compact": "좁게",
       "default": "기본",
       "comfortable": "넓게"
@@ -429,6 +437,10 @@
       "toggleRightSidebar": {
         "label": "오른쪽 사이드바 전환",
         "description": "오른쪽 사이드바가 있는 페이지에서 사용할 수 있습니다."
+      },
+      "cyclePageWidth": {
+        "label": "페이지 너비 전환",
+        "description": "상세 페이지의 본문 너비를 표준, 넓게, 전체 순으로 전환합니다."
       },
       "toggleChat": {
         "label": "채팅 창 전환",

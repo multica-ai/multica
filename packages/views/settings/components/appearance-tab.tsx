@@ -47,6 +47,7 @@ import {
   CODE_FONTS,
   CONTENT_LEADINGS,
   CONTENT_SIZES,
+  CONTENT_WIDTHS,
   DEFAULT_APPEARANCE,
   DEFAULT_FONT_SIZE,
   DENSITIES,
@@ -1167,18 +1168,34 @@ function CjkFontSelect({
 
 function LayoutSection() {
   const { t } = useT("settings");
-  const { density, reduceMotion, highContrast, set } = useAppearanceStore(
+  const { contentWidth, density, reduceMotion, highContrast, set } = useAppearanceStore(
     useShallow((s) => ({
+      contentWidth: s.contentWidth,
       density: s.density,
       reduceMotion: s.reduceMotion,
       highContrast: s.highContrast,
       set: s.set,
     })),
   );
+  const widthLabel = t(($) => $.appearance.content_width.title);
   const densityLabel = t(($) => $.appearance.density.title);
   return (
     <SettingsSection title={t(($) => $.appearance.layout.title)} anchor="layout">
       <SettingsCard>
+        <SettingsRow
+          label={widthLabel}
+          description={t(($) => $.appearance.content_width.description)}
+          anchor="content-width"
+        >
+          <div role="group" aria-label={widthLabel}>
+            <SegmentedToggle
+              value={contentWidth}
+              onChange={(next) => set({ contentWidth: next })}
+              buttonClassName="px-3 py-1 text-label"
+              options={CONTENT_WIDTHS.map((id) => [id, t(($) => $.appearance.content_width[id])] as const)}
+            />
+          </div>
+        </SettingsRow>
         <SettingsRow
           label={densityLabel}
           description={t(($) => $.appearance.density.description)}

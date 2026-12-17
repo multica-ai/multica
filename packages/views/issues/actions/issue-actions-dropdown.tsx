@@ -6,7 +6,9 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
+  DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { PageWidthMenuControl } from "../../common/page-width-menu-control";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { isDesktopShell } from "../../platform/local-directory";
 import { useIssueActions } from "./use-issue-actions";
@@ -32,6 +34,8 @@ interface IssueActionsDropdownProps {
   rowMenu?: ReturnType<typeof useRowMenu>;
   /** Optional items prepended above the issue actions (e.g. Inbox notification actions). */
   leadingItems?: ReactNode;
+  /** Show the device-wide page reading width switcher (issue detail `⋯` menu only). */
+  showPageWidth?: boolean;
 }
 
 /**
@@ -58,6 +62,7 @@ export function IssueActionsDropdown({
   onShowInSidebar,
   rowMenu,
   leadingItems,
+  showPageWidth = false,
 }: IssueActionsDropdownProps) {
   const actions = useIssueActions(issue);
   const [ownOpen, setOwnOpen] = useState(false);
@@ -76,6 +81,12 @@ export function IssueActionsDropdown({
         anchor={rowMenu?.anchor}
         className="w-auto min-w-56 max-w-80"
       >
+        {showPageWidth && (
+          <>
+            <PageWidthMenuControl />
+            <DropdownMenuSeparator />
+          </>
+        )}
         {leadingItems}
         <IssueActionsMenuItems
           issue={issue}
