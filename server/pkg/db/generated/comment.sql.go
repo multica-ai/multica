@@ -863,6 +863,81 @@ func (q *Queries) ListChildCommentsForParents(ctx context.Context, arg ListChild
 	return items, nil
 }
 
+const listClaimComments = `-- name: ListClaimComments :many
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id,
+       CASE WHEN c.parent_id IS NULL THEN c.id ELSE comment_thread_root_id(c.id) END::uuid AS thread_id,
+       COALESCE(u.name, a.name, '')::text AS author_name
+FROM comment c
+LEFT JOIN "user" u ON c.author_type = 'member' AND u.id = c.author_id
+LEFT JOIN agent a ON c.author_type = 'agent' AND a.id = c.author_id AND a.workspace_id = c.workspace_id
+WHERE c.workspace_id = $1 AND c.id = ANY($2::uuid[]) AND c.deleted_at IS NULL
+`
+
+type ListClaimCommentsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+type ListClaimCommentsRow struct {
+	Comment    Comment     `json:"comment"`
+	ThreadID   pgtype.UUID `json:"thread_id"`
+	AuthorName string      `json:"author_name"`
+}
+
+// The delivery plan can span threads. Keep the source row for the claim's
+// edit check and resolve names and roots in the same workspace-scoped read.
+func (q *Queries) ListClaimComments(ctx context.Context, arg ListClaimCommentsParams) ([]ListClaimCommentsRow, error) {
+	rows, err := q.db.Query(ctx, listClaimComments, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListClaimCommentsRow{}
+	for rows.Next() {
+		var i ListClaimCommentsRow
+		if err := rows.Scan(
+			&i.Comment.ID,
+			&i.Comment.IssueID,
+			&i.Comment.AuthorType,
+			&i.Comment.AuthorID,
+			&i.Comment.Content,
+			&i.Comment.Type,
+			&i.Comment.CreatedAt,
+			&i.Comment.UpdatedAt,
+			&i.Comment.ParentID,
+			&i.Comment.WorkspaceID,
+			&i.Comment.ResolvedAt,
+			&i.Comment.ResolvedByType,
+			&i.Comment.ResolvedByID,
+			&i.Comment.SourceTaskID,
+			&i.Comment.QuickActionID,
+			&i.Comment.ViaPluginID,
+			&i.Comment.Revision,
+			&i.Comment.RecoverySettledAt,
+			&i.Comment.DeletedAt,
+			&i.Comment.SuppressedAgentIds,
+			&i.Comment.PinnedAt,
+			&i.Comment.PinnedByType,
+			&i.Comment.PinnedByID,
+			&i.Comment.ActorSource,
+			&i.Comment.ActorSourceLabel,
+			&i.Comment.Question,
+			&i.Comment.QuestionAnswer,
+			&i.Comment.QuestionAnsweredAt,
+			&i.Comment.QuestionAnswerCommentID,
+			&i.ThreadID,
+			&i.AuthorName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommentAncestorPath = `-- name: ListCommentAncestorPath :many
 WITH RECURSIVE ancestor_path AS (
   SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, ARRAY[c.id]::uuid[] AS visited_ids, 1::integer AS depth, false AS cycle

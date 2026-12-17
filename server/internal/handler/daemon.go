@@ -2683,6 +2683,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := make([]AgentTaskResponse, 0, len(claimed))
+	awaitingReclaim := make(map[string]bool)
 	for i := range claimed {
 		if r.Context().Err() != nil {
 			break
@@ -2709,6 +2710,9 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			// Builder rejected this task (workspace isolation / chat-input);
 			// it has already settled the task where the failure requires it.
 			// Undelivered claims are recovered below with a separate budget.
+			if failure.awaitStaleReclaim {
+				awaitingReclaim[uuidToString(task.ID)] = true
+			}
 			continue
 		}
 		if !rt.OwnerID.Valid {
@@ -2813,8 +2817,17 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		// timeouts, so the recovery context alone cannot bound the response wait.
 		// HTTP already advertises Content-Length; flushing sends the whole body.
 		// WS keeps cleanup in the existing RPC worker after queuing its response.
+		requeueable := claimed
+		if len(awaitingReclaim) > 0 {
+			requeueable = make([]db.AgentTaskQueue, 0, len(claimed))
+			for _, task := range claimed {
+				if !awaitingReclaim[uuidToString(task.ID)] {
+					requeueable = append(requeueable, task)
+				}
+			}
+		}
 		cleanup := func() {
-			h.requeueUndeliveredBatchClaims(r.Context(), claimed, out, responseDeadline)
+			h.requeueUndeliveredBatchClaims(r.Context(), requeueable, out, responseDeadline)
 		}
 		if !daemonws.AfterRPCResponse(r.Context(), cleanup) {
 			_ = http.NewResponseController(w).Flush()
@@ -3073,6 +3086,12 @@ type claimBuildFailure struct {
 	status  int
 	message string
 	settled bool
+	// awaitStaleReclaim keeps the batch endpoint from requeueing the task.
+	// An immediate requeue clears first_dispatched_at, so a failure that keeps
+	// recurring would bounce forever. Left dispatched, the task goes through
+	// stale-dispatch reclaim, which honors the delivery window and lets the
+	// sweeper fail it once that window closes.
+	awaitStaleReclaim bool
 }
 
 // rejectClaimSourceLoad settles a claim whose SOURCE row — the issue, chat
@@ -3984,7 +4003,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if task.TriggerCommentID.Valid {
 			plannedCommentIDs = append(plannedCommentIDs, task.TriggerCommentID)
 		}
-		loadedComments := h.buildCoalescedCommentData(r.Context(), runtime.WorkspaceID, plannedCommentIDs)
+		loadedComments, err := h.buildCoalescedCommentData(r.Context(), runtime.WorkspaceID, plannedCommentIDs)
+		if err != nil {
+			slog.Error("issue claim: load comment inputs failed", "task_id", uuidToString(task.ID), "error", err)
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+				outcome: "error_comment_inputs", status: http.StatusInternalServerError, message: "failed to load comment inputs",
+				awaitStaleReclaim: true,
+			}
+		}
 		triggerCommentID := uuidToString(task.TriggerCommentID)
 		var deliveredComments []CoalescedCommentData
 		triggerLoaded := false
@@ -6064,55 +6090,31 @@ func keepReplayableAgentTriggers(triggers []commentAgentTrigger, planned bool) [
 	return filtered
 }
 
-// buildCoalescedCommentData loads the full detail of each comment that was
-// folded into a not-yet-started run (MUL-4195) so the claim response can embed
-// them and the prompt can address each without assuming they share the
-// triggering thread (review should-fix #3). Thread id follows the same rule as
-// the triggering comment (parent id when the comment is a reply, else the
-// comment's own id). Missing comments (deleted / wrong workspace) are skipped
-// rather than failing the claim. The set is bounded by how many comments a user
-// fires before a run starts, so the per-comment lookups stay cheap.
-func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgtype.UUID, ids []pgtype.UUID) []CoalescedCommentData {
-	if len(ids) == 0 {
-		return nil
-	}
-	out := make([]CoalescedCommentData, 0, len(ids))
-	seen := make(map[string]struct{}, len(ids))
+// buildCoalescedCommentData reads the planned inputs together. Missing,
+// deleted and foreign comments have no delivery receipt. A failed read must
+// instead retry the claim, since it tells us nothing about which inputs exist.
+func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgtype.UUID, ids []pgtype.UUID) ([]CoalescedCommentData, error) {
+	valid := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
-		if !id.Valid {
-			continue
+		if id.Valid {
+			valid = append(valid, id)
 		}
-		idString := uuidToString(id)
-		if _, ok := seen[idString]; ok {
-			continue
-		}
-		seen[idString] = struct{}{}
-		// Workspace-scoped so a foreign comment UUID resolves to "missing"
-		// (skipped) instead of leaking another tenant's text into the prompt
-		// (MUL-4252). Matches this function's documented skip-on-missing rule.
-		comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
-			ID:          id,
-			WorkspaceID: workspaceID,
-		})
-		// A tombstone (deleted while it still had replies) is as missing as a
-		// removed row: there is no body left to deliver.
-		if err != nil || comment.DeletedAt.Valid {
-			continue
-		}
+	}
+	if len(valid) == 0 {
+		return nil, nil
+	}
+	// ANY returns each matching comment once, even if the plan repeats it.
+	rows, err := h.Queries.ListClaimComments(ctx, db.ListClaimCommentsParams{WorkspaceID: workspaceID, Ids: valid})
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	out := make([]CoalescedCommentData, 0, len(rows))
+	for _, row := range rows {
+		comment := row.Comment
 		data := CoalescedCommentData{
-			ID:         uuidToString(comment.ID),
-			ThreadID:   uuidToString(comment.ID),
-			AuthorType: comment.AuthorType,
-			Content:    comment.Content,
-			CreatedAt:  timestampToString(comment.CreatedAt),
-			source:     comment,
-		}
-		if comment.ParentID.Valid {
-			root, err := h.Queries.GetCommentThreadRootID(ctx, comment.ID)
-			if err != nil {
-				continue
-			}
-			data.ThreadID = uuidToString(root)
+			ID: uuidToString(comment.ID), ThreadID: uuidToString(row.ThreadID),
+			AuthorType: comment.AuthorType, AuthorName: row.AuthorName,
+			Content: comment.Content, CreatedAt: timestampToString(comment.CreatedAt), source: comment,
 		}
 		if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(ctx, comment); ok {
 			data.Content = promptContent
@@ -6122,22 +6124,7 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 				data.ThreadID = ""
 			}
 		}
-		if comment.AuthorID.Valid {
-			switch comment.AuthorType {
-			case "agent":
-				if a, err := h.Queries.GetAgent(ctx, comment.AuthorID); err == nil {
-					data.AuthorName = a.Name
-				}
-			case "member":
-				if u, err := h.Queries.GetUser(ctx, comment.AuthorID); err == nil {
-					data.AuthorName = u.Name
-				}
-			}
-		}
 		out = append(out, data)
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	sort.Slice(out, func(i, j int) bool {
 		left, leftErr := time.Parse(time.RFC3339Nano, out[i].CreatedAt)
@@ -6150,7 +6137,7 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 		}
 		return out[i].ID < out[j].ID
 	})
-	return out
+	return out, nil
 }
 
 // resolveDelegatedFailureClaimComment dynamically builds the coordinator LLM
