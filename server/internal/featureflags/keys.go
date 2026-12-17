@@ -43,6 +43,11 @@ const (
 	// as off, so a newer client never offers 365 days to a server that would
 	// read days=371 as the default 30.
 	DashboardHistory365d = "dashboard_history_365d"
+	// ChatTopics splits a chat into topics, each with its own note and agent
+	// session. Off by default; FF_CHAT_TOPICS=true turns it on. It is a GLOBAL
+	// switch. Off, every topic endpoint answers 404, new messages are not
+	// filed and claims ignore topics; topics already stored stay in place.
+	ChatTopics = "chat_topics"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -72,6 +77,7 @@ var frontendPublicFlags = []string{
 	BillingWorkspaceSubscriptions,
 	ComposioMCPApps,
 	PluginsV1,
+	ChatTopics,
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -96,6 +102,10 @@ func IssueDescriptionLiveEnabled(ctx context.Context, flags *featureflag.Service
 
 func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, DashboardHistory365d, true)
+}
+
+func ChatTopicsEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, ChatTopics, false)
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {

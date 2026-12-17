@@ -53,6 +53,7 @@ func init() {
 		c.Flags().String("before", "", "Opaque cursor (a next_cursor from a prior page) to read older messages")
 		c.Flags().String("output", "json", "Output format: table or json")
 	}
+	chatHistoryCmd.Flags().String("topic", "", "In a chat with topics, read only one topic's messages (T7) or the general stream (general)")
 	chatCmd.AddCommand(chatHistoryCmd)
 	chatCmd.AddCommand(chatThreadCmd)
 }
@@ -99,6 +100,11 @@ func fetchChatRead(cmd *cobra.Command, basePath, threadID string) (map[string]an
 	}
 	if before != "" {
 		q.Set("before", before)
+	}
+	if cmd.Flags().Lookup("topic") != nil {
+		if topic, _ := cmd.Flags().GetString("topic"); topic != "" {
+			q.Set("topic", topic)
+		}
 	}
 	path := basePath
 	if encoded := q.Encode(); encoded != "" {

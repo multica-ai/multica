@@ -60,6 +60,9 @@ type persistedTerminalTaskReport struct {
 	SessionRolloutMissing bool      `json:"session_rollout_missing,omitempty"`
 	RetiredSessionID      string    `json:"retired_session_id,omitempty"`
 
+	FirstCallContextTokens int64 `json:"first_call_context_tokens,omitempty"`
+	LastCallContextTokens  int64 `json:"last_call_context_tokens,omitempty"`
+
 	PermanentRejectionCount   int        `json:"permanent_rejection_count,omitempty"`
 	FirstPermanentRejectionAt *time.Time `json:"first_permanent_rejection_at,omitempty"`
 	LastPermanentRejectionAt  *time.Time `json:"last_permanent_rejection_at,omitempty"`
@@ -152,6 +155,9 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		ProcessCleanupCheck:   report.processCleanupCheck,
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
+
+		FirstCallContextTokens: report.firstCallContextTokens,
+		LastCallContextTokens:  report.lastCallContextTokens,
 	}, nil
 }
 
@@ -185,6 +191,9 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		processCleanupCheck:   record.ProcessCleanupCheck,
 		sessionRolloutMissing: record.SessionRolloutMissing,
 		retiredSessionID:      record.RetiredSessionID,
+
+		firstCallContextTokens: record.FirstCallContextTokens,
+		lastCallContextTokens:  record.LastCallContextTokens,
 	}, nil
 }
 

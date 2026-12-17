@@ -314,6 +314,12 @@ type TaskFailRequest struct {
 	// daemon keeps checking whether the run's leftover processes exit and will
 	// confirm the exit. Later work of the agent waits for it instead of failing.
 	ProcessCleanupCheck bool `json:"process_cleanup_check,omitempty"`
+	// FirstCallContextTokens and LastCallContextTokens are the context sizes
+	// (input + cache read + cache write tokens) of the run's first and last
+	// main-conversation model calls. Backends that do not measure them, and
+	// older daemons, leave both unset.
+	FirstCallContextTokens int64 `json:"first_call_context_tokens,omitempty"`
+	LastCallContextTokens  int64 `json:"last_call_context_tokens,omitempty"`
 }
 
 // TaskCompletedPayload is sent from daemon to server when a task finishes.
@@ -403,6 +409,10 @@ type ChatMessagePayload struct {
 	Content       string `json:"content"`
 	TaskID        string `json:"task_id,omitempty"`
 	CreatedAt     string `json:"created_at"`
+	// TopicID and TopicFiledBy say which topic the message was filed into
+	// and how; both are null for a message in the chat's general stream.
+	TopicID      *string `json:"topic_id"`
+	TopicFiledBy *string `json:"topic_filed_by"`
 }
 
 // Chat message kinds (chat_message.message_kind). Additive: unknown values
@@ -459,6 +469,9 @@ type ChatDonePayload struct {
 	// Present only for a completed direct-chat reply eligible for an OS alert.
 	// Older clients ignore it; older servers omit it without affecting chat.
 	Notification *ChatReplyNotification `json:"notification,omitempty"`
+	// TopicID is the topic the reply was filed into, set only when the turn
+	// belongs to a topic.
+	TopicID string `json:"topic_id,omitempty"`
 }
 
 type ChatReplyNotification struct {
@@ -549,6 +562,30 @@ type ChatSessionDeletedPayload struct {
 // ChatWakeupChangedPayload says one chat wakeup was created, changed, fired or
 // ended. Receivers refetch the session's wakeups; TaskID is set when the
 // change started a turn, so they can also pick up its hidden input row.
+// ChatTopicChangedPayload carries a chat topic after it was created, renamed,
+// closed, reopened or merged. Topic has the same shape as the topic API's
+// responses.
+type ChatTopicChangedPayload struct {
+	ChatSessionID string `json:"chat_session_id"`
+	Topic         any    `json:"topic"`
+}
+
+// ChatTopicNoteChangedPayload says a topic's note was written.
+type ChatTopicNoteChangedPayload struct {
+	ChatSessionID string `json:"chat_session_id"`
+	TopicID       string `json:"topic_id"`
+	Revision      int32  `json:"revision"`
+}
+
+// ChatMessageTopicChangedPayload says a message was filed into another topic
+// (TopicID null: the general stream) after it was sent.
+type ChatMessageTopicChangedPayload struct {
+	ChatSessionID string  `json:"chat_session_id"`
+	MessageID     string  `json:"message_id"`
+	TopicID       *string `json:"topic_id"`
+	TopicFiledBy  *string `json:"topic_filed_by"`
+}
+
 type ChatWakeupChangedPayload struct {
 	ChatSessionID string `json:"chat_session_id"`
 	WakeupID      string `json:"wakeup_id"`
@@ -562,6 +599,9 @@ type ChatSessionUpdatedPayload struct {
 	// ProjectID is set only by the project-context update path. The double
 	// pointer distinguishes an omitted field from an explicit JSON null.
 	ProjectID **string `json:"project_id,omitempty"`
+	// TopicContextBudget is set only by the topic budget update path; a
+	// null value means the chat uses the default budget.
+	TopicContextBudget **int32 `json:"topic_context_budget,omitempty"`
 	// Pinned is set only by the pin/unpin path; nil on a plain rename so a
 	// receiver leaves the existing pin state untouched.
 	Pinned *bool `json:"pinned,omitempty"`

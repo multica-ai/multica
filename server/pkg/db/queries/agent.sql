@@ -722,7 +722,7 @@ INSERT INTO agent_task_queue (
     originator_source, delegated_from_task_id, rule_version_id,
     trigger_evidence_kind, trigger_evidence_ref_id, retry_of_task_id,
     chat_input_task_id, fire_at,
-    channel_context_revision, handoff_note, workflow_step, id
+    channel_context_revision, handoff_note, workflow_step, id, chat_topic_id
 )
 SELECT
     p.agent_id, COALESCE(a.runtime_id, p.runtime_id), p.issue_id, p.chat_session_id, p.autopilot_run_id,
@@ -940,7 +940,9 @@ SELECT
     -- A retry continues its parent's work, so it keeps the parent's step (MUL-7420).
     p.workflow_step,
     -- Named new_task_id, not id: $1 above is the PARENT task's id.
-    COALESCE(sqlc.narg('new_task_id')::uuid, gen_random_uuid())
+    COALESCE(sqlc.narg('new_task_id')::uuid, gen_random_uuid()),
+    -- A chat retry stays in its turn's topic and resumes that topic's session.
+    p.chat_topic_id
 FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = $1
@@ -1746,6 +1748,9 @@ WHERE chat_session_id = sqlc.arg('chat_session_id')
     sqlc.narg('channel_context_revision')::bigint IS NULL
     OR COALESCE(channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint
   )
+  -- Scoped like GetLastChatTaskSession: a topic turn discloses only its own
+  -- topic's continuity gap.
+  AND (NOT sqlc.arg('topic_scoped')::bool OR chat_topic_id IS NOT DISTINCT FROM sqlc.narg('chat_topic_id')::uuid)
   AND status IN ('completed', 'failed')
   AND started_at IS NOT NULL
 ORDER BY COALESCE(completed_at, started_at, dispatched_at, created_at) DESC

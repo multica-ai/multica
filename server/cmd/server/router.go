@@ -3047,6 +3047,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Patch("/wakeups/{wakeupId}", h.RescheduleChatSessionWakeup)
 					r.Post("/wakeups/{wakeupId}/cancel", h.CancelChatSessionWakeup)
 					r.Post("/wakeups/{wakeupId}/retry", h.RetryChatSessionWakeup)
+					// Chat topics (behind the chat_topics flag; 404 while off).
+					r.Get("/topics", h.ListChatSessionTopics)
+					r.Post("/topics", h.CreateChatSessionTopic)
+					r.Patch("/topics/{topicId}", h.UpdateChatSessionTopic)
+					r.Post("/topics/{topicId}/merge", h.MergeChatSessionTopic)
+					r.Get("/topics/{topicId}/note", h.GetChatSessionTopicNote)
+					r.Put("/topics/{topicId}/note", h.PutChatSessionTopicNote)
+					r.Get("/topics/{topicId}/note/revisions", h.ListChatSessionTopicNoteRevisions)
+					r.Patch("/messages/{messageId}/topic", h.MoveChatSessionMessageTopic)
 				})
 			})
 			r.Get("/api/chat/pending-tasks", h.ListPendingChatTasks)
@@ -3075,6 +3084,18 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/{wakeupId}/finish", h.FinishChatTurnWakeup)
 				r.Post("/{wakeupId}/checkin", h.CheckInChatTurnWakeup)
 			})
+			// Chat topics (behind the chat_topics flag; 404 while off). Except
+			// for GET /{ref}, which also serves people looking up a topic
+			// mention, these are agent-facing and scoped like the wakeups above.
+			r.Route("/api/chat/topics", func(r chi.Router) {
+				r.Get("/", h.ListChatTurnTopics)
+				r.Post("/", h.CreateChatTurnTopic)
+				r.Get("/{ref}", h.GetChatTopic)
+				r.Patch("/{ref}", h.UpdateChatTurnTopic)
+				r.Post("/{ref}/merge", h.MergeChatTurnTopic)
+				r.Put("/{ref}/note", h.PutChatTurnTopicNote)
+			})
+			r.Post("/api/chat/messages/{messageId}/topic", h.MoveChatTurnMessageTopic)
 
 			// Connected Apps (MUL-8516)
 			// Connected Apps management and decisions are for people; runs

@@ -65,6 +65,8 @@ var businessMetricLabels = map[string][]string{
 	"multica_chat_claim_session_fallback_needed_total": {},
 	"multica_chat_claim_session_fallback_result_total": {labelResult},
 	"multica_chat_claim_resume_query_duration_seconds": {labelQuery},
+	"multica_chat_topic_router_total":                  {labelResult},
+	"multica_chat_topic_router_duration_seconds":       {labelResult},
 	"multica_runtime_sweeper_stage_duration_seconds":   {labelStage},
 	"multica_runtime_sweeper_candidate_rows_total":     {labelStage},
 	"multica_runtime_sweeper_rows_changed_total":       {labelStage},

@@ -496,6 +496,17 @@ deleted_draft_restores AS (
 deleted_chat_wakeups AS (
     DELETE FROM chat_wakeup WHERE workspace_id = $1
 ),
+deleted_chat_topic_note_revisions AS (
+    DELETE FROM chat_topic_note_revision
+    WHERE topic_id IN (SELECT id FROM chat_topic WHERE chat_session_id IN (SELECT id FROM ws_sessions))
+),
+deleted_chat_topic_notes AS (
+    DELETE FROM chat_topic_note
+    WHERE topic_id IN (SELECT id FROM chat_topic WHERE chat_session_id IN (SELECT id FROM ws_sessions))
+),
+deleted_chat_topics AS (
+    DELETE FROM chat_topic WHERE chat_session_id IN (SELECT id FROM ws_sessions)
+),
 deleted_agent_builder_drafts AS (
     DELETE FROM agent_builder_draft WHERE workspace_id = $1
 ),
@@ -735,6 +746,9 @@ WHERE channel_media_pending_object.workspace_id = $1
 // here is still removed by this teardown rather than by the FK cascade. The
 // former single statement combined all three with OR, which cost a full scan of
 // task_token (MUL-5999); split, each path is an index scan.
+// chat_topic and its note tables have no foreign keys either. The note tables
+// carry no workspace_id, so they are matched through this workspace's topics,
+// which every CTE here still sees.
 // Same no-FK chore as chat_draft_restore above. Matched on workspace_id rather
 // than the session set because that column exists precisely so this statement
 // does not have to join through chat_session, which it deletes in this same CTE.
