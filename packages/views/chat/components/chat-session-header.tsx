@@ -49,6 +49,7 @@ export function ChatSessionHeader({
   agent,
   onArchive,
   leading,
+  topicsControl,
 }: {
   session: ChatSession;
   agent: Agent | null;
@@ -61,6 +62,8 @@ export function ChatSessionHeader({
    * back to the list at compact widths. Nothing renders there without one.
    */
   leading?: ReactNode;
+  /** The topics rail toggle, when this chat offers topics. */
+  topicsControl?: ReactNode;
 }) {
   const { t } = useT("chat");
   const { t: tCommon } = useT("common");
@@ -245,6 +248,7 @@ export function ChatSessionHeader({
         leaf={leaf}
         actions={
           <div className="flex items-center gap-0.5">
+          {topicsControl}
           <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
           <DropdownMenu>
             <DropdownMenuTrigger

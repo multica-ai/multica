@@ -223,6 +223,16 @@ export type {
   ChatWakeupKind,
   ChatWakeupTiming,
   ChatWakeupStatus,
+  ChatTopic,
+  ChatTopicStatus,
+  ChatTopicFiledBy,
+  ChatTopicNote,
+  ChatTopicNoteBody,
+  ChatTopicDecision,
+  ChatTopicQuestion,
+  ChatTopicLink,
+  ChatTopicLinkKind,
+  ChatTopicLookup,
 } from "./chat";
 export type { StorageAdapter } from "./storage";
 export type {

@@ -32,6 +32,9 @@ import type {
   ChatPendingTask,
   ChatSession,
   ChatWakeup,
+  ChatTopic,
+  ChatTopicLookup,
+  ChatTopicNote,
   PrioritizeQueuedChatTaskResponse,
   SendChatMessageResponse,
   StartMikaOnboardingResponse,
@@ -1175,6 +1178,13 @@ export const ChatMessageSchema = z.object({
   // must not hide the assistant reply that contains it.
   quick_actions: z.array(ChatQuickActionSchema).catch([]).optional().default([]),
   wakeup_id: z.string().nullish().catch(undefined),
+  // Chat topics are additive: an older server omits both, and a value this
+  // client does not know degrades to "no reason" instead of hiding the row.
+  topic_id: z.string().nullish().catch(undefined),
+  topic_filed_by: z
+    .enum(["person", "prefix", "reply", "router", "fallback", "agent", "move", "wakeup"])
+    .nullish()
+    .catch(null),
 }).loose();
 
 export const ChatMessageListSchema = z.array(ChatMessageSchema).default([]);
@@ -2862,6 +2872,7 @@ export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
   pinned: z.boolean().optional(),
   channel_source: ChatChannelSourceSchema.optional().catch(undefined),
   is_current_channel_route: z.boolean().optional().catch(undefined),
+  topic_context_budget: z.number().nullable().optional().catch(undefined),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
 }).loose();
@@ -2959,6 +2970,7 @@ const ChatWakeupSchema: z.ZodType<ChatWakeup> = z.object({
   last_error: z.string().nullable().default(null),
   source_message_id: z.string().nullable().default(null),
   source_task_id: z.string().nullable().default(null),
+  topic_id: z.string().nullish().catch(undefined),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
 }).loose();
@@ -2970,6 +2982,104 @@ export const ChatWakeupListSchema = z.array(z.unknown()).transform((rows) =>
   }),
 );
 export const EMPTY_CHAT_WAKEUP_LIST: ChatWakeup[] = [];
+
+// Chat topics. The rail, chips and notes panel sit beside the conversation:
+// a malformed topic row is dropped rather than failing the list, and a
+// malformed note item is dropped rather than hiding the whole note.
+export const ChatTopicSchema: z.ZodType<ChatTopic> = z.object({
+  id: z.string().min(1),
+  chat_session_id: z.string().default(""),
+  number: z.number().int(),
+  ref: z.string().default(""),
+  title: z.string().default(""),
+  status: z.enum(["open", "closed", "merged"]).catch("open"),
+  merged_into_id: z.string().nullable().default(null),
+  open_question_count: z.number().int().nonnegative().catch(0).default(0),
+  status_line: z.string().nullable().default("").transform((value) => value ?? ""),
+  last_activity_at: z.string().default(""),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+  created_by_type: z.string().default(""),
+  created_by_id: z.string().nullable().default(null),
+}).loose().transform((topic) => ({ ...topic, ref: topic.ref || `T${topic.number}` }));
+
+// Null-tolerant: an empty list can arrive as null.
+function lenientList<T>(item: z.ZodType<T>) {
+  return z
+    .array(z.unknown())
+    .catch([])
+    .default([])
+    .transform((rows) =>
+      rows.flatMap((row) => {
+        const parsed = item.safeParse(row);
+        return parsed.success ? [parsed.data] : [];
+      }),
+    );
+}
+
+export const ChatTopicListSchema = z
+  .object({ topics: lenientList(ChatTopicSchema) })
+  .loose()
+  .transform((body) => body.topics);
+export const EMPTY_CHAT_TOPIC_LIST: ChatTopic[] = [];
+
+const ChatTopicDecisionSchema = z.object({
+  id: z.string().default(""),
+  text: z.string(),
+  at: z.string().default(""),
+  by_type: z.string().default(""),
+  by_id: z.string().nullable().default(null),
+}).loose();
+
+const ChatTopicQuestionSchema = z.object({
+  id: z.string().default(""),
+  text: z.string(),
+  asked_at: z.string().default(""),
+  answered_at: z.string().nullable().default(null),
+  answer: z.string().nullable().default("").transform((value) => value ?? ""),
+  task_id: z.string().nullable().default(null),
+}).loose();
+
+const ChatTopicLinkSchema = z.object({
+  id: z.string().default(""),
+  kind: z.enum(["issue", "pull_request", "doc", "url"]).catch("url"),
+  ref: z.string(),
+  title: z.string().nullable().default("").transform((value) => value ?? ""),
+}).loose();
+
+export const ChatTopicNoteSchema: z.ZodType<ChatTopicNote> = z.object({
+  topic_id: z.string().min(1),
+  revision: z.number().int().nonnegative(),
+  summary: z.string().nullable().default("").transform((value) => value ?? ""),
+  status: z.string().nullable().default("").transform((value) => value ?? ""),
+  decisions: lenientList(ChatTopicDecisionSchema),
+  open_questions: lenientList(ChatTopicQuestionSchema),
+  links: lenientList(ChatTopicLinkSchema),
+  updated_at: z.string().nullable().default(null),
+  updated_by_type: z.string().nullable().default(null),
+  updated_by_id: z.string().nullable().default(null),
+}).loose();
+
+export function emptyChatTopicNote(topicId: string): ChatTopicNote {
+  return {
+    topic_id: topicId,
+    revision: 0,
+    summary: "",
+    status: "",
+    decisions: [],
+    open_questions: [],
+    links: [],
+    updated_at: null,
+    updated_by_type: null,
+    updated_by_id: null,
+  };
+}
+
+export const ChatTopicLookupSchema: z.ZodType<ChatTopicLookup> = z.object({
+  topic: ChatTopicSchema,
+  chat_session_id: z.string().min(1),
+  chat_title: z.string().default(""),
+}).loose();
 
 export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> = z.object({
   steered: z.boolean().optional().catch(undefined),

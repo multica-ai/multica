@@ -78,6 +78,9 @@ export type WSEventType =
   | "chat:session_read"
   | "chat:session_deleted"
   | "chat:session_updated"
+  | "chat:topic_changed"
+  | "chat:topic_note_changed"
+  | "chat:message_topic_changed"
   | "project:created"
   | "project:updated"
   | "project:deleted"
@@ -542,6 +545,30 @@ export interface ChatMessageEventPayload {
   content: string;
   task_id?: string;
   created_at: string;
+  /** The message's topic; absent on servers without chat topics. */
+  topic_id?: string | null;
+  topic_filed_by?: import("./chat").ChatTopicFiledBy | null;
+}
+
+/** A topic was created, renamed, closed, reopened or merged. */
+export interface ChatTopicChangedPayload {
+  chat_session_id: string;
+  topic: import("./chat").ChatTopic;
+}
+
+/** A topic's note has a new revision. */
+export interface ChatTopicNoteChangedPayload {
+  chat_session_id: string;
+  topic_id: string;
+  revision: number;
+}
+
+/** A message moved to another topic, or back to the general stream. */
+export interface ChatMessageTopicChangedPayload {
+  chat_session_id: string;
+  message_id: string;
+  topic_id: string | null;
+  topic_filed_by: import("./chat").ChatTopicFiledBy | null;
 }
 
 /** Owner-only system alert, also received while connected to another workspace. */
@@ -578,6 +605,8 @@ export interface ChatDonePayload {
   message_kind?: import("./chat").ChatMessageKind;
   /** Server-validated follow-ups attached to the persisted assistant reply. */
   quick_actions?: import("./chat").ChatQuickAction[];
+  /** The topic the reply was filed into; absent for the general stream. */
+  topic_id?: string;
   /**
    * The daemon will follow up with a chat:quick_actions supplement for this
    * turn — render a placeholder. Never true alongside populated
@@ -794,6 +823,9 @@ export interface WSEventPayloadMap {
   "chat:session_read": ChatSessionReadPayload;
   "chat:session_deleted": ChatSessionDeletedPayload;
   "chat:session_updated": unknown;
+  "chat:topic_changed": ChatTopicChangedPayload;
+  "chat:topic_note_changed": ChatTopicNoteChangedPayload;
+  "chat:message_topic_changed": ChatMessageTopicChangedPayload;
   "project:created": ProjectCreatedPayload;
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;
