@@ -40,9 +40,10 @@ var providerHTTP5xxRe = regexp.MustCompile(`(^|[^0-9a-z])5[0-9][0-9]([^0-9a-z]|$
 // digits-only to alphanumerics because hex workspace IDs put these digit runs
 // between letters ("...c429f4b...").
 var (
-	httpAuthCodeRe     = regexp.MustCompile(`(^|[^0-9a-z])(401|403)([^0-9a-z]|$)`)
-	httpQuotaCodeRe    = regexp.MustCompile(`(^|[^0-9a-z])402([^0-9a-z]|$)`)
-	httpCapacityCodeRe = regexp.MustCompile(`(^|[^0-9a-z])(429|529)([^0-9a-z]|$)`)
+	httpAuthCodeRe      = regexp.MustCompile(`(^|[^0-9a-z])(401|403)([^0-9a-z]|$)`)
+	httpQuotaCodeRe     = regexp.MustCompile(`(^|[^0-9a-z])402([^0-9a-z]|$)`)
+	httpCapacityCodeRe  = regexp.MustCompile(`(^|[^0-9a-z])(429|529)([^0-9a-z]|$)`)
+	subscriptionLimitRe = regexp.MustCompile(`\bhit your ([1-9][0-9]*-hour|weekly|session) limit\b`)
 )
 
 // concurrentRequestLimitWitness is emitted by Anthropic-compatible providers
@@ -240,7 +241,7 @@ func classifyAgentErrorText(lower string) Reason {
 
 	// 4. Quota / billing. 402 / insufficient balance / monthly usage
 	//    limit / credits exhausted.
-	case httpQuotaCodeRe.MatchString(lower),
+	case httpQuotaCodeRe.MatchString(lower), subscriptionLimitRe.MatchString(lower),
 		containsAny(lower,
 			"insufficient_balance",
 			"insufficient balance",
@@ -253,12 +254,6 @@ func classifyAgentErrorText(lower string) Reason {
 			// would not match the curly form either, so this is a small
 			// in-flight improvement on top of the SQL classifier.
 			"you\u2019ve hit your limit",
-			// Claude Code's subscription windows: "You've hit your session
-			// limit \u00b7 resets 2pm (UTC)" and "You've hit your weekly limit
-			// \u00b7 resets <date>". Matched without the apostrophe so both
-			// quote forms land here.
-			"hit your session limit",
-			"hit your weekly limit",
 			"credits",
 			"quota",
 		):
@@ -831,7 +826,7 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		strings.Contains(strings.ToLower(rawError), concurrentRequestLimitWitness) {
 		return ReasonAgentProviderCapacityOrRateLimit
 	}
-	if legacyUsageLimit403Reasons[reason] && isUsageLimit403(strings.ToLower(rawError)) {
+	if lower := strings.ToLower(rawError); legacyUsageLimit403Reasons[reason] && (isUsageLimit403(lower) || subscriptionLimitRe.MatchString(lower)) {
 		return ReasonAgentProviderQuotaLimit
 	}
 	if reason == ReasonAPIInvalidRequest.String() && InvalidRequestReason(rawError) == ReasonAgentProviderContentFilter {

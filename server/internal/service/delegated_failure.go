@@ -89,6 +89,15 @@ func resolveDelegatedFailureFallbackNames(ctx context.Context, q *db.Queries, ta
 
 func delegatedFailureRecoveryContent(ctx context.Context, q *db.Queries, target *delegatedFailureRecoveryTarget) string {
 	failedName, crossIssueIdent, coordName := resolveDelegatedFailureFallbackNames(ctx, q, target)
+	if target.recoveryStopped() {
+		if failedName == "" {
+			failedName = "The delegated agent"
+		}
+		if target.chainStopped {
+			return fmt.Sprintf("%s failed %d consecutive times. Automatic recovery stopped. Check the task before retrying or choose another agent.", failedName, delegatedFailureChainLimit)
+		}
+		return fmt.Sprintf("%s could not run. Automatic recovery stopped. Check provider access and quota before retrying or choose another agent.", failedName)
+	}
 	return formatDelegatedFailureRecoveryFallback(failedName, crossIssueIdent, coordName)
 }
 

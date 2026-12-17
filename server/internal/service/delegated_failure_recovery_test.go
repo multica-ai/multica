@@ -1387,3 +1387,111 @@ func TestDelegatedFailureRecoveryKeepsSquadUsage(t *testing.T) {
 		t.Fatalf("recovery run squad usage = %q, want %s", usageSquad, squadID)
 	}
 }
+
+func TestDelegatedFailureChainStopsAtThirdFailure(t *testing.T) {
+	ctx := context.Background()
+	f, svc := seedDelegatedFailureFixture(t)
+	original := f.sourceTask
+	for round := 1; round <= 4; round++ {
+		if round == 4 {
+			f.sourceTask = original
+		}
+		id := f.insertWorkerTask(t, "failed", "comment", 1, 2)
+		target, _, err := svc.ensureDelegatedFailureRecoveryComment(ctx, id)
+		if err != nil || target == nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		for range 2 {
+			if err := svc.DispatchDelegatedFailureRecoveryComment(ctx, target.comment, pgtype.UUID{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		count, err := svc.Queries.CountDelegatedFailureRecoveryTasks(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if round == 3 {
+			if count != 0 || !f.settled(t, target.comment.ID) || !strings.Contains(target.comment.Content, "consecutive") {
+				t.Fatalf("third failure: retries=%d, notice=%s", count, target.comment.Content)
+			}
+			continue
+		}
+		if count != 1 {
+			t.Fatalf("round %d: retries=%d", round, count)
+		}
+		if err := f.pool.QueryRow(ctx, `UPDATE agent_task_queue SET status='completed' WHERE trigger_evidence_ref_id=$1 AND trigger_evidence_kind='delegated_failure' RETURNING id`, id).Scan(&f.sourceTask); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFailTaskSubscriptionLimitStopsDelegation(t *testing.T) {
+	for _, reason := range []string{"", "agent_error.unknown", "agent_error"} {
+		t.Run("daemon_"+reason, func(t *testing.T) {
+			ctx := context.Background()
+			f, svc := seedDelegatedFailureFixture(t)
+			id := f.insertWorkerTask(t, "running", "comment", 1, 2)
+			failed, err := svc.FailTask(ctx, id, "You've hit your 5-hour limit · resets 4:10am (America/Sao_Paulo)", "", "", "", reason, false, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failed.FailureReason.String != "agent_error.provider_quota_limit" {
+				t.Fatalf("reason: %v", failed.FailureReason)
+			}
+			target, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, id)
+			if err != nil || created || target == nil || !f.settled(t, target.comment.ID) {
+				t.Fatalf("expected one settled notice, created=%v err=%v", created, err)
+			}
+			count, err := svc.Queries.CountDelegatedFailureRecoveryTasks(ctx, id)
+			if err != nil || count != 0 {
+				t.Fatalf("recoveries=%d err=%v", count, err)
+			}
+		})
+	}
+}
+
+func TestPendingLegacySubscriptionFailureStopsRecovery(t *testing.T) {
+	ctx := context.Background()
+	f, svc := seedDelegatedFailureFixture(t)
+	id := f.insertWorkerTask(t, "failed", "comment", 1, 2)
+	target, _, err := svc.ensureDelegatedFailureRecoveryComment(ctx, id)
+	if err != nil || target == nil {
+		t.Fatal(err)
+	}
+	dbfx.New(f.pool, f.workspaceID, f.userID).Exec(t, `UPDATE agent_task_queue SET failure_reason='agent_error.unknown', error=$2 WHERE id=$1`, id, "You've hit your 5-hour limit")
+	if err := svc.DispatchDelegatedFailureRecoveryComment(ctx, target.comment, pgtype.UUID{}); err != nil {
+		t.Fatal(err)
+	}
+	count, err := svc.Queries.CountDelegatedFailureRecoveryTasks(ctx, id)
+	if err != nil || count != 0 || !f.settled(t, target.comment.ID) {
+		t.Fatalf("recoveries=%d err=%v", count, err)
+	}
+}
+
+func TestProviderRefusalDoesNotWakeCoordinator(t *testing.T) {
+	for _, reason := range []string{"agent_error.provider_auth_or_access", "agent_error.provider_capacity_or_rate_limit", "agent_error.provider_quota_limit"} {
+		t.Run(reason, func(t *testing.T) {
+			f, svc := seedDelegatedFailureFixture(t)
+			ctx := context.Background()
+			id := f.insertWorkerTask(t, "failed", "comment", 1, 2)
+			dbfx.New(f.pool, f.workspaceID, f.userID).Exec(t, `UPDATE agent_task_queue SET failure_reason=$2 WHERE id=$1`, id, reason)
+			target, _, err := svc.ensureDelegatedFailureRecoveryComment(ctx, id)
+			if err != nil || target == nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(target.comment.Content, "Automatic recovery stopped") || strings.Contains(target.comment.Content, "was notified") {
+				t.Fatal(target.comment.Content)
+			}
+			if _, err := svc.RecoverPendingDelegatedFailures(ctx, 100); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.DispatchDelegatedFailureRecoveryComment(ctx, target.comment, pgtype.UUID{}); err != nil {
+				t.Fatal(err)
+			}
+			count, err := svc.Queries.CountDelegatedFailureRecoveryTasks(ctx, id)
+			if err != nil || count != 0 || !f.settled(t, target.comment.ID) {
+				t.Fatalf("recoveries=%d err=%v", count, err)
+			}
+		})
+	}
+}
