@@ -6446,6 +6446,7 @@ func TestRunIssueListUpdatedRange(t *testing.T) {
 				"workspace_id": {"ws-1"}, "project_id": {project},
 				"limit": {"100"}, "offset": {"200"}, "sort": {"created_at"}, "direction": {"asc"},
 				"status_category": {issueListDefaultStatusCategories},
+				"fields":          {"id,title"},
 			}
 			if filtered {
 				want.Set("date_field", "updated_at")

@@ -231,7 +231,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N`은 최근 활동이 있었던 스레드 N개를 모든 답글과 함께 반환하므로 답글이 많으면 출력이 길어집니다.
 - 해결된 스레드는 기본적으로 첫 댓글과 결론으로 접힙니다. 전체 내용이 필요하면 `--full`을 붙이세요.
 
-목록도 필요한 필드만 받을 수 있습니다: `multica issue list --output json --fields id,identifier,title,status`. 필터링은 CLI에서 이루어지므로 줄어드는 것은 출력과 컨텍스트이고 요청량은 그대로입니다.
+목록도 필요한 필드만 받을 수 있습니다: `multica issue list --output json --fields id,identifier,title,status`. 서버가 `fields` 파라미터를 지원하면 서버에서 응답을 투영하고, 구버전 서버에서는 CLI가 로컬에서 필터링합니다. 두 경우 모두 출력과 컨텍스트를 줄여 줍니다.
 
 마지막 업데이트 시각으로 태스크를 필터링하려면 RFC3339 타임스탬프로 `--updated-since`와 `--updated-until`을 함께 지정하세요. 서버는 현재 `updated_at`이 `since` 이상, `until` 미만인 태스크를 반환합니다: `[since, until)`. 기존 필터, 정렬, 페이지네이션과 함께 사용할 수 있습니다. 페이지를 넘길 때 같은 범위를 유지하세요. 페이지네이션은 스냅샷을 제공하지 않으므로 동시에 업데이트가 발생하면 결과가 달라질 수 있습니다.
 
