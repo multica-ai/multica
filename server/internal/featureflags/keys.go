@@ -54,6 +54,11 @@ const (
 	// automation, and tour rollout (MUL-12443). Off by default; FF_NEW_PROJECT
 	// overrides globally.
 	NewProject = "new_project"
+	// IntentsV1 gates intents, the outcomes a workspace works toward, and the
+	// war table that shows where each one stands. Off by default;
+	// FF_INTENTS_V1=true turns it on. While off, every intent endpoint answers
+	// 404 and the clients hide the entry points.
+	IntentsV1 = "intents_v1"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -83,6 +88,7 @@ var frontendPublicFlags = []string{
 	BillingWorkspaceSubscriptions,
 	ComposioMCPApps,
 	PluginsV1,
+	IntentsV1,
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -95,6 +101,10 @@ func ComposioMCPAppsEnabled(ctx context.Context, flags *featureflag.Service) boo
 
 func PluginsV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, PluginsV1, false)
+}
+
+func IntentsV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, IntentsV1, false)
 }
 
 func LocalSearchIndexEnabled(ctx context.Context, flags *featureflag.Service) bool {
