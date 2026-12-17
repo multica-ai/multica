@@ -396,20 +396,30 @@ describe("ChatThreadList right-click menu", () => {
   });
 });
 
-describe("ChatThreadList double-click rename (MUL-11484)", () => {
+describe("ChatThreadList double-click rename", () => {
   beforeEach(() => {
     setActiveSession.mockClear();
   });
 
-  it("opens the inline rename input on a title double-click", () => {
-    const { onSelectSession } = renderList("s1");
+  it("selects the row, then opens a focused, fully selected rename input", async () => {
+    const user = userEvent.setup();
+    // A real double-click dispatches two clicks before dblclick, so the row is
+    // selected first. Feed the selection back like the page does, so the list
+    // re-renders with the new active session while the rename input mounts.
+    let rerender: (list: ChatSession[], activeId: string | null) => void = () => {};
+    const onSelectSession = vi.fn((session: ChatSession) => rerender(sessions, session.id));
+    ({ rerenderList: rerender } = renderList("s1", { onSelectSession }));
 
-    fireEvent.doubleClick(screen.getByText("Chat s2"));
+    await user.dblClick(screen.getByText("Chat s2"));
 
-    const input = screen.getByLabelText(enChat.session_history.row_rename_aria);
+    expect(onSelectSession).toHaveBeenCalledWith(expect.objectContaining({ id: "s2" }));
+    const input = screen.getByLabelText(
+      enChat.session_history.row_rename_aria,
+    ) as HTMLInputElement;
     expect(input).toHaveValue("Chat s2");
-    // The row's own click-to-select handler must not also fire.
-    expect(onSelectSession).not.toHaveBeenCalled();
+    expect(input).toHaveFocus();
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe("Chat s2".length);
   });
 
   it("does not open rename from a double-click in the archived view", () => {
