@@ -176,6 +176,23 @@ WHERE t.chat_session_id = $1 AND t.status = 'running'
   AND t.regenerate_quick_actions_for IS NULL
   AND cap.capability = 'task-supplement-v1'
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
+  -- Never steer a post-/clear message back into a turn that started before the
+  -- context boundary (either a context_reset divider or a queued force-fresh turn).
+  AND NOT EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.chat_session_id = t.chat_session_id
+      AND m.message_kind = 'context_reset'
+      AND (m.created_at > t.created_at OR (m.created_at = t.created_at AND m.id > t.id))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM agent_task_queue q
+    WHERE q.chat_session_id = t.chat_session_id
+      AND q.id != t.id
+      AND q.status != 'cancelled'
+      AND q.force_fresh_session = true
+      AND q.retry_of_task_id IS NULL
+      AND (q.created_at > t.created_at OR (q.created_at = t.created_at AND q.id > t.id))
+  )
 ORDER BY t.created_at, t.id
 LIMIT 1
 FOR UPDATE OF t

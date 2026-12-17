@@ -195,7 +195,9 @@ interface ChatInputProps {
   /** Inline dismissible notice returned by non-persisted slash commands (/help, /issue usage). */
   commandNotice?: { command: string; output: string } | null;
   onDismissCommandNotice?: () => void;
-  /** Latest settled assistant reply in this session, offered as opt-in (default-OFF) context for `/issue`. */
+  /** Latest settled assistant message in this session, offered as opt-in (default-OFF) context for `/issue`. */
+  latestAssistantMessage?: { id: string; content: string } | null;
+  /** @deprecated Prefer `latestAssistantMessage` so opt-in binds to message ID. */
   latestAssistantReply?: string | null;
 }
 
@@ -308,6 +310,7 @@ export function ChatInput({
   quickActions = [],
   commandNotice,
   onDismissCommandNotice,
+  latestAssistantMessage,
   latestAssistantReply,
 }: ChatInputProps) {
   const { t } = useT("chat");
@@ -641,7 +644,11 @@ export function ChatInput({
   // stale `true` behind for the next one.
   const editorScrubbedRef = useRef(false);
 
-  const [includeLatestReplyForIssue, setIncludeLatestReplyForIssue] = useState(false);
+  const [optedInIssueReply, setOptedInIssueReply] = useState<{
+    draftKey: string;
+    messageId: string;
+    content: string;
+  } | null>(null);
 
   const parsedInputCommand = useMemo(
     () => parseChatControlCommand(inputDraft),
@@ -649,9 +656,42 @@ export function ChatInput({
   );
   const isIssueDraft = parsedInputCommand?.kind === "issue";
 
+  const latestReply = useMemo(() => {
+    if (latestAssistantMessage !== undefined) {
+      const trimmed = latestAssistantMessage?.content.trim() ?? "";
+      return latestAssistantMessage && trimmed
+        ? { id: latestAssistantMessage.id, content: trimmed }
+        : null;
+    }
+    const trimmed = latestAssistantReply?.trim() ?? "";
+    return trimmed ? { id: `legacy:${draftKey}`, content: trimmed } : null;
+  }, [draftKey, latestAssistantMessage, latestAssistantReply]);
+
+  // Opt-in is strictly scoped to the exact (draftKey, messageId, content) the
+  // user checked: switching sessions or receiving a newer assistant reply
+  // immediately evaluates false even before the cleanup effect runs.
+  const isLatestReplyOptedIn =
+    isIssueDraft &&
+    latestReply !== null &&
+    optedInIssueReply !== null &&
+    optedInIssueReply.draftKey === draftKey &&
+    optedInIssueReply.messageId === latestReply.id &&
+    optedInIssueReply.content === latestReply.content;
+
   useEffect(() => {
-    if (!isIssueDraft) setIncludeLatestReplyForIssue(false);
-  }, [isIssueDraft, draftKey]);
+    setOptedInIssueReply((prev) => {
+      if (!prev) return null;
+      if (!isIssueDraft || !latestReply) return null;
+      if (
+        prev.draftKey !== draftKey ||
+        prev.messageId !== latestReply.id ||
+        prev.content !== latestReply.content
+      ) {
+        return null;
+      }
+      return prev;
+    });
+  }, [isIssueDraft, draftKey, latestReply]);
 
   const { submitting, submit } = useComposerSubmit({
     editorRef,
@@ -677,14 +717,19 @@ export function ChatInput({
         : EMPTY_REPLY_ANNOTATIONS;
       const sentAnnotationIds = currentAnnotations.map((a) => a.id);
       const isCmd = isChatControlCommand(normalizedContent);
+      const optedInExtraContext =
+        isLatestReplyOptedIn &&
+        optedInIssueReply &&
+        optedInIssueReply.draftKey === draftKey &&
+        latestReply &&
+        optedInIssueReply.messageId === latestReply.id
+          ? optedInIssueReply.content
+          : null;
       const composed = isCmd
         ? composeChatSubmissionContent(normalizedContent, {
             annotations: currentAnnotations,
             attachedPage,
-            extraContext:
-              includeLatestReplyForIssue && latestAssistantReply?.trim()
-                ? latestAssistantReply.trim()
-                : null,
+            extraContext: optedInExtraContext,
           })
         : {
             content: attachedPage
@@ -789,7 +834,7 @@ export function ChatInput({
         if (consumesContext && pageKeyAtSend) {
           setAttachedPageKey((current) => (current === pageKeyAtSend ? null : current));
         }
-        setIncludeLatestReplyForIssue(false);
+        setOptedInIssueReply((prev) => (prev?.draftKey === keyAtSend ? null : prev));
       };
       logger.info("input.send", {
         contentLength: content.length,
@@ -1079,11 +1124,21 @@ export function ChatInput({
             data-slot="chat-issue-context-bar"
             className="flex flex-wrap items-center gap-2 px-3 pt-2 text-caption text-muted-foreground"
           >
-            {latestAssistantReply?.trim() && (
+            {latestReply && (
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-surface-raised px-2 py-0.5 text-foreground ring-1 ring-surface-border select-none">
                 <Checkbox
-                  checked={includeLatestReplyForIssue}
-                  onCheckedChange={(checked) => setIncludeLatestReplyForIssue(checked === true)}
+                  checked={isLatestReplyOptedIn}
+                  onCheckedChange={(checked) => {
+                    if (checked === true) {
+                      setOptedInIssueReply({
+                        draftKey,
+                        messageId: latestReply.id,
+                        content: latestReply.content,
+                      });
+                    } else {
+                      setOptedInIssueReply(null);
+                    }
+                  }}
                   className="size-3.5"
                 />
                 <span>{t(($) => $.commands.issue_context_include_latest)}</span>

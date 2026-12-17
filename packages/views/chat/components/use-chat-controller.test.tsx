@@ -1655,4 +1655,39 @@ describe("useChatController revoked invoke permission", () => {
       h.store.setActiveSession.mock.invocationCallOrder[0]!,
     );
   });
+
+  it("disables can_supplement in pendingTask cache immediately after bare /clear while a task is running", async () => {
+    invokableAgentIds.current = ["agent-a"];
+    const runningTask: ChatPendingTask = {
+      task_id: "task-running-1",
+      status: "running",
+      created_at: "2026-04-02T00:00:00Z",
+      supports_queue: true,
+      can_supplement: true,
+    };
+    const result = setup("revoked", [revokedSession], [agentA], runningTask);
+    expect(result.current.canSteerWhileRunning).toBe(true);
+    h.queryClient.setQueryData.mockClear();
+
+    vi.mocked(api.sendChatMessage).mockResolvedValueOnce({
+      message_id: "msg-reset-1",
+      task_id: "",
+      created_at: "",
+      message_created_at: "2026-04-02T00:01:00Z",
+      command: "clear",
+      supports_queue: true,
+    });
+
+    await act(async () => {
+      const ok = await result.current.handleSend("/clear");
+      expect(ok).toBe(true);
+    });
+
+    const pendingCall = h.queryClient.setQueryData.mock.calls.findLast(
+      ([key]) => Array.isArray(key) && key.includes("pending-task"),
+    );
+    expect(pendingCall).toBeDefined();
+    const updated = (pendingCall![1] as (old?: ChatPendingTask) => ChatPendingTask)(runningTask);
+    expect(updated.can_supplement).toBe(false);
+  });
 });

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
@@ -138,6 +139,28 @@ func (b *pendingBatcher) onFire(key string, gen uint64) {
 
 	defer b.inflight.Done()
 	flush()
+}
+
+// FlushPrefix cancels and runs every still-pending flush whose key starts with
+// prefix synchronously before returning. Used when a turn-command message
+// (/plan, /compact) arrives inside the silence window of an earlier plain
+// message on the same session so the earlier batch seals into its own task
+// first and is never absorbed into (or overwritten by) the command turn.
+func (b *pendingBatcher) FlushPrefix(prefix string) {
+	b.mu.Lock()
+	var entries []*pendingEntry
+	for k, e := range b.pending {
+		if strings.HasPrefix(k, prefix) {
+			e.timer.Stop()
+			delete(b.pending, k)
+			entries = append(entries, e)
+		}
+	}
+	b.mu.Unlock()
+
+	for _, e := range entries {
+		e.flush()
+	}
 }
 
 // FlushAll stops the batcher and runs every still-pending flush exactly once,

@@ -252,90 +252,102 @@ func (h *Handler) handleDirectChatControlCommand(
 		prefix := h.getIssuePrefix(ctx, session.WorkspaceID)
 		attachmentMode := attachmentURLModeFromRequest(r)
 
-		var confirmMsg db.ChatMessage
-		var confirmBody string
-		resp, replayed, err := h.TaskService.RunSerializedChatCommandSubmission(
-			ctx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, req.SupportsControlCommands,
-			func() (service.ChatSubmissionResponse, error) {
-				var outResp service.ChatSubmissionResponse
-				res, createErr := h.IssueService.Create(ctx, service.IssueCreateParams{
-					WorkspaceID:   session.WorkspaceID,
-					Title:         cmd.Title,
-					Description:   pgtype.Text{String: cmd.Description, Valid: cmd.Description != ""},
-					Status:        "todo",
-					Priority:      "medium",
-					AssigneeType:  pgtype.Text{String: "agent", Valid: true},
-					AssigneeID:    session.AgentID,
-					CreatorType:   "member",
-					CreatorID:     parseUUID(userID),
-					ProjectID:     projectID,
-					AttachmentIDs: attachmentIDs,
-				}, service.IssueCreateOpts{
-					ActorID:          userID,
-					AnalyticsAgentID: uuidToString(session.AgentID),
-					Platform:         platform,
-					BroadcastPayload: func(iss db.Issue, attachments []db.Attachment, labels []db.IssueLabel) map[string]any {
-						payload := issueToResponse(iss, prefix)
-						if len(attachments) > 0 {
-							attResps := make([]AttachmentResponse, len(attachments))
-							for i, a := range attachments {
-								attResps[i] = h.attachmentToResponse(a, attachmentMode)
-							}
-							payload.Attachments = attResps
-						}
-						labelResponses := labelsToResponse(labels)
-						payload.Labels = &labelResponses
-						return map[string]any{
-							"issue": publicBlockerResponse(payload),
-						}
-					},
-					BeforeCommit: func(txCtx context.Context, qtx *db.Queries, iss db.Issue) error {
-						issueID := uuidToString(iss.ID)
-						identifier := fmt.Sprintf("%s-%d", prefix, iss.Number)
-						confirmBody = fmt.Sprintf("Created issue [%s](mention://issue/%s)", identifier, issueID)
-						msgRow, merr := qtx.CreateChatMessage(txCtx, db.CreateChatMessageParams{
-							ID:            dbid.NewV7(),
-							ChatSessionID: session.ID,
-							Role:          "assistant",
-							Content:       confirmBody,
-							MessageKind:   pgtype.Text{String: protocol.ChatMessageKindCommandResult, Valid: true},
-						})
-						if merr != nil {
-							return fmt.Errorf("persist /issue confirmation message: %w", merr)
-						}
-						if terr := qtx.TouchChatSession(txCtx, session.ID); terr != nil {
-							return fmt.Errorf("touch chat session after /issue: %w", terr)
-						}
-						if rerr := qtx.MarkChatSessionRead(txCtx, session.ID); rerr != nil {
-							return fmt.Errorf("mark chat session read after /issue: %w", rerr)
-						}
-						confirmMsg = msgRow
-						outResp = service.ChatSubmissionResponse{
-							Command:                string(util.ChatCommandIssue),
-							CommandOutput:          confirmBody,
-							CreatedIssueID:         issueID,
-							CreatedIssueIdentifier: identifier,
-							MessageID:              uuidToString(msgRow.ID),
-							MessageCreatedAt:       timestampToString(msgRow.CreatedAt),
-							SupportsQueue:          true,
-						}
-						if submissionID.Valid {
-							if serr := service.StoreDirectChatCommandSubmissionInTx(
-								txCtx, qtx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, req.SupportsControlCommands, outResp,
-							); serr != nil {
-								return serr
-							}
-						}
-						return nil
-					},
-				})
-				if createErr != nil {
-					return service.ChatSubmissionResponse{}, createErr
-				}
-				_ = res
-				return outResp, nil
-			},
+		var (
+			confirmMsg   db.ChatMessage
+			confirmBody  string
+			createdResp  service.ChatSubmissionResponse
+			replayedResp *service.ChatSubmissionResponse
 		)
+		// Run advisory lock, receipt lookup, issue creation, confirmation
+		// message, and receipt storage inside IssueService.Create's SINGLE
+		// database transaction (one connection, zero nested pool acquisition).
+		_, err := h.IssueService.Create(ctx, service.IssueCreateParams{
+			WorkspaceID:   session.WorkspaceID,
+			Title:         cmd.Title,
+			Description:   pgtype.Text{String: cmd.Description, Valid: cmd.Description != ""},
+			Status:        "todo",
+			Priority:      "medium",
+			AssigneeType:  pgtype.Text{String: "agent", Valid: true},
+			AssigneeID:    session.AgentID,
+			CreatorType:   "member",
+			CreatorID:     parseUUID(userID),
+			ProjectID:     projectID,
+			AttachmentIDs: attachmentIDs,
+		}, service.IssueCreateOpts{
+			ActorID:          userID,
+			AnalyticsAgentID: uuidToString(session.AgentID),
+			Platform:         platform,
+			BroadcastPayload: func(iss db.Issue, attachments []db.Attachment, labels []db.IssueLabel) map[string]any {
+				payload := issueToResponse(iss, prefix)
+				if len(attachments) > 0 {
+					attResps := make([]AttachmentResponse, len(attachments))
+					for i, a := range attachments {
+						attResps[i] = h.attachmentToResponse(a, attachmentMode)
+					}
+					payload.Attachments = attResps
+				}
+				labelResponses := labelsToResponse(labels)
+				payload.Labels = &labelResponses
+				return map[string]any{
+					"issue": publicBlockerResponse(payload),
+				}
+			},
+			BeforeCreate: func(txCtx context.Context, qtx *db.Queries) (bool, error) {
+				if !submissionID.Valid {
+					return false, nil
+				}
+				existing, lookupErr := service.LockAndLookupDirectChatSubmissionInTx(
+					txCtx, qtx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, req.SupportsControlCommands,
+				)
+				if lookupErr != nil {
+					return false, lookupErr
+				}
+				if existing != nil {
+					replayedResp = existing
+					return true, nil
+				}
+				return false, nil
+			},
+			BeforeCommit: func(txCtx context.Context, qtx *db.Queries, iss db.Issue) error {
+				issueID := uuidToString(iss.ID)
+				identifier := fmt.Sprintf("%s-%d", prefix, iss.Number)
+				confirmBody = fmt.Sprintf("Created issue [%s](mention://issue/%s)", identifier, issueID)
+				msgRow, merr := qtx.CreateChatMessage(txCtx, db.CreateChatMessageParams{
+					ID:            dbid.NewV7(),
+					ChatSessionID: session.ID,
+					Role:          "assistant",
+					Content:       confirmBody,
+					MessageKind:   pgtype.Text{String: protocol.ChatMessageKindCommandResult, Valid: true},
+				})
+				if merr != nil {
+					return fmt.Errorf("persist /issue confirmation message: %w", merr)
+				}
+				if terr := qtx.TouchChatSession(txCtx, session.ID); terr != nil {
+					return fmt.Errorf("touch chat session after /issue: %w", terr)
+				}
+				if rerr := qtx.MarkChatSessionRead(txCtx, session.ID); rerr != nil {
+					return fmt.Errorf("mark chat session read after /issue: %w", rerr)
+				}
+				confirmMsg = msgRow
+				createdResp = service.ChatSubmissionResponse{
+					Command:                string(util.ChatCommandIssue),
+					CommandOutput:          confirmBody,
+					CreatedIssueID:         issueID,
+					CreatedIssueIdentifier: identifier,
+					MessageID:              uuidToString(msgRow.ID),
+					MessageCreatedAt:       timestampToString(msgRow.CreatedAt),
+					SupportsQueue:          true,
+				}
+				if submissionID.Valid {
+					if serr := service.StoreDirectChatCommandSubmissionInTx(
+						txCtx, qtx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, req.SupportsControlCommands, createdResp,
+					); serr != nil {
+						return serr
+					}
+				}
+				return nil
+			},
+		})
 		if writeIfFieldTooLong(w, err) {
 			return
 		}
@@ -355,7 +367,11 @@ func (h *Handler) handleDirectChatControlCommand(
 			}
 			return
 		}
-		if !replayed && confirmMsg.ID.Valid {
+		if replayedResp != nil {
+			writeJSON(w, http.StatusCreated, *replayedResp)
+			return
+		}
+		if confirmMsg.ID.Valid {
 			h.publishChat(protocol.EventChatMessage, workspaceID, "assistant", uuidToString(session.AgentID), resolvedSessionID, protocol.ChatMessagePayload{
 				ChatSessionID: resolvedSessionID,
 				MessageID:     uuidToString(confirmMsg.ID),
@@ -365,7 +381,7 @@ func (h *Handler) handleDirectChatControlCommand(
 				CreatedAt:     timestampToString(confirmMsg.CreatedAt),
 			})
 		}
-		writeJSON(w, http.StatusCreated, resp)
+		writeJSON(w, http.StatusCreated, createdResp)
 		return
 	}
 }
@@ -503,8 +519,9 @@ func (h *Handler) applyChatCommandPromptContext(
 	ctx context.Context,
 	task *db.AgentTaskQueue,
 	chatSessionID pgtype.UUID,
-	message string,
+	parts []string,
 ) string {
+	message := strings.Join(parts, "\n\n")
 	if task == nil || len(task.Context) == 0 {
 		return message
 	}
@@ -515,6 +532,22 @@ func (h *Handler) applyChatCommandPromptContext(
 	}
 	if json.Unmarshal(task.Context, &meta) != nil {
 		return message
+	}
+
+	// Defense-in-depth for multi-message batches (e.g., crash-recovered IM
+	// channel bursts where an earlier plain message was sealed into the same
+	// batch as a trailing /plan or /compact command): only replace the command
+	// message itself, keeping any non-command messages ahead of it intact.
+	var nonCommandParts []string
+	if meta.ChatCommand == string(util.ChatCommandCompact) || meta.ChatCommand == string(util.ChatCommandPlan) {
+		for _, p := range parts {
+			if cmd, ok := util.ParseChatControlCommand(p); ok && string(cmd.Kind) == meta.ChatCommand {
+				continue
+			}
+			if strings.TrimSpace(p) != "" {
+				nonCommandParts = append(nonCommandParts, p)
+			}
+		}
 	}
 
 	out := message
@@ -529,6 +562,9 @@ func (h *Handler) applyChatCommandPromptContext(
 			"Produce a concise, information-dense handoff summary capturing: (1) core goal, (2) key decisions & constraints, " +
 			"(3) relevant files, issues, or artifacts, and (4) current state & immediate next steps. " +
 			"Do not execute tools or modify files — output only the compacted summary." + focusLine
+		if len(nonCommandParts) > 0 {
+			out = strings.Join(nonCommandParts, "\n\n") + "\n\n" + out
+		}
 	case string(util.ChatCommandPlan):
 		taskText := strings.TrimSpace(meta.ChatCommandArgs)
 		if taskText == "" {
@@ -539,6 +575,9 @@ func (h *Handler) applyChatCommandPromptContext(
 			out = "[Plan Mode]\n" +
 				"The user invoked `/plan`. Analyze the request below and produce a clear, concrete step-by-step plan covering architecture, key trade-offs, and open questions. " +
 				"Do NOT edit files, run mutating commands, or create PRs until the user approves the plan.\n\n" + taskText
+		}
+		if len(nonCommandParts) > 0 {
+			out = strings.Join(nonCommandParts, "\n\n") + "\n\n" + out
 		}
 	}
 

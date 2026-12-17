@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -28,6 +28,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import type { DocComment, DocTaskRun } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef } from "../../editor";
+import type { BuiltinCommandSuggestionOptions } from "../../editor/extensions/slash-command-suggestion";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { QUIET_SEND_CLASS } from "../../issues/components/composer-frame";
@@ -54,17 +55,30 @@ function Composer({
   autoFocus,
   onSubmit,
   onCancel,
+  onResolve,
 }: {
   placeholder: string;
   submitLabel: string;
   autoFocus?: boolean;
   onSubmit: (content: string) => Promise<unknown>;
   onCancel?: () => void;
+  onResolve?: () => void;
 }) {
   const { t } = useT("docs");
   const ref = useRef<ContentEditorRef>(null);
   const [empty, setEmpty] = useState(true);
   const [pending, setPending] = useState(false);
+  const quickActionMenu = useMemo<BuiltinCommandSuggestionOptions | undefined>(() => {
+    if (!onResolve) return undefined;
+    return {
+      getSupportedActions: () => ["status"] as const,
+      getActionDescription: (action) =>
+        action === "status" ? t(($) => $.comments.resolve) : undefined,
+      onCommandAction: (action) => {
+        if (action === "status") onResolve();
+      },
+    };
+  }, [onResolve, t]);
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
@@ -96,6 +110,7 @@ function Composer({
         mentionHideSquads
         enableSlashCommands
         slashCommandMode="command"
+        quickActionMenu={quickActionMenu}
         onUpdate={(md) => setEmpty(!md.trim())}
         onSubmit={submit}
         debounceMs={0}
@@ -405,6 +420,9 @@ function ThreadCard({
             placeholder={t(($) => $.comments.reply_placeholder)}
             submitLabel={t(($) => $.comments.reply)}
             onSubmit={(content) => reply.mutateAsync({ content, parentId: thread.root.id })}
+            onResolve={() => {
+              if (!resolve.isPending) void setResolved(true);
+            }}
           />
         </Reveal>
       )}

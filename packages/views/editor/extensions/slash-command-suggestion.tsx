@@ -173,11 +173,13 @@ export const SlashCommandList = forwardRef<
   }
 
   // Built-in commands carry an i18n key so the visible description stays
-  // localized; quick actions / skills carry a raw description string.
+  // localized; hosts may override description per surface (e.g. `/status` in
+  // doc discussions means "Resolve") and quick actions / skills carry raw text.
   const describe = (item: SlashCommandItem): string | undefined =>
-    item.descriptionKey
+    item.description ??
+    (item.descriptionKey
       ? t(($) => $.slash_command.commands[item.descriptionKey!])
-      : item.description;
+      : undefined);
 
     return (
       // Height budget clamps to min(design max, viewport-aware
@@ -379,7 +381,7 @@ export function createSlashCommandSuggestion(getSkills: () => AgentSkillSummary[
  */
 export const BUILTIN_COMMANDS: SlashCommandItem[] = [
   { id: "note", label: "note", descriptionKey: "note", keywords: ["note", "private", "备注", "bz"] },
-  { id: "status", label: "status", descriptionKey: "status", keywords: ["status", "state", "状态", "zt"] },
+  { id: "status", label: "status", descriptionKey: "status", keywords: ["status", "state", "resolve", "状态", "解决", "zt"] },
   { id: "wakeup", label: "wakeup", descriptionKey: "wakeup", keywords: ["wakeup", "wake", "schedule", "timer", "唤醒", "定时", "hx"] },
 ];
 
@@ -484,6 +486,7 @@ export function buildBuiltinCommandItems(
   quickActions: { id: string; name: string; description?: string }[] = [],
   _skills: AgentSkillSummary[] = [],
   supportedActions: readonly IssueCommandActionKey[] = [],
+  getActionDescription?: (action: IssueCommandActionKey) => string | undefined,
 ): SlashCommandItem[] {
   const q = query.trim().toLowerCase();
   const allowedActions = new Set<string>(supportedActions);
@@ -505,6 +508,12 @@ export function buildBuiltinCommandItems(
       return false;
     }
     return matchesBuiltinCommand(command, q);
+  }).map((command) => {
+    if (isIssueCommandActionKey(command.id) && getActionDescription) {
+      const override = getActionDescription(command.id);
+      if (override) return { ...command, description: override };
+    }
+    return command;
   });
   const cap = Math.max(0, MAX_ITEMS - builtinItems.length);
   return actionItems.slice(0, cap).concat(builtinItems);
@@ -524,9 +533,11 @@ export interface BuiltinCommandSuggestionOptions {
    * leaves the composer untouched when an action or its target is unavailable.
    */
   getQuickActionContent?: (quickActionId: string) => string;
-  /** Host-supported issue slash actions (e.g. `["status", "wakeup"]`). */
+  /** Host-supported issue/discussion slash actions (e.g. `["status", "wakeup"]`). */
   getSupportedActions?: () => readonly IssueCommandActionKey[];
-  /** Invoked when the user picks a host-handled issue action like `/status` or `/wakeup`. */
+  /** Optional per-surface description override for host-supported actions (e.g. Resolve in doc discussions). */
+  getActionDescription?: (action: IssueCommandActionKey) => string | undefined;
+  /** Invoked when the user picks a host-handled action like `/status` or `/wakeup`. */
   onCommandAction?: (action: IssueCommandActionKey) => void;
   /** Invoked in Chat `/` mode when picking an immediate control command (`/clear`, `/new`, `/compact`, `/help`) on an empty draft. */
   onImmediateCommand?: (command: string) => void;
@@ -555,6 +566,7 @@ export function createBuiltinCommandSuggestion(
         options.getQuickActions?.() ?? [],
         [],
         options.getSupportedActions?.() ?? [],
+        options.getActionDescription,
       );
       if (base.length > 0) return base;
       // Keep the popup open when the query matches a block-insert item (e.g. `/code`, `/table`).
@@ -629,6 +641,7 @@ export function createBuiltinCommandSuggestion(
           options.getQuickActions?.() ?? [],
           [],
           options.getSupportedActions?.() ?? [],
+          options.getActionDescription,
         ),
         blocks: availableBlocks(),
         query: props.query,

@@ -536,7 +536,11 @@ describe("Issue composer slash & dollar query lifecycle", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "/Request changes" })).toBeVisible();
       expect(screen.getByRole("button", { name: /^\/note/ })).toBeVisible();
-      expect(document.querySelector("[data-kind='slash']")?.querySelectorAll("button")).toHaveLength(2);
+      const labels = Array.from(
+        document.querySelector("[data-kind='slash']")?.querySelectorAll("button") ?? [],
+      ).map((b) => b.textContent ?? "");
+      // `/` offers quick actions, built-in commands, and the Blocks group — never skills.
+      expect(labels.filter((t) => t.startsWith("/"))).toHaveLength(2);
     });
   }
 

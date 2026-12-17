@@ -714,6 +714,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
             quickActionMenuRef.current?.getQuickActionContent?.(id) ?? "",
           getSupportedActions: () =>
             quickActionMenuRef.current?.getSupportedActions?.() ?? [],
+          getActionDescription: (action) =>
+            quickActionMenuRef.current?.getActionDescription?.(action),
           onCommandAction: (action) =>
             quickActionMenuRef.current?.onCommandAction?.(action),
           onImmediateCommand: (cmd) =>

@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -589,4 +594,186 @@ func TestDirectChatCommands_ConcurrentSubmissionIdempotency(t *testing.T) {
 			t.Fatalf("concurrent /issue created %d issues, want 1", n)
 		}
 	})
+}
+
+func TestDirectChatCommands_NoSteerAfterClear(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	assertPendingCanSupplement := func(t *testing.T, sessionID string, want bool) {
+		t.Helper()
+		req := withChatTestWorkspaceCtx(t, withURLParam(
+			newRequest("GET", "/api/chat/sessions/"+sessionID+"/pending-task", nil),
+			"sessionId",
+			sessionID,
+		))
+		var pending PendingChatTaskResponse
+		testutil.Call(t, testHandler.GetPendingChatTask, req).Want(http.StatusOK).JSON(&pending)
+		if pending.CanSupplement != want {
+			t.Fatalf("pending can_supplement = %v, want %v (pending=%+v)", pending.CanSupplement, want, pending)
+		}
+	}
+
+	t.Run("clear with message then follow-up does not steer pre-clear task", func(t *testing.T) {
+		sessionID, activeTaskID, _ := newChatSupplementFixture(t, true)
+		assertPendingCanSupplement(t, sessionID, true)
+
+		first := sendDirectChatJSON(t, sessionID, map[string]any{
+			"steer":   true,
+			"content": "/clear fresh topic",
+		}, http.StatusCreated)
+		if first.Steered || !first.Queued || first.TaskID == activeTaskID {
+			t.Fatalf("/clear <msg> must queue fresh task, got %+v", first)
+		}
+		assertPendingCanSupplement(t, sessionID, false)
+
+		// Second plain message while old task is still running MUST queue instead of steering back into activeTaskID.
+		second := sendDirectChatJSON(t, sessionID, map[string]any{
+			"steer":   true,
+			"content": "second message after clear",
+		}, http.StatusCreated)
+		if second.Steered || !second.Queued || second.TaskID == activeTaskID {
+			t.Fatalf("second message after /clear <msg> steered back into pre-clear task %s: %+v", activeTaskID, second)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM chat_task_supplement WHERE task_id = $1`, activeTaskID); n != 0 {
+			t.Fatalf("pre-clear task received %d supplement(s), want 0", n)
+		}
+	})
+
+	t.Run("bare clear then two follow-ups do not steer pre-clear task", func(t *testing.T) {
+		sessionID, activeTaskID, _ := newChatSupplementFixture(t, true)
+		assertPendingCanSupplement(t, sessionID, true)
+
+		cleared := sendDirectChatJSON(t, sessionID, map[string]any{
+			"steer":   true,
+			"content": "/clear",
+		}, http.StatusCreated)
+		if cleared.Command != "clear" || cleared.TaskID != "" {
+			t.Fatalf("unexpected bare /clear response: %+v", cleared)
+		}
+		assertPendingCanSupplement(t, sessionID, false)
+
+		first := sendDirectChatJSON(t, sessionID, map[string]any{
+			"steer":   true,
+			"content": "first after bare clear",
+		}, http.StatusCreated)
+		if first.Steered || !first.Queued || first.TaskID == activeTaskID {
+			t.Fatalf("first message after bare /clear must queue, got %+v", first)
+		}
+
+		second := sendDirectChatJSON(t, sessionID, map[string]any{
+			"steer":   true,
+			"content": "second after bare clear",
+		}, http.StatusCreated)
+		if second.Steered || !second.Queued || second.TaskID == activeTaskID {
+			t.Fatalf("second message after bare /clear steered back into pre-clear task %s: %+v", activeTaskID, second)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM chat_task_supplement WHERE task_id = $1`, activeTaskID); n != 0 {
+			t.Fatalf("pre-clear task received %d supplement(s), want 0", n)
+		}
+	})
+}
+
+func TestDirectChatCommands_IssueBoundedPoolConcurrency(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse pool config: %v", err)
+	}
+	// Strictly cap the pool at 4 connections: if `/issue` held an outer tx
+	// while acquiring a second connection for lookup/IssueService.Create, 4
+	// concurrent requests with distinct submission_ids would immediately
+	// exhaust the pool and deadlock until timeout.
+	cfg.MaxConns = 4
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("create bounded pool: %v", err)
+	}
+	defer pool.Close()
+
+	boundedQueries := db.New(pool)
+	boundedHandler := New(
+		boundedQueries,
+		pool,
+		testHandler.Hub,
+		testHandler.Bus,
+		service.NewEmailService(),
+		nil,
+		nil,
+		analytics.NoopClient{},
+		Config{AllowSignup: true},
+	)
+
+	_, sessionID, _, _ := setupDirectChatSession(t, ctx, "bounded pool /issue")
+
+	const workers = 4
+	start := make(chan struct{})
+	results := make([]SendChatMessageResponse, workers)
+	var wg sync.WaitGroup
+	prefix := "BoundedPool-" + uuid.NewString()[:8]
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			reqCtx, reqCancel := context.WithTimeout(ctx, 8*time.Second)
+			defer reqCancel()
+			body := map[string]any{
+				"content":                   "/issue " + prefix + "-" + string(rune('A'+idx)),
+				"submission_id":             uuid.NewString(),
+				"supports_control_commands": true,
+			}
+			req := withChatTestWorkspaceCtx(t, withURLParam(
+				newRequest("POST", "/api/chat/sessions/"+sessionID+"/messages", body).WithContext(reqCtx),
+				"sessionId",
+				sessionID,
+			))
+			var resp SendChatMessageResponse
+			testutil.Call(t, boundedHandler.SendChatMessage, req).Want(http.StatusCreated).JSON(&resp)
+			results[idx] = resp
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	seen := map[string]bool{}
+	for i, r := range results {
+		if r.CreatedIssueID == "" {
+			t.Fatalf("worker %d returned empty CreatedIssueID: %+v", i, r)
+		}
+		seen[r.CreatedIssueID] = true
+	}
+	if len(seen) != workers {
+		t.Fatalf("got %d distinct issues across %d distinct submission_ids, want %d", len(seen), workers, workers)
+	}
+}
+
+func TestApplyChatCommandPromptContext_PreservesEarlierBatchMessages(t *testing.T) {
+	h := &Handler{}
+	task := &db.AgentTaskQueue{
+		Context: []byte(`{"chat_command":"plan","chat_command_args":"migrate oauth"}`),
+	}
+	got := h.applyChatCommandPromptContext(context.Background(), task, parseUUID(uuid.NewString()), []string{
+		"check the billing logs first",
+		"/plan migrate oauth",
+	})
+	if !strings.Contains(got, "check the billing logs first") ||
+		!strings.Contains(got, "[Plan Mode]") ||
+		!strings.Contains(got, "migrate oauth") {
+		t.Fatalf("expected both earlier message and plan prompt preserved, got %q", got)
+	}
+	if strings.Count(got, "check the billing logs first") != 1 {
+		t.Fatalf("expected earlier message exactly once, got %q", got)
+	}
+	_ = service.ErrChatSubmissionConflict
 }

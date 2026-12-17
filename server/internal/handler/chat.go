@@ -1855,12 +1855,22 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:     timestampToString(head.CreatedAt),
 		WaitReason:    waitReasonForStatus(head.Status, head.WaitReason),
 		SupportsQueue: true,
-		CanSupplement: h.canSupplementChatTask(r, session, head.ID, head.Status),
+		CanSupplement: h.canSupplementChatTaskAt(r, session, head.ID, head.Status, head.CreatedAt),
 		QueuedTasks:   queued,
 	})
 }
 
 func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession, taskID pgtype.UUID, status string) bool {
+	var createdAt pgtype.Timestamptz
+	if status == "running" {
+		if task, err := h.Queries.GetAgentTask(r.Context(), taskID); err == nil {
+			createdAt = task.CreatedAt
+		}
+	}
+	return h.canSupplementChatTaskAt(r, session, taskID, status, createdAt)
+}
+
+func (h *Handler) canSupplementChatTaskAt(r *http.Request, session db.ChatSession, taskID pgtype.UUID, status string, createdAt pgtype.Timestamptz) bool {
 	if status != "running" {
 		return false
 	}
@@ -1870,6 +1880,18 @@ func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession,
 	capability, err := h.Queries.GetTaskSupplementCapability(r.Context(), taskID)
 	if err != nil || capability.Capability != protocol.DaemonCapabilityTaskSupplementV1 {
 		return false
+	}
+	// Match LockRunningChatTaskForSupplement: once a /clear boundary exists
+	// after this running turn, further messages must queue behind it rather
+	// than steering back into pre-clear context.
+	if createdAt.Valid {
+		if _, err := h.Queries.GetEarliestPostTaskManualClear(r.Context(), db.GetEarliestPostTaskManualClearParams{
+			ChatSessionID:  session.ID,
+			AfterCreatedAt: createdAt,
+			AfterID:        taskID,
+		}); !errors.Is(err, pgx.ErrNoRows) {
+			return false
+		}
 	}
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(session.WorkspaceID))

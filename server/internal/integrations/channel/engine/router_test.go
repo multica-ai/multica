@@ -2583,3 +2583,60 @@ func TestRouter_RoutesCompactAndPlanCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestRouter_FlushesPendingBatchBeforePlanOrCompact(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cmdText  string
+		wantCmd  string
+		wantArgs string
+	}{
+		{name: "plain then /plan", cmdText: "/plan migrate oauth", wantCmd: "plan", wantArgs: "migrate oauth"},
+		{name: "plain then /compact", cmdText: "/compact billing", wantCmd: "compact", wantArgs: "billing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			// Attach a real 3s debouncer so the first plain message stays pending
+			// when /plan or /compact arrives inside the batch window.
+			h.router.batcher = newPendingBatcher(3 * time.Second)
+			defer h.router.batcher.FlushAll()
+
+			// 1. Plain message inside debounce window -> persisted, 0 enqueues yet.
+			m1 := p2pMessage(t)
+			m1.MessageID = "msg-plain-1"
+			m1.Text = "check billing logs"
+			m1.CommandText = "check billing logs"
+			if err := h.router.Handle(context.Background(), m1); err != nil {
+				t.Fatalf("Handle(plain): %v", err)
+			}
+			if got := h.tasks.calls(); got != 0 {
+				t.Fatalf("expected 0 tasks while plain message is debounced, got %d", got)
+			}
+
+			// 2. /plan or /compact arrives inside the 3s window -> MUST flush the
+			//    pending plain batch BEFORE appending and enqueuing the command,
+			//    yielding 2 distinct tasks: plain first, command second!
+			m2 := p2pMessage(t)
+			m2.MessageID = "msg-cmd-2"
+			m2.Text = tc.cmdText
+			m2.CommandText = tc.cmdText
+			if err := h.router.Handle(context.Background(), m2); err != nil {
+				t.Fatalf("Handle(cmd): %v", err)
+			}
+
+			h.tasks.mu.Lock()
+			cmds := append([]string(nil), h.tasks.chatCommands...)
+			args := append([]string(nil), h.tasks.chatCommandArgs...)
+			h.tasks.mu.Unlock()
+			if len(cmds) != 2 {
+				t.Fatalf("expected 2 separate tasks (flushed plain + command), got %d: cmds=%v args=%v", len(cmds), cmds, args)
+			}
+			if cmds[0] != "" || args[0] != "" {
+				t.Fatalf("first task must be flushed plain batch, got (%q, %q)", cmds[0], args[0])
+			}
+			if cmds[1] != tc.wantCmd || args[1] != tc.wantArgs {
+				t.Fatalf("second task must be (%q, %q), got (%q, %q)", tc.wantCmd, tc.wantArgs, cmds[1], args[1])
+			}
+		})
+	}
+}

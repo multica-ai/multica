@@ -249,12 +249,14 @@ func StoreDirectChatCommandSubmissionInTx(
 	return sub.storeResponse(ctx, qtx, response)
 }
 
-// RunSerializedChatCommandSubmission acquires a transaction-scoped advisory
-// lock keyed to (session, submissionID) so concurrent retries of multi-step
-// commands (e.g. `/issue`) serialize cleanly before running fn, re-checking
-// committed receipts once the lock is held.
-func (s *TaskService) RunSerializedChatCommandSubmission(
+// LockAndLookupDirectChatSubmissionInTx acquires a transaction-scoped advisory
+// lock keyed to (session, user, actor, submissionID) and checks for an existing
+// committed receipt INSIDE the caller's single transaction (one pool connection,
+// no nested transactions). Under READ COMMITTED, any holder released ahead of
+// us has already committed its receipt before the lock transfers.
+func LockAndLookupDirectChatSubmissionInTx(
 	ctx context.Context,
+	qtx *db.Queries,
 	session db.ChatSession,
 	userID pgtype.UUID,
 	content string,
@@ -264,22 +266,11 @@ func (s *TaskService) RunSerializedChatCommandSubmission(
 	submissionID pgtype.UUID,
 	steer bool,
 	supportsControlCommands bool,
-	fn func() (ChatSubmissionResponse, error),
-) (ChatSubmissionResponse, bool, error) {
+) (*ChatSubmissionResponse, error) {
 	if !submissionID.Valid {
-		resp, err := fn()
-		return resp, false, err
-	}
-	if s.TxStarter == nil {
-		return ChatSubmissionResponse{}, false, errors.New("chat submission requires a transaction starter")
+		return nil, nil
 	}
 	sub := newChatSubmissionWithMode(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer, supportsControlCommands)
-	guardTx, err := s.TxStarter.Begin(ctx)
-	if err != nil {
-		return ChatSubmissionResponse{}, false, fmt.Errorf("begin submission lock tx: %w", err)
-	}
-	defer guardTx.Rollback(ctx)
-	guardQtx := s.Queries.WithTx(guardTx)
 	lockKey := fmt.Sprintf("direct_chat_cmd:%s:%s:%s:%s:%s",
 		util.UUIDToString(session.ID),
 		util.UUIDToString(userID),
@@ -287,21 +278,10 @@ func (s *TaskService) RunSerializedChatCommandSubmission(
 		util.UUIDToString(actorID),
 		util.UUIDToString(submissionID),
 	)
-	if err := guardQtx.AcquireChatSubmissionLock(ctx, lockKey); err != nil {
-		return ChatSubmissionResponse{}, false, fmt.Errorf("acquire submission lock: %w", err)
+	if err := qtx.AcquireChatSubmissionLock(ctx, lockKey); err != nil {
+		return nil, fmt.Errorf("acquire submission lock: %w", err)
 	}
-	// Under READ COMMITTED, reading through s.Queries observes receipts
-	// committed by any earlier holder before it released the advisory lock.
-	if existing, err := sub.lookup(ctx, s.Queries); err != nil {
-		return ChatSubmissionResponse{}, false, err
-	} else if existing != nil {
-		return *existing, true, nil
-	}
-	resp, err := fn()
-	if err != nil {
-		return ChatSubmissionResponse{}, false, err
-	}
-	return resp, false, nil
+	return sub.lookup(ctx, qtx)
 }
 
 func (submission chatSubmission) store(ctx context.Context, q *db.Queries, sent *DirectChatSendResult, attachmentsRequested bool, command string) error {

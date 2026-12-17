@@ -2210,4 +2210,59 @@ describe("ChatInput M2 slash commands and command notice", () => {
       "/issue Add rate limiting v2\nPrivate assistant summary text",
     );
   });
+
+  it("scopes /issue latest-reply opt-in strictly to the current session draft and message id", async () => {
+    const onSend = vi.fn().mockResolvedValue(true);
+    const state = useChatStore.getState() as unknown as {
+      activeSessionId: string | null;
+      setInputDraft: (k: string, v: string) => void;
+    };
+    state.setInputDraft("session-a", "/issue Draft from A");
+    state.setInputDraft("session-b", "/issue Draft from B");
+    state.activeSessionId = "session-a";
+
+    const propsA = {
+      onSend,
+      latestAssistantMessage: { id: "msg-a1", content: "Private reply in session A" },
+    };
+    const { rerender } = renderInput(propsA);
+
+    // Check opt-in on Session A's /issue draft
+    const checkboxA = screen.getByRole("checkbox", { name: "Include latest reply" });
+    expect(checkboxA).not.toBeChecked();
+    fireEvent.click(checkboxA);
+    expect(checkboxA).toBeChecked();
+
+    // Switch to Session B which ALSO has an /issue draft -> checkbox MUST reset to unchecked
+    act(() => {
+      state.activeSessionId = "session-b";
+    });
+    const propsB = {
+      onSend,
+      latestAssistantMessage: { id: "msg-b1", content: "Secret reply in session B" },
+    };
+    rerender(element(propsB));
+
+    const checkboxB = screen.getByRole("checkbox", { name: "Include latest reply" });
+    expect(checkboxB).not.toBeChecked();
+
+    // Submitting Session B must NOT leak Session B's (or Session A's) private reply
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]?.[0]).toBe("/issue Draft from B");
+    expect(onSend.mock.calls[0]?.[0]).not.toContain("Secret reply in session B");
+    expect(onSend.mock.calls[0]?.[0]).not.toContain("Private reply in session A");
+
+    // Returning to Session A after a NEW assistant reply arrives must also clear opt-in
+    act(() => {
+      state.activeSessionId = "session-a";
+    });
+    rerender(
+      element({
+        onSend,
+        latestAssistantMessage: { id: "msg-a2", content: "Newer unreviewed reply in A" },
+      }),
+    );
+    expect(screen.getByRole("checkbox", { name: "Include latest reply" })).not.toBeChecked();
+  });
 });

@@ -495,12 +495,7 @@ export function ChatPage() {
         quickActions={c.quickActions}
         commandNotice={c.commandNotice}
         onDismissCommandNotice={c.dismissCommandNotice}
-        latestAssistantReply={
-          [...c.messages]
-            .reverse()
-            .find((m) => m.role === "assistant" && (!m.message_kind || m.message_kind === "message") && m.content.trim())
-            ?.content ?? null
-        }
+        latestAssistantMessage={c.latestAssistantMessage}
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}
@@ -511,7 +506,7 @@ export function ChatPage() {
         onStop={c.handleStop}
         isRunning={!!c.pendingTaskId}
         allowSubmitWhileRunning={c.pendingTask?.supports_queue === true}
-        canSteerWhileRunning={c.pendingTask?.can_supplement}
+        canSteerWhileRunning={c.canSteerWhileRunning}
         disabled={
           c.isSessionArchived ||
           c.isAgentArchived ||

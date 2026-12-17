@@ -5,6 +5,7 @@ import type {
   ChatMessage,
   ChatPendingTask,
   ChatQuickActionsPayload,
+  ChatSession,
   TaskMessagePayload,
 } from "@multica/core/types";
 

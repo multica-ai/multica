@@ -271,7 +271,10 @@ export const ChatMessageSchema: z.ZodType<ChatMessage> = z.object({
   attachments: z.array(AttachmentSchema).optional(),
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
-  message_kind: z.enum(["message", "no_response", "wakeup"]).catch("message").optional(),
+  message_kind: z
+    .enum(["message", "no_response", "wakeup", "onboarding_opening", "context_reset", "command_result"])
+    .catch("message")
+    .optional(),
   // One malformed optional suggestion must not erase an otherwise valid
   // conversation. The server validates these too; this is mixed-version and
   // corrupted-cache defense at the mobile boundary.
@@ -314,18 +317,29 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
 
 export const EMPTY_CHAT_PENDING_TASK: ChatPendingTask = {};
 
-// Steering fields are additive: servers before #10715 omit them and a
-// malformed value degrades to the legacy queued reading, never a failed send.
+// Steering and slash-command fields are additive: servers before #10715 omit
+// them and a malformed value degrades safely rather than failing a valid send.
 export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> = z.object({
-  message_id: z.string(),
-  task_id: z.string(),
+  message_id: z.string().default(""),
+  task_id: z.string().default(""),
   supports_queue: z.boolean().optional(),
   queued: z.boolean().optional().catch(undefined),
   steered: z.boolean().optional().catch(undefined),
   message_task_id: z.string().min(1).optional().catch(undefined),
   message_created_at: z.string().min(1).optional().catch(undefined),
   created_at: z.string().default(""),
-}).loose();
+  command: z.string().optional().catch(undefined),
+  command_output: z.string().optional().catch(undefined),
+  new_session_id: z.string().optional().catch(undefined),
+  new_session: ChatSessionSchema.optional().catch(undefined),
+  created_issue_id: z.string().optional().catch(undefined),
+  created_issue_identifier: z.string().optional().catch(undefined),
+}).loose().refine(
+  (v) =>
+    Boolean(v.command) ||
+    (v.message_id.length > 0 && v.task_id.length > 0),
+  { message: "expected either a slash command outcome or message_id and task_id" },
+);
 
 // Live timeline emitted by the agent runtime while a task is running. Each
 // row is one execution step (thinking / tool_use / tool_result / text /

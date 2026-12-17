@@ -694,6 +694,12 @@ export function useChatController(opts?: { isActive?: boolean }) {
             { seedIfMissing: true },
           );
         }
+        // A manual `/clear` invalidates steering into any task that was
+        // already running before the reset divider.
+        qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), (old) =>
+          old?.task_id ? { ...old, can_supplement: false } : old,
+        );
+        void qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
         if (stillInSourceWorkspace) {
           const live = useChatStore.getState();
           const stillOnSourceSession = isStillOnComposeTarget(live.activeSessionId, activeSessionId);
@@ -831,7 +837,12 @@ export function useChatController(opts?: { isActive?: boolean }) {
       // is never downgraded by the echo, which has no attachments field.
       upsertChatMessageToCaches(qc, sessionId, sent, { seedIfMissing: true });
       if (result.command === "clear") {
-        // Reconcile the context_reset divider that precedes this fresh message.
+        // Reconcile the context_reset divider that precedes this fresh message,
+        // and immediately disable steering into any pre-clear running task.
+        qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), (old) =>
+          old?.task_id ? { ...old, can_supplement: false } : old,
+        );
+        void qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
         void qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
         void qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) });
       }
@@ -1096,6 +1107,29 @@ export function useChatController(opts?: { isActive?: boolean }) {
 
   const hasMessages = messages.length > 0 || !!pendingTaskId;
 
+  const latestAssistantMessage = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m && m.role === "assistant" && (!m.message_kind || m.message_kind === "message") && m.content.trim()) {
+        return { id: m.id, content: m.content };
+      }
+    }
+    return null;
+  }, [messages]);
+
+  const canSteerWhileRunning = useMemo(() => {
+    if (pendingTask?.can_supplement === undefined) return undefined;
+    if (!pendingTask.can_supplement || !pendingTask.task_id) return false;
+    const taskStartedMs = pendingTask.created_at ? Date.parse(pendingTask.created_at) : NaN;
+    const hasPostTaskReset = messages.some((m) => {
+      if (m.message_kind !== "context_reset") return false;
+      if (Number.isNaN(taskStartedMs)) return true;
+      const msgMs = Date.parse(m.created_at);
+      return Number.isNaN(msgMs) || msgMs >= taskStartedMs;
+    });
+    return !hasPostTaskReset;
+  }, [pendingTask, messages]);
+
   return {
     // identity / lists
     wsId,
@@ -1123,7 +1157,9 @@ export function useChatController(opts?: { isActive?: boolean }) {
     availability,
     // messages
     messages,
+    latestAssistantMessage,
     pendingTask,
+    canSteerWhileRunning,
     pendingTaskLoading,
     pendingTaskId,
     showSkeleton,

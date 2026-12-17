@@ -143,6 +143,13 @@ type IssueCreateOpts struct {
 	// an agent or squad run (MUL-11419).
 	SuppressRun bool
 
+	// BeforeCreate, if non-nil, runs at the very start of the issue-creation
+	// transaction on the same database connection before counters or duplicate
+	// guards run. Returning stop=true aborts creation cleanly with nil error
+	// (used by direct-chat `/issue` to acquire a transaction-scoped advisory
+	// lock and replay an already-committed submission receipt in one tx).
+	BeforeCreate func(ctx context.Context, qtx *db.Queries) (stop bool, err error)
+
 	// BeforeCommit, if non-nil, runs inside the issue-creation transaction right
 	// before commit with the persisted issue row. Returning an error rolls back
 	// the entire create atomically (used by direct-chat `/issue` to persist its
@@ -303,6 +310,15 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	}
 	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
+	if opts.BeforeCreate != nil {
+		stop, err := opts.BeforeCreate(ctx, qtx)
+		if err != nil {
+			return IssueCreateResult{}, err
+		}
+		if stop {
+			return IssueCreateResult{}, nil
+		}
+	}
 	if len(p.BlockedBy) > 0 || p.Stage.Valid {
 		if err = qtx.LockIssueBlockerGraph(ctx, p.WorkspaceID); err != nil {
 			return IssueCreateResult{}, err

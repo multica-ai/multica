@@ -576,6 +576,15 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			}, finalizeMark, nil
 		}
 
+		// When a turn-command (/plan, /compact) arrives during the debounce
+		// window of an earlier plain message on the same session, flush the
+		// earlier batch BEFORE appending this command message so the prior user
+		// message seals into its own task and is delivered exactly once instead
+		// of being absorbed into the command turn.
+		if chatCommand != "" && r.batcher != nil {
+			r.batcher.FlushPrefix(keyForSession(sessionID) + ":")
+		}
+
 		appendRes, err = set.Session.AppendMessage(ctx, AppendParams{
 			SessionID:           sessionID,
 			Sender:              identity.UserID,

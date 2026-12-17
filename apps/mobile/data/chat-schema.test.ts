@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ChatPendingTaskSchema, SendChatMessageResponseSchema } from "./schemas";
+import {
+  ChatMessageListSchema,
+  ChatPendingTaskSchema,
+  SendChatMessageResponseSchema,
+} from "./schemas";
 
 describe("ChatPendingTaskSchema", () => {
   it("keeps the pending head and valid queue rows when one row is malformed", () => {
@@ -68,5 +72,67 @@ describe("SendChatMessageResponseSchema", () => {
     expect(parsed.steered).toBeUndefined();
     expect(parsed.message_task_id).toBeUndefined();
     expect(parsed.message_created_at).toBeUndefined();
+  });
+
+  it("accepts slash-command receipts (/help, bare /clear, bare /new, /issue)", () => {
+    expect(
+      SendChatMessageResponseSchema.parse({
+        command: "help",
+        command_output: "/clear — reset",
+      }),
+    ).toMatchObject({ command: "help", command_output: "/clear — reset", message_id: "", task_id: "" });
+
+    expect(
+      SendChatMessageResponseSchema.parse({
+        command: "clear",
+        message_id: "msg-divider",
+        message_created_at: "2026-08-05T00:02:00Z",
+      }),
+    ).toMatchObject({ command: "clear", message_id: "msg-divider", task_id: "" });
+
+    expect(
+      SendChatMessageResponseSchema.parse({
+        command: "new",
+        new_session_id: "sess-2",
+        new_session: { id: "sess-2", workspace_id: "ws-1", agent_id: "agent-1" },
+      }),
+    ).toMatchObject({ command: "new", new_session_id: "sess-2", new_session: { id: "sess-2" } });
+
+    expect(
+      SendChatMessageResponseSchema.parse({
+        command: "issue",
+        message_id: "msg-issue",
+        command_output: "Created issue [MUL-99](mention://issue/00000000-0000-0000-0000-000000000099)",
+        created_issue_id: "00000000-0000-0000-0000-000000000099",
+        created_issue_identifier: "MUL-99",
+      }),
+    ).toMatchObject({ command: "issue", created_issue_identifier: "MUL-99" });
+  });
+});
+
+describe("ChatMessageListSchema", () => {
+  it("preserves context_reset dividers and command_result cards on history reload", () => {
+    const parsed = ChatMessageListSchema.parse([
+      {
+        id: "m-reset",
+        chat_session_id: "s-1",
+        role: "assistant",
+        content: "",
+        task_id: null,
+        message_kind: "context_reset",
+        created_at: "2026-08-05T00:00:00Z",
+      },
+      {
+        id: "m-cmd",
+        chat_session_id: "s-1",
+        role: "assistant",
+        content: "Created issue [MUL-42](mention://issue/00000000-0000-0000-0000-000000000042)",
+        task_id: null,
+        message_kind: "command_result",
+        created_at: "2026-08-05T00:01:00Z",
+      },
+    ]);
+
+    expect(parsed.map((m) => m.message_kind)).toEqual(["context_reset", "command_result"]);
   });
 });

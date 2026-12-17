@@ -8,11 +8,16 @@ import type { DocComment } from "@multica/core/types";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
 import enDocs from "../../locales/en/docs.json";
 
-const { createMock, resolveMock, removeMock, toastError } = vi.hoisted(() => ({
+const { createMock, resolveMock, removeMock, toastError, capturedQuickActionMenus } = vi.hoisted(() => ({
   createMock: vi.fn(),
   resolveMock: vi.fn(),
   removeMock: vi.fn(),
   toastError: vi.fn(),
+  capturedQuickActionMenus: new Map<string, {
+    getSupportedActions?: () => readonly string[];
+    getActionDescription?: (action: string) => string | undefined;
+    onCommandAction?: (action: string) => void;
+  } | undefined>(),
 }));
 
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
@@ -39,8 +44,20 @@ vi.mock("../../issues/components/composer-frame", () => ({ QUIET_SEND_CLASS: "" 
 vi.mock("./doc-thread-runs", () => ({ docThreadRuns: () => [], DocThreadRun: () => null }));
 vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
-  ContentEditor: forwardRef<unknown, { placeholder: string; onUpdate: (md: string) => void }>(
-    function ContentEditor({ placeholder, onUpdate }, ref) {
+  ContentEditor: forwardRef<
+    unknown,
+    {
+      placeholder: string;
+      onUpdate: (md: string) => void;
+      quickActionMenu?: {
+        getSupportedActions?: () => readonly string[];
+        getActionDescription?: (action: string) => string | undefined;
+        onCommandAction?: (action: string) => void;
+      };
+    }
+  >(
+    function ContentEditor({ placeholder, onUpdate, quickActionMenu }, ref) {
+      capturedQuickActionMenus.set(placeholder, quickActionMenu);
       const [value, setValue] = useState("");
       useImperativeHandle(ref, () => ({
         getMarkdown: () => value,
@@ -63,6 +80,7 @@ vi.mock("../../editor", () => ({
 
 afterEach(() => {
   cleanup();
+  capturedQuickActionMenus.clear();
   vi.clearAllMocks();
 });
 
@@ -213,4 +231,22 @@ it("keeps the general message when the server fails without a reason for the wri
   fireEvent.click(screen.getByRole("button", { name: "Comment" }));
 
   await waitFor(() => expect(toastError).toHaveBeenCalledWith("Could not post the comment", undefined));
+});
+
+it("wires /status in an open discussion reply composer to resolve the thread (and omits it on new drafts)", async () => {
+  resolveMock.mockResolvedValue({});
+  mount({
+    activeId: "c1",
+    draft: { quote: QUOTE, prefix: "", suffix: "" },
+  });
+
+  const draftMenu = capturedQuickActionMenus.get("Add a comment, or @ someone...");
+  expect(draftMenu).toBeUndefined();
+
+  const replyMenu = capturedQuickActionMenus.get("Reply, or @ someone...");
+  expect(replyMenu?.getSupportedActions?.()).toEqual(["status"]);
+  expect(replyMenu?.getActionDescription?.("status")).toBe("Resolve");
+
+  replyMenu?.onCommandAction?.("status");
+  await waitFor(() => expect(resolveMock).toHaveBeenCalledWith({ commentId: "c1", resolved: true }));
 });

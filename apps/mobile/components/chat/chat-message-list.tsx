@@ -290,6 +290,8 @@ function QueuedMessageRow({ message }: { message: QueuedChatMessage }) {
   );
 }
 
+const CREATED_ISSUE_CMD_RE = /^Created issue (\[[^\]]+\]\(mention:\/\/issue\/[0-9a-f-]+\))$/i;
+
 function MessageRow({
   message,
   onQuickAction,
@@ -320,9 +322,13 @@ function MessageRow({
   }
 
   if (message.message_kind === "command_result") {
+    const issueMatch = CREATED_ISSUE_CMD_RE.exec(message.content.trim());
+    const localized = issueMatch
+      ? t("commands.issue_created", { link: issueMatch[1] })
+      : message.content;
     return (
       <View className="self-start max-w-[90%] rounded-xl border border-border bg-muted/60 px-3 py-2" style={continuousCorners}>
-        <Markdown content={message.content} compact />
+        <Markdown content={localized} compact />
       </View>
     );
   }
