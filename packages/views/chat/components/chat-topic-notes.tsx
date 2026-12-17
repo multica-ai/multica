@@ -525,8 +525,16 @@ function LinkChip({
   const isIdentifier = link.kind === "issue" && ISSUE_IDENTIFIER.test(link.ref);
   const isUrl = /^https?:\/\//i.test(link.ref);
   let body: ReactNode;
-  if (isMention || isIdentifier || isUrl) {
-    const markdown = isMention || isUrl ? `[${label.replace(/[[\]]/g, "")}](${link.ref})` : link.ref;
+  if (isUrl) {
+    // A plain anchor keeps an outside link the same size and color as the
+    // other chips; the rich-content link style is for message bodies.
+    body = (
+      <a href={link.ref} target="_blank" rel="noopener noreferrer" className="min-w-0 truncate hover:underline">
+        {label}
+      </a>
+    );
+  } else if (isMention || isIdentifier) {
+    const markdown = isMention ? `[${label.replace(/[[\]]/g, "")}](${link.ref})` : link.ref;
     body = <RichContent content={markdown} density="compact" phase="settled" className="min-w-0" />;
   } else {
     body = <span className="min-w-0 truncate">{label}</span>;

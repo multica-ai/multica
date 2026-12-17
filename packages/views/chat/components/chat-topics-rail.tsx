@@ -163,7 +163,7 @@ export function ChatTopicsSplit({
           <ResizablePanel
             id="sidebar"
             {...rightSidebarPanelMotionProps}
-            defaultSize={desktop.defaultOpen ? 300 : 0}
+            defaultSize={desktop.defaultOpen ? 320 : 0}
             minSize={240}
             maxSize={420}
             collapsible
