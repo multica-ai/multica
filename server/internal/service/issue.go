@@ -142,6 +142,12 @@ type IssueCreateOpts struct {
 	// SuppressRun creates the issue and records its assignee without enqueuing
 	// an agent or squad run (MUL-11419).
 	SuppressRun bool
+
+	// BeforeCommit, if non-nil, runs inside the issue-creation transaction right
+	// before commit with the persisted issue row. Returning an error rolls back
+	// the entire create atomically (used by direct-chat `/issue` to persist its
+	// confirmation message and idempotency receipt alongside the issue).
+	BeforeCommit func(ctx context.Context, qtx *db.Queries, issue db.Issue) error
 }
 
 // ErrActiveDuplicate signals that the duplicate guard found an active
@@ -606,6 +612,12 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
 		if err != nil {
 			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)
+		}
+	}
+
+	if opts.BeforeCommit != nil {
+		if err := opts.BeforeCommit(ctx, qtx, issue); err != nil {
+			return IssueCreateResult{}, err
 		}
 	}
 

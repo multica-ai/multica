@@ -94,6 +94,8 @@ function Composer({
         placeholder={placeholder}
         mentionHideGuests
         mentionHideSquads
+        enableSlashCommands
+        slashCommandMode="command"
         onUpdate={(md) => setEmpty(!md.trim())}
         onSubmit={submit}
         debounceMs={0}

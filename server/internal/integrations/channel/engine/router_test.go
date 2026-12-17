@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -339,6 +340,8 @@ type fakeTasks struct {
 	contextRevisions    []int64
 	bindingIDs          []pgtype.UUID
 	routeRevisions      []int64
+	chatCommands        []string
+	chatCommandArgs     []string
 	err                 error
 	prepared            bool
 	prepareErr          error
@@ -369,6 +372,9 @@ func (f *fakeTasks) MemberMayInvokeAgent(context.Context, pgtype.UUID, pgtype.UU
 }
 
 func (f *fakeTasks) EnqueueChannelChatTask(_ context.Context, _ db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64) (db.AgentTaskQueue, error) {
+	return f.EnqueueChannelChatTaskWithCommand(context.Background(), db.ChatSession{}, initiator, forceFresh, contextRevision, bindingID, routeRevision, "", "")
+}
+func (f *fakeTasks) EnqueueChannelChatTaskWithCommand(_ context.Context, _ db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, bindingID pgtype.UUID, routeRevision int64, chatCommand, chatCommandArgs string) (db.AgentTaskQueue, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.called = true
@@ -380,6 +386,8 @@ func (f *fakeTasks) EnqueueChannelChatTask(_ context.Context, _ db.ChatSession, 
 	f.contextRevisions = append(f.contextRevisions, contextRevision)
 	f.bindingIDs = append(f.bindingIDs, bindingID)
 	f.routeRevisions = append(f.routeRevisions, routeRevision)
+	f.chatCommands = append(f.chatCommands, chatCommand)
+	f.chatCommandArgs = append(f.chatCommandArgs, chatCommandArgs)
 	return db.AgentTaskQueue{ID: uid(81)}, f.err
 }
 func (f *fakeTasks) PrepareChatTaskEnqueue(context.Context, pgtype.UUID, pgtype.UUID) (service.PreparedChatTaskEnqueue, error) {
@@ -2536,5 +2544,42 @@ func TestRouter_MediaBindPersistBodyOnlyWhenResolverChangedText(t *testing.T) {
 				t.Fatalf("PersistBody = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRouter_RoutesCompactAndPlanCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		text     string
+		wantCmd  string
+		wantArgs string
+	}{
+		{name: "bare compact", text: "/compact", wantCmd: "compact", wantArgs: ""},
+		{name: "compact with focus", text: "/compact auth flow", wantCmd: "compact", wantArgs: "auth flow"},
+		{name: "bare plan", text: "/plan", wantCmd: "plan", wantArgs: ""},
+		{name: "plan with task", text: "/plan refactor billing", wantCmd: "plan", wantArgs: "refactor billing"},
+		{name: "ordinary text", text: "please check /plan later", wantCmd: "", wantArgs: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			msg := p2pMessage(t)
+			msg.Text = tc.text
+			msg.CommandText = tc.text
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			h.tasks.mu.Lock()
+			cmds := append([]string(nil), h.tasks.chatCommands...)
+			args := append([]string(nil), h.tasks.chatCommandArgs...)
+			h.tasks.mu.Unlock()
+			if len(cmds) != 1 || cmds[0] != tc.wantCmd || args[0] != tc.wantArgs {
+				t.Fatalf("enqueued commands=(%v, %v), want (%q, %q)", cmds, args, tc.wantCmd, tc.wantArgs)
+			}
+		})
+	}
+	for _, help := range []string{HelpTextEnglish, HelpTextChinese, SlackHelpText} {
+		if !strings.Contains(help, "/compact") || !strings.Contains(help, "/plan") {
+			t.Fatalf("help text missing /compact or /plan: %q", help)
+		}
 	}
 }

@@ -53,6 +53,7 @@ import type {
   Attachment,
   ChatMessage,
   ChatPendingTask,
+  ChatSession,
 } from "@multica/core/types";
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
@@ -707,6 +708,32 @@ export function useChatController(opts?: { isActive?: boolean }) {
       if (result.command === "new" && result.new_session_id) {
         const nextSessionId = result.new_session_id;
         const openingContent = parsedCommand?.kind === "new" ? parsedCommand.args : "";
+        // Seed the newly created session into the sessions cache SYNCHRONOUSLY
+        // before calling setActiveSession(nextSessionId). Bare `/new` has no
+        // pending task, so without an immediate cache entry the dangling-session
+        // self-heal effect would see nextSessionId missing from `sessions` and
+        // wipe activeSessionId back to null before the async refetch finishes.
+        const nowIso = result.message_created_at || result.created_at || new Date().toISOString();
+        const seededSession: ChatSession = result.new_session ?? {
+          id: nextSessionId,
+          workspace_id: wsId,
+          agent_id: currentSession?.agent_id ?? activeAgent?.id ?? "",
+          creator_id: currentSession?.creator_id ?? "",
+          project_id: null,
+          title: "",
+          status: "active",
+          has_unread: false,
+          unread_count: 0,
+          last_message: null,
+          pinned: false,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) => {
+          const list = old ?? [];
+          if (list.some((s) => s.id === nextSessionId)) return list;
+          return [seededSession, ...list];
+        });
         if (result.task_id && result.message_id && openingContent) {
           upsertChatMessageToCaches(
             qc,

@@ -315,5 +315,12 @@
     },
     "queue_label": "喚醒：{{title}}",
     "queue_fallback": "喚醒"
+  },
+  "commands": {
+    "help_output": "可用指令：\n\n- `/compact [重點]` — 壓縮目前對話為摘要，並在新上下文中繼續。\n- `/clear [訊息]` — 清空 AI 代理上下文，保留聊天記錄。\n- `/new [訊息]` — 與目前 AI 代理開啟新對話。\n- `/plan [任務]` — 先輸出分步方案，批准前不改程式碼。\n- `/issue <標題>` — 建立任務並指派給目前 AI 代理（後續行可填寫描述）。\n- `/help` — 查看可用指令。",
+    "issue_usage": "用法：`/issue <標題>`（後續行可填寫描述）。",
+    "issue_created": "已建立任務 {{link}}",
+    "issue_context_include_latest": "附帶上一則回覆",
+    "issue_context_privacy_hint": "僅標題、描述與你明確勾選/引用的內容會寫入任務，不會自動公開私聊紀錄。"
   }
 }

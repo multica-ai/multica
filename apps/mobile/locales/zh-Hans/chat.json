@@ -105,6 +105,13 @@
     "new_chat": "新建聊天"
   },
   "no_response": "本轮已结束，智能体没有返回文字回复。",
+  "context_reset": "上下文已清空 · 新会话",
+  "commands": {
+    "help_title": "可用指令",
+    "help_output": "/compact [重点] — 压缩当前对话并在新上下文中继续\n/clear [消息] — 清空智能体上下文，保留聊天记录\n/new [消息] — 新建对话\n/plan [任务] — 先输出分步方案，批准前不改代码\n/issue <标题> — 创建任务并指派给当前智能体\n/help — 查看可用指令",
+    "issue_usage_title": "创建任务",
+    "issue_usage": "用法：/issue <标题>（后续行可填写描述）。"
+  },
   "failure_reason": {
     "default": "运行失败",
     "queued_expired": "排队已过期",

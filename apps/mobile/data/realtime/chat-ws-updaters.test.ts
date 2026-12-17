@@ -619,6 +619,121 @@ describe("reconcileAcceptedChatSend", () => {
       queued_tasks: [],
     });
   });
+
+  it("handles direct-chat slash control command receipts (/help, bare /clear, /new, /issue)", () => {
+    const qc = new QueryClient();
+    const wsId = "ws-1";
+
+    // /help strips optimistic message and pending task
+    qc.setQueryData<ChatMessage[]>(chatKeys.messages(SESSION), [
+      { id: "opt-help", chat_session_id: SESSION, role: "user", content: "/help", task_id: "opt-t-help", created_at: SENT_AT },
+    ]);
+    qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(SESSION), {
+      task_id: "opt-t-help",
+      status: "queued",
+      created_at: SENT_AT,
+    });
+    reconcileAcceptedChatSend(qc, {
+      chat_session_id: SESSION,
+      workspace_id: wsId,
+      optimistic_message_id: "opt-help",
+      optimistic_task_id: "opt-t-help",
+      content: "/help",
+      result: {
+        message_id: "",
+        task_id: "",
+        created_at: "",
+        command: "help",
+        command_output: "Available commands",
+        supports_queue: true,
+      },
+    });
+    expect(qc.getQueryData<ChatMessage[]>(chatKeys.messages(SESSION))).toEqual([]);
+    expect(qc.getQueryData<ChatPendingTask>(chatKeys.pendingTask(SESSION))?.task_id).toBeUndefined();
+
+    // bare /clear swaps optimistic message for context_reset divider
+    qc.setQueryData<ChatMessage[]>(chatKeys.messages(SESSION), [
+      { id: "opt-clear", chat_session_id: SESSION, role: "user", content: "/clear", task_id: "opt-t-clear", created_at: SENT_AT },
+    ]);
+    reconcileAcceptedChatSend(qc, {
+      chat_session_id: SESSION,
+      workspace_id: wsId,
+      optimistic_message_id: "opt-clear",
+      optimistic_task_id: "opt-t-clear",
+      content: "/clear",
+      result: {
+        message_id: "reset-1",
+        task_id: "",
+        created_at: "",
+        message_created_at: SENT_AT,
+        command: "clear",
+        supports_queue: true,
+      },
+    });
+    expect(qc.getQueryData<ChatMessage[]>(chatKeys.messages(SESSION))).toMatchObject([
+      { id: "reset-1", role: "assistant", message_kind: "context_reset" },
+    ]);
+
+    // bare /new clears optimistic placeholder and seeds new_session in sessions cache
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), []);
+    qc.setQueryData<ChatMessage[]>(chatKeys.messages(SESSION), [
+      { id: "opt-new", chat_session_id: SESSION, role: "user", content: "/new", task_id: "opt-t-new", created_at: SENT_AT },
+    ]);
+    reconcileAcceptedChatSend(qc, {
+      chat_session_id: SESSION,
+      workspace_id: wsId,
+      optimistic_message_id: "opt-new",
+      optimistic_task_id: "opt-t-new",
+      content: "/new",
+      result: {
+        message_id: "",
+        task_id: "",
+        created_at: "",
+        command: "new",
+        new_session_id: "session-new",
+        new_session: {
+          id: "session-new",
+          workspace_id: wsId,
+          agent_id: "agent-1",
+          creator_id: "user-1",
+          title: "",
+          status: "active",
+          has_unread: false,
+          created_at: SENT_AT,
+          updated_at: SENT_AT,
+        },
+        supports_queue: true,
+      },
+    });
+    expect(qc.getQueryData<ChatMessage[]>(chatKeys.messages(SESSION))).toEqual([]);
+    expect(qc.getQueryData<ChatSession[]>(chatKeys.sessions(wsId))?.map((s) => s.id)).toEqual(["session-new"]);
+
+    // /issue replaces optimistic bubble with command_result confirmation
+    qc.setQueryData<ChatMessage[]>(chatKeys.messages(SESSION), [
+      { id: "opt-issue", chat_session_id: SESSION, role: "user", content: "/issue Fix bug", task_id: "opt-t-issue", created_at: SENT_AT },
+    ]);
+    reconcileAcceptedChatSend(qc, {
+      chat_session_id: SESSION,
+      workspace_id: wsId,
+      optimistic_message_id: "opt-issue",
+      optimistic_task_id: "opt-t-issue",
+      content: "/issue Fix bug",
+      result: {
+        message_id: "cmd-1",
+        task_id: "",
+        created_at: "",
+        message_created_at: SENT_AT,
+        command: "issue",
+        command_output: "Created issue [MUL-99](mention://issue/iss-99)",
+        created_issue_id: "iss-99",
+        created_issue_identifier: "MUL-99",
+        supports_queue: true,
+      },
+    });
+    expect(qc.getQueryData<ChatMessage[]>(chatKeys.messages(SESSION))).toMatchObject([
+      { id: "cmd-1", role: "assistant", message_kind: "command_result" },
+    ]);
+  });
 });
 
 describe("appendTaskMessage", () => {

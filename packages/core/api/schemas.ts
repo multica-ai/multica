@@ -2946,6 +2946,7 @@ export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> =
   command: z.string().optional().catch(undefined),
   command_output: z.string().optional().catch(undefined),
   new_session_id: z.string().optional().catch(undefined),
+  new_session: ChatSessionSchema.optional().catch(undefined),
   created_issue_id: z.string().optional().catch(undefined),
   created_issue_identifier: z.string().optional().catch(undefined),
 }).loose().refine(

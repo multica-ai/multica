@@ -82,12 +82,14 @@ interface SlashCommandListProps {
   command: (item: SlashCommandItem) => void;
   /**
    * When true, render nothing instead of an empty-state box when there are no
-   * matching items. Used by the built-in command menu in issue comments, where
-   * `/` is common in prose (paths, dates) and a popup on every slash would be
-   * noise. The chat skill picker leaves this false so it can still explain
-   * "no skills configured".
+   * matching items. Used by the built-in command menu in issue/doc comments,
+   * where `/` is common in prose (paths, dates) and a popup on every slash
+   * would be noise. The chat skill picker leaves this false so it can still
+   * explain "no skills configured".
    */
   hideOnEmpty?: boolean;
+  /** Optional block-insert items appended under a "Blocks" group (issue & doc comments). */
+  blocks?: BlockMenuItem[];
 }
 
 export interface SlashCommandListRef {
@@ -97,8 +99,23 @@ export interface SlashCommandListRef {
 export const SlashCommandList = forwardRef<
   SlashCommandListRef,
   SlashCommandListProps
->(function SlashCommandList({ items, query, command, hideOnEmpty = false }, ref) {
+>(function SlashCommandList({ items: baseItems, query, command, hideOnEmpty = false, blocks }, ref) {
   const { t } = useT("editor");
+  const blockLabelOf = useCallback(
+    (kind: InsertBlockKind) => t(($) => $.block_menu.blocks[kind]),
+    [t],
+  );
+  const items = useMemo(() => {
+    if (!blocks || blocks.length === 0) return baseItems;
+    const blockItems: SlashCommandItem[] = filterBlockMenuItems(blocks, query, blockLabelOf).map(
+      (block) => ({
+        id: `${BLOCK_ITEM_PREFIX}${block.kind}`,
+        label: blockLabelOf(block.kind),
+        block,
+      }),
+    );
+    return baseItems.concat(blockItems);
+  }, [baseItems, blocks, query, blockLabelOf]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -176,40 +193,76 @@ export const SlashCommandList = forwardRef<
           const description = describe(item);
           const isSelected = selectedIndex === index;
           const prevItem = index > 0 ? items[index - 1] : undefined;
-          const itemIsQuickAction = isQuickActionItem(item);
-          const prevIsQuickAction = prevItem ? isQuickActionItem(prevItem) : undefined;
+          const itemGroup = chatSlashGroupOf(item);
+          const prevGroup = prevItem ? chatSlashGroupOf(prevItem) : undefined;
           const showGroupHeader =
             hideOnEmpty &&
-            (index === 0 || itemIsQuickAction !== prevIsQuickAction);
+            (index === 0 || itemGroup !== prevGroup);
+          const groupLabel =
+            itemGroup === "quick_action"
+              ? t(($) => $.slash_command.group_quick_actions)
+              : itemGroup === "block"
+                ? t(($) => $.slash_command.group_blocks)
+                : t(($) => $.slash_command.group_commands);
           return (
             <div key={item.id}>
               {showGroupHeader && (
-                <div className="px-3 py-1 text-micro font-medium text-muted-foreground">
-                  {itemIsQuickAction
-                    ? t(($) => $.slash_command.group_quick_actions)
-                    : t(($) => $.slash_command.group_commands)}
+                <div
+                  className={cn(
+                    "px-3 py-1 text-micro font-medium text-muted-foreground",
+                    index > 0 && "mt-1 border-t border-border/60 pt-1.5",
+                  )}
+                >
+                  {groupLabel}
                 </div>
               )}
-              <button
-                ref={(el) => {
-                  itemRefs.current[index] = el;
-                }}
-                type="button"
-                data-selected={isSelected || undefined}
-                className={`flex w-full flex-col gap-0.5 px-3 py-1.5 text-left text-caption transition-colors ${
-                  isSelected ? "bg-accent" : "hover:bg-accent/50"
-                }`}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setSelectedIndex(index)}
-                onClick={() => selectItem(index)}
-              >
-                <span className="font-medium">/{item.label}</span>
-                {description && (
-                  <span className="truncate text-muted-foreground">
-                    {description}
+              {item.block ? (
+                <button
+                  ref={(el) => {
+                    itemRefs.current[index] = el;
+                  }}
+                  type="button"
+                  data-selected={isSelected || undefined}
+                  className={cn(
+                    "flex w-full items-center gap-2 px-3 py-1 text-left text-caption transition-colors",
+                    isSelected ? "bg-accent" : "hover:bg-accent/50",
+                  )}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setSelectedIndex(index)}
+                  onClick={() => selectItem(index)}
+                >
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-sm border bg-background text-muted-foreground">
+                    <item.block.icon className="size-3" />
                   </span>
-                )}
-              </button>
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.block.shortcut && (
+                    <kbd className="shrink-0 font-mono text-micro text-muted-foreground">
+                      {item.block.shortcut}
+                    </kbd>
+                  )}
+                </button>
+              ) : (
+                <button
+                  ref={(el) => {
+                    itemRefs.current[index] = el;
+                  }}
+                  type="button"
+                  data-selected={isSelected || undefined}
+                  className={`flex w-full flex-col gap-0.5 px-3 py-1.5 text-left text-caption transition-colors ${
+                    isSelected ? "bg-accent" : "hover:bg-accent/50"
+                  }`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setSelectedIndex(index)}
+                  onClick={() => selectItem(index)}
+                >
+                  <span className="font-medium">/{item.label}</span>
+                  {description && (
+                    <span className="truncate text-muted-foreground">
+                      {description}
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
           );
         })}
@@ -481,8 +534,11 @@ export interface BuiltinCommandSuggestionOptions {
 
 export function createBuiltinCommandSuggestion(
   options: BuiltinCommandSuggestionOptions = {},
+  onUploadFileRef?: RefObject<UploadHandler | undefined>,
 ): Omit<SuggestionOptions<SlashCommandItem>, "editor"> {
   const pluginKey = new PluginKey("builtinCommandSuggestion");
+  const availableBlocks = () =>
+    BLOCK_MENU_ITEMS.filter((b) => !b.needsUpload || !!onUploadFileRef?.current);
 
   return {
     char: "/",
@@ -493,13 +549,28 @@ export function createBuiltinCommandSuggestion(
       const doc = transaction?.doc ?? editor.state.doc;
       return isTriggerArmedAt(editor, range.from) && isSlashBoundary(doc, range.from);
     },
-    items: ({ query }) => buildBuiltinCommandItems(
-      query,
-      options.getQuickActions?.() ?? [],
-      [],
-      options.getSupportedActions?.() ?? [],
-    ),
+    items: ({ query }) => {
+      const base = buildBuiltinCommandItems(
+        query,
+        options.getQuickActions?.() ?? [],
+        [],
+        options.getSupportedActions?.() ?? [],
+      );
+      if (base.length > 0) return base;
+      // Keep the popup open when the query matches a block-insert item (e.g. `/code`, `/table`).
+      const matchingBlocks = filterBlockMenuItems(availableBlocks(), query, (kind) => kind);
+      return matchingBlocks.map((block) => ({
+        id: `${BLOCK_ITEM_PREFIX}${block.kind}`,
+        label: block.kind,
+        block,
+      }));
+    },
     command: ({ editor, range, props }) => {
+      if (props.block) {
+        insertBlock(editor, range, props.block.kind, { upload: onUploadFileRef?.current });
+        return;
+      }
+
       if (isQuickActionItem(props)) {
         const content = options.getQuickActionContent?.(quickActionIdFromItem(props));
         if (!content) return;
@@ -559,6 +630,7 @@ export function createBuiltinCommandSuggestion(
           [],
           options.getSupportedActions?.() ?? [],
         ),
+        blocks: availableBlocks(),
         query: props.query,
         command: props.command,
         hideOnEmpty: true,

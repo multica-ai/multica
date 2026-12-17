@@ -176,10 +176,18 @@ type ChatRenderItem =
 
 /**
  * Row key for a persisted message. Assistant turns carrying a task_id key on
- * the task so they can inherit the live row; everything else keys on its own
- * id.
+ * the task so they can inherit the live row; dividers (`context_reset`) and
+ * command results (`command_result`) ALWAYS key on their own message id so a
+ * post-`/compact` divider never collides with the compact summary row that
+ * shares the same task_id.
  */
 function messageRowKey(message: ChatMessage): string {
+  if (
+    message.message_kind === "context_reset" ||
+    message.message_kind === "command_result"
+  ) {
+    return message.id;
+  }
   return message.role === "assistant" && message.task_id
     ? `task:${message.task_id}`
     : message.id;
@@ -679,20 +687,7 @@ const MessageBubble = memo(function MessageBubble({
 
   // A server-authored confirmation for a direct-chat slash command (e.g. /issue).
   if (message.message_kind === "command_result") {
-    return (
-      <div
-        data-slot="chat-command-result"
-        className="flex justify-center py-1"
-      >
-        <div className="max-w-[90%] rounded-md border border-surface-border bg-surface-raised px-3 py-1.5 text-caption text-muted-foreground">
-          <RichContent
-            content={message.content}
-            density="compact"
-            phase="settled"
-          />
-        </div>
-      </div>
-    );
+    return <ChatCommandResultRow content={message.content} />;
   }
 
   if (message.role === "user") {
@@ -1829,6 +1824,30 @@ function ChatContextResetDivider() {
       <span aria-hidden className="h-px flex-1 bg-surface-border" />
       <span className="shrink-0">{t(($) => $.message_list.context_cleared)}</span>
       <span aria-hidden className="h-px flex-1 bg-surface-border" />
+    </div>
+  );
+}
+
+const CREATED_ISSUE_CMD_RE = /^Created issue (\[[^\]]+\]\(mention:\/\/issue\/[0-9a-f-]+\))$/i;
+
+function ChatCommandResultRow({ content }: { content: string }) {
+  const { t } = useT("chat");
+  const match = CREATED_ISSUE_CMD_RE.exec(content.trim());
+  const localizedContent = match
+    ? t(($) => $.commands.issue_created, { link: match[1] })
+    : content;
+  return (
+    <div
+      data-slot="chat-command-result"
+      className="flex justify-center py-1"
+    >
+      <div className="max-w-[90%] rounded-md border border-surface-border bg-surface-raised px-3 py-1.5 text-caption text-muted-foreground">
+        <RichContent
+          content={localizedContent}
+          density="compact"
+          phase="settled"
+        />
+      </div>
     </div>
   );
 }

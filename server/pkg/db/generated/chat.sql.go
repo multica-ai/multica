@@ -1030,6 +1030,101 @@ func (q *Queries) GetChatSessionInWorkspace(ctx context.Context, arg GetChatSess
 	return i, err
 }
 
+const getEarliestPostTaskManualClear = `-- name: GetEarliestPostTaskManualClear :one
+SELECT created_at, id
+FROM (
+  SELECT m.created_at, m.id
+  FROM chat_message m
+  WHERE m.chat_session_id = $1
+    AND m.message_kind = 'context_reset'
+    AND m.task_id IS NULL
+    AND (m.created_at > $2 OR (m.created_at = $2 AND m.id > $3))
+  UNION ALL
+  SELECT q.created_at, q.id
+  FROM agent_task_queue q
+  WHERE q.chat_session_id = $1
+    AND q.id != $3
+    AND q.status != 'cancelled'
+    AND q.force_fresh_session = true
+    AND q.retry_of_task_id IS NULL
+    AND (q.created_at > $2 OR (q.created_at = $2 AND q.id > $3))
+) clears
+ORDER BY created_at ASC, id ASC
+LIMIT 1
+`
+
+type GetEarliestPostTaskManualClearParams struct {
+	ChatSessionID  pgtype.UUID        `json:"chat_session_id"`
+	AfterCreatedAt pgtype.Timestamptz `json:"after_created_at"`
+	AfterID        pgtype.UUID        `json:"after_id"`
+}
+
+type GetEarliestPostTaskManualClearRow struct {
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	ID        pgtype.UUID        `json:"id"`
+}
+
+// Finds the earliest manual /clear (context_reset divider with task_id IS NULL
+// or non-retry force_fresh_session task) created after a running /compact task.
+// When present, the user's explicit /clear supersedes the in-flight compaction
+// for every turn after that clear.
+func (q *Queries) GetEarliestPostTaskManualClear(ctx context.Context, arg GetEarliestPostTaskManualClearParams) (GetEarliestPostTaskManualClearRow, error) {
+	row := q.db.QueryRow(ctx, getEarliestPostTaskManualClear, arg.ChatSessionID, arg.AfterCreatedAt, arg.AfterID)
+	var i GetEarliestPostTaskManualClearRow
+	err := row.Scan(&i.CreatedAt, &i.ID)
+	return i, err
+}
+
+const getEarliestQueuedChatTaskAfter = `-- name: GetEarliestQueuedChatTaskAfter :one
+SELECT id, context
+FROM agent_task_queue
+WHERE chat_session_id = $1
+  AND id != $2
+  AND status IN ('queued', 'deferred')
+  AND retry_of_task_id IS NULL
+  AND (created_at > $3 OR (created_at = $3 AND id > $2))
+  AND (
+    $4::timestamptz IS NULL
+    OR created_at < $4::timestamptz
+    OR (
+      created_at = $4::timestamptz
+      AND id < $5::uuid
+    )
+  )
+ORDER BY created_at ASC, id ASC
+LIMIT 1
+FOR UPDATE
+`
+
+type GetEarliestQueuedChatTaskAfterParams struct {
+	ChatSessionID   pgtype.UUID        `json:"chat_session_id"`
+	AfterID         pgtype.UUID        `json:"after_id"`
+	AfterCreatedAt  pgtype.Timestamptz `json:"after_created_at"`
+	BeforeCreatedAt pgtype.Timestamptz `json:"before_created_at"`
+	BeforeID        pgtype.UUID        `json:"before_id"`
+}
+
+type GetEarliestQueuedChatTaskAfterRow struct {
+	ID      pgtype.UUID `json:"id"`
+	Context []byte      `json:"context"`
+}
+
+// Finds the earliest queued/deferred non-retry chat task created after a
+// completing /compact task (and strictly before any intervening manual /clear)
+// so CompleteTask can promote it to a fresh session carrying the summary.
+func (q *Queries) GetEarliestQueuedChatTaskAfter(ctx context.Context, arg GetEarliestQueuedChatTaskAfterParams) (GetEarliestQueuedChatTaskAfterRow, error) {
+	row := q.db.QueryRow(ctx, getEarliestQueuedChatTaskAfter,
+		arg.ChatSessionID,
+		arg.AfterID,
+		arg.AfterCreatedAt,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+	)
+	var i GetEarliestQueuedChatTaskAfterRow
+	err := row.Scan(&i.ID, &i.Context)
+	return i, err
+}
+
 const getLastChatTaskSession = `-- name: GetLastChatTaskSession :one
 WITH retired_sessions AS (
     SELECT DISTINCT r.retired_session_id AS session_id
@@ -1227,7 +1322,10 @@ WHERE m.chat_session_id = $1
     WHERE t.chat_session_id = $1
       AND t.status != 'cancelled'
       AND (m.task_id IS NULL OR t.id != m.task_id)
-      AND t.created_at >= m.created_at
+      AND (
+        t.created_at >= m.created_at
+        OR (m.task_id IS NOT NULL AND t.context->>'compacted_from_task_id' = m.task_id::text)
+      )
   )
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1
@@ -1241,7 +1339,8 @@ type GetLatestPendingContextResetRow struct {
 
 // Returns the newest context_reset divider in a direct chat when no subsequent
 // non-cancelled task has consumed it yet (ignoring the compact task that
-// authored the divider itself).
+// authored the divider itself, and treating any already-queued task promoted
+// with compacted_from_task_id = m.task_id as having consumed the divider).
 func (q *Queries) GetLatestPendingContextReset(ctx context.Context, chatSessionID pgtype.UUID) (GetLatestPendingContextResetRow, error) {
 	row := q.db.QueryRow(ctx, getLatestPendingContextReset, chatSessionID)
 	var i GetLatestPendingContextResetRow
@@ -3286,6 +3385,24 @@ func (q *Queries) PromoteChannelChatTasksIfMediaReady(ctx context.Context, chatS
 		return nil, err
 	}
 	return items, nil
+}
+
+const promoteQueuedChatTaskAfterCompact = `-- name: PromoteQueuedChatTaskAfterCompact :exec
+UPDATE agent_task_queue
+SET force_fresh_session = true,
+    context = $2
+WHERE id = $1
+  AND status IN ('queued', 'deferred')
+`
+
+type PromoteQueuedChatTaskAfterCompactParams struct {
+	ID      pgtype.UUID `json:"id"`
+	Context []byte      `json:"context"`
+}
+
+func (q *Queries) PromoteQueuedChatTaskAfterCompact(ctx context.Context, arg PromoteQueuedChatTaskAfterCompactParams) error {
+	_, err := q.db.Exec(ctx, promoteQueuedChatTaskAfterCompact, arg.ID, arg.Context)
+	return err
 }
 
 const reanchorClaimedDirectChatInput = `-- name: ReanchorClaimedDirectChatInput :exec

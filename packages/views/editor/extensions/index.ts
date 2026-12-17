@@ -298,7 +298,7 @@ export function createEditorExtensions(
           : options.slashCommandMode === "chat"
             ? createChatSlashCommandSuggestion(options.quickActionMenu, options.onUploadFileRef)
             : options.slashCommandMode === "command"
-              ? createBuiltinCommandSuggestion(options.quickActionMenu)
+              ? createBuiltinCommandSuggestion(options.quickActionMenu, options.onUploadFileRef)
               : createSlashCommandSuggestion(options.getSlashSkills ?? (() => [])),
     }),
     // `$` Skill picker — orthogonal to `/`, offering target-agent enabled

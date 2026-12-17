@@ -320,5 +320,12 @@
     },
     "queue_label": "Recordatorio: {{title}}",
     "queue_fallback": "Recordatorio"
+  },
+  "commands": {
+    "help_output": "Comandos disponibles:\n\n- `/compact [enfoque]` — Resume esta conversación y abre una nueva ventana de contexto con el resumen.\n- `/clear [mensaje]` — Reinicia el contexto del agente conservando el historial visible.\n- `/new [mensaje]` — Inicia un nuevo chat con este agente.\n- `/plan [tarea]` — Pide al agente un plan paso a paso antes de editar.\n- `/issue <título>` — Crea una tarea asignada a este agente (añade una descripción opcional en las líneas siguientes).\n- `/help` — Muestra los comandos disponibles.",
+    "issue_usage": "Uso: `/issue <título>` (añade una descripción opcional en las líneas siguientes).",
+    "issue_created": "Tarea creada {{link}}",
+    "issue_context_include_latest": "Incluir última respuesta",
+    "issue_context_privacy_hint": "Solo el título, la descripción y el contexto seleccionado explícitamente se comparten en la tarea."
   }
 }

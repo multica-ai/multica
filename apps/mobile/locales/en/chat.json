@@ -105,6 +105,13 @@
     "new_chat": "New chat"
   },
   "no_response": "The agent finished this turn without a text reply.",
+  "context_reset": "Context cleared — fresh session",
+  "commands": {
+    "help_title": "Available commands",
+    "help_output": "/compact [focus] — Summarize and continue in a fresh context\n/clear [message] — Reset agent context, keep history\n/new [message] — Start a new chat\n/plan [task] — Plan step-by-step before editing\n/issue <title> — Create an issue for this agent\n/help — Show available commands",
+    "issue_usage_title": "Create an issue",
+    "issue_usage": "Usage: /issue <title> (add an optional description on the following lines)."
+  },
   "failure_reason": {
     "default": "Run failed",
     "queued_expired": "Expired in queue",

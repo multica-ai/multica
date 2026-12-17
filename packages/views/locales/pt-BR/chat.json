@@ -320,5 +320,12 @@
     },
     "queue_label": "Retomada: {{title}}",
     "queue_fallback": "Retomada"
+  },
+  "commands": {
+    "help_output": "Comandos disponíveis:\n\n- `/compact [foco]` — Resume esta conversa e inicia um novo contexto com o resumo.\n- `/clear [mensagem]` — Redefine o contexto do agente mantendo o histórico visível.\n- `/new [mensagem]` — Inicia um novo chat com este agente.\n- `/plan [tarefa]` — Pede ao agente um plano passo a passo antes de editar.\n- `/issue <título>` — Cria uma tarefa atribuída a este agente (adicione uma descrição opcional nas linhas seguintes).\n- `/help` — Mostra os comandos disponíveis.",
+    "issue_usage": "Uso: `/issue <título>` (adicione uma descrição opcional nas linhas seguintes).",
+    "issue_created": "Tarefa criada {{link}}",
+    "issue_context_include_latest": "Incluir última resposta",
+    "issue_context_privacy_hint": "Apenas o título, a descrição e o contexto selecionado explicitamente são compartilhados na tarefa."
   }
 }

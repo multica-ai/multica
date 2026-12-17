@@ -320,5 +320,12 @@
     },
     "queue_label": "Wakeup: {{title}}",
     "queue_fallback": "Wakeup"
+  },
+  "commands": {
+    "help_output": "Available commands:\n\n- `/compact [focus]` — Summarize this conversation and start a fresh context window carrying the summary.\n- `/clear [message]` — Reset the agent's context in this chat while keeping visible history.\n- `/new [message]` — Start a new chat with this agent.\n- `/plan [task]` — Ask the agent for a step-by-step plan before making edits.\n- `/issue <title>` — Create an issue assigned to this agent (add optional description on following lines).\n- `/help` — Show available commands.",
+    "issue_usage": "Usage: `/issue <title>` (add an optional description on the following lines).",
+    "issue_created": "Created issue {{link}}",
+    "issue_context_include_latest": "Include latest reply",
+    "issue_context_privacy_hint": "Only your title, description, and explicitly selected context are shared in the issue."
   }
 }

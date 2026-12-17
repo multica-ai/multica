@@ -363,13 +363,21 @@ export default function ChatTab() {
         // queue filter hide it immediately instead of waiting for the refetch.
         reconcileAcceptedChatSend(qc, {
           chat_session_id: sessionId,
+          workspace_id: wsId,
           optimistic_message_id: optimistic.id,
           optimistic_task_id: optimisticTaskId,
           content,
           result,
         });
-        // This send just committed the new session's server-derived title.
-        if (isNewSession) {
+        if (result.command === "help") {
+          Alert.alert(t("commands.help_title"), t("commands.help_output"));
+        } else if (result.command === "issue_usage") {
+          Alert.alert(t("commands.issue_usage_title"), t("commands.issue_usage"));
+        } else if (result.command === "new" && result.new_session_id) {
+          setActiveSessionId(result.new_session_id);
+          void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
+        } else if (isNewSession) {
+          // This send just committed the new session's server-derived title.
           void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
         }
         if (options.clearDraft !== false) {

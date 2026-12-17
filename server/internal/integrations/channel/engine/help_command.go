@@ -6,7 +6,9 @@ const (
 	helpCommandsEnglish = "Available commands:\n\n" +
 		"- `/help` — Show available commands.\n" +
 		"- `/new [message]` — Start a new chat.\n" +
-		"- `/clear [message]` — Reset the agent context in this chat; keep its history.\n"
+		"- `/clear [message]` — Reset the agent context in this chat; keep its history.\n" +
+		"- `/compact [focus]` — Summarize this conversation and continue in a fresh context carrying the summary.\n" +
+		"- `/plan [task]` — Ask the agent for a step-by-step plan before making edits.\n"
 
 	HelpTextEnglish = helpCommandsEnglish +
 		"- `/issue <title>` — Create an issue. Add an optional description on the following lines.\n\n" +
@@ -16,6 +18,8 @@ const (
 		"- `/help` — 查看命令帮助。\n" +
 		"- `/new [消息]` — 新建对话。\n" +
 		"- `/clear [消息]` — 重置当前对话的智能体上下文，保留历史记录。\n" +
+		"- `/compact [重点]` — 压缩当前对话为摘要，并在新上下文中继续。\n" +
+		"- `/plan [任务]` — 先让智能体输出分步方案，批准前不改代码。\n" +
 		"- `/issue <标题>` — 创建任务，后续行可填写描述。\n\n" +
 		"群聊中请先 @ 机器人，再输入命令。"
 

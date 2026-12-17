@@ -5042,8 +5042,13 @@ export class ApiClient {
     const body: {
       content: string;
       steer: boolean;
+      supports_control_commands: boolean;
       attachment_ids?: string[];
-    } = { content, steer: options?.queue !== true };
+    } = {
+      content,
+      steer: options?.queue !== true,
+      supports_control_commands: true,
+    };
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }

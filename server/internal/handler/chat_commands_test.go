@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -15,8 +16,15 @@ import (
 
 func sendDirectChatJSON(t *testing.T, sessionID string, body map[string]any, wantStatus int) SendChatMessageResponse {
 	t.Helper()
+	payload := make(map[string]any, len(body)+1)
+	for k, v := range body {
+		payload[k] = v
+	}
+	if _, hasFlag := payload["supports_control_commands"]; !hasFlag {
+		payload["supports_control_commands"] = true
+	}
 	req := withChatTestWorkspaceCtx(t, withURLParam(
-		newRequest("POST", "/api/chat/sessions/"+sessionID+"/messages", body),
+		newRequest("POST", "/api/chat/sessions/"+sessionID+"/messages", payload),
 		"sessionId",
 		sessionID,
 	))
@@ -141,10 +149,14 @@ func TestDirectChatCommands_ClearWithMessageAndNew(t *testing.T) {
 		t.Fatalf("claimed /clear <msg> task = %+v, want fresh session with 'start over here'", claimed)
 	}
 
-	// Bare `/new` creates a new explicitly-created session without enqueuing a task.
+	// Bare `/new` creates a new explicitly-created session without enqueuing a task,
+	// and includes inline new_session metadata so clients can seed cache before switching.
 	newBare := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/new"}, http.StatusCreated)
 	if newBare.Command != "new" || newBare.NewSessionID == "" || newBare.NewSessionID == sessionID || newBare.TaskID != "" {
 		t.Fatalf("unexpected bare /new response: %+v", newBare)
+	}
+	if newBare.NewSession == nil || newBare.NewSession.ID != newBare.NewSessionID {
+		t.Fatalf("expected inline new_session matching NewSessionID, got %+v", newBare.NewSession)
 	}
 	newSess, err := testHandler.Queries.GetChatSession(ctx, parseUUID(newBare.NewSessionID))
 	if err != nil {
@@ -288,7 +300,7 @@ func TestDirectChatCommands_BypassSteerSupplement(t *testing.T) {
 		t.Skip("database not available")
 	}
 	sessionID, activeTaskID, _ := newChatSupplementFixture(t, true)
-	resp := sendChatGuidance(t, sessionID, map[string]any{"steer": true, "content": "/plan split into phases"})
+	resp := sendChatGuidance(t, sessionID, map[string]any{"steer": true, "content": "/plan split into phases", "supports_control_commands": true})
 	if resp.Steered || !resp.Queued || resp.TaskID == activeTaskID {
 		t.Fatalf("/plan must queue its own turn instead of steering: %+v", resp)
 	}
@@ -306,4 +318,275 @@ func TestDirectChatCommands_BypassSteerSupplement(t *testing.T) {
 	if meta.ChatCommand != "plan" || meta.ChatCommandArgs != "split into phases" {
 		t.Fatalf("expected chat_command=plan args='split into phases' in task context, got %+v", meta)
 	}
+}
+
+func TestDirectChatCommands_LegacyClientWithoutCapability(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	_, sessionID, _, _ := setupDirectChatSession(t, ctx, "legacy client compat")
+
+	// Older clients do not send supports_control_commands and require non-empty
+	// message_id, task_id, and created_at on every 201 response.
+	for _, content := range []string{"/help", "/clear", "/new", "/issue Legacy title"} {
+		resp := sendDirectChatJSON(t, sessionID, map[string]any{
+			"content":                   content,
+			"supports_control_commands": false,
+		}, http.StatusCreated)
+		if resp.Command != "" {
+			t.Fatalf("legacy client %q unexpectedly got command=%q", content, resp.Command)
+		}
+		if resp.MessageID == "" || resp.TaskID == "" || resp.CreatedAt == "" {
+			t.Fatalf("legacy client %q missing required fields: %+v", content, resp)
+		}
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE workspace_id = $1 AND title = 'Legacy title'`, testWorkspaceID); n != 0 {
+		t.Fatalf("legacy client /issue must not create issue, got %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM chat_message WHERE chat_session_id = $1 AND message_kind = 'context_reset'`, sessionID); n != 0 {
+		t.Fatalf("legacy client /clear must not insert context_reset, got %d", n)
+	}
+}
+
+func TestDirectChatCommands_IssuePrivateProjectFailClosed(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	agentID, sessionID, _, _ := setupDirectChatSession(t, ctx, "private project issue gate")
+
+	// Create a private project owned by another user and add testUserID as member.
+	otherUserID := dbfx.User(t, "Proj Owner", "proj-owner-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, otherUserID, "member")
+	// Set the agent owner to otherUserID and allow workspace invocation so we
+	// can independently test caller vs agent-owner private-project revocation.
+	dbfx.Exec(t, `UPDATE agent SET owner_id = $1, visibility = 'workspace', permission_mode = 'public_to' WHERE id = $2`, otherUserID, agentID)
+	dbfx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2) ON CONFLICT DO NOTHING`, agentID, testWorkspaceID)
+
+	var privProjID string
+	err := testPool.QueryRow(ctx, `
+		INSERT INTO project (workspace_id, title, visibility, status, priority, lead_id)
+		VALUES ($1, $2, 'private', 'planned', 'medium', $3)
+		RETURNING id::text
+	`, testWorkspaceID, "Secret Proj "+uuid.NewString()[:8], otherUserID).Scan(&privProjID)
+	if err != nil {
+		t.Fatalf("insert private project: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, privProjID)
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM project_member WHERE project_id = $1`, privProjID)
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, privProjID)
+	})
+	dbfx.Exec(t, `INSERT INTO project_member (project_id, workspace_id, user_id) VALUES ($1, $2, $3)`, privProjID, testWorkspaceID, otherUserID)
+	dbfx.Exec(t, `INSERT INTO project_member (project_id, workspace_id, user_id) VALUES ($1, $2, $3)`, privProjID, testWorkspaceID, testUserID)
+	dbfx.Exec(t, `UPDATE chat_session SET project_id = $1 WHERE id = $2`, privProjID, sessionID)
+
+	// 1. Both caller and agent owner are members -> succeeds inside private project.
+	okTitle := "Private issue ok " + uuid.NewString()[:8]
+	okResp := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/issue " + okTitle}, http.StatusCreated)
+	iss, err := testHandler.Queries.GetIssue(ctx, parseUUID(okResp.CreatedIssueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uuidToString(iss.ProjectID) != privProjID {
+		t.Fatalf("issue project_id = %q, want %q", uuidToString(iss.ProjectID), privProjID)
+	}
+
+	// 2. Remove caller from private project -> must 404 and NEVER create an unscoped public issue!
+	dbfx.Exec(t, `DELETE FROM project_member WHERE project_id = $1 AND user_id = $2`, privProjID, testUserID)
+	revokedTitle := "Must not leak caller " + uuid.NewString()[:8]
+	sendDirectChatJSON(t, sessionID, map[string]any{"content": "/issue " + revokedTitle}, http.StatusNotFound)
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE workspace_id = $1 AND title = $2`, testWorkspaceID, revokedTitle); n != 0 {
+		t.Fatalf("revoked caller created %d public issue(s), want 0", n)
+	}
+
+	// 3. Re-add caller, remove agent owner -> must 403 and NEVER create a public issue!
+	dbfx.Exec(t, `INSERT INTO project_member (project_id, workspace_id, user_id) VALUES ($1, $2, $3)`, privProjID, testWorkspaceID, testUserID)
+	dbfx.Exec(t, `DELETE FROM project_member WHERE project_id = $1 AND user_id = $2`, privProjID, otherUserID)
+	agentRevokedTitle := "Must not leak agent " + uuid.NewString()[:8]
+	sendDirectChatJSON(t, sessionID, map[string]any{"content": "/issue " + agentRevokedTitle}, http.StatusForbidden)
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE workspace_id = $1 AND title = $2`, testWorkspaceID, agentRevokedTitle); n != 0 {
+		t.Fatalf("revoked agent owner created %d public issue(s), want 0", n)
+	}
+}
+
+func TestDirectChatCommands_CompactQueuedAndClearOrdering(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	// Case A: Queued follow-up sent BEFORE /compact completes must claim fresh WITH compacted summary.
+	t.Run("queued follow-up before compact completes", func(t *testing.T) {
+		_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "compact queued ordering")
+		dbfx.Exec(t, `UPDATE chat_session SET session_id = 'prov-old-a' WHERE id = $1`, sessionID)
+
+		_ = sendDirectChatJSON(t, sessionID, map[string]any{"content": "/compact keep schema details"}, http.StatusCreated)
+		claimedCompact := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimedCompact == nil {
+			t.Fatal("expected compact task to be claimed")
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'running' WHERE id = $1`, claimedCompact.ID)
+
+		// Queue follow-up BEFORE /compact finishes.
+		followResp := sendDirectChatJSON(t, sessionID, map[string]any{"content": "apply migration now"}, http.StatusCreated)
+		if !followResp.Queued || followResp.TaskID == "" {
+			t.Fatalf("expected follow-up to be queued, got %+v", followResp)
+		}
+
+		// Now complete /compact with a summary.
+		_, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(claimedCompact.ID), []byte(`{"output":"Summary A: schema v42 ready."}`), "prov-old-a", "", "", false, "", "")
+		if err != nil {
+			t.Fatalf("CompleteTask(/compact): %v", err)
+		}
+
+		// Claim the previously queued follow-up — MUST have empty prior_session_id AND Summary A!
+		claimedFollow := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimedFollow == nil || claimedFollow.ID != followResp.TaskID {
+			t.Fatalf("expected queued follow-up %s, got %+v", followResp.TaskID, claimedFollow)
+		}
+		if claimedFollow.PriorSessionID != "" {
+			t.Fatalf("queued follow-up after /compact got stale prior_session_id=%q, want empty", claimedFollow.PriorSessionID)
+		}
+		if !strings.Contains(claimedFollow.ChatMessage, "Summary A: schema v42 ready.") ||
+			!strings.Contains(claimedFollow.ChatMessage, "apply migration now") {
+			t.Fatalf("queued follow-up missing compacted summary: %q", claimedFollow.ChatMessage)
+		}
+
+		// Finish follow-up establishing a fresh session, then send a 3rd turn — must NOT re-inject Summary A.
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'running' WHERE id = $1`, claimedFollow.ID)
+		_, err = testHandler.TaskService.CompleteTask(ctx, parseUUID(claimedFollow.ID), []byte(`{"output":"Applied."}`), "prov-new-a2", "", "", false, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = sendDirectChatJSON(t, sessionID, map[string]any{"content": "next step"}, http.StatusCreated)
+		claimedThird := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimedThird == nil || strings.Contains(claimedThird.ChatMessage, "Summary A: schema v42 ready.") {
+			t.Fatalf("3rd turn must not duplicate compacted summary: %+v", claimedThird)
+		}
+	})
+
+	// Case B: /clear sent WHILE /compact is running invalidates the in-flight summary.
+	t.Run("clear during in-flight compact invalidates summary", func(t *testing.T) {
+		_, sessionID, runtimeID, daemonID := setupDirectChatSession(t, ctx, "compact clear race")
+		dbfx.Exec(t, `UPDATE chat_session SET session_id = 'prov-old-b' WHERE id = $1`, sessionID)
+
+		_ = sendDirectChatJSON(t, sessionID, map[string]any{"content": "/compact"}, http.StatusCreated)
+		claimedCompact := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimedCompact == nil {
+			t.Fatal("expected compact task to be claimed")
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'running' WHERE id = $1`, claimedCompact.ID)
+
+		// User invokes bare /clear while /compact is still in flight.
+		_ = sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear"}, http.StatusCreated)
+
+		// In-flight /compact completes later with a stale summary.
+		_, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(claimedCompact.ID), []byte(`{"output":"Stale Summary B should not leak."}`), "prov-old-b", "", "", false, "", "")
+		if err != nil {
+			t.Fatalf("CompleteTask(/compact): %v", err)
+		}
+
+		// Next turn after /clear must start fresh with NO stale summary!
+		_ = sendDirectChatJSON(t, sessionID, map[string]any{"content": "brand new topic"}, http.StatusCreated)
+		claimedAfterClear := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimedAfterClear == nil {
+			t.Fatal("expected turn after /clear")
+		}
+		if claimedAfterClear.PriorSessionID != "" {
+			t.Fatalf("turn after /clear got prior_session_id=%q, want empty", claimedAfterClear.PriorSessionID)
+		}
+		if strings.Contains(claimedAfterClear.ChatMessage, "Stale Summary B") {
+			t.Fatalf("turn after /clear received invalidated compact summary: %q", claimedAfterClear.ChatMessage)
+		}
+		if claimedAfterClear.ChatMessage != "brand new topic" {
+			t.Fatalf("turn after /clear chat_message = %q, want 'brand new topic'", claimedAfterClear.ChatMessage)
+		}
+	})
+}
+
+func TestDirectChatCommands_ConcurrentSubmissionIdempotency(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	const workers = 4
+
+	runConcurrent := func(t *testing.T, sessionID string, body map[string]any) []SendChatMessageResponse {
+		t.Helper()
+		start := make(chan struct{})
+		results := make([]SendChatMessageResponse, workers)
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				results[idx] = sendDirectChatJSON(t, sessionID, body, http.StatusCreated)
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		return results
+	}
+
+	t.Run("plan", func(t *testing.T) {
+		_, sessionID, _, _ := setupDirectChatSession(t, ctx, "concurrent plan")
+		subID := uuid.NewString()
+		res := runConcurrent(t, sessionID, map[string]any{"content": "/plan audit cache", "submission_id": subID})
+		for i := 1; i < workers; i++ {
+			if res[i].TaskID == "" || res[i].TaskID != res[0].TaskID {
+				t.Fatalf("worker %d TaskID=%q != %q", i, res[i].TaskID, res[0].TaskID)
+			}
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1`, sessionID); n != 1 {
+			t.Fatalf("concurrent /plan created %d tasks, want 1", n)
+		}
+	})
+
+	t.Run("bare clear", func(t *testing.T) {
+		_, sessionID, _, _ := setupDirectChatSession(t, ctx, "concurrent clear")
+		subID := uuid.NewString()
+		res := runConcurrent(t, sessionID, map[string]any{"content": "/clear", "submission_id": subID})
+		for i := 1; i < workers; i++ {
+			if res[i].MessageID == "" || res[i].MessageID != res[0].MessageID {
+				t.Fatalf("worker %d MessageID=%q != %q", i, res[i].MessageID, res[0].MessageID)
+			}
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM chat_message WHERE chat_session_id = $1 AND message_kind = 'context_reset'`, sessionID); n != 1 {
+			t.Fatalf("concurrent /clear created %d context_reset dividers, want 1", n)
+		}
+	})
+
+	t.Run("bare new", func(t *testing.T) {
+		agentID, sessionID, _, _ := setupDirectChatSession(t, ctx, "concurrent new")
+		before := dbfx.Count(t, `SELECT count(*) FROM chat_session WHERE agent_id = $1`, agentID)
+		subID := uuid.NewString()
+		res := runConcurrent(t, sessionID, map[string]any{"content": "/new", "submission_id": subID})
+		for i := 1; i < workers; i++ {
+			if res[i].NewSessionID == "" || res[i].NewSessionID != res[0].NewSessionID {
+				t.Fatalf("worker %d NewSessionID=%q != %q", i, res[i].NewSessionID, res[0].NewSessionID)
+			}
+		}
+		after := dbfx.Count(t, `SELECT count(*) FROM chat_session WHERE agent_id = $1`, agentID)
+		if after-before != 1 {
+			t.Fatalf("concurrent /new created %d sessions, want 1", after-before)
+		}
+	})
+
+	t.Run("issue", func(t *testing.T) {
+		_, sessionID, _, _ := setupDirectChatSession(t, ctx, "concurrent issue")
+		subID := uuid.NewString()
+		title := "Concurrent issue " + uuid.NewString()[:8]
+		res := runConcurrent(t, sessionID, map[string]any{"content": "/issue " + title, "submission_id": subID})
+		for i := 1; i < workers; i++ {
+			if res[i].CreatedIssueID == "" || res[i].CreatedIssueID != res[0].CreatedIssueID {
+				t.Fatalf("worker %d CreatedIssueID=%q != %q", i, res[i].CreatedIssueID, res[0].CreatedIssueID)
+			}
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE workspace_id = $1 AND title = $2`, testWorkspaceID, title); n != 1 {
+			t.Fatalf("concurrent /issue created %d issues, want 1", n)
+		}
+	})
 }

@@ -105,6 +105,13 @@
     "new_chat": "新建聊天"
   },
   "no_response": "本輪已結束，AI 代理沒有返回文字回覆。",
+  "context_reset": "上下文已清空 · 新會話",
+  "commands": {
+    "help_title": "可用指令",
+    "help_output": "/compact [重點] — 壓縮目前對話並在新上下文中繼續\n/clear [訊息] — 清空 AI 代理上下文，保留聊天記錄\n/new [訊息] — 新建對話\n/plan [任務] — 先輸出分步方案，批准前不改程式碼\n/issue <標題> — 建立任務並指派給目前 AI 代理\n/help — 查看可用指令",
+    "issue_usage_title": "建立任務",
+    "issue_usage": "用法：/issue <標題>（後續行可填寫描述）。"
+  },
   "failure_reason": {
     "default": "執行失敗",
     "queued_expired": "排隊已過期",

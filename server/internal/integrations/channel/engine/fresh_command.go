@@ -4,6 +4,8 @@ import "strings"
 
 const freshSessionCommandPrefix = "/clear"
 const newChatCommandPrefix = "/new"
+const compactCommandPrefix = "/compact"
+const planCommandPrefix = "/plan"
 
 // ControlCommandKind identifies the shared session-control directive on the
 // first non-empty line of an inbound channel message. Adapters may normalize
@@ -14,6 +16,8 @@ type ControlCommandKind uint8
 const (
 	ControlCommandFreshSession ControlCommandKind = iota + 1
 	ControlCommandNewChat
+	ControlCommandCompact
+	ControlCommandPlan
 )
 
 // ControlCommand is one parsed channel session-control directive.
@@ -22,15 +26,21 @@ type ControlCommand struct {
 	Body string
 }
 
-// ParseControlCommand classifies /clear and /new through one parser. Their
-// inbound syntax is intentionally identical; the only distinction is the
-// product action Router applies after normalization.
+// ParseControlCommand classifies /new, /clear, /compact, and /plan through one
+// parser. Their inbound syntax is intentionally identical; the only distinction
+// is the product action Router applies after normalization.
 func ParseControlCommand(body string) (ControlCommand, bool) {
 	if parsed, ok := parseLeadingCommand(body, newChatCommandPrefix); ok {
 		return ControlCommand{Kind: ControlCommandNewChat, Body: parsed}, true
 	}
 	if parsed, ok := parseLeadingCommand(body, freshSessionCommandPrefix); ok {
 		return ControlCommand{Kind: ControlCommandFreshSession, Body: parsed}, true
+	}
+	if parsed, ok := parseLeadingCommand(body, compactCommandPrefix); ok {
+		return ControlCommand{Kind: ControlCommandCompact, Body: parsed}, true
+	}
+	if parsed, ok := parseLeadingCommand(body, planCommandPrefix); ok {
+		return ControlCommand{Kind: ControlCommandPlan, Body: parsed}, true
 	}
 	return ControlCommand{}, false
 }

@@ -230,6 +230,8 @@ export interface SendChatMessageResponse {
   command_output?: string;
   /** New session id created by /new. */
   new_session_id?: string;
+  /** Full newly-created session snapshot returned by /new so clients can seed cache synchronously. */
+  new_session?: ChatSession;
   /** Created issue metadata for /issue. */
   created_issue_id?: string;
   created_issue_identifier?: string;

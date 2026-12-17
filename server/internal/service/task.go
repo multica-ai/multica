@@ -2167,7 +2167,7 @@ func (s *TaskService) EnqueueChatTask(
 ) (db.AgentTaskQueue, error) {
 	return s.enqueueChatTask(
 		ctx, chatSession, initiatorUserID, forceFreshSession, 0, false,
-		pgtype.UUID{}, 0,
+		pgtype.UUID{}, 0, "", "",
 	)
 }
 
@@ -2182,12 +2182,31 @@ func (s *TaskService) EnqueueChannelChatTask(
 	bindingID pgtype.UUID,
 	routeRevision int64,
 ) (db.AgentTaskQueue, error) {
+	return s.EnqueueChannelChatTaskWithCommand(
+		ctx, chatSession, initiatorUserID, forceFreshSession,
+		contextRevision, bindingID, routeRevision, "", "",
+	)
+}
+
+// EnqueueChannelChatTaskWithCommand is EnqueueChannelChatTask with optional
+// channel slash-command metadata (/compact, /plan) stamped onto task.Context.
+func (s *TaskService) EnqueueChannelChatTaskWithCommand(
+	ctx context.Context,
+	chatSession db.ChatSession,
+	initiatorUserID pgtype.UUID,
+	forceFreshSession bool,
+	contextRevision int64,
+	bindingID pgtype.UUID,
+	routeRevision int64,
+	chatCommand string,
+	chatCommandArgs string,
+) (db.AgentTaskQueue, error) {
 	if contextRevision <= 0 {
 		return db.AgentTaskQueue{}, errors.New("channel chat task requires a context revision")
 	}
 	return s.enqueueChatTask(
 		ctx, chatSession, initiatorUserID, forceFreshSession,
-		contextRevision, true, bindingID, routeRevision,
+		contextRevision, true, bindingID, routeRevision, chatCommand, chatCommandArgs,
 	)
 }
 
@@ -2200,6 +2219,8 @@ func (s *TaskService) enqueueChatTask(
 	requireDelivery bool,
 	expectedBindingID pgtype.UUID,
 	expectedRouteRevision int64,
+	chatCommand string,
+	chatCommandArgs string,
 ) (db.AgentTaskQueue, error) {
 	prepared, err := s.PrepareChatTaskEnqueue(ctx, chatSession.AgentID, initiatorUserID)
 	if err != nil {
@@ -2216,7 +2237,7 @@ func (s *TaskService) enqueueChatTask(
 	task, err := s.enqueueChatTaskTx(
 		ctx, s.Queries.WithTx(tx), chatSession, initiatorUserID,
 		forceFreshSession, contextRevision, requireDelivery,
-		expectedBindingID, expectedRouteRevision, prepared,
+		expectedBindingID, expectedRouteRevision, prepared, chatCommand, chatCommandArgs,
 	)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
@@ -2245,7 +2266,7 @@ func (s *TaskService) EnqueuePreparedChannelChatTaskInTx(
 	}
 	return s.enqueueChatTaskTx(
 		ctx, s.Queries.WithTx(tx), chatSession, initiatorUserID,
-		forceFreshSession, contextRevision, true, pgtype.UUID{}, 0, prepared,
+		forceFreshSession, contextRevision, true, pgtype.UUID{}, 0, prepared, "", "",
 	)
 }
 
@@ -2260,6 +2281,8 @@ func (s *TaskService) enqueueChatTaskTx(
 	expectedBindingID pgtype.UUID,
 	expectedRouteRevision int64,
 	prepared PreparedChatTaskEnqueue,
+	chatCommand string,
+	chatCommandArgs string,
 ) (db.AgentTaskQueue, error) {
 	currentSession, err := qtx.LockChatSessionForEnqueue(ctx, chatSession.ID)
 	if err != nil {
@@ -2318,6 +2341,33 @@ func (s *TaskService) enqueueChatTaskTx(
 		forceFreshSession = true
 	}
 
+	compactedFromTaskID := ""
+	if !forceFreshSession {
+		if pendingReset, rerr := qtx.GetLatestPendingContextReset(ctx, chatSession.ID); rerr == nil {
+			forceFreshSession = true
+			if pendingReset.TaskID.Valid {
+				compactedFromTaskID = util.UUIDToString(pendingReset.TaskID)
+			}
+		} else if !errors.Is(rerr, pgx.ErrNoRows) {
+			return db.AgentTaskQueue{}, fmt.Errorf("check pending channel context reset: %w", rerr)
+		}
+	}
+
+	var taskContext []byte
+	if chatCommand != "" || compactedFromTaskID != "" {
+		ctxMap := make(map[string]string, 3)
+		if chatCommand != "" {
+			ctxMap["chat_command"] = chatCommand
+		}
+		if chatCommandArgs != "" {
+			ctxMap["chat_command_args"] = chatCommandArgs
+		}
+		if compactedFromTaskID != "" {
+			ctxMap["compacted_from_task_id"] = compactedFromTaskID
+		}
+		taskContext, _ = json.Marshal(ctxMap)
+	}
+
 	mediaPendingUntil, err := qtx.GetChannelMediaPendingUntil(
 		ctx, db.GetChannelMediaPendingUntilParams{
 			ChatSessionID: chatSession.ID,
@@ -2334,6 +2384,7 @@ func (s *TaskService) enqueueChatTaskTx(
 	}
 
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
+		Context:              taskContext,
 		ID:                   dbid.NewV7(),
 		AgentID:              chatSession.AgentID,
 		RuntimeID:            agent.RuntimeID,
@@ -2567,6 +2618,13 @@ type DirectChatSendOptions struct {
 	ChatCommand string
 	// CommandArgs carries optional command arguments (e.g. /compact focus).
 	CommandArgs string
+	// UseSubmissionPayload hashes SubmissionContent + SubmissionSteer instead
+	// of the rewritten turn content/steer when computing the submission_id
+	// fingerprint, so command retries match LookupDirectChatSubmissionWithMode.
+	UseSubmissionPayload    bool
+	SubmissionContent       string
+	SubmissionSteer         bool
+	SupportsControlCommands bool
 }
 
 type DirectChatSendResult struct {
@@ -2579,6 +2637,23 @@ type DirectChatSendResult struct {
 	Queued              bool
 	Steered             bool
 	InitialTitle        string
+}
+
+type ClearDirectChatResult struct {
+	Replayed   bool
+	Acceptance *ChatSubmissionResponse
+	Message    db.ChatMessage
+}
+
+type NewChatCommandResult struct {
+	Replayed           bool
+	Acceptance         *ChatSubmissionResponse
+	NewSession         db.ChatSession
+	Task               db.AgentTaskQueue
+	Message            db.ChatMessage
+	BoundAttachmentIDs []pgtype.UUID
+	Queued             bool
+	HasOpeningMessage  bool
 }
 
 // taskChatCommand returns the chat_command recorded in task.Context (if any).
@@ -2595,6 +2670,19 @@ func taskChatCommand(raw []byte) string {
 	return meta.ChatCommand
 }
 
+// mergeTaskContextKey merges a single string key/value into an existing JSON
+// task.Context blob without clobbering sibling metadata (e.g. chat_input_actor_type,
+// chat_command, chat_command_args).
+func mergeTaskContextKey(raw []byte, key, value string) []byte {
+	m := make(map[string]any)
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &m)
+	}
+	m[key] = value
+	encoded, _ := json.Marshal(m)
+	return encoded
+}
+
 // ClearDirectChatContext atomically clears a direct chat's LLM resume pointer
 // and appends a visible context_reset divider row (no agent task enqueued).
 // The next message sent to this session consumes the divider and starts a fresh
@@ -2603,7 +2691,39 @@ func (s *TaskService) ClearDirectChatContext(
 	ctx context.Context,
 	session db.ChatSession,
 ) (db.ChatMessage, error) {
-	var resetMsg db.ChatMessage
+	res, err := s.ClearDirectChatContextWithSubmission(
+		ctx, session, pgtype.UUID{}, "", nil, "", pgtype.UUID{}, pgtype.UUID{}, false, false,
+	)
+	if err != nil {
+		return db.ChatMessage{}, err
+	}
+	return res.Message, nil
+}
+
+// ClearDirectChatContextWithSubmission performs bare `/clear` under the
+// chat_session row lock and atomically checks + writes the submission receipt
+// in the same transaction so concurrent retries execute at most once.
+func (s *TaskService) ClearDirectChatContextWithSubmission(
+	ctx context.Context,
+	session db.ChatSession,
+	userID pgtype.UUID,
+	rawContent string,
+	attachmentIDs []pgtype.UUID,
+	actorType string,
+	actorID pgtype.UUID,
+	submissionID pgtype.UUID,
+	rawSteer bool,
+	supportsControlCommands bool,
+) (*ClearDirectChatResult, error) {
+	var submission *chatSubmission
+	if submissionID.Valid {
+		if s.TxStarter == nil {
+			return nil, errors.New("chat submission requires a transaction starter")
+		}
+		sub := newChatSubmissionWithMode(session, userID, rawContent, attachmentIDs, actorType, actorID, submissionID, rawSteer, supportsControlCommands)
+		submission = &sub
+	}
+	var out ClearDirectChatResult
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if _, err := qtx.LockChatSessionForRuntimeBind(ctx, session.ID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -2617,6 +2737,17 @@ func (s *TaskService) ClearDirectChatContext(
 				return ErrChatSessionNotFound
 			}
 			return fmt.Errorf("reload chat session for clear: %w", err)
+		}
+		if submission != nil {
+			response, err := submission.lookup(ctx, qtx)
+			if err != nil {
+				return err
+			}
+			if response != nil {
+				out.Replayed = true
+				out.Acceptance = response
+				return nil
+			}
 		}
 		if currentSession.Status != "active" {
 			return ErrChatSessionArchived
@@ -2637,12 +2768,224 @@ func (s *TaskService) ClearDirectChatContext(
 		if err := qtx.TouchChatSession(ctx, session.ID); err != nil {
 			return fmt.Errorf("touch chat session after clear: %w", err)
 		}
-		resetMsg = msg
+		out.Message = msg
+		resp := ChatSubmissionResponse{
+			Command:          string(util.ChatCommandClear),
+			MessageID:        util.UUIDToString(msg.ID),
+			MessageCreatedAt: util.TimestampToString(msg.CreatedAt),
+			SupportsQueue:    true,
+		}
+		out.Acceptance = &resp
+		if submission != nil {
+			return submission.storeResponse(ctx, qtx, resp)
+		}
 		return nil
 	}); err != nil {
-		return db.ChatMessage{}, err
+		return nil, err
 	}
-	return resetMsg, nil
+	return &out, nil
+}
+
+// CreateNewChatViaCommandWithSubmission executes direct-chat `/new [message]`
+// atomically under the source chat_session row lock so concurrent retries with
+// the same submission_id create at most one session (and opening turn) and
+// commit the receipt in the same transaction.
+func (s *TaskService) CreateNewChatViaCommandWithSubmission(
+	ctx context.Context,
+	sourceSession db.ChatSession,
+	agent db.Agent,
+	initiatorUserID pgtype.UUID,
+	rawContent string,
+	openingContent string,
+	title string,
+	attachmentIDs []pgtype.UUID,
+	uploaderType string,
+	uploaderID pgtype.UUID,
+	submissionID pgtype.UUID,
+	rawSteer bool,
+	supportsControlCommands bool,
+) (*NewChatCommandResult, error) {
+	var submission *chatSubmission
+	if submissionID.Valid {
+		if s.TxStarter == nil {
+			return nil, errors.New("chat submission requires a transaction starter")
+		}
+		sub := newChatSubmissionWithMode(sourceSession, initiatorUserID, rawContent, attachmentIDs, uploaderType, uploaderID, submissionID, rawSteer, supportsControlCommands)
+		submission = &sub
+	}
+
+	hasOpening := openingContent != ""
+	var overlay runtimeMCPOverlayData
+	var attr attribution.Result
+	var attrSource, attrEvidenceKind pgtype.Text
+	var attrEvidenceRef pgtype.UUID
+	if hasOpening {
+		var err error
+		overlay, err = s.buildRuntimeMCPOverlay(ctx, initiatorUserID, agent)
+		if err != nil {
+			return nil, err
+		}
+		attr = attribution.DirectHumanRun(initiatorUserID, attribution.EvidenceChat, sourceSession.ID)
+		attr, err = s.applyAttributionFallback(ctx, attr, agent)
+		if err != nil {
+			return nil, err
+		}
+		attrSource, _, attrEvidenceKind, attrEvidenceRef = attributionCreateParams(attr)
+	}
+
+	var out NewChatCommandResult
+	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		if _, err := qtx.LockChatSessionForRuntimeBind(ctx, sourceSession.ID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrChatSessionNotFound
+			}
+			return fmt.Errorf("lock source chat session for /new: %w", err)
+		}
+		currentSession, err := qtx.GetChatSession(ctx, sourceSession.ID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrChatSessionNotFound
+			}
+			return fmt.Errorf("reload source chat session for /new: %w", err)
+		}
+		if submission != nil {
+			response, err := submission.lookup(ctx, qtx)
+			if err != nil {
+				return err
+			}
+			if response != nil {
+				out.Replayed = true
+				out.Acceptance = response
+				return nil
+			}
+		}
+		if currentSession.Status != "active" {
+			return ErrChatSessionArchived
+		}
+		var carrier db.Agent
+		if hasOpening {
+			carrier, err = qtx.GetAgentForClaimUpdate(ctx, sourceSession.AgentID)
+			if err != nil {
+				return fmt.Errorf("reload chat agent for /new: %w", err)
+			}
+			if carrier.ArchivedAt.Valid {
+				return ErrChatTaskAgentArchived
+			}
+			if !carrier.RuntimeID.Valid {
+				return ErrChatTaskAgentNoRuntime
+			}
+		}
+
+		newSession, err := qtx.CreateChatSession(ctx, db.CreateChatSessionParams{
+			ID:          dbid.NewV7(),
+			WorkspaceID: sourceSession.WorkspaceID,
+			AgentID:     sourceSession.AgentID,
+			CreatorID:   sourceSession.CreatorID,
+			Title:       title,
+		})
+		if err != nil {
+			return fmt.Errorf("create new chat session: %w", err)
+		}
+		if !hasOpening {
+			marked, merr := qtx.MarkChatSessionExplicitlyCreated(ctx, newSession.ID)
+			if merr != nil {
+				return fmt.Errorf("mark new chat session explicitly created: %w", merr)
+			}
+			newSession = marked
+		}
+		out.NewSession = newSession
+		newSessionID := util.UUIDToString(newSession.ID)
+
+		resp := ChatSubmissionResponse{
+			Command:       string(util.ChatCommandNew),
+			NewSessionID:  newSessionID,
+			NewSession:    chatSessionSnapshotFromRow(newSession),
+			SupportsQueue: true,
+		}
+
+		if hasOpening {
+			out.HasOpeningMessage = true
+			ctxMap := map[string]string{"chat_input_actor_type": uploaderType}
+			chatContext, _ := json.Marshal(ctxMap)
+			task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
+				Context:              chatContext,
+				ID:                   dbid.NewV7(),
+				AgentID:              newSession.AgentID,
+				RuntimeID:            carrier.RuntimeID,
+				Priority:             2,
+				ChatSessionID:        newSession.ID,
+				InitiatorUserID:      initiatorUserID,
+				OriginatorUserID:     attr.UserID,
+				AccountableUserID:    attr.AccountableUserID,
+				ForceFreshSession:    pgtype.Bool{Bool: false, Valid: true},
+				RuntimeMcpOverlay:    overlay.Overlay,
+				RuntimeConnectedApps: overlay.ConnectedApps,
+				OriginatorSource:     attrSource,
+				TriggerEvidenceKind:  attrEvidenceKind,
+				TriggerEvidenceRefID: newSession.ID,
+			})
+			if err != nil {
+				return fmt.Errorf("create /new opening chat task: %w", err)
+			}
+			_ = attrEvidenceRef
+			task, err = qtx.SetChatTaskInputOwnerSelf(ctx, task.ID)
+			if err != nil {
+				return fmt.Errorf("stamp /new opening chat input owner: %w", err)
+			}
+			msg, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+				ID:            dbid.NewV7(),
+				ChatSessionID: newSession.ID,
+				Role:          "user",
+				Content:       openingContent,
+				TaskID:        chatInputOwnerID(task),
+				MessageKind:   pgtype.Text{String: protocol.ChatMessageKindMessage, Valid: true},
+			})
+			if err != nil {
+				return fmt.Errorf("create /new opening user message: %w", err)
+			}
+			if len(attachmentIDs) > 0 {
+				bound, err := qtx.LinkAttachmentsToChatMessage(ctx, db.LinkAttachmentsToChatMessageParams{
+					ChatMessageID: msg.ID,
+					ChatSessionID: newSession.ID,
+					WorkspaceID:   newSession.WorkspaceID,
+					UploaderType:  uploaderType,
+					UploaderID:    uploaderID,
+					AttachmentIds: attachmentIDs,
+				})
+				if err != nil {
+					return fmt.Errorf("link /new opening chat attachments: %w", err)
+				}
+				out.BoundAttachmentIDs = bound
+				resp.AttachmentIDs = make([]string, 0, len(bound))
+				for _, id := range bound {
+					resp.AttachmentIDs = append(resp.AttachmentIDs, util.UUIDToString(id))
+				}
+			}
+			if err := qtx.TouchChatSession(ctx, newSession.ID); err != nil {
+				return fmt.Errorf("touch /new chat session: %w", err)
+			}
+			out.Task = task
+			out.Message = msg
+			resp.MessageID = util.UUIDToString(msg.ID)
+			resp.TaskID = util.UUIDToString(task.ID)
+			resp.MessageTaskID = util.UUIDToString(msg.TaskID)
+			resp.MessageCreatedAt = util.TimestampToString(msg.CreatedAt)
+			resp.CreatedAt = util.TimestampToString(task.CreatedAt)
+		}
+
+		out.Acceptance = &resp
+		if submission != nil {
+			return submission.storeResponse(ctx, qtx, resp)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	if !out.Replayed && out.HasOpeningMessage && out.Task.ID.Valid {
+		s.FinalizeChatTaskEnqueue(ctx, out.Task)
+	}
+	return &out, nil
 }
 
 var ErrChatSessionAlreadyStarted = errors.New("chat session already has a user message")
@@ -5456,25 +5799,71 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 				return fmt.Errorf("write chat assistant outcome: %w", err)
 			}
 			chatAssistantMsg = msg
-			if chatAssistantMsg != nil &&
-				chatAssistantMsg.MessageKind == protocol.ChatMessageKindMessage &&
-				strings.TrimSpace(chatAssistantMsg.Content) != "" &&
-				taskChatCommand(t.Context) == string(util.ChatCommandCompact) {
+			if taskChatCommand(t.Context) == string(util.ChatCommandCompact) {
+				// Always drop the pre-compact resume pointer after a /compact
+				// turn finishes so UpdateChatSessionSession above cannot
+				// resurrect the old LLM session.
 				if err := qtx.ClearChatSessionResumePointer(ctx, t.ChatSessionID); err != nil {
 					return fmt.Errorf("clear chat resume pointer after compact: %w", err)
 				}
-				resetRow, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
-					ID:            dbid.NewV7(),
-					ChatSessionID: t.ChatSessionID,
-					Role:          "assistant",
-					Content:       "",
-					TaskID:        t.ID,
-					MessageKind:   pgtype.Text{String: protocol.ChatMessageKindContextReset, Valid: true},
-				})
-				if err != nil {
-					return fmt.Errorf("create post-compact context_reset divider: %w", err)
+				if chatAssistantMsg != nil &&
+					chatAssistantMsg.MessageKind == protocol.ChatMessageKindMessage &&
+					strings.TrimSpace(chatAssistantMsg.Content) != "" {
+					// Check whether the user ran an explicit /clear AFTER this
+					// /compact was created. Any turns after that /clear must
+					// start clean without inheriting this in-flight summary.
+					firstClear, clearErr := qtx.GetEarliestPostTaskManualClear(ctx, db.GetEarliestPostTaskManualClearParams{
+						ChatSessionID:  t.ChatSessionID,
+						AfterCreatedAt: t.CreatedAt,
+						AfterID:        t.ID,
+					})
+					hasManualClear := clearErr == nil
+					if clearErr != nil && !errors.Is(clearErr, pgx.ErrNoRows) {
+						return fmt.Errorf("check post-compact manual clear: %w", clearErr)
+					}
+
+					if !hasManualClear {
+						resetRow, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
+							ID:            dbid.NewV7(),
+							ChatSessionID: t.ChatSessionID,
+							Role:          "assistant",
+							Content:       "",
+							TaskID:        t.ID,
+							MessageKind:   pgtype.Text{String: protocol.ChatMessageKindContextReset, Valid: true},
+						})
+						if err != nil {
+							return fmt.Errorf("create post-compact context_reset divider: %w", err)
+						}
+						compactResetMsg = &resetRow
+					}
+
+					// If a follow-up turn was already queued while /compact was
+					// running (and strictly before any later /clear), promote
+					// that earliest queued turn so it starts a fresh session
+					// carrying this compacted summary instead of resuming the
+					// stale pre-compact session.
+					nextParams := db.GetEarliestQueuedChatTaskAfterParams{
+						ChatSessionID:  t.ChatSessionID,
+						AfterCreatedAt: t.CreatedAt,
+						AfterID:        t.ID,
+					}
+					if hasManualClear {
+						nextParams.BeforeCreatedAt = firstClear.CreatedAt
+						nextParams.BeforeID = firstClear.ID
+					}
+					nextTask, nextErr := qtx.GetEarliestQueuedChatTaskAfter(ctx, nextParams)
+					if nextErr == nil {
+						updatedCtx := mergeTaskContextKey(nextTask.Context, "compacted_from_task_id", util.UUIDToString(t.ID))
+						if err := qtx.PromoteQueuedChatTaskAfterCompact(ctx, db.PromoteQueuedChatTaskAfterCompactParams{
+							ID:      nextTask.ID,
+							Context: updatedCtx,
+						}); err != nil {
+							return fmt.Errorf("promote queued chat task after compact: %w", err)
+						}
+					} else if !errors.Is(nextErr, pgx.ErrNoRows) {
+						return fmt.Errorf("find queued chat task after compact: %w", nextErr)
+					}
 				}
-				compactResetMsg = &resetRow
 			}
 		}
 		return nil

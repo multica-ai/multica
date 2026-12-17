@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acquireChatSubmissionLock = `-- name: AcquireChatSubmissionLock :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
+`
+
+// Serializes concurrent retries of the same submission_id across multi-step
+// commands (e.g. /issue) without acquiring table locks that could deadlock.
+func (q *Queries) AcquireChatSubmissionLock(ctx context.Context, dollar_1 string) error {
+	_, err := q.db.Exec(ctx, acquireChatSubmissionLock, dollar_1)
+	return err
+}
+
 const createChatSubmissionReceipt = `-- name: CreateChatSubmissionReceipt :exec
 INSERT INTO chat_submission_receipt (
     chat_session_id, workspace_id, initiator_user_id, actor_type, actor_id,

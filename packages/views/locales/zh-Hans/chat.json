@@ -315,5 +315,12 @@
     },
     "queue_label": "唤醒：{{title}}",
     "queue_fallback": "唤醒"
+  },
+  "commands": {
+    "help_output": "可用指令：\n\n- `/compact [重点]` — 压缩当前对话为摘要，并在新上下文中继续。\n- `/clear [消息]` — 清空智能体上下文，保留聊天记录。\n- `/new [消息]` — 与当前智能体开启新对话。\n- `/plan [任务]` — 先输出分步方案，批准前不改代码。\n- `/issue <标题>` — 创建任务并指派给当前智能体（后续行可填写描述）。\n- `/help` — 查看可用指令。",
+    "issue_usage": "用法：`/issue <标题>`（后续行可填写描述）。",
+    "issue_created": "已创建任务 {{link}}",
+    "issue_context_include_latest": "附带上一条回复",
+    "issue_context_privacy_hint": "仅标题、描述和你明确勾选/引用的内容会写入任务，不会自动公开私聊历史。"
   }
 }

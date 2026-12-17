@@ -7,6 +7,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Scan, TriangleAlert, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { toast } from "sonner";
 import { cn } from "@multica/ui/lib/utils";
 import {
@@ -29,7 +30,7 @@ import { useChatStore, DRAFT_NEW_SESSION } from "@multica/core/chat";
 import { getCurrentWsId } from "@multica/core/platform";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import { createLogger } from "@multica/core/logger";
-import { hasActiveSkillRef, isChatControlCommand } from "@multica/core/markdown";
+import { hasActiveSkillRef, isChatControlCommand, parseChatControlCommand } from "@multica/core/markdown";
 import type { BuiltinCommandSuggestionOptions } from "../../editor/extensions/slash-command-suggestion";
 import { RichContent } from "../../rich-content";
 import { useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
@@ -194,6 +195,76 @@ interface ChatInputProps {
   /** Inline dismissible notice returned by non-persisted slash commands (/help, /issue usage). */
   commandNotice?: { command: string; output: string } | null;
   onDismissCommandNotice?: () => void;
+  /** Latest settled assistant reply in this session, offered as opt-in (default-OFF) context for `/issue`. */
+  latestAssistantReply?: string | null;
+}
+
+/**
+ * Builds the exact payload sent to POST /api/chat/sessions/:id/messages.
+ *
+ * Leading slash control commands (`/clear`, `/new`, `/help`, `/compact`,
+ * `/plan`, `/issue`) MUST stay on line 1 so the server's command parser always
+ * recognizes them even when the user attached the current page in the floating
+ * chat window or saved reply quotes. Any user-selected context (attached page,
+ * reply annotations, or opted-in latest reply for `/issue`) is appended AFTER
+ * the command line instead of prepended ahead of it.
+ */
+export function composeChatSubmissionContent(
+  rawContent: string,
+  options: {
+    annotations: readonly { quote: string; comment?: string }[];
+    attachedPage: { type: string; id: string; label: string } | null;
+    extraContext?: string | null;
+  },
+): { content: string; consumesContext: boolean } {
+  const { annotations, attachedPage, extraContext } = options;
+  const pageMention = attachedPage
+    ? `[${escapeMarkdownLabel(attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})`
+    : null;
+  const parsed = parseChatControlCommand(rawContent);
+  if (!parsed) {
+    const annotated = composeAnnotatedReply(rawContent, annotations as never);
+    return {
+      content: pageMention ? `${pageMention}\n\n${annotated}` : annotated,
+      consumesContext: true,
+    };
+  }
+
+  // Non-body commands keep line 1 untouched and never consume attached page / quotes.
+  if (
+    parsed.kind === "help" ||
+    (parsed.kind === "clear" && !parsed.args) ||
+    (parsed.kind === "new" && !parsed.args) ||
+    (parsed.kind === "issue" && !parsed.title)
+  ) {
+    return { content: rawContent.trim(), consumesContext: false };
+  }
+
+  const contextParts: string[] = [];
+  if (pageMention) contextParts.push(pageMention);
+  if (annotations.length > 0) {
+    const quoteBlock = composeAnnotatedReply("", annotations as never).trim();
+    if (quoteBlock) contextParts.push(quoteBlock);
+  }
+  if (parsed.kind === "issue" && extraContext?.trim()) {
+    contextParts.push(extraContext.trim());
+  }
+
+  if (parsed.kind === "issue") {
+    const descParts: string[] = [];
+    if (parsed.description) descParts.push(parsed.description);
+    if (contextParts.length > 0) descParts.push(...contextParts);
+    const body = descParts.length > 0
+      ? `/issue ${parsed.title}\n${descParts.join("\n\n")}`
+      : `/issue ${parsed.title}`;
+    return { content: body, consumesContext: true };
+  }
+
+  const cmdLine = `/${parsed.kind}${parsed.args ? ` ${parsed.args}` : ""}`;
+  return {
+    content: contextParts.length > 0 ? `${cmdLine}\n\n${contextParts.join("\n\n")}` : cmdLine,
+    consumesContext: true,
+  };
 }
 
 const PAGE_CONTEXT_SHORTCUT = {
@@ -237,6 +308,7 @@ export function ChatInput({
   quickActions = [],
   commandNotice,
   onDismissCommandNotice,
+  latestAssistantReply,
 }: ChatInputProps) {
   const { t } = useT("chat");
   const { t: tEditor } = useT("editor");
@@ -569,6 +641,18 @@ export function ChatInput({
   // stale `true` behind for the next one.
   const editorScrubbedRef = useRef(false);
 
+  const [includeLatestReplyForIssue, setIncludeLatestReplyForIssue] = useState(false);
+
+  const parsedInputCommand = useMemo(
+    () => parseChatControlCommand(inputDraft),
+    [inputDraft],
+  );
+  const isIssueDraft = parsedInputCommand?.kind === "issue";
+
+  useEffect(() => {
+    if (!isIssueDraft) setIncludeLatestReplyForIssue(false);
+  }, [isIssueDraft, draftKey]);
+
   const { submitting, submit } = useComposerSubmit({
     editorRef,
     uploadGate: gate,
@@ -578,18 +662,38 @@ export function ChatInput({
     // `editorScrubbedRef`.
     afterAccepted: () => (editorScrubbedRef.current ? "refocus" : "none"),
     normalize: (raw) => {
+      if (isChatControlCommand(raw)) return raw.trim();
       const current = annotationDraftKey
         ? useCommentDraftStore.getState().getAnnotations(annotationDraftKey)
         : EMPTY_REPLY_ANNOTATIONS;
       return hasReplyIntent(raw, current) ? composeAnnotatedReply(raw, current) : "";
     },
-    onSubmit: async (content: string): Promise<boolean> => {
+    onSubmit: async (normalizedContent: string): Promise<boolean> => {
       editorScrubbedRef.current = false;
       // Same tick as `normalize`, so this is exactly what `content` quotes.
       const annotationKeyAtSend = annotationDraftKey;
-      const sentAnnotationIds = annotationKeyAtSend
-        ? useCommentDraftStore.getState().getAnnotations(annotationKeyAtSend).map((a) => a.id)
-        : [];
+      const currentAnnotations = annotationKeyAtSend
+        ? useCommentDraftStore.getState().getAnnotations(annotationKeyAtSend)
+        : EMPTY_REPLY_ANNOTATIONS;
+      const sentAnnotationIds = currentAnnotations.map((a) => a.id);
+      const isCmd = isChatControlCommand(normalizedContent);
+      const composed = isCmd
+        ? composeChatSubmissionContent(normalizedContent, {
+            annotations: currentAnnotations,
+            attachedPage,
+            extraContext:
+              includeLatestReplyForIssue && latestAssistantReply?.trim()
+                ? latestAssistantReply.trim()
+                : null,
+          })
+        : {
+            content: attachedPage
+              ? `[${escapeMarkdownLabel(attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${normalizedContent}`
+              : normalizedContent,
+            consumesContext: true,
+          };
+      const content = composed.content;
+      const consumesContext = composed.consumesContext;
       // These states disable the SubmitButton, but Mod+Enter bypasses it — so a
       // read-only or busy composer must still refuse the keyboard path.
       if (disabled || noAgent || (isRunning && !allowSubmitWhileRunning)) {
@@ -676,28 +780,24 @@ export function ChatInput({
         }
         // The quotes are in the sent message (and in any restore of it); only
         // annotations saved during the request stay for the next turn.
-        if (annotationKeyAtSend) {
+        if (consumesContext && annotationKeyAtSend) {
           const store = useCommentDraftStore.getState();
           for (const id of sentAnnotationIds) store.removeAnnotation(annotationKeyAtSend, id);
         }
         // The page is in the sent message too, and in any restore of it — a
         // cancel-before-task restore that kept the chip would send it twice.
-        if (pageKeyAtSend) {
+        if (consumesContext && pageKeyAtSend) {
           setAttachedPageKey((current) => (current === pageKeyAtSend ? null : current));
         }
+        setIncludeLatestReplyForIssue(false);
       };
       logger.info("input.send", {
         contentLength: content.length,
         draftKey: keyAtSend,
         attachmentCount: uniqueActiveIds.length,
       });
-      // The page goes ahead of the message as a mention, which is how chat
-      // already hands the agent an issue or project to read.
-      const sent = attachedPage
-        ? `[${escapeMarkdownLabel(attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
-        : content;
       const sendArgs = [
-        sent,
+        content,
         uniqueActiveIds.length > 0 ? uniqueActiveIds : undefined,
         commitInput,
         draftAttachments.filter((attachment) => uniqueActiveIds.includes(attachment.id)),
@@ -943,14 +1043,24 @@ export function ChatInput({
           togglePageContext();
         }}
       >
-        {commandNotice && commandNotice.output && (
+        {commandNotice && (commandNotice.command === "help" || commandNotice.command === "issue_usage" || commandNotice.output) && (
           <div
             role="status"
             data-slot="chat-command-notice"
             className="mx-2 mt-2 flex items-start gap-2 rounded-md border border-surface-border bg-surface-raised px-3 py-2 text-caption"
           >
             <div className="min-w-0 flex-1">
-              <RichContent content={commandNotice.output} density="compact" phase="settled" />
+              <RichContent
+                content={
+                  commandNotice.command === "help"
+                    ? t(($) => $.commands.help_output)
+                    : commandNotice.command === "issue_usage"
+                      ? t(($) => $.commands.issue_usage)
+                      : commandNotice.output
+                }
+                density="compact"
+                phase="settled"
+              />
             </div>
             {onDismissCommandNotice && (
               <button
@@ -962,6 +1072,24 @@ export function ChatInput({
                 <X aria-hidden className="size-3.5" />
               </button>
             )}
+          </div>
+        )}
+        {isIssueDraft && (
+          <div
+            data-slot="chat-issue-context-bar"
+            className="flex flex-wrap items-center gap-2 px-3 pt-2 text-caption text-muted-foreground"
+          >
+            {latestAssistantReply?.trim() && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-surface-raised px-2 py-0.5 text-foreground ring-1 ring-surface-border select-none">
+                <Checkbox
+                  checked={includeLatestReplyForIssue}
+                  onCheckedChange={(checked) => setIncludeLatestReplyForIssue(checked === true)}
+                  className="size-3.5"
+                />
+                <span>{t(($) => $.commands.issue_context_include_latest)}</span>
+              </label>
+            )}
+            <span>{t(($) => $.commands.issue_context_privacy_hint)}</span>
           </div>
         )}
         {showRunHint && (

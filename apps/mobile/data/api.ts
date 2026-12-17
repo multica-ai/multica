@@ -1211,9 +1211,15 @@ class ApiClient {
     // a capable daemon) and queues otherwise; older servers ignore the field
     // and queue. `queue: true` is the explicit next-turn send. Same contract
     // as web's `packages/core/api/client.ts`.
-    const body: { content: string; steer: boolean; attachment_ids?: string[] } = {
+    const body: {
+      content: string;
+      steer: boolean;
+      supports_control_commands: boolean;
+      attachment_ids?: string[];
+    } = {
       content,
       steer: opts?.queue !== true,
+      supports_control_commands: true,
     };
     if (opts?.attachmentIds && opts.attachmentIds.length > 0) {
       body.attachment_ids = opts.attachmentIds;

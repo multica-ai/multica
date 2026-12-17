@@ -19,6 +19,48 @@ var ErrChatSubmissionConflict = errors.New("submission_id was already accepted w
 
 var ErrChatSessionNotFound = errors.New("chat session not found")
 
+// ChatSessionSnapshot is the minimal ChatSession wire representation returned
+// inline by `/new` so clients can seed their session list synchronously before
+// switching activeSessionId (avoiding a dangling-selection race).
+type ChatSessionSnapshot struct {
+	ID          string  `json:"id"`
+	WorkspaceID string  `json:"workspace_id"`
+	AgentID     string  `json:"agent_id"`
+	CreatorID   string  `json:"creator_id"`
+	ProjectID   *string `json:"project_id"`
+	Title       string  `json:"title"`
+	Status      string  `json:"status"`
+	HasUnread   bool    `json:"has_unread"`
+	UnreadCount int     `json:"unread_count"`
+	LastMessage any     `json:"last_message"`
+	Pinned      bool    `json:"pinned"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
+}
+
+func chatSessionSnapshotFromRow(s db.ChatSession) *ChatSessionSnapshot {
+	var projectID *string
+	if s.ProjectID.Valid {
+		v := util.UUIDToString(s.ProjectID)
+		projectID = &v
+	}
+	return &ChatSessionSnapshot{
+		ID:          util.UUIDToString(s.ID),
+		WorkspaceID: util.UUIDToString(s.WorkspaceID),
+		AgentID:     util.UUIDToString(s.AgentID),
+		CreatorID:   util.UUIDToString(s.CreatorID),
+		ProjectID:   projectID,
+		Title:       s.Title,
+		Status:      s.Status,
+		HasUnread:   false,
+		UnreadCount: 0,
+		LastMessage: nil,
+		Pinned:      s.PinnedAt.Valid,
+		CreatedAt:   util.TimestampToString(s.CreatedAt),
+		UpdatedAt:   util.TimestampToString(s.UpdatedAt),
+	}
+}
+
 // ChatSubmissionResponse is the original acceptance snapshot. Cancellation,
 // queue edits and attachment deletion do not change what was accepted.
 type ChatSubmissionResponse struct {
@@ -47,11 +89,12 @@ type ChatSubmissionResponse struct {
 	CreatedAt string `json:"created_at"`
 	// Direct chat slash-command fields (MUL-11460 M2). Additive and omitempty
 	// so older clients ignore them safely.
-	Command                string `json:"command,omitempty"`
-	CommandOutput          string `json:"command_output,omitempty"`
-	NewSessionID           string `json:"new_session_id,omitempty"`
-	CreatedIssueID         string `json:"created_issue_id,omitempty"`
-	CreatedIssueIdentifier string `json:"created_issue_identifier,omitempty"`
+	Command                string               `json:"command,omitempty"`
+	CommandOutput          string               `json:"command_output,omitempty"`
+	NewSessionID           string               `json:"new_session_id,omitempty"`
+	NewSession             *ChatSessionSnapshot `json:"new_session,omitempty"`
+	CreatedIssueID         string               `json:"created_issue_id,omitempty"`
+	CreatedIssueIdentifier string               `json:"created_issue_identifier,omitempty"`
 }
 
 type chatSubmission struct {
@@ -60,6 +103,10 @@ type chatSubmission struct {
 }
 
 func newChatSubmission(session db.ChatSession, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, steer ...bool) chatSubmission {
+	return newChatSubmissionWithMode(session, userID, content, attachmentIDs, actorType, actorID, submissionID, len(steer) > 0 && steer[0], false)
+}
+
+func newChatSubmissionWithMode(session db.ChatSession, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, steer, supportsControlCommands bool) chatSubmission {
 	ids := make([]string, 0, len(attachmentIDs))
 	for _, id := range attachmentIDs {
 		ids = append(ids, util.UUIDToString(id))
@@ -68,10 +115,11 @@ func newChatSubmission(session db.ChatSession, userID pgtype.UUID, content strin
 	ids = slices.Compact(ids)
 	// A structured encoding preserves content bytes and unambiguous boundaries.
 	payload, _ := json.Marshal(struct {
-		Content       string   `json:"content"`
-		AttachmentIDs []string `json:"attachment_ids"`
-		Steer         bool     `json:"steer,omitempty"`
-	}{content, ids, len(steer) > 0 && steer[0]})
+		Content                 string   `json:"content"`
+		AttachmentIDs           []string `json:"attachment_ids"`
+		Steer                   bool     `json:"steer,omitempty"`
+		SupportsControlCommands bool     `json:"supports_control_commands,omitempty"`
+	}{content, ids, steer, supportsControlCommands})
 	hash := sha256.Sum256(payload)
 	return chatSubmission{
 		key: db.GetChatSubmissionReceiptParams{
@@ -100,10 +148,37 @@ func (submission chatSubmission) lookup(ctx context.Context, q *db.Queries) (*Ch
 	return &response, nil
 }
 
+func (submission chatSubmission) storeResponse(ctx context.Context, q *db.Queries, response ChatSubmissionResponse) error {
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		return err
+	}
+	key := submission.key
+	if err := q.CreateChatSubmissionReceipt(ctx, db.CreateChatSubmissionReceiptParams{
+		ChatSessionID:      key.ChatSessionID,
+		WorkspaceID:        key.WorkspaceID,
+		InitiatorUserID:    key.InitiatorUserID,
+		ActorType:          key.ActorType,
+		ActorID:            key.ActorID,
+		SubmissionID:       key.SubmissionID,
+		RequestFingerprint: submission.fingerprint,
+		Response:           encoded,
+	}); err != nil {
+		return fmt.Errorf("store chat submission receipt: %w", err)
+	}
+	return nil
+}
+
 // LookupDirectChatSubmission must be called only after current authorization.
 // It intentionally avoids runtime readiness, overlays and provider lookups.
 func (s *TaskService) LookupDirectChatSubmission(ctx context.Context, session db.ChatSession, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, steer ...bool) (*ChatSubmissionResponse, error) {
 	return newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer...).lookup(ctx, s.Queries)
+}
+
+// LookupDirectChatSubmissionWithMode is LookupDirectChatSubmission scoped to
+// the caller's control-command capability flag.
+func (s *TaskService) LookupDirectChatSubmissionWithMode(ctx context.Context, session db.ChatSession, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, steer, supportsControlCommands bool) (*ChatSubmissionResponse, error) {
+	return newChatSubmissionWithMode(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer, supportsControlCommands).lookup(ctx, s.Queries)
 }
 
 // SendDirectChatMessageWithSubmission requires a real transaction even for
@@ -133,7 +208,13 @@ func (s *TaskService) SendDirectChatMessageWithOptions(
 		if s.TxStarter == nil {
 			return nil, errors.New("chat submission requires a transaction starter")
 		}
-		sub := newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer)
+		subContent := content
+		subSteer := steer
+		if opts.UseSubmissionPayload {
+			subContent = opts.SubmissionContent
+			subSteer = opts.SubmissionSteer
+		}
+		sub := newChatSubmissionWithMode(session, userID, subContent, attachmentIDs, actorType, actorID, submissionID, subSteer, opts.SupportsControlCommands)
 		if response, err := sub.lookup(ctx, s.Queries); err != nil {
 			return nil, err
 		} else if response != nil {
@@ -144,11 +225,35 @@ func (s *TaskService) SendDirectChatMessageWithOptions(
 	return s.sendDirectChatMessage(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, submission, steer, opts)
 }
 
-// StoreDirectChatCommandSubmission records an idempotency receipt for a direct
-// chat slash command that did not enqueue an ordinary chat turn (e.g. bare
-// /clear, /new, /issue) so network retries replay the original outcome instead
-// of creating duplicate sessions or issues.
-func (s *TaskService) StoreDirectChatCommandSubmission(
+// StoreDirectChatCommandSubmissionInTx writes a direct-chat slash-command
+// idempotency receipt inside a caller-owned database transaction so side
+// effects and the receipt commit or roll back atomically.
+func StoreDirectChatCommandSubmissionInTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	session db.ChatSession,
+	userID pgtype.UUID,
+	content string,
+	attachmentIDs []pgtype.UUID,
+	actorType string,
+	actorID pgtype.UUID,
+	submissionID pgtype.UUID,
+	steer bool,
+	supportsControlCommands bool,
+	response ChatSubmissionResponse,
+) error {
+	if !submissionID.Valid {
+		return nil
+	}
+	sub := newChatSubmissionWithMode(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer, supportsControlCommands)
+	return sub.storeResponse(ctx, qtx, response)
+}
+
+// RunSerializedChatCommandSubmission acquires a transaction-scoped advisory
+// lock keyed to (session, submissionID) so concurrent retries of multi-step
+// commands (e.g. `/issue`) serialize cleanly before running fn, re-checking
+// committed receipts once the lock is held.
+func (s *TaskService) RunSerializedChatCommandSubmission(
 	ctx context.Context,
 	session db.ChatSession,
 	userID pgtype.UUID,
@@ -158,26 +263,45 @@ func (s *TaskService) StoreDirectChatCommandSubmission(
 	actorID pgtype.UUID,
 	submissionID pgtype.UUID,
 	steer bool,
-	response ChatSubmissionResponse,
-) error {
+	supportsControlCommands bool,
+	fn func() (ChatSubmissionResponse, error),
+) (ChatSubmissionResponse, bool, error) {
 	if !submissionID.Valid {
-		return nil
+		resp, err := fn()
+		return resp, false, err
 	}
-	sub := newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer)
-	encoded, err := json.Marshal(response)
+	if s.TxStarter == nil {
+		return ChatSubmissionResponse{}, false, errors.New("chat submission requires a transaction starter")
+	}
+	sub := newChatSubmissionWithMode(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer, supportsControlCommands)
+	guardTx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
-		return err
+		return ChatSubmissionResponse{}, false, fmt.Errorf("begin submission lock tx: %w", err)
 	}
-	return s.Queries.CreateChatSubmissionReceipt(ctx, db.CreateChatSubmissionReceiptParams{
-		ChatSessionID:      sub.key.ChatSessionID,
-		WorkspaceID:        sub.key.WorkspaceID,
-		InitiatorUserID:    sub.key.InitiatorUserID,
-		ActorType:          sub.key.ActorType,
-		ActorID:            sub.key.ActorID,
-		SubmissionID:       sub.key.SubmissionID,
-		RequestFingerprint: sub.fingerprint,
-		Response:           encoded,
-	})
+	defer guardTx.Rollback(ctx)
+	guardQtx := s.Queries.WithTx(guardTx)
+	lockKey := fmt.Sprintf("direct_chat_cmd:%s:%s:%s:%s:%s",
+		util.UUIDToString(session.ID),
+		util.UUIDToString(userID),
+		actorType,
+		util.UUIDToString(actorID),
+		util.UUIDToString(submissionID),
+	)
+	if err := guardQtx.AcquireChatSubmissionLock(ctx, lockKey); err != nil {
+		return ChatSubmissionResponse{}, false, fmt.Errorf("acquire submission lock: %w", err)
+	}
+	// Under READ COMMITTED, reading through s.Queries observes receipts
+	// committed by any earlier holder before it released the advisory lock.
+	if existing, err := sub.lookup(ctx, s.Queries); err != nil {
+		return ChatSubmissionResponse{}, false, err
+	} else if existing != nil {
+		return *existing, true, nil
+	}
+	resp, err := fn()
+	if err != nil {
+		return ChatSubmissionResponse{}, false, err
+	}
+	return resp, false, nil
 }
 
 func (submission chatSubmission) store(ctx context.Context, q *db.Queries, sent *DirectChatSendResult, attachmentsRequested bool, command string) error {
@@ -192,17 +316,8 @@ func (submission chatSubmission) store(ctx context.Context, q *db.Queries, sent 
 			response.AttachmentIDs = append(response.AttachmentIDs, util.UUIDToString(id))
 		}
 	}
-	encoded, err := json.Marshal(response)
-	if err != nil {
+	if err := submission.storeResponse(ctx, q, response); err != nil {
 		return err
-	}
-	key := submission.key
-	if err := q.CreateChatSubmissionReceipt(ctx, db.CreateChatSubmissionReceiptParams{
-		ChatSessionID: key.ChatSessionID, WorkspaceID: key.WorkspaceID, InitiatorUserID: key.InitiatorUserID,
-		ActorType: key.ActorType, ActorID: key.ActorID, SubmissionID: key.SubmissionID,
-		RequestFingerprint: submission.fingerprint, Response: encoded,
-	}); err != nil {
-		return fmt.Errorf("store chat submission receipt: %w", err)
 	}
 	sent.Acceptance = &response
 	return nil

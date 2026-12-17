@@ -9,6 +9,11 @@ INSERT INTO chat_submission_receipt (
     submission_id, request_fingerprint, response
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
+-- name: AcquireChatSubmissionLock :exec
+-- Serializes concurrent retries of the same submission_id across multi-step
+-- commands (e.g. /issue) without acquiring table locks that could deadlock.
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0));
+
 -- name: DeleteChatSubmissionReceiptsBySession :exec
 DELETE FROM chat_submission_receipt WHERE chat_session_id = $1;
 

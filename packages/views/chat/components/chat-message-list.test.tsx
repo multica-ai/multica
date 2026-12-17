@@ -1501,4 +1501,34 @@ describe("ChatMessageList onboarding starter cards", () => {
     expect(await screen.findByText("Context cleared")).toBeInTheDocument();
     expect(screen.getByText(/Created issue MUL-42/)).toBeInTheDocument();
   });
+
+  it("renders post-/compact summary and context_reset divider sharing the same task_id without duplicate React keys", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const summaryMsg = {
+      id: "compact-summary-1",
+      chat_session_id: "s1",
+      role: "assistant" as const,
+      content: "Compacted handoff summary.",
+      task_id: "task-compact-1",
+      message_kind: "message" as const,
+      created_at: new Date(1).toISOString(),
+    };
+    const dividerMsg = {
+      id: "compact-divider-1",
+      chat_session_id: "s1",
+      role: "assistant" as const,
+      content: "",
+      task_id: "task-compact-1",
+      message_kind: "context_reset" as const,
+      created_at: new Date(2).toISOString(),
+    };
+    renderCards({ messages: [summaryMsg, dividerMsg] });
+    expect(await screen.findByText("Compacted handoff summary.")).toBeInTheDocument();
+    expect(screen.getByText("Context cleared")).toBeInTheDocument();
+    const dupKeyErrors = consoleError.mock.calls.filter((args) =>
+      args.some((arg) => typeof arg === "string" && arg.includes("same key")),
+    );
+    expect(dupKeyErrors).toEqual([]);
+    consoleError.mockRestore();
+  });
 });

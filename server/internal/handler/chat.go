@@ -941,10 +941,11 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 // Chat Messages
 
 type SendChatMessageRequest struct {
-	Steer         bool     `json:"steer"`
-	SubmissionID  *string  `json:"submission_id"`
-	Content       string   `json:"content"`
-	AttachmentIDs []string `json:"attachment_ids"`
+	Steer                   bool     `json:"steer"`
+	SubmissionID            *string  `json:"submission_id"`
+	Content                 string   `json:"content"`
+	AttachmentIDs           []string `json:"attachment_ids"`
+	SupportsControlCommands bool     `json:"supports_control_commands,omitempty"`
 }
 
 type SendChatMessageResponse = service.ChatSubmissionResponse
@@ -1003,7 +1004,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
 			return
 		}
-		response, err := h.TaskService.LookupDirectChatSubmission(r.Context(), session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer)
+		response, err := h.TaskService.LookupDirectChatSubmissionWithMode(r.Context(), session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, req.SupportsControlCommands)
 		if err != nil {
 			h.writeChatSubmissionError(w, err)
 			return
@@ -1060,11 +1061,11 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Direct-chat leading slash control commands (/help, /clear, /new,
-	// /compact, /plan, /issue) run for verified human members after the invoke
-	// gate. Commands that do not enqueue a chat turn (/help, bare /clear, bare
-	// /new, /issue) succeed even if the agent runtime is momentarily unready;
-	// turn-enqueuing commands enforce AgentReadiness inside the handler.
-	if actorType == "member" {
+	// /compact, /plan, /issue) run for verified human members on clients that
+	// explicitly advertise control-command receipt support. Older clients omit
+	// supports_control_commands and keep legacy ordinary-turn semantics so
+	// command responses without task_id never fail older response schemas.
+	if actorType == "member" && req.SupportsControlCommands {
 		if cmd, ok := util.ParseChatControlCommand(req.Content); ok {
 			h.handleDirectChatControlCommand(w, r, session, agent, userID, workspaceID, actorType, actorID, req, attachmentIDs, submissionID, cmd)
 			return
@@ -1112,7 +1113,10 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// resolved above for the invoke gate.
 	var sent *service.DirectChatSendResult
 	if submissionID.Valid {
-		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer)
+		sent, err = h.TaskService.SendDirectChatMessageWithOptions(
+			r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer,
+			service.DirectChatSendOptions{SupportsControlCommands: req.SupportsControlCommands},
+		)
 	} else {
 		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.Steer)
 	}

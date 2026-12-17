@@ -2380,6 +2380,7 @@ describe("ApiClient", () => {
       expect(JSON.parse(init?.body as string)).toEqual({
         content: "hello",
         steer: true,
+        supports_control_commands: true,
         attachment_ids: ["att-1", "att-2"],
       });
     });
@@ -2399,8 +2400,8 @@ describe("ApiClient", () => {
       await client.sendChatMessage("session-1", "hello");
       await client.sendChatMessage("session-1", "again", []);
 
-      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({ content: "hello", steer: true });
-      expect(JSON.parse(fetchMock.mock.calls[1]![1]?.body as string)).toEqual({ content: "again", steer: true });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({ content: "hello", steer: true, supports_control_commands: true });
+      expect(JSON.parse(fetchMock.mock.calls[1]![1]?.body as string)).toEqual({ content: "again", steer: true, supports_control_commands: true });
     });
 
     it("sendChatMessage explicitly opts out of steering for Queue message", async () => {
@@ -2409,7 +2410,7 @@ describe("ApiClient", () => {
       }), { status: 201 }));
       vi.stubGlobal("fetch", fetchMock);
       await new ApiClient("https://api.example.test").sendChatMessage("session-1", "next turn", undefined, { queue: true });
-      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({ content: "next turn", steer: false });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({ content: "next turn", steer: false, supports_control_commands: true });
     });
 
     it("sendChatMessage accepts the server's null attachment_ids for text-only sends", async () => {
@@ -2511,7 +2512,7 @@ describe("ApiClient explicit workspace targeting", () => {
     const sendHeaders = sendInit?.headers as Record<string, string>;
     expect(sendHeaders["X-Workspace-ID"]).toBe("ws-source");
     expect(sendHeaders["X-Workspace-Slug"]).toBe("");
-    expect(JSON.parse(sendInit?.body as string)).toEqual({ content: "hello", steer: false });
+    expect(JSON.parse(sendInit?.body as string)).toEqual({ content: "hello", steer: false, supports_control_commands: true });
   });
 
   // The server counts a request against the workspace's rate limit by its id

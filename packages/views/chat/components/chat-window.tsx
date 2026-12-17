@@ -444,6 +444,12 @@ export function ChatWindow() {
         quickActions={c.quickActions}
         commandNotice={c.commandNotice}
         onDismissCommandNotice={c.dismissCommandNotice}
+        latestAssistantReply={
+          [...c.messages]
+            .reverse()
+            .find((m) => m.role === "assistant" && (!m.message_kind || m.message_kind === "message") && m.content.trim())
+            ?.content ?? null
+        }
         restoreDraftRequest={c.restoreDraftRequest}
         conversationStarterRequest={c.conversationStarterRequest}
         onConversationStarterApplied={c.handleConversationStarterApplied}

@@ -631,4 +631,14 @@ describe("chat `/` command suggestion (MUL-11460 M2)", () => {
     );
     collapse.mockRestore();
   });
+
+  it("includes block-insert items in createBuiltinCommandSuggestion (issue & doc comments)", () => {
+    const suggestion = createBuiltinCommandSuggestion({});
+    const codeMatches = suggestion.items!({
+      query: "code",
+      editor: {} as never,
+      signal: new AbortController().signal,
+    }) as SlashCommandItem[];
+    expect(codeMatches.some((item) => item.block?.kind === "codeBlock")).toBe(true);
+  });
 });

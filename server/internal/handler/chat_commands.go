@@ -64,9 +64,13 @@ func (h *Handler) handleDirectChatControlCommand(
 
 	case util.ChatCommandClear:
 		if cmd.Args == "" {
-			resetMsg, err := h.TaskService.ClearDirectChatContext(ctx, session)
+			res, err := h.TaskService.ClearDirectChatContextWithSubmission(
+				ctx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, req.SupportsControlCommands,
+			)
 			if err != nil {
 				switch {
+				case errors.Is(err, service.ErrChatSubmissionConflict):
+					h.writeChatSubmissionError(w, err)
 				case errors.Is(err, service.ErrChatSessionNotFound):
 					writeError(w, http.StatusNotFound, "chat session not found")
 				case errors.Is(err, service.ErrChatSessionArchived):
@@ -77,6 +81,11 @@ func (h *Handler) handleDirectChatControlCommand(
 				}
 				return
 			}
+			if res.Replayed && res.Acceptance != nil {
+				writeJSON(w, http.StatusCreated, *res.Acceptance)
+				return
+			}
+			resetMsg := res.Message
 			h.publishChat(protocol.EventChatMessage, workspaceID, "assistant", uuidToString(session.AgentID), resolvedSessionID, protocol.ChatMessagePayload{
 				ChatSessionID: resolvedSessionID,
 				MessageID:     uuidToString(resetMsg.ID),
@@ -85,16 +94,7 @@ func (h *Handler) handleDirectChatControlCommand(
 				MessageKind:   protocol.ChatMessageKindContextReset,
 				CreatedAt:     timestampToString(resetMsg.CreatedAt),
 			})
-			resp := SendChatMessageResponse{
-				Command:          string(util.ChatCommandClear),
-				MessageID:        uuidToString(resetMsg.ID),
-				MessageCreatedAt: timestampToString(resetMsg.CreatedAt),
-				SupportsQueue:    true,
-			}
-			if submissionID.Valid {
-				_ = h.TaskService.StoreDirectChatCommandSubmission(ctx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, resp)
-			}
-			writeJSON(w, http.StatusCreated, resp)
+			writeJSON(w, http.StatusCreated, *res.Acceptance)
 			return
 		}
 
@@ -104,8 +104,12 @@ func (h *Handler) handleDirectChatControlCommand(
 			return
 		}
 		h.sendDirectChatWithOptions(w, r, session, agent, userID, workspaceID, actorType, actorID, cmd.Args, req.Content, attachmentIDs, submissionID, req.Steer, service.DirectChatSendOptions{
-			ForceFresh:  true,
-			ChatCommand: string(util.ChatCommandClear),
+			ForceFresh:              true,
+			ChatCommand:             string(util.ChatCommandClear),
+			UseSubmissionPayload:    true,
+			SubmissionContent:       req.Content,
+			SubmissionSteer:         req.Steer,
+			SupportsControlCommands: req.SupportsControlCommands,
 		})
 		return
 
@@ -120,81 +124,50 @@ func (h *Handler) handleDirectChatControlCommand(
 		if cmd.Args != "" {
 			title = chattitle.Derive(cmd.Args)
 		}
-		newSession, err := h.Queries.CreateChatSession(ctx, db.CreateChatSessionParams{
-			ID:          dbid.NewV7(),
-			WorkspaceID: session.WorkspaceID,
-			AgentID:     session.AgentID,
-			CreatorID:   session.CreatorID,
-			Title:       title,
-		})
+		created, err := h.TaskService.CreateNewChatViaCommandWithSubmission(
+			ctx, session, agent, parseUUID(userID), req.Content, cmd.Args, title, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, req.SupportsControlCommands,
+		)
 		if err != nil {
-			slog.Warn("direct chat /new: create session failed", append(logger.RequestAttrs(r), "error", err)...)
-			writeError(w, http.StatusInternalServerError, "failed to create new chat session")
+			switch {
+			case errors.Is(err, service.ErrChatSubmissionConflict):
+				h.writeChatSubmissionError(w, err)
+			case errors.Is(err, service.ErrChatSessionNotFound):
+				writeError(w, http.StatusNotFound, "chat session not found")
+			case errors.Is(err, service.ErrChatSessionArchived):
+				writeError(w, http.StatusConflict, "chat session is archived")
+			case errors.Is(err, service.ErrChatTaskAgentArchived):
+				writeError(w, http.StatusConflict, "chat agent is archived")
+			case errors.Is(err, service.ErrChatTaskAgentNoRuntime):
+				writeError(w, http.StatusConflict, "chat agent has no runtime")
+			default:
+				slog.Warn("direct chat /new failed", append(logger.RequestAttrs(r), "error", err)...)
+				writeError(w, http.StatusInternalServerError, "failed to create new chat session")
+			}
 			return
 		}
-		if cmd.Args == "" {
-			if marked, merr := h.Queries.MarkChatSessionExplicitlyCreated(ctx, newSession.ID); merr == nil {
-				newSession = marked
-			}
+		if created.Replayed && created.Acceptance != nil {
+			writeJSON(w, http.StatusCreated, *created.Acceptance)
+			return
 		}
+		newSession := created.NewSession
 		newSessionID := uuidToString(newSession.ID)
 		h.publishChat(protocol.EventChatSessionCreated, workspaceID, "member", userID, newSessionID, map[string]any{
 			"session": chatSessionToResponse(newSession),
 		})
-		if cmd.Args == "" {
-			resp := SendChatMessageResponse{
-				Command:       string(util.ChatCommandNew),
-				NewSessionID:  newSessionID,
-				SupportsQueue: true,
-			}
-			if submissionID.Valid {
-				_ = h.TaskService.StoreDirectChatCommandSubmission(ctx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, resp)
-			}
-			writeJSON(w, http.StatusCreated, resp)
-			return
-		}
-		sent, err := h.TaskService.SendDirectChatMessageWithOptions(
-			ctx, newSession, agent, parseUUID(userID), cmd.Args, attachmentIDs, actorType, parseUUID(actorID), pgtype.UUID{}, false, service.DirectChatSendOptions{},
-		)
-		if err != nil {
-			slog.Warn("direct chat /new: send opening message failed", append(logger.RequestAttrs(r), "error", err)...)
-			writeError(w, http.StatusInternalServerError, "failed to send message in new chat")
-			return
-		}
-		h.publishChat(protocol.EventChatMessage, workspaceID, "member", userID, newSessionID, protocol.ChatMessagePayload{
-			ChatSessionID: newSessionID,
-			MessageID:     uuidToString(sent.Message.ID),
-			Role:          "user",
-			Content:       cmd.Args,
-			TaskID:        uuidToString(sent.Message.TaskID),
-			CreatedAt:     timestampToString(sent.Message.CreatedAt),
-		})
-		if title != "" {
-			h.maybeGenerateChatTitleAsync(workspaceID, userID, newSession.ID, title, cmd.Args)
-		}
-		var boundAttachmentIDs []string
-		if len(attachmentIDs) > 0 {
-			boundAttachmentIDs = make([]string, 0, len(sent.BoundAttachmentIDs))
-			for _, id := range sent.BoundAttachmentIDs {
-				boundAttachmentIDs = append(boundAttachmentIDs, uuidToString(id))
+		if created.HasOpeningMessage {
+			h.publishChat(protocol.EventChatMessage, workspaceID, "member", userID, newSessionID, protocol.ChatMessagePayload{
+				ChatSessionID: newSessionID,
+				MessageID:     uuidToString(created.Message.ID),
+				Role:          "user",
+				Content:       cmd.Args,
+				TaskID:        uuidToString(created.Message.TaskID),
+				CreatedAt:     timestampToString(created.Message.CreatedAt),
+			})
+			if title != "" {
+				h.maybeGenerateChatTitleAsync(workspaceID, userID, newSession.ID, title, cmd.Args)
 			}
 		}
-		resp := SendChatMessageResponse{
-			Command:          string(util.ChatCommandNew),
-			NewSessionID:     newSessionID,
-			MessageID:        uuidToString(sent.Message.ID),
-			TaskID:           uuidToString(sent.Task.ID),
-			SupportsQueue:    true,
-			Queued:           sent.Queued,
-			MessageTaskID:    uuidToString(sent.Message.TaskID),
-			MessageCreatedAt: timestampToString(sent.Message.CreatedAt),
-			CreatedAt:        timestampToString(sent.Task.CreatedAt),
-			AttachmentIDs:    boundAttachmentIDs,
-		}
-		if submissionID.Valid {
-			_ = h.TaskService.StoreDirectChatCommandSubmission(ctx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, resp)
-		}
-		writeJSON(w, http.StatusCreated, resp)
+		writeJSON(w, http.StatusCreated, *created.Acceptance)
 		return
 
 	case util.ChatCommandCompact:
@@ -207,8 +180,12 @@ func (h *Handler) handleDirectChatControlCommand(
 			display = "/compact " + cmd.Args
 		}
 		h.sendDirectChatWithOptions(w, r, session, agent, userID, workspaceID, actorType, actorID, display, req.Content, attachmentIDs, submissionID, req.Steer, service.DirectChatSendOptions{
-			ChatCommand: string(util.ChatCommandCompact),
-			CommandArgs: cmd.Args,
+			ChatCommand:             string(util.ChatCommandCompact),
+			CommandArgs:             cmd.Args,
+			UseSubmissionPayload:    true,
+			SubmissionContent:       req.Content,
+			SubmissionSteer:         req.Steer,
+			SupportsControlCommands: req.SupportsControlCommands,
 		})
 		return
 
@@ -222,8 +199,12 @@ func (h *Handler) handleDirectChatControlCommand(
 			display = "/plan " + cmd.Args
 		}
 		h.sendDirectChatWithOptions(w, r, session, agent, userID, workspaceID, actorType, actorID, display, req.Content, attachmentIDs, submissionID, req.Steer, service.DirectChatSendOptions{
-			ChatCommand: string(util.ChatCommandPlan),
-			CommandArgs: cmd.Args,
+			ChatCommand:             string(util.ChatCommandPlan),
+			CommandArgs:             cmd.Args,
+			UseSubmissionPayload:    true,
+			SubmissionContent:       req.Content,
+			SubmissionSteer:         req.Steer,
+			SupportsControlCommands: req.SupportsControlCommands,
 		})
 		return
 
@@ -236,27 +217,32 @@ func (h *Handler) handleDirectChatControlCommand(
 			})
 			return
 		}
-		// Inherit attached project context only if the project still exists and
-		// both this member and the agent assignee can access it.
+		// Fail-closed project boundary: if this chat session is bound to a
+		// project, NEVER strip project_id and create a workspace-public issue
+		// when the project is missing, access was revoked for the member or
+		// agent owner, or the lookup fails. Reuse the exact visibility and
+		// assignee gates from CreateIssue.
 		var projectID pgtype.UUID
 		if session.ProjectID.Valid {
-			if proj, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+			if !h.requireProjectVisible(w, r, workspaceID, session.ProjectID, http.StatusNotFound, "project not found") {
+				return
+			}
+			if _, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
 				ID:          session.ProjectID,
 				WorkspaceID: session.WorkspaceID,
-			}); err == nil {
-				hidden, hiddenErr := h.hiddenProjects(r, workspaceID)
-				if hiddenErr == nil && hidden.CanSeeProject(session.ProjectID) {
-					agentCanSee := true
-					if proj.Visibility == projectaccess.VisibilityPrivate && agent.OwnerID.Valid {
-						if agentHidden, err := projectaccess.ForPrincipals(ctx, h.Queries, session.WorkspaceID, agent.OwnerID); err != nil || !agentHidden.CanSeeProject(session.ProjectID) {
-							agentCanSee = false
-						}
-					}
-					if agentCanSee {
-						projectID = session.ProjectID
-					}
+			}); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					writeError(w, http.StatusNotFound, "project not found")
+				} else {
+					slog.Warn("direct chat /issue: load project failed", append(logger.RequestAttrs(r), "error", err)...)
+					writeError(w, http.StatusInternalServerError, "failed to load project")
 				}
+				return
 			}
+			if !h.requireAssigneeCanAccessProject(w, r, session.WorkspaceID, pgtype.Text{String: "agent", Valid: true}, session.AgentID, session.ProjectID) {
+				return
+			}
+			projectID = session.ProjectID
 		}
 		if m, ok := ctxMember(ctx); ok && projectaccess.IsGuestRole(m.Role) && !projectID.Valid {
 			writeError(w, http.StatusForbidden, "guests can only create issues inside a project")
@@ -265,68 +251,111 @@ func (h *Handler) handleDirectChatControlCommand(
 		platform, _, _ := middleware.ClientMetadataFromContext(ctx)
 		prefix := h.getIssuePrefix(ctx, session.WorkspaceID)
 		attachmentMode := attachmentURLModeFromRequest(r)
-		res, err := h.IssueService.Create(ctx, service.IssueCreateParams{
-			WorkspaceID:   session.WorkspaceID,
-			Title:         cmd.Title,
-			Description:   pgtype.Text{String: cmd.Description, Valid: cmd.Description != ""},
-			Status:        "todo",
-			Priority:      "medium",
-			AssigneeType:  pgtype.Text{String: "agent", Valid: true},
-			AssigneeID:    session.AgentID,
-			CreatorType:   "member",
-			CreatorID:     parseUUID(userID),
-			ProjectID:     projectID,
-			AttachmentIDs: attachmentIDs,
-		}, service.IssueCreateOpts{
-			ActorID:          userID,
-			AnalyticsAgentID: uuidToString(session.AgentID),
-			Platform:         platform,
-			BroadcastPayload: func(iss db.Issue, attachments []db.Attachment, labels []db.IssueLabel) map[string]any {
-				payload := issueToResponse(iss, prefix)
-				if len(attachments) > 0 {
-					attResps := make([]AttachmentResponse, len(attachments))
-					for i, a := range attachments {
-						attResps[i] = h.attachmentToResponse(a, attachmentMode)
-					}
-					payload.Attachments = attResps
+
+		var confirmMsg db.ChatMessage
+		var confirmBody string
+		resp, replayed, err := h.TaskService.RunSerializedChatCommandSubmission(
+			ctx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, req.SupportsControlCommands,
+			func() (service.ChatSubmissionResponse, error) {
+				var outResp service.ChatSubmissionResponse
+				res, createErr := h.IssueService.Create(ctx, service.IssueCreateParams{
+					WorkspaceID:   session.WorkspaceID,
+					Title:         cmd.Title,
+					Description:   pgtype.Text{String: cmd.Description, Valid: cmd.Description != ""},
+					Status:        "todo",
+					Priority:      "medium",
+					AssigneeType:  pgtype.Text{String: "agent", Valid: true},
+					AssigneeID:    session.AgentID,
+					CreatorType:   "member",
+					CreatorID:     parseUUID(userID),
+					ProjectID:     projectID,
+					AttachmentIDs: attachmentIDs,
+				}, service.IssueCreateOpts{
+					ActorID:          userID,
+					AnalyticsAgentID: uuidToString(session.AgentID),
+					Platform:         platform,
+					BroadcastPayload: func(iss db.Issue, attachments []db.Attachment, labels []db.IssueLabel) map[string]any {
+						payload := issueToResponse(iss, prefix)
+						if len(attachments) > 0 {
+							attResps := make([]AttachmentResponse, len(attachments))
+							for i, a := range attachments {
+								attResps[i] = h.attachmentToResponse(a, attachmentMode)
+							}
+							payload.Attachments = attResps
+						}
+						labelResponses := labelsToResponse(labels)
+						payload.Labels = &labelResponses
+						return map[string]any{
+							"issue": publicBlockerResponse(payload),
+						}
+					},
+					BeforeCommit: func(txCtx context.Context, qtx *db.Queries, iss db.Issue) error {
+						issueID := uuidToString(iss.ID)
+						identifier := fmt.Sprintf("%s-%d", prefix, iss.Number)
+						confirmBody = fmt.Sprintf("Created issue [%s](mention://issue/%s)", identifier, issueID)
+						msgRow, merr := qtx.CreateChatMessage(txCtx, db.CreateChatMessageParams{
+							ID:            dbid.NewV7(),
+							ChatSessionID: session.ID,
+							Role:          "assistant",
+							Content:       confirmBody,
+							MessageKind:   pgtype.Text{String: protocol.ChatMessageKindCommandResult, Valid: true},
+						})
+						if merr != nil {
+							return fmt.Errorf("persist /issue confirmation message: %w", merr)
+						}
+						if terr := qtx.TouchChatSession(txCtx, session.ID); terr != nil {
+							return fmt.Errorf("touch chat session after /issue: %w", terr)
+						}
+						if rerr := qtx.MarkChatSessionRead(txCtx, session.ID); rerr != nil {
+							return fmt.Errorf("mark chat session read after /issue: %w", rerr)
+						}
+						confirmMsg = msgRow
+						outResp = service.ChatSubmissionResponse{
+							Command:                string(util.ChatCommandIssue),
+							CommandOutput:          confirmBody,
+							CreatedIssueID:         issueID,
+							CreatedIssueIdentifier: identifier,
+							MessageID:              uuidToString(msgRow.ID),
+							MessageCreatedAt:       timestampToString(msgRow.CreatedAt),
+							SupportsQueue:          true,
+						}
+						if submissionID.Valid {
+							if serr := service.StoreDirectChatCommandSubmissionInTx(
+								txCtx, qtx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, req.SupportsControlCommands, outResp,
+							); serr != nil {
+								return serr
+							}
+						}
+						return nil
+					},
+				})
+				if createErr != nil {
+					return service.ChatSubmissionResponse{}, createErr
 				}
-				labelResponses := labelsToResponse(labels)
-				payload.Labels = &labelResponses
-				return map[string]any{
-					"issue": publicBlockerResponse(payload),
-				}
+				_ = res
+				return outResp, nil
 			},
-		})
+		)
 		if writeIfFieldTooLong(w, err) {
 			return
 		}
 		if err != nil {
 			switch {
+			case errors.Is(err, service.ErrChatSubmissionConflict):
+				h.writeChatSubmissionError(w, err)
 			case errors.Is(err, service.ErrActiveDuplicate):
 				writeError(w, http.StatusConflict, "an active issue with this title already exists")
 			case errors.Is(err, service.ErrProjectNotFound):
-				writeError(w, http.StatusBadRequest, "attached project no longer exists")
+				writeError(w, http.StatusNotFound, "project not found")
+			case errors.Is(err, service.ErrProjectArchived):
+				writeError(w, http.StatusConflict, "project is archived")
 			default:
 				slog.Warn("direct chat /issue: create failed", append(logger.RequestAttrs(r), "error", err)...)
 				writeError(w, http.StatusInternalServerError, "failed to create issue")
 			}
 			return
 		}
-		issueID := uuidToString(res.Issue.ID)
-		identifier := fmt.Sprintf("%s-%d", prefix, res.Issue.Number)
-		confirmBody := fmt.Sprintf("Created issue [%s](mention://issue/%s)", identifier, issueID)
-		confirmMsg, err := h.Queries.CreateChatMessage(ctx, db.CreateChatMessageParams{
-			ID:            dbid.NewV7(),
-			ChatSessionID: session.ID,
-			Role:          "assistant",
-			Content:       confirmBody,
-			MessageKind:   pgtype.Text{String: protocol.ChatMessageKindCommandResult, Valid: true},
-		})
-		if err != nil {
-			slog.Warn("direct chat /issue: failed to persist confirmation message", "issue_id", issueID, "error", err)
-		} else {
-			_ = h.Queries.TouchChatSession(ctx, session.ID)
-			_ = h.Queries.MarkChatSessionRead(ctx, session.ID)
+		if !replayed && confirmMsg.ID.Valid {
 			h.publishChat(protocol.EventChatMessage, workspaceID, "assistant", uuidToString(session.AgentID), resolvedSessionID, protocol.ChatMessagePayload{
 				ChatSessionID: resolvedSessionID,
 				MessageID:     uuidToString(confirmMsg.ID),
@@ -335,18 +364,6 @@ func (h *Handler) handleDirectChatControlCommand(
 				MessageKind:   protocol.ChatMessageKindCommandResult,
 				CreatedAt:     timestampToString(confirmMsg.CreatedAt),
 			})
-		}
-		resp := SendChatMessageResponse{
-			Command:                string(util.ChatCommandIssue),
-			CommandOutput:          confirmBody,
-			CreatedIssueID:         issueID,
-			CreatedIssueIdentifier: identifier,
-			MessageID:              uuidToString(confirmMsg.ID),
-			MessageCreatedAt:       timestampToString(confirmMsg.CreatedAt),
-			SupportsQueue:          true,
-		}
-		if submissionID.Valid {
-			_ = h.TaskService.StoreDirectChatCommandSubmission(ctx, session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, resp)
 		}
 		writeJSON(w, http.StatusCreated, resp)
 		return
@@ -382,11 +399,11 @@ func (h *Handler) sendDirectChatWithOptions(
 		}
 	}
 
-	// Note: submission_id fingerprint must be computed against the caller's raw
-	// req.Content and raw req.Steer so LookupDirectChatSubmission matches on
-	// retries. Slash control commands always execute with steer=false.
+	// Pass submissionID directly into SendDirectChatMessageWithOptions so the
+	// chat_session row lock, receipt lookup, turn persistence, and receipt
+	// insert all execute atomically inside one transaction.
 	sent, err := h.TaskService.SendDirectChatMessageWithOptions(
-		ctx, session, agent, parseUUID(userID), content, attachmentIDs, actorType, parseUUID(actorID), pgtype.UUID{}, false, opts,
+		ctx, session, agent, parseUUID(userID), content, attachmentIDs, actorType, parseUUID(actorID), submissionID, false, opts,
 	)
 	if err != nil {
 		switch {
@@ -404,6 +421,10 @@ func (h *Handler) sendDirectChatWithOptions(
 			slog.Warn("send chat command message failed", append(logger.RequestAttrs(r), "error", err)...)
 			writeError(w, http.StatusInternalServerError, "failed to send chat message")
 		}
+		return
+	}
+	if sent.Replayed && sent.Acceptance != nil {
+		writeJSON(w, http.StatusCreated, *sent.Acceptance)
 		return
 	}
 
@@ -466,9 +487,11 @@ func (h *Handler) sendDirectChatWithOptions(
 		CreatedAt:        timestampToString(task.CreatedAt),
 		AttachmentIDs:    boundAttachmentIDs,
 	}
-	if submissionID.Valid {
-		_ = h.TaskService.StoreDirectChatCommandSubmission(ctx, session, parseUUID(userID), rawSubmittedContent, attachmentIDs, actorType, parseUUID(actorID), submissionID, rawSteer, resp)
+	if sent.Acceptance != nil {
+		resp = *sent.Acceptance
 	}
+	_ = rawSubmittedContent
+	_ = rawSteer
 	writeJSON(w, http.StatusCreated, resp)
 }
 

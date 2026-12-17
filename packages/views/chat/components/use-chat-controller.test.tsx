@@ -1608,4 +1608,51 @@ describe("useChatController revoked invoke permission", () => {
     expect(vi.mocked(api.sendChatMessage)).not.toHaveBeenCalled();
     expect(h.createSessionMutate).not.toHaveBeenCalled();
   });
+
+  it("bare /new seeds the sessions cache before switching activeSessionId so self-heal does not reset to null", async () => {
+    invokableAgentIds.current = ["agent-a"];
+    const result = setup("revoked", [revokedSession], [agentA]);
+    vi.mocked(api.sendChatMessage).mockResolvedValueOnce({
+      message_id: "",
+      task_id: "",
+      created_at: "",
+      command: "new",
+      new_session_id: "session-fresh-new",
+      new_session: {
+        id: "session-fresh-new",
+        workspace_id: "ws-1",
+        agent_id: "agent-a",
+        creator_id: "user-1",
+        project_id: null,
+        title: "",
+        status: "active",
+        has_unread: false,
+        unread_count: 0,
+        last_message: null,
+        pinned: false,
+        created_at: "2026-04-02T00:00:00Z",
+        updated_at: "2026-04-02T00:00:00Z",
+      },
+      supports_queue: true,
+    });
+
+    await act(async () => {
+      const ok = await result.current.handleSend("/new");
+      expect(ok).toBe(true);
+    });
+
+    // Must seed the sessions cache synchronously BEFORE switching activeSessionId
+    // so the dangling-session self-heal effect never wipes activeSessionId to null.
+    const setDataCall = h.queryClient.setQueryData.mock.calls.find(
+      ([key]) => Array.isArray(key) && key.includes("sessions"),
+    );
+    expect(setDataCall).toBeDefined();
+    const seededList = (setDataCall![1] as (old?: ChatSession[]) => ChatSession[])([revokedSession]);
+    expect(seededList.some((s) => s.id === "session-fresh-new")).toBe(true);
+    expect(h.store.setActiveSession).toHaveBeenCalledWith("session-fresh-new");
+    expect(h.store.setActiveSession).not.toHaveBeenCalledWith(null);
+    expect(h.queryClient.setQueryData.mock.invocationCallOrder[0]!).toBeLessThan(
+      h.store.setActiveSession.mock.invocationCallOrder[0]!,
+    );
+  });
 });

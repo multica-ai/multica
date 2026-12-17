@@ -227,12 +227,14 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 		msg.CommandText = msg.Text
 	}
 
-	// /new and /clear share one channel-wide parser. Adapters only normalize
-	// transport details; the semantic fork lives here so one inbound message has
-	// exactly one control-plane meaning.
+	// /new, /clear, /compact, and /plan share one channel-wide parser. Adapters
+	// only normalize transport details; the semantic fork lives here so one
+	// inbound message has exactly one control-plane meaning.
 	control, hasControl := ParseControlCommand(msg.CommandText)
 	startChat := hasControl && control.Kind == ControlCommandNewChat
 	bareFresh := false
+	chatCommand := ""
+	chatCommandArgs := ""
 	if startChat {
 		// Rich-media adapters may already have stripped the original directive.
 		// A remainder beginning with /new is literal, so consume only an
@@ -254,6 +256,12 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 		if !adapterAlreadyStripped {
 			msg.Text = control.Body
 		}
+	} else if hasControl && control.Kind == ControlCommandCompact {
+		chatCommand = string(util.ChatCommandCompact)
+		chatCommandArgs = control.Body
+	} else if hasControl && control.Kind == ControlCommandPlan {
+		chatCommand = string(util.ChatCommandPlan)
+		chatCommandArgs = control.Body
 	}
 
 	r.mu.RLock()
@@ -264,7 +272,7 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 		return ErrNoResolverSet
 	}
 
-	res, inst, err := r.dispatch(ctx, set, msg, bareFresh, startChat)
+	res, inst, err := r.dispatch(ctx, set, msg, bareFresh, startChat, chatCommand, chatCommandArgs)
 	if err != nil {
 		outcome := "dispatch_failed"
 		if startChat {
@@ -303,7 +311,7 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 
 // dispatch runs the pipeline and returns the typed result plus the resolved
 // installation (needed by the outbound side). Mirrors lark.Dispatcher.Handle.
-func (r *Router) dispatch(ctx context.Context, set ResolverSet, msg channel.InboundMessage, bareFresh, startChat bool) (Result, ResolvedInstallation, error) {
+func (r *Router) dispatch(ctx context.Context, set ResolverSet, msg channel.InboundMessage, bareFresh, startChat bool, chatCommand, chatCommandArgs string) (Result, ResolvedInstallation, error) {
 	// 1. Route to installation. The adapter maps the platform routing key
 	//    (carried on the message) to its installation row. These drop
 	//    branches run BEFORE the dedup claim because they have no valid
@@ -338,7 +346,7 @@ func (r *Router) dispatch(ctx context.Context, set ResolverSet, msg channel.Inbo
 		claimed = true
 	}
 
-	res, finalize, err := r.processClaimed(ctx, set, msg, inst, claimToken, bareFresh, startChat)
+	res, finalize, err := r.processClaimed(ctx, set, msg, inst, claimToken, bareFresh, startChat, chatCommand, chatCommandArgs)
 
 	if claimed && finalize != finalizeNone {
 		finalizeCtx, finalizeCancel := context.WithTimeout(context.WithoutCancel(ctx), dedupFinalizeTimeout)
@@ -364,7 +372,7 @@ const (
 
 // processClaimed runs the post-dedup pipeline. Mirrors
 // lark.Dispatcher.processClaimed; see its boundary contract per step.
-func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channel.InboundMessage, inst ResolvedInstallation, claimToken pgtype.UUID, bareFresh, startChat bool) (Result, dedupFinalize, error) {
+func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channel.InboundMessage, inst ResolvedInstallation, claimToken pgtype.UUID, bareFresh, startChat bool, chatCommand, chatCommandArgs string) (Result, dedupFinalize, error) {
 	// 3. Group-mention filter (group chats only), before identity so an
 	//    unbound user's idle group chatter never spams a binding card.
 	if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
@@ -720,9 +728,10 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			revision := pending.Revision
 			forceFresh := revision == appendRes.ContextRevision && msg.ForceFresh
 			if revision == appendRes.ContextRevision {
-				r.scheduleRunWithFresh(
+				r.scheduleRunWithCommand(
 					set, inst, msg, sessionID, identity.UserID,
 					res.ChannelBindingID, res.ChannelRouteRevision, forceFresh, revision, appendRes.MessageID,
+					chatCommand, chatCommandArgs,
 				)
 			} else if pending.InitiatorUserID.Valid {
 				r.scheduleRecoveredRun(
@@ -1012,9 +1021,29 @@ func (r *Router) scheduleRunWithFresh(
 	contextRevision int64,
 	throughMessageID pgtype.UUID,
 ) {
+	r.scheduleRunWithCommand(
+		set, inst, msg, sessionID, initiatorUserID, bindingID,
+		routeRevision, fresh, contextRevision, throughMessageID,
+		"", "",
+	)
+}
+
+func (r *Router) scheduleRunWithCommand(
+	set ResolverSet,
+	inst ResolvedInstallation,
+	msg channel.InboundMessage,
+	sessionID, initiatorUserID, bindingID pgtype.UUID,
+	routeRevision int64,
+	fresh bool,
+	contextRevision int64,
+	throughMessageID pgtype.UUID,
+	chatCommand string,
+	chatCommandArgs string,
+) {
 	r.scheduleRunMode(
 		set, inst, msg, sessionID, initiatorUserID, bindingID,
 		routeRevision, fresh, contextRevision, true, throughMessageID,
+		chatCommand, chatCommandArgs,
 	)
 }
 
@@ -1029,6 +1058,7 @@ func (r *Router) scheduleRecoveredRun(
 	r.scheduleRunMode(
 		set, inst, msg, sessionID, initiatorUserID, bindingID,
 		routeRevision, false, contextRevision, false, throughMessageID,
+		"", "",
 	)
 }
 
@@ -1042,11 +1072,14 @@ func (r *Router) scheduleRunMode(
 	contextRevision int64,
 	replace bool,
 	throughMessageID pgtype.UUID,
+	chatCommand string,
+	chatCommandArgs string,
 ) {
-	if r.batcher == nil {
+	if r.batcher == nil || chatCommand != "" {
 		r.flushChatRun(
 			set, inst, msg, sessionID, initiatorUserID, bindingID,
 			routeRevision, fresh, contextRevision, throughMessageID,
+			chatCommand, chatCommandArgs,
 		)
 		return
 	}
@@ -1058,6 +1091,7 @@ func (r *Router) scheduleRunMode(
 		r.flushChatRun(
 			set, inst, msg, sessionID, initiatorUserID, bindingID,
 			routeRevision, fresh, contextRevision, throughMessageID,
+			chatCommand, chatCommandArgs,
 		)
 	}
 	if replace {
@@ -1065,6 +1099,23 @@ func (r *Router) scheduleRunMode(
 	} else {
 		r.batcher.ScheduleIfAbsent(key, flush)
 	}
+}
+
+// channelCommandTaskEnqueuer is optionally implemented by TaskEnqueuer (including
+// service.TaskService) to stamp channel /compact and /plan command metadata onto
+// the enqueued chat task's Context.
+type channelCommandTaskEnqueuer interface {
+	EnqueueChannelChatTaskWithCommand(
+		ctx context.Context,
+		session db.ChatSession,
+		initiatorUserID pgtype.UUID,
+		forceFresh bool,
+		contextRevision int64,
+		bindingID pgtype.UUID,
+		routeRevision int64,
+		chatCommand string,
+		chatCommandArgs string,
+	) (db.AgentTaskQueue, error)
 }
 
 // chatRunFlushTimeout bounds the detached flush (session reload + enqueue +
@@ -1083,6 +1134,8 @@ func (r *Router) flushChatRun(
 	forceFresh bool,
 	contextRevision int64,
 	throughMessageID pgtype.UUID,
+	chatCommand string,
+	chatCommandArgs string,
 ) {
 	ctx, cancel := context.WithTimeout(context.Background(), chatRunFlushTimeout)
 	defer cancel()
@@ -1094,9 +1147,24 @@ func (r *Router) flushChatRun(
 		r.clearTyping(ctx, set, sessionID, TypingSettlement{WorkspaceID: inst.WorkspaceID, InstallationID: inst.ID, ThroughMessageID: throughMessageID, ContextRevision: contextRevision})
 		return
 	}
-	if _, err := r.tasks.EnqueueChannelChatTask(
-		ctx, session, initiatorUserID, forceFresh, contextRevision, bindingID, routeRevision,
-	); err != nil {
+	var enqueueErr error
+	if chatCommand != "" {
+		if cmdEnqueuer, ok := r.tasks.(channelCommandTaskEnqueuer); ok {
+			_, enqueueErr = cmdEnqueuer.EnqueueChannelChatTaskWithCommand(
+				ctx, session, initiatorUserID, forceFresh, contextRevision, bindingID, routeRevision, chatCommand, chatCommandArgs,
+			)
+		} else {
+			_, enqueueErr = r.tasks.EnqueueChannelChatTask(
+				ctx, session, initiatorUserID, forceFresh, contextRevision, bindingID, routeRevision,
+			)
+		}
+	} else {
+		_, enqueueErr = r.tasks.EnqueueChannelChatTask(
+			ctx, session, initiatorUserID, forceFresh, contextRevision, bindingID, routeRevision,
+		)
+	}
+	if enqueueErr != nil {
+		err = enqueueErr
 		// No task was enqueued, so no task lifecycle event will ever publish and
 		// the platform's bus-driven typing clear can never fire. Clear the
 		// indicator here (before any notice) so the "processing" reaction does

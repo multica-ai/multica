@@ -266,7 +266,7 @@ vi.mock("@multica/core/chat", () => {
   };
 });
 
-import { ChatInput } from "./chat-input";
+import { ChatInput, composeChatSubmissionContent } from "./chat-input";
 import { useChatStore } from "@multica/core/chat";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { composeAnnotatedReply } from "@multica/core/drafts/reply-annotation";
@@ -2133,12 +2133,81 @@ describe("ChatInput M2 slash commands and command notice", () => {
   it("renders and dismisses an inline commandNotice (/help or /issue usage)", () => {
     const onDismissCommandNotice = vi.fn();
     renderInput({
-      commandNotice: { command: "help", output: "Available commands: /compact, /clear" },
+      commandNotice: { command: "help", output: "fallback" },
       onDismissCommandNotice,
     });
 
     expect(screen.getByText(/Available commands/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(onDismissCommandNotice).toHaveBeenCalledOnce();
+  });
+
+  it("keeps leading slash commands on line 1 even when attachedPage is active (floating window)", () => {
+    const page = { type: "issue", id: "iss-1", label: "MUL-11460" };
+
+    // Bare /clear must stay pure `/clear` and not consume attachedPage
+    expect(
+      composeChatSubmissionContent("/clear", { annotations: [], attachedPage: page }),
+    ).toEqual({ content: "/clear", consumesContext: false });
+
+    // Bare /help must stay pure `/help` and not consume attachedPage
+    expect(
+      composeChatSubmissionContent("/help", { annotations: [], attachedPage: page }),
+    ).toEqual({ content: "/help", consumesContext: false });
+
+    // /plan keeps `/plan ...` on line 1 and appends attachedPage after
+    expect(
+      composeChatSubmissionContent("/plan refactor parser", { annotations: [], attachedPage: page }),
+    ).toEqual({
+      content: "/plan refactor parser\n\n[MUL-11460](mention://issue/iss-1)",
+      consumesContext: true,
+    });
+
+    // /issue puts attachedPage and opted-in extraContext into description lines
+    expect(
+      composeChatSubmissionContent("/issue Fix crash\nSteps to repro", {
+        annotations: [],
+        attachedPage: page,
+        extraContext: "Stack trace from latest reply",
+      }),
+    ).toEqual({
+      content:
+        "/issue Fix crash\nSteps to repro\n\n[MUL-11460](mention://issue/iss-1)\n\nStack trace from latest reply",
+      consumesContext: true,
+    });
+  });
+
+  it("shows opt-in (default-OFF) context toggle for /issue without auto-leaking private chat history", async () => {
+    const onSend = vi.fn().mockResolvedValue(true);
+    const props = {
+      onSend,
+      latestAssistantReply: "Private assistant summary text",
+    };
+    const { rerender } = renderInput(props);
+
+    fireEvent.change(screen.getByTestId("editor"), {
+      target: { value: "/issue Add rate limiting" },
+    });
+    rerender(element(props));
+
+    const checkbox = screen.getByRole("checkbox", { name: "Include latest reply" });
+    expect(checkbox).not.toBeChecked();
+
+    // Submit with toggle OFF -> latestAssistantReply MUST NOT be included
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]?.[0]).toBe("/issue Add rate limiting");
+
+    // Now type `/issue` again, check opt-in toggle ON, and submit -> latestAssistantReply IS included
+    fireEvent.change(screen.getByTestId("editor"), {
+      target: { value: "/issue Add rate limiting v2" },
+    });
+    rerender(element(props));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include latest reply" }));
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend.mock.calls[1]?.[0]).toBe(
+      "/issue Add rate limiting v2\nPrivate assistant summary text",
+    );
   });
 });

@@ -36,6 +36,7 @@ import type {
   TaskQueuedPayload,
   TaskDispatchPayload,
 } from "@multica/core/types";
+import { parseChatControlCommand } from "@multica/core/markdown";
 import { chatKeys } from "@/data/queries/chat";
 
 // Sessions list (ChatSession[] keyed by wsId)
@@ -308,19 +309,142 @@ export function reconcileAcceptedChatSend(
   qc: QueryClient,
   payload: {
     chat_session_id: string;
+    workspace_id?: string;
     optimistic_message_id: string;
     optimistic_task_id: string;
     content: string;
     result: SendChatMessageResponse;
   },
 ) {
-  const { chat_session_id: sessionId, result } = payload;
+  const { chat_session_id: sessionId, workspace_id: wsId, result } = payload;
+
+  // Non-turn control commands (/help, /issue usage): strip optimistic bubble + spinner.
+  if (result.command === "help" || result.command === "issue_usage") {
+    qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) =>
+      old ? old.filter((m) => m.id !== payload.optimistic_message_id) : old,
+    );
+    qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), (old) =>
+      removePendingChatTask(old, payload.optimistic_task_id),
+    );
+    return;
+  }
+
+  // Bare /clear (no task enqueued): swap optimistic bubble for context_reset divider.
+  if (result.command === "clear" && !result.task_id) {
+    qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) => {
+      const filtered = (old ?? []).filter((m) => m.id !== payload.optimistic_message_id);
+      if (!result.message_id || filtered.some((m) => m.id === result.message_id)) {
+        return filtered;
+      }
+      return [
+        ...filtered,
+        {
+          id: result.message_id,
+          chat_session_id: sessionId,
+          role: "assistant",
+          content: "",
+          task_id: null,
+          message_kind: "context_reset",
+          created_at: result.message_created_at ?? new Date().toISOString(),
+        },
+      ];
+    });
+    qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), (old) =>
+      removePendingChatTask(old, payload.optimistic_task_id),
+    );
+    return;
+  }
+
+  // /new [message]: strip optimistic bubble from source session; seed new session + opening turn.
+  if (result.command === "new" && result.new_session_id) {
+    const nextSessionId = result.new_session_id;
+    qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) =>
+      old ? old.filter((m) => m.id !== payload.optimistic_message_id) : old,
+    );
+    qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), (old) =>
+      removePendingChatTask(old, payload.optimistic_task_id),
+    );
+    if (wsId && result.new_session) {
+      const created = result.new_session;
+      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) => {
+        const list = old ?? [];
+        if (list.some((s) => s.id === created.id)) return list;
+        return [created, ...list];
+      });
+    }
+    const parsed = parseChatControlCommand(payload.content);
+    const openingContent = parsed?.kind === "new" ? parsed.args : "";
+    if (result.task_id && result.message_id && openingContent) {
+      qc.setQueryData<ChatMessage[]>(chatKeys.messages(nextSessionId), (old) => {
+        const list = old ?? [];
+        if (list.some((m) => m.id === result.message_id)) return list;
+        return [
+          ...list,
+          {
+            id: result.message_id,
+            chat_session_id: nextSessionId,
+            role: "user",
+            content: openingContent,
+            task_id: result.message_task_id ?? result.task_id,
+            created_at: result.message_created_at ?? result.created_at,
+          },
+        ];
+      });
+      seedAcceptedPendingTask(qc, {
+        chat_session_id: nextSessionId,
+        task_id: result.task_id,
+        created_at: result.created_at,
+        message_id: result.message_id,
+        content: openingContent,
+        supports_queue: result.supports_queue,
+        queued: result.queued,
+      });
+    }
+    if (wsId) {
+      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    }
+    return;
+  }
+
+  // /issue <title>: swap optimistic user bubble for assistant command_result confirmation.
+  if (result.command === "issue" && result.created_issue_id) {
+    qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) => {
+      const filtered = (old ?? []).filter((m) => m.id !== payload.optimistic_message_id);
+      if (!result.message_id || !result.command_output || filtered.some((m) => m.id === result.message_id)) {
+        return filtered;
+      }
+      return [
+        ...filtered,
+        {
+          id: result.message_id,
+          chat_session_id: sessionId,
+          role: "assistant",
+          content: result.command_output,
+          task_id: null,
+          message_kind: "command_result",
+          created_at: result.message_created_at ?? new Date().toISOString(),
+        },
+      ];
+    });
+    qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), (old) =>
+      removePendingChatTask(old, payload.optimistic_task_id),
+    );
+    return;
+  }
+
+  const parsed = parseChatControlCommand(payload.content);
+  const displayContent =
+    result.command === "clear" && parsed?.kind === "clear" && parsed.args
+      ? parsed.args
+      : payload.content;
+
   qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) =>
     old?.map((message) =>
       message.id === payload.optimistic_message_id
         ? {
             ...message,
             id: result.message_id,
+            content: displayContent,
             task_id: result.message_task_id ?? result.task_id,
             created_at: result.message_created_at ?? result.created_at,
           }
@@ -338,7 +462,7 @@ export function reconcileAcceptedChatSend(
       task_id: result.task_id,
       created_at: result.created_at,
       message_id: result.message_id,
-      content: payload.content,
+      content: displayContent,
       optimistic_task_id: payload.optimistic_task_id,
       supports_queue: result.supports_queue,
       queued: result.queued,

@@ -307,6 +307,26 @@ function MessageRow({
   );
   const longPress = useChatMessageLongPress(message);
 
+  if (message.message_kind === "context_reset") {
+    return (
+      <View className="flex-row items-center gap-2 py-2">
+        <View className="h-px flex-1 bg-border" />
+        <Text className="text-xs text-muted-foreground">
+          {t("context_reset")}
+        </Text>
+        <View className="h-px flex-1 bg-border" />
+      </View>
+    );
+  }
+
+  if (message.message_kind === "command_result") {
+    return (
+      <View className="self-start max-w-[90%] rounded-xl border border-border bg-muted/60 px-3 py-2" style={continuousCorners}>
+        <Markdown content={message.content} compact />
+      </View>
+    );
+  }
+
   if (isFailure) {
     return (
       <FailureBubble

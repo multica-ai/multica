@@ -1157,7 +1157,8 @@ LIMIT $2;
 -- name: GetLatestPendingContextReset :one
 -- Returns the newest context_reset divider in a direct chat when no subsequent
 -- non-cancelled task has consumed it yet (ignoring the compact task that
--- authored the divider itself).
+-- authored the divider itself, and treating any already-queued task promoted
+-- with compacted_from_task_id = m.task_id as having consumed the divider).
 SELECT m.id, m.task_id, m.created_at
 FROM chat_message m
 WHERE m.chat_session_id = $1
@@ -1168,10 +1169,69 @@ WHERE m.chat_session_id = $1
     WHERE t.chat_session_id = $1
       AND t.status != 'cancelled'
       AND (m.task_id IS NULL OR t.id != m.task_id)
-      AND t.created_at >= m.created_at
+      AND (
+        t.created_at >= m.created_at
+        OR (m.task_id IS NOT NULL AND t.context->>'compacted_from_task_id' = m.task_id::text)
+      )
   )
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1;
+
+-- name: GetEarliestPostTaskManualClear :one
+-- Finds the earliest manual /clear (context_reset divider with task_id IS NULL
+-- or non-retry force_fresh_session task) created after a running /compact task.
+-- When present, the user's explicit /clear supersedes the in-flight compaction
+-- for every turn after that clear.
+SELECT created_at, id
+FROM (
+  SELECT m.created_at, m.id
+  FROM chat_message m
+  WHERE m.chat_session_id = @chat_session_id
+    AND m.message_kind = 'context_reset'
+    AND m.task_id IS NULL
+    AND (m.created_at > @after_created_at OR (m.created_at = @after_created_at AND m.id > @after_id))
+  UNION ALL
+  SELECT q.created_at, q.id
+  FROM agent_task_queue q
+  WHERE q.chat_session_id = @chat_session_id
+    AND q.id != @after_id
+    AND q.status != 'cancelled'
+    AND q.force_fresh_session = true
+    AND q.retry_of_task_id IS NULL
+    AND (q.created_at > @after_created_at OR (q.created_at = @after_created_at AND q.id > @after_id))
+) clears
+ORDER BY created_at ASC, id ASC
+LIMIT 1;
+
+-- name: GetEarliestQueuedChatTaskAfter :one
+-- Finds the earliest queued/deferred non-retry chat task created after a
+-- completing /compact task (and strictly before any intervening manual /clear)
+-- so CompleteTask can promote it to a fresh session carrying the summary.
+SELECT id, context
+FROM agent_task_queue
+WHERE chat_session_id = @chat_session_id
+  AND id != @after_id
+  AND status IN ('queued', 'deferred')
+  AND retry_of_task_id IS NULL
+  AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
+  AND (
+    sqlc.narg('before_created_at')::timestamptz IS NULL
+    OR created_at < sqlc.narg('before_created_at')::timestamptz
+    OR (
+      created_at = sqlc.narg('before_created_at')::timestamptz
+      AND id < sqlc.narg('before_id')::uuid
+    )
+  )
+ORDER BY created_at ASC, id ASC
+LIMIT 1
+FOR UPDATE;
+
+-- name: PromoteQueuedChatTaskAfterCompact :exec
+UPDATE agent_task_queue
+SET force_fresh_session = true,
+    context = $2
+WHERE id = $1
+  AND status IN ('queued', 'deferred');
 
 -- name: GetChatAssistantReplyByTask :one
 -- Loads the assistant reply produced by a specific task inside this chat

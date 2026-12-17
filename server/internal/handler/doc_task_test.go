@@ -106,8 +106,11 @@ func TestDocCommentMentionsStartAgentRunsInTheDiscussion(t *testing.T) {
 	// Talking to a person, or naming a squad, starts nothing.
 	post(map[string]any{"content": "What do you think? " + mention("member", colleague), "parent_id": root.ID})
 	post(map[string]any{"content": "Squad, take a look " + mention("squad", squad), "parent_id": root.ID})
+	// Leading `/note` suppresses both explicit agent mentions and thread continuation.
+	post(map[string]any{"content": "/note internal memo " + mention("agent", writer), "parent_id": root.ID})
+	post(map[string]any{"content": "/note human-only follow-up", "parent_id": root.ID})
 	if got := len(docTasksFor(t, doc.ID)); got != 2 {
-		t.Fatalf("member and squad mentions must not start runs, have %d", got)
+		t.Fatalf("member, squad, and /note comments must not start runs, have %d", got)
 	}
 
 	// The agent replies in the discussion; its own reply does not wake it.

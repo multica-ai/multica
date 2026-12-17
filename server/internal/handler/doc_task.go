@@ -31,6 +31,12 @@ import (
 // replyTo is the comment the new one answers, before replies are folded onto
 // the discussion's first comment; nil for a new discussion.
 func (h *Handler) docCommentAgentIDs(ctx context.Context, doc db.Doc, root db.DocComment, replyTo *db.DocComment, comment db.DocComment, actorType, actorID string) []string {
+	// Leading `/note` suppresses agent triggers (both explicit @agent mentions
+	// and thread continuation) so members can leave human-only notes in doc
+	// discussions, matching issue comment `/note` semantics.
+	if isNoteComment(comment.Content) {
+		return nil
+	}
 	mentions := util.ParseMentions(comment.Content)
 	var mentioned []string
 	for _, m := range mentions {

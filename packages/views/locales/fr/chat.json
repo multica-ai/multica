@@ -320,5 +320,12 @@
     },
     "queue_label": "Réveil : {{title}}",
     "queue_fallback": "Réveil"
+  },
+  "commands": {
+    "help_output": "Commandes disponibles :\n\n- `/compact [focus]` — Résume cette conversation et démarre un nouveau contexte avec le résumé.\n- `/clear [message]` — Réinitialise le contexte de l'agent tout en conservant l'historique visible.\n- `/new [message]` — Démarre une nouvelle discussion avec cet agent.\n- `/plan [tâche]` — Demande un plan étape par étape avant toute modification.\n- `/issue <titre>` — Crée une tâche assignée à cet agent (description facultative sur les lignes suivantes).\n- `/help` — Affiche les commandes disponibles.",
+    "issue_usage": "Utilisation : `/issue <titre>` (ajoutez une description facultative sur les lignes suivantes).",
+    "issue_created": "Tâche créée {{link}}",
+    "issue_context_include_latest": "Inclure la dernière réponse",
+    "issue_context_privacy_hint": "Seuls le titre, la description et le contexte explicitement sélectionné sont partagés dans la tâche."
   }
 }
