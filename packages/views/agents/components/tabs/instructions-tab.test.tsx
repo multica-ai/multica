@@ -5,6 +5,7 @@ import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Agent } from "@multica/core/types";
 import { renderWithI18n } from "../../../test/i18n";
+import { AgentInstructionsSection } from "../agent-instructions-section";
 import { InstructionsTab } from "./instructions-tab";
 
 const baseAgent: Agent = {
@@ -46,6 +47,23 @@ async function typeInstructions(text: string) {
 }
 
 describe("InstructionsTab", () => {
+  it.each(["New text", baseAgent.instructions])("keeps a late edit to %s open after saving", async (late) => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const editor = (agent: Agent) => (
+      <AgentInstructionsSection agent={agent} canEdit onUpdate={() => pending} />
+    );
+    const view = renderWithI18n(editor(baseAgent));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const user = await typeInstructions("Submitted");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    view.rerender(editor({ ...baseAgent, instructions: "Submitted" }));
+    await typeInstructions(late ?? "");
+    await act(async () => finish());
+    expect(screen.getByLabelText("Instructions")).toHaveValue(late);
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("saves only the instructions; starters live in General settings", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     renderWithI18n(tab(baseAgent, onSave));

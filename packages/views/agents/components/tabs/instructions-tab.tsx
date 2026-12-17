@@ -14,10 +14,12 @@ type EditorMode = "write" | "preview";
 export function InstructionsTab({
   agent,
   onSave,
+  onSaved,
   onDirtyChange,
 }: {
   agent: Agent;
   onSave: (updates: { instructions: string }) => Promise<void>;
+  onSaved?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useT("agents");
@@ -68,10 +70,21 @@ export function InstructionsTab({
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
+  const activeAgent = useRef<string | null>(null);
+  useEffect(() => {
+    activeAgent.current = agent.id;
+    return () => { activeAgent.current = null; };
+  }, [agent.id]);
+
   const handleSave = async () => {
     setSaving(true);
     try {
       await onSave({ instructions: value });
+      if (activeAgent.current !== agent.id) return;
+      // Even restoring the pre-save text is a new edit relative to the
+      // submitted instructions. Keep it through the optimistic refetch.
+      persistedRef.current = { agentId: agent.id, instructions: value };
+      if (localRef.current === value) onSaved?.();
     } catch {
       // toast handled by parent
     } finally {
