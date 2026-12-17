@@ -4525,7 +4525,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   />}
                   {!guest && !issueClosed && (
                     <span className="ml-1 flex min-w-0 items-center gap-0.5 empty:hidden">
-                      <SystemWakeupChips workspaceId={wsId} issueId={issue.id} />
+                      <SystemWakeupChips workspaceId={wsId} issueId={issue.id} issueStatus={issue.status} />
                     </span>
                   )}
                   <div className="ml-auto flex items-center gap-0.5">

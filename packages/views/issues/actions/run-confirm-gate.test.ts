@@ -167,6 +167,7 @@ describe("runConfirmIntent — promote", () => {
   it.each([
     ["unresolvable origin", COLD, { status: "later" }, "todo"],
     ["custom origin with carried category but unloaded parks_agent", COLD, { status: "icebox", status_category: "unstarted" as const }, "todo"],
+    ["custom origin moving to backlog while catalog is unloaded (backlog may auto-start)", COLD, { status: "icebox", status_category: "unstarted" as const }, "backlog"],
     ["unresolvable target", CATALOG, { status: "backlog" }, "unknown"],
   ])("confirms when %s leaves it unknown whether a run starts", (_label, catalog, from, to) => {
     expect(runConfirmIntent(issue(from), { status: to }, catalog)).not.toBeNull();

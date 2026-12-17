@@ -66,6 +66,7 @@ export default function IssueAssigneePickerRoute() {
                   updateIssue.mutate({
                     assignee_type: next.type,
                     assignee_id: next.id,
+                    suppress_run: true,
                   });
                   router.back();
                 },

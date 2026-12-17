@@ -256,7 +256,8 @@
     },
     "submit_parked": "Crear y pausar",
     "toast_created_parked": "Tarea creada (en pausa en {{status}})",
-    "toast_move_todo_and_start": "Mover a Por hacer e iniciar"
+    "toast_move_todo_and_start": "Mover a Por hacer e iniciar",
+    "toast_created_suppressed": "Tarea creada (sin iniciar)"
   },
   "mark_duplicate": {
     "title": "Marcar como duplicada",

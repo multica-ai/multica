@@ -1636,7 +1636,7 @@
       "chip_notify": "Notifies {{name}} when all finish",
       "chip_assignee": "Wakes the assignee when all finish",
       "chip_off": "Sub-issue wakeup off",
-      "blocked_backlog": "Issue is in backlog; no wakeup for now",
+      "blocked_backlog": "Issue is in {{status}}; no wakeup for now",
       "blocked_none": "No agent assignee; nobody is woken"
     },
     "cond": {
@@ -2295,7 +2295,7 @@
     "remove": "Remove {{identifier}}",
     "count": "Waiting for {{count}} tasks",
     "hint": "After these tasks end, the assignee starts automatically or receives a notification.",
-    "hint_backlog": "Won't auto-start while in Backlog.",
+    "hint_backlog": "Won't auto-start while in {{status}}.",
     "picker_hint": "Select a task that must end before this one can start.",
     "restricted": "{{count}} restricted prerequisites",
     "ended": "Waiting tasks ended",

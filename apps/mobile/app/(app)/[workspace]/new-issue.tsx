@@ -92,6 +92,7 @@ export default function NewIssueModal() {
           : {}),
         ...(dueDate ? { due_date: dueDate } : {}),
         ...(project ? { project_id: project.id } : {}),
+        ...(isParkedWithAgent ? { suppress_run: true } : {}),
       });
       router.back();
     } catch (err) {
@@ -108,6 +109,7 @@ export default function NewIssueModal() {
     assignee,
     dueDate,
     project,
+    isParkedWithAgent,
     createIssue,
     t,
   ]);

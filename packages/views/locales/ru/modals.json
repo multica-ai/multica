@@ -277,7 +277,8 @@
     },
     "submit_parked": "Создать и отложить",
     "toast_created_parked": "Задача создана (пауза в «{{status}}»)",
-    "toast_move_todo_and_start": "В «К выполнению» и запустить"
+    "toast_move_todo_and_start": "В «К выполнению» и запустить",
+    "toast_created_suppressed": "Задача создана (не запущена)"
   },
   "mark_duplicate": {
     "title": "Отметить как дубликат",

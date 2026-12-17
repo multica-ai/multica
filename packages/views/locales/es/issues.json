@@ -1547,7 +1547,7 @@
       "chip_notify": "Avisa a {{name}} al terminar",
       "chip_assignee": "Activa al responsable al terminar",
       "chip_off": "Activación al terminar desactivada",
-      "blocked_backlog": "La tarea está en backlog; sin activación por ahora",
+      "blocked_backlog": "La tarea está en {{status}}; sin activación por ahora",
       "blocked_none": "No hay agente asignado; nadie se activa"
     },
     "cond": {
@@ -2297,7 +2297,7 @@
     "count_one": "Esperando {{count}} tarea",
     "count_other": "Esperando {{count}} tareas",
     "hint": "Al terminar estas tareas, el responsable comienza automáticamente o recibe una notificación.",
-    "hint_backlog": "No comenzará automáticamente mientras esté en Backlog.",
+    "hint_backlog": "No comenzará automáticamente mientras esté en {{status}}.",
     "picker_hint": "Selecciona una tarea que deba terminar antes que esta.",
     "restricted": "{{count}} requisitos restringidos",
     "ended": "Las tareas en espera terminaron",

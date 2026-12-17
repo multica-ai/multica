@@ -280,7 +280,8 @@
     },
     "submit_parked": "保留で作成",
     "toast_created_parked": "タスクを作成しました（{{status}}で保留中）",
-    "toast_move_todo_and_start": "Todoに移動して開始"
+    "toast_move_todo_and_start": "Todoに移動して開始",
+    "toast_created_suppressed": "タスクを作成しました（未開始）"
   },
   "mark_duplicate": {
     "title": "重複としてマーク",

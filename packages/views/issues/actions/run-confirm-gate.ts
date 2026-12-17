@@ -144,9 +144,15 @@ export function runConfirmIntent(
     issue.assignee_id
   ) {
     const target = resolveStatusCategory(updates.status, undefined, catalog);
-    const targetParked = isIssueStatusEntryParked(updates.status, catalog.entryOf(updates.status));
+    const targetEntry = catalog.entryOf(updates.status);
+    // Only treat the target as parked when the catalog actually loaded it and
+    // confirmed parks_agent=true. Under an unloaded catalog, even built-in
+    // `backlog` may auto-start (new workspaces default parks_agent=false), so
+    // fail toward confirming instead of silently starting a run.
+    const targetKnownParked =
+      targetEntry !== undefined && isIssueStatusEntryParked(updates.status, targetEntry);
     // An unresolvable TARGET is possibly-active for the same reason.
-    if (!targetParked && (target === null || !NEVER_STARTS.includes(target))) {
+    if (!targetKnownParked && (target === null || !NEVER_STARTS.includes(target))) {
       return {
         issueIds: [issue.id],
         mode: "promote",

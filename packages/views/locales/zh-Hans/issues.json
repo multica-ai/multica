@@ -1574,7 +1574,7 @@
       "chip_notify": "结束后通知 {{name}}",
       "chip_assignee": "结束后唤醒负责人",
       "chip_off": "结束后唤醒已关闭",
-      "blocked_backlog": "任务在待规划中，暂不唤醒",
+      "blocked_backlog": "任务在{{status}}中，暂不唤醒",
       "blocked_none": "没有智能体负责人，不会唤醒"
     },
     "cond": {
@@ -2204,7 +2204,7 @@
     "count": "等待 {{count}} 个任务",
     "count_other": "等待 {{count}} 个任务",
     "hint": "全部结束后，负责人将自动开工或收到通知。",
-    "hint_backlog": "在待规划中，不会自动开始。",
+    "hint_backlog": "在{{status}}中，不会自动开始。",
     "picker_hint": "选择一个必须先结束的任务。",
     "restricted": "{{count}} 个无权查看的前置任务",
     "ended": "等待的任务已结束",

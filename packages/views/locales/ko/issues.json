@@ -1574,7 +1574,7 @@
       "chip_notify": "모두 끝나면 {{name}}에게 알림",
       "chip_assignee": "모두 끝나면 담당자 깨우기",
       "chip_off": "완료 후 깨우기 꺼짐",
-      "blocked_backlog": "백로그 상태라 지금은 깨우지 않음",
+      "blocked_backlog": "{{status}} 상태라 지금은 깨우지 않음",
       "blocked_none": "에이전트 담당자가 없어 깨우지 않음"
     },
     "cond": {
@@ -2204,7 +2204,7 @@
     "count": "작업 {{count}}개 대기 중",
     "count_other": "작업 {{count}}개 대기 중",
     "hint": "모두 종료되면 담당자가 자동으로 시작하거나 알림을 받습니다.",
-    "hint_backlog": "백로그에 있어 자동으로 시작되지 않습니다.",
+    "hint_backlog": "{{status}} 상태에서는 자동으로 시작되지 않습니다.",
     "picker_hint": "이 작업보다 먼저 종료되어야 하는 작업을 선택하세요.",
     "restricted": "볼 수 없는 선행 작업 {{count}}개",
     "ended": "대기 중인 작업 종료",

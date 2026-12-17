@@ -281,7 +281,8 @@
     },
     "submit_parked": "Create & park",
     "toast_created_parked": "Issue created (paused in {{status}})",
-    "toast_move_todo_and_start": "Move to Todo & start"
+    "toast_move_todo_and_start": "Move to Todo & start",
+    "toast_created_suppressed": "Issue created (not started)"
   },
   "mark_duplicate": {
     "title": "Mark as duplicate",

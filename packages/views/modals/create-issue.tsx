@@ -678,26 +678,30 @@ export function ManualCreatePanel({
         (onCreated as (created: Issue) => void)(issue);
       }
 
-      // Surface parked creation explicitly with a one-click escape hatch so an
-      // accidental parked+agent create can be started right from the toast.
-      // Prefer the server's authoritative run_outcome over the local catalog
-      // cache so a concurrent status toggle never misreports a started run as
-      // paused.
+      // Surface parked or suppressed creation explicitly. Prefer the server's
+      // authoritative run_outcome over the local catalog cache so a concurrent
+      // status toggle never misreports a started run as paused — and distinguish
+      // status-parked ("deferred") from write-only suppression ("run_suppressed"),
+      // because moving out of a non-parked status to `todo` would not start a run.
       {
         const createdParkedWithAgent = issue.run_outcome
           ? issue.run_outcome.status === "deferred" &&
-            (issue.run_outcome.reason_code === "deferred" ||
-              issue.run_outcome.reason_code === "suppressed")
+            issue.run_outcome.reason_code === "deferred"
           : isParked(issue.status) &&
             (issue.assignee_type === "agent" || issue.assignee_type === "squad") &&
             !!issue.assignee_id;
+        const createdSuppressed =
+          issue.run_outcome?.status === "deferred" &&
+          issue.run_outcome.reason_code === "run_suppressed";
+        const createdNotStarted = createdParkedWithAgent || createdSuppressed;
         const createdStatusLabel = statusLabelOf(issue.status);
         const todoMayHandOff =
-          !createWorkflow || stepHandsOff(workflowStep(createWorkflow, "todo"));
+          (!!issue.project_id && !createWorkflow) ||
+          (!!createWorkflow && stepHandsOff(workflowStep(createWorkflow, "todo")));
         toast.custom((toastId) => (
           <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
             <div className="flex items-center gap-2 mb-2">
-              {createdParkedWithAgent ? (
+              {createdNotStarted ? (
                 <div className="flex items-center justify-center size-5 rounded-full bg-warning/15 text-warning">
                   <CirclePause className="size-3" />
                 </div>
@@ -709,7 +713,9 @@ export function ManualCreatePanel({
               <span className="text-body font-medium">
                 {createdParkedWithAgent
                   ? t(($) => $.create_issue.toast_created_parked, { status: createdStatusLabel })
-                  : t(($) => $.create_issue.toast_created)}
+                  : createdSuppressed
+                    ? t(($) => $.create_issue.toast_created_suppressed)
+                    : t(($) => $.create_issue.toast_created)}
               </span>
             </div>
             <div className="flex items-center gap-2 text-body text-muted-foreground ml-7">
@@ -772,7 +778,7 @@ export function ManualCreatePanel({
               </button>
             </div>
           </div>
-        ), { duration: createdParkedWithAgent ? 7000 : 5000 });
+        ), { duration: createdNotStarted ? 7000 : 5000 });
       }
       return true;
     } catch (err) {

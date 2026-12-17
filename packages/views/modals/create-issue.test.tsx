@@ -2545,13 +2545,14 @@ describe("CreateIssueModal", () => {
         identifier: "MUL-99",
         title: "Parked task",
         status: "backlog",
+        project_id: "proj-1",
         assignee_type: "agent",
         assignee_id: "bot",
         run_outcome: {
           target_type: "agent",
           target_id: "bot",
           status: "deferred",
-          reason_code: "suppressed",
+          reason_code: "deferred",
         },
       });
 
@@ -2574,6 +2575,7 @@ describe("CreateIssueModal", () => {
       const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
       expect(renderToast).toBeTypeOf("function");
       const toastView = render(<I18nWrapper>{renderToast!("toast-1")}</I18nWrapper>);
+      expect(toastView.getByText("Issue created (paused in Backlog)")).toBeInTheDocument();
       await user.click(toastView.getByRole("button", { name: "Move to Todo & start" }));
 
       expect(openSpy).toHaveBeenCalledWith("issue-workflow-handoff", {
@@ -2583,6 +2585,37 @@ describe("CreateIssueModal", () => {
       });
       expect(mockUpdateIssue).not.toHaveBeenCalled();
       openSpy.mockRestore();
+    });
+
+    it("surfaces run_suppressed as not started without offering Move to Todo & start", async () => {
+      const user = userEvent.setup();
+      mockDraftStore.draft.manual.status = "backlog";
+      mockDraftStore.draft.manual.assigneeType = "agent";
+      mockDraftStore.draft.manual.assigneeId = "bot";
+      mockCreateIssue.mockResolvedValueOnce({
+        id: "issue-suppressed-1",
+        identifier: "MUL-101",
+        title: "Suppressed after concurrent toggle",
+        status: "backlog",
+        assignee_type: "agent",
+        assignee_id: "bot",
+        run_outcome: {
+          target_type: "agent",
+          target_id: "bot",
+          status: "deferred",
+          reason_code: "run_suppressed",
+        },
+      });
+
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+      await user.type(screen.getByPlaceholderText("Issue title"), "Suppressed after concurrent toggle");
+      await user.click(screen.getByRole("button", { name: "Create & park" }));
+
+      await waitFor(() => expect(mockToastCustom).toHaveBeenCalled());
+      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
+      const toastView = render(<I18nWrapper>{renderToast!("toast-suppressed")}</I18nWrapper>);
+      expect(toastView.getByText("Issue created (not started)")).toBeInTheDocument();
+      expect(toastView.queryByRole("button", { name: "Move to Todo & start" })).not.toBeInTheDocument();
     });
 
     it("trusts server run_outcome over a stale local parked cache in the post-create toast", async () => {

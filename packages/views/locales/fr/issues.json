@@ -1636,7 +1636,7 @@
       "chip_notify": "Prévient {{name}} à la fin",
       "chip_assignee": "Réveille le responsable à la fin",
       "chip_off": "Réveil de fin désactivé",
-      "blocked_backlog": "Tâche en backlog ; pas de réveil pour l’instant",
+      "blocked_backlog": "Tâche dans « {{status}} » ; pas de réveil pour l’instant",
       "blocked_none": "Aucun agent responsable ; personne n’est réveillé"
     },
     "cond": {
@@ -2297,7 +2297,7 @@
     "count_one": "En attente de {{count}} tâche",
     "count_other": "En attente de {{count}} tâches",
     "hint": "Une fois ces tâches terminées, le responsable démarre automatiquement ou reçoit une notification.",
-    "hint_backlog": "Ne démarrera pas automatiquement tant qu'elle est « À planifier ».",
+    "hint_backlog": "Ne démarrera pas automatiquement tant qu'elle est dans « {{status}} ».",
     "picker_hint": "Sélectionnez une tâche qui doit se terminer avant celle-ci.",
     "restricted": "{{count}} prérequis à accès restreint",
     "ended": "Les tâches attendues sont terminées",

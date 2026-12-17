@@ -54,7 +54,7 @@ Describe the work, pick an agent or squad under **Created by**, and click **Crea
 | **Agent** | A run is created for that agent. |
 | **Squad** | The squad leader receives it and decides who handles it. |
 
-When assigned to an agent or a squad, the issue enqueues immediately unless it is in `backlog`; if the runtime is offline, the run waits in the queue. Archived agents and squads cannot be assigned.
+When assigned to an agent or a squad, the issue enqueues immediately unless it is in a parked status (such as `backlog` when auto-start is off, or a custom parked status) or a terminal status (`done` / `closed` category); if the runtime is offline, the run waits in the queue. Archived agents and squads cannot be assigned.
 
 Assignment does not bypass an agent's Access; when assigning to a squad, the leader's Access is what gets checked. See [Assign issues to agents](/assigning-issues).
 
@@ -149,7 +149,7 @@ An issue's direct children are listed under **Sub-issues** below its description
 
 Creating a sub-issue from a parent prefills its project and, when set, its assignee. In manual create, **Copy parent fields** lets you choose priority, labels, dates, or individual custom properties to copy. Only the selected values replace your form values, once; later parent changes do not sync. The child keeps its own description and status. Labels, start date, and custom properties stay in the manual draft when switching to Create with agent.
 
-Sub-issues can be given a **stage** to advance in batches — 1, 2, 3. A later stage automatically waits for every sub-issue in all earlier stages to reach `done` or `cancelled`: sub-issues created in `todo` start automatically once earlier stages finish, while sub-issues parked in `backlog` stay parked and wake the parent's assignee to review and promote them. The parent is also woken when every sub-issue closes (sub-issues without a stage count as one batch and notify once when they all finish). See [Relations](#relations) and [Issue wakeups](/issue-wakeups) for the full rules.
+Sub-issues can be given a **stage** to advance in batches — 1, 2, 3. A later stage automatically waits for every sub-issue in all earlier stages to reach `done` or `cancelled`: assigned sub-issues in auto-start statuses (such as `todo`) start automatically once earlier stages finish, while sub-issues left in a parked status or unassigned (in a status with no workflow handoff) hold and wake the parent's assignee to review and promote or assign them. The parent is also woken when every sub-issue closes (sub-issues without a stage count as one batch and notify once when they all finish). See [Relations](#relations) and [Issue wakeups](/issue-wakeups) for the full rules.
 
 When creating or editing a sub-issue, open **Stage** to choose from stages 1–10 or type a whole number from 1 to 2147483647 and press Enter. The list expands for nearby stages and skips long gaps. Batch menus only offer the listed choices.
 

@@ -281,7 +281,8 @@
     },
     "submit_parked": "Criar e pausar",
     "toast_created_parked": "Tarefa criada (pausada em {{status}})",
-    "toast_move_todo_and_start": "Mover para A fazer e iniciar"
+    "toast_move_todo_and_start": "Mover para A fazer e iniciar",
+    "toast_created_suppressed": "Tarefa criada (não iniciada)"
   },
   "mark_duplicate": {
     "title": "Marcar como duplicada",

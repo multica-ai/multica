@@ -39,8 +39,47 @@ BEGIN
                       AND c.recovery_settled_at IS NULL
                 ),
                 clock_timestamp()
+            ),
+            COALESCE(
+                (
+                    SELECT MAX(w.next_fire_at)
+                    FROM issue_wakeup w
+                    JOIN issue i ON i.id = w.issue_id
+                    WHERE i.workspace_id = NEW.workspace_id
+                      AND i.status = NEW.key
+                      AND w.system_rule = 'blockers_done'
+                      AND w.next_fire_at IS NOT NULL
+                ),
+                clock_timestamp()
             )
         );
+        -- Disarm blockers_done wakeups whose blockers already finished while
+        -- this status was parked so turning auto-start on never retroactively
+        -- starts issues for pre-toggle unblocks even if the scheduler had not
+        -- run yet. Issues still blocked keep their armed rule and will start
+        -- once their remaining blockers finish after this toggle.
+        UPDATE issue_wakeup_receipt r
+        SET processed_at = clock_timestamp()
+        FROM issue_wakeup w
+        JOIN issue i ON i.id = w.issue_id
+        WHERE r.wakeup_id = w.id
+          AND r.processed_at IS NULL
+          AND i.workspace_id = NEW.workspace_id
+          AND i.status = NEW.key
+          AND w.system_rule = 'blockers_done'
+          AND NOT issue_has_open_blockers(i.workspace_id, i.id);
+
+        UPDATE issue_wakeup w
+        SET condition_state = '',
+            next_fire_at = NULL,
+            updated_at = clock_timestamp()
+        FROM issue i
+        WHERE w.issue_id = i.id
+          AND i.workspace_id = NEW.workspace_id
+          AND i.status = NEW.key
+          AND w.system_rule = 'blockers_done'
+          AND w.next_fire_at IS NOT NULL
+          AND NOT issue_has_open_blockers(i.workspace_id, i.id);
     ELSIF NEW.parks_agent THEN
         NEW.parks_agent_disabled_at := NULL;
     END IF;

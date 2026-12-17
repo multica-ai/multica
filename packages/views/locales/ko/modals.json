@@ -280,7 +280,8 @@
     },
     "submit_parked": "생성 후 보류",
     "toast_created_parked": "이슈를 생성했습니다 ({{status}}에서 대기 중)",
-    "toast_move_todo_and_start": "할 일로 이동 후 시작"
+    "toast_move_todo_and_start": "할 일로 이동 후 시작",
+    "toast_created_suppressed": "이슈를 생성했습니다 (실행 안 함)"
   },
   "mark_duplicate": {
     "title": "중복으로 표시",

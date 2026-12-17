@@ -281,7 +281,8 @@
     },
     "submit_parked": "Créer en attente",
     "toast_created_parked": "Tâche créée (en pause dans {{status}})",
-    "toast_move_todo_and_start": "Passer à Faire et démarrer"
+    "toast_move_todo_and_start": "Passer à Faire et démarrer",
+    "toast_created_suppressed": "Tâche créée (non démarrée)"
   },
   "mark_duplicate": {
     "title": "Marquer comme doublon",

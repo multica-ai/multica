@@ -189,10 +189,13 @@ export function RunConfirmModal({
           onClose();
           return;
         }
-      } else if (isBatchMixedParked && !suppressRun && promoteParkedBatch) {
+      } else if (isBatchMixedParked && !suppressRun) {
         const [activeRes, parkedRes] = await Promise.all([
           batchUpdate.mutateAsync({ ids: activeIds, updates: applyTo({}) }),
-          batchUpdate.mutateAsync({ ids: parkedIds, updates: applyTo({ status: "todo" }) }),
+          batchUpdate.mutateAsync({
+            ids: parkedIds,
+            updates: applyTo(promoteParkedBatch ? { status: "todo" } : { suppress_run: true }),
+          }),
         ]);
         const merged: BatchUpdateIssuesResponse = {
           updated: activeRes.updated + parkedRes.updated,

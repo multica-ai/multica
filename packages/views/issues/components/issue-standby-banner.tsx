@@ -111,7 +111,9 @@ function IssueStandbyBannerContent({
       ? t(($) => $.parked_status.banner_move_to_todo)
       : t(($) => $.parked_status.banner_move_and_start);
 
-  const todoHandsOff = !!workflow && stepHandsOff(workflowStep(workflow, "todo"));
+  const todoMayHandOff =
+    (!!issue.project_id && !workflow) ||
+    (!!workflow && stepHandsOff(workflowStep(workflow, "todo")));
 
   const moveToTodo = (stopPreviousRuns = false) => {
     updateIssue.mutate(
@@ -152,7 +154,7 @@ function IssueStandbyBannerContent({
           className="shrink-0"
           disabled={updateIssue.isPending}
           onClick={() => {
-            if (todoHandsOff) {
+            if (todoMayHandOff) {
               setHandoffConfirmOpen(true);
               return;
             }
@@ -162,7 +164,7 @@ function IssueStandbyBannerContent({
           {actionLabel}
         </Button>
       </div>
-      {todoHandsOff && (
+      {todoMayHandOff && (
         <WorkflowHandoffConfirmDialog
           issue={handoffConfirmOpen ? issue : null}
           toStatus="todo"

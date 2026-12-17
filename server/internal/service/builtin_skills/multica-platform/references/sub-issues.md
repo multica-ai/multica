@@ -4,7 +4,7 @@ Whether to split an issue, and how sub-issues and stages start, order and wake
 work.
 
 - [Before splitting: one issue, one PR](#before-splitting-one-issue-one-pr)
-- [Sub-issues: todo starts once unblocked, backlog parks it](#sub-issues-todo-starts-once-unblocked-backlog-parks-it)
+- [Sub-issues: auto-start statuses start once unblocked, parked or unassigned waits](#sub-issues-auto-start-statuses-start-once-unblocked-parked-or-unassigned-waits)
 - [Incorrect to correct](#incorrect-to-correct)
 
 ## Before splitting: one issue, one PR
@@ -114,8 +114,9 @@ assignee) are woken by the sub-issue wakeup because Ship is parked; its
 then promote the next stage:
 
 ```bash
-multica issue children <parent-id>   # sub-issues grouped by stage
-multica issue status <child-id> todo # promote when its deps are met
+multica issue children <parent-id>                    # sub-issues grouped by stage
+multica issue status <parked-child-id> todo           # promote a parked child once deps are met
+multica issue assign <unassigned-child-id> <agent>    # start an unassigned todo child (setting status todo again does not start it)
 ```
 
 `issue children --output json` reports per-stage `done` counts, including custom
@@ -130,7 +131,7 @@ terminal children.
 
 Read each sub-issue's description before promoting and only promote items whose
 stated dependencies are met; if a description conflicts with the parent's
-breakdown, leave it `backlog` and comment to confirm first.
+breakdown, leave it parked or unassigned and comment to confirm first.
 
 ## Incorrect to correct
 

@@ -280,7 +280,8 @@
     },
     "submit_parked": "创建并暂存",
     "toast_created_parked": "已创建任务（暂存于{{status}}）",
-    "toast_move_todo_and_start": "移至待办并开始"
+    "toast_move_todo_and_start": "移至待办并开始",
+    "toast_created_suppressed": "已创建任务（未启动执行）"
   },
   "mark_duplicate": {
     "title": "标记为重复",

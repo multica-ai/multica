@@ -8,6 +8,7 @@ import { renderWithI18n } from "../../test/i18n";
 
 const mocks = vi.hoisted(() => ({
   updateMutate: vi.fn(),
+  handoffDialogOpen: false,
   isParked: (status: string) => status === "backlog" || status === "icebox",
   activeTasks: [] as Array<{ id: string; issue_id: string; agent_id: string; status: string }>,
   agents: [
@@ -49,12 +50,19 @@ vi.mock("@multica/core/workspace/queries", () => ({
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Lambda" }),
 }));
+vi.mock("../../workflows/handoff-confirm-dialog", () => ({
+  WorkflowHandoffConfirmDialog: ({ issue }: { issue: { id: string } | null }) => {
+    mocks.handoffDialogOpen = issue !== null;
+    return issue !== null ? <div data-testid="handoff-confirm-dialog" /> : null;
+  },
+}));
 
 import { IssueStandbyBanner } from "./issue-standby-banner";
 
 afterEach(() => {
   cleanup();
   mocks.updateMutate.mockReset();
+  mocks.handoffDialogOpen = false;
   mocks.activeTasks = [];
 });
 
@@ -119,5 +127,12 @@ describe("IssueStandbyBanner", () => {
   it("adapts action copy to Move to Todo when blocked by open dependencies", () => {
     renderBanner(makeIssue({ blocked_count: 2 }));
     expect(screen.getByRole("button", { name: "Move to Todo" })).toBeInTheDocument();
+  });
+
+  it("opens workflow handoff confirmation instead of directly writing when a project workflow has not loaded yet", () => {
+    renderBanner(makeIssue({ project_id: "proj-1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Todo & start" }));
+    expect(mocks.updateMutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("handoff-confirm-dialog")).toBeInTheDocument();
   });
 });

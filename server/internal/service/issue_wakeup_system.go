@@ -486,7 +486,22 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	}
 	// A parked parent holds: nothing fires and nothing is marked as seen, so
 	// a stage that closed meanwhile wakes the assignee once it leaves the parked status.
-	if issue.TriageState.Valid || issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) || blocked {
+	// For blockers_done, an unblock that happened before the status's parks_agent
+	// flag was disabled is treated as parked so toggling auto-start never
+	// retroactively starts issues for pre-toggle unblocks.
+	staleBlockerUnblock := false
+	if w.SystemRule.String == SystemRuleBlockersDone && w.ConditionState == "" && !blocked {
+		if !w.NextFireAt.Valid {
+			staleBlockerUnblock = true
+		} else {
+			allowed, err := issuestatus.CanDispatchRecoverySignal(ctx, q, issue.WorkspaceID, issue.Status, w.NextFireAt.Time)
+			if err != nil {
+				return err
+			}
+			staleBlockerUnblock = !allowed
+		}
+	}
+	if issue.TriageState.Valid || issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) || blocked || staleBlockerUnblock {
 		if _, _, _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
 			return err
 		}
