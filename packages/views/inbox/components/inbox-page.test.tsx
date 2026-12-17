@@ -159,9 +159,14 @@ vi.mock("../../issues/components/issue-detail", () => ({
 const replace = vi.fn();
 const push = vi.fn();
 let searchParams = new URLSearchParams();
+// The web adapter's return-path history; the desktop adapter has none.
+let returnPaths: {
+  pushWithReturnPath?: (path: string) => void;
+  seedReturnPath?: (from: string) => void;
+} = {};
 
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ searchParams, replace, push }),
+  useNavigation: () => ({ searchParams, replace, push, ...returnPaths }),
   // Real hook: reports the detail-pane swap to the shell's progress bar.
   // Nothing here renders that bar, and the page reads nothing back from it.
   useReportNavigating: () => {},
@@ -291,6 +296,7 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
 }
 
 function reset() {
+  returnPaths = {};
   useInboxSelectionStore.setState({
     lastResolvedKeyByWorkspace: {},
     transitionByWorkspace: {},
@@ -921,6 +927,55 @@ describe("InboxPage", () => {
     expect(push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-3");
+  });
+
+  it("opens a phone row over a return path where the platform keeps one", () => {
+    reset();
+    returnPaths = { pushWithReturnPath: vi.fn() };
+    listData.active = [item({ id: "active-1", issue_id: "issue-3" })];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+
+    expect(returnPaths.pushWithReturnPath).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  // A notification link opened on a phone lands on the detail with nothing
+  // under it, and the detail has no way back of its own.
+  it("puts the list under a notification a phone opens directly", () => {
+    reset();
+    returnPaths = { seedReturnPath: vi.fn() };
+    searchParams = new URLSearchParams("view=archived&issue=issue-1");
+    listData.archived = [item()];
+
+    const { rerender } = render(<InboxPage />);
+    rerender(<InboxPage />);
+
+    expect(returnPaths.seedReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/inbox?view=archived");
+  });
+
+  it("leaves history alone for a phone that opens the list first", () => {
+    reset();
+    returnPaths = { seedReturnPath: vi.fn(), pushWithReturnPath: vi.fn() };
+    listData.active = [item({ id: "active-1", issue_id: "issue-3" })];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+
+    expect(returnPaths.seedReturnPath).not.toHaveBeenCalled();
+  });
+
+  it("leaves history alone for a notification opened directly on desktop", () => {
+    reset();
+    layout.width = DESKTOP;
+    returnPaths = { seedReturnPath: vi.fn() };
+    searchParams = new URLSearchParams("issue=issue-1");
+    listData.active = [item()];
+
+    render(<InboxPage />);
+
+    expect(returnPaths.seedReturnPath).not.toHaveBeenCalled();
   });
 
   it("hands a phone issue detail the nav trigger for every state it draws", () => {
