@@ -27,7 +27,9 @@ import { IssueInboxBar, IssueInboxMoreMenuItems, IssueSnoozeBar } from "../issue
 const state = vi.hoisted(() => ({
   archiveInbox: vi.fn(),
   unarchiveInbox: vi.fn(() => Promise.resolve()),
+  markDoneArchive: vi.fn(),
   unsubscribeArchive: vi.fn(),
+  isGuest: false,
   markRead: vi.fn(() => Promise.resolve()),
   markUnread: vi.fn(() => Promise.resolve()),
   snooze: vi.fn(() => Promise.resolve()),
@@ -38,7 +40,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
-vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => false }));
+vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => state.isGuest }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (selector: (state: { user: { id: string } }) => unknown) => selector({ user: { id: "member-1" } }),
 }));
@@ -50,6 +52,8 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 // per-call callbacks when the next issue's page replaces the header.
 vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/inbox/mutations")>()),
+  useMarkDoneArchiveInbox: () => ({ mutate: state.markDoneArchive }),
+  undoMarkDoneArchiveInbox: vi.fn(),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
   useMarkInboxRead: () => ({ mutateAsync: state.markRead }),
@@ -257,12 +261,15 @@ describe("IssueInboxBar", () => {
     const bar = document.querySelector<HTMLElement>("[data-inbox-bar]")!;
     expect(bar.querySelectorAll('[data-slot="button"][data-variant="default"]')).toHaveLength(1);
     const archive = screen.getByRole("button", { name: "Archive" });
+    const markDone = screen.getByRole("button", { name: "Mark as done & archive" });
     const snooze = screen.getByRole("button", { name: "Snooze" });
     expect(archive).toHaveAttribute("data-variant", "default");
+    expect(markDone).toHaveAttribute("data-variant", "outline");
     expect(within(archive).queryByText("E")).toBeNull();
+    expect(within(markDone).queryByText("D")).toBeNull();
     expect(within(snooze).queryByText("H")).toBeNull();
     // No separate More button inside the bar: notification items live in the unified header ⋯ menu.
-    expect(within(bar).getAllByRole("button")).toEqual([snooze, archive]);
+    expect(within(bar).getAllByRole("button")).toEqual([snooze, markDone, archive]);
 
     await act(async () => {
       fireEvent.pointerEnter(archive, { pointerType: "mouse" });
@@ -601,7 +608,9 @@ describe("IssueInboxBar", () => {
   it("unsubscribes and moves on with Shift+E on someone else's issue", async () => {
     const nav = await setupTheirs();
     fireEvent.keyDown(document, { key: "E", code: "KeyE", shiftKey: true });
-    expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n-1", issueId: "issue-1", scope: "issue" });
+    expect(state.unsubscribeArchive).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "n-1", issueId: "issue-1", scope: "issue" }),
+    );
     await act(async () => {});
     expect(state.archiveInbox).not.toHaveBeenCalled();
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
@@ -823,6 +832,95 @@ describe("IssueInboxBar once an action is undone", () => {
 
     expect(await screen.findByText("Agent triggered · Returns to Inbox on new activity")).toBeInTheDocument();
     expect(nav.push).not.toHaveBeenCalled();
+  });
+  beforeEach(() => {
+    state.isGuest = false;
+  });
+
+  it("marks as done, archives, and advances to the next notification on button click and D shortcut", () => {
+    const nav = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as done & archive" }));
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-1",
+        issueId: "issue-1",
+        prevStatus: "in_progress",
+        label: "Issue title",
+        returnHref: "/acme/inbox?issue=issue-1",
+      }),
+    );
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+
+    state.markDoneArchive.mockClear();
+    (nav.push as ReturnType<typeof vi.fn>).mockClear();
+    act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
+    nav.arrive("issue-2");
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-2",
+        issueId: "issue-2",
+        prevStatus: "in_progress",
+        label: "Issue title",
+        returnHref: "/acme/inbox?issue=issue-2",
+      }),
+    );
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
+    expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toMatchObject({
+      kind: "done_archived",
+      itemId: "n-2",
+      issueId: "issue-2",
+      prevStatus: "in_progress",
+    });
+  });
+
+  it.each(["done", "cancelled"] as const)(
+    "hides Mark as done and ignores D when the issue is already %s",
+    (terminalStatus) => {
+      setup({ rows: [item({ id: "n-1", issue_id: "issue-1", issue_status: terminalStatus })] });
+      expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+      fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+      expect(state.markDoneArchive).not.toHaveBeenCalled();
+    },
+  );
+
+  it("hides Mark as done and ignores D for guests", () => {
+    state.isGuest = true;
+    setup();
+    expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).not.toHaveBeenCalled();
+  });
+
+  it("hides Mark as done and ignores D for custom closed status even before status catalog loads", () => {
+    const nav = setup({
+      rows: [item({ id: "n-1", issue_id: "issue-1", issue_status: "wont_fix" })],
+    });
+    act(() => {
+      nav.qc.setQueryData(issueDetailOptions("ws", "issue-1").queryKey, {
+        id: "issue-1",
+        status: "wont_fix",
+        status_category: "closed",
+      } as Issue);
+    });
+    expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).not.toHaveBeenCalled();
+  });
+
+  it("offers Mark as done & archive inside the unified header ⋯ menu when eligible", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const menuItem = await screen.findByRole("menuitem", { name: /Mark as done & archive/ });
+    fireEvent.click(menuItem);
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-1",
+        issueId: "issue-1",
+        prevStatus: "in_progress",
+        label: "Issue title",
+      }),
+    );
   });
 });
 

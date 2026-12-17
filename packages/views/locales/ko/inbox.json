@@ -40,7 +40,8 @@
     "unarchive": "보관 해제",
     "open_in_new_tab": "새 탭에서 열기",
     "delete": "삭제",
-    "unsubscribe_archive": "구독 해제 후 보관"
+    "unsubscribe_archive": "구독 해제 후 보관",
+    "mark_done_archive": "완료로 표시하고 보관"
   },
   "list": {
     "loading_selection": "알림을 불러오는 중…",
@@ -87,7 +88,8 @@
     "autopilot_quota_portal_action": "결제 관리",
     "autopilot_quota_contact_upgrade": "워크스페이스 소유자나 관리자에게 플랜 업그레이드를 요청하세요.",
     "autopilot_quota_contact_addon": "워크스페이스 소유자나 관리자에게 실행 횟수 추가 구매를 요청하세요.",
-    "autopilot_quota_contact_addon_or_upgrade": "워크스페이스 소유자나 관리자에게 실행 횟수 추가 구매나 플랜 업그레이드를 요청하세요."
+    "autopilot_quota_contact_addon_or_upgrade": "워크스페이스 소유자나 관리자에게 실행 횟수 추가 구매나 플랜 업그레이드를 요청하세요.",
+    "mark_done": "완료"
   },
   "types": {
     "issue_assigned": "할당됨",
@@ -150,7 +152,10 @@
     "unsubscribed_archived": "구독을 해제하고 보관했습니다",
     "unsubscribed_archived_subtree": "이 태스크와 하위 태스크의 구독을 해제했습니다",
     "unsubscribed_hint": "이후 업데이트는 인박스에 오지 않습니다. @멘션은 계속 알림을 받습니다.",
-    "undo": "실행 취소"
+    "undo": "실행 취소",
+    "done_archived": "{{label}}을(를) 완료로 표시하고 보관했습니다",
+    "done_archived_undo_hint": "실행 취소하면 상태를 {{status}}(으)로 되돌리고 받은편지함으로 복원합니다",
+    "done_archived_partial_undo_hint": "실행 취소하면 상태를 {{status}}(으)로 되돌립니다"
   },
   "kept": {
     "archived": "보관됨",
@@ -185,7 +190,11 @@
     "delete_failed": "알림을 삭제하지 못했습니다. 다시 시도해 주세요.",
     "unsubscribe_archive_failed": "구독 해제에 실패했습니다",
     "undo_unsubscribe_failed": "실행 취소에 실패했습니다",
-    "quick_create_recovery_failed": "원래 첨부 파일을 복원하지 못했습니다. 다시 시도하세요."
+    "quick_create_recovery_failed": "원래 첨부 파일을 복원하지 못했습니다. 다시 시도하세요.",
+    "done_archive_failed": "완료로 표시하지 못했습니다",
+    "undo_done_archive_failed": "실행 취소하지 못했습니다",
+    "undo_done_conflict": "이 이슈가 다른 곳에서 변경되어 최신 상태로 새로고침했습니다",
+    "done_archived_partial": "{{label}}을(를) 완료로 표시했지만 보관에 실패했습니다"
   },
   "delete_dialog": {
     "title": "알림을 삭제할까요?",
@@ -260,6 +269,7 @@
     "filtered_title": "현재 필터의 알림을 모두 처리했습니다",
     "filtered_remaining_other": "인박스에 다른 알림 {{count}}개가 남아 있습니다",
     "clear_and_continue": "필터 지우고 계속하기",
-    "undo_item": "{{label}} 실행 취소"
+    "undo_item": "{{label}} 실행 취소",
+    "just_done_archived": "{{label}}을(를) 완료로 표시하고 보관했습니다"
   }
 }

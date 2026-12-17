@@ -441,6 +441,10 @@
         "label": "Arquivar notificação",
         "description": "Arquivar a notificação aberta na Caixa de entrada ou restaurá-la ao visualizar os arquivados."
       },
+      "markDoneArchiveInboxItem": {
+        "label": "Marcar como concluído e arquivar",
+        "description": "Marca o item da notificação aberta como concluído e o arquiva."
+      },
       "unsubscribeArchiveInboxItem": {
         "label": "Cancelar inscrição e arquivar",
         "description": "Deixar de seguir a tarefa da notificação aberta e arquivá-la. Disponível em tarefas que não são suas nem dos seus agentes."

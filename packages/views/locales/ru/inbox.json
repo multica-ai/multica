@@ -46,7 +46,8 @@
     "unarchive": "Восстановить из архива",
     "open_in_new_tab": "Открыть в новой вкладке",
     "delete": "Удалить",
-    "unsubscribe_archive": "Отписаться и архивировать"
+    "unsubscribe_archive": "Отписаться и архивировать",
+    "mark_done_archive": "Отметить выполненной и архивировать"
   },
   "list": {
     "loading_selection": "Загрузка уведомления…",
@@ -93,7 +94,8 @@
     "autopilot_quota_portal_action": "Управление оплатой",
     "autopilot_quota_contact_upgrade": "Попросите владельца или администратора рабочего пространства сменить тариф.",
     "autopilot_quota_contact_addon": "Попросите владельца или администратора рабочего пространства купить дополнительные запуски.",
-    "autopilot_quota_contact_addon_or_upgrade": "Попросите владельца или администратора рабочего пространства купить дополнительные запуски или сменить тариф."
+    "autopilot_quota_contact_addon_or_upgrade": "Попросите владельца или администратора рабочего пространства купить дополнительные запуски или сменить тариф.",
+    "mark_done": "Выполнено"
   },
   "types": {
     "issue_assigned": "Назначено",
@@ -159,7 +161,10 @@
     "unsubscribed_archived": "Вы отписались, уведомление в архиве",
     "unsubscribed_archived_subtree": "Вы отписались от задачи и её подзадач",
     "unsubscribed_hint": "Обновления не попадут во входящие. @упоминания по-прежнему придут.",
-    "undo": "Отменить"
+    "undo": "Отменить",
+    "done_archived": "{{label}} отмечена как выполненная и архивирована",
+    "done_archived_undo_hint": "Отмена вернёт статус «{{status}}» и уведомление во входящие",
+    "done_archived_partial_undo_hint": "Отмена вернёт статус {{status}}"
   },
   "kept": {
     "archived": "В архиве",
@@ -194,7 +199,11 @@
     "delete_failed": "Не удалось удалить уведомление. Попробуйте снова.",
     "unsubscribe_archive_failed": "Не удалось отписаться",
     "undo_unsubscribe_failed": "Не удалось отменить",
-    "quick_create_recovery_failed": "Не удалось восстановить исходные вложения. Попробуйте ещё раз."
+    "quick_create_recovery_failed": "Не удалось восстановить исходные вложения. Попробуйте ещё раз.",
+    "done_archive_failed": "Не удалось отметить как выполненную",
+    "undo_done_archive_failed": "Не удалось отменить",
+    "undo_done_conflict": "Задача изменилась в другом месте — загружено актуальное состояние",
+    "done_archived_partial": "{{label}} отмечена выполненной, но архивировать не удалось"
   },
   "delete_dialog": {
     "title": "Удалить уведомление?",
@@ -287,6 +296,7 @@
     "filtered_remaining_many": "Во входящих осталось ещё {{count}} уведомлений",
     "filtered_remaining_other": "Во входящих осталось ещё {{count}} уведомлений",
     "clear_and_continue": "Сбросить фильтры и продолжить",
-    "undo_item": "Отменить {{label}}"
+    "undo_item": "Отменить {{label}}",
+    "just_done_archived": "{{label}} отмечена как выполненная и архивирована"
   }
 }

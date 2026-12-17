@@ -113,7 +113,8 @@
     "archive": "Archivar",
     "mark_unread": "Marcar como no leído",
     "mark_all_read": "Marcar toda la bandeja de entrada como leída",
-    "archive_all_read": "Archivar todos los elementos leídos de la bandeja de entrada"
+    "archive_all_read": "Archivar todos los elementos leídos de la bandeja de entrada",
+    "mark_done_archive": "Marcar como completado y archivar"
   },
   "chat": {
     "link_project": "Vincular a proyecto...",

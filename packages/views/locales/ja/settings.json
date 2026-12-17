@@ -435,6 +435,10 @@
         "label": "通知をアーカイブ",
         "description": "開いているインボックス通知をアーカイブします。アーカイブ表示中はアーカイブを解除します。"
       },
+      "markDoneArchiveInboxItem": {
+        "label": "完了にしてアーカイブ",
+        "description": "開いている受信トレイ通知の課題を完了にしてアーカイブします。"
+      },
       "unsubscribeArchiveInboxItem": {
         "label": "購読解除してアーカイブ",
         "description": "開いている通知のタスクの購読を解除し、アーカイブします。自分や自分のエージェントのタスク以外で使えます。"

@@ -441,6 +441,10 @@
         "label": "Archiver la notification",
         "description": "Archiver la notification ouverte, ou la restaurer lors de la consultation des archives."
       },
+      "markDoneArchiveInboxItem": {
+        "label": "Marquer comme terminé et archiver",
+        "description": "Marque le ticket de la notification ouverte comme terminé et l’archive."
+      },
       "unsubscribeArchiveInboxItem": {
         "label": "Se désabonner et archiver",
         "description": "Se désabonner de la tâche de la notification ouverte et l'archiver. Disponible sur les tâches qui ne sont ni à vous ni à vos agents."

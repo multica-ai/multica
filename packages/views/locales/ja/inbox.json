@@ -40,7 +40,8 @@
     "unarchive": "アーカイブ解除",
     "open_in_new_tab": "新しいタブで開く",
     "delete": "削除",
-    "unsubscribe_archive": "購読解除してアーカイブ"
+    "unsubscribe_archive": "購読解除してアーカイブ",
+    "mark_done_archive": "完了にしてアーカイブ"
   },
   "list": {
     "loading_selection": "通知を読み込み中…",
@@ -87,7 +88,8 @@
     "autopilot_quota_portal_action": "請求を管理",
     "autopilot_quota_contact_upgrade": "ワークスペースの所有者または管理者にプランのアップグレードを依頼してください。",
     "autopilot_quota_contact_addon": "ワークスペースの所有者または管理者に実行回数の追加購入を依頼してください。",
-    "autopilot_quota_contact_addon_or_upgrade": "ワークスペースの所有者または管理者に実行回数の追加購入かプランのアップグレードを依頼してください。"
+    "autopilot_quota_contact_addon_or_upgrade": "ワークスペースの所有者または管理者に実行回数の追加購入かプランのアップグレードを依頼してください。",
+    "mark_done": "完了"
   },
   "types": {
     "issue_assigned": "割り当て済み",
@@ -150,7 +152,10 @@
     "unsubscribed_archived": "購読を解除してアーカイブしました",
     "unsubscribed_archived_subtree": "このタスクとサブタスクの購読を解除しました",
     "unsubscribed_hint": "今後の更新はインボックスに届きません。@メンションは引き続き通知されます。",
-    "undo": "元に戻す"
+    "undo": "元に戻す",
+    "done_archived": "{{label}} を完了にしてアーカイブしました",
+    "done_archived_undo_hint": "元に戻すとステータスを「{{status}}」に戻し、受信トレイに復元します",
+    "done_archived_partial_undo_hint": "元に戻すとステータスを {{status}} に戻します"
   },
   "kept": {
     "archived": "アーカイブ済み",
@@ -185,7 +190,11 @@
     "delete_failed": "通知を削除できませんでした。もう一度お試しください。",
     "unsubscribe_archive_failed": "購読解除に失敗しました",
     "undo_unsubscribe_failed": "元に戻せませんでした",
-    "quick_create_recovery_failed": "元の添付ファイルを復元できませんでした。もう一度お試しください。"
+    "quick_create_recovery_failed": "元の添付ファイルを復元できませんでした。もう一度お試しください。",
+    "done_archive_failed": "完了にできませんでした",
+    "undo_done_archive_failed": "元に戻せませんでした",
+    "undo_done_conflict": "この課題は別の場所で変更されたため、最新の状態に更新しました",
+    "done_archived_partial": "{{label}} を完了にしましたが、アーカイブに失敗しました"
   },
   "delete_dialog": {
     "title": "通知を削除しますか？",
@@ -260,6 +269,7 @@
     "filtered_title": "このフィルターの通知はすべて処理済みです",
     "filtered_remaining_other": "インボックスに他の通知が {{count}} 件あります",
     "clear_and_continue": "フィルターを解除して続ける",
-    "undo_item": "{{label}} を元に戻す"
+    "undo_item": "{{label}} を元に戻す",
+    "just_done_archived": "{{label}} を完了にしてアーカイブしました"
   }
 }

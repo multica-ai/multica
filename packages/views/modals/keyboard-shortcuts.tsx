@@ -50,6 +50,7 @@ const GROUPS: readonly { id: GroupId; rows: readonly Row[] }[] = [
     id: "inbox",
     rows: [
       action("archiveInboxItem"),
+      action("markDoneArchiveInboxItem"),
       action("unsubscribeArchiveInboxItem"),
       action("snoozeInboxItem"),
       action("markInboxUnread"),
