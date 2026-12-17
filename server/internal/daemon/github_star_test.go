@@ -83,10 +83,10 @@ func TestGithubStarServiceCheckAndCache(t *testing.T) {
 
 func TestGithubStarServiceStatusClassification(t *testing.T) {
 	cases := []struct {
-		name   string
-		res    ghExecResult
-		err    error
-		want   string
+		name string
+		res  ghExecResult
+		err  error
+		want string
 	}{
 		{
 			name: "confirmed 200 is starred",

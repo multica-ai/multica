@@ -264,8 +264,15 @@ export function StarPrompt() {
         // Probe local `gh` (Desktop IPC or Web personal online local daemon)
         // before claiming a showing so already-starred users retire silently
         // without spending a showing or interrupting their work.
+        const probeUserId = user?.id ?? null;
         const ghStatus = await checkDirectGithubStar({ force: true });
-        if (!mountedRef.current || wsIdRef.current !== activeWsId) return;
+        if (
+          !mountedRef.current ||
+          wsIdRef.current !== activeWsId ||
+          (useAuthStore.getState().user?.id ?? null) !== probeUserId
+        ) {
+          return;
+        }
 
         if (ghStatus === "starred") {
           clearPendingWork();
@@ -532,9 +539,12 @@ export function StarPrompt() {
     if (!current || current.starring || current.dismissing || current.leaving || current.mode !== "gh") {
       return;
     }
+    const activeUserId = useAuthStore.getState().user?.id ?? null;
     setShowing((prev) => (prev ? { ...prev, starring: true } : prev));
     const ok = await starDirectGithubRepo();
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || (useAuthStore.getState().user?.id ?? null) !== activeUserId) {
+      return;
+    }
 
     if (!ok) {
       // Graceful in-place fallback to explicit GitHub link when local gh write fails.

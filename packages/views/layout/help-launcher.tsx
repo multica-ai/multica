@@ -65,25 +65,47 @@ export function HelpLauncher() {
   const whatsNew = useWhatsNewMenuPanel();
   const [open, setOpen] = useState(false);
   const [starring, setStarring] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Keep server-side no-nag history (`star_prompt_starred_at`, which legacy
   // builds wrote on plain browser-link clicks) separate from locally verified
   // GitHub star state. Only a verified local `gh` probe/mutation shows the
   // "Starred on GitHub" badge in the Help menu.
-  const userStarred = Boolean(useAuthStore((s) => s.user?.star_prompt_starred_at));
+  const userId = useAuthStore((s) => s.user?.id ?? null);
   const localStarStatus = useGithubStarLocalStore((s) => s.status);
   // Asked only once the menu opens, so closed sessions never call GitHub.
   const { data: stars } = useQuery({ ...githubStarsOptions(), enabled: open });
 
+  // Probe once per menu open (never re-triggering when `localStarStatus`
+  // transitions from null to "not_starred" during the same open).
   useEffect(() => {
-    if (!open || localStarStatus === "starred" || !hasDirectGithubStarBridge()) {
+    if (!open || !userId) return;
+    if (useGithubStarLocalStore.getState().status === "starred" || !hasDirectGithubStarBridge()) {
       return;
     }
+    let cancelled = false;
+    const activeUserId = userId;
     void checkDirectGithubStar().then((status) => {
-      if (status === "starred" && !userStarred) {
+      if (
+        cancelled ||
+        !mountedRef.current ||
+        (useAuthStore.getState().user?.id ?? null) !== activeUserId
+      ) {
+        return;
+      }
+      if (status === "starred" && !useAuthStore.getState().user?.star_prompt_starred_at) {
         markStarPromptStarred().catch((err) => logger.warn("failed to record existing star", err));
       }
     });
-  }, [open, userStarred, localStarStatus]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, userId]);
 
   const isVerifiedStarred = localStarStatus === "starred";
   const canDirectStar =
@@ -91,9 +113,16 @@ export function HelpLauncher() {
 
   const handleDirectStar = async () => {
     if (starring || isVerifiedStarred) return;
+    const activeUserId = useAuthStore.getState().user?.id ?? null;
     setStarring(true);
     try {
       const ok = await starDirectGithubRepo();
+      // Discard stale completions if the menu unmounted or another account
+      // signed in while the request was in flight: never credit the new user
+      // and never open an external browser tab on their behalf.
+      if (!mountedRef.current || (useAuthStore.getState().user?.id ?? null) !== activeUserId) {
+        return;
+      }
       if (ok) {
         markStarPromptStarred().catch((err) => logger.warn("failed to record confirmed star", err));
         return;
@@ -101,7 +130,9 @@ export function HelpLauncher() {
       openExternal(MULTICA_GITHUB_URL);
       setOpen(false);
     } finally {
-      setStarring(false);
+      if (mountedRef.current) {
+        setStarring(false);
+      }
     }
   };
   return (

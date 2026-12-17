@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/multica-ai/multica/server/internal/logger"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -21,6 +22,7 @@ const (
 	githubStarRelayClaimTimeout   = 4 * time.Second
 	githubStarRelayRunTimeout     = 16 * time.Second
 	githubStarRelayWaitTimeout    = 20 * time.Second
+	githubStarProbeGrantTTL       = 10 * time.Minute
 )
 
 type GithubStarRelayStatus string
@@ -46,6 +48,16 @@ type GithubStarRelayRequest struct {
 	UpdatedAt  time.Time             `json:"updated_at"`
 }
 
+// GithubStarProbeGrant binds a successful "not_starred" probe to the exact
+// user and personal local runtime that answered it, preventing a follow-up
+// star click from silently writing through a different machine/GitHub account.
+type GithubStarProbeGrant struct {
+	Token     string    `json:"token"`
+	UserID    string    `json:"user_id"`
+	RuntimeID string    `json:"runtime_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // GithubStarRelayStore coordinates pending/completed GitHub star relay requests
 // across API nodes. Single-node deployments use InMemoryGithubStarRelayStore;
 // multi-node deployments use RedisGithubStarRelayStore.
@@ -55,6 +67,8 @@ type GithubStarRelayStore interface {
 	PopPending(ctx context.Context, runtimeID string) (*GithubStarRelayRequest, error)
 	Complete(ctx context.Context, id, runtimeID, starStatus string, ok bool) error
 	Wait(ctx context.Context, id string) (*GithubStarRelayRequest, error)
+	SaveProbeGrant(ctx context.Context, userID, runtimeID string) (*GithubStarProbeGrant, error)
+	GetProbeGrant(ctx context.Context, token string) (*GithubStarProbeGrant, error)
 }
 
 // InMemoryGithubStarRelayStore is the single-node implementation with instant
@@ -62,6 +76,7 @@ type GithubStarRelayStore interface {
 type InMemoryGithubStarRelayStore struct {
 	mu       sync.Mutex
 	requests map[string]*GithubStarRelayRequest
+	grants   map[string]*GithubStarProbeGrant
 	waiters  map[string][]chan struct{}
 	now      func() time.Time
 }
@@ -69,6 +84,7 @@ type InMemoryGithubStarRelayStore struct {
 func NewInMemoryGithubStarRelayStore() *InMemoryGithubStarRelayStore {
 	return &InMemoryGithubStarRelayStore{
 		requests: make(map[string]*GithubStarRelayRequest),
+		grants:   make(map[string]*GithubStarProbeGrant),
 		waiters:  make(map[string][]chan struct{}),
 		now:      time.Now,
 	}
@@ -222,6 +238,47 @@ func (s *InMemoryGithubStarRelayStore) Wait(ctx context.Context, id string) (*Gi
 	}
 }
 
+func (s *InMemoryGithubStarRelayStore) SaveProbeGrant(_ context.Context, userID, runtimeID string) (*GithubStarProbeGrant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.currentTime()
+	if s.grants == nil {
+		s.grants = make(map[string]*GithubStarProbeGrant)
+	}
+	for tok, existing := range s.grants {
+		if !existing.ExpiresAt.After(now) {
+			delete(s.grants, tok)
+		}
+	}
+	grant := &GithubStarProbeGrant{
+		Token:     randomID(),
+		UserID:    userID,
+		RuntimeID: runtimeID,
+		ExpiresAt: now.Add(githubStarProbeGrantTTL),
+	}
+	s.grants[grant.Token] = grant
+	cp := *grant
+	return &cp, nil
+}
+
+func (s *InMemoryGithubStarRelayStore) GetProbeGrant(_ context.Context, token string) (*GithubStarProbeGrant, error) {
+	if token == "" {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	grant, ok := s.grants[token]
+	if !ok {
+		return nil, nil
+	}
+	if !grant.ExpiresAt.After(s.currentTime()) {
+		delete(s.grants, token)
+		return nil, nil
+	}
+	cp := *grant
+	return &cp, nil
+}
+
 func applyGithubStarRelayTimeout(req *GithubStarRelayRequest, now time.Time) bool {
 	if req == nil {
 		return false
@@ -267,16 +324,7 @@ func (h *Handler) selectPersonalLocalGithubStarRuntime(r *http.Request, userID s
 		return "", err
 	}
 	for _, rt := range rows {
-		if rt.RuntimeMode != "local" || rt.Status != "online" {
-			continue
-		}
-		if !rt.OwnerID.Valid || uuidToString(rt.OwnerID) != userID {
-			continue
-		}
-		if patBoundToOtherWorkspace(r, uuidToString(rt.WorkspaceID)) {
-			continue
-		}
-		if !runtimeSupportsGithubStar(rt.Metadata) {
+		if !isEligiblePersonalLocalGithubStarRuntime(r, userID, rt) {
 			continue
 		}
 		return uuidToString(rt.ID), nil
@@ -284,10 +332,43 @@ func (h *Handler) selectPersonalLocalGithubStarRuntime(r *http.Request, userID s
 	return "", nil
 }
 
+// verifyPersonalLocalGithubStarRuntime confirms that targetRuntimeID — and only
+// targetRuntimeID — is still an eligible online personal local runtime for userID.
+func (h *Handler) verifyPersonalLocalGithubStarRuntime(r *http.Request, userID, targetRuntimeID string) (bool, error) {
+	if targetRuntimeID == "" {
+		return false, nil
+	}
+	rows, err := h.Queries.ListOnlinePersonalLocalRuntimes(r.Context(), parseUUID(userID))
+	if err != nil {
+		return false, err
+	}
+	for _, rt := range rows {
+		if uuidToString(rt.ID) != targetRuntimeID {
+			continue
+		}
+		return isEligiblePersonalLocalGithubStarRuntime(r, userID, rt), nil
+	}
+	return false, nil
+}
+
+func isEligiblePersonalLocalGithubStarRuntime(r *http.Request, userID string, rt db.ListOnlinePersonalLocalRuntimesRow) bool {
+	if rt.RuntimeMode != "local" || rt.Status != "online" {
+		return false
+	}
+	if !rt.OwnerID.Valid || uuidToString(rt.OwnerID) != userID {
+		return false
+	}
+	if patBoundToOtherWorkspace(r, uuidToString(rt.WorkspaceID)) {
+		return false
+	}
+	return runtimeSupportsGithubStar(rt.Metadata)
+}
+
 // CheckStarPromptGithubStar handles POST /api/me/star-prompt/github-star/check.
 // Relays a hardcoded multica-ai/multica star check to the signed-in user's own
-// online local daemon. Degrades cleanly to {"status":"unavailable"} when no
-// eligible personal local daemon is online or the probe times out.
+// online local daemon. When the probe confirms "not_starred", returns a
+// short-lived probe_token bound to that exact (user, runtime) so a follow-up
+// star click can never switch to a different machine/GitHub account.
 func (h *Handler) CheckStarPromptGithubStar(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -323,13 +404,28 @@ func (h *Handler) CheckStarPromptGithubStar(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusOK, map[string]string{"status": protocol.GithubStarStatusUnavailable})
 		return
 	}
+	if done.StarStatus == protocol.GithubStarStatusNotStarred {
+		grant, grantErr := h.GithubStarRelayStore.SaveProbeGrant(r.Context(), userID, runtimeID)
+		if grantErr != nil || grant == nil || grant.Token == "" {
+			slog.Warn("github-star probe grant save failed", append(logger.RequestAttrs(r), "error", grantErr)...)
+			writeJSON(w, http.StatusOK, map[string]string{"status": protocol.GithubStarStatusUnavailable})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":      done.StarStatus,
+			"probe_token": grant.Token,
+		})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": done.StarStatus})
 }
 
 // StarStarPromptGithubStar handles POST /api/me/star-prompt/github-star/star.
-// Relays a hardcoded multica-ai/multica 1-click star to the signed-in user's
-// own online local daemon. Returns {"ok":false} whenever no personal local
-// daemon is eligible or starring fails so the client falls back cleanly in place.
+// Relays a hardcoded multica-ai/multica 1-click star ONLY to the exact personal
+// local runtime bound to the caller's probe_token. If the token is missing,
+// expired, belongs to another user, or the probed runtime is no longer online
+// and eligible, returns {"ok":false} so the client falls back cleanly in place
+// instead of starring through a different machine.
 func (h *Handler) StarStarPromptGithubStar(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -339,24 +435,47 @@ func (h *Handler) StarStarPromptGithubStar(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": false})
 		return
 	}
-	runtimeID, err := h.selectPersonalLocalGithubStarRuntime(r, userID)
-	if err != nil {
-		slog.Warn("github-star relay runtime lookup failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": false})
-		return
+	var body struct {
+		ProbeToken string `json:"probe_token"`
 	}
-	if runtimeID == "" {
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	probeToken := strings.TrimSpace(body.ProbeToken)
+	if probeToken == "" {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": false})
 		return
 	}
 
-	req, err := h.GithubStarRelayStore.Create(r.Context(), userID, runtimeID, protocol.GithubStarActionStar)
+	grant, err := h.GithubStarRelayStore.GetProbeGrant(r.Context(), probeToken)
+	if err != nil {
+		slog.Warn("github-star probe grant lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": false})
+		return
+	}
+	if grant == nil || grant.UserID != userID || grant.RuntimeID == "" {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": false})
+		return
+	}
+
+	eligible, err := h.verifyPersonalLocalGithubStarRuntime(r, userID, grant.RuntimeID)
+	if err != nil {
+		slog.Warn("github-star relay runtime verification failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": false})
+		return
+	}
+	if !eligible {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": false})
+		return
+	}
+
+	req, err := h.GithubStarRelayStore.Create(r.Context(), userID, grant.RuntimeID, protocol.GithubStarActionStar)
 	if err != nil {
 		slog.Warn("github-star relay enqueue failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": false})
 		return
 	}
-	h.requestDaemonPendingWork(runtimeID, protocol.PendingWorkKindGithubStar)
+	h.requestDaemonPendingWork(grant.RuntimeID, protocol.PendingWorkKindGithubStar)
 
 	waitCtx, cancel := context.WithTimeout(r.Context(), githubStarRelayWaitTimeout)
 	defer cancel()
@@ -364,11 +483,6 @@ func (h *Handler) StarStarPromptGithubStar(w http.ResponseWriter, r *http.Reques
 	if err != nil || done == nil || done.Status != GithubStarRelayCompleted || !done.OK {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": false})
 		return
-	}
-	// Idempotently retire the prompt server-side on confirmed star so closing
-	// the browser tab immediately after clicking cannot drop confirmation.
-	if _, markErr := h.Queries.MarkStarPromptStarred(r.Context(), parseUUID(userID)); markErr != nil {
-		slog.Warn("github-star relay failed to persist star_prompt_starred_at", append(logger.RequestAttrs(r), "error", markErr)...)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -450,6 +564,14 @@ func (h *Handler) CompleteDaemonGithubStarRequest(w http.ResponseWriter, r *http
 		writeError(w, http.StatusNotFound, "request not found")
 		return
 	}
+	if existing.Status == GithubStarRelayCompleted {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	if existing.Status != GithubStarRelayRunning {
+		writeError(w, http.StatusConflict, "request is not running")
+		return
+	}
 
 	starStatus := ""
 	starOK := false
@@ -465,6 +587,16 @@ func (h *Handler) CompleteDaemonGithubStarRequest(w http.ResponseWriter, r *http
 	default:
 		writeError(w, http.StatusBadRequest, "unsupported action")
 		return
+	}
+
+	// Persist star_prompt_starred_at idempotently on the daemon completion path
+	// (keyed to existing.UserID) so a confirmed star survives even if the web
+	// caller disconnected or closed its tab after the daemon claimed the request.
+	if (existing.Action == protocol.GithubStarActionStar && starOK) ||
+		(existing.Action == protocol.GithubStarActionCheck && starStatus == protocol.GithubStarStatusStarred) {
+		if _, markErr := h.Queries.MarkStarPromptStarred(r.Context(), parseUUID(existing.UserID)); markErr != nil {
+			slog.Warn("github-star relay failed to persist star_prompt_starred_at", append(logger.RequestAttrs(r), "error", markErr)...)
+		}
 	}
 
 	if err := h.GithubStarRelayStore.Complete(r.Context(), requestID, rtID, starStatus, starOK); err != nil {

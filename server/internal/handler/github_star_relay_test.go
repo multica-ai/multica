@@ -13,9 +13,9 @@ import (
 )
 
 type githubStarPendingWorkRecorder struct {
-	mu      sync.Mutex
+	mu       sync.Mutex
 	notified chan string
-	events  []string
+	events   []string
 }
 
 func newGithubStarPendingWorkRecorder() *githubStarPendingWorkRecorder {
@@ -159,9 +159,11 @@ func TestGithubStarRelayPersonalLocalDaemonEndToEnd(t *testing.T) {
 	rec, cleanup := withGithubStarStoreAndNotifier(t)
 	defer cleanup()
 
-	// 1. Check round-trip: web caller waits, daemon claims and reports "not_starred".
+	// 1. Check round-trip: web caller waits, daemon claims and reports "not_starred",
+	//    and server returns a probe_token bound to ownRT.
 	var checkResp struct {
-		Status string `json:"status"`
+		Status     string `json:"status"`
+		ProbeToken string `json:"probe_token"`
 	}
 	doneCheck := make(chan struct{})
 	go func() {
@@ -195,11 +197,11 @@ func TestGithubStarRelayPersonalLocalDaemonEndToEnd(t *testing.T) {
 	testutil.Call(t, testHandler.CompleteDaemonGithubStarRequest, completeReq).Want(http.StatusOK)
 
 	<-doneCheck
-	if checkResp.Status != protocol.GithubStarStatusNotStarred {
-		t.Fatalf("check status = %q, want not_starred", checkResp.Status)
+	if checkResp.Status != protocol.GithubStarStatusNotStarred || checkResp.ProbeToken == "" {
+		t.Fatalf("checkResp = %+v, want status=not_starred with non-empty probe_token", checkResp)
 	}
 
-	// 2. Star round-trip: web caller clicks Star, daemon confirms ok=true,
+	// 2. Star round-trip: web caller clicks Star with probe_token, daemon confirms ok=true,
 	//    and server persists star_prompt_starred_at.
 	var starResp struct {
 		OK bool `json:"ok"`
@@ -207,7 +209,9 @@ func TestGithubStarRelayPersonalLocalDaemonEndToEnd(t *testing.T) {
 	doneStar := make(chan struct{})
 	go func() {
 		defer close(doneStar)
-		req := newRequestAs(callerID, http.MethodPost, "/api/me/star-prompt/github-star/star", nil)
+		req := newRequestAs(callerID, http.MethodPost, "/api/me/star-prompt/github-star/star", map[string]string{
+			"probe_token": checkResp.ProbeToken,
+		})
 		testutil.Call(t, testHandler.StarStarPromptGithubStar, req).Want(http.StatusOK).JSON(&starResp)
 	}()
 
@@ -242,6 +246,155 @@ func TestGithubStarRelayPersonalLocalDaemonEndToEnd(t *testing.T) {
 	}
 	if starredAt == nil {
 		t.Fatalf("star_prompt_starred_at was not persisted after confirmed daemon star")
+	}
+}
+
+func TestGithubStarRelayBindsProbeToMachineAndRefusesSwitch(t *testing.T) {
+	f := testutil.New(testPool, testWorkspaceID, testUserID)
+	callerID := f.User(t, "Multi-Machine Owner", "star-relay-multimachine@example.test")
+	f.Member(t, testWorkspaceID, callerID, "member")
+	otherUserID := f.User(t, "Other Owner", "star-relay-multimachine-other@example.test")
+	f.Member(t, testWorkspaceID, otherUserID, "member")
+
+	machineA := insertGithubStarRuntime(t, f, callerID, "local", "online", "private", true)
+	rec, cleanup := withGithubStarStoreAndNotifier(t)
+	defer cleanup()
+
+	// Step 1: Probe on machine A returns not_starred + probe_token bound to A.
+	var checkResp struct {
+		Status     string `json:"status"`
+		ProbeToken string `json:"probe_token"`
+	}
+	doneCheck := make(chan struct{})
+	go func() {
+		defer close(doneCheck)
+		req := newRequestAs(callerID, http.MethodPost, "/api/me/star-prompt/github-star/check", nil)
+		testutil.Call(t, testHandler.CheckStarPromptGithubStar, req).Want(http.StatusOK).JSON(&checkResp)
+	}()
+	ev := <-rec.notified
+	if ev != machineA+":"+protocol.PendingWorkKindGithubStar {
+		t.Fatalf("check notified = %q, want machineA", ev)
+	}
+	var claimed protocol.DaemonGithubStarClaimResponse
+	testutil.Call(t, testHandler.ClaimDaemonGithubStarRequest, withURLParam(newRequestAs(callerID, http.MethodPost, "/api/daemon/runtimes/"+machineA+"/github-star/claim", nil), "runtimeId", machineA)).Want(http.StatusOK).JSON(&claimed)
+	testutil.Call(t, testHandler.CompleteDaemonGithubStarRequest, withURLParams(
+		newRequestAs(callerID, http.MethodPost, "/api/daemon/runtimes/"+machineA+"/github-star/"+claimed.Request.RequestID+"/complete", protocol.DaemonGithubStarResultRequest{Status: protocol.GithubStarStatusNotStarred}),
+		"runtimeId", machineA, "requestId", claimed.Request.RequestID,
+	)).Want(http.StatusOK)
+	<-doneCheck
+	if checkResp.ProbeToken == "" {
+		t.Fatal("expected probe_token from not_starred check")
+	}
+
+	// Step 2: Machine B comes online with a newer last_seen_at.
+	machineB := insertGithubStarRuntime(t, f, callerID, "local", "online", "private", true)
+	f.Exec(t, `UPDATE agent_runtime SET last_seen_at = now() + interval '5 minutes' WHERE id = $1`, machineB)
+
+	// Clicking Star with machine A's token MUST still target machine A, never B.
+	var starResp struct {
+		OK bool `json:"ok"`
+	}
+	doneStar := make(chan struct{})
+	go func() {
+		defer close(doneStar)
+		req := newRequestAs(callerID, http.MethodPost, "/api/me/star-prompt/github-star/star", map[string]string{
+			"probe_token": checkResp.ProbeToken,
+		})
+		testutil.Call(t, testHandler.StarStarPromptGithubStar, req).Want(http.StatusOK).JSON(&starResp)
+	}()
+	starEv := <-rec.notified
+	if starEv != machineA+":"+protocol.PendingWorkKindGithubStar {
+		t.Fatalf("star notified %q, want machineA (%s) — must never switch to newer machineB (%s)", starEv, machineA, machineB)
+	}
+	// Machine B sees nothing to claim.
+	var claimB protocol.DaemonGithubStarClaimResponse
+	testutil.Call(t, testHandler.ClaimDaemonGithubStarRequest, withURLParam(newRequestAs(callerID, http.MethodPost, "/api/daemon/runtimes/"+machineB+"/github-star/claim", nil), "runtimeId", machineB)).Want(http.StatusOK).JSON(&claimB)
+	if claimB.Request != nil {
+		t.Fatalf("machineB unexpectedly claimed %+v", claimB.Request)
+	}
+	// Complete on machine A.
+	var claimA protocol.DaemonGithubStarClaimResponse
+	testutil.Call(t, testHandler.ClaimDaemonGithubStarRequest, withURLParam(newRequestAs(callerID, http.MethodPost, "/api/daemon/runtimes/"+machineA+"/github-star/claim", nil), "runtimeId", machineA)).Want(http.StatusOK).JSON(&claimA)
+	testutil.Call(t, testHandler.CompleteDaemonGithubStarRequest, withURLParams(
+		newRequestAs(callerID, http.MethodPost, "/api/daemon/runtimes/"+machineA+"/github-star/"+claimA.Request.RequestID+"/complete", protocol.DaemonGithubStarResultRequest{OK: false}),
+		"runtimeId", machineA, "requestId", claimA.Request.RequestID,
+	)).Want(http.StatusOK)
+	<-doneStar
+
+	// Step 3: Machine A goes offline while Machine B stays online.
+	// Using A's probe_token MUST fail cleanly (ok=false) without waking B.
+	f.Exec(t, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, machineA)
+	beforeCount := rec.count()
+	testutil.Call(t, testHandler.StarStarPromptGithubStar, newRequestAs(callerID, http.MethodPost, "/api/me/star-prompt/github-star/star", map[string]string{
+		"probe_token": checkResp.ProbeToken,
+	})).Want(http.StatusOK).JSON(&starResp)
+	if starResp.OK {
+		t.Fatalf("star ok = true after probed machineA went offline, want false")
+	}
+	if rec.count() != beforeCount {
+		t.Fatalf("machineB was woken when machineA went offline: %v", rec.events)
+	}
+
+	// Step 4: Missing probe_token or another user reusing caller's probe_token fails cleanly.
+	testutil.Call(t, testHandler.StarStarPromptGithubStar, newRequestAs(callerID, http.MethodPost, "/api/me/star-prompt/github-star/star", nil)).Want(http.StatusOK).JSON(&starResp)
+	if starResp.OK {
+		t.Fatalf("star without probe_token succeeded, want false")
+	}
+	testutil.Call(t, testHandler.StarStarPromptGithubStar, newRequestAs(otherUserID, http.MethodPost, "/api/me/star-prompt/github-star/star", map[string]string{
+		"probe_token": checkResp.ProbeToken,
+	})).Want(http.StatusOK).JSON(&starResp)
+	if starResp.OK {
+		t.Fatalf("other user using caller's probe_token succeeded, want false")
+	}
+}
+
+func TestGithubStarRelayPersistsStarredEvenWhenBrowserDisconnects(t *testing.T) {
+	f := testutil.New(testPool, testWorkspaceID, testUserID)
+	callerID := f.User(t, "Disconnect Owner", "star-relay-disconnect@example.test")
+	f.Member(t, testWorkspaceID, callerID, "member")
+	ownRT := insertGithubStarRuntime(t, f, callerID, "local", "online", "private", true)
+
+	rec, cleanup := withGithubStarStoreAndNotifier(t)
+	defer cleanup()
+
+	grant, err := testHandler.GithubStarRelayStore.SaveProbeGrant(context.Background(), callerID, ownRT)
+	if err != nil {
+		t.Fatalf("SaveProbeGrant: %v", err)
+	}
+
+	browserCtx, cancelBrowser := context.WithCancel(context.Background())
+	doneStar := make(chan struct{})
+	go func() {
+		defer close(doneStar)
+		req := newRequestAs(callerID, http.MethodPost, "/api/me/star-prompt/github-star/star", map[string]string{
+			"probe_token": grant.Token,
+		}).WithContext(browserCtx)
+		testutil.Call(t, testHandler.StarStarPromptGithubStar, req).Want(http.StatusOK)
+	}()
+
+	<-rec.notified
+	var claimed protocol.DaemonGithubStarClaimResponse
+	testutil.Call(t, testHandler.ClaimDaemonGithubStarRequest, withURLParam(newRequestAs(callerID, http.MethodPost, "/api/daemon/runtimes/"+ownRT+"/github-star/claim", nil), "runtimeId", ownRT)).Want(http.StatusOK).JSON(&claimed)
+	if claimed.Request == nil {
+		t.Fatal("expected claimed star request")
+	}
+
+	// Simulate the browser tab closing / aborting HTTP request while daemon executes gh.
+	cancelBrowser()
+	<-doneStar
+
+	// Daemon still finishes and reports ok=true; DB MUST persist star_prompt_starred_at.
+	testutil.Call(t, testHandler.CompleteDaemonGithubStarRequest, withURLParams(
+		newRequestAs(callerID, http.MethodPost, "/api/daemon/runtimes/"+ownRT+"/github-star/"+claimed.Request.RequestID+"/complete", protocol.DaemonGithubStarResultRequest{OK: true}),
+		"runtimeId", ownRT, "requestId", claimed.Request.RequestID,
+	)).Want(http.StatusOK)
+
+	var starredAt *time.Time
+	if err := testPool.QueryRow(context.Background(), `SELECT star_prompt_starred_at FROM "user" WHERE id = $1`, callerID).Scan(&starredAt); err != nil {
+		t.Fatalf("query star_prompt_starred_at: %v", err)
+	}
+	if starredAt == nil {
+		t.Fatalf("star_prompt_starred_at remained NULL after daemon confirmed star following browser disconnect")
 	}
 }
 
@@ -301,5 +454,14 @@ func TestRedisGithubStarRelayStore_CrossNodeWaitAndAtomicClaim(t *testing.T) {
 	if got == nil || got.Status != GithubStarRelayCompleted || !got.OK {
 		raw, _ := json.Marshal(got)
 		t.Fatalf("Wait result = %s, want completed ok=true", raw)
+	}
+
+	grant, err := nodeA.SaveProbeGrant(ctx, "user-1", "rt-1")
+	if err != nil {
+		t.Fatalf("SaveProbeGrant: %v", err)
+	}
+	loaded, err := nodeB.GetProbeGrant(ctx, grant.Token)
+	if err != nil || loaded == nil || loaded.UserID != "user-1" || loaded.RuntimeID != "rt-1" {
+		t.Fatalf("cross-node GetProbeGrant = (%+v, %v), want user-1/rt-1", loaded, err)
 	}
 }

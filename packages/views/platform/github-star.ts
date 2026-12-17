@@ -16,8 +16,35 @@ interface DesktopGithubStarAPI {
 
 const WEB_UNAVAILABLE_COOLDOWN_MS = 60_000;
 
-let webInFlightCheck: Promise<GithubStarStatus> | null = null;
-let webLastUnavailable: { userId: string; at: number } | null = null;
+interface InFlightWebCheck {
+  userId: string;
+  epoch: number;
+  promise: Promise<GithubStarStatus>;
+}
+
+let sessionEpoch = 0;
+let lastObservedUserId: string | null = null;
+let webInFlightCheck: InFlightWebCheck | null = null;
+let webLastUnavailable: { userId: string; epoch: number; at: number } | null = null;
+let webProbeGrant: { userId: string; epoch: number; token: string } | null = null;
+
+// Invalidate in-memory relay caches/grants whenever the local store is reset
+// or the signed-in user changes (including A -> null -> A while a check is still
+// in flight with status === null) so a new session never reuses an old one.
+useGithubStarLocalStore.subscribe((state, prev) => {
+  if (state.status === null && prev.status !== null) {
+    bumpSessionEpoch(currentSignedInUserId());
+  }
+});
+if (typeof useAuthStore.subscribe === "function") {
+  useAuthStore.subscribe((state, prev) => {
+    const nextUserId = state.user?.id ?? null;
+    const prevUserId = prev.user?.id ?? null;
+    if (nextUserId !== prevUserId) {
+      bumpSessionEpoch(nextUserId);
+    }
+  });
+}
 
 function readDesktopGithubStarAPI(): DesktopGithubStarAPI | undefined {
   if (typeof window === "undefined") return undefined;
@@ -27,6 +54,27 @@ function readDesktopGithubStarAPI(): DesktopGithubStarAPI | undefined {
 function currentSignedInUserId(): string | null {
   if (typeof useAuthStore.getState !== "function") return null;
   return useAuthStore.getState().user?.id ?? null;
+}
+
+function bumpSessionEpoch(userId: string | null): number {
+  sessionEpoch += 1;
+  lastObservedUserId = userId;
+  webInFlightCheck = null;
+  webLastUnavailable = null;
+  webProbeGrant = null;
+  return sessionEpoch;
+}
+
+function syncSessionScope(): { userId: string | null; epoch: number } {
+  const userId = currentSignedInUserId();
+  if (userId !== lastObservedUserId) {
+    bumpSessionEpoch(userId);
+  }
+  return { userId, epoch: sessionEpoch };
+}
+
+function isCurrentSession(userId: string | null, epoch: number): boolean {
+  return currentSignedInUserId() === userId && sessionEpoch === epoch;
 }
 
 /** True when Electron's local `gh` IPC bridge is available directly in this shell. */
@@ -70,54 +118,87 @@ function normalizeStatus(raw: unknown): GithubStarStatus {
 export async function checkDirectGithubStar(options?: {
   force?: boolean;
 }): Promise<GithubStarStatus> {
+  const { userId, epoch } = syncSessionScope();
   const desktop = readDesktopGithubStarAPI();
   if (desktop?.checkGithubStar) {
     try {
       const result = await desktop.checkGithubStar();
+      if (!isCurrentSession(userId, epoch)) {
+        return "unavailable";
+      }
       const status = normalizeStatus(result?.status);
+      if (useGithubStarLocalStore.getState().status === "starred") {
+        return "starred";
+      }
       useGithubStarLocalStore.getState().setStatus(status);
       return status;
     } catch {
-      useGithubStarLocalStore.getState().setStatus("unavailable");
+      if (
+        isCurrentSession(userId, epoch) &&
+        useGithubStarLocalStore.getState().status !== "starred"
+      ) {
+        useGithubStarLocalStore.getState().setStatus("unavailable");
+      }
       return "unavailable";
     }
   }
 
-  const userId = currentSignedInUserId();
   if (!userId || !hasWebDaemonGithubStarRelay()) {
     return "unavailable";
   }
 
-  // Reset cooldown when the store was reset (e.g. logout/account switch) or user changed.
   const storeStatus = useGithubStarLocalStore.getState().status;
-  if (storeStatus === null || webLastUnavailable?.userId !== userId) {
-    webLastUnavailable = null;
-  }
   if (
     !options?.force &&
     storeStatus === "unavailable" &&
     webLastUnavailable &&
+    webLastUnavailable.userId === userId &&
+    webLastUnavailable.epoch === epoch &&
     Date.now() - webLastUnavailable.at < WEB_UNAVAILABLE_COOLDOWN_MS
   ) {
     return "unavailable";
   }
-  if (webInFlightCheck) {
-    return webInFlightCheck;
+  if (
+    webInFlightCheck &&
+    webInFlightCheck.userId === userId &&
+    webInFlightCheck.epoch === epoch
+  ) {
+    return webInFlightCheck.promise;
   }
 
-  webInFlightCheck = (async () => {
+  const entry: InFlightWebCheck = {
+    userId,
+    epoch,
+    promise: Promise.resolve("unavailable"),
+  };
+  entry.promise = (async () => {
     try {
       const result = await api.checkGithubStarViaDaemon();
-      const status = normalizeStatus(result?.status);
-      // Ignore stale probe results if the signed-in user changed mid-flight.
-      if (currentSignedInUserId() !== userId) {
+      if (!isCurrentSession(userId, epoch)) {
         return "unavailable" as const;
       }
-      if (status === "unavailable") {
-        webLastUnavailable = { userId, at: Date.now() };
+      let status = normalizeStatus(result?.status);
+      const probeToken =
+        typeof result?.probe_token === "string" && result.probe_token.trim().length > 0
+          ? result.probe_token.trim()
+          : null;
+      // On Web relay, "not_starred" must carry a server-issued probe_token
+      // bound to the probed machine; without one, degrade to "unavailable".
+      if (status === "not_starred" && !probeToken) {
+        status = "unavailable";
+      }
+
+      if (status === "not_starred" && probeToken) {
+        webProbeGrant = { userId, epoch, token: probeToken };
+        webLastUnavailable = null;
+      } else if (status === "unavailable") {
+        webProbeGrant = null;
+        webLastUnavailable = { userId, epoch, at: Date.now() };
       } else {
+        webProbeGrant = null;
         webLastUnavailable = null;
       }
+
       // Never downgrade a confirmed starred status from a stale probe.
       if (useGithubStarLocalStore.getState().status === "starred") {
         return "starred" as const;
@@ -125,31 +206,40 @@ export async function checkDirectGithubStar(options?: {
       useGithubStarLocalStore.getState().setStatus(status);
       return status;
     } catch {
-      if (currentSignedInUserId() === userId) {
-        webLastUnavailable = { userId, at: Date.now() };
+      if (isCurrentSession(userId, epoch)) {
+        webProbeGrant = null;
+        webLastUnavailable = { userId, epoch, at: Date.now() };
         if (useGithubStarLocalStore.getState().status !== "starred") {
           useGithubStarLocalStore.getState().setStatus("unavailable");
         }
       }
       return "unavailable" as const;
     } finally {
-      webInFlightCheck = null;
+      if (webInFlightCheck === entry) {
+        webInFlightCheck = null;
+      }
     }
   })();
 
-  return webInFlightCheck;
+  webInFlightCheck = entry;
+  return entry.promise;
 }
 
 /**
  * Attempts a 1-click local GitHub star via Desktop IPC or Web's personal
- * online local daemon relay. Returns true only on confirmed success.
+ * online local daemon relay. Returns true only on confirmed boolean success
+ * within the same signed-in session.
  */
 export async function starDirectGithubRepo(): Promise<boolean> {
+  const { userId, epoch } = syncSessionScope();
   const desktop = readDesktopGithubStarAPI();
   if (desktop?.starGithubRepo) {
     try {
       const result = await desktop.starGithubRepo();
-      if (result?.ok) {
+      if (!isCurrentSession(userId, epoch)) {
+        return false;
+      }
+      if (result?.ok === true) {
         useGithubStarLocalStore.getState().setStatus("starred");
         return true;
       }
@@ -159,17 +249,23 @@ export async function starDirectGithubRepo(): Promise<boolean> {
     }
   }
 
-  const userId = currentSignedInUserId();
   if (!userId || !hasWebDaemonGithubStarRelay()) {
     return false;
   }
+  const grant = webProbeGrant;
+  if (!grant || grant.userId !== userId || grant.epoch !== epoch || !grant.token) {
+    return false;
+  }
+
   try {
-    const result = await api.starGithubRepoViaDaemon();
-    if (result?.ok) {
-      if (currentSignedInUserId() === userId) {
-        webLastUnavailable = null;
-        useGithubStarLocalStore.getState().setStatus("starred");
-      }
+    const result = await api.starGithubRepoViaDaemon(grant.token);
+    if (!isCurrentSession(userId, epoch)) {
+      return false;
+    }
+    if (result?.ok === true) {
+      webProbeGrant = null;
+      webLastUnavailable = null;
+      useGithubStarLocalStore.getState().setStatus("starred");
       return true;
     }
     return false;

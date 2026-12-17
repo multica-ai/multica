@@ -768,7 +768,9 @@ describe("StarPrompt on Web with personal online local daemon relay", () => {
   });
 
   it("stars in place on web via the personal local daemon relay and shows confirmation", async () => {
-    const checkGithubStarViaDaemon = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const checkGithubStarViaDaemon = vi
+      .fn()
+      .mockResolvedValue({ status: "not_starred" as const, probe_token: "probe-card-1" });
     const starGithubRepoViaDaemon = vi.fn().mockResolvedValue({ ok: true });
     setApiInstance({
       listIssues,
@@ -785,14 +787,16 @@ describe("StarPrompt on Web with personal online local daemon relay", () => {
       fireEvent.click(starButton);
     });
 
-    expect(starGithubRepoViaDaemon).toHaveBeenCalledTimes(1);
+    expect(starGithubRepoViaDaemon).toHaveBeenCalledWith("probe-card-1");
     expect(markStarPromptStarred).toHaveBeenCalledTimes(1);
     expect(useGithubStarLocalStore.getState().status).toBe("starred");
     expect(screen.getByText("Thanks for starring Multica")).toBeInTheDocument();
   });
 
   it("degrades in place to Open GitHub link on web when the daemon relay star fails", async () => {
-    const checkGithubStarViaDaemon = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const checkGithubStarViaDaemon = vi
+      .fn()
+      .mockResolvedValue({ status: "not_starred" as const, probe_token: "probe-card-2" });
     const starGithubRepoViaDaemon = vi.fn().mockResolvedValue({ ok: false });
     setApiInstance({
       listIssues,
@@ -809,6 +813,7 @@ describe("StarPrompt on Web with personal online local daemon relay", () => {
       fireEvent.click(starButton);
     });
 
+    expect(starGithubRepoViaDaemon).toHaveBeenCalledWith("probe-card-2");
     expect(markStarPromptStarred).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Star Multica on GitHub" })).toHaveAttribute(
       "href",

@@ -292,9 +292,11 @@ describe("HelpLauncher", () => {
     expect(await screen.findByRole("menuitem", { name: /Star on GitHub/ })).toBeInTheDocument();
   });
 
-  it("stars in place on web via the user's personal online local daemon relay", async () => {
+  it("stars in place on web via the user's personal online local daemon relay and probes only once on open", async () => {
     vi.mocked(isDesktopShell).mockReturnValue(false);
-    const checkGithubStarViaDaemon = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const checkGithubStarViaDaemon = vi
+      .fn()
+      .mockResolvedValue({ status: "not_starred" as const, probe_token: "probe-web-1" });
     const starGithubRepoViaDaemon = vi.fn().mockResolvedValue({ ok: true });
     setApiInstance({
       checkGithubStarViaDaemon,
@@ -303,22 +305,27 @@ describe("HelpLauncher", () => {
 
     render(<HelpLauncher />);
     fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
-    await waitFor(() => expect(checkGithubStarViaDaemon).toHaveBeenCalledTimes(1));
-
     const item = await screen.findByRole("menuitem", { name: /Star on GitHub/ });
+    // Updating localStarStatus from null -> "not_starred" must NOT re-trigger a second probe.
+    expect(checkGithubStarViaDaemon).toHaveBeenCalledTimes(1);
+
     await act(async () => {
       fireEvent.click(item);
     });
 
-    expect(starGithubRepoViaDaemon).toHaveBeenCalledTimes(1);
+    expect(starGithubRepoViaDaemon).toHaveBeenCalledWith("probe-web-1");
     expect(markStarPromptStarred).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("link", { name: /Starred on GitHub/ })).toBeInTheDocument();
   });
 
-  it("falls back to external GitHub link on web when daemon relay star fails", async () => {
+  it("falls back to external GitHub link on web when daemon relay star fails or returns non-boolean ok", async () => {
     vi.mocked(isDesktopShell).mockReturnValue(false);
-    const checkGithubStarViaDaemon = vi.fn().mockResolvedValue({ status: "not_starred" as const });
-    const starGithubRepoViaDaemon = vi.fn().mockResolvedValue({ ok: false });
+    const checkGithubStarViaDaemon = vi
+      .fn()
+      .mockResolvedValue({ status: "not_starred" as const, probe_token: "probe-web-2" });
+    const starGithubRepoViaDaemon = vi
+      .fn()
+      .mockResolvedValue({ ok: "false" as unknown as boolean });
     setApiInstance({
       checkGithubStarViaDaemon,
       starGithubRepoViaDaemon,
@@ -326,8 +333,6 @@ describe("HelpLauncher", () => {
 
     render(<HelpLauncher />);
     fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
-    await waitFor(() => expect(checkGithubStarViaDaemon).toHaveBeenCalledTimes(1));
-
     const item = await screen.findByRole("menuitem", { name: /Star on GitHub/ });
     await act(async () => {
       fireEvent.click(item);
@@ -335,5 +340,82 @@ describe("HelpLauncher", () => {
 
     expect(openExternalMock).toHaveBeenCalledWith("https://github.com/multica-ai/multica");
     expect(markStarPromptStarred).not.toHaveBeenCalled();
+    expect(useGithubStarLocalStore.getState().status).toBe("not_starred");
+  });
+
+  it("isolates in-flight star and probe requests across account switches and unmounts", async () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    let resolveStarA: ((res: { ok: boolean }) => void) | null = null;
+    const checkGithubStarViaDaemon = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "not_starred" as const, probe_token: "probe-a" })
+      .mockResolvedValueOnce({ status: "not_starred" as const, probe_token: "probe-b" });
+    const starGithubRepoViaDaemon = vi.fn(
+      () =>
+        new Promise<{ ok: boolean }>((resolve) => {
+          resolveStarA = resolve;
+        }),
+    );
+    setApiInstance({
+      checkGithubStarViaDaemon,
+      starGithubRepoViaDaemon,
+    } as unknown as ApiClient);
+
+    // User A opens Help and clicks Star; before it settles, Help unmounts and User B logs in.
+    authStore.setState({ user: { id: "user-a", star_prompt_starred_at: null } });
+    const first = render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    const itemA = await screen.findByRole("menuitem", { name: /Star on GitHub/ });
+    fireEvent.click(itemA);
+    await waitFor(() => expect(starGithubRepoViaDaemon).toHaveBeenCalledWith("probe-a"));
+
+    first.unmount();
+    authStore.setState({ user: { id: "user-b", star_prompt_starred_at: null } });
+    useGithubStarLocalStore.getState().reset();
+
+    // User A's late success must NOT credit User B, update store, or open external URL.
+    await act(async () => {
+      resolveStarA?.({ ok: true });
+      await Promise.resolve();
+    });
+    expect(markStarPromptStarred).not.toHaveBeenCalled();
+    expect(openExternalMock).not.toHaveBeenCalled();
+    expect(useGithubStarLocalStore.getState().status).toBeNull();
+
+    // User B opening Help starts its own fresh probe (never reuses User A's).
+    let resolveCheckA: ((res: { status: "starred" }) => void) | null = null;
+    const checkScoped = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ status: "starred" }>((resolve) => {
+            resolveCheckA = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ status: "not_starred" as const, probe_token: "probe-b-2" });
+    setApiInstance({
+      checkGithubStarViaDaemon: checkScoped,
+      starGithubRepoViaDaemon,
+    } as unknown as ApiClient);
+
+    authStore.setState({ user: { id: "user-a2", star_prompt_starred_at: null } });
+    const runA2 = render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    await waitFor(() => expect(checkScoped).toHaveBeenCalledTimes(1));
+    runA2.unmount();
+
+    authStore.setState({ user: { id: "user-b2", star_prompt_starred_at: null } });
+    useGithubStarLocalStore.getState().reset();
+    render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    await waitFor(() => expect(checkScoped).toHaveBeenCalledTimes(2));
+
+    // Late resolution of user-a2's check must NOT mark user-b2 starred.
+    await act(async () => {
+      resolveCheckA?.({ status: "starred" });
+      await Promise.resolve();
+    });
+    expect(markStarPromptStarred).not.toHaveBeenCalled();
+    expect(useGithubStarLocalStore.getState().status).toBe("not_starred");
   });
 });

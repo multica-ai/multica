@@ -673,6 +673,8 @@ import {
   WorkspacePinnedSchema,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
+  GithubStarCheckResponseSchema,
+  GithubStarActionResponseSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -1700,17 +1702,31 @@ export class ApiClient {
     });
   }
 
-  async checkGithubStarViaDaemon(): Promise<{ status: "starred" | "not_starred" | "unavailable" }> {
-    return this.fetch<{ status: "starred" | "not_starred" | "unavailable" }>(
-      "/api/me/star-prompt/github-star/check",
-      { method: "POST" },
+  async checkGithubStarViaDaemon(): Promise<{
+    status: "starred" | "not_starred" | "unavailable";
+    probe_token?: string;
+  }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/check", {
+      method: "POST",
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarCheckResponseSchema,
+      { status: "unavailable" },
+      { endpoint: "POST /api/me/star-prompt/github-star/check" },
     );
   }
 
-  async starGithubRepoViaDaemon(): Promise<{ ok: boolean }> {
-    return this.fetch<{ ok: boolean }>(
-      "/api/me/star-prompt/github-star/star",
-      { method: "POST" },
+  async starGithubRepoViaDaemon(probeToken: string): Promise<{ ok: boolean }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/star", {
+      method: "POST",
+      body: JSON.stringify({ probe_token: probeToken }),
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarActionResponseSchema,
+      { ok: false },
+      { endpoint: "POST /api/me/star-prompt/github-star/star" },
     );
   }
 

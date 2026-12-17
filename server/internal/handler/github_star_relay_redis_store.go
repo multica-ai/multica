@@ -11,16 +11,18 @@ import (
 )
 
 const (
-	githubStarRelayKeyPrefix     = "mul:" + runtimePendingRedisHashTag + ":github_star:req:"
-	githubStarRelayPendingPrefix = "mul:" + runtimePendingRedisHashTag + ":github_star:pending:"
-	githubStarRedisPopMaxRetries = 5
-	githubStarRedisWaitInterval  = 120 * time.Millisecond
+	githubStarRelayKeyPrefix      = "mul:" + runtimePendingRedisHashTag + ":github_star:req:"
+	githubStarRelayPendingPrefix  = "mul:" + runtimePendingRedisHashTag + ":github_star:pending:"
+	githubStarProbeGrantKeyPrefix = "mul:" + runtimePendingRedisHashTag + ":github_star:probe:"
+	githubStarRedisPopMaxRetries  = 5
+	githubStarRedisWaitInterval   = 120 * time.Millisecond
 )
 
 func githubStarRelayKey(id string) string { return githubStarRelayKeyPrefix + id }
 func githubStarRelayPendingKey(runtimeID string) string {
 	return githubStarRelayPendingPrefix + runtimeID
 }
+func githubStarProbeGrantKey(token string) string { return githubStarProbeGrantKeyPrefix + token }
 
 // RedisGithubStarRelayStore stores personal-local-daemon GitHub star relay
 // requests in Redis so any API replica can enqueue, claim, complete, and wait
@@ -161,4 +163,42 @@ func (s *RedisGithubStarRelayStore) Wait(ctx context.Context, id string) (*Githu
 		case <-ticker.C:
 		}
 	}
+}
+
+func (s *RedisGithubStarRelayStore) SaveProbeGrant(ctx context.Context, userID, runtimeID string) (*GithubStarProbeGrant, error) {
+	grant := &GithubStarProbeGrant{
+		Token:     randomID(),
+		UserID:    userID,
+		RuntimeID: runtimeID,
+		ExpiresAt: time.Now().Add(githubStarProbeGrantTTL),
+	}
+	data, err := json.Marshal(grant)
+	if err != nil {
+		return nil, fmt.Errorf("marshal github star probe grant: %w", err)
+	}
+	if err := s.rdb.Set(ctx, githubStarProbeGrantKey(grant.Token), data, githubStarProbeGrantTTL).Err(); err != nil {
+		return nil, fmt.Errorf("persist github star probe grant: %w", err)
+	}
+	return grant, nil
+}
+
+func (s *RedisGithubStarRelayStore) GetProbeGrant(ctx context.Context, token string) (*GithubStarProbeGrant, error) {
+	if token == "" {
+		return nil, nil
+	}
+	raw, err := s.rdb.Get(ctx, githubStarProbeGrantKey(token)).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get github star probe grant: %w", err)
+	}
+	var grant GithubStarProbeGrant
+	if err := json.Unmarshal(raw, &grant); err != nil {
+		return nil, fmt.Errorf("decode github star probe grant: %w", err)
+	}
+	if !grant.ExpiresAt.After(time.Now()) {
+		return nil, nil
+	}
+	return &grant, nil
 }

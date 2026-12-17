@@ -557,17 +557,17 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
-	cfg        Config
-	client     *Client
-	repoCache  repoCacheBackend
-	skillCache *SkillBundleCache
-	warmPool         *agent.WarmSessionPool
-	larkCLIInstaller *larkCLIInstaller
-	githubStarMu     sync.Mutex
-	githubStar       *githubStarService
+	cfg                  Config
+	client               *Client
+	repoCache            repoCacheBackend
+	skillCache           *SkillBundleCache
+	warmPool             *agent.WarmSessionPool
+	larkCLIInstaller     *larkCLIInstaller
+	githubStarMu         sync.Mutex
+	githubStar           *githubStarService
 	githubStarClaiming   map[string]bool
 	githubStarClaimAgain map[string]bool
-	logger           *slog.Logger
+	logger               *slog.Logger
 
 	// gitCALastErr is the last applyGitCACerts failure, so a persistent one
 	// (e.g. on Windows) is logged once rather than on every repo refresh.
