@@ -312,5 +312,32 @@
     },
     "queue_label": "웨이크업: {{title}}",
     "queue_fallback": "웨이크업"
+  },
+  "commit_changes": {
+    "repositories": "저장소 {{total}}개",
+    "new_repository": "새 저장소",
+    "no_baseline": "실행 시작 후 발견한 저장소입니다. 비교할 초기 상태가 없습니다.",
+    "scan_failed": "일부 저장소를 확인하지 못했습니다.",
+    "branch_changed": "Git 브랜치가 변경되었거나 분리된 HEAD가 다른 커밋으로 이동했습니다. 이전 변경 사항이 포함될 수 있습니다.",
+    "repository_missing": "저장소 사용 불가",
+    "heading": "이 실행의 파일 변경 사항",
+    "files": "변경된 파일",
+    "incomplete": "기록 한도로 인해 일부 변경 사항이 생략되었습니다.",
+    "unavailable": "이 파일의 차이를 완전히 기록하지 못했습니다. 저장소에서 확인하세요.",
+    "no_text": "표시할 텍스트 차이가 없습니다.",
+    "loading": "파일 변경 사항을 불러오는 중…",
+    "retry": "변경 사항 다시 불러오기",
+    "empty": "이 실행에 사용 가능한 파일 변경 기록이 없습니다. 이전 버전의 실행이거나 보고에 실패한 경우 기록이 없을 수 있습니다.",
+    "worktree": "작업 트리: 실행 전후",
+    "commits": "커밋 범위",
+    "draft": "저장된 초안",
+    "recorded_files_other": "파일 {{count}}개",
+    "incomplete_record": "기록 불완전",
+    "repositories_omitted": "처음 8개 저장소만 기록합니다. 다른 저장소의 변경 사항은 표시되지 않을 수 있습니다.",
+    "worktree_unavailable": "작업 트리 변경 사항을 기록하지 못했습니다.",
+    "commits_unavailable": "커밋 범위의 변경 사항을 기록하지 못했습니다.",
+    "draft_unavailable": "저장된 초안의 변경 사항을 기록하지 못했습니다.",
+    "worktree_unchanged": "실행 전후 작업 트리에 차이가 없습니다.",
+    "comparison_unchanged": "이 비교 범위에 파일 변경 사항이 없습니다."
   }
 }

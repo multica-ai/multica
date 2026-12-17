@@ -16,6 +16,11 @@ import { issueKeys } from "@multica/core/issues/queries";
 import type { TimelineEntry } from "@multica/core/types";
 import type { TimelineItem } from "./build-timeline";
 
+vi.mock("../commit-changes/commit-changes", () => ({
+  TaskCommitChanges: ({ taskId }: { taskId: string }) => (
+    <button type="button" data-task-id={taskId}>Run changes</button>
+  ),
+}));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
 vi.mock("./use-trace-issue-labels", () => ({
   useTraceIssueLabels: () => (text: string) => text.replaceAll("01a07eca-8e82-775e-be06-e4a97ccfa299", "DEV-17"),
@@ -291,6 +296,15 @@ function codeBlock(text: string) {
 }
 
 describe("AgentTranscriptDialog", () => {
+  it.each(["queued", "running"] as const)("hides changes for a %s run", (status) => {
+    renderDialog([], { task: { ...baseTask, status } });
+    expect(screen.queryByRole("button", { name: "Run changes" })).not.toBeInTheDocument();
+  });
+
+  it("offers run changes for runs without an associated issue", () => {
+    renderDialog([], { task: { ...baseTask, issue_id: "" } });
+    expect(screen.getByRole("button", { name: "Run changes" })).toHaveAttribute("data-task-id", baseTask.id);
+  });
   it.each([
     { type: "text", label: "Agent", icon: ".icon-bot" },
     { type: "thinking", label: "Thinking", icon: ".icon-brain" },

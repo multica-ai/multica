@@ -312,5 +312,32 @@
     },
     "queue_label": "喚醒：{{title}}",
     "queue_fallback": "喚醒"
+  },
+  "commit_changes": {
+    "repositories": "{{total}} 個儲存庫",
+    "new_repository": "新發現的儲存庫",
+    "no_baseline": "執行開始後才發現此儲存庫，缺少起始基準，無法比較檔案變化。",
+    "scan_failed": "未能完成所有儲存庫的檢查。",
+    "branch_changed": "本輪切換了 Git 分支，或分離狀態下的 HEAD 指向了其他提交。差異可能包含既有變更。",
+    "repository_missing": "儲存庫無法使用",
+    "heading": "本輪檔案變更",
+    "files": "變更檔案",
+    "incomplete": "受記錄上限限制，僅顯示部分差異。",
+    "unavailable": "此檔案的差異未能完整記錄，請在儲存庫中檢視。",
+    "no_text": "沒有可顯示的文字差異。",
+    "loading": "正在載入檔案變更...",
+    "retry": "重新載入差異",
+    "empty": "此輪執行沒有可用的檔案變更記錄。舊版執行或回報失敗時可能缺少記錄。",
+    "worktree": "工作樹：執行前後",
+    "commits": "提交範圍",
+    "draft": "已儲存草稿",
+    "recorded_files_other": "{{count}} 個檔案",
+    "incomplete_record": "記錄不完整",
+    "repositories_omitted": "每輪最多擷取前 8 個儲存庫，其他儲存庫的變更可能未顯示。",
+    "worktree_unavailable": "無法擷取工作樹差異。",
+    "commits_unavailable": "無法擷取提交範圍的差異。",
+    "draft_unavailable": "無法擷取已儲存草稿的差異。",
+    "worktree_unchanged": "本輪工作樹無淨變更。",
+    "comparison_unchanged": "此比較範圍內沒有檔案變更。"
   }
 }

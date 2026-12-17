@@ -317,5 +317,33 @@
     },
     "queue_label": "Recordatorio: {{title}}",
     "queue_fallback": "Recordatorio"
+  },
+  "commit_changes": {
+    "repositories": "{{total}} repositorios",
+    "new_repository": "Nuevo repositorio",
+    "no_baseline": "Se detectó este repositorio después del inicio. No hay una referencia inicial para comparar.",
+    "scan_failed": "No se pudieron comprobar todos los repositorios.",
+    "branch_changed": "Cambió la rama de Git o el HEAD separado apunta a otro commit. La comparación puede incluir cambios anteriores.",
+    "repository_missing": "Repositorio no disponible",
+    "heading": "Cambios de archivos de esta ejecución",
+    "files": "Archivos modificados",
+    "incomplete": "Se omitieron algunos cambios por los límites de registro.",
+    "unavailable": "No se pudo registrar el diff completo de este archivo. Revísalo en el repositorio.",
+    "no_text": "No hay un diff de texto disponible.",
+    "loading": "Cargando cambios…",
+    "retry": "Volver a cargar los cambios",
+    "empty": "No hay un registro de cambios de archivos disponible para esta ejecución. Las ejecuciones antiguas o los fallos al enviar el informe pueden dejarla sin registro.",
+    "worktree": "Árbol de trabajo: inicio y fin",
+    "commits": "Commits",
+    "draft": "Borrador guardado",
+    "recorded_files_one": "{{count}} archivo",
+    "recorded_files_other": "{{count}} archivos",
+    "incomplete_record": "Registro incompleto",
+    "repositories_omitted": "Solo se registran los primeros 8 repositorios. Es posible que falten cambios de otros repositorios.",
+    "worktree_unavailable": "No se pudieron registrar los cambios del árbol de trabajo.",
+    "commits_unavailable": "No se pudieron registrar los cambios de los commits.",
+    "draft_unavailable": "No se pudieron registrar los cambios del borrador guardado.",
+    "worktree_unchanged": "No hay cambios netos en el árbol de trabajo.",
+    "comparison_unchanged": "No hay cambios de archivos en esta comparación."
   }
 }
