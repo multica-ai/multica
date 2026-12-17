@@ -17,6 +17,13 @@ export {
   type ValidateLocalDirectoryResult,
 } from "./local-directory";
 export {
+  hasDirectGithubStarBridge,
+  checkDirectGithubStar,
+  starDirectGithubRepo,
+  useGithubStarLocalStore,
+  type GithubStarStatus,
+} from "./github-star";
+export {
   themeFolderAPI,
   type ThemeFolderAPI,
   type ThemeFolderFile,

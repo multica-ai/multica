@@ -1,13 +1,29 @@
-import { cloneElement, type ReactElement, type ReactNode } from "react";
-import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { act, cloneElement, type ReactElement, type ReactNode } from "react";
+import { fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { configStore } from "@multica/core/config";
 import { githubStarsOptions } from "@multica/core/github/stars";
-import { markStarPromptStarred } from "@multica/core/star-prompt";
+import {
+  markStarPromptStarred,
+  useGithubStarLocalStore,
+} from "@multica/core/star-prompt";
 import enLayout from "../locales/en/layout.json";
 import { isDesktopShell } from "../platform/local-directory";
 import { HelpLauncher } from "./help-launcher";
+
+const openExternalMock = vi.hoisted(() => vi.fn());
+const authStore = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { create } = require("zustand") as typeof import("zustand");
+  return create<{ user: { id: string; star_prompt_starred_at: string | null } | null }>(() => ({
+    user: { id: "u1", star_prompt_starred_at: null },
+  }));
+});
+
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: authStore,
+}));
 
 // The download entry is gated on the desktop-shell probe, which reads a
 // preload-injected bridge that jsdom never has. Mock it so both platforms are
@@ -16,9 +32,19 @@ vi.mock("../platform/local-directory", () => ({
   isDesktopShell: vi.fn(() => false),
 }));
 
-vi.mock("@multica/core/star-prompt", () => ({
-  markStarPromptStarred: vi.fn(() => Promise.resolve()),
+vi.mock("../platform/open-external", () => ({
+  openExternal: openExternalMock,
 }));
+
+vi.mock("@multica/core/star-prompt", async () => {
+  const actual = await vi.importActual<typeof import("@multica/core/star-prompt")>(
+    "@multica/core/star-prompt",
+  );
+  return {
+    ...actual,
+    markStarPromptStarred: vi.fn(() => Promise.resolve()),
+  };
+});
 
 // The What's new entry is covered with the real menu in whats-new-menu-panel.test.tsx.
 vi.mock("../whats-new/whats-new-menu-panel", () => ({
@@ -61,7 +87,17 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
   const { createContext, useContext } = await import("react");
   const GroupContext = createContext(false);
   return {
-    DropdownMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
+    DropdownMenu: ({
+      children,
+      onOpenChange,
+    }: {
+      children: ReactNode;
+      onOpenChange?: (open: boolean) => void;
+    }) => (
+      <div data-testid="mock-help-menu" onMouseEnter={() => onOpenChange?.(true)}>
+        {children}
+      </div>
+    ),
     DropdownMenuContent: ({ children }: { children: ReactNode }) => <>{children}</>,
     // Base UI's `render` prop swaps in a caller-supplied element (here the
     // <a>) and adopts the item's children. Flattening it to a bare fragment —
@@ -71,11 +107,20 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
       children,
       render,
       onClick,
+      disabled,
     }: {
       children: ReactNode;
       render?: ReactElement;
-      onClick?: () => void;
-    }) => (render ? cloneElement(render, { onClick } as object, children) : <>{children}</>),
+      onClick?: (event: React.MouseEvent) => void;
+      disabled?: boolean;
+    }) =>
+      render ? (
+        cloneElement(render, { onClick } as object, children)
+      ) : (
+        <button type="button" role="menuitem" disabled={disabled} onClick={onClick}>
+          {children}
+        </button>
+      ),
     DropdownMenuGroup: ({ children }: { children: ReactNode }) => (
       <GroupContext.Provider value={true}>{children}</GroupContext.Provider>
     ),
@@ -94,6 +139,18 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
 
 let qc: QueryClient;
 
+function setDesktopGithubBridge(bridge?: {
+  checkGithubStar: () => Promise<{ status: "starred" | "not_starred" | "unavailable" }>;
+  starGithubRepo: () => Promise<{ ok: boolean }>;
+}) {
+  const win = window as unknown as { desktopAPI?: Record<string, unknown> };
+  if (!bridge) {
+    delete win.desktopAPI;
+    return;
+  }
+  win.desktopAPI = { ...bridge };
+}
+
 function render(ui: ReactElement) {
   return rtlRender(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
@@ -102,10 +159,15 @@ beforeEach(() => {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(isDesktopShell).mockReturnValue(false);
   i18nState.language = "en";
+  useGithubStarLocalStore.getState().reset();
+  setDesktopGithubBridge(undefined);
 });
 
 afterEach(() => {
   configStore.getState().setServerVersion("");
+  setDesktopGithubBridge(undefined);
+  useGithubStarLocalStore.getState().reset();
+  vi.clearAllMocks();
   qc.clear();
 });
 
@@ -154,17 +216,73 @@ describe("HelpLauncher", () => {
     expect(screen.getByText("Documentation")).toBeInTheDocument();
   });
 
-  it("links to the GitHub repo and retires the star prompt on click", () => {
+  it("links to the GitHub repo on web without falsely marking confirmed starred", () => {
     render(<HelpLauncher />);
     const link = screen.getByRole("link", { name: /Star on GitHub/ });
     expect(link).toHaveAttribute("href", "https://github.com/multica-ai/multica");
     fireEvent.click(link);
-    expect(markStarPromptStarred).toHaveBeenCalledTimes(1);
+    expect(markStarPromptStarred).not.toHaveBeenCalled();
   });
 
   it("shows the star count once it is known", () => {
     qc.setQueryData(githubStarsOptions().queryKey, 37_612);
     render(<HelpLauncher />);
     expect(screen.getByRole("link", { name: /Star on GitHub/ })).toHaveTextContent("37.6k");
+  });
+
+  it("stars in place via local gh on desktop and retires the star prompt", async () => {
+    vi.mocked(isDesktopShell).mockReturnValue(true);
+    const checkGithubStar = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const starGithubRepo = vi.fn().mockResolvedValue({ ok: true });
+    setDesktopGithubBridge({ checkGithubStar, starGithubRepo });
+
+    render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    await waitFor(() => expect(checkGithubStar).toHaveBeenCalledTimes(1));
+
+    const item = await screen.findByRole("menuitem", { name: /Star on GitHub/ });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+
+    expect(starGithubRepo).toHaveBeenCalledTimes(1);
+    expect(markStarPromptStarred).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("link", { name: /Starred on GitHub/ })).toBeInTheDocument();
+  });
+
+  it("falls back to opening GitHub externally when local gh star fails", async () => {
+    vi.mocked(isDesktopShell).mockReturnValue(true);
+    const checkGithubStar = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const starGithubRepo = vi.fn().mockResolvedValue({ ok: false });
+    setDesktopGithubBridge({ checkGithubStar, starGithubRepo });
+
+    render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    await waitFor(() => expect(checkGithubStar).toHaveBeenCalledTimes(1));
+
+    const item = await screen.findByRole("menuitem", { name: /Star on GitHub/ });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+
+    expect(openExternalMock).toHaveBeenCalledWith("https://github.com/multica-ai/multica");
+    expect(markStarPromptStarred).not.toHaveBeenCalled();
+  });
+
+  it("does not misreport legacy star_prompt_starred_at as verified Starred on GitHub without a local gh probe", async () => {
+    vi.mocked(isDesktopShell).mockReturnValue(true);
+    authStore.setState({
+      user: { id: "u1", star_prompt_starred_at: "2026-11-10T00:00:00Z" },
+    });
+    const checkGithubStar = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const starGithubRepo = vi.fn().mockResolvedValue({ ok: true });
+    setDesktopGithubBridge({ checkGithubStar, starGithubRepo });
+
+    render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    await waitFor(() => expect(checkGithubStar).toHaveBeenCalledTimes(1));
+
+    expect(screen.queryByRole("link", { name: /Starred on GitHub/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /Star on GitHub/ })).toBeInTheDocument();
   });
 });
