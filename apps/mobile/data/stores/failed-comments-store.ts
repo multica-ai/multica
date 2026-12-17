@@ -20,25 +20,16 @@
  */
 import { create } from "zustand";
 
-/** One send of a comment: where it goes, what it says, and its key. */
-export interface SentCommentPayload {
-  /** Workspace, issue, and author the send was made from. The composer only
-   *  reuses a key for the same target and author. */
-  wsId: string;
-  issueId: string;
-  authorId: string;
+export interface FailedCommentPayload {
   /** Markdown body the user typed. Re-used as the content of the retry. */
   content: string;
   /** Thread parent id for reply-mode submissions. */
   parentId?: string;
   /** Attachment ids the user uploaded and referenced in `content`. */
   attachmentIds?: string[];
-  /** Key of the attempt. Retry must send it again, so a comment the server
-   *  did save is not posted twice. */
+  /** Key of the failed attempt. Retry must send it again, so a comment the
+   *  server did save is not posted twice. */
   idempotencyKey: string;
-}
-
-export interface FailedCommentPayload extends SentCommentPayload {
   /** Human-readable error message from the failed mutation — surfaced
    *  inline so the user knows why the send didn't go through. */
   error: string;
@@ -52,11 +43,6 @@ interface FailedCommentsState {
    *  clearing the matching optimistic <TimelineEntry> from the query cache
    *  (or letting a successful retry's invalidate do it). */
   clear: (optimisticId: string) => void;
-  /** optimisticId → payload of a send whose request has not settled yet.
-   *  Lets the composer reuse the key of a send (or retry) still in flight. */
-  sending: Record<string, SentCommentPayload>;
-  markSending: (optimisticId: string, payload: SentCommentPayload) => void;
-  clearSending: (optimisticId: string) => void;
 }
 
 export const useFailedCommentsStore = create<FailedCommentsState>(
@@ -71,17 +57,6 @@ export const useFailedCommentsStore = create<FailedCommentsState>(
       const next = { ...current };
       delete next[optimisticId];
       set({ failed: next });
-    },
-    sending: {},
-    markSending: (optimisticId, payload) => {
-      set({ sending: { ...get().sending, [optimisticId]: payload } });
-    },
-    clearSending: (optimisticId) => {
-      const current = get().sending;
-      if (!(optimisticId in current)) return;
-      const next = { ...current };
-      delete next[optimisticId];
-      set({ sending: next });
     },
   }),
 );

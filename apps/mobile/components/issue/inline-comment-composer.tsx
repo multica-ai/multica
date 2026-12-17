@@ -12,14 +12,16 @@
  * composer (`components/chat/chat-composer.tsx`) uses the same component
  * with chat-mode props.
  */
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { keyComposerComment, useCreateComment } from "@/data/mutations/issues";
-import { useAuthStore } from "@/data/auth-store";
+import {
+  prepareComposerComment,
+  useCreateComment,
+  type CreateCommentVars,
+} from "@/data/mutations/issues";
 import { useReplyTargetStore } from "@/data/stores/reply-target-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { MessageComposer } from "@/components/composer/message-composer";
-import { createIdempotencyKey } from "@/lib/comment-idempotency";
 import { useT } from "@/lib/i18n";
 
 export function InlineCommentComposer({ issueId }: { issueId: string }) {
@@ -28,9 +30,11 @@ export function InlineCommentComposer({ issueId }: { issueId: string }) {
   const qc = useQueryClient();
   const wsSlug = useWorkspaceStore((s) => s.currentWorkspaceSlug);
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
-  const userId = useAuthStore((s) => s.user?.id ?? null);
   const replyTarget = useReplyTargetStore((s) => s.target);
   const clearReplyTarget = useReplyTargetStore((s) => s.clear);
+  // The send whose text MessageComposer restored after it failed. Only that
+  // draft may reuse its key; any other send unlinks it.
+  const restoredRef = useRef<CreateCommentVars | null>(null);
 
   const onSubmit = useCallback(
     async ({
@@ -45,24 +49,22 @@ export function InlineCommentComposer({ issueId }: { issueId: string }) {
         parentId: replyTarget?.commentId,
         attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
       };
-      // Sending restored text unchanged after a failure reuses that send's
-      // key (and replaces its failed row), so a comment the server did save
-      // is not posted twice. The key lives with the failed / in-flight send,
-      // not here, so a Retry or Discard on the row ends it for us too.
-      const comment =
-        wsId && userId
-          ? keyComposerComment(qc, { wsId, issueId, authorId: userId }, request)
-          : { ...request, idempotencyKey: createIdempotencyKey() };
+      // Sending the restored text unchanged keeps its key, so a comment the
+      // server did save is not posted twice.
+      const restored = restoredRef.current;
+      restoredRef.current = null;
+      const { vars, inFlight } = prepareComposerComment(qc, wsId, issueId, restored, request);
       try {
-        await createComment.mutateAsync(comment);
+        await (inFlight ?? createComment.mutateAsync(vars));
       } catch (err) {
+        restoredRef.current = vars;
         // Rethrow so MessageComposer's catch path restores text + chips.
         // The optimistic timeline row stays with its inline
         // Failed · Retry · Discard affordance.
         throw err;
       }
     },
-    [createComment, replyTarget, qc, wsId, issueId, userId],
+    [createComment, replyTarget, qc, wsId, issueId],
   );
 
   return (

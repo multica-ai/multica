@@ -4,14 +4,6 @@ export interface CommentRequest {
   attachmentIds?: string[];
 }
 
-export interface KeyedCommentRequest extends CommentRequest {
-  /**
-   * Sent as `Idempotency-Key`: the server answers a repeated key with the
-   * comment it already saved instead of posting it again.
-   */
-  idempotencyKey: string;
-}
-
 /**
  * Random UUID v4. Uses Math.random because Hermes has no `crypto`; the server
  * scopes keys to one author for a week, so this only has to avoid collisions.
@@ -23,36 +15,15 @@ export function createIdempotencyKey(): string {
   });
 }
 
-/** Where a comment goes and who sends it. */
-export interface CommentTarget {
-  wsId: string;
-  issueId: string;
-  authorId: string;
-}
-
 /**
- * Finds the key to reuse for a comment sent from the composer. A failed send
- * puts its text back into the composer, so sending it again unchanged is the
- * same comment and keeps the key of that failed (or still in-flight) send.
- * Any change needs a new key: the server ignores the body of a request whose
- * key it knows. Once a send succeeds or is discarded it is no longer a
- * candidate, so the same text sent later is a new comment.
+ * Whether two sends are the same comment: same text, reply target, and
+ * attachments. The server ignores the body of a request whose key it knows,
+ * so only an unchanged comment may reuse a key.
  */
-export function findReusableKey(
-  request: CommentRequest & CommentTarget,
-  candidates: Iterable<KeyedCommentRequest & CommentTarget>,
-): string | undefined {
-  for (const sent of candidates) {
-    if (
-      sent.wsId === request.wsId &&
-      sent.issueId === request.issueId &&
-      sent.authorId === request.authorId &&
-      sent.content === request.content &&
-      sent.parentId === request.parentId &&
-      (sent.attachmentIds ?? []).join() === (request.attachmentIds ?? []).join()
-    ) {
-      return sent.idempotencyKey;
-    }
-  }
-  return undefined;
+export function isSameComment(a: CommentRequest, b: CommentRequest): boolean {
+  return (
+    a.content === b.content &&
+    a.parentId === b.parentId &&
+    (a.attachmentIds ?? []).join() === (b.attachmentIds ?? []).join()
+  );
 }
