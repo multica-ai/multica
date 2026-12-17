@@ -293,3 +293,32 @@ func TestStartDiscardsUnreadableAgentRecords(t *testing.T) {
 		t.Fatalf("unreadable records left: %v", left)
 	}
 }
+
+func TestStopLeftoverAgentsReportsWhatItStopped(t *testing.T) {
+	f := newCrashFixture(t, "sleep 600")
+	t.Setenv("HOME", f.dir)
+	cfg := crashFixtureDaemon(f.dir, f.serverURL, "crash").cfg
+	logger := slog.New(slog.DiscardHandler)
+	if report := StopLeftoverAgents(t.Context(), cfg, logger); report.Recorded || report.Stopped != 0 || len(report.Failed) != 0 || report.Err != nil {
+		t.Fatalf("report before any daemon ran = %+v, want nothing recorded", report)
+	}
+
+	pgid, crash := f.startCrashingDaemon(t)
+	// The daemon still runs, so its agent is not ours to stop.
+	report := StopLeftoverAgents(t.Context(), cfg, logger)
+	if !report.Recorded || report.Stopped != 0 || len(report.Failed) != 1 || report.Failed[0].ProcessGroup != pgid {
+		t.Fatalf("report while the daemon runs = %+v, want its agent as a failure", report)
+	}
+	if !processGroupAlive(pgid) || len(f.records(t)) != 1 {
+		t.Fatal("stopped or forgot the agent of a running daemon")
+	}
+
+	crash()
+	report = StopLeftoverAgents(t.Context(), cfg, logger)
+	if !report.Recorded || report.Stopped != 1 || len(report.Failed) != 0 || report.Err != nil {
+		t.Fatalf("report after the crash = %+v, want one stopped group", report)
+	}
+	if processGroupAlive(pgid) || len(f.records(t)) != 0 {
+		t.Fatal("the agent or its record is left after the stop")
+	}
+}
