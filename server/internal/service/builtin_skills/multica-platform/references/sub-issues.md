@@ -44,17 +44,23 @@ Any non-parked status (e.g. `todo`, and `backlog` in workspaces where `backlog`
 auto-starts) enqueues the agent as soon as every earlier stage and
 `--blocked-by` issue it waits on reaches done or closed. A parked status (such
 as `backlog` when parking is enabled, or a custom parked status) sets the
-assignee without triggering, even after those waits end. In workspaces with no
-parked status, omit `--assignee` on later stages (or pass `--no-start` on
-`issue create`) so the parent is woken to review and assign them when earlier
-stages close.
+assignee without triggering, even after those waits end.
+
+`--no-start` on `issue create` only suppresses a run from that single create
+write — it does **not** park the issue, so an assigned staged or blocked child
+will still start automatically once earlier stages or blockers close. To require
+parent review before a later stage starts, either create it in a real parked
+status, or (in workspaces with no parked status) ensure the child remains
+unassigned after creation (omit `--assignee` and use a status that has no
+project workflow handoff) so the parent is woken to review and assign it when
+earlier stages close.
 
 | Need | Create the child with |
 |---|---|
 | Children that run in parallel | `--status todo`, no stage |
 | Children that run in order, each starting on its own | `--stage <N>` and `--status todo` |
-| A step the parent reviews results before starting | that step's stage in a parked status (e.g. `--status backlog` if parked) or without `--assignee` |
-| An assigned child that shouldn't start immediately | `--no-start` (or a parked status) |
+| A step the parent reviews results before starting | that step's stage in a parked status (e.g. `--status backlog` only if parked in this workspace), or unassigned in a status with no workflow handoff |
+| Skip starting on this `issue create` write only (does not park later unblocks) | `--no-start` |
 | A wait on an issue outside this parent, or on one sibling rather than a whole stage | `--blocked-by <issue>` (`references/dependencies.md`) |
 
 Order sub-issues of one parent with stages, not with `--blocked-by` chains.
@@ -77,25 +83,29 @@ deleting a sibling immediately changes the wait. A later stage created as
 `in_review` does not end a stage: a delivered sub-issue waits there until
 someone moves it to a done or closed status, and only then does the next stage
 start.
-Create the later stage as `backlog` when the parent must review results before
-promoting it. Manual blockers combine with stage waits; a manual edge that
-cycles through a stage is rejected.
+Create the later stage in a parked status (or leave it unassigned in a status
+without a workflow handoff when no parked status exists) when the parent must
+review results before promoting it. Manual blockers combine with stage waits; a
+manual edge that cycles through a stage is rejected.
 
 The platform's sub-issue wakeup **wakes the parent assignee when a stage
-closes while the next stage has backlog work to promote** — every sub-issue up
-to that stage has reached a terminal status (`done`/`cancelled`) — and **once
-more when every sub-issue, staged or not, is closed**. A completion that closes
-nothing is silent. A sibling set with **no** stages wakes the parent once, when
-the *last* sub-issue finishes. A parent in `backlog` is not woken; it catches up
-once it leaves backlog. A member assignee gets an inbox notification instead of
-a run.
+closes while the next stage has parked or unassigned work to promote** — every
+sub-issue up to that stage has reached a terminal status (`done`/`cancelled`) —
+and **once more when every sub-issue, staged or not, is closed**. A completion
+that closes nothing is silent. A sibling set with **no** stages wakes the
+parent once, when the *last* sub-issue finishes. A parent in a parked status is
+not woken; it catches up once it leaves that parked status. A member assignee
+gets an inbox notification instead of a run.
 
 ```bash
 # Stages start in order on their own; the parent reviews before Ship
 multica issue create --title "Research A" --parent <id> --assignee <agent> --stage 1 --status todo
 multica issue create --title "Research B" --parent <id> --assignee <agent> --stage 1 --status todo
 multica issue create --title "Build"      --parent <id> --assignee <agent> --stage 2 --status todo
-multica issue create --title "Ship"       --parent <id> --assignee <agent> --stage 3 --status backlog
+# If the workspace has a parked status (e.g. backlog when parked, or a custom parked status):
+multica issue create --title "Ship"       --parent <id> --assignee <agent> --stage 3 --status <parked-status>
+# Otherwise (no parked status): omit --assignee on a status with no workflow handoff, and assign on promotion:
+multica issue create --title "Ship"       --parent <id> --stage 3 --status todo
 ```
 
 Build starts once both Research sub-issues end. When Build ends, you (the parent

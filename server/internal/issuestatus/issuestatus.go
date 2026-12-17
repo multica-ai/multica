@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -408,6 +409,54 @@ func IsParked(ctx context.Context, q Querier, workspaceID pgtype.UUID, status st
 		return status == Backlog
 	}
 	return parked
+}
+
+// IsTerminal reports whether status belongs to a terminal lifecycle category
+// (done or closed). Terminal statuses never auto-start agent or squad runs.
+func IsTerminal(ctx context.Context, q Querier, workspaceID pgtype.UUID, status string) bool {
+	category := Category(ctx, q, workspaceID, status)
+	return category == CategoryDone || category == CategoryClosed
+}
+
+// CanDispatchRecoverySignal checks whether an unsettled delegated-failure
+// recovery comment created at signalCreatedAt may be dispatched for an issue
+// currently in status. Mirrors ListPendingDelegatedFailureRecoveries:
+//   - only open lifecycle categories (unstarted/started) qualify;
+//   - parked statuses do not dispatch;
+//   - if parks_agent was turned off after signalCreatedAt, pre-existing
+//     signals created while parked stay excluded so toggling the switch never
+//     retroactively starts runs.
+func CanDispatchRecoverySignal(ctx context.Context, q Querier, workspaceID pgtype.UUID, status string, signalCreatedAt time.Time) (bool, error) {
+	category, err := CategoryWithError(ctx, q, workspaceID, status)
+	if err != nil {
+		return false, err
+	}
+	if category != CategoryUnstarted && category != CategoryStarted {
+		return false, nil
+	}
+	if IsBuiltIn(status) && status != Backlog {
+		return true, nil
+	}
+	entry, err := q.GetIssueStatusEntryByKey(ctx, db.GetIssueStatusEntryByKeyParams{
+		WorkspaceID: workspaceID,
+		Key:         status,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return status != Backlog, nil
+		}
+		return false, fmt.Errorf("resolve issue status %q recovery eligibility: %w", status, err)
+	}
+	if entry.Category == CategoryDone || entry.Category == CategoryClosed {
+		return false, nil
+	}
+	if entry.ParksAgent {
+		return false, nil
+	}
+	if !signalCreatedAt.IsZero() && entry.ParksAgentDisabledAt.Valid && !signalCreatedAt.After(entry.ParksAgentDisabledAt.Time) {
+		return false, nil
+	}
+	return true, nil
 }
 
 // IsParkedWithError is IsParked for callers that must retry on catalog read

@@ -66,7 +66,14 @@ import { useStatusLabel } from "../issues/utils/status-label";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { useProjectWithWorkflow, useProjectWorkflow, workflowAllowsStatus, workflowStep } from "@multica/core/issue-workflows";
+import {
+  stepHandsOff,
+  useProjectWithWorkflow,
+  useProjectWorkflow,
+  workflowAllowsStatus,
+  workflowStep,
+} from "@multica/core/issue-workflows";
+import { useModalStore } from "@multica/core/modals";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { isProjectArchived } from "@multica/core/projects";
 import { stepHandlerActor, useStepHandlerLabel } from "../workflows/step-handler";
@@ -520,6 +527,11 @@ export function ManualCreatePanel({
   }, []);
   const submittedDraftRef = useRef<IssueCreateDraft | null>(null);
 
+  const isParkedWithAgent =
+    isParked(status) &&
+    (assigneeType === "agent" || assigneeType === "squad") &&
+    !!assigneeId;
+
   const composer = useComposerSubmit({
     editorRef: descEditorRef,
     uploadGate: gate,
@@ -565,6 +577,7 @@ export function ManualCreatePanel({
               ...(Object.keys(propertyValues).length > 0 ? { properties: propertyValues } : {}),
               stage: parentIssueId && stage != null ? stage : undefined,
               project_id: projectId,
+              ...(isParkedWithAgent ? { suppress_run: true } : {}),
             },
           },
         });
@@ -590,6 +603,10 @@ export function ManualCreatePanel({
           // Stage is only meaningful for a sub-issue (relative to its siblings).
           stage: parentIssueId && stage != null ? stage : undefined,
           project_id: projectId,
+          // When the submit button advertised "Create & park", pass suppress_run
+          // so a concurrent admin toggle turning auto-start on never triggers an
+          // unexpected run behind a stale client status catalog.
+          ...(isParkedWithAgent ? { suppress_run: true } : {}),
         });
       }
 
@@ -663,13 +680,20 @@ export function ManualCreatePanel({
 
       // Surface parked creation explicitly with a one-click escape hatch so an
       // accidental parked+agent create can be started right from the toast.
+      // Prefer the server's authoritative run_outcome over the local catalog
+      // cache so a concurrent status toggle never misreports a started run as
+      // paused.
       {
-        const createdParkedWithAgent =
-          (issue.run_outcome?.reason_code === "deferred" && isParked(issue.status)) ||
-          (isParked(issue.status) &&
+        const createdParkedWithAgent = issue.run_outcome
+          ? issue.run_outcome.status === "deferred" &&
+            (issue.run_outcome.reason_code === "deferred" ||
+              issue.run_outcome.reason_code === "suppressed")
+          : isParked(issue.status) &&
             (issue.assignee_type === "agent" || issue.assignee_type === "squad") &&
-            !!issue.assignee_id);
+            !!issue.assignee_id;
         const createdStatusLabel = statusLabelOf(issue.status);
+        const todoMayHandOff =
+          !createWorkflow || stepHandsOff(workflowStep(createWorkflow, "todo"));
         toast.custom((toastId) => (
           <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
             <div className="flex items-center gap-2 mb-2">
@@ -708,6 +732,14 @@ export function ManualCreatePanel({
                   className="text-body font-medium text-primary hover:underline cursor-pointer"
                   onClick={() => {
                     toast.dismiss(toastId);
+                    if (todoMayHandOff) {
+                      useModalStore.getState().open("issue-workflow-handoff", {
+                        issueId: issue.id,
+                        identifier: issue.identifier,
+                        status: "todo",
+                      });
+                      return;
+                    }
                     updateIssueMutation.mutate(
                       { id: issue.id, status: "todo" },
                       {
@@ -976,11 +1008,6 @@ export function ManualCreatePanel({
             ? "missing_title"
             : "ready";
   const submitBusy = submitState === "submitting" || submitState === "uploading";
-
-  const isParkedWithAgent =
-    isParked(status) &&
-    (assigneeType === "agent" || assigneeType === "squad") &&
-    !!assigneeId;
 
   // Built once and reused by both footer branches: rendering a separate Button
   // per branch is how the keycaps drifted out of one of them before.

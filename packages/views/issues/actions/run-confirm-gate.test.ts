@@ -35,6 +35,8 @@ const CATALOG = buildIssueStatusCatalog([
   entry("icebox", "unstarted", { parks_agent: true }),
   entry("rework", "unstarted"),
   entry("qa", "started"),
+  entry("shipped", "done"),
+  entry("wont_fix", "closed"),
 ]);
 const AUTO_START_BACKLOG_CATALOG = buildIssueStatusCatalog([
   entry("backlog", "unstarted", { is_system: true, parks_agent: false }),
@@ -129,6 +131,20 @@ describe("runConfirmIntent — assign", () => {
       runConfirmIntent(issue({ status: "todo" }), { assignee_type: "member", assignee_id: "u-1" }, CATALOG),
     ).toBeNull();
   });
+
+  it.each([
+    ["built-in done", "done"],
+    ["built-in cancelled", "cancelled"],
+    ["custom done", "shipped"],
+    ["custom closed", "wont_fix"],
+  ])("applies directly without confirming on terminal status (%s)", (_label, status) => {
+    expect(
+      runConfirmIntent(issue({ status }), { assignee_type: "agent", assignee_id: "a-2" }, CATALOG),
+    ).toBeNull();
+    expect(
+      runConfirmIntent(issue({ status }), { assignee_type: "squad", assignee_id: "s-1" }, CATALOG),
+    ).toBeNull();
+  });
 });
 
 describe("runConfirmIntent — promote", () => {
@@ -150,6 +166,7 @@ describe("runConfirmIntent — promote", () => {
 
   it.each([
     ["unresolvable origin", COLD, { status: "later" }, "todo"],
+    ["custom origin with carried category but unloaded parks_agent", COLD, { status: "icebox", status_category: "unstarted" as const }, "todo"],
     ["unresolvable target", CATALOG, { status: "backlog" }, "unknown"],
   ])("confirms when %s leaves it unknown whether a run starts", (_label, catalog, from, to) => {
     expect(runConfirmIntent(issue(from), { status: to }, catalog)).not.toBeNull();

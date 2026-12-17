@@ -621,7 +621,7 @@ function StatusRow({
             render={
               <div className="flex shrink-0 items-center gap-1.5">
                 {!configurable && (
-                  <Lock className="size-3 text-muted-foreground/60" aria-hidden="true" />
+                  <Lock className="size-3 text-faint-foreground" aria-hidden="true" />
                 )}
                 <Switch
                   size="sm"

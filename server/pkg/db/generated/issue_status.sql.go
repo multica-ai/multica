@@ -19,7 +19,7 @@ WHERE id = $1::uuid
   AND workspace_id = $2::uuid
   AND is_system = FALSE
   AND archived_at IS NULL
-RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent
+RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at
 `
 
 type ArchiveIssueStatusEntryParams struct {
@@ -51,6 +51,7 @@ func (q *Queries) ArchiveIssueStatusEntry(ctx context.Context, arg ArchiveIssueS
 		&i.UpdatedAt,
 		&i.Icon,
 		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }
@@ -93,7 +94,7 @@ VALUES (
     ),
     $8::bool
 )
-RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent
+RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at
 `
 
 type CreateIssueStatusEntryParams struct {
@@ -136,6 +137,7 @@ func (q *Queries) CreateIssueStatusEntry(ctx context.Context, arg CreateIssueSta
 		&i.UpdatedAt,
 		&i.Icon,
 		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }
@@ -151,7 +153,7 @@ func (q *Queries) DeleteIssueStatusEntriesForWorkspace(ctx context.Context, work
 }
 
 const getIssueStatusEntryByID = `-- name: GetIssueStatusEntryByID :one
-SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent FROM issue_status
+SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at FROM issue_status
 WHERE id = $1::uuid
   AND workspace_id = $2::uuid
 `
@@ -179,12 +181,13 @@ func (q *Queries) GetIssueStatusEntryByID(ctx context.Context, arg GetIssueStatu
 		&i.UpdatedAt,
 		&i.Icon,
 		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }
 
 const getIssueStatusEntryByKey = `-- name: GetIssueStatusEntryByKey :one
-SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent FROM issue_status
+SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at FROM issue_status
 WHERE workspace_id = $1::uuid
   AND key = $2::text
 `
@@ -212,12 +215,13 @@ func (q *Queries) GetIssueStatusEntryByKey(ctx context.Context, arg GetIssueStat
 		&i.UpdatedAt,
 		&i.Icon,
 		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }
 
 const listActiveCustomIssueStatusEntries = `-- name: ListActiveCustomIssueStatusEntries :many
-SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent FROM issue_status
+SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at FROM issue_status
 WHERE workspace_id = $1::uuid
   AND category = $2::text
   AND is_system = FALSE
@@ -257,6 +261,7 @@ func (q *Queries) ListActiveCustomIssueStatusEntries(ctx context.Context, arg Li
 			&i.UpdatedAt,
 			&i.Icon,
 			&i.ParksAgent,
+			&i.ParksAgentDisabledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -269,7 +274,7 @@ func (q *Queries) ListActiveCustomIssueStatusEntries(ctx context.Context, arg Li
 }
 
 const listIssueStatusEntries = `-- name: ListIssueStatusEntries :many
-SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent FROM issue_status
+SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at FROM issue_status
 WHERE workspace_id = $1::uuid
   AND ($2::bool OR archived_at IS NULL)
 ORDER BY
@@ -320,6 +325,7 @@ func (q *Queries) ListIssueStatusEntries(ctx context.Context, arg ListIssueStatu
 			&i.UpdatedAt,
 			&i.Icon,
 			&i.ParksAgent,
+			&i.ParksAgentDisabledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -467,7 +473,7 @@ func (q *Queries) SeedIssueStatusEntries(ctx context.Context, workspaceID pgtype
 const seedNewWorkspaceIssueStatusEntries = `-- name: SeedNewWorkspaceIssueStatusEntries :exec
 INSERT INTO issue_status (workspace_id, key, name, description, category, color, is_system, position, parks_agent)
 VALUES
-    ($1::uuid, 'backlog', 'Backlog', 'Parked. Assigning an issue here never starts an agent run.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
+    ($1::uuid, 'backlog', 'Backlog', 'Unstarted. Assigning an agent or squad here starts work right away.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
     ($1::uuid, 'todo', 'Todo', 'Queued for work. Moving an issue here starts the assigned agent.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
     ($1::uuid, 'in_progress', 'In Progress', 'Actively being worked on.', 'started', '#f59e0b', TRUE, 0, FALSE),
     ($1::uuid, 'in_review', 'In Review', 'Work delivered, waiting on human review. Finalizes the autopilot run.', 'started', '#22c55e', TRUE, 0, FALSE),
@@ -494,7 +500,7 @@ WHERE id = $2::uuid
   AND is_system = TRUE
   AND key = 'backlog'
   AND archived_at IS NULL
-RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent
+RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at
 `
 
 type UpdateBuiltInStatusParksAgentParams struct {
@@ -523,6 +529,7 @@ func (q *Queries) UpdateBuiltInStatusParksAgent(ctx context.Context, arg UpdateB
 		&i.UpdatedAt,
 		&i.Icon,
 		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }
@@ -540,7 +547,7 @@ WHERE id = $7::uuid
   AND workspace_id = $8::uuid
   AND is_system = FALSE
   AND archived_at IS NULL
-RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent
+RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at
 `
 
 type UpdateIssueStatusEntryParams struct {
@@ -584,6 +591,7 @@ func (q *Queries) UpdateIssueStatusEntry(ctx context.Context, arg UpdateIssueSta
 		&i.UpdatedAt,
 		&i.Icon,
 		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }

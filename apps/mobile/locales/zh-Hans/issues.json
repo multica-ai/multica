@@ -366,6 +366,9 @@
     "assign_alert_title": "任务位于「{{status}}」",
     "assign_alert_message": "在「{{status}}」中指派给 {{name}} 不会自动启动执行。",
     "assign_keep_parked": "仅在「{{status}}」中指派",
-    "assign_move_and_start": "移至待办并启动"
+    "assign_move_and_start": "移至待办并开始",
+    "handoff_alert_title": "移至「{{status}}」并交接？",
+    "handoff_alert_message": "按项目工作流规则，移至「{{status}}」会将此任务交接给 {{name}}。",
+    "handoff_alert_confirm": "移动并交接"
   }
 }

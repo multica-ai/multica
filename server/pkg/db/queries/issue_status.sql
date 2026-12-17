@@ -25,7 +25,7 @@ ON CONFLICT DO NOTHING;
 -- by default. Admins can turn parking on per status at any time.
 INSERT INTO issue_status (workspace_id, key, name, description, category, color, is_system, position, parks_agent)
 VALUES
-    (sqlc.arg('workspace_id')::uuid, 'backlog', 'Backlog', 'Parked. Assigning an issue here never starts an agent run.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'backlog', 'Backlog', 'Unstarted. Assigning an agent or squad here starts work right away.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
     (sqlc.arg('workspace_id')::uuid, 'todo', 'Todo', 'Queued for work. Moving an issue here starts the assigned agent.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
     (sqlc.arg('workspace_id')::uuid, 'in_progress', 'In Progress', 'Actively being worked on.', 'started', '#f59e0b', TRUE, 0, FALSE),
     (sqlc.arg('workspace_id')::uuid, 'in_review', 'In Review', 'Work delivered, waiting on human review. Finalizes the autopilot run.', 'started', '#22c55e', TRUE, 0, FALSE),

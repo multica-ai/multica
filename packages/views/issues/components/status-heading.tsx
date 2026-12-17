@@ -33,7 +33,7 @@ export function StatusHeading({
           <Tooltip>
             <TooltipTrigger
               render={
-                <span className="inline-flex items-center text-muted-foreground/75" aria-label={t(($) => $.parked_status.heading_tooltip)}>
+                <span className="inline-flex items-center text-faint-foreground" aria-label={t(($) => $.parked_status.heading_tooltip)}>
                   <CirclePause className="size-3" aria-hidden="true" />
                 </span>
               }

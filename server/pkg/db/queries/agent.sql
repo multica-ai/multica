@@ -2392,8 +2392,13 @@ WHERE recovery.author_type = 'system'
   AND source.agent_id <> failed.agent_id
   AND source_agent.id <> failed.agent_id
   -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
-  -- for open, non-parked work. Unseeded workspaces fall back to backlog parked.
+  -- for open, non-parked work, and toggling parks_agent off must never
+  -- retroactively sweep pre-existing signals that were created while parked.
   AND NOT COALESCE(source_status.parks_agent, source_issue.status = 'backlog')
+  AND (
+      source_status.parks_agent_disabled_at IS NULL
+      OR recovery.created_at > source_status.parks_agent_disabled_at
+  )
   -- A coordinator waiting in Triage is the entry's proposed owner, not its
   -- owner, so a worker failure must not wake it (MUL-7189 §2.3). Triage is not
   -- a status, so it is a predicate of its own rather than a CASE arm.

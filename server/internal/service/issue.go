@@ -968,11 +968,13 @@ func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue,
 	if !issue.AssigneeType.Valid || !issue.AssigneeID.Valid {
 		return pgtype.UUID{}
 	}
-	// A parked status acts as a parking lot: nothing runs from it.
+	// Terminal statuses (done/closed) and parked statuses never auto-start on assign.
 	//
 	// Triage refuses for a different reason and so returns just as quietly: the
 	// entry is not yet work anyone agreed to do (MUL-7189 §2.3).
-	if issue.TriageState.Valid || issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, issue.Status) {
+	if issue.TriageState.Valid ||
+		issuestatus.IsTerminal(ctx, s.Queries, issue.WorkspaceID, issue.Status) ||
+		issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, issue.Status) {
 		return pgtype.UUID{}
 	}
 	verdict, admitted := agentAssigneeVerdict(ctx, s.runtimeLookup(s.Queries), issue)
@@ -1017,7 +1019,9 @@ func (s *IssueService) shouldEnqueueAgentTaskWithQueries(ctx context.Context, q 
 	// transaction and must see the same snapshot as the rest of it. (MUL-6243)
 	// That snapshot is also the only place a just-created Triage issue is
 	// visible, which is why the Triage check belongs on the same read.
-	if issue.TriageState.Valid || issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) {
+	if issue.TriageState.Valid ||
+		issuestatus.IsTerminal(ctx, q, issue.WorkspaceID, issue.Status) ||
+		issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) {
 		return false
 	}
 	blocked, err := q.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
@@ -1054,7 +1058,9 @@ func agentAssigneeVerdict(ctx context.Context, lookup RuntimeLookup, issue db.Is
 }
 
 func (s *IssueService) shouldEnqueueSquadLeaderOnAssign(ctx context.Context, issue db.Issue) bool {
-	if issue.TriageState.Valid || issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, issue.Status) {
+	if issue.TriageState.Valid ||
+		issuestatus.IsTerminal(ctx, s.Queries, issue.WorkspaceID, issue.Status) ||
+		issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, issue.Status) {
 		return false
 	}
 	blocked, err := s.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})

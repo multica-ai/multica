@@ -373,6 +373,9 @@
     "assign_alert_title": "Issue is in {{status}}",
     "assign_alert_message": "Assigning {{name}} in {{status}} won't start a run automatically.",
     "assign_keep_parked": "Assign in {{status}}",
-    "assign_move_and_start": "Move to Todo & start"
+    "assign_move_and_start": "Move to Todo & start",
+    "handoff_alert_title": "Hand off on {{status}}?",
+    "handoff_alert_message": "Moving to {{status}} hands this issue off to {{name}} under the project workflow.",
+    "handoff_alert_confirm": "Move & hand off"
   }
 }

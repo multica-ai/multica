@@ -163,6 +163,85 @@ func TestValidateParkedStatusHandoffMutualExclusion(t *testing.T) {
 	}
 }
 
+func TestValidateHandoffWithCatalogAndLegacyTerminalUpdate(t *testing.T) {
+	cat := testCatalog()
+	cat["icebox"] = CatalogEntry{Key: "icebox", Name: "Icebox", Category: "unstarted", ParksAgent: true}
+	cat["shipped"] = CatalogEntry{Key: "shipped", Name: "Shipped", Category: "done"}
+	cat["wont_fix"] = CatalogEntry{Key: "wont_fix", Name: "Won't fix", Category: "closed"}
+
+	def := Definition{
+		Name:  "Flow",
+		Steps: stepsFor([]string{"backlog", "todo", "icebox", "implement", "shipped", "wont_fix", "done", "cancelled"}),
+	}
+
+	// Single-column handoff validation enforces catalog parked + custom terminal rules.
+	for _, tc := range []struct {
+		name string
+		step Step
+		want string
+	}{
+		{name: "parked backlog", step: Step{StatusKey: "backlog", Handler: Handler{Type: HandlerProjectLead}}, want: "parked status"},
+		{name: "custom parked", step: Step{StatusKey: "icebox", Handler: Handler{Type: HandlerProjectLead}}, want: "parked status"},
+		{name: "custom done", step: Step{StatusKey: "shipped", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
+		{name: "custom closed", step: Step{StatusKey: "wont_fix", Handler: Handler{Type: HandlerProjectLead}}, want: "cannot be handed off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateHandoffWithCatalog(NormalizeHandoff(tc.step), def, cat)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ValidateHandoffWithCatalog(%s) = %v, want error containing %q", tc.name, err, tc.want)
+			}
+		})
+	}
+	// Clearing a handoff on a custom terminal status is always allowed.
+	if err := ValidateHandoffWithCatalog(NormalizeHandoff(Step{StatusKey: "shipped", Handler: Handler{Type: HandlerNone}}), def, cat); err != nil {
+		t.Fatalf("clearing custom terminal handoff = %v, want nil", err)
+	}
+
+	// Legacy workflow carrying an unchanged custom-terminal handoff can still be
+	// renamed or have that handoff cleared, while adding or modifying one fails.
+	_, _, legacySteps := Normalize("Legacy Flow", "", []Step{
+		{StatusKey: "backlog"},
+		{StatusKey: "todo"},
+		{StatusKey: "shipped", Handler: Handler{Type: HandlerProjectLead}, Instructions: "Legacy note"},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := ValidateUpdate("Renamed Legacy Flow", "", legacySteps, legacySteps, false, cat); err != nil {
+		t.Fatalf("renaming workflow with unchanged legacy custom-terminal handoff = %v, want nil", err)
+	}
+	_, _, clearedSteps := Normalize("Renamed Legacy Flow", "", []Step{
+		{StatusKey: "backlog"},
+		{StatusKey: "todo"},
+		{StatusKey: "shipped"},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := ValidateUpdate("Renamed Legacy Flow", "", clearedSteps, legacySteps, false, cat); err != nil {
+		t.Fatalf("clearing legacy custom-terminal handoff = %v, want nil", err)
+	}
+	_, _, modifiedSteps := Normalize("Renamed Legacy Flow", "", []Step{
+		{StatusKey: "backlog"},
+		{StatusKey: "todo"},
+		{StatusKey: "shipped", Handler: Handler{Type: HandlerAgent, ID: testAgentID}},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := ValidateUpdate("Renamed Legacy Flow", "", modifiedSteps, legacySteps, false, cat); err == nil || !strings.Contains(err.Error(), "cannot be handed off") {
+		t.Fatalf("modifying legacy custom-terminal handoff = %v, want cannot be handed off error", err)
+	}
+	_, _, addedSteps := Normalize("Renamed Legacy Flow", "", []Step{
+		{StatusKey: "backlog"},
+		{StatusKey: "todo"},
+		{StatusKey: "shipped", Handler: Handler{Type: HandlerProjectLead}, Instructions: "Legacy note"},
+		{StatusKey: "wont_fix", Handler: Handler{Type: HandlerProjectLead}},
+		{StatusKey: "done"},
+		{StatusKey: "cancelled"},
+	})
+	if err := ValidateUpdate("Renamed Legacy Flow", "", addedSteps, legacySteps, false, cat); err == nil || !strings.Contains(err.Error(), "cannot be handed off") {
+		t.Fatalf("adding new custom-terminal handoff = %v, want cannot be handed off error", err)
+	}
+}
+
 func TestNormalizeHandoffDropsStaleHandlerData(t *testing.T) {
 	lead := NormalizeHandoff(Step{StatusKey: "a", Handler: Handler{Type: HandlerProjectLead, ID: testAgentID}, Instructions: " keep "})
 	if lead.Handler.ID != "" || lead.Instructions != "keep" {

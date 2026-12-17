@@ -1,8 +1,10 @@
-import { Pressable, View } from "react-native";
+import { useState } from "react";
+import { Alert, Pressable, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import type { Issue } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
+import { api, ApiError } from "@/data/api";
 import { issueActiveTasksOptions } from "@/data/queries/issues";
 import { useUpdateIssue } from "@/data/mutations/issues";
 import { useWorkspaceStore } from "@/data/workspace-store";
@@ -15,6 +17,9 @@ import { useT } from "@/lib/i18n";
 /**
  * Standby banner rendered inside `IssueHeaderCard` when an agent or squad is
  * assigned while the issue is in a parked status with no active runs.
+ *
+ * Previews workflow handoff before moving to `todo` so a project workflow that
+ * hands off on `todo` never silently reassigns the issue to another handler.
  */
 export function StandbyBanner({ issue }: { issue: Issue }) {
   const { t } = useT("issues");
@@ -22,6 +27,7 @@ export function StandbyBanner({ issue }: { issue: Issue }) {
   const { isParked, labelOf } = useIssueStatuses();
   const { getName } = useActorLookup();
   const updateIssue = useUpdateIssue(issue.id);
+  const [checkingHandoff, setCheckingHandoff] = useState(false);
   const { colorScheme } = useColorScheme();
   const mutedFg = THEME[colorScheme].mutedForeground;
 
@@ -40,6 +46,53 @@ export function StandbyBanner({ issue }: { issue: Issue }) {
   const assigneeName = getName(issue.assignee_type, issue.assignee_id);
   const statusName = labelOf(issue.status);
 
+  const handleMoveToTodo = async () => {
+    if (checkingHandoff || updateIssue.isPending) return;
+    setCheckingHandoff(true);
+    try {
+      const preview = await api.previewWorkflowHandoff(
+        issue.id,
+        "todo",
+        issue.project_id ?? undefined,
+      );
+      if (preview.handoff) {
+        const handlerName =
+          preview.handler_type && preview.handler_id
+            ? getName(preview.handler_type, preview.handler_id)
+            : preview.workflow_name;
+        Alert.alert(
+          t("parked.handoff_alert_title", { status: labelOf("todo") }),
+          t("parked.handoff_alert_message", {
+            name: handlerName,
+            status: labelOf("todo"),
+          }),
+          [
+            { text: t("common:actions.cancel"), style: "cancel" },
+            {
+              text: t("parked.handoff_alert_confirm"),
+              onPress: () => updateIssue.mutate({ status: "todo" }),
+            },
+          ],
+        );
+        return;
+      }
+      updateIssue.mutate({ status: "todo" });
+    } catch (err) {
+      // Rolling-deploy fallback: an older server without the preview endpoint
+      // answers 404; any other failure blocks silent reassignment and surfaces.
+      if (err instanceof ApiError && err.status === 404) {
+        updateIssue.mutate({ status: "todo" });
+        return;
+      }
+      Alert.alert(
+        t("form.save_failed"),
+        err instanceof Error ? err.message : t("common:states.error"),
+      );
+    } finally {
+      setCheckingHandoff(false);
+    }
+  };
+
   return (
     <View className="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-secondary/60 px-3 py-2.5">
       <View className="flex-1 flex-row items-center gap-2">
@@ -49,8 +102,8 @@ export function StandbyBanner({ issue }: { issue: Issue }) {
         </Text>
       </View>
       <Pressable
-        disabled={updateIssue.isPending}
-        onPress={() => updateIssue.mutate({ status: "todo" })}
+        disabled={checkingHandoff || updateIssue.isPending}
+        onPress={() => void handleMoveToTodo()}
         className="rounded-md bg-primary px-2.5 py-1.5 active:opacity-80"
       >
         <Text className="text-xs font-medium text-primary-foreground">

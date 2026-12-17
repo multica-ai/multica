@@ -44,6 +44,7 @@ import { BatchMenuItems, sharedPropertyValue, useCopyIssueLinks, type BatchEdito
 import { useBatchResultToast } from "./batch-result-toast";
 import { contextPrimitives, dropdownPrimitives } from "../../common/menu-primitives";
 import { useRegisterIssueBatchMenu } from "../actions/issue-actions-context-menu";
+import { resolveStatusCategory, runConfirmIntent } from "../actions/run-confirm-gate";
 import {
   captureBatchIssueUndoSnapshot,
   pushBatchIssueUndo,
@@ -126,7 +127,7 @@ export function BatchActionToolbar({
     return first && selectedIssues.every((i) => i.project_id === first) ? first : null;
   }, [selectedIssues]);
   const wsId = useWorkspaceId();
-  const { isParked } = useIssueStatuses(wsId);
+  const { entryOf, isParked } = useIssueStatuses(wsId);
   const qc = useOptionalQueryClient();
   const { canDelete, offersDelete } = useIssueDeletion(wsId);
   // A guest (MUL-9420) edits no issue; its selection only copies links.
@@ -262,6 +263,26 @@ export function BatchActionToolbar({
 
   const handleBatchAssignee = (updates: Partial<UpdateIssueRequest>) => {
     if ((updates.assignee_type === "agent" || updates.assignee_type === "squad") && updates.assignee_id) {
+      if (selectedIssues.length === 1) {
+        const intent = runConfirmIntent(selectedIssues[0]!, updates, { entryOf });
+        if (intent) {
+          openModal("issue-run-confirm", {
+            ...intent,
+            onApplied: clearSelectionOnApply ? clear : undefined,
+          });
+          return;
+        }
+        void handleBatchUpdate(updates);
+        return;
+      }
+      const allTerminal = selectedIssues.every((i) => {
+        const cat = resolveStatusCategory(i.status, i.status_category, { entryOf });
+        return cat === "done" || cat === "closed";
+      });
+      if (allTerminal) {
+        void handleBatchUpdate(updates);
+        return;
+      }
       const parkedIssueIds = selectedIssues.filter((i) => isParked(i.status)).map((i) => i.id);
       openModal("issue-run-confirm", {
         issueIds: ids,

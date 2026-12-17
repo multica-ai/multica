@@ -130,10 +130,14 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		canAccess = allowAllAgents
 	}
 
-	// Per-status parking (MUL-11419): any status with parks_agent=true parks
-	// work on assign, and leaving a parked status for any non-parked,
-	// non-terminal status promotes the issue and can start a run.
+	// Per-status parking (MUL-11419): terminal statuses (done/closed categories,
+	// including custom terminal statuses) never auto-start agent or squad runs;
+	// statuses with parks_agent=true park work on assign, and leaving a parked
+	// status for any non-parked, non-terminal status promotes the issue.
 	currentStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
+	if currentStatus == issuestatus.Done || currentStatus == issuestatus.Cancelled {
+		return IssueRunTrigger{}, false
+	}
 	currentParked := issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, issue.Status)
 	prevParked := in.StatusChanged && issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, in.PrevStatus)
 
@@ -141,9 +145,7 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	switch {
 	case in.IsCreate || in.AssigneeChanged:
 		source = RunSourceAssign
-	case in.StatusChanged && prevParked &&
-		!currentParked &&
-		currentStatus != "done" && currentStatus != "cancelled":
+	case in.StatusChanged && prevParked && !currentParked:
 		source = RunSourceStatus
 	default:
 		return IssueRunTrigger{}, false

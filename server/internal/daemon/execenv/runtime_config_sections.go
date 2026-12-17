@@ -989,7 +989,7 @@ func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 	if ctx.ParkedStatusKeys == nil {
 		b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; `--status backlog` parks it for later promotion; `--stage <N>` groups children into ordered stages.")
 	} else if len(*ctx.ParkedStatusKeys) == 0 {
-		b.WriteString("`--status todo` (and `backlog`, which auto-starts in this workspace) starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; to park a later stage for parent review before starting, omit `--assignee` (and assign it when promoting) or pass `--no-start` on create; `--stage <N>` groups children into ordered stages.")
+		b.WriteString("`--status todo` (and `backlog`, which auto-starts in this workspace) starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed. `--no-start` only suppresses the create write itself — it does not park the issue or stop later stage/blocker unblocks. To require parent review before a later stage starts, ensure the child remains unassigned after creation (omit `--assignee` and use a status without a workflow handoff), then assign it when promoting; `--stage <N>` groups children into ordered stages.")
 	} else {
 		sanitized := make([]string, 0, len(*ctx.ParkedStatusKeys))
 		for _, k := range *ctx.ParkedStatusKeys {
@@ -998,9 +998,9 @@ func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 			}
 		}
 		if len(sanitized) == 0 {
-			b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; omit `--assignee` or pass `--no-start` to park a child for later promotion; `--stage <N>` groups children into ordered stages.")
+			b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed. `--no-start` only suppresses the create write itself; to require parent review before a later stage starts, ensure the child remains unassigned after creation (using a status without a workflow handoff); `--stage <N>` groups children into ordered stages.")
 		} else {
-			fmt.Fprintf(b, "`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; parked statuses (%s) hold it for later promotion (or omit `--assignee` / pass `--no-start`); `--stage <N>` groups children into ordered stages.", strings.Join(sanitized, ", "))
+			fmt.Fprintf(b, "`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; parked statuses (%s) hold a child for parent review before promotion (`--no-start` only suppresses the current write, not later stage/blocker unblocks); `--stage <N>` groups children into ordered stages.", strings.Join(sanitized, ", "))
 		}
 	}
 	if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "sub-issues.md"); ok {

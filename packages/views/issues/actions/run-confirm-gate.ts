@@ -1,6 +1,7 @@
 import type { Issue, IssueStatusCategory, UpdateIssueRequest } from "@multica/core/types";
 import { issueStatusCategory } from "@multica/core/issues";
 import {
+  isBuiltInIssueStatus,
   isIssueStatusEntryParked,
   normalizeIssueStatusCategory,
   type IssueStatusCatalog,
@@ -87,13 +88,23 @@ export function runConfirmIntent(
   catalog: Pick<IssueStatusCatalog, "entryOf">,
 ): RunConfirmIntent | null {
   const issueCategory = resolveStatusCategory(issue.status, issue.status_category, catalog);
-  const parked = isIssueStatusEntryParked(issue.status, catalog.entryOf(issue.status));
+  const originEntry = catalog.entryOf(issue.status);
+  const parked = isIssueStatusEntryParked(issue.status, originEntry);
 
   if (
     (updates.assignee_type === "agent" || updates.assignee_type === "squad") &&
     updates.assignee_id
   ) {
     const effectiveStatus = updates.status ?? issue.status;
+    const effectiveCategory = resolveStatusCategory(
+      effectiveStatus,
+      updates.status ? undefined : issue.status_category,
+      catalog,
+    );
+    // Terminal statuses (done/closed) never auto-start agent or squad runs.
+    if (effectiveCategory && NEVER_STARTS.includes(effectiveCategory)) {
+      return null;
+    }
     const effectiveParked = isIssueStatusEntryParked(
       effectiveStatus,
       catalog.entryOf(effectiveStatus),
@@ -116,11 +127,19 @@ export function runConfirmIntent(
   }
 
   const owner = issue.assignee_type;
+  // When the catalog has not loaded this custom status (or backlog) yet, its
+  // parks_agent flag is unknown even if status_category was carried on the
+  // issue payload. Fail toward confirming a move to an active status so we
+  // never silently start an agent run.
+  const originParkedUnknown =
+    !originEntry &&
+    (!issueCategory || !NEVER_STARTS.includes(issueCategory)) &&
+    (issue.status === "backlog" || !isBuiltInIssueStatus(issue.status));
   if (
     updates.status &&
     updates.status !== issue.status &&
     // Unknown counts as possibly-parked: the write may promote, so confirm.
-    (parked || issueCategory === null) &&
+    (parked || originParkedUnknown || issueCategory === null) &&
     (owner === "agent" || owner === "squad") &&
     issue.assignee_id
   ) {

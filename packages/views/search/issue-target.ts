@@ -10,7 +10,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useBatchUpdateIssues, useUpdateIssue } from "@multica/core/issues/mutations";
 import { useModalStore } from "@multica/core/modals";
-import { runConfirmIntent } from "../issues/actions/run-confirm-gate";
+import { resolveStatusCategory, runConfirmIntent } from "../issues/actions/run-confirm-gate";
 import {
   captureBatchIssueUndoSnapshot,
   captureSingleIssueUndoSnapshot,
@@ -198,6 +198,18 @@ export function useIssueTargetWriter(target: IssueTarget) {
         assignee_id: assigneeId,
       };
       if (target.kind === "batch" && (assigneeType === "agent" || assigneeType === "squad") && assigneeId) {
+        if (issues.length === 1) {
+          applySingle(issues[0]!, updates);
+          return;
+        }
+        const allTerminal = issues.every((issue) => {
+          const cat = resolveStatusCategory(issue.status, issue.status_category, { entryOf });
+          return cat === "done" || cat === "closed";
+        });
+        if (allTerminal) {
+          apply(updates);
+          return;
+        }
         const parkedIssueIds = issues.filter((issue) => isParked(issue.status)).map((issue) => issue.id);
         openModal("issue-run-confirm", {
           issueIds: issues.map((issue) => issue.id),
@@ -210,7 +222,7 @@ export function useIssueTargetWriter(target: IssueTarget) {
       }
       apply(updates);
     },
-    [apply, isParked, issues, openModal, target.kind],
+    [apply, applySingle, entryOf, isParked, issues, openModal, target.kind],
   );
 
   /** Label add / remove across a selection, as one batch write. */

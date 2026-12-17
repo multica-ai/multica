@@ -3963,38 +3963,47 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
-	if issue.AssigneeType.Valid && (issue.AssigneeType.String == "agent" || issue.AssigneeType.String == "squad") && issue.AssigneeID.Valid {
-		switch {
-		case res.AssignedTaskID.Valid:
-			resp.RunOutcome = &IssueRunOutcome{
-				TargetType: issue.AssigneeType.String,
-				TargetID:   uuidToString(issue.AssigneeID),
-				Status:     DispatchQueued,
-				ReasonCode: ReasonQueued,
-			}
-		case req.SuppressRun:
-			probe := h.issueTriggerPreviewProbe(r, creatorType, actualCreatorID, workspaceID, issue)
-			if _, wouldRun := h.IssueService.WillEnqueueRun(r.Context(), service.IssueTriggerInput{Issue: issue, IsCreate: true}, probe); wouldRun {
-				resp.RunOutcome = &IssueRunOutcome{
-					TargetType: issue.AssigneeType.String,
-					TargetID:   uuidToString(issue.AssigneeID),
-					Status:     DispatchDeferred,
-					ReasonCode: ReasonRunSuppressed,
-				}
-			}
-		default:
-			probe := h.issueTriggerPreviewProbe(r, creatorType, actualCreatorID, workspaceID, issue)
-			if trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(), service.IssueTriggerInput{Issue: issue, IsCreate: true}, probe); !willRun && trigger.DeclineReason != "" {
-				resp.RunOutcome = &IssueRunOutcome{
-					TargetType: issue.AssigneeType.String,
-					TargetID:   uuidToString(issue.AssigneeID),
-					Status:     declinedRunStatus(trigger.DeclineReason),
-					ReasonCode: trigger.DeclineReason,
-				}
-			}
+	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, creatorType, actualCreatorID, workspaceID)
+	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
+}
+
+func (h *Handler) createIssueRunOutcome(
+	r *http.Request,
+	issue db.Issue,
+	assignedTaskID pgtype.UUID,
+	suppressRun bool,
+	creatorType, creatorID, workspaceID string,
+) *IssueRunOutcome {
+	if !issue.AssigneeType.Valid || (issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad") || !issue.AssigneeID.Valid {
+		return nil
+	}
+	if assignedTaskID.Valid {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     DispatchQueued,
+			ReasonCode: ReasonQueued,
 		}
 	}
-	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
+	probe := h.issueTriggerPreviewProbe(r, creatorType, creatorID, workspaceID, issue)
+	trigger, wouldRun := h.IssueService.WillEnqueueRun(r.Context(), service.IssueTriggerInput{Issue: issue, IsCreate: true}, probe)
+	if suppressRun && wouldRun {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     DispatchDeferred,
+			ReasonCode: ReasonRunSuppressed,
+		}
+	}
+	if !wouldRun && trigger.DeclineReason != "" {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     declinedRunStatus(trigger.DeclineReason),
+			ReasonCode: trigger.DeclineReason,
+		}
+	}
+	return nil
 }
 
 // UpdateIssueRequest leaves out blocked_by and remove_blocked_by: they are
