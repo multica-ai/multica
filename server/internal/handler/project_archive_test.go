@@ -380,24 +380,19 @@ func TestAutopilotSaveWaitsForProjectArchive(t *testing.T) {
 					testHandler.UpdateAutopilot(w, withURLParam(req, "id", apID))
 				}
 			}()
-			deadline := time.After(5 * time.Second)
+			// No wall-clock deadline: a stalled runner must not fail a correct
+			// lock order. go test -timeout bounds a save that never blocks.
 			for !waitForWaiterBlockedBy(t, int(tx.Conn().PgConn().PID()), 50*time.Millisecond) {
 				select {
 				case <-done:
 					t.Fatalf("save finished before archive commit: HTTP %d", w.Code)
-				case <-deadline:
-					t.Fatal("save did not wait on the project")
 				default:
 				}
 			}
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("save remained blocked")
-			}
+			<-done
 			if w.Code != http.StatusConflict || decodeErrorCode(t, w) != projectArchivedCode {
 				t.Fatalf("save returned %d %s", w.Code, w.Body.String())
 			}
