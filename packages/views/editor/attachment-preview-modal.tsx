@@ -28,6 +28,8 @@ import {
   PreviewUnsupportedError,
 } from "@multica/core/api";
 import {
+  ArrowLeft,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Code,
@@ -36,6 +38,7 @@ import {
   Ellipsis,
   ExternalLink,
   File,
+  FileArchive,
   FileAudio,
   FileCode,
   FileSpreadsheet,
@@ -53,6 +56,7 @@ import {
   RotateCw,
   Smartphone,
   Tablet,
+  Workflow,
   WrapText,
   X,
   type IconComponent,
@@ -92,23 +96,28 @@ import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { openExternal } from "../platform";
 import { isDesktopShell } from "../platform/local-directory";
+import { useIsIosStandalonePwa } from "../platform/standalone";
 import { useImmersiveMode } from "../platform/use-immersive-mode";
 import { ReadonlyContent } from "./readonly-content";
 import {
+  archiveFormat,
   canOpenPreview,
   extensionToLanguage,
   fileTypeLabel,
   getPreviewKind,
+  isSvgAttachment,
   structuredFormat,
   tableDelimiter,
   wrapsByDefault,
   type PreviewKind,
 } from "./utils/preview";
 import { parseStructured } from "./utils/parse-structured";
+import { parseNotebook } from "./utils/parse-notebook";
 import { formatBytes } from "../common/format-bytes";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useDownloadAttachment } from "./use-download-attachment";
 import { useAttachmentDownloadState } from "./hooks/use-attachment-download-state";
+import { useAttachmentBinary } from "./hooks/use-attachment-binary";
 import { useAttachmentHtmlText } from "./hooks/use-attachment-html-text";
 import {
   useFreshStreamedMediaURL,
@@ -125,6 +134,12 @@ import {
 } from "./hooks/use-html-preview-location";
 import { CodeBlockStatic } from "./code-block-static";
 import { TablePreview } from "./table-preview";
+import { SpreadsheetPreview } from "./spreadsheet-preview";
+import { DocxPreview } from "./docx-preview";
+import { ArchivePreview } from "./archive-preview";
+import { DiffPreview } from "./diff-preview";
+import { NotebookPreview } from "./notebook-preview";
+import { MermaidDiagram } from "./mermaid-diagram";
 import { StructuredTree } from "./structured-tree";
 import {
   HTML_VIEWPORTS,
@@ -468,6 +483,40 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target.closest("input, textarea, select") !== null;
 }
 
+/**
+ * Closes on a click that lands on the backdrop itself. A drag that starts or
+ * ends on the content — selecting text and letting go over the backdrop, or
+ * the reverse — also produces a click there, because the browser sends it to
+ * the closest element around both ends. So a mouse click only counts when the
+ * press and the release both hit the same backdrop element. Keyboard-made
+ * clicks (detail 0) have no press and close as before.
+ */
+function useBackdropClose(onClose: () => void) {
+  const press = useRef<{ down: EventTarget | null; up: EventTarget | null } | null>(
+    null,
+  );
+  return {
+    onMouseDownCapture: (e: React.MouseEvent) => {
+      press.current = e.button === 0 ? { down: e.target, up: null } : null;
+    },
+    onMouseUpCapture: (e: React.MouseEvent) => {
+      if (e.button === 0 && press.current) press.current.up = e.target;
+    },
+    onClick: (e: React.MouseEvent) => {
+      if (e.target !== e.currentTarget) return;
+      const gesture = press.current;
+      press.current = null;
+      if (
+        e.detail > 0 &&
+        (!gesture || gesture.down !== e.currentTarget || gesture.up !== e.currentTarget)
+      ) {
+        return;
+      }
+      onClose();
+    },
+  };
+}
+
 export function AttachmentPreviewModal({
   source,
   open,
@@ -491,6 +540,10 @@ export function AttachmentPreviewModal({
   const slug = useWorkspaceSlug();
   const queryClient = useQueryClient();
   const navigation = useNavigation();
+  // An iOS home-screen app cannot leave a second window: it is a dead end there,
+  // so the viewer overlay is the only place a file opens.
+  const iosStandalonePwa = useIsIosStandalonePwa();
+  const backdrop = useBackdropClose(onClose);
   // The html kind's current address, for "Open in new tab". Tagged with its
   // file so one document's address never follows the reader to the next.
   const htmlAddressRef = useRef<{ attachmentId: string; address: string } | null>(
@@ -583,7 +636,8 @@ export function AttachmentPreviewModal({
     if (!workspaces) return slug;
     return workspaces.find((w) => w.id === state.workspaceId)?.slug ?? null;
   })();
-  const canOpenInNewTab = kind !== null && !!ownerSlug && !!state.attachmentId;
+  const canOpenInNewTab =
+    kind !== null && !!ownerSlug && !!state.attachmentId && !iosStandalonePwa;
   const handleOpenInNewTab = () => {
     if (!ownerSlug || !state.attachmentId) return;
     const address =
@@ -615,13 +669,7 @@ export function AttachmentPreviewModal({
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
           className="fixed inset-0 z-50 flex flex-col bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl"
-          // Only a click that lands on the backdrop itself closes. A pan that
-          // starts on the zoom canvas and releases out here retargets its
-          // click through pointer capture, but this makes the intent explicit
-          // instead of relying on that.
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
-          }}
+          {...backdrop}
           role="dialog"
           aria-modal="true"
           aria-label={state.filename}
@@ -659,6 +707,7 @@ export function AttachmentPreviewModal({
             source={source}
             state={state}
             onClose={onClose}
+            onBackdropClick={backdrop.onClick}
             onDownload={handleDownload}
             onOpenInNewTab={canOpenInNewTab ? handleOpenInNewTab : undefined}
             sequence={sequence}
@@ -689,11 +738,19 @@ const KIND_ICONS: Record<PreviewKind, IconComponent> = {
   markdown: FileText,
   html: FileCode,
   table: FileSpreadsheet,
+  spreadsheet: FileSpreadsheet,
+  docx: FileText,
+  archive: FileArchive,
+  diff: FileCode,
+  mermaid: Workflow,
+  notebook: BookOpen,
   structured: FileCode,
   text: FileCode,
 };
 
 type StructuredView = "tree" | "raw";
+type DiffView = "diff" | "raw";
+type NotebookView = "notebook" | "raw";
 
 const VIEWPORT_ICONS: Record<HtmlViewport, IconComponent> = {
   fill: Maximize2,
@@ -737,6 +794,15 @@ function useStructuredParse(state: PreviewState, enabled: boolean) {
   );
 }
 
+function useNotebookParse(state: PreviewState, enabled: boolean) {
+  const query = useAttachmentHtmlText(enabled ? state.attachmentId : null, state.workspaceId);
+  const text = query.data?.text;
+  return useMemo(
+    () => (enabled && text !== undefined ? parseNotebook(text) : null),
+    [enabled, text],
+  );
+}
+
 // Top bar and stage live together because some kinds' controls sit in the
 // bar while what they drive is on the stage — the image's zoom, a document's
 // line wrapping, an HTML file's viewport: one owner for that shared state,
@@ -750,6 +816,8 @@ function PreviewPanel({
   source,
   state,
   onClose,
+  onBackdropClick: closeOnBackdrop = () => {},
+  onBack,
   onDownload,
   onOpenInNewTab,
   sequence,
@@ -772,6 +840,9 @@ function PreviewPanel({
   source: PreviewSource;
   state: PreviewState;
   onClose?: () => void;
+  onBackdropClick?: (event: React.MouseEvent) => void;
+  /** The page surface's way out; shown where the host gives no browser back. */
+  onBack?: () => void;
   onDownload: () => void | Promise<unknown>;
   onOpenInNewTab?: () => void;
   sequence?: PreviewSequence;
@@ -821,12 +892,30 @@ function PreviewPanel({
   const structuredParse = useStructuredParse(state, kind === "structured");
   const treeAvailable = structuredParse?.ok !== false;
   const structuredView: StructuredView = treeAvailable ? structuredChoice : "raw";
+  const [diffView, setDiffView] = useState<DiffView>("diff");
+  const [mermaidSource, setMermaidSource] = useState(false);
+  const [notebookChoice, setNotebookChoice] = useState<NotebookView>("notebook");
+  const notebookParse = useNotebookParse(state, kind === "notebook");
+  const notebookAvailable = notebookParse?.ok !== false;
+  const notebookView: NotebookView = notebookAvailable ? notebookChoice : "raw";
+  const isSvg =
+    kind === "image" &&
+    isSvgAttachment(state.contentType, state.filename) &&
+    !!state.attachmentId;
+  const [svgSource, setSvgSource] = useState(false);
+  useEffect(() => {
+    setSvgSource(false);
+  }, [state.attachmentId, state.mediaUrl]);
   const view: StageView = {
     wrap,
     htmlViewport,
     htmlSource,
     structuredView,
     structuredParse,
+    diffView,
+    mermaidSource,
+    notebookView,
+    notebookParse,
     renderHtmlFrame,
     htmlLocation,
   };
@@ -886,9 +975,10 @@ function PreviewPanel({
   // read any origin; web script can't read the storage CDN (it sends no CORS
   // headers), and there the browser's own context menu has Copy image. Copies
   // the frame on screen, which during a sequence swap is still the last one.
-  const canCopyImage = kind === "image" && isDesktopShell();
+  const canCopyImage = kind === "image" && !svgSource && isDesktopShell();
   const canCopyText =
-    kind !== null && TEXT_BACKED_KINDS.has(kind) && (kind !== "html" || htmlSource);
+    (kind !== null && TEXT_BACKED_KINDS.has(kind) && (kind !== "html" || htmlSource)) ||
+    (isSvg && svgSource);
   const copyContent = useAttachmentHtmlText(
     canCopyText ? state.attachmentId : null,
     state.workspaceId,
@@ -951,12 +1041,6 @@ function PreviewPanel({
   ].filter(Boolean);
   const KindIcon = kind ? KIND_ICONS[kind] : File;
 
-  // The stage's own padding — the gutters around the content — counts as
-  // backdrop: clicking there closes, clicking the content never does.
-  const closeOnBackdrop = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onClose?.();
-  };
-
   const wrapButton = (enabled: boolean) => (
     <ChromeButton
       className="hidden @3xl:flex"
@@ -981,18 +1065,44 @@ function PreviewPanel({
     overflowActionMovesFocus.current = true;
     navigate();
   };
-  const showZoomControls = kind === "image" && !!(natural || sequence);
-  const hasViewControls = showZoomControls || kind === "html" || kind === "structured" || kind === "text";
+  const showZoomControls = kind === "image" && !svgSource && !!(natural || sequence);
+  const hasViewControls =
+    showZoomControls ||
+    isSvg ||
+    kind === "html" ||
+    kind === "structured" ||
+    kind === "diff" ||
+    kind === "mermaid" ||
+    kind === "notebook" ||
+    kind === "text";
   const hasOverflowActions = hasViewControls || !!(locate || copyLink || onOpenInNewTab || onOpenOverview || info);
-  const canWrap = kind === "text" || (kind === "html" && htmlSource) || (kind === "structured" && structuredView === "raw");
+  const canWrap =
+    kind === "text" ||
+    kind === "diff" ||
+    (kind === "html" && htmlSource) ||
+    (kind === "mermaid" && mermaidSource) ||
+    (kind === "structured" && structuredView === "raw") ||
+    (kind === "notebook" && notebookView === "raw") ||
+    (isSvg && svgSource);
 
   return (
     <>
       <header
-        className="dark @container grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 pl-3 pr-2 text-foreground"
+        className={cn(
+          "dark @container grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 pl-3 pr-2 text-foreground",
+          // The viewer covers the whole window, including the corner where a
+          // host draws native window controls (Windows caption buttons). The
+          // host publishes their width; it is unset, so 0, everywhere else.
+          surface === "viewer" && "pr-[calc(0.5rem+var(--window-controls-inset-end,0px))]",
+        )}
         style={surface === "viewer" ? DRAG : undefined}
       >
         <div className="flex min-w-0 items-center gap-2.5">
+          {onBack && (
+            <ChromeButton label={t(($) => $.attachment.back)} onClick={onBack}>
+              <ArrowLeft className="size-4" />
+            </ChromeButton>
+          )}
           <span className="hidden size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground @3xl:flex">
             <KindIcon className="size-4" />
           </span>
@@ -1030,6 +1140,19 @@ function PreviewPanel({
           {showZoomControls && (
             <>
               <ZoomControls className="hidden @3xl:flex" canvas={canvas} disabled={!natural} />
+              <ChromeDivider />
+            </>
+          )}
+          {isSvg && (
+            <>
+              <ChromeButton
+                label={t(($) => $.attachment.view_source)}
+                pressed={svgSource}
+                onClick={() => setSvgSource((shown) => !shown)}
+              >
+                <Code className="size-4" />
+              </ChromeButton>
+              {wrapButton(svgSource)}
               <ChromeDivider />
             </>
           )}
@@ -1093,6 +1216,68 @@ function PreviewPanel({
               <ChromeDivider />
             </>
           )}
+          {kind === "diff" && (
+            <>
+              <ChromeSegmented
+                className="hidden @3xl:flex"
+                label={t(($) => $.attachment.view_mode)}
+                value={diffView}
+                options={[
+                  {
+                    value: "diff",
+                    label: t(($) => $.attachment.view_diff),
+                    icon: FileCode,
+                  },
+                  {
+                    value: "raw",
+                    label: t(($) => $.attachment.view_raw),
+                    icon: Code,
+                  },
+                ]}
+                onChange={setDiffView}
+              />
+              {wrapButton(true)}
+              <ChromeDivider />
+            </>
+          )}
+          {kind === "mermaid" && (
+            <>
+              <ChromeButton
+                label={t(($) => $.attachment.view_source)}
+                pressed={mermaidSource}
+                onClick={() => setMermaidSource((shown) => !shown)}
+              >
+                <Code className="size-4" />
+              </ChromeButton>
+              {wrapButton(mermaidSource)}
+              <ChromeDivider />
+            </>
+          )}
+          {kind === "notebook" && (
+            <>
+              <ChromeSegmented
+                className="hidden @3xl:flex"
+                label={t(($) => $.attachment.view_mode)}
+                value={notebookView}
+                disabled={!notebookAvailable}
+                options={[
+                  {
+                    value: "notebook",
+                    label: t(($) => $.attachment.view_notebook),
+                    icon: BookOpen,
+                  },
+                  {
+                    value: "raw",
+                    label: t(($) => $.attachment.view_raw),
+                    icon: Code,
+                  },
+                ]}
+                onChange={setNotebookChoice}
+              />
+              {wrapButton(notebookView === "raw")}
+              <ChromeDivider />
+            </>
+          )}
           {kind === "text" && (
             <>
               {wrapButton(true)}
@@ -1148,7 +1333,7 @@ function PreviewPanel({
             busy={downloading}
           >
             {downloading ? (
-              <Loader2 className="size-4 animate-spin" />
+              <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
             ) : (
               <Download className="size-4" />
             )}
@@ -1227,7 +1412,43 @@ function PreviewPanel({
                       </DropdownMenuRadioGroup>
                     </DropdownMenuGroup>
                   )}
-                  {(kind === "html" || kind === "structured" || kind === "text") && (
+                  {kind === "diff" && (
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>{t(($) => $.attachment.view_mode)}</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup
+                        value={diffView}
+                        onValueChange={(value) => setDiffView(value as DiffView)}
+                      >
+                        <DropdownMenuRadioItem value="diff">
+                          <FileCode className="size-4" />
+                          {t(($) => $.attachment.view_diff)}
+                        </DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="raw">
+                          <Code className="size-4" />
+                          {t(($) => $.attachment.view_raw)}
+                        </DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                  )}
+                  {kind === "notebook" && (
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>{t(($) => $.attachment.view_mode)}</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup
+                        value={notebookView}
+                        onValueChange={(value) => setNotebookChoice(value as NotebookView)}
+                      >
+                        <DropdownMenuRadioItem value="notebook" disabled={!notebookAvailable}>
+                          <BookOpen className="size-4" />
+                          {t(($) => $.attachment.view_notebook)}
+                        </DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="raw" disabled={!notebookAvailable}>
+                          <Code className="size-4" />
+                          {t(($) => $.attachment.view_raw)}
+                        </DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                  )}
+                  {(kind === "html" || kind === "structured" || kind === "diff" || kind === "mermaid" || kind === "notebook" || kind === "text" || isSvg) && (
                     <DropdownMenuCheckboxItem checked={canWrap && wrap} disabled={!canWrap} closeOnClick={false} onCheckedChange={setWrapChoice}>
                       <WrapText className="size-4" />
                       {t(($) => $.attachment.wrap_lines)}
@@ -1331,7 +1552,25 @@ function PreviewPanel({
               },
             }}
           >
-            {kind === "image" && (imageFailed || resigned.failed) ? (
+            {isSvg && svgSource && state.attachmentId ? (
+              <TextBackedPreview
+                attachmentId={state.attachmentId}
+                workspaceId={state.workspaceId}
+                onDownload={handleDownload}
+                downloading={downloading}
+                render={(text) => (
+                  <DocumentSheet width="code" onBackdropClick={closeOnBackdrop}>
+                    <CodeBlockStatic
+                      language="xml"
+                      body={text}
+                      lineNumbers
+                      wrap={wrap}
+                      className="min-h-full"
+                    />
+                  </DocumentSheet>
+                )}
+              />
+            ) : kind === "image" && (imageFailed || resigned.failed) ? (
               <UnsupportedFallback
                 message={t(($) => $.attachment.preview_failed)}
                 onDownload={handleDownload}
@@ -1590,7 +1829,7 @@ function ImagePreview({
   if (!url) {
     return (
       <div className="dark flex h-full items-center justify-center gap-2 text-body text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" />
+        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
         {t(($) => $.attachment.preview_loading)}
       </div>
     );
@@ -1640,6 +1879,10 @@ interface StageView {
   structuredView: StructuredView;
   /** The `structured` kind's parse, once its body has loaded. */
   structuredParse: ReturnType<typeof parseStructured> | null;
+  diffView: DiffView;
+  mermaidSource: boolean;
+  notebookView: NotebookView;
+  notebookParse: ReturnType<typeof parseNotebook> | null;
   renderHtmlFrame: HtmlFrameRenderer;
   htmlLocation: HtmlPreviewLocation;
 }
@@ -1648,8 +1891,17 @@ const TEXT_BACKED_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>([
   "markdown",
   "html",
   "table",
+  "diff",
+  "mermaid",
+  "notebook",
   "structured",
   "text",
+]);
+
+const BINARY_BACKED_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>([
+  "spreadsheet",
+  "docx",
+  "archive",
 ]);
 
 // Dispatch on PreviewKind. New cases go here; remember that the viewer frame
@@ -1701,7 +1953,7 @@ function PreviewContent({
   // be defensive — a direct mount of <AttachmentPreviewModal> with a URL
   // source whose filename later resolves to a text kind would otherwise
   // crash on a null id.
-  if (TEXT_BACKED_KINDS.has(kind) && !state.attachmentId) {
+  if ((TEXT_BACKED_KINDS.has(kind) || BINARY_BACKED_KINDS.has(kind)) && !state.attachmentId) {
     return (
       <UnsupportedFallback
         message={t(($) => $.attachment.preview_unsupported)}
@@ -1808,6 +2060,171 @@ function PreviewContent({
               delimiter={tableDelimiter(state.contentType, state.filename)}
             />
           )}
+        />
+      );
+    case "spreadsheet":
+      return (
+        <BinaryBackedPreview
+          attachmentId={state.attachmentId!}
+          workspaceId={state.workspaceId}
+          onDownload={onDownload}
+          downloading={downloading}
+          render={(data) => (
+            <SpreadsheetPreview
+              key={state.attachmentId}
+              data={data}
+              onTooLargeFallback={() => (
+                <UnsupportedFallback
+                  message={t(($) => $.attachment.preview_too_large)}
+                  onDownload={onDownload}
+                  downloading={downloading}
+                />
+              )}
+              onErrorFallback={() => (
+                <UnsupportedFallback
+                  message={t(($) => $.attachment.preview_failed)}
+                  onDownload={onDownload}
+                  downloading={downloading}
+                />
+              )}
+            />
+          )}
+        />
+      );
+    case "docx":
+      return (
+        <BinaryBackedPreview
+          attachmentId={state.attachmentId!}
+          workspaceId={state.workspaceId}
+          onDownload={onDownload}
+          downloading={downloading}
+          render={(data) => (
+            <DocxPreview
+              key={state.attachmentId}
+              data={data}
+              onBackdropClick={onBackdropClick}
+              onTooLargeFallback={() => (
+                <UnsupportedFallback
+                  message={t(($) => $.attachment.preview_too_large)}
+                  onDownload={onDownload}
+                  downloading={downloading}
+                />
+              )}
+              onErrorFallback={() => (
+                <UnsupportedFallback
+                  message={t(($) => $.attachment.preview_failed)}
+                  onDownload={onDownload}
+                  downloading={downloading}
+                />
+              )}
+            />
+          )}
+        />
+      );
+    case "archive": {
+      const fmt = archiveFormat(state.contentType, state.filename) ?? "zip";
+      return (
+        <BinaryBackedPreview
+          attachmentId={state.attachmentId!}
+          workspaceId={state.workspaceId}
+          onDownload={onDownload}
+          downloading={downloading}
+          render={(data) => (
+            <ArchivePreview
+              key={state.attachmentId}
+              data={data}
+              format={fmt}
+              onDownloadArchive={onDownload}
+              onTooLargeFallback={() => (
+                <UnsupportedFallback
+                  message={t(($) => $.attachment.preview_too_large)}
+                  onDownload={onDownload}
+                  downloading={downloading}
+                />
+              )}
+              onErrorFallback={() => (
+                <UnsupportedFallback
+                  message={t(($) => $.attachment.preview_failed)}
+                  onDownload={onDownload}
+                  downloading={downloading}
+                />
+              )}
+            />
+          )}
+        />
+      );
+    }
+    case "diff":
+      return (
+        <TextBackedPreview
+          attachmentId={state.attachmentId!}
+          workspaceId={state.workspaceId}
+          onDownload={onDownload}
+          downloading={downloading}
+          render={(text) =>
+            view.diffView === "diff" ? (
+              <DocumentSheet width="code" onBackdropClick={onBackdropClick}>
+                <DiffPreview key={state.attachmentId} text={text} wrap={view.wrap} />
+              </DocumentSheet>
+            ) : (
+              code(text, "diff")
+            )
+          }
+        />
+      );
+    case "mermaid":
+      return (
+        <TextBackedPreview
+          attachmentId={state.attachmentId!}
+          workspaceId={state.workspaceId}
+          onDownload={onDownload}
+          downloading={downloading}
+          render={(text) =>
+            view.mermaidSource ? (
+              code(text, undefined)
+            ) : (
+              <DocumentSheet width="code" onBackdropClick={onBackdropClick}>
+                <div className="p-6" data-testid="mermaid-attachment-preview">
+                  <MermaidDiagram key={state.attachmentId} chart={text} />
+                </div>
+              </DocumentSheet>
+            )
+          }
+        />
+      );
+    case "notebook":
+      return (
+        <TextBackedPreview
+          attachmentId={state.attachmentId!}
+          workspaceId={state.workspaceId}
+          onDownload={onDownload}
+          downloading={downloading}
+          render={(text) => {
+            const parse = view.notebookParse;
+            if (parse?.ok && view.notebookView === "notebook") {
+              return (
+                <DocumentSheet width="code" onBackdropClick={onBackdropClick}>
+                  <NotebookPreview key={state.attachmentId} notebook={parse.notebook} />
+                </DocumentSheet>
+              );
+            }
+            return (
+              <div className="flex h-full flex-col">
+                {parse && !parse.ok && (
+                  <p
+                    className="dark mx-auto mb-2 w-full max-w-5xl shrink-0 text-body text-muted-foreground"
+                    role="status"
+                  >
+                    {t(($) => $.attachment.structured_parse_failed)}{" "}
+                    <span className="font-mono text-caption">{parse.message}</span>
+                  </p>
+                )}
+                <div className="min-h-0 flex-1">
+                  {code(text, "json")}
+                </div>
+              </div>
+            );
+          }}
         />
       );
     case "structured":
@@ -1941,11 +2358,59 @@ function TextBackedPreview({
   return <>{render(query.data.text)}</>;
 }
 
+function BinaryBackedPreview({
+  attachmentId,
+  workspaceId,
+  onDownload,
+  downloading,
+  render,
+}: {
+  attachmentId: string;
+  workspaceId: string | null;
+  onDownload: () => void;
+  downloading: boolean;
+  render: (data: ArrayBuffer) => ReactNode;
+}) {
+  const { t } = useT("editor");
+  const query = useAttachmentBinary(attachmentId, workspaceId);
+
+  if (query.isLoading) return <PreviewLoading />;
+  if (query.error) {
+    if (query.error instanceof PreviewTooLargeError) {
+      return (
+        <UnsupportedFallback
+          message={t(($) => $.attachment.preview_too_large)}
+          onDownload={onDownload}
+          downloading={downloading}
+        />
+      );
+    }
+    if (query.error instanceof PreviewUnsupportedError) {
+      return (
+        <UnsupportedFallback
+          message={t(($) => $.attachment.preview_unsupported)}
+          onDownload={onDownload}
+          downloading={downloading}
+        />
+      );
+    }
+    return (
+      <UnsupportedFallback
+        message={t(($) => $.attachment.preview_failed)}
+        onDownload={onDownload}
+        downloading={downloading}
+      />
+    );
+  }
+  if (!query.data) return null;
+  return <>{render(query.data.data)}</>;
+}
+
 function PreviewLoading() {
   const { t } = useT("editor");
   return (
     <div className="dark flex h-full items-center justify-center gap-2 text-body text-muted-foreground">
-      <Loader2 className="size-4 animate-spin" />
+      <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
       {t(($) => $.attachment.preview_loading)}
     </div>
   );
@@ -2052,7 +2517,7 @@ function UnsupportedFallback({
         aria-busy={downloading}
       >
         {downloading ? (
-          <Loader2 className="size-4 animate-spin" />
+          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
         ) : (
           <Download className="size-4" />
         )}
@@ -2075,11 +2540,14 @@ export function AttachmentPreviewStandalone({
   renderHtmlFrame,
   initialHtmlAddress,
   onHtmlAddressChange,
+  onBack,
 }: {
   attachment: Attachment;
   /** Metadata authenticated by the page request for this open. */
   currentImageMetadata?: Attachment;
   renderHtmlFrame?: HtmlFrameRenderer;
+  /** Leaves the page. Set only where the host has no browser back of its own. */
+  onBack?: () => void;
   /** Query and fragment an HTML file opens at. */
   initialHtmlAddress?: string;
   onHtmlAddressChange?: (address: string) => void;
@@ -2103,6 +2571,7 @@ export function AttachmentPreviewStandalone({
         kind={state.kind}
         source={source}
         state={state}
+        onBack={onBack}
         onDownload={() => download(attachment.id)}
         reduceMotion
         renderHtmlFrame={renderHtmlFrame}

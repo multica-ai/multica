@@ -188,11 +188,31 @@ export interface IssueBlocker extends IssueDuplicateOf {
  closed: boolean;
 }
 
+export type AutopilotTriggerSource = "schedule" | "manual" | "webhook" | "api" | (string & {});
+
+/** Lightweight detail-only origin metadata for issues created by an autopilot. */
+export interface IssueAutopilotOrigin {
+  autopilot_id?: string;
+  autopilot_title?: string;
+  trigger_source?: AutopilotTriggerSource;
+  triggered_at?: string;
+  webhook_event?: string;
+}
+
+export interface IssueRunOutcome {
+  target_type: "agent" | "squad" | (string & {});
+  target_id: string;
+  status: "queued" | "coalesced" | "deferred" | "blocked" | (string & {});
+  reason_code: string;
+}
+
 export interface Issue {
  blocked_by?: IssueBlocker[];
  blocked_count?: number;
  /** The issues waiting on this one. Only the detail read carries it. */
  blocking?: IssueBlocker[];
+ /** Caller-only run dispatch outcome on create/update responses. */
+ run_outcome?: IssueRunOutcome;
   id: string;
   workspace_id: string;
   number: number;
@@ -259,4 +279,6 @@ export interface Issue {
   last_activity_at?: string | null;
   /** Present only on issue detail responses for issues created from a comment. */
   source_context?: IssueSourceContext;
+  /** Present only on issue detail responses for issues created by an autopilot. */
+  autopilot_origin?: IssueAutopilotOrigin;
 }

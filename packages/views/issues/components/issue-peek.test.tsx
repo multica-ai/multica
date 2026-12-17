@@ -12,6 +12,10 @@ import {
   useIssuePeekActions,
   type IssuePeekColumns,
 } from "../surface/peek-context";
+import {
+  DOCKED_PEEK_WIDTH,
+  useIssueOpeningStore,
+} from "@multica/core/issues/stores/issue-opening-store";
 import { IssuePeekHost } from "./issue-peek";
 
 const viewer = vi.hoisted(() => ({ guest: false }));
@@ -404,6 +408,85 @@ describe("IssuePeekHost", () => {
     fireEvent.pointerLeave(screen.getByText("card i-3").parentElement!);
     fireEvent.keyDown(document.body, { key: " " });
     expect(panel()).toBeNull();
+  });
+});
+
+// Before the prefetch suite: it runs fake timers, which leave Motion's frame
+// loop stuck for the rest of the file, and these tests wait out exit animations.
+describe("IssuePeekHost docked", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    useIssueOpeningStore.setState({ dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
+  });
+
+  function renderDocked() {
+    return renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={navigation}>
+          <IssuePeekHost layout="dock" scopeLabel="In this chat">
+            <FakeBoard columns={[["i-1", "i-2", "i-3"]]} />
+          </IssuePeekHost>
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+  }
+  const content = () => screen.getByText("card i-1").parentElement!.parentElement!;
+  const dockWidth = () => content().parentElement!.style.getPropertyValue("--issue-peek-dock-width");
+
+  it("docks beside the content, which gives up the panel's width", async () => {
+    renderDocked();
+    expect(content()).toHaveStyle({ marginRight: "0px" });
+
+    openCard("i-2");
+
+    expect(dockWidth()).toBe(`${DOCKED_PEEK_WIDTH.default}px`);
+    expect(panel()!.className).toContain("w-(--issue-peek-dock-render-width)");
+    expect(content().style.marginRight).toContain("var(--issue-peek-dock-width)");
+    // The scope names what J / K step through.
+    expect(panel()).toHaveTextContent("In this chat2 / 3");
+
+    openCard("i-2");
+    await waitForClosed();
+    expect(content()).toHaveStyle({ marginRight: "0px" });
+  });
+
+  it("never takes more than leaves the content its room", () => {
+    renderDocked();
+    openCard("i-2");
+    expect(content().style.marginRight).toBe("min(var(--issue-peek-dock-width), calc(100% - 360px))");
+    expect(panel()!.className).toContain("w-(--issue-peek-dock-render-width)");
+  });
+
+  it("floats instead in a host too narrow for two columns", () => {
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const width = this.hasAttribute("data-peek-layout") ? 700 : 0;
+        return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      });
+    try {
+      renderDocked();
+      openCard("i-2");
+      expect(content().getAttribute("data-peek-layout") ?? content().parentElement?.getAttribute("data-peek-layout")).toBe("float");
+      expect(panel()!.className).not.toContain("dock-render-width");
+    } finally {
+      measured.mockRestore();
+    }
+  });
+
+  it("resizes from the divider with the arrow keys and remembers the width", () => {
+    renderDocked();
+    openCard("i-1");
+    const divider = screen.getByRole("separator", { name: "Resize preview" });
+
+    fireEvent.keyDown(divider, { key: "ArrowLeft" });
+
+    const widened = DOCKED_PEEK_WIDTH.default + 16;
+    expect(useIssueOpeningStore.getState().dockedPeekWidth).toBe(widened);
+    expect(dockWidth()).toBe(`${widened}px`);
+    // The arrow sized the panel; it did not step to another issue.
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-1");
   });
 });
 

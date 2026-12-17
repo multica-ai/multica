@@ -2,14 +2,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "motion/react";
 import { AlertCircle, ExternalLink, Loader2 } from "@multica/ui/icons";
 import { ApiError } from "@multica/core/api";
+import { useReducedMotion } from "@multica/core/appearance";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
   useCreateWorkspaceAutopilotAddonCheckout,
   workspaceSubscriptionPricesOptions,
 } from "@multica/core/billing";
 import { Alert, AlertDescription } from "@multica/ui/components/ui/alert";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
@@ -19,10 +22,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
+import { UI_SPRING_SNAPPY } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../i18n";
 import { openExternal } from "../platform";
 import { formatStripeMinorAmount } from "../settings/components/billing-format";
+import {
+  flowToken,
+  LocalizedFlowText,
+  StripeAmountFlow,
+} from "../settings/components/billing-number-flow";
 
 /** Pack counts the dialog offers; Cloud accepts up to ten. */
 export const AUTOPILOT_ADDON_PACK_OPTIONS = [1, 3, 5] as const;
@@ -54,6 +63,7 @@ export function AutopilotAddonDialog({
 }) {
   const { t } = useT("billing");
   const locale = useLocale();
+  const reduceMotion = useReducedMotion();
   const pricesQuery = useQuery({
     ...workspaceSubscriptionPricesOptions(wsId),
     enabled: open && wsId.length > 0,
@@ -133,71 +143,80 @@ export function AutopilotAddonDialog({
           <DialogDescription>{t(($) => $.autopilot_addon.description)}</DialogDescription>
         </DialogHeader>
 
-        {pricesQuery.isPending ? (
-          <p className="flex items-center gap-2 text-body text-muted-foreground" role="status">
-            <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
-            {t(($) => $.autopilot_addon.loading)}
-          </p>
-        ) : !price ? (
-          <Alert variant="destructive">
-            <AlertCircle />
-            <AlertDescription>{t(($) => $.autopilot_addon.unavailable)}</AlertDescription>
-          </Alert>
-        ) : (
-          <div className="space-y-4">
-            <div
-              role="radiogroup"
-              aria-label={t(($) => $.autopilot_addon.options_label)}
-              className="space-y-2"
-            >
-              {AUTOPILOT_ADDON_PACK_OPTIONS.map((count) => {
-                const selected = count === packs;
-                return (
-                  <button
-                    key={count}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    disabled={busy}
-                    onClick={() => setPacks(count)}
-                    className={cn(
-                      "flex w-full items-center gap-3 rounded-lg border px-4 py-3 text-left text-body transition-colors",
-                      selected
-                        ? "border-foreground"
-                        : "border-surface-border hover:bg-accent/50",
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
+        <AnimatedHeight contentClassName="space-y-4">
+          {pricesQuery.isPending ? (
+            <p className="flex items-center gap-2 text-body text-muted-foreground" role="status">
+              <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+              {t(($) => $.autopilot_addon.loading)}
+            </p>
+          ) : !price ? (
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertDescription>{t(($) => $.autopilot_addon.unavailable)}</AlertDescription>
+            </Alert>
+          ) : (
+            <div className="space-y-4">
+              <div
+                role="radiogroup"
+                aria-label={t(($) => $.autopilot_addon.options_label)}
+                className="space-y-2"
+              >
+                {AUTOPILOT_ADDON_PACK_OPTIONS.map((count) => {
+                  const selected = count === packs;
+                  return (
+                    <button
+                      key={count}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={busy}
+                      onClick={() => setPacks(count)}
                       className={cn(
-                        "flex size-4 shrink-0 items-center justify-center rounded-full border",
-                        selected ? "border-foreground" : "border-muted-foreground/50",
+                        "flex w-full cursor-pointer items-center gap-3 rounded-lg border px-4 py-3 text-left text-body transition-[border-color,background-color] duration-150 ease-ui-out motion-reduce:transition-none",
+                        selected
+                          ? "border-foreground bg-accent/30"
+                          : "border-surface-border hover:bg-accent/50",
                       )}
                     >
-                      {selected ? <span className="size-2 rounded-full bg-foreground" /> : null}
-                    </span>
-                    <span className="flex-1 tabular-nums">
-                      {t(($) => $.autopilot_addon.option, {
-                        runs: numberFormatter.format(count * price.runsPerPack),
-                      })}
-                    </span>
-                    <span className="tabular-nums">{amountFor(count)}</span>
-                  </button>
-                );
-              })}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors duration-150 ease-ui-out motion-reduce:transition-none",
+                          selected ? "border-foreground" : "border-muted-foreground/50",
+                        )}
+                      >
+                        {selected ? (
+                          <motion.span
+                            initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={reduceMotion ? { duration: 0 } : UI_SPRING_SNAPPY}
+                            className="size-2 rounded-full bg-foreground"
+                          />
+                        ) : null}
+                      </span>
+                      <span className="flex-1 tabular-nums">
+                        {t(($) => $.autopilot_addon.option, {
+                          runs: numberFormatter.format(count * price.runsPerPack),
+                        })}
+                      </span>
+                      <span className="tabular-nums">{amountFor(count)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {usedLine ? (
+                <p className="text-caption leading-5 text-muted-foreground tabular-nums">{usedLine}</p>
+              ) : null}
             </div>
-            {usedLine ? (
-              <p className="text-caption leading-5 text-muted-foreground tabular-nums">{usedLine}</p>
-            ) : null}
-          </div>
-        )}
+          )}
 
-        {error ? (
-          <Alert variant="destructive">
-            <AlertCircle />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
+        </AnimatedHeight>
 
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
@@ -209,9 +228,24 @@ export function AutopilotAddonDialog({
             ) : (
               <ExternalLink />
             )}
-            {selectedAmount !== null
-              ? t(($) => $.autopilot_addon.pay, { amount: selectedAmount })
-              : t(($) => $.autopilot_addon.pay_fallback)}
+            {price && selectedAmount !== null ? (
+              <LocalizedFlowText
+                text={t(($) => $.autopilot_addon.pay, {
+                  amount: flowToken("amount"),
+                })}
+                slots={{
+                  amount: (
+                    <StripeAmountFlow
+                      amount={price.unitAmount * packs}
+                      currency={price.currency}
+                      locale={locale}
+                    />
+                  ),
+                }}
+              />
+            ) : (
+              t(($) => $.autopilot_addon.pay_fallback)
+            )}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -89,7 +89,8 @@
     "archive": "보관",
     "mark_unread": "읽지 않음으로 표시",
     "mark_all_read": "인박스 모두 읽음으로 표시",
-    "archive_all_read": "읽은 인박스 항목 모두 보관"
+    "archive_all_read": "읽은 인박스 항목 모두 보관",
+    "mark_done_archive": "완료로 표시하고 보관"
   },
   "chat": {
     "link_project": "프로젝트에 연결...",
@@ -148,7 +149,10 @@
     "agent": "에이전트",
     "autopilot": "오토파일럿",
     "squad": "스쿼드",
-    "member": "멤버"
+    "member": "멤버",
+    "doc": "문서",
+    "chat": "채팅",
+    "view": "뷰"
   },
   "footer": {
     "navigate": "선택",

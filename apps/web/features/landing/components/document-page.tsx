@@ -4,10 +4,13 @@ import type { ReactNode } from "react";
 import { SiteHeader } from "../site/site-header";
 import { SiteFooter } from "../site/site-footer";
 import { InlineLinks } from "./inline-links";
-import type { DocumentSection } from "../i18n";
+import type { DocumentBlocks, DocumentSection } from "../i18n";
 
-// Shared shell for long-form pages (licensing, privacy): same reading column
-// and type scale as the About page.
+const BODY_TEXT = "text-body-lg leading-[1.8] text-[#0a0d12]/70";
+const LIST = "list-disc space-y-2 pl-5 marker:text-[#0a0d12]/30";
+
+// Shared shell for long-form pages (licensing, privacy, terms): same reading
+// column and type scale as the About page.
 export function DocumentPage({
   title,
   meta,
@@ -16,9 +19,12 @@ export function DocumentPage({
 }: {
   title: string;
   meta?: string;
-  intro: string[];
+  intro: string[] | DocumentBlocks;
   children: ReactNode;
 }) {
+  const { paragraphs, bullets, closing } = Array.isArray(intro)
+    ? { paragraphs: intro }
+    : intro;
   return (
     <>
       <SiteHeader />
@@ -30,8 +36,22 @@ export function DocumentPage({
           {meta && (
             <p className="mt-4 text-label text-[#0a0d12]/40">{meta}</p>
           )}
-          <div className="mt-8 space-y-5 text-body-lg leading-[1.8] text-[#0a0d12]/70">
-            {intro.map((p, i) => (
+          <div className={`mt-8 space-y-5 ${BODY_TEXT}`}>
+            {paragraphs?.map((p, i) => (
+              <p key={i}>
+                <InlineLinks text={p} />
+              </p>
+            ))}
+            {bullets && (
+              <ul className={LIST}>
+                {bullets.map((b, i) => (
+                  <li key={i}>
+                    <InlineLinks text={b} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {closing?.map((p, i) => (
               <p key={i}>
                 <InlineLinks text={p} />
               </p>
@@ -45,28 +65,49 @@ export function DocumentPage({
   );
 }
 
-export function DocumentSections({ sections }: { sections: DocumentSection[] }) {
+const HEADING_LEVELS = [
+  { tag: "h2", section: "mt-12", heading: "text-title" },
+  { tag: "h3", section: "mt-10", heading: "text-title-sm" },
+  { tag: "h4", section: "mt-8", heading: "text-body-lg" },
+] as const;
+
+export function DocumentSections({
+  sections,
+  depth = 0,
+}: {
+  sections: DocumentSection[];
+  depth?: number;
+}) {
+  const level = HEADING_LEVELS[Math.min(depth, HEADING_LEVELS.length - 1)]!;
+  const Heading = level.tag;
   return sections.map((section) => (
-    <section key={section.heading} className="mt-12">
-      <h2 className="text-title font-semibold leading-snug text-[#0a0d12]">
+    <section key={section.heading} className={level.section}>
+      <Heading
+        className={`${level.heading} font-semibold leading-snug text-[#0a0d12]`}
+      >
         {section.heading}
-      </h2>
+      </Heading>
       {section.paragraphs?.map((p, i) => (
-        <p
-          key={i}
-          className="mt-4 text-body-lg leading-[1.8] text-[#0a0d12]/70"
-        >
+        <p key={i} className={`mt-4 ${BODY_TEXT}`}>
           <InlineLinks text={p} />
         </p>
       ))}
       {section.bullets && (
-        <ul className="mt-4 list-disc space-y-2 pl-5 text-body-lg leading-[1.8] text-[#0a0d12]/70 marker:text-[#0a0d12]/30">
+        <ul className={`mt-4 ${LIST} ${BODY_TEXT}`}>
           {section.bullets.map((b, i) => (
             <li key={i}>
               <InlineLinks text={b} />
             </li>
           ))}
         </ul>
+      )}
+      {section.closing?.map((p, i) => (
+        <p key={i} className={`mt-4 ${BODY_TEXT}`}>
+          <InlineLinks text={p} />
+        </p>
+      ))}
+      {section.subsections && (
+        <DocumentSections sections={section.subsections} depth={depth + 1} />
       )}
     </section>
   ));

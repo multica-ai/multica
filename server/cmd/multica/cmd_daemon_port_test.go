@@ -118,6 +118,9 @@ func TestDaemonProfileLockExcludesSecondProcessHandle(t *testing.T) {
 func TestWaitForDaemonProfileReleaseAllowsSuccessorAfterLongShutdown(t *testing.T) {
 	const profile = "shutdown-lock-test"
 	mkProfiles(t, profile)
+	lockWait := daemonProfileLockWait
+	daemonProfileLockWait = 200 * time.Millisecond
+	t.Cleanup(func() { daemonProfileLockWait = lockWait })
 	lockPath := filepath.Join(daemonDirForProfile(profile), "daemon.lock")
 	releasePath := filepath.Join(t.TempDir(), "release")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -138,7 +141,8 @@ func TestWaitForDaemonProfileReleaseAllowsSuccessorAfterLongShutdown(t *testing.
 	}
 	releaseErr := make(chan error, 1)
 	go func() {
-		time.Sleep(6 * time.Second)
+		// Hold the lock well past a successor's own lock wait.
+		time.Sleep(daemonProfileLockWait + 300*time.Millisecond)
 		releaseErr <- os.WriteFile(releasePath, nil, 0o600)
 	}()
 
@@ -154,7 +158,7 @@ func TestWaitForDaemonProfileReleaseAllowsSuccessorAfterLongShutdown(t *testing.
 	if waitErr != nil {
 		t.Fatal(waitErr)
 	}
-	if elapsed < 5*time.Second {
+	if elapsed < daemonProfileLockWait {
 		t.Fatalf("lock wait ended after %s while the previous daemon was still exiting", elapsed)
 	}
 	successor, err := acquireDaemonProfileLock(profile, false)

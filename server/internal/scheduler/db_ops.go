@@ -400,3 +400,46 @@ func latestPlan(
 	}
 	return info, nil
 }
+
+// latestPlans looks up one row per scope using the execution key index.
+// Scopes without history get the zero value on map lookup.
+func latestPlans(ctx context.Context, pool *pgxpool.Pool, jobName string, scopes []Scope) (map[Scope]LatestPlanInfo, error) {
+	kinds, ids := make([]string, len(scopes)), make([]string, len(scopes))
+	for i, scope := range scopes {
+		kinds[i], ids[i] = scope.Kind, scope.ID
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT s.kind, s.id, e.plan_time, e.status, e.attempt, e.max_attempts, e.next_retry_at
+		  FROM unnest($2::text[], $3::text[]) AS s(kind, id)
+		  CROSS JOIN LATERAL (
+		      SELECT plan_time, status, attempt, max_attempts, next_retry_at
+		        FROM sys_cron_executions
+		       WHERE job_name = $1 AND scope_kind = s.kind AND scope_id = s.id
+		       ORDER BY plan_time DESC
+		       LIMIT 1
+		  ) e
+	`, jobName, kinds, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	history := make(map[Scope]LatestPlanInfo, len(scopes))
+	for rows.Next() {
+		var scope Scope
+		var info LatestPlanInfo
+		var nextRetry pgtype.Timestamptz
+		if err := rows.Scan(&scope.Kind, &scope.ID, &info.PlanTime, &info.Status, &info.Attempt, &info.MaxAttempts, &nextRetry); err != nil {
+			return nil, err
+		}
+		info.Found = true
+		info.PlanTime = info.PlanTime.UTC()
+		if nextRetry.Valid {
+			info.NextRetryAt = nextRetry.Time.UTC()
+		}
+		history[scope] = info
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return history, nil
+}

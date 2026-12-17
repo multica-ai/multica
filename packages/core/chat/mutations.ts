@@ -32,7 +32,8 @@ export function useConsumeChatDraftRestore() {
   return useMutation({
     mutationFn: ({ sessionId, restoreId }: { sessionId: string; restoreId: string }) =>
       api.consumeChatDraftRestore(sessionId, restoreId),
-    retry: 3,
+    // Not past a rate limit: retrying would only spend more of it.
+    retry: (failureCount, error) => failureCount < 3 && (error as { status?: unknown }).status !== 429,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
     onMutate: ({ sessionId, restoreId }) => {
       qc.setQueryData<ChatDraftRestoresResponse>(
@@ -181,16 +182,27 @@ export function useUnpinChatAgent() {
 
 export function useCreateChatSession() {
   const qc = useQueryClient();
-  const wsId = useWorkspaceId();
 
   return useMutation({
-    mutationFn: (data: { agent_id: string; title?: string; project_id?: string | null }) => {
+    // The workspace comes in with each call, not from this hook's render: a
+    // pending mutation picks up the options of later renders, so a controller
+    // that survives a workspace switch (Desktop's floating chat) would
+    // otherwise create — or refresh the list of — the newly active workspace.
+    mutationFn: ({
+      workspaceId,
+      ...data
+    }: {
+      workspaceId: string;
+      agent_id: string;
+      title?: string;
+      project_id?: string | null;
+    }) => {
       logger.info("createChatSession.start", {
         agent_id: data.agent_id,
         project_id: data.project_id,
         titleLength: data.title?.length ?? 0,
       });
-      return api.createChatSession(data);
+      return api.createChatSession(data, { workspaceId });
     },
     onSuccess: (session) => {
       logger.info("createChatSession.success", { sessionId: session.id, agentId: session.agent_id });
@@ -198,8 +210,8 @@ export function useCreateChatSession() {
     onError: (err) => {
       logger.error("createChatSession.error", err);
     },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    onSettled: (_session, _err, { workspaceId }) => {
+      qc.invalidateQueries({ queryKey: chatKeys.sessions(workspaceId) });
     },
   });
 }

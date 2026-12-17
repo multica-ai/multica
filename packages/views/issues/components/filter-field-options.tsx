@@ -33,7 +33,7 @@ import {
   type IssueRelationFilter,
   type NegatableFilterDimension,
 } from "@multica/core/issues/stores/filter-tree";
-import type { ActorFilterValue } from "@multica/core/issues/stores/view-store";
+import type { ActorFilterValue, IssueDatePreset } from "@multica/core/issues/stores/view-store";
 import { useT } from "../../i18n";
 import { useStatusOptions } from "../utils/status-options";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
@@ -73,6 +73,15 @@ export const DUE_DATE_LABEL_KEY: Record<
   this_week: "due_this_week",
   next_7_days: "due_next_7_days",
   none: "due_none",
+};
+
+export const DATE_PRESET_LABEL_KEY: Record<
+  IssueDatePreset,
+  "date_today" | "date_last_3_days" | "date_last_7_days"
+> = {
+  today: "date_today",
+  last_3_days: "date_last_3_days",
+  last_7_days: "date_last_7_days",
 };
 
 export const RELATION_LABEL_KEY: Record<

@@ -389,7 +389,7 @@ describe("TabBar pill chrome", () => {
     expect(pillOf("Issues", getByLabelText)).toHaveClass(
       "bg-page-canvas",
       "ring-surface-border",
-      "shadow-[var(--surface-shadow)]",
+      "shadow-surface",
     );
   });
 
@@ -810,6 +810,15 @@ describe("TabBar locale", () => {
       openWindow: "Открыть в новом окне",
       newTab: "Новая вкладка",
       pinned: "Issues (закреплено)",
+    },
+    "pt-BR": {
+      pin: "Fixar aba",
+      unpin: "Desafixar aba",
+      close: "Fechar aba",
+      closeOthers: "Fechar outras abas",
+      openWindow: "Abrir em nova janela",
+      newTab: "Nova aba",
+      pinned: "Issues (fixada)",
     },
   } as const satisfies Record<
     Exclude<SupportedLocale, "en">,

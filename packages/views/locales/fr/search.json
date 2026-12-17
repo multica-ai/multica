@@ -92,7 +92,8 @@
     "archive": "Archiver",
     "mark_unread": "Marquer comme non lu",
     "mark_all_read": "Tout marquer comme lu dans la boîte de réception",
-    "archive_all_read": "Archiver tous les éléments lus"
+    "archive_all_read": "Archiver tous les éléments lus",
+    "mark_done_archive": "Marquer comme terminé et archiver"
   },
   "chat": {
     "link_project": "Associer à un projet...",
@@ -151,7 +152,10 @@
     "agent": "Agent",
     "autopilot": "Automatisation",
     "squad": "Squad",
-    "member": "Membre"
+    "member": "Membre",
+    "doc": "Document",
+    "chat": "Discussion",
+    "view": "Vue"
   },
   "footer": {
     "navigate": "Naviguer",

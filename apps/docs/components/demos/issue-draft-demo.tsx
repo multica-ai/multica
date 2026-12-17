@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Appuyer sur C", "Décrire l'objectif", "Créer et démarrer"],
     caption: "Appuyez sur C n'importe où dans l'espace, décrivez le besoin et créez la tâche en un geste.",
   },
+  "pt-BR": {
+    title: "Criar uma tarefa com um agente (C)",
+    chapters: ["Pressionar C", "Descrever o objetivo", "Criar e iniciar"],
+    caption: "Pressione C de qualquer lugar no espaço de trabalho, escreva o objetivo em linguagem natural e deixe o Multica rascunhar e iniciar a tarefa.",
+  },
 };
 
 export function IssueDraftDemo() {

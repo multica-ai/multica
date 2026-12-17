@@ -23,25 +23,11 @@ const (
 	// gate pinned Task/Run execution: disabling discovery and management must not
 	// mutate an immutable execution manifest that is already in flight.
 	PluginsV1 = "plugins_v1"
-	// TriageV1 gates the Triage inbox (MUL-7189): creating issues into Triage,
-	// triage runs, and the Triage page. It is a GLOBAL switch — per-workspace
-	// targeting has no production wiring — which is enough because a
-	// workspace with no triager configured and no Triage issues sees nothing
-	// either way. Turning it off stops new intake and triage runs but leaves
-	// existing Triage issues workable.
-	TriageV1 = "triage_v1"
 	// LocalSearchIndex gates the sync endpoints behind Web/Desktop local search
 	// (MUL-7754). On by default. Turning it off (FF_LOCAL_SEARCH_INDEX=off)
 	// makes those endpoints answer 404, so clients stop syncing and search
 	// through the server again without a client release.
 	LocalSearchIndex = "local_search_index"
-	// DocsV1 gates workspace Docs (MUL-8370) while it is still being tested:
-	// the /api/docs and /api/doc-folders APIs, the Web/Desktop entry points,
-	// and the doc lines in the agent brief. Off by default so a release can
-	// ship the code without launching the feature; FF_DOCS_V1=true turns it on
-	// for a deployment. It is a GLOBAL switch. Turning it off leaves existing
-	// doc rows untouched — they simply become unreachable until it is back on.
-	DocsV1 = "docs_v1"
 	// IssueDescriptionLive lets people and agents edit an issue's description
 	// together in real time (MUL-9778), on the collaboration service Docs use.
 	// Off by default; FF_ISSUE_DESCRIPTION_LIVE=true turns it on where that
@@ -57,6 +43,12 @@ const (
 	// as off, so a newer client never offers 365 days to a server that would
 	// read days=371 as the default 30.
 	DashboardHistory365d = "dashboard_history_365d"
+	// AgentQuestions tells agents they can ask a structured question on an
+	// issue (MUL-7067). On by default; FF_AGENT_QUESTIONS=off takes the
+	// `multica issue question ask` guidance out of new agent briefs without a
+	// client release. It only gates the brief: questions already posted stay
+	// answerable either way.
+	AgentQuestions = "agent_questions"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -75,13 +67,17 @@ const (
 	// projectWorkflowsCompat keeps workflow UI available in installed desktop
 	// clients that still gate it on this config decision and default to false.
 	projectWorkflowsCompat = "project_workflows_v1"
+	// docsCompat is no longer a release flag: Docs launched for everyone.
+	// Keep publishing the key as enabled so installed desktop clients, which
+	// gate the Docs space on this config decision and default to false, show
+	// it too.
+	docsCompat = "docs_v1"
 )
 
 var frontendPublicFlags = []string{
 	BillingWorkspaceSubscriptions,
 	ComposioMCPApps,
 	PluginsV1,
-	DocsV1,
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -96,16 +92,8 @@ func PluginsV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, PluginsV1, false)
 }
 
-func TriageV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
-	return flags.IsEnabled(ctx, TriageV1, false)
-}
-
 func LocalSearchIndexEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, LocalSearchIndex, true)
-}
-
-func DocsV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
-	return flags.IsEnabled(ctx, DocsV1, false)
 }
 
 func IssueDescriptionLiveEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -116,8 +104,12 @@ func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service
 	return flags.IsEnabled(ctx, DashboardHistory365d, true)
 }
 
+func AgentQuestionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, AgentQuestions, true)
+}
+
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
-	out := make(map[string]bool, len(frontendPublicFlags)+5)
+	out := make(map[string]bool, len(frontendPublicFlags)+6)
 	for _, key := range frontendPublicFlags {
 		out[key] = flags.IsEnabled(ctx, key, false)
 	}
@@ -126,5 +118,6 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[agentSkillTogglesCompat] = true
 	out[resourceLabelsCompat] = true
 	out[projectWorkflowsCompat] = true
+	out[docsCompat] = true
 	return out
 }

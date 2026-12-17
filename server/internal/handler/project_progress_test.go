@@ -58,6 +58,25 @@ func TestBuildProjectProgressHistoryReplaysStatusChanges(t *testing.T) {
 	}
 }
 
+func TestBuildProjectProgressHistoryTodayCountsIssuesStampedAfterNow(t *testing.T) {
+	// The database stamps created_at and status changes with its own clock,
+	// which can run slightly ahead of the server's.
+	now := day("2026-11-09").Add(15 * time.Hour)
+	ahead := now.Add(50 * time.Millisecond)
+	issues := []progressIssue{
+		{status: "todo", createdAt: ahead},
+		{status: "done", createdAt: day("2026-11-02"), changes: []progressStatusChange{
+			{at: ahead, from: "in_progress"},
+		}},
+	}
+
+	got := buildProjectProgressHistory(issues, builtInCategory, day("2026-11-09"), now)
+	want := ProjectProgressPoint{Date: "2026-11-09", Scope: 2, Started: 0, Completed: 1}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("history = %+v, want [%+v]", got, want)
+	}
+}
+
 func TestProjectProgressWindowStartCapsAtAYear(t *testing.T) {
 	now := day("2026-11-09")
 	if got := projectProgressWindowStart(day("2020-01-01"), now); !got.Equal(now.AddDate(0, 0, -7*projectProgressMaxWeeks)) {

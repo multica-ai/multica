@@ -175,8 +175,8 @@ func TestMikaSystemInstructionsUsesTheCurrentDisplayName(t *testing.T) {
 	}
 }
 
-// An archived Mika still holds the workspace's slot and her name, so the
-// bootstrap must refuse rather than restore her or insert a second row.
+// An archived Mika still holds the workspace's slot, so the bootstrap must
+// refuse rather than restore her or insert a second row.
 func TestArchivedMikaIsNotReprovisioned(t *testing.T) {
 	cleanupMika(t)
 	runtimeID := handlerTestRuntimeID(t)

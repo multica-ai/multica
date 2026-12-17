@@ -283,4 +283,22 @@ describe("BatchActionToolbar picker wiring", () => {
       expect(screen.queryByTestId("status-picker")).not.toBeInTheDocument();
     });
   });
+
+  it("defaults to content-centered absolute placement instead of viewport-fixed", () => {
+    selection.selectedIds = new Set(["a"]);
+    render(<BatchActionToolbar issues={[makeIssue({ id: "a" })]} />);
+
+    const toolbar = screen.getByRole("toolbar");
+    expect(toolbar.parentElement).toHaveClass("absolute");
+    expect(toolbar.parentElement).not.toHaveClass("fixed");
+  });
+
+  it("supports inline placement without floating classes", () => {
+    selection.selectedIds = new Set(["a"]);
+    render(<BatchActionToolbar issues={[makeIssue({ id: "a" })]} placement="inline" />);
+
+    const toolbar = screen.getByRole("toolbar");
+    expect(toolbar.parentElement).not.toHaveClass("absolute");
+    expect(toolbar.parentElement).not.toHaveClass("fixed");
+  });
 });

@@ -1,12 +1,14 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
-import { UI_EASE_OUT } from "@multica/ui/lib/motion";
+import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
+  Globe,
   History,
   Link as LinkIcon,
+  Lock,
   MessageSquare,
   MoreHorizontal,
   FolderInput,
@@ -33,6 +35,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import {
   docDetailOptions,
+  docKeys,
   docTreeOptions,
   docCommentsOptions,
   folderAncestry,
@@ -40,16 +43,24 @@ import {
   isDocNotFound,
 } from "@multica/core/docs";
 import { useAuthStore } from "@multica/core/auth";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWS } from "@multica/core/realtime";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { isImeComposing } from "@multica/core/utils";
 import type { Doc } from "@multica/core/types";
-import { ContentEditor, ReadonlyContent, useEditorUpload } from "../../editor";
+import {
+  ContentEditor,
+  ReadonlyContent,
+  useEditorUpload,
+  type ContentEditorRef,
+} from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { rendersAsPlainText } from "../../rich-content/markdown-limit";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
+import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { useT, useTimeAgo } from "../../i18n";
 import { useDocDraft } from "./use-doc-draft";
 import { useDocCollab, type DocCollaborator } from "./use-doc-collab";
@@ -57,21 +68,22 @@ import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./
 import { useLiveDocTitle } from "./use-live-doc-title";
 import { DocOutline, MIN_OUTLINE_HEADINGS, useDocOutline } from "./doc-outline";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
-import { captureDocAnchor, type DocAnchor } from "./doc-comment-anchors";
+import {
+  DOC_COMMENT_MAX_QUOTE,
+  captureDocAnchor,
+  docAnchorTooLong,
+  type DocAnchor,
+} from "./doc-comment-anchors";
 import { useDocCommentHighlights } from "./use-doc-comment-highlights";
 import { MoveDialog } from "./move-dialog";
+import {
+  ConfirmVisibilityChangeDialog,
+  DocVisibilityPopover,
+  type VisibilityChangeTarget,
+} from "./doc-visibility-controls";
 import { DeleteDocDialog } from "./doc-tree";
-import { useCanDeleteDoc } from "./use-can-delete-doc";
+import { useCanDeleteDoc, useCanReclaimDoc } from "./use-can-delete-doc";
 import { DocNotFound } from "./doc-not-found";
-import { DocsGate } from "./docs-gate";
-
-export function DocPage({ docId }: { docId: string }) {
-  return (
-    <DocsGate>
-      <DocPageContent docId={docId} />
-    </DocsGate>
-  );
-}
 
 /** How long the page waits for the doc's live session info before showing
  *  the doc without it. The two requests leave together, so this is rarely
@@ -111,11 +123,22 @@ function useLiveInfoSettled(docId: string): boolean {
   return settled;
 }
 
-function DocPageContent({ docId }: { docId: string }) {
+export function DocPage({
+  docId,
+  restoreScroll = false,
+}: {
+  docId: string;
+  restoreScroll?: boolean;
+}) {
   const wsId = useWorkspaceId();
   const { t } = useT("docs");
   const query = useQuery(docDetailOptions(wsId, docId));
   const liveSettled = useLiveInfoSettled(docId);
+  const loadedDocId = query.data?.id ?? null;
+  useEffect(() => {
+    if (!wsId || !loadedDocId) return;
+    useRecentVisitsStore.getState().recordVisit(wsId, { type: "doc", id: loadedDocId });
+  }, [wsId, loadedDocId]);
   // Also when it was open: a refetch answered 404 once someone deleted it.
   if (isDocNotFound(query.error)) return <DocNotFound docId={docId} />;
   if (!query.data || !liveSettled)
@@ -128,7 +151,7 @@ function DocPageContent({ docId }: { docId: string }) {
         ) : null}
       </DocPageSkeleton>
     );
-  return <DocEditor key={`${wsId}:${docId}`} doc={query.data} />;
+  return <DocEditor key={`${wsId}:${docId}`} doc={query.data} restoreScroll={restoreScroll} />;
 }
 
 const DOC_TITLE_CLASS = "text-display-sm font-semibold leading-snug wrap-anywhere";
@@ -191,6 +214,17 @@ function DocTitleInput({
   );
 }
 
+function DocBodySkeleton({ className }: { className?: string }) {
+  return (
+    <div className={cn("space-y-3", className)}>
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-11/12" />
+      <Skeleton className="h-4 w-4/5" />
+      <Skeleton className="h-4 w-2/3" />
+    </div>
+  );
+}
+
 /**
  * The editor's frame while the doc loads: the header and reading column sit
  * where the loaded page puts them, so nothing moves when the content lands.
@@ -209,11 +243,22 @@ function DocPageSkeleton({
   const { data: tree } = useQuery(docTreeOptions(wsId));
   const summary = tree?.docs.find((d) => d.id === docId);
   const ancestors = folderAncestry(tree?.folders ?? [], summary?.folderId ?? null);
+  const isPrivate = summary?.visibility === "private";
   return (
     <div className="flex h-full min-h-0 flex-col">
       <BreadcrumbHeader
         segments={[
-          { href: p.docs(), label: t(($) => $.kb) },
+          {
+            href: p.docs(),
+            label: isPrivate ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Lock className="size-3.5 text-faint-foreground" />
+                <span>{t(($) => $.visibility.private)}</span>
+              </span>
+            ) : (
+              t(($) => $.kb)
+            ),
+          },
           ...ancestors.map((f) => ({
             href: p.docFolder(f.id),
             label: f.title,
@@ -245,12 +290,7 @@ function DocPageSkeleton({
                 <Skeleton className="size-4 rounded-full" />
                 <Skeleton className="h-3.5 w-40" />
               </div>
-              <div className="space-y-3">
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-11/12" />
-                <Skeleton className="h-4 w-4/5" />
-                <Skeleton className="h-4 w-2/3" />
-              </div>
+              <DocBodySkeleton />
             </>
           )}
         </div>
@@ -258,7 +298,17 @@ function DocPageSkeleton({
     </div>
   );
 }
-function DocEditor({ doc }: { doc: Doc }) {
+// Count Unicode code points just like fieldlimit.DocLiveMaxChars. Most
+// drafts fit even in UTF-16 units, so they need no scan.
+const LIVE_MAX_CHARS = 65_536;
+function overLiveLimit(text: string) {
+  if (text.length <= LIVE_MAX_CHARS) return false;
+  let count = 0;
+  for (const _char of text) if (++count > LIVE_MAX_CHARS) return true;
+  return false;
+}
+
+function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean }) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
@@ -272,8 +322,12 @@ function DocEditor({ doc }: { doc: Doc }) {
   const collab = useDocCollab(doc.id, doc.content);
   const live = collab.mode === "live" ? collab : null;
   const solo = collab.mode === "solo";
-  const { draft, status, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
+  const { draft, status, tooLong, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
+  const queryClient = useQueryClient();
+  const lastSynced = useRef<Doc | null>(null);
+  if (live?.synced) lastSynced.current = doc;
+  const longDraft = useMemo(() => solo && overLiveLimit(draft.content), [solo, draft.content]);
   // The live editor appears once its Tiptap instance exists; until then the
   // static copy stands in, so the body never goes blank.
   const [editorReadyFor, setEditorReadyFor] = useState<number | null>(null);
@@ -283,7 +337,16 @@ function DocEditor({ doc }: { doc: Doc }) {
       const title = liveTitle.take();
       const content = collab.carried ?? null;
       if (title !== null || content !== null) {
-        change({ ...(title !== null ? { title } : {}), ...(content !== null ? { content } : {}) });
+        // An API write may have ended the live session. Never submit the
+        // old editor's text against a newer revision received while offline.
+        change(
+          { ...(title !== null ? { title } : {}), ...(content !== null ? { content } : {}) },
+          lastSynced.current ?? doc,
+        );
+      }
+      if (lastSynced.current) {
+        lastSynced.current = null;
+        void queryClient.invalidateQueries({ queryKey: docKeys.detail(wsId, doc.id) });
       }
     } else if (live) {
       setAside();
@@ -291,11 +354,32 @@ function DocEditor({ doc }: { doc: Doc }) {
     // Once per mode change: the handlers are recreated every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [solo, !!live]);
+  // The body reaches the draft after a pause in typing: writing it on every
+  // keystroke serialized the whole doc and stored it each time (MUL-10424).
+  // Whatever needs the draft whole first hands it over: a page closed or
+  // reloaded inside that pause, and loading the latest copy after a conflict,
+  // which would otherwise leave the editor holding text the draft never got.
+  const soloEditor = useRef<ContentEditorRef>(null);
+  const changeRef = useRef(change);
+  changeRef.current = change;
+  const flushSoloEditor = useCallback(() => {
+    const content = soloEditor.current?.flushPendingUpdate();
+    if (content != null) changeRef.current({ content });
+  }, []);
+  useEffect(() => {
+    if (!solo) return;
+    window.addEventListener("pagehide", flushSoloEditor);
+    return () => window.removeEventListener("pagehide", flushSoloEditor);
+  }, [solo, flushSoloEditor]);
   const liveSynced = !!live?.synced;
   useEffect(() => (liveSynced ? holdLiveDoc(doc.id) : undefined), [liveSynced, doc.id]);
   const [moving, setMoving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [visibilityTarget, setVisibilityTarget] =
+    useState<VisibilityChangeTarget | null>(null);
   const canDelete = useCanDeleteDoc()(doc);
+  const canReclaim = useCanReclaimDoc()(doc);
+  const isPrivate = doc.visibility === "private";
   const ancestors = folderAncestry(tree?.folders ?? [], doc.folderId);
   const author = getActorName(doc.updatedByType, doc.updatedById);
   const { getShareableUrl, searchParams } = useNavigation();
@@ -307,6 +391,14 @@ function DocEditor({ doc }: { doc: Doc }) {
   const { uploadWithToast } = useEditorUpload();
   const uploadFile = useCallback((file: File) => uploadWithToast(file), [uploadWithToast]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const restoreScrollRef = useRestoredScrollRef("doc-body");
+  const attachScrollRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      scrollRef.current = element;
+      if (restoreScroll) restoreScrollRef(element);
+    },
+    [restoreScroll, restoreScrollRef],
+  );
   const bodyRef = useRef<HTMLDivElement>(null);
   // Changes when the body switches between the static copy and an editor.
   const bodyKey = solo ? "solo" : showLiveEditor ? live!.generation : "static";
@@ -352,6 +444,11 @@ function DocEditor({ doc }: { doc: Doc }) {
         const root = bodyRef.current?.querySelector<HTMLElement>(".ProseMirror");
         const anchor = root ? captureDocAnchor(root, window.getSelection()) : null;
         if (!anchor) return false;
+        // Say so before the comment is typed, not when it fails to post.
+        if (docAnchorTooLong(anchor)) {
+          toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
+          return false;
+        }
         setNewAnchor(anchor);
         setActiveThread(null);
         setCommentsOpen(true);
@@ -375,11 +472,32 @@ function DocEditor({ doc }: { doc: Doc }) {
   };
   const titleValue = solo ? draft.title : liveTitle.value;
   const headerTitle = titleValue.trim() || t(($) => $.untitled);
+  const docIssueCreate = useMemo(
+    () => ({ docId: doc.id, docTitle: headerTitle }),
+    [doc.id, headerTitle],
+  );
+  const settledMode = live
+    ? live.connected && live.synced
+      ? "live"
+      : undefined
+    : solo && status === "saved" && !dirty
+      ? "solo"
+      : undefined;
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col" data-doc-mode={settledMode}>
       <BreadcrumbHeader
         segments={[
-          { href: p.docs(), label: t(($) => $.kb) },
+          {
+            href: p.docs(),
+            label: isPrivate ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Lock className="size-3.5 text-faint-foreground" />
+                <span>{t(($) => $.visibility.private)}</span>
+              </span>
+            ) : (
+              t(($) => $.kb)
+            ),
+          },
           ...ancestors.map((f) => ({
             href: p.docFolder(f.id),
             label: f.title,
@@ -410,11 +528,12 @@ function DocEditor({ doc }: { doc: Doc }) {
                 </Button>
               ) : status === "saving" || (dirty && status === "saved") ? (
                 t(($) => $.editor.saving)
-              ) : status !== "conflict" ? (
+              ) : status === "saved" ? (
                 t(($) => $.editor.saved)
               ) : null}
             </span>
             )}
+            {isPrivate && <DocVisibilityPopover docId={doc.id} />}
             <TooltipHint label={t(($) => $.comments.title)} side="bottom">
               <Button
                 size={openThreads.length > 0 ? "sm" : "icon-sm"}
@@ -460,6 +579,37 @@ function DocEditor({ doc }: { doc: Doc }) {
                   <FolderInput />
                   {t(($) => $.actions.move)}
                 </DropdownMenuItem>
+                {isPrivate ? (
+                  <DropdownMenuItem
+                    onClick={() =>
+                      setVisibilityTarget({
+                        kind: "doc",
+                        id: doc.id,
+                        title: headerTitle,
+                        targetFolderId: null,
+                        targetVisibility: "workspace",
+                      })
+                    }
+                  >
+                    <Globe />
+                    {t(($) => $.visibility.publish_to_workspace)}
+                  </DropdownMenuItem>
+                ) : canReclaim ? (
+                  <DropdownMenuItem
+                    onClick={() =>
+                      setVisibilityTarget({
+                        kind: "doc",
+                        id: doc.id,
+                        title: headerTitle,
+                        targetFolderId: null,
+                        targetVisibility: "private",
+                      })
+                    }
+                  >
+                    <Lock />
+                    {t(($) => $.visibility.make_private)}
+                  </DropdownMenuItem>
+                ) : null}
                 {canDelete && (
                   <DropdownMenuItem
                     variant="destructive"
@@ -474,6 +624,11 @@ function DocEditor({ doc }: { doc: Doc }) {
           </>
         }
       />
+      {longDraft && status !== "too_long" && status !== "conflict" && (
+        <div role="status" className="border-b bg-muted/50 px-6 py-2 text-body text-muted-foreground">
+          {t(($) => $.editor.solo_long, { max: LIVE_MAX_CHARS.toLocaleString() })}
+        </div>
+      )}
       {solo && status === "conflict" && (
         <div
           role="alert"
@@ -482,13 +637,33 @@ function DocEditor({ doc }: { doc: Doc }) {
           <span className="flex-1">
             {t(($) => $.editor.conflict, { name: author })}
           </span>
-          <Button size="sm" onClick={() => void reload()}>
+          <Button
+            size="sm"
+            onClick={() => {
+              flushSoloEditor();
+              void reload();
+            }}
+          >
             {t(($) => $.editor.reload)}
           </Button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1">
-      <div ref={scrollRef} className="@container min-h-0 min-w-0 flex-1 overflow-auto">
+      {solo && status === "too_long" && tooLong && (
+        <div role="alert" className="border-b bg-warning/10 px-6 py-2 text-body">
+          {tooLong.actual === undefined
+            ? t(($) => $.editor.too_long_uncounted, { max: tooLong.max.toLocaleString() })
+            : t(($) => $.editor.too_long, {
+                max: tooLong.max.toLocaleString(),
+                actual: tooLong.actual.toLocaleString(),
+              })}
+        </div>
+      )}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div
+        ref={attachScrollRef}
+        data-tab-scroll-root={restoreScroll ? "doc-body" : undefined}
+        className="@container min-h-0 min-w-0 flex-1 overflow-auto"
+      >
         <div className="flex min-h-full">
           <div className="min-w-0 flex-1">
             <div className="mx-auto max-w-4xl px-6 py-8 @3xl:px-16">
@@ -553,7 +728,15 @@ function DocEditor({ doc }: { doc: Doc }) {
               >
                 {!solo ? (
                   <>
-                    {!showLiveEditor && <ReadonlyContent content={doc.content} className="min-h-80" />}
+                    {!showLiveEditor &&
+                      // A doc too long to format would stand in as its raw
+                      // text: nothing like what the editor then shows, and a
+                      // layout of all of it while the editor is loading.
+                      (rendersAsPlainText(doc.content) ? (
+                        <DocBodySkeleton className="min-h-80" />
+                      ) : (
+                        <ReadonlyContent content={doc.content} className="min-h-80" />
+                      ))}
                     {live?.ready && (
                       <div hidden={!showLiveEditor}>
                         <ContentEditor
@@ -561,6 +744,7 @@ function DocEditor({ doc }: { doc: Doc }) {
                           collaboration={live.collaboration}
                           onReady={() => setEditorReadyFor(live.generation)}
                           selectionAction={commentAction}
+                          docIssueCreate={docIssueCreate}
                           placeholder={t(($) => $.editor.placeholder)}
                           enableSlashCommands
                           slashCommandMode="blocks"
@@ -573,10 +757,11 @@ function DocEditor({ doc }: { doc: Doc }) {
                   </>
                 ) : (
                 <ContentEditor
+                  ref={soloEditor}
                   selectionAction={commentAction}
+                  docIssueCreate={docIssueCreate}
                   value={draft.content}
                   onUpdate={(content) => change({ content })}
-                  debounceMs={0}
                   flushPendingOnUnmount
                   placeholder={t(($) => $.editor.placeholder)}
                   enableSlashCommands
@@ -629,6 +814,12 @@ function DocEditor({ doc }: { doc: Doc }) {
         target={moving ? { kind: "doc", id: doc.id, title: doc.title } : null}
         onOpenChange={setMoving}
       />
+      <ConfirmVisibilityChangeDialog
+        target={visibilityTarget}
+        onOpenChange={(open) => {
+          if (!open) setVisibilityTarget(null);
+        }}
+      />
       <DeleteDocDialog
         target={deleting ? { kind: "doc", item: doc } : null}
         onOpenChange={setDeleting}
@@ -645,17 +836,16 @@ function DocCommentsDrawer({
   children: React.ReactNode;
 }) {
   const isPresent = useIsPresent();
+  // The doc column takes its new width in one step and only the drawer moves:
+  // animating the width would lay out the whole doc on every frame. On the way
+  // out the drawer leaves the flow at once and slides off above the doc.
   return (
     <motion.div
       inert={!isPresent}
-      initial={reduceMotion ? false : { width: 0, opacity: 0 }}
-      animate={{ width: 360, opacity: 1 }}
-      exit={{ width: 0, opacity: 0 }}
-      transition={{
-        duration: reduceMotion ? 0 : 0.22,
-        ease: [0.22, 1, 0.36, 1],
-      }}
-      className="flex h-full shrink-0 overflow-hidden"
+      initial={reduceMotion ? false : { x: "100%" }}
+      animate={{ x: 0, transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT } }}
+      exit={{ x: "100%", transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
+      className={cn("flex h-full shrink-0", !isPresent && "absolute inset-y-0 right-0")}
     >
       {children}
     </motion.div>
@@ -678,17 +868,27 @@ function LiveStatus({
   onRetryTitle: () => void;
 }) {
   const { t } = useT("docs");
+  const notice = titleFailed ? (
+    <Button size="xs" variant="ghost" onClick={onRetryTitle}>
+      {t(($) => $.editor.title_save_failed)}
+    </Button>
+  ) : !connected && synced ? (
+    t(($) => $.editor.reconnecting)
+  ) : !synced && slow ? (
+    t(($) => $.editor.connecting)
+  ) : null;
+  if (collaborators.length === 0 && !notice) return null;
   return (
     <span role="status" className="flex items-center gap-2 px-1 text-caption text-muted-foreground">
       {collaborators.length > 0 && (
-        <span className="flex -space-x-1" aria-label={t(($) => $.editor.editing_now)}>
+        <span className="flex shrink-0 items-center -space-x-1" aria-label={t(($) => $.editor.editing_now)}>
           {collaborators.slice(0, 5).map((c) => (
             <Tooltip key={c.key}>
               <TooltipTrigger
                 render={
                   <span
                     data-collaborator={c.name}
-                    className="rounded-full ring-2"
+                    className="inline-flex rounded-full ring-2"
                     style={{ ["--tw-ring-color" as string]: c.color }}
                   />
                 }
@@ -704,7 +904,7 @@ function LiveStatus({
                 render={
                   <span
                     data-collaborators-more
-                    className="flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1 text-caption ring-2 ring-background"
+                    className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-0.5 text-micro font-medium tabular-nums ring-2 ring-background"
                   />
                 }
               >
@@ -720,20 +920,7 @@ function LiveStatus({
           )}
         </span>
       )}
-      {titleFailed ? (
-        <Button size="xs" variant="ghost" onClick={onRetryTitle}>
-          {t(($) => $.editor.title_save_failed)}
-        </Button>
-      ) : connected && synced ? (
-        <span className="flex items-center gap-1">
-          <span aria-hidden className="size-1.5 rounded-full bg-success" />
-          {t(($) => $.editor.live)}
-        </span>
-      ) : synced ? (
-        t(($) => $.editor.reconnecting)
-      ) : slow ? (
-        t(($) => $.editor.connecting)
-      ) : null}
+      {notice}
     </span>
   );
 }

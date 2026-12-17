@@ -379,7 +379,7 @@ func (h *Handler) InitiateUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only runtime owners and workspace admins can update runtimes")
 		return
 	}
@@ -434,7 +434,7 @@ func (h *Handler) GetActiveUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeJSON(w, http.StatusOK, map[string]any{"update": nil})
 		return
 	}
@@ -480,7 +480,7 @@ func (h *Handler) GetUpdate(w http.ResponseWriter, r *http.Request) {
 	// Keep an in-flight poll alive if an admin is downgraded after starting
 	// the update. This exception is scoped to the immutable request initiator;
 	// other plain members still cannot read another runtime's update status.
-	if !canEditRuntime(member, rt) && update.InitiatorUserID != uuidToString(member.UserID) {
+	if !h.canEditRuntime(r, member, rt) && (update.InitiatorUserID != uuidToString(member.UserID) || !h.requestIsUser(r, member.UserID)) {
 		writeError(w, http.StatusForbidden, "only runtime owners, workspace admins, and the update initiator can view this update")
 		return
 	}
@@ -495,7 +495,7 @@ func (h *Handler) CancelUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only runtime owners and workspace admins can cancel updates")
 		return
 	}
