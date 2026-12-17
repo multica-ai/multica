@@ -612,13 +612,25 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"do not also mention that agent",
 				"including those whose runs already finished",
 				"post one follow-up in the same thread with only the corrected mention",
+				// MUL-11391: an edit replaces the implicit squad-leader route that
+				// has no trigger_outcomes entry, so editing is the narrow case.
+				"comment provably reached no other agent",
+				"no implicit route applies",
+				"the edit cancels the leader's run",
 				"A correction is only for a link you\ngot wrong",
 				"report its `reason_code` and do not mention it again",
 				// An assignment does not always start a run; read run_outcome
 				// and never mention around a blocked one.
 				"Read `run_outcome`",
 				"`run_suppressed`",
-				"instead of using a\nmention to get around it",
+				"of using a mention to get around it",
+				// MUL-11391: deferred covers an active run, backlog parking and
+				// --no-start alike, so the reason code decides whether anything runs.
+				"`deferred` alone does not say whether anything will run",
+				"`deferred`, reason `already_active`",
+				"`deferred`, reason `deferred`",
+				"`deferred`, reason `run_suppressed`",
+				"`run_outcome` belongs to status and\nassign writes",
 				"without an agent mention",
 				"trigger_outcomes",
 				"delegated by another agent",
@@ -650,6 +662,8 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			notWant: []string{
 				"Do not re-post a successfully queued/coalesced/deferred input.",
 				"Edit preview is the only exception:",
+				"means it runs later",
+				"was its only agent recipient",
 			},
 		},
 		{

@@ -710,6 +710,9 @@ func TestOutputForbidsMidRunProgressComments(t *testing.T) {
 		// blocked, wakes the squad leader fallback again.
 		"if a mention link in your comment was wrong",
 		"post one follow-up in the same thread with only the corrected mention",
+		// MUL-11391: the edit-in-place path matches the mentions reference,
+		// which says how to tell that nobody else received the comment.
+		"or edit the comment in place only when it provably reached no other agent",
 		"a blocked target is reported with its `reason_code`, never mentioned again",
 		"Do NOT post progress updates",
 	}
