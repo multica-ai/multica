@@ -2322,5 +2322,16 @@
     "project_updated": "Project updated",
     "issue_moved": "Issue moved",
     "issue_updated": "Issue updated"
+  },
+  "parked_status": {
+    "picker_hint": "No auto-run",
+    "heading_tooltip": "Parked status: assigned agents stay paused here until moved to an active status.",
+    "paused_badge": "Paused",
+    "paused_tooltip": "{{name}} is paused in {{status}} — move to Todo to start",
+    "banner_agent": "{{name}} is paused · Issues in {{status}} do not auto-start",
+    "banner_blocked": "{{name}} is paused · Unblock dependencies and leave {{status}} to start",
+    "banner_unavailable": "{{name}} is paused in {{status}} (runtime unavailable)",
+    "banner_move_and_start": "Move to Todo & start",
+    "banner_move_to_todo": "Move to Todo"
   }
 }

@@ -1,6 +1,10 @@
 import type { Issue, IssueStatusCategory, UpdateIssueRequest } from "@multica/core/types";
 import { issueStatusCategory } from "@multica/core/issues";
-import { normalizeIssueStatusCategory, type IssueStatusCatalog } from "@multica/core/issue-statuses";
+import {
+  isIssueStatusEntryParked,
+  normalizeIssueStatusCategory,
+  type IssueStatusCatalog,
+} from "@multica/core/issue-statuses";
 
 /** The issue fields the gate reads. */
 export type GateIssue = Pick<
@@ -13,6 +17,13 @@ export type RunConfirmIntent =
   | {
       issueIds: [string];
       mode: "assign";
+      assigneeType: "agent" | "squad";
+      assigneeId: string;
+    }
+  | {
+      issueIds: [string];
+      mode: "assign-parked";
+      status: string;
       assigneeType: "agent" | "squad";
       assigneeId: string;
     }
@@ -58,13 +69,14 @@ const NEVER_STARTS: IssueStatusCategory[] = ["done", "closed"];
  * directly. Pure so every entry point — issue detail, context menu, table row —
  * routes on one answer instead of re-deriving it (MUL-6463).
  *
- * - **assign**: giving the issue an agent/squad owner. Skipped only when the
- *   issue is on the fixed backlog key, because assigning into that status
- *   never starts a run (`server/internal/service/issue_trigger.go`) and the
- *   dialog would promise something that cannot happen.
- * - **promote**: moving an already-owned issue out of the fixed backlog status.
- *   That status change alone starts the run (`RunSourceStatus`), so it earns
- *   the same dialog when the target is not terminal, including custom statuses.
+ * - **assign**: giving an active issue an agent/squad owner.
+ * - **assign-parked**: giving a parked issue an agent/squad owner. Instead of
+ *   silently leaving the agent paused in the parked status, the dialog offers a
+ *   one-click "Move to Todo & start" primary action alongside "Assign in
+ *   <status>".
+ * - **promote**: moving an already-owned issue out of a parked status. That
+ *   status change alone starts the run (`RunSourceStatus`), so it earns the
+ *   same dialog when the target is not parked or terminal.
  *
  * Unresolvable categories fail toward confirming: a dialog the user dismisses
  * costs a click, a silent start costs an unwanted agent run.
@@ -75,13 +87,26 @@ export function runConfirmIntent(
   catalog: Pick<IssueStatusCatalog, "entryOf">,
 ): RunConfirmIntent | null {
   const issueCategory = resolveStatusCategory(issue.status, issue.status_category, catalog);
-  const parked = issue.status === "backlog";
+  const parked = isIssueStatusEntryParked(issue.status, catalog.entryOf(issue.status));
 
   if (
     (updates.assignee_type === "agent" || updates.assignee_type === "squad") &&
-    updates.assignee_id &&
-    !parked
+    updates.assignee_id
   ) {
+    const effectiveStatus = updates.status ?? issue.status;
+    const effectiveParked = isIssueStatusEntryParked(
+      effectiveStatus,
+      catalog.entryOf(effectiveStatus),
+    );
+    if (effectiveParked) {
+      return {
+        issueIds: [issue.id],
+        mode: "assign-parked",
+        status: effectiveStatus,
+        assigneeType: updates.assignee_type,
+        assigneeId: updates.assignee_id,
+      };
+    }
     return {
       issueIds: [issue.id],
       mode: "assign",
@@ -100,8 +125,9 @@ export function runConfirmIntent(
     issue.assignee_id
   ) {
     const target = resolveStatusCategory(updates.status, undefined, catalog);
+    const targetParked = isIssueStatusEntryParked(updates.status, catalog.entryOf(updates.status));
     // An unresolvable TARGET is possibly-active for the same reason.
-    if (updates.status !== "backlog" && (target === null || !NEVER_STARTS.includes(target))) {
+    if (!targetParked && (target === null || !NEVER_STARTS.includes(target))) {
       return {
         issueIds: [issue.id],
         mode: "promote",

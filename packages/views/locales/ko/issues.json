@@ -2227,5 +2227,16 @@
     "project_updated": "프로젝트가 업데이트되었습니다",
     "issue_moved": "이슈가 이동되었습니다",
     "issue_updated": "이슈가 업데이트되었습니다"
+  },
+  "parked_status": {
+    "picker_hint": "자동 실행 안 함",
+    "heading_tooltip": "보류 상태: 할당된 에이전트는 활성 상태로 이동할 때까지 대기합니다.",
+    "paused_badge": "대기 중",
+    "paused_tooltip": "{{name}}이(가) {{status}}에서 대기 중 — 할 일로 이동하면 시작합니다",
+    "banner_agent": "{{name}} 대기 중 · {{status}} 상태의 이슈는 자동으로 시작되지 않습니다",
+    "banner_blocked": "{{name}} 대기 중 · 선행 차단을 해제하고 {{status}}에서 이동하면 시작합니다",
+    "banner_unavailable": "{{name}}이(가) {{status}}에서 대기 중입니다 (런타임 사용 불가)",
+    "banner_move_and_start": "할 일로 이동 후 시작",
+    "banner_move_to_todo": "할 일로 이동"
   }
 }

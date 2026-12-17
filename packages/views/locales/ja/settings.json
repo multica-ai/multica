@@ -75,13 +75,24 @@
       "in_review": "納品済み、レビュー待ち。オートパイロットの実行を完了します。",
       "blocked": "外部依存でブロック中。",
       "done": "完了。",
-      "cancelled": "見送り。"
+      "cancelled": "見送り。",
+      "backlog_auto_start": "未着手。エージェントまたはスクワッドを割り当てるとすぐに開始します。"
     },
     "pr_auto_complete_badge": "PR のマージで自動設定",
     "built_in_locked": "組み込みステータスはシステムの動作に使われるため、編集やアーカイブはできません。並び順は変更できます。",
     "builtin_badge": "組み込み",
     "workflow_usage_other": "{{count}} 件のワークフローで使用中",
-    "workflow_usage_none": "ワークフローで未使用"
+    "workflow_usage_none": "ワークフローで未使用",
+    "auto_start_column": "自動開始",
+    "auto_start_label": "エージェントを自動開始",
+    "auto_start_on_hint": "エージェントやスクワッドの割り当て後すぐに実行を開始します。",
+    "auto_start_off_hint": "保留状態。エージェントやスクワッドを割り当てても自動開始しません。",
+    "auto_start_safety_note": "変更は今後の割り当てやステータス変更にのみ適用され、既存タスクは開始されません。",
+    "auto_start_locked_todo": "ワークフローの既定開始ステータスのため常に自動開始します。",
+    "auto_start_locked_builtin": "組み込みステータスは既定の実行動作を維持します。",
+    "auto_start_locked_terminal": "完了・キャンセル状態ではエージェントを実行しません。",
+    "auto_start_toggle_aria": "{{name}} のエージェント自動開始を切り替え",
+    "auto_start_update_failed": "自動開始設定の更新に失敗しました"
   },
   "quick_actions": {
     "title": "クイックアクション",

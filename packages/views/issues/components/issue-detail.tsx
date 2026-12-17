@@ -19,6 +19,7 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AppLink, useBackOrReplace } from "../../navigation";
 import { IssueRelationsSection } from "./issue-blockers";
 import { IssueDuplicateBanner, isDuplicateIssue } from "./issue-duplicates";
+import { IssueStandbyBanner } from "./issue-standby-banner";
 import {
   AlertTriangle,
   CalendarClock,
@@ -4128,6 +4129,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               )
             }
           />
+          <IssueStandbyBanner issue={issue} guest={guest} />
           <div id={descriptionSectionId}>
           <div ref={titleContainerRef} data-mc="issue-title">
           {guest && <div className={cn("w-full leading-snug", titleSizeClass)}>{issue.title}</div>}

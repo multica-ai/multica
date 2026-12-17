@@ -13,6 +13,7 @@ import {
   CalendarDays,
   Check,
   ChevronRight,
+  CirclePause,
   CircleUser,
   FolderKanban,
   Maximize2,
@@ -61,6 +62,7 @@ import { useRecordAssigneePick } from "../issues/components/pickers/assignee-pic
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
 import { CreateRunHint } from "../issues/components/create-run-hint";
+import { useStatusLabel } from "../issues/utils/status-label";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -226,20 +228,38 @@ export function ManualCreatePanel({
   const { isDragOver: descDragOver, dropZoneProps: descDropZoneProps } = useFileDropZone({
     onDrop: (files) => files.forEach((f) => descEditorRef.current?.uploadFile(f)),
   });
+  const wsId = useWorkspaceId();
+  const queryClient = useQueryClient();
+  const { categoryOf: draftStatusCategory, colorOf, iconOf, isParked } = useIssueStatuses(wsId);
+  const statusLabelOf = useStatusLabel(wsId);
   const [status, setStatus] = useState<IssueStatus>((data?.status as IssueStatus) || draft.manual.status);
   const [priority, setPriority] = useState<IssuePriority>(
     (data?.priority as IssuePriority | undefined) ?? draft.shared.priority,
   );
+  // Opening from a parked column (e.g. clicking `+` on Backlog) must not
+  // silently prefill a remembered agent/squad assignee onto a fresh draft,
+  // because that turns a quick parked note into a paused agent assignment.
+  const skipRememberedAgentForParkedOpen = (() => {
+    const openingStatus = data?.status as IssueStatus | undefined;
+    if (!openingStatus || !isParked(openingStatus)) return false;
+    if (data && ("assignee_type" in data || "assignee_id" in data)) return false;
+    const hasDraftContent =
+      draft.manual.title.trim() !== "" || draft.manual.description.trim() !== "";
+    if (hasDraftContent || draft.manual.assigneePick) return false;
+    return draft.manual.assigneeType === "agent" || draft.manual.assigneeType === "squad";
+  })();
   const [assigneeType, setAssigneeType] = useState<IssueAssigneeType | undefined>(() => {
     if (data && "assignee_type" in data) {
       return (data.assignee_type as IssueAssigneeType | null) ?? undefined;
     }
+    if (skipRememberedAgentForParkedOpen) return undefined;
     return draft.manual.assigneeType;
   });
   const [assigneeId, setAssigneeId] = useState<string | undefined>(() => {
     if (data && "assignee_id" in data) {
       return (data.assignee_id as string | null) ?? undefined;
     }
+    if (skipRememberedAgentForParkedOpen) return undefined;
     return draft.manual.assigneeId;
   });
   const [assigneeCleared, setAssigneeCleared] = useState(data?.manual_assignee_cleared === true);
@@ -296,9 +316,6 @@ export function ManualCreatePanel({
   const [childPickerOpen, setChildPickerOpen] = useState(false);
   // Fetch parent issue details for the chip (status/identifier/title).
   // List cache usually has it already, so this resolves synchronously.
-  const wsId = useWorkspaceId();
-  const queryClient = useQueryClient();
-  const { categoryOf: draftStatusCategory, colorOf, iconOf } = useIssueStatuses(wsId);
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
   const { data: parentIssue } = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
@@ -644,17 +661,32 @@ export function ManualCreatePanel({
         (onCreated as (created: Issue) => void)(issue);
       }
 
-      // The old post-create "agent paused in Backlog" blocking panel is gone —
-      // a passive inline hint now warns before submit (MUL-3375). The draft
-      // reset + close/keep-open happens in onAccepted once we report success.
+      // Surface parked creation explicitly with a one-click escape hatch so an
+      // accidental parked+agent create can be started right from the toast.
       {
+        const createdParkedWithAgent =
+          (issue.run_outcome?.reason_code === "deferred" && isParked(issue.status)) ||
+          (isParked(issue.status) &&
+            (issue.assignee_type === "agent" || issue.assignee_type === "squad") &&
+            !!issue.assignee_id);
+        const createdStatusLabel = statusLabelOf(issue.status);
         toast.custom((toastId) => (
           <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
             <div className="flex items-center gap-2 mb-2">
-              <div className="flex items-center justify-center size-5 rounded-full bg-success/15 text-success">
-                <Check className="size-3" />
-              </div>
-              <span className="text-body font-medium">{t(($) => $.create_issue.toast_created)}</span>
+              {createdParkedWithAgent ? (
+                <div className="flex items-center justify-center size-5 rounded-full bg-warning/15 text-warning">
+                  <CirclePause className="size-3" />
+                </div>
+              ) : (
+                <div className="flex items-center justify-center size-5 rounded-full bg-success/15 text-success">
+                  <Check className="size-3" />
+                </div>
+              )}
+              <span className="text-body font-medium">
+                {createdParkedWithAgent
+                  ? t(($) => $.create_issue.toast_created_parked, { status: createdStatusLabel })
+                  : t(($) => $.create_issue.toast_created)}
+              </span>
             </div>
             <div className="flex items-center gap-2 text-body text-muted-foreground ml-7">
               <StatusIcon
@@ -669,18 +701,46 @@ export function ManualCreatePanel({
             {/* Not an AppLink: sonner renders toast content under <Toaster />,
                 which is mounted outside NavigationProvider, so useNavigation()
                 would throw here. */}
-            <button
-              type="button"
-              className="ml-7 mt-2 text-body text-primary hover:underline cursor-pointer"
-              onClick={() => {
-                router.push(p.issueDetail(issueRouteRef(issue)));
-                toast.dismiss(toastId);
-              }}
-            >
-              {t(($) => $.create_issue.view_issue)}
-            </button>
+            <div className="ml-7 mt-2 flex items-center gap-3">
+              {createdParkedWithAgent && (
+                <button
+                  type="button"
+                  className="text-body font-medium text-primary hover:underline cursor-pointer"
+                  onClick={() => {
+                    toast.dismiss(toastId);
+                    updateIssueMutation.mutate(
+                      { id: issue.id, status: "todo" },
+                      {
+                        onError: (err) => {
+                          toast.error(
+                            err instanceof Error && err.message
+                              ? err.message
+                              : tIssues(($) => $.detail.update_failed),
+                          );
+                        },
+                      },
+                    );
+                  }}
+                >
+                  {t(($) => $.create_issue.toast_move_todo_and_start)}
+                </button>
+              )}
+              <button
+                type="button"
+                className={cn(
+                  "text-body hover:underline cursor-pointer",
+                  createdParkedWithAgent ? "text-muted-foreground" : "text-primary",
+                )}
+                onClick={() => {
+                  router.push(p.issueDetail(issueRouteRef(issue)));
+                  toast.dismiss(toastId);
+                }}
+              >
+                {t(($) => $.create_issue.view_issue)}
+              </button>
+            </div>
           </div>
-        ), { duration: 5000 });
+        ), { duration: createdParkedWithAgent ? 7000 : 5000 });
       }
       return true;
     } catch (err) {
@@ -917,6 +977,11 @@ export function ManualCreatePanel({
             : "ready";
   const submitBusy = submitState === "submitting" || submitState === "uploading";
 
+  const isParkedWithAgent =
+    isParked(status) &&
+    (assigneeType === "agent" || assigneeType === "squad") &&
+    !!assigneeId;
+
   // Built once and reused by both footer branches: rendering a separate Button
   // per branch is how the keycaps drifted out of one of them before.
   const createButton = (
@@ -942,7 +1007,9 @@ export function ManualCreatePanel({
         tEditor(($) => $.upload.in_progress)
       ) : (
         <>
-          {t(($) => $.create_issue.submit)}
+          {isParkedWithAgent
+            ? t(($) => $.create_issue.submit_parked)
+            : t(($) => $.create_issue.submit)}
           {/* Decorative: the accessible name must stay "Create Issue", not
               "Create Issue Command Enter". Absent when `send` is unbound.
               Hidden on phones — no ⌘ key there, and the footer row is at its
@@ -1095,7 +1162,12 @@ export function ManualCreatePanel({
             {/* Pre-trigger preview — a passive caption above the toolbar; reveals
                 when an agent assignee will pick the issue up. */}
             {assigneeId ? (
-              <CreateRunHint assigneeType={assigneeType} assigneeId={assigneeId} status={status} />
+              <CreateRunHint
+                assigneeType={assigneeType}
+                assigneeId={assigneeId}
+                status={status}
+                onSwitchToTodo={() => updateStatus("todo")}
+              />
             ) : (
               <WorkflowHandoffHint projectId={projectId} status={status} />
             )}

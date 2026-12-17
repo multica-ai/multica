@@ -75,14 +75,25 @@
       "in_review": "Delivered, waiting on human review. Finalizes the autopilot run.",
       "blocked": "Stalled on an external dependency.",
       "done": "Completed.",
-      "cancelled": "Decided not to do."
+      "cancelled": "Decided not to do.",
+      "backlog_auto_start": "Unstarted. Assigning an agent or squad here starts work right away."
     },
     "pr_auto_complete_badge": "Set when PRs merge",
     "built_in_locked": "Built-in statuses drive system behavior, so they can't be edited or archived. You can still reorder them.",
     "builtin_badge": "Built-in",
     "workflow_usage_one": "{{count}} workflow uses it",
     "workflow_usage_other": "{{count}} workflows use it",
-    "workflow_usage_none": "In no workflow"
+    "workflow_usage_none": "In no workflow",
+    "auto_start_column": "Auto-start",
+    "auto_start_label": "Auto-start agents",
+    "auto_start_on_hint": "Assigning an agent or squad starts a run right away.",
+    "auto_start_off_hint": "Parked. Assigning an agent or squad here will not auto-start a run.",
+    "auto_start_safety_note": "Changes apply only to future assignments and status moves. Existing issues are never triggered.",
+    "auto_start_locked_todo": "Default workflow start status; always auto-starts.",
+    "auto_start_locked_builtin": "Built-in status keeps default execution behavior.",
+    "auto_start_locked_terminal": "Terminal statuses never start agent runs.",
+    "auto_start_toggle_aria": "Auto-start agents for {{name}}",
+    "auto_start_update_failed": "Failed to update auto-start setting"
   },
   "quick_actions": {
     "title": "Quick actions",

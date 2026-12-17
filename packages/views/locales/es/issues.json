@@ -2322,5 +2322,16 @@
     "project_updated": "Proyecto actualizado",
     "issue_moved": "Tarea movida",
     "issue_updated": "Tarea actualizada"
+  },
+  "parked_status": {
+    "picker_hint": "Sin inicio auto",
+    "heading_tooltip": "Estado en pausa: los agentes asignados esperan aquí hasta mover la tarea a un estado activo.",
+    "paused_badge": "En pausa",
+    "paused_tooltip": "{{name}} está en pausa en {{status}} — mueve a Por hacer para iniciar",
+    "banner_agent": "{{name}} está en pausa · Las tareas en {{status}} no inician automáticamente",
+    "banner_blocked": "{{name}} está en pausa · Desbloquea las dependencias y sal de {{status}} para iniciar",
+    "banner_unavailable": "{{name}} está en pausa en {{status}} (entorno no disponible)",
+    "banner_move_and_start": "Mover a Por hacer e iniciar",
+    "banner_move_to_todo": "Mover a Por hacer"
   }
 }

@@ -2227,5 +2227,16 @@
     "project_updated": "プロジェクトを更新しました",
     "issue_moved": "イシューを移動しました",
     "issue_updated": "イシューを更新しました"
+  },
+  "parked_status": {
+    "picker_hint": "自動開始なし",
+    "heading_tooltip": "保留ステータス：割り当てられたエージェントはアクティブなステータスへ移動するまで待機します。",
+    "paused_badge": "待機中",
+    "paused_tooltip": "{{name}} は「{{status}}」で待機中 — Todoに移動すると開始します",
+    "banner_agent": "{{name}} は待機中です · 「{{status}}」のタスクは自動開始しません",
+    "banner_blocked": "{{name}} は待機中です · ブロッカーを解除して「{{status}}」から移動すると開始します",
+    "banner_unavailable": "{{name}} は「{{status}}」で待機中です（ランタイム利用不可）",
+    "banner_move_and_start": "Todoに移動して開始",
+    "banner_move_to_todo": "Todoに移動"
   }
 }

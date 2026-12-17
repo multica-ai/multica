@@ -2322,5 +2322,16 @@
     "project_updated": "Projeto atualizado",
     "issue_moved": "Tarefa movida",
     "issue_updated": "Tarefa atualizada"
+  },
+  "parked_status": {
+    "picker_hint": "Sem início auto",
+    "heading_tooltip": "Status pausado: agentes atribuídos ficam aguardando até a tarefa ir para um status ativo.",
+    "paused_badge": "Pausado",
+    "paused_tooltip": "{{name}} está pausado em {{status}} — mova para A fazer para iniciar",
+    "banner_agent": "{{name}} está pausado · Tarefas em {{status}} não iniciam automaticamente",
+    "banner_blocked": "{{name}} está pausado · Remova bloqueios e saia de {{status}} para iniciar",
+    "banner_unavailable": "{{name}} está pausado em {{status}} (runtime indisponível)",
+    "banner_move_and_start": "Mover para A fazer e iniciar",
+    "banner_move_to_todo": "Mover para A fazer"
   }
 }

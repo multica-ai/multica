@@ -2322,5 +2322,16 @@
     "project_updated": "Projet mis à jour",
     "issue_moved": "Tâche déplacée",
     "issue_updated": "Tâche mise à jour"
+  },
+  "parked_status": {
+    "picker_hint": "Sans auto-démarrage",
+    "heading_tooltip": "Statut en attente : les agents assignés restent en pause jusqu’à passer en statut actif.",
+    "paused_badge": "En pause",
+    "paused_tooltip": "{{name}} est en pause dans {{status}} — passer à Faire pour démarrer",
+    "banner_agent": "{{name}} est en pause · Les tâches dans {{status}} ne démarrent pas automatiquement",
+    "banner_blocked": "{{name}} est en pause · Levez les blocages et quittez {{status}} pour démarrer",
+    "banner_unavailable": "{{name}} est en pause dans {{status}} (runtime indisponible)",
+    "banner_move_and_start": "Passer à Faire et démarrer",
+    "banner_move_to_todo": "Passer à Faire"
   }
 }

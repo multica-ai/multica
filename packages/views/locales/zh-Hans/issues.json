@@ -2227,5 +2227,16 @@
     "project_updated": "项目已更新",
     "issue_moved": "任务已移动",
     "issue_updated": "任务已更新"
+  },
+  "parked_status": {
+    "picker_hint": "不自动执行",
+    "heading_tooltip": "暂存状态：指派的智能体在此保持待命，移至活跃状态后开始。",
+    "paused_badge": "待命",
+    "paused_tooltip": "{{name}} 处于待命状态（{{status}} 不会自动开始，移至待办后启动）",
+    "banner_agent": "{{name}} 处于待命状态 · {{status}} 中的任务不会自动开始",
+    "banner_blocked": "{{name}} 处于待命状态 · 需先解除前置阻塞并移出 {{status}} 后开始",
+    "banner_unavailable": "{{name}} 在 {{status}} 中处于待命状态（当前无可用运行时）",
+    "banner_move_and_start": "移至待办并开始",
+    "banner_move_to_todo": "移至待办"
   }
 }

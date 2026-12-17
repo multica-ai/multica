@@ -2518,5 +2518,16 @@
     "project_updated": "Проект обновлён",
     "issue_moved": "Задача перемещена",
     "issue_updated": "Задача обновлена"
+  },
+  "parked_status": {
+    "picker_hint": "Без автозапуска",
+    "heading_tooltip": "Отложенный статус: назначенные агенты ждут здесь до перехода в активный статус.",
+    "paused_badge": "Пауза",
+    "paused_tooltip": "{{name}} на паузе в «{{status}}» — переведите в «К выполнению» для запуска",
+    "banner_agent": "{{name}} на паузе · Задачи в «{{status}}» не запускаются автоматически",
+    "banner_blocked": "{{name}} на паузе · Снимите блокировки и выведите из «{{status}}» для запуска",
+    "banner_unavailable": "{{name}} на паузе в «{{status}}» (среда недоступна)",
+    "banner_move_and_start": "В «К выполнению» и запустить",
+    "banner_move_to_todo": "В «К выполнению»"
   }
 }

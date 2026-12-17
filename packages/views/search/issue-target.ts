@@ -77,7 +77,7 @@ export function useIssueTargetWriter(target: IssueTarget) {
   const { t } = useT("issues");
   const qc = useOptionalQueryClient();
   const wsId = useWorkspaceId();
-  const { entryOf } = useIssueStatuses(wsId);
+  const { entryOf, isParked } = useIssueStatuses(wsId);
   const single = target.kind === "single" ? target.issue : null;
   const updateIssue = useUpdateIssue();
   const batchUpdate = useBatchUpdateIssues();
@@ -198,23 +198,19 @@ export function useIssueTargetWriter(target: IssueTarget) {
         assignee_id: assigneeId,
       };
       if (target.kind === "batch" && (assigneeType === "agent" || assigneeType === "squad") && assigneeId) {
-        // Same rule as the batch toolbar: assigning agent work across a
-        // selection previews the run fan-out, unless everything is parked in
-        // Backlog and nothing would start.
-        const allBacklog = issues.every((issue) => issue.status === "backlog");
-        if (!allBacklog) {
-          openModal("issue-run-confirm", {
-            issueIds: issues.map((issue) => issue.id),
-            mode: "assign",
-            assigneeType,
-            assigneeId,
-          });
-          return;
-        }
+        const parkedIssueIds = issues.filter((issue) => isParked(issue.status)).map((issue) => issue.id);
+        openModal("issue-run-confirm", {
+          issueIds: issues.map((issue) => issue.id),
+          ...(parkedIssueIds.length > 0 ? { parkedIssueIds } : {}),
+          mode: "assign",
+          assigneeType,
+          assigneeId,
+        });
+        return;
       }
       apply(updates);
     },
-    [apply, issues, openModal, target.kind],
+    [apply, isParked, issues, openModal, target.kind],
   );
 
   /** Label add / remove across a selection, as one batch write. */
