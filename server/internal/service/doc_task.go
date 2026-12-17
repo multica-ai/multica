@@ -222,6 +222,20 @@ func (s *TaskService) cancelDocTasks(ctx context.Context, cancel func(*db.Querie
 	return nil
 }
 
+// docRunMayPostOn reports whether a run may still post on doc. A workspace
+// doc admits any run; a private doc admits only a run its owner started on
+// an agent nobody else owns, the same runs a reclaim leaves running
+// (CancelAgentTasksByDocExceptOriginator).
+func docRunMayPostOn(doc db.Doc, task db.AgentTaskQueue, agent db.Agent) bool {
+	if doc.Visibility != "private" {
+		return true
+	}
+	if !doc.OwnerID.Valid || task.OriginatorUserID != doc.OwnerID {
+		return false
+	}
+	return !agent.OwnerID.Valid || agent.OwnerID == doc.OwnerID
+}
+
 // ensureDocReply posts a completed run's final output into its discussion
 // when the agent ended without replying there, the doc counterpart of the
 // issue fallback comment: a discussion never waits on a run that already
@@ -235,12 +249,6 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 	if err != nil {
 		return
 	}
-	replied, err := s.Queries.HasDocTaskReply(ctx, db.HasDocTaskReplyParams{
-		WorkspaceID: wsUUID, DocID: task.DocID, TaskID: task.ID, DocThreadID: task.DocThreadID,
-	})
-	if err != nil || replied {
-		return
-	}
 	var payload protocol.TaskCompletedPayload
 	if json.Unmarshal(result, &payload) != nil || payload.Output == "" {
 		return
@@ -249,27 +257,60 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 	if isTrivialDoneOutput(body) {
 		return
 	}
-	// The doc or the discussion may have been deleted while the run worked.
-	doc, err := s.Queries.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
+	// The agent's owner decides whether the run may still post on a doc that
+	// became private; read it before the transaction so the doc row lock is
+	// never held while waiting on a second pool connection.
+	agent, err := s.Queries.GetAgent(ctx, task.AgentID)
 	if err != nil {
 		return
 	}
-	root, err := s.Queries.GetDocComment(ctx, db.GetDocCommentParams{ID: task.DocThreadID, DocID: task.DocID, WorkspaceID: wsUUID})
-	if err != nil {
-		return
-	}
-	comment, err := s.Queries.CreateDocComment(ctx, db.CreateDocCommentParams{
-		ID:           dbid.NewV7(),
-		WorkspaceID:  wsUUID,
-		DocID:        task.DocID,
-		ParentID:     task.DocThreadID,
-		AuthorType:   "agent",
-		AuthorID:     task.AgentID,
-		Content:      truncateFallbackCommentBody(redact.Text(body), maxSynthesizedFallbackCommentRunes),
-		SourceTaskID: task.ID,
+	// Check and write under the doc row lock that visibility changes
+	// (MoveDoc, MoveDocFolder) also take, so a doc made private while the run
+	// finished is either seen here or waits for this reply. The event and
+	// notifications below use the doc as locked by this write.
+	var doc db.Doc
+	var root, comment db.DocComment
+	posted := false
+	err = s.runInTx(ctx, func(qtx *db.Queries) error {
+		// The doc or the discussion may have been deleted while the run worked.
+		d, err := qtx.GetDocForUpdate(ctx, db.GetDocForUpdateParams{ID: task.DocID, WorkspaceID: wsUUID})
+		if err != nil {
+			return nil
+		}
+		if !docRunMayPostOn(d, task, agent) {
+			return nil
+		}
+		replied, err := qtx.HasDocTaskReply(ctx, db.HasDocTaskReplyParams{
+			WorkspaceID: wsUUID, DocID: task.DocID, TaskID: task.ID, DocThreadID: task.DocThreadID,
+		})
+		if err != nil || replied {
+			return err
+		}
+		r, err := qtx.GetDocComment(ctx, db.GetDocCommentParams{ID: task.DocThreadID, DocID: task.DocID, WorkspaceID: wsUUID})
+		if err != nil {
+			return nil
+		}
+		c, err := qtx.CreateDocComment(ctx, db.CreateDocCommentParams{
+			ID:           dbid.NewV7(),
+			WorkspaceID:  wsUUID,
+			DocID:        task.DocID,
+			ParentID:     task.DocThreadID,
+			AuthorType:   "agent",
+			AuthorID:     task.AgentID,
+			Content:      truncateFallbackCommentBody(redact.Text(body), maxSynthesizedFallbackCommentRunes),
+			SourceTaskID: task.ID,
+		})
+		if err != nil {
+			return err
+		}
+		doc, root, comment, posted = d, r, c, true
+		return nil
 	})
 	if err != nil {
 		slog.Warn("doc comment task: fallback reply failed", "task_id", util.UUIDToString(task.ID), "error", err)
+		return
+	}
+	if !posted {
 		return
 	}
 	event := events.Event{
