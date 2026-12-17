@@ -86,7 +86,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
-import { ContentEditor } from "../../editor/content-editor";
+import { ContentEditor, type ContentEditorRef } from "../../editor/content-editor";
 import { TitleEditor } from "../../editor/title-editor";
 import { ReadonlyContent } from "../../editor/readonly-content";
 import { StatusIcon } from "../../issues/components/status-icon";
@@ -790,6 +790,7 @@ function SquadInstructionsSection({
   onSave: (instructions: string) => Promise<void>;
 }) {
   const { t } = useT("squads");
+  const editorRef = useRef<ContentEditorRef>(null);
   const saved = squad.instructions ?? "";
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(saved);
@@ -801,9 +802,12 @@ function SquadInstructionsSection({
   }, [saved, editing]);
 
   const handleSave = async () => {
+    // A paste or deletion can still be inside the editor debounce.
+    const pending = editorRef.current?.flushPendingUpdate();
+    if (pending != null) setValue(pending);
     setSaving(true);
     try {
-      await onSave(value);
+      await onSave(pending ?? value);
       setEditing(false);
     } catch {
       // toast handled by parent
@@ -830,6 +834,7 @@ function SquadInstructionsSection({
           </p>
           <div className="rounded-lg border bg-card px-3 py-2.5 transition-colors focus-within:border-input">
             <ContentEditor
+              ref={editorRef}
               key={squad.id}
               value={value}
               onUpdate={setValue}
