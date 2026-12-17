@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS report_back (
 -- A status change on a delegated issue prompts its waiting rules to look
 -- again: an issue rule gets a hint receipt (as a same-issue event would), a
 -- chat wakeup is moved up to now. Only waiting reports on that issue are read
--- (idx_report_back_waiting, built in 844).
+-- (idx_report_back_waiting, built in 884).
 CREATE OR REPLACE FUNCTION hint_report_back_waiters() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF NOT EXISTS (SELECT 1 FROM report_back WHERE issue_id=NEW.id AND final_at IS NULL) THEN RETURN NEW; END IF;
