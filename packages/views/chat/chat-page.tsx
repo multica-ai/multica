@@ -49,8 +49,18 @@ import { ChatPeekScope } from "./components/chat-peek-scope";
 export function ChatPage() {
   const { t } = useT("chat");
   const { t: tIssues } = useT("issues");
-  const { pathname, searchParams, push, replace, pushWithReturnPath, backToReturnPath } =
-    useNavigation();
+  const {
+    pathname,
+    searchParams,
+    push,
+    replace,
+    pushWithReturnPath,
+    backToReturnPath,
+    returnEntryPath,
+    replaceReturnEntry,
+    seedReturnPath,
+    markReturnPath,
+  } = useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
   // App Router can retain this page after navigation. Once the URL belongs
@@ -125,10 +135,50 @@ export function ChatPage() {
       ) {
         return;
       }
-      replace(live ? `${base}?session=${live}` : base);
+      const next = live ? `${base}?session=${live}` : base;
+      // Switching conversations, or a new chat getting its session on first
+      // send, keeps the entry's way back to the list.
+      if (live && replaceReturnEntry?.(next)) return;
+      replace(next);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
   }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
+
+  // A conversation opened straight from a link, a notification or a new tab
+  // has no list under it in history. At compact widths, where the
+  // conversation replaces the list, put the list there so Back lands on it
+  // instead of leaving Chat. A conversation reached from the list by anything
+  // other than a row tap is marked as opened from it; one reached from
+  // another conversation (a link between chats) keeps its history as is.
+  const seenUrlSession = useRef<string | null | undefined>(undefined);
+  // The compact list unmounts while a conversation is open; this keeps its
+  // scroll offset for the way back.
+  const listScroll = useRef(0);
+  useEffect(() => {
+    if (!isSurfaceActive || !isCompact) {
+      seenUrlSession.current = undefined;
+      return;
+    }
+    const before = seenUrlSession.current;
+    seenUrlSession.current = urlSession;
+    if (!urlSession || before === urlSession) return;
+    if (before === undefined) seedReturnPath?.(wsPaths.chat());
+    else if (before === null) markReturnPath?.(wsPaths.chat());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- react to the URL and layout, not to path helpers
+  }, [isSurfaceActive, isCompact, urlSession]);
+
+  // A new chat has no URL of its own, so at compact widths its history entry
+  // repeats the list's URL, marked as pushed from the list. Back closes the
+  // draft and Forward reopens it; landing on that entry (reload, returning to
+  // Chat) reopens it too.
+  const chatPath = wsPaths.chat();
+  useEffect(() => {
+    if (!isSurfaceActive || !isCompact || !returnEntryPath) return;
+    if (returnEntryPath(chatPath) === chatPath) setComposingNew(true);
+    const syncDraftEntry = () => setComposingNew(returnEntryPath(chatPath) === chatPath);
+    window.addEventListener("popstate", syncDraftEntry);
+    return () => window.removeEventListener("popstate", syncDraftEntry);
+  }, [isSurfaceActive, isCompact, returnEntryPath, chatPath]);
 
   // Browser Back can undo the list push before React observes its URL, so
   // urlSession never changes and the effect above never consumes the pending
@@ -232,6 +282,15 @@ export function ChatPage() {
     setComposingNew(true);
   };
 
+  // ⊕ in the list header. At compact widths the draft replaces the list, so it
+  // gets a history entry of its own and Back returns to the list.
+  const startNewChatFromList = (agent: Agent | null) => {
+    const opensOverList =
+      isSurfaceActive && isCompact && !c.activeSessionId && !urlSession && !urlAgent && !composingNew;
+    startNewChat(agent);
+    if (opensOverList) pushWithReturnPath?.(chatPath);
+  };
+
   const changeProjectContext = (projectId: string | null) => {
     if (projectId === c.activeProjectId) return;
     c.handleProjectChange(projectId);
@@ -296,7 +355,7 @@ export function ChatPage() {
     <NewChatButton
       agents={c.availableAgents}
       userId={c.user?.id}
-      onStart={startNewChat}
+      onStart={startNewChatFromList}
       side="bottom"
     />
   );
@@ -316,6 +375,7 @@ export function ChatPage() {
         onSelectSession={handleSelect}
         onArchive={handleArchive}
         onPrefetchSession={prefetchSession}
+        scrollMemory={listScroll}
       />
     </div>
   );
@@ -338,9 +398,9 @@ export function ChatPage() {
   const backToList = () => {
     setSessionTransition(null);
     setComposingNew(false);
-    if (!urlSession || !backToReturnPath?.(wsPaths.chat())) {
-      c.setActiveSession(null);
-    }
+    // A conversation or new chat pushed over the list steps back to the list's
+    // own entry; anything else clears in place.
+    if (!backToReturnPath?.(chatPath)) c.setActiveSession(null);
   };
 
   const hasActiveWakeup =
