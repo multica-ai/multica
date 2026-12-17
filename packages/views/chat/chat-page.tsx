@@ -117,6 +117,9 @@ export function ChatPage() {
   });
   const topicsEnabled = c.topicsEnabled ?? false;
   const topicFilter: ChatTopicFilter = c.topicFilter ?? null;
+  // The filter of the messages on screen: the previous one while the new
+  // filter's first page loads, so the pane never empties between filters.
+  const shownFilter: ChatTopicFilter = c.messagesStale ? (c.messagesFilter ?? null) : topicFilter;
   const targetScope = `${c.activeSessionId ?? ""}:${topicFilter ?? ""}`;
   const [prevTargetScope, setPrevTargetScope] = useState(targetScope);
   if (targetScope !== prevTargetScope) {
@@ -460,8 +463,11 @@ export function ChatPage() {
         <ChatMessageSkeleton />
       ) : c.hasMessages ? (
         <ChatMessageList
-          key={`${c.activeSessionId}:${topicFilter ?? ""}`}
+          // Remounts on the new filter's real page, not on the placeholder, so
+          // the list lands at that filter's newest message from a clean start.
+          key={`${c.activeSessionId}:${shownFilter ?? ""}`}
           revealKey={c.activeSessionId}
+          stale={c.messagesStale ?? false}
           enterTransition={activeTransition}
           messages={c.messages}
           pendingTask={c.pendingTask}
@@ -493,13 +499,17 @@ export function ChatPage() {
           wakeups={wakeups}
         />
       ) : c.activeSessionId &&
-        topicFilter &&
-        isEmptyTopicView({ topicsEnabled, topicFilter, session: c.currentSession }) ? (
+        shownFilter &&
+        isEmptyTopicView({ topicsEnabled, topicFilter: shownFilter, session: c.currentSession }) ? (
         <div
-          key={`${c.activeSessionId}:${topicFilter}`}
-          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          key={`${c.activeSessionId}:${shownFilter}`}
+          aria-busy={c.messagesStale || undefined}
+          className={cn(
+            "flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+            c.messagesStale && "opacity-60",
+          )}
         >
-          <ChatTopicEmptyState sessionId={c.activeSessionId} filter={topicFilter} />
+          <ChatTopicEmptyState sessionId={c.activeSessionId} filter={shownFilter} />
         </div>
       ) : (
         <div

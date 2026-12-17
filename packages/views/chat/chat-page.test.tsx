@@ -26,6 +26,14 @@ const mockArchiveOutcome = vi.hoisted(() => ({
     | { moved: true; targetSessionId: null; direction: null },
 }));
 const mockHasMessages = vi.hoisted(() => ({ current: false }));
+// The controller's topic filter and the filter of the messages it returns:
+// they differ while the new filter's first page loads (stale placeholder).
+const mockMessages = vi.hoisted(() => ({
+  topicFilter: null as string | null,
+  messagesFilter: null as string | null,
+  stale: false,
+  listMounts: 0,
+}));
 const mockAdvanceSelectionAfterArchive = vi.hoisted(() =>
   vi.fn(() => {
     const outcome = mockArchiveOutcome.current;
@@ -41,27 +49,36 @@ const mockSelectSession = vi.hoisted(() => vi.fn());
 // a ref-driven fake the tests can steer. The thread-list stub stays
 // interactive: selecting a thread is the user action that must supersede a
 // pending `?agent=` intent.
-vi.mock("./components/chat-message-list", () => ({
-  ChatMessageList: ({
-    revealKey,
-    enterTransition,
-  }: {
-    revealKey?: string | null;
-    enterTransition?: string | null;
-  }) => {
-    lastMessageListProps.current = { revealKey, enterTransition };
-    return (
-      <div
-        data-testid="chat-message-list"
-        data-reveal-key={revealKey ?? ""}
-        data-enter-transition={enterTransition ?? ""}
-      >
-        chat-message-list
-      </div>
-    );
-  },
-  ChatMessageSkeleton: () => <div>chat-message-skeleton</div>,
-}));
+vi.mock("./components/chat-message-list", async () => {
+  const { useEffect } = await import("react");
+  return {
+    ChatMessageList: ({
+      revealKey,
+      enterTransition,
+      stale,
+    }: {
+      revealKey?: string | null;
+      enterTransition?: string | null;
+      stale?: boolean;
+    }) => {
+      lastMessageListProps.current = { revealKey, enterTransition };
+      useEffect(() => {
+        mockMessages.listMounts += 1;
+      }, []);
+      return (
+        <div
+          data-testid="chat-message-list"
+          data-reveal-key={revealKey ?? ""}
+          data-enter-transition={enterTransition ?? ""}
+          data-stale={stale ? "true" : "false"}
+        >
+          chat-message-list
+        </div>
+      );
+    },
+    ChatMessageSkeleton: () => <div>chat-message-skeleton</div>,
+  };
+});
 vi.mock("./components/chat-input", () => ({
   ChatInput: () => <div>chat-input</div>,
 }));
@@ -227,6 +244,9 @@ vi.mock("./components/use-chat-controller", async () => {
       pendingTaskId: null,
       showSkeleton: false,
       hasMessages: mockHasMessages.current,
+      topicFilter: mockMessages.topicFilter,
+      messagesFilter: mockMessages.messagesFilter,
+      messagesStale: mockMessages.stale,
       firstItemIndex: 0,
       hasOlderMessages: false,
       isFetchingOlderMessages: false,
@@ -333,6 +353,7 @@ beforeEach(() => {
   lastMessageListProps.current = null;
   mockArchiveOutcome.current = { moved: false };
   mockHasMessages.current = false;
+  Object.assign(mockMessages, { topicFilter: null, messagesFilter: null, stale: false, listMounts: 0 });
   mockCurrentSession.current = null;
 });
 
@@ -691,5 +712,29 @@ describe("ChatPage archive and session transitions", () => {
     expect(mockArchiveSession).toHaveBeenCalledWith("session-1");
     expect(mockAdvanceSelectionAfterArchive).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
+  });
+});
+
+describe("ChatPage topic filter switches", () => {
+  it("keeps the previous filter's list, dimmed, until the next filter's page lands, then remounts once", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-1" };
+    const { rerender } = renderPage("session=session-1");
+    expect(mockMessages.listMounts).toBe(1);
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-stale", "false");
+
+    // The rail picks T1; its first page is still loading.
+    Object.assign(mockMessages, { topicFilter: "t1", messagesFilter: null, stale: true });
+    rerender();
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-stale", "true");
+    expect(screen.queryByText("chat-empty-state")).not.toBeInTheDocument();
+    expect(screen.queryByText("chat-message-skeleton")).not.toBeInTheDocument();
+    expect(mockMessages.listMounts).toBe(1);
+
+    // T1's page lands: a fresh list for the new filter, no longer dimmed.
+    Object.assign(mockMessages, { messagesFilter: "t1", stale: false });
+    rerender();
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-stale", "false");
+    expect(mockMessages.listMounts).toBe(2);
   });
 });

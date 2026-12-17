@@ -368,6 +368,20 @@ export async function prefetchChatSession(
   }
 }
 
+/**
+ * Warms the first page of one filter of a chat (null: all messages, a topic
+ * id, or "general") under the key the conversation reads, so switching the
+ * topics rail to it renders from cache. Already cached pages cost nothing.
+ */
+export function prefetchChatMessagesPage(
+  qc: QueryClient,
+  sessionId: string,
+  topicFilter: string | null,
+): Promise<void> {
+  if (!sessionId) return Promise.resolve();
+  return qc.prefetchInfiniteQuery(chatMessagesPageOptions(sessionId, 50, topicFilter));
+}
+
 export function myChatWakeupsOptions(wsId: string) {
   return queryOptions({
     queryKey: chatKeys.myWakeups(wsId),

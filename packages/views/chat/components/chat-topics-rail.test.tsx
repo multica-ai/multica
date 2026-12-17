@@ -25,6 +25,9 @@ vi.mock("./chat-topic-notes", () => ({
 }));
 
 import { chatTopicKeys } from "@multica/core/chat/topics";
+import { chatKeys } from "@multica/core/chat/queries";
+import { setApiInstance } from "@multica/core/api";
+import type { ApiClient } from "@multica/core/api/client";
 import { ChatTopicsRail } from "./chat-topics-rail";
 
 const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues } };
@@ -237,6 +240,36 @@ describe("ChatTopicsRail", () => {
       fireEvent.click(await screen.findByRole("button", { name: "T2 Login bug" }));
     });
     expect(toastError).toHaveBeenCalledWith(enChat.topics.merge_failed);
+  });
+
+  it("prefetches a filter's first page once when its row is hovered or reached by the keyboard", async () => {
+    const listChatMessagesPage = vi.fn().mockResolvedValue({
+      messages: [],
+      limit: 50,
+      has_more: false,
+      next_cursor: null,
+    });
+    setApiInstance({ listChatMessagesPage } as unknown as ApiClient);
+    const { qc } = renderRail();
+
+    const login = within(mainList()).getByRole("option", { name: /Login bug/ });
+    fireEvent.pointerEnter(login);
+    fireEvent.pointerEnter(login);
+    await waitFor(() =>
+      expect(qc.getQueryData(chatKeys.messagesPageForTopic("s1", "t2"))).toBeDefined(),
+    );
+    fireEvent.pointerEnter(login);
+    expect(listChatMessagesPage).toHaveBeenCalledTimes(1);
+    expect(listChatMessagesPage).toHaveBeenCalledWith("s1", { before: null, limit: 50, topicId: "t2" });
+
+    // The keyboard: All messages is active on focus, then General.
+    const list = mainList();
+    act(() => list.focus());
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    await waitFor(() =>
+      expect(listChatMessagesPage).toHaveBeenCalledWith("s1", { before: null, limit: 50, topicId: "general" }),
+    );
+    expect(listChatMessagesPage).toHaveBeenCalledWith("s1", { before: null, limit: 50 });
   });
 
   it("marks a topic busy while its merge is in flight", async () => {
