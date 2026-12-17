@@ -57,6 +57,7 @@ import type {
   UpdateMeRequest,
   UpdateProjectRequest,
   User,
+  WorkflowHandoffPreview,
   Workspace,
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
@@ -64,6 +65,7 @@ import {
   AppConfigSchema,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
+  EMPTY_WORKFLOW_HANDOFF_PREVIEW,
   RefreshSessionResponseSchema,
   EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
   EMPTY_LIST_ISSUES_RESPONSE,
@@ -72,6 +74,7 @@ import {
   ListIssuesResponseSchema,
   ListIssueStatusesResponseSchema,
   TimelineEntriesSchema,
+  WorkflowHandoffPreviewSchema,
   WorkspaceSubscriptionSummarySchema,
 } from "@multica/core/api/schemas";
 import type {
@@ -989,6 +992,23 @@ class ApiClient {
       ListIssueStatusesResponseSchema,
       EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
       { ...opts, endpoint: "GET /api/issue-statuses" },
+    );
+  }
+
+  async previewWorkflowHandoff(
+    issueId: string,
+    status: string,
+    projectId?: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<WorkflowHandoffPreview> {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (projectId) params.set("project_id", projectId);
+    return this.fetchValidated(
+      `/api/issues/${issueId}/workflow-handoff?${params.toString()}`,
+      WorkflowHandoffPreviewSchema,
+      EMPTY_WORKFLOW_HANDOFF_PREVIEW,
+      { ...opts, endpoint: "GET /api/issues/{id}/workflow-handoff" },
     );
   }
 

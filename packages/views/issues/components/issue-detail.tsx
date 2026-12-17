@@ -19,6 +19,7 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AppLink, useBackOrReplace } from "../../navigation";
 import { IssueRelationsSection } from "./issue-blockers";
 import { IssueDuplicateBanner, isDuplicateIssue } from "./issue-duplicates";
+import { IssueStandbyBanner } from "./issue-standby-banner";
 import {
   AlertTriangle,
   CalendarClock,
@@ -4128,6 +4129,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               )
             }
           />
+          <IssueStandbyBanner issue={issue} guest={guest} />
           <div id={descriptionSectionId}>
           <div ref={titleContainerRef} data-mc="issue-title">
           {guest && <div className={cn("w-full leading-snug", titleSizeClass)}>{issue.title}</div>}
@@ -4523,7 +4525,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   />}
                   {!guest && !issueClosed && (
                     <span className="ml-1 flex min-w-0 items-center gap-0.5 empty:hidden">
-                      <SystemWakeupChips workspaceId={wsId} issueId={issue.id} />
+                      <SystemWakeupChips workspaceId={wsId} issueId={issue.id} issueStatus={issue.status} />
                     </span>
                   )}
                   <div className="ml-auto flex items-center gap-0.5">

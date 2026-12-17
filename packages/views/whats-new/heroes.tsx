@@ -15,7 +15,6 @@ import {
   ChevronRight,
   CircleCheck,
   CircleDot,
-  Clock,
   Copy,
   Ellipsis,
   FileText,
@@ -125,7 +124,7 @@ function MenuItem({
   return (
     <div
       className={cn(
-        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap [&_svg]:size-3.5 [&_svg]:text-muted-foreground",
+        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
         active && "bg-accent",
         danger && "text-destructive [&_svg]:text-destructive",
       )}
@@ -385,8 +384,6 @@ function InboxRowArt({ title, detail, agent, active }: { title: number; detail: 
   );
 }
 
-const SNOOZE_PRESETS_SHOWN: InboxSnoozePreset[] = ["hours_1", "hours_3", "days_1", "days_3"];
-
 function SnoozeArt() {
   const { t } = useT("inbox");
   const { t: tLayout } = useT("layout");
@@ -395,11 +392,27 @@ function SnoozeArt() {
   const presetLabel: Record<InboxSnoozePreset, string> = {
     hours_1: t(($) => $.snooze.hours_1),
     hours_3: t(($) => $.snooze.hours_3),
-    days_1: t(($) => $.snooze.days_1),
-    days_3: t(($) => $.snooze.days_3),
-    weeks_1: t(($) => $.snooze.weeks_1),
+    today: t(($) => $.snooze.today),
+    tomorrow: t(($) => $.snooze.tomorrow),
+    next_week: t(($) => $.snooze.next_week),
   };
-  const options = inboxSnoozeOptions(now).filter((option) => SNOOZE_PRESETS_SHOWN.includes(option.preset));
+  const options = inboxSnoozeOptions(now);
+  const relativeOptions = options.filter((o) => o.group === "relative");
+  const calendarOptions = options.filter((o) => o.group === "calendar");
+  const renderRow = (option: (typeof options)[number], active: boolean) => (
+    <div
+      key={option.preset}
+      className={cn(
+        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap",
+        active && "bg-accent",
+      )}
+    >
+      <span className="min-w-0 truncate">{presetLabel[option.preset]}</span>
+      <span className="ml-auto shrink-0 pl-2 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
+        {formatSnoozeTime(option.until, now, locale, { preferWeekday: true })}
+      </span>
+    </div>
+  );
   return (
     <>
       <Surface className="top-4 left-6 w-[15rem]">
@@ -414,16 +427,11 @@ function SnoozeArt() {
           <InboxRowArt title={136} detail={72} agent />
         </div>
       </Surface>
-      <Menu className="top-[3.25rem] left-[10.75rem] w-52">
+      <Menu className="top-[2.75rem] left-[8.75rem] w-56">
         <div className="px-2 py-1 text-caption font-medium text-muted-foreground">{t(($) => $.snooze.menu_title)}</div>
-        {options.map((option, i) => (
-          <MenuItem key={option.preset} icon={<Clock />} active={i === 0}>
-            <span>{presetLabel[option.preset]}</span>
-            <span className="ml-auto pl-2 text-caption text-muted-foreground tabular-nums">
-              {formatSnoozeTime(option.until, now, locale)}
-            </span>
-          </MenuItem>
-        ))}
+        {relativeOptions.map((option, i) => renderRow(option, i === 0))}
+        <div className="-mx-1 my-1 h-px bg-border" />
+        {calendarOptions.map((option) => renderRow(option, false))}
       </Menu>
     </>
   );

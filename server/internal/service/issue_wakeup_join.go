@@ -370,7 +370,7 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 		}
 		return w.Instruction, true, nil
 	}
-	if !w.Enabled || issuestatus.Effective(ctx, q, issue.WorkspaceID, issue.Status) == "backlog" {
+	if !w.Enabled || issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) {
 		return "", false, nil
 	}
 	target, err := resolveWakeTarget(ctx, q, issue)

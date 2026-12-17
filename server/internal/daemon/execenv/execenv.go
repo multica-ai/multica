@@ -235,6 +235,10 @@ type TaskContextForEnv struct {
 	// cap dropped from IssueStatuses, so the brief can disclose truncation
 	// instead of presenting a partial catalog as complete.
 	IssueStatusesOmitted int
+	// ParkedStatusKeys is the workspace's active statuses with parks_agent=true
+	// (MUL-11419). Nil means an older server (fall back to legacy backlog
+	// parking); non-nil empty slice means no status parks agents.
+	ParkedStatusKeys *[]string
 	// HasProjectWorkflow is true when the claim carried a project workflow
 	// brief for this issue (MUL-7420). The brief then swaps its built-in
 	// in_progress / in_review rules for a pointer at that per-turn block, whose
@@ -277,6 +281,7 @@ type IssueStatusForEnv struct {
 	Name        string
 	Category    string
 	Description string
+	ParksAgent  bool
 }
 
 type SkillContextForEnv struct {

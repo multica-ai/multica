@@ -1618,7 +1618,7 @@
       "progress": "{{done}}/{{total}} finished",
       "waiting_on": "waiting on {{ids}}",
       "skip_title": "Skipped when",
-      "skip": "The issue is in backlog; it catches up once the issue leaves backlog",
+      "skip": "The issue is in a parked status; it catches up once the issue leaves it",
       "source": "System rule · on for issues with sub-issues",
       "enable": "On for this issue",
       "toggle": "Wake the assignee when sub-issues finish",
@@ -1636,7 +1636,7 @@
       "chip_notify": "Notifies {{name}} when all finish",
       "chip_assignee": "Wakes the assignee when all finish",
       "chip_off": "Sub-issue wakeup off",
-      "blocked_backlog": "Issue is in backlog; no wakeup for now",
+      "blocked_backlog": "Issue is in {{status}}; no wakeup for now",
       "blocked_none": "No agent assignee; nobody is woken"
     },
     "cond": {
@@ -2295,7 +2295,7 @@
     "remove": "Remove {{identifier}}",
     "count": "Waiting for {{count}} tasks",
     "hint": "After these tasks end, the assignee starts automatically or receives a notification.",
-    "hint_backlog": "Won't auto-start while in Backlog.",
+    "hint_backlog": "Won't auto-start while in {{status}}.",
     "picker_hint": "Select a task that must end before this one can start.",
     "restricted": "{{count}} restricted prerequisites",
     "ended": "Waiting tasks ended",
@@ -2322,5 +2322,16 @@
     "project_updated": "Project updated",
     "issue_moved": "Issue moved",
     "issue_updated": "Issue updated"
+  },
+  "parked_status": {
+    "picker_hint": "No auto-run",
+    "heading_tooltip": "Parked status: assigned agents stay paused here until moved to an active status.",
+    "paused_badge": "Paused",
+    "paused_tooltip": "{{name}} is paused in {{status}} — move to Todo to start",
+    "banner_agent": "{{name}} is paused · Issues in {{status}} do not auto-start",
+    "banner_blocked": "{{name}} is paused · Unblock dependencies and leave {{status}} to start",
+    "banner_unavailable": "{{name}} is paused in {{status}} (runtime unavailable)",
+    "banner_move_and_start": "Move to Todo & start",
+    "banner_move_to_todo": "Move to Todo"
   }
 }

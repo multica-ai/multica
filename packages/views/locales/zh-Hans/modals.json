@@ -88,7 +88,19 @@
     "toast_failed": "操作失败",
     "create_will_start": "创建后 {{name}} 会立即开始工作。",
     "create_will_start_squad": "创建后 {{name}} 的队长会评估并开始安排任务。",
-    "create_parked": "已指派——在\"待规划\"状态下不会开始工作。"
+    "create_parked": "已指派——在\"待规划\"状态下不会开始工作。",
+    "title_assign_parked": "任务仍在 {{status}} 中",
+    "assign_parked_single": "将这个任务指派给 {{name}}。处于 {{status}} 时智能体不会自动开始。",
+    "keep_parked": "仅指派，留在{{status}}",
+    "move_todo_and_start": "移至待办并开始",
+    "title_assign_batch_parked": "所选任务均在暂存状态中",
+    "assign_batch_all_parked": "选中的 {{count}} 个任务均处于暂存状态。指派给 {{name}} 后默认不会自动开始。",
+    "keep_batch_parked": "仅指派，保持暂存",
+    "assign_batch_mixed": "将 {{count}} 个任务指派给 {{name}}。其中 {{parkedCount}} 个处于暂存状态，默认不会自动开始。",
+    "promote_batch_parked_checkbox": "同时将这 {{parkedCount}} 个暂存任务移至待办并开始",
+    "confirm_assign_and_move": "指派并移至待办",
+    "create_parked_status": "已指派给 {{name}}，但 {{status}} 为暂存状态，不会自动开始。",
+    "switch_to_todo": "改为待办"
   },
   "create_squad": {
     "title": "创建小队",
@@ -265,7 +277,11 @@
       "error_daemon_version": "该智能体的守护进程 CLI（{{current}}）低于要求的 {{min}}。请升级守护进程后再使用通过智能体创建。",
       "error_unknown": "提交失败，请重试。",
       "sub_issue_of": "作为 {{identifier}} 的子任务"
-    }
+    },
+    "submit_parked": "创建并暂存",
+    "toast_created_parked": "已创建任务（暂存于{{status}}）",
+    "toast_move_todo_and_start": "移至待办并开始",
+    "toast_created_suppressed": "已创建任务（未启动执行）"
   },
   "mark_duplicate": {
     "title": "标记为重复",

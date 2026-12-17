@@ -4900,7 +4900,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			"error", err,
 		)
 	} else {
+		parked := make([]string, 0, 2)
 		for _, entry := range entries {
+			if entry.ParksAgent && entry.Category != issuestatus.CategoryDone && entry.Category != issuestatus.CategoryClosed {
+				parked = append(parked, entry.Key)
+			}
 			if entry.IsSystem {
 				continue
 			}
@@ -4914,8 +4918,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				Name:        entry.Name,
 				Category:    issuestatus.WireCategory(entry.Key, entry.Category),
 				Description: entry.Description,
+				ParksAgent:  entry.ParksAgent && entry.Category != issuestatus.CategoryDone && entry.Category != issuestatus.CategoryClosed,
 			})
 		}
+		resp.ParkedStatusKeys = &parked
 	}
 
 	// Last gate before dispatch: refuse to hand a worktree-mode local_directory

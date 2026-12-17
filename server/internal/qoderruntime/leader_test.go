@@ -43,6 +43,35 @@ func TestSquadLeaderQuickCreateAssignsSquad(t *testing.T) {
 	}
 }
 
+func TestSquadLeaderReasonPreservesDelegation(t *testing.T) {
+	const mention = "[@Bob](mention://agent/bob)"
+	const fallback = "Recorded by the Qoder Cloud Agents bridge (action)"
+	for _, tc := range []struct {
+		name, reasonLine, newline, comment, wantReason string
+	}{
+		{"empty", "REASON:", "\n", mention, fallback},
+		{"spaces", "REASON:   ", "\n", mention + "\nFix the handler.", fallback},
+		{"bold CRLF", "**REASON:**\t", "\r\n", mention + "\r\nFix the handler.", fallback},
+		{"nonempty", "**REASON:** API work", "\r\n", mention, "API work"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := pendingLeader(t, "OUTCOME: action"+tc.newline+tc.reasonLine+tc.newline+tc.comment)
+			if err := h.b.step(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(h.comments) != 1 || h.comments[0]["content"] != tc.comment {
+				t.Errorf("want one comment %q, got %#v", tc.comment, h.comments)
+			}
+			if len(h.evaluations) != 1 || h.evaluations[0]["outcome"] != "action" || h.evaluations[0]["reason"] != tc.wantReason {
+				t.Errorf("want action with reason %q, got %#v", tc.wantReason, h.evaluations)
+			}
+			if h.complete == nil || h.failure != nil {
+				t.Errorf("complete=%v failure=%v", h.complete, h.failure)
+			}
+		})
+	}
+}
+
 func TestSquadLeaderLostCommentResponseDoesNotRepost(t *testing.T) {
 	h := pendingLeader(t, leaderDelegation)
 	base := h.b.multica.client.Transport

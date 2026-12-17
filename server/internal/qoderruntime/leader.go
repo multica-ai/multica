@@ -40,7 +40,7 @@ REASON: <one short line>
 `
 
 var leaderOutcomeLine = regexp.MustCompile(`(?im)^\s*\**OUTCOME\**\s*:\s*\**\s*(action|no_action|failed)\b.*$`)
-var leaderReasonLine = regexp.MustCompile(`(?im)^\s*\**REASON\**\s*:\s*\**\s*(.*)$`)
+var leaderReasonLine = regexp.MustCompile(`(?im)^[ \t]*\**REASON\**[ \t]*:[ \t]*\**[ \t]*(.*)$`)
 
 // parseLeaderOutput reads the contract in leaderBridgeNote. Output without an
 // OUTCOME line is treated as an action whose whole text is the comment, so a

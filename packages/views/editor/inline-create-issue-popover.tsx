@@ -365,7 +365,8 @@ export function InlineCreateIssuePopover({
           assigneeType={assigneeType}
           assigneeId={assigneeId}
           status={status}
-          className="px-0.5 py-0"
+          onSwitchToTodo={() => setStatus("todo")}
+          className="mx-0 px-1.5 py-1"
         />
       )}
 

@@ -88,7 +88,19 @@
     "toast_failed": "操作失敗",
     "create_will_start": "建立後 {{name}} 會立即開始工作。",
     "create_will_start_squad": "建立後 {{name}} 的隊長會評估並開始安排任務。",
-    "create_parked": "已指派——在待規劃中不會開始工作。"
+    "create_parked": "已指派——在待規劃中不會開始工作。",
+    "title_assign_parked": "任務仍在「{{status}}」中",
+    "assign_parked_single": "將這個任務指派給 {{name}}。處於「{{status}}」時智能體不會自動開始。",
+    "keep_parked": "僅指派，留在{{status}}",
+    "move_todo_and_start": "移至待辦並開始",
+    "title_assign_batch_parked": "所選任務均在暫存狀態中",
+    "assign_batch_all_parked": "選中的 {{count}} 個任務均處於暫存狀態。指派給 {{name}} 後預設不會自動開始。",
+    "keep_batch_parked": "僅指派，保持暫存",
+    "assign_batch_mixed": "將 {{count}} 個任務指派給 {{name}}。其中 {{parkedCount}} 個處於暫存狀態，預設不會自動開始。",
+    "promote_batch_parked_checkbox": "同時將這 {{parkedCount}} 個暫存任務移至「待辦」並開始",
+    "confirm_assign_and_move": "指派並移至待辦",
+    "create_parked_status": "已指派給 {{name}}，但「{{status}}」為暫存狀態，不會自動開始。",
+    "switch_to_todo": "改為待辦"
   },
   "create_squad": {
     "title": "建立小隊",
@@ -265,7 +277,11 @@
       "error_daemon_version": "該 AI 代理的守護程序 CLI（{{current}}）低於要求的 {{min}}。請升級守護程序後再使用透過 AI 代理建立。",
       "error_unknown": "提交失敗，請重試。",
       "sub_issue_of": "作為 {{identifier}} 的子任務"
-    }
+    },
+    "submit_parked": "建立並暫存",
+    "toast_created_parked": "已建立任務（暫存於{{status}}）",
+    "toast_move_todo_and_start": "移至待辦並開始",
+    "toast_created_suppressed": "已建立任務（未啟動執行）"
   },
   "mark_duplicate": {
     "title": "標記為重複",

@@ -120,9 +120,10 @@ func AutopilotScheduleDispatchJob(
 		// hook to every_plan semantics.
 		MaxPlansPerTick: 5,
 
-		Scopes:        autopilotScopes(pool, queries, cache),
-		PlansForScope: autopilotPlansForScope(cache, jitter),
-		Handler:       autopilotHandler(queries, dispatcher),
+		prefilterIdleScopes: true,
+		Scopes:              autopilotScopes(pool, queries, cache),
+		PlansForScope:       autopilotPlansForScope(cache, jitter),
+		Handler:             autopilotHandler(queries, dispatcher),
 	}
 }
 

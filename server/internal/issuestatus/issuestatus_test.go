@@ -715,3 +715,75 @@ func TestResolverWritableCategory(t *testing.T) {
 		t.Errorf("WritableCategory on a failed read = %q, want empty", got)
 	}
 }
+
+func TestCanConfigureParking(t *testing.T) {
+	cases := []struct {
+		key      string
+		category string
+		isSystem bool
+		want     bool
+	}{
+		{Backlog, CategoryUnstarted, true, true},
+		{Todo, CategoryUnstarted, true, false},
+		{InProgress, CategoryStarted, true, false},
+		{InReview, CategoryStarted, true, false},
+		{Blocked, CategoryStarted, true, false},
+		{Done, CategoryDone, true, false},
+		{Cancelled, CategoryClosed, true, false},
+		{"icebox", CategoryUnstarted, false, true},
+		{"waiting_client", CategoryStarted, false, true},
+		{"shipped", CategoryDone, false, false},
+		{"wont_do", CategoryClosed, false, false},
+	}
+	for _, tc := range cases {
+		if got := CanConfigureParking(tc.key, tc.category, tc.isSystem); got != tc.want {
+			t.Errorf("CanConfigureParking(%q, %q, %v) = %v, want %v", tc.key, tc.category, tc.isSystem, got, tc.want)
+		}
+	}
+}
+
+func TestIsParkedAndResolver(t *testing.T) {
+	ctx := context.Background()
+
+	// Unseeded workspace falls back to legacy backlog parking.
+	empty := newFakeQuerier()
+	if !IsParked(ctx, empty, testWorkspace, Backlog) {
+		t.Error("unseeded workspace should park backlog")
+	}
+	if IsParked(ctx, empty, testWorkspace, Todo) {
+		t.Error("todo must never park")
+	}
+	if empty.lookups != 1 {
+		t.Errorf("todo should skip DB lookup; got %d lookup(s), want 1 (only backlog)", empty.lookups)
+	}
+
+	// Seeded workspace with backlog auto-start=true (parks_agent=false) and custom icebox parked.
+	backlogRow := db.IssueStatus{WorkspaceID: testWorkspace, Key: Backlog, Category: CategoryUnstarted, IsSystem: true, ParksAgent: false}
+	iceboxRow := db.IssueStatus{WorkspaceID: testWorkspace, Key: "icebox", Category: CategoryUnstarted, IsSystem: false, ParksAgent: true}
+	doneCustom := db.IssueStatus{WorkspaceID: testWorkspace, Key: "shipped", Category: CategoryDone, IsSystem: false, ParksAgent: true}
+	q := newFakeQuerier(backlogRow, iceboxRow, doneCustom)
+
+	if IsParked(ctx, q, testWorkspace, Backlog) {
+		t.Error("backlog with parks_agent=false should not park")
+	}
+	if !IsParked(ctx, q, testWorkspace, "icebox") {
+		t.Error("custom icebox with parks_agent=true should park")
+	}
+	if IsParked(ctx, q, testWorkspace, "shipped") {
+		t.Error("terminal status must never park even if flag set")
+	}
+
+	r := NewResolver(testWorkspace)
+	if r.IsParked(ctx, q, Backlog) {
+		t.Error("Resolver.IsParked(backlog) = true, want false")
+	}
+	if !r.IsParked(ctx, q, "icebox") {
+		t.Error("Resolver.IsParked(icebox) = false, want true")
+	}
+	if r.IsParked(ctx, q, Todo) {
+		t.Error("Resolver.IsParked(todo) = true, want false")
+	}
+	if q.lists != 1 {
+		t.Errorf("Resolver should load catalog once, got %d list(s)", q.lists)
+	}
+}

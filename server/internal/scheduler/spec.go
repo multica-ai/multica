@@ -160,6 +160,10 @@ type JobSpec struct {
 	// use the helper StaticScopes(ScopeGlobal).
 	Scopes ScopeProvider
 
+	// Only pure planners can opt in. Potentially due scopes are planned
+	// again with fresh history immediately before claiming.
+	prefilterIdleScopes bool
+
 	// PlansForScope, if non-nil, REPLACES the Cadence-based planner for
 	// this job. The hook receives the most recent stored plan for the
 	// (job, scope) pair and the current DB-derived `now`; it returns

@@ -1280,6 +1280,28 @@ describe("SearchCommand", () => {
       expect(renderedValues()).not.toContain("best-action:assign");
     });
 
+    it("filters the Snooze subpage by tomorrow/morning keywords including legacy '1 day'", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 10, 16, 19, 15));
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "snooze");
+        await user.click(await rowText("Snooze"));
+
+        expect(renderedValues()).toEqual([
+          "snooze:hours_1",
+          "snooze:hours_3",
+          "snooze:tomorrow",
+          "snooze:next_week",
+        ]);
+        await user.type(screen.getByRole("combobox"), "1 day");
+        expect(renderedValues()).toEqual(["snooze:tomorrow"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("hides issue commands once the page unregisters", () => {
       act(() => {
         for (const token of registered.splice(0)) useCommandBarContextStore.getState().unregister(token);

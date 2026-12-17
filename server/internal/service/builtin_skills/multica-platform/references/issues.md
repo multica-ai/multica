@@ -271,11 +271,9 @@ A status change is not cosmetic — the server enqueues or skips agent work base
 on it. These are the contracts, not advice.
 
 The rules below name fixed built-in status keys, not category-wide behaviors.
-Custom statuses have only lifecycle semantics: unstarted, started, done
-(successful terminal), or closed (cancelled terminal). They do not inherit
-Backlog parking, In Review completion, Blocked failure, or In Progress recovery.
-Use the built-in key when its special behavior is needed. Built-in definitions
-cannot be edited or archived.
+Custom statuses carry lifecycle categories (`unstarted`, `started`, `done`, `closed`);
+non-terminal custom statuses (and `backlog`) can toggle agent parking in **Settings → Issue Statuses**.
+Custom statuses do not inherit In Review, Blocked, or In Progress automation; built-ins cannot be archived.
 
 Archive a custom status only after moving every issue off it, including
 completed/canceled issues. An occupied status returns HTTP 409 with code
@@ -286,9 +284,11 @@ replacement, preserve the lifecycle meaning (`done` to `done`, `closed` to
 Archival does not move issues automatically. Historical issues on previously
 archived statuses remain readable via an explicit status filter.
 
-- **`backlog`** parks an agent-assigned issue: the assignee is set but no task
-  fires. Moving `backlog → todo` (or any non-done/non-cancelled status) enqueues
-  the agent once no earlier stage or `--blocked-by` issue it waits on is open.
+- **Parked statuses** (`backlog` when auto-start is off, or any parked custom status)
+  hold an agent or squad without starting a run (new workspaces default `backlog` to
+  auto-start; existing ones keep it parked unless toggled). Moving out of a parked
+  status into an active status enqueues the assignee once blockers/earlier stages end.
+  Terminal statuses (`done`, `cancelled`, custom `done`/`closed`) never start runs.
 - **`in_progress` / `in_review`** are agent-managed CLI mutations, not automatic
   side effects of a task starting or finishing. The runtime brief asks agents to
   write the state the issue is in whenever their work changes it — not from

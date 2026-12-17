@@ -159,7 +159,7 @@ func (h *Handler) childDoneSystemWakeup(r *http.Request, parent db.Issue) (*syst
 			out.Target = &systemWakeupTarget{Type: "squad", ID: uuidToString(squad.ID), Name: squad.Name}
 		}
 	}
-	if out.Blocked == "" && issuestatus.Effective(ctx, h.Queries, parent.WorkspaceID, parent.Status) == "backlog" {
+	if out.Blocked == "" && issuestatus.IsParked(r.Context(), h.Queries, parent.WorkspaceID, parent.Status) {
 		out.Blocked = "backlog"
 	}
 	if out.Blocked == "" && out.Target == nil {

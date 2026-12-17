@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
 import {
   configureShortcutPlatform,
@@ -60,10 +60,20 @@ vi.mock("../i18n", () => ({
           title_promote: "Start work now?",
           promote_single: "move to {{status}}, {{name}} starts",
           confirm_promote: "Move and start",
+          title_assign_parked: "Issue is in {{status}}",
+          assign_parked_single: "Assign to {{name}} in {{status}}",
+          keep_parked: "Assign in {{status}}",
+          move_todo_and_start: "Move to Todo & start",
+          title_assign_batch_parked: "Issues are in parked statuses",
+          assign_batch_all_parked: "All {{count}} parked for {{name}}",
+          keep_batch_parked: "Assign & keep parked",
+          assign_batch_mixed: "Assign {{count}} to {{name}}, {{parkedCount}} parked",
+          promote_batch_parked_checkbox: "Also move {{parkedCount}} parked to Todo",
+          confirm_assign_and_move: "Assign & move to Todo",
         },
         // useStatusLabel resolves BUILT-IN keys through i18n and custom ones
         // through the catalog, so the promote headline needs both sources.
-        status: { todo: "Todo" },
+        status: { todo: "Todo", backlog: "Backlog" },
         batch: { update_partial: "updated {{updated}} of {{count}}" },
       };
       return sel(labels).replace(/\{\{(\w+)\}\}/g, (_m, k) => String(vars?.[k] ?? ""));
@@ -345,4 +355,62 @@ describe("RunConfirmModal", () => {
       });
     }
   }
+
+  it("assign-parked primary moves to todo and starts; secondary keeps parked", async () => {
+    const parkedSingle = {
+      issueIds: ["i1"],
+      mode: "assign-parked" as const,
+      status: "backlog",
+      assigneeType: "agent" as const,
+      assigneeId: "a1",
+    };
+    const onClose = vi.fn();
+    render(<RunConfirmModal onClose={onClose} data={parkedSingle} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move to Todo & start" }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({
+        id: "i1",
+        assignee_type: "agent",
+        assignee_id: "a1",
+        status: "todo",
+      }),
+    );
+
+    cleanup();
+    mockUpdate.mockClear();
+    render(<RunConfirmModal onClose={vi.fn()} data={parkedSingle} />);
+    fireEvent.click(screen.getByRole("button", { name: "Assign in Backlog" }));
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith({
+        id: "i1",
+        assignee_type: "agent",
+        assignee_id: "a1",
+        suppress_run: true,
+      }),
+    );
+  });
+
+  it("batch mixed parked+active splits updates when promote checkbox stays checked", async () => {
+    mockBatch.mockResolvedValue({ updated: 1 });
+    render(
+      <RunConfirmModal
+        onClose={vi.fn()}
+        data={{
+          ...single,
+          issueIds: ["active-1", "parked-1"],
+          parkedIssueIds: ["parked-1"],
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Assign & move to Todo" }));
+    await waitFor(() => expect(mockBatch).toHaveBeenCalledTimes(2));
+    expect(mockBatch).toHaveBeenCalledWith({
+      ids: ["active-1"],
+      updates: { assignee_type: "agent", assignee_id: "agent-1" },
+    });
+    expect(mockBatch).toHaveBeenCalledWith({
+      ids: ["parked-1"],
+      updates: { assignee_type: "agent", assignee_id: "agent-1", status: "todo" },
+    });
+  });
 });

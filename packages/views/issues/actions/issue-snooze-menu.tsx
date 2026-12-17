@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlarmClock, CalendarDays, ChevronRight, Clock, Undo2, X } from "@multica/ui/icons";
+import { AlarmClock, CalendarDays, ChevronRight, Undo2, X } from "@multica/ui/icons";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { inboxSnoozeOptions } from "@multica/core/inbox/snooze";
@@ -98,15 +98,26 @@ export function IssueSnoozeMenuItem({
                 <P.Separator />
               </>
             )}
-            {inboxSnoozeOptions(now).map((option) => (
-              <P.Item key={option.preset} onClick={() => snoozeIssue(issue, option.until)}>
-                <Clock className="h-3.5 w-3.5" />
-                <span className="flex-1">{presetLabel(option.preset)}</span>
-                <span className="ml-auto pl-3 text-caption tabular-nums text-muted-foreground">
-                  {formatSnoozeTime(option.until, now, locale)}
-                </span>
-              </P.Item>
-            ))}
+            {(() => {
+              const options = inboxSnoozeOptions(now);
+              const relativeOptions = options.filter((o) => o.group === "relative");
+              const calendarOptions = options.filter((o) => o.group === "calendar");
+              const renderOption = (option: (typeof options)[number]) => (
+                <P.Item key={option.preset} onClick={() => snoozeIssue(issue, option.until)}>
+                  <span className="min-w-0 flex-1">{presetLabel(option.preset)}</span>
+                  <span className="ml-auto shrink-0 pl-3 text-caption whitespace-nowrap tabular-nums text-muted-foreground">
+                    {formatSnoozeTime(option.until, now, locale, { preferWeekday: true })}
+                  </span>
+                </P.Item>
+              );
+              return (
+                <>
+                  {relativeOptions.map(renderOption)}
+                  <P.Separator />
+                  {calendarOptions.map(renderOption)}
+                </>
+              );
+            })()}
             <P.Separator />
             <P.Item closeOnClick={false} onClick={() => setPicking(true)}>
               <CalendarDays className="h-3.5 w-3.5" />

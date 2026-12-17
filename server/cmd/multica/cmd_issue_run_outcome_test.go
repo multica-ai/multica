@@ -21,7 +21,7 @@ func TestIssueRunOutcomeNote(t *testing.T) {
 		{name: "run started", outcome: &issueRunOutcome{Status: "queued", ReasonCode: "queued"}, want: ""},
 		{name: "pending run covers it", outcome: &issueRunOutcome{Status: "coalesced", ReasonCode: "coalesced"}, want: "no new run started: a pending run on this issue already covers it"},
 		{name: "active run covers it", outcome: &issueRunOutcome{Status: "deferred", ReasonCode: "already_active"}, want: "no new run started: the assignee's active run on this issue covers it"},
-		{name: "backlog", outcome: &issueRunOutcome{Status: "deferred", ReasonCode: "deferred"}, want: "no run started: the issue is in backlog and runs once it moves to an active status"},
+		{name: "backlog", outcome: &issueRunOutcome{Status: "deferred", ReasonCode: "deferred"}, want: "no run started: the issue is in a parked status and runs once it moves to an active status"},
 		{name: "no-start suppressed a run", outcome: &issueRunOutcome{Status: "deferred", ReasonCode: "run_suppressed"}, noStart: true, want: "no run started: --no-start suppressed the run this change would have started"},
 		{name: "no-start over backlog parking", outcome: &issueRunOutcome{Status: "deferred", ReasonCode: "deferred"}, noStart: true, want: ""},
 		{name: "no-start over an active run", outcome: &issueRunOutcome{Status: "deferred", ReasonCode: "already_active"}, noStart: true, want: ""},

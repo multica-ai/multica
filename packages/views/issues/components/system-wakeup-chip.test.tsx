@@ -30,6 +30,10 @@ vi.mock("@tanstack/react-query", () => ({
 vi.mock("../../common/use-viewing-timezone", () => ({
   useViewingTimezone: () => "UTC",
 }));
+vi.mock("../utils/status-label", () => ({
+  useStatusLabel: () => (status: string) =>
+    status === "icebox" ? "Icebox" : status === "backlog" ? "Backlog" : status,
+}));
 
 const childDone = (patch: Partial<SystemWakeup> = {}): SystemWakeup => ({
   id: "rule", revision: 1, default_instruction: "Advance the next stage.", customized: false, paused_reason: null,
@@ -74,11 +78,14 @@ describe("SystemWakeupChips", () => {
     await waitFor(() => expect(updateSystem).toHaveBeenCalledWith({ rule: "child_done", enabled: true, instruction: "" }));
   });
 
-  it("explains in the popover why a backlog issue wakes nobody yet", async () => {
+  it("explains in the popover why a backlog or custom parked issue wakes nobody yet", async () => {
     rules = [childDone({ blocked: "backlog" })];
-    renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />);
+    const { rerender } = renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />);
     fireEvent.click(screen.getByRole("button", { name: "Wakes Emacs when all finish" }));
-    expect(await screen.findByText("Issue is in backlog; no wakeup for now")).toBeVisible();
+    expect(await screen.findByText("Issue is in Backlog; no wakeup for now")).toBeVisible();
+
+    rerender(<SystemWakeupChips workspaceId="ws" issueId="issue" issueStatus="icebox" />);
+    expect(await screen.findByText("Issue is in Icebox; no wakeup for now")).toBeVisible();
   });
 
   it("says a member assignee is notified instead of woken", () => {

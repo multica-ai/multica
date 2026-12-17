@@ -397,8 +397,12 @@ func (s *AutopilotService) ensureWebhookCreateIssueTask(ctx context.Context, aut
 	if err != nil {
 		return fmt.Errorf("dispatch for webhook delivery: resolve issue lifecycle: %w", err)
 	}
+	parked, err := issuestatus.IsParkedWithError(ctx, s.Queries, issue.WorkspaceID, issue.Status)
+	if err != nil {
+		return fmt.Errorf("dispatch for webhook delivery: resolve issue parking: %w", err)
+	}
 	runnable := issue.Status == issuestatus.InProgress ||
-		(category == issuestatus.CategoryUnstarted && issue.Status != issuestatus.Backlog)
+		(category == issuestatus.CategoryUnstarted && !parked)
 	if !runnable {
 		return nil
 	}

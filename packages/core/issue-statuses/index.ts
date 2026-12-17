@@ -6,6 +6,8 @@ export {
   isBuiltInIssueStatus,
   normalizeIssueStatusCategory,
   issueStatusColor,
+  isIssueStatusEntryParked,
+  canConfigureStatusParking,
   type IssueStatusCatalog,
 } from "./queries";
 export { compareIssueStatusEntries } from "./queries";

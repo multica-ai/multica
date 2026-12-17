@@ -28,6 +28,7 @@ import { useT } from "../../i18n";
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { isIssueWaiting } from "../utils/waiting";
 import { issueRelations } from "../utils/relations";
+import { useStatusLabel } from "../utils/status-label";
 import { useIssueStatusOptions } from "../utils/status-options";
 import { StatusIcon } from "./status-icon";
 import { StagePicker, maxSiblingStage } from "./pickers/stage-picker";
@@ -75,7 +76,8 @@ function IssueBlockedMarkerCard({ issue }: { issue: Issue }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
-  const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
+  const { categoryOf, colorOf, iconOf, isParked } = useIssueStatuses(wsId);
+  const statusLabel = useStatusLabel(wsId);
   const { getActorName } = useActorName();
   const count = issue.blocked_count ?? 0;
   const blockers = issue.blocked_by ?? [];
@@ -97,10 +99,10 @@ function IssueBlockedMarkerCard({ issue }: { issue: Issue }) {
     : issue.assignee_id;
   const runner = runnerId === undefined || !agents ? undefined : agents.find((a) => a.id === runnerId) ?? null;
   const cannotRun = runsAgent && runner !== undefined && (!runner || !runner.runtime_id || !!runner.archived_at);
-  // Mirrors the server: Backlog stays parked, a member gets an inbox
+  // Mirrors the server: parked statuses stay paused, a member gets an inbox
   // notification, an agent or squad starts only if that agent can run, and
   // nobody is woken without an assignee.
-  const footer = issue.status === "backlog" ? t(($) => $.waiting.hint_backlog)
+  const footer = isParked(issue.status) ? t(($) => $.waiting.hint_backlog, { status: statusLabel(issue.status) })
     : !assigneeName ? t(($) => $.waiting.marker_unassigned)
     : issue.assignee_type === "member" ? t(($) => $.waiting.marker_notify, { name: assigneeName })
     : cannotRun ? t(($) => $.waiting.marker_unavailable, { name: assigneeName })
@@ -182,7 +184,8 @@ export function IssueRelationsSection({ issue, siblings, onUpdate }: {
   const blockedByMutation = useUpdateIssueBlockers(wsId, issue.id);
   const blockingMutation = useUpdateIssueBlocking(wsId, issue.id);
   const { data } = useQuery(issueDuplicatesOptions(wsId, issue.id));
-  const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
+  const { categoryOf, colorOf, iconOf, isParked } = useIssueStatuses(wsId);
+  const statusLabel = useStatusLabel(wsId);
   if (issue.blocked_by === undefined) return null;
   const relations = issueRelations(issue, data?.duplicates);
   if (relations.empty) return null;
@@ -209,9 +212,9 @@ export function IssueRelationsSection({ issue, siblings, onUpdate }: {
         {blockedBy.map((blocker) => <RelationRow key={blocker.id} issue={blocker} icon={statusIcon(blocker.status)}
           action={action(blocker, () => blockedByMutation.mutate({ remove_blocked_by: [blocker.id] }))} />)}
         {restricted > 0 && <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.waiting.restricted, { count: restricted })}</p>}
-        {/* Only the fixed backlog key parks work, matching the server's queue admission. */}
+        {/* Parked statuses pause auto-start, matching the server's queue admission. */}
         {isIssueWaiting(issue) && <p className="px-2 pt-0.5 pb-1 text-caption text-muted-foreground">
-          {issue.status === "backlog" ? t(($) => $.waiting.hint_backlog) : t(($) => $.waiting.hint)}
+          {isParked(issue.status) ? t(($) => $.waiting.hint_backlog, { status: statusLabel(issue.status) }) : t(($) => $.waiting.hint)}
         </p>}
       </>}
       {blocking.length > 0 && <>

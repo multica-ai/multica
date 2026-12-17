@@ -18,7 +18,7 @@ WITH acknowledged AS (
  FROM agent_task_queue t JOIN issue i ON i.id=t.issue_id
  WHERE t.id=$1 AND w.issue_id=i.id AND w.workspace_id=i.workspace_id
  AND w.system_rule='blockers_done' AND w.enabled
- AND i.status<>'backlog' AND i.triage_state IS NULL
+ AND NOT COALESCE((SELECT s.parks_agent FROM issue_status s WHERE s.workspace_id = i.workspace_id AND s.key = i.status), i.status = 'backlog') AND i.triage_state IS NULL
  AND ((i.assignee_type='agent' AND i.assignee_id=t.agent_id)
    OR (i.assignee_type='squad' AND i.assignee_id=t.squad_id AND t.is_leader_task))
  AND NOT issue_has_open_blockers(i.workspace_id,i.id)
@@ -67,7 +67,7 @@ WITH dismissed AS (
  FROM issue i
  WHERE i.id=$1 AND w.issue_id=i.id AND w.workspace_id=i.workspace_id
  AND w.system_rule='blockers_done' AND w.enabled
- AND i.status<>'backlog' AND i.triage_state IS NULL
+ AND NOT COALESCE((SELECT s.parks_agent FROM issue_status s WHERE s.workspace_id = i.workspace_id AND s.key = i.status), i.status = 'backlog') AND i.triage_state IS NULL
  AND NOT issue_has_open_blockers(i.workspace_id,i.id)
  RETURNING w.id,w.revision
 )

@@ -60,13 +60,13 @@ For a project that repeatedly passes work between people or agents, use a [workf
 
 **Don't start yet** in the confirmation dialog saves the assignee without creating a run this time. Use it to settle ownership first and start once the background or dependencies are ready.
 
-`backlog` doesn't start a run on assignment either. Execution only follows after you move the issue out of `backlog`, or ask the assignee for something in a follow-up comment.
+Any **parked status** (a status whose **Auto-start agents** setting is turned off in **Settings → Issue Statuses**) also holds off starting a run on creation or assignment. When you assign an agent or squad to an issue in a parked status, the confirmation dialog lets you either **Move to Todo & start** in one click or **Assign** while keeping the issue paused there.
 
-When the issue already has an agent or squad owner, moving it out of `backlog` opens the same dialog, because that status change is what starts the run. It offers the same **Don't start yet**, which changes the status without waking the agent. The dialog appears for every target other than `backlog` itself and any status in the `done` or `closed` category.
+When an issue already has an agent or squad owner, moving it out of a parked status opens the confirmation dialog, because that status change is what starts the run. It offers **Don't start yet** to change the status without waking the agent. The dialog appears for every target other than another parked status or a `done` / `closed` status.
 
-Only the fixed `backlog` status works this way. A [custom status](/issues#custom-statuses) in the `unstarted` category does **not** park work: assigning an agent to an issue there starts a run right away. Issues already in `done` or `cancelled` still start a run immediately when assigned or reassigned to an agent.
+Workspace admins can toggle **Auto-start agents** on `backlog` and on any non-terminal [custom status](/issues#custom-statuses) (`todo` always auto-starts, and terminal `done` / `closed` statuses never start runs). New workspaces default `backlog` to auto-start; existing workspaces keep `backlog` parked unless an admin turns auto-start on. Changing a status's auto-start setting applies only to future creations, assignments, and status changes — existing issues are never triggered retroactively. Terminal statuses (`done`, `cancelled`, and custom `done` / `closed` statuses) never start agent or squad runs on creation or assignment.
 
-An issue with unfinished [blockers](/issues#relations) (manual blockers or earlier sub-issue stages) also holds off starting a run on assignment until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed, and then starts automatically unless the issue is in `backlog`.
+An issue with unfinished [blockers](/issues#relations) (manual blockers or earlier sub-issue stages) also holds off starting a run on assignment until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed, and then starts automatically unless the issue is in a parked status.
 
 ## Assignment permissions
 
