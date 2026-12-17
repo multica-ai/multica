@@ -1,4 +1,4 @@
-import { ApiError } from "../api/client";
+import { ApiError } from "../api/errors";
 import { parseAccountDeletionBlockers, parseAccountDeletionChanged } from "../api/schemas";
 import type { AccountDeletionBlocker, AccountDeletionPreflight } from "../types";
 

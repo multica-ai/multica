@@ -791,6 +791,26 @@
     "replied_preview": "respondió: {{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "Puedes elegir varias.",
+      "other": "Otra",
+      "other_placeholder": "Escribe tu respuesta",
+      "recommended": "Recomendada",
+      "continues": "{{name}} continúa cuando respondas",
+      "previous": "Atrás",
+      "next": "Siguiente",
+      "submit": "Enviar respuesta",
+      "submit_failed": "No se pudo enviar tu respuesta. Inténtalo de nuevo.",
+      "already_answered": "Alguien ya respondió esta pregunta.",
+      "saved_not_started": "Tu respuesta se guardó, pero {{name}} no se inició. Responde en el hilo para iniciarlo.",
+      "not_allowed": "No puedes iniciar a {{name}}, así que no puedes responder esta pregunta. Pídeselo a alguien que pueda.",
+      "agent_unavailable": "{{name}} no puede continuar ahora, así que la respuesta no se guardó.",
+      "answered": "Respondida",
+      "answered_by": "Respondida por {{name}}",
+      "answered_question_of": "Respondió la pregunta de {{name}}",
+      "list_separator": ", ",
+      "header_chip": "Esperando respuesta · {{count}}"
+    },
     "add_reaction": "Añadir reacción",
     "collapse_thread": "Plegar conversación",
     "expand_thread": "Desplegar conversación",

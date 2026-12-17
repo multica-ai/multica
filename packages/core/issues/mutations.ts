@@ -44,6 +44,7 @@ import { getCurrentWsId } from "../platform/workspace-storage";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { useRecentIssuesStore } from "./stores";
 import { usePendingCommentsStore } from "./stores/pending-comments-store";
+import { createSafeId } from "../utils";
 import { useStarPromptStore } from "../star-prompt";
 import type { Attachment, InboxItem, Issue, IssueReaction } from "../types";
 import type {
@@ -56,8 +57,9 @@ import type {
   BatchIssueLabelOps,
   BatchIssuePropertyOps,
 } from "../types";
-import type { Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
+import type { AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
 import { sortTimelineEntriesAsc } from "./timeline-sort";
+import { commentToTimelineEntry } from "./comment-thread";
 import { applyCommentDeletion, removeCommentSubtree } from "./comment-deletion";
 import { configStore } from "../config";
 import {
@@ -998,6 +1000,11 @@ export interface CreateCommentVariables {
   steerTaskIds?: string[];
   /** Existing pending comment id when retrying a failed optimistic send. */
   clientId?: string;
+  /**
+   * Stable Idempotency-Key for this composed message (GH #12953). Generated
+   * once per submit and reused on retry; sent as the Idempotency-Key header.
+   */
+  idempotencyKey?: string;
   /** Optional author id override; defaults to current authenticated user. */
   authorId?: string;
   /** Set `false` to opt out of inserting a pending timeline bubble. */
@@ -1028,6 +1035,7 @@ export function useCreateComment(issueId: string) {
       attachmentIds,
       suppressAgentIds,
       steerTaskIds,
+      idempotencyKey,
     }: CreateCommentVariables) =>
       api.createComment(
         issueId,
@@ -1037,8 +1045,21 @@ export function useCreateComment(issueId: string) {
         attachmentIds,
         suppressAgentIds,
         steerTaskIds,
+        idempotencyKey,
       ),
     onMutate: (vars) => {
+      // Pin a stable Idempotency-Key on the vars object before mutationFn runs
+      // so retries of the same composed message reuse it (GH #12953). Mutating
+      // vars is visible to mutationFn because TanStack Query passes the same
+      // object reference through the mutation lifecycle.
+      if (!vars.idempotencyKey) {
+        if (vars.clientId) {
+          const existing = usePendingCommentsStore.getState().getById(issueId, vars.clientId);
+          vars.idempotencyKey = existing?.idempotencyKey ?? createSafeId();
+        } else {
+          vars.idempotencyKey = createSafeId();
+        }
+      }
       if (vars.optimistic === false) return { clientId: null as string | null };
       const store = usePendingCommentsStore.getState();
       if (vars.clientId) {
@@ -1059,6 +1080,7 @@ export function useCreateComment(issueId: string) {
         suppressAgentIds: vars.suppressAgentIds,
         steerTaskIds: vars.steerTaskIds,
         createdAt: nextPendingCommentTimestamp(timeline),
+        idempotencyKey: vars.idempotencyKey,
       });
       return { clientId: pending.clientId };
     },
@@ -1255,6 +1277,43 @@ function collectThreadCommentIds(
     }
   }
   return ids;
+}
+
+/**
+ * Answer an agent question card (MUL-7067). The server answers with the
+ * question, now marked answered, and the member's answer comment; both go
+ * into the timeline cache in place, deduped against the WS broadcasts that
+ * carry the same rows. A failure (including 409, someone else answered
+ * first) refetches the timeline so the card shows the accepted answer.
+ */
+export function useAnswerCommentQuestion(issueId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
+      api.answerCommentQuestion(commentId, answers),
+    onSuccess: ({ question, answer }) => {
+      if (!question.id || !answer.id) {
+        qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+        return;
+      }
+      const questionEntry = commentToTimelineEntry(question);
+      const answerEntry = commentToTimelineEntry(answer);
+      qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) => {
+        if (!old) return old;
+        const next = old.map((e) =>
+          e.id === questionEntry.id
+            ? { ...questionEntry, actor_name: e.actor_name, actor_avatar_url: e.actor_avatar_url }
+            : e,
+        );
+        return next.some((e) => e.id === answerEntry.id) ? next : sortTimelineEntriesAsc([...next, answerEntry]);
+      });
+      // The answer starts the asking agent's next run.
+      qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+    },
+    onError: () => {
+      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+    },
+  });
 }
 
 export function useResolveComment(issueId: string) {

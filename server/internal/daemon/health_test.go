@@ -45,6 +45,7 @@ func TestHealthHandlerReportsCLICommitAndSameIdentitySnapshot(t *testing.T) {
 		t.Run("commit="+commit, func(t *testing.T) {
 			d := New(Config{
 				WorkspacesRoot: t.TempDir(), CLICommit: commit, CLIVersion: "v9.9.9",
+				CodexInheritUserHooks: true, CodexHooksEnvOverride: true,
 				Profile: "profile-test", DaemonID: "daemon-test", DeviceName: "device-test",
 				ServerBaseURL: "https://api.example.test",
 			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -63,6 +64,7 @@ func TestHealthHandlerReportsCLICommitAndSameIdentitySnapshot(t *testing.T) {
 				t.Fatalf("decode raw health response: %v", err)
 			}
 			for key, want := range map[string]any{
+				"codex_inherit_user_hooks": true, "codex_hooks_env_override": true,
 				"cli_commit": commit, "cli_version": "v9.9.9", "profile": "profile-test",
 				"daemon_id": "daemon-test", "server_url": "https://api.example.test",
 				"device_name": "device-test", "status": "running", "os": runtime.GOOS,

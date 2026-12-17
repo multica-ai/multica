@@ -100,7 +100,20 @@
     "table_columns_other": "{{count}} 列",
     "address": "地址",
     "address_hint": "?参数",
-    "reload": "刷新"
+    "reload": "刷新",
+    "view_diff": "差异",
+    "view_notebook": "笔记本",
+    "spreadsheet_sheets": "工作表",
+    "spreadsheet_truncated": "仅显示前 {{max}} 行",
+    "docx_empty": "该文档为空。",
+    "archive_empty": "该压缩包为空。",
+    "archive_filter": "筛选文件...",
+    "archive_no_matches": "没有匹配的文件",
+    "archive_select_file": "选择一个文件以预览",
+    "archive_truncated": "已截断",
+    "archive_files_other": "{{count}} 个文件",
+    "diff_files_other": "{{count}} 个变更文件",
+    "notebook_cells_other": "{{count}} 个单元格"
   },
   "link_hover": {
     "copy_link": "复制链接",
@@ -110,6 +123,8 @@
   },
   "mention": {
     "group_users": "成员",
+    "group_agents": "智能体",
+    "group_recent_mentions": "最近",
     "group_issues": "任务",
     "group_projects": "项目",
     "group_docs": "文档",

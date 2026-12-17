@@ -430,11 +430,20 @@ func (a *botAPI) GetUpdates(ctx context.Context, offset int64, timeoutSecs int) 
 }
 
 type sendMessageParams struct {
-	ChatID          int64            `json:"chat_id"`
-	Text            string           `json:"text"`
-	ParseMode       string           `json:"parse_mode,omitempty"`
-	MessageThreadID int64            `json:"message_thread_id,omitempty"`
-	ReplyParameters *replyParameters `json:"reply_parameters,omitempty"`
+	ChatID             int64               `json:"chat_id"`
+	Text               string              `json:"text"`
+	ParseMode          string              `json:"parse_mode,omitempty"`
+	MessageThreadID    int64               `json:"message_thread_id,omitempty"`
+	ReplyParameters    *replyParameters    `json:"reply_parameters,omitempty"`
+	LinkPreviewOptions *linkPreviewOptions `json:"link_preview_options,omitempty"`
+}
+
+// linkPreviewOptions controls the card Telegram adds under a message for a
+// link in it. URL picks the link to preview; without it Telegram takes the
+// first one in the text.
+type linkPreviewOptions struct {
+	IsDisabled bool   `json:"is_disabled,omitempty"`
+	URL        string `json:"url,omitempty"`
 }
 
 // replyParameters is Telegram's current quote-reply shape. The legacy
@@ -467,10 +476,11 @@ func sendMessageWithRetryAfter(ctx context.Context, a *botAPI, p sendMessagePara
 }
 
 type editMessageTextParams struct {
-	ChatID    int64  `json:"chat_id"`
-	MessageID int64  `json:"message_id"`
-	Text      string `json:"text"`
-	ParseMode string `json:"parse_mode,omitempty"`
+	ChatID             int64               `json:"chat_id"`
+	MessageID          int64               `json:"message_id"`
+	Text               string              `json:"text"`
+	ParseMode          string              `json:"parse_mode,omitempty"`
+	LinkPreviewOptions *linkPreviewOptions `json:"link_preview_options,omitempty"`
 }
 
 // EditMessageText replaces a previously sent message's text — the streaming

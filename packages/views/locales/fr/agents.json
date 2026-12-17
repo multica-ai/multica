@@ -334,6 +334,8 @@
     "live_draft": "Configuration de l'agent",
     "live_draft_hint": "Vous pouvez modifier le brouillon directement.",
     "duplicate_env_notice": "Les instructions, les skills et les arguments de commande sont copiés. Les variables d'environnement, les serveurs MCP et la configuration de runtime locale à la machine ne le sont pas.",
+    "duplicate_restricted_skills_notice_one": "{{count}} skill restreint n'est pas copié, car vous n'y avez pas accès.",
+    "duplicate_restricted_skills_notice_other": "{{count}} skills restreints ne sont pas copiés, car vous n'y avez pas accès.",
     "duplicate_runtime_reset_notice": "Le runtime d'origine est indisponible : cette copie s'exécute donc sur un autre. Le modèle, le niveau de réflexion et la vitesse ont été effacés car ils ne valent que pour le runtime sur lequel ils ont été choisis.",
     "create_agent": "Créer l'agent",
     "create_and_add": "Créer et ajouter au squad",
@@ -566,6 +568,8 @@
       "agent_disabled_badge": "Désactivé pour l'agent",
       "runtime_disabled_badge": "Désactivé dans le runtime",
       "runtime_overridden_badge": "Remplacé par Multica",
+      "runtime_conflict_badge": "Conflit de nom",
+      "runtime_always_loaded_hint": "Antigravity charge ces serveurs à chaque exécution et ils ne peuvent pas être désactivés ici. Si un serveur Multica porte le même nom que l'un d'eux, l'exécution échoue.",
       "workspace_title": "Depuis la bibliothèque de l'espace de travail",
       "workspace_action_failed": "Impossible de mettre à jour les serveurs MCP de cet agent",
       "workspace_removed_toast": "Serveur MCP retiré de cet agent",
@@ -720,7 +724,8 @@
       "add_dialog_confirm_one": "Ajouter {{count}} skill",
       "add_dialog_confirm_other": "Ajouter {{count}} skills",
       "add_dialog_cancel": "Annuler",
-      "add_failed_toast": "Échec de l'ajout du skill"
+      "add_failed_toast": "Échec de l'ajout du skill",
+      "restricted_hint": "Cet agent l'utilise toujours, mais vous n'y avez pas accès."
     },
     "activity": {
       "status": {

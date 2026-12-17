@@ -358,17 +358,20 @@ func TestPlatformSkillDescriptionNamesEveryDomain(t *testing.T) {
 		// MUL-1"), and the description has no room left under its cap.
 		"references/dependencies.md":  "issue",
 		"references/batch-changes.md": "batch",
-		"references/mentions.md":      "mention",
-		"references/agents.md":        "agent",
-		"references/squads.md":        "squad",
-		"references/autopilots.md":    "autopilot",
-		"references/projects.md":      "project",
-		"references/runtimes.md":      "runtime",
-		"references/environments.md":  "local environment",
-		"references/skill-import.md":  "skill import",
-		"references/themes.md":        "theme",
-		"references/inbox.md":         "inbox",
-		"references/docs.md":          "docs",
+		// Asking for a decision happens inside issue work, and the brief that
+		// offers `issue question ask` already points at the command.
+		"references/questions.md":    "issue",
+		"references/mentions.md":     "mention",
+		"references/agents.md":       "agent",
+		"references/squads.md":       "squad",
+		"references/autopilots.md":   "autopilot",
+		"references/projects.md":     "project",
+		"references/runtimes.md":     "runtime",
+		"references/environments.md": "local environment",
+		"references/skill-import.md": "skill import",
+		"references/themes.md":       "theme",
+		"references/inbox.md":        "inbox",
+		"references/docs.md":         "docs",
 	}
 
 	skill, ok := findSkill(t, PlatformSkillName)
@@ -612,13 +615,25 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"do not also mention that agent",
 				"including those whose runs already finished",
 				"post one follow-up in the same thread with only the corrected mention",
+				// MUL-11391: an edit replaces the implicit squad-leader route that
+				// has no trigger_outcomes entry, so editing is the narrow case.
+				"comment provably reached no other agent",
+				"no implicit route applies",
+				"the edit cancels the leader's run",
 				"A correction is only for a link you\ngot wrong",
 				"report its `reason_code` and do not mention it again",
 				// An assignment does not always start a run; read run_outcome
 				// and never mention around a blocked one.
 				"Read `run_outcome`",
 				"`run_suppressed`",
-				"instead of using a\nmention to get around it",
+				"of using a mention to get around it",
+				// MUL-11391: deferred covers an active run, backlog parking and
+				// --no-start alike, so the reason code decides whether anything runs.
+				"`deferred` alone does not say whether anything will run",
+				"`deferred`, reason `already_active`",
+				"`deferred`, reason `deferred`",
+				"`deferred`, reason `run_suppressed`",
+				"`run_outcome` belongs to status and\nassign writes",
 				"without an agent mention",
 				"trigger_outcomes",
 				"delegated by another agent",
@@ -650,6 +665,8 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			notWant: []string{
 				"Do not re-post a successfully queued/coalesced/deferred input.",
 				"Edit preview is the only exception:",
+				"means it runs later",
+				"was its only agent recipient",
 			},
 		},
 		{
@@ -743,6 +760,18 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// metadata; every other runtime gets a linked worktree.
 				"Linux and Windows Codex",
 				"task-local Git metadata",
+				// MUL-11392: custom runtime profile instances never cascade,
+				// require a human owner/admin, and keep a legacy unbound
+				// profile's creator instance until a machine is selected.
+				// Saving that machine binding removes other machines' copies
+				// without KeepBuilderConversations, unlike single-instance
+				// retirement.
+				"When the runtime does not belong to an existing custom runtime profile",
+				"Only a human workspace owner or admin can retire an instance of an existing custom runtime profile.",
+				"It must be offline with no active agents or unfinished runs. Omit `--cascade`.",
+				"Retiring that single instance keeps the profile and its other instances, and keeps unfinished Agent Builder conversations on it for their creators to move to another runtime.",
+				"For a legacy profile with no machine selected, the profile creator's instance cannot be retired this way.",
+				"Edit the profile to choose the machine that should keep it: saving removes copies on other machines and deletes their unfinished Agent Builder conversations, so creators should move those conversations to another runtime first.",
 			},
 		},
 		{

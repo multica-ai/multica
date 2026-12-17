@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +88,10 @@ type HTTPError struct {
 	// lets FormatError tell a 401 worth signing in again for from one where
 	// the right move is to stop (GH #7522).
 	TaskScoped bool
+	// RetryAfter is the response's Retry-After in seconds, 0 when absent. A
+	// 429 shows it so the caller knows how long to wait; the CLI never
+	// retries on its own.
+	RetryAfter int
 }
 
 func (e *HTTPError) Error() string {
@@ -112,7 +117,18 @@ func newHTTPError(method, path string, resp *http.Response) *HTTPError {
 		StatusCode: resp.StatusCode,
 		Body:       strings.TrimSpace(string(data)),
 		TaskScoped: RequestUsedTaskToken(resp),
+		RetryAfter: retryAfterSeconds(resp.Header.Get("Retry-After")),
 	}
+}
+
+// retryAfterSeconds reads a delay-seconds Retry-After. The HTTP-date form is
+// not used by this API and reads as 0.
+func retryAfterSeconds(v string) int {
+	secs, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || secs < 0 {
+		return 0
+	}
+	return secs
 }
 
 // RequestUsedTaskToken reports whether the request that produced resp actually
@@ -154,8 +170,19 @@ func httpTimeout() time.Duration {
 // apiContextGrace is added on top of the HTTP transport timeout when deriving
 // a command-level context deadline, so the transport timeout (which produces a
 // clean, classifiable "request timed out" error) is the one that fires rather
-// than the outer context being canceled first.
-const apiContextGrace = 5 * time.Second
+// than the outer context being canceled first. It is a variable only so tests
+// that wait out a real command deadline can shorten it through
+// SetAPIContextGraceForTest.
+var apiContextGrace = 5 * time.Second
+
+// SetAPIContextGraceForTest replaces apiContextGrace and returns a function
+// that restores the previous value. Production code must not call it, and
+// callers must not run in parallel with other tests that derive API contexts.
+func SetAPIContextGraceForTest(grace time.Duration) (restore func()) {
+	previous := apiContextGrace
+	apiContextGrace = grace
+	return func() { apiContextGrace = previous }
+}
 
 // APITimeout returns the deadline budget for a single CLI API command. It is
 // always at least the configured HTTP transport timeout (see httpTimeout,

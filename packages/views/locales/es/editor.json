@@ -104,7 +104,23 @@
     "table_columns_other": "{{count}} columnas",
     "address": "Dirección",
     "address_hint": "?query",
-    "reload": "Recargar"
+    "reload": "Recargar",
+    "view_diff": "Diferencias",
+    "view_notebook": "Cuaderno",
+    "spreadsheet_sheets": "Hojas",
+    "spreadsheet_truncated": "Mostrando las primeras {{max}} filas",
+    "docx_empty": "Este documento está vacío.",
+    "archive_empty": "Este archivo comprimido está vacío.",
+    "archive_filter": "Filtrar archivos...",
+    "archive_no_matches": "No hay archivos coincidentes",
+    "archive_select_file": "Selecciona un archivo para previsualizar",
+    "archive_truncated": "truncado",
+    "archive_files_one": "{{count}} archivo",
+    "archive_files_other": "{{count}} archivos",
+    "diff_files_one": "{{count}} archivo modificado",
+    "diff_files_other": "{{count}} archivos modificados",
+    "notebook_cells_one": "{{count}} celda",
+    "notebook_cells_other": "{{count}} celdas"
   },
   "link_hover": {
     "copy_link": "Copiar enlace",
@@ -114,6 +130,8 @@
   },
   "mention": {
     "group_users": "Miembros",
+    "group_agents": "Agentes",
+    "group_recent_mentions": "Recientes",
     "group_issues": "Tareas",
     "group_projects": "Proyectos",
     "group_docs": "Documentos",

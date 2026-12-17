@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -865,15 +866,22 @@ func TestIssueHasActiveWorkReusesGenericPlan(t *testing.T) {
 		}
 	}
 
+	var statement string
 	var genericPlans, customPlans int64
 	if err := conn.QueryRow(ctx, `
-		SELECT generic_plans, custom_plans FROM pg_prepared_statements
+		SELECT statement, generic_plans, custom_plans FROM pg_prepared_statements
 		WHERE statement LIKE '-- name: IssueHasActiveWork %'
-	`).Scan(&genericPlans, &customPlans); err != nil {
+	`).Scan(&statement, &genericPlans, &customPlans); err != nil {
 		t.Fatalf("read plan counters: %v", err)
 	}
 	if customPlans != 0 || genericPlans != calls {
 		t.Fatalf("plans: generic=%d custom=%d, want generic=%d custom=0", genericPlans, customPlans, calls)
+	}
+	// Every ANALYZE or VACUUM of a table the cached plan reads invalidates it,
+	// and autovacuum processes the heartbeat-churned agent_runtime far more
+	// often than a pooled connection runs this check (MUL-11289).
+	if strings.Contains(statement, "agent_runtime") {
+		t.Fatalf("IssueHasActiveWork must not read agent_runtime; leave the runtime check to AnyAgentRuntimeOnline")
 	}
 
 	var mode string
@@ -883,4 +891,104 @@ func TestIssueHasActiveWorkReusesGenericPlan(t *testing.T) {
 	if mode != "auto" {
 		t.Fatalf("plan_cache_mode leaked past the transaction: %q", mode)
 	}
+	if err := conn.QueryRow(ctx, `SHOW transaction_isolation`).Scan(&mode); err != nil {
+		t.Fatalf("show transaction_isolation: %v", err)
+	}
+	if mode != "read committed" {
+		t.Fatalf("isolation level leaked past the transaction: %q", mode)
+	}
+}
+
+// IssueHasActiveWork leaves the runtime check to AnyAgentRuntimeOnline
+// (MUL-11289). In each place the check looks for work (the issue itself, an
+// open child under child_done, an open blocker under blockers_done), queued
+// work must count only while its runtime is online or when it has no runtime.
+func TestIssueHasActiveWorkRuntimeStatus(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newTurnSettlementFixture(t)
+	systemWakeup := func(t *testing.T, issueID, rule string) {
+		fx.f.Insert(t, "issue_wakeup", testutil.Cols{
+			"id": util.UUIDToString(dbid.NewV7()), "workspace_id": testWorkspaceID, "issue_id": issueID,
+			"agent_id": fx.leaderID, "created_by": testUserID,
+			"instruction": rule, "kind": "event", "mode": "continuous",
+			"system_rule": rule, "enabled": true,
+		})
+	}
+	// Each place returns the issue to check and the issue that holds the task.
+	places := []struct {
+		name  string
+		setup func(t *testing.T) (checked, holder string)
+	}{
+		{"own task", func(t *testing.T) (string, string) {
+			issueID := fx.f.Issue(t, "active work: own")
+			return issueID, issueID
+		}},
+		{"child_done child", func(t *testing.T) (string, string) {
+			parentID := fx.f.Issue(t, "active work: parent")
+			childID := fx.f.Issue(t, "active work: child", testutil.Cols{"parent_issue_id": parentID, "status": "in_progress"})
+			systemWakeup(t, parentID, "child_done")
+			return parentID, childID
+		}},
+		{"blockers_done blocker", func(t *testing.T) (string, string) {
+			blockedID := fx.f.Issue(t, "active work: blocked")
+			blockerID := fx.f.Issue(t, "active work: blocker", testutil.Cols{"status": "in_progress"})
+			fx.f.InsertNoID(t, "issue_blocker", testutil.Cols{
+				"workspace_id": testWorkspaceID, "issue_id": blockedID, "blocker_issue_id": blockerID,
+				"created_by_type": "member", "created_by_id": testUserID,
+			}, "issue_id = $1 AND blocker_issue_id = $2", blockedID, blockerID)
+			// Adding a blocker creates the blockers_done rule.
+			fx.f.Cleanup(t, `DELETE FROM issue_wakeup WHERE issue_id = $1`, blockedID)
+			return blockedID, blockerID
+		}},
+	}
+	tasks := []struct {
+		name   string
+		cols   testutil.Cols
+		active bool
+	}{
+		{"queued on online runtime", testutil.Cols{"status": "queued", "runtime_id": fx.onlineRuntime}, true},
+		{"queued on offline runtime", testutil.Cols{"status": "queued", "runtime_id": fx.offlineRuntime}, false},
+		// agent_task_queue_active_requires_runtime admits a runtime-less task
+		// only with completed_at set; older rows may still lack a runtime.
+		{"queued without runtime", testutil.Cols{"status": "queued", "runtime_id": nil, "completed_at": testutil.Raw("now()")}, true},
+		{"running on offline runtime", testutil.Cols{"status": "running", "runtime_id": fx.offlineRuntime}, true},
+	}
+	for _, place := range places {
+		for _, task := range tasks {
+			t.Run(place.name+"/"+task.name, func(t *testing.T) {
+				checked, holder := place.setup(t)
+				cols := testutil.Cols{"issue_id": holder}
+				for k, v := range task.cols {
+					cols[k] = v
+				}
+				fx.f.Task(t, fx.workerA, cols)
+
+				active, err := issueHasActiveWork(t.Context(), testPool, db.IssueHasActiveWorkParams{IssueID: parseUUID(checked)})
+				if err != nil {
+					t.Fatalf("issueHasActiveWork: %v", err)
+				}
+				if active != task.active {
+					t.Fatalf("active = %v, want %v", active, task.active)
+				}
+			})
+		}
+	}
+
+	// Once some work is definitely active the runtime list is not needed, and
+	// collecting it would read every child's and blocker's tasks.
+	t.Run("definitely active work skips the runtime list", func(t *testing.T) {
+		parentID, childID := places[1].setup(t)
+		fx.f.Task(t, fx.workerA, testutil.Cols{"issue_id": parentID, "status": "running", "runtime_id": fx.onlineRuntime})
+		fx.f.Task(t, fx.workerB, testutil.Cols{"issue_id": childID, "status": "queued", "runtime_id": fx.onlineRuntime})
+
+		row, err := db.New(testPool).IssueHasActiveWork(t.Context(), db.IssueHasActiveWorkParams{IssueID: parseUUID(parentID)})
+		if err != nil {
+			t.Fatalf("IssueHasActiveWork: %v", err)
+		}
+		if !row.DefinitelyActive || len(row.PendingRuntimeIds) != 0 {
+			t.Fatalf("got definitely_active=%v pending_runtime_ids=%v, want true and empty", row.DefinitelyActive, row.PendingRuntimeIds)
+		}
+	})
 }

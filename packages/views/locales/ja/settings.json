@@ -435,6 +435,10 @@
         "label": "通知をアーカイブ",
         "description": "開いているインボックス通知をアーカイブします。アーカイブ表示中はアーカイブを解除します。"
       },
+      "markDoneArchiveInboxItem": {
+        "label": "完了にしてアーカイブ",
+        "description": "開いている受信トレイ通知の課題を完了にしてアーカイブします。"
+      },
       "unsubscribeArchiveInboxItem": {
         "label": "購読解除してアーカイブ",
         "description": "開いている通知のタスクの購読を解除し、アーカイブします。自分や自分のエージェントのタスク以外で使えます。"
@@ -1587,6 +1591,12 @@
       "signin_again": "再度ログイン",
       "external_description_before": "このデバイスのデーモンはアプリの外部（WSL2 など）で実行されているため、アプリから起動や停止はできません。その環境で次を実行してください：",
       "external_description_after": "。",
+      "codex_hooks": "Codex のユーザーフックを継承",
+      "codex_hooks_description": "他のメンバーからの依頼を含むすべての Codex タスクで、承認済みのローカルコマンドが実行されることがあります。この端末で利用できるスクリプトが必要です。",
+      "codex_hooks_pending": "保存しました。タスクの終了後にデーモンを再起動して適用してください。",
+      "codex_hooks_override": "次の環境変数で管理されています",
+      "codex_hooks_external": "デーモンの実行端末で設定し、再起動してください。",
+      "codex_hooks_unavailable": "設定を利用できません。デーモンのバージョンとプロファイルを確認してください。",
       "auto_start_title": "起動時に自動開始",
       "auto_start_description": "Multica Desktop の起動時にローカルデーモンを自動起動します",
       "auto_stop_title": "終了時に自動停止",
@@ -1810,6 +1820,9 @@
     "toast_invitation_pending": "{{email}} への招待はすでに保留中です。",
     "toast_invite_check_unavailable": "既存のメンバーと招待を確認できませんでした。しばらくしてからもう一度お試しください。",
     "member_limit_full_description_billing": "ワークスペースのサブスクリプションに対応が必要です。請求とプランで復旧するとメンバーを追加できます。先にメンバーを削除することもできます。",
+    "member_limit_over_description": "メンバー枠 {{limit}} 人のうち {{used}} 人分が使われています（保留中の招待を含む）。Pro にアップグレードするとメンバー数は無制限です（メンバーごとに有料席が必要で、今回のアップグレードにはこの招待用の 1 席が含まれます）。または、使用中の枠が {{limit}} 人未満になるまでメンバーを削除するか招待を取り消してください。",
+    "member_limit_over_description_no_upgrade": "メンバー枠 {{limit}} 人のうち {{used}} 人分が使われています（保留中の招待を含む）。使用中の枠が {{limit}} 人未満になるまでメンバーを削除するか招待を取り消してください。",
+    "member_limit_over_description_billing": "ワークスペースのサブスクリプションに対応が必要です。請求とプランで復旧するとメンバーを追加できます。または、使用中のメンバー枠（現在 {{used}} 人分）が {{limit}} 人未満になるまでメンバーを削除するか招待を取り消してください。",
     "open_billing": "請求とプランを開く",
     "guest_free_tag": "無料・席を使わない",
     "guest_paid_tag": "Business",
@@ -1823,9 +1836,8 @@
     "guest_count": "ゲスト {{count}} 人",
     "guest_limit_usage": "ゲスト {{used}} / {{limit}} 人",
     "guest_limit_full_title": "ゲストの上限に達しています",
-    "guest_limit_full_description": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。ゲストを削除するか、上限引き上げについてお問い合わせください。",
-    "guest_limit_full_description_no_billing": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。保留中のゲスト招待を取り消すか、ゲストを削除すると枠が空きます。",
-    "toast_guest_limit_reached": "このワークスペースはゲストの上限に達しています。ゲストを削除するか、上限引き上げについてお問い合わせください。",
+    "guest_limit_full_description": "このワークスペースはゲストの上限（{{limit}} 人、保留中のゲスト招待を含む）に達しています。保留中のゲスト招待を取り消すか、ゲストを削除すると枠が空きます。",
+    "toast_guest_limit_reached": "このワークスペースはゲストの上限に達しています。先に保留中のゲスト招待を取り消すか、ゲストを削除してください。",
     "list_separator": "、",
     "takes_seat": "1 席を使用",
     "frees_seat": "席が空く",
@@ -1894,7 +1906,7 @@
   },
   "channels": {
     "breadcrumb": "パンくずリスト",
-    "add": "メッセージチャネルを追加",
+    "empty": "接続されたメッセージチャネルがありません",
     "connect": "接続",
     "disconnect": "接続を解除",
     "open": "開く",
@@ -2592,6 +2604,7 @@
         "list_docs": "ドキュメント一覧",
         "get_doc": "ドキュメントを取得",
         "list_agents_and_squads": "エージェント・スクワッド一覧",
+        "list_members": "メンバー一覧",
         "create_issue": "イシューを作成",
         "update_issue": "イシューを更新",
         "add_comment": "コメントを追加",
