@@ -959,9 +959,11 @@ WHERE message.chat_session_id = @chat_session_id
           )
       )
   )
-  AND (
-    sqlc.narg('before_created_at')::timestamptz IS NULL
-    OR (message.created_at, message.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE(sqlc.narg('before_created_at')::timestamptz, 'infinity'::timestamptz),
+    sqlc.narg('before_id')::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT @page_limit;
@@ -1131,9 +1133,11 @@ WHERE message.chat_session_id = $1
         )
     )
   )
-  AND (
-    sqlc.narg('before_created_at')::timestamptz IS NULL
-    OR (message.created_at, message.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE(sqlc.narg('before_created_at')::timestamptz, 'infinity'::timestamptz),
+    sqlc.narg('before_id')::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $2;
