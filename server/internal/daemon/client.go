@@ -231,6 +231,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityCLICommentSteerV1,
 		protocol.DaemonCapabilityDocCommentV1,
 		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
+		protocol.DaemonCapabilityGithubStarV1,
 	}
 }
 
@@ -1036,6 +1037,21 @@ func (c *Client) ReportLocalSkillListResult(ctx context.Context, runtimeID, requ
 // ReportLocalSkillImportResult sends a runtime-local-skill bundle back to the server.
 func (c *Client) ReportLocalSkillImportResult(ctx context.Context, runtimeID, requestID string, result map[string]any) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/local-skills/import/%s/result", runtimeID, requestID), result, nil)
+}
+
+// ClaimGithubStarRequest claims the next pending hardcoded multica-ai/multica
+// GitHub star check/write request queued for this personal local runtime.
+func (c *Client) ClaimGithubStarRequest(ctx context.Context, runtimeID string) (*protocol.DaemonGithubStarRequest, error) {
+	var resp protocol.DaemonGithubStarClaimResponse
+	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/github-star/claim", runtimeID), map[string]any{}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Request, nil
+}
+
+// ReportGithubStarResult completes a claimed GitHub star check/write request.
+func (c *Client) ReportGithubStarResult(ctx context.Context, runtimeID, requestID string, result protocol.DaemonGithubStarResultRequest) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/github-star/%s/complete", runtimeID, requestID), result, nil)
 }
 
 // WorkspaceInfo holds minimal workspace metadata returned by the API.

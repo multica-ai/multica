@@ -746,3 +746,73 @@ describe("StarPrompt for a workspace that finishes work in custom done statuses"
     input.remove();
   });
 });
+
+describe("StarPrompt on Web with personal online local daemon relay", () => {
+  it("silently retires without spending a showing when the personal local daemon confirms already starred", async () => {
+    const checkGithubStarViaDaemon = vi.fn().mockResolvedValue({ status: "starred" as const });
+    const starGithubRepoViaDaemon = vi.fn().mockResolvedValue({ ok: true });
+    setApiInstance({
+      listIssues,
+      listAgents: vi.fn().mockResolvedValue([{ id: "agent-1", name: "Lambda" }]),
+      checkGithubStarViaDaemon,
+      starGithubRepoViaDaemon,
+    } as unknown as ApiClient);
+
+    renderPrompt();
+    await userCompletesThreeAgentIssues("web-starred-");
+
+    expect(checkGithubStarViaDaemon).toHaveBeenCalledTimes(1);
+    expect(claimStarPromptShowing).not.toHaveBeenCalled();
+    expect(markStarPromptStarred).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/has completed/)).not.toBeInTheDocument();
+  });
+
+  it("stars in place on web via the personal local daemon relay and shows confirmation", async () => {
+    const checkGithubStarViaDaemon = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const starGithubRepoViaDaemon = vi.fn().mockResolvedValue({ ok: true });
+    setApiInstance({
+      listIssues,
+      listAgents: vi.fn().mockResolvedValue([{ id: "agent-1", name: "Lambda" }]),
+      checkGithubStarViaDaemon,
+      starGithubRepoViaDaemon,
+    } as unknown as ApiClient);
+
+    renderPrompt();
+    await userCompletesThreeAgentIssues("web-gh-");
+
+    const starButton = screen.getByRole("button", { name: "Star Multica on GitHub" });
+    await act(async () => {
+      fireEvent.click(starButton);
+    });
+
+    expect(starGithubRepoViaDaemon).toHaveBeenCalledTimes(1);
+    expect(markStarPromptStarred).toHaveBeenCalledTimes(1);
+    expect(useGithubStarLocalStore.getState().status).toBe("starred");
+    expect(screen.getByText("Thanks for starring Multica")).toBeInTheDocument();
+  });
+
+  it("degrades in place to Open GitHub link on web when the daemon relay star fails", async () => {
+    const checkGithubStarViaDaemon = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const starGithubRepoViaDaemon = vi.fn().mockResolvedValue({ ok: false });
+    setApiInstance({
+      listIssues,
+      listAgents: vi.fn().mockResolvedValue([{ id: "agent-1", name: "Lambda" }]),
+      checkGithubStarViaDaemon,
+      starGithubRepoViaDaemon,
+    } as unknown as ApiClient);
+
+    renderPrompt();
+    await userCompletesThreeAgentIssues("web-fail-");
+
+    const starButton = screen.getByRole("button", { name: "Star Multica on GitHub" });
+    await act(async () => {
+      fireEvent.click(starButton);
+    });
+
+    expect(markStarPromptStarred).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "Star Multica on GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/multica-ai/multica",
+    );
+  });
+});

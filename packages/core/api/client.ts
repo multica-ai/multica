@@ -1700,6 +1700,20 @@ export class ApiClient {
     });
   }
 
+  async checkGithubStarViaDaemon(): Promise<{ status: "starred" | "not_starred" | "unavailable" }> {
+    return this.fetch<{ status: "starred" | "not_starred" | "unavailable" }>(
+      "/api/me/star-prompt/github-star/check",
+      { method: "POST" },
+    );
+  }
+
+  async starGithubRepoViaDaemon(): Promise<{ ok: boolean }> {
+    return this.fetch<{ ok: boolean }>(
+      "/api/me/star-prompt/github-star/star",
+      { method: "POST" },
+    );
+  }
+
   // Account deletion (MUL-10578). Session-only on the server: a personal
   // access token or an agent task token is refused with 403.
 

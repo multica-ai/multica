@@ -2,6 +2,7 @@ import { act, cloneElement, type ReactElement, type ReactNode } from "react";
 import { fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setApiInstance, type ApiClient } from "@multica/core/api";
 import { configStore } from "@multica/core/config";
 import { githubStarsOptions } from "@multica/core/github/stars";
 import {
@@ -159,6 +160,11 @@ beforeEach(() => {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(isDesktopShell).mockReturnValue(false);
   i18nState.language = "en";
+  authStore.setState({ user: { id: "u1", star_prompt_starred_at: null } });
+  setApiInstance({
+    checkGithubStarViaDaemon: vi.fn().mockResolvedValue({ status: "unavailable" }),
+    starGithubRepoViaDaemon: vi.fn().mockResolvedValue({ ok: false }),
+  } as unknown as ApiClient);
   useGithubStarLocalStore.getState().reset();
   setDesktopGithubBridge(undefined);
 });
@@ -284,5 +290,50 @@ describe("HelpLauncher", () => {
 
     expect(screen.queryByRole("link", { name: /Starred on GitHub/ })).not.toBeInTheDocument();
     expect(await screen.findByRole("menuitem", { name: /Star on GitHub/ })).toBeInTheDocument();
+  });
+
+  it("stars in place on web via the user's personal online local daemon relay", async () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    const checkGithubStarViaDaemon = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const starGithubRepoViaDaemon = vi.fn().mockResolvedValue({ ok: true });
+    setApiInstance({
+      checkGithubStarViaDaemon,
+      starGithubRepoViaDaemon,
+    } as unknown as ApiClient);
+
+    render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    await waitFor(() => expect(checkGithubStarViaDaemon).toHaveBeenCalledTimes(1));
+
+    const item = await screen.findByRole("menuitem", { name: /Star on GitHub/ });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+
+    expect(starGithubRepoViaDaemon).toHaveBeenCalledTimes(1);
+    expect(markStarPromptStarred).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("link", { name: /Starred on GitHub/ })).toBeInTheDocument();
+  });
+
+  it("falls back to external GitHub link on web when daemon relay star fails", async () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    const checkGithubStarViaDaemon = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const starGithubRepoViaDaemon = vi.fn().mockResolvedValue({ ok: false });
+    setApiInstance({
+      checkGithubStarViaDaemon,
+      starGithubRepoViaDaemon,
+    } as unknown as ApiClient);
+
+    render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    await waitFor(() => expect(checkGithubStarViaDaemon).toHaveBeenCalledTimes(1));
+
+    const item = await screen.findByRole("menuitem", { name: /Star on GitHub/ });
+    await act(async () => {
+      fireEvent.click(item);
+    });
+
+    expect(openExternalMock).toHaveBeenCalledWith("https://github.com/multica-ai/multica");
+    expect(markStarPromptStarred).not.toHaveBeenCalled();
   });
 });

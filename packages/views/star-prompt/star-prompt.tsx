@@ -40,7 +40,7 @@ import { useNavigation } from "../navigation";
 import { GitHubIcon } from "../onboarding/components/brand-icons";
 import {
   checkDirectGithubStar,
-  hasDirectGithubStarBridge,
+  hasDesktopGithubStarBridge,
   starDirectGithubRepo,
 } from "../platform/github-star";
 
@@ -261,9 +261,10 @@ export function StarPrompt() {
 
         if (!mountedRef.current || wsIdRef.current !== activeWsId) return;
 
-        // Probe local `gh` before claiming a showing so already-starred users
-        // retire silently without spending a showing or interrupting their work.
-        const ghStatus = await checkDirectGithubStar();
+        // Probe local `gh` (Desktop IPC or Web personal online local daemon)
+        // before claiming a showing so already-starred users retire silently
+        // without spending a showing or interrupting their work.
+        const ghStatus = await checkDirectGithubStar({ force: true });
         if (!mountedRef.current || wsIdRef.current !== activeWsId) return;
 
         if (ghStatus === "starred") {
@@ -477,7 +478,11 @@ export function StarPrompt() {
       setShowing({
         agentName: "Dev agent",
         count: STAR_PROMPT_MIN_CLEAN_TASKS,
-        mode: hasDirectGithubStarBridge() ? "gh" : "web",
+        mode:
+          hasDesktopGithubStarBridge() ||
+          useGithubStarLocalStore.getState().status === "not_starred"
+            ? "gh"
+            : "web",
         degraded: false,
         starring: false,
         dismissing: false,
