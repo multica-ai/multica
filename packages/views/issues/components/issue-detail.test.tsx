@@ -1655,22 +1655,46 @@ describe("IssueDetail (shared)", () => {
       );
     }
 
-    it("opens the issue page from the compact identifier link, revealing the title only on scroll, with no Inbox crumb", async () => {
+    it("opens the issue page from the compact identifier link, revealing the title only once H1 leaves the viewport, with no Inbox crumb", async () => {
       const { container } = renderWithArchive();
 
       const openLink = await screen.findByRole("link", { name: enIssues.detail.open_issue_page });
       const header = container.querySelector("header")!;
       expect(openLink.closest("header")).toBe(header);
       expect(openLink).toHaveAttribute("href", "/test/issues/TES-1");
+      expect(openLink).toHaveClass("overflow-hidden");
       expect(openLink).toHaveTextContent("TES-1");
       expect(openLink).not.toHaveTextContent("Implement authentication");
       expect(screen.queryByRole("button", { name: enIssues.detail.open_issue_page })).not.toBeInTheDocument();
       expect(container.querySelector('header a[href="/test/inbox"]')).toBeNull();
 
+      // Simulate a two-line H1 whose bottom is still 47px inside the scroll container
+      // after scrolling 49px — the header must NOT duplicate the title yet.
       const scrollEl = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
-      Object.defineProperty(scrollEl, "scrollTop", { value: 96, configurable: true });
+      const titleEl = container.querySelector<HTMLElement>('[data-mc="issue-title"]')!;
+      let titleBottom = 95;
+      vi.spyOn(scrollEl, "getBoundingClientRect").mockImplementation(
+        () => ({ top: 48, bottom: 530, left: 0, right: 900, width: 900, height: 482, x: 0, y: 48, toJSON: () => ({}) }),
+      );
+      vi.spyOn(titleEl, "getBoundingClientRect").mockImplementation(
+        () => ({ top: titleBottom - 72, bottom: titleBottom, left: 0, right: 600, width: 600, height: 72, x: 0, y: titleBottom - 72, toJSON: () => ({}) }),
+      );
+
+      Object.defineProperty(scrollEl, "scrollTop", { value: 49, configurable: true });
+      fireEvent.scroll(scrollEl);
+      expect(openLink).not.toHaveTextContent("Implement authentication");
+
+      // Once the title bottom scrolls past the scroll container top, the header reveals it.
+      titleBottom = 46;
+      Object.defineProperty(scrollEl, "scrollTop", { value: 110, configurable: true });
       fireEvent.scroll(scrollEl);
       await waitFor(() => expect(openLink).toHaveTextContent("Implement authentication"));
+
+      // Scrolling back up hides the header title again.
+      titleBottom = 120;
+      Object.defineProperty(scrollEl, "scrollTop", { value: 0, configurable: true });
+      fireEvent.scroll(scrollEl);
+      await waitFor(() => expect(openLink).not.toHaveTextContent("Implement authentication"));
     });
 
     it("leaves the issue page without either", async () => {
