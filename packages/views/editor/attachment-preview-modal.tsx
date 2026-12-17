@@ -483,6 +483,40 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target.closest("input, textarea, select") !== null;
 }
 
+/**
+ * Closes on a click that lands on the backdrop itself. A drag that starts or
+ * ends on the content — selecting text and letting go over the backdrop, or
+ * the reverse — also produces a click there, because the browser sends it to
+ * the closest element around both ends. So a mouse click only counts when the
+ * press and the release both hit the same backdrop element. Keyboard-made
+ * clicks (detail 0) have no press and close as before.
+ */
+function useBackdropClose(onClose: () => void) {
+  const press = useRef<{ down: EventTarget | null; up: EventTarget | null } | null>(
+    null,
+  );
+  return {
+    onMouseDownCapture: (e: React.MouseEvent) => {
+      press.current = e.button === 0 ? { down: e.target, up: null } : null;
+    },
+    onMouseUpCapture: (e: React.MouseEvent) => {
+      if (e.button === 0 && press.current) press.current.up = e.target;
+    },
+    onClick: (e: React.MouseEvent) => {
+      if (e.target !== e.currentTarget) return;
+      const gesture = press.current;
+      press.current = null;
+      if (
+        e.detail > 0 &&
+        (!gesture || gesture.down !== e.currentTarget || gesture.up !== e.currentTarget)
+      ) {
+        return;
+      }
+      onClose();
+    },
+  };
+}
+
 export function AttachmentPreviewModal({
   source,
   open,
@@ -509,6 +543,7 @@ export function AttachmentPreviewModal({
   // An iOS home-screen app cannot leave a second window: it is a dead end there,
   // so the viewer overlay is the only place a file opens.
   const iosStandalonePwa = useIsIosStandalonePwa();
+  const backdrop = useBackdropClose(onClose);
   // The html kind's current address, for "Open in new tab". Tagged with its
   // file so one document's address never follows the reader to the next.
   const htmlAddressRef = useRef<{ attachmentId: string; address: string } | null>(
@@ -634,13 +669,7 @@ export function AttachmentPreviewModal({
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
           className="fixed inset-0 z-50 flex flex-col bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl"
-          // Only a click that lands on the backdrop itself closes. A pan that
-          // starts on the zoom canvas and releases out here retargets its
-          // click through pointer capture, but this makes the intent explicit
-          // instead of relying on that.
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
-          }}
+          {...backdrop}
           role="dialog"
           aria-modal="true"
           aria-label={state.filename}
@@ -678,6 +707,7 @@ export function AttachmentPreviewModal({
             source={source}
             state={state}
             onClose={onClose}
+            onBackdropClick={backdrop.onClick}
             onDownload={handleDownload}
             onOpenInNewTab={canOpenInNewTab ? handleOpenInNewTab : undefined}
             sequence={sequence}
@@ -786,6 +816,7 @@ function PreviewPanel({
   source,
   state,
   onClose,
+  onBackdropClick: closeOnBackdrop = () => {},
   onBack,
   onDownload,
   onOpenInNewTab,
@@ -809,6 +840,7 @@ function PreviewPanel({
   source: PreviewSource;
   state: PreviewState;
   onClose?: () => void;
+  onBackdropClick?: (event: React.MouseEvent) => void;
   /** The page surface's way out; shown where the host gives no browser back. */
   onBack?: () => void;
   onDownload: () => void | Promise<unknown>;
@@ -1008,12 +1040,6 @@ function PreviewPanel({
     state.sizeBytes > 0 ? formatBytes(state.sizeBytes) : "",
   ].filter(Boolean);
   const KindIcon = kind ? KIND_ICONS[kind] : File;
-
-  // The stage's own padding — the gutters around the content — counts as
-  // backdrop: clicking there closes, clicking the content never does.
-  const closeOnBackdrop = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onClose?.();
-  };
 
   const wrapButton = (enabled: boolean) => (
     <ChromeButton

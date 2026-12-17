@@ -1022,8 +1022,9 @@ type ListIssueTaskUsageRow struct {
 // panel shows them split.
 //
 // Ordering is by task then model so the client can group by task_id in one
-// pass. Uses idx_agent_task_queue_issue_id (migration 035) + the task_usage
-// task_id index (migration 032).
+// pass. Uses idx_agent_task_queue_issue_id (migration 035), then reads
+// task_usage index-only through idx_task_usage_task_covering (migration 838),
+// whose INCLUDE list must keep covering this select list.
 func (q *Queries) ListIssueTaskUsage(ctx context.Context, issueID pgtype.UUID) ([]ListIssueTaskUsageRow, error) {
 	rows, err := q.db.Query(ctx, listIssueTaskUsage, issueID)
 	if err != nil {
@@ -1076,6 +1077,8 @@ type ListTaskUsageByIDsRow struct {
 
 // Only called with task IDs the caller already selected through an authorized
 // scope (an issue subtree, or one page of an agent's run history).
+// An index-only scan of idx_task_usage_task_covering (migration 838), whose
+// INCLUDE list must keep covering this select list.
 func (q *Queries) ListTaskUsageByIDs(ctx context.Context, taskIds []pgtype.UUID) ([]ListTaskUsageByIDsRow, error) {
 	rows, err := q.db.Query(ctx, listTaskUsageByIDs, taskIds)
 	if err != nil {

@@ -197,6 +197,9 @@ type ExecOptions struct {
 	// piMcpExtensionPath is set by piBackend.Execute after it writes the
 	// temporary MCP extension. The daemon does not fill it.
 	piMcpExtensionPath string
+	// antigravityMcpDir is set by antigravityBackend.Execute after it writes
+	// the run's MCP directory. The daemon does not fill it.
+	antigravityMcpDir string
 }
 
 // runContext derives the execution context for an agent subprocess from the
