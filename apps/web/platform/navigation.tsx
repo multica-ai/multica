@@ -7,7 +7,15 @@ import {
   NavigationProvider,
   type NavigationAdapter,
 } from "@multica/views/navigation";
-import { backToReturnPath, canGoBackInApp, pushWithReturnPath } from "./in-app-history";
+import {
+  backToReturnPath,
+  canGoBackInApp,
+  markReturnPath,
+  pushWithReturnPath,
+  replaceReturnEntry,
+  returnEntryPath,
+  seedReturnPath,
+} from "./in-app-history";
 
 /**
  * Web half of the `multica:navigate` bridge — the event shared content
@@ -84,6 +92,10 @@ function NavigationProviderInner({
     canGoBack: canGoBackInApp,
     pushWithReturnPath,
     backToReturnPath,
+    returnEntryPath,
+    replaceReturnEntry,
+    seedReturnPath,
+    markReturnPath,
     pathname,
     searchParams: new URLSearchParams(searchParams.toString()),
     hash,
