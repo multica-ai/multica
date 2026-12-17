@@ -228,6 +228,7 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
+		cli.ToolReadLogEnv:     filepath.Join(tempDir, toolReadLogFileName),
 	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
@@ -557,10 +558,10 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
-	cfg        Config
-	client     *Client
-	repoCache  repoCacheBackend
-	skillCache *SkillBundleCache
+	cfg              Config
+	client           *Client
+	repoCache        repoCacheBackend
+	skillCache       *SkillBundleCache
 	warmPool         *agent.WarmSessionPool
 	larkCLIInstaller *larkCLIInstaller
 	logger           *slog.Logger
@@ -10444,6 +10445,22 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ExistingInstructions: execenv.ExistingRuntimeConfigContent(env.WorkDir, provider),
 	}
 	initialReceipt := buildContextReceipt(receiptInput)
+	currentReceipt := initialReceipt
+	// The CLI appends read metadata to the task's tool-read log while the run
+	// executes; fold it into a final receipt once the run settles (after the
+	// earlier receipt reports, so they cannot overwrite it).
+	defer func() {
+		preLaunchWG.Wait()
+		toolReadPath := filepath.Join(taskTempDir, toolReadLogFileName)
+		reads, mcpToolCount, mcpSchemaBytes := readTaskToolReadLog(toolReadPath)
+		if len(reads) == 0 && mcpToolCount == 0 && mcpSchemaBytes == 0 {
+			return
+		}
+		receipt := applyTaskToolReads(currentReceipt, reads, mcpToolCount, mcpSchemaBytes)
+		reportCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		d.reportContextReceipt(reportCtx, task.ID, receipt, taskLog)
+	}()
 	preLaunchWG.Add(1)
 	go func(reqCtx context.Context) {
 		defer preLaunchWG.Done()
@@ -10585,6 +10602,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		receiptInput.Skills = env.SkillReceipts(provider, taskCtx.AgentSkills)
 		receiptInput.ExistingInstructions = execenv.ExistingRuntimeConfigContent(env.WorkDir, provider)
 		retryReceipt := buildContextReceipt(receiptInput)
+		currentReceipt = retryReceipt
 		preLaunchWG.Add(1)
 		go func(reqCtx context.Context) {
 			defer preLaunchWG.Done()

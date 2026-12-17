@@ -16,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 const (
@@ -218,6 +220,25 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		return nil
 	}
 
+	// Record the tool schema size when a client lists the server's tools, so
+	// the run receipt can report the fixed MCP schema cost.
+	if mcpMethodOf(payload) == "tools/list" {
+		var envelope struct {
+			Result struct {
+				Tools []json.RawMessage `json:"tools"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(trimmed, &envelope) == nil {
+			schema, _ := json.Marshal(envelope.Result.Tools)
+			cli.RecordToolRead(cli.ToolReadRecord{
+				Command:        "mcp tools/list",
+				MCPToolCount:   len(envelope.Result.Tools),
+				MCPSchemaBytes: len(schema),
+				ResultBytes:    int64(len(body)),
+			})
+		}
+	}
+
 	// Ensure single-line JSON output on stdout for newline-delimited stdio MCP framing.
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, trimmed); err != nil {
@@ -228,6 +249,17 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		return err
 	}
 	return writer.Flush()
+}
+
+// mcpMethodOf returns the JSON-RPC method of a request payload, or "".
+func mcpMethodOf(payload []byte) string {
+	var envelope struct {
+		Method string `json:"method"`
+	}
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return ""
+	}
+	return envelope.Method
 }
 
 func extractJSONRPCID(payload []byte) (json.RawMessage, bool) {

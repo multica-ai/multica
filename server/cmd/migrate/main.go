@@ -141,6 +141,8 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
 	"847_autopilot_run_triggered_at_idx":                        "idx_autopilot_run_triggered_at",
+	"844_task_tool_read_workspace_idx":                          "idx_task_tool_read_workspace_created",
+	"843_task_tool_read_task_idx":                               "idx_task_tool_read_task",
 	"840_comment_delegated_failure_unsettled_task_idx":          "idx_comment_delegated_failure_unsettled_task",
 	"838_task_usage_task_covering_idx":                          "idx_task_usage_task_covering",
 	"837_issue_child_event_parent_idx":                          "idx_issue_child_event_parent",

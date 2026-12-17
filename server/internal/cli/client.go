@@ -61,6 +61,10 @@ type APIClient struct {
 	AgentID    string
 	TaskID     string
 	HTTPClient *http.Client
+	// Command is the CLI command label (e.g. "issue get") recorded in the
+	// task's tool-read log with each read's metadata; empty falls back to a
+	// request-path label.
+	Command string
 
 	// Identity overrides. Empty values fall back to the package-level
 	// ClientPlatform / ClientVersion / ClientOS.
@@ -313,6 +317,7 @@ func (c *APIClient) GetJSON(ctx context.Context, path string, out any) error {
 	}
 	c.setHeaders(req)
 
+	started := time.Now()
 	resp, err := c.HTTPClient.Do(req)
 	err = wrapTransport(req, err)
 	if err != nil {
@@ -323,10 +328,15 @@ func (c *APIClient) GetJSON(ctx context.Context, path string, out any) error {
 	if resp.StatusCode >= 400 {
 		return newHTTPError(http.MethodGet, path, resp)
 	}
+	body, readErr := io.ReadAll(resp.Body)
+	c.recordHTTPRead(path, len(body), resp.Header, started)
+	if readErr != nil {
+		return wrapBodyRead(req, readErr)
+	}
 	if out == nil {
 		return nil
 	}
-	return wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
+	return wrapBodyRead(req, json.NewDecoder(bytes.NewReader(body)).Decode(out))
 }
 
 // GetJSONWithHeaders performs a GET request, decodes the JSON response, and
@@ -339,6 +349,7 @@ func (c *APIClient) GetJSONWithHeaders(ctx context.Context, path string, out any
 	}
 	c.setHeaders(req)
 
+	started := time.Now()
 	resp, err := c.HTTPClient.Do(req)
 	err = wrapTransport(req, err)
 	if err != nil {
@@ -349,8 +360,13 @@ func (c *APIClient) GetJSONWithHeaders(ctx context.Context, path string, out any
 	if resp.StatusCode >= 400 {
 		return nil, newHTTPError(http.MethodGet, path, resp)
 	}
+	body, readErr := io.ReadAll(resp.Body)
+	c.recordHTTPRead(path, len(body), resp.Header, started)
+	if readErr != nil {
+		return resp.Header, wrapBodyRead(req, readErr)
+	}
 	if out != nil {
-		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		if err := json.NewDecoder(bytes.NewReader(body)).Decode(out); err != nil {
 			return resp.Header, wrapBodyRead(req, err)
 		}
 	}
@@ -369,6 +385,7 @@ func (c *APIClient) GetJSONWithRequestHeaders(ctx context.Context, path string, 
 		req.Header.Set(name, value)
 	}
 
+	started := time.Now()
 	resp, err := c.HTTPClient.Do(req)
 	err = wrapTransport(req, err)
 	if err != nil {
@@ -379,10 +396,15 @@ func (c *APIClient) GetJSONWithRequestHeaders(ctx context.Context, path string, 
 	if resp.StatusCode >= 400 {
 		return nil, newHTTPError(http.MethodGet, path, resp)
 	}
+	body, readErr := io.ReadAll(resp.Body)
+	c.recordHTTPRead(path, len(body), resp.Header, started)
+	if readErr != nil {
+		return resp.Header, wrapBodyRead(req, readErr)
+	}
 	if out == nil {
 		return resp.Header, nil
 	}
-	return resp.Header, wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
+	return resp.Header, wrapBodyRead(req, json.NewDecoder(bytes.NewReader(body)).Decode(out))
 }
 
 // DeleteJSON performs a DELETE request.

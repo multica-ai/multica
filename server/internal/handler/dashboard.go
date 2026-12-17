@@ -11,10 +11,11 @@ import (
 
 // Workspace / Project dashboard
 //
-// Six read endpoints power the workspace dashboard:
+// Seven read endpoints power the workspace dashboard:
 //
 //   GET /api/dashboard/usage/daily        per-(date, model) token rows
 //   GET /api/dashboard/usage/by-agent     per-(agent, model) token rows
+//   GET /api/dashboard/usage/context      source -> token context attribution
 //   GET /api/dashboard/agent-runtime      per-agent run-time + task counts
 //   GET /api/dashboard/runtime/daily      per-date run-time + task counts
 //   GET /api/dashboard/failures/daily     per-(date, failure_reason) counts

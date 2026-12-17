@@ -51,7 +51,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 	for _, table := range []string{
 		"issue_vcs_pull_request", "issue_pr_automation", "issue_pull_request_exclusion",
 		"issue_notify_cursor", "issue_environment", "issue_environment_command",
-		"issue_environment_config", "task_context_receipt",
+		"issue_environment_config", "task_context_receipt", "task_tool_read",
 		"issue_description_collab_state", "issue_description_revision",
 	} {
 		statements = append(statements, `CREATE TABLE `+table+` (issue_id UUID NOT NULL)`)
