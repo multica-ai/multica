@@ -477,6 +477,9 @@ export function ChatMessageList({
       <Virtuoso
         ref={virtuosoRef}
         customScrollParent={scrollContainerEl}
+        // Measure in the same frame as IssueDetail, before LazyRichBlock's
+        // one-shot observer corrects any remaining shift above the reader.
+        skipAnimationFrameInResizeObserver
         data={renderItems}
         firstItemIndex={firstIndex}
         // Open pinned to the newest message. The list is remounted per session

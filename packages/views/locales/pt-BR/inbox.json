@@ -118,6 +118,7 @@
     "autopilot_quota_exceeded": "Limite de execuções de automação atingido",
     "app_tool_calls_quota_exceeded": "Limite de chamadas de apps atingido",
     "app_action_requested": "Precisa da sua confirmação",
+    "agent_question": "Aguarda sua resposta",
     "app_action_reminder": "Confirmação expirando em breve",
     "app_connect_requested": "Conectar um app",
     "app_action_result": "Resultado da ação do app",
@@ -186,7 +187,8 @@
     "filters_load_failed": "Não foi possível carregar os filtros",
     "delete_failed": "Falha ao excluir a notificação. Tente novamente.",
     "unsubscribe_archive_failed": "Falha ao cancelar inscrição",
-    "undo_unsubscribe_failed": "Falha ao desfazer"
+    "undo_unsubscribe_failed": "Falha ao desfazer",
+    "quick_create_recovery_failed": "Não foi possível recuperar os anexos originais. Tente novamente."
   },
   "delete_dialog": {
     "title": "Excluir notificação?",

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/analytics"
@@ -2449,11 +2450,14 @@ func TestVerifyCodeRejectsDevCodeUnlessExplicitlyConfigured(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "")
 	t.Setenv("APP_ENV", "")
 
-	const email = "dev-code-disabled-test@multica.ai"
+	email := fmt.Sprintf("dev-code-disabled-test-%s@multica.ai", uuid.NewString())
 	ctx := context.Background()
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+			t.Errorf("cleanup verification code lockout: %v", err)
+		}
 	})
 
 	createVerificationCodeForTest(t, email, "123456")
@@ -2498,11 +2502,14 @@ func TestVerifyCodeRejectsConfiguredDevCodeInProduction(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "888888")
 	t.Setenv("APP_ENV", "production")
 
-	const email = "dev-code-production-test@multica.ai"
+	email := fmt.Sprintf("dev-code-production-test-%s@multica.ai", uuid.NewString())
 	ctx := context.Background()
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+			t.Errorf("cleanup verification code lockout: %v", err)
+		}
 	})
 
 	createVerificationCodeForTest(t, email, "123456")
@@ -2521,11 +2528,14 @@ func TestVerifyCodeRejectsConfiguredDevCodeInProduction(t *testing.T) {
 func TestVerifyCodeWrongCode(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "")
 
-	const email = "wrong-code-test@multica.ai"
+	email := fmt.Sprintf("wrong-code-test-%s@multica.ai", uuid.NewString())
 	ctx := context.Background()
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+			t.Errorf("cleanup verification code lockout: %v", err)
+		}
 	})
 
 	// Send code

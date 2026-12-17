@@ -47,13 +47,14 @@ Use this option when your deployment cannot reach the public internet or you alr
 |----------|-------------|----------|
 | `SMTP_HOST` | SMTP relay hostname (setting this activates SMTP mode) | - |
 | `SMTP_PORT` | SMTP port | `25` |
+| `SMTP_FROM_EMAIL` | Sender for both the SMTP envelope and the `From` header. Sending fails if both sender variables are empty. | `RESEND_FROM_EMAIL` (the self-hosted Compose file sets it to `noreply@multica.ai` by default) |
 | `SMTP_USERNAME` | SMTP username (leave empty for unauthenticated relay) | - |
 | `SMTP_PASSWORD` | SMTP password | - |
-| `SMTP_TLS` | TLS mode. `implicit` (aliases `smtps`, `ssl`) forces SMTPS on connect; port `465` auto-enables it. Unset / `starttls` upgrades via STARTTLS | `starttls` |
+| `SMTP_TLS` | `implicit` (aliases `smtps`, `ssl`) starts TLS on connect. `starttls` upgrades if the relay advertises STARTTLS, even on port `465`. | `implicit` on port `465`, `starttls` otherwise |
 | `SMTP_TLS_INSECURE` | Set `true` to skip TLS certificate verification (self-signed / private CA certs) | `false` |
 | `SMTP_EHLO_NAME` | EHLO/HELO name announced to the relay. Set a real FQDN when a strict relay (e.g. Google Workspace) rejects the default greeting from a public IP | machine hostname |
 
-STARTTLS is used automatically when advertised by the server. Port 465 (SMTPS / implicit TLS) is supported and auto-enables implicit TLS; set `SMTP_TLS=implicit` (aliases `smtps`, `ssl`) to force it on a non-standard port.
+For authenticated relays outside localhost, use TLS. If the relay advertises `LOGIN` but not `PLAIN`, Multica uses `LOGIN` directly. Otherwise it tries `PLAIN` first and reconnects with `LOGIN` only if the relay advertises it and rejects `PLAIN` as unsupported, not for an incorrect password.
 
 > **Note:** If neither Resend nor SMTP is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and explicitly set `APP_ENV` to one of `development`, `dev`, `local`, or `test`. Any other `APP_ENV` value (including empty, `production`, `prod`, or `staging`) is treated as production and ignores the shortcut. **Never enable a fixed code on a publicly reachable instance.**
 
@@ -233,6 +234,7 @@ Some features are switched with `FF_<FLAG_KEY>` variables: `true`, `false` (or `
 |----------|---------|-------------|
 | `FF_LOCAL_SEARCH_INDEX` | on | Web and Desktop keep a local search index per workspace. Set `off` to make clients search through the server again. |
 | `FF_DASHBOARD_HISTORY_365D` | on | The 365-day range on the Analytics page. Set `off` if year-long dashboard queries are too slow for your database. |
+| `FF_AGENT_QUESTIONS` | on | Agent briefs teach `multica issue question ask`, so agents can ask a question card that people answer with a click. Set `off` to take that guidance out of new briefs; posted questions stay answerable. |
 
 With Docker Compose, set them in `.env` and run `make selfhost` (or `docker compose -f docker-compose.selfhost.yml up -d`) again. `docker-compose.selfhost.yml` passes only the flags listed above, and only when they are set, so leave a flag out of `.env` to keep its default: a flag set to an empty value is off.
 
@@ -247,7 +249,7 @@ backend:
 
 ### Live Doc Co-editing (Optional)
 
-Docs work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type. Editors never connect to it directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
+Docs work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type. Docs over 65,536 characters still use the revision-checked API, up to the storage limit of 262,144 characters. Editors never connect to `collab` directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
 
 | Variable | Service | Description |
 |----------|---------|-------------|

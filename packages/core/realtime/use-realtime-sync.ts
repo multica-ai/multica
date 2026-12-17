@@ -26,6 +26,7 @@ import { issueKeys } from "../issues/queries";
 import type { SidebarIssuesRequest } from "../issues/sidebar-list";
 import { refreshIssueUnread } from "../issues/unread";
 import { refreshSubscribedIssues, subscribedIssueKeys } from "../issues/subscribed";
+import { refreshProjectActivity } from "../projects/activity-refresh";
 import { projectKeys } from "../projects/queries";
 import { projectResourceKeys } from "../projects/resource-queries";
 import { pinKeys } from "../pins/queries";
@@ -732,13 +733,18 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     // can land during the list's first load, and a plain invalidate would be
     // answered by the request already on the wire (see refreshInboxQuery).
     void onInboxInvalidate(qc, wsId);
-    qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
     qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
     qc.invalidateQueries({ queryKey: workspaceKeys.squads(wsId) });
     qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
     qc.invalidateQueries({ queryKey: workspaceKeys.invitations(wsId) });
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
+    // Mounted for the whole workspace session like the presence queries
+    // below, but they do not refetch on window focus, so a hidden page holds
+    // them in the coalesced refresh instead of only marking them stale.
+    markForCoalescedRefresh(qc, wsId, [
+      { queryKey: workspaceKeys.agents(wsId) },
+      { queryKey: runtimeKeys.all(wsId) },
+    ]);
     qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
     // Every open tab reconnects, and these two stay mounted for the whole
     // workspace session. A hidden page only marks them; both refetch on window
@@ -917,7 +923,7 @@ export interface RealtimeSyncStores {
  *
  * Per-issue events (comments, activity, reactions, subscribers) are handled
  * both here (invalidation fallback) and by per-page useWSEvent hooks (granular
- * updates). Daemon register events invalidate runtimes globally; heartbeats
+ * updates). Daemon register events refresh runtimes globally; heartbeats
  * are skipped to avoid excessive refetches.
  *
  * @param client - WebSocket client instance (null when not yet connected)
@@ -960,10 +966,10 @@ export function useRealtimeSync(
         // item is restored from the archive.
         void onInboxSummaryInvalidate(qc);
       },
+      // The agent list itself refreshes through the coalesced refresh in onAny.
       agent: () => {
         const wsId = getCurrentWsId();
         if (wsId) {
-          qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
           // Squad members status is derived per agent, so any agent
           // change (status flip, archive, runtime swap) needs to refresh the
           // per-squad members-status cache without refetching the static squad
@@ -1033,7 +1039,7 @@ export function useRealtimeSync(
           qc.invalidateQueries({ queryKey: ["labels", wsId] });
           qc.invalidateQueries({ queryKey: issueKeys.all(wsId) });
           invalidateProjectProgress(qc, wsId);
-          qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
+          markForCoalescedRefresh(qc, wsId, [{ queryKey: workspaceKeys.agents(wsId) }]);
           qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
         }
       },
@@ -1092,14 +1098,11 @@ export function useRealtimeSync(
           predicate: (query) => qc.isMutating({ mutationKey: query.queryKey, exact: true }) === 0,
         });
       },
+      // The runtime and agent lists refresh through the coalesced refresh in
+      // onAny.
       daemon: () => {
         const wsId = getCurrentWsId();
         if (wsId) {
-          qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
-          // Shared agents may carry a redacted runtime liveness projection;
-          // refetch it when a daemon changes state even if its private runtime
-          // is absent from this member's runtime list.
-          qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
           // Runtime online/offline transitions move the derived status
           // for every agent that hosts on this runtime, which shifts the
           // working/idle/offline pill on the squad page.
@@ -1191,18 +1194,9 @@ export function useRealtimeSync(
       onCoalescedRefreshFocusChange(qc, focused);
     });
 
-    // A project's last_activity_at is the newest activity among its issues,
-    // so every event that advances an issue's activity can move it. Refresh
-    // at most once a second, one second after the first event: agents comment
-    // and edit in bursts, and the list recomputes stats for every project.
-    const projectActivityTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    const scheduleProjectActivityRefresh = (wsId: string) => {
-      if (projectActivityTimers.has(wsId)) return;
-      projectActivityTimers.set(wsId, setTimeout(() => {
-        projectActivityTimers.delete(wsId);
-        qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
-      }, 1_000));
-    };
+    // Every event that advances an issue's activity can move its project's
+    // last_activity_at; see refreshProjectActivity for who refreshes it.
+    const scheduleProjectActivityRefresh = (wsId: string) => refreshProjectActivity(qc, wsId);
 
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const timerCauses = new Map<string, SyncCauses>();
@@ -1434,13 +1428,22 @@ export function useRealtimeSync(
         const wsId = getCurrentWsId();
         if (wsId) scheduleWorkingAgentRefresh(wsId);
       }
-      if (msg.type === "skill:deleted") {
+      // The agent list (with the agent details under it) and the runtime
+      // lists also stay mounted in every tab, and every runtime that goes
+      // offline or comes back sends daemon:register to the whole workspace,
+      // so they take the same coalesced refresh. agent:* includes the
+      // agent:status sent whenever a run starts or ends.
+      if (prefix === "agent" || prefix === "daemon" || msg.type === "skill:deleted") {
         const wsId = getCurrentWsId();
         if (wsId) {
-          // Agent lists and details embed skill summaries used by duplication.
-          debouncedRefresh("skill:deleted", () => {
-            qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
-          });
+          // daemon:*: shared agents may carry a redacted runtime liveness
+          // projection, so the agent list refreshes even when the private
+          // runtime is absent from this member's runtime list.
+          // skill:deleted: agent lists and details embed skill summaries used
+          // by duplication.
+          const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
+          if (prefix === "daemon") filters.push({ queryKey: runtimeKeys.all(wsId) });
+          markForCoalescedRefresh(qc, wsId, filters);
         }
       }
       const refresh = refreshMap[prefix];
@@ -2028,10 +2031,11 @@ export function useRealtimeSync(
     // task:completed / task:failed invalidate messages + pending-task so the
     // DB remains authoritative.
 
-    // Two guards stand between the workspace-wide message firehose and the
-    // renderer (MUL-6396). `task:message` is broadcast to EVERY client for
-    // EVERY run in the workspace, but only the handful of runs a user actually
-    // opens is ever rendered:
+    // Two guards stand between the message stream and the renderer
+    // (MUL-6396). The server sends this client an issue run's `task:message`
+    // only while a view subscribes to that run (MUL-11279), but older servers
+    // still broadcast every run in the workspace, and only the handful of runs
+    // a user actually opens is ever rendered:
     //
     // 1. Frames are kept only for a task this client already holds a timeline
     //    entry for — opened at some point, and not yet garbage-collected. The
@@ -2515,8 +2519,6 @@ export function useRealtimeSync(
       usageWindows.clear();
       unsubCoalescedRefreshFocus();
       discardCoalescedRefreshes(qc);
-      projectActivityTimers.forEach(clearTimeout);
-      projectActivityTimers.clear();
     };
   }, [client, qc, authStore, onToast]);
 

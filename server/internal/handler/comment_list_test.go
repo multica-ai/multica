@@ -925,10 +925,11 @@ func TestListComments_FlagCombinationRules(t *testing.T) {
 			status: http.StatusBadRequest,
 		},
 		{
-			name: "roots_only + cursor rejected",
+			name: "roots_only + since + cursor rejected",
 			query: (func() string {
 				v := url.Values{}
 				v.Set("roots_only", "true")
+				v.Set("since", time.Now().UTC().Add(-time.Hour).Format(time.RFC3339))
 				v.Set("before", time.Now().UTC().Format(time.RFC3339))
 				v.Set("before_id", uuid.NewString())
 				return v.Encode()

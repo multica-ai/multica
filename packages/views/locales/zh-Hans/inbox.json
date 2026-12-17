@@ -116,6 +116,7 @@
     "autopilot_quota_exceeded": "自动化执行次数已用完",
     "app_tool_calls_quota_exceeded": "应用调用次数已用完",
     "app_action_requested": "等待你确认",
+    "agent_question": "等你回答",
     "app_action_reminder": "确认即将过期",
     "app_connect_requested": "请连接应用",
     "app_action_result": "应用操作结果",
@@ -183,7 +184,8 @@
     "filters_load_failed": "无法加载筛选项",
     "delete_failed": "无法删除通知，请重试。",
     "unsubscribe_archive_failed": "取消订阅失败",
-    "undo_unsubscribe_failed": "撤销失败"
+    "undo_unsubscribe_failed": "撤销失败",
+    "quick_create_recovery_failed": "无法恢复原始附件，请重试。"
   },
   "delete_dialog": {
     "title": "删除通知？",

@@ -2,7 +2,7 @@ package publicmcp
 
 import "github.com/multica-ai/multica/server/internal/auth"
 
-// Public MCP tool names (13 semantic tools for M1).
+// Public MCP tool names (14 semantic tools).
 const (
 	toolListWorkspaces      = "list_workspaces"
 	toolSearch              = "search"
@@ -12,6 +12,7 @@ const (
 	toolListDocs            = "list_docs"
 	toolGetDoc              = "get_doc"
 	toolListAgentsAndSquads = "list_agents_and_squads"
+	toolListMembers         = "list_members"
 	toolCreateIssue         = "create_issue"
 	toolUpdateIssue         = "update_issue"
 	toolAddComment          = "add_comment"
@@ -145,7 +146,7 @@ func init() {
 						"project_id":  strProp("Filter by project UUID."),
 						"status":      strProp("Comma-separated status keys (e.g. todo,in_progress,in_review)."),
 						"priority":    strProp("Comma-separated priorities (urgent,high,medium,low,none)."),
-						"assignee_id": strProp("Filter by assignee UUID (member, agent, or squad)."),
+						"assignee_id": strProp("Filter by assignee UUID. For members, use user_id from list_members; for agents or squads, use id from list_agents_and_squads."),
 						"open_only":   boolProp("Only return non-closed issues (default false)."),
 						"limit":       intProp("Page size (default 25, max 50)."),
 						"offset":      intProp("Pagination offset (default 0)."),
@@ -158,7 +159,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolGetIssue,
-				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and bounded comment thread summaries or an expanded thread.",
+				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and comment thread summaries or an expanded thread. A long discussion comes back in pages, newest first: when next_cursor is present, call again with it as cursor (and the same thread_id) for older threads or replies; when pinned_next_cursor is present, call with it as cursor for older pinned comments. Pages after the first carry only the list they continue. A text cut to fit has a <field>_next_offset (description_next_offset, content_next_offset), and issue fields too large to include are named in omitted_issue_fields: call with content_of (\"description\", the field name, or the comment id) and offset for the text. If the revision changes between parts, the text was edited: read it again from offset 0. A field read also returns a digest: pass it as digest with every later part; the call fails if the field changed, and then read it again from offset 0.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -167,7 +168,11 @@ func init() {
 						"issue":            strProp("Issue identifier (e.g. MUL-123) or UUID."),
 						"include_comments": boolProp("Include comment summaries or expanded thread (default true)."),
 						"thread_id":        strProp("Optional root comment UUID to expand that specific thread instead of root summaries."),
-						"comment_limit":    intProp("Max comments when expanding a thread (default 20, max 50)."),
+						"comment_limit":    intProp("Replies read per page when expanding a thread (default 20, max 50)."),
+						"cursor":           strProp("next_cursor or pinned_next_cursor from a previous get_issue call, to read older threads, replies, or pinned comments."),
+						"content_of":       strProp("Read one text in parts instead of the issue: \"description\", a field named in omitted_issue_fields, or a comment id."),
+						"offset":           intProp("Byte offset to read content_of from: a <field>_next_offset or next_offset from a previous call (default 0)."),
+						"digest":           strProp("digest from the first part of a field read, required with an offset when content_of names an issue field."),
 					},
 					"required": []string{"issue"},
 				},
@@ -194,13 +199,14 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolGetDoc,
-				"description": "Read a Multica doc's full Markdown content, metadata, and current revision.",
+				"description": "Read a Multica doc's Markdown content, metadata, and current revision. A long doc comes back in parts: when next_offset is present, call again with it as offset for the rest. If the revision changes between parts, the doc was edited: discard the parts and read again from the start.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"workspace": wsProp,
 						"doc_id":    strProp("Doc UUID."),
+						"offset":    intProp("next_offset from a previous get_doc call, to read the rest of a long doc."),
 					},
 					"required": []string{"doc_id"},
 				},
@@ -217,6 +223,23 @@ func init() {
 					"type": "object",
 					"properties": map[string]any{
 						"workspace": wsProp,
+					},
+				},
+			},
+		},
+		{
+			name:  toolListMembers,
+			write: false,
+			definition: map[string]any{
+				"name":        toolListMembers,
+				"description": "List visible workspace members and identify the current user. Use a member's user_id to assign issues (assignee_type: member with assignee_id), filter list_issues (assignee_id), or mention people in comments ([@Name](mention://member/<user_id>)).",
+				"annotations": readAnnotations,
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"workspace": wsProp,
+						"query":     strProp("Optional case-insensitive substring match against a member's name or email."),
+						"limit":     intProp("Maximum number of members to return (default 50, max 100)."),
 					},
 				},
 			},
@@ -239,7 +262,7 @@ func init() {
 						"project_id":      strProp("Optional project UUID."),
 						"parent_issue_id": strProp("Optional parent issue UUID."),
 						"assignee_type":   strProp("Assignee kind: member, agent, or squad (required when assignee_id is set)."),
-						"assignee_id":     strProp("Assignee UUID (from list_agents_and_squads or member ID)."),
+						"assignee_id":     strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads."),
 						"due_date":        strProp("Optional due date in YYYY-MM-DD format."),
 					},
 					"required": []string{"title"},
@@ -264,7 +287,7 @@ func init() {
 						"project_id":                strProp("Project UUID (pass empty string to clear)."),
 						"parent_issue_id":           strProp("Parent issue UUID (pass empty string to clear)."),
 						"assignee_type":             strProp("Assignee kind: member, agent, or squad (pass empty string to unassign)."),
-						"assignee_id":               strProp("Assignee UUID (pass empty string to unassign)."),
+						"assignee_id":               strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads. Pass empty string to unassign."),
 						"description":               strProp("Full replacement Markdown description (prefer description_edits for partial edits)."),
 						"description_base_revision": intProp("description_revision read from get_issue when replacing description."),
 						"description_edits":         textEditsProp("Targeted find-and-replace edits to apply to the description safely during concurrent editing."),
@@ -279,7 +302,7 @@ func init() {
 			write: true,
 			definition: map[string]any{
 				"name":        toolAddComment,
-				"description": "Post a comment to a Multica issue (top-level or replying in a thread via parent_comment_id). Mentions like [@Name](mention://agent/<id>) can trigger agents.",
+				"description": "Post a comment to a Multica issue (top-level or replying in a thread via parent_comment_id). Mentions like [@Name](mention://agent/<id>) trigger agents, and [@Name](mention://member/<user_id>) notify workspace members.",
 				"annotations": writeAnnotations(false),
 				"inputSchema": map[string]any{
 					"type": "object",

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
 import { buildWorkloadIndex, canReadRuntimeUsage } from "./runtime-list";

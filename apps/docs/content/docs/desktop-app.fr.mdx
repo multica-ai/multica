@@ -92,7 +92,9 @@ Desktop affiche également une icône de daemon local dans la barre de menus mac
 
 ### Stockage local
 
-Ouvrez **Paramètres → Stockage** pour consulter l'espace disque utilisé par les répertoires de travail locaux sur cet appareil ainsi que le quota de nettoyage automatique. L'action de libération d'espace permet de prévisualiser puis nettoyer en toute sécurité les caches terminés et les répertoires inactifs sans toucher aux exécutions en cours ni aux modifications non validées. Dans la liste des répertoires locaux, filtrez entre **Tout** et **Nettoyable**, repérez les répertoires contenant des modifications non enregistrées ou des commits non poussés, affichez un dossier dans votre gestionnaire de fichiers ou supprimez un répertoire individuellement (avec un avertissement de confirmation supplémentaire pour les modifications non validées ou non poussées). Lorsque le daemon local est arrêté, le panneau reste consultable en lecture seule et demande de démarrer le daemon avant de nettoyer.
+Ouvrez **Paramètres → Stockage** pour consulter l'espace disque utilisé par les répertoires de travail locaux sur cet appareil ainsi que le quota de nettoyage automatique. Cliquez sur **Free up space** pour prévisualiser les suppressions prévues par les [règles de nettoyage du daemon](/daemon-runtimes#cleanup). Les exécutions en cours sont épargnées, mais les répertoires expirés peuvent encore contenir des modifications non validées ou des commits non poussés. Sauvegardez-les avant de confirmer.
+
+Sous **Local workspaces**, basculez entre **Tout** et **Nettoyable** pour examiner les répertoires, les ouvrir dans le gestionnaire de fichiers ou les supprimer individuellement. Une suppression individuelle demande une confirmation supplémentaire en cas de modifications non validées, de commits non poussés ou d'état Git inconnu. Lorsque le daemon local est arrêté, le panneau reste consultable en lecture seule et demande de démarrer le daemon avant de nettoyer.
 
 ## Mettre à jour Desktop
 

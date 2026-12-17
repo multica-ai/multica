@@ -116,6 +116,7 @@
     "autopilot_quota_exceeded": "自動化の実行上限に達しました",
     "app_tool_calls_quota_exceeded": "アプリ呼び出しの上限に達しました",
     "app_action_requested": "確認が必要",
+    "agent_question": "回答待ち",
     "app_action_reminder": "確認の期限が近い",
     "app_connect_requested": "アプリの接続依頼",
     "app_action_result": "アプリ操作の結果",
@@ -183,7 +184,8 @@
     "filters_load_failed": "フィルターを読み込めませんでした",
     "delete_failed": "通知を削除できませんでした。もう一度お試しください。",
     "unsubscribe_archive_failed": "購読解除に失敗しました",
-    "undo_unsubscribe_failed": "元に戻せませんでした"
+    "undo_unsubscribe_failed": "元に戻せませんでした",
+    "quick_create_recovery_failed": "元の添付ファイルを復元できませんでした。もう一度お試しください。"
   },
   "delete_dialog": {
     "title": "通知を削除しますか？",

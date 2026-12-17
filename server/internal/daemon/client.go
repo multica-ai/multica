@@ -607,6 +607,9 @@ func (c *Client) MarkTaskWaitingLocalDirectory(ctx context.Context, taskID, reas
 type TaskCancelAck struct {
 	// Nil is an older daemon with no explicit cleanup acknowledgement.
 	ProcessCleanupConfirmed *bool
+	// ProcessCleanupCheck accompanies an unconfirmed cleanup this daemon keeps
+	// checking.
+	ProcessCleanupCheck bool
 	// BranchName: a cancelled worktree task has already finalized — its
 	// partial work is committed to a branch in the user's repo. The cancel
 	// path discards the rest of the result, so this ack is the only channel
@@ -643,6 +646,9 @@ func (c *Client) AckTaskCancelled(ctx context.Context, taskID string, ack TaskCa
 	if ack.ProcessCleanupConfirmed != nil {
 		body["process_cleanup_confirmed"] = *ack.ProcessCleanupConfirmed
 	}
+	if ack.ProcessCleanupCheck {
+		body["process_cleanup_check"] = true
+	}
 	if ack.BranchName != "" {
 		body["branch_name"] = ack.BranchName
 	}
@@ -659,6 +665,18 @@ func (c *Client) AckTaskCancelled(ctx context.Context, taskID string, ack TaskCa
 		body["retired_session_id"] = ack.RetiredSessionID
 	}
 	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/cancel-ack", taskID), body, nil, defaultTerminalRetrySchedule)
+}
+
+// ConfirmTaskProcessCleanup reports that every process a finished
+// cleanup_unconfirmed run left behind has exited. confirmed is false when the
+// server had nothing to confirm; a 409 means the run's terminal report has not
+// landed yet. The caller owns retries.
+func (c *Client) ConfirmTaskProcessCleanup(ctx context.Context, taskID string) (bool, error) {
+	var resp struct {
+		Confirmed bool `json:"confirmed"`
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/process-cleanup-confirmed", taskID), map[string]any{}, &resp)
+	return resp.Confirmed, err
 }
 
 func (c *Client) ReportProgress(ctx context.Context, taskID, summary string, step, total int) error {
@@ -687,12 +705,39 @@ type TaskMessageData struct {
 	// which an older installed daemon talking to a newer server cannot say any
 	// other way, and which the server must not record as "complete".
 	OutputTruncated *bool `json:"output_truncated,omitempty"`
+	// IdempotencyKey lets a batch be sent again after a failure whose outcome
+	// the daemon cannot see (a timeout after the server committed) without
+	// storing its messages twice.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
-func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData) error {
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/messages", taskID), map[string]any{
-		"messages": messages,
-	}, nil)
+// ReportTaskMessages posts one transcript batch. flushInterval is the report
+// interval the batch was collected over (0 to omit it). The returned interval
+// is how often the server wants this run reported from now on, 0 when it does
+// not say: older servers never do.
+func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData, flushInterval time.Duration) (time.Duration, error) {
+	body := map[string]any{"messages": messages}
+	if flushInterval > 0 {
+		body["flush_interval_ms"] = flushInterval.Milliseconds()
+	}
+	var resp struct {
+		FlushIntervalMs int64 `json:"flush_interval_ms"`
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/messages", taskID), body, responseDecoder(func(r io.Reader) error {
+		// A 2xx means the batch is stored. An unreadable body only means
+		// the server gave no interval, so it must not turn into a retry.
+		_ = json.NewDecoder(r).Decode(&resp)
+		return nil
+	}))
+	if err != nil {
+		return 0, err
+	}
+	if resp.FlushIntervalMs <= 0 {
+		return 0, nil
+	}
+	// Capped before the conversion so no value can overflow a Duration; the
+	// caller applies the real bounds.
+	return time.Duration(min(resp.FlushIntervalMs, maxTaskMessageFlushInterval.Milliseconds())) * time.Millisecond, nil
 }
 
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {
@@ -858,6 +903,7 @@ func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalT
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
 		NoToolCallsStarted:    report.noToolCallsStarted,
+		ProcessCleanupCheck:   report.processCleanupCheck,
 	}
 	// Older servers automatically replay a provider_network failure. Keep the
 	// original server-error label on the wire when the turn cannot be verified.
@@ -914,13 +960,51 @@ type (
 	PendingLocalSkillImport = protocol.DaemonHeartbeatPendingLocalSkillImport
 )
 
-func (c *Client) SendHeartbeat(ctx context.Context, runtimeID string) (*HeartbeatResponse, error) {
-	var resp HeartbeatResponse
-	if err := c.postJSON(ctx, "/api/daemon/heartbeat", map[string]any{
+// HeartbeatBatchResponse aliases the wire type of the batch HTTP heartbeat.
+type HeartbeatBatchResponse = protocol.DaemonHeartbeatBatchResponse
+
+// SendHeartbeat sends the single-runtime HTTP heartbeat. reason
+// (protocol.HeartbeatReason*) says why HTTP is used; a server that predates
+// the field ignores it.
+func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*HeartbeatResponse, error) {
+	body := map[string]any{
 		"runtime_id":             runtimeID,
 		"supports_batch_import":  true,
 		"supports_queued_update": true,
-	}, &resp); err != nil {
+	}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	var resp HeartbeatResponse
+	if err := c.postJSON(ctx, "/api/daemon/heartbeat", body, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// errHeartbeatBatchUnsupported reports a server that predates the batch
+// heartbeat form (MUL-11328).
+var errHeartbeatBatchUnsupported = errors.New("server does not accept batch heartbeats")
+
+// SendHeartbeatBatch heartbeats several runtimes in one request (MUL-11328).
+// It returns errHeartbeatBatchUnsupported when the server predates the batch
+// form: such a server reads the body as a single-runtime heartbeat without a
+// runtime_id and answers 400 "runtime_id is required", which a current server
+// never does for a non-empty batch.
+func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
+	var resp HeartbeatBatchResponse
+	err := c.postJSON(ctx, "/api/daemon/heartbeat", protocol.DaemonHeartbeatBatchRequest{
+		RuntimeIDs:           runtimeIDs,
+		Reason:               reason,
+		SupportsBatchImport:  true,
+		SupportsQueuedUpdate: true,
+	}, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && reqErr.StatusCode == http.StatusBadRequest &&
+			strings.Contains(reqErr.Body, "runtime_id is required") {
+			return nil, errHeartbeatBatchUnsupported
+		}
 		return nil, err
 	}
 	return &resp, nil

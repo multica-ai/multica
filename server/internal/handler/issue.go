@@ -127,6 +127,11 @@ type IssueResponse struct {
 	// RunOutcome is set only on the response to the caller's own update
 	// (#10845); see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
+	// PinnedComments is detail-only and opt-in: GetIssue fills it when asked
+	// with ?include=pinned_comments, so `multica issue get` needs no second
+	// request (MUL-11318). Omitted when not asked for or when loading failed;
+	// an issue without pins gets [].
+	PinnedComments *[]CommentResponse `json:"pinned_comments,omitempty"`
 	// duplicateOfIssueID is the raw mark, kept off the wire; see DuplicateOf.
 	duplicateOfIssueID pgtype.UUID
 }
@@ -607,6 +612,12 @@ func (h *Handler) labelsByIssue(ctx context.Context, wsUUID pgtype.UUID, issueID
 		IssueIds:    issueIDs,
 		WorkspaceID: wsUUID,
 	})
+	return labelResponsesByIssue(rows, err)
+}
+
+// labelResponsesByIssue is labelsByIssue for rows already read.
+func labelResponsesByIssue(rows []db.ListLabelsForIssuesRow, err error) map[string][]LabelResponse {
+	out := map[string][]LabelResponse{}
 	if err != nil {
 		slog.Warn("ListLabelsForIssues failed", "error", err)
 		return out
@@ -2728,7 +2739,9 @@ ORDER BY
 }
 
 func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
-	r = h.withBlockerViewer(r)
+	// The steps below share one read of the caller's hidden projects, the
+	// workspace row and the issue's blockers (MUL-11329).
+	r = h.withBlockerViewer(withRequestReads(r))
 	id := chi.URLParam(r, "id")
 	issue, ok := h.loadIssueForUser(w, r, id)
 	if !ok {
@@ -2743,53 +2756,52 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
 	resp := issueToResponse(issue, prefix)
+	detail := h.readIssueDetail(r.Context(), issue)
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
-	detailLabels := h.labelsByIssue(r.Context(), issue.WorkspaceID, []pgtype.UUID{issue.ID})[uuidToString(issue.ID)]
+	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
 	if detailLabels == nil {
 		detailLabels = []LabelResponse{}
 	}
 	resp.Labels = &detailLabels
 
-	blocking, err := h.issueDependents(r.Context(), issue, prefix, hidden)
-	if writeQueryCancellation(w, r, err) {
+	if writeQueryCancellation(w, r, detail.dependentsErr) {
 		return
 	}
-	if err != nil {
+	if detail.dependentsErr != nil {
 		// Leave the key out rather than claim nothing waits on this issue.
-		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.dependentsErr)...)
 	} else {
+		blocking := issueDependentRefs(detail.dependents, prefix, hidden)
 		resp.Blocking = &blocking
 	}
 
-	// Fetch issue reactions.
-	reactions, err := h.Queries.ListIssueReactions(r.Context(), issue.ID)
-	if writeQueryCancellation(w, r, err) {
+	if writeQueryCancellation(w, r, detail.reactionsErr) {
 		return
 	}
-	if err == nil && len(reactions) > 0 {
-		resp.Reactions = make([]IssueReactionResponse, len(reactions))
-		for i, rx := range reactions {
+	if detail.reactionsErr == nil && len(detail.reactions) > 0 {
+		resp.Reactions = make([]IssueReactionResponse, len(detail.reactions))
+		for i, rx := range detail.reactions {
 			resp.Reactions[i] = issueReactionToResponse(rx)
 		}
 	}
 
-	// Fetch issue-level attachments.
-	attachments, err := h.Queries.ListAttachmentsByIssue(r.Context(), db.ListAttachmentsByIssueParams{
-		IssueID:     issue.ID,
-		WorkspaceID: issue.WorkspaceID,
-	})
-	if writeQueryCancellation(w, r, err) {
+	if writeQueryCancellation(w, r, detail.attachmentsErr) {
 		return
 	}
-	if err == nil && len(attachments) > 0 {
+	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
 		mode := attachmentURLModeFromRequest(r)
-		resp.Attachments = make([]AttachmentResponse, len(attachments))
-		for i, a := range attachments {
+		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
+		for i, a := range detail.attachments {
 			resp.Attachments[i] = h.attachmentToResponse(a, mode)
 		}
 	}
 
-	if sourceContext, err := h.issueSourceContextDetail(r.Context(), issue, hidden); err == nil {
+	var sourceContext *sourceContextDetailResponse
+	err := detail.sourceContextErr
+	if err == nil {
+		sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
+	}
+	if err == nil {
 		resp.SourceContext = sourceContext
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		if writeQueryCancellation(w, r, err) {
@@ -2804,6 +2816,19 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
+
+	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") {
+		pinned, err := h.pinnedCommentResponses(r, issue)
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		if err != nil {
+			// Leave the key out; the CLI then asks the pinned-comments endpoint.
+			slog.Warn("list pinned comments failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+		} else {
+			resp.PinnedComments = &pinned
+		}
+	}
 
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
@@ -4651,7 +4676,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	slog.Info("issue updated", append(logger.RequestAttrs(r), "issue_id", id, "workspace_id", workspaceID)...)
 
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, projectaccess.Hidden{}, &resp)
-	assigneeChanged := (req.AssigneeType != nil || req.AssigneeID != nil || handoff != nil) &&
+	assigneeChanged := (touchedType || touchedID || handoff != nil) &&
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority

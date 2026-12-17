@@ -81,7 +81,10 @@ multica inbox read <id>...                      # unread <id>... annule
 multica inbox read --issue MUL-123              # toutes les notifications d'une tâche
 multica inbox archive <id>...                   # unarchive <id>... restaure
 multica inbox snooze <id>... --until tomorrow   # RFC 3339, 30m, 3h, 1d, 1w ; unsnooze <id>... y met fin
+multica inbox snooze --issue MUL-123 --until tomorrow
 ```
+
+Avec `--issue`, vous pouvez reporter toute tâche visible, même hors de votre boîte de réception. Si celle-ci ne contient aucune notification pour la tâche, Multica crée un rappel indépendant. `multica inbox unsnooze --issue MUL-123 --discard` annule ce rappel et remet les autres notifications reportées de la tâche dans votre boîte de réception.
 
 Comme dans l'application, marquer comme lue, archiver ou reporter une notification de tâche s'applique à toute la tâche, tandis que marquer une notification comme non lue ne change qu'elle. L'échec d'un ID n'arrête pas les autres ; la commande indique lesquels ont échoué et se termine avec un code non nul.
 
@@ -127,7 +130,7 @@ Tant qu'une tâche est reportée :
 
 - ses nouvelles notifications attendent avec elle et ne comptent pas dans le badge non lu. À son retour, la ligne indique **Report terminé** et le nombre de nouveautés arrivées entre-temps ;
 - elle revient plus tôt si quelqu'un vous mentionne nommément, si elle vous est assignée, si une exécution échoue, si toutes ses sous-tâches sont terminées ou si tous ses bloqueurs se terminent. Les mentions `@all` ne la réveillent pas ;
-- **Tout marquer comme lu** et les actions d'archivage groupé l'ignorent. L'archiver met fin au report, tout comme terminer vous-même la tâche quand **Archiver les tâches que vous traitez** compte la fin de la tâche (c'est le cas par défaut) ;
+- **Tout marquer comme lu**, **Archiver tout ce qui est lu** et **Tout archiver** ignorent les tâches reportées. **Archiver les éléments terminés** inclut les tâches reportées des catégories `done` ou `closed`. Archiver une tâche met fin au report. La terminer vous-même aussi, si l'option **Archiver les tâches que vous traitez** inclut cette action (par défaut) ;
 - ouvrir directement la page de la tâche ne la marque pas comme lue et ne met pas fin au report ; tant qu'elle est reportée, l'en-tête affiche quand elle revient. Cliquez dessus pour changer l'heure, la faire revenir maintenant (`H`), ou **Annuler le report** (sur un report autonome sans vraie notification, qui le supprime sans l'envoyer dans la boîte de réception).
 
 Le report est personnel : il ne change que votre boîte de réception. Tout ce que vous avez reporté se trouve dans l'onglet **Reportés**, où le bouton de chaque ligne le fait revenir maintenant.

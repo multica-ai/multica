@@ -11,11 +11,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type workspaceSummary struct {
@@ -52,6 +54,8 @@ func (s *Service) runTool(ctx context.Context, cc *callContext, name string, arg
 		res, err = s.handleGetDoc(ctx, cc, ws, args)
 	case toolListAgentsAndSquads:
 		res, err = s.handleListAgentsAndSquads(ctx, cc, ws)
+	case toolListMembers:
+		res, err = s.handleListMembers(ctx, cc, ws, args)
 	case toolCreateIssue:
 		res, err = s.handleCreateIssue(ctx, cc, ws, args)
 	case toolUpdateIssue:
@@ -68,15 +72,15 @@ func (s *Service) runTool(ctx context.Context, cc *callContext, name string, arg
 	return res, ws, err
 }
 
-func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, path string, workspaceID string, body any, extraHeaders map[string]string) (int, []byte, error) {
+func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, path string, workspaceID string, body any, extraHeaders map[string]string) (int, http.Header, []byte, error) {
 	if s.backend == nil {
-		return 0, nil, fmt.Errorf("MCP backend is not configured")
+		return 0, nil, nil, fmt.Errorf("MCP backend is not configured")
 	}
 	var bodyReader *bytes.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return 0, nil, fmt.Errorf("marshal request: %w", err)
+			return 0, nil, nil, fmt.Errorf("marshal request: %w", err)
 		}
 		bodyReader = bytes.NewReader(raw)
 	} else {
@@ -88,7 +92,7 @@ func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, pa
 	innerCtx = middleware.WithMCPClientLabel(innerCtx, resolveMCPClientLabel(cc))
 	req, err := http.NewRequestWithContext(innerCtx, method, path, bodyReader)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -106,24 +110,31 @@ func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, pa
 
 	rec := httptest.NewRecorder()
 	s.backend.ServeHTTP(rec, req)
-	return rec.Code, rec.Body.Bytes(), nil
+	return rec.Code, rec.Header(), rec.Body.Bytes(), nil
 }
 
 func (s *Service) invokeJSON(ctx context.Context, cc *callContext, method, path string, workspaceID string, body any, extraHeaders map[string]string, out any) error {
-	status, raw, err := s.invokeBackend(ctx, cc, method, path, workspaceID, body, extraHeaders)
+	_, err := s.invokeJSONHeader(ctx, cc, method, path, workspaceID, body, extraHeaders, out)
+	return err
+}
+
+// invokeJSONHeader is invokeJSON for callers that also read the response
+// headers, such as the comment list's paging cursor.
+func (s *Service) invokeJSONHeader(ctx context.Context, cc *callContext, method, path string, workspaceID string, body any, extraHeaders map[string]string, out any) (http.Header, error) {
+	status, header, raw, err := s.invokeBackend(ctx, cc, method, path, workspaceID, body, extraHeaders)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return fmt.Errorf("%s", extractAPIError(status, raw))
+		return nil, fmt.Errorf("%s", extractAPIError(status, raw))
 	}
 	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
-		return nil
+		return header, nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return nil, fmt.Errorf("decode response: %w", err)
 	}
-	return nil
+	return header, nil
 }
 
 func extractAPIError(status int, raw []byte) string {
@@ -565,79 +576,6 @@ func (s *Service) handleListIssues(ctx context.Context, cc *callContext, ws work
 	}, nil
 }
 
-func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
-	issueRef := strings.TrimSpace(stringArg(args, "issue"))
-	if issueRef == "" {
-		return nil, fmt.Errorf("issue is required")
-	}
-	includeComments := boolArg(args, "include_comments", true)
-	threadID := strings.TrimSpace(stringArg(args, "thread_id"))
-	commentLimit := clampInt(intArg(args, "comment_limit", 20), 1, 50)
-
-	var issue map[string]any
-	if err := s.invokeJSON(ctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueRef), ws.ID, nil, nil, &issue); err != nil {
-		return nil, err
-	}
-	if u := s.issueURL(ws.Slug, stringVal(issue["identifier"])); u != "" {
-		issue["url"] = u
-	}
-
-	out := map[string]any{
-		"workspace": ws.Slug,
-		"issue":     issue,
-	}
-	if !includeComments {
-		return out, nil
-	}
-
-	issueID := stringVal(issue["id"])
-	if issueID == "" {
-		issueID = issueRef
-	}
-
-	var (
-		pinned   []map[string]any
-		comments []map[string]any
-	)
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		var p []map[string]any
-		if err := s.invokeJSON(gctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueID)+"/pinned-comments", ws.ID, nil, nil, &p); err == nil {
-			pinned = p
-		}
-		return nil
-	})
-	g.Go(func() error {
-		params := url.Values{}
-		params.Set("compact", "true")
-		if threadID != "" {
-			params.Set("thread", threadID)
-			params.Set("tail", strconv.Itoa(commentLimit))
-		} else {
-			params.Set("roots_only", "true")
-			params.Set("summary", "true")
-		}
-		var c []map[string]any
-		if err := s.invokeJSON(gctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueID)+"/comments?"+params.Encode(), ws.ID, nil, nil, &c); err != nil {
-			return err
-		}
-		comments = c
-		return nil
-	})
-	if err := g.Wait(); err != nil {
-		return nil, err
-	}
-
-	out["pinned_comments"] = nonNilSlice(pinned)
-	if threadID != "" {
-		out["thread_id"] = threadID
-		out["comments"] = nonNilSlice(comments)
-	} else {
-		out["comment_threads"] = nonNilSlice(comments)
-	}
-	return out, nil
-}
-
 func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
 	params := url.Values{}
 	if scope := strings.TrimSpace(stringArg(args, "scope")); scope != "" {
@@ -665,6 +603,59 @@ func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws worksp
 }
 
 func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
+	doc, err := s.fetchDoc(ctx, cc, ws, args)
+	if err != nil {
+		return nil, err
+	}
+	content := stringVal(doc["content"])
+	offset := intArg(args, "offset", 0)
+	if offset < 0 || offset > len(content) {
+		return nil, fmt.Errorf("offset %d is outside the doc content (%d bytes)", offset, len(content))
+	}
+	out := map[string]any{
+		"workspace": ws.Slug,
+		"doc":       doc,
+	}
+	if err := fillContentPart(out, doc, "content", content, offset); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// fillContentPart sets holder[key] to the longest part of content from offset
+// that keeps out within maxToolResultBytes, and sets out["next_offset"] when
+// the rest needs another call. offset must be within content.
+func fillContentPart(out, holder map[string]any, key, content string, offset int) error {
+	for offset < len(content) && !utf8.RuneStart(content[offset]) {
+		offset--
+	}
+	// A rest that fits without a cursor comes back whole, exactly as before.
+	holder[key] = ""
+	base, err := marshalToolJSON(out)
+	if err != nil {
+		return err
+	}
+	end, err := fittingContentEnd(content, offset, maxToolResultBytes-len(base))
+	if err != nil {
+		return err
+	}
+	if end < len(content) {
+		// Size the envelope with the largest possible next_offset so that only
+		// content gives way, never the revision or title an edit needs.
+		out["next_offset"] = len(content)
+		if base, err = marshalToolJSON(out); err != nil {
+			return err
+		}
+		if end, err = fittingContentEnd(content, offset, maxToolResultBytes-len(base)); err != nil {
+			return err
+		}
+		out["next_offset"] = end
+	}
+	holder[key] = content[offset:end]
+	return nil
+}
+
+func (s *Service) fetchDoc(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (map[string]any, error) {
 	docID := strings.TrimSpace(stringArg(args, "doc_id"))
 	if docID == "" {
 		return nil, fmt.Errorf("doc_id is required")
@@ -676,10 +667,31 @@ func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspac
 	if u := s.docURL(ws.Slug, stringVal(doc["id"])); u != "" {
 		doc["url"] = u
 	}
-	return map[string]any{
-		"workspace": ws.Slug,
-		"doc":       doc,
-	}, nil
+	return doc, nil
+}
+
+// fittingContentEnd returns the largest rune-aligned end such that
+// content[offset:end], JSON-encoded, adds at most budget bytes. JSON escapes
+// each rune on its own, so the encoded length is the sum over runes.
+func fittingContentEnd(content string, offset, budget int) (int, error) {
+	used := 0
+	for i := offset; i < len(content); {
+		_, size := utf8.DecodeRuneInString(content[i:])
+		n := 1
+		if c := content[i]; c < 0x20 || c >= utf8.RuneSelf || c == '"' || c == '\\' {
+			b, err := marshalToolJSON(content[i : i+size])
+			if err != nil {
+				return 0, err
+			}
+			n = len(b) - len(`""`)
+		}
+		if used+n > budget {
+			return i, nil
+		}
+		used += n
+		i += size
+	}
+	return len(content), nil
 }
 
 func (s *Service) handleListAgentsAndSquads(ctx context.Context, cc *callContext, ws workspaceSummary) (any, error) {
@@ -718,6 +730,84 @@ func (s *Service) handleListAgentsAndSquads(ctx context.Context, cc *callContext
 		"agents":    nonNilSlice(agents),
 		"squads":    nonNilSlice(squads),
 	}, nil
+}
+
+func marshalToolJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSpace(buf.Bytes()), nil
+}
+
+func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
+	var raw []map[string]any
+	headers := map[string]string{
+		"X-Client-Capabilities": protocol.AppCapabilityWorkspaceGuestsV1,
+	}
+	if err := s.invokeJSON(ctx, cc, http.MethodGet, "/api/workspaces/"+url.PathEscape(ws.ID)+"/members", ws.ID, nil, headers, &raw); err != nil {
+		return nil, err
+	}
+	query := strings.ToLower(strings.TrimSpace(stringArg(args, "query")))
+	limit := clampInt(intArg(args, "limit", 50), 1, 100)
+
+	matched := make([]map[string]any, 0, len(raw))
+	for _, m := range raw {
+		if query != "" {
+			nameMatch := strings.Contains(strings.ToLower(stringVal(m["name"])), query)
+			emailMatch := strings.Contains(strings.ToLower(stringVal(m["email"])), query)
+			if !nameMatch && !emailMatch {
+				continue
+			}
+		}
+		matched = append(matched, pickFields(m, "user_id", "name", "email", "role"))
+	}
+	total := len(matched)
+	truncated := total > limit
+	candidates := matched
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+
+	// Reserve the worst-case envelope size ("truncated": false is 1 byte longer
+	// than true) and only include complete member objects that fit inside
+	// maxToolResultBytes so toolJSONResult never cuts JSON mid-payload.
+	out := map[string]any{
+		"workspace": ws.Slug,
+		"total":     total,
+		"truncated": false,
+		"members":   []map[string]any{},
+	}
+	if cc != nil && cc.pat.UserID != "" {
+		out["current_user_id"] = cc.pat.UserID
+	}
+	baseBytes, err := marshalToolJSON(out)
+	if err != nil {
+		return nil, err
+	}
+	usedBytes := len(baseBytes)
+	kept := make([]map[string]any, 0, len(candidates))
+	for _, m := range candidates {
+		itemBytes, err := marshalToolJSON(m)
+		if err != nil {
+			return nil, err
+		}
+		extra := len(itemBytes)
+		if len(kept) > 0 {
+			extra++ // JSON array comma separator
+		}
+		if usedBytes+extra > maxToolResultBytes {
+			truncated = true
+			break
+		}
+		kept = append(kept, m)
+		usedBytes += extra
+	}
+	out["members"] = kept
+	out["truncated"] = truncated
+	return out, nil
 }
 
 func (s *Service) handleCreateIssue(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
@@ -786,6 +876,15 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 			}
 			payload[field] = val
 		}
+	}
+	// If the caller explicitly clears either assignee_id or assignee_type without
+	// setting the other side, clear both so backend pair validation unassigns cleanly.
+	assigneeTypeVal, hasAssigneeType := payload["assignee_type"]
+	assigneeIDVal, hasAssigneeID := payload["assignee_id"]
+	if hasAssigneeID && assigneeIDVal == nil && !hasAssigneeType {
+		payload["assignee_type"] = nil
+	} else if hasAssigneeType && assigneeTypeVal == nil && !hasAssigneeID {
+		payload["assignee_id"] = nil
 	}
 	if _, exists := args["description_base_revision"]; exists {
 		payload["description_base_revision"] = intArg(args, "description_base_revision", 0)

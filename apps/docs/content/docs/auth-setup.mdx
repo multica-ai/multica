@@ -59,7 +59,9 @@ Common connection modes:
 |---|---|
 | Internal anonymous relay | `SMTP_PORT=25`, leave username and password empty |
 | STARTTLS | `SMTP_PORT=587`; upgrades to TLS by default when the server supports it |
-| Implicit TLS | `SMTP_PORT=465`, or set `SMTP_TLS=implicit` explicitly |
+| Implicit TLS | Set `SMTP_TLS=implicit`, or use `SMTP_PORT=465` with `SMTP_TLS` unset |
+
+Leave `SMTP_USERNAME` empty to skip authentication. For a remote relay that requires authentication, use TLS. Multica uses `LOGIN` if the relay advertises it but not `PLAIN`. Otherwise it tries `PLAIN` first. It retries with `LOGIN` only if the relay offers it and rejects `PLAIN` as unsupported, not if the password is wrong.
 
 If `SMTP_FROM_EMAIL` is unset, it falls back to `RESEND_FROM_EMAIL`. Private CAs or self-signed certificates require adding the CA to the container trust store; `SMTP_TLS_INSECURE=true` skips certificate verification and should only be used temporarily on a trusted internal network.
 
