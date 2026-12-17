@@ -173,7 +173,7 @@ var concurrentIndexCleanups = map[string]string{
 	"905_workspace_invitation_workspace_idx":                    "idx_workspace_invitation_workspace",
 	"904_feedback_workspace_idx":                                "idx_feedback_workspace",
 	"873_inbox_archived_by_issue_idx":                           "idx_inbox_archived_by_issue",
-	"840_wakeup_callback_token_idx":                             "idx_wakeup_callback_token_hash",
+	"880_wakeup_callback_token_idx":                             "idx_wakeup_callback_token_hash",
 	"868_attachment_issue_workspace_idx":                        "idx_attachment_issue_workspace",
 	"861_secret_finding_issue_idx":                              "idx_secret_finding_issue",
 	"860_secret_finding_workspace_status_idx":                   "idx_secret_finding_workspace_status",
