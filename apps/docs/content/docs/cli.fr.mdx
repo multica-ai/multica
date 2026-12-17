@@ -292,10 +292,13 @@ multica skill get <skill-id>
 multica skill import --url <skill-url>
 multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
+multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
 Pour détacher plusieurs skills, passez leurs ID séparés par des virgules à `remove`. La commande s'arrête à la première erreur sans rétablir les liens déjà supprimés. Vérifiez la liste avec `multica agent skills list <agent-id>` avant de réessayer.
+
+`set` remplace toute la liste de skills de l'agent par les ID fournis et détache les skills absents de la liste. Un skill qui reste dans la liste conserve son état activé ou désactivé ; les skills ajoutés sont activés.
 
 Lorsqu'un import rencontre un skill du même nom, le comportement par défaut est de s'arrêter sans modifier le contenu existant. Choisissez selon votre intention :
 

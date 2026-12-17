@@ -195,8 +195,13 @@ WHERE agent_id = $1 AND skill_id = $2;
 DELETE FROM agent_skill
 WHERE agent_id = $1 AND skill_id = $2;
 
--- name: RemoveAllAgentSkills :exec
-DELETE FROM agent_skill WHERE agent_id = $1;
+-- name: RemoveAgentSkillsNotIn :exec
+-- Unbinds every skill not in keep_skill_ids. Bindings that stay are left
+-- untouched, so their enabled flag survives a full replace. A NULL list is
+-- treated as empty and removes everything.
+DELETE FROM agent_skill
+WHERE agent_id = @agent_id
+  AND skill_id <> ALL(COALESCE(sqlc.narg('keep_skill_ids')::uuid[], '{}'::uuid[]));
 
 -- name: ListAgentSkillIDs :many
 -- Every skill bound to the agent, enabled or not.
