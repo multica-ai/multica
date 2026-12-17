@@ -297,11 +297,11 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	if gateway != "" {
 		fmt.Fprintf(&b, "On `%s`, find tools with `apps_search_tools`, read the schema with `apps_get_tool`, then call `apps_run_tool`. "+
 			"Allowed calls run immediately and return their result. Never work around a blocked call. "+
-			"For a `not connected` account, call `apps_request_connection` and end your turn.\n", gateway)
+			"If the task needs a `not connected` account, call `apps_request_connection` and end your turn.\n", gateway)
 	}
 	if remote {
 		b.WriteString("Call the tools of an app on its own MCP server directly. " +
-			"For a `not connected` account, call `apps_request_connection` on `multica_apps` and end your turn.\n")
+			"If the task needs a `not connected` account, call `apps_request_connection` on `multica_apps` and end your turn.\n")
 	}
 	if hasCLI {
 		// Print an invocation only when the sidecar and the verified binary
@@ -309,13 +309,13 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 		// never points at an unverified `lark-cli` on PATH.
 		switch {
 		case cliNotConnected && noGateway:
-			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. Tell the person who triggered this run that the Feishu / Lark account needs to be connected in Multica, and end your turn. Do not run `lark-cli` from `PATH`.\n")
+			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. If this task requires Feishu / Lark, tell the person who triggered this run that the Feishu / Lark account needs to be connected in Multica, and end your turn; otherwise continue the task. Do not run `lark-cli` from `PATH`.\n")
 		case cliNotConnected:
-			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. Call `apps_request_connection` on `multica_apps` and end your turn. Do not run `lark-cli` from `PATH`.\n")
+			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. If this task requires Feishu / Lark, call `apps_request_connection` on `multica_apps` and end your turn; otherwise continue the task. Do not run `lark-cli` from `PATH`.\n")
 		case cliProxyUnavailable:
-			b.WriteString("`lark-cli` is unavailable in this run: Multica could not start its authentication proxy. Do not run `lark-cli` from `PATH`; report that Feishu / Lark is unavailable in this run.\n")
+			b.WriteString("`lark-cli` is unavailable in this run: Multica could not start its authentication proxy. Do not run `lark-cli` from `PATH`. If this task requires Feishu / Lark, report that it is unavailable in this run.\n")
 		case hasMissingCLIBinary:
-			b.WriteString("Note: a compatible official `lark-cli` (`>= v1.0.46`) was not detected and could not be downloaded automatically on this runtime host (network may be restricted). Do NOT invoke an unverified `lark-cli` from `PATH`. Ask the user to retry installation from the Feishu app / Runtime page, run `multica daemon ensure-lark-cli` (optionally with `MULTICA_LARK_CLI_DOWNLOAD_BASE_URL`), or set `MULTICA_LARK_CLI_PATH` to a compatible `>= v1.0.46` binary.\n")
+			b.WriteString("Note: a compatible official `lark-cli` (`>= v1.0.46`) was not detected and could not be downloaded automatically on this runtime host (network may be restricted). Do NOT invoke an unverified `lark-cli` from `PATH`. If this task requires Feishu / Lark, ask the user to retry installation from the Feishu app / Runtime page, run `multica daemon ensure-lark-cli` (optionally with `MULTICA_LARK_CLI_DOWNLOAD_BASE_URL`), or set `MULTICA_LARK_CLI_PATH` to a compatible `>= v1.0.46` binary.\n")
 		default:
 			cmd := larkCLICommand()
 			fmt.Fprintf(&b, "For CLI apps (`lark-cli`), invoke only the verified `%s` in your shell, never `lark-cli` from `PATH`. Multica pre-configures proxy authentication and enforces workspace policies. Inspect built-in usage guides with `%s skills list` / `%s skills read <skill>`. ", cmd, cmd, cmd)
