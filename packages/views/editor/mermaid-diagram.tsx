@@ -19,7 +19,7 @@
  * export or blow up is always what you were looking at.
  *
  * The inline preview opens fitted — the whole diagram, within the column's
- * width and MERMAID_PREVIEW_MAX_HEIGHT_PX — with zoom buttons to step in
+ * width and the height available above the controls — with buttons to zoom in
  * from there (MUL-7766). Browsing a thread reads every diagram in full; the
  * viewer is for when the detail matters.
  *
@@ -47,6 +47,7 @@ import { useT } from "../i18n";
 import { DYNAMIC_BLOCK_COLLAPSE_AT_PX, DynamicBlockSkeleton } from "./dynamic-block";
 import { useDragToScroll } from "./hooks/use-drag-to-scroll";
 import { useInlineZoom, type InlineZoom } from "./hooks/use-inline-zoom";
+import { usePreviewReady } from "./hooks/use-preview-ready";
 import { useThemeVersion } from "./hooks/use-theme-version";
 import { MermaidViewer } from "./mermaid-viewer";
 import { hashSource } from "./utils/source-hash";
@@ -185,6 +186,8 @@ const MERMAID_LAYOUT_CACHE_PREFIX = "multica:mermaid:layout:";
 
 // `.mermaid-diagram` padding, top plus bottom (1rem each).
 const DIAGRAM_PADDING_Y_PX = 32;
+// The framed preview also reserves a 28px zoom row below the scroll box.
+const FRAMED_INSET_Y_PX = DIAGRAM_PADDING_Y_PX + 28;
 
 /**
  * Tallest the inline preview draws a fitted diagram: the frame's collapse
@@ -197,7 +200,7 @@ export const MERMAID_PREVIEW_MAX_HEIGHT_PX =
 
 /**
  * Height a framed diagram's body will take: the fitted height of this exact
- * chart plus the container's padding when it already rendered in this
+ * chart plus padding and the zoom row when it already rendered in this
  * session, otherwise the skeleton default. Exported so the near-viewport lazy
  * shell (rich-content/lazy-rich-block.tsx) reserves the SAME space this
  * component would, instead of maintaining a second guess at the size.
@@ -210,7 +213,11 @@ export const MERMAID_PREVIEW_MAX_HEIGHT_PX =
  */
 export function framedMermaidBodyHeightPx(chart: string): number {
   const cached = readCachedLayout(chart);
-  return cached ? previewHeightOf(cached) + DIAGRAM_PADDING_Y_PX : MERMAID_SKELETON_HEIGHT_PX;
+  return cached ? framedHeight(cached) : MERMAID_SKELETON_HEIGHT_PX;
+}
+
+function framedHeight(layout: CachedLayout): number {
+  return Math.min(previewHeightOf(layout) + FRAMED_INSET_Y_PX, DYNAMIC_BLOCK_COLLAPSE_AT_PX);
 }
 
 interface CachedLayout extends Size {
@@ -484,11 +491,15 @@ export function MermaidDiagram({
     onErrorChange?.(error);
   }, [error, onErrorChange]);
 
+  const maxHeight = frame
+    ? DYNAMIC_BLOCK_COLLAPSE_AT_PX - FRAMED_INSET_Y_PX
+    : MERMAID_PREVIEW_MAX_HEIGHT_PX;
   const zoom = useInlineZoom({
     content: rendered?.layout ?? null,
-    maxHeight: MERMAID_PREVIEW_MAX_HEIGHT_PX,
+    maxHeight,
     scrollRef,
   });
+  usePreviewReady(rendered !== null);
 
   // Record the fitted height once the column has been measured, so the next
   // mount of this chart reserves exactly the space it will take. `rendered`
@@ -548,13 +559,10 @@ export function MermaidDiagram({
   // height (cached real height when available, fallback default otherwise).
   // Once the iframe renders, drop the min-height — the iframe's own height
   // drives layout. If the cache was right, this transition is zero-shift.
+  const cachedHeight = frame ? framedHeight : previewHeightOf;
   const containerStyle: CSSProperties | undefined = rendered
     ? undefined
-    : {
-        minHeight: skeletonLayout
-          ? previewHeightOf(skeletonLayout) + (frame ? DIAGRAM_PADDING_Y_PX : 0)
-          : MERMAID_SKELETON_HEIGHT_PX,
-      };
+    : { minHeight: skeletonLayout ? cachedHeight(skeletonLayout) : MERMAID_SKELETON_HEIGHT_PX };
 
   return (
     <div
@@ -578,7 +586,7 @@ export function MermaidDiagram({
           <div
             ref={scrollRef}
             className="mermaid-diagram-scroll"
-            style={{ maxHeight: MERMAID_PREVIEW_MAX_HEIGHT_PX }}
+            style={{ maxHeight }}
             {...dragToScroll}
           >
             <iframe
@@ -592,9 +600,7 @@ export function MermaidDiagram({
               title={t(($) => $.mermaid.diagram_label)}
             />
           </div>
-          {/* Framed, the zoom floats on its own: the frame's title bar holds
-              the other actions. Standalone it joins the toolbar, because two
-              pills stacked on a short, wide diagram covered most of it. */}
+          {/* Keep the last node visible even on touch, where controls stay up. */}
           {frame && <MermaidZoomControls zoom={zoom} />}
           {!frame && (
             <div className="mermaid-diagram-toolbar">
