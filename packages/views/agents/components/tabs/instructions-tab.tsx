@@ -29,6 +29,7 @@ export function InstructionsTab({
   const [systemOpen, setSystemOpen] = useState(false);
   const persisted = agent.instructions ?? "";
   const persistedRef = useRef({ agentId: agent.id, instructions: persisted });
+  const seenPersistedRef = useRef(persisted);
   const localRef = useRef(value);
   localRef.current = value;
   const isDirty = value !== persisted;
@@ -49,11 +50,15 @@ export function InstructionsTab({
   useEffect(() => {
     const previous = persistedRef.current;
     const switchingAgents = previous.agentId !== agent.id;
+    const persistedChanged = seenPersistedRef.current !== persisted;
+    seenPersistedRef.current = persisted;
 
     // The parent publishes the value optimistically while a save is in
     // flight. Neither that snapshot nor a later rollback is confirmed server
     // state, so keep the submitted value available for retry on failure.
-    if (!switchingAgents && saving) return;
+    // A save finishing is not a server change either: only a copy that
+    // arrives afterwards may replace the baseline the save left behind.
+    if (!switchingAgents && (saving || !persistedChanged)) return;
 
     const wasLocallyDirty = localRef.current !== previous.instructions;
     persistedRef.current = { agentId: agent.id, instructions: persisted };

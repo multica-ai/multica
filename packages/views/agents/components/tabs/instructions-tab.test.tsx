@@ -64,6 +64,52 @@ describe("InstructionsTab", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
+  it("keeps restored text when a stale refetch lands before the save confirms", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const editor = (agent: Agent) => (
+      <AgentInstructionsSection agent={agent} canEdit onUpdate={() => pending} />
+    );
+    const original = baseAgent.instructions ?? "";
+    const view = renderWithI18n(editor(baseAgent));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const user = await typeInstructions("Submitted");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    view.rerender(editor({ ...baseAgent, instructions: "Submitted" }));
+    await typeInstructions(original);
+    // A list refetch that started before the write returns the old copy.
+    view.rerender(editor(baseAgent));
+    await act(async () => finish());
+    view.rerender(editor(baseAgent));
+    // The confirmed copy arrives after the editor finished saving.
+    view.rerender(editor({ ...baseAgent, instructions: "Submitted" }));
+
+    expect(screen.getByLabelText("Instructions")).toHaveValue(original);
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("keeps submitted edits when the rollback arrives after the failure", async () => {
+    let rejectSave!: (reason?: unknown) => void;
+    const onSave = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectSave = reject;
+        }),
+    );
+    const { rerender } = renderWithI18n(tab(baseAgent, onSave));
+    const user = await typeInstructions("Inspect the patch.");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    rerender(tab({ ...baseAgent, instructions: "Inspect the patch." }, onSave));
+    await act(async () => rejectSave(new Error("Update failed")));
+    rerender(tab(baseAgent, onSave));
+
+    expect(screen.getByLabelText("Instructions")).toHaveValue(
+      "Inspect the patch.",
+    );
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("saves only the instructions; starters live in General settings", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     renderWithI18n(tab(baseAgent, onSave));
