@@ -43,6 +43,7 @@ export function PageWidthMenuControl() {
             <button
               key={id}
               type="button"
+              tabIndex={-1}
               aria-pressed={active}
               data-testid={`page-width-option-${id}`}
               onClick={() => set({ contentWidth: id })}

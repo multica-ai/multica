@@ -232,7 +232,8 @@ const DENSITY_VARIABLES = {
   "--nav-item-height": ["1.75rem", "2.25rem"],
   "--nav-item-padding-y": ["0.25rem", "0.5rem"],
   "--detail-page-padding-y": ["1.25rem", "2.5rem"],
-  "--detail-section-gap": ["1rem", "2rem"],
+  "--detail-section-gap": ["1.25rem", "2.5rem"],
+  "--chat-message-padding-y": ["0.25rem", "0.75rem"],
   "--comment-card-padding-x": ["0.75rem", "1.25rem"],
   "--comment-card-padding-y": ["0.5rem", "1rem"],
   "--comment-body-indent": ["0px", "2rem"],
@@ -251,7 +252,8 @@ function densityVariables(density: Density): Record<string, string | null> {
 const CONTENT_WIDTH_VARIABLES = {
   "--content-max-width": ["clamp(66rem, 86cqi, 84rem)", "100%"],
   "--object-page-max-width": ["64rem", "100%"],
-  "--reading-gutter-desktop": ["2.25rem", "2rem"],
+  "--reading-gutter-compact": ["1.5rem", "0.75rem"],
+  "--reading-gutter-desktop": ["2rem", "1rem"],
 } as const satisfies Record<string, readonly [wide: string, full: string]>;
 
 function contentWidthVariables(width: ContentWidth): Record<string, string | null> {

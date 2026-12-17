@@ -695,7 +695,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 }
                 onBlur={solo ? undefined : liveTitle.blur}
               />
-              <div className="mt-3 mb-8 flex items-center gap-2 text-caption text-muted-foreground">
+              <div className="mt-3 mb-[var(--detail-section-gap,2rem)] flex items-center gap-2 text-caption text-muted-foreground">
                 <ActorAvatar
                   actorType={doc.updatedByType}
                   actorId={doc.updatedById}

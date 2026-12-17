@@ -37,7 +37,7 @@ import { PanelDisclosure } from "./panel-nav";
 
 /** The reading column of an object page; the header above it stays full width. */
 export const OBJECT_PAGE_BODY =
-  "mx-auto w-full max-w-[var(--object-page-max-width,760px)] px-[var(--space-lg,1.5rem)] py-[var(--detail-page-padding-y,var(--space-xl,2rem))]";
+  "mx-auto w-full max-w-[var(--object-page-max-width,760px)] px-[var(--reading-gutter-compact,var(--space-lg,1.5rem))] py-[var(--detail-page-padding-y,var(--space-xl,2rem))] space-y-[var(--detail-section-gap,2rem)]";
 
 const OBJECT_PAGE_SCROLL_KEY = "object";
 
