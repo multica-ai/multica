@@ -1,28 +1,38 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { withIdempotencyKey } from "./comment-idempotency";
+import { createIdempotencyKey, findReusableKey } from "./comment-idempotency";
 
-const request = { content: "ping", parentId: "root-1", attachmentIds: ["file-1"] };
+const target = { wsId: "workspace-1", issueId: "issue-1", authorId: "user-1" };
+const request = { ...target, content: "ping", parentId: "root-1", attachmentIds: ["file-1"] };
 
-describe("withIdempotencyKey", () => {
-  it("gives every comment its own random UUID, even when the text repeats", () => {
-    const first = withIdempotencyKey(request, null).idempotencyKey;
+describe("createIdempotencyKey", () => {
+  it("gives every comment its own random UUID", () => {
+    const first = createIdempotencyKey();
     expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(withIdempotencyKey(request, null).idempotencyKey).not.toBe(first);
+    expect(createIdempotencyKey()).not.toBe(first);
+  });
+});
+
+describe("findReusableKey", () => {
+  it("reuses the key of an earlier send of the same comment", () => {
+    expect(findReusableKey({ ...request }, [{ ...request, idempotencyKey: "key-1" }])).toBe("key-1");
   });
 
-  it("keeps the key of a failed comment sent again unchanged", () => {
-    const failed = withIdempotencyKey(request, null);
-    expect(withIdempotencyKey({ ...request }, failed)).toEqual(failed);
+  it("finds nothing without an earlier send", () => {
+    expect(findReusableKey(request, [])).toBeUndefined();
   });
 
-  it.each([{ content: "ping!" }, { parentId: undefined }, { attachmentIds: undefined }])(
-    "uses a new key when the failed comment was changed: %o",
-    (change) => {
-      const failed = withIdempotencyKey(request, null);
-      expect(withIdempotencyKey({ ...request, ...change }, failed).idempotencyKey).not.toBe(
-        failed.idempotencyKey,
-      );
-    },
-  );
+  it.each([
+    { content: "ping!" },
+    { parentId: undefined },
+    { attachmentIds: undefined },
+    { attachmentIds: ["file-2", "file-1"] },
+    { issueId: "issue-2" },
+    { wsId: "workspace-2" },
+    { authorId: "user-2" },
+  ])("does not reuse the key when anything changed: %o", (change) => {
+    expect(
+      findReusableKey({ ...request, ...change }, [{ ...request, idempotencyKey: "key-1" }]),
+    ).toBeUndefined();
+  });
 });

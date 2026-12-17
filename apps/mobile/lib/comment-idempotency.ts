@@ -23,23 +23,36 @@ export function createIdempotencyKey(): string {
   });
 }
 
+/** Where a comment goes and who sends it. */
+export interface CommentTarget {
+  wsId: string;
+  issueId: string;
+  authorId: string;
+}
+
 /**
- * Keys a comment sent from the composer. A failed send puts its text back into
- * the composer, so sending it again unchanged is the same comment and keeps
- * the key. Any change needs a new one: the server ignores the body of a
- * request whose key it knows.
+ * Finds the key to reuse for a comment sent from the composer. A failed send
+ * puts its text back into the composer, so sending it again unchanged is the
+ * same comment and keeps the key of that failed (or still in-flight) send.
+ * Any change needs a new key: the server ignores the body of a request whose
+ * key it knows. Once a send succeeds or is discarded it is no longer a
+ * candidate, so the same text sent later is a new comment.
  */
-export function withIdempotencyKey(
-  request: CommentRequest,
-  lastFailed: KeyedCommentRequest | null,
-): KeyedCommentRequest {
-  const unchanged =
-    lastFailed !== null &&
-    lastFailed.content === request.content &&
-    lastFailed.parentId === request.parentId &&
-    (lastFailed.attachmentIds ?? []).join() === (request.attachmentIds ?? []).join();
-  return {
-    ...request,
-    idempotencyKey: unchanged ? lastFailed.idempotencyKey : createIdempotencyKey(),
-  };
+export function findReusableKey(
+  request: CommentRequest & CommentTarget,
+  candidates: Iterable<KeyedCommentRequest & CommentTarget>,
+): string | undefined {
+  for (const sent of candidates) {
+    if (
+      sent.wsId === request.wsId &&
+      sent.issueId === request.issueId &&
+      sent.authorId === request.authorId &&
+      sent.content === request.content &&
+      sent.parentId === request.parentId &&
+      (sent.attachmentIds ?? []).join() === (request.attachmentIds ?? []).join()
+    ) {
+      return sent.idempotencyKey;
+    }
+  }
+  return undefined;
 }

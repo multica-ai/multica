@@ -8,11 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/data/api";
 import { appConfigOptions } from "@/data/queries/billing";
 import { issueKeys } from "@/data/queries/issue-keys";
-import { appendTimelineEntry } from "@/data/realtime/issue-ws-updaters";
+import { appendTimelineEntry, commentToTimelineEntry } from "@/data/realtime/issue-ws-updaters";
 import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
 import { useAuthStore } from "@/data/auth-store";
 import {
   discardFailedComment,
+  keyComposerComment,
   useCancelTask,
   useCreateComment,
   useDeleteComment,
@@ -96,19 +97,26 @@ function seedThread() {
 describe("useCreateComment retry after a lost response", () => {
   const saved = comment("comment-1");
   let server: TimelineEntry[];
+  let refetchFails: boolean;
   let stopWatching: () => void;
 
   beforeEach(async () => {
     server = [];
-    state.qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    refetchFails = false;
+    state.qc = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
     const timeline = new QueryObserver<TimelineEntry[]>(state.qc, {
       queryKey: timelineKey,
-      queryFn: async () => [...server],
+      queryFn: async () => {
+        if (refetchFails) throw new Error("offline");
+        return [...server];
+      },
     });
     stopWatching = timeline.subscribe(() => {});
     await vi.waitFor(() => expect(state.qc.getQueryData(timelineKey)).toEqual([]));
     vi.mocked(useAuthStore).mockReturnValue("user-1");
-    useFailedCommentsStore.setState({ failed: {} });
+    useFailedCommentsStore.setState({ failed: {}, sending: {} });
     // The server saves the comment, but only the second attempt hears back.
     vi.mocked(api.createComment)
       .mockReset()
@@ -151,6 +159,97 @@ describe("useCreateComment retry after a lost response", () => {
       expect(useFailedCommentsStore.getState().failed).toEqual({});
     },
   );
+
+  const target = { wsId, issueId, authorId: "user-1" };
+  const typed = { content: "ping", parentId: "root-1" };
+  const sendFromComposer = () =>
+    useCreateComment(issueId).mutateAsync(keyComposerComment(state.qc, target, typed));
+  const failedRows = () => Object.entries(useFailedCommentsStore.getState().failed);
+  const keysSent = () =>
+    vi.mocked(api.createComment).mock.calls.map(([, , opts]) => opts?.idempotencyKey);
+
+  it("reuses the key when the restored text is sent again from the composer, and replaces the failed row", async () => {
+    await expect(sendFromComposer()).rejects.toThrow("timed out");
+    expect(failedRows()).toHaveLength(1);
+
+    await sendFromComposer();
+
+    const [first, second] = keysSent();
+    expect(second).toBe(first);
+    await vi.waitFor(() => expect(state.qc.getQueryData(timelineKey)).toEqual([saved]));
+    expect(useFailedCommentsStore.getState()).toMatchObject({ failed: {}, sending: {} });
+  });
+
+  it("keeps one failed row when sending from the composer keeps failing", async () => {
+    vi.mocked(api.createComment).mockReset().mockRejectedValue(new Error("Network request failed"));
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await expect(sendFromComposer()).rejects.toThrow("Network request failed");
+    }
+
+    expect(new Set(keysSent()).size).toBe(1);
+    expect(failedRows()).toHaveLength(1);
+    const rows = state.qc.getQueryData<TimelineEntry[]>(timelineKey) ?? [];
+    expect(rows.map((e) => e.id)).toEqual([failedRows()[0]![0]]);
+  });
+
+  it("reuses the key of a Retry still in flight", async () => {
+    await expect(sendFromComposer()).rejects.toThrow("timed out");
+    const [[optimisticId, failed]] = failedRows();
+    discardFailedComment(state.qc, wsId, issueId, optimisticId);
+    let answer!: (saved: Comment) => void;
+    vi.mocked(api.createComment).mockReset().mockReturnValueOnce(
+      new Promise<Comment>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const retry = useCreateComment(issueId).mutateAsync(failed);
+    // A second tap lands in a later task, after the retry has registered.
+    await vi.waitFor(() =>
+      expect(Object.keys(useFailedCommentsStore.getState().sending)).toHaveLength(1),
+    );
+
+    expect(keyComposerComment(state.qc, target, typed).idempotencyKey).toBe(failed.idempotencyKey);
+    answer({ id: saved.id } as Comment);
+    await retry;
+  });
+
+  it.each(["Retry succeeds", "the row is discarded"])(
+    "gives the same text a new key once %s",
+    async (ending) => {
+      await expect(sendFromComposer()).rejects.toThrow("timed out");
+      const [[optimisticId, failed]] = failedRows();
+      discardFailedComment(state.qc, wsId, issueId, optimisticId);
+      if (ending === "Retry succeeds") await useCreateComment(issueId).mutateAsync(failed);
+
+      expect(keyComposerComment(state.qc, target, typed).idempotencyKey).not.toBe(
+        failed.idempotencyKey,
+      );
+    },
+  );
+
+  it("shows the saved comment and clears the send when the refetch after it fails", async () => {
+    const savedComment = {
+      id: "comment-1",
+      issue_id: issueId,
+      author_type: "member",
+      author_id: "user-1",
+      content: "ping",
+      type: "comment",
+      parent_id: "root-1",
+      reactions: [],
+      attachments: [],
+      created_at: "2026-09-11T07:00:00Z",
+      updated_at: "2026-09-11T07:00:00Z",
+    } as unknown as Comment;
+    vi.mocked(api.createComment).mockReset().mockResolvedValueOnce(savedComment);
+    refetchFails = true;
+
+    await sendFromComposer();
+
+    expect(state.qc.getQueryData(timelineKey)).toEqual([commentToTimelineEntry(savedComment)]);
+    expect(useFailedCommentsStore.getState()).toMatchObject({ failed: {}, sending: {} });
+  });
 });
 
 describe("useDeleteComment", () => {
