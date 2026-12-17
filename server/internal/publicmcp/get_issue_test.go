@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,7 +23,9 @@ type issueFixture struct {
 	pinned      []map[string]any
 	threads     []map[string]any // thread roots, oldest first
 	thread      []map[string]any // root, then replies oldest first
-	truncated   bool             // the backend capped the thread list
+	rootCap     int              // thread summaries per backend window; 0 for all
+	source      map[string]any   // a large issue field, when set
+	tails       []int            // tail of every thread read, in order
 }
 
 func commentID(n int) string {
@@ -66,6 +69,9 @@ func (f *issueFixture) service(t *testing.T) *Service {
 			"description":          f.description,
 			"description_revision": 4,
 		}
+		if f.source != nil {
+			issue["source_context"] = f.source
+		}
 		if req.URL.Query().Get("include") == "pinned_comments" {
 			issue["pinned_comments"] = nonNilSlice(f.pinned)
 		}
@@ -74,10 +80,7 @@ func (f *issueFixture) service(t *testing.T) *Service {
 	r.Get("/api/issues/{id}/comments", func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
 		if q.Get("roots_only") == "true" {
-			if f.truncated {
-				w.Header().Set(headerCommentsTruncated, "true")
-			}
-			writeJSON(w, nonNilSlice(f.threads))
+			writeJSON(w, nonNilSlice(f.window(w, q, f.threads, f.rootCap)))
 			return
 		}
 		if q.Get("thread") != commentID(0) {
@@ -85,24 +88,8 @@ func (f *issueFixture) service(t *testing.T) *Service {
 			return
 		}
 		tail, _ := strconv.Atoi(q.Get("tail"))
-		replies := f.thread[1:]
-		if beforeID := q.Get("before_id"); beforeID != "" {
-			if q.Get("before") != "at-"+beforeID {
-				t.Errorf("before = %q, want the cursor issued with before_id %s", q.Get("before"), beforeID)
-			}
-			for i, c := range replies {
-				if c["id"] == beforeID {
-					replies = replies[:i]
-					break
-				}
-			}
-		}
-		if len(replies) > tail {
-			replies = replies[len(replies)-tail:]
-			oldest := stringVal(replies[0]["id"])
-			w.Header().Set(headerNextBefore, "at-"+oldest)
-			w.Header().Set(headerNextBeforeID, oldest)
-		}
+		f.tails = append(f.tails, tail)
+		replies := f.window(w, q, f.thread[1:], tail)
 		writeJSON(w, append([]map[string]any{f.thread[0]}, replies...))
 	})
 	r.Get("/api/issues/{id}/comments/{commentId}", func(w http.ResponseWriter, req *http.Request) {
@@ -118,6 +105,30 @@ func (f *issueFixture) service(t *testing.T) *Service {
 		http.Error(w, `{"error":"comment not found"}`, http.StatusNotFound)
 	})
 	return New(Config{Backend: r})
+}
+
+// window serves the newest limit comments below the request's cursor, with
+// the cursor of the rest in headers. The fake cursor names the oldest
+// comment returned.
+func (f *issueFixture) window(w http.ResponseWriter, q url.Values, comments []map[string]any, limit int) []map[string]any {
+	if beforeID := q.Get("before_id"); beforeID != "" {
+		if q.Get("before") != "at-"+beforeID {
+			panic(fmt.Sprintf("before = %q, want the cursor issued with before_id %s", q.Get("before"), beforeID))
+		}
+		for i, c := range comments {
+			if c["id"] == beforeID {
+				comments = comments[:i]
+				break
+			}
+		}
+	}
+	if limit > 0 && len(comments) > limit {
+		comments = comments[len(comments)-limit:]
+		oldest := stringVal(comments[0]["id"])
+		w.Header().Set(headerNextBefore, "at-"+oldest)
+		w.Header().Set(headerNextBeforeID, oldest)
+	}
+	return comments
 }
 
 // callGetIssue returns the decoded result, the size of the tool result text,
@@ -164,7 +175,14 @@ func mustGetIssue(t *testing.T, svc *Service, args map[string]any) map[string]an
 }
 
 // readAllPages follows next_cursor from a first call and returns each page.
+// Follow-up calls pass only what the tool description asks for: the issue,
+// the thread_id, and the cursor.
 func readAllPages(t *testing.T, svc *Service, args map[string]any) []map[string]any {
+	t.Helper()
+	return followCursor(t, svc, args, "next_cursor")
+}
+
+func followCursor(t *testing.T, svc *Service, args map[string]any, cursorKey string) []map[string]any {
 	t.Helper()
 	var pages []map[string]any
 	for {
@@ -173,12 +191,15 @@ func readAllPages(t *testing.T, svc *Service, args map[string]any) []map[string]
 		}
 		page := mustGetIssue(t, svc, args)
 		pages = append(pages, page)
-		next, ok := page["next_cursor"].(string)
+		next, ok := page[cursorKey].(string)
 		if !ok {
 			return pages
 		}
-		args = copyArgs(args)
-		args["cursor"] = next
+		follow := map[string]any{"issue": args["issue"], "cursor": next}
+		if thread, ok := args["thread_id"]; ok {
+			follow["thread_id"] = thread
+		}
+		args = follow
 	}
 }
 
@@ -233,7 +254,7 @@ func TestGetIssueSmallResultUnchanged(t *testing.T) {
 		},
 	}
 	page := mustGetIssue(t, f.service(t), map[string]any{"issue": "ACM-42"})
-	for _, key := range []string{"next_cursor", "history_truncated"} {
+	for _, key := range []string{"next_cursor", "pinned_next_cursor", "omitted_issue_fields"} {
 		if _, ok := page[key]; ok {
 			t.Fatalf("small result has %s: %v", key, page)
 		}
@@ -268,7 +289,7 @@ func TestGetIssueFullResultWithoutCommentsUnchanged(t *testing.T) {
 // Many threads come back newest first across pages; every page is valid JSON
 // within the limit, the first carries the issue, and each thread appears once.
 func TestGetIssuePagesThreadSummaries(t *testing.T) {
-	f := &issueFixture{description: "What is going on?", truncated: true}
+	f := &issueFixture{description: "What is going on?", rootCap: 120}
 	var want []string
 	for i := 1; i <= 300; i++ {
 		f.threads = append(f.threads, fixtureComment(i, nil, strings.Repeat("讨论 ", 60)))
@@ -303,13 +324,6 @@ func TestGetIssuePagesThreadSummaries(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("pages joined to %d threads, want all 300 once and in order", len(got))
 	}
-	last := pages[len(pages)-1]
-	if last["history_truncated"] != true {
-		t.Fatalf("last page does not report the threads the backend left out")
-	}
-	if first["history_truncated"] != nil {
-		t.Fatalf("first page reports history_truncated before the oldest thread was reached")
-	}
 }
 
 // An expanded thread keeps its question on the first page and pages through
@@ -324,6 +338,11 @@ func TestGetIssuePagesThreadReplies(t *testing.T) {
 	pages := readAllPages(t, f.service(t), map[string]any{
 		"issue": "ACM-42", "thread_id": commentID(0), "comment_limit": 50,
 	})
+	for i, tail := range f.tails {
+		if tail != 50 {
+			t.Fatalf("thread read %d used tail %d, want the first call's comment_limit 50 throughout", i+1, tail)
+		}
+	}
 	firstIDs := listIDs(t, pages[0], "comments")
 	if firstIDs[0] != commentID(0) {
 		t.Fatalf("first page starts with %s, want the thread root", firstIDs[0])
@@ -530,5 +549,65 @@ func TestGetIssueCutRepliesPageInOrder(t *testing.T) {
 		if n := intVal(cut["content_next_offset"]); n == 0 || n != len(stringVal(cut["content"])) {
 			t.Fatalf("page %d reply cut at %v, want its start and where it stops", i+1, cut["content_next_offset"])
 		}
+	}
+}
+
+// Many pinned comments page through pinned_next_cursor; the first page still
+// carries the issue and the latest threads beside the newest pins.
+func TestGetIssuePagesManyPins(t *testing.T) {
+	f := &issueFixture{threads: []map[string]any{fixtureComment(1, nil, "latest status")}}
+	var want []string
+	for i := 0; i < 150; i++ {
+		f.pinned = append(f.pinned, fixtureComment(1000+i, nil, strings.Repeat("Decision. ", 80)))
+		want = append(want, commentID(1000+i))
+	}
+	svc := f.service(t)
+	pages := followCursor(t, svc, map[string]any{"issue": "ACM-42"}, "pinned_next_cursor")
+	first := pages[0]
+	if issue := first["issue"].(map[string]any); issue["title"] != "Long discussion" || issue["status"] != "in_progress" {
+		t.Fatalf("first page issue = %v, want its fields", issue)
+	}
+	if got := listIDs(t, first, "comment_threads"); len(got) != 1 {
+		t.Fatalf("first page comment_threads = %v, want the latest thread beside the pins", got)
+	}
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		got = append(got, listIDs(t, pages[i], "pinned_comments")...)
+		if i > 0 {
+			if _, ok := pages[i]["comment_threads"]; ok {
+				t.Fatalf("pin page %d carries comment threads", i+1)
+			}
+		}
+	}
+	if len(pages) < 2 || strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("%d pin pages joined to %d pins, want all 150 once and in order", len(pages), len(got))
+	}
+}
+
+// A large issue field is left out by name rather than breaking the result,
+// with or without comments, and reads back through content_of.
+func TestGetIssueLeavesOutLargeFields(t *testing.T) {
+	source := map[string]any{"kind": "chat", "snapshot": strings.Repeat("transcript line\n", 4500)}
+	f := &issueFixture{source: source, threads: []map[string]any{fixtureComment(1, nil, "status?")}}
+	svc := f.service(t)
+	for _, args := range []map[string]any{
+		{"issue": "ACM-42"},
+		{"issue": "ACM-42", "include_comments": false},
+	} {
+		page := mustGetIssue(t, svc, args)
+		issue := page["issue"].(map[string]any)
+		if _, ok := issue["source_context"]; ok || issue["status"] != "in_progress" {
+			t.Fatalf("%v: issue = %d fields with source_context %v, want it left out and the rest kept", args, len(issue), ok)
+		}
+		if omitted, _ := page["omitted_issue_fields"].([]any); len(omitted) != 1 || omitted[0] != "source_context" {
+			t.Fatalf("%v: omitted_issue_fields = %v, want source_context", args, page["omitted_issue_fields"])
+		}
+	}
+	want, err := marshalToolJSON(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, svc, "source_context", 9); got != string(want) {
+		t.Fatalf("source_context read back as %d bytes, want %d", len(got), len(want))
 	}
 }

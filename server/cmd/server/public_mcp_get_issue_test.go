@@ -19,8 +19,9 @@ import (
 )
 
 // get_issue against the real comment API: a long discussion pages through
-// every thread and reply once, a long reply reads back whole, and reading a
-// comment by ID follows the issue's access rules.
+// every thread, reply, and pin once, past the backend's thread cap and with
+// the window size of the first call; a long reply reads back whole; and
+// reading a comment by ID follows the issue's access rules.
 func TestPublicMCPGetIssuePagesLongDiscussion(t *testing.T) {
 	if testPool == nil {
 		t.Skip("no database connection")
@@ -46,15 +47,21 @@ func TestPublicMCPGetIssuePagesLongDiscussion(t *testing.T) {
 	otherIssue := fx.Issue(t, "Other issue")
 	fx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
 
-	// 150 thread roots with short bodies, one second apart, so their order is
-	// unambiguous; the last one carries a long thread.
+	// More thread roots than the backend returns at once (2,000), with short
+	// bodies one second apart so their order is unambiguous; 150 of them are
+	// pinned, and the newest carries a long thread.
+	const threadCount, pinCount = 2_030, 150
 	ctx := context.Background()
 	if _, err := testPool.Exec(ctx, `
-		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, created_at)
+		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, created_at,
+		                     pinned_at, pinned_by_type, pinned_by_id)
 		SELECT $1, $2, 'member', $3, 'Thread ' || g || ': ' || repeat('status update ', 25), 'comment',
-		       now() - interval '1 day' + g * interval '1 second'
-		FROM generate_series(1, 150) AS g
-	`, issueID, fx.WorkspaceID, fx.UserID); err != nil {
+		       now() - interval '1 day' + g * interval '1 second',
+		       CASE WHEN g % 10 = 0 AND g <= $4 * 10 THEN now() END,
+		       CASE WHEN g % 10 = 0 AND g <= $4 * 10 THEN 'member' END,
+		       CASE WHEN g % 10 = 0 AND g <= $4 * 10 THEN $3::uuid END
+		FROM generate_series(1, $5::int) AS g
+	`, issueID, fx.WorkspaceID, fx.UserID, pinCount, threadCount); err != nil {
 		t.Fatalf("insert threads: %v", err)
 	}
 	var rootID string
@@ -132,10 +139,14 @@ func TestPublicMCPGetIssuePagesLongDiscussion(t *testing.T) {
 	// oldest page first.
 	readAll := func(args map[string]any, key string) ([]string, int) {
 		t.Helper()
+		nextKey := "next_cursor"
+		if key == "pinned_comments" {
+			nextKey = "pinned_next_cursor"
+		}
 		var pages [][]string
 		for {
-			if len(pages) > 50 {
-				t.Fatalf("still paging after 50 pages")
+			if len(pages) > 100 {
+				t.Fatalf("still paging after 100 pages")
 			}
 			payload := mustCall(args)
 			var ids []string
@@ -143,7 +154,7 @@ func TestPublicMCPGetIssuePagesLongDiscussion(t *testing.T) {
 				ids = append(ids, c.(map[string]any)["id"].(string))
 			}
 			pages = append(pages, ids)
-			next, ok := payload["next_cursor"].(string)
+			next, ok := payload[nextKey].(string)
 			if !ok {
 				break
 			}
@@ -160,21 +171,42 @@ func TestPublicMCPGetIssuePagesLongDiscussion(t *testing.T) {
 		return all, len(pages)
 	}
 
-	// Thread summaries: all 150 once, in order, across pages.
-	threads, pageCount := readAll(map[string]any{"issue": issueID}, "comment_threads")
-	if pageCount < 2 || len(threads) != 150 || threads[149] != rootID {
-		t.Fatalf("summaries: %d threads over %d pages, last %v; want 150 over several pages ending with the newest", len(threads), pageCount, threads[len(threads)-1])
+	var wantThreads, wantPins []string
+	rows, err := testPool.Query(ctx, `
+		SELECT id, pinned_at IS NOT NULL FROM comment
+		WHERE issue_id = $1 AND parent_id IS NULL ORDER BY created_at, id
+	`, issueID)
+	if err != nil {
+		t.Fatalf("list roots: %v", err)
 	}
-	seen := map[string]bool{}
-	for _, id := range threads {
-		if seen[id] {
-			t.Fatalf("thread %s returned twice", id)
+	for rows.Next() {
+		var id string
+		var pinned bool
+		if err := rows.Scan(&id, &pinned); err != nil {
+			t.Fatalf("scan root: %v", err)
 		}
-		seen[id] = true
+		wantThreads = append(wantThreads, id)
+		if pinned {
+			wantPins = append(wantPins, id)
+		}
+	}
+	rows.Close()
+
+	// Thread summaries: every thread once, in order, past the backend cap.
+	threads, pageCount := readAll(map[string]any{"issue": issueID}, "comment_threads")
+	if len(threads) != threadCount || strings.Join(threads, ",") != strings.Join(wantThreads, ",") {
+		t.Fatalf("summaries: %d threads over %d pages; want all %d once and in order", len(threads), pageCount, threadCount)
 	}
 
-	// Expanded thread: the root first, then all 70 replies once, in order.
-	got, pageCount := readAll(map[string]any{"issue": issueID, "thread_id": rootID}, "comments")
+	// Pinned comments: every pin once, in order, through pinned_next_cursor.
+	pins, pageCount := readAll(map[string]any{"issue": issueID}, "pinned_comments")
+	if pageCount < 2 || len(pins) != pinCount || strings.Join(pins, ",") != strings.Join(wantPins, ",") {
+		t.Fatalf("pins: %d over %d pages; want all %d once and in order", len(pins), pageCount, pinCount)
+	}
+
+	// Expanded thread: the root first, then all 70 replies once, in order,
+	// with follow-up calls that leave comment_limit out.
+	got, pageCount := readAll(map[string]any{"issue": issueID, "thread_id": rootID, "comment_limit": 50}, "comments")
 	if pageCount < 3 || len(got) != 71 || got[0] != rootID || strings.Join(got[1:], ",") != strings.Join(replyIDs, ",") {
 		t.Fatalf("thread: %d comments over %d pages; want the root and 70 replies in order", len(got), pageCount)
 	}

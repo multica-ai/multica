@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -23,21 +24,24 @@ const (
 
 // Paging headers of the backend comment list.
 const (
-	headerNextBefore        = "X-Multica-Next-Before"
-	headerNextBeforeID      = "X-Multica-Next-Before-Id"
-	headerCommentsTruncated = "X-Comments-Truncated"
+	headerNextBefore   = "X-Multica-Next-Before"
+	headerNextBeforeID = "X-Multica-Next-Before-Id"
 )
 
 const contentOfDescription = "description"
 
-// issueCursor is get_issue's next_cursor. A page is cut from one backend
-// window: the whole list of thread summaries, or in thread mode the replies
-// older than the backend cursor Before/BeforeID (the newest replies when
-// unset). After is the oldest comment of that window already returned, so the
-// next page continues right below it. Positions are comment IDs, not
-// timestamps, because the API reports created_at to the second only.
+// issueCursor is get_issue's next_cursor or pinned_next_cursor. A comment
+// page is cut from one backend window: up to the backend cap of thread
+// summaries, or in thread mode Limit replies, older than the backend cursor
+// Before/BeforeID (the newest when unset). After is the oldest comment of that
+// window already returned, so the next page continues right below it.
+// Positions are comment IDs, not timestamps, because the API reports
+// created_at to the second only. A Pinned cursor pages the pinned comments,
+// which are one list, the same way.
 type issueCursor struct {
+	Pinned   bool   `json:"pinned,omitempty"`
 	Thread   string `json:"thread,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
 	Before   string `json:"before,omitempty"`
 	BeforeID string `json:"before_id,omitempty"`
 	After    string `json:"after,omitempty"`
@@ -61,7 +65,7 @@ func decodeIssueCursor(s, threadID string) (*issueCursor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cursor is not a next_cursor returned by get_issue")
 	}
-	if c.Thread != threadID {
+	if !c.Pinned && c.Thread != threadID {
 		return nil, fmt.Errorf("cursor was returned for a different thread_id; pass the same thread_id as the call that returned it")
 	}
 	return &c, nil
@@ -86,10 +90,11 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 		return nil, fmt.Errorf("cursor pages through comments; it cannot be combined with include_comments=false")
 	}
 
-	// The first page carries the issue and its pins; later pages only the
-	// comments, so every page makes progress through the discussion.
+	// The first page carries the issue and its pins; a cursor page carries
+	// only the list it continues, so every page makes progress.
 	firstPage := cursor == nil
-	issue, pinned, err := s.fetchIssue(ctx, cc, ws, issueRef, includeComments && firstPage)
+	pinnedPage := cursor != nil && cursor.Pinned
+	issue, pinned, err := s.fetchIssue(ctx, cc, ws, issueRef, includeComments && (firstPage || pinnedPage))
 	if err != nil {
 		return nil, err
 	}
@@ -101,62 +106,79 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 			"workspace": ws.Slug,
 			"issue":     issue,
 		},
+		issue:     issue,
+		continued: !firstPage,
 	}
 	page.preview(issue, "description", issueDescriptionPreviewBytes)
 	if !includeComments {
 		return page.fit()
 	}
 
+	if pinnedPage {
+		pins, err := commentsBefore(pinned, cursor.After)
+		if err != nil {
+			return nil, err
+		}
+		page.lists = []*pagedList{newPinnedList(pins, cursor.After)}
+		return page.fit()
+	}
+	if firstPage {
+		pins := newPinnedList(pinned, "")
+		pins.caps = pinnedListCaps
+		page.lists = append(page.lists, pins)
+		for _, c := range pinned {
+			page.preview(c, "content", pinnedCommentPreviewBytes)
+		}
+		cursor = &issueCursor{Thread: threadID}
+	}
+
 	issueID := stringVal(issue["id"])
 	if issueID == "" {
 		issueID = issueRef
 	}
-	if firstPage {
-		page.out["pinned_comments"] = nonNilSlice(pinned)
-		cursor = &issueCursor{Thread: threadID}
+	window := *cursor
+	comments := &pagedList{
+		nextKey: "next_cursor",
+		after:   cursor.After,
+		cursorAt: func(after string) string {
+			window.After = after
+			return window.encode()
+		},
 	}
-	page.continued = !firstPage
-	page.after = cursor.After
+	var replies []map[string]any
+	var next *issueCursor
 	if threadID != "" {
-		root, replies, next, err := s.fetchThreadWindow(ctx, cc, ws, issueID, threadID, commentLimit, cursor.Before, cursor.BeforeID)
+		// Later pages keep the window size of the first, whatever they pass.
+		if cursor.Limit > 0 {
+			commentLimit = cursor.Limit
+		}
+		window.Limit = commentLimit
+		var root map[string]any
+		root, replies, next, err = s.fetchThreadWindow(ctx, cc, ws, issueID, threadID, commentLimit, cursor.Before, cursor.BeforeID)
 		if err != nil {
 			return nil, err
 		}
 		page.out["thread_id"] = threadID
-		page.listKey = "comments"
+		comments.key = "comments"
 		if firstPage && root != nil {
-			page.lead = root
+			comments.lead = root
 			page.preview(root, "content", threadRootPreviewBytes)
 		}
-		if page.items, err = commentsBefore(replies, cursor.After); err != nil {
-			return nil, err
-		}
-		if next != nil {
-			next.Thread = threadID
-			page.tailCursor = next.encode()
-		}
-		window := *cursor
-		page.cursorAt = func(after string) string {
-			window.After = after
-			return window.encode()
-		}
 	} else {
-		threads, truncated, err := s.fetchCommentThreads(ctx, cc, ws, issueID)
+		replies, next, err = s.fetchCommentThreads(ctx, cc, ws, issueID, cursor.Before, cursor.BeforeID)
 		if err != nil {
 			return nil, err
 		}
-		page.listKey = "comment_threads"
-		if page.items, err = commentsBefore(threads, cursor.After); err != nil {
-			return nil, err
-		}
-		page.historyTruncated = truncated
-		page.cursorAt = func(after string) string {
-			return issueCursor{After: after}.encode()
-		}
+		comments.key = "comment_threads"
 	}
-	for _, c := range pinned {
-		page.preview(c, "content", pinnedCommentPreviewBytes)
+	if comments.items, err = commentsBefore(replies, cursor.After); err != nil {
+		return nil, err
 	}
+	if next != nil {
+		next.Thread, next.Limit = window.Thread, window.Limit
+		comments.tailCursor = next.encode()
+	}
+	page.lists = append(page.lists, comments)
 	return page.fit()
 }
 
@@ -188,19 +210,25 @@ func (s *Service) fetchIssue(ctx context.Context, cc *callContext, ws workspaceS
 	return issue, pinned, nil
 }
 
-// fetchCommentThreads reads the summary of every thread root, oldest first.
-// truncated reports that the backend left out threads older than its cap.
-func (s *Service) fetchCommentThreads(ctx context.Context, cc *callContext, ws workspaceSummary, issueID string) ([]map[string]any, bool, error) {
+// fetchCommentThreads reads the summaries of the newest thread roots older
+// than the backend cursor before/beforeID (the newest overall when unset), up
+// to the backend cap, oldest first. next is the backend cursor of the roots
+// left below, nil when none are.
+func (s *Service) fetchCommentThreads(ctx context.Context, cc *callContext, ws workspaceSummary, issueID, before, beforeID string) ([]map[string]any, *issueCursor, error) {
 	params := url.Values{}
 	params.Set("compact", "true")
 	params.Set("roots_only", "true")
 	params.Set("summary", "true")
+	if before != "" {
+		params.Set("before", before)
+		params.Set("before_id", beforeID)
+	}
 	var threads []map[string]any
 	header, err := s.invokeJSONHeader(ctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueID)+"/comments?"+params.Encode(), ws.ID, nil, nil, &threads)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
-	return threads, header.Get(headerCommentsTruncated) == "true", nil
+	return threads, backendCursor(header), nil
 }
 
 // fetchThreadWindow reads a thread's root and its newest limit replies older
@@ -230,11 +258,15 @@ func (s *Service) fetchThreadWindow(ctx context.Context, cc *callContext, ws wor
 		}
 		replies = append(replies, c)
 	}
-	var next *issueCursor
-	if at, id := header.Get(headerNextBefore), header.Get(headerNextBeforeID); at != "" && id != "" {
-		next = &issueCursor{Before: at, BeforeID: id}
+	return root, replies, backendCursor(header), nil
+}
+
+func backendCursor(header http.Header) *issueCursor {
+	at, id := header.Get(headerNextBefore), header.Get(headerNextBeforeID)
+	if at == "" || id == "" {
+		return nil
 	}
-	return root, replies, next, nil
+	return &issueCursor{Before: at, BeforeID: id}
 }
 
 // commentsBefore returns the comments older than the one with ID after; all
@@ -251,9 +283,10 @@ func commentsBefore(comments []map[string]any, after string) ([]map[string]any, 
 	return nil, fmt.Errorf("the comment this cursor continues from no longer exists; read again without cursor")
 }
 
-// readIssueContent returns the issue description or one of its comments from
-// a byte offset, as much as fits one result, with next_offset when more is
-// left. revision lets the reader notice an edit between parts.
+// readIssueContent returns the issue description, another issue field left
+// out of a result (as JSON), or one of the issue's comments from a byte
+// offset, as much as fits one result, with next_offset when more is left.
+// revision lets the reader notice an edit between parts.
 func (s *Service) readIssueContent(ctx context.Context, cc *callContext, ws workspaceSummary, issueRef, contentOf string, offset int) (any, error) {
 	issue, _, err := s.fetchIssue(ctx, cc, ws, issueRef, false)
 	if err != nil {
@@ -268,6 +301,13 @@ func (s *Service) readIssueContent(ctx context.Context, cc *callContext, ws work
 	if contentOf == contentOfDescription {
 		content = stringVal(issue["description"])
 		out["revision"] = issue["description_revision"]
+	} else if field, ok := issue[contentOf]; ok {
+		raw, err := marshalToolJSON(field)
+		if err != nil {
+			return nil, err
+		}
+		content = string(raw)
+		out["revision"] = issue["revision"]
 	} else {
 		issueID := stringVal(issue["id"])
 		if issueID == "" {
@@ -289,20 +329,56 @@ func (s *Service) readIssueContent(ctx context.Context, cc *callContext, ws work
 	return out, nil
 }
 
+// fitLevels are the steps fit takes, in order, when a result is too large:
+// long texts are cut to their previews, then to nothing; issue fields larger
+// than fieldBytes are left out, to be read with content_of.
+var fitLevels = []struct {
+	preview    bool
+	fieldBytes int
+}{
+	{preview: true, fieldBytes: 4_000},
+	{preview: false, fieldBytes: 500},
+}
+
+// pinnedListCaps bound the room the pinned comments take on the first page at
+// each fit level, so the latest discussion still shows beside them.
+var pinnedListCaps = []int{maxToolResultBytes / 3, maxToolResultBytes / 6}
+
+// Issue fields that are never left out.
+var keptIssueFields = map[string]bool{
+	"id": true, "identifier": true, "title": true, "url": true, "description": true,
+}
+
 // issuePage fits one get_issue result into maxToolResultBytes.
 type issuePage struct {
-	out     map[string]any
-	listKey string           // comment list key in out; empty without comments
-	lead    map[string]any   // thread root, listed before the replies
-	items   []map[string]any // comments to page through, oldest first
+	out       map[string]any
+	issue     map[string]any
+	lists     []*pagedList // filled in order: pinned comments, then comments
+	continued bool         // a cursor page, after the first
+	cuts      []textCut    // texts to shorten when the result is too large
+}
 
-	continued        bool                      // a cursor page, after the first
-	after            string                    // cursor position the items start below
-	cursorAt         func(after string) string // next_cursor continuing below after
-	tailCursor       string                    // next_cursor once every item is returned
-	historyTruncated bool                      // the backend left out the oldest threads
+// pagedList is one list in the result that pages newest first.
+type pagedList struct {
+	key, nextKey string
+	lead         map[string]any   // thread root, listed before the replies
+	items        []map[string]any // to page through, oldest first
+	after        string           // cursor position the items start below
+	cursorAt     func(after string) string
+	tailCursor   string // next cursor once every item is returned
+	caps         []int  // room cap per fit level on the first page
+}
 
-	cuts []textCut // texts to shorten when the result is too large
+func newPinnedList(pins []map[string]any, after string) *pagedList {
+	return &pagedList{
+		key:     "pinned_comments",
+		nextKey: "pinned_next_cursor",
+		items:   pins,
+		after:   after,
+		cursorAt: func(after string) string {
+			return issueCursor{Pinned: true, After: after}.encode()
+		},
+	}
 }
 
 // textCut is a text field that may be cut, with its full value.
@@ -319,26 +395,32 @@ func (p *issuePage) preview(holder map[string]any, key string, maxBytes int) {
 	}
 }
 
-// fit returns the whole result when it fits, as before. Otherwise long texts
-// are cut to previews and the newest comments that fit are kept in their
-// original order, with next_cursor to read the older ones.
+// fit returns the whole result when it fits, as before. Otherwise it takes
+// the fitLevels in turn: long texts are cut, large issue fields left out, and
+// each list keeps its newest items that fit in their original order, with a
+// cursor to read the older ones.
 func (p *issuePage) fit() (map[string]any, error) {
-	p.setList(p.items)
-	p.setEnd()
+	for _, l := range p.lists {
+		l.set(p.out, len(l.items), "")
+	}
 	if size, err := encodedSize(p.out); err != nil || size <= maxToolResultBytes {
 		return p.out, err
 	}
 
-	for _, previewBytes := range []func(textCut) int{
-		func(c textCut) int { return c.preview },
-		func(textCut) int { return 0 },
-	} {
+	for level, lv := range fitLevels {
 		for _, c := range p.cuts {
-			if err := c.cut(previewBytes(c)); err != nil {
+			size := 0
+			if lv.preview {
+				size = c.preview
+			}
+			if err := c.cut(size); err != nil {
 				return nil, err
 			}
 		}
-		ok, err := p.fillNewest()
+		if err := p.omitIssueFields(lv.fieldBytes); err != nil {
+			return nil, err
+		}
+		ok, err := p.fillLists(level)
 		if err != nil {
 			return nil, err
 		}
@@ -357,106 +439,141 @@ func (p *issuePage) fit() (map[string]any, error) {
 		}
 		return p.out, nil
 	}
-	return nil, fmt.Errorf("this issue's fields and pinned comments do not fit one result (%d bytes) even with texts cut; use include_comments=false", maxToolResultBytes)
+	return nil, fmt.Errorf("this issue's fields do not fit one result (%d bytes) even with long fields left out", maxToolResultBytes)
 }
 
-func (p *issuePage) setList(items []map[string]any) {
-	if p.listKey == "" {
-		return
-	}
-	list := make([]map[string]any, 0, len(items)+1)
-	if p.lead != nil {
-		list = append(list, p.lead)
-	}
-	p.out[p.listKey] = append(list, items...)
-}
-
-// setEnd marks a page that returns every remaining item.
-func (p *issuePage) setEnd() {
-	delete(p.out, "next_cursor")
-	delete(p.out, "history_truncated")
-	if p.tailCursor != "" {
-		p.out["next_cursor"] = p.tailCursor
-	} else if p.historyTruncated {
-		p.out["history_truncated"] = true
-	}
-}
-
-// fillNewest keeps the newest items that fit after the envelope. The newest
-// item alone may be cut to fit, so every page returns at least one comment
-// when the envelope leaves room. It reports false when the envelope alone is
-// too large.
-func (p *issuePage) fillNewest() (bool, error) {
-	p.setList(nil)
-	if p.listKey != "" {
-		// Size the envelope with the longest next_cursor this page can carry
-		// so that only comments give way.
-		p.out["next_cursor"] = p.longestCursor()
-		if p.historyTruncated {
-			p.out["history_truncated"] = true
+// omitIssueFields leaves out the issue fields whose JSON is larger than
+// maxBytes and lists them in omitted_issue_fields; content_of reads them.
+func (p *issuePage) omitIssueFields(maxBytes int) error {
+	omitted, _ := p.out["omitted_issue_fields"].([]string)
+	for key, value := range p.issue {
+		if keptIssueFields[key] {
+			continue
 		}
+		size, err := encodedSize(value)
+		if err != nil {
+			return err
+		}
+		if size > maxBytes {
+			delete(p.issue, key)
+			omitted = append(omitted, key)
+		}
+	}
+	if len(omitted) > 0 {
+		sort.Strings(omitted)
+		p.out["omitted_issue_fields"] = omitted
+	}
+	return nil
+}
+
+// fillLists fills each list with its newest items in the room left by the
+// rest of the result. It reports false when not even the lists' envelope
+// fits.
+func (p *issuePage) fillLists(level int) (bool, error) {
+	for _, l := range p.lists {
+		// Size the envelope with the longest cursor each list can carry so
+		// that only list items give way.
+		l.set(p.out, 0, l.longestCursor())
 	}
 	base, err := encodedSize(p.out)
 	if err != nil || base > maxToolResultBytes {
 		return false, err
 	}
 	room := maxToolResultBytes - base
-	n := 0
-	for i := len(p.items) - 1; i >= 0; i-- {
-		sep := 0
-		if p.lead != nil || n > 0 {
-			sep = 1 // JSON array comma
+	for _, l := range p.lists {
+		budget := room
+		if !p.continued && level < len(l.caps) && l.caps[level] < budget {
+			budget = l.caps[level]
 		}
-		size, err := encodedSize(p.items[i])
+		used, err := l.fillNewest(p.out, budget, p.continued)
 		if err != nil {
 			return false, err
 		}
-		if sep+size <= room {
-			room -= sep + size
+		room -= used
+	}
+	return true, nil
+}
+
+// set puts the lead and the newest n items into out, with cursor as the next
+// cursor; an empty cursor means the one for what is left below the items.
+func (l *pagedList) set(out map[string]any, n int, cursor string) {
+	kept := l.items[len(l.items)-n:]
+	list := make([]map[string]any, 0, len(kept)+1)
+	if l.lead != nil {
+		list = append(list, l.lead)
+	}
+	out[l.key] = append(list, kept...)
+	if cursor == "" {
+		switch {
+		case n == len(l.items):
+			cursor = l.tailCursor
+		case n > 0:
+			cursor = l.cursorAt(stringVal(kept[0]["id"]))
+		default:
+			cursor = l.cursorAt(l.after)
+		}
+	}
+	if cursor == "" {
+		delete(out, l.nextKey)
+	} else {
+		out[l.nextKey] = cursor
+	}
+}
+
+// fillNewest keeps the newest items that fit budget bytes and returns the
+// bytes they take. The newest item alone may be cut to fit, so a list
+// returns at least one item when budget leaves room for its fields. A page
+// that must make progress fails rather than return nothing.
+func (l *pagedList) fillNewest(out map[string]any, budget int, mustProgress bool) (int, error) {
+	used, n := 0, 0
+	for i := len(l.items) - 1; i >= 0; i-- {
+		sep := 0
+		if l.lead != nil || n > 0 {
+			sep = 1 // JSON array comma
+		}
+		size, err := encodedSize(l.items[i])
+		if err != nil {
+			return 0, err
+		}
+		if used+sep+size <= budget {
+			used += sep + size
 			n++
 			continue
 		}
 		if n == 0 {
-			c := textCut{holder: p.items[i], key: "content", full: stringVal(p.items[i]["content"])}
-			ok, err := c.cutToSize(room - sep)
+			c := textCut{holder: l.items[i], key: "content", full: stringVal(l.items[i]["content"])}
+			ok, err := c.cutToSize(budget - sep)
 			if err != nil {
-				return false, err
+				return 0, err
 			}
 			if ok {
-				n = 1
+				size, err := encodedSize(l.items[i])
+				if err != nil {
+					return 0, err
+				}
+				used, n = sep+size, 1
 			}
 		}
 		break
 	}
-	kept := p.items[len(p.items)-n:]
-	p.setList(kept)
-	if n == len(p.items) {
-		p.setEnd()
-		return true, nil
-	}
-	if n == 0 && p.continued {
+	if n == 0 && len(l.items) > 0 && mustProgress {
 		// A cursor page has the most room any page gets; returning nothing
 		// would hand back the same cursor forever.
-		return false, fmt.Errorf("comment %s does not fit one result even with its content cut", stringVal(p.items[len(p.items)-1]["id"]))
+		return 0, fmt.Errorf("comment %s does not fit one result even with its content cut", stringVal(l.items[len(l.items)-1]["id"]))
 	}
-	delete(p.out, "history_truncated")
-	oldest := p.after
-	if n > 0 {
-		oldest = stringVal(kept[0]["id"])
-	}
-	p.out["next_cursor"] = p.cursorAt(oldest)
-	return true, nil
+	l.set(out, n, "")
+	return used, nil
 }
 
-func (p *issuePage) longestCursor() string {
-	longest := p.tailCursor
+func (l *pagedList) longestCursor() string {
+	longest := l.tailCursor
 	consider := func(after string) {
-		if c := p.cursorAt(after); len(c) > len(longest) {
+		if c := l.cursorAt(after); len(c) > len(longest) {
 			longest = c
 		}
 	}
-	consider(p.after)
-	for _, it := range p.items {
+	consider(l.after)
+	for _, it := range l.items {
 		consider(stringVal(it["id"]))
 	}
 	return longest

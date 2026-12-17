@@ -159,7 +159,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolGetIssue,
-				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and comment thread summaries or an expanded thread. A long discussion comes back in pages, newest first: when next_cursor is present, call again with it as cursor (and the same thread_id) for older threads or replies; pages after the first carry only comments. A text cut to fit has a <field>_next_offset (description_next_offset, content_next_offset): call with content_of (\"description\" or the comment id) and that offset as offset for the rest. If the revision changes between parts, the text was edited: read it again from offset 0.",
+				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and comment thread summaries or an expanded thread. A long discussion comes back in pages, newest first: when next_cursor is present, call again with it as cursor (and the same thread_id) for older threads or replies; when pinned_next_cursor is present, call with it as cursor for older pinned comments. Pages after the first carry only the list they continue. A text cut to fit has a <field>_next_offset (description_next_offset, content_next_offset), and issue fields too large to include are named in omitted_issue_fields: call with content_of (\"description\", the field name, or the comment id) and offset for the text. If the revision changes between parts, the text was edited: read it again from offset 0.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -169,8 +169,8 @@ func init() {
 						"include_comments": boolProp("Include comment summaries or expanded thread (default true)."),
 						"thread_id":        strProp("Optional root comment UUID to expand that specific thread instead of root summaries."),
 						"comment_limit":    intProp("Replies read per page when expanding a thread (default 20, max 50)."),
-						"cursor":           strProp("next_cursor from a previous get_issue call, to read older threads or replies."),
-						"content_of":       strProp("Read one text in parts instead of the issue: \"description\" or a comment id."),
+						"cursor":           strProp("next_cursor or pinned_next_cursor from a previous get_issue call, to read older threads, replies, or pinned comments."),
+						"content_of":       strProp("Read one text in parts instead of the issue: \"description\", a field named in omitted_issue_fields, or a comment id."),
 						"offset":           intProp("Byte offset to read content_of from: a <field>_next_offset or next_offset from a previous call (default 0)."),
 					},
 					"required": []string{"issue"},
