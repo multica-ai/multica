@@ -263,6 +263,7 @@ func init() {
 						"parent_issue_id": strProp("Optional parent issue UUID."),
 						"assignee_type":   strProp("Assignee kind: member, agent, or squad (required when assignee_id is set)."),
 						"assignee_id":     strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads."),
+						"start_date":      strProp("Optional start date in YYYY-MM-DD format."),
 						"due_date":        strProp("Optional due date in YYYY-MM-DD format."),
 					},
 					"required": []string{"title"},

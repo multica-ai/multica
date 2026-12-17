@@ -3,8 +3,10 @@ package publicmcp
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -554,6 +556,52 @@ func TestWorkspaceSelectorLockVersusDefault(t *testing.T) {
 			t.Fatalf("expected locked workspace denial, got isErr=%v payload=%v", isErr, payload)
 		}
 	})
+}
+
+func TestCreateIssueDates(t *testing.T) {
+	schema := toolIndex[toolCreateIssue].definition["inputSchema"].(map[string]any)
+	props := schema["properties"].(map[string]any)
+	for _, field := range []string{"start_date", "due_date"} {
+		prop, _ := props[field].(map[string]any)
+		if prop["type"] != "string" || slices.Contains(schema["required"].([]string), field) {
+			t.Errorf("create_issue should expose %s as an optional string", field)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"start only", map[string]any{"title": "Plan", "start_date": "2026-03-02"}},
+		{"both dates", map[string]any{"title": "Plan", "start_date": "2026-03-02", "due_date": "2026-03-06"}},
+		{"due only", map[string]any{"title": "Plan", "due_date": "2026-03-06"}},
+		{"no dates", map[string]any{"title": "Plan"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []recordedCall
+			svc := New(Config{Backend: newFakeBackend(t, &calls)})
+			pat := middleware.PATAuth{UserID: "user-1", Scopes: []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}}
+			rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": toolCreateIssue, "arguments": tc.args},
+			})
+			if result, failed := decodeToolPayload(t, rec); failed {
+				t.Fatalf("create_issue failed: %v", result)
+			}
+			var creates int
+			for _, call := range calls {
+				if call.Method == http.MethodPost && call.Path == "/api/issues" {
+					creates++
+					if !maps.Equal(call.Body, tc.args) {
+						t.Errorf("create body = %v, want %v", call.Body, tc.args)
+					}
+				}
+			}
+			if creates != 1 {
+				t.Fatalf("got %d POST /api/issues calls, want 1", creates)
+			}
+		})
+	}
 }
 
 func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {

@@ -823,6 +823,7 @@ func (s *Service) handleCreateIssue(ctx context.Context, cc *callContext, ws wor
 	copyStringArg(args, payload, "parent_issue_id")
 	copyStringArg(args, payload, "assignee_type")
 	copyStringArg(args, payload, "assignee_id")
+	copyStringArg(args, payload, "start_date")
 	copyStringArg(args, payload, "due_date")
 
 	var created map[string]any
