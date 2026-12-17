@@ -107,3 +107,119 @@ func TestListProjectActivityEndpoint(t *testing.T) {
 		t.Errorf("missing project: %d, want 404", w.Code)
 	}
 }
+
+// MUL-11444: the feed picks each issue's newest rows first and merges them.
+// Paging must still walk every project row exactly once, newest first, when
+// rows on different issues and on one issue share a timestamp.
+func TestListProjectActivityPagesAcrossIssues(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	w := httptest.NewRecorder()
+	testHandler.CreateProject(w, newRequest("POST", "/api/projects?workspace_id="+testWorkspaceID, map[string]any{"title": "Activity paging"}))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateProject: %d %s", w.Code, w.Body.String())
+	}
+	var project ProjectResponse
+	if err := json.NewDecoder(w.Body).Decode(&project); err != nil {
+		t.Fatalf("decode project: %v", err)
+	}
+	var issueIDs []string
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = ANY($1::uuid[])`, issueIDs)
+		testPool.Exec(ctx, `DELETE FROM issue WHERE id = ANY($1::uuid[])`, issueIDs)
+		testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, project.ID)
+	})
+
+	newIssue := func(projectID any) string {
+		t.Helper()
+		var id string
+		if err := testPool.QueryRow(ctx, `
+			WITH n AS (
+				UPDATE workspace
+				SET issue_counter = GREATEST(issue_counter, (SELECT COALESCE(MAX(number), 0) FROM issue WHERE workspace_id = $1)) + 1
+				WHERE id = $1 RETURNING issue_counter
+			)
+			INSERT INTO issue (workspace_id, creator_type, creator_id, title, status, priority, project_id, number, position)
+			SELECT $1, 'member', $2, 'paging issue', 'todo', 'none', $3, issue_counter, 0 FROM n
+			RETURNING id
+		`, testWorkspaceID, testUserID, projectID).Scan(&id); err != nil {
+			t.Fatalf("insert issue: %v", err)
+		}
+		issueIDs = append(issueIDs, id)
+		return id
+	}
+	a, b, c := newIssue(project.ID), newIssue(project.ID), newIssue(project.ID)
+	elsewhere := newIssue(nil)
+
+	var want []string
+	add := func(issueID, action string, minutes int, inFeed bool) {
+		t.Helper()
+		var id string
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO activity_log (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
+			VALUES ($1, $2, 'member', $3, $4, '{}'::jsonb, date_trunc('minute', now()) - interval '1 hour' + make_interval(mins => $5))
+			RETURNING id
+		`, testWorkspaceID, issueID, testUserID, action, minutes).Scan(&id); err != nil {
+			t.Fatalf("insert %s activity: %v", action, err)
+		}
+		if inFeed {
+			want = append(want, id)
+		}
+	}
+	add(a, "created", -10, true)
+	add(b, "created", -10, true)
+	add(c, "created", -5, true)
+	add(a, "status_changed", 0, true)
+	add(a, "priority_changed", 0, true)
+	add(b, "assignee_changed", 0, true)
+	add(a, "title_changed", 1, true)
+	add(b, "due_date_changed", 1, true)
+	add(a, "description_updated", 2, false)
+	add(a, "task_completed", 3, false)
+	add(elsewhere, "status_changed", 0, false)
+	add(elsewhere, "created", 4, false)
+
+	// Postgres orders the expected rows, so uuid ties break the way the
+	// query breaks them.
+	if err := testPool.QueryRow(ctx, `
+		SELECT array_agg(id::text ORDER BY created_at DESC, id DESC) FROM activity_log WHERE id = ANY($1::uuid[])
+	`, want).Scan(&want); err != nil {
+		t.Fatalf("order expected rows: %v", err)
+	}
+
+	for _, limit := range []int{1, 2, 3, 100} {
+		var got []string
+		query := "?limit=" + strconv.Itoa(limit)
+		for pages := 0; ; pages++ {
+			if pages > len(want) {
+				t.Fatalf("limit %d: paging did not end", limit)
+			}
+			w := httptest.NewRecorder()
+			req := withURLParam(newRequest("GET", "/api/projects/"+project.ID+"/activity"+query, nil), "id", project.ID)
+			testHandler.ListProjectActivity(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("limit %d: %d %s", limit, w.Code, w.Body.String())
+			}
+			var resp ProjectActivityResponse
+			if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+				t.Fatalf("decode activity: %v", err)
+			}
+			if len(resp.Entries) > limit {
+				t.Fatalf("limit %d: page has %d entries", limit, len(resp.Entries))
+			}
+			for _, e := range resp.Entries {
+				got = append(got, e.ID)
+			}
+			if resp.NextCursor == nil {
+				break
+			}
+			query = "?limit=" + strconv.Itoa(limit) + "&before=" + url.QueryEscape(*resp.NextCursor)
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("limit %d: feed = %v, want %v", limit, got, want)
+		}
+	}
+}
