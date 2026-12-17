@@ -6285,6 +6285,181 @@ func (q *Queries) ListChatFinalizeDeferredExpired(ctx context.Context, arg ListC
 	return items, nil
 }
 
+const listIssueTimelineTasks = `-- name: ListIssueTimelineTasks :many
+WITH RECURSIVE subtree(id) AS (
+    SELECT root.id FROM issue root
+    WHERE root.id = $2 AND root.workspace_id = $3
+    UNION
+    SELECT child.id FROM issue child
+    JOIN subtree parent ON child.parent_issue_id = parent.id
+    WHERE child.workspace_id = $3 AND $4::boolean
+)
+SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
+       atq.dispatched_at, atq.started_at, atq.completed_at,
+       CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
+            THEN jsonb_build_object('comment', atq.result->'comment')
+       END::jsonb AS result,
+       atq.error, atq.created_at, atq.context, atq.runtime_id, atq.work_dir,
+       atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
+       atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
+       atq.trigger_summary, atq.is_leader_task, atq.squad_id, atq.escalation_for_task_id,
+       atq.originator_user_id, atq.coalesced_comment_ids, atq.delivered_comment_ids,
+       atq.originator_source, atq.delegated_from_task_id, atq.retry_of_task_id,
+       atq.rerun_of_task_id, atq.rule_version_id, atq.trigger_evidence_kind,
+       atq.trigger_evidence_ref_id, atq.accountable_user_id, atq.branch_name,
+       atq.durable_work_dir, atq.cancelled_by_type, atq.cancelled_by_id,
+       atq.cancelled_by_name, atq.usage_squad_id, atq.doc_id, atq.doc_thread_id,
+       atq.doc_comment_id, atq.transcript_purged_at, atq.transcript_purged_by,
+       i.title AS issue_title, i.number AS issue_number, w.issue_prefix
+FROM agent_task_queue atq
+JOIN subtree ON subtree.id = atq.issue_id
+JOIN issue i ON i.id = atq.issue_id
+JOIN workspace w ON w.id = i.workspace_id
+WHERE NOT $1::boolean
+   OR atq.status IN ('queued', 'dispatched', 'waiting_local_directory', 'running')
+ORDER BY atq.created_at DESC, atq.id
+`
+
+type ListIssueTimelineTasksParams struct {
+	ActiveOnly         bool        `json:"active_only"`
+	RootIssueID        pgtype.UUID `json:"root_issue_id"`
+	WorkspaceID        pgtype.UUID `json:"workspace_id"`
+	IncludeDescendants bool        `json:"include_descendants"`
+}
+
+type ListIssueTimelineTasksRow struct {
+	ID                   pgtype.UUID        `json:"id"`
+	AgentID              pgtype.UUID        `json:"agent_id"`
+	IssueID              pgtype.UUID        `json:"issue_id"`
+	Status               string             `json:"status"`
+	Priority             int32              `json:"priority"`
+	DispatchedAt         pgtype.Timestamptz `json:"dispatched_at"`
+	StartedAt            pgtype.Timestamptz `json:"started_at"`
+	CompletedAt          pgtype.Timestamptz `json:"completed_at"`
+	Result               []byte             `json:"result"`
+	Error                pgtype.Text        `json:"error"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	Context              []byte             `json:"context"`
+	RuntimeID            pgtype.UUID        `json:"runtime_id"`
+	WorkDir              pgtype.Text        `json:"work_dir"`
+	TriggerCommentID     pgtype.UUID        `json:"trigger_comment_id"`
+	ChatSessionID        pgtype.UUID        `json:"chat_session_id"`
+	AutopilotRunID       pgtype.UUID        `json:"autopilot_run_id"`
+	Attempt              int32              `json:"attempt"`
+	MaxAttempts          int32              `json:"max_attempts"`
+	ParentTaskID         pgtype.UUID        `json:"parent_task_id"`
+	FailureReason        pgtype.Text        `json:"failure_reason"`
+	TriggerSummary       pgtype.Text        `json:"trigger_summary"`
+	IsLeaderTask         bool               `json:"is_leader_task"`
+	SquadID              pgtype.UUID        `json:"squad_id"`
+	EscalationForTaskID  pgtype.UUID        `json:"escalation_for_task_id"`
+	OriginatorUserID     pgtype.UUID        `json:"originator_user_id"`
+	CoalescedCommentIds  []pgtype.UUID      `json:"coalesced_comment_ids"`
+	DeliveredCommentIds  []pgtype.UUID      `json:"delivered_comment_ids"`
+	OriginatorSource     pgtype.Text        `json:"originator_source"`
+	DelegatedFromTaskID  pgtype.UUID        `json:"delegated_from_task_id"`
+	RetryOfTaskID        pgtype.UUID        `json:"retry_of_task_id"`
+	RerunOfTaskID        pgtype.UUID        `json:"rerun_of_task_id"`
+	RuleVersionID        pgtype.UUID        `json:"rule_version_id"`
+	TriggerEvidenceKind  pgtype.Text        `json:"trigger_evidence_kind"`
+	TriggerEvidenceRefID pgtype.UUID        `json:"trigger_evidence_ref_id"`
+	AccountableUserID    pgtype.UUID        `json:"accountable_user_id"`
+	BranchName           pgtype.Text        `json:"branch_name"`
+	DurableWorkDir       pgtype.Text        `json:"durable_work_dir"`
+	CancelledByType      pgtype.Text        `json:"cancelled_by_type"`
+	CancelledByID        pgtype.UUID        `json:"cancelled_by_id"`
+	CancelledByName      pgtype.Text        `json:"cancelled_by_name"`
+	UsageSquadID         pgtype.UUID        `json:"usage_squad_id"`
+	DocID                pgtype.UUID        `json:"doc_id"`
+	DocThreadID          pgtype.UUID        `json:"doc_thread_id"`
+	DocCommentID         pgtype.UUID        `json:"doc_comment_id"`
+	TranscriptPurgedAt   pgtype.Timestamptz `json:"transcript_purged_at"`
+	TranscriptPurgedBy   pgtype.UUID        `json:"transcript_purged_by"`
+	IssueTitle           string             `json:"issue_title"`
+	IssueNumber          int32              `json:"issue_number"`
+	IssuePrefix          string             `json:"issue_prefix"`
+}
+
+// The timeline only displays result.comment. Leave provider output and
+// handoff notes in the database until the caller opens full run history.
+// UNION deduplicates IDs, so even a corrupt parent cycle terminates.
+// Constrain every recursive step to the authorized root's workspace.
+func (q *Queries) ListIssueTimelineTasks(ctx context.Context, arg ListIssueTimelineTasksParams) ([]ListIssueTimelineTasksRow, error) {
+	rows, err := q.db.Query(ctx, listIssueTimelineTasks,
+		arg.ActiveOnly,
+		arg.RootIssueID,
+		arg.WorkspaceID,
+		arg.IncludeDescendants,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueTimelineTasksRow{}
+	for rows.Next() {
+		var i ListIssueTimelineTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.IssueID,
+			&i.Status,
+			&i.Priority,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Result,
+			&i.Error,
+			&i.CreatedAt,
+			&i.Context,
+			&i.RuntimeID,
+			&i.WorkDir,
+			&i.TriggerCommentID,
+			&i.ChatSessionID,
+			&i.AutopilotRunID,
+			&i.Attempt,
+			&i.MaxAttempts,
+			&i.ParentTaskID,
+			&i.FailureReason,
+			&i.TriggerSummary,
+			&i.IsLeaderTask,
+			&i.SquadID,
+			&i.EscalationForTaskID,
+			&i.OriginatorUserID,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.OriginatorSource,
+			&i.DelegatedFromTaskID,
+			&i.RetryOfTaskID,
+			&i.RerunOfTaskID,
+			&i.RuleVersionID,
+			&i.TriggerEvidenceKind,
+			&i.TriggerEvidenceRefID,
+			&i.AccountableUserID,
+			&i.BranchName,
+			&i.DurableWorkDir,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.UsageSquadID,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.DocCommentID,
+			&i.TranscriptPurgedAt,
+			&i.TranscriptPurgedBy,
+			&i.IssueTitle,
+			&i.IssueNumber,
+			&i.IssuePrefix,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNonOwnerAgentsByRuntime = `-- name: ListNonOwnerAgentsByRuntime :many
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
 WHERE runtime_id = $1
