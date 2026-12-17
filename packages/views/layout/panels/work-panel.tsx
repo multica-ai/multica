@@ -3,6 +3,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
+import { useFeatureEnabled } from "@multica/core/config";
+import { INTENTS_V1_FLAG } from "@multica/core/feature-flags";
+import { Target } from "@multica/ui/icons";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
 import { issueDetailOptions } from "@multica/core/issues/queries";
@@ -20,7 +23,7 @@ import { inboxTabFromParam } from "../../inbox/components/inbox-view";
 import { IssueContextMenuProvider } from "../../issues/actions";
 import { useIssueViewActions } from "../../issue-views/use-view-actions";
 import { useT } from "../../i18n";
-import { PanelBody, PanelHeader, isPathWithin } from "../panel-nav";
+import { PanelBody, PanelHeader, PanelLink, PanelList, isPathWithin } from "../panel-nav";
 import { INBOX_LIST, InboxSection, useInboxSectionRows } from "./inbox-section";
 import { PinnedSection, usePanelPins } from "./pinned-section";
 import { useKeptActiveItem } from "./sidebar-tree";
@@ -100,6 +103,7 @@ export function WorkPanel() {
   const wsId = useCurrentWorkspace()?.id;
   const userId = useAuthStore((s) => s.user?.id);
   const viewActions = useIssueViewActions();
+  const intentsEnabled = useFeatureEnabled(INTENTS_V1_FLAG, false);
 
   const { data: projects = EMPTY_PROJECTS } = useQuery({
     ...projectListOptions(wsId ?? ""),
@@ -246,6 +250,17 @@ export function WorkPanel() {
             />
           )}
           {wsId && <AutoArchivePromptDialog wsId={wsId} active={!!inboxOpenKey} />}
+
+          {wsId && intentsEnabled && (
+            <PanelList>
+              <PanelLink
+                href={p.intents()}
+                icon={<Target />}
+                label={t(($) => $.nav.intents)}
+                active={isPathWithin(pathname, p.intents())}
+              />
+            </PanelList>
+          )}
 
           {wsId && (
             <ViewsSection

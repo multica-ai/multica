@@ -30,6 +30,7 @@ export type RouteIconName =
   | "Bot"
   | "Users"
   | "BarChart3"
+  | "Target"
   | "Monitor"
   | "Server"
   | "BookOpenText"
@@ -55,6 +56,7 @@ export type NavLabelKey =
   | "autopilots"
   | "agents"
   | "squads"
+  | "intents"
   | "usage"
   | "runtimes"
   | "docs"
@@ -73,6 +75,7 @@ export type WorkspacePageKey =
   | "autopilots"
   | "agents"
   | "squads"
+  | "intents"
   | "usage"
   | "runtimes"
   | "docs"
@@ -103,6 +106,7 @@ export const WORKSPACE_PAGES: Record<WorkspacePageKey, WorkspacePage> = {
   autopilots: { segment: "autopilots", icon: "Zap", navKey: "autopilots" },
   agents: { segment: "agents", icon: "Bot", navKey: "agents" },
   squads: { segment: "squads", icon: "Users", navKey: "squads" },
+  intents: { segment: "intents", icon: "Target", navKey: "intents" },
   usage: { segment: "usage", icon: "BarChart3", navKey: "usage" },
   runtimes: { segment: "runtimes", icon: "Monitor", navKey: "runtimes" },
   docs: { segment: "docs", icon: "FileText", navKey: "docs" },
