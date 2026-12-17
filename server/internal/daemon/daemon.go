@@ -11389,6 +11389,21 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	if terminalObserved == nil {
 		terminalObserved = func() bool { return false }
 	}
+	// Only the drain loop observes shell tool pairs. Share the watchdog
+	// terminal path so a provider's authoritative result and cleanup state
+	// keep precedence over a local liveness stop.
+	shellPolls := newShellPollWatchdog(d.cfg.AgentToolWatchdog)
+	var shellPollStop atomic.Pointer[string]
+	watchdogFired := func() bool { return idleWatchdogFired.Load() || shellPollStop.Load() != nil }
+	watchdogResultError := func(backendError string) string {
+		if reason := shellPollStop.Load(); reason != nil {
+			return *reason
+		}
+		if backendError != "" {
+			return backendError
+		}
+		return idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
+	}
 	watchdogCtx, stopWatchdog := context.WithCancel(agentCtx)
 	defer stopWatchdog()
 	if idleWindow > 0 {
@@ -11616,6 +11631,9 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}()
 					}
 				case agent.MessageToolUse:
+					if idleWindow > 0 {
+						shellPolls.observeUse(msg.CallID, msg.Tool, msg.Input)
+					}
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
@@ -11682,6 +11700,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						OutputTruncated: &outputTruncated,
 					})
 					mu.Unlock()
+					if idleWindow > 0 && msg.Status != "partial" && watchdogCtx.Err() == nil && !terminalObserved() {
+						if reason := shellPolls.observeResult(msg.CallID, msg.Output, awakeclock.Now()); reason != "" {
+							shellPollStop.Store(&reason)
+							taskLog.Warn("shell poll watchdog stopped the run", "reason", reason)
+							agentCancel()
+						}
+					}
 					flushFirstVisible()
 				case agent.MessageThinking:
 					appendPending("thinking", msg.Content, observedAt)
@@ -11813,16 +11838,14 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// terminalObserved outranks a watchdog that fired anyway: if the backend
 		// had already read its authoritative result, this is the real outcome and
 		// re-tagging it would report a completed run as a hang.
-		if idleWatchdogFired.Load() && !terminalObserved() && result.Status != "cleanup_unconfirmed" {
+		if watchdogFired() && !terminalObserved() && result.Status != "cleanup_unconfirmed" {
 			// The backend's wait goroutine (e.g. claude.go) translates the
 			// SIGKILL we delivered via agentCancel into Status="aborted".
 			// Re-tag it as "idle_watchdog" so runTask routes the
 			// disposition through a dedicated failure_reason, not the
 			// generic "agent_error" bucket the aborted path falls into.
 			result.Status = "idle_watchdog"
-			if result.Error == "" {
-				result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
-			}
+			result.Error = watchdogResultError(result.Error)
 		}
 		return result, toolCount.Load(), nil
 	case <-drainCtx.Done():
@@ -11835,7 +11858,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// context.Canceled. Check this BEFORE the generic cancelled/timeout
 		// classifiers so a watchdog-induced stop isn't misreported as a
 		// server cancellation.
-		if idleWatchdogFired.Load() {
+		if watchdogFired() {
 			// For a backend that publishes a terminal boundary, enter the
 			// hand-off without asking terminalObserved first. Reading a flag and
 			// then acting on it is exactly the window this branch kept losing:
@@ -11861,9 +11884,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// Re-tag it so runTask routes the disposition through the
 				// dedicated liveness failure_reason.
 				result.Status = "idle_watchdog"
-				if result.Error == "" {
-					result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
-				}
+				result.Error = watchdogResultError(result.Error)
 				return result, toolCount.Load(), nil
 			}
 			if session.CleanupRequired {
@@ -11871,7 +11892,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			}
 			return agent.Result{
 				Status: "idle_watchdog",
-				Error:  idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load())),
+				Error:  watchdogResultError(""),
 			}, toolCount.Load(), nil
 		}
 		// Distinguish external cancellation (e.g. server-initiated cancel
