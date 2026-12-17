@@ -205,4 +205,17 @@ describe("RateLimitCell", () => {
     render(<RateLimitCell runtime={RUNTIME} enabled={false} />, { wrapper: Wrapper });
     expect(getRuntimeRateLimits).not.toHaveBeenCalled();
   });
+
+  it("relies solely on batch results when rateLimits={null} is passed (no per-row fallback fetch)", () => {
+    render(<RateLimitCell runtime={RUNTIME} enabled rateLimits={null} />, { wrapper: Wrapper });
+    expect(getRuntimeRateLimits).not.toHaveBeenCalled();
+  });
+
+  it("hides prefetched quota when enabled={false}", () => {
+    render(<RateLimitCell runtime={RUNTIME} enabled={false} rateLimits={SNAPSHOT.rate_limits!} />, {
+      wrapper: Wrapper,
+    });
+    expect(getRuntimeRateLimits).not.toHaveBeenCalled();
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+  });
 });

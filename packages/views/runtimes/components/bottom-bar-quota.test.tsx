@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   listRuntimeRateLimits: vi.fn(),
   push: vi.fn(),
   userId: "user-me" as string | null,
+  role: "member" as "owner" | "admin" | "member" | "guest" | null,
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -26,9 +27,13 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (selector: (s: { user: { id: string } | null }) => unknown) =>
-    selector({ user: mocks.userId ? { id: mocks.userId } : null }),
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({
+    userId: mocks.userId,
+    role: mocks.role,
+    member: mocks.role ? { user_id: mocks.userId, role: mocks.role } : null,
+    isLoading: mocks.role === null,
+  }),
 }));
 
 vi.mock("@multica/core/paths", () => ({
@@ -113,6 +118,7 @@ beforeEach(() => {
   mocks.listRuntimeRateLimits.mockReset();
   mocks.push.mockReset();
   mocks.userId = "user-me";
+  mocks.role = "member";
 });
 
 afterEach(() => {
@@ -188,5 +194,115 @@ describe("RuntimeQuotaStatus", () => {
     render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
     const trigger = await screen.findByRole("button", { name: "Runtime remaining quota" });
     expect(trigger).toHaveTextContent("Codex 16% left");
+  });
+
+  it("stays quiet at 30% remaining even with a warning status, and never labels unknown % as limited", async () => {
+    const myClaude = makeRuntime({ id: "rt-claude", name: "Claude Code (MacBook)", provider: "claude" });
+    mocks.listRuntimes.mockResolvedValue([myClaude]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-claude": makeSnapshot(70, "warning"),
+      },
+    });
+
+    const { unmount } = render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    const trigger = await screen.findByRole("button", { name: "Runtime remaining quota" });
+    expect(trigger).toHaveTextContent("Quota");
+    expect(trigger).not.toHaveTextContent("30%");
+    unmount();
+
+    // Provider warning without a reported percentage must NOT show "limited".
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-claude": {
+          plan_type: "pro",
+          status: "warning",
+          windows: [
+            {
+              kind: "session",
+              window_minutes: 300,
+              resets_at: new Date(NOW + 2 * 60 * 60_000).toISOString(),
+              status: "warning",
+            },
+          ],
+          observed_at: new Date(NOW - 60_000).toISOString(),
+        },
+      },
+    });
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    const triggerUnknown = await screen.findByRole("button", { name: "Runtime remaining quota" });
+    expect(triggerUnknown).toHaveTextContent("Quota");
+    expect(triggerUnknown).not.toHaveTextContent(/limited/i);
+  });
+
+  it("shows limited in the bottom bar when the provider rejected requests without a percentage", async () => {
+    const myClaude = makeRuntime({ id: "rt-claude", name: "Claude Code (MacBook)", provider: "claude" });
+    mocks.listRuntimes.mockResolvedValue([myClaude]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-claude": {
+          plan_type: "pro",
+          status: "rejected",
+          windows: [
+            {
+              kind: "session",
+              window_minutes: 300,
+              resets_at: new Date(NOW + 2 * 60 * 60_000).toISOString(),
+              status: "rejected",
+            },
+          ],
+          observed_at: new Date(NOW - 60_000).toISOString(),
+        },
+      },
+    });
+
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    const trigger = await screen.findByRole("button", { name: "Runtime remaining quota" });
+    expect(trigger).toHaveTextContent("Claude limit");
+  });
+
+  it("reuses machine-list naming when a machine rename stamps the same custom_name on sibling runtimes", async () => {
+    const claude = makeRuntime({
+      id: "rt-claude",
+      daemon_id: "d-studio",
+      name: "Claude Code (Mac-Studio)",
+      custom_name: "Studio",
+      provider: "claude",
+    });
+    const codex = makeRuntime({
+      id: "rt-codex",
+      daemon_id: "d-studio",
+      name: "Codex (Mac-Studio)",
+      custom_name: "Studio",
+      provider: "codex",
+    });
+    mocks.listRuntimes.mockResolvedValue([claude, codex]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-claude": makeSnapshot(25),
+        "rt-codex": makeSnapshot(40),
+      },
+    });
+
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    const trigger = await screen.findByRole("button", { name: "Runtime remaining quota" });
+    fireEvent.click(trigger);
+
+    expect(await screen.findByText("Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("Codex")).toBeInTheDocument();
+    expect(screen.getAllByText("· Studio")).toHaveLength(2);
+  });
+
+  it("does not query runtimes or rate limits for guests or while membership is unresolved", () => {
+    mocks.role = "guest";
+    const { unmount } = render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    expect(mocks.listRuntimes).not.toHaveBeenCalled();
+    expect(mocks.listRuntimeRateLimits).not.toHaveBeenCalled();
+    unmount();
+
+    mocks.role = null;
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    expect(mocks.listRuntimes).not.toHaveBeenCalled();
+    expect(mocks.listRuntimeRateLimits).not.toHaveBeenCalled();
   });
 });

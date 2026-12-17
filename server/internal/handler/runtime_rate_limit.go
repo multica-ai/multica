@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/events"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -115,7 +116,53 @@ func (s *runtimeRateLimitSnapshot) normalize(now time.Time) bool {
 	return true
 }
 
-func (h *Handler) storeRuntimeRateLimits(w http.ResponseWriter, r *http.Request, runtimeID pgtype.UUID, workspaceID string, logAttrKey, logAttrVal string) {
+// publishRuntimeRateLimitsUpdated routes a rate-limit refresh signal strictly
+// to members permitted to view rt (matching service.RuntimeAllowsUser):
+//   - public runtimes fan out to the workspace scope
+//   - private (or non-public) runtimes route only to rt.OwnerID and rt.SharedWith
+//     via MemberPrivateUserID so private runtime IDs and timestamps never reach
+//     unauthorized workspace members over WebSocket
+//   - ownerless runtimes fail closed and drop the broadcast
+func (h *Handler) publishRuntimeRateLimitsUpdated(rt db.AgentRuntime) {
+	if !rt.OwnerID.Valid {
+		return
+	}
+	wsID := uuidToString(rt.WorkspaceID)
+	payload := map[string]any{
+		"runtime_id": uuidToString(rt.ID),
+	}
+	if rt.Visibility == "public" {
+		h.publish(protocol.EventRuntimeRateLimitsUpdated, wsID, "system", "", payload)
+		return
+	}
+	seen := make(map[string]struct{}, 1+len(rt.SharedWith))
+	send := func(id pgtype.UUID) {
+		if !id.Valid {
+			return
+		}
+		uid := uuidToString(id)
+		if uid == "" {
+			return
+		}
+		if _, dup := seen[uid]; dup {
+			return
+		}
+		seen[uid] = struct{}{}
+		h.Bus.Publish(events.Event{
+			Type:                protocol.EventRuntimeRateLimitsUpdated,
+			WorkspaceID:         wsID,
+			ActorType:           "system",
+			Payload:             payload,
+			MemberPrivateUserID: uid,
+		})
+	}
+	send(rt.OwnerID)
+	for _, recipient := range rt.SharedWith {
+		send(recipient)
+	}
+}
+
+func (h *Handler) storeRuntimeRateLimits(w http.ResponseWriter, r *http.Request, rt db.AgentRuntime, logAttrKey, logAttrVal string) {
 	var req struct {
 		RateLimits *runtimeRateLimitSnapshot `json:"rate_limits"`
 	}
@@ -133,21 +180,16 @@ func (h *Handler) storeRuntimeRateLimits(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if err := h.Queries.UpsertRuntimeRateLimit(r.Context(), db.UpsertRuntimeRateLimitParams{
-		RuntimeID:   runtimeID,
-		WorkspaceID: parseUUID(workspaceID),
+		RuntimeID:   rt.ID,
+		WorkspaceID: rt.WorkspaceID,
 		Snapshot:    stored,
 		ObservedAt:  pgtype.Timestamptz{Time: req.RateLimits.ObservedAt, Valid: true},
 	}); err != nil {
-		slog.Warn("store runtime rate limits failed", logAttrKey, logAttrVal, "runtime_id", uuidToString(runtimeID), "error", err)
+		slog.Warn("store runtime rate limits failed", logAttrKey, logAttrVal, "runtime_id", uuidToString(rt.ID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to store rate limits")
 		return
 	}
-	// Publish only the runtime id (never the snapshot payload) so workspace
-	// broadcast never leaks private runtime quota data; clients refetch through
-	// the per-member authorized endpoint.
-	h.publish(protocol.EventRuntimeRateLimitsUpdated, workspaceID, "system", "", map[string]any{
-		"runtime_id": uuidToString(runtimeID),
-	})
+	h.publishRuntimeRateLimitsUpdated(rt)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -163,7 +205,21 @@ func (h *Handler) ReportTaskRateLimits(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "task has no runtime")
 		return
 	}
-	h.storeRuntimeRateLimits(w, r, task.RuntimeID, workspaceID, "task_id", uuidToString(task.ID))
+	rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceDaemonAPI, task.RuntimeID)
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "runtime not found")
+			return
+		}
+		slog.Warn("load runtime for task rate limits failed", "task_id", uuidToString(task.ID), "runtime_id", uuidToString(task.RuntimeID), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load runtime")
+		return
+	}
+	if uuidToString(rt.WorkspaceID) != workspaceID {
+		writeError(w, http.StatusNotFound, "runtime not found")
+		return
+	}
+	h.storeRuntimeRateLimits(w, r, rt, "task_id", uuidToString(task.ID))
 }
 
 // ReportRuntimeRateLimits stores a rate-limit snapshot probed directly by the
@@ -174,7 +230,7 @@ func (h *Handler) ReportRuntimeRateLimits(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	h.storeRuntimeRateLimits(w, r, rt.ID, uuidToString(rt.WorkspaceID), "daemon_id", rt.DaemonID.String)
+	h.storeRuntimeRateLimits(w, r, rt, "daemon_id", rt.DaemonID.String)
 }
 
 // ListRuntimeRateLimits returns the latest rate-limit snapshots for every

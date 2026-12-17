@@ -9,8 +9,8 @@ import {
   PopoverTrigger,
 } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
-import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
 import {
   deriveRuntimeHealth,
   runtimeListOptions,
@@ -32,7 +32,12 @@ import {
   useMinuteTick,
   useRateLimitText,
 } from "./rate-limit-section";
-import { runtimeMachineId, splitRuntimeName } from "./runtime-machines";
+import {
+  runtimeMachineId,
+  runtimeRowLabel,
+  sharedCustomName,
+  splitRuntimeName,
+} from "./runtime-machines";
 
 type QuotaTab = "my_online" | "others";
 
@@ -65,17 +70,61 @@ function urgencyScore(view: RateLimitWindowView | undefined): number {
   return view.used ?? -1;
 }
 
-function formatEntryNames(runtime: AgentRuntime): { label: string; machine: string | null } {
-  const { base, hostname } = splitRuntimeName(runtime.name);
-  const custom = runtime.custom_name?.trim();
-  const label = custom && custom !== hostname ? custom : base;
-  const machine =
-    hostname ??
-    runtime.device_info?.split(" · ")[0]?.trim() ??
-    null;
+export const BOTTOM_BAR_ALERT_REMAINING_THRESHOLD = 20;
+const BOTTOM_BAR_CRITICAL_REMAINING_THRESHOLD = 10;
+
+interface BottomBarQuotaAlert {
+  tone: "warning" | "critical";
+  limited: boolean;
+  remaining?: number;
+}
+
+/**
+ * Decides whether the quiet bottom-bar trigger should surface an alert.
+ * Only triggers when a window is actually rate-limited (rejected / 0% left)
+ * or its known remaining percentage drops to <= 20%. A provider warning flag
+ * with > 20% left or an unknown percentage stays monochrome at rest and is
+ * never misreported as "limited".
+ */
+export function deriveBottomBarAlert(
+  view: RateLimitWindowView | undefined,
+): BottomBarQuotaAlert | null {
+  if (!view || view.hasReset) return null;
+  if (view.limited) {
+    return { tone: "critical", limited: true, remaining: 0 };
+  }
+  if (view.remaining === undefined) {
+    return null;
+  }
+  if (view.remaining <= BOTTOM_BAR_CRITICAL_REMAINING_THRESHOLD) {
+    return { tone: "critical", limited: false, remaining: view.remaining };
+  }
+  if (view.remaining <= BOTTOM_BAR_ALERT_REMAINING_THRESHOLD) {
+    return { tone: "warning", limited: false, remaining: view.remaining };
+  }
+  return null;
+}
+
+function resolveMachineTitle(group: AgentRuntime[]): string | null {
+  const shared = sharedCustomName(group);
+  if (shared) return shared;
+  for (const rt of group) {
+    const host = splitRuntimeName(rt.name).hostname;
+    if (host) return host;
+    const device = rt.device_info?.split(" · ")[0]?.trim();
+    if (device) return device;
+  }
+  return null;
+}
+
+function formatEntryNames(
+  runtime: AgentRuntime,
+  machineTitle: string | null,
+): { label: string; machine: string | null } {
+  const label = runtimeRowLabel(runtime, machineTitle ?? "");
   return {
     label,
-    machine: machine && machine !== label ? machine : null,
+    machine: machineTitle && machineTitle !== label ? machineTitle : null,
   };
 }
 
@@ -108,6 +157,21 @@ export function partitionRuntimeQuotas(
   const myOffline: RuntimeQuotaEntry[] = [];
   const shared: RuntimeQuotaEntry[] = [];
 
+  // Group runtimes by machine first so a machine-level rename (which stamps
+  // the same custom_name on every runtime of that daemon) becomes the machine
+  // subtitle rather than duplicating the alias as every runtime's label.
+  const runtimesByMachine = new Map<string, AgentRuntime[]>();
+  for (const runtime of runtimes) {
+    const mid = runtimeMachineId(runtime);
+    const list = runtimesByMachine.get(mid);
+    if (list) list.push(runtime);
+    else runtimesByMachine.set(mid, [runtime]);
+  }
+  const machineTitleById = new Map<string, string | null>();
+  for (const [mid, group] of runtimesByMachine) {
+    machineTitleById.set(mid, resolveMachineTitle(group));
+  }
+
   for (const runtime of runtimes) {
     const rateLimits = rateLimitsByRuntimeId[runtime.id];
     if (!rateLimits) continue;
@@ -118,7 +182,10 @@ export function partitionRuntimeQuotas(
     const tightest = tightestRateLimitWindow(views);
     const online = deriveRuntimeHealth(runtime, now) === "online";
     const isMine = !!currentUserId && runtime.owner_id === currentUserId;
-    const { label, machine } = formatEntryNames(runtime);
+    const { label, machine } = formatEntryNames(
+      runtime,
+      machineTitleById.get(runtimeMachineId(runtime)) ?? null,
+    );
     const entry: RuntimeQuotaEntry = {
       runtime,
       rateLimits,
@@ -164,7 +231,7 @@ function PopoverWindowMeter({
   return (
     <div className="space-y-1">
       <div className="flex items-baseline justify-between gap-2 text-caption">
-        <span className={cn("truncate", muted ? "text-muted-foreground" : "text-foreground/85")}>
+        <span className={cn("truncate", muted ? "text-muted-foreground" : "text-foreground")}>
           {label}
         </span>
         <div className="flex shrink-0 items-baseline gap-1.5 tabular-nums">
@@ -278,7 +345,7 @@ function PopoverRuntimeCard({
         {credits && (
           <div className="flex items-center justify-between text-caption text-muted-foreground">
             <span>{text.t(($) => $.rate_limits.credits)}</span>
-            <span className="tabular-nums text-foreground/85">
+            <span className="tabular-nums text-foreground">
               {credits.unlimited
                 ? text.t(($) => $.rate_limits.credits_unlimited)
                 : credits.has_credits && credits.balance
@@ -303,13 +370,22 @@ export function RuntimeQuotaStatus({ wsId }: { wsId: string }) {
   const { t } = useT("runtimes");
   const wsPaths = useWorkspacePaths();
   const { push } = useNavigation();
-  const userId = useAuthStore((s) => s.user?.id ?? null);
+  // Gate runtime queries on resolved non-guest membership (matching
+  // TrialStatus) so guests never fire a 403 request while members load.
+  const { userId, role } = useCurrentMember(wsId);
+  const canReadRuntimes = role !== null && role !== "guest";
   const now = useMinuteTick();
   const [open, setOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<QuotaTab | null>(null);
 
-  const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
-  const { data: rateLimitsResp } = useQuery(workspaceRuntimeRateLimitsOptions(wsId));
+  const { data: runtimes = [] } = useQuery({
+    ...runtimeListOptions(wsId),
+    enabled: canReadRuntimes,
+  });
+  const { data: rateLimitsResp } = useQuery({
+    ...workspaceRuntimeRateLimitsOptions(wsId),
+    enabled: canReadRuntimes,
+  });
 
   const partitioned = useMemo(
     () =>
@@ -335,12 +411,10 @@ export function RuntimeQuotaStatus({ wsId }: { wsId: string }) {
           ? "my_online"
           : "others";
 
-  // Bottom bar surfaces alerts ONLY for the user's own online runtimes so
-  // offline or teammate-shared runtimes never create peripheral noise.
+  // Bottom bar surfaces alerts ONLY for the user's own online runtimes when
+  // remaining quota drops to <= 20% or the provider actually rejected requests.
   const topMine = partitioned.myOnline[0];
-  const topWindow = topMine?.tightest;
-  const alertTone: RateLimitTone =
-    topWindow && !topWindow.hasReset ? topWindow.tone : "normal";
+  const alert = deriveBottomBarAlert(topMine?.tightest);
 
   const openRuntime = (runtime: AgentRuntime) => {
     setOpen(false);
@@ -360,7 +434,7 @@ export function RuntimeQuotaStatus({ wsId }: { wsId: string }) {
         aria-label={t(($) => $.rate_limits.bar_aria)}
         className={BOTTOM_BAR_ITEM_CLASS}
       >
-        {alertTone === "normal" || !topMine || !topWindow ? (
+        {!alert || !topMine ? (
           <>
             <Gauge aria-hidden="true" />
             <span>{t(($) => $.rate_limits.bar_trigger)}</span>
@@ -371,17 +445,17 @@ export function RuntimeQuotaStatus({ wsId }: { wsId: string }) {
               aria-hidden="true"
               className={cn(
                 "size-1.5 shrink-0 rounded-full",
-                alertTone === "critical" ? "bg-destructive" : "bg-warning",
+                alert.tone === "critical" ? "bg-destructive" : "bg-warning",
               )}
             />
-            <span className={cn("font-medium tabular-nums", TEXT_TONE[alertTone])}>
-              {topWindow.limited || topWindow.remaining === undefined
+            <span className={cn("font-medium tabular-nums", TEXT_TONE[alert.tone])}>
+              {alert.limited
                 ? t(($) => $.rate_limits.bar_provider_limited, {
                     provider: shortProviderLabel(topMine.runtime),
                   })
                 : t(($) => $.rate_limits.bar_provider_remaining, {
                     provider: shortProviderLabel(topMine.runtime),
-                    pct: Math.round(topWindow.remaining),
+                    pct: Math.round(alert.remaining ?? 0),
                   })}
             </span>
           </>

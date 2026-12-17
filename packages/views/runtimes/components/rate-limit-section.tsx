@@ -344,10 +344,10 @@ export function RateLimitCell({
     ...runtimeRateLimitsOptions(runtime.id),
     enabled: enabled && supported && !hasPrefetched,
   });
-  const rateLimits = hasPrefetched ? prefetched : (data?.rate_limits ?? null);
+  const rateLimits = !enabled ? null : hasPrefetched ? prefetched : (data?.rate_limits ?? null);
   const views = useWindowViews(rateLimits, now);
   const tightest = tightestRateLimitWindow(views);
-  if (!tightest) return <CollectionEmptyValue />;
+  if (!enabled || !tightest) return <CollectionEmptyValue />;
 
   // A rejected window has 0% remaining even when the CLI omitted a percentage.
   const share = tightest.limited ? 0 : tightest.remaining;

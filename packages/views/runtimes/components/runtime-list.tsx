@@ -664,11 +664,7 @@ export function RuntimeList({
           <RateLimitCell
             runtime={row.runtime}
             enabled={canReadRuntimeUsage(row.runtime, user?.id ?? null)}
-            rateLimits={
-              workspaceRateLimits
-                ? (workspaceRateLimits.rate_limits[row.runtime.id] ?? null)
-                : undefined
-            }
+            rateLimits={workspaceRateLimits?.rate_limits[row.runtime.id] ?? null}
           />
         ),
     },

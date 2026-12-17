@@ -63,14 +63,61 @@ func (r *rateLimitReporter) flush(ctx context.Context) {
 		r.reported = latest
 		return
 	}
-	var reqErr *requestError
-	if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+	if isRateLimitEndpointUnsupported(err) {
 		r.disabled = true
 		r.log.Debug("server does not accept rate limits; skipping", "error", err)
 		return
 	}
 	// Not fatal: the next change, or the final flush, posts again.
 	r.log.Warn("report rate limits failed", "error", err)
+}
+
+// isRateLimitEndpointUnsupported distinguishes an older server that lacks the
+// rate-limit route (405 or plain-text chi "404 page not found") from an
+// application-level 404 such as a deleted runtime, task, or workspace.
+func isRateLimitEndpointUnsupported(err error) bool {
+	var reqErr *requestError
+	if !errors.As(err, &reqErr) {
+		return false
+	}
+	if reqErr.StatusCode == http.StatusMethodNotAllowed {
+		return true
+	}
+	if reqErr.StatusCode != http.StatusNotFound {
+		return false
+	}
+	if isRuntimeNotFoundError(err) || isTaskNotFoundError(err) || isWorkspaceNotFoundError(err) {
+		return false
+	}
+	if strings.HasPrefix(strings.TrimSpace(reqErr.Body), "{") {
+		return false
+	}
+	return true
+}
+
+func (d *Daemon) recordPostedRateLimits(runtimeID string, snap agent.RateLimitSnapshot) {
+	if runtimeID == "" {
+		return
+	}
+	d.rateLimitMu.Lock()
+	if d.rateLimitLastPosted == nil {
+		d.rateLimitLastPosted = make(map[string]agent.RateLimitSnapshot)
+	}
+	d.rateLimitLastPosted[runtimeID] = snap
+	d.rateLimitMu.Unlock()
+}
+
+func (d *Daemon) hasPostedRateLimits(runtimeID string, snap agent.RateLimitSnapshot) bool {
+	d.rateLimitMu.Lock()
+	prev, ok := d.rateLimitLastPosted[runtimeID]
+	d.rateLimitMu.Unlock()
+	return ok && rateLimitSnapshotsEqual(snap, prev)
+}
+
+func (d *Daemon) clearPostedRateLimits(runtimeID string) {
+	d.rateLimitMu.Lock()
+	delete(d.rateLimitLastPosted, runtimeID)
+	d.rateLimitMu.Unlock()
 }
 
 // rateLimitSnapshotsEqual ignores ObservedAt, which moves on every event even
@@ -84,10 +131,14 @@ func rateLimitSnapshotsEqual(a, b agent.RateLimitSnapshot) bool {
 // returns a stop func that posts whatever is still unposted. The stop func
 // must run before the task's terminal report so the snapshot from a run that
 // hit its limit is stored.
-func (d *Daemon) startRateLimitFlush(ctx context.Context, taskID string, taskLog *slog.Logger) (observe func(agent.RateLimitSnapshot), stop func()) {
+func (d *Daemon) startRateLimitFlush(ctx context.Context, taskID, runtimeID string, taskLog *slog.Logger) (observe func(agent.RateLimitSnapshot), stop func()) {
 	reporter := &rateLimitReporter{
 		post: func(ctx context.Context, s agent.RateLimitSnapshot) error {
-			return d.client.ReportTaskRateLimits(ctx, taskID, s)
+			if err := d.client.ReportTaskRateLimits(ctx, taskID, s); err != nil {
+				return err
+			}
+			d.recordPostedRateLimits(runtimeID, s)
+			return nil
 		},
 		log: taskLog,
 	}
@@ -128,15 +179,13 @@ type rateLimitProbeTarget struct {
 }
 
 type rateLimitProbeState struct {
-	disabled   bool
-	skipped    map[string]bool
-	lastPosted map[string]agent.RateLimitSnapshot
+	disabled bool
+	skipped  map[string]bool
 }
 
 func newRateLimitProbeState() *rateLimitProbeState {
 	return &rateLimitProbeState{
-		skipped:    make(map[string]bool),
-		lastPosted: make(map[string]agent.RateLimitSnapshot),
+		skipped: make(map[string]bool),
 	}
 }
 
@@ -155,7 +204,17 @@ func (d *Daemon) collectRateLimitProbeTargets(ctx context.Context) []rateLimitPr
 		}
 		var execPath string
 		var fixedArgs []string
-		if customSpec, isCustom := d.customProfileLaunchForRuntime(rt.ID); isCustom {
+		if rt.ProfileID != "" {
+			// Skip custom profiles for ambient-credential providers (Claude,
+			// Copilot, Kimi) so personal subscription quota is never attached to
+			// a custom/team launch command; task-time reporting still applies.
+			if !agent.ProbesRateLimitsViaCommand(rt.Provider) {
+				continue
+			}
+			customSpec, isCustom := d.customProfileLaunchForRuntime(rt.ID)
+			if !isCustom {
+				continue
+			}
 			execPath = customSpec.path
 			fixedArgs = agent.FilterLaunchPrefix(rt.Provider, customSpec.fixedArgs, d.logger)
 		} else if entry, ok := agents[rt.Provider]; ok {
@@ -215,21 +274,25 @@ func (d *Daemon) probeRateLimitsRound(ctx context.Context, state *rateLimitProbe
 			if ctx.Err() != nil || state.disabled {
 				return
 			}
-			if prev, ok := state.lastPosted[runtimeID]; ok && rateLimitSnapshotsEqual(*snap, prev) {
+			if d.hasPostedRateLimits(runtimeID, *snap) {
 				continue
 			}
 			postCtx, cancel := context.WithTimeout(ctx, rateLimitReportTimeout)
 			err := d.client.ReportRuntimeRateLimits(postCtx, runtimeID, *snap)
 			cancel()
 			if err == nil {
-				state.lastPosted[runtimeID] = *snap
+				d.recordPostedRateLimits(runtimeID, *snap)
 				continue
 			}
-			var reqErr *requestError
-			if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			if isRateLimitEndpointUnsupported(err) {
 				state.disabled = true
 				d.logger.Debug("server does not accept runtime rate limits; skipping periodic probe", "error", err)
 				return
+			}
+			if isRuntimeNotFoundError(err) {
+				d.clearPostedRateLimits(runtimeID)
+				d.logger.Debug("runtime gone while reporting rate limits; skipping", "runtime_id", runtimeID, "provider", target.provider)
+				continue
 			}
 			d.logger.Warn("report runtime rate limits failed", "runtime_id", runtimeID, "provider", target.provider, "error", err)
 		}

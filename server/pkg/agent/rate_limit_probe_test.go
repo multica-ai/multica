@@ -1,6 +1,10 @@
 package agent
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -87,6 +91,27 @@ func TestParseAntigravityUsageStdout(t *testing.T) {
 	if !ranTurn {
 		t.Fatalf("expected ranTurn=true when model turn evidence is present")
 	}
+
+	// Regression (Must-fix 4): a later line reporting a model turn must still
+	// reject an earlier SUCCESS usage line so the runtime is permanently skipped.
+	multiLine := []byte(
+		`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":0.8}]}]}}}` + "\n" +
+			`{"status":"SUCCESS","num_turns":1}` + "\n",
+	)
+	snap, ranTurn, err = parseAntigravityUsageStdout(multiLine, now)
+	if err != nil || !ranTurn || snap != nil {
+		t.Fatalf("multi-line with trailing num_turns: got (snap=%+v, ranTurn=%v, err=%v), want (nil, true, nil)", snap, ranTurn, err)
+	}
+
+	// Also catch denied_actions or conversation_id in a trailing pretty-printed object.
+	trailingConv := []byte(
+		`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":0.8}]}]}}}` + "\n" +
+			"{\n  \"conversation_id\": \"conv-1\"\n}\n",
+	)
+	snap, ranTurn, err = parseAntigravityUsageStdout(trailingConv, now)
+	if err != nil || !ranTurn || snap != nil {
+		t.Fatalf("trailing conversation_id: got (snap=%+v, ranTurn=%v, err=%v), want (nil, true, nil)", snap, ranTurn, err)
+	}
 }
 
 func TestParseCopilotUserResponse(t *testing.T) {
@@ -160,4 +185,90 @@ func TestSemverAtLeast(t *testing.T) {
 	if semverAtLeast("agy 1.1.10", 1, 1, 11) {
 		t.Fatalf("expected 1.1.10 < 1.1.11")
 	}
+}
+
+func TestIsDefaultCLICommand(t *testing.T) {
+	if !isDefaultCLICommand(Command{}, "claude") {
+		t.Fatal("empty command should be treated as default")
+	}
+	if !isDefaultCLICommand(Command{Path: "claude"}, "claude") {
+		t.Fatal("bare default binary name should be treated as default")
+	}
+	if isDefaultCLICommand(Command{Path: "claude", Prefix: []string{"--profile", "team"}}, "claude") {
+		t.Fatal("command with launch prefix must not be treated as default")
+	}
+	if isDefaultCLICommand(Command{Path: "/opt/team/team-claude"}, "claude") {
+		t.Fatal("custom wrapper binary must not be treated as default")
+	}
+	if isDefaultCLICommand(Command{Path: "ccms", Prefix: []string{"start", "q36"}}, "claude") {
+		t.Fatal("wrapper subcommand must not be treated as default")
+	}
+}
+
+func TestProbeRateLimits_SkipsCustomAmbientProviders(t *testing.T) {
+	// Even when ambient credentials exist on disk, non-default launch commands
+	// for ambient-credential providers (claude, copilot, kimi) must skip active
+	// probing so a team/custom runtime never shows the user's personal quota.
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"tok-personal","subscriptionType":"max"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	for _, tc := range []struct {
+		provider string
+		cmd      Command
+	}{
+		{"claude", Command{Path: "/opt/team/team-claude"}},
+		{"claude", Command{Path: "claude", Prefix: []string{"--profile", "team"}}},
+		{"kimi", Command{Path: "/opt/team/team-kimi"}},
+		{"copilot", Command{Path: "copilot", Prefix: []string{"--profile", "work"}}},
+	} {
+		snap, err := ProbeRateLimits(ctx, tc.provider, tc.cmd)
+		if err != nil || snap != nil {
+			t.Fatalf("ProbeRateLimits(%s, %+v) = (%+v, %v), want (nil, nil)", tc.provider, tc.cmd, snap, err)
+		}
+	}
+}
+
+func TestProbeTimeoutReapsProcessTreePromptly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell process-group test")
+	}
+
+	// Child spawns a background descendant that inherits stdout and sleeps 2s.
+	// With a 100ms timeout, both runProbeCommand and probeCodexRateLimits must
+	// reap the process group and unblock pipe reads well under 500ms (never ~1s+).
+	t.Run("runProbeCommand", func(t *testing.T) {
+		start := time.Now()
+		_, _, err := runProbeCommand(context.Background(), 100*time.Millisecond, nil, "/bin/sh", "-c", "sleep 2 & wait")
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected timeout error")
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("runProbeCommand took %v on 100ms timeout (grandchild held pipe open)", elapsed)
+		}
+	})
+
+	t.Run("probeCodexRateLimits", func(t *testing.T) {
+		t.Setenv("OPENAI_API_KEY", "")
+		script := filepath.Join(t.TempDir(), "fake-codex")
+		if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 2 &\nwait\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := probeCodexRateLimits(ctx, Command{Path: script})
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected timeout error")
+		}
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("probeCodexRateLimits took %v on 100ms timeout (grandchild held stdout open)", elapsed)
+		}
+	})
 }

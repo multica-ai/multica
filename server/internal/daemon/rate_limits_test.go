@@ -2,10 +2,13 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -166,5 +169,181 @@ func TestProbeRateLimitsRoundPermanentSkip(t *testing.T) {
 	d.probeRateLimitsRound(context.Background(), state)
 	if probeCalls != 1 {
 		t.Fatalf("probeCalls = %d, want 1 after permanent skip", probeCalls)
+	}
+}
+
+func TestCollectRateLimitProbeTargetsSkipsCustomAmbientProfiles(t *testing.T) {
+	d := &Daemon{
+		cfg: Config{
+			Agents: map[string]AgentEntry{
+				"claude": {Path: "/usr/local/bin/claude"},
+				"codex":  {Path: "/usr/local/bin/codex"},
+				"kimi":   {Path: "/usr/local/bin/kimi"},
+			},
+		},
+		logger: slog.Default(),
+		workspaces: map[string]*workspaceState{
+			"ws-1": {runtimeIDs: []string{"rt-claude-builtin", "rt-claude-custom", "rt-kimi-custom", "rt-codex-custom"}},
+		},
+		runtimeIndex: map[string]Runtime{
+			"rt-claude-builtin": {ID: "rt-claude-builtin", Provider: "claude"},
+			"rt-claude-custom":  {ID: "rt-claude-custom", Provider: "claude", ProfileID: "prof-team-claude"},
+			"rt-kimi-custom":    {ID: "rt-kimi-custom", Provider: "kimi", ProfileID: "prof-team-kimi"},
+			"rt-codex-custom":   {ID: "rt-codex-custom", Provider: "codex", ProfileID: "prof-team-codex"},
+		},
+		profileLaunchSpecs: map[string]profileLaunchSpec{
+			"prof-team-claude": {path: "/opt/team/claude-wrapper", fixedArgs: []string{"--team"}},
+			"prof-team-kimi":   {path: "/opt/team/kimi-wrapper"},
+			"prof-team-codex":  {path: "/opt/team/codex-wrapper", fixedArgs: []string{"--profile", "team"}},
+		},
+	}
+
+	targets := d.collectRateLimitProbeTargets(context.Background())
+	gotIDs := map[string]bool{}
+	for _, tgt := range targets {
+		for _, id := range tgt.runtimeIDs {
+			gotIDs[id] = true
+		}
+	}
+	if !gotIDs["rt-claude-builtin"] {
+		t.Fatalf("expected built-in claude runtime to be probed, got %v", gotIDs)
+	}
+	if gotIDs["rt-claude-custom"] || gotIDs["rt-kimi-custom"] {
+		t.Fatalf("custom ambient-credential runtimes must be skipped, got %v", gotIDs)
+	}
+	if !gotIDs["rt-codex-custom"] {
+		t.Fatalf("command-driven custom codex runtime should still be probed, got %v", gotIDs)
+	}
+}
+
+func TestProbeRateLimitsRoundIgnoresDeletedRuntime404(t *testing.T) {
+	var mu sync.Mutex
+	posted := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.Contains(r.URL.Path, "/rt-deleted/") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"runtime not found"}`))
+			return
+		}
+		posted[r.URL.Path]++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	d := &Daemon{
+		cfg: Config{
+			Agents: map[string]AgentEntry{
+				"claude": {Path: "/usr/local/bin/claude"},
+			},
+		},
+		client: NewClient(srv.URL),
+		logger: slog.Default(),
+		workspaces: map[string]*workspaceState{
+			"ws-1": {runtimeIDs: []string{"rt-deleted", "rt-healthy"}},
+		},
+		runtimeIndex: map[string]Runtime{
+			"rt-deleted": {ID: "rt-deleted", Provider: "claude"},
+			"rt-healthy": {ID: "rt-healthy", Provider: "claude"},
+		},
+	}
+
+	origProbe := probeRateLimits
+	t.Cleanup(func() { probeRateLimits = origProbe })
+	used := 30.0
+	probeRateLimits = func(_ context.Context, _ string, _ agent.Command) (*agent.RateLimitSnapshot, error) {
+		snap := rateLimitSnap(used, time.Now())
+		return &snap, nil
+	}
+
+	state := newRateLimitProbeState()
+	d.probeRateLimitsRound(context.Background(), state)
+	if state.disabled {
+		t.Fatal("deleted runtime 404 must not disable daemon rate-limit probing")
+	}
+	used = 45.0
+	d.probeRateLimitsRound(context.Background(), state)
+
+	mu.Lock()
+	healthyPosts := posted["/api/daemon/runtimes/rt-healthy/rate-limits"]
+	mu.Unlock()
+	if healthyPosts != 2 {
+		t.Fatalf("healthy runtime posts = %d, want 2 across both rounds", healthyPosts)
+	}
+}
+
+func TestProbeRateLimitsRestoresWeeklyAfterPartialTaskReport(t *testing.T) {
+	var mu sync.Mutex
+	var serverWindows []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			RateLimits agent.RateLimitSnapshot `json:"rate_limits"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		serverWindows = append(serverWindows, len(body.RateLimits.Windows))
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	d := &Daemon{
+		cfg: Config{
+			Agents: map[string]AgentEntry{
+				"claude": {Path: "/usr/local/bin/claude"},
+			},
+		},
+		client: NewClient(srv.URL),
+		logger: slog.Default(),
+		workspaces: map[string]*workspaceState{
+			"ws-1": {runtimeIDs: []string{"rt-1"}},
+		},
+		runtimeIndex: map[string]Runtime{
+			"rt-1": {ID: "rt-1", Provider: "claude"},
+		},
+	}
+
+	sessionPct := 40.0
+	weeklyPct := 85.0
+	fullSnap := agent.RateLimitSnapshot{
+		Status: agent.RateLimitStatusWarning,
+		Windows: []agent.RateLimitWindow{
+			{Kind: agent.RateLimitWindowSession, UsedPercent: &sessionPct, WindowMinutes: 300},
+			{Kind: agent.RateLimitWindowWeekly, UsedPercent: &weeklyPct, WindowMinutes: 10080, Status: agent.RateLimitStatusWarning},
+		},
+		ObservedAt: time.Now(),
+	}
+
+	origProbe := probeRateLimits
+	t.Cleanup(func() { probeRateLimits = origProbe })
+	probeRateLimits = func(_ context.Context, _ string, _ agent.Command) (*agent.RateLimitSnapshot, error) {
+		s := fullSnap
+		s.ObservedAt = time.Now()
+		return &s, nil
+	}
+
+	state := newRateLimitProbeState()
+	// 1. Periodic probe posts [session, weekly].
+	d.probeRateLimitsRound(context.Background(), state)
+
+	// 2. Task runs and reports session-only snapshot via task endpoint.
+	observe, stop := d.startRateLimitFlush(context.Background(), "task-1", "rt-1", slog.Default())
+	observe(rateLimitSnap(sessionPct, time.Now()))
+	stop()
+
+	// 3. Next probe observes identical [session, weekly]; because task updated
+	// shared lastPosted to [session], probe must NOT dedupe and must re-post [session, weekly].
+	d.probeRateLimitsRound(context.Background(), state)
+
+	mu.Lock()
+	got := append([]int(nil), serverWindows...)
+	mu.Unlock()
+	if len(got) != 3 || got[0] != 2 || got[1] != 1 || got[2] != 2 {
+		t.Fatalf("server window counts across [probe, task, probe] = %v, want [2 1 2]", got)
 	}
 }

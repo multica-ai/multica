@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -72,20 +73,98 @@ func SupportsRateLimitProbe(provider string) bool {
 	return rateLimitProbeProviders[provider]
 }
 
+// ProbesRateLimitsViaCommand reports whether provider's active rate-limit
+// prober executes the runtime's configured Command (so custom profile binaries
+// and launch prefixes apply to the probe). Providers returning false read
+// ambient host credentials instead and must not be actively probed for custom
+// runtime profiles whose command may target a different account.
+func ProbesRateLimitsViaCommand(provider string) bool {
+	switch provider {
+	case "codex", "antigravity", "grok":
+		return true
+	default:
+		return false
+	}
+}
+
+func sameExecutablePath(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	if evalA, err := filepath.EvalSymlinks(absA); err == nil {
+		absA = evalA
+	}
+	if evalB, err := filepath.EvalSymlinks(absB); err == nil {
+		absB = evalB
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(absA, absB)
+	}
+	return absA == absB
+}
+
+// isDefaultCLICommand reports whether cmd represents the built-in default CLI
+// executable without a custom wrapper or launch prefix. Providers whose active
+// prober reads ambient host credentials (Claude, Copilot, Kimi) refuse to probe
+// non-default commands so a custom profile never reports the user's personal
+// subscription quota under a different account's runtime.
+func isDefaultCLICommand(cmd Command, defaultNames ...string) bool {
+	if len(cmd.Prefix) > 0 {
+		return false
+	}
+	p := strings.TrimSpace(cmd.Path)
+	if p == "" {
+		return true
+	}
+	base := strings.ToLower(filepath.Base(p))
+	base = strings.TrimSuffix(base, ".exe")
+	base = strings.TrimSuffix(base, ".cmd")
+	base = strings.TrimSuffix(base, ".bat")
+	matched := false
+	for _, name := range defaultNames {
+		if base == name {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false
+	}
+	if filepath.Base(p) != p && len(defaultNames) > 0 {
+		if looked, err := exec.LookPath(defaultNames[0]); err == nil {
+			if !sameExecutablePath(p, looked) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // ProbeRateLimits queries the current account quota/rate-limit snapshot for
 // provider using cmd. Returning (nil, nil) means no quota applies or the CLI
 // is not signed in with a subscription account (not an error).
 func ProbeRateLimits(ctx context.Context, provider string, cmd Command) (*RateLimitSnapshot, error) {
 	switch provider {
 	case "claude":
+		if !isDefaultCLICommand(cmd, "claude") {
+			return nil, nil
+		}
 		return probeClaudeRateLimits(ctx)
 	case "codex":
 		return probeCodexRateLimits(ctx, cmd)
 	case "antigravity":
 		return probeAntigravityRateLimits(ctx, cmd)
 	case "copilot":
+		if !isDefaultCLICommand(cmd, "copilot", "github-copilot-cli") {
+			return nil, nil
+		}
 		return probeCopilotRateLimits(ctx)
 	case "kimi":
+		if !isDefaultCLICommand(cmd, "kimi") {
+			return nil, nil
+		}
 		return probeKimiRateLimits(ctx)
 	case "grok":
 		return probeGrokRateLimits(ctx, cmd)
@@ -168,32 +247,28 @@ func probeHTTPClient(timeout time.Duration) *http.Client {
 func runProbeCommand(ctx context.Context, timeout time.Duration, extraEnv []string, bin string, args ...string) ([]byte, []byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c := exec.CommandContext(cmdCtx, bin, args...)
+	var env []string
 	if len(extraEnv) > 0 {
-		c.Env = append(os.Environ(), extraEnv...)
+		env = append(os.Environ(), extraEnv...)
 	}
-	var stdout, stderr bytes.Buffer
-	c.Stdout = &cappedBuffer{buf: &stdout, max: rateLimitProbeMaxBodyBytes}
-	c.Stderr = &cappedBuffer{buf: &stderr, max: 64 << 10}
-	err := c.Run()
-	return stdout.Bytes(), stderr.Bytes(), err
-}
-
-type cappedBuffer struct {
-	buf *bytes.Buffer
-	max int
-}
-
-func (l *cappedBuffer) Write(p []byte) (int, error) {
-	if l.buf.Len() < l.max {
-		rem := l.max - l.buf.Len()
-		if len(p) > rem {
-			l.buf.Write(p[:rem])
-		} else {
-			l.buf.Write(p)
-		}
+	proc := Command{Path: bin}.exec(cmdCtx, args...)
+	col, err := startCollector(proc, env)
+	if err != nil {
+		return nil, nil, err
 	}
-	return len(p), nil
+	col.stdout.mu.Lock()
+	col.stdout.max = rateLimitProbeMaxBodyBytes
+	col.stdout.mu.Unlock()
+
+	select {
+	case <-col.waitDone:
+		col.awaitOutputAfterExit(cmdCtx, nil)
+		col.finish()
+		return col.stdout.snapshot(), col.stderr.snapshot(), col.waitErr
+	case <-cmdCtx.Done():
+		col.finish()
+		return col.stdout.snapshot(), col.stderr.snapshot(), cmdCtx.Err()
+	}
 }
 
 // --- Claude Code (read-only OAuth usage endpoint) --------------------------
@@ -368,29 +443,54 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 	if bin == "" {
 		bin = "codex"
 	}
-	args := append(append([]string{}, cmd.Prefix...), "app-server")
 	probeCtx, cancel := context.WithTimeout(ctx, codexRPCProbeTimeout)
 	defer cancel()
 
-	proc := exec.CommandContext(probeCtx, bin, args...)
-	stdin, err := proc.StdinPipe()
+	proc := Command{Path: bin, Prefix: cmd.Prefix}.exec(probeCtx, "app-server")
+	hideAgentWindow(proc)
+
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := proc.StdoutPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
 		return nil, err
 	}
+	proc.Stdin = stdinR
+	proc.Stdout = stdoutW
 	proc.Stderr = io.Discard
-	if err := proc.Start(); err != nil {
+
+	if err := startOwnedProcessTree(proc, slog.Default()); err != nil {
+		releaseProcessGroup(proc)
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
 		return nil, err
 	}
+	// Drop child ends immediately so parent never holds write end of stdout open.
+	_ = stdinR.Close()
+	_ = stdoutW.Close()
+
+	// On context expiry/cancel, kill the full process tree and close the pipe
+	// read end immediately so scanner.Scan() unblocks even if a descendant
+	// inherited stdout.
+	stopWatch := context.AfterFunc(probeCtx, func() {
+		reapProcessTree(proc)
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+	})
 	defer func() {
-		_ = stdin.Close()
-		if proc.Process != nil {
-			_ = proc.Process.Kill()
-		}
+		stopWatch()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		reapProcessTree(proc)
+		_ = waitProcessGroupGone(proc, collectReapWindow)
 		_ = proc.Wait()
+		releaseProcessGroup(proc)
 	}()
 
 	writeRPC := func(msg any) error {
@@ -398,7 +498,7 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 		if err != nil {
 			return err
 		}
-		_, err = stdin.Write(append(b, '\n'))
+		_, err = stdinW.Write(append(b, '\n'))
 		return err
 	}
 	if err := writeRPC(map[string]any{
@@ -409,10 +509,13 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 			"clientInfo": map[string]any{"name": "multica", "version": "1.0.0"},
 		},
 	}); err != nil {
+		if probeCtx.Err() != nil {
+			return nil, probeCtx.Err()
+		}
 		return nil, err
 	}
 
-	scanner := bufio.NewScanner(stdout)
+	scanner := bufio.NewScanner(stdoutR)
 	scanner.Buffer(make([]byte, 0, 64<<10), rateLimitProbeMaxBodyBytes)
 	sentRead := false
 	for scanner.Scan() {
@@ -438,6 +541,9 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 			sentRead = true
 			_ = writeRPC(map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}})
 			if err := writeRPC(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
+				if probeCtx.Err() != nil {
+					return nil, probeCtx.Err()
+				}
 				return nil, err
 			}
 			continue
@@ -467,6 +573,9 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 				ObservedAt: time.Now().UTC(),
 			}, nil
 		}
+	}
+	if probeCtx.Err() != nil {
+		return nil, probeCtx.Err()
 	}
 	return nil, scanner.Err()
 }
@@ -544,39 +653,48 @@ func antigravityWindowKindAndMinutes(window string) (string, int64) {
 	}
 }
 
+func isAntigravityEnvelope(env antigravityEnvelope) bool {
+	return env.Status != "" || env.NumTurns > 0 || strings.TrimSpace(env.ConversationID) != "" || len(env.DeniedActions) > 0 || env.Command != nil
+}
+
 func decodeAntigravityEnvelopes(stdout []byte) []antigravityEnvelope {
 	var out []antigravityEnvelope
-	for _, rawLine := range bytes.Split(stdout, []byte("\n")) {
-		line := bytes.TrimSpace(rawLine)
-		if len(line) == 0 || line[0] != '{' {
-			continue
+	rest := stdout
+	for len(rest) > 0 {
+		idx := bytes.IndexByte(rest, '{')
+		if idx < 0 {
+			break
 		}
-		var env antigravityEnvelope
-		if err := json.Unmarshal(line, &env); err == nil && (env.Status != "" || env.NumTurns > 0 || env.ConversationID != "" || len(env.DeniedActions) > 0) {
-			out = append(out, env)
-		}
-	}
-	if len(out) > 0 {
-		return out
-	}
-	// Fallback for pretty-printed multi-line JSON envelopes preceded by log noise.
-	if idx := bytes.IndexByte(stdout, '{'); idx >= 0 {
-		dec := json.NewDecoder(bytes.NewReader(stdout[idx:]))
+		rest = rest[idx:]
+		dec := json.NewDecoder(bytes.NewReader(rest))
 		var env antigravityEnvelope
 		if err := dec.Decode(&env); err == nil {
-			out = append(out, env)
+			if isAntigravityEnvelope(env) {
+				out = append(out, env)
+			}
+			consumed := int(dec.InputOffset())
+			if consumed <= 0 {
+				consumed = 1
+			}
+			rest = rest[consumed:]
+			continue
 		}
+		rest = rest[1:]
 	}
 	return out
 }
 
 func parseAntigravityUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapshot, bool, error) {
-	for _, env := range decodeAntigravityEnvelopes(stdout) {
-		// Safety guard (matching Orca): if agy executed a billed model turn,
-		// signal permanent skip so older builds are never polled again.
+	envelopes := decodeAntigravityEnvelopes(stdout)
+	// Safety guard (matching Orca): inspect the entire output first. If ANY
+	// envelope indicates agy ran a billed model turn, reject the snapshot and
+	// signal permanent skip even if an earlier line contained usage data.
+	for _, env := range envelopes {
 		if env.NumTurns > 0 || strings.TrimSpace(env.ConversationID) != "" || len(env.DeniedActions) > 0 {
 			return nil, true, nil
 		}
+	}
+	for _, env := range envelopes {
 		if env.Status != "SUCCESS" || env.Command == nil || env.Command.Name != "usage" || env.Command.Data == nil {
 			continue
 		}

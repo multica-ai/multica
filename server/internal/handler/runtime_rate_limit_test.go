@@ -3,11 +3,15 @@ package handler
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func rateLimitFixture(t *testing.T, label string) (runtimeID, taskID string) {
@@ -217,5 +221,102 @@ func TestRuntimeRateLimits_ReportByRuntimeAndWorkspaceList(t *testing.T) {
 	}
 	if listResp.RateLimits[privateOtherRuntimeID] != nil {
 		t.Fatalf("private runtime belonging to another member leaked into workspace list: %+v", listResp.RateLimits[privateOtherRuntimeID])
+	}
+}
+
+func TestRuntimeRateLimits_RealtimeVisibilityScope(t *testing.T) {
+	sharedUserID := dbfx.User(t, "rate-limits-shared-recipient@example.com", "Shared Recipient")
+	dbfx.Member(t, testWorkspaceID, sharedUserID, "member")
+
+	privateRuntimeID := dbfx.Runtime(t, "rate-limits ws private", testutil.Cols{
+		"owner_id":   testUserID,
+		"visibility": "private",
+	})
+	privateAgentID := dbfx.Agent(t, "rate-limits ws private agent", privateRuntimeID)
+	privateIssueID := dbfx.Issue(t, "rate-limits ws private issue")
+	privateTaskID := dbfx.Task(t, privateAgentID, testutil.Cols{
+		"issue_id":   privateIssueID,
+		"runtime_id": privateRuntimeID,
+		"status":     "running",
+	})
+
+	sharedPrivateRuntimeID := dbfx.Runtime(t, "rate-limits ws shared private", testutil.Cols{
+		"owner_id":    testUserID,
+		"visibility":  "private",
+		"shared_with": []string{sharedUserID},
+	})
+	publicRuntimeID := dbfx.Runtime(t, "rate-limits ws public", testutil.Cols{
+		"owner_id":   testUserID,
+		"visibility": "public",
+	})
+	dbfx.Cleanup(t, `DELETE FROM runtime_rate_limit WHERE runtime_id = ANY($1::uuid[])`,
+		[]string{privateRuntimeID, sharedPrivateRuntimeID, publicRuntimeID})
+
+	var (
+		mu       sync.Mutex
+		captured []events.Event
+	)
+	testHandler.Bus.Subscribe(protocol.EventRuntimeRateLimitsUpdated, func(e events.Event) {
+		mu.Lock()
+		captured = append(captured, e)
+		mu.Unlock()
+	})
+	drainFor := func(runtimeID string) []events.Event {
+		mu.Lock()
+		defer mu.Unlock()
+		var out []events.Event
+		for _, e := range captured {
+			if m, ok := e.Payload.(map[string]any); ok && m["runtime_id"] == runtimeID {
+				out = append(out, e)
+			}
+		}
+		captured = nil
+		return out
+	}
+
+	now := time.Now().Add(-time.Minute).Truncate(time.Second)
+
+	// 1. Private runtime via periodic daemon route: owner-only private delivery.
+	req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+privateRuntimeID+"/rate-limits",
+		map[string]any{"rate_limits": sampleRateLimits(now, 25)}), "runtimeId", privateRuntimeID)
+	testutil.Call(t, testHandler.ReportRuntimeRateLimits, req).Want(http.StatusNoContent)
+	evts := drainFor(privateRuntimeID)
+	if len(evts) != 1 || evts[0].MemberPrivateUserID != testUserID {
+		t.Fatalf("private runtime daemon report events = %+v, want 1 event scoped to owner %s", evts, testUserID)
+	}
+
+	// 2. Private runtime via task report route: also owner-only private delivery.
+	reportRateLimits(t, privateTaskID, sampleRateLimits(now.Add(time.Second), 35)).Want(http.StatusNoContent)
+	evts = drainFor(privateRuntimeID)
+	if len(evts) != 1 || evts[0].MemberPrivateUserID != testUserID {
+		t.Fatalf("private runtime task report events = %+v, want 1 event scoped to owner %s", evts, testUserID)
+	}
+
+	// 3. Private runtime shared with a specific member: delivers only to owner + shared member.
+	reqShared := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+sharedPrivateRuntimeID+"/rate-limits",
+		map[string]any{"rate_limits": sampleRateLimits(now, 45)}), "runtimeId", sharedPrivateRuntimeID)
+	testutil.Call(t, testHandler.ReportRuntimeRateLimits, reqShared).Want(http.StatusNoContent)
+	evts = drainFor(sharedPrivateRuntimeID)
+	var recipients []string
+	for _, e := range evts {
+		if e.MemberPrivateUserID == "" {
+			t.Fatalf("shared private runtime leaked to workspace fanout: %+v", e)
+		}
+		recipients = append(recipients, e.MemberPrivateUserID)
+	}
+	slices.Sort(recipients)
+	wantRecipients := []string{testUserID, sharedUserID}
+	slices.Sort(wantRecipients)
+	if !slices.Equal(recipients, wantRecipients) {
+		t.Fatalf("shared private runtime recipients = %v, want %v", recipients, wantRecipients)
+	}
+
+	// 4. Public runtime: fans out to workspace scope (MemberPrivateUserID == "").
+	reqPub := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+publicRuntimeID+"/rate-limits",
+		map[string]any{"rate_limits": sampleRateLimits(now, 55)}), "runtimeId", publicRuntimeID)
+	testutil.Call(t, testHandler.ReportRuntimeRateLimits, reqPub).Want(http.StatusNoContent)
+	evts = drainFor(publicRuntimeID)
+	if len(evts) != 1 || evts[0].MemberPrivateUserID != "" {
+		t.Fatalf("public runtime events = %+v, want 1 workspace-scoped event", evts)
 	}
 }
