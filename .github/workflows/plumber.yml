@@ -1,0 +1,32 @@
+name: Plumber
+
+# Checks the workflows in this directory for supply chain and token risks
+# (movable action refs, jobs with broad token scopes, checkouts that keep
+# the job token) on every pull request and on pushes to main.
+# Fails under 85 of 100 points. Publishes nothing outside this repository.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  plumber:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # lets Plumber read workflow states and one run log to prove the token scope
+      security-events: write # uploads the findings to code scanning
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: getplumber/plumber@v0.7.38
+        with:
+          min-points: 85
+          # Pull requests from forks get a read-only token, so the upload is skipped there.
+          upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}

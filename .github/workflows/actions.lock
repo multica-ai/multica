@@ -33,6 +33,9 @@ workflows:
         - 'actions/checkout@v6.1.0'
         - 'actions/setup-go@v5.6.0'
         - 'actions/setup-node@v6.5.0'
+    '.github/workflows/plumber.yml':
+        - 'actions/checkout@v6.1.0'
+        - 'getplumber/plumber@v0.7.38'
     '.github/workflows/promote-release.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/setup-node@v4.4.0'
@@ -91,6 +94,11 @@ dependencies:
         commit: 'sha1-249970729cb0ef3589644e2896645e5dc5ba9c38'
         owner_id: 44036562
         repo_id: 189476904
+    'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9':
+        ref: 'v7.0.2'
+        commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+        owner_id: 44036562
+        repo_id: 192625955
     'actions/upload-artifact@v4.6.2':
         ref: 'v4.6.2'
         commit: 'sha1-ea165f8d65b6e75b540449e92b4886f43607fa02'
@@ -126,6 +134,19 @@ dependencies:
         commit: 'sha1-0e4a8c6effa4802afeda77dc8d303f8176d7dfad'
         owner_id: 1588572
         repo_id: 265601040
+    'getplumber/plumber@v0.7.38':
+        ref: 'v0.7.38'
+        commit: 'sha1-5af465042dd0f62daaecc670b7cae4c32100179e'
+        owner_id: 255179076
+        repo_id: 1137327132
+        uses:
+            - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+            - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
+    'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934':
+        ref: 'v4.39.5'
+        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
+        owner_id: 9919
+        repo_id: 259445878
     'goreleaser/goreleaser-action@v6.4.0':
         ref: 'v6.4.0'
         commit: 'sha1-e435ccd777264be153ace6237001ef4d979d3a7a'
