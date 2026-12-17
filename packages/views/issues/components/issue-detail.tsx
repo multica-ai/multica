@@ -27,6 +27,7 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronLeft,
+  CircleCheck,
   FileQuestion,
   Loader2,
   Lock,
@@ -3886,6 +3887,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const headerLeafLabel = isPeek ? issue.identifier : `${issue.identifier} ${issue.title}`;
   const openHeaderMoreMenu = () => pageMenu.rowMenu.setMenu({ open: true, point: null });
   const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest });
+  // The issue page's and the peek's own Mark as done: a checkmark that sets the
+  // issue done in one click. The Inbox page has its own action, which archives
+  // the notification as well, so this one is left out there.
+  const showMarkDone = !inbox && !guest && !issueBehavesAsAny(issue, ["done", "closed"]);
   const jumpToLatestButton = jumpToLatest.visible ? (
     <JumpToLatestButton
       key="jump-to-latest"
@@ -4027,6 +4032,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   side="bottom"
                 />
               </div>
+            )}
+            {showMarkDone && (
+              <IconButton
+                label={t(($) => $.detail.mark_done_tooltip)}
+                tooltipSide="bottom"
+                className="text-muted-foreground"
+                onClick={() => handleUpdateField({ status: "done" })}
+              >
+                <CircleCheck />
+              </IconButton>
             )}
             {inboxBar ? (
               <div className="flex min-w-0 items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
