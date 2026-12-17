@@ -52,7 +52,7 @@ func TestAutopilotLatestRunIndex(t *testing.T) {
 	}
 	checkResults()
 
-	const version = "842_autopilot_run_triggered_at_idx"
+	const version = "847_autopilot_run_triggered_at_idx"
 	const index = "idx_autopilot_run_triggered_at"
 	key := int64(rand.Uint64()&0x7fffffffffffffff) | 1
 	migrate := func(direction string) {
