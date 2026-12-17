@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -153,4 +154,27 @@ func pad12(n int32) string {
 		v /= 10
 	}
 	return string(d)
+}
+
+func TestPlainExcerpt(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"Decision needed** [@Sam Okafor](mention://member/0d7c3c3e-9a51-4a8e-8f0e-5b5f6f0d1d21): pick a **launch** date", "@Sam Okafor: pick a launch date"},
+		{"Review needed: see [the PR](https://example.com/pr/1)\n\n- `go test` passes", "See the PR go test passes"},
+		{"Human action needed — rotate the key", "Rotate the key"},
+		{"plain text", "plain text"},
+	}
+	for _, c := range cases {
+		if got := plainExcerpt(c.in, 160); got != c.want {
+			t.Errorf("plainExcerpt(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if got := plainExcerpt("Review needed: "+strings.Repeat("a", 200), 20); len([]rune(got)) != 20 || !strings.HasSuffix(got, "…") {
+		t.Errorf("long excerpt = %q, want 20 runes ending in an ellipsis", got)
+	}
+	if got := movementSummary("in_review", "todo -> in_review"); got != "" {
+		t.Errorf("status change summary = %q, want none", got)
+	}
+	if got := movementSummary("pr_merged", "acme/web#7 Fix login"); got != "acme/web#7 Fix login" {
+		t.Errorf("pull request summary changed: %q", got)
+	}
 }
