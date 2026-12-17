@@ -246,5 +246,8 @@ func pruneRuntimeSystemAgentChatDraftRestores(ctx context.Context, q *db.Queries
 	if err := q.DeleteChatWakeupsBySystemRuntimeAgents(ctx, runtimeID); err != nil {
 		return err
 	}
+	if err := q.DeleteChatTopicsBySystemRuntimeAgents(ctx, runtimeID); err != nil {
+		return err
+	}
 	return q.DeleteAgentBuilderDraftsBySystemRuntimeAgents(ctx, runtimeID)
 }

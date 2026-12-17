@@ -308,6 +308,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		lastUsageResult := turn.lastUsageResult
 		lastRawModelUsage := turn.lastRawModelUsage
 		usage := turn.usage
+		callContexts := turn.callContexts
 		eventCount := turn.eventCount
 		invalidEventCount := turn.invalidEventCount
 		assistantEventCount := turn.assistantEventCount
@@ -485,6 +486,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			SessionID:      reportedSessionID,
 			Usage:          usage,
 			ResumeRejected: resumeRejected,
+
+			FirstCallContextTokens: callContexts.first,
+			LastCallContextTokens:  callContexts.last,
 		}
 	}()
 
@@ -573,6 +577,9 @@ type claudeTurn struct {
 	// promptDropped is the failure for a prompt Claude Code ended before the
 	// model saw it (prompt_submit_outcome).
 	promptDropped string
+	// callContexts measures the context of the turn's main-conversation
+	// model calls; see recordCallContext.
+	callContexts claudeCallContexts
 	// done is set once the turn's outcome is final and resultCh is closed.
 	done bool
 	// final holds the outcome state as it was when the turn became done.
@@ -606,6 +613,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			t.unreadableAssistantCount++
 		}
 		t.lastAssistantText = turn.resolveFallback(t.lastAssistantText)
+		t.recordCallContext(turn)
 		t.mu.Unlock()
 	case "user":
 		t.coalescer.flushAll()
@@ -932,6 +940,31 @@ func (t *claudeTurn) controlReplied() {
 	}
 }
 
+// claudeCallContexts holds the context sizes of the first and the last
+// main-conversation model call of a turn.
+type claudeCallContexts struct {
+	firstID string
+	first   int64
+	last    int64
+}
+
+// recordCallContext notes the context of the model call an assistant event
+// belongs to. Claude Code emits one assistant event per content block, each
+// repeating its message's id and usage, so a repeat of the first call's id
+// refreshes the first figure instead of counting as a later call. Events
+// after the turn is done belong to no call of this turn.
+func (t *claudeTurn) recordCallContext(turn assistantTurn) {
+	if t.done || turn.callContext <= 0 {
+		return
+	}
+	c := &t.callContexts
+	if c.first == 0 || (turn.callID != "" && turn.callID == c.firstID) {
+		c.first = turn.callContext
+		c.firstID = turn.callID
+	}
+	c.last = turn.callContext
+}
+
 func (b *claudeBackend) handleAssistant(msg claudeSDKMessage, ch chan<- Message, usage map[string]TokenUsage, seenUsage map[string]struct{}) assistantTurn {
 	return b.handleAssistantWithStream(msg, ch, usage, seenUsage, nil)
 }
@@ -947,6 +980,10 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 		coalescer.flushAll()
 	}
 	turn := assistantTurn{understood: true}
+	if msg.ParentToolUseID == "" && content.Usage != nil {
+		turn.callID = content.ID
+		turn.callContext = content.Usage.InputTokens + content.Usage.CacheReadInputTokens + content.Usage.CacheCreationInputTokens
+	}
 	var assistantText strings.Builder
 	var assistantThinking strings.Builder
 	toolUseCount := 0

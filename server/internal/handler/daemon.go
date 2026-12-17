@@ -4475,7 +4475,15 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
-		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
+		claimedAt := time.Now()
+		topicClaim := h.loadChatTopicClaim(r.Context(), cs, *task, claimedAt)
+		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid && topicClaim.topicID.Valid {
+			// A topic turn resumes the topic's own session, never the
+			// chat-wide one, and none at all once the topic outgrew the
+			// chat's context budget.
+			resp.PriorSessionID = topicClaim.resume.PriorSessionID
+			resp.PriorWorkDir = topicClaim.resume.PriorWorkDir
+		} else if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
 			// by the same runtime as the claiming task. When the chat_session
 			// pointer is missing (legacy NULL runtime_id), stale (last task
@@ -4544,21 +4552,32 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// Context-scoped channel tasks always resolve both fields from task
 			// rows in their own generation; the Chat-wide pointer may belong to a
 			// different generation when independent debounce timers race.
-			if task.ChannelContextRevision.Valid || chatSessionResumeFallbackNeeded(resp.PriorSessionID, resp.PriorWorkDir) {
+			// With chat topics on, both reads stay inside this turn's topic (or
+			// the general stream), and after a restart they skip what the
+			// topic's earlier session left.
+			topicScoped, topicID, notBefore := topicClaim.lastSessionScope()
+			if !topicClaim.resume.Restart && (task.ChannelContextRevision.Valid || chatSessionResumeFallbackNeeded(resp.PriorSessionID, resp.PriorWorkDir)) {
 				h.Metrics.RecordChatClaimSessionFallbackNeeded()
 				started := time.Now()
 				prior, err := h.Queries.GetLastChatTaskSession(r.Context(), db.GetLastChatTaskSessionParams{
 					ChatSessionID:          cs.ID,
 					ChannelContextRevision: contextRevision,
+					TopicScoped:            topicScoped,
+					ChatTopicID:            topicID,
+					NotBefore:              notBefore,
 				})
 				h.Metrics.ObserveChatClaimLastSessionQuery(time.Since(started).Seconds())
 				switch {
 				case err == nil && prior.SessionID.Valid:
 					h.Metrics.RecordChatClaimSessionFallbackHit()
+					resumedFromRow := false
 					if resp.PriorSessionID == "" && prior.RuntimeID == task.RuntimeID {
 						resp.PriorSessionID = prior.SessionID.String
+						resumedFromRow = true
 					}
-					if prior.WorkDir.Valid && resp.PriorWorkDir == "" {
+					// A topic turn resumes the row's session in the row's own
+					// directory, not the chat's shared default.
+					if prior.WorkDir.Valid && (resp.PriorWorkDir == "" || (resumedFromRow && topicClaim.topicID.Valid)) {
 						resp.PriorWorkDir = prior.WorkDir.String
 					}
 				case errors.Is(err, pgx.ErrNoRows):
@@ -4579,9 +4598,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			missing, err := h.Queries.GetLatestChatTaskRolloutMissing(r.Context(), db.GetLatestChatTaskRolloutMissingParams{
 				ChatSessionID:          cs.ID,
 				ChannelContextRevision: contextRevision,
+				TopicScoped:            topicScoped,
+				ChatTopicID:            topicID,
 			})
 			h.Metrics.ObserveChatClaimRolloutMissingQuery(time.Since(started).Seconds())
-			if err == nil && missing {
+			if err == nil && missing && !topicClaim.resume.Restart {
 				resp.PriorSessionResumeUnavailable = true
 			}
 		} else if task.RetryOfTaskID.Valid {
@@ -4590,6 +4611,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// which still inherits nothing.
 			applyFreshSessionRetryWorkdir(*task, &resp, requestHasClientCapability(r, protocol.DaemonCapabilityCheckoutKeepsWorkV1))
 		}
+		resp.ChatTopicContext = h.finishChatTopicClaim(r.Context(), topicClaim, cs, *task, resp.PriorSessionID, claimedAt)
 
 		parts := make([]string, 0, len(unanswered))
 		// Batch attachment lookups instead of one query per unanswered message
@@ -5809,6 +5831,11 @@ type TaskCompleteRequest struct {
 	// to report" — this says "never hand this id to a later run". Older
 	// daemons omit it, which is exactly the pre-fix behaviour.
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
+	// FirstCallContextTokens / LastCallContextTokens: the context sizes of
+	// the run's first and last main-conversation model calls, when the
+	// backend measured them. Older daemons omit both.
+	FirstCallContextTokens int64 `json:"first_call_context_tokens,omitempty"`
+	LastCallContextTokens  int64 `json:"last_call_context_tokens,omitempty"`
 }
 
 // sanitizeTaskCompleteRequest / sanitizeTaskFailRequest scrub every
@@ -5899,7 +5926,8 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// transaction (force session_id NULL + flag the row), so an auto-retry the
 	// same commit creates and wakes can never observe the withheld pointer or a
 	// missing continuity-gap flag.
-	task, transitioned, err := h.TaskService.CompleteTaskWithTransition(r.Context(), parseUUID(taskID), result, req.SessionID, req.WorkDir, req.BranchName, req.SessionRolloutMissing, req.RetiredSessionID, req.DurableWorkDir)
+	turnContext := service.TurnContextTokens{FirstCall: req.FirstCallContextTokens, LastCall: req.LastCallContextTokens}
+	task, transitioned, err := h.TaskService.CompleteTaskWithTurnContext(r.Context(), parseUUID(taskID), result, req.SessionID, req.WorkDir, req.BranchName, req.SessionRolloutMissing, req.RetiredSessionID, req.DurableWorkDir, turnContext)
 	if err != nil {
 		// A CompleteTask error is an infrastructure failure (transaction /
 		// assistant-outcome write), not a bad request: an already-finalized

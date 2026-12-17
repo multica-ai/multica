@@ -224,6 +224,7 @@ type AgentTaskQueue struct {
 	TranscriptPurgedAt pgtype.Timestamptz `json:"transcript_purged_at"`
 	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
 	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
+	ChatTopicID        pgtype.UUID        `json:"chat_topic_id"`
 }
 
 type AgentToLabel struct {
@@ -664,6 +665,8 @@ type ChatMessage struct {
 	ChannelOutboundMessageIds     []string           `json:"channel_outbound_message_ids"`
 	ChannelTypingSettled          bool               `json:"channel_typing_settled"`
 	WakeupID                      pgtype.UUID        `json:"wakeup_id"`
+	TopicID                       pgtype.UUID        `json:"topic_id"`
+	TopicFiledBy                  pgtype.Text        `json:"topic_filed_by"`
 }
 
 type ChatPinnedAgent struct {
@@ -693,6 +696,8 @@ type ChatSession struct {
 	PinnedAt            pgtype.Timestamptz `json:"pinned_at"`
 	ProjectID           pgtype.UUID        `json:"project_id"`
 	ExplicitlyCreatedAt pgtype.Timestamptz `json:"explicitly_created_at"`
+	TopicSeq            int32              `json:"topic_seq"`
+	TopicContextBudget  pgtype.Int4        `json:"topic_context_budget"`
 }
 
 type ChatSubmissionReceipt struct {
@@ -714,6 +719,46 @@ type ChatTaskSupplement struct {
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
 	AuthorID      pgtype.UUID        `json:"author_id"`
 	Status        string             `json:"status"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type ChatTopic struct {
+	ID                pgtype.UUID        `json:"id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	ChatSessionID     pgtype.UUID        `json:"chat_session_id"`
+	Number            int32              `json:"number"`
+	Title             string             `json:"title"`
+	Status            string             `json:"status"`
+	MergedIntoID      pgtype.UUID        `json:"merged_into_id"`
+	SessionID         pgtype.Text        `json:"session_id"`
+	RuntimeID         pgtype.UUID        `json:"runtime_id"`
+	WorkDir           pgtype.Text        `json:"work_dir"`
+	LastContextTokens pgtype.Int4        `json:"last_context_tokens"`
+	BaseContextTokens pgtype.Int4        `json:"base_context_tokens"`
+	RestartedAt       pgtype.Timestamptz `json:"restarted_at"`
+	CreatedByType     string             `json:"created_by_type"`
+	CreatedByID       pgtype.UUID        `json:"created_by_id"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	LastActivityAt    pgtype.Timestamptz `json:"last_activity_at"`
+}
+
+type ChatTopicNote struct {
+	TopicID       pgtype.UUID        `json:"topic_id"`
+	Revision      int32              `json:"revision"`
+	Body          []byte             `json:"body"`
+	UpdatedByType string             `json:"updated_by_type"`
+	UpdatedByID   pgtype.UUID        `json:"updated_by_id"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ChatTopicNoteRevision struct {
+	ID            pgtype.UUID        `json:"id"`
+	TopicID       pgtype.UUID        `json:"topic_id"`
+	Revision      int32              `json:"revision"`
+	Body          []byte             `json:"body"`
+	UpdatedByType string             `json:"updated_by_type"`
+	UpdatedByID   pgtype.UUID        `json:"updated_by_id"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
@@ -746,6 +791,7 @@ type ChatWakeup struct {
 	LastError         pgtype.Text        `json:"last_error"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	TopicID           pgtype.UUID        `json:"topic_id"`
 }
 
 type CliLoginCode struct {

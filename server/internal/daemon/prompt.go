@@ -1030,6 +1030,12 @@ func buildChatPromptWithOptions(task Task, opts promptOpts) string {
 	if block := explicitSkillSelectionBlock(task, refs, opts.skillDirectories); block != "" {
 		b.WriteString(block)
 	}
+	// The server renders the chat topic block; it sits right before the
+	// message it frames.
+	if block := strings.TrimSpace(task.ChatTopicContext); block != "" {
+		b.WriteString(block)
+		b.WriteString("\n\n")
+	}
 	if !opts.omitChatMessage {
 		message := task.ChatMessage
 		if task.PriorSessionID != "" && task.ChatResumeMessage != nil {

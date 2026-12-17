@@ -16,6 +16,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -67,9 +68,12 @@ func (h *Handler) GetChatChannelHistory(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if !h.chatHistoryTopicFilter(w, r, &scope) {
+		return
+	}
 	var page channel.HistoryPage
 	var err error
-	if h.SlackHistory == nil {
+	if h.SlackHistory == nil || scope.topicFiltered() {
 		// No Slack integration configured, so the session cannot be Slack-backed:
 		// serve the stored transcript directly. Without this a no-Slack deployment
 		// — the exact one this feature targets — would dead-end on a "no channel
@@ -106,6 +110,7 @@ func (h *Handler) chatMessageHistory(r *http.Request, scope chatHistoryScope) (c
 		messages, err = h.Queries.ListChatMessagesPage(r.Context(), db.ListChatMessagesPageParams{
 			ChatSessionID: scope.sessionID, Limit: int32(limit),
 			BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
+			TopicID: scope.topicID, GeneralOnly: scope.generalOnly,
 		})
 	}
 	if err != nil {
@@ -237,6 +242,41 @@ type chatHistoryScope struct {
 	historyStart    string
 	historyEnd      string
 	boundaryPending bool
+	// topicID or generalOnly narrow the stored transcript to one topic or to
+	// the general stream (`multica chat history --topic`).
+	topicID     pgtype.UUID
+	generalOnly bool
+}
+
+func (s chatHistoryScope) topicFiltered() bool { return s.topicID.Valid || s.generalOnly }
+
+// chatHistoryTopicFilter reads ?topic (a topic reference or "general") into
+// the scope. It needs chat topics on and a chat with no messaging channel.
+func (h *Handler) chatHistoryTopicFilter(w http.ResponseWriter, r *http.Request, scope *chatHistoryScope) bool {
+	ref := strings.TrimSpace(r.URL.Query().Get("topic"))
+	if ref == "" {
+		return true
+	}
+	if !h.chatTopicsEnabled(r) {
+		writeError(w, http.StatusBadRequest, "chat topics are not enabled")
+		return false
+	}
+	topics := h.chatTopics()
+	if err := topics.RequireTopicSession(r.Context(), scope.sessionID); err != nil {
+		chatTopicError(w, r, err)
+		return false
+	}
+	if strings.EqualFold(ref, service.ChatTopicGeneral) {
+		scope.generalOnly = true
+		return true
+	}
+	topic, err := topics.Resolve(r.Context(), scope.sessionID, ref)
+	if err != nil {
+		chatTopicError(w, r, err)
+		return false
+	}
+	scope.topicID = topic.ID
+	return true
 }
 
 func (s chatHistoryScope) historyOptions(r *http.Request) channel.HistoryOptions {

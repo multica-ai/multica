@@ -212,6 +212,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordStorageQuotaDecision("enforce", "upload", "rejected")
 	m.RecordAPIRateLimitDecision("pat", "reject")
 	m.ObserveRuntimeSweepStage(RuntimeSweepStageLiveness, time.Second, 2, 1)
+	m.RecordChatTopicRouter("hit", 0.01)
 
 	families, err := registry.Gather()
 	if err != nil {

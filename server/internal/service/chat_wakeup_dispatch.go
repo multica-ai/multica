@@ -80,6 +80,13 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 		forceFresh = generation.PendingFresh
 	}
 
+	// A wakeup fires into its topic; a merge since it was set moved it to
+	// the target, and a closed topic still receives it.
+	topicID, err := chatWakeupTopic(ctx, qtx, w)
+	if err != nil {
+		return db.AgentTaskQueue{}, err
+	}
+
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              session.AgentID,
@@ -98,6 +105,7 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 		ChannelContextRevision: pgtype.Int8{
 			Int64: contextRevision, Valid: contextRevision > 0,
 		},
+		ChatTopicID: topicID,
 	})
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("create chat wakeup task: %w", err)
@@ -123,6 +131,8 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 		ChannelIngested:        pgtype.Bool{Bool: deliver, Valid: true},
 		ChannelContextRevision: pgtype.Int8{Int64: contextRevision, Valid: contextRevision > 0},
 		WakeupID:               w.ID,
+		TopicID:                topicID,
+		TopicFiledBy:           pgtype.Text{String: ChatTopicFiledByWakeup, Valid: topicID.Valid},
 	}); err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("create chat wakeup input: %w", err)
 	}
@@ -142,6 +152,29 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 		return db.AgentTaskQueue{}, fmt.Errorf("touch chat session: %w", err)
 	}
 	return task, nil
+}
+
+// chatWakeupTopic is the live topic a wakeup fires into, or none for the
+// general stream (or a topic that no longer exists).
+func chatWakeupTopic(ctx context.Context, qtx *db.Queries, w db.ChatWakeup) (pgtype.UUID, error) {
+	if !w.TopicID.Valid {
+		return pgtype.UUID{}, nil
+	}
+	topic, err := qtx.GetChatTopic(ctx, w.TopicID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pgtype.UUID{}, nil
+	}
+	if err != nil {
+		return pgtype.UUID{}, fmt.Errorf("load chat wakeup topic: %w", err)
+	}
+	live, err := liveChatTopic(ctx, qtx, topic)
+	if errors.Is(err, ErrChatTopicNotFound) {
+		return pgtype.UUID{}, nil
+	}
+	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	return live.ID, nil
 }
 
 // finalizeChatWakeupEnqueue performs the post-commit effects of a wakeup turn.

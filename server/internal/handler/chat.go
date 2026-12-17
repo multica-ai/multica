@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -242,6 +244,8 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				Pinned:      s.PinnedAt.Valid,
 				CreatedAt:   timestampToString(s.CreatedAt),
 				UpdatedAt:   timestampToString(s.UpdatedAt),
+
+				TopicContextBudget: int4ToPtr(s.TopicContextBudget),
 			})
 		}
 	} else {
@@ -272,6 +276,8 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				Pinned:      s.PinnedAt.Valid,
 				CreatedAt:   timestampToString(s.CreatedAt),
 				UpdatedAt:   timestampToString(s.UpdatedAt),
+
+				TopicContextBudget: int4ToPtr(s.TopicContextBudget),
 			})
 		}
 	}
@@ -404,6 +410,8 @@ func (h *Handler) GetChatSession(w http.ResponseWriter, r *http.Request) {
 type UpdateChatSessionRequest struct {
 	Title     *string         `json:"title"`
 	ProjectID json.RawMessage `json:"project_id"`
+	// TopicContextBudget is an int >= 0, or null for the default budget.
+	TopicContextBudget json.RawMessage `json:"topic_context_budget"`
 }
 
 // UpdateChatSession updates one user-editable field on a chat session. Title
@@ -426,9 +434,35 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 	}
 	hasTitle := req.Title != nil
 	hasProjectID := req.ProjectID != nil
-	if hasTitle == hasProjectID {
-		writeError(w, http.StatusBadRequest, "exactly one of title or project_id is required")
+	hasTopicBudget := req.TopicContextBudget != nil
+	fields := 0
+	for _, has := range []bool{hasTitle, hasProjectID, hasTopicBudget} {
+		if has {
+			fields++
+		}
+	}
+	if fields != 1 {
+		if hasTopicBudget || featureflags.ChatTopicsEnabled(r.Context(), h.FeatureFlags) {
+			writeError(w, http.StatusBadRequest, "exactly one of title, project_id or topic_context_budget is required")
+		} else {
+			writeError(w, http.StatusBadRequest, "exactly one of title or project_id is required")
+		}
 		return
+	}
+	var topicBudget pgtype.Int4
+	if hasTopicBudget {
+		if !featureflags.ChatTopicsEnabled(r.Context(), h.FeatureFlags) {
+			writeError(w, http.StatusBadRequest, "topic_context_budget is not available")
+			return
+		}
+		if string(req.TopicContextBudget) != "null" {
+			var budget int64
+			if err := json.Unmarshal(req.TopicContextBudget, &budget); err != nil || budget < 0 || budget > math.MaxInt32 {
+				writeError(w, http.StatusBadRequest, "topic_context_budget must be a whole number of tokens >= 0, or null")
+				return
+			}
+			topicBudget = pgtype.Int4{Int32: int32(budget), Valid: true}
+		}
 	}
 
 	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
@@ -441,7 +475,13 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 		err     error
 	)
 	var projectIDChanged bool
-	if hasTitle {
+	if hasTopicBudget {
+		updated, err = h.Queries.UpdateChatSessionTopicContextBudget(r.Context(), db.UpdateChatSessionTopicContextBudgetParams{
+			ID:                 session.ID,
+			WorkspaceID:        session.WorkspaceID,
+			TopicContextBudget: topicBudget,
+		})
+	} else if hasTitle {
 		title := strings.TrimSpace(*req.Title)
 		if title == "" {
 			writeError(w, http.StatusBadRequest, "title is required")
@@ -523,6 +563,10 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 	if projectIDChanged {
 		projectID := uuidToPtr(updated.ProjectID)
 		payload.ProjectID = &projectID
+	}
+	if hasTopicBudget {
+		budget := int4ToPtr(updated.TopicContextBudget)
+		payload.TopicContextBudget = &budget
 	}
 	h.publishChat(protocol.EventChatSessionUpdated, workspaceID, "member", userID, resolvedSessionID, payload)
 
@@ -917,6 +961,9 @@ func deleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.Chat
 	if err := qtx.DeleteChatWakeupsBySession(ctx, session.ID); err != nil {
 		return out, chatDeleteStepError{"failed to delete chat session wakeups", err}
 	}
+	if err := qtx.DeleteChatTopicsBySession(ctx, session.ID); err != nil {
+		return out, chatDeleteStepError{"failed to delete chat session topics", err}
+	}
 
 	// Same no-FK chore, for the agent configuration a builder conversation was
 	// editing. A no-op for ordinary chats, which never have one.
@@ -958,6 +1005,9 @@ type SendChatMessageRequest struct {
 	SubmissionID  *string  `json:"submission_id"`
 	Content       string   `json:"content"`
 	AttachmentIDs []string `json:"attachment_ids"`
+	// TopicID files the message: a topic id, "general", or empty to let the
+	// server file it. Ignored unless chat topics are enabled.
+	TopicID string `json:"topic_id"`
 }
 
 type SendChatMessageResponse = service.ChatSubmissionResponse
@@ -1110,12 +1160,11 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// creator-only), so they are the task initiator and the run's originator —
 	// surfaced to the agent under `## On Behalf Of`. actorType/actorID were
 	// resolved above for the invoke gate.
-	var sent *service.DirectChatSendResult
-	if submissionID.Valid {
-		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer)
-	} else {
-		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.Steer)
+	filing, ok := h.fileChatMessage(w, r, session, req.TopicID, req.Content)
+	if !ok {
+		return
 	}
+	sent, err := h.TaskService.SendFiledDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer, filing)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrChatSubmissionConflict):
@@ -1181,6 +1230,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		Content:       req.Content,
 		TaskID:        uuidToString(msg.TaskID),
 		CreatedAt:     timestampToString(msg.CreatedAt),
+		TopicID:       uuidToPtr(msg.TopicID),
+		TopicFiledBy:  textToPtr(msg.TopicFiledBy),
 	})
 
 	// First user message → kick off best-effort LLM auto-titling (MUL-4295).
@@ -1411,6 +1462,18 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// ?topic_id narrows the page to one topic, or to the general stream with
+	// "general". It is ignored while chat topics are off.
+	var topicID pgtype.UUID
+	generalOnly := false
+	if raw := strings.TrimSpace(r.URL.Query().Get("topic_id")); raw != "" && h.chatTopicsEnabled(r) {
+		if raw == service.ChatTopicGeneral {
+			generalOnly = true
+		} else if topicID, ok = parseUUIDOrBadRequest(w, raw, "topic_id"); !ok {
+			return
+		}
+	}
+
 	// A session can contain one server-authored onboarding kickoff. Fetch one
 	// extra row beyond the normal lookahead so hiding it cannot make a visible
 	// page appear shorter or lose its next cursor.
@@ -1419,6 +1482,8 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 		Limit:           int32(limit + 2),
 		BeforeCreatedAt: beforeCreatedAt,
 		BeforeID:        beforeID,
+		TopicID:         topicID,
+		GeneralOnly:     generalOnly,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list chat messages")
@@ -2180,6 +2245,9 @@ type ChatSessionResponse struct {
 	IsCurrentChannelRoute *bool                             `json:"is_current_channel_route,omitempty"`
 	CreatedAt             string                            `json:"created_at"`
 	UpdatedAt             string                            `json:"updated_at"`
+	// TopicContextBudget is the context size, in tokens, past which a topic
+	// turn starts a fresh session; null means the default, 0 never restarts.
+	TopicContextBudget *int32 `json:"topic_context_budget"`
 }
 
 type ChatSessionChannelSourceResponse struct {
@@ -2321,6 +2389,10 @@ type ChatMessageResponse struct {
 	// whose content is withheld: it is the runtime's input, not something
 	// the person wrote.
 	WakeupID *string `json:"wakeup_id,omitempty"`
+	// TopicID is the topic the message is filed into (null: the chat's
+	// general stream); TopicFiledBy says how it got there.
+	TopicID      *string `json:"topic_id"`
+	TopicFiledBy *string `json:"topic_filed_by"`
 	// Attachments linked to this message via chat_message_id. The chat
 	// bubble renders file cards from these, and the daemon claim path
 	// (daemon.go) pulls structured metadata from the same source so the
@@ -2341,6 +2413,8 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 		Pinned:      s.PinnedAt.Valid,
 		CreatedAt:   timestampToString(s.CreatedAt),
 		UpdatedAt:   timestampToString(s.UpdatedAt),
+
+		TopicContextBudget: int4ToPtr(s.TopicContextBudget),
 	}
 }
 
@@ -2361,6 +2435,8 @@ func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) C
 		QuickActions:  decodeChatQuickActions(m.QuickActions),
 		Attachments:   attachments,
 		WakeupID:      uuidToPtr(m.WakeupID),
+		TopicID:       uuidToPtr(m.TopicID),
+		TopicFiledBy:  textToPtr(m.TopicFiledBy),
 	}
 }
 
