@@ -26,11 +26,11 @@ func (b *Bridge) prepare(ctx context.Context, t *claimedTask) (*run, error) {
 	if len(t.RemoteMCPConnections) > 0 || len(t.ConnectedApps) > 0 || len(t.PluginHookTools) > 0 {
 		return nil, fmt.Errorf("Multica connected apps and runtime MCP tools are not supported by the Qoder bridge")
 	}
-	if t.Agent != nil && (hasCustomSkills(t.Agent.Skills) || len(t.Agent.SkillRefs) > 0 || len(t.Agent.CustomEnv) > 0 || len(t.Agent.CustomArgs) > 0 || len(t.Agent.McpConfig) > 0 && string(t.Agent.McpConfig) != "null" && string(t.Agent.McpConfig) != "{}" || t.Agent.Model != "" || t.Agent.ThinkingLevel != "" || t.Agent.ServiceTier != "") {
-		return nil, fmt.Errorf("configure skills, tools, credentials and model on the Qoder Agent; Multica execution overrides are not supported by this bridge")
-	}
 	if t.Agent == nil {
 		return nil, fmt.Errorf("associate an agent from Qoder Cloud Agents in the Multica agent runtime configuration")
+	}
+	if field := executionOverrideField(t.Agent); field != "" {
+		return nil, fmt.Errorf("configure skills, tools, credentials and model on the Qoder Agent; Multica execution overrides are not supported by this bridge: %s", field)
 	}
 	binding, err := ParseAgentConfig(t.Agent.RuntimeConfig)
 	if err != nil {
@@ -234,11 +234,51 @@ func BranchName(identifier, title string) string {
 	return branch
 }
 
-// Built-in platform skills have no ID and assume local CLI tools. Do not inject
+// Only return static field names: the failure is persisted and shown to users.
+func executionOverrideField(a *claimedAgent) string {
+	switch {
+	case hasCustomSkills(a.Skills):
+		return "skills"
+	case hasCustomSkillRefs(a.SkillRefs):
+		return "skill_refs"
+	case len(a.CustomEnv) > 0:
+		return "custom_env"
+	case len(a.CustomArgs) > 0:
+		return "custom_args"
+	case len(a.McpConfig) > 0 && string(a.McpConfig) != "null" && string(a.McpConfig) != "{}":
+		return "mcp_config"
+	case a.Model != "":
+		return "model"
+	case a.ThinkingLevel != "":
+		return "thinking_level"
+	case a.ServiceTier != "":
+		return "service_tier"
+	}
+	return ""
+}
+
+// Inline built-in skills have no ID and assume local CLI tools. Do not inject
 // those tools into a managed Qoder session; custom skills must be configured there.
 func hasCustomSkills(skills []claimedSkill) bool {
 	for _, s := range skills {
 		if s.ID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Bundle refs carry an ID even for built-ins. Ignore only identities matching
+// service.BuiltinSkillID, without resolving or staging any bundles.
+func hasCustomSkillRefs(refs []json.RawMessage) bool {
+	for _, raw := range refs {
+		var ref struct {
+			Source string `json:"source"`
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+		}
+		if json.Unmarshal(raw, &ref) != nil || ref.Source != "builtin" ||
+			ref.Name == "" || strings.TrimSpace(ref.Name) != ref.Name || ref.ID != "builtin:"+ref.Name {
 			return true
 		}
 	}
