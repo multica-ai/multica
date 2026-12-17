@@ -100,7 +100,7 @@ function ChangesDialog({
           </span>
         )}
       </div>
-      <DialogContent className="flex h-[85vh] w-[94vw] max-w-[1100px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1100px]">
+      <DialogContent className="flex h-[85%] w-[94%] max-w-[1100px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1100px]">
         <DialogHeader className="shrink-0 border-b px-5 py-3 pr-12">
           <DialogTitle>{t(($) => $.commit_changes.heading)}</DialogTitle>
         </DialogHeader>
