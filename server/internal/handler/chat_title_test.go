@@ -413,12 +413,15 @@ func TestChatTitle_ThinkingOutput(t *testing.T) {
 		{"long", "<think>" + strings.Repeat("demo", 100) + "</think>" + title, "stop", title},
 		{"closing only", "demo</think>\n" + title, "stop", title},
 		{"repeated", "<think></think> <think>demo</think>" + title, "stop", title},
+		{"closing only then repeated", "推理一</think>\n<think>推理二</think>登录修复", "stop", "登录修复"},
+		{"closing only, no answer", "demo</think>", "stop", original},
 		{"no answer", "<think>demo</think>", "stop", original},
 		{"unclosed", "<think>demo", "stop", original},
 		{"truncated thinking", "<think>demo", "length", original},
 		{"truncated title", "修复登", "length", original},
 		{"literal", "Document <think> tags", "stop", "Document <think> tags"},
 		{"literal pair", "Explain <think> and </think> tags", "stop", "Explain <think> and </think> tags"},
+		{"literal closing", "Explain </think> tags", "stop", "Explain </think> tags"},
 		{"missing reason", title, "", title},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

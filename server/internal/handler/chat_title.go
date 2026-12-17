@@ -192,13 +192,18 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 
 // Some gateways include thinking blocks in content. Strip them before the
 // title length cap can discard the answer. A template may supply the opening
-// tag itself, leaving only a closing tag in the response. Preserve literal
-// tag pairs in the middle of a title.
+// tag itself, leaving only a closing tag in the response; that bare closing
+// tag counts as the end of reasoning only when a line break (or the end of the
+// reply) follows it, so a one-line title that mentions </think> stays intact.
+// Leading blocks are then peeled in order. Literal tags elsewhere are kept.
 func chatTitleAnswer(raw string) string {
 	text := strings.TrimSpace(raw)
-	if !strings.Contains(text, "<think>") {
-		if _, answer, ok := strings.Cut(text, "</think>"); ok {
-			return answer
+	if !strings.HasPrefix(text, "<think>") {
+		if before, after, ok := strings.Cut(text, "</think>"); ok && !strings.Contains(before, "<think>") {
+			rest := strings.TrimLeft(after, " \t\r")
+			if rest == "" || strings.HasPrefix(rest, "\n") {
+				text = strings.TrimSpace(rest)
+			}
 		}
 	}
 	for strings.HasPrefix(text, "<think>") {
