@@ -512,6 +512,11 @@ function EditConnectionDialog({
                 {t(($) => $.qoder.no_environments)}
               </p>
             ) : null}
+            {environmentId && environmentId !== data.environmentId && (
+              <p className="text-caption text-muted-foreground">
+                {t(($) => $.qoder.environment_change_notice)}
+              </p>
+            )}
           </div>
           {error && (
             <p role="alert" className="text-caption text-destructive">

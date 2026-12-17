@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { parseQoderConnection, parseQoderCatalog } from "./qoder-schema";
+import { parseQoderConnection, parseQoderCatalog, parseQoderEnvironments } from "./qoder-schema";
 describe("QCA response boundary", () => {
   it("disables configuration for malformed responses", () => {
     for (const input of [
@@ -73,4 +73,24 @@ it("validates catalogs and strips provider secrets", () => {
   for (const malformed of [null, {}, { items: "bad" }, { items: [{ id: 1, name: "bad" }] }]) {
     expect(parseQoderCatalog(malformed)).toEqual([]);
   }
+});
+
+it("parses the member environment catalog with availability metadata", () => {
+  expect(
+    parseQoderEnvironments({
+      items: [
+        { id: "env_a", name: "Web", type: "cloud", archived_at: null, config: { token: "secret" } },
+        { id: "env_b", name: "Old", type: "cloud", archived_at: "2026-01-01" },
+        { id: "env_c", name: "Self", type: "self_hosted" },
+        { id: "env_old_backend", name: "Legacy" },
+      ],
+    }),
+  ).toEqual([
+    { id: "env_a", name: "Web", archivedAt: null, type: "cloud" },
+    { id: "env_b", name: "Old", archivedAt: "2026-01-01", type: "cloud" },
+    { id: "env_c", name: "Self", archivedAt: null, type: "self_hosted" },
+    { id: "env_old_backend", name: "Legacy", archivedAt: null, type: "cloud" },
+  ]);
+  expect(parseQoderEnvironments({ items: "bad" })).toEqual([]);
+  expect(parseQoderEnvironments(null)).toEqual([]);
 });

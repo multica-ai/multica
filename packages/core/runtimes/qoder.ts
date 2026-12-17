@@ -31,6 +31,7 @@ export function useSaveQoder(wsId: string) {
     onSuccess: (data) => {
       qc.setQueryData(qoderKey(wsId), data);
       void qc.invalidateQueries({ queryKey: ["qoder", wsId, "agents"] });
+      void qc.invalidateQueries({ queryKey: ["qoder", wsId, "environments"] });
       void qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
     },
   });
@@ -42,6 +43,7 @@ export function useResumeQoder(wsId: string) {
     onSuccess: (data) => {
       qc.setQueryData(qoderKey(wsId), data);
       void qc.invalidateQueries({ queryKey: ["qoder", wsId, "agents"] });
+      void qc.invalidateQueries({ queryKey: ["qoder", wsId, "environments"] });
       void qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
     },
   });
@@ -59,6 +61,7 @@ export function useStopQoder(wsId: string) {
     onSuccess: (data) => {
       qc.setQueryData(qoderKey(wsId), data);
       void qc.invalidateQueries({ queryKey: ["qoder", wsId, "agents"] });
+      void qc.invalidateQueries({ queryKey: ["qoder", wsId, "environments"] });
       void qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
     },
   });
@@ -85,6 +88,13 @@ export const qoderAgentsOptions = (wsId: string) =>
   queryOptions({
     queryKey: ["qoder", wsId, "agents"],
     queryFn: () => api.listQoderAgents(wsId),
+    staleTime: 30_000,
+  });
+
+export const qoderEnvironmentsOptions = (wsId: string) =>
+  queryOptions({
+    queryKey: ["qoder", wsId, "environments"],
+    queryFn: () => api.listQoderWorkspaceEnvironments(wsId),
     staleTime: 30_000,
   });
 

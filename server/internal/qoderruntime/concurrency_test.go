@@ -30,6 +30,7 @@ type multiHarness struct {
 	sentTo        []string
 	prompts       map[string]string
 	metadata      map[string]map[string]string
+	environment   map[string]string
 	resources     map[string][]map[string]any
 	// mounted models each session's mounted resources like the official API:
 	// repositories registered at creation with sesr_… ids, files appended by
@@ -74,7 +75,7 @@ func newTask(id, prior string) *daemon.Task {
 
 func setupMulti(t *testing.T, limit int, tasks ...*daemon.Task) *multiHarness {
 	t.Helper()
-	h := &multiHarness{queue: tasks, status: map[string]string{}, completed: map[string]map[string]any{}, failed: map[string]map[string]any{}, sessions: map[string][]map[string]any{}, sessionStatus: map[string]string{}, prompts: map[string]string{}, metadata: map[string]map[string]string{}, resources: map[string][]map[string]any{}, downloads: map[string]string{}, mounts: map[string][]map[string]any{}, mounted: map[string][]mountedResource{}}
+	h := &multiHarness{queue: tasks, status: map[string]string{}, completed: map[string]map[string]any{}, failed: map[string]map[string]any{}, sessions: map[string][]map[string]any{}, sessionStatus: map[string]string{}, prompts: map[string]string{}, metadata: map[string]map[string]string{}, environment: map[string]string{}, resources: map[string][]map[string]any{}, downloads: map[string]string{}, mounts: map[string][]map[string]any{}, mounted: map[string][]mountedResource{}}
 	taskID := func(path string) string {
 		rest := strings.TrimPrefix(path, "/api/daemon/tasks/")
 		return rest[:strings.Index(rest, "/")]
@@ -141,11 +142,13 @@ func setupMulti(t *testing.T, limit int, tasks ...*daemon.Task) *multiHarness {
 			id := fmt.Sprintf("sess_new_%d", h.creates)
 			h.sessionStatus[id] = "idle"
 			var req struct {
-				Metadata  map[string]string `json:"metadata"`
-				Resources []map[string]any  `json:"resources"`
+				EnvironmentID string            `json:"environment_id"`
+				Metadata      map[string]string `json:"metadata"`
+				Resources     []map[string]any  `json:"resources"`
 			}
 			json.NewDecoder(r.Body).Decode(&req)
 			h.metadata[id] = req.Metadata
+			h.environment[id] = req.EnvironmentID
 			h.resources[id] = req.Resources
 			for _, res := range req.Resources {
 				if typ, _ := res["type"].(string); typ == "github_repository" {
@@ -245,7 +248,11 @@ func setupMulti(t *testing.T, limit int, tasks ...*daemon.Task) *multiHarness {
 				http.NotFound(w, r)
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"status": status, "agent": "agent_1", "environment_id": "env_1", "metadata": h.metadata[parts[1]]})
+			env := h.environment[parts[1]]
+			if env == "" {
+				env = "env_1"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"status": status, "agent": "agent_1", "environment_id": env, "metadata": h.metadata[parts[1]]})
 		default:
 			t.Errorf("unexpected Qoder request %s", r.URL)
 			http.NotFound(w, r)
@@ -253,7 +260,7 @@ func setupMulti(t *testing.T, limit int, tasks ...*daemon.Task) *multiHarness {
 	}))
 	t.Cleanup(q.Close)
 	var err error
-	h.b, err = New(Config{MulticaURL: m.URL, MulticaToken: "multica-secret", WorkspaceID: workspaceID, QoderURL: q.URL, QoderToken: "qoder-secret", EnvironmentID: "env_1", StateDir: t.TempDir(), MaxConcurrency: limit}, nil)
+	h.b, err = New(Config{MulticaURL: m.URL, MulticaToken: "multica-secret", WorkspaceID: workspaceID, QoderURL: q.URL, QoderToken: "qoder-secret", EnvironmentID: "env_1", AgentEnvironmentsEnabled: true, StateDir: t.TempDir(), MaxConcurrency: limit}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,3 +11,5 @@ export const WORKSPACE_GUESTS_FLAG = "workspace_guests";
 // support it publish it on by default; a missing key reads as off, so the
 // range is never offered to a server that predates it.
 export const DASHBOARD_HISTORY_365D_FLAG = "dashboard_history_365d";
+/** Per-agent Qoder environment selection on Qoder Cloud Agents runtimes. */
+export const QODER_AGENT_ENVIRONMENT_FLAG = "qoder_agent_environment";

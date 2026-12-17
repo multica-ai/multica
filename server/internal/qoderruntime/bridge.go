@@ -61,6 +61,9 @@ type Config struct {
 	ClientPlatform string `json:"-"`
 	// MaxConcurrency bounds simultaneous remote sessions; extra tasks stay queued in Multica.
 	MaxConcurrency int `json:"max_concurrency,omitempty"`
+	// AgentEnvironmentsEnabled lets an agent binding choose its own Qoder
+	// environment instead of always using the connection default.
+	AgentEnvironmentsEnabled bool `json:"-"`
 }
 
 // MaxConcurrencyLimit caps how many sessions one connection may run at once.
@@ -135,6 +138,24 @@ func New(cfg Config, log *slog.Logger) (*Bridge, error) {
 		log = slog.Default()
 	}
 	return &Bridge{cfg: cfg, multica: m, qoder: q, path: filepath.Join(cfg.StateDir, "state.json"), log: log}, nil
+}
+
+// resolveEnvironment picks the Qoder environment for a claimed agent binding.
+// An absent or disabled override falls back to the connection default.
+func (b *Bridge) resolveEnvironment(cfg AgentConfig) (id, source string) {
+	if b.cfg.AgentEnvironmentsEnabled && ValidEnvironmentID(cfg.EnvironmentID) {
+		return cfg.EnvironmentID, "agent"
+	}
+	return b.cfg.EnvironmentID, "connection_default"
+}
+
+// runEnvironment returns the environment recorded on the run, falling back to
+// the connection default for journals written before per-agent environments.
+func (b *Bridge) runEnvironment(r *run) string {
+	if ValidEnvironmentID(r.EnvironmentID) {
+		return r.EnvironmentID
+	}
+	return b.cfg.EnvironmentID
 }
 
 // Run is single-instance per journal and processes up to MaxConcurrency runs.
@@ -488,10 +509,11 @@ func (b *Bridge) stepRun(ctx context.Context, r *run) error {
 	if r.Phase == "prepared" {
 		// Resolve credentials before reusing a session too, so a revoked or
 		// changed repository credential is never carried into a follow-up.
-		resources, fingerprint, rotating, err := b.sessionResources(ctx, r.Resources)
+		resources, resourceDigest, rotating, err := b.sessionResources(ctx, r.Resources)
 		if err != nil {
 			return b.reject(ctx, r, err.Error())
 		}
+		fingerprint := sessionFingerprint(resourceDigest, b.runEnvironment(r))
 		// A rotating credential is timestamped for the live refresh; only the
 		// timestamp is journaled, never the token.
 		if rotating {
@@ -502,7 +524,7 @@ func (b *Bridge) stepRun(ctx context.Context, r *run) error {
 		repositoryCopies := resources
 		resources = append(resources, r.Files...)
 		if r.PriorSessionID != "" && (len(r.Files) == 0 || r.MountFiles) {
-			continued, err := b.continueSession(ctx, r, fingerprint)
+			continued, err := b.continueSession(ctx, r, fingerprint, resourceDigest)
 			if err != nil {
 				return err
 			}
@@ -650,14 +672,19 @@ func (b *Bridge) createSession(ctx context.Context, r *run, resources []map[stri
 	if err := b.persist(); err != nil {
 		return err
 	}
-	metadata := map[string]string{"source": "multica", "multica_task_id": r.TaskID, "multica_workspace_id": b.cfg.WorkspaceID, resourcesMetadataKey: fingerprint}
-	if err := b.qoder.call(ctx, http.MethodPost, "/sessions", map[string]any{"agent": r.AgentID, "environment_id": b.cfg.EnvironmentID, "title": "Multica run " + r.TaskID, "metadata": metadata, "resources": resources}, &session); err != nil {
+	environmentID := b.runEnvironment(r)
+	metadata := map[string]string{"source": "multica", "multica_task_id": r.TaskID, "multica_workspace_id": b.cfg.WorkspaceID, resourcesMetadataKey: fingerprint, environmentMetadataKey: environmentID}
+	if err := b.qoder.call(ctx, http.MethodPost, "/sessions", map[string]any{"agent": r.AgentID, "environment_id": environmentID, "title": "Multica run " + r.TaskID, "metadata": metadata, "resources": resources}, &session); err != nil {
 		if rateLimited(err) {
 			r.Phase = "prepared"
 			r.RetryAt = time.Now().Add(30 * time.Second)
 			return b.persist()
 		}
 		if definitelyRejected(err) {
+			var rejected *apiError
+			if errors.As(err, &rejected) && rejected.Status == http.StatusNotFound {
+				return b.reject(ctx, r, fmt.Sprintf("Qoder environment %s is unavailable (archived, deleted, or not visible to this connection's PAT); choose another environment for this agent", environmentID))
+			}
 			return b.reject(ctx, r, "Qoder rejected session creation: "+err.Error())
 		}
 		return err
@@ -670,8 +697,11 @@ func (b *Bridge) createSession(ctx context.Context, r *run, resources []map[stri
 	return b.persist()
 }
 
-// resourcesMetadataKey stores resourceFingerprint on each session Multica creates.
+// resourcesMetadataKey stores the session fingerprint on each session Multica creates.
 const resourcesMetadataKey = "multica_resources"
+
+// environmentMetadataKey records the Qoder environment a session was created in.
+const environmentMetadataKey = "multica_environment"
 
 // fingerprintEntry is one repository's stable credential identity: a manual
 // token hashes as itself (rotation must invalidate session reuse), a GitHub
@@ -692,6 +722,18 @@ func resourceFingerprint(entries []fingerprintEntry) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// sessionFingerprint folds the resolved environment into the resource digest
+// so a session is never reused across environments. Only this digest leaves
+// the bridge.
+func sessionFingerprint(resourceDigest, environmentID string) string {
+	h := sha256.New()
+	h.Write([]byte("multica-qoder-resources-v2\n"))
+	h.Write([]byte(environmentID))
+	h.Write([]byte("\x00"))
+	h.Write([]byte(resourceDigest))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // checkoutBranch reads the branch from a freshly built resource
 // (map[string]string) or one restored from the journal (map[string]any).
 func checkoutBranch(checkout any) string {
@@ -708,10 +750,10 @@ func checkoutBranch(checkout any) string {
 
 // continueSession reports whether the agent's previous session on this issue
 // can take the follow-up. Only an idle session that no other active run is
-// using, created with the same repositories, branches and credentials,
-// qualifies; anything else (including sessions without a fingerprint) falls
-// back to a new session.
-func (b *Bridge) continueSession(ctx context.Context, r *run, fingerprint string) (bool, error) {
+// using, created in the same Qoder environment and with the same repositories,
+// branches and credentials, qualifies; anything else (including sessions
+// without a fingerprint) falls back to a new session.
+func (b *Bridge) continueSession(ctx context.Context, r *run, fingerprint, legacyFingerprint string) (bool, error) {
 	for _, other := range b.state.Runs {
 		if other != r && other.SessionID == r.PriorSessionID {
 			return false, nil
@@ -733,11 +775,16 @@ func (b *Bridge) continueSession(ctx context.Context, r *run, fingerprint string
 	if s.Status != "idle" {
 		return false, nil
 	}
-	if id := sessionAgentID(s.Agent); (id != "" && id != r.AgentID) || (s.EnvironmentID != "" && s.EnvironmentID != b.cfg.EnvironmentID) {
+	environmentID := b.runEnvironment(r)
+	if id := sessionAgentID(s.Agent); (id != "" && id != r.AgentID) || (s.EnvironmentID != "" && s.EnvironmentID != environmentID) {
 		return false, nil
 	}
-
-	if s.Metadata[resourcesMetadataKey] != fingerprint {
+	if stored := s.Metadata[environmentMetadataKey]; stored != "" && stored != environmentID {
+		return false, nil
+	}
+	// Sessions created before environments entered the fingerprint store the
+	// v1 resource digest. They remain reusable when the environment matches.
+	if stored := s.Metadata[resourcesMetadataKey]; stored != fingerprint && stored != legacyFingerprint {
 		return false, nil
 	}
 	r.Credits = runCredits{}

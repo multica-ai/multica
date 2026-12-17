@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -38,10 +40,64 @@ type qoderCatalogItem struct {
 	Name string `json:"name"`
 }
 
+// qoderEnvironmentItem is the member-visible environment catalog shape. Only
+// identifiers, names and availability metadata leave the server; provider
+// configuration may contain secrets.
+type qoderEnvironmentItem struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	ArchivedAt *string `json:"archived_at"`
+	Type       string  `json:"type"`
+}
+
+type qoderCatalogEntry struct {
+	ID         string
+	Name       string
+	ArchivedAt *string
+	Type       string
+}
+
 // Only names and identifiers leave the server. Provider configurations may contain secrets.
 func fetchQoderCatalog(ctx context.Context, baseURL, token, kind string) ([]qoderCatalogItem, error) {
+	entries, err := fetchQoderCatalogEntries(ctx, baseURL, token, kind)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]qoderCatalogItem, 0, len(entries))
+	for _, entry := range entries {
+		if entry.ArchivedAt != nil {
+			continue
+		}
+		items = append(items, qoderCatalogItem{ID: entry.ID, Name: entry.Name})
+	}
+	return items, nil
+}
+
+// fetchQoderEnvironments keeps archived environments so callers can explain
+// why a saved selection is no longer usable.
+func fetchQoderEnvironments(ctx context.Context, baseURL, token string) ([]qoderEnvironmentItem, error) {
+	entries, err := fetchQoderCatalogEntries(ctx, baseURL, token, "environments")
+	if err != nil {
+		return nil, err
+	}
+	items := make([]qoderEnvironmentItem, 0, len(entries))
+	for _, entry := range entries {
+		envType := strings.TrimSpace(entry.Type)
+		if envType == "" {
+			envType = "cloud"
+		}
+		archivedAt := entry.ArchivedAt
+		if archivedAt != nil && strings.TrimSpace(*archivedAt) == "" {
+			archivedAt = nil
+		}
+		items = append(items, qoderEnvironmentItem{ID: entry.ID, Name: entry.Name, ArchivedAt: archivedAt, Type: envType})
+	}
+	return items, nil
+}
+
+func fetchQoderCatalogEntries(ctx context.Context, baseURL, token, kind string) ([]qoderCatalogEntry, error) {
 	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	items := []qoderCatalogItem{}
+	items := []qoderCatalogEntry{}
 	cursor := ""
 	seen := map[string]bool{}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -68,6 +124,7 @@ func fetchQoderCatalog(ctx context.Context, baseURL, token, kind string) ([]qode
 			Data []struct {
 				ID         string  `json:"id"`
 				Name       string  `json:"name"`
+				Type       string  `json:"type"`
 				ArchivedAt *string `json:"archived_at"`
 			} `json:"data"`
 			HasMore bool   `json:"has_more"`
@@ -86,7 +143,7 @@ func fetchQoderCatalog(ctx context.Context, baseURL, token, kind string) ([]qode
 			if !strings.HasPrefix(item.ID, prefix) {
 				return nil, fmt.Errorf("invalid Qoder Cloud Agents catalog identity")
 			}
-			if item.ArchivedAt != nil || seen[item.ID] {
+			if seen[item.ID] {
 				continue
 			}
 			seen[item.ID] = true
@@ -94,7 +151,7 @@ func fetchQoderCatalog(ctx context.Context, baseURL, token, kind string) ([]qode
 			if name == "" {
 				name = item.ID
 			}
-			items = append(items, qoderCatalogItem{ID: item.ID, Name: name})
+			items = append(items, qoderCatalogEntry{ID: item.ID, Name: name, ArchivedAt: item.ArchivedAt, Type: item.Type})
 		}
 		if !result.HasMore {
 			return items, nil
@@ -133,6 +190,41 @@ func (h *Handler) ListQoderAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items, err := fetchQoderCatalog(r.Context(), base, cfg.QoderToken, "agents")
+	if err != nil {
+		writeError(w, 502, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": items})
+}
+
+// ListQoderWorkspaceEnvironments lists Qoder environments visible to the
+// workspace's saved PAT so members can pick one for an agent. Temporary PATs
+// are not accepted here; the connection's stored credential is used.
+func (h *Handler) ListQoderWorkspaceEnvironments(w http.ResponseWriter, r *http.Request) {
+	ws, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace_id")
+	if !ok {
+		return
+	}
+	if h.QoderRateLimiter != nil && !h.QoderRateLimiter.Allow(r.Context(), "qoder-catalog:"+uuidToString(ws)) {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "Qoder Cloud Agents catalog request limit reached")
+		return
+	}
+	cfg, _, _, _, err := h.readQoderSettings(r.Context(), uuidToString(ws))
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, 409, "configure a Qoder Cloud Agents connection first")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "cannot read Qoder Cloud Agents configuration")
+		return
+	}
+	base, ok := qoderBaseURL(cfg.BaseURL)
+	if !ok {
+		writeError(w, 409, "unsupported Qoder Cloud Agents API URL")
+		return
+	}
+	items, err := fetchQoderEnvironments(r.Context(), base, cfg.QoderToken)
 	if err != nil {
 		writeError(w, 502, err.Error())
 		return
@@ -254,10 +346,86 @@ func (h *Handler) rejectQoderOverrides(w http.ResponseWriter, r *http.Request, a
 
 func validateQoderAgentConfig(raw []byte) error {
 	if _, err := qoderruntime.ParseAgentConfig(raw); err != nil {
-		if strings.HasPrefix(err.Error(), "default repository") {
+		if strings.HasPrefix(err.Error(), "default repository") || strings.Contains(err.Error(), "environment") {
 			return err
 		}
 		return fmt.Errorf("select an agent from Qoder Cloud Agents in the agent runtime configuration")
 	}
 	return nil
+}
+
+// rejectUnavailableQoderEnvironment checks an agent's environment override
+// against the workspace's stored Qoder catalog. previousRaw is the runtime
+// configuration that was saved before this request; when the environment is
+// unchanged the selection is not revalidated so unrelated edits still save
+// when a catalog read would fail. Definitive rejections write a 400.
+func (h *Handler) rejectUnavailableQoderEnvironment(w http.ResponseWriter, r *http.Request, workspaceID string, raw, previousRaw []byte) bool {
+	if !h.qoderAgentEnvironmentsEnabled(r.Context()) {
+		return false
+	}
+	cfg, err := qoderruntime.ParseAgentConfig(raw)
+	if err != nil || cfg.EnvironmentID == "" {
+		return false
+	}
+	if len(previousRaw) > 0 {
+		if previous, err := qoderruntime.ParseAgentConfig(previousRaw); err == nil && previous.EnvironmentID == cfg.EnvironmentID {
+			return false
+		}
+	}
+	if err := h.checkQoderEnvironmentForAgent(r.Context(), workspaceID, cfg.EnvironmentID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return true
+	}
+	return false
+}
+
+// validateQoderEnvironmentSelection rejects an environment the bridge cannot
+// use: missing from the connection's catalog, archived, or self-hosted (which
+// does not support the repository resources Multica mounts).
+func validateQoderEnvironmentSelection(items []qoderEnvironmentItem, envID string) error {
+	for _, item := range items {
+		if item.ID != envID {
+			continue
+		}
+		if item.ArchivedAt != nil {
+			return fmt.Errorf("Qoder environment %s is archived; choose another environment", envID)
+		}
+		if item.Type == "self_hosted" {
+			return fmt.Errorf("Qoder environment %s is self-hosted and cannot mount repositories; choose a cloud environment", envID)
+		}
+		return nil
+	}
+	return fmt.Errorf("Qoder environment %s is not available to this workspace's Qoder connection; choose another environment", envID)
+}
+
+// checkQoderEnvironmentForAgent validates a non-empty environment selection
+// against the workspace connection's catalog on a best-effort basis: a Qoder
+// outage must not block saving agents. Definitive rejections (unknown,
+// archived or self-hosted environments) are returned to the caller.
+func (h *Handler) checkQoderEnvironmentForAgent(ctx context.Context, workspaceID, envID string) error {
+	if envID == "" {
+		return nil
+	}
+	cfg, _, _, _, err := h.readQoderSettings(ctx, workspaceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "cannot read Qoder configuration to validate agent environment", "workspace_id", workspaceID, "error", err)
+		return nil
+	}
+	base, ok := qoderBaseURL(cfg.BaseURL)
+	if !ok {
+		return nil
+	}
+	items, err := fetchQoderEnvironments(ctx, base, cfg.QoderToken)
+	if err != nil {
+		slog.WarnContext(ctx, "cannot read Qoder environments to validate agent environment", "workspace_id", workspaceID, "error", err)
+		return nil
+	}
+	return validateQoderEnvironmentSelection(items, envID)
+}
+
+func (h *Handler) qoderAgentEnvironmentsEnabled(ctx context.Context) bool {
+	return featureflags.QoderAgentEnvironmentEnabled(ctx, h.FeatureFlags)
 }

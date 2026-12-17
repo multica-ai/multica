@@ -3,10 +3,15 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { Agent } from "@multica/core/types";
-import { qoderAgentId, qoderDefaultRepository } from "@multica/core/agents";
+import {
+  qoderAgentId,
+  qoderDefaultRepository,
+  qoderEnvironmentId,
+} from "@multica/core/agents";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { QoderAgentSelect } from "../qoder-agent-select";
+import { QoderEnvironmentSelect } from "../qoder-environment-select";
 import { useT } from "../../../i18n";
 
 export function QoderAgentTab({
@@ -24,16 +29,20 @@ export function QoderAgentTab({
 }) {
   const { t } = useT("runtimes");
   const savedAgentId = qoderAgentId(agent.runtime_config);
+  const savedEnvironmentId = qoderEnvironmentId(agent.runtime_config);
   const savedRepo = qoderDefaultRepository(agent.runtime_config);
   const [draft, setDraft] = useState<string | null>(null);
+  const [environmentDraft, setEnvironmentDraft] = useState<string | null>(null);
   const [repoUrl, setRepoUrl] = useState<string | null>(null);
   const [repoRef, setRepoRef] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const value = draft ?? savedAgentId;
+  const environmentId = environmentDraft ?? savedEnvironmentId;
   const url = repoUrl ?? savedRepo.url;
   const ref = repoRef ?? savedRepo.ref;
   const dirty =
     value !== savedAgentId ||
+    environmentId !== savedEnvironmentId ||
     url.trim() !== savedRepo.url ||
     ref.trim() !== savedRepo.ref;
   useEffect(() => {
@@ -48,17 +57,25 @@ export function QoderAgentTab({
         if (!dirty || !value || disabled) return;
         setSaving(true);
         try {
-          const { repository: _previous, ...rest } = agent.runtime_config;
+          const {
+            repository: _previous,
+            qoder_environment_id: _previousEnvironment,
+            ...rest
+          } = agent.runtime_config;
           await onSave({
             runtime_config: {
               ...rest,
               qoder_agent_id: value,
+              ...(environmentId
+                ? { qoder_environment_id: environmentId }
+                : {}),
               ...(url.trim()
                 ? { repository: { url: url.trim(), ref: ref.trim() } }
                 : {}),
             },
           });
           setDraft(null);
+          setEnvironmentDraft(null);
           setRepoUrl(null);
           setRepoRef(null);
           toast.success(t(($) => $.qoder.agent_saved));
@@ -74,6 +91,11 @@ export function QoderAgentTab({
       }}
     >
       <QoderAgentSelect value={value} onChange={setDraft} disabled={disabled} />
+      <QoderEnvironmentSelect
+        value={environmentId}
+        onChange={setEnvironmentDraft}
+        disabled={disabled}
+      />
       <fieldset className="space-y-3">
         <legend className="text-caption font-medium">
           {t(($) => $.qoder.default_repository)}

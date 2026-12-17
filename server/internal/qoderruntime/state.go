@@ -61,6 +61,11 @@ type run struct {
 	Reply              *replyFiles         `json:"reply,omitempty"`
 	Credits            runCredits          `json:"credits"`
 	Leader             *squadLeader        `json:"leader,omitempty"`
+	// EnvironmentID is the Qoder environment resolved when the task was claimed.
+	// EnvironmentSource records whether it came from the agent binding or the
+	// connection default, for diagnostics.
+	EnvironmentID     string `json:"environment_id,omitempty"`
+	EnvironmentSource string `json:"environment_source,omitempty"`
 }
 
 func save(path string, j *journal) error {
