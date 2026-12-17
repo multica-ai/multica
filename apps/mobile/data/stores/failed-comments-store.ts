@@ -27,6 +27,9 @@ export interface FailedCommentPayload {
   parentId?: string;
   /** Attachment ids the user uploaded and referenced in `content`. */
   attachmentIds?: string[];
+  /** Key of the failed attempt. Retry must send it again, so a comment the
+   *  server did save is not posted twice. */
+  idempotencyKey: string;
   /** Human-readable error message from the failed mutation — surfaced
    *  inline so the user knows why the send didn't go through. */
   error: string;

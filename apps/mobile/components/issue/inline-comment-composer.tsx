@@ -12,11 +12,12 @@
  * composer (`components/chat/chat-composer.tsx`) uses the same component
  * with chat-mode props.
  */
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { useCreateComment } from "@/data/mutations/issues";
 import { useReplyTargetStore } from "@/data/stores/reply-target-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { MessageComposer } from "@/components/composer/message-composer";
+import { withIdempotencyKey, type KeyedCommentRequest } from "@/lib/comment-idempotency";
 import { useT } from "@/lib/i18n";
 
 export function InlineCommentComposer({ issueId }: { issueId: string }) {
@@ -26,6 +27,8 @@ export function InlineCommentComposer({ issueId }: { issueId: string }) {
   const replyTarget = useReplyTargetStore((s) => s.target);
   const clearReplyTarget = useReplyTargetStore((s) => s.clear);
 
+  const lastFailedRef = useRef<KeyedCommentRequest | null>(null);
+
   const onSubmit = useCallback(
     async ({
       content,
@@ -34,13 +37,19 @@ export function InlineCommentComposer({ issueId }: { issueId: string }) {
       content: string;
       attachmentIds: string[];
     }) => {
-      try {
-        await createComment.mutateAsync({
+      const comment = withIdempotencyKey(
+        {
           content,
           parentId: replyTarget?.commentId,
           attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
-        });
+        },
+        lastFailedRef.current,
+      );
+      try {
+        await createComment.mutateAsync(comment);
+        lastFailedRef.current = null;
       } catch (err) {
+        lastFailedRef.current = comment;
         // Rethrow so MessageComposer's catch path restores text + chips.
         // The optimistic timeline row stays with its inline
         // Failed · Retry · Discard affordance.

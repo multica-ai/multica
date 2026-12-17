@@ -1,14 +1,24 @@
 // @vitest-environment node
-import { MutationObserver, onlineManager, QueryClient } from "@tanstack/react-query";
+import { MutationObserver, onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { EMPTY_APP_CONFIG } from "@multica/core/api/schemas";
 import type { AppConfigResponse } from "@multica/core/api/schemas";
-import type { AgentTask, Issue, TimelineEntry } from "@multica/core/types";
+import type { AgentTask, Comment, Issue, TimelineEntry } from "@multica/core/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/data/api";
 import { appConfigOptions } from "@/data/queries/billing";
 import { issueKeys } from "@/data/queries/issue-keys";
-import { useCancelTask, useDeleteComment, useDeleteIssue, useUpdateIssue } from "./issues";
+import { appendTimelineEntry } from "@/data/realtime/issue-ws-updaters";
+import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
+import { useAuthStore } from "@/data/auth-store";
+import {
+  discardFailedComment,
+  useCancelTask,
+  useCreateComment,
+  useDeleteComment,
+  useDeleteIssue,
+  useUpdateIssue,
+} from "./issues";
 
 const state = vi.hoisted(() => ({
   qc: undefined as unknown as QueryClient,
@@ -41,6 +51,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 
 vi.mock("@/data/api", () => ({
   api: {
+    createComment: vi.fn(),
     deleteComment: vi.fn(async () => undefined),
     cancelTaskById: vi.fn(async () => undefined),
     deleteIssue: vi.fn(async () => undefined),
@@ -81,6 +92,66 @@ function seedThread() {
     comment("comment-2"),
   ]);
 }
+
+describe("useCreateComment retry after a lost response", () => {
+  const saved = comment("comment-1");
+  let server: TimelineEntry[];
+  let stopWatching: () => void;
+
+  beforeEach(async () => {
+    server = [];
+    state.qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const timeline = new QueryObserver<TimelineEntry[]>(state.qc, {
+      queryKey: timelineKey,
+      queryFn: async () => [...server],
+    });
+    stopWatching = timeline.subscribe(() => {});
+    await vi.waitFor(() => expect(state.qc.getQueryData(timelineKey)).toEqual([]));
+    vi.mocked(useAuthStore).mockReturnValue("user-1");
+    useFailedCommentsStore.setState({ failed: {} });
+    // The server saves the comment, but only the second attempt hears back.
+    vi.mocked(api.createComment)
+      .mockReset()
+      .mockImplementationOnce(async () => {
+        server = [saved];
+        throw new Error("Request timed out after 30000ms");
+      })
+      .mockResolvedValueOnce({ id: saved.id } as Comment);
+  });
+
+  afterEach(() => {
+    stopWatching();
+    vi.mocked(useAuthStore).mockReset();
+  });
+
+  it.each(["before the failure", "before the retry", "after the retry"])(
+    "sends the same key and shows one comment when comment:created arrives %s",
+    async (arrives) => {
+      const broadcast = () => appendTimelineEntry(state.qc, wsId, issueId, saved);
+      const sending = useCreateComment(issueId).mutateAsync({
+        content: "ping",
+        parentId: "root-1",
+        idempotencyKey: "key-1",
+      });
+      const failure = expect(sending).rejects.toThrow("timed out");
+      if (arrives === "before the failure") broadcast();
+      await failure;
+      if (arrives === "before the retry") broadcast();
+
+      const [[optimisticId, failed]] = Object.entries(useFailedCommentsStore.getState().failed);
+      discardFailedComment(state.qc, wsId, issueId, optimisticId);
+      await useCreateComment(issueId).mutateAsync(failed);
+      if (arrives === "after the retry") broadcast();
+
+      const attempts = vi.mocked(api.createComment).mock.calls;
+      expect(attempts).toHaveLength(2);
+      expect(attempts[0]![2]).toMatchObject({ parentId: "root-1", idempotencyKey: "key-1" });
+      expect(attempts[1]).toEqual(attempts[0]);
+      await vi.waitFor(() => expect(state.qc.getQueryData(timelineKey)).toEqual([saved]));
+      expect(useFailedCommentsStore.getState().failed).toEqual({});
+    },
+  );
+});
 
 describe("useDeleteComment", () => {
   beforeEach(() => {
