@@ -438,3 +438,17 @@ func TestRuntimeUpdateWaitFailedJSONStillPrintsBody(t *testing.T) {
 		t.Fatalf("stdout = %#v, want the failed update object", got)
 	}
 }
+
+func TestRuntimeDeleteHelpDocumentsCustomProfileRetirementLimits(t *testing.T) {
+	help := runtimeDeleteCmd.Long
+	for _, want := range []string{
+		"Only a human workspace owner or admin can retire an instance of an existing custom runtime profile.",
+		"It must be offline with no active agents or unfinished runs. Omit --cascade.",
+		"For a legacy profile with no machine selected, choose a machine before retiring the profile creator's instance.",
+		"The profile and its other instances stay, and unfinished Agent Builder conversations on it are kept for their creators to move to another runtime.",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("runtimeDeleteCmd.Long missing %q\nfull help:\n%s", want, help)
+		}
+	}
+}

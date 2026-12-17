@@ -77,9 +77,10 @@ var runtimeDeleteCmd = &cobra.Command{
 		"By default this refuses when active agents are still bound to the runtime. " +
 		"Pass --cascade to unbind those agents, cancel their queued or active runs, and delete the runtime. " +
 		"Unbound agents keep their configuration, chats and run history; bind them to another runtime to run them again.\n\n" +
-		"An instance of an existing custom runtime profile is never deleted with --cascade. " +
-		"A workspace owner or admin retires it with the default command once it is offline with no active agents or unfinished runs; " +
-		"the profile and its other instances stay, and unfinished Agent Builder conversations on it are kept for their creators to move to another runtime.",
+		"Only a human workspace owner or admin can retire an instance of an existing custom runtime profile. " +
+		"It must be offline with no active agents or unfinished runs. Omit --cascade. " +
+		"For a legacy profile with no machine selected, choose a machine before retiring the profile creator's instance. " +
+		"The profile and its other instances stay, and unfinished Agent Builder conversations on it are kept for their creators to move to another runtime.",
 	Args: exactArgs(1),
 	RunE: runRuntimeDelete,
 }

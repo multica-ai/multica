@@ -757,6 +757,14 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// metadata; every other runtime gets a linked worktree.
 				"Linux and Windows Codex",
 				"task-local Git metadata",
+				// MUL-11392: custom runtime profile instances never cascade,
+				// require a human owner/admin, and keep a legacy unbound
+				// profile's creator instance until a machine is selected.
+				"When the runtime does not belong to an existing custom runtime profile",
+				"Only a human workspace owner or admin can retire an instance of an existing custom runtime profile.",
+				"It must be offline with no active agents or unfinished runs. Omit `--cascade`.",
+				"For a legacy profile with no machine selected, choose a machine before retiring the profile creator's instance.",
+				"The profile and its other instances stay, and unfinished Agent Builder conversations on it are kept for their creators to move to another runtime.",
 			},
 		},
 		{
