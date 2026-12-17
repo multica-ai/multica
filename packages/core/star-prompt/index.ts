@@ -3,6 +3,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { create } from "zustand";
 import { api } from "../api";
+import { ApiError } from "../api/errors";
 import { issueKeys } from "../issues/queries";
 import { useAuthStore } from "../auth";
 import { defaultStorage } from "../platform/storage";
@@ -165,7 +166,11 @@ export const useStarPromptStore = create<StarPromptStore>((set) => ({
     });
   },
   reportTaskCompleted: ({ wsId, taskId, agentId, issueId, chatSessionId }) => {
-    const completedCount = recordCleanTaskKey(currentUserId(), `task:${taskId}`);
+    // Deduplicate by deliverable outcome: an issue's agent run finishing and
+    // the user later marking that same issue Done share one `issue:<id>` key
+    // so a single issue never counts twice.
+    const dedupKey = issueId ? `issue:${issueId}` : `task:${taskId}`;
+    const completedCount = recordCleanTaskKey(currentUserId(), dedupKey);
     set({
       moment: {
         wsId,
@@ -237,19 +242,28 @@ export async function markStarPromptStarred(): Promise<void> {
 /**
  * Permanently retires the prompt when the user chooses "Don't ask again",
  * without marking them as having starred on GitHub.
+ *
+ * Only treats HTTP 404 (older servers predating `/api/me/star-prompt/dismiss`)
+ * as a local-only compatibility fallback; real server/network failures (e.g.
+ * 503) propagate so the caller can keep the card open and let the user retry.
  */
 export async function dismissStarPromptPermanently(): Promise<void> {
   const requester = useAuthStore.getState().user;
   if (!requester) return;
-  applyUser(requester.id, {
-    ...requester,
-    star_prompt_shown_count: Math.max(requester.star_prompt_shown_count ?? 0, STAR_PROMPT_MAX_SHOWINGS),
-    star_prompt_last_shown_at: requester.star_prompt_last_shown_at ?? new Date().toISOString(),
-  });
   try {
     applyUser(requester.id, await api.dismissStarPrompt());
-  } catch {
-    // Older servers without /api/me/star-prompt/dismiss still honor the local
-    // retirement for this session and fall back to the showing cap on reload.
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) {
+      applyUser(requester.id, {
+        ...requester,
+        star_prompt_shown_count: Math.max(
+          requester.star_prompt_shown_count ?? 0,
+          STAR_PROMPT_MAX_SHOWINGS,
+        ),
+        star_prompt_last_shown_at: requester.star_prompt_last_shown_at ?? new Date().toISOString(),
+      });
+      return;
+    }
+    throw err;
   }
 }

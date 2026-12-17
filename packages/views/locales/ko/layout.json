@@ -80,7 +80,8 @@
     "open_github": "GitHub 열기",
     "dont_ask_again": "다시 묻지 않기",
     "starred_title": "Multica에 Star를 남겨 주셔서 감사합니다",
-    "starred_body": "로컬 gh CLI를 통해 GitHub에 Star를 완료했습니다."
+    "starred_body": "로컬 gh CLI를 통해 GitHub에 Star를 완료했습니다.",
+    "dismiss_failed": "설정을 저장하지 못했습니다. 다시 시도해 주세요."
   },
   "workspace_loader": {
     "loading_workspace": "워크스페이스 로딩 중...",

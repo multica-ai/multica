@@ -80,7 +80,8 @@
     "open_github": "GitHub を開く",
     "dont_ask_again": "今後表示しない",
     "starred_title": "Multica へのスターありがとうございます",
-    "starred_body": "ローカルの gh CLI から GitHub にスターを付けました。"
+    "starred_body": "ローカルの gh CLI から GitHub にスターを付けました。",
+    "dismiss_failed": "設定を保存できませんでした。もう一度お試しください。"
   },
   "workspace_loader": {
     "loading_workspace": "ワークスペースを読み込み中…",

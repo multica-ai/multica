@@ -268,4 +268,21 @@ describe("HelpLauncher", () => {
     expect(openExternalMock).toHaveBeenCalledWith("https://github.com/multica-ai/multica");
     expect(markStarPromptStarred).not.toHaveBeenCalled();
   });
+
+  it("does not misreport legacy star_prompt_starred_at as verified Starred on GitHub without a local gh probe", async () => {
+    vi.mocked(isDesktopShell).mockReturnValue(true);
+    authStore.setState({
+      user: { id: "u1", star_prompt_starred_at: "2026-11-10T00:00:00Z" },
+    });
+    const checkGithubStar = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const starGithubRepo = vi.fn().mockResolvedValue({ ok: true });
+    setDesktopGithubBridge({ checkGithubStar, starGithubRepo });
+
+    render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    await waitFor(() => expect(checkGithubStar).toHaveBeenCalledTimes(1));
+
+    expect(screen.queryByRole("link", { name: /Starred on GitHub/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /Star on GitHub/ })).toBeInTheDocument();
+  });
 });

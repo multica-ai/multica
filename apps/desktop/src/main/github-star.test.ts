@@ -10,6 +10,7 @@ vi.mock("electron", () => ({
 import {
   buildNonInteractiveGhEnv,
   createGithubStarService,
+  MULTICA_GITHUB_HOST,
   MULTICA_GITHUB_REPO,
   type ExecGhFn,
 } from "./github-star";
@@ -29,19 +30,23 @@ describe("buildNonInteractiveGhEnv", () => {
 });
 
 describe("createGithubStarService", () => {
-  it("reports starred on HTTP 204 and caches the result for 10 minutes", async () => {
+  it("pins --hostname github.com, reports starred on HTTP 204, and caches for 10 minutes", async () => {
     let clock = 1_000_000;
     const exec = vi.fn<ExecGhFn>().mockResolvedValue({
       stdout: "HTTP/2.0 204 No Content\r\n",
       stderr: "",
     });
-    const service = createGithubStarService({ exec, now: () => clock });
+    const service = createGithubStarService({
+      exec,
+      env: () => ({ PATH: "/usr/bin", GH_HOST: "ghe.internal.example" }),
+      now: () => clock,
+    });
 
     await expect(service.check()).resolves.toEqual({ status: "starred" });
     expect(exec).toHaveBeenCalledTimes(1);
     expect(exec).toHaveBeenCalledWith(
       "gh",
-      ["api", "--include", `user/starred/${MULTICA_GITHUB_REPO}`],
+      ["api", "--hostname", MULTICA_GITHUB_HOST, "--include", `user/starred/${MULTICA_GITHUB_REPO}`],
       expect.objectContaining({ timeout: 15_000, windowsHide: true }),
     );
 
@@ -71,7 +76,7 @@ describe("createGithubStarService", () => {
       Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }),
     ]) {
       const exec = vi.fn<ExecGhFn>().mockRejectedValue(err);
-      const service = createGithubStarService({ exec });
+      const service = createGithubStarService({ exec, platform: "darwin" });
       await expect(service.check()).resolves.toEqual({ status: "unavailable" });
     }
   });
@@ -116,20 +121,52 @@ describe("createGithubStarService", () => {
     await expect(service.check()).resolves.toEqual({ status: "starred" });
   });
 
-  it("falls back to wsl.exe on Windows when host gh is ENOENT during star", async () => {
-    const exec = vi.fn<ExecGhFn>((file) => {
+  it("uses WSL consistently for both check and star on Windows when host gh is ENOENT", async () => {
+    const exec = vi.fn<ExecGhFn>((file, args) => {
       if (file === "gh") {
         return Promise.reject(Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }));
+      }
+      if (args.includes("--include")) {
+        return Promise.reject(
+          Object.assign(new Error("gh: Not Found (HTTP 404)"), {
+            stderr: "HTTP/2.0 404 Not Found",
+          }),
+        );
       }
       return Promise.resolve({ stdout: "", stderr: "" });
     });
     const service = createGithubStarService({ exec, platform: "win32" });
 
-    await expect(service.star()).resolves.toEqual({ ok: true });
+    await expect(service.check()).resolves.toEqual({ status: "not_starred" });
     expect(exec).toHaveBeenNthCalledWith(
       2,
       "wsl.exe",
-      ["--", "gh", "api", "-X", "PUT", `user/starred/${MULTICA_GITHUB_REPO}`],
+      [
+        "--",
+        "gh",
+        "api",
+        "--hostname",
+        MULTICA_GITHUB_HOST,
+        "--include",
+        `user/starred/${MULTICA_GITHUB_REPO}`,
+      ],
+      expect.objectContaining({ timeout: 15_000, windowsHide: true }),
+    );
+
+    await expect(service.star()).resolves.toEqual({ ok: true });
+    expect(exec).toHaveBeenNthCalledWith(
+      4,
+      "wsl.exe",
+      [
+        "--",
+        "gh",
+        "api",
+        "--hostname",
+        MULTICA_GITHUB_HOST,
+        "-X",
+        "PUT",
+        `user/starred/${MULTICA_GITHUB_REPO}`,
+      ],
       expect.objectContaining({ timeout: 15_000, windowsHide: true }),
     );
   });

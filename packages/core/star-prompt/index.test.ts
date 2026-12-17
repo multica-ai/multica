@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/errors";
 import type { User } from "../types";
 import {
   claimStarPromptShowing,
@@ -152,17 +153,28 @@ describe("dismissStarPromptPermanently", () => {
     expect(starPromptDue(updated, NOW + STAR_PROMPT_COOLDOWN_MS * 10)).toBe(false);
   });
 
-  it("degrades safely when an older server rejects /dismiss", async () => {
+  it("degrades safely when an older server returns 404 for /dismiss", async () => {
     authStore.setState({ user: user({ star_prompt_shown_count: 2 }) });
-    api.dismissStarPrompt.mockRejectedValue(new Error("404"));
+    api.dismissStarPrompt.mockRejectedValue(new ApiError("not found", 404, "Not Found"));
 
     await expect(dismissStarPromptPermanently()).resolves.toBeUndefined();
     expect(starPromptDue(authStore.getState().user, NOW)).toBe(false);
   });
+
+  it("propagates transient server errors (e.g. 503) without mutating local user state", async () => {
+    authStore.setState({ user: user({ star_prompt_shown_count: 2 }) });
+    api.dismissStarPrompt.mockRejectedValue(
+      new ApiError("service unavailable", 503, "Service Unavailable"),
+    );
+
+    await expect(dismissStarPromptPermanently()).rejects.toThrow("service unavailable");
+    expect(authStore.getState().user?.star_prompt_shown_count).toBe(2);
+    expect(starPromptDue(authStore.getState().user, NOW)).toBe(true);
+  });
 });
 
 describe("useStarPromptStore clean task tracking", () => {
-  it("counts deduplicated completions across issue Done and task:completed", () => {
+  it("counts deduplicated completions across issue Done and chat completions without double-counting the same issue", () => {
     authStore.setState({ user: user() });
 
     useStarPromptStore.getState().reportTaskCompleted({
@@ -171,19 +183,27 @@ describe("useStarPromptStore clean task tracking", () => {
       agentId: "a1",
       chatSessionId: "c1",
     });
-    // Duplicate task_id must not double-count
+    // Duplicate chat task_id must not double-count
     useStarPromptStore.getState().reportTaskCompleted({
       wsId: "ws-1",
       taskId: "t1",
       agentId: "a1",
       chatSessionId: "c1",
     });
+    // Issue task completion + later marking the same issue Done must count once
     useStarPromptStore.getState().reportTaskCompleted({
       wsId: "ws-1",
       taskId: "t2",
       agentId: "a2",
       issueId: "i1",
     });
+    useStarPromptStore.getState().reportAgentIssueDone({
+      wsId: "ws-1",
+      agentId: "a2",
+      issueId: "i1",
+    });
+    expect(getCleanTaskCount("u1")).toBe(2);
+
     useStarPromptStore.getState().reportAgentIssueDone({
       wsId: "ws-1",
       agentId: "a3",

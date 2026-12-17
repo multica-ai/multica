@@ -82,7 +82,8 @@
     "open_github": "Ouvrir GitHub",
     "dont_ask_again": "Ne plus demander",
     "starred_title": "Merci pour votre étoile sur Multica",
-    "starred_body": "Étoile ajoutée sur GitHub via gh CLI local."
+    "starred_body": "Étoile ajoutée sur GitHub via gh CLI local.",
+    "dismiss_failed": "Impossible d'enregistrer votre préférence. Veuillez réessayer."
   },
   "workspace_loader": {
     "loading_workspace": "Chargement de l'espace de travail…",

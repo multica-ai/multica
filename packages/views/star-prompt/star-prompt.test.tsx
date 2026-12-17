@@ -9,6 +9,7 @@ import {
   claimStarPromptShowing,
   dismissStarPromptPermanently,
   markStarPromptStarred,
+  useGithubStarLocalStore,
   useStarPromptStore,
 } from "@multica/core/star-prompt";
 import type { User } from "@multica/core/types";
@@ -16,9 +17,14 @@ import enCommon from "../locales/en/common.json";
 import enLayout from "../locales/en/layout.json";
 import enOnboarding from "../locales/en/onboarding.json";
 import { SourceBackfillModal } from "../onboarding/source-backfill-modal";
-import { useGithubStarLocalStore } from "../platform/github-star";
-import { STAR_PROMPT_DELAY_MS, StarPrompt } from "./star-prompt";
+import {
+  STAR_PROMPT_DELAY_MS,
+  STAR_PROMPT_EXIT_MS,
+  StarPrompt,
+} from "./star-prompt";
 
+const toastErrorMock = vi.hoisted(() => vi.fn());
+const reducedMotionMock = vi.hoisted(() => ({ value: false }));
 const stores = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { create } = require("zustand") as typeof import("zustand");
@@ -31,6 +37,14 @@ const stores = vi.hoisted(() => {
   };
 });
 
+vi.mock("sonner", () => ({
+  toast: {
+    error: toastErrorMock,
+  },
+}));
+vi.mock("@multica/core/appearance", () => ({
+  prefersReducedMotion: () => reducedMotionMock.value,
+}));
 vi.mock("@multica/core/auth", () => ({ useAuthStore: stores.auth }));
 vi.mock("@multica/core/chat", () => ({ useChatStore: stores.chat }));
 vi.mock("@multica/core/paths", async () => {
@@ -111,17 +125,27 @@ function renderPrompt(children: ReactNode = <StarPrompt />) {
   );
 }
 
-async function agentFinishesIssue(issueId = "i1") {
+/** Completes 3 distinct personal issues for agent-1 and advances past the quiet window. */
+async function userCompletesThreeAgentIssues(prefix = "i") {
   act(() => {
-    useStarPromptStore.getState().reportAgentIssueDone({ wsId: "ws-1", agentId: "agent-1", issueId });
+    useStarPromptStore.getState().reportAgentIssueDone({ wsId: "ws-1", agentId: "agent-1", issueId: `${prefix}1` });
+    useStarPromptStore.getState().reportAgentIssueDone({ wsId: "ws-1", agentId: "agent-1", issueId: `${prefix}2` });
+    useStarPromptStore.getState().reportAgentIssueDone({ wsId: "ws-1", agentId: "agent-1", issueId: `${prefix}3` });
   });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS);
   });
 }
 
+async function advanceExit() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(STAR_PROMPT_EXIT_MS + 20);
+  });
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
+  reducedMotionMock.value = false;
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   listIssues.mockResolvedValue({ issues: [], total: 4 });
   setApiInstance({
@@ -130,6 +154,7 @@ beforeEach(() => {
   } as unknown as ApiClient);
   vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
   vi.mocked(claimStarPromptShowing).mockResolvedValue(true);
+  vi.mocked(dismissStarPromptPermanently).mockResolvedValue(undefined);
   stores.auth.setState({ user: eligibleUser() });
   stores.chat.setState({ isOpen: false });
   useStarPromptStore.setState({ moment: null });
@@ -151,27 +176,37 @@ afterEach(() => {
 });
 
 describe("StarPrompt", () => {
-  it("celebrates the agent a moment after it finishes enough issues (web fallback mode)", async () => {
+  it("celebrates the agent after the user completes 3 distinct issues (web fallback mode)", async () => {
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
 
     expect(await screen.findByText("Lambda has completed 4 issues")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Star Multica on GitHub" })).toHaveAttribute(
       "href",
       "https://github.com/multica-ai/multica",
     );
-    expect(listIssues).toHaveBeenCalledWith(
-      expect.objectContaining({
-        status_categories: ["done"],
-        assignee_filters: [{ type: "agent", id: "agent-1" }],
-      }),
-    );
   });
 
-  it("closes without falsely marking starred when clicking browser handoff link", async () => {
+  it("does not trigger on a shared agent's team history before the user reaches 3 personal completions", async () => {
+    // Shared agent already has 4 done issues from teammates, but this user only finished 1.
+    listIssues.mockResolvedValue({ issues: [], total: 4 });
     renderPrompt();
-    await agentFinishesIssue();
+    act(() => {
+      useStarPromptStore.getState().reportAgentIssueDone({ wsId: "ws-1", agentId: "agent-1", issueId: "only-1" });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS);
+    });
+
+    expect(claimStarPromptShowing).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  });
+
+  it("closes with exit fade without falsely marking starred when clicking browser handoff link", async () => {
+    renderPrompt();
+    await userCompletesThreeAgentIssues();
     fireEvent.click(await screen.findByRole("link", { name: "Star Multica on GitHub" }));
+    await advanceExit();
 
     expect(markStarPromptStarred).not.toHaveBeenCalled();
     expect(screen.queryByText("Lambda has completed 4 issues")).not.toBeInTheDocument();
@@ -179,8 +214,9 @@ describe("StarPrompt", () => {
 
   it("closes on Not now without retiring the prompt", async () => {
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    await advanceExit();
 
     expect(screen.queryByText("Lambda has completed 4 issues")).not.toBeInTheDocument();
     expect(markStarPromptStarred).not.toHaveBeenCalled();
@@ -190,19 +226,39 @@ describe("StarPrompt", () => {
   it("offers Don't ask again on repeat showings and retires permanently", async () => {
     stores.auth.setState({ user: eligibleUser({ star_prompt_shown_count: 2 }) });
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
 
     const btn = await screen.findByRole("button", { name: "Don't ask again" });
-    fireEvent.click(btn);
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    await advanceExit();
 
     expect(dismissStarPromptPermanently).toHaveBeenCalledTimes(1);
     expect(markStarPromptStarred).not.toHaveBeenCalled();
     expect(screen.queryByText("Lambda has completed 4 issues")).not.toBeInTheDocument();
   });
 
-  it("closes cleanly on Escape", async () => {
+  it("keeps the card open and toasts an error when permanent dismiss fails (e.g. 503)", async () => {
+    stores.auth.setState({ user: eligibleUser({ star_prompt_shown_count: 2 }) });
+    vi.mocked(dismissStarPromptPermanently).mockRejectedValueOnce(new Error("503"));
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
+
+    const btn = await screen.findByRole("button", { name: "Don't ask again" });
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+
+    expect(toastErrorMock).toHaveBeenCalledWith("Could not save your preference. Please try again.");
+    expect(screen.getByText("Lambda has completed 4 issues")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Don't ask again" })).not.toBeDisabled();
+  });
+
+  it("closes cleanly on Escape and unmounts immediately under reduced motion", async () => {
+    reducedMotionMock.value = true;
+    renderPrompt();
+    await userCompletesThreeAgentIssues();
     await screen.findByText("Lambda has completed 4 issues");
 
     fireEvent.keyDown(window, { key: "Escape" });
@@ -210,21 +266,12 @@ describe("StarPrompt", () => {
     expect(useSessionPromptStore.getState().corner).toBeNull();
   });
 
-  it("stays hidden until enough clean tasks have completed", async () => {
-    listIssues.mockResolvedValue({ issues: [], total: 2 });
-    renderPrompt();
-    await agentFinishesIssue("only-one");
-
-    expect(claimStarPromptShowing).not.toHaveBeenCalled();
-    expect(screen.queryByRole("region")).not.toBeInTheDocument();
-  });
-
-  it("triggers from cross-agent task:completed events after 3 clean tasks", async () => {
+  it("triggers from cross-agent chat completions after 3 clean tasks", async () => {
     renderPrompt();
     act(() => {
       useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "t1", chatSessionId: "c1" });
       useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "t2", chatSessionId: "c1" });
-      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "t3", issueId: "i9" });
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "t3", chatSessionId: "c2" });
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS);
@@ -233,10 +280,59 @@ describe("StarPrompt", () => {
     expect(await screen.findByText("Your agents have completed 3 tasks")).toBeInTheDocument();
   });
 
+  it("does not spend a showing while floating chat is open, then reveals once chat closes", async () => {
+    stores.chat.setState({ isOpen: true });
+    renderPrompt();
+    await userCompletesThreeAgentIssues();
+
+    expect(claimStarPromptShowing).not.toHaveBeenCalled();
+
+    act(() => {
+      stores.chat.setState({ isOpen: false });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS);
+    });
+
+    expect(claimStarPromptShowing).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("Lambda has completed 4 issues")).toBeInTheDocument();
+  });
+
+  it("re-checks quiet window after /claim resolves and reuses the claimed slot without double-claiming", async () => {
+    let resolveClaim!: (ok: boolean) => void;
+    vi.mocked(claimStarPromptShowing).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((r) => {
+          resolveClaim = r;
+        }),
+    );
+
+    renderPrompt();
+    await userCompletesThreeAgentIssues();
+    expect(claimStarPromptShowing).toHaveBeenCalledTimes(1);
+
+    // User resumes typing while `/api/me/star-prompt/claim` is in flight.
+    fireEvent.keyDown(window, { key: "x" });
+    await act(async () => {
+      resolveClaim(true);
+      await Promise.resolve();
+    });
+
+    // Must not pop up mid-typing.
+    expect(screen.queryByText("Lambda has completed 4 issues")).not.toBeInTheDocument();
+
+    // After the user pauses for 1.5s, the card appears reusing the already-claimed slot.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS);
+    });
+    expect(await screen.findByText("Lambda has completed 4 issues")).toBeInTheDocument();
+    expect(claimStarPromptShowing).toHaveBeenCalledTimes(1);
+  });
+
   it("stays hidden when the server refuses the showing", async () => {
     vi.mocked(claimStarPromptShowing).mockResolvedValue(false);
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
 
     expect(claimStarPromptShowing).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Lambda has completed 4 issues")).not.toBeInTheDocument();
@@ -244,19 +340,12 @@ describe("StarPrompt", () => {
 
   it("asks at most once per session", async () => {
     renderPrompt();
-    await agentFinishesIssue("i1");
+    await userCompletesThreeAgentIssues("a");
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
-    await agentFinishesIssue("i2");
+    await advanceExit();
+    await userCompletesThreeAgentIssues("b");
 
     expect(claimStarPromptShowing).toHaveBeenCalledTimes(1);
-  });
-
-  it("yields to the source survey when it is still owed", async () => {
-    stores.auth.setState({ user: { ...eligibleUser(), onboarding_questionnaire: {} } });
-    renderPrompt();
-    await agentFinishesIssue();
-
-    expect(listIssues).not.toHaveBeenCalled();
   });
 
   it("waits while the user is typing and surfaces once typing pauses", async () => {
@@ -265,10 +354,9 @@ describe("StarPrompt", () => {
     document.body.appendChild(input);
     input.focus();
 
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
     expect(claimStarPromptShowing).not.toHaveBeenCalled();
 
-    // User finishes typing and blurs the input; the pending moment recovers.
     input.blur();
     fireEvent.focusOut(input);
     await act(async () => {
@@ -285,7 +373,7 @@ describe("StarPrompt", () => {
     toast.setAttribute("data-sonner-toast", "");
     document.body.appendChild(toast);
 
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
     expect(claimStarPromptShowing).not.toHaveBeenCalled();
 
     toast.remove();
@@ -297,21 +385,29 @@ describe("StarPrompt", () => {
 
   it("holds the corner while it shows and gives it back on close", async () => {
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
     await screen.findByText("Lambda has completed 4 issues");
     expect(useSessionPromptStore.getState().corner).toBe("star");
 
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await advanceExit();
     expect(useSessionPromptStore.getState().corner).toBeNull();
   });
 
-  it("skips the moment while the What's new deck holds the corner", async () => {
+  it("waits while the What's new deck holds the corner and surfaces once freed", async () => {
     useSessionPromptStore.setState({ corner: "whats-new" });
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
 
-    expect(listIssues).not.toHaveBeenCalled();
     expect(claimStarPromptShowing).not.toHaveBeenCalled();
+
+    act(() => {
+      useSessionPromptStore.getState().releaseCorner("whats-new");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS);
+    });
+    expect(await screen.findByText("Lambda has completed 4 issues")).toBeInTheDocument();
   });
 
   it("shows on demand from the dev toolbar without spending a showing", async () => {
@@ -326,7 +422,7 @@ describe("StarPrompt", () => {
   it("waits quietly while the workspace is still resolving", async () => {
     workspace.current = null;
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
 
     expect(listIssues).not.toHaveBeenCalled();
     expect(claimStarPromptShowing).not.toHaveBeenCalled();
@@ -340,20 +436,20 @@ describe("StarPrompt with Desktop local gh bridge", () => {
     setDesktopGithubStarBridge({ checkGithubStar, starGithubRepo });
 
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
 
     await waitFor(() => expect(markStarPromptStarred).toHaveBeenCalledTimes(1));
     expect(claimStarPromptShowing).not.toHaveBeenCalled();
     expect(screen.queryByText("Lambda has completed 4 issues")).not.toBeInTheDocument();
   });
 
-  it("stars in place via local gh, shows confirmation, and updates local store", async () => {
+  it("stars in place via local gh, shows confirmation, fades out, and updates local store", async () => {
     const checkGithubStar = vi.fn().mockResolvedValue({ status: "not_starred" as const });
     const starGithubRepo = vi.fn().mockResolvedValue({ ok: true });
     setDesktopGithubStarBridge({ checkGithubStar, starGithubRepo });
 
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
 
     const starBtn = await screen.findByRole("button", { name: "Star Multica on GitHub" });
     fireEvent.click(starBtn);
@@ -363,11 +459,32 @@ describe("StarPrompt with Desktop local gh bridge", () => {
     expect(markStarPromptStarred).toHaveBeenCalledTimes(1);
     expect(useGithubStarLocalStore.getState().status).toBe("starred");
 
-    // Auto-hides after confirmation display window.
+    // Enters fade-out leaving state after 3.5s, then unmounts after exit duration.
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(4000);
+      await vi.advanceTimersByTimeAsync(3500);
     });
+    expect(screen.getByText("Thanks for starring Multica").closest("section")).toHaveAttribute(
+      "data-state",
+      "leaving",
+    );
+    await advanceExit();
     expect(screen.queryByText("Thanks for starring Multica")).not.toBeInTheDocument();
+  });
+
+  it("immediately retires an open StarPrompt card when starred from Help menu", async () => {
+    const checkGithubStar = vi.fn().mockResolvedValue({ status: "not_starred" as const });
+    const starGithubRepo = vi.fn().mockResolvedValue({ ok: true });
+    setDesktopGithubStarBridge({ checkGithubStar, starGithubRepo });
+
+    renderPrompt();
+    await userCompletesThreeAgentIssues();
+    expect(await screen.findByText("Lambda has completed 4 issues")).toBeInTheDocument();
+
+    act(() => {
+      useGithubStarLocalStore.getState().setStatus("starred");
+    });
+    await advanceExit();
+    expect(screen.queryByText("Lambda has completed 4 issues")).not.toBeInTheDocument();
   });
 
   it("degrades gracefully in place to Open GitHub when local gh star fails", async () => {
@@ -376,7 +493,7 @@ describe("StarPrompt with Desktop local gh bridge", () => {
     setDesktopGithubStarBridge({ checkGithubStar, starGithubRepo });
 
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
 
     const starBtn = await screen.findByRole("button", { name: "Star Multica on GitHub" });
     fireEvent.click(starBtn);
@@ -400,7 +517,7 @@ describe("StarPrompt with Desktop local gh bridge", () => {
     setDesktopGithubStarBridge({ checkGithubStar, starGithubRepo });
 
     renderPrompt();
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
     expect(checkGithubStar).toHaveBeenCalledTimes(1);
 
     // User starts typing while the slow gh probe is in flight.
@@ -422,7 +539,36 @@ describe("StarPrompt with Desktop local gh bridge", () => {
   });
 });
 
-describe("StarPrompt after the source survey", () => {
+describe("StarPrompt coordination with SourceBackfillModal", () => {
+  it("still prompts a new user with 0 Done issues and 3 Chat completions when SourceBackfillModal does not open", async () => {
+    listIssues.mockResolvedValue({ issues: [], total: 0 });
+    stores.auth.setState({ user: { ...eligibleUser(), onboarding_questionnaire: {} } });
+
+    renderPrompt(
+      <>
+        <SourceBackfillModal />
+        <StarPrompt />
+      </>,
+    );
+
+    // Let SourceBackfillModal finish its count check (0 done -> surveyPending becomes false).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    act(() => {
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "c-t1", chatSessionId: "cs1" });
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "c-t2", chatSessionId: "cs1" });
+      useStarPromptStore.getState().reportTaskCompleted({ wsId: "ws-1", taskId: "c-t3", chatSessionId: "cs1" });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STAR_PROMPT_DELAY_MS);
+    });
+
+    expect(screen.queryByText("How did you hear about Multica?")).not.toBeInTheDocument();
+    expect(await screen.findByText("Your agents have completed 3 tasks")).toBeInTheDocument();
+  });
+
   it.each([
     [
       "answering",
@@ -448,15 +594,13 @@ describe("StarPrompt after the source survey", () => {
 
     await finishSurvey();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues();
 
     expect(claimStarPromptShowing).not.toHaveBeenCalled();
   });
 });
 
 describe("StarPrompt for a workspace that finishes work in custom done statuses", () => {
-  // Mirrors the server: three issues sit in a custom done-category status, so
-  // only a category query finds them and an exact `done` query finds none.
   function customDoneIssues() {
     listIssues.mockImplementation(async (params: { status_categories?: string[] }) => ({
       issues: [],
@@ -490,7 +634,7 @@ describe("StarPrompt for a workspace that finishes work in custom done statuses"
     expect(screen.getByText("How did you hear about Multica?")).toBeInTheDocument();
     await finishSurvey();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await agentFinishesIssue();
+    await userCompletesThreeAgentIssues("s1-");
     expect(claimStarPromptShowing).not.toHaveBeenCalled();
     first.unmount();
 
@@ -498,7 +642,7 @@ describe("StarPrompt for a workspace that finishes work in custom done statuses"
     useSessionPromptStore.setState({ prompted: false, deckDealt: false, surveyPending: false, corner: null });
     qc.clear();
     renderSession();
-    await agentFinishesIssue("i2");
+    await userCompletesThreeAgentIssues("s2-");
 
     expect(await screen.findByText("Lambda has completed 3 issues")).toBeInTheDocument();
     expect(screen.queryByText("How did you hear about Multica?")).not.toBeInTheDocument();

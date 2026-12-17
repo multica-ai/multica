@@ -12,9 +12,11 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-// Hardcoded target repository. IPC handlers accept no repository parameter so
-// the bridge can never be repurposed into an arbitrary GitHub write primitive.
+// Hardcoded target repository & host. IPC handlers accept no repository or
+// host parameter so the bridge can never be repurposed into an arbitrary
+// GitHub write primitive or diverted by a user's GH_HOST override (e.g. GHES).
 export const MULTICA_GITHUB_REPO = "multica-ai/multica";
+export const MULTICA_GITHUB_HOST = "github.com";
 
 const GH_TIMEOUT_MS = 15_000;
 const CHECK_CACHE_TTL_MS = 10 * 60_000;
@@ -99,14 +101,38 @@ export function createGithubStarService(deps?: {
   let inFlightStar: Promise<GithubStarActionResult> | null = null;
   let generation = 0;
 
-  async function runCheck(): Promise<GithubStarStatus> {
+  // Run `gh` on the host first; on Windows when host `gh` is absent (ENOENT),
+  // fall back to WSL consistently for BOTH probe and star so WSL-only setups
+  // see the same environment on check and write.
+  async function execGh(args: readonly string[]): Promise<ExecGhResult> {
     const env = buildNonInteractiveGhEnv(getEnv());
     try {
-      const { stdout, stderr } = await exec(
-        "gh",
-        ["api", "--include", `user/starred/${MULTICA_GITHUB_REPO}`],
-        { env, timeout: GH_TIMEOUT_MS, windowsHide: true },
-      );
+      return await exec("gh", args, {
+        env,
+        timeout: GH_TIMEOUT_MS,
+        windowsHide: true,
+      });
+    } catch (err) {
+      if (platform === "win32" && isCommandNotFound(err)) {
+        return exec("wsl.exe", ["--", "gh", ...args], {
+          env,
+          timeout: GH_TIMEOUT_MS,
+          windowsHide: true,
+        });
+      }
+      throw err;
+    }
+  }
+
+  async function runCheck(): Promise<GithubStarStatus> {
+    try {
+      const { stdout, stderr } = await execGh([
+        "api",
+        "--hostname",
+        MULTICA_GITHUB_HOST,
+        "--include",
+        `user/starred/${MULTICA_GITHUB_REPO}`,
+      ]);
       const response = `${stdout}\n${stderr}`;
       if (/HTTP\/\S+\s+(?:200|204)\b/.test(response)) {
         return "starred";
@@ -148,24 +174,17 @@ export function createGithubStarService(deps?: {
   }
 
   async function runStar(): Promise<boolean> {
-    const env = buildNonInteractiveGhEnv(getEnv());
-    const args = ["api", "-X", "PUT", `user/starred/${MULTICA_GITHUB_REPO}`] as const;
     try {
-      await exec("gh", args, { env, timeout: GH_TIMEOUT_MS, windowsHide: true });
+      await execGh([
+        "api",
+        "--hostname",
+        MULTICA_GITHUB_HOST,
+        "-X",
+        "PUT",
+        `user/starred/${MULTICA_GITHUB_REPO}`,
+      ]);
       return true;
-    } catch (err) {
-      if (platform === "win32" && isCommandNotFound(err)) {
-        try {
-          await exec("wsl.exe", ["--", "gh", ...args], {
-            env,
-            timeout: GH_TIMEOUT_MS,
-            windowsHide: true,
-          });
-          return true;
-        } catch {
-          return false;
-        }
-      }
+    } catch {
       return false;
     }
   }

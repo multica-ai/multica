@@ -104,7 +104,8 @@
     "open_github": "Abrir GitHub",
     "dont_ask_again": "No volver a preguntar",
     "starred_title": "Gracias por darle una estrella a Multica",
-    "starred_body": "Estrella añadida en GitHub mediante gh CLI local."
+    "starred_body": "Estrella añadida en GitHub mediante gh CLI local.",
+    "dismiss_failed": "No se pudo guardar tu preferencia. Inténtalo de nuevo."
   },
   "spaces": {
     "work": "Trabajo",

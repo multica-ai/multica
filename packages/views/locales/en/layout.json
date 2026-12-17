@@ -82,7 +82,8 @@
     "open_github": "Open GitHub",
     "dont_ask_again": "Don't ask again",
     "starred_title": "Thanks for starring Multica",
-    "starred_body": "Starred on GitHub via local gh CLI."
+    "starred_body": "Starred on GitHub via local gh CLI.",
+    "dismiss_failed": "Could not save your preference. Please try again."
   },
   "workspace_loader": {
     "loading_workspace": "Loading workspace...",

@@ -65,27 +65,32 @@ export function HelpLauncher() {
   const whatsNew = useWhatsNewMenuPanel();
   const [open, setOpen] = useState(false);
   const [starring, setStarring] = useState(false);
+  // Keep server-side no-nag history (`star_prompt_starred_at`, which legacy
+  // builds wrote on plain browser-link clicks) separate from locally verified
+  // GitHub star state. Only a verified local `gh` probe/mutation shows the
+  // "Starred on GitHub" badge in the Help menu.
   const userStarred = Boolean(useAuthStore((s) => s.user?.star_prompt_starred_at));
   const localStarStatus = useGithubStarLocalStore((s) => s.status);
   // Asked only once the menu opens, so closed sessions never call GitHub.
   const { data: stars } = useQuery({ ...githubStarsOptions(), enabled: open });
 
   useEffect(() => {
-    if (!open || userStarred || localStarStatus === "starred" || !hasDirectGithubStarBridge()) {
+    if (!open || localStarStatus === "starred" || !hasDirectGithubStarBridge()) {
       return;
     }
     void checkDirectGithubStar().then((status) => {
-      if (status === "starred") {
+      if (status === "starred" && !userStarred) {
         markStarPromptStarred().catch((err) => logger.warn("failed to record existing star", err));
       }
     });
   }, [open, userStarred, localStarStatus]);
 
-  const isStarred = userStarred || localStarStatus === "starred";
-  const canDirectStar = !isStarred && localStarStatus === "not_starred" && hasDirectGithubStarBridge();
+  const isVerifiedStarred = localStarStatus === "starred";
+  const canDirectStar =
+    !isVerifiedStarred && localStarStatus === "not_starred" && hasDirectGithubStarBridge();
 
   const handleDirectStar = async () => {
-    if (starring || isStarred) return;
+    if (starring || isVerifiedStarred) return;
     setStarring(true);
     try {
       const ok = await starDirectGithubRepo();
@@ -184,7 +189,7 @@ export function HelpLauncher() {
             {t(($) => $.help.discord)}
             <ArrowUpRight className="size-3 translate-y-px text-faint-foreground" />
           </DropdownMenuItem>
-          {isStarred ? (
+          {isVerifiedStarred ? (
             <DropdownMenuItem
               render={
                 <a href={MULTICA_GITHUB_URL} target="_blank" rel="noopener noreferrer" />
@@ -204,7 +209,7 @@ export function HelpLauncher() {
               }}
             >
               {starring ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
               ) : (
                 <GitHubIcon className="h-3.5 w-3.5" />
               )}

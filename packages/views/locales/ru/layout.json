@@ -305,7 +305,8 @@
     "open_github": "Открыть GitHub",
     "dont_ask_again": "Больше не показывать",
     "starred_title": "Спасибо за звезду Multica",
-    "starred_body": "Звезда на GitHub поставлена через локальный gh CLI."
+    "starred_body": "Звезда на GitHub поставлена через локальный gh CLI.",
+    "dismiss_failed": "Не удалось сохранить настройку. Попробуйте ещё раз."
   },
   "context_menu": {
     "cut": "Вырезать",

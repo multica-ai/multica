@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { ArrowUpRight, CheckCircle2, Loader2, Star, X } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
+import { prefersReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
 import {
@@ -14,7 +16,6 @@ import {
   MULTICA_GITHUB_URL,
 } from "@multica/core/github/stars";
 import { createLogger } from "@multica/core/logger";
-import { needsSourceBackfill } from "@multica/core/onboarding";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useDevPromptStore, useSessionPromptStore } from "@multica/core/session-prompt";
 import {
@@ -24,6 +25,7 @@ import {
   markStarPromptStarred,
   STAR_PROMPT_MIN_CLEAN_TASKS,
   starPromptDue,
+  useGithubStarLocalStore,
   useStarPromptStore,
   type StarPromptMoment,
 } from "@multica/core/star-prompt";
@@ -36,7 +38,6 @@ import {
 import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { GitHubIcon } from "../onboarding/components/brand-icons";
-import { readSourceBackfillDismissCount } from "../onboarding/source-backfill-dismiss";
 import {
   checkDirectGithubStar,
   hasDirectGithubStarBridge,
@@ -50,6 +51,8 @@ export const STAR_PROMPT_DELAY_MS = QUIET_TYPING_WINDOW_MS;
 const BUSY_RETRY_MS = 2500;
 const MAX_BUSY_RETRIES = 12;
 const STARRED_AUTO_HIDE_MS = 3500;
+/** Exit fade duration (shorter than the 200ms entry, per packages/ui/docs/motion.md). */
+export const STAR_PROMPT_EXIT_MS = 120;
 
 type PromptMode = "gh" | "web";
 
@@ -59,7 +62,9 @@ interface Showing {
   mode: PromptMode;
   degraded: boolean;
   starring: boolean;
+  dismissing: boolean;
   confirmed: boolean;
+  leaving: boolean;
 }
 
 interface PreparedPrompt {
@@ -67,13 +72,16 @@ interface PreparedPrompt {
   agentName: string | null;
   count: number;
   mode: PromptMode;
+  /** True once the server granted a showing slot so delayed reveals reuse it. */
+  claimed: boolean;
 }
 
 /**
- * "Star us on GitHub" card. Appears after a quiet typing pause once agents have
- * finished enough real tasks. When local `gh` is available (Desktop), probes
- * star state silently first (retiring already-starred users without showing),
- * re-verifies the quiet window, and lets users star in place with one click.
+ * "Star us on GitHub" card. Appears after a quiet typing pause once the user's
+ * own agents have completed enough clean tasks. When local `gh` is available
+ * (Desktop), probes star state silently first (retiring already-starred users
+ * without spending a showing), re-verifies the quiet window before and after
+ * claiming, and lets users star in place with one click.
  */
 export function StarPrompt() {
   const { t } = useT("layout");
@@ -83,6 +91,7 @@ export function StarPrompt() {
   const qc = useQueryClient();
   const moment = useStarPromptStore((s) => s.moment);
   const shownCount = useAuthStore((s) => s.user?.star_prompt_shown_count ?? 1);
+  const localStarStatus = useGithubStarLocalStore((s) => s.status);
   const chatOpen = useChatStore((s) => s.isOpen);
   const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
   const { pathname } = useNavigation();
@@ -106,6 +115,7 @@ export function StarPrompt() {
   const busyRetriesRef = useRef(0);
   const evalTimerRef = useRef<number | null>(null);
   const autoHideTimerRef = useRef<number | null>(null);
+  const exitTimerRef = useRef<number | null>(null);
   const trackerRef = useRef<ReturnType<typeof createQuietTypingTracker> | null>(null);
 
   const clearEvalTimer = useCallback(() => {
@@ -122,6 +132,13 @@ export function StarPrompt() {
     }
   }, []);
 
+  const clearExitTimer = useCallback(() => {
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+  }, []);
+
   const clearPendingWork = useCallback(() => {
     pendingMomentRef.current = null;
     preparedRef.current = null;
@@ -129,7 +146,42 @@ export function StarPrompt() {
     clearEvalTimer();
   }, [clearEvalTimer]);
 
+  const finishUnmount = useCallback(() => {
+    clearAutoHideTimer();
+    clearExitTimer();
+    setShowing(null);
+    useSessionPromptStore.getState().releaseCorner("star");
+  }, [clearAutoHideTimer, clearExitTimer]);
+
+  const beginClose = useCallback(() => {
+    const current = showingRef.current;
+    if (!current || current.leaving) return;
+    clearAutoHideTimer();
+    if (prefersReducedMotion()) {
+      finishUnmount();
+      return;
+    }
+    setShowing((prev) => (prev ? { ...prev, leaving: true } : prev));
+    clearExitTimer();
+    exitTimerRef.current = window.setTimeout(() => {
+      exitTimerRef.current = null;
+      if (!mountedRef.current) return;
+      finishUnmount();
+    }, STAR_PROMPT_EXIT_MS);
+  }, [clearAutoHideTimer, clearExitTimer, finishUnmount]);
+
   const scheduleEvaluationRef = useRef<(delayMs?: number) => void>(() => {});
+
+  const isSurfaceReady = useCallback(
+    (tracker: ReturnType<typeof createQuietTypingTracker> | null) => {
+      if (!tracker || !tracker.isQuiet(STAR_PROMPT_DELAY_MS)) return false;
+      const session = useSessionPromptStore.getState();
+      if (session.corner !== null || session.surveyPending) return false;
+      if (useChatStore.getState().isOpen) return false;
+      return true;
+    },
+    [],
+  );
 
   const evaluatePending = useCallback(async () => {
     if (!mountedRef.current || evaluatingRef.current || showingRef.current) return;
@@ -137,11 +189,7 @@ export function StarPrompt() {
     const pending = pendingMomentRef.current;
     const prepared = preparedRef.current;
     if (!activeWsId || (!pending && !prepared)) return;
-    if (pending && pending.wsId !== activeWsId) {
-      clearPendingWork();
-      return;
-    }
-    if (prepared && prepared.wsId !== activeWsId) {
+    if ((pending && pending.wsId !== activeWsId) || (prepared && prepared.wsId !== activeWsId)) {
       clearPendingWork();
       return;
     }
@@ -152,18 +200,16 @@ export function StarPrompt() {
       return;
     }
     const user = useAuthStore.getState().user;
-    if (!starPromptDue(user, Date.now())) {
-      clearPendingWork();
-      return;
-    }
-    // The attribution survey owns this session's one interruption.
-    if (needsSourceBackfill(user, readSourceBackfillDismissCount(user?.id))) {
+    // If a showing was already claimed earlier in this session and deferred for
+    // typing/chat, bypass `starPromptDue` (which would now see the fresh
+    // `star_prompt_last_shown_at` from our own claim).
+    if (!prepared?.claimed && !starPromptDue(user, Date.now())) {
       clearPendingWork();
       return;
     }
 
     const tracker = trackerRef.current;
-    if (!tracker || !tracker.isQuiet(STAR_PROMPT_DELAY_MS) || session.corner !== null) {
+    if (!isSurfaceReady(tracker)) {
       if (busyRetriesRef.current >= MAX_BUSY_RETRIES) {
         clearPendingWork();
         return;
@@ -178,6 +224,14 @@ export function StarPrompt() {
     try {
       let ready = preparedRef.current;
       if (!ready && pending) {
+        // Always require the user's own deduplicated clean completions >= 3.
+        // Shared agent history may enrich the headline copy once qualified,
+        // never bypass personal eligibility.
+        if (pending.completedCount < STAR_PROMPT_MIN_CLEAN_TASKS) {
+          clearPendingWork();
+          return;
+        }
+
         let count = pending.completedCount;
         let agentName: string | null = null;
 
@@ -190,21 +244,15 @@ export function StarPrompt() {
           if (agent && doneCount >= STAR_PROMPT_MIN_CLEAN_TASKS) {
             agentName = agent.name;
             count = doneCount;
-          } else if (count < STAR_PROMPT_MIN_CLEAN_TASKS) {
-            clearPendingWork();
-            return;
           }
-        } else if (count < STAR_PROMPT_MIN_CLEAN_TASKS) {
-          clearPendingWork();
-          return;
         }
 
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || wsIdRef.current !== activeWsId) return;
 
         // Probe local `gh` before claiming a showing so already-starred users
         // retire silently without spending a showing or interrupting their work.
         const ghStatus = await checkDirectGithubStar();
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || wsIdRef.current !== activeWsId) return;
 
         if (ghStatus === "starred") {
           clearPendingWork();
@@ -217,36 +265,68 @@ export function StarPrompt() {
           agentName,
           count,
           mode: ghStatus === "not_starred" ? "gh" : "web",
+          claimed: false,
         };
         preparedRef.current = ready;
       }
 
-      if (!ready || !mountedRef.current) return;
+      if (!ready || !mountedRef.current || wsIdRef.current !== activeWsId) return;
 
-      // Second-stage quiet check: if the user resumed typing or opened a modal
-      // while the async `gh` probe ran, keep the prepared prompt and wait.
-      const freshSession = useSessionPromptStore.getState();
-      if (freshSession.prompted) {
+      // Second-stage quiet check before spending a server showing.
+      if (useSessionPromptStore.getState().prompted) {
         clearPendingWork();
         return;
       }
-      if (!tracker.isQuiet(STAR_PROMPT_DELAY_MS) || freshSession.corner !== null) {
+      if (!isSurfaceReady(tracker)) {
         if (busyRetriesRef.current >= MAX_BUSY_RETRIES) {
           clearPendingWork();
           return;
         }
         busyRetriesRef.current += 1;
-        const waitMs = Math.max(tracker.msUntilQuiet(STAR_PROMPT_DELAY_MS), STAR_PROMPT_DELAY_MS);
+        const waitMs = Math.max(
+          tracker?.msUntilQuiet(STAR_PROMPT_DELAY_MS) ?? 0,
+          STAR_PROMPT_DELAY_MS,
+        );
         scheduleEvaluationRef.current(waitMs);
         return;
       }
 
-      if (!(await claimStarPromptShowing())) {
+      if (!ready.claimed) {
+        if (!(await claimStarPromptShowing())) {
+          clearPendingWork();
+          return;
+        }
+        ready.claimed = true;
+      }
+
+      // Third-stage check AFTER the async `/claim` round-trip: if the user
+      // switched workspaces, resumed typing, opened floating chat, or another
+      // prompt claimed the corner while `/claim` was in flight, hold the
+      // already-claimed prompt instead of interrupting or double-claiming.
+      if (!mountedRef.current || wsIdRef.current !== activeWsId) {
         clearPendingWork();
         return;
       }
-      if (!mountedRef.current || !useSessionPromptStore.getState().claimCorner("star")) {
+      if (useSessionPromptStore.getState().prompted) {
         clearPendingWork();
+        return;
+      }
+      if (!isSurfaceReady(tracker)) {
+        if (busyRetriesRef.current >= MAX_BUSY_RETRIES) {
+          clearPendingWork();
+          return;
+        }
+        busyRetriesRef.current += 1;
+        const waitMs = Math.max(
+          tracker?.msUntilQuiet(STAR_PROMPT_DELAY_MS) ?? 0,
+          STAR_PROMPT_DELAY_MS,
+        );
+        scheduleEvaluationRef.current(waitMs);
+        return;
+      }
+
+      if (!useSessionPromptStore.getState().claimCorner("star")) {
+        scheduleEvaluationRef.current(BUSY_RETRY_MS);
         return;
       }
 
@@ -259,7 +339,9 @@ export function StarPrompt() {
         mode: ready.mode,
         degraded: false,
         starring: false,
+        dismissing: false,
         confirmed: false,
+        leaving: false,
       });
     } catch (err) {
       logger.warn("failed to evaluate star prompt", err);
@@ -267,7 +349,7 @@ export function StarPrompt() {
     } finally {
       evaluatingRef.current = false;
     }
-  }, [clearPendingWork, qc]);
+  }, [clearPendingWork, isSurfaceReady, qc]);
 
   const scheduleEvaluation = useCallback(
     (delayMs?: number) => {
@@ -285,7 +367,7 @@ export function StarPrompt() {
   );
   scheduleEvaluationRef.current = scheduleEvaluation;
 
-  // Mount lifecycle + typing/visibility/focusout quiet-moment observer.
+  // Mount lifecycle + typing/visibility/focusout/store quiet-moment observers.
   useEffect(() => {
     mountedRef.current = true;
     const tracker = createQuietTypingTracker(() => {
@@ -303,17 +385,36 @@ export function StarPrompt() {
     window.addEventListener("focusout", resumeIfPending, { passive: true });
     document.addEventListener("visibilitychange", resumeIfPending);
 
+    // Wake up pending/claimed prompts when the survey settles, the corner
+    // frees up, or the floating chat window closes.
+    const unsubSession = useSessionPromptStore.subscribe((state, prev) => {
+      if (
+        (prev.surveyPending && !state.surveyPending) ||
+        (prev.corner !== null && state.corner === null)
+      ) {
+        resumeIfPending();
+      }
+    });
+    const unsubChat = useChatStore.subscribe((state, prev) => {
+      if (prev.isOpen && !state.isOpen) {
+        resumeIfPending();
+      }
+    });
+
     return () => {
       mountedRef.current = false;
       tracker.dispose();
       trackerRef.current = null;
       window.removeEventListener("focusout", resumeIfPending);
       document.removeEventListener("visibilitychange", resumeIfPending);
+      unsubSession();
+      unsubChat();
       clearEvalTimer();
       clearAutoHideTimer();
+      clearExitTimer();
       useSessionPromptStore.getState().releaseCorner("star");
     };
-  }, [clearAutoHideTimer, clearEvalTimer]);
+  }, [clearAutoHideTimer, clearEvalTimer, clearExitTimer]);
 
   // Accept incoming value moments without dropping them during brief typing.
   useEffect(() => {
@@ -322,10 +423,23 @@ export function StarPrompt() {
     if (moment.wsId !== wsId || showingRef.current) return;
 
     pendingMomentRef.current = moment;
-    preparedRef.current = null;
+    // Preserve an already-claimed prepared prompt if one is waiting to reveal.
+    if (!preparedRef.current?.claimed) {
+      preparedRef.current = null;
+    }
     busyRetriesRef.current = 0;
     scheduleEvaluation(STAR_PROMPT_DELAY_MS);
   }, [moment, wsId, scheduleEvaluation]);
+
+  // Keep StarPrompt synchronized when the user stars from the Help menu while
+  // the card is open: retire immediately so the card can never be clicked twice.
+  useEffect(() => {
+    if (localStarStatus !== "starred") return;
+    const current = showingRef.current;
+    if (current && !current.confirmed && !current.leaving && !current.starring) {
+      beginClose();
+    }
+  }, [localStarStatus, beginClose]);
 
   // Dev toolbar preview trigger (bypasses server showing count).
   useEffect(() => {
@@ -340,7 +454,9 @@ export function StarPrompt() {
         mode: hasDirectGithubStarBridge() ? "gh" : "web",
         degraded: false,
         starring: false,
+        dismissing: false,
         confirmed: false,
+        leaving: false,
       });
     };
     answer();
@@ -348,23 +464,30 @@ export function StarPrompt() {
   }, [wsId]);
 
   const close = useCallback(() => {
-    if (showingRef.current?.starring) return;
-    clearAutoHideTimer();
-    setShowing(null);
-    useSessionPromptStore.getState().releaseCorner("star");
-  }, [clearAutoHideTimer]);
+    const current = showingRef.current;
+    if (!current || current.starring || current.dismissing || current.leaving) return;
+    beginClose();
+  }, [beginClose]);
 
-  const dismissForever = useCallback(() => {
-    if (showingRef.current?.starring) return;
-    close();
-    dismissStarPromptPermanently().catch((err) =>
-      logger.warn("failed to permanently dismiss star prompt", err),
-    );
-  }, [close]);
+  const dismissForever = useCallback(async () => {
+    const current = showingRef.current;
+    if (!current || current.starring || current.dismissing || current.leaving) return;
+    setShowing((prev) => (prev ? { ...prev, dismissing: true } : prev));
+    try {
+      await dismissStarPromptPermanently();
+      if (!mountedRef.current) return;
+      beginClose();
+    } catch (err) {
+      logger.warn("failed to permanently dismiss star prompt", err);
+      if (!mountedRef.current) return;
+      setShowing((prev) => (prev ? { ...prev, dismissing: false } : prev));
+      toast.error(t(($) => $.star_prompt.dismiss_failed));
+    }
+  }, [beginClose, t]);
 
   // Escape closes the card when no inner menu/dialog/IME consumed it.
   useEffect(() => {
-    if (!showing || chatOpen) return;
+    if (!showing || showing.leaving || chatOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       close();
@@ -374,7 +497,8 @@ export function StarPrompt() {
   }, [showing, chatOpen, close]);
 
   const handleDirectStar = useCallback(async () => {
-    if (!showingRef.current || showingRef.current.starring || showingRef.current.mode !== "gh") {
+    const current = showingRef.current;
+    if (!current || current.starring || current.dismissing || current.leaving || current.mode !== "gh") {
       return;
     }
     setShowing((prev) => (prev ? { ...prev, starring: true } : prev));
@@ -396,14 +520,14 @@ export function StarPrompt() {
     autoHideTimerRef.current = window.setTimeout(() => {
       autoHideTimerRef.current = null;
       if (!mountedRef.current) return;
-      setShowing(null);
-      useSessionPromptStore.getState().releaseCorner("star");
+      beginClose();
     }, STARRED_AUTO_HIDE_MS);
-  }, [clearAutoHideTimer]);
+  }, [beginClose, clearAutoHideTimer]);
 
   // The chat window covers this corner while it is open.
   if (!showing || chatOpen) return null;
 
+  const busy = showing.starring || showing.dismissing;
   const displayedStars = typeof stars === "number" ? stars + starDelta : null;
   const showPermanentDismiss = shownCount >= 2;
   const heading = showing.agentName
@@ -415,9 +539,13 @@ export function StarPrompt() {
       aria-labelledby={titleId}
       aria-live="polite"
       data-slot="star-prompt"
+      data-state={showing.leaving ? "leaving" : showing.confirmed ? "confirmed" : "open"}
+      inert={showing.leaving || undefined}
       className={cn(
         "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-4 pb-3 text-popover-foreground shadow-floating ring-1 ring-floating-border",
         "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
+        "transition-[opacity,translate] duration-150 ease-ui-in motion-reduce:transition-none",
+        showing.leaving && "pointer-events-none translate-y-1 opacity-0",
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",
       )}
     >
@@ -425,7 +553,7 @@ export function StarPrompt() {
         variant="ghost"
         size="icon-xs"
         aria-label={t(($) => $.star_prompt.close)}
-        disabled={showing.starring}
+        disabled={busy}
         onClick={close}
         className="absolute top-2 right-2 text-muted-foreground"
       >
@@ -477,8 +605,8 @@ export function StarPrompt() {
             <Button
               variant="ghost"
               size="sm"
-              disabled={showing.starring}
-              onClick={showPermanentDismiss ? dismissForever : close}
+              disabled={busy}
+              onClick={showPermanentDismiss ? () => void dismissForever() : close}
             >
               {showPermanentDismiss
                 ? t(($) => $.star_prompt.dont_ask_again)
@@ -490,12 +618,15 @@ export function StarPrompt() {
                 variant="default"
                 size="sm"
                 aria-label={t(($) => $.star_prompt.star_label)}
-                disabled={showing.starring}
+                disabled={busy}
                 onClick={() => void handleDirectStar()}
               >
                 {showing.starring ? (
                   <>
-                    <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                    <Loader2
+                      aria-hidden="true"
+                      className="size-3.5 animate-spin motion-reduce:animate-none"
+                    />
                     {t(($) => $.star_prompt.starring)}
                   </>
                 ) : (

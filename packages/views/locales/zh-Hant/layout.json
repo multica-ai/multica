@@ -80,7 +80,8 @@
     "open_github": "前往 GitHub",
     "dont_ask_again": "不再提示",
     "starred_title": "感謝支持，已為 Multica 按 Star",
-    "starred_body": "已透過本機 gh CLI 完成按 Star，無須跳轉瀏覽器。"
+    "starred_body": "已透過本機 gh CLI 完成按 Star，無須跳轉瀏覽器。",
+    "dismiss_failed": "儲存設定失敗，請再試一次。"
   },
   "workspace_loader": {
     "loading_workspace": "正在載入工作區...",
