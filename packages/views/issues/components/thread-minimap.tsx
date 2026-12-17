@@ -338,10 +338,8 @@ function useMinimapScrollState(
         const r = el.getBoundingClientRect();
         if (r.bottom > rect.top && r.top < rect.bottom) nextIds.add(id);
       }
-      const hasOverflow = container.scrollHeight - container.clientHeight > SCROLL_EDGE_EPSILON_PX;
-      const atTop = hasOverflow && container.scrollTop <= SCROLL_EDGE_EPSILON_PX;
+      const atTop = container.scrollTop <= SCROLL_EDGE_EPSILON_PX;
       const atBottom =
-        hasOverflow &&
         !tailPending &&
         container.scrollHeight - container.scrollTop - container.clientHeight <= SCROLL_EDGE_EPSILON_PX;
 
@@ -457,7 +455,7 @@ function MinimapEdgeCap({
           className={cn(
             "flex h-6 w-5 items-center justify-center rounded-md transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             disabled
-              ? "cursor-default text-muted-foreground/30"
+              ? "cursor-default text-faint-foreground"
               : "cursor-pointer text-muted-foreground hover:bg-surface-hover hover:text-foreground",
           )}
         >

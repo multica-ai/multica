@@ -5,7 +5,7 @@ import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ArrowDown } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
-import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 
@@ -61,50 +61,6 @@ export function JumpToLatestButton({
   const skipEnter = reduceMotion || !animateEnter;
   const hasNew = count > 0;
 
-  const button = (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      aria-label={hasNew ? undefined : label}
-      onClick={onClick}
-      className={cn(
-        FLOATING,
-        "pointer-events-auto gap-0 transition-[padding,border-color] duration-150 ease-ui-out motion-reduce:transition-none",
-        hasNew ? "h-8 border-brand/35 px-3" : "size-8 px-0",
-      )}
-    >
-      <AnimatePresence initial={false}>
-        {hasNew && (
-          <motion.span
-            key="new-comments-pill"
-            data-jump-new-pill=""
-            initial={reduceMotion ? false : { opacity: 0, width: 0 }}
-            animate={{
-              opacity: 1,
-              width: "auto",
-              transition: { duration: reduceMotion ? 0 : 0.16, ease: UI_EASE_OUT },
-            }}
-            exit={
-              reduceMotion
-                ? { opacity: 0, transition: { duration: 0 } }
-                : {
-                    opacity: 0,
-                    width: 0,
-                    transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-                  }
-            }
-            className="inline-flex items-center overflow-hidden whitespace-nowrap"
-          >
-            <span aria-hidden="true" className="mr-1.5 size-1.5 shrink-0 rounded-full bg-brand" />
-            <span className="mr-1.5 tabular-nums">{label}</span>
-          </motion.span>
-        )}
-      </AnimatePresence>
-      <ArrowDown className="shrink-0" />
-    </Button>
-  );
-
   return (
     <motion.div
       data-jump-animate-enter={animateEnter ? "true" : "false"}
@@ -128,7 +84,57 @@ export function JumpToLatestButton({
       }
       className="pointer-events-none"
     >
-      {hasNew ? button : <TooltipHint label={label} side="top">{button}</TooltipHint>}
+      {/* Keep Tooltip permanently mounted and toggle `disabled` so the Button
+          DOM node is never remounted when `count` transitions 0 ↔ 1 — keeping
+          keyboard focus intact and allowing the pill width transition to play. */}
+      <Tooltip disabled={hasNew}>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={hasNew ? undefined : label}
+              onClick={onClick}
+              className={cn(
+                FLOATING,
+                "pointer-events-auto h-8 min-w-8 gap-0 transition-[padding,border-color] duration-150 ease-ui-out motion-reduce:transition-none",
+                hasNew ? "border-brand/35 px-3" : "px-0",
+              )}
+            >
+              <AnimatePresence initial={false}>
+                {hasNew && (
+                  <motion.span
+                    key="new-comments-pill"
+                    data-jump-new-pill=""
+                    initial={reduceMotion ? false : { opacity: 0, width: 0 }}
+                    animate={{
+                      opacity: 1,
+                      width: "auto",
+                      transition: { duration: reduceMotion ? 0 : 0.16, ease: UI_EASE_OUT },
+                    }}
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0, transition: { duration: 0 } }
+                        : {
+                            opacity: 0,
+                            width: 0,
+                            transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+                          }
+                    }
+                    className="inline-flex items-center overflow-hidden whitespace-nowrap"
+                  >
+                    <span aria-hidden="true" className="mr-1.5 size-1.5 shrink-0 rounded-full bg-brand" />
+                    <span className="mr-1.5 tabular-nums">{label}</span>
+                  </motion.span>
+                )}
+              </AnimatePresence>
+              <ArrowDown className="shrink-0" />
+            </Button>
+          }
+        />
+        <TooltipContent side="top">{label}</TooltipContent>
+      </Tooltip>
     </motion.div>
   );
 }

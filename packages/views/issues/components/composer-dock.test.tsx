@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ComposerDock, JumpToLatestButton } from "./composer-dock";
 
@@ -8,7 +8,7 @@ describe("JumpToLatestButton", () => {
     render(<JumpToLatestButton onClick={onClick} label="Jump to latest" />);
 
     const button = screen.getByRole("button", { name: "Jump to latest" });
-    expect(button).toHaveClass("rounded-full", "size-8");
+    expect(button).toHaveClass("rounded-full", "h-8", "min-w-8", "px-0");
     expect(button).not.toHaveTextContent("Jump to latest");
     expect(button.querySelector("[data-jump-new-pill]")).toBeNull();
 
@@ -25,6 +25,29 @@ describe("JumpToLatestButton", () => {
     expect(button.querySelector("[data-jump-new-pill]")).toHaveTextContent(/^3 new comments$/);
 
     fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("preserves the same button element and keyboard focus when unread count transitions from 0 to 1", () => {
+    const onClick = vi.fn();
+    const { rerender } = render(
+      <JumpToLatestButton onClick={onClick} label="Jump to latest" count={0} />,
+    );
+
+    const idleButton = screen.getByRole("button", { name: "Jump to latest" });
+    act(() => {
+      idleButton.focus();
+    });
+    expect(idleButton).toHaveFocus();
+
+    rerender(<JumpToLatestButton onClick={onClick} label="1 new comment" count={1} />);
+
+    const pillButton = screen.getByRole("button", { name: "1 new comment" });
+    expect(pillButton).toBe(idleButton);
+    expect(pillButton).toHaveFocus();
+    expect(pillButton.querySelector("[data-jump-new-pill]")).toHaveTextContent(/^1 new comment$/);
+
+    fireEvent.click(pillButton);
     expect(onClick).toHaveBeenCalledOnce();
   });
 
