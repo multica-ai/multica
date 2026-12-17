@@ -9,6 +9,7 @@ import {
   ArrowUpCircle,
   Check,
   CreditCard,
+  ExternalLink,
   Loader2,
   RefreshCw,
 } from "@multica/ui/icons";
@@ -30,7 +31,9 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
+import { PRICING_URL } from "../../layout/help-links";
 import { PanelDisclosure } from "../../layout/panel-nav";
+import { openExternal } from "../../platform";
 import {
   formatDiscountEnd,
   formatLaunchDiscountLabel,
@@ -415,43 +418,58 @@ export function BillingPlanCards({
         </span>
       ) : null}
 
-      {showCheckoutFootnote || canRetryPrice ? (
-        <div className="space-y-2 px-0.5">
+      <div className="space-y-2 px-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {showCheckoutFootnote ? (
             <p className="max-w-[65ch] text-caption leading-5 text-muted-foreground">
               {t(($) => $.workspace.upgrade.price_at_checkout)}
             </p>
-          ) : null}
-          {canRetryPrice ? (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-busy={pricesFetching}
-                disabled={pricesFetching}
-                onClick={onRetryPrices}
-              >
-                {pricesFetching ? (
-                  <Loader2 className="animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <RefreshCw />
-                )}
-                {t(($) => $.workspace.actions.retry)}
-              </Button>
-              {pricesFetching ? (
-                <span
-                  className="sr-only"
-                  role="status"
-                  aria-label={t(($) => $.workspace.upgrade.price_loading)}
-                >
-                  {t(($) => $.workspace.upgrade.price_loading)}
-                </span>
-              ) : null}
-            </>
-          ) : null}
+          ) : (
+            <span />
+          )}
+          <a
+            href={PRICING_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              openExternal(PRICING_URL);
+            }}
+            className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {t(($) => $.workspace.actions.compare_all_plans)}
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </a>
         </div>
-      ) : null}
+        {canRetryPrice ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-busy={pricesFetching}
+              disabled={pricesFetching}
+              onClick={onRetryPrices}
+            >
+              {pricesFetching ? (
+                <Loader2 className="animate-spin motion-reduce:animate-none" />
+              ) : (
+                <RefreshCw />
+              )}
+              {t(($) => $.workspace.actions.retry)}
+            </Button>
+            {pricesFetching ? (
+              <span
+                className="sr-only"
+                role="status"
+                aria-label={t(($) => $.workspace.upgrade.price_loading)}
+              >
+                {t(($) => $.workspace.upgrade.price_loading)}
+              </span>
+            ) : null}
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

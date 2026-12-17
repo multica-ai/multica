@@ -288,7 +288,7 @@ func (h *Handler) PollLarkAppAuth(w http.ResponseWriter, r *http.Request) {
 		out["connection"] = connectionFromLark(*res.Connection)
 	}
 	if res.Status == "connected" {
-		h.nudgeLarkCLIWarmupForUser(r.Context(), workspaceID, member.UserID)
+		h.nudgeLarkCLIWarmupForUser(r, member, workspaceID)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

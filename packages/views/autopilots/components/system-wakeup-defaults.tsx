@@ -8,6 +8,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
 import { useUpdateWorkspaceSystemWakeup, workspaceSystemWakeupsOptions } from "@multica/core/issues";
 import type { WorkspaceSystemWakeup } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { Textarea } from "@multica/ui/components/ui/textarea";
@@ -172,7 +173,7 @@ function InstructionDialog({ rule, canManage }: { rule: WorkspaceSystemWakeup; c
               setError("");
             }}
             onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !isImeComposing(event)) {
                 event.preventDefault();
                 event.currentTarget.form?.requestSubmit();
               }

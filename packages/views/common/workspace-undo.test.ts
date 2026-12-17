@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { workspaceUndoStack } from "@multica/core/undo";
 import { useModalStore } from "@multica/core/modals";
 import {
+  beginInboxUndoAction,
   hasInboxUndo,
   toastInboxUndo,
 } from "../inbox/components/inbox-undo-toast";
@@ -126,7 +127,7 @@ describe("workspace-undo", () => {
     const wsUndo = vi.fn();
     const inboxUndo = vi.fn();
     pushWorkspaceUndo({ workspaceId: "ws-1", message: "Status updated", undoLabel: "Undo", undo: wsUndo });
-    toastInboxUndo("Archived", { label: "Undo", undo: inboxUndo });
+    toastInboxUndo("Archived", { label: "Undo", undo: inboxUndo, turn: beginInboxUndoAction() });
 
     // Plain Z yields so inbox-undo-toast.ts keeps ownership
     const plainZ = makeKeyEvent({ key: "z", code: "KeyZ" });

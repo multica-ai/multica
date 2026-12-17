@@ -32,6 +32,12 @@ type larkFakeUpstream struct {
 	onForward func(token string)
 	// rejectAllTokens answers every proxied call with an expired-token error.
 	rejectAllTokens bool
+	// lastAuthScope records the most recent scope string sent to BeginDeviceAuth.
+	lastAuthScope string
+	// pollGrantScope overrides the granted scope returned by PollDeviceToken
+	// (when empty, returns the fixture default or echoes lastAuthScope if echoRequestedScope is set).
+	pollGrantScope     string
+	echoRequestedScope bool
 }
 
 func (f *larkFakeUpstream) BeginAppRegistration(_ context.Context, brand string) (connectedapps.LarkRegistrationBegin, error) {
@@ -66,6 +72,9 @@ func (f *larkFakeUpstream) PollAppRegistration(_ context.Context, brand, deviceC
 }
 
 func (f *larkFakeUpstream) BeginDeviceAuth(_ context.Context, brand, appID, appSecret, scope string) (connectedapps.LarkDeviceAuthBegin, error) {
+	f.mu.Lock()
+	f.lastAuthScope = scope
+	f.mu.Unlock()
 	return connectedapps.LarkDeviceAuthBegin{
 		DeviceCode:              "auth-dev-1",
 		UserCode:                "WXYZ-9999",
@@ -97,7 +106,13 @@ func (f *larkFakeUpstream) PollDeviceToken(_ context.Context, brand, appID, appS
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.authPolls++
-	return f.issueToken("offline_access docx:document im:message calendar:calendar:readonly"), nil
+	scope := "offline_access docx:document im:message calendar:calendar:readonly"
+	if f.pollGrantScope != "" {
+		scope = f.pollGrantScope
+	} else if f.echoRequestedScope && f.lastAuthScope != "" {
+		scope = f.lastAuthScope
+	}
+	return f.issueToken(scope), nil
 }
 
 func (f *larkFakeUpstream) RefreshUserToken(_ context.Context, brand, appID, appSecret, refreshToken string) (connectedapps.LarkTokenResponse, error) {
@@ -771,5 +786,423 @@ func TestLarkCLIApp_ConnectMountProxyRefreshAndDisconnect(t *testing.T) {
 	}
 	if status != "revoked" || len(leftSecret) != 0 || len(leftAccess) != 0 || len(leftRefresh) != 0 {
 		t.Fatalf("revoked row still holds secrets: status=%q secret=%d access=%d refresh=%d", status, len(leftSecret), len(leftAccess), len(leftRefresh))
+	}
+}
+
+// MUL-11262: existing connections granted legacy coarse scopes (including the
+// old 2-scope mail preset) retain their domains in ListLarkAppDomains and pick
+// up newly added field-level mail & fine-grained domain scopes when
+// re-authorizing via "Manage domains", while replace_scopes=true drops legacy
+// coarse scopes cleanly.
+func TestLarkCLIApp_LegacyUpgradeReauthAndMailPolicy(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_legacy_upgrade")
+
+	// 1. Activate connection with pre-MUL-11262 legacy coarse scopes + old 2-scope mail.
+	f.up.pollGrantScope = strings.Join([]string{
+		"offline_access",
+		"docx:document",
+		"drive:drive",
+		"calendar:calendar",
+		"im:message",
+		"im:chat:readonly",
+		"bitable:app",
+		"sheets:spreadsheet",
+		"task:task:read",
+		"wiki:wiki",
+		"contact:user.base:readonly",
+		"mail:user_mailbox.message:readonly",
+		"mail:user_mailbox.message:send",
+	}, " ")
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("initial legacy connect = %q, want connected", got)
+	}
+	f.up.pollGrantScope = ""
+	f.up.echoRequestedScope = true
+
+	// 2. ListLarkAppDomains still recognizes all 10 previously granted domains.
+	w := httptest.NewRecorder()
+	f.h.ListLarkAppDomains(w, appsReqAs(t, testUserID, http.MethodGet, "/api/apps/lark/domains", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list domains = %d: %s", w.Code, w.Body.String())
+	}
+	var domResp struct {
+		ExistingApp struct {
+			GrantedDomains []string `json:"granted_domains"`
+			GrantedScopes  []string `json:"granted_scopes"`
+		} `json:"existing_app"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &domResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(domResp.ExistingApp.GrantedDomains) != 10 {
+		t.Fatalf("legacy granted_domains = %v (%d), want 10", domResp.ExistingApp.GrantedDomains, len(domResp.ExistingApp.GrantedDomains))
+	}
+
+	// 3. Re-auth via "Manage domains" (replace_scopes=false) merges existing
+	// grants with the new preset scopes, pulling in the 3 mail field read scopes
+	// and fine-grained scopes for the remaining 9 domains.
+	w = httptest.NewRecorder()
+	f.h.BeginLarkAppAuth(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/lark/auth/begin", map[string]any{
+		"domains": domResp.ExistingApp.GrantedDomains,
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("reauth begin = %d: %s", w.Code, w.Body.String())
+	}
+	var beginRes connectedapps.LarkAuthBeginResult
+	if err := json.Unmarshal(w.Body.Bytes(), &beginRes); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"mail:user_mailbox.message.subject:read",
+		"mail:user_mailbox.message.address:read",
+		"mail:user_mailbox.message.body:read",
+		"mail:user_mailbox.message:modify",
+		"mail:user_mailbox:readonly",
+		"base:record:read",
+		"contact:user:search",
+		"search:docs:read",
+		"search:message",
+	} {
+		if !strings.Contains(f.up.lastAuthScope, want) {
+			t.Errorf("BeginDeviceAuth scope missing %q", want)
+		}
+	}
+	if got := f.pollAuth(t, beginRes.SessionToken); got != "connected" {
+		t.Fatalf("reauth poll = %q, want connected", got)
+	}
+
+	// 4. Verify upgraded scopes are persisted on existing_app.granted_scopes
+	// (parsed directly so assertions cannot accidentally match the static catalog).
+	w = httptest.NewRecorder()
+	f.h.ListLarkAppDomains(w, appsReqAs(t, testUserID, http.MethodGet, "/api/apps/lark/domains", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list domains after upgrade = %d: %s", w.Code, w.Body.String())
+	}
+	var afterUpgrade struct {
+		ExistingApp struct {
+			GrantedDomains []string `json:"granted_domains"`
+			GrantedScopes  []string `json:"granted_scopes"`
+		} `json:"existing_app"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &afterUpgrade); err != nil {
+		t.Fatal(err)
+	}
+	grantedSet := map[string]bool{}
+	for _, sc := range afterUpgrade.ExistingApp.GrantedScopes {
+		grantedSet[sc] = true
+	}
+	for _, want := range []string{
+		"mail:user_mailbox.message.subject:read",
+		"mail:user_mailbox.message.address:read",
+		"mail:user_mailbox.message.body:read",
+		"mail:user_mailbox.message:modify",
+		"mail:user_mailbox:readonly",
+		"base:record:read",
+		"contact:user:search",
+		"search:docs:read",
+		"search:message",
+	} {
+		if !grantedSet[want] {
+			t.Errorf("upgraded existing_app.granted_scopes missing %q (got %v)", want, afterUpgrade.ExistingApp.GrantedScopes)
+		}
+	}
+
+	// 5. Toggling domains (replace_scopes=true) replaces with clean new scopes
+	// and does not bleed cross-domain helpers into unrelated domains.
+	w = httptest.NewRecorder()
+	f.h.BeginLarkAppAuth(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/lark/auth/begin", map[string]any{
+		"domains":        []string{"docs", "mail"},
+		"replace_scopes": true,
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("replace auth begin = %d: %s", w.Code, w.Body.String())
+	}
+	var replaceRes connectedapps.LarkAuthBeginResult
+	if err := json.Unmarshal(w.Body.Bytes(), &replaceRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(replaceRes.Domains) != 2 || replaceRes.Domains[0] != "docs" || replaceRes.Domains[1] != "mail" {
+		t.Fatalf("replace domains = %v, want [docs mail]", replaceRes.Domains)
+	}
+	if strings.Contains(f.up.lastAuthScope, "bitable:app") || strings.Contains(f.up.lastAuthScope, "calendar:calendar") {
+		t.Fatalf("replace_scopes=true unexpectedly retained legacy scopes: %q", f.up.lastAuthScope)
+	}
+
+	// 6. Verify updated proxy classification: mail batch_trash is ClassDelete
+	// (blocked by delete rule even when writes are allowed), and contact
+	// batch_query is ClassRead (allowed even under read-only agent level).
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "read"}}); w.Code != http.StatusOK {
+		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
+	}
+	runToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := f.proxyCall(t, runToken, "https://open.feishu.cn", http.MethodPost, "/open-apis/contact/v3/user_profiles/batch_query", []byte(`{}`)); w.Code != http.StatusOK {
+		t.Fatalf("read-only POST batch_query under read level = %d: %s", w.Code, w.Body.String())
+	}
+	if w := f.proxyCall(t, runToken, "https://open.feishu.cn", http.MethodPost, "/open-apis/mail/v1/user_mailboxes/me/messages/batch_trash", []byte(`{}`)); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "delete calls") {
+		t.Fatalf("mail batch_trash under read level = %d: %s, want delete policy_blocked", w.Code, w.Body.String())
+	}
+}
+
+// MUL-11262: legacy connections holding only docx:document:readonly or only
+// drive:file:upload (both now also shared as helper scopes in another preset)
+// still resolve to their original domain in ListLarkAppDomains so "Manage
+// domains" re-authorizes only that domain instead of falling back to all 9
+// recommended domains.
+func TestLarkCLIApp_LegacySharedSingleScopeDoesNotExpandToRecommended(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		legacyScope string
+		wantDomain  string
+	}{
+		{"docs readonly only", "offline_access docx:document:readonly", "docs"},
+		{"drive upload only", "offline_access drive:file:upload", "drive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLarkAppsFixture(t)
+			f.saveManualApp(t, "cli_legacy_single")
+			f.up.pollGrantScope = tc.legacyScope
+			if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+				t.Fatalf("connect = %q, want connected", got)
+			}
+			f.up.pollGrantScope = ""
+
+			w := httptest.NewRecorder()
+			f.h.ListLarkAppDomains(w, appsReqAs(t, testUserID, http.MethodGet, "/api/apps/lark/domains", nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("list domains = %d: %s", w.Code, w.Body.String())
+			}
+			var domResp struct {
+				ExistingApp struct {
+					GrantedDomains []string `json:"granted_domains"`
+				} `json:"existing_app"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &domResp); err != nil {
+				t.Fatal(err)
+			}
+			if len(domResp.ExistingApp.GrantedDomains) != 1 || domResp.ExistingApp.GrantedDomains[0] != tc.wantDomain {
+				t.Fatalf("granted_domains = %v, want [%s]", domResp.ExistingApp.GrantedDomains, tc.wantDomain)
+			}
+
+			w = httptest.NewRecorder()
+			f.h.BeginLarkAppAuth(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/lark/auth/begin", map[string]any{
+				"domains": domResp.ExistingApp.GrantedDomains,
+			}))
+			if w.Code != http.StatusOK {
+				t.Fatalf("reauth begin = %d: %s", w.Code, w.Body.String())
+			}
+			var beginRes connectedapps.LarkAuthBeginResult
+			if err := json.Unmarshal(w.Body.Bytes(), &beginRes); err != nil {
+				t.Fatal(err)
+			}
+			if len(beginRes.Domains) != 1 || beginRes.Domains[0] != tc.wantDomain {
+				t.Fatalf("reauth domains = %v, want [%s]", beginRes.Domains, tc.wantDomain)
+			}
+		})
+	}
+}
+
+// MUL-11262: with writes allowed and sharing blocked, newly authorized sharing,
+// role, manager, task-member, and organizer-transfer endpoints are all refused
+// with 403 and zero upstream forwards while ordinary writes and read-only
+// queries continue to succeed.
+func TestLarkCLIApp_ProxyBlocksShareMutationsWithZeroForward(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_share_guard")
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("connect = %q, want connected", got)
+	}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "write"}}); w.Code != http.StatusOK {
+		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
+	}
+	w := httptest.NewRecorder()
+	f.h.UpdateAppRules(w, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/rules?toolkit_slug=feishu&scope=personal", map[string]any{
+		"rules": []map[string]string{
+			{"action_class": connectedapps.ClassWrite, "policy": connectedapps.PolicyAllow},
+			{"action_class": connectedapps.ClassShare, "policy": connectedapps.PolicyBlock},
+		},
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("save rules: %d %s", w.Code, w.Body.String())
+	}
+	runToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const open = "https://open.feishu.cn"
+
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodPatch, "/open-apis/base/v3/bases/b1/tables/t1/forms/f1/share"},
+		{http.MethodPatch, "/open-apis/base/v3/bases/b1/dashboards/d1/share"},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/tables/t1/records/share_links/batch"},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/roles"},
+		{http.MethodPut, "/open-apis/base/v3/bases/b1/roles/r1"},
+		{http.MethodPut, "/open-apis/base/v3/bases/b1/advperm/enable?enable=true"},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/managers/add_managers"},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/managers/delete_managers"},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/membership_applications/handle"},
+		{http.MethodPut, "/open-apis/im/v1/chats/c1/moderation"},
+		{http.MethodPost, "/open-apis/im/v1/chats/c1/link"},
+		{http.MethodPost, "/open-apis/task/v2/tasklists/tl1/add_members"},
+		{http.MethodPost, "/open-apis/task/v2/tasklists/tl1/remove_members"},
+		{http.MethodPost, "/open-apis/task/v2/tasks/t1/add_members"},
+		{http.MethodPost, "/open-apis/task/v2/tasks/t1/remove_members"},
+		{http.MethodPost, "/open-apis/calendar/v4/calendars/primary/events/e1/transfer"},
+		// Control case: existing Drive sharing endpoint.
+		{http.MethodPost, "/open-apis/drive/v1/permissions/doc1/members?type=docx"},
+	} {
+		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(`{}`))
+		if res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "policy_blocked") || !strings.Contains(res.Body.String(), "share calls") {
+			t.Fatalf("share endpoint %s %s = %d: %s, want 403 share policy_blocked", tc.method, tc.path, res.Code, res.Body.String())
+		}
+	}
+	if len(f.up.proxyCalls) != 0 {
+		t.Fatalf("blocked share calls reached upstream: %v", f.up.proxyCalls)
+	}
+
+	// Ordinary writes and read-only queries on the same domains still pass.
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/open-apis/base/v3/bases/b1/tables/t1/forms/f1/share", `{}`},
+		{http.MethodGet, "/open-apis/base/v3/bases/b1/roles", `{}`},
+		{http.MethodPost, "/open-apis/base/v3/bases/b1/tables/t1/records", `{"fields":{"Name":"ok"}}`},
+		{http.MethodPatch, "/open-apis/task/v2/tasklists/tl1", `{"tasklist":{"name":"Renamed"},"update_fields":["name"]}`},
+		{http.MethodPost, "/open-apis/task/v2/tasklists", `{"name":"Personal"}`},
+		{http.MethodPut, "/open-apis/im/v1/chats/c1", `{"name":"Renamed Chat"}`},
+		{http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Solo","chat_type":"private","chat_mode":"group"}`},
+		{http.MethodPatch, "/open-apis/calendar/v4/calendars/primary/events/e1", `{"summary":"Updated"}`},
+	} {
+		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(tc.body))
+		if res.Code != http.StatusOK {
+			t.Fatalf("allowed endpoint %s %s = %d: %s, want 200", tc.method, tc.path, res.Code, res.Body.String())
+		}
+	}
+	if len(f.up.proxyCalls) != 8 {
+		t.Fatalf("allowed calls forwarded = %d (%v), want 8", len(f.up.proxyCalls), f.up.proxyCalls)
+	}
+}
+
+// MUL-11262: reused chat and tasklist routes inspect the JSON request body so
+// ownership transfers, permission edits, and member grants obey ClassShare,
+// while group creation with member invitations obeys ClassSend — all returning
+// 403 with zero upstream forwards while plain renames and solo creates pass.
+func TestLarkCLIApp_ProxyEnforcesBodyPermissionAndInviteRules(t *testing.T) {
+	f := newLarkAppsFixture(t)
+	f.saveManualApp(t, "cli_body_guard")
+	if got := f.pollAuth(t, f.beginAuth(t)); got != "connected" {
+		t.Fatalf("connect = %q, want connected", got)
+	}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "personal", "level": "write"}}); w.Code != http.StatusOK {
+		t.Fatalf("put agent apps = %d: %s", w.Code, w.Body.String())
+	}
+	w := httptest.NewRecorder()
+	f.h.UpdateAppRules(w, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/rules?toolkit_slug=feishu&scope=personal", map[string]any{
+		"rules": []map[string]string{
+			{"action_class": connectedapps.ClassWrite, "policy": connectedapps.PolicyAllow},
+			{"action_class": connectedapps.ClassShare, "policy": connectedapps.PolicyBlock},
+			{"action_class": connectedapps.ClassSend, "policy": connectedapps.PolicyBlock},
+		},
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("save rules: %d %s", w.Code, w.Body.String())
+	}
+	runToken, err := f.h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const open = "https://open.feishu.cn"
+
+	for _, tc := range []struct {
+		name, method, path, body, wantClass string
+	}{
+		{
+			"im chat transfer owner",
+			http.MethodPut, "/open-apis/im/v1/chats/oc_1",
+			`{"owner_id":"ou_2"}`, connectedapps.ClassShare,
+		},
+		{
+			"im chat update group permissions",
+			http.MethodPut, "/open-apis/im/v1/chats/oc_1",
+			`{"add_member_permission":"all_members","share_card_permission":"allowed"}`, connectedapps.ClassShare,
+		},
+		{
+			"tasklist patch transfer owner",
+			http.MethodPatch, "/open-apis/task/v2/tasklists/tl_1",
+			`{"tasklist":{"owner":{"id":"ou_2","type":"user"}},"update_fields":["owner"]}`, connectedapps.ClassShare,
+		},
+		{
+			"tasklist create with members",
+			http.MethodPost, "/open-apis/task/v2/tasklists",
+			`{"name":"Shared List","members":[{"id":"ou_2","type":"user","role":"editor"}]}`, connectedapps.ClassShare,
+		},
+		{
+			"im chat create with invited members",
+			http.MethodPost, "/open-apis/im/v1/chats",
+			`{"name":"Team","chat_type":"private","chat_mode":"group","user_id_list":["ou_2"]}`, connectedapps.ClassSend,
+		},
+		{
+			"im chat create public with invited members",
+			http.MethodPost, "/open-apis/im/v1/chats",
+			`{"name":"Public Team","chat_type":"public","chat_mode":"group","user_id_list":["ou_2"]}`, connectedapps.ClassShare,
+		},
+		{
+			"im chat update malformed json fails closed",
+			http.MethodPut, "/open-apis/im/v1/chats/oc_1",
+			`{bad-json`, connectedapps.ClassShare,
+		},
+	} {
+		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(tc.body))
+		if res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "policy_blocked") || !strings.Contains(res.Body.String(), tc.wantClass+" calls") {
+			t.Fatalf("%s (%s %s) = %d: %s, want 403 %s policy_blocked", tc.name, tc.method, tc.path, res.Code, res.Body.String(), tc.wantClass)
+		}
+	}
+	if len(f.up.proxyCalls) != 0 {
+		t.Fatalf("blocked body-classified calls reached upstream: %v", f.up.proxyCalls)
+	}
+
+	// Plain renames and memberless creates still succeed.
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"im chat rename", http.MethodPut, "/open-apis/im/v1/chats/oc_1", `{"name":"Renamed"}`},
+		{"tasklist rename", http.MethodPatch, "/open-apis/task/v2/tasklists/tl_1", `{"tasklist":{"name":"Renamed"},"update_fields":["name"]}`},
+		{"tasklist create solo", http.MethodPost, "/open-apis/task/v2/tasklists", `{"name":"Solo List"}`},
+		{"im chat create solo", http.MethodPost, "/open-apis/im/v1/chats", `{"name":"Solo Chat","chat_type":"private","chat_mode":"group"}`},
+	} {
+		res := f.proxyCall(t, runToken, open, tc.method, tc.path, []byte(tc.body))
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s (%s %s) = %d: %s, want 200", tc.name, tc.method, tc.path, res.Code, res.Body.String())
+		}
+	}
+	if len(f.up.proxyCalls) != 4 {
+		t.Fatalf("allowed writes forwarded = %d (%v), want 4", len(f.up.proxyCalls), f.up.proxyCalls)
+	}
+
+	// Asymmetric rules: when share=allow and send=block, creating a public chat
+	// that also invites members is still blocked on ClassSend with zero forward.
+	w = httptest.NewRecorder()
+	f.h.UpdateAppRules(w, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/rules?toolkit_slug=feishu&scope=personal", map[string]any{
+		"rules": []map[string]string{
+			{"action_class": connectedapps.ClassWrite, "policy": connectedapps.PolicyAllow},
+			{"action_class": connectedapps.ClassShare, "policy": connectedapps.PolicyAllow},
+			{"action_class": connectedapps.ClassSend, "policy": connectedapps.PolicyBlock},
+		},
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("save asymmetric rules: %d %s", w.Code, w.Body.String())
+	}
+	res := f.proxyCall(t, runToken, open, http.MethodPost, "/open-apis/im/v1/chats",
+		[]byte(`{"name":"Public Team","chat_type":"public","chat_mode":"group","user_id_list":["ou_2"]}`))
+	if res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "send calls") {
+		t.Fatalf("public chat with invite under share=allow,send=block = %d: %s, want 403 send calls", res.Code, res.Body.String())
+	}
+	if len(f.up.proxyCalls) != 4 {
+		t.Fatalf("blocked asymmetric call reached upstream: %v", f.up.proxyCalls)
 	}
 }

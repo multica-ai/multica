@@ -321,6 +321,7 @@
     "live_draft": "智能体配置",
     "live_draft_hint": "可直接修改草稿。",
     "duplicate_env_notice": "指令、skill 和命令行参数会被复制。环境变量、MCP 服务器和本机运行时配置不会复制。",
+    "duplicate_restricted_skills_notice_other": "有 {{count}} 个受限 skill 你没有访问权限，不会被复制。",
     "duplicate_runtime_reset_notice": "原运行时当前不可用，副本已改用其他运行时。模型、思考等级和速度只在所选运行时上有效，因此已被清空。",
     "create_agent": "创建智能体",
     "create_and_add": "创建并加入小队",
@@ -545,6 +546,8 @@
       "agent_disabled_badge": "已对该智能体关闭",
       "runtime_disabled_badge": "已在运行时中关闭",
       "runtime_overridden_badge": "已由 Multica 覆盖",
+      "runtime_conflict_badge": "名称冲突",
+      "runtime_always_loaded_hint": "Antigravity 每次运行都会加载这些服务器，无法在此关闭。如果 Multica 中有同名服务器，运行会失败。",
       "workspace_title": "工作区 MCP 服务器",
       "workspace_action_failed": "无法更新该智能体的 MCP 服务器",
       "workspace_removed_toast": "已从该智能体移除 MCP 服务器",
@@ -698,7 +701,8 @@
       "add_dialog_confirm_default": "添加",
       "add_dialog_confirm_other": "添加 {{count}} 个 skill",
       "add_dialog_cancel": "取消",
-      "add_failed_toast": "添加 skill 失败"
+      "add_failed_toast": "添加 skill 失败",
+      "restricted_hint": "智能体仍会使用它，但你没有访问权限。"
     },
     "activity": {
       "status": {

@@ -4521,6 +4521,40 @@ func (s *TaskService) RequeueTaskAfterClaimFailure(ctx context.Context, task db.
 	return &requeued, nil
 }
 
+// RequeueTaskForProcessCleanup returns an exact, never-started claim that an
+// earlier run's process cleanup holds to the queue. A task parked for its
+// local directory whose pending slot was taken meanwhile is deferred instead.
+// Not a fresh enqueue: no queued analytics.
+func (s *TaskService) RequeueTaskForProcessCleanup(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
+	params := db.RequeueTaskForProcessCleanupParams{
+		TaskID:       task.ID,
+		RuntimeID:    task.RuntimeID,
+		DispatchedAt: task.DispatchedAt,
+	}
+	requeued, err := s.Queries.RequeueTaskForProcessCleanup(ctx, params)
+	if isDuplicatePendingTaskErr(err) {
+		// A task enqueued concurrently took the pending slot after the
+		// statement's snapshot. Once it has committed, the same claim defers.
+		requeued, err = s.Queries.RequeueTaskForProcessCleanup(ctx, params)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("requeue task for process cleanup: %w", err)
+	}
+	s.forgetTaskReclaim(requeued)
+	s.ReconcileAgentStatus(ctx, requeued.AgentID)
+	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, requeued)
+	if requeued.Status == "queued" {
+		// Clear a cached empty verdict; a held task is skipped by the claim.
+		s.notifyTaskAvailable(requeued)
+	}
+	slog.Info("task returned to the queue until an earlier run's process cleanup settles",
+		"task_id", util.UUIDToString(requeued.ID),
+		"runtime_id", util.UUIDToString(requeued.RuntimeID),
+		"status", requeued.Status,
+	)
+	return &requeued, nil
+}
+
 // ClaimTasksForRuntimes is the machine-level (MUL-4257) batch counterpart of
 // ClaimTaskForRuntime: it claims up to maxTasks tasks across every runtime in
 // runtimeIDs in a single call, so a daemon can poll for all of its runtimes
@@ -5798,6 +5832,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		}
 		if err != nil {
 			return err
+		}
+		if report.ProcessCleanupCheck && failureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() {
+			// Same transaction as the failure, so no later run of the agent can
+			// see the fence without the daemon's pending check.
+			if err := qtx.MarkTaskProcessCleanupCheck(ctx, taskID); err != nil {
+				return fmt.Errorf("mark process cleanup check: %w", err)
+			}
 		}
 		task = t
 
@@ -7273,17 +7314,16 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 // ListPendingDelegatedFailureRecoveries. It must not gate signal creation:
 // catalog failures are retryable only after the outbox comment is committed.
 func canDispatchDelegatedFailureRecovery(ctx context.Context, q *db.Queries, issue db.Issue) (bool, error) {
+	return canDispatchDelegatedFailureRecoveryAt(ctx, q, issue, time.Time{})
+}
+
+func canDispatchDelegatedFailureRecoveryAt(ctx context.Context, q *db.Queries, issue db.Issue, signalCreatedAt time.Time) (bool, error) {
 	// A coordinator waiting in Triage is the entry's proposed owner, not its
 	// owner, so a worker failure must not wake it (MUL-7189 §2.3).
 	if issue.TriageState.Valid {
 		return false, nil
 	}
-	category, err := issuestatus.CategoryWithError(ctx, q, issue.WorkspaceID, issue.Status)
-	if err != nil {
-		return false, err
-	}
-	return issue.Status != issuestatus.Backlog &&
-		(category == issuestatus.CategoryUnstarted || category == issuestatus.CategoryStarted), nil
+	return issuestatus.CanDispatchRecoverySignal(ctx, q, issue.WorkspaceID, issue.Status, signalCreatedAt)
 }
 
 // ensureDelegatedFailureRecoveryComment creates one durable recovery signal
@@ -7536,7 +7576,11 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 	if err != nil {
 		return delegatedFailureRecoveryCovered, fmt.Errorf("reload recovery source issue: %w", err)
 	}
-	allowed, err := canDispatchDelegatedFailureRecovery(ctx, s.Queries, issue)
+	var signalCreatedAt time.Time
+	if target.comment.CreatedAt.Valid {
+		signalCreatedAt = target.comment.CreatedAt.Time
+	}
+	allowed, err := canDispatchDelegatedFailureRecoveryAt(ctx, s.Queries, issue, signalCreatedAt)
 	if err != nil || !allowed {
 		return delegatedFailureRecoveryCovered, err
 	}
@@ -7696,14 +7740,12 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 	if maxPerTick <= 0 {
 		return result, nil
 	}
-	// The scan only nominates signals, so it may lag primary. Each signal is
-	// re-read on primary below, and dispatch re-checks the failed task, issue,
-	// coordinator and task coverage there, so a signal withdrawn, settled or
-	// covered since the replica last caught up is not dispatched.
-	pending, err := dbreader.Read(ctx, s.readSelector(), dbreader.BusinessDelegatedFailureRecovery, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.Comment, error) {
-			return q.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
-		})
+	// The scan stays on primary (MUL-11238). Before the LIMIT applies it probes
+	// several large tables at random for every unsettled signal, so it is cheap
+	// only where those pages are already cached, which in practice is primary.
+	// On a read replica they are mostly cold, and the round becomes a long
+	// storage-bound read.
+	pending, err := s.Queries.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
 	if err != nil {
 		return result, fmt.Errorf("list pending delegated failure recoveries: %w", err)
 	}

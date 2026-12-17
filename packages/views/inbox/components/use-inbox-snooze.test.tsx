@@ -7,7 +7,7 @@ import { api } from "@multica/core/api";
 import { inboxKeys } from "@multica/core/inbox/queries";
 import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
-import { dismissInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
+import { beginInboxUndoAction, dismissInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
 import { useInboxSnooze, useIssueSnooze } from "./use-inbox-snooze";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
@@ -295,7 +295,7 @@ describe("useInboxSnooze", () => {
       </QueryClientProvider>,
     );
 
-    toastInboxUndo("Archived A", { label: "Undo", undo: undoArchiveA });
+    toastInboxUndo("Archived A", { label: "Undo", undo: undoArchiveA, turn: beginInboxUndoAction() });
     fireEvent.click(screen.getByText("Bring back B"));
     await waitFor(() => expect(api.unsnoozeInbox).toHaveBeenCalledWith("n2", { read: undefined }));
     expect(toast.dismiss).not.toHaveBeenCalled();

@@ -2201,12 +2201,25 @@ describe("useCreateComment — optimistic pending comments, steer receipts & unm
     const failed = usePendingCommentsStore.getState().byIssue[ISSUE_ID]![0]!;
     expect(failed.errorMessage).toBe("timeout");
     expect(failed.content).toBe("Retry me");
+    expect(failed.idempotencyKey).toEqual(expect.any(String));
+    expect(failed.idempotencyKey.length).toBeGreaterThan(0);
+    expect(createComment).toHaveBeenLastCalledWith(
+      ISSUE_ID,
+      "Retry me",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      failed.idempotencyKey,
+    );
 
-    // Retry in-place using the same clientId
+    // Retry in-place using the same clientId and Idempotency-Key (GH #12953)
     act(() => {
       result.current.mutate({
         content: failed.content,
         clientId: failed.clientId,
+        idempotencyKey: failed.idempotencyKey,
         authorId: "user-1",
       });
     });
@@ -2217,5 +2230,15 @@ describe("useCreateComment — optimistic pending comments, steer receipts & unm
     expect(
       qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.map((e) => e.id),
     ).toEqual(["comment-retried-1"]);
+    expect(createComment).toHaveBeenLastCalledWith(
+      ISSUE_ID,
+      "Retry me",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      failed.idempotencyKey,
+    );
   });
 });

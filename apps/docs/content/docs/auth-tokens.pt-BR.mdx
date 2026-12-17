@@ -44,7 +44,7 @@ Quando você executa `multica login`, a CLI abre o navegador em uma etapa explí
 
 O daemon se conecta ao Multica usando o mesmo PAT. Um PAT `mul_` com data de expiração renova-se automaticamente quando restam menos de 7 dias, estendendo a validade para 90 dias a partir daquele momento. Uma falha na renovação mantém o token inalterado; se um token tiver expirado ou sido revogado, execute `multica login` novamente.
 
-Em uma máquina cujo navegador não consegue alcançar esse callback, como uma sessão SSH, um contêiner ou uma VM na nuvem, execute `multica login --remote`. A CLI imprime uma URL; autorize a solicitação em um navegador em qualquer dispositivo, cole no terminal o código de uso único exibido pela página, e a CLI cria o mesmo PAT válido por 90 dias. O código fica vinculado a um challenge PKCE gerado por essa execução da CLI ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), então só a CLI que imprimiu a URL pode resgatá-lo; ele funciona uma única vez e expira após 5 minutos. Autorize apenas solicitações que você mesmo iniciou.
+Em uma máquina cujo navegador não consegue alcançar esse callback, como uma sessão SSH, um contêiner ou uma VM na nuvem, execute `multica login --remote`. A CLI imprime uma URL; autorize a solicitação em um navegador em qualquer dispositivo, cole no terminal o código de uso único exibido pela página, e a CLI cria o mesmo PAT válido por 90 dias. O código fica vinculado a um challenge PKCE gerado por essa execução da CLI ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), então só a CLI que imprimiu a URL pode resgatá-lo; ele funciona uma única vez e expira após 5 minutos. Depois que o login é concluído, a URL deixa de valer: autorizá-la de novo mostra que o link já foi usado em vez de um novo código. Autorize apenas solicitações que você mesmo iniciou.
 
 Você também pode criar primeiro um PAT pela web e deixar a CLI solicitá-lo com segurança:
 
@@ -72,6 +72,33 @@ curl https://api.multica.ai/api/issues \
 ```
 
 Em scripts, obtenha o token de um gerenciador de segredos ou de uma variável de ambiente protegida — nunca o fixe no código. Em instâncias self-hosted, substitua o domínio pelo endereço público da sua própria API.
+
+## Limites de taxa [#rate-limits]
+
+As requisições à API são limitadas por chamador com um balde furado (leaky bucket): cada balde comporta a cota de uma hora e se reabastece de forma uniforme ao longo da hora, então um cliente que distribui suas requisições não é recusado. Estes chamadores são contados separadamente:
+
+- **Tokens de acesso pessoal**: um balde por pessoa por espaço de trabalho, compartilhado por todos os tokens dessa pessoa. O espaço de trabalho é aquele ao qual o token está vinculado, ou o indicado pelo header `X-Workspace-ID` ou pelo parâmetro de consulta `workspace_id`. Requisições sem espaço de trabalho compartilham mais um balde por pessoa, assim como as que indicam o espaço de trabalho pelo slug ou indicam dois IDs diferentes.
+- **Sessões de login** na web, no Desktop e no celular, contadas à parte dos tokens, para que um script que esgote seu limite não bloqueie você no aplicativo.
+- **Execuções de agentes**: o token temporário de cada execução tem seu próprio balde.
+- **Falhas de autenticação**, por endereço IP.
+
+No Multica Cloud, o limite dos tokens de acesso pessoal depende do plano do espaço de trabalho. Instâncias auto-hospedadas não têm limite, a menos que um administrador defina limites; veja [Variáveis de ambiente](/environment-variables).
+
+Toda resposta contada traz estes headers:
+
+| Header | Significado |
+|---|---|
+| `X-RateLimit-Requests-Limit` | Requisições permitidas por hora |
+| `X-RateLimit-Requests-Remaining` | Requisições que você pode fazer agora |
+| `X-RateLimit-Requests-Reset` | Quando o balde fica cheio de novo, em milissegundos epoch UTC |
+
+Uma requisição além do limite recebe HTTP `429`, um header `Retry-After` em segundos e um corpo como:
+
+```json
+{ "error": "Rate limit exceeded: ...", "code": "RATELIMITED" }
+```
+
+Aguarde o `Retry-After` antes da próxima requisição; a CLI mostra a espera e não tenta de novo por conta própria. Em vez de consultar mudanças em loop, use `multica issue wakeup` para retomar o trabalho quando uma issue mudar, ou ouça o fluxo de eventos `/ws`.
 
 ## Sair da conta e revogação
 

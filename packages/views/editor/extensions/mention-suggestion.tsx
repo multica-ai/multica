@@ -131,12 +131,25 @@ interface MentionGroup {
   items: MentionItem[];
 }
 
-// Default and tie-break order across the four standard mention sections.
-// Empty queries use this order directly; non-empty queries rank by best match
-// score and fall back to this order on ties (MUL-11002).
-const STANDARD_GROUP_ORDER = ["Users", "Docs", "Projects", "Issues"] as const;
+// Default and tie-break order across the five standard mention sections.
+// Empty queries use this order directly (with RecentMentions above when the
+// user has local mention recency); non-empty queries rank by best match score
+// and fall back to this order on ties (MUL-11002, MUL-11155).
+const STANDARD_GROUP_ORDER = ["Agents", "Members", "Docs", "Projects", "Issues"] as const;
 const SERVER_ONLY_SCORE = 10;
 const TOP_GROUP_SCORE_SAMPLE = 3;
+
+function isAiActor(item: MentionItem): boolean {
+  return item.type === "agent" || item.type === "squad";
+}
+
+function isRecentMentionCandidate(item: MentionItem): boolean {
+  return (
+    !item.group &&
+    !item.disabledReason &&
+    (item.type === "member" || item.type === "agent" || item.type === "squad")
+  );
+}
 
 function mentionItemScore(item: MentionItem, q: string): number {
   if (!q) return 0;
@@ -164,15 +177,23 @@ function groupTopScore(items: readonly MentionItem[], q: string, sampleLimit?: n
   return best;
 }
 
-function groupItems(items: MentionItem[], query: string): MentionGroup[] {
+function groupItems(
+  items: MentionItem[],
+  query: string,
+  recentOrder?: ReadonlyMap<string, number>,
+): MentionGroup[] {
   const current: MentionItem[] = [];
   const recent: MentionItem[] = [];
   const search: MentionItem[] = [];
-  const users: MentionItem[] = [];
+  const recentMentions: MentionItem[] = [];
+  const agents: MentionItem[] = [];
+  const members: MentionItem[] = [];
   const issues: MentionItem[] = [];
   const projects: MentionItem[] = [];
   const docs: MentionItem[] = [];
   const cancelled: MentionItem[] = [];
+
+  const q = query.trim().toLowerCase();
 
   for (const item of items) {
     if (isDemotedCancelled(item, query)) {
@@ -183,29 +204,45 @@ function groupItems(items: MentionItem[], query: string): MentionGroup[] {
       recent.push(item);
     } else if (item.group === "search") {
       search.push(item);
+    } else if (!q && recentOrder?.has(mentionItemKey(item))) {
+      recentMentions.push(item);
     } else if (item.type === "issue") {
       issues.push(item);
     } else if (item.type === "project") {
       projects.push(item);
     } else if (item.type === "doc") {
       docs.push(item);
+    } else if (isAiActor(item)) {
+      agents.push(item);
     } else {
-      users.push(item);
+      members.push(item);
     }
+  }
+
+  if (recentMentions.length > 1 && recentOrder) {
+    recentMentions.sort(
+      (a, b) =>
+        (recentOrder.get(mentionItemKey(a)) ?? Number.MAX_SAFE_INTEGER) -
+        (recentOrder.get(mentionItemKey(b)) ?? Number.MAX_SAFE_INTEGER),
+    );
+  }
+  if (!q && agents.length > 1) {
+    agents.sort((a, b) => Number(Boolean(a.disabledReason)) - Number(Boolean(b.disabledReason)));
   }
 
   const groups: MentionGroup[] = [];
   if (current.length > 0) groups.push({ label: "Current", items: current });
   if (recent.length > 0) groups.push({ label: "Recent", items: recent });
   if (search.length > 0) groups.push({ label: "Search", items: search });
+  if (recentMentions.length > 0) groups.push({ label: "RecentMentions", items: recentMentions });
 
-  const q = query.trim().toLowerCase();
   const standard: Array<{
     label: (typeof STANDARD_GROUP_ORDER)[number];
     items: MentionItem[];
     score: number;
   }> = [];
-  if (users.length > 0) standard.push({ label: "Users", items: users, score: groupTopScore(users, q) });
+  if (agents.length > 0) standard.push({ label: "Agents", items: agents, score: groupTopScore(agents, q) });
+  if (members.length > 0) standard.push({ label: "Members", items: members, score: groupTopScore(members, q) });
   if (docs.length > 0) standard.push({ label: "Docs", items: docs, score: groupTopScore(docs, q, TOP_GROUP_SCORE_SAMPLE) });
   if (projects.length > 0) standard.push({ label: "Projects", items: projects, score: groupTopScore(projects, q, TOP_GROUP_SCORE_SAMPLE) });
   if (issues.length > 0) standard.push({ label: "Issues", items: issues, score: groupTopScore(issues, q, TOP_GROUP_SCORE_SAMPLE) });
@@ -228,6 +265,11 @@ function groupItems(items: MentionItem[], query: string): MentionGroup[] {
 // MentionList — the popup rendered inside the editor
 
 const MAX_ITEMS = 20;
+const MAX_RECENT_MENTIONS = 3;
+const EMPTY_QUERY_AGENT_QUOTA = 4;
+const EMPTY_QUERY_AGENT_QUOTA_WITH_RECENT = 3;
+const RESERVED_AGENT_SLOTS = 4;
+const RESERVED_MEMBER_SLOTS = 4;
 const RESERVED_PROJECT_SLOTS = 5;
 const RESERVED_DOC_SLOTS = 5;
 /** Docs offered before anything is typed: the most recently updated. */
@@ -302,7 +344,8 @@ function isDemotedCancelled(item: MentionItem, query: string): boolean {
  */
 function isPinnedAboveTruncation(item: MentionItem, query: string): boolean {
   if (item.group === "current" || item.group === "recent") return true;
-  if (!query) return false;
+  const q = query.trim().toLowerCase();
+  if (!q) return false;
   if (item.type === "issue") {
     return isIssueDirectHit(
       { identifier: item.label, title: item.description },
@@ -312,8 +355,13 @@ function isPinnedAboveTruncation(item: MentionItem, query: string): boolean {
   if (item.type === "project") {
     return isProjectDirectHit({ title: item.label }, query);
   }
-  if (item.type === "doc") {
-    return item.label.trim().toLowerCase() === query.trim().toLowerCase();
+  if (
+    item.type === "doc" ||
+    item.type === "member" ||
+    item.type === "agent" ||
+    item.type === "squad"
+  ) {
+    return item.label.trim().toLowerCase() === q;
   }
   return false;
 }
@@ -344,14 +392,122 @@ function demoteCancelledItems(items: MentionItem[], query: string): MentionItem[
     : items;
 }
 
+function selectRecentMentionOrder(
+  items: MentionItem[],
+  recency: Record<string, number>,
+): Map<string, number> {
+  const ranked = items
+    .filter((item) => isRecentMentionCandidate(item) && (recency[mentionItemKey(item)] ?? 0) > 0)
+    .toSorted(
+      (a, b) =>
+        (recency[mentionItemKey(b)] ?? 0) - (recency[mentionItemKey(a)] ?? 0),
+    )
+    .slice(0, MAX_RECENT_MENTIONS);
+
+  const order = new Map<string, number>();
+  ranked.forEach((item, index) => {
+    order.set(mentionItemKey(item), index);
+  });
+  return order;
+}
+
 /**
- * Cuts the list to MAX_ITEMS without letting issues crowd out projects. Issue
- * matches (cached plus server) merge ahead of project matches and alone can
- * fill every slot, so the first few live projects keep a slot regardless of
- * position. Cancelled projects get no reservation: they never take a live
- * row's slot. The row the user has selected always stays, so a late project
- * result cannot pull it out from under the highlight and make Enter insert a
- * different row. Order is preserved.
+ * Prepares the empty-query mention list so both Agents (including squads) and
+ * Members stay visible above the 300px fold in large workspaces, while
+ * returning users still get their top 3 recently mentioned actors pinned in a
+ * deduplicated Recent section at the top (MUL-11155).
+ *
+ * Runnable agents/squads take the empty-query Agents quota ahead of unbound
+ * (disabled) ones so offline agents never crowd out invocable ones. Remaining
+ * slots up to MAX_ITEMS preserve Docs and Projects reservations and fill with
+ * Members (and any trailing resources when the workspace is small).
+ */
+function truncateEmptyQueryMentionItems(
+  items: MentionItem[],
+  recency: Record<string, number>,
+  selectedKey: string | null,
+): { displayItems: MentionItem[]; recentOrder: Map<string, number> } {
+  const recentOrder = selectRecentMentionOrder(items, recency);
+  const agentQuota =
+    recentOrder.size > 0
+      ? EMPTY_QUERY_AGENT_QUOTA_WITH_RECENT
+      : EMPTY_QUERY_AGENT_QUOTA;
+
+  const nonRecentAi = items.filter(
+    (item) => !item.group && isAiActor(item) && !recentOrder.has(mentionItemKey(item)),
+  );
+  const runnableAi = nonRecentAi.filter((item) => !item.disabledReason);
+  const disabledAi = nonRecentAi.filter((item) => Boolean(item.disabledReason));
+  const pickedAi = new Set<MentionItem>([
+    ...runnableAi,
+    ...disabledAi,
+  ].slice(0, agentQuota));
+
+  // Drop overflow agents/squads beyond the empty-query quota so a large agent
+  // roster cannot push Members below the initial 300px viewport fold.
+  const quotaFiltered = items.filter(
+    (item) =>
+      item.group ||
+      !isAiActor(item) ||
+      recentOrder.has(mentionItemKey(item)) ||
+      pickedAi.has(item),
+  );
+
+  // Compute the normal empty-query list independently of `selectedKey` so
+  // moving the highlight never alters which items are rendered.
+  const kept = new Set<MentionItem>();
+  const keptOrder: MentionItem[] = [];
+  const tryKeep = (item: MentionItem): boolean => {
+    if (kept.has(item) || kept.size >= MAX_ITEMS) return false;
+    kept.add(item);
+    keptOrder.push(item);
+    return true;
+  };
+
+  if (quotaFiltered.length <= MAX_ITEMS) {
+    for (const item of quotaFiltered) tryKeep(item);
+  } else {
+    for (const item of quotaFiltered) {
+      if (recentOrder.has(mentionItemKey(item))) tryKeep(item);
+    }
+    for (const item of pickedAi) tryKeep(item);
+    for (const item of quotaFiltered
+      .filter((i) => i.type === "project" && !isDemotedCancelled(i, ""))
+      .slice(0, RESERVED_PROJECT_SLOTS)) {
+      tryKeep(item);
+    }
+    for (const item of quotaFiltered
+      .filter((i) => i.type === "doc")
+      .slice(0, RESERVED_DOC_SLOTS)) {
+      tryKeep(item);
+    }
+    for (const item of quotaFiltered) {
+      if (kept.size >= MAX_ITEMS) break;
+      tryKeep(item);
+    }
+  }
+
+  // Only if an already-selected item would be displaced, swap out the single
+  // lowest-priority item so Enter still commits what the user highlighted.
+  const selected = items.find((item) => mentionItemKey(item) === selectedKey);
+  if (selected && !kept.has(selected)) {
+    if (kept.size >= MAX_ITEMS && keptOrder.length > 0) {
+      kept.delete(keptOrder.pop()!);
+    }
+    kept.add(selected);
+  }
+
+  const displayItems = items.filter((item) => kept.has(item));
+  return { displayItems, recentOrder };
+}
+
+/**
+ * Cuts a non-empty search list to MAX_ITEMS independently of `selectedKey`
+ * (preserving curated context and exact/direct hits first, then allocating
+ * per-group reservations round-robin from the remaining budget, then filling
+ * in order). Only when a late result would displace the already-highlighted
+ * `selectedKey` does it swap out the single lowest-priority item — so arrow
+ * navigation across rendered rows never alters the candidate list (MUL-11155).
  */
 function truncateMentionItems(
   items: MentionItem[],
@@ -359,21 +515,97 @@ function truncateMentionItems(
   selectedKey: string | null,
 ): MentionItem[] {
   if (items.length <= MAX_ITEMS) return items;
-  const kept = new Set([
-    ...items
-      .filter((item) => item.type === "project" && !isDemotedCancelled(item, query))
-      .slice(0, RESERVED_PROJECT_SLOTS),
-    ...items.filter((item) => item.type === "doc").slice(0, RESERVED_DOC_SLOTS),
-  ]);
-  const selected = items.find((item) => mentionItemKey(item) === selectedKey);
-  if (selected) kept.add(selected);
-  let remaining = MAX_ITEMS - kept.size;
-  return items.filter((item) => {
-    if (kept.has(item)) return true;
-    if (remaining <= 0) return false;
-    remaining--;
+
+  const kept = new Set<MentionItem>();
+  const keptOrder: MentionItem[] = [];
+  const tryKeep = (item: MentionItem): boolean => {
+    if (kept.has(item) || kept.size >= MAX_ITEMS) return false;
+    kept.add(item);
+    keptOrder.push(item);
     return true;
-  });
+  };
+
+  // 1. Keep curated context (`current` / `recent`) and exact/direct hits
+  //    (member/agent/squad full name, doc title, issue identifier/number/title,
+  //    project title) before allocating per-group reservations.
+  for (const item of items) {
+    if (kept.size >= MAX_ITEMS) break;
+    if (isPinnedAboveTruncation(item, query)) tryKeep(item);
+  }
+
+  // 2. Allocate per-group reservations round-robin from the remaining budget
+  //    within MAX_ITEMS, counting already-kept items toward each group's cap.
+  const pools: Array<{
+    items: MentionItem[];
+    cap: number;
+    taken: number;
+    cursor: number;
+  }> = [
+    {
+      items: items.filter((item) => item.type === "project" && !isDemotedCancelled(item, query)),
+      cap: RESERVED_PROJECT_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+    {
+      items: items.filter((item) => item.type === "doc"),
+      cap: RESERVED_DOC_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+    {
+      items: items.filter((item) => !item.group && isAiActor(item) && !item.disabledReason),
+      cap: RESERVED_AGENT_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+    {
+      items: items.filter((item) => !item.group && item.type === "member"),
+      cap: RESERVED_MEMBER_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+  ];
+  for (const pool of pools) {
+    for (const item of pool.items) {
+      if (kept.has(item)) pool.taken++;
+    }
+  }
+
+  let progressed = true;
+  while (kept.size < MAX_ITEMS && progressed) {
+    progressed = false;
+    for (const pool of pools) {
+      if (kept.size >= MAX_ITEMS) break;
+      if (pool.taken >= pool.cap) continue;
+      while (pool.cursor < pool.items.length) {
+        const candidate = pool.items[pool.cursor++]!;
+        if (tryKeep(candidate)) {
+          pool.taken++;
+          progressed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  // 3. Fill any remaining slots in original order.
+  for (const item of items) {
+    if (kept.size >= MAX_ITEMS) break;
+    tryKeep(item);
+  }
+
+  // 4. Only if an already-selected item was displaced by new results, evict
+  //    the single lowest-priority item to preserve the highlight.
+  const selected = items.find((item) => mentionItemKey(item) === selectedKey);
+  if (selected && !kept.has(selected)) {
+    if (kept.size >= MAX_ITEMS && keptOrder.length > 0) {
+      kept.delete(keptOrder.pop()!);
+    }
+    kept.add(selected);
+  }
+
+  return items.filter((item) => kept.has(item));
 }
 
 export const MentionList = forwardRef<MentionListRef, MentionListProps>(
@@ -469,14 +701,12 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       };
     }, [contextSearch, normalizedQuery]);
 
-    const displayItems = useMemo(() => {
+    const { displayItems, recentOrder } = useMemo(() => {
       const currentServerItems = searchedQuery === normalizedQuery ? serverItems : [];
       if (!normalizedQuery) {
-        return truncateMentionItems(
-          demoteCancelledItems(items, normalizedQuery),
-          normalizedQuery,
-          selectedKey,
-        );
+        const demoted = demoteCancelledItems(items, normalizedQuery);
+        const recency = wsId ? getRecencyMap(wsId) : {};
+        return truncateEmptyQueryMentionItems(demoted, recency, selectedKey);
       }
 
       // Separate context/people/doc sync items from cached issue/project rows
@@ -507,17 +737,21 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       const demoted = demoteCancelledItems(merged, normalizedQuery);
       // Apply lightweight client-side recent-visit boost to live non-context issues.
       const boosted = boostMentionIssueRows(demoted, recentIssueIds, normalizedQuery);
-      return truncateMentionItems(boosted, normalizedQuery, selectedKey);
-    }, [contextSearch, items, normalizedQuery, recentIssueIds, searchedQuery, selectedKey, serverItems]);
+      return {
+        displayItems: truncateMentionItems(boosted, normalizedQuery, selectedKey),
+        recentOrder: undefined,
+      };
+    }, [contextSearch, items, normalizedQuery, recentIssueIds, searchedQuery, selectedKey, serverItems, wsId]);
 
     // The single index space for selection. groupItems() re-buckets displayItems
-    // (current → recent → search → users → issues); orderedItems is exactly what
-    // the popup renders, top to bottom. Keyboard nav, Enter, clicks, highlight,
-    // and scroll all index THIS, so the highlighted row always equals the
-    // committed item — there is no second "data order" to drift against.
+    // (current → recent → search → recentMentions → agents → members → docs →
+    // projects → issues); orderedItems is exactly what the popup renders, top
+    // to bottom. Keyboard nav, Enter, clicks, highlight, and scroll all index
+    // THIS, so the highlighted row always equals the committed item — there is
+    // no second "data order" to drift against.
     const groups = useMemo(
-      () => groupItems(displayItems, normalizedQuery),
-      [displayItems, normalizedQuery],
+      () => groupItems(displayItems, normalizedQuery, recentOrder),
+      [displayItems, normalizedQuery, recentOrder],
     );
     const orderedItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
@@ -614,8 +848,10 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     const groupLabel = (label: string): string => {
       if (label === "Current") return t(($) => $.mention.group_current);
       if (label === "Recent") return t(($) => $.mention.group_recent);
+      if (label === "RecentMentions") return t(($) => $.mention.group_recent_mentions);
       if (label === "Search") return t(($) => $.mention.group_search);
-      if (label === "Users") return t(($) => $.mention.group_users);
+      if (label === "Agents") return t(($) => $.mention.group_agents);
+      if (label === "Members") return t(($) => $.mention.group_users);
       if (label === "Issues") return t(($) => $.mention.group_issues);
       if (label === "Projects") return t(($) => $.mention.group_projects);
       if (label === "Docs") return t(($) => $.mention.group_docs);
@@ -639,6 +875,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
                 ? statusColorOf(item.status)
                 : null
             }
+            showAgentBadge={group.label !== "Agents"}
             selected={idx === selectedIndex}
             onSelect={() => selectItem(item)}
             buttonRef={(el) => { itemRefs.current[idx] = el; }}
@@ -689,6 +926,7 @@ function MentionRow({
   item,
   statusColor,
   statusIcon,
+  showAgentBadge = true,
   selected,
   onSelect,
   buttonRef,
@@ -696,6 +934,7 @@ function MentionRow({
   item: MentionItem;
   statusColor?: string | null;
   statusIcon?: string | null;
+  showAgentBadge?: boolean;
   selected: boolean;
   onSelect: () => void;
   buttonRef: (el: HTMLButtonElement | null) => void;
@@ -820,7 +1059,7 @@ function MentionRow({
       <span className="truncate font-medium">
         {item.type === "all" ? t(($) => $.mention.all_members) : item.label}
       </span>
-      {item.type === "agent" && (
+      {item.type === "agent" && showAgentBadge && (
         <Badge variant="outline" className="ml-auto text-micro h-4 px-1.5">
           {t(($) => $.mention.agent_badge)}
         </Badge>
@@ -1090,14 +1329,17 @@ export function createMentionSuggestion(
             : undefined,
       }));
 
-    // Members and agents share a single ranked list — recently mentioned
-    // targets come first regardless of type, with an alphabetical fallback
-    // for everyone the user hasn't mentioned yet on this device.
+    // Agents/squads and human members are ranked by per-device recency within
+    // their own pools (with runnable agents/squads ahead of unbound ones on
+    // tied recency). MentionList surfaces top recent actors across both pools
+    // in a deduplicated Recent section on empty queries (MUL-11155).
     const recency = getRecencyMap(wsId);
-    const userItems = sortUserItemsByRecency(
-      [...memberItems, ...agentItems, ...squadItems],
+    const rankedAiItems = sortUserItemsByRecency(
+      [...agentItems, ...squadItems],
       recency,
+      { runnableFirst: true },
     );
+    const rankedMemberItems = sortUserItemsByRecency(memberItems, recency);
 
     // Cached issues give an instant first paint; MentionList places ranked
     // searchIssues results ahead of these once they arrive. Sort the cache
@@ -1144,7 +1386,7 @@ export function createMentionSuggestion(
     const recentDocIds = getRecentDocIdSet(wsId);
     const docItems = matchDocMentions(docTree?.docs ?? [], query, { recency, recentDocIds });
 
-    return [...allItem, ...userItems, ...docItems, ...projectItems, ...issueItems];
+    return [...allItem, ...rankedAiItems, ...rankedMemberItems, ...docItems, ...projectItems, ...issueItems];
   }
 
   // Adds the cached docs matching `query` that `items` (computed at the last

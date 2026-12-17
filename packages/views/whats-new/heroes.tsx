@@ -15,7 +15,6 @@ import {
   ChevronRight,
   CircleCheck,
   CircleDot,
-  Clock,
   Copy,
   Ellipsis,
   FileText,
@@ -36,6 +35,7 @@ import {
   ScrollText,
   Search,
   Server,
+  Sparkles,
   Square,
   Trash2,
   Users,
@@ -124,7 +124,7 @@ function MenuItem({
   return (
     <div
       className={cn(
-        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap [&_svg]:size-3.5 [&_svg]:text-muted-foreground",
+        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
         active && "bg-accent",
         danger && "text-destructive [&_svg]:text-destructive",
       )}
@@ -384,8 +384,6 @@ function InboxRowArt({ title, detail, agent, active }: { title: number; detail: 
   );
 }
 
-const SNOOZE_PRESETS_SHOWN: InboxSnoozePreset[] = ["hours_1", "hours_3", "days_1", "days_3"];
-
 function SnoozeArt() {
   const { t } = useT("inbox");
   const { t: tLayout } = useT("layout");
@@ -394,11 +392,27 @@ function SnoozeArt() {
   const presetLabel: Record<InboxSnoozePreset, string> = {
     hours_1: t(($) => $.snooze.hours_1),
     hours_3: t(($) => $.snooze.hours_3),
-    days_1: t(($) => $.snooze.days_1),
-    days_3: t(($) => $.snooze.days_3),
-    weeks_1: t(($) => $.snooze.weeks_1),
+    today: t(($) => $.snooze.today),
+    tomorrow: t(($) => $.snooze.tomorrow),
+    next_week: t(($) => $.snooze.next_week),
   };
-  const options = inboxSnoozeOptions(now).filter((option) => SNOOZE_PRESETS_SHOWN.includes(option.preset));
+  const options = inboxSnoozeOptions(now);
+  const relativeOptions = options.filter((o) => o.group === "relative");
+  const calendarOptions = options.filter((o) => o.group === "calendar");
+  const renderRow = (option: (typeof options)[number], active: boolean) => (
+    <div
+      key={option.preset}
+      className={cn(
+        "flex h-7 items-center gap-2 rounded-md px-2 text-label whitespace-nowrap",
+        active && "bg-accent",
+      )}
+    >
+      <span className="min-w-0 truncate">{presetLabel[option.preset]}</span>
+      <span className="ml-auto shrink-0 pl-2 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
+        {formatSnoozeTime(option.until, now, locale, { preferWeekday: true })}
+      </span>
+    </div>
+  );
   return (
     <>
       <Surface className="top-4 left-6 w-[15rem]">
@@ -413,16 +427,11 @@ function SnoozeArt() {
           <InboxRowArt title={136} detail={72} agent />
         </div>
       </Surface>
-      <Menu className="top-[3.25rem] left-[10.75rem] w-52">
+      <Menu className="top-[2.75rem] left-[8.75rem] w-56">
         <div className="px-2 py-1 text-caption font-medium text-muted-foreground">{t(($) => $.snooze.menu_title)}</div>
-        {options.map((option, i) => (
-          <MenuItem key={option.preset} icon={<Clock />} active={i === 0}>
-            <span>{presetLabel[option.preset]}</span>
-            <span className="ml-auto pl-2 text-caption text-muted-foreground tabular-nums">
-              {formatSnoozeTime(option.until, now, locale)}
-            </span>
-          </MenuItem>
-        ))}
+        {relativeOptions.map((option, i) => renderRow(option, i === 0))}
+        <div className="-mx-1 my-1 h-px bg-border" />
+        {calendarOptions.map((option) => renderRow(option, false))}
       </Menu>
     </>
   );
@@ -1080,6 +1089,47 @@ function WorkflowRoutingArt() {
   );
 }
 
+/* ── Billing: the Business plan card and the free trial offer ──────── */
+
+function BillingPlansArt() {
+  const { t } = useT("billing");
+  const features = [
+    t(($) => $.workspace.upgrade.features.business_everything),
+    t(($) => $.workspace.upgrade.features.business_access),
+  ];
+  return (
+    <>
+      <Surface className="top-3 left-6 w-[21rem]">
+        <div className="px-4 pt-3 pb-10">
+          <div className="flex items-center gap-2">
+            <span className="text-body font-semibold">{t(($) => $.workspace.plan.business)}</span>
+            <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-primary px-1.5 text-micro font-medium text-primary-foreground">
+              {t(($) => $.workspace.upgrade.recommended)}
+            </span>
+          </div>
+          <ul className="mt-2 space-y-1">
+            {features.map((feature) => (
+              <li key={feature} className="flex items-center gap-2 text-caption">
+                <Check className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate">{feature}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Surface>
+      <Menu className="top-[6.125rem] left-[5.5rem] w-[16.5rem] p-2">
+        <div className="flex h-5 items-center gap-2 px-0.5">
+          <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate text-label font-medium">{t(($) => $.launch.card_title)}</span>
+        </div>
+        <span className="mt-1.5 flex h-6 items-center justify-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
+          {t(($) => $.launch.start)}
+        </span>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1099,3 +1149,4 @@ export const PINNED_COMMENTS_HERO: WhatsNewHero = { ground: "orange", Art: Pinne
 export const BLOCK_EDITING_HERO: WhatsNewHero = { ground: "lime", Art: BlockEditingArt };
 export const MULTICA_MCP_HERO: WhatsNewHero = { ground: "ice", Art: MulticaMcpArt };
 export const WORKFLOW_ROUTING_HERO: WhatsNewHero = { ground: "brand", Art: WorkflowRoutingArt };
+export const BILLING_HERO: WhatsNewHero = { ground: "lime", Art: BillingPlansArt };

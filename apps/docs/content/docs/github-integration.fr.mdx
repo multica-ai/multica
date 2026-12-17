@@ -59,6 +59,8 @@ La section **Pull requests et tâches** de **Paramètres → Code** comporte ces
 
 **Après la fusion des PR, passer la tâche à** s'applique à tous les hébergeurs de code, y compris les [fournisseurs Git auto-hébergés](/vcs-integration).
 
+En mode **Identité Bot gérée**, si le dépôt `https://github.com` demandé est ajouté à l'espace de travail ou au projet de la tâche et que la GitHub App y a accès, `multica repo checkout` utilise un jeton de l'application limité à ce dépôt pour le cloner et mettre à jour le cache. Même pour un dépôt privé, aucune connexion GitHub distincte n'est nécessaire sur l'hôte du runtime. Si vous renommez le dépôt, mettez à jour son URL dans Multica : ces requêtes authentifiées ne suivent pas les redirections.
+
 Pour bénéficier de l'attribution `Co-authored-by` en mode **Identité Bot gérée**, chaque membre configure son **Identité Git** personnelle dans **Paramètres → Profil** : cliquez sur **Connecter GitHub** pour synchroniser automatiquement votre nom d'utilisateur GitHub et votre adresse noreply (afin que les commits comptent dans vos contributions), ou cliquez sur **Configurer** pour saisir manuellement un nom et un e-mail de commit (pour GitLab, un serveur Git auto-hébergé ou sans lien GitHub). Multica n'utilise jamais automatiquement votre e-mail de connexion Multica.
 
 ## Associer une PR à une tâche

@@ -42,7 +42,8 @@
     "unarchive": "Désarchiver",
     "open_in_new_tab": "Ouvrir dans un nouvel onglet",
     "delete": "Supprimer",
-    "unsubscribe_archive": "Se désabonner et archiver"
+    "unsubscribe_archive": "Se désabonner et archiver",
+    "mark_done_archive": "Marquer comme terminé et archiver"
   },
   "list": {
     "loading_selection": "Chargement de la notification…",
@@ -89,7 +90,8 @@
     "autopilot_quota_portal_action": "Gérer la facturation",
     "autopilot_quota_contact_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail de changer de forfait.",
     "autopilot_quota_contact_addon": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions.",
-    "autopilot_quota_contact_addon_or_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait."
+    "autopilot_quota_contact_addon_or_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait.",
+    "mark_done": "Terminer"
   },
   "types": {
     "issue_assigned": "Assigné",
@@ -118,6 +120,7 @@
     "autopilot_quota_exceeded": "Limite d'exécutions d'automatisation atteinte",
     "app_tool_calls_quota_exceeded": "Limite d'appels d'apps atteinte",
     "app_action_requested": "Confirmation requise",
+    "agent_question": "Attend votre réponse",
     "app_action_reminder": "Confirmation bientôt expirée",
     "app_connect_requested": "Connecter une app",
     "app_action_result": "Résultat d'action d'app",
@@ -152,7 +155,10 @@
     "unsubscribed_archived": "Désabonné et archivé",
     "unsubscribed_archived_subtree": "Désabonné de cette tâche et de ses sous-tâches",
     "unsubscribed_hint": "Ses mises à jour n'arriveront plus dans votre boîte de réception. Les @mentions, si.",
-    "undo": "Annuler"
+    "undo": "Annuler",
+    "done_archived": "{{label}} marqué comme terminé et archivé",
+    "done_archived_undo_hint": "Annuler rétablit le statut {{status}} et le remet dans la boîte de réception",
+    "done_archived_partial_undo_hint": "Annuler rétablit le statut {{status}}"
   },
   "kept": {
     "archived": "Archivée",
@@ -186,7 +192,12 @@
     "filters_load_failed": "Impossible de charger les filtres",
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
-    "undo_unsubscribe_failed": "Échec de l'annulation"
+    "undo_unsubscribe_failed": "Échec de l'annulation",
+    "quick_create_recovery_failed": "Impossible de restaurer les pièces jointes d’origine. Réessayez.",
+    "done_archive_failed": "Impossible de marquer comme terminé",
+    "undo_done_archive_failed": "Impossible d’annuler",
+    "undo_done_conflict": "Ce ticket a été modifié ailleurs ; l’état le plus récent a été chargé",
+    "done_archived_partial": "{{label}} marqué comme terminé, mais l’archivage a échoué"
   },
   "delete_dialog": {
     "title": "Supprimer la notification ?",
@@ -215,11 +226,11 @@
     "menu_title": "Reporter jusqu'à…",
     "unsnooze": "Faire revenir maintenant",
     "change_time": "Changer l'heure",
-    "hours_1": "1 heure",
-    "hours_3": "3 heures",
-    "days_1": "1 jour",
-    "days_3": "3 jours",
-    "weeks_1": "1 semaine",
+    "hours_1": "Dans 1 heure",
+    "hours_3": "Dans 3 heures",
+    "today": "Aujourd'hui",
+    "tomorrow": "Demain",
+    "next_week": "Semaine prochaine",
     "pick_time": "Choisir une date et une heure…",
     "picker_title": "Choisir une date et une heure",
     "picker_back": "Retour",
@@ -267,6 +278,7 @@
     "filtered_remaining_one": "{{count}} autre notification dans votre boîte de réception",
     "filtered_remaining_other": "{{count}} autres notifications dans votre boîte de réception",
     "clear_and_continue": "Effacer les filtres et continuer",
-    "undo_item": "Annuler {{label}}"
+    "undo_item": "Annuler {{label}}",
+    "just_done_archived": "{{label}} marqué comme terminé et archivé"
   }
 }

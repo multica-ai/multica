@@ -224,6 +224,13 @@ func TestConnectedApps_ArchiveViaUpdateObeysDeleteRule(t *testing.T) {
 	if isErr, response := run(map[string]any{"page_id": "p1", "in_trash": "true"}); !isErr || len(f.sdk.executions()) != 0 {
 		t.Fatalf("in_trash bypassed delete=block: isError=%v response=%s", isErr, response)
 	}
+	if isErr, response := run(map[string]any{"page_id": "p1", "archived": 1}); !isErr || len(f.sdk.executions()) != 0 {
+		t.Fatalf("archived=1 bypassed delete=block: isError=%v response=%s", isErr, response)
+	}
+	// Forwarded as written, so a value that only rounds to 0 is still an archive.
+	if isErr, response := run(map[string]any{"page_id": "p1", "archived": json.Number("1e-350")}); !isErr || len(f.sdk.executions()) != 0 {
+		t.Fatalf("archived=1e-350 bypassed delete=block: isError=%v response=%s", isErr, response)
+	}
 	if isErr, response := run(map[string]any{"page_id": "p1", "properties": map[string]any{"title": "Q3"}}); isErr {
 		t.Fatalf("plain edit refused: %s", response)
 	}

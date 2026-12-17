@@ -46,7 +46,15 @@ export interface DaemonTaskSummary {
   durationMs?: number;
 }
 
+export interface CodexHookSetting {
+  enabled: boolean;
+  managed: boolean;
+}
+
 export interface DaemonStatus {
+  /** Actual startup value reported by the local daemon, absent on older builds. */
+  codexInheritUserHooks?: boolean;
+  codexHooksEnvOverride?: boolean;
   state: DaemonState;
   pid?: number;
   uptime?: string;

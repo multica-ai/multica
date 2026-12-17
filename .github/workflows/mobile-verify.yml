@@ -44,6 +44,10 @@ on:
       - "turbo.json"
       - ".github/workflows/mobile-verify.yml"
 
+# The job reads the repository and writes nothing with the job token.
+permissions:
+  contents: read
+
 # Same rule as ci.yml: the push path filter only sees the commits in that
 # push, so a cancelled main run would never be re-checked.
 concurrency:
@@ -55,13 +59,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
           cache: pnpm
