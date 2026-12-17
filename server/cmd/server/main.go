@@ -915,7 +915,13 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
-	if err := schedulerMgr.Register(scheduler.AutopilotScheduleDispatchJob(pool, queries, autopilotSvc)); err != nil {
+	// MUL-11402: optionally spread schedules that fire at minute 0 or 30 so
+	// they do not all start in the same tick. Off (0) by default.
+	autopilotScheduleJitter := envNonNegativeDuration("MULTICA_AUTOPILOT_SCHEDULE_JITTER", 0)
+	if autopilotScheduleJitter > 0 {
+		slog.Info("autopilot schedule jitter enabled", "jitter", autopilotScheduleJitter.String())
+	}
+	if err := schedulerMgr.Register(scheduler.AutopilotScheduleDispatchJob(pool, queries, autopilotSvc, autopilotScheduleJitter)); err != nil {
 		slog.Warn("scheduler: failed to register autopilot_schedule_dispatch job", "error", err)
 	}
 	// Manifest-declared Plugin schedules share the same durable lease and retry
