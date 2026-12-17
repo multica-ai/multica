@@ -349,7 +349,14 @@ export function IssueInboxBar({
         onOpenChange={setSnoozeOpen}
         onSnooze={snoozeItem}
         side="bottom"
-        trigger={<InboxBarButton icon={<AlarmClock />} label={t(($) => $.snooze.action)} shortcut="snoozeInboxItem" />}
+        trigger={
+          <InboxBarButton
+            icon={<AlarmClock />}
+            label={t(($) => $.snooze.action)}
+            shortcut="snoozeInboxItem"
+            iconOnly
+          />
+        }
       />
       {canMarkDone && <InboxMarkDoneButton onClick={markDoneItem} />}
       <InboxArchiveButton onClick={archiveItem} />

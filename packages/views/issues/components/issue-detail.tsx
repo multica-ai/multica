@@ -217,6 +217,7 @@ import {
   useViewStateWriter,
 } from "../../platform";
 import { cn } from "@multica/ui/lib/utils";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PAGE_GUTTER, usePageHeaderTitleBar } from "../../layout/page-header";
@@ -1338,6 +1339,21 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Virtuoso prop would never receive the element. Callback ref + state fixes
   // that: setState triggers the re-render that hands Virtuoso the element.
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
+  const hasInbox = !!inbox;
+  const [inboxScrolledPastTitle, setInboxScrolledPastTitle] = useState(false);
+  useEffect(() => {
+    if (!hasInbox || !scrollContainerEl) {
+      setInboxScrolledPastTitle(false);
+      return;
+    }
+    const update = () => {
+      const past = scrollContainerEl.scrollTop > 48;
+      setInboxScrolledPastTitle((prev) => (prev === past ? prev : past));
+    };
+    update();
+    scrollContainerEl.addEventListener("scroll", update, { passive: true });
+    return () => scrollContainerEl.removeEventListener("scroll", update);
+  }, [hasInbox, scrollContainerEl, id]);
   // Read once when the container attaches, for the timeline's row height
   // estimates; 0 while it is not laid out (a hidden desktop tab).
   const [scrollContainerWidth, setScrollContainerWidth] = useState(0);
@@ -3857,7 +3873,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     />
   ) : null;
 
-  const showHeaderIssueActions = !guest && !isPeek && !isMobile && !sidebarOpen;
+  const showHeaderIssueActions = !inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
+  const showInboxInlineMeta = !!inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
 
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
@@ -3891,19 +3908,42 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           leading={leadingAction}
           segments={breadcrumbSegments}
           leaf={
-            // The header shares its line with the actions, so a long title is
-            // cut off; hover (or focus) reveals it for the whole header width.
-            // Below the trigger, since the header sits at the top of the page.
-            <TruncatedTooltip content={headerLeafLabel} side="bottom">
-              <AppLink
-                href={paths.issueDetail(issueRouteRef(issue))}
-                className="flex min-w-0 transition-opacity hover:opacity-80"
-              >
-                <span className="truncate font-medium text-foreground">
-                  {headerLeafLabel}
-                </span>
-              </AppLink>
-            </TruncatedTooltip>
+            inbox ? (
+              // On the Inbox page the H1 title sits directly below the header,
+              // so default to the compact identifier link (opening the full
+              // issue page) and fade the title in only once H1 scrolls out.
+              <TooltipHint label={t(($) => $.detail.open_issue_page)} side="bottom">
+                <AppLink
+                  href={paths.issueDetail(issueRouteRef(issue))}
+                  aria-label={t(($) => $.detail.open_issue_page)}
+                  className="group -ml-1.5 inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
+                >
+                  <span className="shrink-0 font-medium tabular-nums text-foreground">
+                    {issue.identifier}
+                  </span>
+                  {inboxScrolledPastTitle && (
+                    <span className="truncate font-normal text-muted-foreground">
+                      {issue.title}
+                    </span>
+                  )}
+                  <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                </AppLink>
+              </TooltipHint>
+            ) : (
+              // The header shares its line with the actions, so a long title is
+              // cut off; hover (or focus) reveals it for the whole header width.
+              // Below the trigger, since the header sits at the top of the page.
+              <TruncatedTooltip content={headerLeafLabel} side="bottom">
+                <AppLink
+                  href={paths.issueDetail(issueRouteRef(issue))}
+                  className="flex min-w-0 transition-opacity hover:opacity-80"
+                >
+                  <span className="truncate font-medium text-foreground">
+                    {headerLeafLabel}
+                  </span>
+                </AppLink>
+              </TruncatedTooltip>
+            )
           }
           actions={
             <>
@@ -3925,31 +3965,23 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
-            {/* With the properties sidebar closed, its most used controls
-                move into the header so status, assignee and quick actions
-                stay one click away — on both the issue page and Inbox. */}
+            {/* On the standalone issue page, closing the properties sidebar
+                moves status, assignee and quick actions into the header. On
+                Inbox they live inline below the H1 title instead so the header
+                stays dedicated to triage actions. */}
             {showHeaderIssueActions && (
               <div
                 data-testid="issue-header-actions"
                 className="flex min-w-0 items-center gap-0.5 after:ml-1 after:h-4 after:w-px after:bg-border"
               >
-                {inbox ? (
-                  <InboxIssueActions
-                    issue={issue}
-                    onUpdate={handleUpdateField}
-                    onMarkDuplicate={actions.openMarkDuplicate}
-                    isDuplicate={isDuplicateIssue(issue)}
-                  />
-                ) : (
-                  <IssueBarActions
-                    issue={issue}
-                    onUpdate={handleUpdateField}
-                    onMarkDuplicate={actions.openMarkDuplicate}
-                    isDuplicate={isDuplicateIssue(issue)}
-                    container="issue-header"
-                    side="bottom"
-                  />
-                )}
+                <IssueBarActions
+                  issue={issue}
+                  onUpdate={handleUpdateField}
+                  onMarkDuplicate={actions.openMarkDuplicate}
+                  isDuplicate={isDuplicateIssue(issue)}
+                  container="issue-header"
+                  side="bottom"
+                />
               </div>
             )}
             {inboxBar ? (
@@ -3960,17 +3992,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               <div className="flex min-w-0 items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
                 <IssueSnoozeBar issue={issue} />
               </div>
-            )}
-            {inbox && (
-              <IconButton
-                label={t(($) => $.detail.open_issue_page)}
-                tooltipSide="bottom"
-                className="text-muted-foreground"
-                nativeButton={false}
-                render={<AppLink href={paths.issueDetail(issueRouteRef(issue))} />}
-              >
-                <ArrowUpRight />
-              </IconButton>
             )}
             {!guest ? (
               <IssueDetailActionsDropdown
@@ -4173,6 +4194,30 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               )}
             />
           ) : null}
+
+          {showInboxInlineMeta && (
+            <div
+              data-testid="inbox-inline-meta"
+              className="-ml-2 mt-2 flex flex-wrap items-center gap-0.5"
+            >
+              <InboxIssueActions
+                issue={issue}
+                onUpdate={handleUpdateField}
+                onMarkDuplicate={actions.openMarkDuplicate}
+                isDuplicate={isDuplicateIssue(issue)}
+                container="inbox-inline"
+              />
+              {breadcrumbProject && (
+                <AppLink
+                  href={paths.projectDetail(breadcrumbProject.id)}
+                  className="inline-flex h-7 max-w-48 items-center gap-1.5 rounded-md px-2 text-caption text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <ProjectIcon project={breadcrumbProject} size="sm" />
+                  <span className="truncate">{breadcrumbProject.title}</span>
+                </AppLink>
+              )}
+            </div>
+          )}
 
           {parentIssue && !issue.source_context && (
             <AppLink

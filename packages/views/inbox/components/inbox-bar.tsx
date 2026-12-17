@@ -77,6 +77,7 @@ export function InboxBarButton({
   label,
   tooltipLabel,
   shortcut,
+  iconOnly = false,
   variant = "ghost",
   className,
   ...props
@@ -86,20 +87,22 @@ export function InboxBarButton({
   /** Optional longer tooltip text when the button face uses a compact label. */
   tooltipLabel?: string;
   shortcut?: ShortcutActionId;
+  /** Render as a compact icon button (label moves exclusively to tooltip + aria-label). */
+  iconOnly?: boolean;
 }) {
   const collapseLabelClass =
-    variant === "default" ? "@max-[28rem]/issue-header:hidden" : "@max-[46rem]/issue-header:hidden";
+    variant === "default" ? "@max-[28rem]/issue-header:hidden" : "@max-[36rem]/issue-header:hidden";
   return (
     <TooltipHint label={tooltipLabel ?? label} shortcut={shortcut && <ActionShortcutKeycaps action={shortcut} />} side="bottom">
       <Button
         variant={variant}
-        size="sm"
+        size={iconOnly ? "icon-sm" : "sm"}
         aria-label={tooltipLabel ?? label}
         className={cn("shrink-0", variant === "ghost" && "text-muted-foreground", className)}
         {...props}
       >
         {icon}
-        <span className={collapseLabelClass}>{label}</span>
+        {!iconOnly && <span className={collapseLabelClass}>{label}</span>}
       </Button>
     </TooltipHint>
   );
