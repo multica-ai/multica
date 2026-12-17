@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 // extContentTypes overrides http.DetectContentType for extensions it gets wrong.
@@ -1451,7 +1454,9 @@ func normalizeFrameAncestorSource(raw string) (string, bool) {
 
 // GetAttachmentContent — GET /api/attachments/{id}/content
 //
-// Streams the raw bytes of a text-previewable attachment back to the client.
+// Streams the bytes of a text-previewable attachment back to the client. UTF-16
+// files with a byte order mark are converted to UTF-8; everything else is sent
+// unchanged.
 // Exists to (a) bypass CloudFront CORS (not configured) and (b) bypass
 // Content-Disposition: attachment which Chromium honors for iframe document
 // loads. Media types (image/video/audio/pdf) intentionally use download_url
@@ -1459,7 +1464,8 @@ func normalizeFrameAncestorSource(raw string) (string, bool) {
 // the explicit /download route signs redirects as attachment downloads and
 // proxy mode streams with the same media-type policy as storage uploads.
 //
-// Files above the configured preview limit return 413. Anything outside the
+// Files above the configured preview limit return 413. The limit applies to the
+// stored file, before any UTF-16 conversion. Anything outside the
 // text whitelist returns 415.
 
 func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
@@ -1503,6 +1509,19 @@ func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
 	if int64(len(body)) > limit {
 		writeError(w, http.StatusRequestEntityTooLarge, "file too large for inline preview")
 		return
+	}
+
+	// Windows PowerShell 5.1 and Excel save text as UTF-16 with a byte order
+	// mark, and the reply is declared as UTF-8. Anything else is sent as is.
+	// The size limit above applies to the stored file, so a converted reply
+	// can be up to about 1.5x the limit.
+	if bytes.HasPrefix(body, []byte{0xff, 0xfe}) || bytes.HasPrefix(body, []byte{0xfe, 0xff}) {
+		body, _, err = transform.Bytes(unicode.BOMOverride(transform.Nop), body)
+		if err != nil {
+			slog.Error("failed to decode attachment body for preview", "id", attachmentID, "error", err)
+			writeError(w, http.StatusBadGateway, "failed to read attachment body")
+			return
+		}
 	}
 
 	// Always reply as text/plain so a hostile HTML payload can't be

@@ -254,6 +254,21 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     });
   });
 
+  it.each([
+    ["little-endian", true],
+    ["big-endian", false],
+  ])("ArchivePreview reads a UTF-16 %s text file", async (_order, littleEndian) => {
+    const text = "\ufeffbuild 完成";
+    const bytes = new Uint8Array(text.length * 2);
+    const view = new DataView(bytes.buffer);
+    [...text].forEach((ch, i) => view.setUint16(i * 2, ch.charCodeAt(0), littleEndian));
+    const data = toArrayBuffer(zipSync({ "build.log": bytes }));
+    render(wrapQuery(<ArchivePreview data={data} format="zip" onErrorFallback={() => <div>err</div>} />));
+
+    fireEvent.click(await screen.findByRole("button", { name: /build\.log/ }));
+    expect(await screen.findByText("build 完成")).toBeTruthy();
+  });
+
   it("DiffPreview renders unified diff stats, lines, and collapses file cards", () => {
     const diff = [
       "diff --git a/app.ts b/app.ts",
