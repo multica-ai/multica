@@ -762,6 +762,7 @@ func init() {
 	issueCreateCmd.Flags().StringArray("blocked-by", nil, "Issue to wait for before starting (repeatable; UUID or identifier)")
 	issueCreateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) grouping this sub-issue into an ordered barrier group under its parent; omit for unstaged. Later stages wait for all earlier stages. Use todo for automatic start; for a parent checkpoint, use a parked status or leave the child unassigned in a status with no workflow handoff.")
 	issueCreateCmd.Flags().String("project", "", "Project ID")
+	issueCreateCmd.Flags().String("intent", "", "Intent this issue works toward (UUID, UUID prefix or exact title); sub-issues without one follow their parent")
 	issueCreateCmd.Flags().String("start-date", "", "Start date (calendar day, YYYY-MM-DD)")
 	issueCreateCmd.Flags().String("due-date", "", "Due date (calendar day, YYYY-MM-DD)")
 	issueCreateCmd.Flags().Bool("allow-duplicate", false, "Allow creating an issue even when an active duplicate exists")
@@ -785,6 +786,7 @@ func init() {
 	issueUpdateCmd.Flags().String("assignee", "", "New assignee name (member, agent, or squad; fuzzy match)")
 	issueUpdateCmd.Flags().String("assignee-id", "", "New assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
 	issueUpdateCmd.Flags().String("project", "", "Project ID")
+	issueUpdateCmd.Flags().String("intent", "", "Intent this issue works toward (UUID, UUID prefix or exact title); \"none\" clears it so the issue follows its parent again")
 	issueUpdateCmd.Flags().String("start-date", "", "New start date (calendar day, YYYY-MM-DD; pass empty string to clear)")
 	issueUpdateCmd.Flags().String("due-date", "", "New due date (calendar day, YYYY-MM-DD)")
 	issueUpdateCmd.Flags().String("parent", "", "Parent issue ID (use --parent \"\" to clear)")
@@ -2067,6 +2069,11 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		body["attachment_ids"] = attachmentIDs
 	}
 
+	intentSet, intentClear, intent, err := issueIntentFlag(ctx, client, cmd)
+	if err != nil {
+		return err
+	}
+
 	var result map[string]any
 	if err := client.PostJSON(ctx, "/api/issues", body, &result); err != nil {
 		if msg, ok := activeDuplicateIssueCreateMessage(err); ok {
@@ -2083,6 +2090,11 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("issue %s was created, but the server did not confirm its custom properties; review it before retrying: %w", issueDisplayKey(result), err)
 	}
 	reportIssueRunOutcome(os.Stderr, result, noStart)
+	if intentSet && !intentClear {
+		if err := applyIssueIntent(ctx, client, strVal(result, "id"), false, intent, result); err != nil {
+			return fmt.Errorf("issue %s was created, but its intent was not set; retry with issue update %s --intent %s: %w", issueDisplayKey(result), issueDisplayKey(result), intent.ID, err)
+		}
+	}
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
@@ -2199,6 +2211,10 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
+	intentSet, intentClear, intent, err := issueIntentFlag(ctx, client, cmd)
+	if err != nil {
+		return err
+	}
 
 	body := map[string]any{}
 	if cmd.Flags().Changed("title") {
@@ -2293,7 +2309,7 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 		body["position"] = v
 	}
 
-	if len(body) == 0 && len(attachmentPaths) == 0 && prAutoCompleteDisabled == nil {
+	if len(body) == 0 && len(attachmentPaths) == 0 && prAutoCompleteDisabled == nil && !intentSet {
 		return fmt.Errorf("no fields to update; use flags like --title, --status, --priority, --assignee, etc.")
 	}
 	// Validate every path before any upload so an invalid later path cannot
@@ -2302,7 +2318,7 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(body) == 0 && len(pending) == 0 && prAutoCompleteDisabled == nil {
+	if len(body) == 0 && len(pending) == 0 && prAutoCompleteDisabled == nil && !intentSet {
 		return fmt.Errorf("no local attachments to update; --attachment accepts file paths, not URLs")
 	}
 	desc, changed := body["description"].(string)
@@ -2378,6 +2394,14 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		result["pr_auto_complete_disabled"] = *prAutoCompleteDisabled
+	}
+	if intentSet {
+		if err := applyIssueIntent(ctx, client, issueRef.ID, intentClear, intent, result); err != nil {
+			if len(body) > 0 {
+				return fmt.Errorf("issue %s fields were updated, but its intent was not set: %w", issueRef.ID, err)
+			}
+			return fmt.Errorf("set issue intent: %w", err)
+		}
 	}
 	reportIssueRunOutcome(os.Stderr, result, noStart)
 
