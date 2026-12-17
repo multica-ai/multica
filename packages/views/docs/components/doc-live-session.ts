@@ -224,6 +224,8 @@ export interface DocSessionState {
   /** The server rebuilt the doc: this session is over and a new one starts
    *  from the server's copy. */
   reset: boolean;
+  /** This doc needs API saves. No reconnect will make it fit. */
+  solo?: boolean;
 }
 
 let nextSessionId = 1;
@@ -276,7 +278,7 @@ export class DocSession {
       // Asked on every (re)join. The epoch names the copy this tab holds, so
       // the server can tell it to start over if the doc was rebuilt.
       token: async () => {
-        const ticket = ticketUsable(this.ticket) ? this.ticket : await requestTicket(this.kind, this.docId);
+        const ticket = ticketUsable(this.ticket) ? this.ticket : await this.refreshTicket();
         this.ticket = null;
         if (!ticket.enabled) throw new Error("live editing is off");
         const epoch = this.ydoc.getMap("meta").get("epoch");
@@ -300,6 +302,10 @@ export class DocSession {
       // Other refusals (no access, no room, a doc too large to edit live)
       // leave the page to save without live editing.
       onAuthenticationFailed: ({ reason }) => {
+        if (this.kind === "doc" && reason === "content-too-large") {
+          this.update({ synced: false, solo: true });
+          return;
+        }
         if (reason !== REAUTHENTICATE_REASON) return;
         this.update({ synced: false });
         this.rejoin();
@@ -314,6 +320,18 @@ export class DocSession {
 
   getState = (): DocSessionState => this.state;
 
+  /** A reset starts a fresh session. Its first ticket can already require
+   *  solo editing, just like a ticket requested during reauthentication. */
+  private async refreshTicket(): Promise<DocCollabTicket> {
+    try {
+      return await requestTicket(this.kind, this.docId);
+    } catch (error) {
+      if (errorCode(error) !== TOO_LARGE_FOR_LIVE) throw error;
+      this.update({ synced: false, solo: true });
+      return { enabled: false };
+    }
+  }
+
   /** Joins again over the open socket, as on a reconnect, keeping what was
    *  typed meanwhile. The API refuses a ticket to someone who lost access, so
    *  they stay out until the page gives up on the session. */
@@ -325,7 +343,7 @@ export class DocSession {
       this.rejoinTimer = null;
       let ticket: DocCollabTicket;
       try {
-        ticket = await requestTicket(this.kind, this.docId);
+        ticket = await this.refreshTicket();
       } catch {
         this.rejoin();
         return;
@@ -346,7 +364,7 @@ export class DocSession {
     const next = { ...this.state, ...patch };
     if ((Object.keys(patch) as (keyof DocSessionState)[]).every((k) => next[k] === this.state[k])) return;
     this.state = next;
-    if (next.reset) dropSession(this);
+    if (next.reset || next.solo) dropSession(this);
     for (const listener of this.listeners) listener();
   }
 

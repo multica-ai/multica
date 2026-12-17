@@ -321,6 +321,7 @@
     "live_draft": "AI 代理配置",
     "live_draft_hint": "可直接修改草稿。",
     "duplicate_env_notice": "指令、skill 和命令列引數會被複制。環境變數、MCP 伺服器和本機執行時配置不會複製。",
+    "duplicate_restricted_skills_notice_other": "有 {{count}} 個受限 skill 你沒有存取權限，不會被複製。",
     "duplicate_runtime_reset_notice": "原執行時當前不可用，副本已改用其他執行時。模型、思考等級和速度只在所選執行時上有效，因此已被清空。",
     "create_agent": "建立 AI 代理",
     "create_and_add": "建立並加入小隊",
@@ -545,6 +546,8 @@
       "agent_disabled_badge": "已對該 AI 代理關閉",
       "runtime_disabled_badge": "已在執行時中關閉",
       "runtime_overridden_badge": "已由 Multica 覆蓋",
+      "runtime_conflict_badge": "名稱衝突",
+      "runtime_always_loaded_hint": "Antigravity 每次執行都會載入這些 MCP Server，無法在此關閉。如果 Multica 中有同名的 MCP Server，執行會失敗。",
       "workspace_title": "工作區 MCP Server",
       "workspace_action_failed": "無法更新該 AI 代理的 MCP Server",
       "workspace_removed_toast": "已從該 AI 代理移除 MCP Server",
@@ -698,7 +701,8 @@
       "add_dialog_confirm_default": "新增",
       "add_dialog_confirm_other": "新增 {{count}} 個 skill",
       "add_dialog_cancel": "取消",
-      "add_failed_toast": "新增 skill 失敗"
+      "add_failed_toast": "新增 skill 失敗",
+      "restricted_hint": "AI 代理仍會使用它，但你沒有存取權限。"
     },
     "activity": {
       "status": {

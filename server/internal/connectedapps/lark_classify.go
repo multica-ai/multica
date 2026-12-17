@@ -1,6 +1,7 @@
 package connectedapps
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,9 +22,35 @@ const (
 	larkErrNoPermission     = 99991672
 )
 
-// AllowedLarkTarget validates that rawTarget is an exact HTTPS origin for the
-// given brand ("feishu" or "lark"). Rejects every other host, scheme, port,
-// path, or credential to prevent SSRF via the auth sidecar proxy.
+// IsLarkMCPRequest reports whether a proxied request targets Feishu / Lark
+// MCP: the MCP host, the /mcp endpoint, or an MCP auth header. MCP carries
+// every tool call in one JSON-RPC POST, so its action class cannot be derived
+// from the method and path. The proxy applies per-class account rules to
+// OpenAPI calls and refuses MCP until each MCP tool has its own
+// classification (MUL-11143).
+func IsLarkMCPRequest(rawTarget, rawPath, authHeader string) bool {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(authHeader)), "x-lark-mcp-") {
+		return true
+	}
+	if u, err := url.Parse(strings.TrimSpace(rawTarget)); err == nil &&
+		strings.HasPrefix(strings.ToLower(u.Hostname()), "mcp.") {
+		return true
+	}
+	pathOnly := rawPath
+	if idx := strings.IndexAny(pathOnly, "?#"); idx >= 0 {
+		pathOnly = pathOnly[:idx]
+	}
+	if decoded, err := url.PathUnescape(pathOnly); err == nil {
+		pathOnly = decoded
+	}
+	cleaned := strings.ToLower(path.Clean("/" + pathOnly))
+	return cleaned == "/mcp" || strings.HasPrefix(cleaned, "/mcp/")
+}
+
+// AllowedLarkTarget validates that rawTarget is the exact HTTPS OpenAPI origin
+// for the given brand ("feishu" or "lark"). Rejects every other host, scheme,
+// port, path, or credential to prevent SSRF via the auth sidecar proxy. The
+// MCP hosts are not allowed; see IsLarkMCPRequest.
 func AllowedLarkTarget(brand, rawTarget string) (string, error) {
 	rawTarget = strings.TrimSpace(rawTarget)
 	u, err := url.Parse(rawTarget)
@@ -39,21 +66,21 @@ func AllowedLarkTarget(brand, rawTarget string) (string, error) {
 	host := strings.ToLower(u.Host)
 	switch brand {
 	case LarkBrandFeishu:
-		if host == "open.feishu.cn" || host == "mcp.feishu.cn" {
+		if host == "open.feishu.cn" {
 			return "https://" + host, nil
 		}
 	case LarkBrandLark:
-		if host == "open.larksuite.com" || host == "mcp.larksuite.com" {
+		if host == "open.larksuite.com" {
 			return "https://" + host, nil
 		}
 	}
 	return "", fmt.Errorf("connectedapps: lark proxy target %q is not allowed for brand %q", rawTarget, brand)
 }
 
-// ValidateLarkProxyPath checks that a proxied path targets an allowed OpenAPI
-// or MCP endpoint and does not attempt path traversal, percent-encoding or
-// case bypasses, fragment/scheme smuggling, or raw token minting under
-// /open-apis/auth/.
+// ValidateLarkProxyPath checks that a proxied path targets an OpenAPI endpoint
+// and does not attempt path traversal, percent-encoding or case bypasses,
+// fragment/scheme smuggling, or raw token minting under /open-apis/auth/. MCP
+// paths are not allowed; see IsLarkMCPRequest.
 func ValidateLarkProxyPath(rawPath string) error {
 	if rawPath == "" {
 		return errors.New("connectedapps: empty lark proxy path")
@@ -85,7 +112,7 @@ func ValidateLarkProxyPath(rawPath string) error {
 		return errors.New("connectedapps: path traversal is not allowed")
 	}
 	cleaned := strings.ToLower(path.Clean(decoded))
-	if cleaned != "/mcp" && !strings.HasPrefix(cleaned, "/mcp/") && !strings.HasPrefix(cleaned, "/open-apis/") {
+	if !strings.HasPrefix(cleaned, "/open-apis/") {
 		return fmt.Errorf("connectedapps: unsupported lark proxy path %q", pathOnly)
 	}
 	if cleaned == "/open-apis/auth" || strings.HasPrefix(cleaned, "/open-apis/auth/") {
@@ -107,6 +134,25 @@ func hasUnsafeLarkPathChars(s string) bool {
 // ClassifyLarkProxyRequest maps an upstream Feishu/Lark OpenAPI HTTP method
 // and path to a human-readable tool slug and Multica action class.
 func ClassifyLarkProxyRequest(method, pathAndQuery string) (toolSlug string, actionClass string) {
+	slug, classes := classifyLarkProxyRequestClasses(method, pathAndQuery, nil)
+	return slug, classes[0]
+}
+
+// ClassifyLarkProxyRequestWithBody extends ClassifyLarkProxyRequest by
+// inspecting the JSON request body on reused Lark OpenAPI routes where the
+// payload distinguishes ordinary writes from permission/ownership changes or
+// member invitations (im.chats.update, im.chats.create, task.tasklists.patch,
+// task.tasklists.create).
+func ClassifyLarkProxyRequestWithBody(method, pathAndQuery string, body []byte) (toolSlug string, actionClass string) {
+	slug, classes := classifyLarkProxyRequestClasses(method, pathAndQuery, body)
+	return slug, classes[0]
+}
+
+// classifyLarkProxyRequestClasses returns the derived tool slug and all
+// Multica action classes required by the request (normally one; two only when
+// a single request both modifies sharing/ownership and sends invitations, or
+// carries unparseable JSON on a route that can do both).
+func classifyLarkProxyRequestClasses(method, pathAndQuery string, body []byte) (toolSlug string, actionClasses []string) {
 	method = strings.ToUpper(strings.TrimSpace(method))
 	pathOnly := pathAndQuery
 	if idx := strings.IndexByte(pathOnly, '?'); idx >= 0 {
@@ -127,16 +173,133 @@ func ClassifyLarkProxyRequest(method, pathAndQuery string) (toolSlug string, act
 		lastSeg = strings.ToLower(segments[len(segments)-1])
 	}
 
-	actionClass = classifyLarkActionClass(method, pathOnly, lastSeg)
+	actionClass := classifyLarkActionClass(method, pathOnly, lastSeg)
+	classes := []string{actionClass}
+	if actionClass == ClassWrite {
+		if bodyClasses := classifyLarkBodyActionClasses(method, segments, body); len(bodyClasses) > 0 {
+			classes = bodyClasses
+			actionClass = bodyClasses[0]
+		}
+	}
 	actionName := deriveLarkActionName(method, domain, pathOnly, lastSeg, actionClass)
-	return "feishu_" + domain + "_" + actionName, actionClass
+	return "feishu_" + domain + "_" + actionName, classes
+}
+
+// imChatShareFields lists body fields on PUT /open-apis/im/v1/chats/{chat_id}
+// (and POST /open-apis/im/v1/chats) that transfer ownership or change group
+// access, visibility, or permission settings.
+var imChatShareFields = []string{
+	"owner_id",
+	"add_member_permission",
+	"share_card_permission",
+	"at_all_permission",
+	"edit_permission",
+	"membership_approval",
+	"join_message_visibility",
+	"leave_message_visibility",
+	"hide_member_count_setting",
+	"pin_manage_setting",
+	"urgent_setting",
+	"video_conference_setting",
+	"restricted_mode_setting",
+	"external",
+}
+
+func classifyLarkBodyActionClasses(method string, segments []string, body []byte) []string {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil
+	}
+	isIMChatUpdate := method == http.MethodPut && len(segments) == 4 && segments[0] == "im" && segments[2] == "chats"
+	isIMChatCreate := method == http.MethodPost && len(segments) == 3 && segments[0] == "im" && segments[2] == "chats"
+	isTasklistPatch := method == http.MethodPatch && len(segments) == 4 && segments[0] == "task" && segments[2] == "tasklists"
+	isTasklistCreate := method == http.MethodPost && len(segments) == 3 && segments[0] == "task" && segments[2] == "tasklists"
+	if !isIMChatUpdate && !isIMChatCreate && !isTasklistPatch && !isTasklistCreate {
+		return nil
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+		// Fail closed on malformed JSON on reused permission/invite routes.
+		if isIMChatCreate {
+			return []string{ClassShare, ClassSend}
+		}
+		return []string{ClassShare}
+	}
+
+	switch {
+	case isIMChatUpdate:
+		if larkJSONHasAnyNonEmpty(payload, imChatShareFields...) || larkJSONHasNonEmpty(payload["chat_type"]) {
+			return []string{ClassShare}
+		}
+	case isIMChatCreate:
+		hasShare := larkJSONHasAnyNonEmpty(payload, imChatShareFields...)
+		if ct, ok := payload["chat_type"].(string); ok {
+			if norm := strings.ToLower(strings.TrimSpace(ct)); norm != "" && norm != "private" {
+				hasShare = true
+			}
+		}
+		hasInvite := larkJSONHasNonEmpty(payload["user_id_list"]) || larkJSONHasNonEmpty(payload["bot_id_list"])
+		switch {
+		case hasShare && hasInvite:
+			return []string{ClassShare, ClassSend}
+		case hasShare:
+			return []string{ClassShare}
+		case hasInvite:
+			return []string{ClassSend}
+		}
+	case isTasklistPatch:
+		if larkJSONHasNonEmpty(payload["origin_owner_to_role"]) {
+			return []string{ClassShare}
+		}
+		if fields, ok := payload["update_fields"].([]any); ok {
+			for _, f := range fields {
+				if s, ok := f.(string); ok && strings.EqualFold(strings.TrimSpace(s), "owner") {
+					return []string{ClassShare}
+				}
+			}
+		}
+		if tl, ok := payload["tasklist"].(map[string]any); ok && larkJSONHasNonEmpty(tl["owner"]) {
+			return []string{ClassShare}
+		}
+	case isTasklistCreate:
+		if larkJSONHasNonEmpty(payload["members"]) {
+			return []string{ClassShare}
+		}
+	}
+	return nil
+}
+
+func larkJSONHasAnyNonEmpty(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if larkJSONHasNonEmpty(m[k]) {
+			return true
+		}
+	}
+	return false
+}
+
+func larkJSONHasNonEmpty(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(x) != ""
+	case bool:
+		return x
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	default:
+		return true
+	}
 }
 
 func normalizeLarkDomainSegment(seg string) string {
 	switch strings.ToLower(seg) {
 	case "docx", "docs_ai", "doc":
 		return "docs"
-	case "bitable":
+	case "bitable", "base":
 		return "base"
 	case "sheets":
 		return "sheets"
@@ -166,8 +329,6 @@ func normalizeLarkDomainSegment(seg string) string {
 		return "whiteboard"
 	case "search":
 		return "search"
-	case "mcp":
-		return "mcp"
 	default:
 		clean := strings.Map(func(r rune) rune {
 			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
@@ -193,21 +354,30 @@ func classifyLarkActionClass(method, pathOnly, lastSeg string) string {
 	}
 
 	// Read-only POST endpoints used across Feishu OpenAPI (docs_ai fetch,
-	// search, bitable record search, calendar freebusy, contact batch_get_id).
+	// search, bitable record search, calendar freebusy/primary/search_event,
+	// contact batch_get_id/batch_query, approval search_launchable, im read_status).
 	if method == http.MethodPost {
 		switch lastSeg {
 		case "fetch", "search", "query", "list", "mget", "batch_get", "batch_get_id",
-			"freebusy", "instance_view", "check", "preview", "find":
+			"batch_query", "freebusy", "instance_view", "check", "preview", "find",
+			"search_event", "search_launchable":
 			return ClassRead
 		}
 		if strings.Contains(lowerPath, "/search/") || strings.HasSuffix(lowerPath, "/search") {
+			return ClassRead
+		}
+		if strings.HasPrefix(lowerPath, "/open-apis/calendar/") &&
+			(lastSeg == "primary" || lastSeg == "share_info") {
+			return ClassRead
+		}
+		if strings.HasPrefix(lowerPath, "/open-apis/im/") && lastSeg == "read_status" {
 			return ClassRead
 		}
 	}
 
 	// Destructive POST endpoints.
 	switch lastSeg {
-	case "batch_delete", "delete", "trash", "remove", "cancel", "archive", "revert":
+	case "batch_delete", "batch_trash", "delete", "trash", "remove", "cancel", "archive", "revert", "recall":
 		return ClassDelete
 	}
 
@@ -217,6 +387,27 @@ func classifyLarkActionClass(method, pathOnly, lastSeg string) string {
 		strings.Contains(lowerPath, "/collaborator") ||
 		strings.Contains(lowerPath, "/transfer_owner") ||
 		strings.Contains(lowerPath, "/public") {
+		return ClassShare
+	}
+	if (strings.HasPrefix(lowerPath, "/open-apis/base/") || strings.HasPrefix(lowerPath, "/open-apis/bitable/")) &&
+		(lastSeg == "share" ||
+			hasPathSegment(lowerPath, "share_links") ||
+			hasPathSegment(lowerPath, "roles") ||
+			hasPathSegment(lowerPath, "advperm")) {
+		return ClassShare
+	}
+	if strings.HasPrefix(lowerPath, "/open-apis/im/") &&
+		(hasPathSegment(lowerPath, "managers") ||
+			hasPathSegment(lowerPath, "membership_applications") ||
+			lastSeg == "moderation" ||
+			lastSeg == "link") {
+		return ClassShare
+	}
+	if strings.HasPrefix(lowerPath, "/open-apis/task/") &&
+		(lastSeg == "add_members" || lastSeg == "remove_members") {
+		return ClassShare
+	}
+	if strings.HasPrefix(lowerPath, "/open-apis/calendar/") && lastSeg == "transfer" {
 		return ClassShare
 	}
 
@@ -241,6 +432,10 @@ func classifyLarkActionClass(method, pathOnly, lastSeg string) string {
 	}
 
 	return ClassWrite
+}
+
+func hasPathSegment(lowerPath, seg string) bool {
+	return strings.HasSuffix(lowerPath, "/"+seg) || strings.Contains(lowerPath, "/"+seg+"/")
 }
 
 func deriveLarkActionName(method, domain, pathOnly, lastSeg, class string) string {

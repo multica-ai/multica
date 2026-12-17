@@ -44,7 +44,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 守護程序使用同一個 PAT 連線 Multica。帶過期時間的 `mul_` PAT 在剩餘有效期不足 7 天時自動續期，延長到當時起 90 天後。續期失敗不會改變令牌本身；令牌已經過期或被吊銷時，需要重新執行 `multica login`。
 
-無瀏覽器環境可以先在 Web 中建立 PAT，再讓 CLI 安全地提示輸入：
+如果瀏覽器無法存取這個回呼地址（例如 SSH 工作階段、容器或雲端主機），執行 `multica login --remote`。CLI 會印出一個 URL；在任意裝置的瀏覽器中授權後，把頁面顯示的一次性登入碼貼回終端，CLI 會建立同樣有效期 90 天的 PAT。登入碼綁定了這次 CLI 執行產生的 PKCE challenge（[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)），只有印出該 URL 的 CLI 才能兌換；它只能使用一次，5 分鐘後失效。登入成功後這個 URL 即作廢，再次授權只會提示連結已使用，不會再產生新的登入碼。只授權你自己發起的登入請求。
+
+也可以先在 Web 中建立 PAT，再讓 CLI 安全地提示輸入：
 
 ```bash
 multica login --token
@@ -70,6 +72,33 @@ curl https://api.multica.ai/api/issues \
 ```
 
 指令碼中的令牌取自 secret manager 或受保護的環境變數，不要硬編碼。自託管例項把網域替換為自己的公開 API 地址。
+
+## 限流 [#rate-limits]
+
+API 請求按呼叫方限流，演算法是漏桶：每個桶裝得下一小時的額度，並在一小時內勻速回填，所以把請求平均攤開的客戶端不會被拒絕。下面幾類呼叫方分開計數：
+
+- **個人訪問令牌**：每人在每個工作區一個桶，這個人的所有令牌共用。工作區取令牌綁定的工作區，或 `X-Workspace-ID` header、`workspace_id` 查詢參數指定的工作區。不帶工作區的請求，每人另有一個共用的桶；用 slug 指定工作區、或指定了兩個不同 ID 的請求，也計入這個桶。
+- **登入會話**（網頁、桌面端、行動端）：和令牌分開計，腳本用完自己的額度，不會把你鎖在應用程式之外。
+- **AI 代理執行**：每次執行的臨時令牌各有一個桶。
+- **認證失敗**：按 IP 位址計。
+
+在 Multica Cloud 上，個人訪問令牌的額度取決於工作區的方案。自架實例預設不限流，除非管理員設定了額度，見[環境變數](/environment-variables)。
+
+每個被計數的回應都帶有這些 header：
+
+| Header | 含義 |
+|---|---|
+| `X-RateLimit-Requests-Limit` | 每小時允許的請求數 |
+| `X-RateLimit-Requests-Remaining` | 現在還能發出的請求數 |
+| `X-RateLimit-Requests-Reset` | 桶重新裝滿的時間，UTC 毫秒時間戳 |
+
+超出額度的請求會收到 HTTP `429`，帶有以秒為單位的 `Retry-After` header，內文類似：
+
+```json
+{ "error": "Rate limit exceeded: ...", "code": "RATELIMITED" }
+```
+
+等到 `Retry-After` 之後再發下一個請求；CLI 會顯示需要等待的時間，不會自動重試。不要輪詢等待變化：用 `multica issue wakeup` 在 issue 變化時繼續工作，或監聽 `/ws` 事件串流。
 
 ## 退出登入與吊銷
 

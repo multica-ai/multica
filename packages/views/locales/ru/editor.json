@@ -112,7 +112,29 @@
     "table_rows_few": "{{count}} строки",
     "table_rows_many": "{{count}} строк",
     "table_columns_few": "{{count}} столбца",
-    "table_columns_many": "{{count}} столбцов"
+    "table_columns_many": "{{count}} столбцов",
+    "view_diff": "Различия",
+    "view_notebook": "Блокнот",
+    "spreadsheet_sheets": "Листы",
+    "spreadsheet_truncated": "Показаны первые {{max}} строк",
+    "docx_empty": "Этот документ пуст.",
+    "archive_empty": "Этот архив пуст.",
+    "archive_filter": "Фильтр файлов...",
+    "archive_no_matches": "Нет подходящих файлов",
+    "archive_select_file": "Выберите файл для предпросмотра",
+    "archive_truncated": "сокращено",
+    "archive_files_one": "{{count}} файл",
+    "archive_files_few": "{{count}} файла",
+    "archive_files_many": "{{count}} файлов",
+    "archive_files_other": "{{count}} файла",
+    "diff_files_one": "Изменён {{count}} файл",
+    "diff_files_few": "Изменено {{count}} файла",
+    "diff_files_many": "Изменено {{count}} файлов",
+    "diff_files_other": "Изменено {{count}} файла",
+    "notebook_cells_one": "{{count}} ячейка",
+    "notebook_cells_few": "{{count}} ячейки",
+    "notebook_cells_many": "{{count}} ячеек",
+    "notebook_cells_other": "{{count}} ячейки"
   },
   "link_hover": {
     "copy_link": "Скопировать ссылку",
@@ -122,6 +144,8 @@
   },
   "mention": {
     "group_users": "Участники",
+    "group_agents": "Агенты",
+    "group_recent_mentions": "Недавние",
     "group_issues": "Задачи",
     "group_projects": "Проекты",
     "group_docs": "Документы",
@@ -133,14 +157,19 @@
     "group_current": "Текущая страница",
     "group_recent": "Недавно просмотренные",
     "group_search": "Результаты поиска",
-    "group_cancelled": "Отменено"
+    "group_cancelled": "Отменено",
+    "tab_all": "Все",
+    "tab_people": "Участники",
+    "tab_objects": "Задачи и доки"
   },
   "slash_command": {
     "no_skills_configured": "Навыки не настроены",
     "no_results": "Совпадающих навыков не найдено",
     "commands": {
       "note": "Добавить заметку — не запускает агентов"
-    }
+    },
+    "group_quick_actions": "Быстрые действия",
+    "group_commands": "Команды"
   },
   "code_block": {
     "html_preview": "HTML-предпросмотр",
@@ -323,5 +352,10 @@
     "created_from_doc": "Создано из документа {{doc}}.",
     "create_failed": "Не удалось создать задачу. Попробуйте ещё раз.",
     "create_failed_with_reason": "Не удалось создать задачу: {{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "Включено у агента",
+    "group_workspace": "Навыки пространства (на этот запуск при наличии доступа с обеих сторон)",
+    "group_workspace_reference": "Навыки пространства (только ссылка)"
   }
 }

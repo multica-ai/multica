@@ -104,7 +104,23 @@
     "table_columns_other": "{{count}} colunas",
     "address": "Endereço",
     "address_hint": "?query",
-    "reload": "Recarregar"
+    "reload": "Recarregar",
+    "view_diff": "Diferenças",
+    "view_notebook": "Caderno",
+    "spreadsheet_sheets": "Planilhas",
+    "spreadsheet_truncated": "Mostrando as primeiras {{max}} linhas",
+    "docx_empty": "Este documento está vazio.",
+    "archive_empty": "Este arquivo compactado está vazio.",
+    "archive_filter": "Filtrar arquivos...",
+    "archive_no_matches": "Nenhum arquivo correspondente",
+    "archive_select_file": "Selecione um arquivo para visualizar",
+    "archive_truncated": "truncado",
+    "archive_files_one": "{{count}} arquivo",
+    "archive_files_other": "{{count}} arquivos",
+    "diff_files_one": "{{count}} arquivo alterado",
+    "diff_files_other": "{{count}} arquivos alterados",
+    "notebook_cells_one": "{{count}} célula",
+    "notebook_cells_other": "{{count}} células"
   },
   "link_hover": {
     "copy_link": "Copiar link",
@@ -114,6 +130,8 @@
   },
   "mention": {
     "group_users": "Membros",
+    "group_agents": "Agentes",
+    "group_recent_mentions": "Recentes",
     "group_issues": "Tarefas",
     "group_projects": "Projetos",
     "group_docs": "Documentos",
@@ -125,14 +143,19 @@
     "group_current": "Página atual",
     "group_recent": "Visualizados recentemente",
     "group_search": "Resultados da busca",
-    "group_cancelled": "Cancelada"
+    "group_cancelled": "Cancelada",
+    "tab_all": "Tudo",
+    "tab_people": "Pessoas",
+    "tab_objects": "Tarefas e docs"
   },
   "slash_command": {
     "no_skills_configured": "Nenhuma skill configurada",
     "no_results": "Nenhuma skill correspondente",
     "commands": {
       "note": "Adicionar uma nota — não aciona nenhum agente"
-    }
+    },
+    "group_quick_actions": "Ações rápidas",
+    "group_commands": "Comandos"
   },
   "code_block": {
     "html_preview": "Visualização HTML",
@@ -315,5 +338,10 @@
     "created_from_doc": "Criada a partir do documento {{doc}}.",
     "create_failed": "Não foi possível criar a tarefa. Tente novamente.",
     "create_failed_with_reason": "Não foi possível criar a tarefa: {{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "Ativo no agente",
+    "group_workspace": "Skills do espaço (para esta execução, se ambos tiverem acesso)",
+    "group_workspace_reference": "Skills do espaço (somente referência)"
   }
 }

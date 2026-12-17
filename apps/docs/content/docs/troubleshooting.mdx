@@ -71,14 +71,14 @@ multica config show
 On macOS, if daemon logs say `connect: no route to host` while `curl -fsS <server-url>/health` succeeds from a terminal on the same Mac, collect both results from the same time window. Include how the daemon was launched (Desktop, login service, or terminal) and the macOS and daemon versions. The shell result only confirms connectivity for that shell process.
 
 </Accordion>
-<Accordion title={<><code>multica setup</code> reports the server is not reachable</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+<Accordion title={<><code>multica setup self-host</code> reports the server is not reachable</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
-The CLI reachability probe GETs `<server-url>/health` and needs a 200. The backend serves this path. Current web releases forward `/health` to the backend, but older ones do not — a reverse proxy that forwards everything to such an older frontend returns 404, and the CLI concludes the server is down while the stack is healthy.
+`multica setup self-host` gives `GET <server-url>/health` two seconds, including redirects. The final response must be HTTP 200 with a JSON body of at most 4 KiB containing `"status":"ok"`. A sign-in page from a gateway can return 200 and still fail this check.
 
-Routing `/health` to the backend (port 8080) explicitly in your proxy works across all releases — both Caddy examples in the [self-host quickstart](/self-host-quickstart#remote-access) do this. Confirm with:
+Check the response from the computer running the CLI. If you get HTML or a 404, check that your proxy routes `/health` to the backend on port 8080, as in the [self-host quickstart](/self-host-quickstart#remote-access).
 
 ```bash
-curl -fsS <server-url>/health
+curl -iL --max-time 2 https://api.example.com/health
 ```
 
 </Accordion>

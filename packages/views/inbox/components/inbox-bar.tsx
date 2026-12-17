@@ -3,7 +3,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { Archive, ArchiveRestore } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, CheckCircle2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -75,30 +75,51 @@ export function InboxBarStatus({ icon, label, hint }: { icon: ReactNode; label: 
 export function InboxBarButton({
   icon,
   label,
+  tooltipLabel,
   shortcut,
+  iconOnly = false,
   variant = "ghost",
   className,
   ...props
 }: Omit<ComponentProps<typeof Button>, "children"> & {
   icon: ReactNode;
   label: string;
+  /** Optional longer tooltip text when the button face uses a compact label. */
+  tooltipLabel?: string;
   shortcut?: ShortcutActionId;
+  /** Render as a compact icon button (label moves exclusively to tooltip + aria-label). */
+  iconOnly?: boolean;
 }) {
   const collapseLabelClass =
-    variant === "default" ? "@max-[28rem]/issue-header:hidden" : "@max-[46rem]/issue-header:hidden";
+    variant === "default" ? "@max-[28rem]/issue-header:hidden" : "@max-[36rem]/issue-header:hidden";
   return (
-    <TooltipHint label={label} shortcut={shortcut && <ActionShortcutKeycaps action={shortcut} />} side="bottom">
+    <TooltipHint label={tooltipLabel ?? label} shortcut={shortcut && <ActionShortcutKeycaps action={shortcut} />} side="bottom">
       <Button
         variant={variant}
-        size="sm"
-        aria-label={label}
+        size={iconOnly ? "icon-sm" : "sm"}
+        aria-label={tooltipLabel ?? label}
         className={cn("shrink-0", variant === "ghost" && "text-muted-foreground", className)}
         {...props}
       >
         {icon}
-        <span className={collapseLabelClass}>{label}</span>
+        {!iconOnly && <span className={collapseLabelClass}>{label}</span>}
       </Button>
     </TooltipHint>
+  );
+}
+
+/** Finishes the issue and archives its notification in one step. */
+export function InboxMarkDoneButton({ onClick }: { onClick: () => void }) {
+  const { t } = useT("inbox");
+  return (
+    <InboxBarButton
+      icon={<CheckCircle2 className="text-success" />}
+      label={t(($) => $.detail.mark_done)}
+      tooltipLabel={t(($) => $.context_menu.mark_done_archive)}
+      shortcut="markDoneArchiveInboxItem"
+      variant="outline"
+      onClick={onClick}
+    />
   );
 }
 

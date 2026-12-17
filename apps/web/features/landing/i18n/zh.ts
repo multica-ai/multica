@@ -1,10 +1,12 @@
 import { githubUrl, discordUrl } from "../components/shared";
 import type { LandingDict } from "./types";
 import { zhSiteCopy } from "./site-zh";
+import { zhPricingCopy } from "./pricing-zh";
 
 export function createZhDict(): LandingDict {
   return {
   ...zhSiteCopy,
+  pricing: zhPricingCopy,
   faq: {
     label: "\u5e38\u89c1\u95ee\u9898",
     headline: "\u95ee\u4e0e\u7b54\u3002",
@@ -23,6 +25,11 @@ export function createZhDict(): LandingDict {
         question: "需要自托管吗，还是有云版本？",
         answer:
           "两者都有。你可以用 Docker Compose 或 Kubernetes 在自己的基础设施上自托管 Multica，也可以使用我们的托管云版本。你的数据，你选择。",
+      },
+      {
+        question: "Multica Cloud 如何收费？",
+        answer:
+          "Multica Cloud 按人类团队成员（席位）收费，所有套餐的智能体、运行时、Squad 与 Skill 均不限量。免费版支持最多 2 位成员，并可体验 14 天免卡 Business 试用；Pro（$15/人·月）与 Business（$30/人·月）提供不限成员、更高自动化额度与团队权限管理，年付省 20%。组织内部自托管保持免费。详见[定价页](/pricing)。",
       },
       {
         question: "可以商用吗？",
@@ -291,6 +298,112 @@ export function createZhDict(): LandingDict {
       fixes: "问题修复",
     },
     entries: [
+      {
+        version: "0.16.1",
+        date: "2026-12-16",
+        title: "附件可预览 Excel、Word 和压缩包，文档容量更大，@ 提及始终列出智能体，以及 Claude 和聊天修复",
+        changes: [],
+        features: [
+          "附件可直接预览 Excel、Word、ZIP 和 tar 压缩包、diff、Mermaid 文件和 Jupyter Notebook。",
+          "文档上限提升至 262,144 字符，65,536 字符以内仍可实时多人协作编辑。",
+          "输入 @ 时智能体和小队单独成组，大型工作区也不会被挤掉，最近提及的对象排在最前。",
+          "CLI 新增 agent skills remove，可移除智能体的指定技能并保留其余技能。",
+          "接入的 MCP 客户端可以查找工作区成员，把 Issue 指派给具体的人。",
+        ],
+        improvements: [
+          "Issue 打开更快（CLI 也一样），评论、项目进度和收件箱未读数加载也更快。",
+          "智能体频繁评论和更新 Issue 时，已打开的页面和后台标签页发出的请求大幅减少。",
+          "运行的实时日志只推送给正在查看的人，繁忙工作区的流量大幅降低。",
+          "使用 DeepSeek API 的自托管部署会关闭思考模式，更快生成聊天标题和推荐后续操作。",
+        ],
+        fixes: [
+          "Claude 运行会等后台任务回报后才结束，提前退出时显示真实错误而非管道关闭报错。",
+          "移除 Issue 的负责人后会记入动态，智能体还没开始的排队运行也会取消。",
+          "因配额不足被拒的运行计为零用量，MiniMax Code 运行显示真实费用而非 $0.00。",
+          "守护进程清理和桌面端「设置 → 存储空间」会保留含未提交修改、未推送提交或 stash 的检出。",
+          "在已启用 Connected Apps 的工作区，Droid、Amp 和部分 OpenCode 2.x 运行不再启动前就失败。",
+          "Windows 上用户目录名较长时，使用 unelevated 沙箱的 Codex 运行也能正常执行命令。",
+          "使用 multica[bot] 时，没有 GitHub 凭据的机器也能检出私有仓库，损坏的仓库缓存会自动修复。",
+          "Telegram 回复中的 Issue 引用会链接到 Multica 页面，用下划线写的斜体也能正确显示。",
+          "连接飞书 / Lark 时会申请 lark-cli 所需的权限，智能体能读到邮件主题和正文。",
+          "自托管部署的 SMTP 服务器只支持 LOGIN 认证时，也能正常发送登录邮件。",
+          "聊天消息发送途中切换工作区，不再清空草稿或把消息发到错误的工作区。",
+          "聊天中删掉的待上传附件不会再复活，回到底部后也会继续跟随新回复。",
+          "重新提交失败的快速创建时遇到网络错误，原附件会保留，再试一次即可。",
+          "长 Issue 里的宽表格不再把滚动拉回底部，解决讨论后也会停留在原位置。",
+          "修复文档评论报错、减少动态效果下的 Mermaid 图表、Windows 浮层、小队归档、移动端项目页等问题。",
+        ],
+      },
+      {
+        version: "0.16.0",
+        date: "2026-12-15",
+        title: "Multica Cloud 推出套餐与账单，可免费试用 Business，CLI 支持无浏览器登录",
+        changes: [],
+        features: [
+          "Multica Cloud 推出 Free、Pro 和 Business 套餐，按人类成员计费，智能体和运行时在所有套餐中均不限量。",
+          "可免绑卡试用 Business 14 天，并在「设置 → 账单与套餐」中升级和管理账单。",
+          "年付省 20%；2027 年 1 月 31 日前新订年付套餐，首年 7 折。",
+          "在没有浏览器的机器上运行 multica login --remote，在任意设备上授权后把登录码粘贴回终端即可。",
+          "在已启用 Connected Apps 的工作区，运行时会按需下载飞书 / Lark CLI，并在应用中显示安装状态。如设置了 MULTICA_LARK_CLI_PATH，请让它指向 1.0.46 或更高版本的 lark-cli。",
+          "GitHub App 允许时，使用 multica[bot] 的智能体可以重新运行或取消 GitHub Actions 运行。",
+        ],
+        improvements: [
+          "表格视图的创建和更新时间显示为「5 分钟前」这类相对时间，悬停即可查看精确时间。",
+          "Issue 动态不再重复显示其他位置已有的运行结果，每次唤醒签到只显示一次。",
+          "大型工作区里的搜索和收件箱「已归档」响应更快。",
+          "一次创建多个 Issue 或 PR 集中更新时，已打开的页面发出的请求大幅减少。",
+          "智能体指令优化：智能体读取的内置说明和 CLI 帮助文案更清晰、更一致。",
+        ],
+        fixes: [
+          "Codex 的 Persistent 思考级别显示正确，使用它的运行可以等待数小时，不会被当作空闲而中止。",
+          "归档智能体后会释放它的名称，新建或重命名智能体时可以再次使用。",
+          "使用中文或日文输入法选词时，按 Enter 或 Esc 不再误保存或取消输入。",
+          "子 Issue 的阶段选择器不再因阶段号过大而卡住，也可以直接输入任意阶段号。",
+          "Antigravity 运行在启动时或中途与服务商的连接断开后会自动重试。",
+          "Claude Code 插件自带的 MCP 服务器在智能体运行中能像在 Claude Code 里一样正常启动。",
+          "导入技能时支持协议名为大写的链接，例如 HTTPS://。",
+        ],
+      },
+      {
+        version: "0.15.1",
+        date: "2026-12-14",
+        title: "搜索全面提速、工作流步骤按说明流转，以及一批 Telegram 修复",
+        changes: [],
+        features: [
+          "工作流步骤可选「按说明判断」，由智能体按步骤说明决定 Issue 的下一步。",
+          "在步骤说明里输入 # 即可引用其他步骤，引用会随重命名更新，步骤被删除时会标出。",
+          "在已启用 Connected Apps 的工作区，可扫码连接个人飞书或 Lark 账号；团队账号即将支持。",
+          "同一次运行发出的每条评论都可「打开完整日志」，不再只有最后一条。",
+          "CLI 新增 project create --workflow 和 workflow handoff set --route-by-instructions。",
+        ],
+        improvements: [
+          "搜索全面提速，⌘K、@ 与 # 提及和 Issue 选择器都能更快给出结果。",
+          "收件箱的延后、归档和下一条操作移到 Issue 顶栏，不再浮在回复框上方。",
+          "在「进入时交给」里统一选择工作流步骤的接手人，并能看到是否会立即运行。",
+          "@ 提及中文档排得更靠前，搜索也会把近期活跃的 Issue 排在旧 Issue 之前。",
+          "Issue 动态在一个可滚动的列表里展示完整历史，不再折叠较早的记录。",
+          "桌面端下载好更新后，每个版本会主动弹出一次提示；选「稍后」则收进应用导航栏。",
+          "全应用的滚动条变细，只在滚动或指针靠近边缘时出现。",
+          "桌面端切换标签页或收件箱条目时更快显示 Issue，页面和 CLI 发出的请求也更少。",
+        ],
+        fixes: [
+          "智能体在 Telegram 能收到整组相册、富文本、隐藏链接的地址，以及你回复的消息或片段。",
+          "Telegram 回复能正确显示引用块、GIF 动图、图片和文件链接，以及含特殊空格或 Emoji 的文件名。",
+          "群组升级为超级群后 Telegram 会保留原会话，智能体换绑机器人后也能继续收到消息。",
+          "转发的 Telegram 消息不再触发命令，论坛话题里的消息也不再被当作回复。",
+          "智能体能回读 Telegram 历史对话；成员没有权限或对离线智能体发 /new 时，机器人会给出回复。",
+          "飞书回复包含多个表格时也能送达，卡片被飞书拒收时会改用纯文本重发。",
+          "智能体发出的评论没有触发任何其他智能体时会收到提示，减少漏掉的交接。",
+          "Kimi、Hermes 等 ACP 智能体异常停止时显示为失败，用量估算新增 GPT-6.2 和 GPT-6.3 Astra 价格。",
+          "使用 multica[bot] 的智能体在复用的会话中也能推送代码，GitHub App 允许时还能写入 GitHub Issue。",
+          "你本机的 OpenCode MCP 配置不再导致 OpenCode 运行失败，仓库检出在跨磁盘和慢速网络下也能完成。",
+          "设在固定时间的自动化和定时唤醒，在夏令时切换当天恰好运行一次。",
+          "把 Issue 移出「待规划」时，不会再为智能体额外排一次没人要求的运行。",
+          "从收件箱重新提交失败的快速创建，会保留项目、父 Issue、优先级、截止日期和附件。",
+          "一次粘贴多个文件会全部保留，选中文字到评论末尾时也会显示「加入回复」。",
+          "修复桌面端存储空间报错、巴西葡语文案、聊天列表、Pi、Connected Apps、CLI 和守护进程的小问题。",
+        ],
+      },
       {
         version: "0.15.0",
         date: "2026-12-11",

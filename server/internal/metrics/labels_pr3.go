@@ -423,3 +423,51 @@ func NormalizeContactSalesSource(value string) string {
 func NormalizeChatOutputLocalPathKind(value string) string {
 	return normalizeFromAllowList(value, knownChatOutputLocalPathKinds, "other")
 }
+
+var (
+	knownBillingTrialSources = map[string]string{
+		"new_workspace":      "new_workspace",
+		"existing_workspace": "existing_workspace",
+		"other":              "other",
+	}
+	knownBillingCheckoutKinds = map[string]string{
+		"subscription":    "subscription",
+		"autopilot_addon": "autopilot_addon",
+		"other":           "other",
+	}
+	knownBillingPlans = map[string]string{
+		"free":     "free",
+		"pro":      "pro",
+		"business": "business",
+		"none":     "none",
+		"other":    "other",
+	}
+	knownBillingIntervals = map[string]string{
+		"month": "month",
+		"year":  "year",
+		"none":  "none",
+		"other": "other",
+	}
+)
+
+func NormalizeBillingTrialSource(value string) string {
+	return normalizeFromAllowList(value, knownBillingTrialSources, "other")
+}
+
+func NormalizeBillingCheckoutKind(value string) string {
+	return normalizeFromAllowList(value, knownBillingCheckoutKinds, "other")
+}
+
+func NormalizeBillingPlan(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "none"
+	}
+	return normalizeFromAllowList(value, knownBillingPlans, "other")
+}
+
+func NormalizeBillingInterval(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "none"
+	}
+	return normalizeFromAllowList(value, knownBillingIntervals, "other")
+}

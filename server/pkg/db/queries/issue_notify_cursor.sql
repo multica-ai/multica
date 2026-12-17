@@ -81,87 +81,106 @@ LIMIT @row_limit;
 -- recovery is a leader task (condition 1), and a recovery signal that was
 -- never dispatched must not hold settlement until the max-silence fallback
 -- (MUL-10967).
-SELECT (
-    EXISTS (
-        SELECT 1
-        FROM agent_task_queue t
-        LEFT JOIN agent_runtime r ON r.id = t.runtime_id
-        WHERE t.issue_id = @issue_id::uuid
-          AND (sqlc.narg('exclude_task_id')::uuid IS NULL OR t.id <> sqlc.narg('exclude_task_id')::uuid)
-          AND (
-              t.status IN ('running', 'waiting_local_directory')
-              OR (
-                  t.status IN ('queued', 'dispatched', 'deferred')
-                  AND (t.runtime_id IS NULL OR r.status = 'online')
-              )
-          )
-    )
-    OR EXISTS (
-        SELECT 1
-        FROM issue_wakeup w
-        WHERE w.issue_id = @issue_id::uuid
-          AND w.enabled
-          AND (
-              (
-                  w.system_rule IS NULL
-                  AND w.mode = 'once'
-                  AND w.expires_at IS NOT NULL
-                  AND w.expires_at > now()
-              )
-              OR (
-                  w.system_rule = 'child_done'
-                  AND EXISTS (
-                      SELECT 1
-                      FROM issue child
-                      JOIN agent_task_queue ct ON ct.issue_id = child.id
-                      LEFT JOIN agent_runtime cr ON cr.id = ct.runtime_id
-                      WHERE child.parent_issue_id = @issue_id::uuid
-                        AND child.workspace_id = w.workspace_id
-                        AND child.status NOT IN ('done', 'cancelled')
-                        AND NOT EXISTS (
-                            SELECT 1 FROM issue_status s
-                            WHERE s.workspace_id = child.workspace_id
-                              AND s.key = child.status
-                              AND s.category IN ('done', 'closed')
-                        )
-                        AND (
-                            ct.status IN ('running', 'waiting_local_directory')
-                            OR (
-                                ct.status IN ('queued', 'dispatched', 'deferred')
-                                AND (ct.runtime_id IS NULL OR cr.status = 'online')
-                            )
-                        )
-                  )
-              )
-              OR (
-                  w.system_rule = 'blockers_done'
-                  AND EXISTS (
-                      SELECT 1
-                      FROM effective_issue_blocker b
-                      JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
-                      JOIN agent_task_queue bt ON bt.issue_id = blocker.id
-                      LEFT JOIN agent_runtime br ON br.id = bt.runtime_id
-                      WHERE b.workspace_id = w.workspace_id
-                        AND b.issue_id = w.issue_id
-                        AND blocker.status NOT IN ('done', 'cancelled')
-                        AND NOT EXISTS (
-                            SELECT 1 FROM issue_status s
-                            WHERE s.workspace_id = blocker.workspace_id
-                              AND s.key = blocker.status
-                              AND s.category IN ('done', 'closed')
-                        )
-                        AND (
-                            bt.status IN ('running', 'waiting_local_directory')
-                            OR (
-                                bt.status IN ('queued', 'dispatched', 'deferred')
-                                AND (bt.runtime_id IS NULL OR br.status = 'online')
-                            )
-                        )
-                  )
-              )
-          )
-    )
-)::boolean AS has_active_work;
+--
+-- The statement does not read agent_runtime (MUL-11289). Heartbeats rewrite
+-- that table continuously, so autovacuum analyzes and vacuums it far more often
+-- than the other tables here, and each pass invalidates every cached plan that
+-- references it. This statement is expensive to plan, so it leaves the runtime
+-- check to the caller instead:
+--   - definitely_active: work that counts whatever its runtime's status;
+--   - pending_runtime_ids: runtimes of the queued / dispatched / deferred tasks
+--     that count only while their runtime is online; empty when
+--     definitely_active is true.
+-- The issue has active work when definitely_active is true or
+-- AnyAgentRuntimeOnline reports one of pending_runtime_ids online.
+WITH work AS (
+    SELECT t.status, t.runtime_id
+    FROM agent_task_queue t
+    WHERE t.issue_id = @issue_id::uuid
+      AND (sqlc.narg('exclude_task_id')::uuid IS NULL OR t.id <> sqlc.narg('exclude_task_id')::uuid)
+      AND t.status IN ('running', 'waiting_local_directory', 'queued', 'dispatched', 'deferred')
+    UNION ALL
+    -- The issue has at most one wakeup per system rule
+    -- (issue_wakeup_system_rule_idx), and a scalar workspace_id lets the
+    -- planner use it as an index key on both branches below.
+    SELECT ct.status, ct.runtime_id
+    FROM issue child
+    JOIN agent_task_queue ct ON ct.issue_id = child.id
+    WHERE child.parent_issue_id = @issue_id::uuid
+      AND child.workspace_id = (
+          SELECT w.workspace_id FROM issue_wakeup w
+          WHERE w.issue_id = @issue_id::uuid AND w.enabled AND w.system_rule = 'child_done'
+      )
+      AND child.status NOT IN ('done', 'cancelled')
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_status s
+          WHERE s.workspace_id = child.workspace_id
+            AND s.key = child.status
+            AND s.category IN ('done', 'closed')
+      )
+      AND ct.status IN ('running', 'waiting_local_directory', 'queued', 'dispatched', 'deferred')
+    UNION ALL
+    SELECT bt.status, bt.runtime_id
+    FROM effective_issue_blocker b
+    JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
+    JOIN agent_task_queue bt ON bt.issue_id = blocker.id
+    WHERE b.issue_id = @issue_id::uuid
+      AND b.workspace_id = (
+          SELECT w.workspace_id FROM issue_wakeup w
+          WHERE w.issue_id = @issue_id::uuid AND w.enabled AND w.system_rule = 'blockers_done'
+      )
+      AND blocker.status NOT IN ('done', 'cancelled')
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_status s
+          WHERE s.workspace_id = blocker.workspace_id
+            AND s.key = blocker.status
+            AND s.category IN ('done', 'closed')
+      )
+      AND bt.status IN ('running', 'waiting_local_directory', 'queued', 'dispatched', 'deferred')
+),
+-- MATERIALIZED keeps the check in one place, so the two references below
+-- evaluate it once.
+def AS MATERIALIZED (
+    SELECT (
+        EXISTS (
+            SELECT 1 FROM work
+            WHERE work.status IN ('running', 'waiting_local_directory')
+               OR work.runtime_id IS NULL
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM issue_wakeup w
+            WHERE w.issue_id = @issue_id::uuid
+              AND w.enabled
+              AND w.system_rule IS NULL
+              AND w.mode = 'once'
+              AND w.expires_at IS NOT NULL
+              AND w.expires_at > now()
+        )
+    ) AS active
+)
+-- Once some work is definitely active, the EXISTS above has stopped reading
+-- work; skipping the runtime list keeps the rest of it unread.
+SELECT
+    def.active::boolean AS definitely_active,
+    CASE
+        WHEN def.active THEN '{}'::uuid[]
+        ELSE ARRAY(
+            SELECT DISTINCT work.runtime_id FROM work
+            WHERE work.status IN ('queued', 'dispatched', 'deferred')
+              AND work.runtime_id IS NOT NULL
+        )
+    END::uuid[] AS pending_runtime_ids
+FROM def;
+
+-- name: AnyAgentRuntimeOnline :one
+-- Second step of IssueHasActiveWork: a primary-key lookup, cheap to plan again
+-- after each autovacuum pass on agent_runtime.
+SELECT EXISTS (
+    SELECT 1 FROM agent_runtime
+    WHERE id = ANY(@ids::uuid[])
+      AND status = 'online'
+)::boolean AS any_online;
 
 -- name: TaskHasActiveDelegatedRecovery :one
 -- Reports whether @task_id's terminal failure has an unsettled delegated

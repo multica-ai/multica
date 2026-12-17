@@ -7,8 +7,14 @@ export interface UpdaterPreferences {
 export interface UpdatePromptState {
   /** Downloaded version ready to install on restart, or null when none is ready. */
   version: string | null;
-  /** True when this window should proactively open the update popover once for this version. */
+  /** True when this window should proactively open the bottom-right update card once for this version. */
   shouldAutoOpen: boolean;
+  /**
+   * True once the user deferred/dismissed this version so the persistent AppRail
+   * entry should surface across all windows. Omitted by older preloads, which
+   * callers treat as `!shouldAutoOpen`.
+   */
+  dismissed?: boolean;
 }
 
 export type UpdaterFailureReason = "unavailable" | "network" | "unknown";

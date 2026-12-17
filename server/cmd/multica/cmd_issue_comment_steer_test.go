@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -38,5 +39,45 @@ func TestFinishIssueCommentAddReportsBlockedMentions(t *testing.T) {
 	}
 	if strings.Contains(got, "55555555") || strings.Count(got, steeredID) != 0 {
 		t.Errorf("stderr reported a started or already-reported target:\n%s", got)
+	}
+}
+
+func TestFinishIssueCommentAddNoAgentRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name, format     string
+		result           map[string]any
+		replayed, report bool
+	}{
+		{"table", "table", map[string]any{"no_agent_route": true}, false, true},
+		{"json", "json", map[string]any{"no_agent_route": true}, false, true},
+		{"implicit route or older server", "table", map[string]any{}, false, false},
+		{"replay", "table", map[string]any{"no_agent_route": true}, true, false},
+		{"invalid flag", "table", map[string]any{"no_agent_route": "true"}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newIssueCommentAddTestCmd()
+			if err := cmd.Flags().Set("output", tc.format); err != nil {
+				t.Fatal(err)
+			}
+			stderr := captureStderr(t)
+			out, err := captureStdout(t, func() error {
+				return finishIssueCommentAdd(cmd, "TST-1", nil, tc.result, tc.replayed)
+			})
+			report := stderr.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(report, "triggered no agent") != tc.report {
+				t.Fatalf("unexpected stderr %q", report)
+			}
+			if tc.format == "json" {
+				var result map[string]any
+				if err := json.Unmarshal([]byte(out), &result); err != nil || result["no_agent_route"] != true {
+					t.Fatalf("unexpected JSON %q (%v)", out, err)
+				}
+			} else if out != "" {
+				t.Fatalf("unexpected stdout %q", out)
+			}
+		})
 	}
 }

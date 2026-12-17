@@ -73,9 +73,18 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 ORDER BY created_at ASC, id ASC;
 
 -- name: ListAttachmentURLsByIssueOrComments :many
+-- Runs once per deleted issue while the delete transaction holds the
+-- workspace's issue-blocker graph lock. Written as two index lookups: an OR of
+-- the issue and its comments' subquery made the planner scan the whole
+-- attachment table (MUL-11359). The second branch skips rows the first already
+-- returned, so each attachment appears once, as before.
 SELECT a.url FROM attachment a
 WHERE a.issue_id = $1
-   OR a.comment_id IN (SELECT c.id FROM comment c WHERE c.issue_id = $1);
+UNION ALL
+SELECT a.url FROM attachment a
+JOIN comment c ON c.id = a.comment_id
+WHERE c.issue_id = $1
+  AND a.issue_id IS DISTINCT FROM $1;
 
 -- name: DeleteCommentAttachments :many
 -- Part of the comment delete transaction: removes the deleted comment's

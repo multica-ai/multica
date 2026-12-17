@@ -42,6 +42,12 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "ライセンス — Multica",
       ogDescription: "組織内でのセルフホストは無料です。Multica をホスティングサービスとして他者に提供するには商用ライセンスが必要です。",
     },
+    pricing: {
+      title: "料金",
+      description: "小さなチームは無料。Pro と Business はメンバー単位、Enterprise はセキュリティとセルフホスト向け。エージェントはどのプランでも無制限です。",
+      ogTitle: "料金 — Multica",
+      ogDescription: "支払うのはチームの人数分。エージェントは使い放題。",
+    },
     privacy: {
       title: "プライバシーポリシー",
       description: "Multica が multica.ai と Multica Cloud で個人情報をどのように収集、利用、保護するか。",
@@ -80,6 +86,9 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     header: {
       home: "Multica ホーム",
+      navigation: "メインナビゲーション",
+      docs: "ドキュメント",
+      menu: "メニュー",
       githubStars: "GitHub、スター {count}",
       logIn: "ログイン",
       getStarted: "始める",
@@ -139,9 +148,9 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       title: "コーディングエージェントで開発するチームのために",
       items: {
         runtimes: {
-          title: "自分のマシンでも、クラウドでも",
-          body: "コマンドひとつでノート PC やサーバーをつなぐと、Antigravity、Claude Code、Codex などのツールを自動検出。マネージドなクラウドサンドボックスでも動かせます。",
-          alt: "ランタイムのページ。2 台のマシンと Multica Cloud、それぞれで見つかったコーディングツールが並んでいる",
+          title: "チームのマシンやサーバーをそのまま接続",
+          body: "コマンドひとつでノート PC やチームサーバーをつなぐと、Antigravity、Claude Code、Codex などのツールを自動検出。マネージドなクラウドサンドボックスも近日公開予定です。",
+          alt: "ランタイムのページ。2 台のチームマシンと自動検出されたコーディングツール、近日公開の Multica Cloud が並んでいる",
         },
         workflows: {
           title: "ワークフローが、すべてのステップを引き継ぐ",

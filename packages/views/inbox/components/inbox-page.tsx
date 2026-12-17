@@ -13,8 +13,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { useModalStore } from "@multica/core/modals";
-import { useIssueDraftStore } from "@multica/core/issues/stores/draft-store";
 import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
@@ -100,6 +98,11 @@ import { InboxList } from "./inbox-list";
 import { InboxFilterMenu } from "./inbox-filter-menu";
 import { InboxFilterChipsBar } from "./inbox-filter-options";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
+import {
+  resolveInboxIssueStatus,
+  useInboxMarkDoneEligible,
+  useMarkDoneArchive,
+} from "./use-mark-done-archive";
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "./use-unsubscribe-archive";
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
 import { InboxTabs } from "./inbox-tabs";
@@ -118,6 +121,7 @@ import {
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
+import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxEmptyState } from "./inbox-empty-state";
 import { InboxKeptActions, useKeptInboxRowText } from "./inbox-kept-actions";
 import { inboxListLoad, useFilteredInboxRows } from "./use-filtered-inbox-rows";
@@ -741,6 +745,37 @@ export function InboxPage() {
   const settledNotice = settledRow && !settledRow.item.issue_id ? settledRow : null;
   const { cause: settledCause } = useAutoArchiveCause(settledNotice);
 
+  const canMarkDone = useInboxMarkDoneEligible(wsId);
+  const markDoneArchive = useMarkDoneArchive();
+  const handleMarkDoneArchive = (id: string) => {
+    const item = listedItems.find((i) => i.id === id);
+    if (!item?.issue_id || !canMarkDone(item)) return;
+    const prevStatus = resolveInboxIssueStatus(queryClient, wsId, item);
+    if (!prevStatus) return;
+    const label = clearedLabelForItem(item);
+    const key = inboxRowKey(item);
+    const href = inboxRowHref(wsPaths, item);
+    const wasSelected = key === selectedKey;
+    const actionId = markDoneArchive({
+      id: item.id,
+      issueId: item.issue_id,
+      prevStatus,
+      label,
+      returnHref: wasSelected ? href : undefined,
+    });
+    advanceSelectionPast(id, listedItems, {
+      kind: "done_archived",
+      actionId,
+      itemId: item.id,
+      issueId: item.issue_id,
+      prevStatus,
+      key,
+      label,
+      href,
+      clearedAt: Date.now(),
+    });
+  };
+
   const unsubscribable = useInboxUnsubscribable(wsId);
   const unsubscribeArchive = useUnsubscribeArchive();
   const handleUnsubscribeArchive = (id: string, scope: InboxUnsubscribeScope = "issue") => {
@@ -835,6 +870,7 @@ export function InboxPage() {
   // the selection and toasts exactly like the row actions do.
   const commandBarHandlersRef = useRef({
     handleArchive,
+    handleMarkDoneArchive,
     handleMarkUnread,
     handleMarkAllRead,
     handleArchiveAllRead,
@@ -842,23 +878,28 @@ export function InboxPage() {
   useEffect(() => {
     commandBarHandlersRef.current = {
       handleArchive,
+      handleMarkDoneArchive,
       handleMarkUnread,
       handleMarkAllRead,
       handleArchiveAllRead,
     };
   });
   const commandBarItem = isArchivedView ? null : selected;
+  const commandBarCanMarkDone = !!commandBarItem && !settledRow && canMarkDone(commandBarItem);
   useRegisterCommandBarContext(
     useMemo(
       () => ({
         kind: "inbox",
         item: commandBarItem,
         archive: (id: string) => commandBarHandlersRef.current.handleArchive(id),
+        markDone: commandBarCanMarkDone
+          ? (id: string) => commandBarHandlersRef.current.handleMarkDoneArchive(id)
+          : undefined,
         markUnread: (id: string) => commandBarHandlersRef.current.handleMarkUnread(id),
         markAllRead: () => commandBarHandlersRef.current.handleMarkAllRead(),
         archiveAllRead: () => commandBarHandlersRef.current.handleArchiveAllRead(),
       }),
-      [commandBarItem],
+      [commandBarItem, commandBarCanMarkDone],
     ),
   );
 
@@ -990,6 +1031,8 @@ export function InboxPage() {
         onMarkRead: handleMarkRead,
         onMarkUnread: handleMarkUnread,
         onAction: isArchivedView ? handleUnarchive : handleArchive,
+        onMarkDone: handleMarkDoneArchive,
+        canMarkDone,
         onDelete: (id) => setDeleteTarget(selectionItems.find((item) => item.id === id) ?? null),
         onUnsubscribeArchive: handleUnsubscribeArchive,
         canUnsubscribe: unsubscribable,
@@ -1304,19 +1347,11 @@ export function InboxPage() {
             size="sm"
             variant={detailItem.type === "quick_create_failed" ? "outline" : undefined}
             onClick={() => {
-              // Seed the legacy advanced form with the original prompt so the
-              // user can recover their input in the full editor instead of
-              // retyping. The agent picker hint becomes the assignee
-              // candidate (still editable).
-              const prompt = detailItem.details?.original_prompt ?? "";
-              const agentId = detailItem.details?.agent_id;
-              useIssueDraftStore.getState().setManual({
-                description: prompt,
-                ...(agentId
-                  ? { assigneeType: "agent" as const, assigneeId: agentId }
-                  : {}),
-              });
-              useModalStore.getState().open("create-issue");
+              // Open the full form in an isolated draft seeded with the
+              // original request (prompt, agent or squad, project, parent,
+              // priority, due date, attachments) so recovery neither loses
+              // those fields nor overwrites an unsent draft (#12639).
+              void openQuickCreateFullForm(detailItem, () => toast.error(t(($) => $.errors.quick_create_recovery_failed)));
             }}
           >
             {t(($) => $.detail.edit_advanced)}

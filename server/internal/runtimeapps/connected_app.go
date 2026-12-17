@@ -24,6 +24,13 @@ type ConnectedApp struct {
 	CLIAppID         string `json:"cli_app_id,omitempty"`
 	CLIProxyURL      string `json:"cli_proxy_url,omitempty"`
 	CLIBinaryMissing bool   `json:"cli_binary_missing,omitempty"`
+	// CLIProxyUnavailable marks a connected CLI app whose task-local auth
+	// sidecar did not start, so the CLI cannot be used in this run.
+	CLIProxyUnavailable bool `json:"cli_proxy_unavailable,omitempty"`
+	// MCPUnavailable marks an app in a run whose runtime cannot load
+	// Multica-managed MCP servers, so neither the app's own server nor the
+	// `multica_apps` gateway is mounted. Set by the daemon.
+	MCPUnavailable bool `json:"mcp_unavailable,omitempty"`
 }
 
 // MCPOverlayResult carries both the secret-bearing MCP config overlay and the

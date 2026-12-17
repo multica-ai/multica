@@ -521,6 +521,7 @@ func TestBuildChatPromptChannelAwareness(t *testing.T) {
 		execenv.ChannelTypeFeishu,
 		execenv.ChannelTypeWecom,
 		execenv.ChannelTypeDingtalk,
+		execenv.ChannelTypeTelegram,
 		execenv.ChannelTypeWeixin,
 	} {
 		t.Run(channelType+" transcript prompt does not contradict itself", func(t *testing.T) {
@@ -1264,8 +1265,9 @@ func TestBuildPromptResumedNoDeltaDoesNotForceThreadRead(t *testing.T) {
 
 	for _, want := range []string{
 		"triggering comment is already included above",
+		"Server check complete.",
 		"No other new comments on this issue since your last run",
-		"issue-wide delta is empty",
+		"which answers the scan workflow step 2 requires",
 		"if resumed memory is not enough",
 		"multica issue comment list " + issueID + " --thread thread-root-1 --tail 30 --compact --output json",
 	} {
@@ -1416,6 +1418,7 @@ func TestBuildPromptResumedDeltaUnavailableStillRequiresScan(t *testing.T) {
 			t.Errorf("resumed prompt with no delta must hand over the scan\n--- output ---\n%s", out)
 		}
 		for _, banned := range []string{
+			"Server check complete.",
 			"No other new comments on this issue since your last run",
 			"which answers the scan workflow step 2 requires",
 		} {
@@ -1431,6 +1434,7 @@ func TestBuildPromptResumedDeltaUnavailableStillRequiresScan(t *testing.T) {
 		out := BuildPrompt(task, "claude")
 
 		for _, want := range []string{
+			"Server check complete.",
 			"No other new comments on this issue since your last run",
 			"which answers the scan workflow step 2 requires",
 		} {
@@ -1779,9 +1783,8 @@ func TestCommentReplyThreadsGrouping(t *testing.T) {
 
 // TestBuildCommentPromptCrossThreadFansOutReplies is the end-to-end prompt
 // assertion for the screenshot scenario: three separate root comments coalesced
-// into one run must produce a per-thread reply plan (one reply per thread),
-// explicitly overriding the "one comment per run" rule, instead of the single
-// --parent cookbook.
+// into one run must produce a per-thread reply plan (one reply per thread)
+// instead of the single --parent cookbook.
 func TestBuildCommentPromptCrossThreadFansOutReplies(t *testing.T) {
 	task := Task{
 		IssueID:               "issue-xthread-2",
@@ -1799,14 +1802,25 @@ func TestBuildCommentPromptCrossThreadFansOutReplies(t *testing.T) {
 
 	for _, want := range []string{
 		"3 DISTINCT threads",
-		"Post ONE reply per thread",
-		"OVERRIDES",
+		"Post ONE reply per thread — 3 in total.",
+		"Do NOT merge separate threads into one comment or post twice in the same thread",
+		"except the one corrected-mention follow-up `## Output` allows",
 		"--parent c1",
 		"--parent c2",
 		"--parent c3",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("cross-thread prompt must contain %q, got:\n%s", want, out)
+		}
+	}
+	// MUL-11245: the retired "post exactly one comment per run" override must not creep back.
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(out, retired) {
+			t.Errorf("cross-thread prompt must not contain retired override text %q, got:\n%s", retired, out)
 		}
 	}
 	// The single-parent cookbook must NOT be used when fanning out.
@@ -2389,6 +2403,13 @@ func TestPromptCarriesJoinedWakeups(t *testing.T) {
 	}
 }
 
+// The resumed parent block's read condition: reuse only a parent this session
+// has itself read, and re-read when that is not so or the context looks stale.
+const (
+	resumedParentReuse  = "Reuse context only if you've read this parent in this session and still have that context."
+	resumedParentReread = "Otherwise, or if it appears stale, run both with the opening reads."
+)
+
 // A sub-issue's run is pointed at its parent whatever started it (MUL-8441).
 // The claim JSON decodes into the block, a resumed session gets the short form
 // that still names the commands, and a run without a parent is unchanged.
@@ -2430,9 +2451,13 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 	}
 
 	resumed := BuildPrompt(Task{IssueID: "issue-1", PriorSessionID: "s1", ParentIssue: parent}, "claude")
-	for _, want := range append([]string{header, "If you have not read the parent in this session, read it in the same turn as the reads above"}, readCmds...) {
-		if !strings.Contains(resumed, want) {
-			t.Errorf("resumed prompt lacks %q:\n%s", want, resumed)
+	for _, want := range append([]string{
+		"[Parent issue]\nMUL-9 \"Merge PRs from Multica\" (in_progress)",
+		resumedParentReuse,
+		resumedParentReread,
+	}, readCmds...) {
+		if strings.Count(resumed, want) != 1 {
+			t.Errorf("resumed prompt should contain %q once:\n%s", want, resumed)
 		}
 	}
 	// MUL-10028: neither form may order the parent reads one after another.
@@ -2441,20 +2466,38 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 			t.Errorf("%s parent block orders the parent reads:\n%s", name, out)
 		}
 	}
-	if strings.Contains(resumed, "Read the parent in the same turn") {
+	if strings.Contains(resumed, "Read the parent in the same turn") || strings.Contains(resumed, "multica issue children") {
 		t.Errorf("resumed prompt repeats the full parent instruction:\n%s", resumed)
 	}
 
 	// A resume the server could only serve from an older session reconstructs,
 	// so it gets the full instruction.
 	fallback := BuildPrompt(Task{IssueID: "issue-1", PriorSessionID: "s0", PriorSessionResumeUnavailable: true, ParentIssue: parent}, "claude")
-	if !strings.Contains(fallback, "Read the parent in the same turn") {
+	if block := buildParentIssueBlock(decoded); block == "" || !strings.Contains(fallback, block) {
 		t.Errorf("fallback-session prompt lacks the full parent instruction:\n%s", fallback)
 	}
 
 	noIdentifier := BuildPrompt(Task{IssueID: "issue-1", ParentIssue: &ParentIssueData{ID: "parent-uuid", Title: "T", Status: "todo"}}, "claude")
 	if !strings.Contains(noIdentifier, "sub-issue of parent-uuid \"T\" (status: todo).") {
 		t.Errorf("parent without identifier must be named by ID:\n%s", noIdentifier)
+	}
+
+	// The resumed form must not let context alone stand in for a read: a
+	// session that only heard the parent summarized has not read it.
+	if strings.Contains(resumed, "Reuse current parent context.") {
+		t.Errorf("resumed prompt lets any parent context replace reading this parent:\n%s", resumed)
+	}
+
+	// A resumed session can belong to a child that has since moved; it has
+	// not read the new parent, so the same read condition must apply to it.
+	moved := decoded
+	moved.PriorSessionID = "s1"
+	moved.ParentIssue = &ParentIssueData{ID: "new-parent", Title: "New scope", Status: "todo"}
+	out := BuildPrompt(moved, "claude")
+	for _, want := range []string{`new-parent "New scope" (todo)`, resumedParentReuse, resumedParentReread, "issue get new-parent", "issue comment list new-parent"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("resumed prompt lacks current parent fact %q:\n%s", want, out)
+		}
 	}
 
 	for name, task := range map[string]Task{
