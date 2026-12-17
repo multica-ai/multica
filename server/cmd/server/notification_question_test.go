@@ -7,6 +7,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -101,5 +102,34 @@ func TestNotification_AgentQuestionGoesToAskerAndRetiresOnAnswer(t *testing.T) {
 	})
 	if active, archived := countInboxByTypeForRecipient(t, askerID, "agent_question"); active != 0 || archived != 1 {
 		t.Fatalf("answer should archive the asker's agent_question, active=%d archived=%d", active, archived)
+	}
+}
+
+// Acting on an issue clears your own notifications for it, but not another
+// agent's unanswered question: that one is cleared by its own answer.
+func TestActorAutoArchiveKeepsOpenQuestions(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newNotificationBus(t, queries)
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() {
+		cleanupInboxForIssue(t, issueID)
+		cleanupTestIssue(t, issueID)
+	})
+	for _, typ := range []string{"agent_question", "new_comment"} {
+		if _, err := testPool.Exec(context.Background(), `
+			INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, details)
+			VALUES ($1, 'member', $2, $3, 'info', $4, 'question test', '{"comment_id":"00000000-0000-4000-8000-0000000000d1"}')
+		`, testWorkspaceID, testUserID, typ, issueID); err != nil {
+			t.Fatalf("seed %s: %v", typ, err)
+		}
+	}
+
+	inbox.ArchiveActorIssueInbox(context.Background(), queries, bus, testWorkspaceID, issueID, "member", testUserID, inbox.AutoArchiveAgentTriggerPref)
+
+	if active, _ := countInboxByTypeForRecipient(t, testUserID, "agent_question"); active != 1 {
+		t.Fatalf("the open question's reminder must stay, active=%d", active)
+	}
+	if active, _ := countInboxByTypeForRecipient(t, testUserID, "new_comment"); active != 0 {
+		t.Fatalf("other notifications are still archived, active=%d", active)
 	}
 }

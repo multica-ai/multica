@@ -675,6 +675,20 @@ WHERE id = @id
   AND deleted_at IS NULL
 RETURNING *;
 
+-- name: ReopenCommentQuestion :one
+-- Opens an agent question again after its accepted answer was deleted: the
+-- answer's follow-up run is cancelled with it, so the question must take a
+-- new answer instead of staying closed with nothing acting on it.
+UPDATE comment
+SET question_answered_at = NULL,
+    question_answer_comment_id = NULL,
+    revision = revision + 1,
+    updated_at = now()
+WHERE workspace_id = @workspace_id
+  AND question_answer_comment_id = @answer_comment_id
+  AND deleted_at IS NULL
+RETURNING *;
+
 -- name: BumpCommentRevision :one
 UPDATE comment
 SET revision = revision + 1,

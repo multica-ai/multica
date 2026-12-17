@@ -2607,6 +2607,63 @@ func (q *Queries) PinComment(ctx context.Context, arg PinCommentParams) (Comment
 	return i, err
 }
 
+const reopenCommentQuestion = `-- name: ReopenCommentQuestion :one
+UPDATE comment
+SET question_answered_at = NULL,
+    question_answer_comment_id = NULL,
+    revision = revision + 1,
+    updated_at = now()
+WHERE workspace_id = $1
+  AND question_answer_comment_id = $2
+  AND deleted_at IS NULL
+RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id
+`
+
+type ReopenCommentQuestionParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	AnswerCommentID pgtype.UUID `json:"answer_comment_id"`
+}
+
+// Opens an agent question again after its accepted answer was deleted: the
+// answer's follow-up run is cancelled with it, so the question must take a
+// new answer instead of staying closed with nothing acting on it.
+func (q *Queries) ReopenCommentQuestion(ctx context.Context, arg ReopenCommentQuestionParams) (Comment, error) {
+	row := q.db.QueryRow(ctx, reopenCommentQuestion, arg.WorkspaceID, arg.AnswerCommentID)
+	var i Comment
+	err := row.Scan(
+		&i.ID,
+		&i.IssueID,
+		&i.AuthorType,
+		&i.AuthorID,
+		&i.Content,
+		&i.Type,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ParentID,
+		&i.WorkspaceID,
+		&i.ResolvedAt,
+		&i.ResolvedByType,
+		&i.ResolvedByID,
+		&i.SourceTaskID,
+		&i.QuickActionID,
+		&i.ViaPluginID,
+		&i.Revision,
+		&i.RecoverySettledAt,
+		&i.DeletedAt,
+		&i.SuppressedAgentIds,
+		&i.PinnedAt,
+		&i.PinnedByType,
+		&i.PinnedByID,
+		&i.ActorSource,
+		&i.ActorSourceLabel,
+		&i.Question,
+		&i.QuestionAnswer,
+		&i.QuestionAnsweredAt,
+		&i.QuestionAnswerCommentID,
+	)
+	return i, err
+}
+
 const resolveComment = `-- name: ResolveComment :one
 UPDATE comment SET
     resolved_at = COALESCE(resolved_at, now()),

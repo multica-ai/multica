@@ -68,9 +68,8 @@ type AnswerCommentQuestionRequest struct {
 // AnswerCommentQuestionResponse returns both sides of the exchange so the
 // client can update the card and append the answer without a refetch.
 type AnswerCommentQuestionResponse struct {
-	Question        CommentResponse         `json:"question"`
-	Answer          CommentResponse         `json:"answer"`
-	TriggerOutcomes []CommentTriggerOutcome `json:"trigger_outcomes,omitempty"`
+	Question CommentResponse `json:"question"`
+	Answer   CommentResponse `json:"answer"`
 }
 
 // AnswerCommentQuestion records a member's answer to an agent question.
@@ -122,6 +121,23 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 	if question.QuestionAnsweredAt.Valid {
 		h.writeQuestionAlreadyAnswered(w, r, question)
+		return
+	}
+	// Only someone who may start the asking agent can close its question: an
+	// accepted answer is a promise that the agent continues with it. Checked
+	// before anything is written, so a refused answer leaves the card open for
+	// someone who can (the same rule as replying to start that agent).
+	agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+		ID:          question.AuthorID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil || question.AuthorType != "agent" || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+		writeError(w, http.StatusConflict, "the agent that asked cannot continue right now")
+		return
+	}
+	originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceID) {
+		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
 		return
 	}
 
@@ -211,6 +227,27 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 
 	answer := result.answer.Comment()
+
+	// Start the asking agent before anyone hears about the answer. If no run
+	// takes it (the agent lost its runtime a moment ago, a store error), the
+	// answer is taken back and the question reopened, so the card stays
+	// answerable instead of closed with nothing acting on it.
+	triggers, _ := h.computeCommentAgentTriggers(r.Context(), issue, answer.Content, &result.question, actorType, actorID, commentTriggerComputeOptions{
+		ExcludeTriggerCommentID: answer.ID,
+		OriginatorUserID:        originatorUserID,
+		QuestionAnswer:          true,
+		CommentCreatedAt:        answer.CreatedAt,
+	})
+	enqueued := h.enqueueCommentAgentTriggers(r.Context(), issue, answer.ID, triggers)
+	if !commentResultsTriggeredAgent(enqueued) {
+		slog.Warn("answer question: asking agent not started; reopening", append(logger.RequestAttrs(r),
+			"question_comment_id", uuidToString(question.ID), "agent_id", uuidToString(agent.ID))...)
+		h.withdrawQuestionAnswer(r, issue, answer)
+		writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
+		return
+	}
+	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
+
 	answerResp := commentToResponse(answer, nil, nil)
 	answerResp.IssueRevision = result.answer.IssueRevision
 	createdPayload := map[string]any{
@@ -236,19 +273,73 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), root, workspaceID, actorType, actorID, h.wakeupSourceTaskID(r))
 
-	originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
-	outcomes, _ := h.triggerTasksForComment(r.Context(), issue, answer, &result.question, actorType, actorID, originatorUserID, nil, commentSteerRequest{})
-
 	slog.Info("question answered", append(logger.RequestAttrs(r),
 		"question_comment_id", uuidToString(question.ID),
 		"answer_comment_id", uuidToString(answer.ID),
 		"issue_id", uuidToString(issue.ID),
 	)...)
 	writeJSON(w, http.StatusCreated, AnswerCommentQuestionResponse{
-		Question:        questionResp,
-		Answer:          answerResp,
-		TriggerOutcomes: outcomes,
+		Question: questionResp,
+		Answer:   answerResp,
 	})
+}
+
+// withdrawQuestionAnswer takes back an answer whose agent could not be
+// started: it removes the answer comment, which nobody has been told about
+// yet, and reopens the question.
+func (h *Handler) withdrawQuestionAnswer(r *http.Request, issue db.Issue, answer db.Comment) {
+	if _, err := h.TaskService.CancelTasksByTriggerComment(r.Context(), answer.ID); err != nil {
+		slog.Warn("withdraw answer: cancel tasks failed", "comment_id", uuidToString(answer.ID), "error", err)
+	}
+	if _, err := h.deleteComment(r.Context(), answer.ID, issue.WorkspaceID); err != nil {
+		slog.Error("withdraw answer: delete failed", "comment_id", uuidToString(answer.ID), "error", err)
+	}
+	if _, err := h.Queries.ReopenCommentQuestion(r.Context(), db.ReopenCommentQuestionParams{
+		WorkspaceID:     issue.WorkspaceID,
+		AnswerCommentID: answer.ID,
+	}); err != nil {
+		slog.Error("withdraw answer: reopen failed", "comment_id", uuidToString(answer.ID), "error", err)
+	}
+}
+
+// reopenQuestionAfterAnswerDeleted opens a question again when its accepted
+// answer is deleted: deleting the answer cancels the run it started, so the
+// question must take a new answer and its reminder comes back.
+func (h *Handler) reopenQuestionAfterAnswerDeleted(r *http.Request, answer db.Comment, actorType, actorID string) {
+	question, err := h.Queries.ReopenCommentQuestion(r.Context(), db.ReopenCommentQuestionParams{
+		WorkspaceID:     answer.WorkspaceID,
+		AnswerCommentID: answer.ID,
+	})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("reopen question after answer delete failed", "comment_id", uuidToString(answer.ID), "error", err)
+		}
+		return
+	}
+	workspaceID := uuidToString(question.WorkspaceID)
+	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{
+		"comment": h.questionCommentResponse(r, question),
+	})
+	rows, err := h.Queries.UnarchiveInboxByIssueTypeAndComment(r.Context(), db.UnarchiveInboxByIssueTypeAndCommentParams{
+		WorkspaceID: question.WorkspaceID,
+		IssueID:     question.IssueID,
+		Type:        "agent_question",
+		CommentID:   uuidToString(question.ID),
+	})
+	if err != nil {
+		slog.Warn("restore question reminder failed", "comment_id", uuidToString(question.ID), "error", err)
+		return
+	}
+	for _, row := range rows {
+		if row.RecipientType != "member" {
+			continue
+		}
+		h.publish(protocol.EventInboxUnarchived, workspaceID, "member", uuidToString(row.RecipientID), map[string]any{
+			"item_id":      uuidToString(row.ID),
+			"issue_id":     uuidToString(question.IssueID),
+			"recipient_id": uuidToString(row.RecipientID),
+		})
+	}
 }
 
 func (h *Handler) questionCommentResponse(r *http.Request, c db.Comment) CommentResponse {

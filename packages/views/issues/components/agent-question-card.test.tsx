@@ -112,6 +112,23 @@ describe("agent question card", () => {
     });
   });
 
+  it("leaves Enter on Back and the tabs to the buttons themselves", () => {
+    render(questionEntry());
+    const card = screen.getByTestId("agent-question-card");
+    fireEvent.keyDown(card, { key: "1" });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Items/ }));
+
+    // Both questions are answered; Enter on Back or a tab must not submit.
+    fireEvent.keyDown(screen.getByRole("button", { name: "Back" }), { key: "Enter" });
+    fireEvent.keyDown(screen.getAllByRole("tab")[0]!, { key: "Enter" });
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    // Enter on the card itself still submits.
+    fireEvent.keyDown(card, { key: "Enter" });
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
   it("needs a written answer once Other is chosen", () => {
     render(questionEntry({
       question: { questions: [questionEntry().question!.questions[0]!] },

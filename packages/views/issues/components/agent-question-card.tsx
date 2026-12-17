@@ -116,9 +116,7 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
     if (!allComplete || answer.isPending) return;
     const answers = questions.map((q) => toAnswer(q, drafts[q.id]!));
     answer.mutateAsync({ commentId: entry.id, answers }).catch((err: unknown) => {
-      toast.error(err instanceof ApiError && err.status === 409
-        ? t(($) => $.comment.question.already_answered)
-        : t(($) => $.comment.question.submit_failed));
+      toast.error(answerErrorMessage(err, agentName, t));
     });
   };
 
@@ -130,7 +128,10 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (answer.isPending || e.nativeEvent.isComposing) return;
-    const inInput = (e.target as HTMLElement).tagName === "INPUT";
+    const target = e.target as HTMLElement;
+    // Buttons and tabs keep their own Enter: Back on Enter goes back.
+    if (target.closest("button")) return;
+    const inInput = target.tagName === "INPUT";
     if (e.key === "Enter") {
       e.preventDefault();
       advance();
@@ -261,6 +262,22 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
       </div>
     </div>
   );
+}
+
+type IssuesT = ReturnType<typeof useT<"issues">>["t"];
+
+function answerErrorMessage(err: unknown, agentName: string, t: IssuesT): string {
+  if (err instanceof ApiError) {
+    if (err.status === 403) return t(($) => $.comment.question.not_allowed, { name: agentName });
+    if (err.status === 409) {
+      // 409 carries the question when someone else answered first.
+      const answeredFirst = typeof err.body === "object" && err.body !== null && "question" in err.body;
+      return answeredFirst
+        ? t(($) => $.comment.question.already_answered)
+        : t(($) => $.comment.question.agent_unavailable, { name: agentName });
+    }
+  }
+  return t(($) => $.comment.question.submit_failed);
 }
 
 function OptionRow(props: {

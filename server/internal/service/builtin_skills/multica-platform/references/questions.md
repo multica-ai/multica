@@ -26,5 +26,7 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
 - The answer arrives as the person's reply directly under the question and
   starts your next run. It names each question title and the chosen option
   labels and ids (`- Current filter (`filtered`)`), or `- Other: ...` for a
-  written answer. A plain reply in the thread is discussion, not an answer.
+  written answer. A plain reply under the question is discussion: it neither
+  answers nor starts you. Only someone who may start you can answer; if the
+  answer is deleted, the question opens again.
 - Questions and answers cannot be edited; delete and ask again.

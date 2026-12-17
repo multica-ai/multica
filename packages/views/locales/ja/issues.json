@@ -801,6 +801,8 @@
       "submit": "回答を送信",
       "submit_failed": "回答を送信できませんでした。もう一度お試しください。",
       "already_answered": "この質問にはすでに回答があります。",
+      "not_allowed": "{{name}} を起動する権限がないため、この質問には回答できません。権限のある人に回答を依頼してください。",
+      "agent_unavailable": "{{name}} は今は作業を続けられないため、回答は保存されませんでした。",
       "answered": "回答済み",
       "answered_by": "{{name}} が回答",
       "answered_question_of": "{{name}} の質問に回答",

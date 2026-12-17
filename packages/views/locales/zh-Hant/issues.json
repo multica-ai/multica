@@ -801,6 +801,8 @@
       "submit": "提交回答",
       "submit_failed": "回答沒有送出，請重試。",
       "already_answered": "這個問題已經有人回答了。",
+      "not_allowed": "你沒有啟動 {{name}} 的權限，所以不能回答這個問題。請讓有權限的人來回答。",
+      "agent_unavailable": "{{name}} 現在無法繼續工作，回答沒有儲存。",
       "answered": "已回答",
       "answered_by": "已由 {{name}} 回答",
       "answered_question_of": "回答了 {{name}} 的提問",

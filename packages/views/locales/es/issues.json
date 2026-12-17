@@ -802,6 +802,8 @@
       "submit": "Enviar respuesta",
       "submit_failed": "No se pudo enviar tu respuesta. Inténtalo de nuevo.",
       "already_answered": "Alguien ya respondió esta pregunta.",
+      "not_allowed": "No puedes iniciar a {{name}}, así que no puedes responder esta pregunta. Pídeselo a alguien que pueda.",
+      "agent_unavailable": "{{name}} no puede continuar ahora, así que la respuesta no se guardó.",
       "answered": "Respondida",
       "answered_by": "Respondida por {{name}}",
       "answered_question_of": "Respondió la pregunta de {{name}}",

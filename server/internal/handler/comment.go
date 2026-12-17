@@ -1610,6 +1610,29 @@ type commentTriggerComputeOptions struct {
 	// handoffPlan collects the squad handoffs this comment records once its
 	// routing is enqueued. Nil for previews, which must not record anything.
 	handoffPlan *squadHandoffPlan
+	// QuestionAnswer marks the accepted answer to an agent question, and
+	// CommentCreatedAt is when the comment was written (zero for a preview).
+	// Together they tell an answer from discussion under the question card;
+	// see discussesOpenQuestion (MUL-7067).
+	QuestionAnswer   bool
+	CommentCreatedAt pgtype.Timestamptz
+}
+
+// discussesOpenQuestion reports whether a reply directly under an agent
+// question is discussion of a question that was still open when the reply was
+// written. Only the accepted answer continues the asking agent; talking it
+// over first ("let me check") must not start a run that answers nothing.
+// Judged by the reply's own time, so the completion replay of a reply written
+// before the answer stays quiet after the question is answered. An explicit
+// @mention is resolved before this and still starts its target.
+func discussesOpenQuestion(parent *db.Comment, opts commentTriggerComputeOptions) bool {
+	if parent == nil || parent.Question == nil || opts.QuestionAnswer {
+		return false
+	}
+	if !parent.QuestionAnsweredAt.Valid {
+		return true
+	}
+	return opts.CommentCreatedAt.Valid && opts.CommentCreatedAt.Time.Before(parent.QuestionAnsweredAt.Time)
 }
 
 func commentAgentTriggerReason(trigger commentAgentTrigger) string {
@@ -2199,6 +2222,8 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 		AuthoringTaskID:         comment.SourceTaskID,
 		OriginatorUserID:        originatorUserID,
 		handoffPlan:             handoffPlan,
+		QuestionAnswer:          comment.QuestionAnswer != nil,
+		CommentCreatedAt:        comment.CreatedAt,
 	})
 	triggers = filterSuppressedCommentAgentTriggers(triggers, suppressAgentIDs)
 	h.noteBlockedRuntimeTargets(ctx, issue, targets)
@@ -2975,6 +3000,9 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 		return h.routeAgentCommentFallback(ctx, issue, parentComment, mentions, actorType, actorID, memberHandoff, opts), nil
 	}
 
+	if discussesOpenQuestion(parentComment, opts) {
+		return nil, nil
+	}
 	// A deleted parent no longer speaks for its agent author (#8296).
 	if parentComment != nil && parentComment.AuthorType == "agent" && !parentComment.DeletedAt.Valid {
 		trigger, ok := h.routeReplyToParentAuthor(ctx, issue, parentComment, actorType, actorID, opts)
@@ -4215,6 +4243,9 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	if hasIssue {
 		h.retriggerCancelledTaskSurvivors(r.Context(), issue, cancelled, comment.ID)
 	}
+	if comment.QuestionAnswer != nil {
+		h.reopenQuestionAfterAnswerDeleted(r, comment, actorType, actorID)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -4533,6 +4564,8 @@ func (h *Handler) retriggerCancelledTaskSurvivors(ctx context.Context, issue db.
 			ExcludeTriggerCommentID: comment.ID,
 			AuthoringTaskID:         comment.SourceTaskID,
 			OriginatorUserID:        originatorUserID,
+			QuestionAnswer:          comment.QuestionAnswer != nil,
+			CommentCreatedAt:        comment.CreatedAt,
 		})
 		targets := targetsByComment[uuidToString(comment.ID)]
 		scoped := make([]commentAgentTrigger, 0, len(targets))

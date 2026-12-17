@@ -823,6 +823,8 @@
       "submit": "Envoyer la réponse",
       "submit_failed": "Votre réponse n'a pas été envoyée. Réessayez.",
       "already_answered": "Quelqu'un a déjà répondu à cette question.",
+      "not_allowed": "Vous ne pouvez pas lancer {{name}}, donc pas répondre à cette question. Demandez à quelqu'un qui le peut.",
+      "agent_unavailable": "{{name}} ne peut pas continuer pour le moment ; la réponse n'a pas été enregistrée.",
       "answered": "Répondu",
       "answered_by": "Répondu par {{name}}",
       "answered_question_of": "A répondu à la question de {{name}}",
