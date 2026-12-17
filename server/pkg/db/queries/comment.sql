@@ -259,7 +259,9 @@ descendants AS (
            c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at
     FROM comment c
     JOIN thread_root tr ON c.id = tr.id
-    UNION
+    -- Each reply has one parent, so there is only one path from this
+    -- root to each descendant. UNION would also hash every reply body.
+    UNION ALL
     SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
            c.created_at, c.updated_at, c.parent_id, c.workspace_id,
            c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,

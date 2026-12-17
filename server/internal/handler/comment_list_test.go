@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -1187,6 +1188,35 @@ func TestListComments_ThreadTailEmitsReplyCursorWhenPageFull(t *testing.T) {
 			t.Fatalf("exact-boundary page must not emit cursor, got before=%q before_id=%q", nb, nbid)
 		}
 	})
+}
+
+func TestListComments_ThreadTailTiedRepliesAcrossBranches(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newCommentListFixture(t)
+	// The two siblings and one grandchild differ only in their IDs and parent links
+	// for pagination purposes. The cursor must split the tie even across levels.
+	dbfx.Exec(t, `UPDATE comment SET created_at = $1, content = 'same reply'
+		WHERE issue_id = $2 AND parent_id IS NOT NULL`, fx.Base.Add(time.Minute), fx.IssueID)
+	replies := []string{fx.R1a, fx.R1b, fx.R1b1}
+	sort.Strings(replies)
+
+	v := url.Values{"thread": {fx.R1b1}, "tail": {"2"}}
+	w, first := listComments(t, fx.IssueID, v.Encode())
+	eqIDs(t, ids(first), []string{fx.Root1, replies[1], replies[2]}, "newest tied replies")
+	before, beforeID := nextReplyCursor(w)
+	if before == "" || beforeID != replies[1] {
+		t.Fatalf("cursor = (%q, %q), want oldest returned reply %s", before, beforeID, replies[1])
+	}
+
+	v.Set("before", before)
+	v.Set("before_id", beforeID)
+	w, last := listComments(t, fx.IssueID, v.Encode())
+	eqIDs(t, ids(last), []string{fx.Root1, replies[0]}, "remaining tied reply")
+	if at, id := nextReplyCursor(w); at != "" || id != "" {
+		t.Fatalf("unexpected cursor after last reply (%q, %q)", at, id)
+	}
 }
 
 // TestListComments_ThreadTailCursorScrollsOlderReplies walks a long thread
