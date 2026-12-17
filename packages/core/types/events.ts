@@ -38,6 +38,7 @@ export type WSEventType =
   | "task:progress"
   | "task:usage"
   | "task:completed"
+  | "task:owner_completed"
   | "task:failed"
   | "task:message"
   | "task:cancelled"
@@ -475,6 +476,13 @@ export interface TaskCompletedPayload {
   issue_revision?: number;
 }
 
+/** Member-private completion signal delivered only to authorized issue owners. */
+export interface TaskOwnerCompletedPayload {
+  task_id: string;
+  agent_id: string;
+  issue_id: string;
+}
+
 export interface TaskFailedPayload {
   task_id: string;
   agent_id: string;
@@ -753,6 +761,7 @@ export interface WSEventPayloadMap {
   "task:running": TaskRunningPayload;
   "task:waiting_local_directory": TaskWaitingLocalDirectoryPayload;
   "task:completed": TaskCompletedPayload;
+  "task:owner_completed": TaskOwnerCompletedPayload;
   "task:failed": TaskFailedPayload;
   "task:message": TaskMessagePayload;
   "task:cancelled": TaskCancelledPayload;

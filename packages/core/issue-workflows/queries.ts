@@ -55,7 +55,7 @@ export const WORKFLOW_TAIL_STATUSES = ["blocked", "done", "cancelled"] as const;
 export const WORKFLOW_OPTIONAL_STATUSES = ["backlog", "blocked"] as const;
 const FIXED_STATUSES = new Set<string>([...WORKFLOW_HEAD_STATUSES, ...WORKFLOW_TAIL_STATUSES]);
 const OPTIONAL_STATUSES = new Set<string>(WORKFLOW_OPTIONAL_STATUSES);
-const NO_HANDOFF_STATUSES = new Set(["backlog", "done", "cancelled"]);
+const TERMINAL_NO_HANDOFF_STATUSES = new Set(["done", "cancelled"]);
 
 /** Whether a status has a fixed place when a workflow lists it. */
 export function isFixedWorkflowStatus(statusKey: string): boolean {
@@ -67,9 +67,20 @@ export function isOptionalWorkflowStatus(statusKey: string): boolean {
   return OPTIONAL_STATUSES.has(statusKey);
 }
 
-/** Whether a column can have a handler: parking and closing columns cannot. */
-export function statusAcceptsHandoff(statusKey: string): boolean {
-  return !NO_HANDOFF_STATUSES.has(statusKey);
+/**
+ * Whether a column can have a workflow handoff handler: closing/done columns
+ * and parked statuses cannot (MUL-11419). When `isParked` is omitted, falls
+ * back to legacy `backlog`.
+ */
+export function statusAcceptsHandoff(
+  statusKey: string,
+  options?: { isParked?: (key: string) => boolean; categoryOf?: (key: string) => string },
+): boolean {
+  if (TERMINAL_NO_HANDOFF_STATUSES.has(statusKey)) return false;
+  const category = options?.categoryOf?.(statusKey);
+  if (category === "done" || category === "closed") return false;
+  const parked = options?.isParked ? options.isParked(statusKey) : statusKey === "backlog";
+  return !parked;
 }
 
 /** The columns between the fixed head and tail, in order. */

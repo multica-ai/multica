@@ -43,6 +43,12 @@ const (
 	// as off, so a newer client never offers 365 days to a server that would
 	// read days=371 as the default 30.
 	DashboardHistory365d = "dashboard_history_365d"
+	// AgentQuestions tells agents they can ask a structured question on an
+	// issue (MUL-7067). On by default; FF_AGENT_QUESTIONS=off takes the
+	// `multica issue question ask` guidance out of new agent briefs without a
+	// client release. It only gates the brief: questions already posted stay
+	// answerable either way.
+	AgentQuestions = "agent_questions"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -96,6 +102,10 @@ func IssueDescriptionLiveEnabled(ctx context.Context, flags *featureflag.Service
 
 func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, DashboardHistory365d, true)
+}
+
+func AgentQuestionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, AgentQuestions, true)
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {

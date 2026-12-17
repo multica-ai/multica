@@ -317,6 +317,9 @@ type terminalTaskReport struct {
 	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
+	// processCleanupCheck: this daemon keeps checking the run's leftover
+	// processes after a cleanup_unconfirmed failure.
+	processCleanupCheck bool
 	// sessionRolloutMissing is true when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). The server
 	// clears the resume pointer and flags the continuity gap for the next claim.
@@ -814,6 +817,9 @@ type Daemon struct {
 	// Sticky for this process: a finished task can leave independent processes
 	// behind even after activeTasks reaches zero.
 	cleanupUnconfirmed atomic.Bool
+	// processCleanups follows cleanup_unconfirmed Pi/omp runs until their
+	// leftover processes are proven gone, and holds that agent's later runs.
+	processCleanups *processCleanupLedger
 	// runningTasks counts live provider execution sessions, beginning only after
 	// backend.Execute returns. It can briefly lag the server-side running state,
 	// which starts during preparation before provider launch. resourceWaitTasks
@@ -951,6 +957,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		warmPool:                    agent.NewWarmSessionPoolFromEnv(logger),
 		logger:                      logger,
 		terminalReports:             newTerminalReportStore(cfg),
+		processCleanups:             newProcessCleanupLedger(cfg, client, logger),
 		terminalReportWakeup:        make(chan struct{}, 1),
 		terminalReportNow:           time.Now,
 		terminalReportFlight:        make(map[string]struct{}),
@@ -2356,6 +2363,11 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// already run, so a missing token still fails fast before we begin serving.
 	go d.serveHealth(ctx, healthLn, time.Now())
 
+	// Before the workspace sync below has the server retry the tasks of an
+	// earlier daemon.
+	d.stopLeftoverAgents(ctx)
+	defer d.recordRunningAgents()()
+
 	// Renew the PAT before the first API call, then do the initial
 	// workspace sync. Both steps live in preflightAuth so the ordering
 	// invariant (renew first) is enforced at one site instead of
@@ -2371,6 +2383,8 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// Start workspace sync loop to discover newly created workspaces.
 	go d.workspaceSyncLoop(ctx)
 	go d.terminalReportReplayLoop(ctx)
+	// Before the first claim, so a resumed check holds that agent's runs.
+	d.processCleanups.start(ctx)
 
 	// Discover agent CLIs installed after startup (MUL-5439). Separate from the
 	// workspace sync loop because that one runs on a thirty-minute consistency
@@ -6711,7 +6725,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		}
 	}()
 
-	result, err := d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
+	cleanupEvidence := &processCleanupEvidence{}
+	result, err := d.runner.run(withProcessCleanupEvidence(withTaskSlotLease(runCtx, slot), cleanupEvidence), task, provider, slot.index, taskLog)
 	// The run is over. The pre-completion status check below covers the rest
 	// of this function, and a live watcher would only answer the server's
 	// terminal hint for this daemon's own completion report with a redundant
@@ -6727,6 +6742,11 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	if result.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() && err != nil {
 		result.Comment += "; " + err.Error()
 		err = nil // Cleanup uncertainty must outrank worktree-finalization errors.
+	}
+	if (provider == "pi" || provider == "omp") && result.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() {
+		// The terminal report below tells the server to hold later work for
+		// this check. A confirmation that overtakes the report is retried.
+		result.ProcessCleanupCheck = d.processCleanups.arm(task, cleanupEvidence, taskLog)
 	}
 
 	// Shutdown cancels ctx before the runner returns. Keep the final usage,
@@ -6926,6 +6946,7 @@ func taskCancelAcknowledgement(result TaskResult, runErr error, provider string)
 			ack.ErrorMessage += "; " + preserved.Error()
 		}
 		ack.FailureReason = result.FailureReason
+		ack.ProcessCleanupCheck = result.ProcessCleanupCheck
 	}
 	return ack
 }
@@ -7337,6 +7358,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
 			noToolCallsStarted:    result.NoToolCallsStarted,
+			processCleanupCheck:   result.ProcessCleanupCheck,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		}); err != nil {
@@ -9081,6 +9103,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ChatChannelType:                  task.ChatChannelType,
 		ChatChannelDeliversFiles:         task.ChatChannelDeliversFiles,
 		DocsEnabled:                      task.DocsEnabled,
+		AgentQuestionsEnabled:            task.AgentQuestionsEnabled,
 		AutopilotRunID:                   task.AutopilotRunID,
 		AutopilotID:                      task.AutopilotID,
 		AutopilotTitle:                   task.AutopilotTitle,
@@ -9098,6 +9121,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		WorkspaceContext:                 task.WorkspaceContext,
 		IssueStatuses:                    convertIssueStatusesForEnv(task.IssueStatuses),
 		IssueStatusesOmitted:             task.IssueStatusesOmitted,
+		ParkedStatusKeys:                 task.ParkedStatusKeys,
 		HasProjectWorkflow:               taskHasProjectWorkflow(task),
 		ProjectWorkflowStatusMap:         taskHasProjectWorkflow(task) && task.ProjectWorkflow.StatusMap,
 		ConnectedApps:                    task.ConnectedApps,
@@ -11247,6 +11271,20 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		taskLog.Debug("backend execute returned error", "error", err)
 		return agent.Result{}, 0, err
 	}
+	// An unconfirmed cleanup is not necessarily final: record what a later
+	// check can still settle (process_cleanup_watch.go). When the result was
+	// never handed over, the backend's own cleanup may still conclude on it.
+	resultHandedOver := false
+	defer func() {
+		if finalResult.Status != "cleanup_unconfirmed" {
+			return
+		}
+		var late <-chan agent.Result
+		if !resultHandedOver {
+			late = session.Result
+		}
+		processCleanupEvidenceFromContext(ctx).record(finalResult, late)
+	}()
 	// This counter intentionally starts at the narrower provider-session
 	// boundary, not at the earlier server-side StartTask transition.
 	d.runningTasks.Add(1)
@@ -11730,6 +11768,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		defer timer.Stop()
 		select {
 		case result, ok := <-session.Result:
+			resultHandedOver = true
 			if !ok {
 				return agent.Result{}, false, false
 			}
@@ -11755,6 +11794,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 
 	select {
 	case result, ok := <-session.Result:
+		resultHandedOver = true
 		stopWatchdog()
 		waitForDrain()
 		if !ok && session.CleanupRequired {
@@ -12081,7 +12121,7 @@ func convertIssueStatusesForEnv(statuses []IssueStatusData) []execenv.IssueStatu
 	}
 	result := make([]execenv.IssueStatusForEnv, len(statuses))
 	for i, s := range statuses {
-		result[i] = execenv.IssueStatusForEnv{Key: s.Key, Name: s.Name, Category: s.Category, Description: s.Description}
+		result[i] = execenv.IssueStatusForEnv{Key: s.Key, Name: s.Name, Category: s.Category, Description: s.Description, ParksAgent: s.ParksAgent}
 	}
 	return result
 }

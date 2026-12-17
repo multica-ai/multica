@@ -161,6 +161,12 @@ Em uma tarefa delegada por outro agente, `issue comment add` pode retornar `no_a
 
 Se `issue comment add` der timeout ou perder a conexão, o comentário já pode ter sido salvo. Dentro de uma execução de agente, repetir o mesmo comando é seguro: a CLI envia uma chave de idempotência derivada da execução, da tarefa, do comentário pai, do conteúdo e dos anexos, e o servidor devolve o comentário salvo em vez de publicar de novo. Fora disso, passe o mesmo `--idempotency-key <key>` em cada tentativa para ter a mesma proteção. Servidores mais antigos ignoram a chave.
 
+Quando um agente precisa da decisão de uma pessoa, ele publica um cartão de pergunta com `issue question ask` em vez de um comentário comum. `--file` é um arquivo JSON com as perguntas e suas opções (o formato está em `multica issue question ask --help`), `--content-file` adiciona um texto acima do cartão e `--parent` funciona como em `issue comment add`. A pergunta é a resposta do run nessa discussão: o agente encerra o turno, e a resposta chega como uma resposta que inicia o próximo run. Veja [Responder à pergunta de um agente](/comments#responder-à-pergunta-de-um-agente).
+
+```bash
+multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+```
+
 Se já existir uma tarefa aberta com o mesmo título (sem distinção entre maiúsculas e minúsculas e ignorando espaços extras) no mesmo projeto e tarefa pai, `issue create` recusa a criação e aponta para essa tarefa. Para criar outra mesmo assim, adicione `--allow-duplicate`. Para marcar uma tarefa como duplicata de outra, execute `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
 
 Para entrega sequencial de PRs, use `issue create --title "..." --pr-auto-complete off` ou `issue update <id> --pr-auto-complete off` para manter o status da tarefa quando PRs fizerem merge. Use `--pr-auto-complete on` para restaurar a regra do espaço de trabalho; a mudança vale no próximo evento de PR. `issue pull-requests <id>` exibe a substituição da tarefa, a configuração do espaço de trabalho, o status de destino e o estado da decisão, mesmo sem PRs vinculados. Quando nenhum PR pode se vincular às tarefas do espaço de trabalho, uma linha `Auto-link` informa o motivo: nenhuma [integração com GitHub](/github-integration) nem [provedor Git auto-hospedado](/vcs-integration) está conectado, ou a vinculação automática está desativada nas configurações do espaço de trabalho. Servidores suportados salvam a substituição na criação atomicamente; servidores mais antigos recebem um PUT em seguida. Se isso falhar, a CLI informa o ID da tarefa criada e um comando `update` para tentar novamente — portanto não repita o `create`.
@@ -225,7 +231,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` retorna os N tópicos com atividade mais recente junto com todas as respostas, o que pode ser extenso.
 - Tópicos resolvidos são recolhidos para a raiz e a conclusão por padrão; adicione `--full` para obter o texto completo.
 
-Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. A filtragem acontece na CLI, portanto reduz a saída e o contexto, não a requisição.
+Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. O servidor projeta a página quando aceita o parâmetro `fields`, e a CLI filtra no cliente caso contrário; de qualquer forma a saída e o contexto são reduzidos.
 
 Para listar tarefas pela data da última atualização, passe tanto `--updated-since` quanto `--updated-until` como timestamps RFC3339. O servidor retorna tarefas cujo `updated_at` atual é maior ou igual a `since` e menor que `until`: `[since, until)`. Essas flags funcionam com os filtros, ordenação e paginação existentes. Mantenha os mesmos limites entre páginas; atualizações simultâneas podem alterar o conjunto de resultados porque a paginação não oferece snapshot.
 
@@ -286,10 +292,13 @@ multica skill get <skill-id>
 multica skill import --url <skill-url>
 multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
+multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
 Para desvincular várias skills, passe os IDs separados por vírgulas a `remove`. O comando para no primeiro erro e não restaura os vínculos já removidos. Confira a lista com `multica agent skills list <agent-id>` antes de tentar de novo.
+
+`set` substitui toda a lista de skills do agente pelos IDs informados e desvincula as skills que ficarem de fora. Uma skill que continua na lista mantém o estado atual, ativada ou desativada; as skills novas começam ativadas.
 
 Quando uma importação encontra uma skill com o mesmo nome, o comportamento padrão é parar sem modificar o conteúdo existente. Escolha conforme a intenção:
 
@@ -349,7 +358,9 @@ multica runtime profile create --display-name "Internal Claude wrapper" \
 
 `daemon autostart` registra o perfil atual para iniciar no login; veja [Iniciar no login](/daemon-runtimes#autostart) para detalhes por plataforma. `runtime usage` cobre 90 dias por padrão, e `--days` vai até 365. `runtime update` pede ao daemon daquele computador para atualizar sua CLI para a versão informada. Diferente de clicar em **Atualizar** na página **Runtimes** (que [entra na fila enquanto ocupado](/daemon-runtimes#updating-cli)), esta solicitação não é enfileirada: se a máquina estiver executando tarefas, a atualização falha em vez de aguardar. `--wait` espera a conclusão e sai com código diferente de zero se a atualização falhar ou der timeout, ou se a própria espera der timeout. `runtime profile create` recebe a ferramenta compatível em `--runtime-type` (o antigo `--protocol-family` ainda funciona). `--command-name` recebe apenas o executável; defina os argumentos fixos com `--fixed-args`, um array JSON de strings como em `--custom-args`. No `update`, cada flag altera apenas o próprio campo: mudar `--command-name` mantém os argumentos fixos existentes, e `--fixed-args '[]'` os remove. `runtime profile create` vincula o perfil a esta máquina por padrão; use `--daemon-id <id>` para selecionar outra máquina local registrada. Vincule um perfil antigo sem escopo com `multica runtime profile update <profile-id> --daemon-id <id>`.
 
-Excluir um runtime que ainda tem agentes ativos vinculados é recusado por padrão. `multica runtime delete <id> --cascade` desvincula esses agentes, preserva a configuração e o histórico deles e cancela suas execuções ativas. Uma instância de um perfil de runtime personalizado existente nunca é excluída em cascata: quando estiver offline, sem agentes ativos nem execuções inacabadas, um proprietário ou administrador do workspace a remove com `multica runtime delete <id>`.
+Excluir um runtime que ainda tem agentes ativos vinculados é recusado por padrão. `multica runtime delete <id> --cascade` desvincula esses agentes, preserva a configuração e o histórico deles e cancela suas execuções ativas.
+
+Para remover uma única instância de um perfil personalizado, pare o daemon e mova ou arquive os agentes ativos. Quando a instância estiver offline e todas as execuções terminarem, um proprietário ou administrador do workspace poderá executar pessoalmente `multica runtime delete <id>` sem `--cascade`. As conversas inacabadas do Agent Builder serão mantidas. Enquanto um perfil antigo não estiver vinculado a uma máquina, esse comando não poderá remover as instâncias do criador do perfil. Vincular o perfil a uma máquina remove as outras instâncias e apaga suas conversas inacabadas. Peça a quem iniciou essas conversas que mude de runtime antes da vinculação.
 
 Veja [Daemon e runtimes](/daemon-runtimes) para saber como funciona e como configurar perfis personalizados.
 
@@ -534,6 +545,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `pull-requests link <id> <pr-url>` | Vincular um PR sincronizado cujo título e branch não contêm a chave da tarefa | Também restaura um PR removido com `unlink` |
 | | `pull-requests unlink <id> <pr>` | Remover um PR vinculado e mantê-lo removido | `<pr>` é a URL, o número ou o ID do PR |
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gerenciar comentários | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`; `update`: `--expected-revision` (obrigatório), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: fixar ou desafixar comentários em uma tarefa |
+| | `question ask <issue-id>` | Publicar um cartão de pergunta de que o próximo run do agente depende; veja [Responder à pergunta de um agente](/comments#responder-à-pergunta-de-um-agente) | `--file` (obrigatório; perguntas em JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
 | | `timeline <id>` | Listar registros de atividade e comentários em ordem cronológica | `--action` (repetível), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Gerenciar despertares de tarefas; veja [Despertar de tarefas](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, condições `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | Gerenciar inscritos | `--user`, `--user-id` (padrão: usuário atual) |
@@ -613,9 +625,9 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `disk-usage` | Ver uso de disco local | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | Liberar espaço em disco dos workspaces e caches do daemon (indisponível dentro de uma tarefa gerenciada pelo daemon) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` ou `json`) |
 | | `autostart enable/disable/status` | Registrar ou remover início automático no login para o perfil atual | `status`: `--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | Ver e gerenciar runtimes | `usage`: `--days` (padrão 90, máx. 365); `update`: `--target-version` (obrigatório), `--wait`; `delete`: `--cascade` (desvincula agentes ligados, preserva seus dados e cancela suas execuções) |
-| | `profile list/create/update/delete` | Gerenciar perfis personalizados de runtime | `create`: `--display-name`, `--command-name` (ambos obrigatórios), `--runtime-type` (ou o antigo `--protocol-family`), `--description`, `--fixed-args` (array JSON); `update`: `--enabled`, `--fixed-args` (`'[]'` remove) |
-| | `profile set-path/unset-path <profile-id>` | Fixar um caminho de executável local (apenas local, nunca enviado ao servidor) | |
+| `runtime` | `list/usage/activity/update/rename/delete` | Ver e gerenciar runtimes | `usage`: `--days` (padrão 90, máx. 365); `update`: `--target-version` (obrigatório), `--wait`; `delete`: `--cascade` desvincula os agentes, preserva seus dados e cancela suas execuções. A opção não está disponível para instâncias de um perfil personalizado existente. |
+| | `profile list/create/update/delete` | Gerenciar perfis personalizados de runtime | `create`: `--display-name`, `--command-name` (ambos obrigatórios), `--runtime-type` (ou o antigo `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (array JSON); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` remove) |
+| | `profile set-path/unset-path <profile-id>` | Fixar um caminho de executável local (apenas local, nunca enviado ao servidor) | `set-path` exige um caminho absoluto em `--path` |
 | `env` | `start <name>` / `stop <name>` / `list` | Iniciar, parar ou listar os ambientes declarados desta tarefa; apenas dentro de uma execução de agente. Veja [Ambientes](/environments) | `start`: `--wait` (padrão `true`); todos: `--output` (`table` ou `json`) |
 | `mcp` | — | Executar uma ponte MCP stdio local que encaminha mensagens JSON-RPC 2.0 para `/mcp` ou `/w/<slug>/mcp`. Veja [Multica MCP](/multica-mcp) | `--workspace` (um slug restringe a conexão a um único espaço de trabalho. Um UUID apenas define o espaço de trabalho padrão), `--token` (`mul_...`; padrão `MULTICA_TOKEN` ou seu perfil conectado) |
 
