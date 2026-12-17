@@ -2698,8 +2698,8 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 
 // TestBriefCarriesTheWhenToSplitRule pins the two halves of MUL-8441 that live
 // in the cached brief: the default against splitting a feature into sub-issues,
-// and the step-1 hook that makes reading a sub-issue's parent part of reading
-// the issue. Both must hold without the platform skill installed.
+// and the step-1 hook that delegates parent reads to the per-turn block.
+// Both must hold without the platform skill installed.
 func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 	t.Parallel()
 
@@ -2708,7 +2708,7 @@ func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 		"Default to one issue, one PR.",
 		"slice by user-visible behavior, never by layer",
 		"A PR that is large to review is not a reason to split",
-		"When the per-turn message carries a `[Parent issue]` block, this issue is a sub-issue",
+		"For sub-issues, follow the `[Parent issue]` block for parent reads.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief lost %q:\n%s", want, out)
