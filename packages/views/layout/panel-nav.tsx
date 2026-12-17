@@ -42,9 +42,9 @@ export function PanelHeader({
   children?: React.ReactNode;
 }) {
   // `pe-panel-header` centres a 28px action on the same line as a section's
-  // 24px action (`PanelBody` `scrollbar-gutter-panel` + `PanelSection pr-1`),
-  // so the trailing column does not step between the header and the sections
-  // under it on either overlay or classic-scrollbar platforms.
+  // 24px action (`PanelBody` `scrollbar-gutter-panel` + `PanelSection pr-1`)
+  // under standard overlay and fine-pointer WebKit/Blink scrollbars (in
+  // `forced-colors: active` native `thin` scrollbar width is OS-defined).
   return (
     <div className="flex h-12 shrink-0 items-center gap-1 ps-5 pe-panel-header">
       {leading}
