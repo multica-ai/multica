@@ -173,11 +173,19 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 		})
 	})
 	r.Post("/api/issues/{id}/description/edits", func(w http.ResponseWriter, req *http.Request) {
-		record(req)
+		body := record(req)
+		// The issue is at revision 3; edits bump it to 4.
+		if rev, ok := body["expected_revision"]; ok && rev != float64(3) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"code": "revision_conflict", "error": "issue changed since it was read", "current_revision": 3,
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id":          "iss-1",
 			"identifier":  "ACM-42",
 			"description": "updated via edits",
+			"revision":    4,
 		})
 	})
 	r.Get("/api/issues/{id}/comments", func(w http.ResponseWriter, req *http.Request) {

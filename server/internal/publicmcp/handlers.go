@@ -911,6 +911,8 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 	}
 
 	var updated map[string]any
+	// null counts as not sent, the same in both steps below.
+	hasExpectedRevision := args["expected_revision"] != nil
 
 	// Apply targeted description edits first if provided.
 	if rawEdits, hasEdits := args["description_edits"]; hasEdits && rawEdits != nil {
@@ -919,7 +921,11 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 			return nil, fmt.Errorf("invalid description_edits: %w", err)
 		}
 		if len(edits) > 0 {
-			if err := s.invokeJSON(ctx, cc, http.MethodPost, "/api/issues/"+url.PathEscape(issueRef)+"/description/edits", ws.ID, map[string]any{"edits": edits}, nil, &updated); err != nil {
+			editPayload := map[string]any{"edits": edits}
+			if hasExpectedRevision {
+				editPayload["expected_revision"] = intArg(args, "expected_revision", 0)
+			}
+			if err := s.invokeJSON(ctx, cc, http.MethodPost, "/api/issues/"+url.PathEscape(issueRef)+"/description/edits", ws.ID, editPayload, nil, &updated); err != nil {
 				return nil, err
 			}
 		}
@@ -955,10 +961,12 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 	if _, exists := args["description_base_revision"]; exists {
 		payload["description_base_revision"] = intArg(args, "description_base_revision", 0)
 	}
-	if _, exists := args["expected_revision"]; exists {
+	// expected_revision pins the field update; with no fields to change,
+	// edits alone need no second write.
+	if hasExpectedRevision && len(payload) > 0 {
 		expectedRev := intArg(args, "expected_revision", 0)
-		// If step 1 (/description/edits) ran and bumped revision in the same
-		// call, carry forward its updated revision so step 2 does not self-409.
+		// Step 1 (/description/edits) already checked the caller's revision;
+		// carry forward the revision it wrote so step 2 does not self-409.
 		if updated != nil {
 			if newRev := intVal(updated["revision"]); newRev > 0 {
 				expectedRev = newRev
@@ -1053,6 +1061,11 @@ func (s *Service) handleEditDoc(ctx context.Context, cc *callContext, ws workspa
 		}
 		if len(edits) == 0 {
 			return nil, fmt.Errorf("edits must not be empty")
+		}
+		for _, field := range []string{"title", "content"} {
+			if args[field] != nil {
+				return nil, fmt.Errorf("edits cannot be combined with %s; update %s in a separate call with base_revision", field, field)
+			}
 		}
 		payload := map[string]any{"edits": edits}
 		copyStringArg(args, payload, "message")
