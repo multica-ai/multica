@@ -355,7 +355,9 @@ multica runtime profile create --display-name "社内 Claude ラッパー" \
 
 `daemon autostart` は現在のプロファイルをログイン時に起動するよう登録します。プラットフォームごとの違いは[ログイン時の自動起動](/daemon-runtimes#autostart)を参照してください。`runtime usage` は既定で 90 日分を集計し、`--days` は最大 365 です。`runtime update` はそのコンピューターのデーモンに CLI を指定のバージョンへ更新させます。**ランタイム**ページの**更新**（実行中は[アイドル時まで待機](/daemon-runtimes#updating-cli)）とは異なり、このリクエストはキューに入りません。マシンがタスクを実行中の場合、更新は待機せずに失敗します。`--wait` を付けると更新の完了を待ち、更新の失敗、更新のタイムアウト、待機自体のタイムアウトでは、終了コードが非ゼロになります。`runtime profile create` は互換ツールを `--runtime-type` で指定します（古い `--protocol-family` も使えます）。`--command-name` には実行ファイルだけを指定し、固定引数は `--fixed-args` に `--custom-args` と同じ JSON 文字列配列で指定します。`update` では各フラグが自分の項目だけを変更します。`--command-name` だけを変えても既存の固定引数は残り、`--fixed-args '[]'` で固定引数を消去できます。 `runtime profile create` は既定で現在のマシンに紐づけます。別の登録済みローカルマシンを選択するには `--daemon-id <id>` を指定します。 既存の未設定プロファイルは `multica runtime profile update <profile-id> --daemon-id <id>` でマシンに紐づけられます。
 
-アクティブなエージェントがまだ紐付いているランタイムの削除は、デフォルトで拒否されます。`multica runtime delete <id> --cascade` は、それらのエージェントをランタイムから解除して設定と履歴を保持し、アクティブな実行をキャンセルします。既存のカスタムランタイムプロファイルのインスタンスはカスケード削除できません。オフラインで、アクティブなエージェントや未完了の実行がなくなったら、ワークスペースのオーナーまたは管理者が代わりに `multica runtime delete <id>` で削除します。
+アクティブなエージェントがまだ紐付いているランタイムの削除は、デフォルトで拒否されます。`multica runtime delete <id> --cascade` は、それらのエージェントをランタイムから解除して設定と履歴を保持し、アクティブな実行をキャンセルします。
+
+カスタムプロファイルのインスタンスを 1 つだけ削除するには、そのマシンのデーモンを停止し、アクティブなエージェントを移動またはアーカイブします。オフラインになり、すべての実行が完了したら、ワークスペースのオーナーまたは管理者本人が `--cascade` を付けずに `multica runtime delete <id>` を実行します。未完了の Agent Builder の会話は保持されます。旧形式のプロファイルがマシンに紐づいていない場合、作成者のマシンのインスタンスはこのコマンドでは削除できません。マシンを指定して保存すると、他のインスタンスとそこでの未完了の会話が削除されるため、先に会話の作成者にランタイムの切り替えを依頼してください。
 
 仕組みとカスタムプロファイルについては[デーモンとランタイム](/daemon-runtimes)を参照してください。
 
@@ -612,9 +614,9 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `disk-usage` | ローカルのディスク使用量を表示 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | デーモンのワークスペースとリポジトリキャッシュを手動クリーンアップ（デーモン管理タスク内では利用不可） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` または `json`） |
 | | `autostart enable/disable/status` | 現在のプロファイルのログイン時自動起動を登録・解除 | `status`: `--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | ランタイムを表示・管理 | `usage`: `--days`（既定 90、最大 365）；`update`: `--target-version`（必須）、`--wait`；`delete`: `--cascade`（紐付くエージェントを解除してデータを保持し、その実行をキャンセル） |
-| | `profile list/create/update/delete` | カスタムランタイムプロファイルを管理 | `create`: `--display-name`、`--command-name`（いずれも必須）、`--runtime-type`（または古い `--protocol-family`）、`--description`、`--fixed-args`（JSON 配列）；`update`: `--enabled`、`--fixed-args`（`'[]'` で消去） |
-| | `profile set-path/unset-path <profile-id>` | ローカルの実行ファイルパスを固定（ローカルのみ有効。サーバーには送信されません） | |
+| `runtime` | `list/usage/activity/update/rename/delete` | ランタイムを表示・管理 | `usage`: `--days`（既定 90、最大 365）；`update`: `--target-version`（必須）、`--wait`；`delete`: `--cascade` はエージェントの紐付けを解除し、データを保持して実行をキャンセルします。既存のカスタムプロファイルのインスタンスには使えません。 |
+| | `profile list/create/update/delete` | カスタムランタイムプロファイルを管理 | `create`: `--display-name`、`--command-name`（いずれも必須）、`--runtime-type`（または古い `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 配列）；`update`: `--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` で消去） |
+| | `profile set-path/unset-path <profile-id>` | ローカルの実行ファイルパスを固定（ローカルのみ有効。サーバーには送信されません） | `set-path` では `--path` に絶対パスを指定 |
 | `env` | `start <name>` / `stop <name>` / `list` | このタスクの宣言された環境を起動・停止・一覧表示。エージェントの実行の中でのみ使えます。[環境](/environments)を参照 | `start`: `--wait`（既定 `true`）；すべて: `--output`（`table` または `json`） |
 | `mcp` | — | JSON-RPC 2.0 メッセージを Multica の `/mcp` または `/w/<slug>/mcp` エンドポイントへ転送するローカル stdio MCP ブリッジを起動。[Multica MCP](/multica-mcp) を参照 | `--workspace`（slug はワークスペースを固定、UUID は既定値を指定）、`--token`（`mul_...`；既定では `MULTICA_TOKEN` またはログイン済みプロファイルを使用） |
 

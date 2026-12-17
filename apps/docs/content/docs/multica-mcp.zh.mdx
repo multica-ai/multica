@@ -100,12 +100,22 @@ multica mcp --workspace <workspace-slug>
 
 所有调用都会严格执行工作区成员权限、私有项目/文档 ACL 以及机器凭据护栏；只读授权会自动隐藏写入工具，并在服务端直接拒绝写入调用。
 
+### 读取长文档和讨论
+
+`resources/read` 会截断超过 60,000 字节的 Markdown。要读全内容，请改用对应工具，每次传入同一个文档或任务 ID。
+
+- 读取**文档**时，用 `doc_id` 调用 `get_doc`。将返回的 `next_offset` 作为下次调用的 `offset`，直到响应中不再有 `next_offset`。
+- 查看**讨论**时，用 `issue` 调用 `get_issue` 获取线程摘要。要展开某个线程，将根评论 ID 传给 `thread_id`。要读更早的线程或回复，把 `next_cursor` 作为 `cursor` 传回，保持 `thread_id` 不变。更早的置顶评论需单独请求，把 `pinned_next_cursor` 传给 `cursor`。
+- 要续读**任务描述或评论**，调用 `get_issue` 时，将 `content_of` 设为 `"description"` 或评论 ID，分别用 `description_next_offset` 或 `content_next_offset` 作为 `offset`。读取 `omitted_issue_fields` 列出的字段时，将字段名传给 `content_of`，从偏移量 0 开始，后续每次都带上首段返回的 `digest`。按 `next_offset` 续读，直到它不再出现。
+
+偏移量按字节计算。如果版本号变化或摘要不匹配，丢弃已读片段，从偏移量 0 重新读取。
+
 ### 只读 MCP Resources
 
-支持 `@` 引用或资源浏览的客户端可通过 `resources/templates/list`、`resources/list`（返回最近活跃的 20 条资源）与 `resources/read` 以 Markdown 格式直接读取：
+支持 `@` 引用或资源浏览的客户端可通过 `resources/templates/list`、`resources/list`（最多 10 个任务、5 篇文档和 5 个项目）与 `resources/read` 以 Markdown 格式直接读取：
 
 - `multica://w/{slug}/issues/{identifier}` — 任务元信息、正文描述、置顶评论与近期讨论摘要
-- `multica://w/{slug}/docs/{id}` — 文档元信息与完整 Markdown 内容
+- `multica://w/{slug}/docs/{id}` — 文档元信息与 Markdown 内容
 - `multica://w/{slug}/projects/{id}` — 项目概览、关联文档与活跃任务列表
 
 ## 已连接的客户端与调用记录审计

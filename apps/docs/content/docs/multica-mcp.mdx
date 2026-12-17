@@ -100,12 +100,22 @@ Write tools (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `creat
 
 All tool calls enforce your workspace membership, private project/doc access rules, and machine-credential guards. Read-only grants hide write tools from `tools/list` and deny them before touching backend handlers.
 
+### Reading long documents and discussions
+
+`resources/read` truncates Markdown over 60,000 bytes. To read the rest, use the corresponding tool with the same document or issue ID on each call.
+
+- To read a **document**, call `get_doc` with `doc_id`. Pass each `next_offset` back as `offset` until the response omits it.
+- To browse a **discussion**, call `get_issue` with `issue` for thread summaries. To expand one thread, set `thread_id` to its root comment ID. Pass `next_cursor` as `cursor` for older threads or replies, keeping `thread_id` unchanged. Use `pinned_next_cursor` as `cursor` in a separate call for older pins.
+- To resume a **description or comment**, call `get_issue` with `content_of` set to `"description"` or a comment ID and pass `description_next_offset` or `content_next_offset`, respectively, as `offset`. For a field listed in `omitted_issue_fields`, use its name as `content_of`, start at offset 0, and include the first part’s `digest` in each subsequent call. Follow `next_offset` until it disappears.
+
+Offsets count bytes. If the revision changes or the digest no longer matches, discard the parts and start again at offset 0.
+
 ### Read-only MCP Resources
 
-Clients that support `@`-mentions or resource browsing can read Multica entities directly as Markdown via `resources/templates/list`, `resources/list` (top 20 active items), and `resources/read`:
+Clients that support `@`-mentions or resource browsing can read Multica entities directly as Markdown via `resources/templates/list`, `resources/list` (up to 10 issues, 5 docs, and 5 projects), and `resources/read`:
 
 - `multica://w/{slug}/issues/{identifier}` — issue metadata, description, pinned comments, and recent discussion summaries
-- `multica://w/{slug}/docs/{id}` — document metadata and full Markdown content
+- `multica://w/{slug}/docs/{id}` — document metadata and Markdown content
 - `multica://w/{slug}/projects/{id}` — project overview, linked docs, and active issues
 
 ## Connected clients and audit log

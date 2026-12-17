@@ -346,7 +346,9 @@ multica runtime profile create --display-name "內部 Claude 封裝" \
 
 `daemon autostart` 為當前 profile 登記開機自啟，平臺差異見[開機自啟](/daemon-runtimes#autostart)。`runtime usage` 預設統計 90 天，`--days` 最多 365。`runtime update` 讓那臺電腦上的守護程序把 CLI 更新到指定版本。與在**執行時**頁面點選**更新**（忙碌時會[排隊等待閒置](/daemon-runtimes#updating-cli)）不同，這項請求不會排隊：如果機器正在執行任務，這次更新會直接失敗，而不會等待。`--wait` 等待更新結束；更新失敗、更新逾時或等待本身逾時時，命令會以非零狀態退出。`runtime profile create` 用 `--runtime-type` 指定相容的工具（舊的 `--protocol-family` 仍可用）。`--command-name` 只填可執行檔；固定引數用 `--fixed-args` 設定，值是 JSON 字串陣列，寫法同 `--custom-args`。`update` 時兩個參數各改各的：只改 `--command-name` 會保留原有固定引數，`--fixed-args '[]'` 會清空固定引數。 `runtime profile create` 預設綁定目前機器；使用 `--daemon-id <id>` 可以選擇另一臺已登記的本機。 舊配置可以透過 `multica runtime profile update <profile-id> --daemon-id <id>` 綁定機器。
 
-刪除仍繫結活躍 AI 代理的執行時時，命令預設拒絕。`multica runtime delete <id> --cascade` 會解綁這些 AI 代理、保留其配置與歷史記錄，並取消它們的活動執行。現有自訂配置的例項不支援級聯：它離線且沒有活動 AI 代理或未完成的執行後，工作區擁有者或管理員改用 `multica runtime delete <id>` 移除它。
+預設無法刪除仍繫結活躍 AI 代理的執行時。`multica runtime delete <id> --cascade` 會解綁這些 AI 代理、保留其配置與歷史記錄，並取消它們的活動執行。
+
+要移除自訂配置的單一例項，請先停止該電腦上的守護程序，移動或歸檔活躍的 AI 代理。等例項離線、所有執行結束後，由工作區擁有者或管理員本人執行 `multica runtime delete <id>`，不要加 `--cascade`。未完成的 Agent Builder 對話會保留。舊配置尚未綁定電腦時，此命令無法移除配置建立者電腦上的例項。綁定電腦會移除其他例項並刪除其未完成的對話，請先讓對話建立者切換執行時。
 
 執行機制和自定義 profile 見[守護程序與執行時](/daemon-runtimes)。
 
@@ -603,9 +605,9 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `disk-usage` | 檢視本機磁碟佔用 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | 手動清理守護程序工作區與倉庫快取（守護程序託管任務內不可用） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` 或 `json`） |
 | | `autostart enable/disable/status` | 登記或取消當前 profile 的開機自啟 | `status`：`--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | 檢視和管理執行時 | `usage`：`--days`（預設 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade`（解綁繫結的 AI 代理、保留其資料並取消其執行） |
-| | `profile list/create/update/delete` | 管理自定義執行時 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或舊的 `--protocol-family`）、`--description`、`--fixed-args`（JSON 陣列）；`update`：`--enabled`、`--fixed-args`（`'[]'` 清空） |
-| | `profile set-path/unset-path <profile-id>` | 固定本機可執行檔案路徑（僅本地生效，不上傳伺服器） | |
+| `runtime` | `list/usage/activity/update/rename/delete` | 檢視和管理執行時 | `usage`：`--days`（預設 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade` 解除 AI 代理的繫結、保留其資料並取消其執行。現有自訂配置的例項不支援此選項。 |
+| | `profile list/create/update/delete` | 管理自定義執行時 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或舊的 `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 陣列）；`update`：`--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` 清空） |
+| | `profile set-path/unset-path <profile-id>` | 固定本機可執行檔案路徑（僅本地生效，不上傳伺服器） | `set-path` 必須用 `--path` 指定絕對路徑 |
 | `env` | `start <name>` / `stop <name>` / `list` | 啟動、停止或列出這條任務的宣告式環境；只能在 AI 代理的執行中使用。見[環境](/environments) | `start`：`--wait`（預設 `true`）；全部：`--output`（`table` 或 `json`） |
 | `mcp` | — | 執行本機 stdio MCP 橋接服務，將 JSON-RPC 2.0 訊息轉發到 Multica 的 `/mcp` 或 `/w/<slug>/mcp` 端點。見 [Multica MCP](/multica-mcp) | `--workspace`（slug 限定工作區，UUID 設定預設工作區）、`--token`（`mul_...`；預設讀取 `MULTICA_TOKEN` 或已登入 profile） |
 

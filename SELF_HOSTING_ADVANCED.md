@@ -134,6 +134,12 @@ ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
 Uploads and attachments are written to local disk by default. Set `S3_BUCKET` to
 use S3-compatible object storage instead.
 
+`MULTICA_MAX_PREVIEW_SIZE` limits the stored file size for text and HTML
+previews (default `2MiB`, maximum `16MiB`) with either storage backend.
+Word (`.docx`), Excel (`.xls`, `.xlsx`), and supported archives have a
+`16MiB` preview limit. A value below `2MiB` lowers both limits to that
+value. Restart the API to apply changes.
+
 #### Local disk (default)
 
 | Variable | Description |
@@ -420,7 +426,7 @@ These are configured on each user's machine, not on the server:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MULTICA_SERVER_URL` | `ws://localhost:8080/ws` | WebSocket URL for daemon → server connection |
-| `MULTICA_APP_URL` | `http://localhost:3000` | Frontend URL for CLI login flow |
+| `MULTICA_APP_URL` | `FRONTEND_ORIGIN`, then the profile’s `app_url` | Web address for browser sign-in. If none is set, run `multica setup self-host` first. Local setup defaults to `http://localhost:3000`. |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Catch-up poll for tasks; WebSocket wake signals normally deliver work sooner |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter keeps normal polls at `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat frequency |
@@ -446,6 +452,7 @@ Agent-specific overrides:
 | `MULTICA_CLAUDE_MODEL` | Override the Claude model used |
 | `MULTICA_CODEX_PATH` | Custom path to the `codex` binary |
 | `MULTICA_CODEX_MODEL` | Override the Codex model used |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | Set `1` or `0` to override the daemon profile’s [Codex user hooks](https://multica.ai/docs/daemon-runtimes#codex-hooks) setting (off by default). Restart the daemon after changes. Enabling it lets runs started by other members on shared runtimes trigger your hooks. |
 | `MULTICA_COPILOT_PATH` | Custom path to the `copilot` (GitHub Copilot CLI) binary |
 | `MULTICA_COPILOT_MODEL` | Override the Copilot model used (note: GitHub Copilot routes models through your account entitlement, so this may not be honoured) |
 | `MULTICA_OPENCODE_PATH` | Custom path to the `opencode` binary |

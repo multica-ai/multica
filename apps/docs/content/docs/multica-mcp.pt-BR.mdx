@@ -100,12 +100,22 @@ Ferramentas de escrita (`mcp:write`): `create_issue`, `update_issue`, `add_comme
 
 Todas as chamadas respeitam sua associação ao workspace, ACLs de projetos e documentos privados e proteções de credenciais de máquina. Concessões somente leitura ocultam ferramentas de escrita e as bloqueiam no servidor.
 
+### Ler documentos e discussões longos
+
+`resources/read` corta o Markdown que ultrapassa 60.000 bytes. Para ler o conteúdo completo, use a ferramenta correspondente com o mesmo ID de documento ou tarefa em cada chamada.
+
+- Para ler um **documento**, chame `get_doc` com `doc_id`. Passe o valor de `next_offset` em `offset` na chamada seguinte até que a resposta deixe de incluir `next_offset`.
+- Para acompanhar uma **discussão**, chame `get_issue` com `issue` para obter os resumos das conversas. Para expandir uma conversa, informe o ID do comentário inicial em `thread_id`. Para ler conversas ou respostas anteriores, passe `next_cursor` em `cursor` sem alterar `thread_id`. Para comentários fixados mais antigos, faça uma chamada separada com `pinned_next_cursor` em `cursor`.
+- Para continuar a leitura de uma **descrição ou de um comentário**, em `get_issue`, defina `content_of` como `"description"` ou o ID de um comentário e passe `description_next_offset` ou `content_next_offset`, respectivamente, em `offset`. Para um campo em `omitted_issue_fields`, informe o nome em `content_of`, comece no byte 0 e envie o `digest` do primeiro trecho em cada chamada seguinte. Siga `next_offset` até que ele deixe de aparecer.
+
+Os deslocamentos são em bytes. Se a revisão mudar ou se o resumo criptográfico não corresponder, descarte os trechos e recomece no byte 0.
+
 ### MCP Resources somente leitura
 
-Clientes com suporte a menções `@` ou listagem de recursos podem ler entidades do Multica diretamente em Markdown via `resources/templates/list`, `resources/list` (20 itens ativos recentes) e `resources/read`:
+Clientes com suporte a menções `@` ou listagem de recursos podem ler entidades do Multica diretamente em Markdown via `resources/templates/list`, `resources/list` (até 10 tarefas, 5 documentos e 5 projetos) e `resources/read`:
 
 - `multica://w/{slug}/issues/{identifier}` — metadados da issue, descrição, comentários fixados e resumos recentes
-- `multica://w/{slug}/docs/{id}` — metadados e conteúdo Markdown completo do documento
+- `multica://w/{slug}/docs/{id}` — metadados e conteúdo Markdown do documento
 - `multica://w/{slug}/projects/{id}` — visão geral do projeto, documentos vinculados e issues ativas
 
 ## Clientes conectados e logs
