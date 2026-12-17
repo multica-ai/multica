@@ -208,17 +208,33 @@ func TestUpdateAutopilotTrigger_LabelPreservesConcurrentScheduleEdit(t *testing.
 		defer close(done)
 		testHandler.UpdateAutopilotTrigger(w, req)
 	}()
-	if !waitForWaiterBlockedBy(t, int(tx.Conn().PgConn().PID()), 5*time.Second) {
-		t.Fatal("label PATCH did not wait for the schedule edit")
+	// No wall-clock deadline: a loaded CI runner can stall, and go test -timeout
+	// bounds a real hang. Finishing before blocking means the PATCH skipped the lock.
+	holderPID := int(tx.Conn().PgConn().PID())
+	for blocked := false; !blocked; {
+		select {
+		case <-done:
+			t.Fatalf("label PATCH finished without waiting for the schedule edit: %d %s", w.Code, w.Body.String())
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+		var waiting int
+		if err := testPool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND state = 'active'
+			  AND wait_event_type = 'Lock'
+			  AND $1::int = ANY(pg_blocking_pids(pid))
+		`, holderPID).Scan(&waiting); err != nil {
+			t.Fatalf("probe waiters blocked by pid %d: %v", holderPID, err)
+		}
+		blocked = waiting > 0
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("label PATCH did not finish after schedule commit")
-	}
+	<-done
 	if w.Code != http.StatusOK {
 		t.Fatalf("PATCH returned %d: %s", w.Code, w.Body.String())
 	}
