@@ -25,7 +25,8 @@ import (
 // Outcomes handled:
 //   - NeedsBinding: the sender is unbound. Mint a single-use binding token and
 //     reply with a "link your account" prompt pointing at the in-product redeem
-//     page. After they bind, their next message reaches the agent.
+//     page. After they bind, their next message reaches the agent. Outside a
+//     1:1 DM the prompt is ephemeral (only the sender sees it).
 //   - AgentOffline / AgentArchived: a status notice so the user is not left
 //     wondering why nothing happened.
 //   - Ingested with an /issue created: a confirmation of the new issue.
@@ -36,6 +37,12 @@ const (
 	freshPendingText  = "✅ Fresh start ready. Your next chat message will run without previous context."
 	chatStartedText   = "✅ Started a new Multica chat. Your next message will enter it."
 	issueUsageText    = "Please include an issue title. Use:\n\n`/issue <title>`\n`[description]` (optional)"
+	// bindingPromptUnavailableText replaces the binding prompt in a channel
+	// when Slack refuses the private (ephemeral) delivery. It carries no link:
+	// a binding link redeems for whoever opens it first, so it must never be
+	// posted where other people can see it. A DM to the bot is private and
+	// gets the normal prompt.
+	bindingPromptUnavailableText = "👋 To start chatting with me, send me a direct message first to link your Slack account to Multica."
 )
 
 // bindingMinter is the binding-token surface the replier needs.
@@ -225,7 +232,32 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 	// not mangled into italics.
 	text := "👋 To start chatting with me, link your Slack account to Multica: <" +
 		bindURL + "|link your account>\n(This link expires in 15 minutes.)"
-	return r.postResult(ctx, inst, msg, res, text)
+	if msg.Source.ChatType == channel.ChatTypeP2P {
+		// A 1:1 DM is already private to the sender.
+		return r.postResult(ctx, inst, msg, res, text)
+	}
+	// In a channel or multi-person DM the link must reach only the sender: the
+	// token binds the sender's Slack id to whichever Multica user opens it
+	// first, so a link visible to others lets them claim the sender's identity.
+	row, ok := inst.Platform.(db.ChannelInstallation)
+	if !ok {
+		return errors.New("installation platform row unavailable")
+	}
+	creds, err := decodeCredentials(row.Config, r.decrypt)
+	if err != nil {
+		return fmt.Errorf("decode credentials: %w", err)
+	}
+	ephemeralErr := r.newSender(creds).SendEphemeral(ctx, channel.OutboundMessage{
+		ChatID: msg.Source.ChatID, Text: text, ThreadID: msg.Source.ThreadID,
+	}, sender)
+	if ephemeralErr == nil {
+		return nil
+	}
+	// Never fall back to posting the link publicly; point the sender at a DM.
+	if err := r.postResult(ctx, inst, msg, res, bindingPromptUnavailableText); err != nil {
+		return fmt.Errorf("private binding prompt failed (%v) and DM notice failed: %w", ephemeralErr, err)
+	}
+	return fmt.Errorf("private binding prompt failed, posted DM notice instead: %w", ephemeralErr)
 }
 
 func issueCreatedText(res engine.Result) string {

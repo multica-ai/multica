@@ -171,8 +171,45 @@ func runSuspendScenario(t *testing.T, sc suspendScenario, c *hostClock, now func
 		}
 		return sc.tools
 	}
-	go new(Daemon).runIdleWatchdogWithClock(ctx, sc.window, sc.window, &last, tools, &probe.Bool, &threshold,
+	go new(Daemon).runIdleWatchdogWithClock(ctx, sc.window, sc.window, &last, nil, tools, &probe.Bool, &threshold,
 		cancel, make(chan agent.Message), nil, nil, slog.Default(), now)
 	synctest.Wait()
 	return probe, &threshold
+}
+
+func TestIdleWatchdogExplicitSleep(t *testing.T) {
+	for _, wake := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var last, threshold atomic.Int64
+			var fired atomic.Bool
+			start := awakeclock.Now()
+			last.Store(int64(start))
+			deadline := start + 12*time.Hour
+			end := deadline
+			if wake {
+				end = start + 3*time.Hour
+			}
+			sleep := func() (time.Duration, time.Duration, bool) {
+				if wake && awakeclock.Now() >= end {
+					return end, deadline, false
+				}
+				return start, deadline, true
+			}
+			const window = 2 * time.Hour
+			go new(Daemon).runIdleWatchdog(ctx, window, window, &last, sleep, func() int32 { return 0 }, &fired, &threshold, cancel, nil, nil, nil, slog.Default())
+			synctest.Wait()
+			time.Sleep(end - start + window - time.Minute)
+			synctest.Wait()
+			if fired.Load() {
+				t.Fatalf("watchdog fired early (wake=%v)", wake)
+			}
+			time.Sleep(2 * time.Minute)
+			synctest.Wait()
+			if !fired.Load() {
+				t.Fatalf("watchdog failed to resume (wake=%v)", wake)
+			}
+		})
+	}
 }

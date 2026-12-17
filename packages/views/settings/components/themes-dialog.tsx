@@ -395,7 +395,7 @@ function StoreThemeCard({ theme }: { theme: StoreTheme }) {
         <>
           <Screenshot theme={theme} mode={mode} />
           {supported.length > 1 ? (
-            <div className="absolute right-1.5 bottom-1.5 rounded-md bg-surface-raised/90 shadow-sm backdrop-blur">
+            <div className="absolute right-1.5 bottom-1.5 rounded-md bg-surface-raised/90 shadow-surface backdrop-blur">
               <SegmentedToggle<StoreThemeMode>
                 value={mode}
                 onChange={setMode}

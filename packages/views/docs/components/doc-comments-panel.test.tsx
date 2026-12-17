@@ -3,15 +3,19 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { ApiError } from "@multica/core/api";
 import type { DocComment } from "@multica/core/types";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
 import enDocs from "../../locales/en/docs.json";
 
-const { createMock, resolveMock, removeMock } = vi.hoisted(() => ({
+const { createMock, resolveMock, removeMock, toastError } = vi.hoisted(() => ({
   createMock: vi.fn(),
   resolveMock: vi.fn(),
   removeMock: vi.fn(),
+  toastError: vi.fn(),
 }));
+
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
 
 vi.mock("@multica/core/docs", () => ({
   docTaskRunsOptions: (_ws: string, docId: string) => ({ queryKey: ["doc-runs", docId], queryFn: async () => [] }),
@@ -173,4 +177,40 @@ it("reopens a resolved discussion from its header", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
   await waitFor(() => expect(resolveMock).toHaveBeenCalledWith({ commentId: "c1", resolved: false }));
   await waitFor(() => expect(onActivate).toHaveBeenCalledWith("c1"));
+});
+
+it("does not clip thread card shadows or focus rings with overflow: hidden at rest", () => {
+  mount({ activeId: "c1" });
+  const thread = screen.getByRole("group", { name: QUOTE });
+  const presenceSlot = thread.parentElement as HTMLElement;
+  expect(presenceSlot.style.overflow).not.toBe("hidden");
+});
+
+it("says why a new discussion was refused, keeping what was typed", async () => {
+  createMock.mockRejectedValue(
+    new ApiError("anchor_quote must be 1 to 4000 characters", 400, "Bad Request"),
+  );
+  const { onDraftDone } = mount({ draft: { quote: QUOTE, prefix: "", suffix: "" } });
+  const box = screen.getByRole("textbox", { name: "Add a comment, or @ someone..." });
+  fireEvent.change(box, { target: { value: "Needs a dry run" } });
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+  await waitFor(() =>
+    expect(toastError).toHaveBeenCalledWith("Could not post the comment", {
+      description: "anchor_quote must be 1 to 4000 characters",
+    }),
+  );
+  expect(onDraftDone).not.toHaveBeenCalled();
+  expect((box as HTMLTextAreaElement).value).toBe("Needs a dry run");
+});
+
+it("keeps the general message when the server fails without a reason for the writer", async () => {
+  createMock.mockRejectedValue(new ApiError("failed to create comment", 500, "Internal Server Error"));
+  mount({ draft: { quote: QUOTE, prefix: "", suffix: "" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Add a comment, or @ someone..." }), {
+    target: { value: "Needs a dry run" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+  await waitFor(() => expect(toastError).toHaveBeenCalledWith("Could not post the comment", undefined));
 });

@@ -84,17 +84,26 @@ export function getRecencyMap(workspaceId: string): RecencyMap {
   return readRecencyMap(workspaceId);
 }
 
-// Sorts user-type mention items (member/agent) by recency DESC, with an
-// alphabetical name fallback for items the user has never mentioned. Used to
-// merge the previously-separate member and agent buckets into a single list.
+// Sorts actor-type mention items (member/agent/squad) by recency DESC, with an
+// alphabetical name fallback for items the user has never mentioned. When
+// `runnableFirst` is set, selectable items precede disabled ones (e.g. agents
+// missing a runtime) on tied recency so unbound targets do not take empty-query
+// slots ahead of runnable ones.
 export function sortUserItemsByRecency(
   items: MentionItem[],
   recency: RecencyMap,
+  options?: { runnableFirst?: boolean },
 ): MentionItem[] {
+  const runnableFirst = options?.runnableFirst ?? false;
   return items.toSorted((a, b) => {
     const ra = recency[recencyKey(a)] ?? 0;
     const rb = recency[recencyKey(b)] ?? 0;
     if (ra !== rb) return rb - ra;
+    if (runnableFirst) {
+      const da = a.disabledReason ? 1 : 0;
+      const db = b.disabledReason ? 1 : 0;
+      if (da !== db) return da - db;
+    }
     return a.label.localeCompare(b.label);
   });
 }

@@ -15,7 +15,9 @@ import enEditor from "../../locales/en/editor.json";
 import enIssues from "../../locales/en/issues.json";
 
 // Until an editor shows the doc, the page stands in a readonly copy of it.
-const { apiMock, live, collabState } = vi.hoisted(() => ({
+const { apiMock, live, collabState, editorProps, toastError } = vi.hoisted(() => ({
+  editorProps: { selectionAction: undefined as undefined | { onSelect: () => boolean | void } },
+  toastError: vi.fn(),
   apiMock: {
     getDoc: vi.fn(), listDocTree: vi.fn(),
     listDocComments: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
@@ -49,10 +51,23 @@ vi.mock("../../navigation", () => ({
     <a href={href} className={className}>{children}</a>
   ),
 }));
+vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 vi.mock("../../editor", () => ({
-  ContentEditor: ({ value, onUpdate }: { value: string; onUpdate: (value: string) => void }) => (
-    <textarea aria-label="Body" value={value} onChange={(event) => onUpdate(event.target.value)} />
-  ),
+  ContentEditor: ({ value, onUpdate, selectionAction }: {
+    value: string;
+    onUpdate: (value: string) => void;
+    selectionAction?: { onSelect: () => boolean | void };
+  }) => {
+    editorProps.selectionAction = selectionAction;
+    return (
+      <>
+        <textarea aria-label="Body" value={value} onChange={(event) => onUpdate(event.target.value)} />
+        <div className="ProseMirror" contentEditable suppressContentEditableWarning data-testid="prose">
+          <p>{value}</p>
+        </div>
+      </>
+    );
+  },
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="readonly">{content}</div>,
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
@@ -78,6 +93,8 @@ const doc: Doc = {
   content: "Steps",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "reviewer",
   updatedByType: "member",
@@ -109,6 +126,27 @@ function mount(content: string, children = <DocPage docId={doc.id} />) {
     </QueryClientProvider>,
   );
 }
+
+it("refuses to start a discussion on a selection longer than the server accepts", async () => {
+  collabState.value = { mode: "solo" };
+  mount(`Steps ${"x".repeat(4100)}`);
+  const paragraph = (await screen.findByTestId("prose")).querySelector("p")!;
+  const select = (length: number) => {
+    const range = document.createRange();
+    range.setStart(paragraph.firstChild!, 0);
+    range.setEnd(paragraph.firstChild!, length);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    return editorProps.selectionAction!.onSelect();
+  };
+
+  expect(select(4001)).toBe(false);
+  expect(toastError).toHaveBeenCalledWith("Select up to 4000 characters at a time.");
+
+  toastError.mockClear();
+  expect(select(4000)).toBe(true);
+  expect(toastError).not.toHaveBeenCalled();
+});
 
 it("shows the doc readonly until its editor does", async () => {
   mount("Steps");
@@ -204,4 +242,71 @@ it("renders collaborator avatar rings as circular inline-flex wrappers without s
   expect(overflow?.className).toContain("h-4");
   expect(overflow?.className).toContain("min-w-4");
   expect(overflow?.textContent).toBe("+1");
+  expect(screen.queryByText("Live")).toBeNull();
+});
+
+it("stays quiet in the header when live editing is connected and alone", async () => {
+  collabState.value = {
+    mode: "live",
+    ready: true,
+    synced: true,
+    connected: true,
+    slow: false,
+    generation: 1,
+    collaboration: {},
+    locate: () => null,
+    watchCarets: () => () => {},
+    collaborators: [],
+  };
+
+  const { container } = mount(doc.content);
+  await screen.findByDisplayValue("Release runbook");
+  expect(container.querySelector('[data-doc-mode="live"]')).not.toBeNull();
+  expect(screen.queryByText("Live")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("still announces reconnecting and slow initial connection states in live mode", async () => {
+  collabState.value = {
+    mode: "live",
+    ready: true,
+    synced: true,
+    connected: false,
+    slow: false,
+    generation: 1,
+    collaboration: {},
+    locate: () => null,
+    watchCarets: () => () => {},
+    collaborators: [],
+  };
+
+  const first = mount(doc.content);
+  expect(await screen.findByText("Reconnecting...")).toBeTruthy();
+  expect(first.container.querySelector("[data-doc-mode]")).toBeNull();
+  first.unmount();
+
+  collabState.value = {
+    mode: "live",
+    ready: false,
+    synced: false,
+    connected: false,
+    slow: true,
+    generation: 1,
+    collaboration: {},
+    locate: () => null,
+    watchCarets: () => () => {},
+    collaborators: [],
+  };
+
+  mount(doc.content);
+  expect(await screen.findByText("Connecting...")).toBeTruthy();
+});
+
+it("shows Saved and data-doc-mode=solo when editing solo", async () => {
+  live.answer = { enabled: false };
+  collabState.value = { mode: "solo" };
+
+  const { container } = mount(doc.content);
+  expect(await screen.findByText("Saved")).toBeTruthy();
+  expect(container.querySelector('[data-doc-mode="solo"]')).not.toBeNull();
 });

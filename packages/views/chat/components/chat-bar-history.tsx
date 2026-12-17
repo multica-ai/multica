@@ -1,12 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { History, Loader2 } from "@multica/ui/icons";
+import { History } from "@multica/ui/icons";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { ChatSession } from "@multica/core/types";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useT } from "../../i18n";
 import { BOTTOM_BAR_ICON_ITEM_CLASS } from "../../layout/bottom-bar-styles";
 import { AppLink } from "../../navigation";
@@ -114,7 +115,7 @@ export function ChatBarHistory({
                   >
                     <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
                       {running ? (
-                        <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+                        <Spinner aria-hidden className="size-3.5 text-muted-foreground" />
                       ) : session.has_unread ? (
                         <span className="size-1.5 rounded-full bg-brand" />
                       ) : null}

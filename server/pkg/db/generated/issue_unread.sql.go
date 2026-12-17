@@ -17,7 +17,8 @@ FROM issue_unread u
 LEFT JOIN LATERAL (
   SELECT c.id
   FROM comment c
-  WHERE c.issue_id = u.issue_id
+  WHERE u.task_id IS NOT NULL
+    AND c.issue_id = u.issue_id
     AND c.source_task_id = u.task_id
     AND c.deleted_at IS NULL
   ORDER BY c.created_at DESC, c.id DESC
@@ -61,8 +62,8 @@ type ListIssueUnreadRow struct {
 // continue strictly after the (created_at, issue_id) of the previous page's
 // last row, so every row is reachable however many there are.
 // comment_id is the last live comment the unread run posted on this issue: where
-// opening the issue from the sidebar lands. The run just ended, so its comment
-// is among the issue's newest and the newest-first timeline index finds it fast.
+// opening the issue from the sidebar lands. A manual marker has no run.
+// Guard the inner scan so it can skip the entire comment history in that case.
 func (q *Queries) ListIssueUnread(ctx context.Context, arg ListIssueUnreadParams) ([]ListIssueUnreadRow, error) {
 	rows, err := q.db.Query(ctx, listIssueUnread,
 		arg.WorkspaceID,

@@ -3,11 +3,14 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -28,6 +31,10 @@ func TestMain(m *testing.M) {
 		"MULTICA_WORKSPACE_ID",
 		"MULTICA_SERVER_URL",
 		"MULTICA_TASK_CONFIG_ROOT",
+		"MULTICA_LARK_CLI_PATH",
+		// Claude config resolution follows this; a value inherited from the
+		// machine running the suite must not redirect home-based fixtures.
+		"CLAUDE_CONFIG_DIR",
 	} {
 		os.Unsetenv(key)
 	}
@@ -42,6 +49,17 @@ func TestMain(m *testing.M) {
 		_ = os.RemoveAll(scratchHome)
 		os.Exit(1)
 	}
+
+	// Cursor treats the nearest enclosing .git as the project; a stray one
+	// above the temp dir on the machine running the suite must not become the
+	// project of every fixture.
+	execenv.SetCursorProjectRootCeilingForTest(os.TempDir())
+
+	// Isolate daemon registration & task startup tests from whatever lark-cli
+	// binary may be installed on the test runner's host PATH. Tests exercising
+	// larkCLIInstaller construct their own isolated instance directly.
+	defaultLarkCLIInstaller.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	defaultLarkCLIInstaller.probeBinary = func(context.Context, string) (string, error) { return "", exec.ErrNotFound }
 
 	code := m.Run()
 	_ = os.RemoveAll(scratchHome)

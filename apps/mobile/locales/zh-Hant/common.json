@@ -47,5 +47,10 @@
     "hours_ago_other": "{{count}} 小時前",
     "days_ago_other": "{{count}} 天前",
     "weeks_ago_other": "{{count}} 周前"
+  },
+  "error_boundary": {
+    "title": "出錯了",
+    "message": "這個頁面出了問題，點「重試」重新載入。",
+    "back_to_inbox": "回到收件箱"
   }
 }

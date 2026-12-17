@@ -163,10 +163,17 @@ type User struct {
 type Chat struct {
 	ID   int64  `json:"id"`
 	Type string `json:"type"` // "private", "group", "supergroup", "channel"
+	// Title names a group or channel; private chats have none.
+	Title string `json:"title,omitempty"`
 }
 
 // Message is the subset of the Bot API Message object the adapter reads.
 type Message struct {
+	// A group that becomes a supergroup gets a new chat id. Telegram announces
+	// it with a service message in the old chat and one in the new.
+	MigrateToChatID   int64 `json:"migrate_to_chat_id,omitempty"`
+	MigrateFromChatID int64 `json:"migrate_from_chat_id,omitempty"`
+
 	MessageID       int64           `json:"message_id"`
 	From            *User           `json:"from"`
 	Chat            Chat            `json:"chat"`
@@ -175,9 +182,14 @@ type Message struct {
 	Entities        []MessageEntity `json:"entities,omitempty"`
 	Caption         string          `json:"caption,omitempty"`
 	CaptionEntities []MessageEntity `json:"caption_entities,omitempty"`
+	RichMessage     richMessage     `json:"rich_message,omitempty"`
 	ReplyToMessage  *Message        `json:"reply_to_message,omitempty"`
+	ExternalReply   *ExternalReply  `json:"external_reply,omitempty"`
+	Quote           *TextQuote      `json:"quote,omitempty"`
 	MessageThreadID int64           `json:"message_thread_id,omitempty"`
 	IsTopicMessage  bool            `json:"is_topic_message,omitempty"`
+	// MediaGroupID is shared by the messages of one album.
+	MediaGroupID string `json:"media_group_id,omitempty"`
 	// A message carries at most one of the media below (an album arrives as
 	// one message per item). Photo lists the available sizes, smallest first.
 	Photo     []PhotoSize `json:"photo,omitempty"`
@@ -188,6 +200,51 @@ type Message struct {
 	Audio     *FileRef    `json:"audio,omitempty"`
 	Voice     *FileRef    `json:"voice,omitempty"`
 	Sticker   *struct{}   `json:"sticker,omitempty"`
+	// ForwardOrigin is set on a message the sender forwarded instead of wrote.
+	ForwardOrigin *struct{} `json:"forward_origin,omitempty"`
+}
+
+// ExternalReply is the replied-to message when it is in another chat or forum
+// topic; ReplyToMessage is empty then. It shares Message's field names for the
+// chat, message id and media, but has no text: that arrives only as the Quote.
+type ExternalReply struct {
+	Origin MessageOrigin `json:"origin"`
+	Message
+}
+
+// MessageOrigin says who first sent a message. Which field is set depends on
+// the kind of sender: a user, a user who hides their account, a group, or a
+// channel.
+type MessageOrigin struct {
+	SenderUser     *User  `json:"sender_user,omitempty"`
+	SenderUserName string `json:"sender_user_name,omitempty"`
+	SenderChat     *Chat  `json:"sender_chat,omitempty"`
+	Chat           *Chat  `json:"chat,omitempty"`
+}
+
+// TextQuote is the quoted part of the replied-to message. IsManual is false
+// when Telegram added the quote and the sender selected nothing.
+type TextQuote struct {
+	Text     string `json:"text"`
+	IsManual bool   `json:"is_manual,omitempty"`
+}
+
+// UnmarshalJSON reads a passage picked out of a rich message, which Telegram
+// sends as rich texts with the text left empty, into Text.
+func (q *TextQuote) UnmarshalJSON(data []byte) error {
+	type textQuote TextQuote
+	var raw struct {
+		textQuote
+		RichTexts richText `json:"rich_texts"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*q = TextQuote(raw.textQuote)
+	if q.Text == "" {
+		q.Text = mentionMarks.Replace(string(raw.RichTexts))
+	}
+	return nil
 }
 
 // PhotoSize is one rendition of a photo message.
@@ -273,7 +330,7 @@ type sendMediaParams struct {
 }
 
 // SendMedia uploads one file as its own message via sendPhoto / sendDocument /
-// sendVideo / sendAudio — the multipart counterpart of SendMessage.
+// sendVideo / sendAnimation / sendAudio — the multipart counterpart of SendMessage.
 func (a *botAPI) SendMedia(ctx context.Context, p sendMediaParams) (Message, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -282,7 +339,7 @@ func (a *botAPI) SendMedia(ctx context.Context, p sendMediaParams) (Message, err
 		_ = mw.WriteField("message_thread_id", strconv.FormatInt(p.MessageThreadID, 10))
 	}
 	header := textproto.MIMEHeader{}
-	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name=%q; filename=%q`, p.Field, p.Filename))
+	header.Set("Content-Disposition", multipart.FileContentDisposition(p.Field, p.Filename))
 	if p.ContentType != "" {
 		header.Set("Content-Type", p.ContentType)
 	}
@@ -313,6 +370,8 @@ type MessageEntity struct {
 	Type   string `json:"type"`
 	Offset int    `json:"offset"`
 	Length int    `json:"length"`
+	// URL is the target of a text_link, which the text itself does not show.
+	URL string `json:"url,omitempty"`
 }
 
 // Update is the getUpdates envelope entry. Only new messages are consumed;
@@ -349,12 +408,13 @@ type getUpdatesParams struct {
 	AllowedUpdates []string `json:"allowed_updates"`
 }
 
-// GetUpdates long-polls for new updates. A 409 is translated to ErrConflict.
-func (a *botAPI) GetUpdates(ctx context.Context, offset int64) ([]Update, error) {
+// GetUpdates polls for new updates, holding the request open for up to
+// timeoutSecs while none are pending. A 409 is translated to ErrConflict.
+func (a *botAPI) GetUpdates(ctx context.Context, offset int64, timeoutSecs int) ([]Update, error) {
 	var updates []Update
 	err := a.call(ctx, "getUpdates", getUpdatesParams{
 		Offset:  offset,
-		Timeout: longPollTimeoutSecs,
+		Timeout: timeoutSecs,
 		// Restrict the stream to plain messages: fewer wakeups, and edits /
 		// reactions / channel posts never enter the pipeline.
 		AllowedUpdates: []string{"message"},
@@ -370,11 +430,20 @@ func (a *botAPI) GetUpdates(ctx context.Context, offset int64) ([]Update, error)
 }
 
 type sendMessageParams struct {
-	ChatID          int64            `json:"chat_id"`
-	Text            string           `json:"text"`
-	ParseMode       string           `json:"parse_mode,omitempty"`
-	MessageThreadID int64            `json:"message_thread_id,omitempty"`
-	ReplyParameters *replyParameters `json:"reply_parameters,omitempty"`
+	ChatID             int64               `json:"chat_id"`
+	Text               string              `json:"text"`
+	ParseMode          string              `json:"parse_mode,omitempty"`
+	MessageThreadID    int64               `json:"message_thread_id,omitempty"`
+	ReplyParameters    *replyParameters    `json:"reply_parameters,omitempty"`
+	LinkPreviewOptions *linkPreviewOptions `json:"link_preview_options,omitempty"`
+}
+
+// linkPreviewOptions controls the card Telegram adds under a message for a
+// link in it. URL picks the link to preview; without it Telegram takes the
+// first one in the text.
+type linkPreviewOptions struct {
+	IsDisabled bool   `json:"is_disabled,omitempty"`
+	URL        string `json:"url,omitempty"`
 }
 
 // replyParameters is Telegram's current quote-reply shape. The legacy
@@ -407,10 +476,11 @@ func sendMessageWithRetryAfter(ctx context.Context, a *botAPI, p sendMessagePara
 }
 
 type editMessageTextParams struct {
-	ChatID    int64  `json:"chat_id"`
-	MessageID int64  `json:"message_id"`
-	Text      string `json:"text"`
-	ParseMode string `json:"parse_mode,omitempty"`
+	ChatID             int64               `json:"chat_id"`
+	MessageID          int64               `json:"message_id"`
+	Text               string              `json:"text"`
+	ParseMode          string              `json:"parse_mode,omitempty"`
+	LinkPreviewOptions *linkPreviewOptions `json:"link_preview_options,omitempty"`
 }
 
 // EditMessageText replaces a previously sent message's text — the streaming

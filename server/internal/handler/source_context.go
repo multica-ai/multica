@@ -255,6 +255,12 @@ func (h *Handler) issueSourceContextDetail(ctx context.Context, issue db.Issue, 
 	if err != nil {
 		return nil, err
 	}
+	return h.sourceContextDetailForRow(ctx, issue, hidden, row)
+}
+
+// sourceContextDetailForRow is issueSourceContextDetail for the issue's
+// source context row already read.
+func (h *Handler) sourceContextDetailForRow(ctx context.Context, issue db.Issue, hidden projectaccess.Hidden, row db.IssueSourceContext) (*sourceContextDetailResponse, error) {
 	var captured service.SourceContextSnapshot
 	if err := json.Unmarshal(row.Snapshot, &captured); err != nil {
 		return nil, fmt.Errorf("decode source context snapshot: %w", err)
