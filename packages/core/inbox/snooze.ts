@@ -27,7 +27,12 @@ function atMorning(now: Date, daysAhead: number): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysAhead, MORNING_HOUR, 0, 0, 0);
 }
 
-/** Next Monday at 9:00 strictly after `after` (skips to the following Monday on Sundays). */
+/**
+ * Next Monday at 9:00 strictly after `after`.
+ * On Sundays from 06:00 onward `tomorrow` already takes the upcoming Monday, so
+ * `next_week` rolls forward to the following Monday; before 06:00 `today` takes
+ * Sunday 9:00 and `next_week` still lands on the upcoming Monday.
+ */
 function nextMondayMorning(now: Date, after: Date): Date {
   const daysToMonday = (1 - now.getDay() + 7) % 7 || 7;
   const candidate = atMorning(now, daysToMonday);
