@@ -44,6 +44,7 @@ import { getCurrentWsId } from "../platform/workspace-storage";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { useRecentIssuesStore } from "./stores";
 import { usePendingCommentsStore } from "./stores/pending-comments-store";
+import { createSafeId } from "../utils";
 import { useStarPromptStore } from "../star-prompt";
 import type { Attachment, InboxItem, Issue, IssueReaction } from "../types";
 import type {
@@ -999,6 +1000,11 @@ export interface CreateCommentVariables {
   steerTaskIds?: string[];
   /** Existing pending comment id when retrying a failed optimistic send. */
   clientId?: string;
+  /**
+   * Stable Idempotency-Key for this composed message (GH #12953). Generated
+   * once per submit and reused on retry; sent as the Idempotency-Key header.
+   */
+  idempotencyKey?: string;
   /** Optional author id override; defaults to current authenticated user. */
   authorId?: string;
   /** Set `false` to opt out of inserting a pending timeline bubble. */
@@ -1029,6 +1035,7 @@ export function useCreateComment(issueId: string) {
       attachmentIds,
       suppressAgentIds,
       steerTaskIds,
+      idempotencyKey,
     }: CreateCommentVariables) =>
       api.createComment(
         issueId,
@@ -1038,8 +1045,21 @@ export function useCreateComment(issueId: string) {
         attachmentIds,
         suppressAgentIds,
         steerTaskIds,
+        idempotencyKey,
       ),
     onMutate: (vars) => {
+      // Pin a stable Idempotency-Key on the vars object before mutationFn runs
+      // so retries of the same composed message reuse it (GH #12953). Mutating
+      // vars is visible to mutationFn because TanStack Query passes the same
+      // object reference through the mutation lifecycle.
+      if (!vars.idempotencyKey) {
+        if (vars.clientId) {
+          const existing = usePendingCommentsStore.getState().getById(issueId, vars.clientId);
+          vars.idempotencyKey = existing?.idempotencyKey ?? createSafeId();
+        } else {
+          vars.idempotencyKey = createSafeId();
+        }
+      }
       if (vars.optimistic === false) return { clientId: null as string | null };
       const store = usePendingCommentsStore.getState();
       if (vars.clientId) {
@@ -1060,6 +1080,7 @@ export function useCreateComment(issueId: string) {
         suppressAgentIds: vars.suppressAgentIds,
         steerTaskIds: vars.steerTaskIds,
         createdAt: nextPendingCommentTimestamp(timeline),
+        idempotencyKey: vars.idempotencyKey,
       });
       return { clientId: pending.clientId };
     },
