@@ -43,7 +43,7 @@ func TestPublicMCPEndToEndRoutesAndIsolation(t *testing.T) {
 	publicProject := fx.Project(t, "Public Roadmap")
 	privateProject := fx.Project(t, "Secret Project", dbfx.Cols{"visibility": "private"})
 	fx.Issue(t, "Public task", dbfx.Cols{"project_id": publicProject})
-	fx.Issue(t, "Secret task", dbfx.Cols{"project_id": privateProject})
+	privateIssue := fx.Issue(t, "Secret task", dbfx.Cols{"project_id": privateProject})
 
 	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
 
@@ -153,6 +153,65 @@ func TestPublicMCPEndToEndRoutesAndIsolation(t *testing.T) {
 		t.Fatalf("create_issue failed: %v", createdIssue)
 	}
 	issueIdent := createdIssue["issue"].(map[string]any)["identifier"].(string)
+
+	t.Run("issue label lifecycle", func(t *testing.T) {
+		invoke := func(actor, slug, tool string, args map[string]any, wantError bool) map[string]any {
+			t.Helper()
+			status, result, failed := callMCP(actor, "/w/"+slug+"/mcp", map[string]any{
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": tool, "arguments": args},
+			})
+			if status != http.StatusOK || failed != wantError {
+				t.Fatalf("%s in %s: status=%d error=%v result=%v", tool, slug, status, failed, result)
+			}
+			return result
+		}
+		call := func(tool string, args map[string]any) map[string]any {
+			t.Helper()
+			return invoke(ownerRWToken, wsASlug, tool, args, false)
+		}
+		label := call("create_label", map[string]any{"name": "Blocked", "color": "#336699"})["label"].(map[string]any)
+		id := label["id"].(string)
+		hasLabel := func(args map[string]any) bool {
+			for _, item := range call("list_labels", args)["labels"].([]any) {
+				if item.(map[string]any)["id"] == id {
+					return true
+				}
+			}
+			return false
+		}
+		issue := map[string]any{"issue": issueIdent}
+		call("attach_label", map[string]any{"issue": issueIdent, "label": "Blocked"})
+		if !hasLabel(issue) {
+			t.Fatal("attached label missing from issue")
+		}
+		fx.WorkspaceID = wsB
+		issueB := fx.Issue(t, "Task in B")
+		fx.WorkspaceID = wsA
+		ownerB := mintScopedPATDirect(t, fx.UserID, []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}, wsB)
+		labelB := invoke(ownerB, wsBSlug, "create_label", map[string]any{"name": "Blocked", "color": "#abcdef"}, false)["label"].(map[string]any)["id"].(string)
+		invoke(ownerB, wsBSlug, "attach_label", map[string]any{"issue": issueB, "label": labelB}, false)
+
+		invoke(ownerRWToken, wsASlug, "list_labels", map[string]any{"issue": issueB}, true)
+		invoke(memberROToken, wsASlug, "list_labels", map[string]any{"issue": privateIssue}, true)
+		for _, tool := range []string{"attach_label", "detach_label"} {
+			invoke(ownerRWToken, wsASlug, tool, map[string]any{"issue": issueIdent, "label": labelB}, true)
+		}
+		checkOnlyLabel := func(result map[string]any, want string) {
+			t.Helper()
+			labels := result["labels"].([]any)
+			if len(labels) != 1 || labels[0].(map[string]any)["id"] != want {
+				t.Fatalf("expected only label %s, got %v", want, labels)
+			}
+		}
+		checkOnlyLabel(call("list_labels", issue), id)
+		checkOnlyLabel(invoke(ownerB, wsBSlug, "list_labels", map[string]any{"issue": issueB}, false), labelB)
+
+		call("detach_label", map[string]any{"issue": issueIdent, "label": id})
+		if hasLabel(issue) || !hasLabel(map[string]any{}) {
+			t.Fatal("detach should remove only the link to the issue")
+		}
+	})
 
 	_, addedComment, commentErr := callMCP(ownerRWToken, "/w/"+wsASlug+"/mcp", map[string]any{
 		"jsonrpc": "2.0",

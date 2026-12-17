@@ -3272,6 +3272,9 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireWorkspaceMember(queries))
 
+		r.Get("/api/labels", h.ListLabels)
+		r.Post("/api/labels", h.CreateLabel)
+
 		r.Route("/api/issues", func(r chi.Router) {
 			r.Get("/search", h.SearchIssues)
 			r.Get("/", h.ListIssues)
@@ -3283,6 +3286,9 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 				r.Get("/comments", h.ListComments)
 				r.Get("/pinned-comments", h.ListPinnedComments)
 				r.Post("/comments", h.CreateComment)
+				r.Get("/labels", h.ListLabelsForIssue)
+				r.Post("/labels", h.AttachLabel)
+				r.Delete("/labels/{labelId}", h.DetachLabel)
 			})
 		})
 

@@ -55,6 +55,12 @@ func (s *Service) runTool(ctx context.Context, cc *callContext, name string, arg
 		res, err = s.handleListAgentsAndSquads(ctx, cc, ws)
 	case toolListMembers:
 		res, err = s.handleListMembers(ctx, cc, ws, args)
+	case toolListLabels:
+		res, err = s.handleListLabels(ctx, cc, ws, args)
+	case toolCreateLabel:
+		res, err = s.handleCreateLabel(ctx, cc, ws, args)
+	case toolAttachLabel, toolDetachLabel:
+		res, err = s.handleIssueLabel(ctx, cc, ws, args, name)
 	case toolCreateIssue:
 		res, err = s.handleCreateIssue(ctx, cc, ws, args)
 	case toolUpdateIssue:
