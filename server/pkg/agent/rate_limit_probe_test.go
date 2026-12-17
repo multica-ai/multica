@@ -12,36 +12,20 @@ import (
 	"time"
 )
 
-func TestParseClaudeOAuthUsageResponse(t *testing.T) {
-	now := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
-	raw := []byte(`{
-		"five_hour": {"utilization": 32.5, "resets_at": "2026-12-18T04:00:00Z"},
-		"seven_day": {"utilization": 74.0, "resets_at": "2026-12-22T00:00:00Z"},
-		"seven_day_opus": {"utilization": 91.2, "resets_at": "2026-12-22T00:00:00Z"}
-	}`)
-	snap, err := parseClaudeOAuthUsageResponse(raw, "max_20x", now)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+func TestSupportsRateLimitProbe_OfficialCLIOnly(t *testing.T) {
+	for _, provider := range []string{"codex", "antigravity", "grok"} {
+		if !SupportsRateLimitProbe(provider) {
+			t.Fatalf("expected SupportsRateLimitProbe(%q) = true", provider)
+		}
 	}
-	if snap == nil || snap.PlanType != "max_20x" || len(snap.Windows) != 3 {
-		t.Fatalf("snap = %+v", snap)
-	}
-	if snap.Windows[0].Kind != RateLimitWindowSession || *snap.Windows[0].UsedPercent != 32.5 {
-		t.Fatalf("session window = %+v", snap.Windows[0])
-	}
-	if snap.Windows[1].Kind != RateLimitWindowWeekly || snap.Windows[1].Status != RateLimitStatusWarning {
-		t.Fatalf("weekly window = %+v", snap.Windows[1])
-	}
-	if snap.Windows[2].Kind != RateLimitWindowWeeklyOpus || *snap.Windows[2].UsedPercent != 91.2 {
-		t.Fatalf("opus window = %+v", snap.Windows[2])
-	}
-}
-
-func TestParseClaudeCredentialsJSON(t *testing.T) {
-	raw := []byte("\xef\xbb\xbf" + `{"claudeAiOauth":{"accessToken":"tok-123","subscriptionType":"max","rateLimitTier":"default_claude_max_20x"}}`)
-	tok, plan := parseClaudeCredentialsJSON(raw)
-	if tok != "tok-123" || plan != "max_20x" {
-		t.Fatalf("got (%q, %q), want (tok-123, max_20x)", tok, plan)
+	for _, provider := range []string{"claude", "kimi", "copilot", "cursor", "opencode"} {
+		if SupportsRateLimitProbe(provider) {
+			t.Fatalf("expected SupportsRateLimitProbe(%q) = false (no ambient OAuth/internal-API probing)", provider)
+		}
+		snap, err := ProbeRateLimits(context.Background(), provider, Command{})
+		if err != nil || snap != nil {
+			t.Fatalf("ProbeRateLimits(%q) = (%+v, %v), want (nil, nil)", provider, snap, err)
+		}
 	}
 }
 
@@ -95,8 +79,8 @@ func TestParseAntigravityUsageStdout(t *testing.T) {
 		t.Fatalf("expected ranTurn=true when model turn evidence is present")
 	}
 
-	// Regression (Must-fix 4): a later line reporting a model turn must still
-	// reject an earlier SUCCESS usage line so the runtime is permanently skipped.
+	// A later line reporting a model turn must still reject an earlier SUCCESS
+	// usage line so the runtime is permanently skipped.
 	multiLine := []byte(
 		`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":0.8}]}]}}}` + "\n" +
 			`{"status":"SUCCESS","num_turns":1}` + "\n",
@@ -106,7 +90,7 @@ func TestParseAntigravityUsageStdout(t *testing.T) {
 		t.Fatalf("multi-line with trailing num_turns: got (snap=%+v, ranTurn=%v, err=%v), want (nil, true, nil)", snap, ranTurn, err)
 	}
 
-	// Also catch denied_actions or conversation_id in a trailing pretty-printed object.
+	// Also catch conversation_id in a trailing pretty-printed object.
 	trailingConv := []byte(
 		`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":0.8}]}]}}}` + "\n" +
 			"{\n  \"conversation_id\": \"conv-1\"\n}\n",
@@ -114,56 +98,6 @@ func TestParseAntigravityUsageStdout(t *testing.T) {
 	snap, ranTurn, err = parseAntigravityUsageStdout(trailingConv, now)
 	if err != nil || !ranTurn || snap != nil {
 		t.Fatalf("trailing conversation_id: got (snap=%+v, ranTurn=%v, err=%v), want (nil, true, nil)", snap, ranTurn, err)
-	}
-}
-
-func TestParseCopilotUserResponse(t *testing.T) {
-	now := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
-	raw := []byte(`{
-		"copilot_plan": "individual_pro",
-		"quota_reset_date_utc": "2027-01-01T00:00:00Z",
-		"quota_snapshots": {
-			"premium_interactions": {"percent_remaining": 42.5, "unlimited": false},
-			"chat": {"unlimited": true}
-		}
-	}`)
-	snap, err := parseCopilotUserResponse(raw, now)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if snap == nil || snap.PlanType != "individual_pro" || len(snap.Windows) != 1 {
-		t.Fatalf("snap = %+v", snap)
-	}
-	w := snap.Windows[0]
-	if w.Kind != RateLimitWindowMonthly || w.Label != "Premium" || *w.UsedPercent != 57.5 || w.ResetsAt == nil {
-		t.Fatalf("window = %+v", w)
-	}
-}
-
-func TestParseKimiUsageResponse(t *testing.T) {
-	now := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
-	raw := []byte(`{
-		"usage": {"limit": "1000", "remaining": "300", "resetTime": "2026-12-24T00:00:00Z"},
-		"limits": [
-			{"window": {"duration": 5, "timeUnit": "HOURS"}, "detail": {"limit": 100, "used": 25, "resetTime": "2026-12-18T05:00:00Z"}}
-		],
-		"usages": {"limit_month_total": {"used_ratio": 0.4, "reset_time": "2027-01-01T00:00:00Z"}}
-	}`)
-	snap, err := parseKimiUsageResponse(raw, now)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if snap == nil || len(snap.Windows) != 3 {
-		t.Fatalf("snap = %+v", snap)
-	}
-	if snap.Windows[0].Kind != RateLimitWindowSession || *snap.Windows[0].UsedPercent != 25 {
-		t.Fatalf("session = %+v", snap.Windows[0])
-	}
-	if snap.Windows[1].Kind != RateLimitWindowWeekly || *snap.Windows[1].UsedPercent != 70 {
-		t.Fatalf("weekly = %+v", snap.Windows[1])
-	}
-	if snap.Windows[2].Kind != RateLimitWindowMonthly || *snap.Windows[2].UsedPercent != 40 {
-		t.Fatalf("monthly = %+v", snap.Windows[2])
 	}
 }
 
@@ -190,52 +124,6 @@ func TestSemverAtLeast(t *testing.T) {
 	}
 }
 
-func TestIsDefaultCLICommand(t *testing.T) {
-	if !isDefaultCLICommand(Command{}, "claude") {
-		t.Fatal("empty command should be treated as default")
-	}
-	if !isDefaultCLICommand(Command{Path: "claude"}, "claude") {
-		t.Fatal("bare default binary name should be treated as default")
-	}
-	if isDefaultCLICommand(Command{Path: "claude", Prefix: []string{"--profile", "team"}}, "claude") {
-		t.Fatal("command with launch prefix must not be treated as default")
-	}
-	if isDefaultCLICommand(Command{Path: "/opt/team/team-claude"}, "claude") {
-		t.Fatal("custom wrapper binary must not be treated as default")
-	}
-	if isDefaultCLICommand(Command{Path: "ccms", Prefix: []string{"start", "q36"}}, "claude") {
-		t.Fatal("wrapper subcommand must not be treated as default")
-	}
-}
-
-func TestProbeRateLimits_SkipsCustomAmbientProviders(t *testing.T) {
-	// Even when ambient credentials exist on disk, non-default launch commands
-	// for ambient-credential providers (claude, copilot, kimi) must skip active
-	// probing so a team/custom runtime never shows the user's personal quota.
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	t.Setenv("ANTHROPIC_API_KEY", "")
-	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"tok-personal","subscriptionType":"max"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	for _, tc := range []struct {
-		provider string
-		cmd      Command
-	}{
-		{"claude", Command{Path: "/opt/team/team-claude"}},
-		{"claude", Command{Path: "claude", Prefix: []string{"--profile", "team"}}},
-		{"kimi", Command{Path: "/opt/team/team-kimi"}},
-		{"copilot", Command{Path: "copilot", Prefix: []string{"--profile", "work"}}},
-	} {
-		snap, err := ProbeRateLimits(ctx, tc.provider, tc.cmd)
-		if err != nil || snap != nil {
-			t.Fatalf("ProbeRateLimits(%s, %+v) = (%+v, %v), want (nil, nil)", tc.provider, tc.cmd, snap, err)
-		}
-	}
-}
-
 func TestProbeTimeoutReapsProcessTreePromptly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell process-group test")
@@ -243,7 +131,7 @@ func TestProbeTimeoutReapsProcessTreePromptly(t *testing.T) {
 
 	// Child spawns a background descendant that inherits stdout and sleeps 2s.
 	// With a 100ms timeout, both runProbeCommand and probeCodexRateLimits must
-	// reap the process group and unblock pipe reads well under 500ms (never ~1s+).
+	// reap the process group and unblock pipe reads well under 500ms.
 	t.Run("runProbeCommand", func(t *testing.T) {
 		start := time.Now()
 		_, _, err := runProbeCommand(context.Background(), 100*time.Millisecond, nil, "/bin/sh", "-c", "sleep 2 & wait")
@@ -274,45 +162,6 @@ func TestProbeTimeoutReapsProcessTreePromptly(t *testing.T) {
 			t.Fatalf("probeCodexRateLimits took %v on 100ms timeout (grandchild held stdout open)", elapsed)
 		}
 	})
-}
-
-func TestReadClaudeOAuthToken_CustomConfigDirDoesNotFallbackToKeychain(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS Keychain fallback test")
-	}
-	// Put a mock `security` binary ahead of PATH that returns a personal OAuth credential.
-	binDir := t.TempDir()
-	mockSec := filepath.Join(binDir, "security")
-	script := "#!/bin/sh\nprintf '%s' '{\"claudeAiOauth\":{\"accessToken\":\"tok-keychain\",\"subscriptionType\":\"max\"}}'\n"
-	if err := os.WriteFile(mockSec, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("ANTHROPIC_API_KEY", "")
-
-	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-	customDir := t.TempDir()
-
-	// 1. Isolated CLAUDE_CONFIG_DIR with no credentials file must NOT fall back to default Keychain.
-	t.Setenv("CLAUDE_CONFIG_DIR", customDir)
-	if tok, plan := readClaudeOAuthToken(context.Background()); tok != "" || plan != "" {
-		t.Fatalf("isolated CLAUDE_CONFIG_DIR leaked keychain token: (%q, %q)", tok, plan)
-	}
-
-	// 2. Isolated CLAUDE_CONFIG_DIR with its own .credentials.json reads that file.
-	if err := os.WriteFile(filepath.Join(customDir, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"tok-custom","subscriptionType":"pro"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if tok, plan := readClaudeOAuthToken(context.Background()); tok != "tok-custom" || plan != "pro" {
-		t.Fatalf("isolated CLAUDE_CONFIG_DIR with file = (%q, %q), want (tok-custom, pro)", tok, plan)
-	}
-
-	// 3. Default config dir (CLAUDE_CONFIG_DIR unset) still reads the macOS Keychain fallback.
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	if tok, plan := readClaudeOAuthToken(context.Background()); tok != "tok-keychain" || plan != "max" {
-		t.Fatalf("default config dir keychain fallback = (%q, %q), want (tok-keychain, max)", tok, plan)
-	}
 }
 
 func TestProbeAntigravityRateLimits_OverflowTriggersPermanentSkip(t *testing.T) {

@@ -4,20 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
-	"net/http"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,21 +20,25 @@ import (
 // Active rate-limit probing for agent CLIs (MUL-11464).
 //
 // Alongside passive observations emitted during Claude Code and Codex tasks,
-// the daemon periodically probes installed CLIs so users can inspect remaining
-// quota in the bottom bar and runtime pages even when a runtime is idle — and
-// across providers whose CLIs do not emit passive rate-limit events during
-// execution (Antigravity, Copilot, Kimi, Grok).
+// the daemon periodically probes CLIs that expose an official, read-only local
+// quota interface (Codex app-server `account/rateLimits/read`, Antigravity
+// `agy usage --output-format json`, and Grok `grok usage --json`).
 //
 // Safety invariants:
-//   - Strictly read-only: never writes, refreshes, or mutates local CLI credentials.
-//   - Strictly bounded: every subprocess and HTTP request carries an explicit timeout
-//     and response size limit.
-//   - Zero billed prompts: Antigravity requires >= 1.1.11 and guards against any
-//     model turn evidence; API-key sessions skip silently.
+//   - Official CLI-only: never reads local OAuth token files or OS keychains,
+//     never spoofs CLI headers, and never calls undocumented internal web APIs.
+//     Each prober invokes the runtime's own configured CLI binary and lets the
+//     CLI handle its own authentication.
+//   - Strictly bounded: every subprocess runs in an owned process tree with an
+//     explicit timeout and stdout byte limit.
+//   - Zero billed prompts: Antigravity requires >= 1.1.11, rejects truncated
+//     output (fail-closed on stdout overflow), and permanently skips if any
+//     output envelope reports model-turn evidence; API-key sessions skip cleanly.
 
 // ErrRateLimitProbePermanentSkip tells the daemon to stop probing a runtime
 // until the daemon restarts (for example, an older CLI build that lacks the
-// non-interactive usage subcommand).
+// non-interactive usage subcommand or an Antigravity build whose output cannot
+// be proven turn-free).
 var ErrRateLimitProbePermanentSkip = errors.New("rate limit probe unsupported for this runtime")
 
 // errProbeOutputOverflow is returned when a probe subprocess writes more bytes
@@ -50,101 +47,23 @@ var ErrRateLimitProbePermanentSkip = errors.New("rate limit probe unsupported fo
 var errProbeOutputOverflow = errors.New("rate limit probe stdout exceeded limit")
 
 const (
-	claudeOAuthUsageURL        = "https://api.anthropic.com/api/oauth/usage"
-	claudeKeychainServiceName  = "Claude Code-credentials"
-	defaultKimiOAuthHost       = "https://auth.kimi.com"
-	defaultKimiBaseURL         = "https://api.kimi.com/coding/v1"
-	rateLimitProbeHTTPTimeout  = 10 * time.Second
 	rateLimitProbeMaxBodyBytes = 512 << 10
 	codexRPCProbeTimeout       = 10 * time.Second
 	antigravityVersionTimeout  = 5 * time.Second
 	antigravityUsageTimeout    = 25 * time.Second
-	copilotUsageTimeout        = 8 * time.Second
 	grokUsageTimeout           = 8 * time.Second
 )
 
 var rateLimitProbeProviders = map[string]bool{
-	"claude":      true,
 	"codex":       true,
 	"antigravity": true,
-	"copilot":     true,
-	"kimi":        true,
 	"grok":        true,
 }
 
-// SupportsRateLimitProbe reports whether provider has an active rate-limit
-// prober the daemon can run periodically.
+// SupportsRateLimitProbe reports whether provider has an active official-CLI
+// rate-limit prober the daemon can run periodically.
 func SupportsRateLimitProbe(provider string) bool {
 	return rateLimitProbeProviders[provider]
-}
-
-// ProbesRateLimitsViaCommand reports whether provider's active rate-limit
-// prober executes the runtime's configured Command (so custom profile binaries
-// and launch prefixes apply to the probe). Providers returning false read
-// ambient host credentials instead and must not be actively probed for custom
-// runtime profiles whose command may target a different account.
-func ProbesRateLimitsViaCommand(provider string) bool {
-	switch provider {
-	case "codex", "antigravity", "grok":
-		return true
-	default:
-		return false
-	}
-}
-
-func sameExecutablePath(a, b string) bool {
-	absA, errA := filepath.Abs(a)
-	absB, errB := filepath.Abs(b)
-	if errA != nil || errB != nil {
-		return filepath.Clean(a) == filepath.Clean(b)
-	}
-	if evalA, err := filepath.EvalSymlinks(absA); err == nil {
-		absA = evalA
-	}
-	if evalB, err := filepath.EvalSymlinks(absB); err == nil {
-		absB = evalB
-	}
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(absA, absB)
-	}
-	return absA == absB
-}
-
-// isDefaultCLICommand reports whether cmd represents the built-in default CLI
-// executable without a custom wrapper or launch prefix. Providers whose active
-// prober reads ambient host credentials (Claude, Copilot, Kimi) refuse to probe
-// non-default commands so a custom profile never reports the user's personal
-// subscription quota under a different account's runtime.
-func isDefaultCLICommand(cmd Command, defaultNames ...string) bool {
-	if len(cmd.Prefix) > 0 {
-		return false
-	}
-	p := strings.TrimSpace(cmd.Path)
-	if p == "" {
-		return true
-	}
-	base := strings.ToLower(filepath.Base(p))
-	base = strings.TrimSuffix(base, ".exe")
-	base = strings.TrimSuffix(base, ".cmd")
-	base = strings.TrimSuffix(base, ".bat")
-	matched := false
-	for _, name := range defaultNames {
-		if base == name {
-			matched = true
-			break
-		}
-	}
-	if !matched {
-		return false
-	}
-	if filepath.Base(p) != p && len(defaultNames) > 0 {
-		if looked, err := exec.LookPath(defaultNames[0]); err == nil {
-			if !sameExecutablePath(p, looked) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // ProbeRateLimits queries the current account quota/rate-limit snapshot for
@@ -152,25 +71,10 @@ func isDefaultCLICommand(cmd Command, defaultNames ...string) bool {
 // is not signed in with a subscription account (not an error).
 func ProbeRateLimits(ctx context.Context, provider string, cmd Command) (*RateLimitSnapshot, error) {
 	switch provider {
-	case "claude":
-		if !isDefaultCLICommand(cmd, "claude") {
-			return nil, nil
-		}
-		return probeClaudeRateLimits(ctx)
 	case "codex":
 		return probeCodexRateLimits(ctx, cmd)
 	case "antigravity":
 		return probeAntigravityRateLimits(ctx, cmd)
-	case "copilot":
-		if !isDefaultCLICommand(cmd, "copilot", "github-copilot-cli") {
-			return nil, nil
-		}
-		return probeCopilotRateLimits(ctx)
-	case "kimi":
-		if !isDefaultCLICommand(cmd, "kimi") {
-			return nil, nil
-		}
-		return probeKimiRateLimits(ctx)
 	case "grok":
 		return probeGrokRateLimits(ctx, cmd)
 	default:
@@ -245,10 +149,6 @@ func parseFlexibleTimestamp(raw any) *time.Time {
 	return nil
 }
 
-func probeHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout}
-}
-
 func runProbeCommand(ctx context.Context, timeout time.Duration, extraEnv []string, bin string, args ...string) ([]byte, []byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -290,176 +190,6 @@ func runProbeCommand(ctx context.Context, timeout time.Duration, extraEnv []stri
 		col.finish()
 		return finalize(cmdCtx.Err())
 	}
-}
-
-// --- Claude Code (read-only OAuth usage endpoint) --------------------------
-
-type claudeCredentialsFile struct {
-	ClaudeAiOauth *struct {
-		AccessToken      string `json:"accessToken"`
-		SubscriptionType string `json:"subscriptionType"`
-		RateLimitTier    string `json:"rateLimitTier"`
-	} `json:"claudeAiOauth"`
-}
-
-var claudeMaxMultiplierRe = regexp.MustCompile(`(?i)(?:^|_)max_(\d+x)$`)
-
-func formatClaudePlanType(subscription, tier string) string {
-	plan := strings.TrimSpace(subscription)
-	if plan == "" {
-		return ""
-	}
-	if strings.EqualFold(plan, "max") {
-		if m := claudeMaxMultiplierRe.FindStringSubmatch(strings.TrimSpace(tier)); len(m) == 2 {
-			return "max_" + strings.ToLower(m[1])
-		}
-	}
-	return plan
-}
-
-func parseClaudeCredentialsJSON(raw []byte) (token, planType string) {
-	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
-	var creds claudeCredentialsFile
-	if err := json.Unmarshal(raw, &creds); err != nil || creds.ClaudeAiOauth == nil {
-		return "", ""
-	}
-	return strings.TrimSpace(creds.ClaudeAiOauth.AccessToken),
-		formatClaudePlanType(creds.ClaudeAiOauth.SubscriptionType, creds.ClaudeAiOauth.RateLimitTier)
-}
-
-func readClaudeOAuthToken(ctx context.Context) (token, planType string) {
-	if strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
-		return "", ""
-	}
-	var defaultDir string
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		defaultDir = filepath.Join(home, ".claude")
-	}
-	envDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
-	isCustomConfigDir := envDir != "" && (defaultDir == "" || !sameExecutablePath(envDir, defaultDir))
-	configDir := envDir
-	if configDir == "" {
-		configDir = defaultDir
-	}
-	if configDir != "" {
-		if data, err := os.ReadFile(filepath.Join(configDir, ".credentials.json")); err == nil {
-			if tok, plan := parseClaudeCredentialsJSON(data); tok != "" {
-				return tok, plan
-			}
-		}
-	}
-	// Only fall back to macOS's default personal Keychain item when using the
-	// default ~/.claude config directory. When an isolated CLAUDE_CONFIG_DIR is
-	// explicitly set and has no credentials file, skip probing rather than
-	// attributing the default personal subscription to a separate account.
-	if runtime.GOOS == "darwin" && !isCustomConfigDir {
-		stdout, _, err := runProbeCommand(ctx, 5*time.Second, nil, "security", "find-generic-password", "-s", claudeKeychainServiceName, "-w")
-		if err == nil && len(bytes.TrimSpace(stdout)) > 0 {
-			if tok, plan := parseClaudeCredentialsJSON(bytes.TrimSpace(stdout)); tok != "" {
-				return tok, plan
-			}
-		}
-	}
-	return "", ""
-}
-
-type claudeOAuthUsageWindow struct {
-	Utilization    *float64 `json:"utilization"`
-	UsedPercentage *float64 `json:"used_percentage"`
-	ResetsAt       any      `json:"resets_at"`
-}
-
-type claudeOAuthUsageResponse struct {
-	FiveHour       *claudeOAuthUsageWindow `json:"five_hour"`
-	SevenDay       *claudeOAuthUsageWindow `json:"seven_day"`
-	SevenDayOpus   *claudeOAuthUsageWindow `json:"seven_day_opus"`
-	SevenDaySonnet *claudeOAuthUsageWindow `json:"seven_day_sonnet"`
-	ExtraUsage     *struct {
-		IsEnabled    bool     `json:"is_enabled"`
-		MonthlyLimit *float64 `json:"monthly_limit"`
-		UsedCredits  *float64 `json:"used_credits"`
-	} `json:"extra_usage"`
-}
-
-func parseClaudeOAuthUsageResponse(raw []byte, planType string, now time.Time) (*RateLimitSnapshot, error) {
-	var resp claudeOAuthUsageResponse
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, err
-	}
-	addWindow := func(windows *[]RateLimitWindow, kind string, minutes int64, w *claudeOAuthUsageWindow) {
-		if w == nil {
-			return
-		}
-		var pct *float64
-		if w.Utilization != nil {
-			pct = clampPercent(*w.Utilization)
-		} else if w.UsedPercentage != nil {
-			pct = clampPercent(*w.UsedPercentage)
-		}
-		if pct == nil {
-			return
-		}
-		status := RateLimitStatusAllowed
-		if *pct >= 100 {
-			status = RateLimitStatusRejected
-		} else if *pct >= 70 {
-			status = RateLimitStatusWarning
-		}
-		*windows = append(*windows, RateLimitWindow{
-			Kind:          kind,
-			UsedPercent:   pct,
-			WindowMinutes: minutes,
-			ResetsAt:      parseFlexibleTimestamp(w.ResetsAt),
-			Status:        status,
-		})
-	}
-	var windows []RateLimitWindow
-	addWindow(&windows, RateLimitWindowSession, sessionWindowMinutes, resp.FiveHour)
-	addWindow(&windows, RateLimitWindowWeekly, weeklyWindowMinutes, resp.SevenDay)
-	addWindow(&windows, RateLimitWindowWeeklyOpus, weeklyWindowMinutes, resp.SevenDayOpus)
-	addWindow(&windows, RateLimitWindowWeeklySonnet, weeklyWindowMinutes, resp.SevenDaySonnet)
-	if len(windows) == 0 {
-		return nil, nil
-	}
-	sortRateLimitWindows(windows)
-	snap := &RateLimitSnapshot{
-		PlanType:   planType,
-		Windows:    windows,
-		ObservedAt: now.UTC(),
-	}
-	return snap, nil
-}
-
-func probeClaudeRateLimits(ctx context.Context) (*RateLimitSnapshot, error) {
-	token, planType := readClaudeOAuthToken(ctx)
-	if token == "" {
-		return nil, nil
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, claudeOAuthUsageURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
-	req.Header.Set("User-Agent", "claude-code/2.1.0")
-	req.Header.Set("Accept", "application/json")
-
-	res, err := probeHTTPClient(rateLimitProbeHTTPTimeout).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
-		return nil, nil
-	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("claude oauth usage http %d", res.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, rateLimitProbeMaxBodyBytes))
-	if err != nil {
-		return nil, err
-	}
-	return parseClaudeOAuthUsageResponse(body, planType, time.Now())
 }
 
 // --- Codex (codex app-server JSON-RPC account/rateLimits/read) -------------
@@ -718,9 +448,9 @@ func decodeAntigravityEnvelopes(stdout []byte) []antigravityEnvelope {
 
 func parseAntigravityUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapshot, bool, error) {
 	envelopes := decodeAntigravityEnvelopes(stdout)
-	// Safety guard (matching Orca): inspect the entire output first. If ANY
-	// envelope indicates agy ran a billed model turn, reject the snapshot and
-	// signal permanent skip even if an earlier line contained usage data.
+	// Safety guard: inspect the entire output first. If ANY envelope indicates
+	// agy ran a billed model turn, reject the snapshot and signal permanent skip
+	// even if an earlier line contained usage data.
 	for _, env := range envelopes {
 		if env.NumTurns > 0 || strings.TrimSpace(env.ConversationID) != "" || len(env.DeniedActions) > 0 {
 			return nil, true, nil
@@ -823,326 +553,6 @@ func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSna
 		return snap, nil
 	}
 	return nil, err
-}
-
-// --- GitHub Copilot CLI (gh api /copilot_internal/user) --------------------
-
-type copilotQuotaBucket struct {
-	Entitlement      *float64 `json:"entitlement"`
-	Remaining        *float64 `json:"remaining"`
-	QuotaRemaining   *float64 `json:"quota_remaining"`
-	PercentRemaining *float64 `json:"percent_remaining"`
-	Unlimited        bool     `json:"unlimited"`
-}
-
-type copilotUserResponse struct {
-	CopilotPlan       string `json:"copilot_plan"`
-	AccessTypeSKU     string `json:"access_type_sku"`
-	QuotaResetDateUTC string `json:"quota_reset_date_utc"`
-	QuotaResetDate    string `json:"quota_reset_date"`
-	QuotaSnapshots    *struct {
-		PremiumInteractions *copilotQuotaBucket `json:"premium_interactions"`
-		Chat                *copilotQuotaBucket `json:"chat"`
-		Completions         *copilotQuotaBucket `json:"completions"`
-	} `json:"quota_snapshots"`
-}
-
-func parseCopilotUserResponse(raw []byte, now time.Time) (*RateLimitSnapshot, error) {
-	var resp copilotUserResponse
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, err
-	}
-	if resp.QuotaSnapshots == nil {
-		return nil, nil
-	}
-	resetStr := resp.QuotaResetDateUTC
-	if resetStr == "" {
-		resetStr = resp.QuotaResetDate
-	}
-	resetsAt := parseFlexibleTimestamp(resetStr)
-
-	var windows []RateLimitWindow
-	addBucket := func(label string, b *copilotQuotaBucket) {
-		if b == nil || b.Unlimited {
-			return
-		}
-		var used *float64
-		if b.PercentRemaining != nil {
-			used = clampPercent(100 - *b.PercentRemaining)
-		} else if b.Entitlement != nil && *b.Entitlement > 0 {
-			rem := b.Remaining
-			if rem == nil {
-				rem = b.QuotaRemaining
-			}
-			if rem != nil {
-				used = clampPercent(((*b.Entitlement - *rem) / *b.Entitlement) * 100)
-			}
-		}
-		if used == nil {
-			return
-		}
-		status := RateLimitStatusAllowed
-		if *used >= 100 {
-			status = RateLimitStatusRejected
-		} else if *used >= 70 {
-			status = RateLimitStatusWarning
-		}
-		windows = append(windows, RateLimitWindow{
-			Kind:          RateLimitWindowMonthly,
-			Label:         label,
-			UsedPercent:   used,
-			WindowMinutes: monthlyWindowMinutes,
-			ResetsAt:      resetsAt,
-			Status:        status,
-		})
-	}
-	addBucket("Premium", resp.QuotaSnapshots.PremiumInteractions)
-	addBucket("Chat", resp.QuotaSnapshots.Chat)
-	addBucket("Completions", resp.QuotaSnapshots.Completions)
-	if len(windows) == 0 {
-		return nil, nil
-	}
-	plan := strings.TrimSpace(resp.CopilotPlan)
-	if plan == "" {
-		plan = strings.TrimSpace(resp.AccessTypeSKU)
-	}
-	return &RateLimitSnapshot{
-		PlanType:   plan,
-		Windows:    windows,
-		ObservedAt: now.UTC(),
-	}, nil
-}
-
-func probeCopilotRateLimits(ctx context.Context) (*RateLimitSnapshot, error) {
-	if host := strings.TrimSpace(os.Getenv("GH_HOST")); host != "" && !strings.EqualFold(host, "github.com") {
-		return nil, nil
-	}
-	ghPath, err := exec.LookPath("gh")
-	if err != nil {
-		return nil, nil
-	}
-	stdout, _, err := runProbeCommand(ctx, copilotUsageTimeout, []string{"GH_HOST=github.com"}, ghPath, "api", "/copilot_internal/user")
-	if err != nil {
-		return nil, nil
-	}
-	return parseCopilotUserResponse(stdout, time.Now())
-}
-
-// --- Kimi Code (read-only ~/.kimi/credentials + GET /usages) ---------------
-
-func resolveKimiAuthLocation(baseURLOverride, oauthHostOverride string) (tokenName, usageURL string) {
-	baseURL := strings.TrimRight(strings.TrimSpace(baseURLOverride), "/")
-	oauthHost := strings.TrimRight(strings.TrimSpace(oauthHostOverride), "/")
-	if baseURL == "" {
-		baseURL = defaultKimiBaseURL
-	}
-	if oauthHost == "" {
-		oauthHost = defaultKimiOAuthHost
-	}
-	if oauthHost == defaultKimiOAuthHost && baseURL == defaultKimiBaseURL {
-		return "kimi-code", baseURL + "/usages"
-	}
-	scope := fmt.Sprintf(`{"oauthHost":%q,"baseUrl":%q}`, oauthHost, baseURL)
-	sum := sha256.Sum256([]byte(scope))
-	return "kimi-code-env-" + hex.EncodeToString(sum[:])[:16], baseURL + "/usages"
-}
-
-type kimiUsageDetail struct {
-	Limit     json.RawMessage `json:"limit"`
-	Used      json.RawMessage `json:"used"`
-	Remaining json.RawMessage `json:"remaining"`
-	ResetTime string          `json:"resetTime"`
-	ResetAt   string          `json:"resetAt"`
-}
-
-type kimiUsageResponse struct {
-	Usage  *kimiUsageDetail `json:"usage"`
-	Limits []struct {
-		Window *struct {
-			Duration json.RawMessage `json:"duration"`
-			TimeUnit string          `json:"timeUnit"`
-		} `json:"window"`
-		Detail *kimiUsageDetail `json:"detail"`
-	} `json:"limits"`
-	Usages *struct {
-		LimitMonthTotal *struct {
-			UsedRatio json.RawMessage `json:"used_ratio"`
-			ResetTime string          `json:"reset_time"`
-		} `json:"limit_month_total"`
-	} `json:"usages"`
-}
-
-func parseFlexibleNumber(raw json.RawMessage) (float64, bool) {
-	s := strings.TrimSpace(string(raw))
-	if s == "" || s == "null" {
-		return 0, false
-	}
-	s = strings.Trim(s, `"`)
-	v, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, false
-	}
-	return v, true
-}
-
-func kimiWindowMinutes(duration float64, unit string) int64 {
-	u := strings.ToUpper(strings.TrimSpace(unit))
-	switch {
-	case strings.Contains(u, "MINUTE"):
-		return int64(math.Round(duration))
-	case strings.Contains(u, "HOUR"):
-		return int64(math.Round(duration * 60))
-	case strings.Contains(u, "DAY"):
-		return int64(math.Round(duration * 60 * 24))
-	case strings.Contains(u, "SECOND"):
-		return int64(math.Round(duration / 60))
-	default:
-		return int64(math.Round(duration))
-	}
-}
-
-func parseKimiUsageResponse(raw []byte, now time.Time) (*RateLimitSnapshot, error) {
-	var resp kimiUsageResponse
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, err
-	}
-	mapDetail := func(d *kimiUsageDetail, kind string, mins int64) *RateLimitWindow {
-		if d == nil {
-			return nil
-		}
-		limit, okL := parseFlexibleNumber(d.Limit)
-		if !okL || limit <= 0 {
-			return nil
-		}
-		used, okU := parseFlexibleNumber(d.Used)
-		if !okU {
-			rem, okR := parseFlexibleNumber(d.Remaining)
-			if !okR {
-				return nil
-			}
-			used = limit - rem
-		}
-		pct := clampPercent((used / limit) * 100)
-		if pct == nil {
-			return nil
-		}
-		reset := d.ResetTime
-		if reset == "" {
-			reset = d.ResetAt
-		}
-		return &RateLimitWindow{
-			Kind:          kind,
-			UsedPercent:   pct,
-			WindowMinutes: mins,
-			ResetsAt:      parseFlexibleTimestamp(reset),
-		}
-	}
-
-	var windows []RateLimitWindow
-	var bestSession *RateLimitWindow
-	var bestSessionDiff int64 = math.MaxInt64
-	for _, entry := range resp.Limits {
-		mins := int64(sessionWindowMinutes)
-		if entry.Window != nil {
-			if dur, ok := parseFlexibleNumber(entry.Window.Duration); ok && dur > 0 {
-				mins = kimiWindowMinutes(dur, entry.Window.TimeUnit)
-			}
-		}
-		w := mapDetail(entry.Detail, RateLimitWindowSession, mins)
-		if w == nil {
-			continue
-		}
-		diff := mins - sessionWindowMinutes
-		if diff < 0 {
-			diff = -diff
-		}
-		if bestSession == nil || diff < bestSessionDiff {
-			bestSession = w
-			bestSessionDiff = diff
-		}
-	}
-	if bestSession != nil {
-		windows = append(windows, *bestSession)
-	}
-	if weekly := mapDetail(resp.Usage, RateLimitWindowWeekly, weeklyWindowMinutes); weekly != nil {
-		windows = append(windows, *weekly)
-	}
-	if resp.Usages != nil && resp.Usages.LimitMonthTotal != nil {
-		if ratio, ok := parseFlexibleNumber(resp.Usages.LimitMonthTotal.UsedRatio); ok {
-			if pct := clampPercent(ratio * 100); pct != nil {
-				windows = append(windows, RateLimitWindow{
-					Kind:          RateLimitWindowMonthly,
-					UsedPercent:   pct,
-					WindowMinutes: monthlyWindowMinutes,
-					ResetsAt:      parseFlexibleTimestamp(resp.Usages.LimitMonthTotal.ResetTime),
-				})
-			}
-		}
-	}
-	if len(windows) == 0 {
-		return nil, nil
-	}
-	sortRateLimitWindows(windows)
-	return &RateLimitSnapshot{
-		Windows:    windows,
-		ObservedAt: now.UTC(),
-	}, nil
-}
-
-func probeKimiRateLimits(ctx context.Context) (*RateLimitSnapshot, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return nil, nil
-	}
-	kimiHome := filepath.Join(home, ".kimi")
-	if envHome := strings.TrimSpace(os.Getenv("KIMI_HOME")); envHome != "" {
-		kimiHome = envHome
-	}
-	oauthHost := os.Getenv("KIMI_CODE_OAUTH_HOST")
-	if oauthHost == "" {
-		oauthHost = os.Getenv("KIMI_OAUTH_HOST")
-	}
-	tokenName, usageURL := resolveKimiAuthLocation(os.Getenv("KIMI_CODE_BASE_URL"), oauthHost)
-	rawCreds, err := os.ReadFile(filepath.Join(kimiHome, "credentials", tokenName+".json"))
-	if err != nil {
-		return nil, nil
-	}
-	var creds struct {
-		AccessToken string   `json:"access_token"`
-		ExpiresAt   *float64 `json:"expires_at"`
-	}
-	if err := json.Unmarshal(rawCreds, &creds); err != nil || strings.TrimSpace(creds.AccessToken) == "" {
-		return nil, nil
-	}
-	if creds.ExpiresAt != nil {
-		exp := parseFlexibleTimestamp(*creds.ExpiresAt)
-		if exp != nil && time.Now().After(*exp) {
-			// Never refresh Kimi rotating tokens from the daemon; wait for next CLI use.
-			return nil, nil
-		}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, usageURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(creds.AccessToken))
-	req.Header.Set("Accept", "application/json")
-	res, err := probeHTTPClient(rateLimitProbeHTTPTimeout).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
-		return nil, nil
-	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("kimi usage http %d", res.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, rateLimitProbeMaxBodyBytes))
-	if err != nil {
-		return nil, err
-	}
-	return parseKimiUsageResponse(body, time.Now())
 }
 
 // --- Grok CLI (grok usage --json) ------------------------------------------

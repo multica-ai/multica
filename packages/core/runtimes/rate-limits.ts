@@ -5,13 +5,11 @@ import type { RuntimeRateLimitWindow } from "../types";
 // them. These helpers turn one reported window into what the UI shows: tone,
 // whether usage runs ahead of the time elapsed, and when it would run out.
 
-/** Providers whose CLI or active probe reports subscription rate limits. */
+/** Providers whose CLI or official read-only probe reports subscription rate limits. */
 const RATE_LIMIT_PROVIDERS = new Set([
   "claude",
   "codex",
   "antigravity",
-  "copilot",
-  "kimi",
   "grok",
 ]);
 

@@ -211,12 +211,6 @@ func (d *Daemon) collectRateLimitProbeTargets(ctx context.Context) []rateLimitPr
 		var execPath string
 		var fixedArgs []string
 		if rt.ProfileID != "" {
-			// Skip custom profiles for ambient-credential providers (Claude,
-			// Copilot, Kimi) so personal subscription quota is never attached to
-			// a custom/team launch command; task-time reporting still applies.
-			if !agent.ProbesRateLimitsViaCommand(rt.Provider) {
-				continue
-			}
 			customSpec, isCustom := d.customProfileLaunchForRuntime(rt.ID)
 			if !isCustom {
 				continue

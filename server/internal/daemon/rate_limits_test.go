@@ -172,29 +172,43 @@ func TestProbeRateLimitsRoundPermanentSkip(t *testing.T) {
 	}
 }
 
-func TestCollectRateLimitProbeTargetsSkipsCustomAmbientProfiles(t *testing.T) {
+func TestCollectRateLimitProbeTargetsSkipsUnsupportedAndUnresolvedProfiles(t *testing.T) {
 	d := &Daemon{
 		cfg: Config{
 			Agents: map[string]AgentEntry{
-				"claude": {Path: "/usr/local/bin/claude"},
-				"codex":  {Path: "/usr/local/bin/codex"},
-				"kimi":   {Path: "/usr/local/bin/kimi"},
+				"claude":      {Path: "/usr/local/bin/claude"},
+				"codex":       {Path: "/usr/local/bin/codex"},
+				"antigravity": {Path: "/usr/local/bin/agy"},
+				"kimi":        {Path: "/usr/local/bin/kimi"},
+				"copilot":     {Path: "/usr/local/bin/copilot"},
+				"grok":        {Path: "/usr/local/bin/grok"},
 			},
 		},
 		logger: slog.Default(),
 		workspaces: map[string]*workspaceState{
-			"ws-1": {runtimeIDs: []string{"rt-claude-builtin", "rt-claude-custom", "rt-kimi-custom", "rt-codex-custom"}},
+			"ws-1": {runtimeIDs: []string{
+				"rt-claude-builtin",
+				"rt-kimi-builtin",
+				"rt-copilot-builtin",
+				"rt-codex-builtin",
+				"rt-codex-custom",
+				"rt-codex-unresolved",
+				"rt-agy-builtin",
+				"rt-grok-builtin",
+			}},
 		},
 		runtimeIndex: map[string]Runtime{
-			"rt-claude-builtin": {ID: "rt-claude-builtin", Provider: "claude"},
-			"rt-claude-custom":  {ID: "rt-claude-custom", Provider: "claude", ProfileID: "prof-team-claude"},
-			"rt-kimi-custom":    {ID: "rt-kimi-custom", Provider: "kimi", ProfileID: "prof-team-kimi"},
-			"rt-codex-custom":   {ID: "rt-codex-custom", Provider: "codex", ProfileID: "prof-team-codex"},
+			"rt-claude-builtin":   {ID: "rt-claude-builtin", Provider: "claude"},
+			"rt-kimi-builtin":     {ID: "rt-kimi-builtin", Provider: "kimi"},
+			"rt-copilot-builtin":  {ID: "rt-copilot-builtin", Provider: "copilot"},
+			"rt-codex-builtin":    {ID: "rt-codex-builtin", Provider: "codex"},
+			"rt-codex-custom":     {ID: "rt-codex-custom", Provider: "codex", ProfileID: "prof-team-codex"},
+			"rt-codex-unresolved": {ID: "rt-codex-unresolved", Provider: "codex", ProfileID: "prof-missing"},
+			"rt-agy-builtin":      {ID: "rt-agy-builtin", Provider: "antigravity"},
+			"rt-grok-builtin":     {ID: "rt-grok-builtin", Provider: "grok"},
 		},
 		profileLaunchSpecs: map[string]profileLaunchSpec{
-			"prof-team-claude": {path: "/opt/team/claude-wrapper", fixedArgs: []string{"--team"}},
-			"prof-team-kimi":   {path: "/opt/team/kimi-wrapper"},
-			"prof-team-codex":  {path: "/opt/team/codex-wrapper", fixedArgs: []string{"--profile", "team"}},
+			"prof-team-codex": {path: "/opt/team/codex-wrapper", fixedArgs: []string{"--profile", "team"}},
 		},
 	}
 
@@ -205,14 +219,15 @@ func TestCollectRateLimitProbeTargetsSkipsCustomAmbientProfiles(t *testing.T) {
 			gotIDs[id] = true
 		}
 	}
-	if !gotIDs["rt-claude-builtin"] {
-		t.Fatalf("expected built-in claude runtime to be probed, got %v", gotIDs)
+	for _, skipped := range []string{"rt-claude-builtin", "rt-kimi-builtin", "rt-copilot-builtin", "rt-codex-unresolved"} {
+		if gotIDs[skipped] {
+			t.Fatalf("runtime %s must not be actively probed, got %v", skipped, gotIDs)
+		}
 	}
-	if gotIDs["rt-claude-custom"] || gotIDs["rt-kimi-custom"] {
-		t.Fatalf("custom ambient-credential runtimes must be skipped, got %v", gotIDs)
-	}
-	if !gotIDs["rt-codex-custom"] {
-		t.Fatalf("command-driven custom codex runtime should still be probed, got %v", gotIDs)
+	for _, wanted := range []string{"rt-codex-builtin", "rt-codex-custom", "rt-agy-builtin", "rt-grok-builtin"} {
+		if !gotIDs[wanted] {
+			t.Fatalf("expected runtime %s to be actively probed, got %v", wanted, gotIDs)
+		}
 	}
 }
 
@@ -236,7 +251,7 @@ func TestProbeRateLimitsRoundIgnoresDeletedRuntime404(t *testing.T) {
 	d := &Daemon{
 		cfg: Config{
 			Agents: map[string]AgentEntry{
-				"claude": {Path: "/usr/local/bin/claude"},
+				"codex": {Path: "/usr/local/bin/codex"},
 			},
 		},
 		client: NewClient(srv.URL),
@@ -245,8 +260,8 @@ func TestProbeRateLimitsRoundIgnoresDeletedRuntime404(t *testing.T) {
 			"ws-1": {runtimeIDs: []string{"rt-deleted", "rt-healthy"}},
 		},
 		runtimeIndex: map[string]Runtime{
-			"rt-deleted": {ID: "rt-deleted", Provider: "claude"},
-			"rt-healthy": {ID: "rt-healthy", Provider: "claude"},
+			"rt-deleted": {ID: "rt-deleted", Provider: "codex"},
+			"rt-healthy": {ID: "rt-healthy", Provider: "codex"},
 		},
 	}
 
@@ -295,7 +310,7 @@ func TestProbeRateLimitsRestoresWeeklyAfterPartialTaskReport(t *testing.T) {
 	d := &Daemon{
 		cfg: Config{
 			Agents: map[string]AgentEntry{
-				"claude": {Path: "/usr/local/bin/claude"},
+				"codex": {Path: "/usr/local/bin/codex"},
 			},
 		},
 		client: NewClient(srv.URL),
@@ -304,7 +319,7 @@ func TestProbeRateLimitsRestoresWeeklyAfterPartialTaskReport(t *testing.T) {
 			"ws-1": {runtimeIDs: []string{"rt-1"}},
 		},
 		runtimeIndex: map[string]Runtime{
-			"rt-1": {ID: "rt-1", Provider: "claude"},
+			"rt-1": {ID: "rt-1", Provider: "codex"},
 		},
 	}
 
@@ -389,7 +404,7 @@ func TestProbeRateLimitsRestoresWeeklyAfterOutOfOrderTaskReport(t *testing.T) {
 	d := &Daemon{
 		cfg: Config{
 			Agents: map[string]AgentEntry{
-				"claude": {Path: "/usr/local/bin/claude"},
+				"codex": {Path: "/usr/local/bin/codex"},
 			},
 		},
 		client: NewClient(srv.URL),
@@ -398,7 +413,7 @@ func TestProbeRateLimitsRestoresWeeklyAfterOutOfOrderTaskReport(t *testing.T) {
 			"ws-1": {runtimeIDs: []string{"rt-1"}},
 		},
 		runtimeIndex: map[string]Runtime{
-			"rt-1": {ID: "rt-1", Provider: "claude"},
+			"rt-1": {ID: "rt-1", Provider: "codex"},
 		},
 	}
 

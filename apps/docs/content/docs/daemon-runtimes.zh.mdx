@@ -134,7 +134,7 @@ multica daemon autostart disable
 
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 
-对于 Claude Code、Codex、Antigravity、GitHub Copilot CLI、Kimi Code 和 Grok CLI 运行时，Multica 以**剩余额度（%）**统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。你可以在底部状态栏的**额度**浮层（默认显示「我的在线」，本人离线和团队共享运行时在「其他」标签页中）、运行时列表和运行时详情页查看。除执行任务期间的上报外，守护进程也会在空闲时定期只读探测受支持运行时的额度，避免没有新任务时数据过期；使用自定义启动配置且空闲探测依赖默认本机凭证的提供商（Claude Code、GitHub Copilot CLI、Kimi Code）会跳过主动探测，仅保留任务执行期上报。API Key 账号没有套餐额度。
+对于 Claude Code、Codex、Antigravity 和 Grok CLI 运行时，Multica 以**剩余额度（%）**统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。你可以在底部状态栏的**额度**浮层（默认显示「我的在线」，本人离线和团队共享运行时在「其他」标签页中）、运行时列表和运行时详情页查看。Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Antigravity 和 Grok CLI 还会由守护进程在空闲时通过各自官方只读 CLI 命令定期查询（不直接读取本机 OAuth 令牌）。API Key 账号没有套餐额度。
 
 ## 本机 MCP 配置 [#local-mcp]
 
