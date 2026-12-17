@@ -424,6 +424,11 @@ export function CreateProjectModal({
     }
     setSubmitting(true);
     try {
+      // Drain pre-submit typing before taking the snapshot. A later store
+      // replacement belongs to the next draft, including edits in a reopened modal.
+      const pending = descEditorRef.current?.flushPendingUpdate?.();
+      if (pending != null) setDraft({ description: pending });
+      const submitted = useProjectDraftStore.getState().draft;
       const project = await createProject.mutateAsync({
         title: titleRef.current.trim(),
         description: descEditorRef.current?.getMarkdown()?.trim() || undefined,
@@ -440,7 +445,9 @@ export function CreateProjectModal({
         ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),
       });
       if (folderId && folders.canFile) folders.moveProject(project.id, folderId);
-      clearDraft();
+      const late = descEditorRef.current?.flushPendingUpdate?.();
+      if (late != null) setDraft({ description: late });
+      if (useProjectDraftStore.getState().draft === submitted) clearDraft();
       onClose();
       toast.success(t(($) => $.create_project.toast_created));
       router.push(wsPaths.projectDetail(project.id));
@@ -617,6 +624,7 @@ export function CreateProjectModal({
             placeholder={t(($) => $.create_project.description_placeholder)}
             onUpdate={(md) => setDraft({ description: md })}
             debounceMs={500}
+            flushPendingOnUnmount
           />
           <p className="mt-1 text-caption text-muted-foreground">
             {t(($) => $.create_project.description_hint)}

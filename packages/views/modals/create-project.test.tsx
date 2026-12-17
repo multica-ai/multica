@@ -1,4 +1,5 @@
 import React from "react";
+import { useProjectDraftStore } from "@multica/core/projects";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -26,6 +27,7 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 const createProjectMock = vi.hoisted(() => vi.fn().mockResolvedValue({ id: "p1" }));
+const clearProjectDraftMock = vi.hoisted(() => vi.fn());
 const setProjectDraftMock = vi.hoisted(() => vi.fn());
 const contentEditorRenders = vi.hoisted(() => ({ count: 0 }));
 
@@ -51,7 +53,7 @@ vi.mock("@multica/core/projects", () => {
       icon: undefined,
     },
     setDraft: setProjectDraftMock,
-    clearDraft: vi.fn(),
+    clearDraft: clearProjectDraftMock,
   };
   return {
     useProjectDraftStore: Object.assign(
@@ -244,6 +246,31 @@ vi.mock("sonner", () => ({
 import { CreateProjectModal } from "./create-project";
 
 describe("CreateProjectModal", () => {
+  it.each([true, false])("clears only the submitted draft (edited=%s)", async (edited) => {
+    let finish!: () => void;
+    createProjectMock.mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => resolve({ id: "p1" });
+    }));
+    clearProjectDraftMock.mockClear();
+    const close = vi.fn();
+    renderWithI18n(<CreateProjectModal onClose={close} />);
+    const title = screen.getByPlaceholderText(/project title/i);
+    fireEvent.change(title, { target: { value: "Submitted" } });
+    fireEvent.click(screen.getByRole("button", { name: /^create project$/i }));
+    const state = useProjectDraftStore.getState();
+    const initial = state.draft;
+    if (edited) {
+      setProjectDraftMock.mockImplementationOnce((patch) => {
+        state.draft = { ...initial, ...patch };
+      });
+      fireEvent.change(title, { target: { value: "Next" } });
+    }
+    await React.act(async () => finish());
+    state.draft = initial;
+    expect(close).toHaveBeenCalled();
+    expect(clearProjectDraftMock).toHaveBeenCalledTimes(edited ? 0 : 1);
+  });
+
   it("exposes full repository URLs in the repository picker", () => {
     render(<CreateProjectModal onClose={vi.fn()} />);
 
