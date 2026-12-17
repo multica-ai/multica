@@ -3056,3 +3056,36 @@ func TestReconcileCoAuthoredByHookInCheckoutIgnoresLinkedWorktree(t *testing.T) 
 		t.Errorf("per-checkout reconcile disturbed the bare cache's hook: %v", err)
 	}
 }
+
+func TestCheckoutRefreshForCachedCommit(t *testing.T) {
+	t.Parallel()
+	repo := createTestRepo(t)
+	head := gitHead(t, repo)
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws", []RepoInfo{{URL: repo}}); err != nil {
+		t.Fatal(err)
+	}
+	bare := cache.BarePath("ws", repo)
+	addEmptyCommit(t, repo, "next")
+	latest := gitHead(t, repo)
+	if err := refreshForCheckout(t.Context(), bare, latest); err != nil || !gitRefExistsContext(t.Context(), bare, latest) {
+		t.Fatalf("missing commit not fetched: %v", err)
+	}
+	if err := os.Rename(repo, repo+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshForCheckout(t.Context(), bare, head); err != nil {
+		t.Fatalf("cached commit contacted origin: %v", err)
+	}
+	for _, ref := range []string{"", head[:10], "main", "v1", strings.Repeat("1", 40)} {
+		if err := refreshForCheckout(t.Context(), bare, ref); err == nil {
+			t.Errorf("skipped required refresh for %q", ref)
+		}
+	}
+	if err := runGitContext(t.Context(), "-C", bare, "update-ref", "refs/tags/"+head, latest); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshForCheckout(t.Context(), bare, head); err == nil {
+		t.Fatal("ignored shadowing tag")
+	}
+}
