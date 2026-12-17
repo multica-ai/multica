@@ -159,6 +159,7 @@ var concurrentIndexCleanups = map[string]string{
 	"817_lark_app_connection_workspace_idx":                     "idx_lark_app_connection_workspace",
 	"816_channel_chat_session_binding_chat_idx":                 "idx_channel_chat_session_binding_chat",
 	"815_lark_app_connection_owner_ws_idx":                      "uq_lark_app_connection_owner_ws",
+	"843_mcp_call_log_ws_comment_idx":                           "idx_mcp_call_log_ws_comment",
 	"813_mcp_call_log_user_idx":                                 "idx_mcp_call_log_user",
 	"812_mcp_oauth_grant_user_id_idx":                           "idx_mcp_oauth_grant_user_id",
 	"811_mcp_oauth_token_user_idx":                              "idx_mcp_oauth_token_user",
