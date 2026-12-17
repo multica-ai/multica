@@ -315,7 +315,15 @@ function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
   if (from < 0 || from > doc.content.size) return false;
   const $pos = doc.resolve(from);
   if ($pos.parent.type.spec.code) return false;
-  if ($pos.marks().some((m) => m.type.spec.code || m.type.name === "code")) return false;
+  const hasCode = (marks: readonly { type: { name: string; spec: { code?: boolean } } }[]) =>
+    marks.some((m) => m.type.spec.code || m.type.name === "code");
+  if (
+    ($pos.nodeAfter && hasCode($pos.nodeAfter.marks)) ||
+    (from + 1 <= doc.content.size && hasCode(doc.resolve(from + 1).marks())) ||
+    hasCode($pos.marks())
+  ) {
+    return false;
+  }
   const textBefore = $pos.parent.textBetween(0, $pos.parentOffset, "\uFFFC", "\uFFFC");
   return isSlashTriggerBoundaryAfter(textBefore);
 }

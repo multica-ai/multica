@@ -16,6 +16,14 @@ import (
 // isAssignmentRecipientType reports whether an assignee can own a subscriber
 // or inbox row. Squads are routing objects whose work runs through the leader;
 // they are not user identities and have no inbox to consume.
+// newlySubscribedByCommentMentionKey carries the user IDs newly auto-subscribed
+// by a comment's @mention during EventCommentCreated so notification_listeners
+// can keep this comment from also generating a new_comment notification for
+// first-time mentioned members (respecting muted mentions while preserving
+// new_comment for already-subscribed members). Stripped before WS broadcast in
+// internalOnlyPayloadKeys (listeners.go).
+const newlySubscribedByCommentMentionKey = "_newly_subscribed_by_comment_mention"
+
 func isAssignmentRecipientType(assigneeType string) bool {
 	return assigneeType == "member" || assigneeType == "agent"
 }
@@ -139,11 +147,23 @@ func registerSubscriberListeners(bus *events.Bus, pool *pgxpool.Pool) {
 
 		// Auto-subscribe @mentioned members in comments (matching issue
 		// descriptions) so tagged teammates continue receiving thread updates.
+		// Track newly added rows on the in-process event payload so the
+		// notification listener skips new_comment on this first mention while
+		// preserving new_comment for members who were already subscribed.
 		if content != "" {
+			var newlyMentionedSubs map[string]bool
 			for _, m := range parseMentions(content) {
 				if m.Type == "member" && m.ID != authorID {
-					addSubscriber(bus, queries, e.WorkspaceID, issueID, m.Type, m.ID, "mentioned")
+					if addSubscriber(bus, queries, e.WorkspaceID, issueID, m.Type, m.ID, "mentioned") {
+						if newlyMentionedSubs == nil {
+							newlyMentionedSubs = make(map[string]bool)
+						}
+						newlyMentionedSubs[m.ID] = true
+					}
 				}
+			}
+			if len(newlyMentionedSubs) > 0 {
+				payload[newlySubscribedByCommentMentionKey] = newlyMentionedSubs
 			}
 		}
 	})
@@ -307,33 +327,34 @@ func mapOptionalStringPtr(m map[string]any, key string) *string {
 }
 
 // addSubscriber adds a user as an issue subscriber and publishes a
-// subscriber:added event for real-time frontend sync.
-func addSubscriber(bus *events.Bus, queries *db.Queries, workspaceID, issueID, userType, userID, reason string) {
+// subscriber:added event for real-time frontend sync. Returns true only when
+// a new active subscription row was inserted by this call.
+func addSubscriber(bus *events.Bus, queries *db.Queries, workspaceID, issueID, userType, userID, reason string) bool {
 	// Filter before UUID parsing: @all uses the non-UUID sentinel "all".
 	if !isAssignmentRecipientType(userType) {
-		return
+		return false
 	}
 	issueUUID, err := util.ParseUUID(issueID)
 	if err != nil {
-		return
+		return false
 	}
 	userUUID, err := util.ParseUUID(userID)
 	if err != nil {
 		// User-authored markdown can contain syntactically matching but invalid
 		// mention IDs (e.g. hex fragments); ignore them rather than panicking
 		// and aborting subsequent valid mentions in the same comment.
-		return
+		return false
 	}
 	if userType == "member" && reason == "mentioned" {
 		wsUUID, wsErr := util.ParseUUID(workspaceID)
 		if wsErr != nil {
-			return
+			return false
 		}
 		if _, err := queries.GetMemberByUserAndWorkspace(context.Background(), db.GetMemberByUserAndWorkspaceParams{
 			UserID:      userUUID,
 			WorkspaceID: wsUUID,
 		}); err != nil {
-			return
+			return false
 		}
 	}
 
@@ -351,7 +372,7 @@ func addSubscriber(bus *events.Bus, queries *db.Queries, workspaceID, issueID, u
 			"reason", reason,
 			"error", err,
 		)
-		return
+		return false
 	}
 	// Nothing changed — either an identical active row already existed, or the
 	// insert hit an opt-out tombstone and was correctly refused. Broadcasting
@@ -359,10 +380,11 @@ func addSubscriber(bus *events.Bus, queries *db.Queries, workspaceID, issueID, u
 	// does not have: the UI claimed the user was watching while they stayed
 	// unsubscribed and kept receiving nothing.
 	if affected == 0 {
-		return
+		return false
 	}
 
 	publishSubscriberAdded(bus, workspaceID, issueID, userType, userID, reason)
+	return true
 }
 
 // publishSubscriberAdded broadcasts a subscription the DB actually accepted.

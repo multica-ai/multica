@@ -45,6 +45,9 @@ var internalOnlyPayloadKeys = map[string][]string{
 	// It may contain provider/runtime detail that belongs in the originating
 	// chat transcript, not in the workspace-wide realtime fanout.
 	protocol.EventTaskFailed: {"error"},
+	// comment:created carries the set of members newly auto-subscribed by this
+	// comment's @mentions between subscriber_listeners and notification_listeners.
+	protocol.EventCommentCreated: {newlySubscribedByCommentMentionKey},
 }
 
 // projectOutbound returns payload with the event type's internal-only keys

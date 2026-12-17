@@ -1284,6 +1284,17 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			}
 		}
 
+		// Members newly auto-subscribed by this comment's @mention should start
+		// receiving subscriber notifications from subsequent comments, not this
+		// one — otherwise a member who muted mentions on an unfollowed issue
+		// would immediately receive new_comment on their first mention. Members
+		// who were already subscribed before this comment still receive it.
+		if newlySubbed, ok := payload[newlySubscribedByCommentMentionKey].(map[string]bool); ok {
+			for uid := range newlySubbed {
+				mentioned[uid] = true
+			}
+		}
+
 		notifySubscribers(ctx, queries, bus, issueID, issueStatus, e.WorkspaceID, e,
 			mentioned, "new_comment", "info",
 			issueTitle, commentContent,

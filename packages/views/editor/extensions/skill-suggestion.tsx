@@ -56,17 +56,29 @@ export interface SkillPickerListRef {
   onKeyDown: (props: { event: KeyboardEvent }) => boolean;
 }
 
+const hasCodeMark = (
+  marks: readonly { type: { name: string; spec: { code?: boolean } } }[],
+): boolean => marks.some((m) => m.type.spec.code || m.type.name === "code");
+
 function isInsideCodeContext(doc: ProseMirrorNode, pos: number): boolean {
   if (pos < 0 || pos > doc.content.size) return true;
   const $pos = doc.resolve(pos);
   if ($pos.parent.type.spec.code) return true;
-  if ($pos.marks().some((m) => m.type.spec.code || m.type.name === "code")) {
+  // Inspect the trigger character itself first: at the leading edge of an
+  // inline code span after plain text (e.g. `Run ` + inline-code `$s`),
+  // `$pos.marks()` and `$pos.nodeBefore` reflect the preceding plain text
+  // while `$pos.nodeAfter` / `doc.resolve(pos + 1).marks()` carries the
+  // `code` mark on `$`.
+  if ($pos.nodeAfter && hasCodeMark($pos.nodeAfter.marks)) {
     return true;
   }
-  // Also guard right after an inline code mark (marks at pos-1 or pos+1 when
-  // cursor is inside a code span's inclusive boundary).
-  const nodeBefore = $pos.nodeBefore;
-  if (nodeBefore && nodeBefore.marks.some((m) => m.type.spec.code || m.type.name === "code")) {
+  if (pos + 1 <= doc.content.size && hasCodeMark(doc.resolve(pos + 1).marks())) {
+    return true;
+  }
+  if (hasCodeMark($pos.marks())) {
+    return true;
+  }
+  if ($pos.nodeBefore && hasCodeMark($pos.nodeBefore.marks)) {
     return true;
   }
   return false;
@@ -309,42 +321,61 @@ export function createSkillSuggestionExtension(
     if (!options.queryClient) return false;
     const wsId = getCurrentWsId();
     if (!wsId) return false;
-    const userId = useAuthStore.getState().user?.id ?? null;
+    const userId =
+      typeof useAuthStore.getState === "function"
+        ? (useAuthStore.getState()?.user?.id ?? null)
+        : null;
     if (!userId) return false;
     const members =
       options.queryClient.getQueryData<MemberWithUser[]>(workspaceKeys.members(wsId)) ?? [];
     return members.find((m) => m.user_id === userId)?.role === "guest";
   };
 
+  // Pure synchronous cache read — never initiates network fetches during
+  // render/update cycles, preventing retry/error recursion when the query fails.
   const getWorkspaceSkills = (): SkillSummary[] => {
     if (!options.queryClient || isCurrentUserGuest()) return [];
     const wsId = getCurrentWsId();
     if (!wsId) return [];
-    const cached = options.queryClient.getQueryData<SkillSummary[]>(
-      skillListOptions(wsId).queryKey,
+    return (
+      options.queryClient.getQueryData<SkillSummary[]>(
+        skillListOptions(wsId).queryKey,
+      ) ?? []
     );
-    if (!cached) {
-      void options.queryClient.prefetchQuery(skillListOptions(wsId));
-      return [];
-    }
-    return cached;
   };
 
+  // Called once when the `$` popup opens and torn down on exit. Initiates at
+  // most one prefetch per open session when the cache is cold, and only
+  // refreshes the popup when cached skill data actually changes.
   const subscribeSkills = (refresh: () => void): (() => void) => {
     const unsubTarget = options.subscribeTargetSkills?.(refresh);
     let unsubWorkspace: (() => void) | undefined;
-    if (options.queryClient) {
+    if (options.queryClient && !isCurrentUserGuest()) {
       const wsId = getCurrentWsId();
       if (wsId) {
-        const targetKey = JSON.stringify(skillListOptions(wsId).queryKey);
+        const queryOpts = skillListOptions(wsId);
+        const targetKey = JSON.stringify(queryOpts.queryKey);
+        let lastData = options.queryClient.getQueryData<SkillSummary[]>(
+          queryOpts.queryKey,
+        );
         unsubWorkspace = options.queryClient.getQueryCache().subscribe((event) => {
           if (
             event.type === "updated" &&
             JSON.stringify(event.query.queryKey) === targetKey
           ) {
-            refresh();
+            const nextData = event.query.state.data as SkillSummary[] | undefined;
+            if (nextData !== lastData) {
+              lastData = nextData;
+              refresh();
+            }
           }
         });
+        if (
+          lastData === undefined &&
+          options.queryClient.getQueryState(queryOpts.queryKey)?.fetchStatus !== "fetching"
+        ) {
+          void options.queryClient.prefetchQuery(queryOpts);
+        }
       }
     }
     return () => {

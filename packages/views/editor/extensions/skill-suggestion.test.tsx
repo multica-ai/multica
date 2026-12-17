@@ -1,8 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
+import { QueryClient } from "@tanstack/react-query";
+import { setCurrentWorkspace } from "@multica/core/platform";
+import { workspaceKeys } from "@multica/core/workspace/queries";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enEditor from "../../locales/en/editor.json";
 import {
@@ -15,6 +18,20 @@ import {
   armSuggestionTrigger,
   SuggestionTriggerArmingExtension,
 } from "./suggestion-trigger-arming";
+
+const listSkillsMock = vi.fn();
+vi.mock("@multica/core/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/api")>();
+  return {
+    ...actual,
+    api: new Proxy(actual.api, {
+      get(target, prop, receiver) {
+        if (prop === "listSkills") return listSkillsMock;
+        return Reflect.get(target, prop, receiver);
+      },
+    }),
+  };
+});
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -102,6 +119,15 @@ describe("skill suggestion guards", () => {
     expect(isDollarBoundary(inlineCodeEditor.state.doc, 1)).toBe(false);
     inlineCodeEditor.destroy();
 
+    // Leading edge of an inline code span right after plain text ("Run " + `$s`):
+    // `$pos.marks()` reflects "Run " (plain), while `$pos.nodeAfter` carries `code`.
+    const midLineInlineCode = new Editor({
+      extensions: [StarterKit],
+      content: "<p>Run <code>$s</code></p>",
+    });
+    expect(isDollarBoundary(midLineInlineCode.state.doc, 5)).toBe(false);
+    midLineInlineCode.destroy();
+
     const plainEditor = new Editor({
       extensions: [StarterKit],
       content: "<p>run $s</p>",
@@ -135,5 +161,90 @@ describe("skill suggestion guards", () => {
     );
     expect(() => editor.view.dispatch(tr)).not.toThrow();
     editor.destroy();
+  });
+
+  it("does not recursively refetch workspace skills on 429 failure and recovers on retry", async () => {
+    setCurrentWorkspace("ws-retry-slug", "ws-skill-retry-test");
+    // Use an active retry policy (mirroring app defaults) to verify that
+    // failure updates never recursively re-trigger prefetchQuery.
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: 1,
+          retryDelay: 5,
+        },
+      },
+    });
+    const err429 = Object.assign(new Error("Too Many Requests"), { status: 429 });
+    listSkillsMock.mockReset();
+    listSkillsMock
+      // Initial attempt + 1 QueryClient retry both fail with 429:
+      .mockRejectedValueOnce(err429)
+      .mockRejectedValueOnce(err429)
+      // Next open recovers:
+      .mockResolvedValueOnce([
+        {
+          id: "s-recovered",
+          workspace_id: "ws-skill-retry-test",
+          name: "recovered-skill",
+          description: "Loaded after recovery",
+          visibility: "workspace",
+          created_by: "u-1",
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ]);
+
+    const mount = document.createElement("div");
+    document.body.appendChild(mount);
+
+    const editor = new Editor({
+      element: mount,
+      extensions: [
+        StarterKit,
+        SuggestionTriggerArmingExtension,
+        createSkillSuggestionExtension({
+          queryClient,
+          mode: "execute",
+          getTargetSkills: () => [],
+        }),
+      ],
+      content: "<p></p>",
+    });
+
+    try {
+      // First open with cold cache: triggers ONE prefetchQuery (1 initial + 1 configured retry = 2 calls).
+      const tr1 = armSuggestionTrigger(editor.state.tr.insertText("$", 1), 1);
+      editor.view.dispatch(tr1);
+
+      await waitFor(() => {
+        expect(listSkillsMock).toHaveBeenCalledTimes(2);
+      });
+      // Wait past multiple retry cycles to confirm ZERO recursive refetches occur.
+      await new Promise((r) => setTimeout(r, 40));
+      expect(listSkillsMock).toHaveBeenCalledTimes(2);
+
+      // Close the suggestion by deleting `$`, then re-open `$` after API recovers.
+      editor.view.dispatch(editor.state.tr.delete(1, 2));
+      const tr2 = armSuggestionTrigger(editor.state.tr.insertText("$", 1), 1);
+      editor.view.dispatch(tr2);
+
+      await waitFor(() => {
+        expect(listSkillsMock).toHaveBeenCalledTimes(3);
+      });
+      await waitFor(() => {
+        const cached = queryClient.getQueryData<Array<{ name: string }>>(
+          workspaceKeys.skills("ws-skill-retry-test"),
+        );
+        expect(cached?.map((s) => s.name)).toEqual(["recovered-skill"]);
+      });
+      expect(listSkillsMock).toHaveBeenCalledTimes(3);
+    } finally {
+      editor.destroy();
+      mount.remove();
+      queryClient.clear();
+      listSkillsMock.mockReset();
+      setCurrentWorkspace(null, null);
+    }
   });
 });
