@@ -786,7 +786,7 @@ func TestClassifyAntigravityTransientFailure(t *testing.T) {
 }
 
 func TestClaudeSubscriptionWindows(t *testing.T) {
-	for _, message := range []string{"You've hit your 5-hour limit · resets 4:10am (America/Sao_Paulo)", "You’ve hit your 24-hour limit", "You've hit your weekly limit", "You've hit your session limit"} {
+	for _, message := range []string{"You've hit your 5-hour limit · resets 2pm (UTC)", "You’ve hit your 24-hour limit", "You've hit your weekly limit", "You've hit your session limit"} {
 		if got := Classify(message); got != ReasonAgentProviderQuotaLimit {
 			t.Errorf("%q: %s", message, got)
 		}

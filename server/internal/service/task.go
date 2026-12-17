@@ -7242,8 +7242,8 @@ type delegatedFailureRecoveryTarget struct {
 	// leaderSquad is set when the failure goes to a direct-handoff squad's
 	// leader instead of the member that handed the work over; agent is then
 	// that leader and the recovery run carries its leader role.
-	leaderSquad  *db.Squad
-	chainStopped bool
+	leaderSquad *db.Squad
+	stopReason  delegatedStopReason
 }
 
 // IsDelegatedFailureRecoveryComment identifies the durable platform signal
@@ -7255,61 +7255,6 @@ func IsDelegatedFailureRecoveryComment(comment db.Comment) bool {
 	return comment.AuthorType == "system" &&
 		comment.Type == delegatedFailureRecoveryCommentType &&
 		comment.SourceTaskID.Valid
-}
-
-func (target *delegatedFailureRecoveryTarget) recoveryStopped() bool {
-	return target.chainStopped || providerBlocked(target.failed)
-}
-
-func providerBlocked(task db.AgentTaskQueue) bool {
-	if !task.FailureReason.Valid {
-		return false
-	}
-	switch taskfailure.Reason(task.FailureReason.String) {
-	case taskfailure.ReasonAgentProviderQuotaLimit, taskfailure.ReasonAgentProviderCapacityOrRateLimit, taskfailure.ReasonAgentProviderAuthOrAccess:
-		return true
-	}
-	return false
-}
-
-// Follow only automatic recovery edges. A fresh human request starts a new
-// chain, even on the same issue. Each link costs at most two indexed reads.
-const delegatedFailureChainLimit = 3
-
-func delegatedFailureChainStopped(ctx context.Context, q *db.Queries, failed, source db.AgentTaskQueue) (bool, error) {
-	for failures := 1; failures < delegatedFailureChainLimit; failures++ {
-		if !source.TriggerEvidenceKind.Valid || source.TriggerEvidenceKind.String != string(attribution.EvidenceDelegatedFailure) || !source.DelegatedFromTaskID.Valid || source.TriggerEvidenceRefID != source.DelegatedFromTaskID {
-			return false, nil
-		}
-		prior, err := q.GetAgentTask(ctx, source.DelegatedFromTaskID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		if err != nil {
-			return false, fmt.Errorf("load prior delegated failure: %w", err)
-		}
-		if prior.Status != "failed" || prior.AgentID != failed.AgentID || prior.IssueID != failed.IssueID {
-			return false, nil
-		}
-		if failures+1 == delegatedFailureChainLimit {
-			return true, nil
-		}
-		if !prior.DelegatedFromTaskID.Valid {
-			return false, nil
-		}
-		parent, err := q.GetAgentTask(ctx, prior.DelegatedFromTaskID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		if err != nil {
-			return false, fmt.Errorf("load prior recovery coordinator: %w", err)
-		}
-		if parent.AgentID != source.AgentID || parent.IssueID != source.IssueID {
-			return false, nil
-		}
-		source = parent
-	}
-	return false, nil
 }
 
 // loadDelegatedFailureRecoveryTarget resolves and validates the backward edge
@@ -7363,21 +7308,12 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 	if agent.ArchivedAt.Valid || !agent.RuntimeID.Valid || agent.WorkspaceID != issue.WorkspaceID || agent.ID == failed.AgentID {
 		return nil, nil
 	}
-	// Pending recovery notices may predate the server-side classifier upgrade.
-	if failed.Error.Valid {
-		reason := failed.FailureReason.String
-		if !failed.FailureReason.Valid || reason == "" {
-			reason = taskfailure.Classify(failed.Error.String).String()
-		}
-		failed.FailureReason = pgtype.Text{String: taskfailure.NormalizeDaemonReason(reason, failed.Error.String).String(), Valid: true}
-	}
 	target := &delegatedFailureRecoveryTarget{failed: failed, source: source, issue: issue, agent: agent, leaderSquad: leaderSquad}
-	if !providerBlocked(failed) {
-		target.chainStopped, err = delegatedFailureChainStopped(ctx, q, failed, source)
-		if err != nil {
-			return nil, err
-		}
+	stopped, err := delegatedRecoveryStopReason(ctx, q, target)
+	if err != nil {
+		return nil, fmt.Errorf("check delegated failure history: %w", err)
 	}
+	target.stopReason = stopped
 	return target, nil
 }
 
@@ -7444,7 +7380,13 @@ func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context,
 		}
 		target.comment = createdComment.Comment()
 		created = true
-		if target.leaderSquad != nil && !target.recoveryStopped() {
+		// A pending notice suppresses the failure alert in the inbox. Commit
+		// stopped notices as settled so even a crash cannot hide the alert.
+		if target.stopReason != "" {
+			_, err = qtx.SettleDelegatedFailureRecoveryComment(ctx, target.comment.ID)
+			return err
+		}
+		if target.leaderSquad != nil {
 			handoff, err = createSquadFailureHandoff(ctx, qtx, target)
 			if err != nil {
 				return err
@@ -7632,7 +7574,7 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 // reconciliation schedule the follow-up. The three-pass loop closes state
 // changes around those writes.
 func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, target *delegatedFailureRecoveryTarget, excludeTaskID pgtype.UUID) (delegatedFailureRecoveryDispatchOutcome, error) {
-	if target.recoveryStopped() {
+	if target.stopReason != "" {
 		if _, err := s.Queries.SettleDelegatedFailureRecoveryComment(ctx, target.comment.ID); err != nil {
 			return delegatedFailureRecoveryCovered, fmt.Errorf("settle blocked recovery notice: %w", err)
 		}
@@ -7796,9 +7738,12 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 // delegated terminal; the production terminal paths deliberately retain their
 // legacy raw-error notice alongside the richer coordinator recovery signal.
 func (s *TaskService) recoverDelegatedTaskFailure(ctx context.Context, failed db.AgentTaskQueue) (handled bool, err error) {
-	target, _, err := s.ensureDelegatedFailureRecoveryComment(ctx, failed.ID)
+	target, created, err := s.ensureDelegatedFailureRecoveryComment(ctx, failed.ID)
 	if err != nil || target == nil {
 		return false, err
+	}
+	if created && target.stopReason != "" {
+		return true, nil
 	}
 	_, err = s.dispatchDelegatedFailureRecovery(ctx, target, pgtype.UUID{})
 	return true, err

@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/redact"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // DelegatedFailureRecoveryPromptContent constructs the full coordinator LLM
@@ -87,14 +89,60 @@ func resolveDelegatedFailureFallbackNames(ctx context.Context, q *db.Queries, ta
 	return failedName, crossIssueIdent, coordName
 }
 
+// Pending recovery notices can predate the server-side classifier upgrade.
+func providerRefusedRun(failed *db.AgentTaskQueue) bool {
+	reason := failed.FailureReason.String
+	if !failed.FailureReason.Valid {
+		reason = ""
+	}
+	if failed.Error.Valid {
+		if reason == "" {
+			reason = taskfailure.Classify(failed.Error.String).String()
+		}
+		reason = taskfailure.NormalizeDaemonReason(reason, failed.Error.String).String()
+	}
+	switch taskfailure.Reason(reason) {
+	case taskfailure.ReasonAgentProviderQuotaLimit, taskfailure.ReasonAgentProviderCapacityOrRateLimit, taskfailure.ReasonAgentProviderAuthOrAccess:
+		return true
+	}
+	return false
+}
+
+type delegatedStopReason string
+
+const (
+	stopProviderRefusal delegatedStopReason = "provider_refusal"
+	stopRepeatedFailure delegatedStopReason = "repeated_failure"
+)
+
+func delegatedRecoveryStopReason(ctx context.Context, q *db.Queries, target *delegatedFailureRecoveryTarget) (delegatedStopReason, error) {
+	if providerRefusedRun(&target.failed) {
+		return stopProviderRefusal, nil
+	}
+	source := &target.source
+	if !source.TriggerEvidenceKind.Valid || source.TriggerEvidenceKind.String != string(attribution.EvidenceDelegatedFailure) ||
+		!source.DelegatedFromTaskID.Valid || source.TriggerEvidenceRefID != source.DelegatedFromTaskID {
+		return "", nil
+	}
+	// The current failure plus two prior failures close this automatic chain.
+	repeated, err := q.HasRepeatedDelegatedFailures(ctx, db.HasRepeatedDelegatedFailuresParams{
+		PreviousID: source.DelegatedFromTaskID, WorkerID: target.failed.AgentID, WorkerIssueID: target.failed.IssueID,
+		CoordinatorID: source.AgentID, CoordinatorIssueID: source.IssueID,
+	})
+	if err != nil || !repeated {
+		return "", err
+	}
+	return stopRepeatedFailure, nil
+}
+
 func delegatedFailureRecoveryContent(ctx context.Context, q *db.Queries, target *delegatedFailureRecoveryTarget) string {
 	failedName, crossIssueIdent, coordName := resolveDelegatedFailureFallbackNames(ctx, q, target)
-	if target.recoveryStopped() {
+	if target.stopReason != "" {
 		if failedName == "" {
 			failedName = "The delegated agent"
 		}
-		if target.chainStopped {
-			return fmt.Sprintf("%s failed %d consecutive times. Automatic recovery stopped. Check the task before retrying or choose another agent.", failedName, delegatedFailureChainLimit)
+		if target.stopReason == stopRepeatedFailure {
+			return fmt.Sprintf("%s failed three consecutive times. Automatic recovery stopped. Check the task before retrying or choose another agent.", failedName)
 		}
 		return fmt.Sprintf("%s could not run. Automatic recovery stopped. Check provider access and quota before retrying or choose another agent.", failedName)
 	}
