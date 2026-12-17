@@ -118,6 +118,7 @@
     "autopilot_quota_exceeded": "Limite de execuções de automação atingido",
     "app_tool_calls_quota_exceeded": "Limite de chamadas de apps atingido",
     "app_action_requested": "Precisa da sua confirmação",
+    "agent_question": "Aguarda sua resposta",
     "app_action_reminder": "Confirmação expirando em breve",
     "app_connect_requested": "Conectar um app",
     "app_action_result": "Resultado da ação do app",

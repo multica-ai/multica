@@ -1278,6 +1278,46 @@ const CommentSupplementReceiptsSchema = z.array(z.unknown()).optional().catch(un
     return parsed.success ? [parsed.data] : [];
   }));
 
+// Agent question card (MUL-7067). Lenient on purpose: a question this client
+// cannot read parses to undefined and the comment renders its Markdown copy,
+// instead of one malformed payload blanking the timeline or crashing the card.
+const AgentQuestionOptionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().optional().catch(undefined),
+  recommended: z.boolean().optional().catch(undefined),
+});
+
+const AgentQuestionItemSchema = z.object({
+  id: z.string().min(1),
+  type: z.enum(["single", "multiple"]).catch("single"),
+  title: z.string().min(1),
+  description: z.string().optional().catch(undefined),
+  options: z.array(AgentQuestionOptionSchema).min(1),
+  allow_other: z.boolean().catch(true),
+});
+
+const AgentQuestionSchema = z.object({
+  text: z.string().optional().catch(undefined),
+  questions: z.array(AgentQuestionItemSchema).min(1),
+}).nullable().optional().catch(undefined);
+
+const AgentQuestionAnswerSchema = z.object({
+  question_comment_id: z.string(),
+  answers: z.array(z.object({
+    question_id: z.string(),
+    option_ids: z.array(z.string()).catch([]),
+    other: z.string().optional().catch(undefined),
+  })),
+}).nullable().optional().catch(undefined);
+
+const agentQuestionFields = {
+  question: AgentQuestionSchema,
+  question_answer: AgentQuestionAnswerSchema,
+  question_answered_at: z.string().nullable().optional().catch(undefined),
+  question_answer_comment_id: z.string().nullable().optional().catch(undefined),
+};
+
 const TimelineEntrySchema = z.object({
   type: z.string(),
   id: z.string(),
@@ -1306,6 +1346,7 @@ const TimelineEntrySchema = z.object({
   // Tombstone marker (#8296). Lenient: a malformed value reads as a live
   // comment instead of failing the whole timeline.
   deleted_at: z.string().nullable().optional().catch(undefined),
+  ...agentQuestionFields,
   coalesced_count: z.number().optional(),
 }).loose();
 
@@ -1552,6 +1593,7 @@ export const CommentSchema = z.object({
   // Set only on comments a quick action produced (MUL-5465). Server-only.
   quick_action_id: z.string().nullable().optional(),
   deleted_at: z.string().nullable().optional().catch(undefined),
+  ...agentQuestionFields,
 }).loose();
 
 export const CommentsListSchema = z.array(CommentSchema);
@@ -1574,6 +1616,23 @@ export const EMPTY_COMMENT: Comment = {
   resolved_at: null,
   resolved_by_type: null,
   resolved_by_id: null,
+};
+
+// Response of POST /api/comments/{id}/question-answer (MUL-7067): the answered
+// question and the member's answer comment. An unreadable response degrades to
+// empty ids, which the caller treats as "refresh the timeline".
+export const AnswerCommentQuestionResponseSchema = z.object({
+  question: CommentSchema,
+  answer: CommentSchema,
+  // False only when the answer is saved but the asking agent did not start.
+  // Servers before this field always started it.
+  agent_started: z.boolean().optional().catch(undefined).transform((v) => v ?? true),
+}).loose();
+
+export const EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE = {
+  question: EMPTY_COMMENT,
+  answer: EMPTY_COMMENT,
+  agent_started: true,
 };
 
 const CommentTriggerPreviewAgentSchema = z.object({

@@ -810,6 +810,24 @@ WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
+-- name: CountRunsTakingComment :one
+-- Whether a run of the agent on the issue has taken a comment: an active task
+-- will act on it (as its trigger or a coalesced / planned input), or any task,
+-- finished or not, has already received it (its delivery receipt). A task
+-- that ended without ever receiving the comment does not count. The agent
+-- question answer path checks it before taking an answer back, so an answer a
+-- run already acted on is never withdrawn and asked again (MUL-7067).
+SELECT count(*) FROM agent_task_queue
+WHERE issue_id = @issue_id
+  AND agent_id = @agent_id
+  AND (
+      (
+          (trigger_comment_id = @comment_id OR @comment_id = ANY(coalesced_comment_ids))
+          AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+      OR @comment_id = ANY(delivered_comment_ids)
+  );
+
 -- name: CancelAgentTasksByChatSession :many
 -- Cancels active tasks belonging to a chat session. Called from
 -- DeleteChatSession so the daemon doesn't keep running work whose result

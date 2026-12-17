@@ -790,6 +790,26 @@
     "replied_preview": "返信しました：{{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "複数選択できます。",
+      "other": "その他",
+      "other_placeholder": "回答を入力",
+      "recommended": "おすすめ",
+      "continues": "回答すると {{name}} が作業を続けます",
+      "previous": "戻る",
+      "next": "次へ",
+      "submit": "回答を送信",
+      "submit_failed": "回答を送信できませんでした。もう一度お試しください。",
+      "already_answered": "この質問にはすでに回答があります。",
+      "saved_not_started": "回答は保存されましたが、{{name}} は起動できませんでした。スレッドに返信すると起動します。",
+      "not_allowed": "{{name}} を起動する権限がないため、この質問には回答できません。権限のある人に回答を依頼してください。",
+      "agent_unavailable": "{{name}} は今は作業を続けられないため、回答は保存されませんでした。",
+      "answered": "回答済み",
+      "answered_by": "{{name}} が回答",
+      "answered_question_of": "{{name}} の質問に回答",
+      "list_separator": "、",
+      "header_chip": "回答待ち {{count}}"
+    },
     "add_reaction": "リアクションを追加",
     "collapse_thread": "スレッドを折りたたむ",
     "expand_thread": "スレッドを展開",
