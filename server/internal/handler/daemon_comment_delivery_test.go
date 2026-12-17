@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1145,7 +1144,8 @@ func TestClaimTaskByRuntime_CommentReadFailurePreservesInputs(t *testing.T) {
 // A batch claim whose comment read keeps failing must not requeue the task:
 // an immediate requeue resets first_dispatched_at, so the task would bounce
 // forever and never reach the delivery-window timeout. Left dispatched, it is
-// retried by stale reclaim under the original window and failed once it closes.
+// retried by stale reclaim under the original window and left for the sweeper
+// once it closes.
 func TestClaimTasksByRuntime_CommentReadFailureKeepsDeliveryWindow(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -1220,27 +1220,20 @@ func TestClaimTasksByRuntime_CommentReadFailureKeepsDeliveryWindow(t *testing.T)
 		}
 	})
 
-	t.Run("times out once the delivery window closes", func(t *testing.T) {
+	t.Run("stops redelivery once the delivery window closes", func(t *testing.T) {
 		fixture := createCommentDeliveryFixture(t, "Batch comment read timeout")
 		if got := claim(&failing, fixture.runtimeID); len(got) != 0 {
 			t.Fatalf("failed claim delivered %v", got)
 		}
 		ageDispatch(fixture.taskID, true)
-		if got := claim(&failing, fixture.runtimeID); len(got) != 0 {
+		// Even a healthy claim must leave the task for the undelivered-task
+		// sweeper, whose timeout is covered by the service tests. Running the
+		// global sweep here would race other packages' fixtures.
+		if got := claim(testHandler, fixture.runtimeID); len(got) != 0 {
 			t.Fatalf("claim past the delivery window delivered %v", got)
 		}
-		if task := load(fixture.taskID); task.Status != "dispatched" {
-			t.Fatalf("task past the delivery window is %s, want dispatched for the sweeper", task.Status)
-		}
-		if _, err := testHandler.Queries.FailUndeliveredDispatchedTasks(ctx, db.FailUndeliveredDispatchedTasksParams{
-			DeliveryWindowSecs:        service.DispatchDeliveryWindow.Seconds(),
-			DispatchTimeoutSecs:       60,
-			RuntimeReconnectGraceSecs: 600,
-		}); err != nil {
-			t.Fatalf("fail undelivered: %v", err)
-		}
-		if task := load(fixture.taskID); task.Status != "failed" || len(task.DeliveredCommentIds) != 0 {
-			t.Fatalf("after sweep: status=%s receipt=%v, want failed with no receipt", task.Status, task.DeliveredCommentIds)
+		if task := load(fixture.taskID); task.Status != "dispatched" || len(task.DeliveredCommentIds) != 0 {
+			t.Fatalf("task past the delivery window: status=%s receipt=%v, want dispatched for the sweeper", task.Status, task.DeliveredCommentIds)
 		}
 	})
 }
