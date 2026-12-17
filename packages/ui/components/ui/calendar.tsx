@@ -107,7 +107,7 @@ function Calendar({
           defaultClassNames.day
         ),
         range_start: cn(
-          "relative isolate z-0 [&:not(.rdp-range_end):not(:last-child)]:after:absolute [&:not(.rdp-range_end):not(:last-child)]:after:inset-y-0 [&:not(.rdp-range_end):not(:last-child)]:after:start-1/2 [&:not(.rdp-range_end):not(:last-child)]:after:end-0 [&:not(.rdp-range_end):not(:last-child)]:after:bg-muted",
+          String.raw`relative isolate z-0 [&:not(.rdp-range\_end):not(:last-child)]:after:absolute [&:not(.rdp-range\_end):not(:last-child)]:after:inset-y-0 [&:not(.rdp-range\_end):not(:last-child)]:after:start-1/2 [&:not(.rdp-range\_end):not(:last-child)]:after:end-0 [&:not(.rdp-range\_end):not(:last-child)]:after:bg-muted`,
           defaultClassNames.range_start
         ),
         range_middle: cn(
@@ -120,8 +120,8 @@ function Calendar({
         range_end: cn(
           "relative isolate z-0",
           props.showWeekNumber
-            ? "[&:not(.rdp-range_start):not(:nth-child(2))]:before:absolute [&:not(.rdp-range_start):not(:nth-child(2))]:before:inset-y-0 [&:not(.rdp-range_start):not(:nth-child(2))]:before:start-0 [&:not(.rdp-range_start):not(:nth-child(2))]:before:end-1/2 [&:not(.rdp-range_start):not(:nth-child(2))]:before:bg-muted"
-            : "[&:not(.rdp-range_start):not(:first-child)]:before:absolute [&:not(.rdp-range_start):not(:first-child)]:before:inset-y-0 [&:not(.rdp-range_start):not(:first-child)]:before:start-0 [&:not(.rdp-range_start):not(:first-child)]:before:end-1/2 [&:not(.rdp-range_start):not(:first-child)]:before:bg-muted",
+            ? String.raw`[&:not(.rdp-range\_start):not(:nth-child(2))]:before:absolute [&:not(.rdp-range\_start):not(:nth-child(2))]:before:inset-y-0 [&:not(.rdp-range\_start):not(:nth-child(2))]:before:start-0 [&:not(.rdp-range\_start):not(:nth-child(2))]:before:end-1/2 [&:not(.rdp-range\_start):not(:nth-child(2))]:before:bg-muted`
+            : String.raw`[&:not(.rdp-range\_start):not(:first-child)]:before:absolute [&:not(.rdp-range\_start):not(:first-child)]:before:inset-y-0 [&:not(.rdp-range\_start):not(:first-child)]:before:start-0 [&:not(.rdp-range\_start):not(:first-child)]:before:end-1/2 [&:not(.rdp-range\_start):not(:first-child)]:before:bg-muted`,
           defaultClassNames.range_end
         ),
         today: cn(defaultClassNames.today),

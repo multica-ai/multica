@@ -127,4 +127,25 @@ describe("Calendar layout and state classes", () => {
     expect(dayButton(container, mid)).toHaveAttribute("data-range-middle", "true");
     expect(dayButton(container, mid).closest("td")).toHaveClass("bg-muted");
   });
+
+  it.each([false, true])(
+    "escapes rdp range modifier underscores in arbitrary selectors (showWeekNumber=%s)",
+    (showWeekNumber) => {
+      const day = new Date(2026, 11, 14);
+      const { container } = render(
+        <Calendar
+          mode="range"
+          selected={{ from: day, to: day }}
+          defaultMonth={day}
+          showWeekNumber={showWeekNumber}
+        />,
+      );
+
+      const cellClass = dayButton(container, day).closest("td")!.className;
+      expect(cellClass).toContain(String.raw`:not(.rdp-range\_end)`);
+      expect(cellClass).toContain(String.raw`:not(.rdp-range\_start)`);
+      expect(cellClass).not.toContain(":not(.rdp-range_end)");
+      expect(cellClass).not.toContain(":not(.rdp-range_start)");
+    },
+  );
 });
