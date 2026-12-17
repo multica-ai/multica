@@ -73,7 +73,11 @@ function TopicChip({
       <TruncatedTooltip content={label}>
         <PopoverTrigger
           data-slot="chat-message-topic-chip"
-          aria-label={t(($) => $.topics.message_chip.aria, { topic: label, reason })}
+          aria-label={
+            reason
+              ? t(($) => $.topics.message_chip.aria, { topic: label, reason })
+              : t(($) => $.topics.message_chip.aria_plain, { topic: label })
+          }
           className={cn(
             "inline-flex h-5 min-w-0 max-w-40 items-center gap-0.5 rounded-sm px-1 text-caption text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-brand data-[popup-open]:bg-accent",
             className,

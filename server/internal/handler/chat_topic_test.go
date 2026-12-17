@@ -8,10 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func cleanupChatTopics(t *testing.T, sessionID string) {
@@ -461,8 +463,38 @@ func TestChatTopicClaimResume(t *testing.T) {
 	}
 	finish(task)
 
+	listTopics := func() map[string]ChatTopicResponse {
+		t.Helper()
+		var list struct {
+			Topics []ChatTopicResponse `json:"topics"`
+		}
+		req := chatTopicPersonReq(t, http.MethodGet, "/api/chat/sessions/"+sessionID+"/topics", nil, "sessionId", sessionID)
+		testutil.Call(t, testHandler.ListChatSessionTopics, req).Want(http.StatusOK).JSON(&list)
+		byID := make(map[string]ChatTopicResponse, len(list.Topics))
+		for _, topic := range list.Topics {
+			byID[topic.ID] = topic
+		}
+		return byID
+	}
+	if got := listTopics()[release.ID].RestartedAt; got != nil {
+		t.Fatalf("restarted_at before any restart = %q", *got)
+	}
+
 	// Past the budget: no resume, the restart is recorded, and the block
 	// carries the topic's recent messages.
+	restartEvents := make(chan ChatTopicResponse, 4)
+	testHandler.Bus.Subscribe(protocol.EventChatTopicChanged, func(e events.Event) {
+		p, ok := e.Payload.(protocol.ChatTopicChangedPayload)
+		if !ok || p.ChatSessionID != sessionID {
+			return
+		}
+		if topic, ok := p.Topic.(ChatTopicResponse); ok {
+			select {
+			case restartEvents <- topic:
+			default:
+			}
+		}
+	})
 	dbfx.Exec(t, `UPDATE chat_topic SET session_id = 'big-session', runtime_id = $1, base_context_tokens = 60000, last_context_tokens = 200000 WHERE id = $2`, runtimeID, release.ID)
 	queueTurn(release.ID, "next step?")
 	task = claim()
@@ -476,6 +508,23 @@ func TestChatTopicClaimResume(t *testing.T) {
 	topic, err := testHandler.Queries.GetChatTopic(ctx, parseUUID(release.ID))
 	if err != nil || !topic.RestartedAt.Valid || topic.LastContextTokens.Valid || topic.BaseContextTokens.Valid || topic.SessionID.Valid {
 		t.Fatalf("topic after restart = %+v, %v", topic, err)
+	}
+	listed := listTopics()
+	if got := listed[release.ID].RestartedAt; got == nil || *got != timestampToString(topic.RestartedAt) {
+		t.Fatalf("listed restarted_at = %v, want %s", got, timestampToString(topic.RestartedAt))
+	}
+	for id, other := range listed {
+		if id != release.ID && other.RestartedAt != nil {
+			t.Fatalf("topic %s shows a restart it never had", other.Ref)
+		}
+	}
+	select {
+	case event := <-restartEvents:
+		if event.ID != release.ID || event.RestartedAt == nil || *event.RestartedAt != timestampToString(topic.RestartedAt) {
+			t.Fatalf("restart event topic = %+v", event)
+		}
+	default:
+		t.Fatal("the restart published no topic event")
 	}
 	finish(task)
 

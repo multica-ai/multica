@@ -4,6 +4,7 @@ import { QueryClient, type InfiniteData } from "@tanstack/react-query";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import { ApiError } from "../api/errors";
+import { ChatTopicSchema } from "../api/schemas";
 import type {
   ChatMessage,
   ChatMessagesPage,
@@ -34,6 +35,7 @@ function topic(overrides: Partial<ChatTopic> & Pick<ChatTopic, "id" | "number">)
     updated_at: "2026-07-10T00:00:00Z",
     created_by_type: "member",
     created_by_id: "user-1",
+    restarted_at: null,
     ...overrides,
   };
 }
@@ -68,6 +70,22 @@ function newClient() {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("ChatTopicSchema restarted_at", () => {
+  const row = { id: "t1", number: 1, title: "Release" };
+
+  it("defaults to null for a topic that never started fresh or a server without it", () => {
+    expect(ChatTopicSchema.parse(row).restarted_at).toBeNull();
+    expect(ChatTopicSchema.parse({ ...row, restarted_at: null }).restarted_at).toBeNull();
+  });
+
+  it("keeps the timestamp and drops a malformed value rather than the topic", () => {
+    expect(ChatTopicSchema.parse({ ...row, restarted_at: "2026-07-10T00:00:00Z" }).restarted_at).toBe(
+      "2026-07-10T00:00:00Z",
+    );
+    expect(ChatTopicSchema.parse({ ...row, restarted_at: 42 }).restarted_at).toBeNull();
+  });
 });
 
 describe("sortChatTopics", () => {

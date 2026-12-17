@@ -10,6 +10,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // chatTopicClaim is the topic half of a chat claim. With chat topics on, a
@@ -87,6 +88,8 @@ func (h *Handler) finishChatTopicClaim(ctx context.Context, c chatTopicClaim, cs
 				"task_id", uuidToString(task.ID),
 				"chat_topic_id", uuidToString(c.topic.ID),
 				"error", err)
+		} else if c.resume.Restart {
+			h.publishChatTopicRestarted(ctx, cs, c.topic.ID)
 		}
 	}
 	in, err := h.TaskService.LoadChatTopicContext(ctx, cs, c.topic, task, fresh, c.resume.Restart, now)
@@ -98,4 +101,20 @@ func (h *Handler) finishChatTopicClaim(ctx context.Context, c chatTopicClaim, cs
 		return ""
 	}
 	return service.RenderChatTopicContext(in)
+}
+
+// publishChatTopicRestarted tells the chat's open views that a topic started
+// fresh from its note, so the topic's restarted_at shows without a refetch.
+func (h *Handler) publishChatTopicRestarted(ctx context.Context, cs db.ChatSession, topicID pgtype.UUID) {
+	view, err := h.chatTopics().View(ctx, topicID)
+	if err != nil {
+		slog.Warn("chat claim: load restarted topic failed",
+			"chat_topic_id", uuidToString(topicID),
+			"error", err)
+		return
+	}
+	h.publishChatTopicEvent(cs, protocol.EventChatTopicChanged, "system", "", protocol.ChatTopicChangedPayload{
+		ChatSessionID: uuidToString(cs.ID),
+		Topic:         chatTopicToResponse(view),
+	})
 }

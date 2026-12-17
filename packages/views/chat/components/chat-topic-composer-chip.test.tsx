@@ -33,6 +33,7 @@ function topic(overrides: Partial<ChatTopic> & Pick<ChatTopic, "id" | "number">)
     updated_at: "2026-07-10T00:00:00Z",
     created_by_type: "member",
     created_by_id: "user-1",
+    restarted_at: null,
     ...overrides,
   };
 }

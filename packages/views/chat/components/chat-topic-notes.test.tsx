@@ -64,13 +64,13 @@ function note(overrides: Partial<ChatTopicNote> = {}): ChatTopicNote {
   };
 }
 
-function renderNotes(initial: ChatTopicNote, readOnly = false) {
+function renderNotes(initial: ChatTopicNote, readOnly = false, restartedAt: string | null = null) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(chatTopicKeys.note("t1"), initial);
   const utils = render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
-        <ChatTopicNotes sessionId="s1" topicId="t1" readOnly={readOnly} />
+        <ChatTopicNotes sessionId="s1" topicId="t1" readOnly={readOnly} restartedAt={restartedAt} />
       </I18nProvider>
     </QueryClientProvider>,
   );
@@ -95,6 +95,19 @@ describe("linkKindOf", () => {
 });
 
 describe("ChatTopicNotes", () => {
+  it("shows when the topic last started fresh from its notes", () => {
+    const restartedAt = new Date(Date.now() - 23 * 60_000).toISOString();
+    const { container } = renderNotes(note(), false, restartedAt);
+    const marker = container.querySelector('[data-slot="chat-topic-restart-marker"]');
+    expect(marker).toHaveTextContent("Started fresh from notes · 23m ago");
+  });
+
+  it("shows no restart marker for a topic that never started fresh", () => {
+    const { container } = renderNotes(note());
+    expect(container.querySelector('[data-slot="chat-topic-restart-marker"]')).toBeNull();
+    expect(screen.queryByText(/Started fresh from notes/)).not.toBeInTheDocument();
+  });
+
   it("hides empty sections and adds a decision from the Add menu", async () => {
     renderNotes(note());
     expect(screen.queryByRole("heading", { name: N.decisions })).not.toBeInTheDocument();

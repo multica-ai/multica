@@ -38,6 +38,9 @@ type ChatTopicResponse struct {
 	UpdatedAt         string  `json:"updated_at"`
 	CreatedByType     string  `json:"created_by_type"`
 	CreatedByID       *string `json:"created_by_id"`
+	// RestartedAt is when a turn last started the topic's agent session
+	// fresh from its note because its history passed the chat's budget.
+	RestartedAt *string `json:"restarted_at"`
 }
 
 type ChatTopicNoteResponse struct {
@@ -86,6 +89,7 @@ func chatTopicToResponse(v service.ChatTopicView) ChatTopicResponse {
 		UpdatedAt:         timestampToString(t.UpdatedAt),
 		CreatedByType:     t.CreatedByType,
 		CreatedByID:       uuidToPtr(t.CreatedByID),
+		RestartedAt:       timestampToPtr(t.RestartedAt),
 	}
 }
 

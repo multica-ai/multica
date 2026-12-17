@@ -3267,6 +3267,7 @@ export const ChatTopicSchema: z.ZodType<ChatTopic> = z.object({
   updated_at: z.string().default(""),
   created_by_type: z.string().default(""),
   created_by_id: z.string().nullable().default(null),
+  restarted_at: z.string().nullable().catch(null).default(null),
 }).loose().transform((topic) => ({ ...topic, ref: topic.ref || `T${topic.number}` }));
 
 // Null-tolerant: an empty list can arrive as null.

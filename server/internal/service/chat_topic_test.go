@@ -1,9 +1,11 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +43,14 @@ func TestParseChatTopicRouterAnswer(t *testing.T) {
 		{"T0", false, ChatTopicRouterAnswer{}},
 		{"T0: nothing", false, ChatTopicRouterAnswer{}},
 		{"T7 because it matches", false, ChatTopicRouterAnswer{}},
-		{"T7\ngeneral", false, ChatTopicRouterAnswer{}},
+		// Only the first non-empty line counts; what follows is ignored.
+		{"T7\ngeneral", true, ChatTopicRouterAnswer{Kind: ChatTopicRouterHit, Number: 7}},
+		{"T3: Q1 planning doc\nBecause it mentions the doc", true, ChatTopicRouterAnswer{Kind: ChatTopicRouterHit, Number: 3}},
+		{"\n\nT2\n", true, ChatTopicRouterAnswer{Kind: ChatTopicRouterHit, Number: 2}},
+		{"general\nsmall talk", true, ChatTopicRouterAnswer{Kind: ChatTopicRouterGeneral}},
+		{"\r\n  new: Docs\r\nA fresh subject", true, ChatTopicRouterAnswer{Kind: ChatTopicRouterNew, Title: "Docs"}},
+		{"The message belongs to T7.\nT7", false, ChatTopicRouterAnswer{}},
+		{"\n \n", false, ChatTopicRouterAnswer{}},
 		{"new:", false, ChatTopicRouterAnswer{}},
 		{"new: " + strings.Repeat("x", ChatTopicTitleMax+1), false, ChatTopicRouterAnswer{}},
 		{"", false, ChatTopicRouterAnswer{}},
@@ -463,9 +472,22 @@ func TestChatTopicFilingOrder(t *testing.T) {
 
 	// 5. The fallback after a failed or off-contract answer: the topic of the
 	// latest message while it is open, else general.
-	f.llm.answer = "I think T1"
-	if filing, err := f.topics.File(ctx, f.session, "", long); err != nil || filing.TopicID != docs.ID || filing.FiledBy != ChatTopicFiledByFallback {
+	// The unusable answer is logged by its shape only, never its text.
+	var logs bytes.Buffer
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	f.llm.answer = "I think T1\nprivate plan"
+	filing, err = f.topics.File(ctx, f.session, "", long)
+	slog.SetDefault(prevLogger)
+	if err != nil || filing.TopicID != docs.ID || filing.FiledBy != ChatTopicFiledByFallback {
 		t.Fatalf("fallback = %+v, %v", filing, err)
+	}
+	line := logs.String()
+	if !strings.Contains(line, "chat topic router answer unusable; falling back") ||
+		!strings.Contains(line, "chat_session_id="+util.UUIDToString(f.session.ID)) ||
+		!strings.Contains(line, "answer_runes=23") || !strings.Contains(line, "answer_lines=2") ||
+		strings.Contains(line, "private plan") || strings.Contains(line, "I think") {
+		t.Fatalf("unusable answer log:\n%s", line)
 	}
 	f.llm.answer, f.llm.err = "", errors.New("timeout")
 	closed := ChatTopicStatusClosed

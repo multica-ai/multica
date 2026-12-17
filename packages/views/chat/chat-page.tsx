@@ -31,6 +31,7 @@ import { ChatWakeupStrip } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
+import { ChatTopicEmptyState, isEmptyTopicView } from "./components/chat-topic-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatContextItems } from "./components/use-chat-context-items";
@@ -548,16 +549,27 @@ export function ChatPage() {
         ) : undefined
       }
       emptyState={
-        <div
-          key={c.activeSessionId ?? "new"}
-          className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
-        >
-          <EmptyState
-            agent={c.activeAgent}
-            hasSessions={c.sessions.length > 0}
-            onPickPrompt={c.sendConversationStarter}
-          />
-        </div>
+        c.activeSessionId &&
+        topicFilter &&
+        isEmptyTopicView({ topicsEnabled, topicFilter, session: c.currentSession }) ? (
+          <div
+            key={`${c.activeSessionId}:${topicFilter}`}
+            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
+            <ChatTopicEmptyState sessionId={c.activeSessionId} filter={topicFilter} />
+          </div>
+        ) : (
+          <div
+            key={c.activeSessionId ?? "new"}
+            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
+          >
+            <EmptyState
+              agent={c.activeAgent}
+              hasSessions={c.sessions.length > 0}
+              onPickPrompt={c.sendConversationStarter}
+            />
+          </div>
+        )
       }
       hideActiveWakeupCards
       beforeQueueSlot={
