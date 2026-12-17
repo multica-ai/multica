@@ -533,7 +533,7 @@ export function DocCommentsPanel({
           <X />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel [--sb-pad:0.75rem] py-3">
         <AnimatePresence initial={false}>
           {draft && tab === "open" && (
             <ThreadPresenceSlot key="doc-comment-draft" reduceMotion={reduceMotion}>

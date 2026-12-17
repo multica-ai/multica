@@ -37,7 +37,7 @@ export function SnoozedInboxList({
     );
   }
   return (
-    <ul className="flex-1 min-h-0 overflow-y-auto space-y-px p-2">
+    <ul className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel space-y-px py-2">
       {rows.map((entry) => (
         <li key={entry.issue_id}>
           <SnoozedInboxRow
