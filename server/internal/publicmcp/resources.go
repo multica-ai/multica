@@ -359,12 +359,10 @@ func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext
 }
 
 func (s *Service) readDocResourceMarkdown(ctx context.Context, cc *callContext, ws workspaceSummary, docID string) (string, error) {
-	raw, err := s.handleGetDoc(ctx, cc, ws, map[string]any{"doc_id": docID})
+	doc, err := s.fetchDoc(ctx, cc, ws, map[string]any{"doc_id": docID})
 	if err != nil {
 		return "", err
 	}
-	payload, _ := raw.(map[string]any)
-	doc, _ := payload["doc"].(map[string]any)
 
 	var b strings.Builder
 	title := stringVal(doc["title"])

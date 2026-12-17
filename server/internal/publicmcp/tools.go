@@ -195,13 +195,14 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolGetDoc,
-				"description": "Read a Multica doc's full Markdown content, metadata, and current revision.",
+				"description": "Read a Multica doc's Markdown content, metadata, and current revision. A long doc comes back in parts: when next_offset is present, call again with it as offset for the rest. If the revision changes between parts, the doc was edited: discard the parts and read again from the start.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"workspace": wsProp,
 						"doc_id":    strProp("Doc UUID."),
+						"offset":    intProp("next_offset from a previous get_doc call, to read the rest of a long doc."),
 					},
 					"required": []string{"doc_id"},
 				},

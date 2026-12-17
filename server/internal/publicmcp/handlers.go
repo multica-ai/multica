@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
@@ -665,6 +666,49 @@ func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws worksp
 }
 
 func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
+	doc, err := s.fetchDoc(ctx, cc, ws, args)
+	if err != nil {
+		return nil, err
+	}
+	content := stringVal(doc["content"])
+	offset := intArg(args, "offset", 0)
+	if offset < 0 || offset > len(content) {
+		return nil, fmt.Errorf("offset %d is outside the doc content (%d bytes)", offset, len(content))
+	}
+	for offset < len(content) && !utf8.RuneStart(content[offset]) {
+		offset--
+	}
+	out := map[string]any{
+		"workspace": ws.Slug,
+		"doc":       doc,
+	}
+	// A rest that fits without a cursor comes back whole, exactly as before.
+	doc["content"] = ""
+	base, err := marshalToolJSON(out)
+	if err != nil {
+		return nil, err
+	}
+	end, err := fittingContentEnd(content, offset, maxToolResultBytes-len(base))
+	if err != nil {
+		return nil, err
+	}
+	if end < len(content) {
+		// Size the envelope with the largest possible next_offset so that only
+		// content gives way, never the revision or title an edit needs.
+		out["next_offset"] = len(content)
+		if base, err = marshalToolJSON(out); err != nil {
+			return nil, err
+		}
+		if end, err = fittingContentEnd(content, offset, maxToolResultBytes-len(base)); err != nil {
+			return nil, err
+		}
+		out["next_offset"] = end
+	}
+	doc["content"] = content[offset:end]
+	return out, nil
+}
+
+func (s *Service) fetchDoc(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (map[string]any, error) {
 	docID := strings.TrimSpace(stringArg(args, "doc_id"))
 	if docID == "" {
 		return nil, fmt.Errorf("doc_id is required")
@@ -676,10 +720,31 @@ func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspac
 	if u := s.docURL(ws.Slug, stringVal(doc["id"])); u != "" {
 		doc["url"] = u
 	}
-	return map[string]any{
-		"workspace": ws.Slug,
-		"doc":       doc,
-	}, nil
+	return doc, nil
+}
+
+// fittingContentEnd returns the largest rune-aligned end such that
+// content[offset:end], JSON-encoded, adds at most budget bytes. JSON escapes
+// each rune on its own, so the encoded length is the sum over runes.
+func fittingContentEnd(content string, offset, budget int) (int, error) {
+	used := 0
+	for i := offset; i < len(content); {
+		_, size := utf8.DecodeRuneInString(content[i:])
+		n := 1
+		if c := content[i]; c < 0x20 || c >= utf8.RuneSelf || c == '"' || c == '\\' {
+			b, err := marshalToolJSON(content[i : i+size])
+			if err != nil {
+				return 0, err
+			}
+			n = len(b) - len(`""`)
+		}
+		if used+n > budget {
+			return i, nil
+		}
+		used += n
+		i += size
+	}
+	return len(content), nil
 }
 
 func (s *Service) handleListAgentsAndSquads(ctx context.Context, cc *callContext, ws workspaceSummary) (any, error) {
