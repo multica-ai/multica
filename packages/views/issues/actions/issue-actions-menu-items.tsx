@@ -403,10 +403,12 @@ export function IssueActionsMenuItems({
       {/* Leads the "do something with this issue itself" group: the only
           discoverable way to open an issue elsewhere for users who don't know
           modifier-click, so it sits above the copy actions. */}
-      <P.Item onClick={openInNewTab}>
-        <ExternalLink className="h-3.5 w-3.5" />
-        {t(($) => $.actions.open_in_new_tab)}
-      </P.Item>
+      {openInNewTab && (
+        <P.Item onClick={openInNewTab}>
+          <ExternalLink className="h-3.5 w-3.5" />
+          {t(($) => $.actions.open_in_new_tab)}
+        </P.Item>
+      )}
       {openInNewWindow && (
         <P.Item onClick={openInNewWindow}>
           <AppWindow className="h-3.5 w-3.5" />

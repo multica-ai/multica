@@ -33,7 +33,7 @@ export interface UseIssueActionsResult {
     updates: Partial<UpdateIssueRequest>,
     options?: IssueSurfaceMutationOptions,
   ) => void;
-  openInNewTab: () => void;
+  openInNewTab?: () => void;
   openInDesktop?: () => void;
   openInNewWindow?: () => void;
   togglePin: () => void;
@@ -188,7 +188,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
   //
   // Only desktop implements `openInNewTab`; on web it is undefined and we fall
   // back to a real browser tab via the shareable URL.
-  const openInNewTab = useCallback(() => {
+  const openInNewTabImpl = useCallback(() => {
     if (!issueId) return;
     // Identifier form, same as copyLink: on web this becomes a real browser
     // tab at the shareable URL, so it is a link the user sees and may copy out
@@ -207,6 +207,12 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
       "noopener,noreferrer",
     );
   }, [issueId, issueIdentifier, navigation, paths]);
+
+  const isCurrentIssueTab =
+    Boolean(issueId && navigation.openInNewTab) &&
+    (navigation.pathname === paths.issueDetail(issueRouteRef({ id: issueId!, identifier: issueIdentifier })) ||
+      navigation.pathname === paths.issueDetail(issueRouteRef({ id: issueId!, identifier: null })));
+  const openInNewTab = isCurrentIssueTab ? undefined : openInNewTabImpl;
 
   const openInNewWindow = useCallback(() => {
     if (!issueId) return;
