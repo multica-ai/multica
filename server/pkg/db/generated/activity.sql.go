@@ -123,6 +123,7 @@ const listActivitiesForIssue = `-- name: ListActivitiesForIssue :many
 SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM (
     SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM activity_log
     WHERE issue_id = $1
+      AND action NOT IN ('task_completed', 'task_failed')
     ORDER BY created_at DESC, id DESC
     LIMIT $2
 ) AS recent
@@ -149,6 +150,9 @@ type ListActivitiesForIssueParams struct {
 // indication anything was missing. Activity is machine-paced (description
 // autosave, every agent run, status/assignee changes), so this was reachable in
 // normal use, not only on pathological issues (MUL-5492).
+// Legacy task_completed / task_failed rows are excluded at read time so
+// historical rows no longer consume the 2000-row cap or render redundant
+// empty-detail lines alongside first-class run blocks (MUL-11181).
 func (q *Queries) ListActivitiesForIssue(ctx context.Context, arg ListActivitiesForIssueParams) ([]ActivityLog, error) {
 	rows, err := q.db.Query(ctx, listActivitiesForIssue, arg.IssueID, arg.Limit)
 	if err != nil {

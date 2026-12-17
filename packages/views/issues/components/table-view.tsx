@@ -1,6 +1,7 @@
 "use client";
 
 import { subIssueCreateDefaults } from "@multica/core/issues";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useStatusLabel } from "../utils/status-label";
 import {
   useCallback,
@@ -127,6 +128,7 @@ import {
 import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
+import { RelativeTime } from "../../common/relative-time";
 import { LabelChip } from "../../labels/label-chip";
 import { resolveClickIntent, useIntentNavigate } from "../../navigation";
 import { useRestoredScrollOffset, useRestoredScrollRef } from "../../platform";
@@ -331,26 +333,19 @@ function SelectAllCheckbox({
   label: string;
 }) {
   const selection = useIssueSurfaceSelection();
-  const ref = useRef<HTMLInputElement>(null);
   const selectedCount = issueIds.filter((id) => selection.selectedIds.has(id)).length;
   const checked = issueIds.length > 0 && selectedCount === issueIds.length;
-
-  useEffect(() => {
-    if (ref.current) {
-      ref.current.indeterminate = selectedCount > 0 && !checked;
-    }
-  }, [checked, selectedCount]);
+  const indeterminate = selectedCount > 0 && !checked;
 
   return (
-    <input
-      ref={ref}
-      type="checkbox"
+    <Checkbox
       aria-label={label}
       checked={checked}
-      onChange={() =>
+      indeterminate={indeterminate}
+      onCheckedChange={() =>
         checked ? selection.deselect(issueIds) : selection.select(issueIds)
       }
-      className="size-3.5 cursor-pointer accent-primary"
+      className="size-3.5 cursor-pointer"
     />
   );
 }
@@ -364,19 +359,30 @@ function IssueCheckbox({
   label: string;
   onToggle: (shiftKey: boolean) => void;
 }) {
+  const shiftRef = useRef(false);
+
   return (
-    <input
-      type="checkbox"
-      aria-label={label}
-      checked={checked}
-      onClick={(event) => {
-        event.stopPropagation();
-        onToggle(event.shiftKey);
+    <span
+      className="inline-flex"
+      onClickCapture={(event) => {
+        if (event.target instanceof HTMLElement && event.target.tagName !== "INPUT") {
+          shiftRef.current = event.shiftKey;
+        }
       }}
+      onClick={stopRowNavigation}
       onAuxClick={stopRowNavigation}
-      onChange={() => undefined}
-      className="size-3.5 cursor-pointer accent-primary"
-    />
+    >
+      <Checkbox
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={() => {
+          const shiftKey = shiftRef.current;
+          shiftRef.current = false;
+          onToggle(shiftKey);
+        }}
+        className="size-3.5 cursor-pointer"
+      />
+    </span>
   );
 }
 
@@ -428,7 +434,7 @@ function SortableColumnHeader({
     const cell = nodeRef.current?.closest("th");
     if (!cell || !isReordering) return;
     cell.style.overflow = "visible";
-    if (isDragging) cell.style.zIndex = "20";
+    if (isDragging) cell.style.zIndex = "var(--z-chrome)";
     return () => {
       cell.style.removeProperty("overflow");
       cell.style.removeProperty("z-index");
@@ -554,7 +560,7 @@ export function TableColumnPicker({
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Escape") event.stopPropagation();
+              if (isImeComposing(event) || event.key !== "Escape") event.stopPropagation();
             }}
             placeholder={t(($) => $.table.columns.search_placeholder)}
             className="h-7"
@@ -745,7 +751,7 @@ export function InlineTitle({
             >
               <ChevronRight
                 className={cn(
-                  "size-3.5 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                  "size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
                   !row.collapsed && "rotate-90",
                 )}
               />
@@ -931,7 +937,7 @@ export function IssueTableGroupRow({
         >
           <ChevronRight
             className={cn(
-              "size-3.5 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+              "size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
               !group.collapsed && "rotate-90",
             )}
           />
@@ -1151,7 +1157,7 @@ function IssueTableBodyCell({
   table,
 }: CellContext<IssueTableDisplayRow, unknown>) {
   const meta = getTableViewMeta(table);
-  const { t, i18n } = useT("issues");
+  const { t } = useT("issues");
   // Computed (and the unmount responder registered) before the early return so
   // the hook order is stable across issue/group rows.
   const cellKey =
@@ -1301,13 +1307,10 @@ function IssueTableBodyCell({
     case "created_at":
     case "updated_at":
       return (
-        <span className="text-caption text-muted-foreground">
-          {new Intl.DateTimeFormat(i18n.language, {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-          }).format(new Date(issue[key]))}
-        </span>
+        <RelativeTime
+          value={issue[key]}
+          className="truncate text-caption text-muted-foreground"
+        />
       );
     case "child_progress": {
       const progress = meta.childProgressMap.get(issue.id);
@@ -2523,7 +2526,7 @@ export function TableView({
                 disabled={exporting !== null}
               >
                 {exporting ? (
-                  <Loader2 className="size-3.5 animate-spin" />
+                  <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
                 ) : (
                   <Download className="size-3.5" />
                 )}

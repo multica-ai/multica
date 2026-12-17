@@ -2032,18 +2032,55 @@ func TestRouter_GroupChatKeepsInstallerAsCreatorAndSenderAsInitiator(t *testing.
 func TestRouter_ChatTaskPreparationFailureDoesNotStartSession(t *testing.T) {
 	h := newHarness(t)
 	h.media.noMedia = true
-	h.tasks.prepareErr = service.ErrChatTaskAgentNoRuntime
+	h.tasks.prepareErr = errors.New("database unavailable")
 	msg := p2pMessage(t)
 	msg.Text = "/new prepare outside transaction"
 	err := h.router.Handle(context.Background(), msg)
-	if !errors.Is(err, service.ErrChatTaskAgentNoRuntime) {
-		t.Fatalf("Handle error=%v, want no-runtime rejection", err)
+	if !errors.Is(err, h.tasks.prepareErr) {
+		t.Fatalf("Handle error=%v, want the preparation failure", err)
 	}
 	if !h.tasks.wasPrepared() || h.tasks.wasCalled() {
 		t.Fatalf("prepared=%v enqueue=%v", h.tasks.wasPrepared(), h.tasks.wasCalled())
 	}
 	if h.binder.startCalls != 0 {
 		t.Fatalf("StartSession calls=%d, want 0", h.binder.startCalls)
+	}
+}
+
+// An agent that cannot run is a state the sender is told about. Returned as an
+// error, it makes the adapter redeliver the same message over and over, and on
+// Telegram nothing behind that message is handled.
+func TestRouter_ChatStartWithUnavailableAgentKeepsTheMessageAndSaysSo(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want Outcome
+	}{
+		{service.ErrChatTaskAgentNoRuntime, OutcomeAgentOffline},
+		{service.ErrChatTaskAgentArchived, OutcomeAgentArchived},
+	} {
+		t.Run(string(tt.want), func(t *testing.T) {
+			h := newHarness(t)
+			h.media.noMedia = true
+			h.tasks.prepareErr, h.tasks.err = tt.err, tt.err
+			msg := p2pMessage(t)
+			msg.Text = "/new plan the launch"
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if h.binder.startCalls != 1 || !h.binder.lastStart.PersistMessage || h.binder.lastStart.Message.Text != "plan the launch" {
+				t.Fatalf("StartSession calls=%d params=%+v, want the message kept in one new Chat", h.binder.startCalls, h.binder.lastStart)
+			}
+			if !waitFor(time.Second, func() bool {
+				for _, r := range h.replier.calls() {
+					if r.Outcome == tt.want {
+						return true
+					}
+				}
+				return false
+			}) {
+				t.Fatalf("replies = %+v, want %s", h.replier.calls(), tt.want)
+			}
+		})
 	}
 }
 

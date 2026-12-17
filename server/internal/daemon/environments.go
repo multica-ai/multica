@@ -129,24 +129,70 @@ func (s *environmentService) trackTask(envRoot string, task localenv.Task) func(
 	}
 }
 
+func resolveEnvDirPath(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+	return dir
+}
+
 // servesFrom reports whether a live environment runs from inside dir, so GC
 // leaves the directory alone until it stops.
 func (s *environmentService) servesFrom(dir string) bool {
 	if s == nil {
 		return false
 	}
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
-	}
+	dir = resolveEnvDirPath(dir)
 	for _, env := range s.manager.Snapshot() {
-		if (env.State == localenv.StateStarting || env.State == localenv.StateRunning) && pathWithin(env.Dir, dir) {
+		if (env.State == localenv.StateStarting || env.State == localenv.StateRunning) && pathWithin(resolveEnvDirPath(env.Dir), dir) {
 			return true
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, env := range s.detected {
-		if pathWithin(env.Dir, dir) {
+		if pathWithin(resolveEnvDirPath(env.Dir), dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasActive reports whether any supervised or detected local environment is
+// currently running.
+func (s *environmentService) hasActive() bool {
+	if s == nil {
+		return false
+	}
+	for _, env := range s.manager.Snapshot() {
+		if env.State == localenv.StateStarting || env.State == localenv.StateRunning {
+			return true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.detected) > 0
+}
+
+// usesPath reports whether any live local environment overlaps dir (either
+// running inside dir or owning a parent directory containing dir).
+func (s *environmentService) usesPath(dir string) bool {
+	if s == nil {
+		return false
+	}
+	dir = resolveEnvDirPath(dir)
+	for _, env := range s.manager.Snapshot() {
+		envDir := resolveEnvDirPath(env.Dir)
+		if (env.State == localenv.StateStarting || env.State == localenv.StateRunning) &&
+			(pathWithin(envDir, dir) || pathWithin(dir, envDir)) {
+			return true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, env := range s.detected {
+		envDir := resolveEnvDirPath(env.Dir)
+		if pathWithin(envDir, dir) || pathWithin(dir, envDir) {
 			return true
 		}
 	}

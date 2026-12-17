@@ -39,7 +39,7 @@ The clip below opens a Create-issue autopilot (**Weekly dead-code audit**), trig
 | **Create issue** | Each trigger first creates an issue, then assigns it to the assignee; discussion, status, and run records all live on the issue. | Work the team needs to review, confirm, or follow up on. |
 | **Run only** | Creates a run directly with no issue; results are visible only in the autopilot's run history. | Background runs that need no collaboration record. |
 
-**Create issue** mode uses the same run queue as regular issues: when the runtime is offline, the issue is still created, and the run starts once the runtime comes online.
+**Create issue** mode uses the same run queue as regular issues: when the runtime is offline, the issue is still created, and the run starts once the runtime comes online. On the issue page, an autopilot-generated description collapses by default into a single header bar showing the autopilot name, trigger source, timestamp, and approximate length (with a link to the automation and an **Expand** / **Collapse** toggle), keeping the agent's report visible at the top; webhook payloads also fold inside a nested section when expanded, and in-page search (`⌘F` / `Ctrl+F`) reveals matches inside the collapsed description automatically.
 
 **Run only** requires the runtime to be available at trigger time; otherwise the run shows as skipped, and no waiting issue is left behind.
 
@@ -62,6 +62,10 @@ For example:
 | `0 3 * * *` | `UTC` | Every day at 3:00 |
 
 Cron has no seconds field, and timezones use IANA names like `Asia/Shanghai`. Before saving, check the result against the "next runs" times shown on the page.
+
+<Callout type="info">
+**Multica Cloud**: runs started by schedules and webhooks count toward the workspace's monthly autopilot runs, which reset at the start of each UTC month. **Run now** clicked by a member doesn't count. Over the limit, scheduled runs are skipped until runs are available again; the autopilot is not paused. See [Plans and billing](/billing#autopilot-runs).
+</Callout>
 
 ![The autopilot editor: Runbook, schedule settings, and a preview of the next few runs](/images/docs/autopilot-schedule.webp)
 
@@ -150,7 +154,7 @@ When debugging a sender, check Multica's responses against this table:
 | 429 | Error message | Too many requests; retry later per the `Retry-After` response header. |
 | 500 | Error message | Multica internal error; the sender can retry later. |
 
-Business-level ignores — pausing, archiving, and event filtering — return 200 rather than 4xx, so senders don't retry endlessly.
+Business-level ignores — pausing, archiving, and event filtering — return 200 rather than 4xx, so senders don't retry endlessly. On Multica Cloud, a delivery received after the workspace has used its monthly autopilot runs also returns 200 `ignored`, with `reason_code` `quota_exceeded`, and creates no run.
 
 Event and action inference order:
 

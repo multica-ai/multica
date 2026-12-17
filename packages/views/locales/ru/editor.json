@@ -44,7 +44,12 @@
     "image_copied": "Изображение скопировано",
     "copy_image_failed": "Не удалось скопировать изображение",
     "canvas_label": "Холст изображения. Перетащите для панорамирования, прокрутите для масштабирования, дважды щёлкните для переключения на реальный размер.",
-    "unavailable": "Это изображение больше недоступно и было пропущено."
+    "unavailable": "Это изображение больше недоступно и было пропущено.",
+    "resize_left": "Изменить ширину изображения слева",
+    "resize_right": "Изменить ширину изображения справа",
+    "caption_placeholder": "Добавить подпись...",
+    "caption_label": "Подпись к изображению",
+    "resize_badge": "{{width}} px · {{percent}}%"
   },
   "canvas": {
     "zoom_in": "Увеличить",
@@ -107,7 +112,29 @@
     "table_rows_few": "{{count}} строки",
     "table_rows_many": "{{count}} строк",
     "table_columns_few": "{{count}} столбца",
-    "table_columns_many": "{{count}} столбцов"
+    "table_columns_many": "{{count}} столбцов",
+    "view_diff": "Различия",
+    "view_notebook": "Блокнот",
+    "spreadsheet_sheets": "Листы",
+    "spreadsheet_truncated": "Показаны первые {{max}} строк",
+    "docx_empty": "Этот документ пуст.",
+    "archive_empty": "Этот архив пуст.",
+    "archive_filter": "Фильтр файлов...",
+    "archive_no_matches": "Нет подходящих файлов",
+    "archive_select_file": "Выберите файл для предпросмотра",
+    "archive_truncated": "сокращено",
+    "archive_files_one": "{{count}} файл",
+    "archive_files_few": "{{count}} файла",
+    "archive_files_many": "{{count}} файлов",
+    "archive_files_other": "{{count}} файла",
+    "diff_files_one": "Изменён {{count}} файл",
+    "diff_files_few": "Изменено {{count}} файла",
+    "diff_files_many": "Изменено {{count}} файлов",
+    "diff_files_other": "Изменено {{count}} файла",
+    "notebook_cells_one": "{{count}} ячейка",
+    "notebook_cells_few": "{{count}} ячейки",
+    "notebook_cells_many": "{{count}} ячеек",
+    "notebook_cells_other": "{{count}} ячейки"
   },
   "link_hover": {
     "copy_link": "Скопировать ссылку",
@@ -117,6 +144,8 @@
   },
   "mention": {
     "group_users": "Участники",
+    "group_agents": "Агенты",
+    "group_recent_mentions": "Недавние",
     "group_issues": "Задачи",
     "group_projects": "Проекты",
     "group_docs": "Документы",
@@ -141,7 +170,12 @@
     "html_preview": "HTML-предпросмотр",
     "close_preview": "Закрыть",
     "copy_code": "Скопировать код",
-    "fullscreen": "На весь экран"
+    "fullscreen": "На весь экран",
+    "plain_text": "Обычный текст",
+    "select_language": "Выбрать язык",
+    "search_language": "Поиск языка...",
+    "no_matching_language": "Язык не найден",
+    "live_preview": "Предпросмотр"
   },
   "dynamic_block": {
     "preview": "Предпросмотр",
@@ -269,7 +303,9 @@
       "table": "Таблица",
       "divider": "Разделитель",
       "image": "Изображение",
-      "file": "Файл"
+      "file": "Файл",
+      "callout": "Выноска",
+      "toggle": "Спойлер"
     }
   },
   "block_handle": {
@@ -282,5 +318,34 @@
   "plain_text": {
     "notice": "Слишком длинный текст для форматирования, показан как обычный текст.",
     "download": "Скачать как .txt"
+  },
+  "callout": {
+    "change_tone": "Изменить стиль выноски",
+    "tones": {
+      "note": "Заметка",
+      "important": "Важно",
+      "tip": "Совет",
+      "warning": "Внимание",
+      "caution": "Осторожно"
+    }
+  },
+  "toggle": {
+    "expand": "Развернуть блок",
+    "collapse": "Свернуть блок"
+  },
+  "inline_create_issue": {
+    "trigger": "Создать задачу",
+    "dialog_label": "Создать задачу",
+    "title_label": "Название задачи",
+    "title_placeholder": "Название задачи...",
+    "full_form": "Полная форма",
+    "cancel": "Отмена",
+    "submit": "Создать задачу",
+    "submitting": "Создание...",
+    "retry": "Повторить",
+    "long_selection_hint": "Длинное выделение будет заменено чипом. Используйте «Полная форма», чтобы сохранить цитату в описании.",
+    "created_from_doc": "Создано из документа {{doc}}.",
+    "create_failed": "Не удалось создать задачу. Попробуйте ещё раз.",
+    "create_failed_with_reason": "Не удалось создать задачу: {{reason}}"
   }
 }

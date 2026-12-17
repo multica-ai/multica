@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import {
   agentBuilderSessionKeys,
+  restrictedSkillsLeftOut,
   toStoredAgentDraft,
 } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -216,6 +217,13 @@ export function ManualCreateAgentPage() {
               {t(($) => $.creation_studio.duplicate_env_notice)}
             </div>
           )}
+          {duplicateAgent && restrictedSkillsLeftOut(duplicateAgent) > 0 && (
+            <div className="mb-5 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-body">
+              {t(($) => $.creation_studio.duplicate_restricted_skills_notice, {
+                count: restrictedSkillsLeftOut(duplicateAgent),
+              })}
+            </div>
+          )}
           {duplicateRuntimeReset && (
             <div className="mb-5 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-body">
               {t(($) => $.creation_studio.duplicate_runtime_reset_notice)}
@@ -234,7 +242,7 @@ export function ManualCreateAgentPage() {
                     onClick={() => void askAi()}
                   >
                     {startingAi ? (
-                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
                     ) : (
                       <Sparkles aria-hidden="true" className="size-3.5" />
                     )}

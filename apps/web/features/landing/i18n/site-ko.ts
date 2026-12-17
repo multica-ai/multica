@@ -42,11 +42,23 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       ogTitle: "라이선스 — Multica",
       ogDescription: "조직 내부에서 자체 호스팅하는 것은 무료입니다. Multica를 다른 사람에게 호스팅 서비스로 제공하려면 상용 라이선스가 필요합니다.",
     },
+    pricing: {
+      title: "요금",
+      description: "작은 팀은 무료, Pro와 Business는 멤버당 요금, Enterprise는 보안과 셀프 호스팅을 위한 요금제입니다. 에이전트는 모든 요금제에서 무제한입니다.",
+      ogTitle: "요금 — Multica",
+      ogDescription: "팀원 수만큼만 내고, 에이전트는 마음껏 쓰세요.",
+    },
     privacy: {
       title: "개인정보 처리방침",
       description: "Multica가 multica.ai와 Multica Cloud에서 개인정보를 수집, 이용, 보호하는 방법.",
       ogTitle: "개인정보 처리방침 — Multica",
       ogDescription: "Multica가 개인정보를 수집, 이용, 보호하는 방법.",
+    },
+    terms: {
+      title: "이용약관",
+      description: "multica.ai에서 호스팅되는 Multica 서비스 이용에 적용되는 약관.",
+      ogTitle: "이용약관 — Multica",
+      ogDescription: "호스팅되는 Multica 서비스 이용에 적용되는 약관.",
     },
   },
   site: {
@@ -70,9 +82,13 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       security: "보안",
       licensing: "라이선스",
       privacy: "개인정보 처리방침",
+      terms: "이용약관",
     },
     header: {
       home: "Multica 홈",
+      navigation: "기본 탐색",
+      docs: "문서",
+      menu: "메뉴",
       githubStars: "GitHub, 스타 {count}개",
       logIn: "로그인",
       getStarted: "시작하기",
@@ -132,9 +148,9 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
       title: "코딩 에이전트로 개발하는 팀을 위해",
       items: {
         runtimes: {
-          title: "내 컴퓨터에서도, 클라우드에서도",
-          body: "명령어 하나로 노트북이나 서버를 연결하면 Antigravity, Claude Code, Codex 등을 자동으로 찾습니다. 관리형 클라우드 샌드박스에서 실행할 수도 있습니다.",
-          alt: "런타임 페이지. 컴퓨터 두 대와 Multica Cloud, 그리고 각각에서 찾은 코딩 도구가 표시되어 있다",
+          title: "팀의 모든 컴퓨터와 서버에서 실행",
+          body: "명령어 하나로 노트북이나 팀 서버를 연결하면 Antigravity, Claude Code, Codex 등을 자동으로 찾습니다. 관리형 클라우드 샌드박스도 곧 출시됩니다.",
+          alt: "런타임 페이지. 팀 머신 두 대와 각각에서 찾은 코딩 도구, 출시 예정인 Multica Cloud가 표시되어 있다",
         },
         workflows: {
           title: "워크플로가 단계마다 일을 넘겨줍니다",

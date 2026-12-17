@@ -9,7 +9,7 @@ import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
 import { qoderOptions, type QoderConnection } from "@multica/core/runtimes/qoder";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
-import type { AgentRuntime } from "@multica/core/types";
+import type { Agent, AgentRuntime } from "@multica/core/types";
 import {
   agentListOptions,
   memberListOptions,
@@ -24,6 +24,8 @@ const TEST_RESOURCES = {
 };
 const WS = "ws-test";
 
+const { useWSEventMock } = vi.hoisted(() => ({ useWSEventMock: vi.fn() }));
+
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (state: unknown) => unknown) =>
@@ -37,7 +39,7 @@ vi.mock("@multica/core/paths", () => ({
   }),
   useRequiredWorkspaceSlug: () => "workspace-test",
 }));
-vi.mock("@multica/core/realtime", () => ({ useWSEvent: () => {} }));
+vi.mock("@multica/core/realtime", () => ({ useWSEvent: useWSEventMock }));
 vi.mock("@multica/core/onboarding", () => ({
   memberNeedsMikaSetup: () => false,
   useBootstrapMika: () => ({ isPending: false, mutateAsync: vi.fn() }),
@@ -81,6 +83,34 @@ function makeRuntime(overrides: Partial<AgentRuntime> = {}): AgentRuntime {
   };
 }
 
+function makeAgent(overrides: Partial<Agent> = {}): Agent {
+  return {
+    id: "agent-1",
+    workspace_id: WS,
+    runtime_id: "rt-claude",
+    name: "Agent",
+    description: "",
+    instructions: "",
+    avatar_url: null,
+    runtime_mode: "local",
+    runtime_config: {},
+    custom_args: [],
+    visibility: "private",
+    permission_mode: "private",
+    invocation_targets: [],
+    status: "idle",
+    max_concurrent_tasks: 1,
+    model: "",
+    owner_id: "user-1",
+    skills: [],
+    created_at: new Date(NOW - 60_000).toISOString(),
+    updated_at: new Date(NOW - 60_000).toISOString(),
+    archived_at: null,
+    archived_by: null,
+    ...overrides,
+  };
+}
+
 function qoder(overrides: Partial<QoderConnection> = {}): QoderConnection {
   return {
     configured: false,
@@ -103,11 +133,13 @@ function qoder(overrides: Partial<QoderConnection> = {}): QoderConnection {
 
 function renderPage({
   runtimes = [makeRuntime()],
+  agents = [],
   connection = qoder(),
   desktop = false,
 }: {
   /** `null` leaves the runtime list unseeded, so the page renders loading. */
   runtimes?: AgentRuntime[] | null;
+  agents?: Agent[];
   connection?: QoderConnection;
   desktop?: boolean;
 } = {}) {
@@ -116,7 +148,7 @@ function renderPage({
   });
   if (runtimes) qc.setQueryData(runtimeListOptions(WS).queryKey, runtimes);
   qc.setQueryData(runtimeProfileListOptions(WS).queryKey, []);
-  qc.setQueryData(agentListOptions(WS).queryKey, []);
+  qc.setQueryData(agentListOptions(WS).queryKey, agents);
   qc.setQueryData(memberListOptions(WS).queryKey, []);
   qc.setQueryData(agentTaskSnapshotOptions(WS).queryKey, []);
   qc.setQueryData(chatSessionsOptions(WS).queryKey, []);
@@ -159,6 +191,14 @@ describe("RuntimesPage", () => {
       ["Claude", "/runtimes/local:daemon-1/runtime/rt-claude"],
       ["Codex", "/runtimes/local:daemon-1/runtime/rt-codex"],
     ]);
+  });
+
+  // Realtime sync refreshes the runtime list on daemon:register through the
+  // coalesced refresh; a page listener would refetch it again at once, even
+  // while the page is hidden.
+  it("leaves daemon:register to realtime sync", () => {
+    renderPage();
+    expect(useWSEventMock).not.toHaveBeenCalledWith("daemon:register", expect.anything());
   });
 
   it("leaves right-click alone on rows without a menu", () => {
@@ -356,5 +396,32 @@ describe("RuntimesPage", () => {
       ).toHaveTextContent(connection.configured ? "2" : "1");
       unmount();
     }
+  });
+
+  it("leaves archived agents out of the agent counts", () => {
+    const qoderRuntime = makeRuntime({
+      id: "rt-qoder",
+      daemon_id: "qoder-managed-ws-test",
+      name: "Qoder Cloud Agents",
+      provider: "qoder_cloud",
+      runtime_mode: "cloud",
+      device_info: "",
+    });
+    const archived = { archived_at: new Date(NOW).toISOString(), archived_by: "user-1" };
+    renderPage({
+      runtimes: [makeRuntime(), qoderRuntime],
+      agents: [
+        makeAgent({ id: "a-active" }),
+        makeAgent({ id: "a-archived", ...archived }),
+        makeAgent({ id: "q-active", runtime_id: "rt-qoder" }),
+        makeAgent({ id: "q-archived", runtime_id: "rt-qoder", ...archived }),
+      ],
+      connection: qoder({ configured: true, enabled: true, status: "online" }),
+    });
+
+    const machineRow = screen.getByRole("row", { name: /dev-machine\.local/ });
+    expect(within(machineRow).getAllByRole("gridcell")[2]).toHaveTextContent(/^1$/);
+    const qoderRow = screen.getByRole("row", { name: /Qoder Cloud Agents/ });
+    expect(within(qoderRow).getAllByRole("gridcell")[2]).toHaveTextContent(/^1$/);
   });
 });

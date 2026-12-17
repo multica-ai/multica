@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -12,7 +13,7 @@ import (
 // OfflineRuntimeTTLSeconds is how long an offline runtime is kept before
 // retention GC deletes it, once no active agent and no non-terminal task
 // remain on it. GC applies this to every runtime row, including the
-// profile-backed ones the interactive delete endpoints refuse — so those
+// profile-backed ones that are ineligible for immediate retirement — so those
 // refusal messages quote this same number to tell the user when the row they
 // cannot delete will disappear on its own. Keeping one constant is what stops
 // that promise from drifting away from the sweeper that has to honour it.
@@ -33,11 +34,18 @@ var (
 	ErrRuntimeWorkspaceMismatch = errors.New("runtime agent workspace mismatch")
 )
 
-// RuntimeTeardownOptions controls the only intentional semantic difference
-// between user-confirmed deletion and retention GC. Manual deletion cancels
-// active work; automatic GC must fail closed and leave it untouched.
+// RuntimeTeardownOptions controls how destructive teardown differs from
+// retiring a drained instance. Both retention GC and on-demand
+// profile-instance retirement require drain and keep Builder conversations.
 type RuntimeTeardownOptions struct {
 	CancelNonTerminalTasks bool
+	// KeepBuilderConversations unbinds the carrier of every Builder
+	// conversation its creator can still return to instead of deleting it with
+	// the runtime's other system agents. Retirement and GC remove a machine
+	// nobody chose to give up on, so they must not take a colleague's unfinished
+	// agent draft with it; the creator later picks a runtime they can use.
+	// Explicit deletes of a whole runtime or profile keep their existing scope.
+	KeepBuilderConversations bool
 }
 
 // RuntimeTeardownResult reports committed business-object changes so callers
@@ -46,6 +54,44 @@ type RuntimeTeardownResult struct {
 	UnboundAgents    []db.Agent
 	CancelledTasks   []db.AgentTaskQueue
 	PausedAutopilots []db.Autopilot
+	// KeptBuilderConversations counts Builder carriers left unbound by
+	// KeepBuilderConversations.
+	KeptBuilderConversations int64
+}
+
+// LockRuntimeDependenciesNoWait is the drain gate retirement and retention GC
+// share, taken right after the caller's runtime FOR UPDATE lock. The runtime
+// lock fences new references, but an existing writer can already hold one of
+// this runtime's agents, chat sessions or tasks and be waiting for the runtime
+// (a Builder send holds its session and agent, then enqueues), so these rows
+// are taken without waiting: a busy row fails the statement with
+// lock_not_available (see IsLockNotAvailable) and the caller rolls back and
+// retries later instead of deadlocking. It also refuses with
+// ErrRuntimeNotDrained when one of this runtime's system agents still has an
+// unfinished run pinned to another runtime: teardown deletes that agent, and
+// the delete would cascade to the run, yet the runtime-or-user-agent drain
+// count cannot see it.
+func LockRuntimeDependenciesNoWait(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID) error {
+	if err := qtx.LockRuntimeRetirementAgents(ctx, runtimeID); err != nil {
+		return err
+	}
+	if err := qtx.LockRuntimeRetirementSessions(ctx, runtimeID); err != nil {
+		return err
+	}
+	pendingElsewhere, err := qtx.LockRuntimeRetirementTasks(ctx, runtimeID)
+	if err != nil {
+		return err
+	}
+	if pendingElsewhere > 0 {
+		return fmt.Errorf("%w: %d system-agent task(s) pinned to another runtime", ErrRuntimeNotDrained, pendingElsewhere)
+	}
+	return nil
+}
+
+// IsLockNotAvailable reports a NOWAIT lock that found its row busy.
+func IsLockNotAvailable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
 }
 
 // ValidateRuntimeAgentWorkspaces refuses to mutate cross-workspace bindings.
@@ -68,7 +114,8 @@ func ValidateRuntimeAgentWorkspaces(runtime db.AgentRuntime, agents []db.Agent) 
 // User agents are persistent business objects and survive unbound. System
 // agents are runtime-local infrastructure and are deleted only after their
 // non-FK dependencies are pruned; their runtime-local builder drafts and chat
-// draft restores are deleted with them. Task history is detached before runtime
+// draft restores are deleted with them unless KeepBuilderConversations keeps a
+// Builder conversation by unbinding its carrier. Task history is detached before runtime
 // deletion so the legacy ON DELETE CASCADE cannot erase it.
 func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID, opts RuntimeTeardownOptions) (RuntimeTeardownResult, error) {
 	var out RuntimeTeardownResult
@@ -145,6 +192,20 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 	}
 	if remaining != 0 {
 		return out, fmt.Errorf("task history still references runtime after detach: %d", remaining)
+	}
+
+	if opts.KeepBuilderConversations {
+		// Session before carrier, the order Builder sends and runtime switches
+		// use. An unbound carrier no longer matches the runtime-scoped cleanup
+		// below, so its session, draft, receipts and wakeups all stay.
+		if _, err := qtx.LockChatSessionsBySystemRuntimeAgents(ctx, runtimeID); err != nil {
+			return out, fmt.Errorf("lock builder sessions: %w", err)
+		}
+		kept, err := qtx.UnbindAgentBuilderCarriersWithWorkByRuntime(ctx, runtimeID)
+		if err != nil {
+			return out, fmt.Errorf("keep builder conversations: %w", err)
+		}
+		out.KeptBuilderConversations = kept
 	}
 
 	// These tables intentionally lack agent foreign keys, so they must be

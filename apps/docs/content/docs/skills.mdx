@@ -39,6 +39,8 @@ multica skill import --file ./review-helper.skill
 
 If a skill with the same name already exists in the workspace, the import can stop, overwrite the existing content, save under a new name, or skip. Overwriting through import is limited to the skill's creator; a workspace `admin` who can edit the skill in the app still cannot overwrite it via import. To pull a newer version of a skill that is already in the workspace, use [Updating an imported skill](#updating-an-imported-skill) instead.
 
+For URL imports, `HTTPS://` and `https://` are equivalent. Repository, branch and file-path capitalization is preserved.
+
 ## Updating an imported skill
 
 A skill imported from GitHub, ClawHub, or Skills.sh keeps a reference to its source. To pull the latest version, use **Update** on the skill page (or "Update from source" in the list's row menu), or the CLI:

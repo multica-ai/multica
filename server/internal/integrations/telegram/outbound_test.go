@@ -257,8 +257,9 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 	o := NewOutbound(q, nil, api.URL, api.Client(), nil)
 	taskID := telegramTestEvent().TaskID
 	partial := events.Event{
-		TaskID: taskID,
-		Type:   protocol.EventTaskMessage,
+		TaskID:        taskID,
+		ChatSessionID: telegramTestEvent().ChatSessionID,
+		Type:          protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{
 			TaskID:  taskID,
 			Type:    "text",
@@ -333,7 +334,7 @@ func TestOutboundThrottlesConcurrentTasksPerChat(t *testing.T) {
 	second := "00000000-0000-0000-0000-000000000005"
 	for _, taskID := range []string{first, second} {
 		o.handleTaskMessage(events.Event{
-			TaskID: taskID, Type: protocol.EventTaskMessage,
+			TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 			Payload: protocol.TaskMessagePayload{TaskID: taskID, Type: "text", Content: taskID},
 		})
 	}
@@ -358,7 +359,7 @@ func TestOutboundCancellationClearsStateAndKeepsPartialMessage(t *testing.T) {
 
 	bus := events.New()
 	o.Register(bus)
-	bus.Publish(events.Event{Type: protocol.EventTaskCancelled, TaskID: taskID})
+	bus.Publish(events.Event{Type: protocol.EventTaskCancelled, TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID})
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -420,7 +421,7 @@ func TestOutboundCancellationPreservesActiveRetryAfter(t *testing.T) {
 	o.streams[taskID] = &streamState{chatID: 42, schedule: schedule}
 	o.mu.Unlock()
 
-	o.handleTaskCancelled(events.Event{Type: protocol.EventTaskCancelled, TaskID: taskID})
+	o.handleTaskCancelled(events.Event{Type: protocol.EventTaskCancelled, TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID})
 
 	o.mu.Lock()
 	reused := o.retainChatLocked("bot-a", 42)
@@ -695,7 +696,7 @@ func TestOutboundCompletionWaitsForRetryAfterBackoff(t *testing.T) {
 	}
 	taskID := telegramTestEvent().TaskID
 	partial := events.Event{
-		TaskID: taskID, Type: protocol.EventTaskMessage,
+		TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{TaskID: taskID, Type: "text", Content: "hello"},
 	}
 	o.handleTaskMessage(partial)
@@ -1328,6 +1329,54 @@ func TestOutboundInvalidTerminalReplyIdentityFailsFast(t *testing.T) {
 	}
 }
 
+// countingDeliveryQueries counts the lookups that ask whether a run answers a
+// Telegram message. Nothing else is reachable for a run that does not.
+type countingDeliveryQueries struct {
+	outboundQueries
+	lookups int
+}
+
+func (q *countingDeliveryQueries) GetChannelTaskDelivery(context.Context, pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	q.lookups++
+	return db.ChannelTaskDelivery{}, pgx.ErrNoRows
+}
+
+// Every run on the server publishes these events, and most of them work on
+// issues. Those must cost no query per line of output, and a failed or
+// cancelled one is not a fault in the Telegram integration.
+func TestOutboundIgnoresRunsOutsideAChat(t *testing.T) {
+	var logs bytes.Buffer
+	q := &countingDeliveryQueries{}
+	o := NewOutbound(q, nil, "", nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	bus := events.New()
+	o.Register(bus)
+
+	const taskID = "0199a4e8-22ce-7b01-bba5-000000000001"
+	publish := func(eventType, chatSessionID string, payload any) {
+		bus.Publish(events.Event{Type: eventType, TaskID: taskID, ChatSessionID: chatSessionID, Payload: payload})
+	}
+	text := protocol.TaskMessagePayload{TaskID: taskID, Type: "text", Content: "working on it"}
+	for range 3 {
+		publish(protocol.EventTaskMessage, "", text)
+		publish(protocol.EventTaskMessage, "", protocol.TaskMessagePayload{TaskID: taskID, Type: "tool_use", Tool: "Bash"})
+	}
+	publish(protocol.EventTaskFailed, "", map[string]any{"task_id": taskID, "retry_pending": false})
+	publish(protocol.EventTaskCancelled, "", map[string]any{"task_id": taskID})
+
+	if q.lookups != 0 {
+		t.Errorf("an issue run cost %d delivery lookups, want 0", q.lookups)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("an issue run was logged: %s", logs.String())
+	}
+
+	// A chat run still has to be looked up: it may have come from Telegram.
+	publish(protocol.EventTaskMessage, "0199a4e8-22ce-7b01-bba5-000000000002", text)
+	if q.lookups != 1 {
+		t.Errorf("a chat run cost %d delivery lookups, want 1", q.lookups)
+	}
+}
+
 func TestOutboundTerminalReplyUsesPayloadTaskIDFromProductionEvent(t *testing.T) {
 	delivered := make(chan struct{})
 	var deliveredOnce sync.Once
@@ -1379,7 +1428,7 @@ func TestOutboundRetryPendingFailureCleansStreamWithoutNotice(t *testing.T) {
 	o.mu.Unlock()
 
 	o.handleTaskFailed(events.Event{
-		Type: protocol.EventTaskFailed, TaskID: taskID,
+		Type: protocol.EventTaskFailed, TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID,
 		Payload: map[string]any{"retry_pending": true},
 	})
 
