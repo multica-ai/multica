@@ -42,6 +42,7 @@
 --   824_issue_origin_sharecrm_chat / 825_issue_origin_sharecrm_chat_validate
 --   833_issue_origin_sharecrm_chat / 834_issue_origin_sharecrm_chat_validate
 --   839_issue_origin_sharecrm_chat / 840_issue_origin_sharecrm_chat_validate
+--   843_issue_origin_sharecrm_chat / 844_issue_origin_sharecrm_chat_validate
 --
 -- 681/682 on upstream are project_folder and its name index. 683/684 are
 -- entitlement_feature_attempt and its scope index. 685-694 are the docs
@@ -145,7 +146,9 @@
 -- 833_issue_origin_sharecrm_chat /
 -- 834_issue_origin_sharecrm_chat_validate, or
 -- 839_issue_origin_sharecrm_chat /
--- 840_issue_origin_sharecrm_chat_validate.
+-- 840_issue_origin_sharecrm_chat_validate, or
+-- 843_issue_origin_sharecrm_chat /
+-- 844_issue_origin_sharecrm_chat_validate.
 -- A database that already recorded the ShareCRM filenames above still runs
 -- this file, and it still runs 732-778 plus 779_comment_pinned_at,
 -- 780_comment_issue_pinned_idx, 781_comment_pinned_at_validate,
@@ -310,15 +313,39 @@
 -- issue_status.parks_agent and parks_agent_disabled_at
 -- (842_issue_status_parks_agent). Those filenames are not
 -- 839_issue_origin_sharecrm_chat /
--- 840_issue_origin_sharecrm_chat_validate. A database that already
+-- 840_issue_origin_sharecrm_chat_validate, or
+-- 843_issue_origin_sharecrm_chat /
+-- 844_issue_origin_sharecrm_chat_validate. A database that already
 -- recorded 839_issue_origin_sharecrm_chat /
 -- 840_issue_origin_sharecrm_chat_validate still runs
 -- 839_comment_agent_question,
 -- 840_comment_delegated_failure_unsettled_task_idx,
 -- 841_skill_visibility, and 842_issue_status_parks_agent.
+-- 848 creates comment_delivery_obligation
+-- (848_comment_delivery_obligation). 849 builds
+-- uq_comment_delivery_obligation_target
+-- (849_comment_delivery_obligation_unique_idx). 850 builds
+-- idx_comment_delivery_obligation_due
+-- (850_comment_delivery_obligation_due_idx). 851 builds
+-- idx_runtime_rate_limit_workspace_id
+-- (851_runtime_rate_limit_workspace_idx). 852 adds
+-- autopilot_trigger.schedule_changed_at
+-- (852_autopilot_schedule_changed_at). 853 makes
+-- issue_status.parks_agent nullable
+-- (853_issue_status_parks_agent_nullable). 856 builds
+-- idx_comment_delivery_obligation_workspace_issue
+-- (856_comment_delivery_obligation_workspace_issue_idx). 857 builds
+-- idx_comment_delivery_obligation_agent
+-- (857_comment_delivery_obligation_agent_idx). Those filenames are not
+-- 843_issue_origin_sharecrm_chat /
+-- 844_issue_origin_sharecrm_chat_validate. A database that already
+-- recorded 843_issue_origin_sharecrm_chat /
+-- 844_issue_origin_sharecrm_chat_validate still runs 848-857 and this
+-- file: the ledger key is the whole filename. This release ships the
+-- widen as 858_issue_origin_sharecrm_chat.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a
 -- retired widen left the check NOT VALID, this file returns without another
--- catalog swap. Migration 844 validates.
+-- catalog swap. Migration 859 validates.
 --
 -- 667/668 on this fork already union sharecrm_chat in, including on a
 -- database whose 667 committed before that repair existed (668 reads the

@@ -181,28 +181,7 @@ func TestCreateIssueHonorsStatusParksAgentAndSuppressRun(t *testing.T) {
 	seedTestCatalog(t)
 	wsID := parseUUID(testWorkspaceID)
 
-	// Create a runnable test agent in the shared workspace.
-	var runtimeID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO agent_runtime (workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, owner_id)
-		VALUES ($1, $2, 'parks-test-rt', 'local', 'claude', 'online', 'test', $3)
-		RETURNING id::text
-	`, wsID, fmt.Sprintf("daemon-parks-%d", time.Now().UnixNano()), parseUUID(testUserID)).Scan(&runtimeID); err != nil {
-		t.Fatalf("insert runtime: %v", err)
-	}
-	var agentID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO agent (workspace_id, name, runtime_mode, runtime_config, runtime_id, visibility, owner_id)
-		VALUES ($1, 'Parks Test Agent', 'local', '{}', $2, 'workspace', $3)
-		RETURNING id::text
-	`, wsID, parseUUID(runtimeID), parseUUID(testUserID)).Scan(&agentID); err != nil {
-		t.Fatalf("insert agent: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, parseUUID(agentID))
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, parseUUID(agentID))
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, parseUUID(runtimeID))
-	})
+	agentID := createParksTestAgent(t)
 
 	// 1. Parked backlog create returns deferred outcome and enqueues no task.
 	req := newRequest(http.MethodPost, "/api/issues", map[string]any{
@@ -615,5 +594,127 @@ func TestTerminalStatusesNeverTriggerAgentOrSquadRuns(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// createParksTestAgent creates a runnable agent in the shared workspace and
+// removes it, with its queued tasks, after the test.
+func createParksTestAgent(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	wsID := parseUUID(testWorkspaceID)
+	var runtimeID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent_runtime (workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, owner_id)
+		VALUES ($1, $2, 'parks-test-rt', 'local', 'claude', 'online', 'test', $3)
+		RETURNING id::text
+	`, wsID, fmt.Sprintf("daemon-parks-%d", time.Now().UnixNano()), parseUUID(testUserID)).Scan(&runtimeID); err != nil {
+		t.Fatalf("insert runtime: %v", err)
+	}
+	var agentID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, runtime_mode, runtime_config, runtime_id, visibility, owner_id)
+		VALUES ($1, 'Parks Test Agent', 'local', '{}', $2, 'workspace', $3)
+		RETURNING id::text
+	`, wsID, parseUUID(runtimeID), parseUUID(testUserID)).Scan(&agentID); err != nil {
+		t.Fatalf("insert agent: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, parseUUID(agentID))
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, parseUUID(agentID))
+		_, _ = testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, parseUUID(runtimeID))
+	})
+	return agentID
+}
+
+// Migration 842 adds parks_agent without a backfill, so every status that
+// existed before it holds NULL. An unconfigured backlog must keep parking
+// agents, and turning auto-start on for it must stamp parks_agent_disabled_at
+// like an explicit TRUE -> FALSE flip does.
+func TestUnconfiguredBacklogStaysParkedAndTogglesLikeAnExplicitOne(t *testing.T) {
+	ctx := context.Background()
+	seedTestCatalog(t)
+	wsID := parseUUID(testWorkspaceID)
+	backlog, err := testHandler.Queries.GetIssueStatusEntryByKey(ctx, db.GetIssueStatusEntryByKeyParams{
+		WorkspaceID: wsID,
+		Key:         "backlog",
+	})
+	if err != nil {
+		t.Fatalf("load backlog: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `UPDATE issue_status SET parks_agent = TRUE WHERE id = $1`, backlog.ID)
+	})
+	if _, err := testPool.Exec(ctx, `UPDATE issue_status SET parks_agent = NULL WHERE id = $1`, backlog.ID); err != nil {
+		t.Fatalf("clear backlog parks_agent: %v", err)
+	}
+	backlog, err = testHandler.Queries.GetIssueStatusEntryByKey(ctx, db.GetIssueStatusEntryByKeyParams{
+		WorkspaceID: wsID,
+		Key:         "backlog",
+	})
+	if err != nil {
+		t.Fatalf("reload backlog: %v", err)
+	}
+	if backlog.ParksAgent.Valid {
+		t.Fatalf("backlog parks_agent = %+v, want NULL", backlog.ParksAgent)
+	}
+	if !issueStatusToResponse(backlog).ParksAgent {
+		t.Fatal("unconfigured backlog should be reported as parked")
+	}
+
+	// Assigning an agent on create must not start a run.
+	agentID := createParksTestAgent(t)
+	req := newRequest(http.MethodPost, "/api/issues", map[string]any{
+		"title":         fmt.Sprintf("Unconfigured backlog %d", time.Now().UnixNano()),
+		"status":        "backlog",
+		"assignee_type": "agent",
+		"assignee_id":   agentID,
+	})
+	w := httptest.NewRecorder()
+	testHandler.CreateIssue(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create issue: got %d (%s)", w.Code, w.Body.String())
+	}
+	var issue IssueResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &issue); err != nil {
+		t.Fatalf("decode issue: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parseUUID(issue.ID))
+	})
+	if issue.RunOutcome == nil || issue.RunOutcome.ReasonCode != "deferred" {
+		t.Fatalf("expected deferred run_outcome in unconfigured backlog, got %+v", issue.RunOutcome)
+	}
+	var tasks int
+	if err := testPool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_task_queue WHERE issue_id = $1`, parseUUID(issue.ID)).Scan(&tasks); err != nil {
+		t.Fatalf("count tasks: %v", err)
+	}
+	if tasks != 0 {
+		t.Fatalf("unconfigured backlog enqueued %d task(s), want 0", tasks)
+	}
+
+	// Turning auto-start on goes through the parking-off trigger branch.
+	backlogID := uuidToString(backlog.ID)
+	req = withURLParam(newRequest(http.MethodPatch, "/api/issue-statuses/"+backlogID, map[string]any{
+		"parks_agent": false,
+	}), "id", backlogID)
+	w = httptest.NewRecorder()
+	testHandler.UpdateIssueStatus(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("toggle backlog parks_agent=false: got %d (%s)", w.Code, w.Body.String())
+	}
+	var parksAgent *bool
+	var disabledAt *time.Time
+	if err := testPool.QueryRow(ctx, `SELECT parks_agent, parks_agent_disabled_at FROM issue_status WHERE id = $1`, backlog.ID).Scan(&parksAgent, &disabledAt); err != nil {
+		t.Fatalf("read backlog: %v", err)
+	}
+	if parksAgent == nil || *parksAgent {
+		t.Fatalf("backlog parks_agent = %v, want false", parksAgent)
+	}
+	if disabledAt == nil {
+		t.Fatal("turning auto-start on for an unconfigured backlog should stamp parks_agent_disabled_at")
+	}
+	if issuestatus.IsParked(ctx, testHandler.Queries, wsID, "backlog") {
+		t.Fatal("backlog should auto-start after toggling parks_agent=false")
 	}
 }

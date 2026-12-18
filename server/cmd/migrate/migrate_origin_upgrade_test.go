@@ -92,6 +92,8 @@ var historicalShareCRMOriginVersions = []string{
 	"834_issue_origin_sharecrm_chat_validate",
 	"839_issue_origin_sharecrm_chat",
 	"840_issue_origin_sharecrm_chat_validate",
+	"843_issue_origin_sharecrm_chat",
+	"844_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter742 are upstream 743-778, upstream pinned-comment files
@@ -115,8 +117,10 @@ var historicalShareCRMOriginVersions = []string{
 // 832_activity_log_status_changed_idx, plus upstream 833-838
 // issue-delete indexes and the task_usage covering index, plus upstream
 // 839_comment_agent_question, 840_comment_delegated_failure_unsettled_task_idx,
-// 841_skill_visibility, and 842_issue_status_parks_agent, plus the ShareCRM
-// pair this release ships (843/844). Recorded-key upgrades skip them while
+// 841_skill_visibility, and 842_issue_status_parks_agent, plus upstream
+// 848-857 comment delivery, runtime rate-limit workspace index, autopilot
+// schedule_changed_at, and nullable parks_agent, plus the ShareCRM
+// pair this release ships (858/859). Recorded-key upgrades skip them while
 // building the previous schema, so the upgrade step is what applies them.
 // A database that already recorded 743_issue_origin_sharecrm_chat still runs
 // 743_issue_blocker, one
@@ -231,15 +235,23 @@ var migrationsAfter742 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter753 are the files after the 754/755 ShareCRM tip: upstream
 // 754-778, including 756_task_transcript_purge and
 // 762_issue_blocker_stage_covers_manual, upstream 779_comment_pinned_at and
 // 780_comment_issue_pinned_idx, plus the ShareCRM pair this release ships
-// (843/844).
+// (858/859).
 var migrationsAfter753 = []string{
 	"754_issue_stage_blockers_skip_top_level",
 	"755_task_usage_hourly_rollup_hour_key",
@@ -330,13 +342,21 @@ var migrationsAfter753 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter755 are the files after the ShareCRM tip recorded as 756/757.
 // Upstream reused 756 for the run-log purge, 757-761 for auth hardening, and
-// 762 for the stage-covered blocker view. 843/844 are the ShareCRM pair this
+// 762 for the stage-covered blocker view. 858/859 are the ShareCRM pair this
 // release ships.
 var migrationsAfter755 = []string{
 	"756_task_transcript_purge",
@@ -426,15 +446,23 @@ var migrationsAfter755 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter756 are the files after the previous ShareCRM tip (upstream
 // through 756, ShareCRM recorded as 757/758). Upstream reused 757-761 for
 // verification lockout, sealed agent secrets, the data-encryption key, and
 // tool-detail visibility, and 762 for the stage-covered blocker view.
-// Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 843/844 are the ShareCRM pair this release ships.
+// Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 858/859 are the ShareCRM pair this release ships.
 var migrationsAfter756 = []string{
 	"757_verification_code_hash_and_lockout",
 	"758_verification_code_lockout_email_idx",
@@ -522,14 +550,22 @@ var migrationsAfter756 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter761 are the files after the PR #59 ShareCRM tip: upstream
 // through 761, ShareCRM recorded as 762/763. Upstream reused 762 for
 // effective_issue_blocker stage coverage and 763 for workspace_object_purge.
-// Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 843/844 are the ShareCRM pair this release ships.
+// Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 858/859 are the ShareCRM pair this release ships.
 var migrationsAfter761 = []string{
 	"762_issue_blocker_stage_covers_manual",
 	"763_workspace_object_purge",
@@ -612,13 +648,21 @@ var migrationsAfter761 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter762 are the files after the previous ShareCRM tip (PR #60):
 // upstream through 762, ShareCRM recorded as 763/764. Upstream reused 763 for
-// workspace_object_purge. Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 843/844 are the ShareCRM pair this release ships.
+// workspace_object_purge. Upstream 779/780 pin comments and 781 validates comment_pinned_consistency. 858/859 are the ShareCRM pair this release ships.
 var migrationsAfter762 = []string{
 	"763_workspace_object_purge",
 	"764_account_deletion",
@@ -700,15 +744,23 @@ var migrationsAfter762 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // migrationsAfter763 are the files after the previous ShareCRM tip: upstream
 // through 763, ShareCRM recorded as 764_issue_origin_sharecrm_chat /
 // 765_issue_origin_sharecrm_chat_validate. Upstream reused 764-778 for
 // account deletion, its lookup indexes, workspace.deletion_pending_at, and
-// agent_task_queue.first_dispatched_at. 843/844 are the ShareCRM pair this
+// agent_task_queue.first_dispatched_at. 858/859 are the ShareCRM pair this
 // release ships.
 var migrationsAfter763 = []string{
 	"764_account_deletion",
@@ -790,8 +842,16 @@ var migrationsAfter763 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 func TestIssueOriginUpgradeLedgerPaths(t *testing.T) {
@@ -1200,8 +1260,8 @@ func TestCurrentShareCRMReleaseUpgradesWithoutRebuildingRateLimit(t *testing.T) 
 	before := snapshotOrigins(t, ctx, pool)
 	files := realMigrationFiles(t, []string{
 		"673_runtime_rate_limit",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 	}, "up")
 	options := runOptions{
 		Direction: "up", Files: files,
@@ -1245,6 +1305,8 @@ func TestCurrentShareCRMReleaseUpgradesWithoutRebuildingRateLimit(t *testing.T) 
 	assertLedger(t, ctx, pool, "840_issue_origin_sharecrm_chat_validate", true)
 	assertLedger(t, ctx, pool, "843_issue_origin_sharecrm_chat", true)
 	assertLedger(t, ctx, pool, "844_issue_origin_sharecrm_chat_validate", true)
+	assertLedger(t, ctx, pool, "858_issue_origin_sharecrm_chat", true)
+	assertLedger(t, ctx, pool, "859_issue_origin_sharecrm_chat_validate", true)
 }
 
 func TestPreSyncShareCRMSchemaUpgradesThroughProjectFolders(t *testing.T) {
@@ -1274,8 +1336,8 @@ func TestPreSyncShareCRMSchemaUpgradesThroughProjectFolders(t *testing.T) {
 	files := realMigrationFiles(t, []string{
 		"681_project_folder",
 		"682_project_folder_name_idx",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 	}, "up")
 	options := runOptions{
 		Direction: "up", Files: files,
@@ -1324,8 +1386,8 @@ func TestPreSyncShareCRMSchemaUpgradesThroughProjectFolders(t *testing.T) {
 		"682_project_folder_name_idx",
 		"683_issue_origin_sharecrm_chat",
 		"684_issue_origin_sharecrm_chat_validate",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 	} {
 		assertLedger(t, ctx, pool, version, true)
 	}
@@ -1355,8 +1417,8 @@ func TestRetiredShareCRMWidenValidatesOnNextMigrate(t *testing.T) {
 	if err := runMigrations(ctx, pool, runOptions{
 		Direction: "up",
 		Files: realMigrationFiles(t, []string{
-			"843_issue_origin_sharecrm_chat",
-			"844_issue_origin_sharecrm_chat_validate",
+			"858_issue_origin_sharecrm_chat",
+			"859_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -1369,8 +1431,8 @@ func TestRetiredShareCRMWidenValidatesOnNextMigrate(t *testing.T) {
 	assertLedger(t, ctx, pool, "682_issue_origin_sharecrm_chat_validate", false)
 	assertLedger(t, ctx, pool, "683_issue_origin_sharecrm_chat", false)
 	assertLedger(t, ctx, pool, "684_issue_origin_sharecrm_chat_validate", false)
-	assertLedger(t, ctx, pool, "843_issue_origin_sharecrm_chat", true)
-	assertLedger(t, ctx, pool, "844_issue_origin_sharecrm_chat_validate", true)
+	assertLedger(t, ctx, pool, "858_issue_origin_sharecrm_chat", true)
+	assertLedger(t, ctx, pool, "859_issue_origin_sharecrm_chat_validate", true)
 }
 
 func TestMorningShareCRMSchemaUpgradesThroughEntitlement(t *testing.T) {
@@ -1422,8 +1484,8 @@ func TestMorningShareCRMSchemaUpgradesThroughEntitlement(t *testing.T) {
 	files := realMigrationFiles(t, []string{
 		"683_entitlement_feature_attempt",
 		"684_entitlement_feature_attempt_scope_idx",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 	}, "up")
 	options := runOptions{
 		Direction: "up", Files: files,
@@ -1462,8 +1524,8 @@ func TestMorningShareCRMSchemaUpgradesThroughEntitlement(t *testing.T) {
 		"684_entitlement_feature_attempt_scope_idx",
 		"685_issue_origin_sharecrm_chat",
 		"686_issue_origin_sharecrm_chat_validate",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 	} {
 		assertLedger(t, ctx, pool, version, true)
 	}
@@ -1473,7 +1535,7 @@ func TestMorningShareCRMSchemaUpgradesThroughEntitlement(t *testing.T) {
 // fork tip: ShareCRM origin filenames 685/686 are recorded, the origin check
 // is validated, and runtime_rate_limit keeps its OID and row. This merge
 // records upstream docs 685-694 and inbox 695/696 under different filenames
-// and re-applies the ShareCRM widen as 843/844 without swapping the check.
+// and re-applies the ShareCRM widen as 858/859 without swapping the check.
 // Inbox migrations run while sharecrm_chat rows and new writes still succeed.
 func TestShareCRM685686UpgradesThroughDocs(t *testing.T) {
 	ctx, pool, schema := newOriginSandbox(t)
@@ -1532,8 +1594,8 @@ func TestShareCRM685686UpgradesThroughDocs(t *testing.T) {
 		"694_doc_version_workspace_idx",
 		"695_inbox_item_returned_at",
 		"696_inbox_item_active_shown_idx",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 	}, "up")
 	options := runOptions{
 		Direction: "up", Files: files,
@@ -1579,8 +1641,8 @@ func TestShareCRM685686UpgradesThroughDocs(t *testing.T) {
 		"694_doc_version_workspace_idx",
 		"695_inbox_item_returned_at",
 		"696_inbox_item_active_shown_idx",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 		"673_runtime_rate_limit",
 	} {
 		assertLedger(t, ctx, pool, version, true)
@@ -1591,7 +1653,7 @@ func TestShareCRM685686UpgradesThroughDocs(t *testing.T) {
 // origin filenames 695/696 are already recorded and the origin check is
 // validated. Upstream inbox migrations now use 695/696, so they must run
 // while existing sharecrm_chat rows and new ShareCRM writes still succeed.
-// The renamed tail 843/844 records itself and does not swap that check.
+// The renamed tail 858/859 records itself and does not swap that check.
 func TestShareCRM695696UpgradesThroughInbox(t *testing.T) {
 	ctx, pool, schema := newOriginSandbox(t)
 	prepareShareCRMIssue(t, ctx, pool, true)
@@ -1653,8 +1715,8 @@ func TestShareCRM695696UpgradesThroughInbox(t *testing.T) {
 	tail := runOptions{
 		Direction: "up",
 		Files: realMigrationFiles(t, []string{
-			"843_issue_origin_sharecrm_chat",
-			"844_issue_origin_sharecrm_chat_validate",
+			"858_issue_origin_sharecrm_chat",
+			"859_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -1676,8 +1738,8 @@ func TestShareCRM695696UpgradesThroughInbox(t *testing.T) {
 		"696_issue_origin_sharecrm_chat_validate",
 		"695_inbox_item_returned_at",
 		"696_inbox_item_active_shown_idx",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 		"685_docs",
 		"694_doc_version_workspace_idx",
 	} {
@@ -1740,8 +1802,8 @@ func TestPureUpstreamValidatedOriginGainsDocsAndShareCRM(t *testing.T) {
 			"694_doc_version_workspace_idx",
 			"695_inbox_item_returned_at",
 			"696_inbox_item_active_shown_idx",
-			"843_issue_origin_sharecrm_chat",
-			"844_issue_origin_sharecrm_chat_validate",
+			"858_issue_origin_sharecrm_chat",
+			"859_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -1768,8 +1830,8 @@ func TestPureUpstreamValidatedOriginGainsDocsAndShareCRM(t *testing.T) {
 	assertLedger(t, ctx, pool, "685_docs", true)
 	assertLedger(t, ctx, pool, "695_inbox_item_returned_at", true)
 	assertLedger(t, ctx, pool, "696_inbox_item_active_shown_idx", true)
-	assertLedger(t, ctx, pool, "843_issue_origin_sharecrm_chat", true)
-	assertLedger(t, ctx, pool, "844_issue_origin_sharecrm_chat_validate", true)
+	assertLedger(t, ctx, pool, "858_issue_origin_sharecrm_chat", true)
+	assertLedger(t, ctx, pool, "859_issue_origin_sharecrm_chat_validate", true)
 	assertIndexValid(t, ctx, pool, "idx_inbox_active_shown")
 	assertLedger(t, ctx, pool, "685_issue_origin_sharecrm_chat", false)
 	assertLedger(t, ctx, pool, "686_issue_origin_sharecrm_chat_validate", false)
@@ -1779,7 +1841,7 @@ func TestPureUpstreamValidatedOriginGainsDocsAndShareCRM(t *testing.T) {
 // ShareCRM origin filenames 697/698 are already recorded and the origin
 // check is validated. Upstream now uses 697/698 for autopilot_run's
 // idempotency key and its unique index, 699-702 for the guest role and
-// member_search_access, and the ShareCRM widen continues as 843/844.
+// member_search_access, and the ShareCRM widen continues as 858/859.
 // The new tail must not swap a check that already allows sharecrm_chat,
 // and the retired ledger keys stay beside the new filenames.
 func TestShareCRM697698UpgradesThroughAutopilot(t *testing.T) {
@@ -1831,8 +1893,8 @@ func TestShareCRM697698UpgradesThroughAutopilot(t *testing.T) {
 			"700_member_search_access",
 			"701_member_search_access_pkey_index",
 			"702_member_search_access_pkey",
-			"843_issue_origin_sharecrm_chat",
-			"844_issue_origin_sharecrm_chat_validate",
+			"858_issue_origin_sharecrm_chat",
+			"859_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -1882,8 +1944,8 @@ func TestShareCRM697698UpgradesThroughAutopilot(t *testing.T) {
 		"702_member_search_access_pkey",
 		"703_issue_origin_sharecrm_chat",
 		"704_issue_origin_sharecrm_chat_validate",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 	} {
 		assertLedger(t, ctx, pool, version, true)
 	}
@@ -1894,7 +1956,7 @@ func TestShareCRM697698UpgradesThroughAutopilot(t *testing.T) {
 // check is validated. Upstream now uses 703-707 for doc_comment, 708/709
 // for the attachment workspace size index, and 710 for
 // autopilot_quota_period.rejection_notified_limit. The ShareCRM widen
-// continues as 843/844 and must not swap a check that already allows
+// continues as 858/859 and must not swap a check that already allows
 // sharecrm_chat. The retired ledger keys stay beside the new filenames.
 // An existing runtime_rate_limit keeps its OID and row.
 func TestShareCRM703704UpgradesThroughDocComments(t *testing.T) {
@@ -1959,8 +2021,8 @@ func TestShareCRM703704UpgradesThroughDocComments(t *testing.T) {
 			"708_attachment_workspace_size_idx",
 			"709_drop_attachment_workspace_index",
 			"710_autopilot_quota_limit_notice",
-			"843_issue_origin_sharecrm_chat",
-			"844_issue_origin_sharecrm_chat_validate",
+			"858_issue_origin_sharecrm_chat",
+			"859_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -2016,8 +2078,8 @@ func TestShareCRM703704UpgradesThroughDocComments(t *testing.T) {
 		"708_attachment_workspace_size_idx",
 		"709_drop_attachment_workspace_index",
 		"710_autopilot_quota_limit_notice",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 		"673_runtime_rate_limit",
 	} {
 		assertLedger(t, ctx, pool, version, true)
@@ -2027,7 +2089,7 @@ func TestShareCRM703704UpgradesThroughDocComments(t *testing.T) {
 // TestShareCRM711712UpgradesThroughDashboardRange is an older fork tip.
 // ShareCRM origin filenames 711/712 are already recorded and the origin
 // check is validated. Upstream now uses 711/712 for dashboard_range_view and
-// uq_dashboard_range_view_scope. The ShareCRM widen continues as 843/844 and
+// uq_dashboard_range_view_scope. The ShareCRM widen continues as 858/859 and
 // must not swap a check that already allows sharecrm_chat. The retired
 // ledger keys stay beside the new filenames.
 func TestShareCRM711712UpgradesThroughDashboardRange(t *testing.T) {
@@ -2052,8 +2114,8 @@ func TestShareCRM711712UpgradesThroughDashboardRange(t *testing.T) {
 		Files: realMigrationFiles(t, []string{
 			"711_dashboard_range_view",
 			"712_dashboard_range_view_scope_idx",
-			"843_issue_origin_sharecrm_chat",
-			"844_issue_origin_sharecrm_chat_validate",
+			"858_issue_origin_sharecrm_chat",
+			"859_issue_origin_sharecrm_chat_validate",
 		}, "up"),
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       testLockKey(),
@@ -2077,8 +2139,8 @@ func TestShareCRM711712UpgradesThroughDashboardRange(t *testing.T) {
 		"712_issue_origin_sharecrm_chat_validate",
 		"711_dashboard_range_view",
 		"712_dashboard_range_view_scope_idx",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 	} {
 		assertLedger(t, ctx, pool, version, true)
 	}
@@ -2090,7 +2152,7 @@ func TestShareCRM711712UpgradesThroughDashboardRange(t *testing.T) {
 // 733_issue_origin_sharecrm_chat_validate. Upstream reused 732-734 for
 // comment idempotency receipts and 735-742 for task_usage_hourly squad
 // attribution. Those files must run, and so must upstream 743-755. The new
-// ShareCRM filenames 843/844 must record themselves without swapping the
+// ShareCRM filenames 858/859 must record themselves without swapping the
 // origin check, and a second upgrade must leave the ledger and the OID
 // alone. The 735/736, 743/744, 754/755, and 756/757 ShareCRM filenames are
 // not on this database.
@@ -2160,7 +2222,7 @@ func TestPreviousShareCRMTipUpgradesThroughCommentIdempotency(t *testing.T) {
 // origin pair is recorded as 735_issue_origin_sharecrm_chat /
 // 736_issue_origin_sharecrm_chat_validate. Upstream then reused 735-742 for
 // squad usage. Those files must still run, and so must upstream 743-755.
-// 843/844 must be a no-op for an origin check that already allows
+// 858/859 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 735/736 keys stay in the ledger. The
 // 743/744, 754/755, and 756/757 ShareCRM filenames are not on this database.
 func TestRecordedShareCRM735736UpgradesThroughSquadUsage(t *testing.T) {
@@ -2225,7 +2287,7 @@ func TestRecordedShareCRM735736UpgradesThroughSquadUsage(t *testing.T) {
 // recorded both retired ShareCRM pairs: 732/733 from the post-#49 tip and
 // 735/736 from the unmerged PR #50 tip, including comment idempotency
 // 732-734. Squad usage 735-742 and upstream 743-755 still apply under their
-// own filenames, and 843/844 does not rebuild the origin check. The 743/744,
+// own filenames, and 858/859 does not rebuild the origin check. The 743/744,
 // 754/755, and 756/757 ShareCRM filenames are not on this database.
 func TestRecordedShareCRM732And735UpgradesThroughSquadUsage(t *testing.T) {
 	upgradeFromRecordedShareCRMKeys(t, recordedShareCRMUpgrade{
@@ -2289,7 +2351,7 @@ func TestRecordedShareCRM732And735UpgradesThroughSquadUsage(t *testing.T) {
 // tip: upstream through 742 is applied, and the ShareCRM origin pair is
 // recorded as 743_issue_origin_sharecrm_chat /
 // 744_issue_origin_sharecrm_chat_validate. Upstream then reused 743-755.
-// Those files must still run. 843/844 must be a no-op for an origin check
+// Those files must still run. 858/859 must be a no-op for an origin check
 // that already allows sharecrm_chat, and the retired 743/744 keys stay.
 // The 754/755 and 756/757 ShareCRM filenames are not on this database.
 func TestRecordedShareCRM743744UpgradesThroughBlockers(t *testing.T) {
@@ -2344,7 +2406,7 @@ func TestRecordedShareCRM743744UpgradesThroughBlockers(t *testing.T) {
 // TestRecordedShareCRM732735743UpgradesThroughBlockers is a database that
 // recorded retired ShareCRM pairs 732/733, 735/736, and 743/744. Comment
 // idempotency, squad usage, and upstream 743-755 were not applied under
-// their own filenames. Each of those files still runs, and 843/844 does not
+// their own filenames. Each of those files still runs, and 858/859 does not
 // rebuild the origin check. The 754/755 ShareCRM filenames are not on this
 // database.
 func TestRecordedShareCRM732735743UpgradesThroughBlockers(t *testing.T) {
@@ -2413,7 +2475,7 @@ func TestRecordedShareCRM732735743UpgradesThroughBlockers(t *testing.T) {
 // origin pair is recorded as 754_issue_origin_sharecrm_chat /
 // 755_issue_origin_sharecrm_chat_validate. Upstream then reused 754/755 for
 // the top-level blocker skip and the hourly usage rollup. Those files must
-// still run, and so does 756_task_transcript_purge. 843/844 must be a no-op
+// still run, and so does 756_task_transcript_purge. 858/859 must be a no-op
 // for an origin check that already allows sharecrm_chat, and the retired
 // 754/755 keys stay. The retired 756/757 ShareCRM filenames are not on this
 // database.
@@ -2469,8 +2531,8 @@ func TestRecordedShareCRM754755UpgradesThroughStageBlockers(t *testing.T) {
 // TestRecordedShareCRM732735743754UpgradesThroughStageBlockers is a database
 // that recorded every retired ShareCRM pair from this fork, including
 // 756/757. Comment idempotency, squad usage, upstream 743-756 (including
-// 756_task_transcript_purge), and the new ShareCRM filenames 843/844 still
-// run, and 843/844 does not rebuild the origin check.
+// 756_task_transcript_purge), and the new ShareCRM filenames 858/859 still
+// run, and 858/859 does not rebuild the origin check.
 func TestRecordedShareCRM732735743754UpgradesThroughStageBlockers(t *testing.T) {
 	upgradeFromRecordedShareCRMKeys(t, recordedShareCRMUpgrade{
 		database: "origin_prev_732_735_743_754",
@@ -2509,7 +2571,7 @@ func TestRecordedShareCRM732735743754UpgradesThroughStageBlockers(t *testing.T) 
 // origin pair is recorded as 756_issue_origin_sharecrm_chat /
 // 757_issue_origin_sharecrm_chat_validate. Upstream then reused 756 for
 // agent_task_queue transcript purge columns. That file must still run.
-// 843/844 must be a no-op for an origin check that already allows
+// 858/859 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 756/757 keys stay.
 func TestRecordedShareCRM756757UpgradesThroughTranscriptPurge(t *testing.T) {
 	upgradeFromRecordedShareCRMKeys(t, recordedShareCRMUpgrade{
@@ -2565,7 +2627,7 @@ func TestRecordedShareCRM756757UpgradesThroughTranscriptPurge(t *testing.T) {
 // origin pair is recorded as 757_issue_origin_sharecrm_chat /
 // 758_issue_origin_sharecrm_chat_validate. Upstream then reused 757-761 for
 // verification lockout, sealed agent secrets, the data-encryption key, and
-// tool-detail visibility. Those files must still run. 843/844 must be a
+// tool-detail visibility. Those files must still run. 858/859 must be a
 // no-op for an origin check that already allows sharecrm_chat, and the
 // retired 757/758 keys stay.
 func TestRecordedShareCRM757758UpgradesThroughAuthHardening(t *testing.T) {
@@ -2622,7 +2684,7 @@ func TestRecordedShareCRM757758UpgradesThroughAuthHardening(t *testing.T) {
 // recorded as 762_issue_origin_sharecrm_chat /
 // 763_issue_origin_sharecrm_chat_validate. Upstream then reused 762 for the
 // stage-covered manual blocker view and 763 for workspace_object_purge. Those
-// files must still run. 843/844 must be a no-op for an origin check that
+// files must still run. 858/859 must be a no-op for an origin check that
 // already allows sharecrm_chat, and the retired 762/763 keys stay. The
 // PR #60 filenames 763_issue_origin_sharecrm_chat /
 // 764_issue_origin_sharecrm_chat_validate are not on this database.
@@ -2680,7 +2742,7 @@ func TestRecordedShareCRM762763UpgradesThroughStageCoversManual(t *testing.T) {
 // origin pair is recorded as 763_issue_origin_sharecrm_chat /
 // 764_issue_origin_sharecrm_chat_validate. Upstream then reused 763 for
 // workspace_object_purge. That file must still run, and so must upstream
-// 764-778 under their account-deletion filenames. 843/844 must be a no-op
+// 764-778 under their account-deletion filenames. 858/859 must be a no-op
 // for an origin check that already allows sharecrm_chat, and the retired
 // 763/764 keys stay.
 func TestRecordedShareCRM763764UpgradesThroughWorkspaceObjectPurge(t *testing.T) {
@@ -2737,7 +2799,7 @@ func TestRecordedShareCRM763764UpgradesThroughWorkspaceObjectPurge(t *testing.T)
 // is recorded as 764_issue_origin_sharecrm_chat /
 // 765_issue_origin_sharecrm_chat_validate. Upstream then reused 764-778 for
 // account deletion, its lookup indexes, workspace.deletion_pending_at, and
-// agent_task_queue.first_dispatched_at. Those files must still run. 843/844
+// agent_task_queue.first_dispatched_at. Those files must still run. 858/859
 // must be a no-op for an origin check that already allows sharecrm_chat, and
 // the retired 764/765 keys stay.
 func TestRecordedShareCRM764765UpgradesThroughAccountDeletion(t *testing.T) {
@@ -2793,7 +2855,7 @@ func TestRecordedShareCRM764765UpgradesThroughAccountDeletion(t *testing.T) {
 // upstream through 778, ShareCRM recorded as 779_issue_origin_sharecrm_chat /
 // 780_issue_origin_sharecrm_chat_validate. Upstream reused 779/780 for
 // comment.pinned_at and comment_issue_pinned_idx, and 781 validates
-// comment_pinned_consistency. 843/844 are the ShareCRM pair this release ships.
+// comment_pinned_consistency. 858/859 are the ShareCRM pair this release ships.
 var migrationsAfter778 = []string{
 	"779_comment_pinned_at",
 	"780_comment_issue_pinned_idx",
@@ -2859,8 +2921,16 @@ var migrationsAfter778 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM779780UpgradesThroughPinnedComments is the previous
@@ -2868,7 +2938,7 @@ var migrationsAfter778 = []string{
 // is recorded as 779_issue_origin_sharecrm_chat /
 // 780_issue_origin_sharecrm_chat_validate. Upstream then reused 779 for
 // comment.pinned_at and 780 for comment_issue_pinned_idx. Those files must
-// still run. 843/844 must be a no-op for an origin check that already allows
+// still run. 858/859 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 779/780 ShareCRM keys stay. The old files
 // are not on disk, so they are not executed again.
 func TestRecordedShareCRM779780UpgradesThroughPinnedComments(t *testing.T) {
@@ -2925,7 +2995,7 @@ func TestRecordedShareCRM779780UpgradesThroughPinnedComments(t *testing.T) {
 // as 781_issue_origin_sharecrm_chat /
 // 782_issue_origin_sharecrm_chat_validate. Upstream then added
 // 781_comment_pinned_at_validate, and upstream 782_doc_position adds doc and
-// folder order. 843/844 are the ShareCRM pair this release ships.
+// folder order. 858/859 are the ShareCRM pair this release ships.
 var migrationsAfter780 = []string{
 	"781_comment_pinned_at_validate",
 	"782_doc_position",
@@ -2989,8 +3059,16 @@ var migrationsAfter780 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM781782UpgradesThroughCommentPinValidate is this
@@ -3001,7 +3079,7 @@ var migrationsAfter780 = []string{
 // 781_comment_pinned_at_validate then validates the constraint. A database
 // that already validated it from this morning's single-file 779 still runs
 // that filename; VALIDATE on an already-valid constraint does not rebuild it
-// (TestCommentPinValidateIsNoopWhenAlreadyValid). 843/844 must be a no-op
+// (TestCommentPinValidateIsNoopWhenAlreadyValid). 858/859 must be a no-op
 // for an origin check that already allows sharecrm_chat. The retired
 // ShareCRM files are not on disk, so they are not executed again.
 func TestRecordedShareCRM781782UpgradesThroughCommentPinValidate(t *testing.T) {
@@ -3056,7 +3134,7 @@ func TestRecordedShareCRM781782UpgradesThroughCommentPinValidate(t *testing.T) {
 // migrationsAfter781 are the files after the previous ShareCRM tip: upstream
 // through 781_comment_pinned_at_validate, ShareCRM recorded as
 // 782_issue_origin_sharecrm_chat / 783_issue_origin_sharecrm_chat_validate.
-// Upstream then published 782_doc_position. 843/844 are the ShareCRM pair
+// Upstream then published 782_doc_position. 858/859 are the ShareCRM pair
 // this release ships.
 var migrationsAfter781 = []string{
 	"782_doc_position",
@@ -3120,8 +3198,16 @@ var migrationsAfter781 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM782783UpgradesThroughDocPosition is the previous
@@ -3131,7 +3217,7 @@ var migrationsAfter781 = []string{
 // doc and folder position. Upstream then published 783_project_folder_parent,
 // 784_project_folder_parent_name_idx, and
 // 785_project_folder_drop_workspace_name_idx. Those files must still run.
-// 843/844 must be a no-op for an origin check that already allows
+// 858/859 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 782/783 ShareCRM keys stay. The old files
 // are not on disk, so they are not executed again.
 func TestRecordedShareCRM782783UpgradesThroughDocPosition(t *testing.T) {
@@ -3188,7 +3274,7 @@ func TestRecordedShareCRM782783UpgradesThroughDocPosition(t *testing.T) {
 // 783_issue_origin_sharecrm_chat /
 // 784_issue_origin_sharecrm_chat_validate. Upstream then published
 // 783_project_folder_parent, 784_project_folder_parent_name_idx, and
-// 785_project_folder_drop_workspace_name_idx. 843/844 are the ShareCRM
+// 785_project_folder_drop_workspace_name_idx. 858/859 are the ShareCRM
 // pair this release ships.
 var migrationsAfter782 = []string{
 	"783_project_folder_parent",
@@ -3251,8 +3337,16 @@ var migrationsAfter782 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM783784UpgradesThroughProjectFolderParent is the
@@ -3261,7 +3355,7 @@ var migrationsAfter782 = []string{
 // 784_issue_origin_sharecrm_chat_validate. Upstream then reused 783 for
 // project_folder.parent_id, 784 for uq_project_folder_parent_name, and 785
 // to drop uq_project_folder_workspace_name. Those files must still run.
-// 843/844 must be a no-op for an origin check that already allows
+// 858/859 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 783/784 ShareCRM keys stay. The old files
 // are not on disk, so they are not executed again.
 func TestRecordedShareCRM783784UpgradesThroughProjectFolderParent(t *testing.T) {
@@ -3320,7 +3414,7 @@ func TestRecordedShareCRM783784UpgradesThroughProjectFolderParent(t *testing.T) 
 // 786_issue_notify_cursor, 787_issue_notify_cursor_pending_idx,
 // 788_issue_notify_cursor_workspace_idx,
 // 789_agent_task_queue_agent_active_index, and
-// 790_agent_task_queue_status_statistics. 843/844 are the ShareCRM pair
+// 790_agent_task_queue_status_statistics. 858/859 are the ShareCRM pair
 // this release ships.
 var migrationsAfter785 = []string{
 	"786_issue_notify_cursor",
@@ -3380,8 +3474,16 @@ var migrationsAfter785 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM786787UpgradesThroughNotifyCursor is the previous
@@ -3389,7 +3491,7 @@ var migrationsAfter785 = []string{
 // is recorded as 786_issue_origin_sharecrm_chat /
 // 787_issue_origin_sharecrm_chat_validate. Upstream then reused 786-788 for
 // issue_notify_cursor and its indexes, and 789/790 for the per-agent active
-// task index and status statistics. Those files must still run. 843/844
+// task index and status statistics. Those files must still run. 858/859
 // must be a no-op for an origin check that already allows sharecrm_chat,
 // and the retired 786/787 ShareCRM keys stay. The old files are not on
 // disk, so they are not executed again.
@@ -3449,7 +3551,7 @@ func TestRecordedShareCRM786787UpgradesThroughNotifyCursor(t *testing.T) {
 // 791_doc_visibility, 792_doc_owner_idx, 793_doc_folder_owner_idx, and
 // 794_user_git_identity. Upstream then published 795-807 for personal
 // access token scopes, MCP OAuth, comment actor source, and MCP call logs.
-// 843/844 are the ShareCRM pair this release ships.
+// 858/859 are the ShareCRM pair this release ships.
 var migrationsAfter790 = []string{
 	"791_doc_visibility",
 	"792_doc_owner_idx",
@@ -3503,8 +3605,16 @@ var migrationsAfter790 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM791792UpgradesThroughDocVisibility is the previous
@@ -3512,7 +3622,7 @@ var migrationsAfter790 = []string{
 // is recorded as 791_issue_origin_sharecrm_chat /
 // 792_issue_origin_sharecrm_chat_validate. Upstream then reused 791-793 for
 // personal docs and their owner indexes, and 794 for user git identity.
-// Those files must still run. 843/844 must be a no-op for an origin check
+// Those files must still run. 858/859 must be a no-op for an origin check
 // that already allows sharecrm_chat, and the retired 791/792 ShareCRM keys
 // stay. The old files are not on disk, so they are not executed again.
 func TestRecordedShareCRM791792UpgradesThroughDocVisibility(t *testing.T) {
@@ -3569,7 +3679,7 @@ func TestRecordedShareCRM791792UpgradesThroughDocVisibility(t *testing.T) {
 // 795_issue_origin_sharecrm_chat /
 // 796_issue_origin_sharecrm_chat_validate. Upstream then published
 // 795_personal_access_token_scopes through 813_mcp_call_log_user_idx.
-// 843/844 are the ShareCRM pair this release ships.
+// 858/859 are the ShareCRM pair this release ships.
 var migrationsAfter794 = []string{
 	"795_personal_access_token_scopes",
 	"796_mcp_oauth_tables",
@@ -3619,8 +3729,16 @@ var migrationsAfter794 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM795796UpgradesThroughMCP is the previous merged tip.
@@ -3629,7 +3747,7 @@ var migrationsAfter794 = []string{
 // 796_issue_origin_sharecrm_chat_validate. Upstream then reused 795-807 for
 // personal access token scopes, MCP OAuth, comment actor source, and MCP
 // call logs, including idx_mcp_call_log_ws_created. Those files must still
-// run. 843/844 must be a no-op for an origin check that already allows
+// run. 858/859 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 795/796 ShareCRM keys stay. A database
 // that recorded the previous sync's 807/808 ShareCRM filenames keeps those
 // keys; the files are not on disk, so they are not executed again.
@@ -3687,7 +3805,7 @@ func TestRecordedShareCRM795796UpgradesThroughMCP(t *testing.T) {
 // origin pair is recorded as 807_issue_origin_sharecrm_chat /
 // 808_issue_origin_sharecrm_chat_validate. Upstream then published
 // 807_mcp_call_log_ws_created_idx and 808_personal_access_token_workspace_idx
-// through 813_mcp_call_log_user_idx. 843/844 are the ShareCRM pair this
+// through 813_mcp_call_log_user_idx. 858/859 are the ShareCRM pair this
 // release ships.
 var migrationsAfter806 = []string{
 	"807_mcp_call_log_ws_created_idx",
@@ -3726,8 +3844,16 @@ var migrationsAfter806 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM807808UpgradesThroughCallLogIndex is the previous
@@ -3735,7 +3861,7 @@ var migrationsAfter806 = []string{
 // ShareCRM origin pair is recorded as 807_issue_origin_sharecrm_chat /
 // 808_issue_origin_sharecrm_chat_validate. Upstream then reused 807 for
 // idx_mcp_call_log_ws_created and published 808-813 for workspace and
-// account cleanup indexes. Those files must still run. 843/844 must be a
+// account cleanup indexes. Those files must still run. 858/859 must be a
 // no-op for an origin check that already allows sharecrm_chat, and the
 // retired 807/808 ShareCRM keys stay. The old files are not on disk, so
 // they are not executed again. 808_issue_origin_sharecrm_chat and
@@ -3794,7 +3920,7 @@ func TestRecordedShareCRM807808UpgradesThroughCallLogIndex(t *testing.T) {
 // origin pair is recorded as 808_issue_origin_sharecrm_chat /
 // 809_issue_origin_sharecrm_chat_validate. Upstream then published
 // 808_personal_access_token_workspace_idx through
-// 813_mcp_call_log_user_idx. 843/844 are the ShareCRM pair this release ships.
+// 813_mcp_call_log_user_idx. 858/859 are the ShareCRM pair this release ships.
 var migrationsAfter807 = []string{
 	"808_personal_access_token_workspace_idx",
 	"809_mcp_oauth_auth_code_workspace_idx",
@@ -3831,8 +3957,16 @@ var migrationsAfter807 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM808809UpgradesThroughCleanupIndexes covers the 808/809
@@ -3840,7 +3974,7 @@ var migrationsAfter807 = []string{
 // is recorded as 808_issue_origin_sharecrm_chat /
 // 809_issue_origin_sharecrm_chat_validate. Upstream then reused 808-813 for
 // personal access token and MCP cleanup indexes. Those files must still run
-// under their published names. 843/844 must be a no-op for an origin check
+// under their published names. 858/859 must be a no-op for an origin check
 // that already allows sharecrm_chat, and the retired 808/809 ShareCRM keys
 // stay. Later ShareCRM filenames, including 814/815, were not recorded on
 // this tip. The old files are not on disk, so they are not executed again.
@@ -3898,7 +4032,7 @@ func TestRecordedShareCRM808809UpgradesThroughCleanupIndexes(t *testing.T) {
 // is recorded as 814_issue_origin_sharecrm_chat /
 // 815_issue_origin_sharecrm_chat_validate. Upstream then published
 // 814_lark_app_connection and 815_lark_app_connection_owner_ws_idx.
-// 843/844 are the ShareCRM pair this release ships.
+// 858/859 are the ShareCRM pair this release ships.
 var migrationsAfter813 = []string{
 	"814_lark_app_connection",
 	"815_lark_app_connection_owner_ws_idx",
@@ -3929,8 +4063,16 @@ var migrationsAfter813 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM814815UpgradesThroughLarkAppConnection covers an earlier
@@ -3938,7 +4080,7 @@ var migrationsAfter813 = []string{
 // is recorded as 814_issue_origin_sharecrm_chat /
 // 815_issue_origin_sharecrm_chat_validate. Upstream then reused 814/815 for
 // lark_app_connection and its owner/workspace index. Those files must still
-// run under their published names. 843/844 must be a no-op for an origin
+// run under their published names. 858/859 must be a no-op for an origin
 // check that already allows sharecrm_chat, and the retired 814/815 ShareCRM
 // keys stay. The old files are not on disk, so they are not executed again.
 func TestRecordedShareCRM814815UpgradesThroughLarkAppConnection(t *testing.T) {
@@ -3996,7 +4138,7 @@ func TestRecordedShareCRM814815UpgradesThroughLarkAppConnection(t *testing.T) {
 // 817_issue_origin_sharecrm_chat_validate. Upstream then published
 // 816_channel_chat_session_binding_chat_idx,
 // 817_lark_app_connection_workspace_idx, and
-// 818_lark_app_connection_auth_version. 843/844 are the ShareCRM pair this
+// 818_lark_app_connection_auth_version. 858/859 are the ShareCRM pair this
 // release ships.
 var migrationsAfter815 = []string{
 	"816_channel_chat_session_binding_chat_idx",
@@ -4026,8 +4168,16 @@ var migrationsAfter815 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM816817UpgradesThroughChannelBindingIndex is an earlier
@@ -4036,7 +4186,7 @@ var migrationsAfter815 = []string{
 // 817_issue_origin_sharecrm_chat_validate. Upstream then reused 816 for the
 // channel chat binding index, 817 for the Lark workspace index, and 818 for
 // lark_app_connection.auth_version. 819_cli_login_code also runs. Those files
-// must still run under their published names. 843/844 must be a no-op for an
+// must still run under their published names. 858/859 must be a no-op for an
 // origin check that already allows sharecrm_chat, and the retired 816/817
 // ShareCRM keys stay. The old files are not on disk, so they are not executed
 // again.
@@ -4096,7 +4246,7 @@ func TestRecordedShareCRM816817UpgradesThroughChannelBindingIndex(t *testing.T) 
 // origin pair is recorded as 819_issue_origin_sharecrm_chat /
 // 820_issue_origin_sharecrm_chat_validate. Upstream then published
 // 819_cli_login_code, then 820-823 (the wakeup conflict index, the
-// usage rollup hour range, and the GitHub PR indexes). 843/844 are the
+// usage rollup hour range, and the GitHub PR indexes). 858/859 are the
 // ShareCRM pair this release ships.
 var migrationsAfter818 = []string{
 	"819_cli_login_code",
@@ -4123,8 +4273,16 @@ var migrationsAfter818 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM819820UpgradesThroughCliLoginCode is the previous merged
@@ -4132,7 +4290,7 @@ var migrationsAfter818 = []string{
 // recorded as 819_issue_origin_sharecrm_chat /
 // 820_issue_origin_sharecrm_chat_validate. Upstream then reused 819 for
 // cli_login_code, then 820-823 under their published names. Those files
-// must still run. 843/844 must be a no-op for an origin check that already
+// must still run. 858/859 must be a no-op for an origin check that already
 // allows sharecrm_chat, and the retired 819/820 ShareCRM keys stay. The old
 // files are not on disk, so they are not executed again.
 func TestRecordedShareCRM819820UpgradesThroughCliLoginCode(t *testing.T) {
@@ -4197,7 +4355,7 @@ func TestRecordedShareCRM819820UpgradesThroughCliLoginCode(t *testing.T) {
 // and 823_github_pr_check_run_incomplete_idx. Upstream then published
 // 824-832 (the active-agent name index, the drop of
 // agent_workspace_name_unique, its rollback index, cli_login_code.consumed_at
-// and its lookup indexes, and idx_activity_log_status_changed). 843/844 are
+// and its lookup indexes, and idx_activity_log_status_changed). 858/859 are
 // the ShareCRM pair this release ships.
 var migrationsAfter819 = []string{
 	"820_issue_wakeup_pr_conflicts_index",
@@ -4223,8 +4381,16 @@ var migrationsAfter819 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM820821UpgradesThroughWakeupAndUsageIndexes is the
@@ -4233,7 +4399,7 @@ var migrationsAfter819 = []string{
 // 821_issue_origin_sharecrm_chat_validate. Upstream then reused 820 for the
 // pull-request conflict wakeup index, 821 for the hourly usage rollup, 822
 // for open and draft pull requests, and 823 for incomplete check runs.
-// Those files must still run under their published names. 843/844 must be a
+// Those files must still run under their published names. 858/859 must be a
 // no-op for an origin check that already allows sharecrm_chat, and the
 // retired 820/821 ShareCRM keys stay. The old files are not on disk, so
 // they are not executed again.
@@ -4300,7 +4466,7 @@ func TestRecordedShareCRM820821UpgradesThroughWakeupAndUsageIndexes(t *testing.T
 // 825_issue_origin_sharecrm_chat_validate. Upstream then published 824-832
 // (active-agent name uniqueness, cli_login_code consumption and its indexes,
 // and the activity_log status-change index). Upstream then published 833-838
-// (issue-delete lookup indexes and the task_usage covering index). 843/844
+// (issue-delete lookup indexes and the task_usage covering index). 858/859
 // are the ShareCRM pair this release ships.
 var migrationsAfter823 = []string{
 	"824_agent_active_name_unique_idx",
@@ -4322,8 +4488,16 @@ var migrationsAfter823 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM824825UpgradesThroughAgentNameAndLoginIndexes is the
@@ -4335,7 +4509,7 @@ var migrationsAfter823 = []string{
 // and its indexes, and 832 for activity_log status changes. Upstream then
 // published 833-838 for the issue-delete lookup indexes and the task_usage
 // covering index. Those files must still run under their published names.
-// 843/844 must be a no-op for an origin check that already allows
+// 858/859 must be a no-op for an origin check that already allows
 // sharecrm_chat, and the retired 824/825 ShareCRM keys stay. The old files
 // are not on disk, so they are not executed again.
 func TestRecordedShareCRM824825UpgradesThroughAgentNameAndLoginIndexes(t *testing.T) {
@@ -4403,7 +4577,7 @@ func TestRecordedShareCRM824825UpgradesThroughAgentNameAndLoginIndexes(t *testin
 // 834_issue_origin_sharecrm_chat_validate. Upstream then published 833-838
 // (issue-delete lookup indexes and the task_usage covering index) and
 // 839-842 (comment questions, the unsettled delegated-failure index, skill
-// visibility, and per-status agent parking). 843/844 are the ShareCRM pair
+// visibility, and per-status agent parking). 858/859 are the ShareCRM pair
 // this release ships.
 var migrationsAfter832 = []string{
 	"833_task_supplement_capability_issue_idx",
@@ -4416,8 +4590,16 @@ var migrationsAfter832 = []string{
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM833834UpgradesThroughIssueDeleteIndexes is the previous
@@ -4428,7 +4610,7 @@ var migrationsAfter832 = []string{
 // delete lookups and the task_usage covering index. Upstream then published
 // 839-842 for comment questions, the unsettled delegated-failure index,
 // skill visibility, and per-status agent parking. Those files must still
-// run under their published names. 843/844 must be a no-op for an origin
+// run under their published names. 858/859 must be a no-op for an origin
 // check that already allows sharecrm_chat, and the retired 833/834 ShareCRM
 // keys stay. The retired 839/840 ShareCRM filenames stay absent. The old
 // files are not on disk, so they are not executed again.
@@ -4489,6 +4671,8 @@ func TestRecordedShareCRM833834UpgradesThroughIssueDeleteIndexes(t *testing.T) {
 			"825_issue_origin_sharecrm_chat_validate",
 			"839_issue_origin_sharecrm_chat",
 			"840_issue_origin_sharecrm_chat_validate",
+			"843_issue_origin_sharecrm_chat",
+			"844_issue_origin_sharecrm_chat_validate",
 		},
 	})
 }
@@ -4498,15 +4682,23 @@ func TestRecordedShareCRM833834UpgradesThroughIssueDeleteIndexes(t *testing.T) {
 // origin pair is recorded as 839_issue_origin_sharecrm_chat /
 // 840_issue_origin_sharecrm_chat_validate. Upstream then published
 // 839_comment_agent_question, 840_comment_delegated_failure_unsettled_task_idx,
-// 841_skill_visibility, and 842_issue_status_parks_agent. 843/844 are the
+// 841_skill_visibility, and 842_issue_status_parks_agent. 858/859 are the
 // ShareCRM pair this release ships.
 var migrationsAfter838 = []string{
 	"839_comment_agent_question",
 	"840_comment_delegated_failure_unsettled_task_idx",
 	"841_skill_visibility",
 	"842_issue_status_parks_agent",
-	"843_issue_origin_sharecrm_chat",
-	"844_issue_origin_sharecrm_chat_validate",
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
 }
 
 // TestRecordedShareCRM839840UpgradesThroughQuestionVisibilityAndParking is the
@@ -4515,7 +4707,7 @@ var migrationsAfter838 = []string{
 // 840_issue_origin_sharecrm_chat_validate. Upstream then reused 839 for
 // comment question columns, 840 for the unsettled delegated-failure index,
 // 841 for skill visibility, and 842 for per-status agent parking. Those files
-// must still run under their published names. 843/844 must be a no-op for an
+// must still run under their published names. 858/859 must be a no-op for an
 // origin check that already allows sharecrm_chat, and the retired 839/840
 // ShareCRM keys stay. The old files are not on disk, so they are not executed
 // again.
@@ -4574,6 +4766,54 @@ func TestRecordedShareCRM839840UpgradesThroughQuestionVisibilityAndParking(t *te
 			"821_issue_origin_sharecrm_chat_validate",
 			"824_issue_origin_sharecrm_chat",
 			"825_issue_origin_sharecrm_chat_validate",
+			"833_issue_origin_sharecrm_chat",
+			"834_issue_origin_sharecrm_chat_validate",
+			"843_issue_origin_sharecrm_chat",
+			"844_issue_origin_sharecrm_chat_validate",
+		},
+	})
+}
+
+// migrationsAfter842 are the files after the previous sync tip. Upstream
+// through 842_issue_status_parks_agent and 847_autopilot_run_triggered_at_idx
+// is applied, and the ShareCRM origin pair is recorded as
+// 843_issue_origin_sharecrm_chat /
+// 844_issue_origin_sharecrm_chat_validate. Upstream then published 848-857
+// (comment delivery obligations and their indexes, the runtime rate-limit
+// workspace index, autopilot schedule_changed_at, and nullable parks_agent).
+// 858/859 are the ShareCRM pair this release ships.
+var migrationsAfter842 = []string{
+	"848_comment_delivery_obligation",
+	"849_comment_delivery_obligation_unique_idx",
+	"850_comment_delivery_obligation_due_idx",
+	"851_runtime_rate_limit_workspace_idx",
+	"852_autopilot_schedule_changed_at",
+	"853_issue_status_parks_agent_nullable",
+	"856_comment_delivery_obligation_workspace_issue_idx",
+	"857_comment_delivery_obligation_agent_idx",
+	"858_issue_origin_sharecrm_chat",
+	"859_issue_origin_sharecrm_chat_validate",
+}
+
+// TestRecordedShareCRM843844UpgradesThroughCommentDelivery is the previous
+// merged tip. Upstream through 842 and 847 is applied, and the ShareCRM
+// origin pair is recorded as 843_issue_origin_sharecrm_chat /
+// 844_issue_origin_sharecrm_chat_validate. Upstream then published 848-857.
+// Those files must still run under their published names. 858/859 must be a
+// no-op for an origin check that already allows sharecrm_chat, and the
+// retired 843/844 ShareCRM keys stay. The old files are not on disk, so they
+// are not executed again.
+func TestRecordedShareCRM843844UpgradesThroughCommentDelivery(t *testing.T) {
+	upgradeFromRecordedShareCRMKeys(t, recordedShareCRMUpgrade{
+		database: "origin_prev_843",
+		skip:     migrationsAfter842,
+		recorded: []string{
+			"843_issue_origin_sharecrm_chat",
+			"844_issue_origin_sharecrm_chat_validate",
+		},
+		absentAfter: []string{
+			"839_issue_origin_sharecrm_chat",
+			"840_issue_origin_sharecrm_chat_validate",
 			"833_issue_origin_sharecrm_chat",
 			"834_issue_origin_sharecrm_chat_validate",
 		},
@@ -4854,8 +5094,8 @@ func runOriginMigrations(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 	versions := []string{
 		"667_issue_origin_weixin_chat",
 		"668_issue_origin_weixin_chat_validate",
-		"843_issue_origin_sharecrm_chat",
-		"844_issue_origin_sharecrm_chat_validate",
+		"858_issue_origin_sharecrm_chat",
+		"859_issue_origin_sharecrm_chat_validate",
 	}
 	if err := runMigrations(ctx, pool, runOptions{
 		Direction:             "up",
@@ -5418,6 +5658,34 @@ func assertQuestionSkillAndParkedStatus(t *testing.T, ctx context.Context, pool 
 		}
 	}
 	assertIndexValid(t, ctx, pool, "idx_comment_delegated_failure_unsettled_task")
+	assertCommentDeliveryAndLaterUpstream(t, ctx, pool)
+}
+
+func assertCommentDeliveryAndLaterUpstream(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	assertRelation(t, ctx, pool, "comment_delivery_obligation")
+	assertIndexValid(t, ctx, pool, "uq_comment_delivery_obligation_target")
+	assertIndexValid(t, ctx, pool, "idx_comment_delivery_obligation_due")
+	assertIndexValid(t, ctx, pool, "idx_comment_delivery_obligation_workspace_issue")
+	assertIndexValid(t, ctx, pool, "idx_comment_delivery_obligation_agent")
+	assertIndexValid(t, ctx, pool, "idx_runtime_rate_limit_workspace_id")
+	var parksNullable, hasScheduleChanged string
+	if err := pool.QueryRow(ctx, `
+		SELECT is_nullable FROM information_schema.columns
+		WHERE table_schema = current_schema()
+		  AND table_name = 'issue_status'
+		  AND column_name = 'parks_agent'
+	`).Scan(&parksNullable); err != nil || parksNullable != "YES" {
+		t.Fatalf("issue_status.parks_agent nullable = %q, error = %v", parksNullable, err)
+	}
+	if err := pool.QueryRow(ctx, `
+		SELECT is_nullable FROM information_schema.columns
+		WHERE table_schema = current_schema()
+		  AND table_name = 'autopilot_trigger'
+		  AND column_name = 'schedule_changed_at'
+	`).Scan(&hasScheduleChanged); err != nil || hasScheduleChanged == "" {
+		t.Fatalf("autopilot_trigger.schedule_changed_at present = %q, error = %v", hasScheduleChanged, err)
+	}
 }
 
 func assertUniqueLedgerPrefixes(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {

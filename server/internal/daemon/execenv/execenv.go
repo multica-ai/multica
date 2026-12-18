@@ -204,9 +204,10 @@ type TaskContextForEnv struct {
 	// not sent to an API that answers 403 docs_disabled.
 	DocsEnabled bool
 	// AgentQuestionsEnabled is whether the server takes agent questions
-	// (MUL-7067), from the claim. The brief teaches `multica issue question
-	// ask` only when it is true. Like DocsEnabled it is a server-wide fact,
-	// stable across a session's runs, so it may shape the brief.
+	// (MUL-7067), from the claim. Current servers always say true; older ones
+	// gated it behind a flag or predate it. The brief teaches `multica issue
+	// question ask` only when it is true. Like DocsEnabled it is a server-wide
+	// fact, stable across a session's runs, so it may shape the brief.
 	AgentQuestionsEnabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
@@ -291,6 +292,9 @@ type SkillContextForEnv struct {
 	Description string
 	Content     string
 	Files       []SkillFileContextForEnv
+	// Ephemeral marks a skill mounted for this run only by a member's $skill
+	// selection: installed on disk, but left out of the runtime brief.
+	Ephemeral bool
 }
 
 // SkillFileContextForEnv represents a supporting file within a skill.

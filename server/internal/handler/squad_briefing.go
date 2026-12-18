@@ -94,7 +94,10 @@ Your responsibilities, in order:
    ` + "`" + `squad activity` + "`" + ` call IS the record; a comment on top of
    it is noise. That prohibition holds only while the call succeeds — if
    it errors, responsibility 3 applies and the turn leaves one short
-   comment instead.`
+   comment instead. Silent does not mean an empty final reply: still end
+   the turn with one short line of text (e.g. "no_action: <reason>").
+   Once ` + "`" + `no_action` + "`" + ` is recorded the server never posts that line,
+   and some runtimes fail a turn that ends with no text at all.`
 
 // squadParentStatusOwned is responsibility 6 for the case where the issue this
 // leader was woken on is assigned to THIS squad. Only then does the leader own

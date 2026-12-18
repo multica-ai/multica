@@ -401,7 +401,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Available Commands\n\n")
 	b.WriteString("Prefer `--output json` for structured data. The default brief lists only the core agent loop and common issue create/update tasks; for everything else run `multica --help` or `multica <command> --help`.\n\n")
 	b.WriteString("### Core\n")
-	b.WriteString("- `multica issue get <id> --output json` — full issue.\n")
+	b.WriteString("- `multica issue get <id> --compact --output json` — issue detail; add `--fields <list>` (e.g. id,title,status,description) to read only some fields.\n")
 	b.WriteString("- `multica issue comment list <issue-id> [--roots-only] [--summary] [--thread <comment-id> [--tail N] | --recent N] [--since <RFC3339>] [--compact] --output json` — thread-aware comment reads. Read in two bounded steps: scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`. Careful with `--recent N`: it caps THREADS, not comments, and can return the whole history on a small issue. Resolved-thread folding, paging cursors, and full flag semantics: `--help`.\n")
 	b.WriteString("- `multica issue create --title \"...\" [--description-file <path>] [--priority X] [--status X] [--assignee X | --assignee-id <uuid>] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>] [--attachment <path>]` — create an issue. Put agent-authored long descriptions in `--description-file <path>` (heredoc stdin can swallow trailing flags, #4182); write that file inside your working directory, never `/tmp` or shared paths.\n")
 	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path> [--description-base-revision N]] [--priority X] [--status X] [--assignee X] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>]` — update fields; pass `--parent \"\"` to clear parent; a whole new description should carry `--description-base-revision <description_revision from issue get>`.\n")
@@ -789,7 +789,7 @@ func writeWorkflowChat(b *strings.Builder) {
 	b.WriteString("**You are in chat mode.**\n\n")
 	b.WriteString("- Respond conversationally and helpfully to the user's message\n")
 	b.WriteString("- You have full access to the `multica` CLI to look up issues, workspace info, members, agents, etc.\n")
-	b.WriteString("- If asked about issues, use `multica issue list --output json` or `multica issue get <id> --output json`\n")
+	b.WriteString("- If asked about issues, list with `multica issue list --fields id,identifier,title,status,status_category,priority,assignee_type,assignee_id,project_id,parent_issue_id,updated_at --output json`; read one with `multica issue get <id> --compact --output json`\n")
 	b.WriteString("- If asked about the workspace, use `multica workspace get --output json`\n")
 	b.WriteString("- If asked to perform actions (create issues, update status, etc.), use the appropriate CLI commands\n")
 	b.WriteString("- If the task requires code changes, use `multica repo checkout <url>` to get the code first. Use `--ref <branch-or-sha>` when you need an exact revision\n")
@@ -1003,7 +1003,7 @@ func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 			fmt.Fprintf(b, "`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; parked statuses (%s) hold a child for parent review before promotion (`--no-start` only suppresses the current write, not later stage/blocker unblocks); `--stage <N>` groups children into ordered stages.", strings.Join(sanitized, ", "))
 		}
 	}
-	if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "sub-issues.md"); ok {
+	if where, ok := platformReference(briefSkills(ctx.AgentSkills), "sub-issues.md"); ok {
 		b.WriteString(" Before creating sub-issues, read " + where + " — it covers when to split, ordering with stages, promotion, and stage wake semantics.")
 	}
 	b.WriteString("\n\n")
@@ -1051,7 +1051,7 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 // its task-local skills need descriptions and file-loading instructions when
 // the runtime does not discover them.
 func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
-	skills := modelVisibleSkills(ctx.AgentSkills)
+	skills := briefSkills(ctx.AgentSkills)
 	if len(skills) == 0 {
 		return
 	}
@@ -1283,7 +1283,7 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`.** The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
 		}
 		b.WriteString("**Post only your final result, before this turn exits — one comment, or one reply per thread when the per-turn message lists several threads.** One exception: if a mention link in your comment was wrong (malformed, or a UUID not on the roster) and that agent still needs to act, post one follow-up in the same thread with only the corrected mention, or edit the comment in place only when it provably reached no other agent")
-		if where, ok := platformReference(modelVisibleSkills(ctx.AgentSkills), "mentions.md"); ok {
+		if where, ok := platformReference(briefSkills(ctx.AgentSkills), "mentions.md"); ok {
 			b.WriteString(" (" + where + " says how to tell)")
 		}
 		b.WriteString("; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")

@@ -437,6 +437,10 @@ var (
 	// shelling out to a real CLI. Mirrors the detectAgentVersion hook above.
 	listModels = agent.ListModels
 
+	// probeRateLimits is an indirection over agent.ProbeRateLimits so tests
+	// can exercise periodic runtime quota probing without spawning CLIs.
+	probeRateLimits = agent.ProbeRateLimits
+
 	// lookPath is an indirection over exec.LookPath so registration tests can
 	// resolve custom runtime-profile commands without manipulating the
 	// process PATH. Mirrors the detectAgentVersion hook above.
@@ -636,6 +640,12 @@ type Daemon struct {
 
 	versionsMu    sync.RWMutex      // guards agentVersions
 	agentVersions map[string]string // provider -> detected CLI version (set during registration)
+
+	// rateLimitMu guards rateLimitLastPosted, shared between task-time rate-limit
+	// reporting and periodic daemon probing so a partial task snapshot cannot be
+	// masked by stale probe deduplication state.
+	rateLimitMu         sync.Mutex
+	rateLimitLastPosted map[string]agent.RateLimitSnapshot
 
 	// registerSerial holds one mutex per workspace (workspace_id ->
 	// *sync.Mutex), serializing the "send Register, record what it carried"
@@ -2401,6 +2411,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	taskWakeups := make(chan taskWakeup, 256)
 	go d.taskWakeupLoop(ctx, taskWakeups)
 	go d.heartbeatLoop(ctx)
+	go d.rateLimitProbeLoop(ctx)
 	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
 	go d.autoUpdateLoop(ctx)
@@ -4590,6 +4601,44 @@ func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL strin
 // not push the token out of the renewal window.
 const DefaultTokenRenewalInterval = 3 * 24 * time.Hour
 
+// listStartupWorkspaces retries transient workspace reads inside the same
+// startup request budget. Registration still runs only once after the read.
+func (d *Daemon) listStartupWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
+	const maxRetries = 3
+	var lastErr error
+	for attempt := 0; ; attempt++ {
+		workspaces, err := d.client.ListWorkspaces(ctx)
+		if err == nil || attempt == maxRetries || ctx.Err() != nil || !isStartupWorkspaceRetryable(err) {
+			return workspaces, startupWorkspaceError(ctx, err, lastErr)
+		}
+		lastErr = err
+		d.logger.Debug("retrying startup workspace list", "attempt", attempt+2)
+		if err := retrySleep(ctx, time.Second<<attempt); err != nil {
+			return nil, startupWorkspaceError(ctx, err, lastErr)
+		}
+	}
+}
+
+// startupWorkspaceError keeps the previous attempt's failure when the startup
+// budget runs out mid-retry, so a diagnosable cause such as a TLS handshake
+// timeout is not replaced by a bare deadline. Shutdown stays a cancellation.
+func startupWorkspaceError(ctx context.Context, err, lastErr error) error {
+	if err != nil && lastErr != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return lastErr
+	}
+	return err
+}
+
+func isStartupWorkspaceRetryable(err error) bool {
+	var response *requestError
+	if errors.As(err, &response) {
+		return response.StatusCode >= 500 ||
+			(response.Path == "/api/daemon/workspaces" && response.StatusCode == http.StatusForbidden && response.Body == "")
+	}
+	var transportError *url.Error
+	return errors.As(err, &transportError)
+}
+
 // preflightAuth runs the two auth-sensitive startup steps in their
 // required order: a synchronous PAT renewal first, then the initial
 // workspace sync. The order matters — running tryRenewToken before any
@@ -4609,7 +4658,7 @@ const DefaultTokenRenewalInterval = 3 * 24 * time.Hour
 // register runtimes once one appears.
 func (d *Daemon) preflightAuth(ctx context.Context) error {
 	d.tryRenewToken(ctx)
-	err := d.syncWorkspacesFromAPI(ctx, false)
+	err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
 	if d.startupMayProceedWithoutRuntimes(err) {
 		d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
 			"the runtime registers when it finishes")
@@ -4828,13 +4877,17 @@ func workspaceSyncBackoff(base time.Duration, consecutiveFailures int) time.Dura
 // not lost. Normal timers and workspace-change hints pass false and make no
 // runtime-profile requests. Workspaces the user has left are cleaned up.
 func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) error {
+	return d.syncWorkspaces(ctx, reconcile, d.client.ListWorkspaces)
+}
+
+func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspaces func(context.Context) ([]WorkspaceInfo, error)) error {
 	d.reloading.Lock()
 	defer d.reloading.Unlock()
 
 	apiCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	workspaces, err := d.client.ListWorkspaces(apiCtx)
+	workspaces, err := listWorkspaces(apiCtx)
 	if err != nil {
 		return fmt.Errorf("list workspaces: %w", err)
 	}
@@ -8295,6 +8348,9 @@ func (d *Daemon) ensureTaskSkillBundles(ctx context.Context, task *Task) error {
 		if !ok {
 			return fmt.Errorf("skill bundle missing after resolve: skill_id=%s source=%s hash=%s", ref.ID, ref.Source, ref.Hash)
 		}
+		// The cached bundle is shared across tasks; whether it is mounted
+		// ephemerally is a fact of this claim's ref only.
+		bundle.Ephemeral = ref.Ephemeral
 		skills = append(skills, bundle)
 	}
 	task.Agent.Skills = skills
@@ -9240,6 +9296,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// local_directory still fails closed.
 	var agentMcpConfig json.RawMessage
 	var effectiveMcpConfig json.RawMessage
+	var claudeMcpOverlayOnly bool
 	var cursorMcpAuthSource string
 	var cursorMcpAuthStore string
 	var cursorUserDataDir string
@@ -9318,7 +9375,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			taskLog.Info("mcp_config: left out the Connected Apps servers; the runtime cannot load them", "provider", provider)
 		}
 		effectiveMcpConfig = agentMcpConfig
-		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {
+		if provider == "claude" && task.Agent.AppsOverlayMerged &&
+			inheritsRuntimeMcpConfig(task.Agent.McpConfigWithoutApps) && len(remoteMCPConfig) == 0 {
+			// Let Claude load its own servers and account connectors alongside
+			// Apps. Workspace bindings are already in the pre-Apps config, and
+			// remote servers and plugin hooks still require the managed path.
+			claudeMcpOverlayOnly = true
+		} else if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {
 			taskLog.Warn("mcp_config: runtime merge failed; using agent configuration only",
 				"provider", provider,
 				"error", mergeErr,
@@ -10348,6 +10411,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ExtraArgs:              extraArgs,
 		CustomArgs:             customArgs,
 		McpConfig:              mcpConfig,
+		ClaudeMcpOverlayOnly:   claudeMcpOverlayOnly,
 		ThinkingLevel:          thinkingLevel,
 		ServiceTier:            serviceTier,
 		OpenclawMode:           openclawMode,
@@ -10515,7 +10579,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	defer stopUsageFlush()
 	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
 	// runtime pages show how much of the plan's windows is left.
-	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, taskLog)
+	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, task.RuntimeID, taskLog)
 	execOpts.OnRateLimits = observeRateLimits
 	defer stopRateLimitFlush()
 	result, tools, err := d.executeAndDrain(ctx, backend, prompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
@@ -12367,6 +12431,7 @@ func convertSkillsForEnv(skills []SkillData) []execenv.SkillContextForEnv {
 			Name:        s.Name,
 			Description: s.Description,
 			Content:     s.Content,
+			Ephemeral:   s.Ephemeral,
 		}
 		// Legacy full-skill responses omit Source and give only workspace
 		// skills an ID, matching the server's bundle source classification.

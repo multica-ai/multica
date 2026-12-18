@@ -198,6 +198,7 @@ const (
 	EventDaemonHeartbeat               = "daemon:heartbeat"
 	EventDaemonHeartbeatAck            = "daemon:heartbeat_ack"
 	EventDaemonRegister                = "daemon:register"
+	EventRuntimeRateLimitsUpdated      = "runtime:rate_limits_updated"
 	EventDaemonTaskAvailable           = "daemon:task_available"
 	EventDaemonTaskSupplementAvailable = "daemon:task_supplement_available"
 	EventDaemonRuntimeProfilesChanged  = "daemon:runtime_profiles_changed"

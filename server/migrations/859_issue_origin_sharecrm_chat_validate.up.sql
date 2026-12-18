@@ -1,4 +1,7 @@
--- Validate the check migration 843 left behind.
+-- Validate the check migration 858 left behind.
+-- 843_issue_origin_sharecrm_chat / 844_issue_origin_sharecrm_chat_validate
+-- are the previous filenames for this pair. They stay recorded and are not
+-- on disk.
 --
 -- When 667/668, or a retired widen (681_issue_origin_sharecrm_chat,
 -- 683_issue_origin_sharecrm_chat, 685_issue_origin_sharecrm_chat,
@@ -26,8 +29,9 @@
 -- 819_issue_origin_sharecrm_chat,
 -- 820_issue_origin_sharecrm_chat,
 -- 824_issue_origin_sharecrm_chat, or
--- 833_issue_origin_sharecrm_chat, or
--- 839_issue_origin_sharecrm_chat)
+-- 833_issue_origin_sharecrm_chat,
+-- 839_issue_origin_sharecrm_chat, or
+-- 843_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -52,13 +56,14 @@
 -- 820_issue_origin_sharecrm_chat_validate,
 -- 821_issue_origin_sharecrm_chat_validate,
 -- 825_issue_origin_sharecrm_chat_validate, or
--- 834_issue_origin_sharecrm_chat_validate, or
--- 840_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 843 did not invalidate it and this statement
+-- 834_issue_origin_sharecrm_chat_validate,
+-- 840_issue_origin_sharecrm_chat_validate, or
+-- 844_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 858 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 843 still NOT VALID (upstream 667/668 never
+-- A database that reaches 858 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 843's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 858's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
