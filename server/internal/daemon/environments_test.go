@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,9 +20,10 @@ import (
 )
 
 type recordingEnvironmentReporter struct {
-	mu    sync.Mutex
-	calls []environmentReportCall
-	err   error
+	mu          sync.Mutex
+	calls       []environmentReportCall
+	err         error
+	changesOnly bool
 }
 
 type environmentReportCall struct {
@@ -29,11 +31,11 @@ type environmentReportCall struct {
 	envs   []TaskEnvironmentReport
 }
 
-func (r *recordingEnvironmentReporter) ReportTaskEnvironments(_ context.Context, taskID string, envs []TaskEnvironmentReport) error {
+func (r *recordingEnvironmentReporter) ReportTaskEnvironments(_ context.Context, taskID string, envs []TaskEnvironmentReport) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, environmentReportCall{taskID: taskID, envs: envs})
-	return r.err
+	return r.err == nil && r.changesOnly, r.err
 }
 
 func (r *recordingEnvironmentReporter) take() []environmentReportCall {
@@ -94,6 +96,61 @@ func TestEnvironmentReportSendsChangesHeartbeatsAndAFinalEmptySnapshot(t *testin
 	s.report(ctx, now.Add(3*environmentHeartbeat))
 	if calls := reporter.take(); len(calls) != 0 {
 		t.Fatalf("an empty snapshot was sent again: %+v", calls)
+	}
+}
+
+// A server that tells unreachable environments from the runtime heartbeat
+// answers changes_only; it then gets a snapshot only when one changes.
+func TestEnvironmentReportSkipsTheHeartbeatWhenTheServerSaysChangesOnly(t *testing.T) {
+	s, reporter := newTestEnvironmentService(t)
+	reporter.changesOnly = true
+	ctx := context.Background()
+	now := time.Now()
+
+	s.detected = []localenv.Environment{detectedEnv("task-a", "detected:aaa")}
+	s.report(ctx, now)
+	if calls := reporter.take(); len(calls) != 1 {
+		t.Fatalf("first snapshot sent %d times, want 1", len(calls))
+	}
+	s.report(ctx, now.Add(10*environmentHeartbeat))
+	if calls := reporter.take(); len(calls) != 0 {
+		t.Fatalf("an unchanged snapshot was re-sent as a heartbeat: %+v", calls)
+	}
+
+	changed := detectedEnv("task-a", "detected:aaa")
+	changed.Detail = "Remote debugging on localhost:9229"
+	s.detected = []localenv.Environment{changed}
+	s.report(ctx, now.Add(11*environmentHeartbeat))
+	if calls := reporter.take(); len(calls) != 1 || calls[0].envs[0].Detail != changed.Detail {
+		t.Fatalf("a changed snapshot = %+v, want it sent once", calls)
+	}
+
+	s.detected = nil
+	s.report(ctx, now.Add(12*environmentHeartbeat))
+	if calls := reporter.take(); len(calls) != 1 || len(calls[0].envs) != 0 {
+		t.Fatalf("after the server stopped = %+v, want one empty snapshot", calls)
+	}
+}
+
+func TestReportTaskEnvironmentsReadsChangesOnly(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"accepted":1,"changes_only":true}`, true},
+		{`{"accepted":1}`, false},
+		{``, false},
+		{`not json`, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, tc.body)
+		}))
+		got, err := NewClient(srv.URL).ReportTaskEnvironments(context.Background(), "task", nil)
+		srv.Close()
+		if err != nil || got != tc.want {
+			t.Errorf("body %q: changes_only %v, err %v; want %v, nil", tc.body, got, err, tc.want)
+		}
 	}
 }
 

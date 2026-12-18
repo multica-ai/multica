@@ -24,15 +24,16 @@ const (
 	environmentTickInterval = 15 * time.Second
 	// Detection shells out to lsof on macOS, so it runs at half the tick rate.
 	environmentDetectEvery = 2
-	// A live snapshot is re-sent at least this often so the server can tell a
-	// daemon that went away from one that has nothing new to say.
+	// A live snapshot is re-sent at least this often so a server that predates
+	// changes_only can tell a daemon that went away from one that has nothing
+	// new to say. Newer servers tell that from the runtime heartbeat.
 	environmentHeartbeat    = time.Minute
 	environmentReportedFile = "reported.json"
 	environmentStartTimeout = 10 * time.Minute
 )
 
 type environmentReporter interface {
-	ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) error
+	ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) (changesOnly bool, err error)
 }
 
 // environmentService supervises the environments tasks start with
@@ -57,6 +58,9 @@ type environmentService struct {
 	sticky map[string]string
 	// reported is owned by the report loop: task ID → the last snapshot sent.
 	reported map[string]reportedSnapshot
+	// changesOnly, also the report loop's, is the server's last answer on
+	// whether an unchanged snapshot still has to be re-sent as a heartbeat.
+	changesOnly bool
 	// claiming marks runtimes with a command claim in flight; claimAgain
 	// asks that claim to run once more for a hint that arrived meanwhile.
 	claiming   map[string]bool
@@ -298,7 +302,8 @@ func (s *environmentService) resolve(cwd string) (localenv.Task, bool) {
 }
 
 // report sends each task's snapshot when it changed, as a heartbeat while it
-// is not empty, and once more as empty after its last environment is gone.
+// is not empty and the server still asks for one, and once more as empty
+// after its last environment is gone.
 func (s *environmentService) report(ctx context.Context, now time.Time) {
 	groups := make(map[string][]localenv.Environment)
 	declared := s.manager.Snapshot()
@@ -359,13 +364,14 @@ func (s *environmentService) report(ctx context.Context, now time.Time) {
 		if !had && len(envs) == 0 {
 			continue
 		}
-		if had && prev.fingerprint == fingerprint && (len(envs) == 0 || now.Sub(prev.sentAt) < environmentHeartbeat) {
+		if had && prev.fingerprint == fingerprint && (len(envs) == 0 || s.changesOnly || now.Sub(prev.sentAt) < environmentHeartbeat) {
 			continue
 		}
-		err := s.client.ReportTaskEnvironments(ctx, taskID, toEnvironmentReports(envs))
+		changesOnly, err := s.client.ReportTaskEnvironments(ctx, taskID, toEnvironmentReports(envs))
 		var reqErr *requestError
 		switch {
 		case err == nil:
+			s.changesOnly = changesOnly
 		case errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusForbidden):
 			// The task is gone or belongs to a workspace this daemon left;
 			// nothing will ever accept its snapshot.
