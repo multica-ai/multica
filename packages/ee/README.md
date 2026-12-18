@@ -1,8 +1,10 @@
 ## packages/ee
 
-Commercial client features. Files here are covered
-by [LICENSE](./LICENSE), not by the Multica License. The server half lives in
-`server/ee`.
+Client features that a later release may put behind a license key. Files here
+are covered by [LICENSE](./LICENSE), not by the Multica License. Under the
+current terms they are free to use and modify, including in self-hosted
+deployments, and hosting or embedding them for others needs a commercial
+license, as for the rest of Multica. The server half lives in `server/ee`.
 
 - **Dependency direction.** This package may import `@multica/core`, `@multica/ui`
   and `@multica/views`; those never import `@multica/ee`.
@@ -14,4 +16,4 @@ by [LICENSE](./LICENSE), not by the Multica License. The server half lives in
 
 | Feature |
 | --- |
-| `project-folders` (MUL-9390) |
+| `project-folders` |

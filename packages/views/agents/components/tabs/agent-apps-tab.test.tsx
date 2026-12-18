@@ -329,7 +329,7 @@ describe("AgentAppsTab on a plan without team app accounts (MUL-9491)", () => {
     const user = userEvent.setup();
     renderApps();
     // Once for the tab, once where "Allow all actions" would raise the level.
-    expect(await screen.findAllByText("Read-only. Upgrade to edit.")).toHaveLength(2);
+    expect(await screen.findAllByText("You can still remove, but adding needs an upgrade.")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Allow all actions" })).not.toBeInTheDocument();
     const sources = screen.getByRole("radiogroup", { name: "Account for Gmail" });
     expect(within(sources).getByRole("radio", { name: "Team account" })).toBeChecked();

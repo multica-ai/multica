@@ -184,6 +184,16 @@ func WithUserMessage(msg string, err error) error {
 	return &UserMessageError{Msg: msg, Err: err}
 }
 
+// UserMessage returns the friendly message FormatError prints for err by
+// default, without the --debug detail. A command uses it to add context, such
+// as which item of a batch failed, while keeping the kind-specific copy.
+func UserMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	return userMessage(err, DetectLanguage())
+}
+
 // WithUserMessageUnlessNetwork is WithUserMessage for a command whose custom
 // copy explains an HTTP-level refusal — a rejected token, a server that would
 // not issue one — and would be wrong for a transport failure. When err is a
@@ -412,8 +422,8 @@ var kindMessages = map[ErrorKind][2]string{
 		"请求超时：服务器未在规定时间内响应。请检查网络连接或稍后重试。可通过 MULTICA_HTTP_TIMEOUT 调高超时时间。",
 	},
 	KindNetworkTLSHandshakeTimeout: {
-		"TLS handshake timed out: the connection to the Multica server opened, but the secure handshake never completed. Something on this network path (security software, a VPN, a router, or a firewall) is probably dropping large TLS handshakes; curl or a browser on the same machine may still work. Retry with the environment variable GODEBUG=tlsmlkem=0 set, and keep it set for the CLI and the daemon if that fixes it. MULTICA_HTTP_TIMEOUT does not affect the handshake.",
-		"TLS 握手超时：已连上 Multica 服务器，但安全握手一直没有完成。通常是网络路径上的安全软件、VPN、路由器或防火墙丢弃了较大的 TLS 握手包，同一台机器上的 curl 或浏览器可能仍然正常。请设置环境变量 GODEBUG=tlsmlkem=0 后重试；若因此恢复，请为 CLI 和守护进程长期保留该设置。MULTICA_HTTP_TIMEOUT 对握手无效。",
+		"TLS handshake timed out: the connection to the Multica server opened, but the secure handshake never completed. Something on this network path (security software, a VPN, a router, or a firewall) is probably dropping large TLS handshakes; curl or a browser on the same machine may still work. Retry with the environment variable GODEBUG=tlsmlkem=0 set. If that fixes it, run `multica config set disable_tls_mlkem true` so the CLI and the daemon, including a daemon started at login, keep the setting. MULTICA_HTTP_TIMEOUT does not affect the handshake.",
+		"TLS 握手超时：已连上 Multica 服务器，但安全握手一直没有完成。通常是网络路径上的安全软件、VPN、路由器或防火墙丢弃了较大的 TLS 握手包，同一台机器上的 curl 或浏览器可能仍然正常。请设置环境变量 GODEBUG=tlsmlkem=0 后重试；若因此恢复，请运行 `multica config set disable_tls_mlkem true`，让 CLI 和守护进程（包括开机自启的守护进程）一直使用该设置。MULTICA_HTTP_TIMEOUT 对握手无效。",
 	},
 	KindNetworkStalled: {
 		"Transfer stalled: the connection stopped sending data before the response was complete. Check your network connection or try again. You can raise the no-progress budget with MULTICA_HTTP_STALL_TIMEOUT.",
@@ -511,6 +521,13 @@ func TaskTokenRejectedMessage() string {
 	return messageFor(KindTaskTokenRejected, DetectLanguage())
 }
 
+// TLSHandshakeTimeoutMessage returns the localized TLS handshake timeout
+// guidance. It is for callers that only see the failure as text (the daemon
+// start command reading its child's logs), so there is one copy of it.
+func TLSHandshakeTimeoutMessage() string {
+	return messageFor(KindNetworkTLSHandshakeTimeout, DetectLanguage())
+}
+
 // messageFor returns the localized message for a kind.
 func messageFor(kind ErrorKind, lang Language) string {
 	m, ok := kindMessages[kind]
@@ -580,6 +597,11 @@ func userMessage(err error, lang Language) string {
 		if kind == KindAuthRequired && httpErr.TaskScoped {
 			return messageFor(KindTaskTokenRejected, lang)
 		}
+		// A rate limit names which limit was hit and what to use instead of
+		// polling; the wait comes from Retry-After. The CLI does not retry.
+		if kind == KindRateLimited {
+			return rateLimitedMessage(httpErr, lang)
+		}
 		// Validation and conflict errors carry a useful server-provided
 		// message; surface it instead of the generic line. A body we cannot
 		// recognize still falls back to the template, so this never dumps a
@@ -599,6 +621,23 @@ func userMessage(err error, lang Language) string {
 	// whose message is already meant for the user (e.g. a missing argument or
 	// a validation message constructed in a command). Show it as-is.
 	return strings.TrimSpace(err.Error())
+}
+
+func rateLimitedMessage(httpErr *HTTPError, lang Language) string {
+	msg := messageFor(KindRateLimited, lang)
+	if serverMsg := extractServerMessage(httpErr.Body); serverMsg != "" {
+		msg = serverMsg
+		if lang == LangZH {
+			msg = "请求过于频繁：" + serverMsg
+		}
+	}
+	if httpErr.RetryAfter > 0 {
+		if lang == LangZH {
+			return fmt.Sprintf("%s（%d 秒后可重试）", msg, httpErr.RetryAfter)
+		}
+		return fmt.Sprintf("%s (you can retry in %d seconds)", msg, httpErr.RetryAfter)
+	}
+	return msg
 }
 
 // extractServerMessage tries to pull a human-readable message out of a JSON

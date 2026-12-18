@@ -41,6 +41,7 @@
     "new_autopilot": "새 오토파일럿",
     "chat_with_agent": "에이전트와 채팅",
     "change_theme": "테마 변경...",
+    "cycle_page_width": "페이지 너비 전환",
     "send_feedback": "피드백 보내기",
     "copy_issue_link": "태스크 링크 복사",
     "copy_identifier": "식별자 복사 ({{identifier}})",
@@ -89,7 +90,8 @@
     "archive": "보관",
     "mark_unread": "읽지 않음으로 표시",
     "mark_all_read": "인박스 모두 읽음으로 표시",
-    "archive_all_read": "읽은 인박스 항목 모두 보관"
+    "archive_all_read": "읽은 인박스 항목 모두 보관",
+    "mark_done_archive": "완료로 표시하고 보관"
   },
   "chat": {
     "link_project": "프로젝트에 연결...",
@@ -148,7 +150,10 @@
     "agent": "에이전트",
     "autopilot": "오토파일럿",
     "squad": "스쿼드",
-    "member": "멤버"
+    "member": "멤버",
+    "doc": "문서",
+    "chat": "채팅",
+    "view": "뷰"
   },
   "footer": {
     "navigate": "선택",

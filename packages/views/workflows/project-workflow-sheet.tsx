@@ -184,7 +184,7 @@ function FlowRow({
   const step = workflow.steps.find((s) => s.status_key === statusKey);
   const label = handlerLabel(step);
   const actor = stepHandlerActor(step, project);
-  const accepts = statusAcceptsHandoff(statusKey);
+  const accepts = statusAcceptsHandoff(statusKey, catalog);
 
   return (
     <li className={cn("rounded-lg border border-surface-border", expanded && "bg-card")}>

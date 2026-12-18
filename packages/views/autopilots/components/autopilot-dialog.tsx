@@ -56,7 +56,7 @@ import type {
   AutopilotTrigger,
   UpdateAutopilotRequest,
 } from "@multica/core/types";
-import { TitleEditor, ContentEditor, type TitleEditorRef } from "../../editor";
+import { TitleEditor, ContentEditor, type TitleEditorRef, type ContentEditorRef } from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { ProjectPicker } from "../../projects/components/project-picker";
@@ -139,6 +139,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
   const openedRef = useRef(initial);
 
   const [title, setTitle] = useState(initial.title ?? "");
+  const runbookRef = useRef<ContentEditorRef>(null);
   const [description, setDescription] = useState(initial.description ?? "");
   const [projectId, setProjectId] = useState<string | null>(initial.project_id ?? null);
   const [assigneeType, setAssigneeType] = useState<AutopilotAssigneeType>(
@@ -302,6 +303,11 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       else assigneeTriggerRef.current?.focus();
       return;
     }
+    // Snapshot before schedule validation awaits. Flushing consumes the
+    // pending update, so keep it in state for a retry as well.
+    const pending = runbookRef.current?.flushPendingUpdate();
+    if (pending != null) setDescription(pending);
+    const runbook = pending ?? description;
     setSubmitting(true);
     try {
       if (scheduleWillBeWritten && !(await scheduleGate.ensureAccepted(schedule))) {
@@ -311,7 +317,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       if (isCreate) {
         const autopilot = await createAutopilot.mutateAsync({
           title: title.trim(),
-          description: description.trim() || undefined,
+          description: runbook.trim() || undefined,
           project_id: projectId,
           assignee_type: assigneeType,
           assignee_id: assigneeId,
@@ -363,7 +369,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
         const opened = openedRef.current;
         const changes: UpdateAutopilotRequest = {};
         if (title !== opened.title) changes.title = title.trim();
-        if (description !== opened.description) changes.description = description.trim() || null;
+        if (runbook !== opened.description) changes.description = runbook.trim() || null;
         if (projectId !== opened.project_id) changes.project_id = projectId;
         if (assigneeType !== opened.assignee_type || assigneeId !== opened.assignee_id) {
           changes.assignee_type = assigneeType;
@@ -580,6 +586,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
             <div className="flex-1 min-h-0 px-6 pb-6 flex flex-col lg:h-full">
               <div className="min-h-[200px] lg:min-h-0 lg:h-full overflow-y-auto rounded-lg border border-border bg-background transition-colors focus-within:border-input px-4 py-3">
                 <ContentEditor
+                  ref={runbookRef}
                   defaultValue={initial.description ?? ""}
                   placeholder={t(($) => $.dialog.description_placeholder)}
                   onUpdate={setDescription}
@@ -676,7 +683,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           <div className="flex items-center gap-1.5 text-caption text-muted-foreground min-w-0">
             {!showScheduleEmptyState && (
               <>
-                <Zap className="size-3.5 text-amber-500 shrink-0" />
+                <Zap className="size-3.5 text-warning shrink-0" />
                 <span className="truncate">{t(($) => $.dialog.auto_run_hint)}</span>
               </>
             )}
@@ -1122,7 +1129,7 @@ function WebhookCreatedPanel({
             <WebhookUrlField url={url} size="md" />
           </div>
 
-          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-caption text-amber-700 dark:text-amber-400 leading-relaxed">
+          <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground leading-relaxed">
             {t(($) => $.dialog.webhook_created_warning)}
           </div>
         </div>

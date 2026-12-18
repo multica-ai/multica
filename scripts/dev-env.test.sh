@@ -301,6 +301,7 @@ assert_start_api() {
     stop_component() { printf 'stop %s\n' "$1" >> "$events"; }
     launch_detached() {
       printf 'launch %s\n' "$1" >> "$events"
+      printf '%s\n' "$*" > "$STATE_DIR/launch-args"
       printf '101\n' > "$(pid_file api)"
       TEST_COMMIT=bbb2222
     }
@@ -312,6 +313,10 @@ assert_start_api() {
     require_contains "$out" "$expected_output"
     [ "$(cat "$events")" = "$expected_events" ] \
       || fail "$case_name events = $(cat "$events"), want $expected_events"
+    # A non-dumpable api hides its socket from lsof and ss on Linux, so the
+    # ownership check could never pass.
+    [ ! -f "$STATE_DIR/launch-args" ] \
+      || require_contains "$STATE_DIR/launch-args" "MULTICA_ALLOW_PROCESS_DUMP=1"
     [ "$(cat "$(api_build_file)" 2>/dev/null)" = "$expected_build" ] \
       || fail "$case_name recorded api build = '$(cat "$(api_build_file)" 2>/dev/null)', want '$expected_build'"
   )
@@ -361,7 +366,7 @@ assert_start_api_collab() {
     launch_detached() {
       local arg wiring=""
       for arg in "$@"; do
-        case "$arg" in COLLAB_INTERNAL_URL=*) wiring="$arg" ;; esac
+        case "$arg" in COLLAB_INTERNAL_URL=*|COLLAB_CALLBACK_ADDR=*) wiring="${wiring:+$wiring }$arg" ;; esac
       done
       printf 'launch %s %s\n' "$1" "$wiring" >> "$events"
       printf '101\n' > "$(pid_file api)"
@@ -641,6 +646,23 @@ if bash -c 'source "$1"; api_started_after '\''{"status":"ok"}'\'' 1' _ "$root_d
   fail "legacy /health without started_at was accepted as current"
 fi
 
+# lsof before 4.94 skips processes whose name contains a space, such as Next's
+# "next-server (v…)", so an empty lsof answer falls back to ss on Linux.
+assert_port_listener_pid() {
+  local case_name=$1 lsof_out=$2 ss_out=$3 expected=$4
+  local bin="$tmp_dir/listener-$case_name"
+  mkdir -p "$bin"
+  printf '#!/usr/bin/env bash\nprintf %%s %q\n' "$lsof_out" > "$bin/lsof"
+  printf '#!/usr/bin/env bash\nprintf %%s %q\n' "$ss_out" > "$bin/ss"
+  chmod +x "$bin/lsof" "$bin/ss"
+  local got
+  got="$(PATH="$bin:$PATH" bash -c 'source "$1"; port_listener_pid 13000' _ "$root_dir/scripts/dev-env.sh")"
+  [ "$got" = "$expected" ] || fail "port_listener_pid $case_name = '$got', want '$expected'"
+}
+assert_port_listener_pid lsof $'200\n' 'LISTEN 0 511 *:13000 *:* users:(("node",pid=999,fd=22))' 200
+assert_port_listener_pid ss-fallback '' 'LISTEN 0 511 *:13000 *:* users:(("next-server (v1",pid=420,fd=22))' 420
+assert_port_listener_pid free '' '' ''
+
 # Listener ownership follows the process tree, not only the launcher's process
 # group. Turbo/pnpm can create a nested process group for Next while keeping the
 # listener below the launcher in the PPID chain.
@@ -692,12 +714,12 @@ assert_start_api old-commit aaa1111 "100 fp-now" "is ours but not commit bbb2222
 # restarts an api whose wiring no longer matches.
 assert_start_api_collab selected-new "api collab web" 0 - \
   "is not connected to collab on :14000; restarting it" \
-  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000' "http://localhost:14000"
+  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000 COLLAB_CALLBACK_ADDR=127.0.0.1:15000' "http://localhost:14000"
 assert_start_api_collab selected-wired "api collab web" 0 "http://localhost:14000" \
   "api already running on :18080" "" "http://localhost:14000"
 assert_start_api_collab running-unselected "api web" 1 "" \
   "is not connected to collab on :14000; restarting it" \
-  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000' "http://localhost:14000"
+  $'stop api\nlaunch api COLLAB_INTERNAL_URL=http://localhost:14000 COLLAB_CALLBACK_ADDR=127.0.0.1:15000' "http://localhost:14000"
 assert_start_api_collab gone "api web" 0 "http://localhost:14000" \
   "points at a collab service that is not running; restarting it" \
   $'stop api\nlaunch api COLLAB_INTERNAL_URL=' ""
@@ -711,9 +733,9 @@ stopped_in="$(bash -c 'source "$1"; stop_order api collab web daemon' _ "$root_d
 assert_collab_secret
 assert_start_collab running 200 1 0 "collab already running on :14000 (pid 200)" ""
 assert_start_collab hung 200 0 0 "is ours but not answering /health; restarting it" \
-  $'stop collab\nlaunch collab COLLAB_PORT=14000 MULTICA_API_URL=http://localhost:18080'
+  $'stop collab\nlaunch collab COLLAB_PORT=14000 MULTICA_API_URL=http://127.0.0.1:15000'
 assert_start_collab fresh "" 1 0 "collab serving ws://localhost:14000 (pid 200)" \
-  $'launch collab COLLAB_PORT=14000 MULTICA_API_URL=http://localhost:18080'
+  $'launch collab COLLAB_PORT=14000 MULTICA_API_URL=http://127.0.0.1:15000'
 assert_start_collab foreign 999 1 1 "Port 14000 is busy: pid 999" ""
 assert_component_state collab-running collab 200 - 1 running "pid 200"
 assert_component_state collab-busy collab 200 - 0 busy "not answering /health"
@@ -979,7 +1001,7 @@ oneline_up() (
     printf 'gitdir: %s/.git-dir\n' "$checkout" > "$checkout/.git"
     cd "$checkout"
   else
-    printf 'FF_DOCS_V1=true\n%s' "${ONELINE_ENV:-}" > "$checkout/.env"
+    printf 'FF_ISSUE_DESCRIPTION_LIVE=true\n%s' "${ONELINE_ENV:-}" > "$checkout/.env"
   fi
   export MULTICA_DEV_HOME="$tmp_dir/dev-$(basename "$checkout")" MULTICA_DEV_TMPDIR="$tmp_dir/dev-tmp"
   export PATH="$oneline_bin:$PATH"
@@ -1002,7 +1024,7 @@ oneline_up "$oneline_checkout" GO_ENV_LOG="$oneline_env_log" > "$out" 2>&1 || st
   [ "$BACKEND_PORT" = $((18080 + OFFSET)) ] || fail "one-line .env registered backend $BACKEND_PORT for slot $OFFSET"
   [ "$DB_NAME" = "multica_oneline_checkout_$OFFSET" ] || fail "one-line .env registered database $DB_NAME"
   [ "$DATABASE_URL" = "$(slot_url "$DB_NAME")" ] || fail "one-line .env registered DATABASE_URL $DATABASE_URL"
-  for line in FF_DOCS_V1=true "PORT=$BACKEND_PORT" "FRONTEND_PORT=$FRONTEND_PORT" "POSTGRES_DB=$DB_NAME" \
+  for line in FF_ISSUE_DESCRIPTION_LIVE=true "PORT=$BACKEND_PORT" "FRONTEND_PORT=$FRONTEND_PORT" "POSTGRES_DB=$DB_NAME" \
     "DATABASE_URL=$DATABASE_URL" "MULTICA_PUBLIC_URL=http://localhost:$BACKEND_PORT" \
     "LOCAL_UPLOAD_BASE_URL=http://localhost:$BACKEND_PORT" \
     "GOOGLE_REDIRECT_URI=http://localhost:$FRONTEND_PORT/auth/callback"; do

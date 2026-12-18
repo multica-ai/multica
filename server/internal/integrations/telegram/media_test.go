@@ -59,6 +59,50 @@ func TestInboundPhotoWithCaptionCarriesMediaAndPlaceholder(t *testing.T) {
 	}
 }
 
+// Telegram always populates Message.Document alongside Message.Animation for
+// backward compatibility. mediaFromMessage must match classifyMessage and keep
+// the Animation payload instead of falling through to Document.
+func TestInboundAnimationWithFallbackDocumentPrefersAnimation(t *testing.T) {
+	u := Update{UpdateID: 1, Message: &Message{
+		MessageID: 8, From: &User{ID: 111, FirstName: "Ada"}, Chat: Chat{ID: 555, Type: "private"},
+		Caption: "look at this",
+		Animation: &FileRef{
+			FileID: "anim-1", FileUniqueID: "u-anim-1", FileName: "wave.mp4", MimeType: "video/mp4", FileSize: 42000,
+		},
+		Document: &FileRef{
+			FileID: "doc-fallback", FileUniqueID: "u-doc-fallback", FileName: "wave.mp4", MimeType: "video/mp4", FileSize: 42000,
+		},
+	}}
+	msg, ok := inboundFromUpdate(u, 999, "my_bot")
+	if !ok {
+		t.Fatal("animation must be ingested")
+	}
+	if msg.Type != channel.MsgTypeVideo {
+		t.Fatalf("type = %q, want %q", msg.Type, channel.MsgTypeVideo)
+	}
+	if msg.Text != "[Animation]\nlook at this" {
+		t.Fatalf("text = %q, want %q", msg.Text, "[Animation]\nlook at this")
+	}
+	raw, err := decodeTelegramRaw(msg)
+	if err != nil || len(raw.Media) != 1 {
+		t.Fatalf("raw media missing: %+v err=%v", raw, err)
+	}
+	media := raw.Media[0]
+	if media.Kind != channel.MsgTypeVideo || media.FileID != "anim-1" || media.Placeholder != "[Animation]" {
+		t.Fatalf("media = %+v, want animation media", media)
+	}
+
+	// A plain document without Animation still classifies as a file.
+	docOnly := Update{UpdateID: 2, Message: &Message{
+		MessageID: 9, From: &User{ID: 111, FirstName: "Ada"}, Chat: Chat{ID: 555, Type: "private"},
+		Document: &FileRef{FileID: "doc-1", FileUniqueID: "u-doc-1", FileName: "spec.pdf", MimeType: "application/pdf", FileSize: 1024},
+	}}
+	docMsg, ok := inboundFromUpdate(docOnly, 999, "my_bot")
+	if !ok || docMsg.Type != channel.MsgTypeFile || docMsg.Text != "[File: spec.pdf]" {
+		t.Fatalf("doc-only msg = %+v ok=%v", docMsg, ok)
+	}
+}
+
 // nthOccurrence scans the way the engine does (channel/engine/session.go
 // nthSubstringIndex): non-overlapping, left to right, zero-based.
 func nthOccurrence(s, marker string, n int) int {
@@ -204,10 +248,8 @@ func TestInboundControlCommandWithPhotoKeepsMediaTurn(t *testing.T) {
 // A reply to a message that carries a file selects that file, in a private
 // chat and whoever sent it — here the bot's own photo, one of several the
 // agent sent — so the quote is rendered and the file fetched the way a group
-// member's quoted photo is. A quoted text in a private chat is already part
-// of the one continuous session and stays unrendered, as before; and a reply
-// that addresses nobody in a group is neither rendered nor fetched, since the
-// Router drops it.
+// member's quoted photo is. A reply that addresses nobody in a group is neither
+// rendered nor fetched, since the Router drops it.
 func TestInboundReplyToFileQuotesAndFetchesIt(t *testing.T) {
 	ada := &User{ID: 111, FirstName: "Ada"}
 	botPhoto := &Message{
@@ -228,17 +270,6 @@ func TestInboundReplyToFileQuotesAndFetchesIt(t *testing.T) {
 	raw, _ := decodeTelegramRaw(msg)
 	if len(raw.Media) != 1 || raw.Media[0].FileID != "bot-photo" || raw.Media[0].Placeholder != "[Image]" || raw.Media[0].PlaceholderIndex != 0 {
 		t.Fatalf("media = %+v, want the quoted photo at occurrence 0", raw.Media)
-	}
-
-	msg, ok = inboundFromUpdate(Update{UpdateID: 2, Message: &Message{
-		MessageID: 8, From: ada, Chat: Chat{ID: 555, Type: "private"},
-		Text: "expand on that", ReplyToMessage: &Message{MessageID: 4, From: &User{ID: 999, IsBot: true}, Text: "earlier answer"},
-	}}, 999, "my_bot")
-	if !ok || msg.HasSelectedContext || msg.Text != "expand on that" {
-		t.Fatalf("message = %+v", msg)
-	}
-	if raw, _ := decodeTelegramRaw(msg); len(raw.Media) != 0 {
-		t.Fatalf("media = %+v, want none", raw.Media)
 	}
 
 	msg, ok = inboundFromUpdate(groupUpdate(9, ada, "which one is this?", &Message{
@@ -607,8 +638,44 @@ func TestMediaResolverKeepsTheFilesThatFetchedAndNotifiesOnce(t *testing.T) {
 	if len(got.MediaRefs) != 1 || got.MediaRefs[0].InlinePlaceholder != "[Image]" || got.MediaRefs[0].InlineIndex != 0 {
 		t.Fatalf("media refs = %+v, want only the photo", got.MediaRefs)
 	}
-	if len(bot.notices) != 1 || bot.notices[0].Text != msgMediaUnavailable {
+	if len(bot.notices) != 1 || bot.notices[0].Text != fmt.Sprintf(msgSomeMediaUnavailable, 1, 2) {
 		t.Fatalf("notices = %+v, want exactly one", bot.notices)
+	}
+}
+
+// A message with several files stops fetching short of the Router's media
+// deadline, so a slow last file does not cost the ones already stored: the
+// Router keeps refs only when the resolver returns in time.
+func TestMediaResolverStopsBeforeTheDeadlineAndKeepsWhatFetched(t *testing.T) {
+	bot := &fakeBotFiles{files: map[string]fakeBotFile{
+		"fast": {path: "photos/fast.jpg", data: []byte("x")},
+		"slow": {path: "photos/slow.jpg", data: []byte("y")},
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/photos/slow.jpg") {
+			<-r.Context().Done()
+			return
+		}
+		bot.serve(w, r)
+	}))
+	defer srv.Close()
+	r := NewMediaResolver(nil, newFakeObjectStore(nil), &fakeMediaLedger{}, srv.URL, srv.Client(), testLogger())
+	inst, chatMessageID, msg := mediaResolverFixture(t,
+		inboundMedia{Kind: channel.MsgTypeImage, FileID: "fast", Placeholder: "[Image]", PlaceholderIndex: 0},
+		inboundMedia{Kind: channel.MsgTypeImage, FileID: "slow", Placeholder: "[Image]", PlaceholderIndex: 1},
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+
+	got := r.ResolveMedia(ctx, inst, engine.ResolvedIdentity{}, pgtype.UUID{}, chatMessageID, msg)
+	if ctx.Err() != nil {
+		t.Fatal("resolver ran past the media deadline")
+	}
+	if len(got.MediaRefs) != 1 || got.MediaRefs[0].InlineIndex != 0 {
+		t.Fatalf("media refs = %+v, want the fast photo", got.MediaRefs)
+	}
+	if len(bot.notices) != 1 || bot.notices[0].Text != fmt.Sprintf(msgSomeMediaUnavailable, 1, 2) {
+		t.Fatalf("notices = %+v, want one naming the missing file", bot.notices)
 	}
 }
 
@@ -666,6 +733,31 @@ func TestSendMediaPostsMultipart(t *testing.T) {
 	}
 }
 
+// Telegram drops the backslash of an escape it does not know, so a space
+// written as \u3000 reaches the recipient as "u3000" in the middle of the name.
+func TestSendMediaKeepsTheFilename(t *testing.T) {
+	var got multipartRecord
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = recordMultipart(t, r)
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":8,"chat":{"id":42,"type":"private"}}}`))
+	}))
+	defer srv.Close()
+	for _, name := range []string{
+		"report.pdf",
+		"報告書\u3000最終版.pdf",               // ideographic space
+		"Screenshot 3.04.05\u202fPM.png", // what macOS puts before AM and PM
+		"👩\u200d💻 notes.md",              // joined emoji
+		`the "final" one.pdf`,
+	} {
+		_, err := newBotAPI(srv.URL, "123:secret", srv.Client()).SendMedia(context.Background(), sendMediaParams{
+			ChatID: 42, Field: "document", Filename: name, ContentType: "application/pdf", Data: []byte("pdf"),
+		})
+		if err != nil || got.part != "document" || got.filename != name {
+			t.Errorf("part = %q, filename = %q, want %q (err %v)", got.part, got.filename, name, err)
+		}
+	}
+}
+
 // ---- attachment hop ----
 
 // attachmentOnlyQueries answers the one query the hop runs; everything else on
@@ -698,6 +790,13 @@ type fakeBotUploads struct {
 	sends    []multipartRecord
 	messages []string
 	reject   map[string]string // method -> error description (400)
+	// throttle answers that many uploads with a 429 carrying retryAfter
+	// seconds before serving them normally.
+	throttle   int
+	retryAfter int
+	// throttleMessages does the same for sendMessage; a refused message is
+	// not recorded in messages.
+	throttleMessages int
 }
 
 func (f *fakeBotUploads) serve(t *testing.T) http.HandlerFunc {
@@ -707,6 +806,11 @@ func (f *fakeBotUploads) serve(t *testing.T) http.HandlerFunc {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if method == "sendMessage" || method == "editMessageText" {
+			if f.throttleMessages > 0 {
+				f.throttleMessages--
+				_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after %d","parameters":{"retry_after":%d}}`, f.retryAfter, f.retryAfter)
+				return
+			}
 			var body sendMessageParams
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			f.messages = append(f.messages, body.Text)
@@ -715,6 +819,11 @@ func (f *fakeBotUploads) serve(t *testing.T) http.HandlerFunc {
 		}
 		rec := recordMultipart(t, r)
 		f.sends = append(f.sends, rec)
+		if f.throttle > 0 {
+			f.throttle--
+			_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after %d","parameters":{"retry_after":%d}}`, f.retryAfter, f.retryAfter)
+			return
+		}
 		if desc, refused := f.reject[method]; refused {
 			_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":%q}`, desc)
 			return
@@ -775,8 +884,10 @@ func TestSendAttachmentsPicksMethodByContentType(t *testing.T) {
 		attachmentRow(2, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
 		attachmentRow(3, "https://cdn.example/k/clip.mp4", "clip.mp4", "video/mp4", 3),
 		attachmentRow(4, "https://cdn.example/k/notes", "notes", "text/plain", 3),
+		attachmentRow(5, "https://cdn.example/k/demo.gif", "demo.gif", "image/gif", 3),
 	}}, map[string][]byte{
 		"k/shot": []byte("png"), "k/report.pdf": []byte("pdf"), "k/clip.mp4": []byte("mp4"), "k/notes": []byte("txt"),
+		"k/demo.gif": []byte("gif"),
 	})
 
 	o.deliverAttachments(context.Background(), attachmentReply(target))
@@ -786,6 +897,7 @@ func TestSendAttachmentsPicksMethodByContentType(t *testing.T) {
 		{"sendDocument", "document", "report.pdf"},
 		{"sendVideo", "video", "clip.mp4"},
 		{"sendDocument", "document", "notes.txt"},
+		{"sendAnimation", "animation", "demo.gif"},
 	}
 	if len(bot.sends) != len(want) {
 		t.Fatalf("sends = %+v", bot.sends)
@@ -830,6 +942,173 @@ func TestSendAttachmentsTellsUserAboutFilesThatDidNotArrive(t *testing.T) {
 	if len(bot.sends) != 2 || bot.sends[0].method != "sendPhoto" || bot.sends[1].method != "sendDocument" {
 		t.Fatalf("sends = %+v", bot.sends)
 	}
+	if len(bot.messages) != 1 || bot.messages[0] != attachmentNoticeText {
+		t.Fatalf("notice = %q", bot.messages)
+	}
+}
+
+// A 429 is Telegram refusing the upload outright, so the file is sent again
+// once the mandated wait is over; several files in one reply to a group can
+// run into the per-chat limit.
+func TestSendAttachmentsWaitsOutARateLimit(t *testing.T) {
+	bot := &fakeBotUploads{throttle: 1, retryAfter: 3}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf")})
+	var waited []time.Duration
+	o.wait = func(_ context.Context, d time.Duration) error { waited = append(waited, d); return nil }
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(bot.sends) != 2 || bot.sends[0].method != "sendDocument" || bot.sends[1].method != "sendDocument" {
+		t.Fatalf("sends = %+v", bot.sends)
+	}
+	if len(waited) != 1 || waited[0] != 3*time.Second {
+		t.Fatalf("waited = %v, want [3s]", waited)
+	}
+	if len(bot.messages) != 0 {
+		t.Fatalf("a delivered file needs no notice, got %q", bot.messages)
+	}
+}
+
+// A backoff longer than the hop is willing to hold its slot for is not
+// waited out by the upload. Telegram limits the bot per chat, so the files
+// after it are not tried either, and the notice — refused the same way if
+// sent at once — waits the backoff out after the slot is given back.
+func TestSendAttachmentsDoesNotWaitOutALongRateLimit(t *testing.T) {
+	long := attachmentRetryLimit + time.Second
+	bot := &fakeBotUploads{throttle: 1, retryAfter: int(long / time.Second)}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+		attachmentRow(2, "https://cdn.example/k/notes.pdf", "notes.pdf", "application/pdf", 3),
+		attachmentRow(3, "https://cdn.example/k/data.pdf", "data.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf"), "k/notes.pdf": []byte("pdf"), "k/data.pdf": []byte("pdf")})
+	var waited []time.Duration
+	o.wait = func(_ context.Context, d time.Duration) error {
+		if held := len(attachmentSlots); held != 0 {
+			t.Errorf("the notice waits holding %d slot(s)", held)
+		}
+		waited = append(waited, d)
+		return nil
+	}
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(bot.sends) != 1 {
+		t.Fatalf("sends = %+v, want only the refused upload", bot.sends)
+	}
+	if len(waited) != 1 || waited[0] != long {
+		t.Fatalf("waited = %v, want [%v]", waited, long)
+	}
+	if len(bot.messages) != 1 || bot.messages[0] != attachmentNoticeText {
+		t.Fatalf("notice = %q", bot.messages)
+	}
+}
+
+// The notice is a message to a chat that may be rate limited on its own: a
+// 429 on it is waited out once, like the uploads'.
+func TestSendAttachmentsNoticeWaitsOutItsOwnRateLimit(t *testing.T) {
+	bot := &fakeBotUploads{reject: map[string]string{"sendDocument": "Bad Request: file is too big"}, throttleMessages: 1, retryAfter: 4}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf")})
+	var waited []time.Duration
+	o.wait = func(_ context.Context, d time.Duration) error { waited = append(waited, d); return nil }
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(waited) != 1 || waited[0] != 4*time.Second {
+		t.Fatalf("waited = %v, want [4s]", waited)
+	}
+	if len(bot.messages) != 1 || bot.messages[0] != attachmentNoticeText {
+		t.Fatalf("notice = %q", bot.messages)
+	}
+}
+
+// A rate limit that outlasts the delivery's budget is not sent into: the
+// notice would only be refused again.
+func TestSendAttachmentsNoticeGivesUpWhenTheBudgetRunsOut(t *testing.T) {
+	bot := &fakeBotUploads{throttle: 1, retryAfter: int((attachmentRetryLimit + time.Second) / time.Second)}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf")})
+	o.wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(bot.sends) != 1 || len(bot.messages) != 0 {
+		t.Fatalf("sends=%+v messages=%q", bot.sends, bot.messages)
+	}
+}
+
+// A short backoff the upload's own retry did not clear fails that file only:
+// it is waited out, and the next file goes once the chat accepts again.
+func TestSendAttachmentsWaitsOutAShortRateLimitBeforeTheNextFile(t *testing.T) {
+	bot := &fakeBotUploads{throttle: 2, retryAfter: 1}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+		attachmentRow(2, "https://cdn.example/k/notes.pdf", "notes.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf"), "k/notes.pdf": []byte("pdf")})
+	var waited []time.Duration
+	o.wait = func(_ context.Context, d time.Duration) error { waited = append(waited, d); return nil }
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(bot.sends) != 3 || bot.sends[0].filename != "report.pdf" || bot.sends[1].filename != "report.pdf" || bot.sends[2].filename != "notes.pdf" {
+		t.Fatalf("sends = %+v", bot.sends)
+	}
+	if len(waited) != 2 || waited[0] != time.Second || waited[1] != time.Second {
+		t.Fatalf("waited = %v, want [1s 1s]", waited)
+	}
+	if len(bot.messages) != 1 || bot.messages[0] != attachmentNoticeText {
+		t.Fatalf("notice = %q", bot.messages)
+	}
+}
+
+// A budget that runs out while a short backoff is being waited out between
+// files leaves that backoff owed: the notice does not go into a chat that is
+// still rate limited.
+func TestSendAttachmentsBudgetRunsOutDuringAShortRateLimit(t *testing.T) {
+	bot := &fakeBotUploads{throttle: 2, retryAfter: 1}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{rows: []db.Attachment{
+		attachmentRow(1, "https://cdn.example/k/report.pdf", "report.pdf", "application/pdf", 3),
+		attachmentRow(2, "https://cdn.example/k/notes.pdf", "notes.pdf", "application/pdf", 3),
+	}}, map[string][]byte{"k/report.pdf": []byte("pdf"), "k/notes.pdf": []byte("pdf")})
+	waits := 0
+	o.wait = func(context.Context, time.Duration) error {
+		waits++
+		if waits == 1 {
+			return nil // the upload's own retry
+		}
+		return context.DeadlineExceeded
+	}
+
+	o.deliverAttachments(context.Background(), attachmentReply(target))
+
+	if len(bot.sends) != 2 || bot.sends[0].filename != "report.pdf" || bot.sends[1].filename != "report.pdf" {
+		t.Fatalf("sends = %+v", bot.sends)
+	}
+	if len(bot.messages) != 0 {
+		t.Fatalf("a notice went into a rate limited chat past the budget: %q", bot.messages)
+	}
+}
+
+// A notice sent after a wait stays inside the delivery's budget, which the
+// wait was counted against; one sent straight away keeps its own, so a
+// delivery whose uploads used up the budget still says so.
+func TestTellUserAfterKeepsAWaitedNoticeInsideTheBudget(t *testing.T) {
+	bot := &fakeBotUploads{}
+	o, target := newAttachmentOutbound(t, bot, &attachmentOnlyQueries{}, nil)
+	api := newBotAPI(o.apiBase, target.botToken, o.client)
+	spent, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	o.tellUserAfter(spent, api, target, attachmentNoticeText, time.Second)
+	if len(bot.messages) != 0 {
+		t.Fatalf("a notice past the budget was sent: %q", bot.messages)
+	}
+
+	o.tellUserAfter(spent, api, target, attachmentNoticeText, 0)
 	if len(bot.messages) != 1 || bot.messages[0] != attachmentNoticeText {
 		t.Fatalf("notice = %q", bot.messages)
 	}
@@ -889,6 +1168,9 @@ func TestOutboundMediaHelpers(t *testing.T) {
 		{"image/png; charset=binary", 10, "photo"},
 		{"image/svg+xml", 10, "document"},
 		{"image/png", maxOutboundPhotoBytes + 1, "document"},
+		// Telegram keeps one still frame of a GIF sent as a photo.
+		{"image/gif", 10, "animation"},
+		{"image/gif", maxOutboundPhotoBytes + 1, "animation"},
 		{"video/mp4", 10, "video"},
 		{"video/quicktime", 10, "document"},
 		{"audio/mpeg", 10, "audio"},
@@ -1072,5 +1354,20 @@ func TestReview8545PostgresSupersededAttemptDoesNotSendFiles(t *testing.T) {
 	}
 	if bot.messages[1] != "retry complete answer" {
 		t.Fatalf("retry's answer not delivered: %q methods=%v", bot.messages[1], bot.methods)
+	}
+}
+
+// One file keeps the whole budget, however little is left: stopping early
+// would keep nothing.
+func TestMediaResolverGivesASingleFileTheWholeBudget(t *testing.T) {
+	bot := &fakeBotFiles{files: map[string]fakeBotFile{"fast": {path: "photos/fast.jpg", data: []byte("x")}}}
+	srv := httptest.NewServer(http.HandlerFunc(bot.serve))
+	defer srv.Close()
+	r := NewMediaResolver(nil, newFakeObjectStore(nil), &fakeMediaLedger{}, srv.URL, srv.Client(), testLogger())
+	inst, chatMessageID, msg := mediaResolverFixture(t, inboundMedia{Kind: channel.MsgTypeImage, FileID: "fast", Placeholder: "[Image]"})
+	ctx, cancel := context.WithTimeout(context.Background(), mediaStopEarly-time.Second)
+	defer cancel()
+	if got := r.ResolveMedia(ctx, inst, engine.ResolvedIdentity{}, pgtype.UUID{}, chatMessageID, msg); len(got.MediaRefs) != 1 || len(bot.notices) != 0 {
+		t.Fatalf("refs = %+v notices = %+v", got.MediaRefs, bot.notices)
 	}
 }

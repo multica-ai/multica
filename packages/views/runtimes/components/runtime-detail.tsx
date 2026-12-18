@@ -38,7 +38,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
   OBJECT_PAGE_BODY,
@@ -201,7 +201,7 @@ export function RuntimeDetail({
           />
         }
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <ObjectIdentity
             media={
               <div className="flex size-12 items-center justify-center rounded-xl border bg-muted/50">
@@ -454,9 +454,11 @@ export function ServingAgentList({
               {wl && detail && detail.workload !== "idle" && (
                 <span className={`inline-flex items-center gap-1 ${wl.textClass}`}>
                   <span className="text-muted-foreground">·</span>
-                  <wl.icon
-                    className={`h-3 w-3 ${detail.workload === "working" ? "animate-spin" : ""}`}
-                  />
+                  {detail.workload === "working" ? (
+                    <Spinner icon={wl.icon} aria-hidden className="size-3" />
+                  ) : (
+                    <wl.icon className="h-3 w-3" />
+                  )}
                   {tAgents(($) => $.workload[detail.workload])}
                   {running > 0 && (
                     <span className="text-muted-foreground">{t(($) => $.detail.running_chip, { count: running })}</span>

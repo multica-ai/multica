@@ -20,7 +20,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useColumnWorkflow, workflowColumns } from "../utils/workflow-columns";
 import { statusFilterColumns, visibleStatusKeys } from "@multica/core/issues";
-import { dateOnlyToLocalDate, todayDateOnly } from "@multica/core/issues/date";
+import { todayDateOnly } from "@multica/core/issues/date";
 import { useIssueUnreadIds } from "@multica/core/issues/unread";
 import {
   advancedFilterToTableQuery,
@@ -40,6 +40,7 @@ import {
 import {
   assigneeTypesForActorKind,
   type IssueScope,
+  type WorkspaceIssueActorKind,
 } from "@multica/core/issues/surface/scope";
 import {
   combineFilterDependencies,
@@ -57,6 +58,7 @@ import {
   effectiveNegatedFilters,
   propertyIdFromViewKey,
 } from "@multica/core/issues/stores/view-store";
+import { issueDateFilterRange } from "@multica/core/issues/stores/date-filter";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { useAuthStore } from "@multica/core/auth";
 import { agentListOptions, involvedSquadIdsOptions } from "@multica/core/workspace/queries";
@@ -169,22 +171,13 @@ export interface IssueSurfaceController {
   ) => void;
 }
 
-function issueDateFilterToApiParams(filter: IssueDateFilter | null) {
-  if (!filter) return {};
-
-  const from = dateOnlyToLocalDate(filter.from);
-  const to = dateOnlyToLocalDate(filter.to);
-  if (!from || !to) return {};
-
-  const start = from <= to ? from : to;
-  const endSource = from <= to ? to : from;
-  const end = new Date(endSource);
-  end.setDate(end.getDate() + 1);
-
+function issueDateFilterToApiParams(filter: IssueDateFilter | null, today: string) {
+  const range = filter ? issueDateFilterRange(filter, today) : null;
+  if (!range) return {};
   return {
-    date_field: filter.field,
-    date_start: start.toISOString(),
-    date_end: end.toISOString(),
+    date_field: range.field,
+    date_start: range.start,
+    date_end: range.end,
   };
 }
 
@@ -241,10 +234,25 @@ export function useIssueSurfaceController({
   search = "",
 }: UseIssueSurfaceControllerInput): IssueSurfaceController {
   const wsId = useWorkspaceId();
-  const queryPlan = useMemo<IssueSurfaceQueryPlan>(
-    () => buildIssueSurfaceQueryPlan(scope),
-    [scope],
-  );
+  const storedAssigneeTypeFilter = useViewStore((s) => s.assigneeTypeFilter);
+  const canFilterAssigneeType = scope.type === "workspace" || scope.type === "project";
+  const assigneeTypeFilter: WorkspaceIssueActorKind = canFilterAssigneeType
+    ? storedAssigneeTypeFilter
+    : "all";
+  const effectiveActorKind: WorkspaceIssueActorKind = canFilterAssigneeType
+    ? scope.actorKind && scope.actorKind !== "all"
+      ? scope.actorKind
+      : assigneeTypeFilter
+    : "all";
+  const queryPlan = useMemo<IssueSurfaceQueryPlan>(() => {
+    const base = buildIssueSurfaceQueryPlan(scope);
+    const assigneeTypes = assigneeTypesForActorKind(effectiveActorKind);
+    if (!assigneeTypes || base.queryFilter.assignee_types) return base;
+    return {
+      ...base,
+      queryFilter: { ...base.queryFilter, assignee_types: assigneeTypes },
+    };
+  }, [effectiveActorKind, scope]);
   const scopeKey = queryPlan.scopeKey;
   const projectId = scope.type === "project" ? scope.projectId : undefined;
 
@@ -392,9 +400,12 @@ export function useIssueSurfaceController({
     [createDefaults, queryPlan.createDefaults],
   );
 
+  // A preset resolves against the viewer's current day, so its range moves
+  // with the calendar; a custom range never does.
+  const dateToday = todayDateOnly();
   const dateParams = useMemo(
-    () => issueDateFilterToApiParams(dateFilter),
-    [dateFilter],
+    () => issueDateFilterToApiParams(dateFilter, dateToday),
+    [dateFilter, dateToday],
   );
   const effectivePropertyFilters = useMemo(() => {
     // While the catalog is still loading (or errored), persisted filters are
@@ -524,6 +535,7 @@ export function useIssueSurfaceController({
   // out: they have their own affordances and clearing filters would not undo
   // them.
   const hasActiveFilters =
+    assigneeTypeFilter !== "all" ||
     statusFilters.length > 0 ||
     priorityFilters.length > 0 ||
     assigneeFilters.length > 0 ||
@@ -602,7 +614,7 @@ export function useIssueSurfaceController({
     let queryScope: IssueTableQuerySpec["scope"];
     switch (scope.type) {
       case "workspace": {
-        const assigneeTypes = assigneeTypesForActorKind(scope.actorKind);
+        const assigneeTypes = assigneeTypesForActorKind(effectiveActorKind);
         queryScope = {
           kind: "workspace",
           ...(assigneeTypes ? { assignee_types: assigneeTypes } : {}),
@@ -610,7 +622,7 @@ export function useIssueSurfaceController({
         break;
       }
       case "project": {
-        const assigneeTypes = assigneeTypesForActorKind(scope.actorKind);
+        const assigneeTypes = assigneeTypesForActorKind(effectiveActorKind);
         queryScope = {
           kind: "project",
           project_id: scope.projectId,
@@ -704,6 +716,7 @@ export function useIssueSurfaceController({
     dateParams,
     debouncedActiveSearch,
     dueDateFilters,
+    effectiveActorKind,
     effectivePropertyFilters,
     includeNoAssignee,
     labelFilters,
@@ -893,6 +906,7 @@ export function useIssueSurfaceController({
   const membershipKey = useMemo(
     () =>
       JSON.stringify([
+        effectiveActorKind,
         statusFilters,
         priorityFilters,
         assigneeFilters,
@@ -925,6 +939,7 @@ export function useIssueSurfaceController({
       dateParams,
       debouncedActiveSearch,
       dueDateFilters,
+      effectiveActorKind,
       effectivePropertyFilters,
       includeNoAssignee,
       labelFilters,
@@ -953,6 +968,7 @@ export function useIssueSurfaceController({
     serverStatusBranches,
     serverGroupBranches,
     ganttShowCompleted,
+    assigneeTypeFilter: effectiveActorKind,
     statusFilters,
     hiddenStatusKeys,
     statusDependency,

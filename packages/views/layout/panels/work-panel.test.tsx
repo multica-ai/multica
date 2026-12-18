@@ -20,6 +20,7 @@ import {
 } from "@multica/core/issues/stores/sidebar-tree-store";
 import { spaceForPath } from "@multica/core/paths";
 import { pinListOptions } from "@multica/core/pins/queries";
+import { isProjectActivityShown } from "@multica/core/projects";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type {
   InboxItem,
@@ -318,6 +319,24 @@ describe("WorkPanel sections", () => {
     renderPanel("/acme/my-issues", [], [PROJECT]);
     expect(labels()[0]).toBe("Inbox");
     expect(sections()[0]!.parentElement!.firstElementChild).toBe(sections()[0]);
+  });
+});
+
+describe("WorkPanel and project activity", () => {
+  it("shows projects' recent activity only while its open Projects section is ordered by it", () => {
+    let qc = renderPanel("/acme/my-issues", [], [PROJECT]);
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(false);
+    cleanup();
+
+    useSidebarTreeStore.setState({ projectSettings: { ...DEFAULT_SIDEBAR_PROJECT_SETTINGS, ordering: "updated" } });
+    qc = renderPanel("/acme/my-issues", [], [PROJECT]);
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(true);
+    act(() => useSidebarTreeStore.setState({ projectsCollapsed: true }));
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(false);
+    act(() => useSidebarTreeStore.setState({ projectsCollapsed: false }));
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(true);
+    cleanup();
+    expect(isProjectActivityShown(qc, "ws-1")).toBe(false);
   });
 });
 

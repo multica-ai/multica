@@ -43,7 +43,15 @@ import { RolesDemo } from "@/components/demos/roles-demo";
 
 需要一條能直接轉發的連結時，在**設定 → 成員**的**分享連結**中選擇角色和有效期後生成。拿到連結的人都可以以所選角色加入，直到連結過期或被撤銷。
 
+<Callout type="info">
+**Multica Cloud**：成員和待接受的邀請都計入套餐的成員上限：Free 最多 2 人，Pro 和 Business 不超過已購買的席位數。訪客不計入。見[套餐與計費](/billing#members)。
+</Callout>
+
 ## 訪客
+
+<Callout type="info">
+**Multica Cloud**：訪客需要 Business 套餐，每個工作區最多 50 位，不佔席位。沒有 Business 時，既有訪客保留存取權限，但不能邀請訪客、把成員設為訪客，或給訪客共享更多專案。見[套餐與計費](/billing#business-features)。
+</Callout>
 
 訪客只能看到分享給自己的專案。在這些專案裡，訪客可以查看任務、評論、加上表情回應和關注任務；不能建立或修改任務，不能執行或 @ agent，也不能開啟工作區設定，看不到其他專案、agent、autopilot 和 runtime。
 
@@ -60,7 +68,7 @@ import { RolesDemo } from "@/components/demos/roles-demo";
 被移除的成員立即失去工作區訪問權限。該成員建立的任務、評論和其他協作記錄保留在工作區中。
 
 <Callout type="warning">
-移除成員會同時停用該成員擁有的執行時、歸檔繫結在其上的 AI 代理，並取消尚未結束的執行。該成員在 AI 代理訪問範圍（Access）中獲得的授權也會被清除，重新加入後不會自動恢復。
+移除成員會同時停用該成員擁有的執行時、歸檔繫結在其上的 AI 代理，並取消尚未結束的執行。該成員在其他成員執行時上擁有的 AI 代理同樣會被歸檔，其在任意 AI 代理上發起的執行會被取消，其建立的自動化會被暫停，其設定的喚醒會被停用；其擁有的內建 AI 代理（如 Mika）會移交給一位工作區管理員。該成員在 AI 代理訪問範圍（Access）中獲得的授權也會被清除，重新加入後不會自動恢復。
 </Callout>
 
 ## 接下來

@@ -118,7 +118,7 @@ func TestTaskSupplementLateDeliveryAndDeletion(t *testing.T) {
 func TestTaskSupplementSubmissionBoundsAndConflicts(t *testing.T) {
 	f := newSupplementFixture(t, "codex", "running", true)
 	const requestID = "0199a4e8-22ce-7b01-bba5-111111111111"
-	supplementRequest(t, f, requestID, strings.Repeat("x", maxCommentContentBytes+1)).Want(http.StatusBadRequest)
+	wantCommentTooLong(t, supplementRequest(t, f, requestID, strings.Repeat("界", commentMax+1)), commentMax+1)
 	if n := dbfx.Count(t, `SELECT count(*) FROM task_supplement WHERE task_id=$1`, f.taskID); n != 0 {
 		t.Fatal("oversized input was persisted")
 	}
@@ -186,6 +186,7 @@ func TestTaskSupplementNegotiationFailsClosed(t *testing.T) {
 		{name: "pi negotiated", provider: "pi", daemonAdvertises: true, wantCapabilityRow: true},
 		{name: "antigravity negotiated", provider: "antigravity", daemonAdvertises: true, wantCapabilityRow: true},
 		{name: "hermes negotiated", provider: "hermes", daemonAdvertises: true, wantCapabilityRow: true},
+		{name: "mcode negotiated", provider: "mcode", daemonAdvertises: true, wantCapabilityRow: true},
 		{name: "pi old daemon", provider: "pi", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "claude old daemon", provider: "claude", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "old daemon", provider: "codex", daemonAdvertises: false, wantCapabilityRow: false},
@@ -220,7 +221,7 @@ func TestTaskSupplementCapabilityDoesNotBreakNonIssueStarts(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes"} {
+	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode"} {
 		t.Run(provider, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "supplement-no-issue", testutil.Cols{"provider": provider})
 			agentID := dbfx.Agent(t, "Supplement no issue", runtimeID)
@@ -299,7 +300,7 @@ func TestPiTaskSupplementLifecycle(t *testing.T) {
 }
 
 func TestTaskSupplementCompletionDoesNotReplayBoundComments(t *testing.T) {
-	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes"} {
+	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode"} {
 		for _, status := range []string{"pending", "delivering", "delivered", "failed"} {
 			for _, ordinary := range []string{"none", "unhandled", "queued"} {
 				t.Run(provider+"/"+status+"/"+ordinary, func(t *testing.T) {
@@ -635,16 +636,23 @@ func TestTaskSupplementTerminalWriteRollsBackWhenSettlementFails(t *testing.T) {
 	supplementRequest(t, fixture, "0199a4e8-22ce-7b01-bba5-aaaaaaaaaaaa", "must settle atomically").
 		Want(http.StatusCreated).JSON(&comment)
 
-	dbfx.Exec(t, `
+	// Scoped to this fixture's task: other packages update task_supplement in
+	// the same database while the trigger exists.
+	if err := testutil.ExecDDL(context.Background(), testPool, `
 		CREATE OR REPLACE FUNCTION reject_task_supplement_settlement() RETURNS trigger AS $$
 		BEGIN RAISE EXCEPTION 'settlement rejected'; END;
 		$$ LANGUAGE plpgsql;
 		CREATE TRIGGER reject_task_supplement_settlement
 		BEFORE UPDATE OF status ON task_supplement
-		FOR EACH ROW EXECUTE FUNCTION reject_task_supplement_settlement()
-	`)
+		FOR EACH ROW WHEN (OLD.task_id = '`+fixture.taskID+`'::uuid)
+		EXECUTE FUNCTION reject_task_supplement_settlement()
+	`); err != nil {
+		t.Fatalf("install settlement failure trigger: %v", err)
+	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DROP TRIGGER IF EXISTS reject_task_supplement_settlement ON task_supplement`)
+		if err := testutil.ExecDDL(context.Background(), testPool, `DROP TRIGGER IF EXISTS reject_task_supplement_settlement ON task_supplement`); err != nil {
+			t.Errorf("drop settlement failure trigger: %v", err)
+		}
 		_, _ = testPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS reject_task_supplement_settlement()`)
 	})
 

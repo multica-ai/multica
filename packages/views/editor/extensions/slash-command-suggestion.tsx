@@ -8,19 +8,16 @@ import {
   useRef,
   useState,
 } from "react";
-import type { QueryClient } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/core";
 import type { SuggestionOptions } from "@tiptap/suggestion";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { PluginKey } from "@tiptap/pm/state";
 import { closeHistory } from "@tiptap/pm/history";
-import { useAuthStore } from "@multica/core/auth";
-import { useChatStore } from "@multica/core/chat";
-import { getCurrentWsId } from "@multica/core/platform";
-import { canAssignAgentToIssue } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
-import { workspaceKeys } from "@multica/core/workspace/queries";
-import type { Agent, AgentSkillSummary, MemberWithUser } from "@multica/core/types";
+import { isSlashTriggerBoundaryAfter } from "@multica/core/markdown";
+import type { AgentSkillSummary } from "@multica/core/types";
 import { useT } from "../../i18n";
+import { matchesPinyin } from "./pinyin-match";
 import {
   createSuggestionPopupRender,
 } from "./suggestion-popup";
@@ -117,7 +114,7 @@ export const SlashCommandList = forwardRef<
   if (items.length === 0) {
     if (hideOnEmpty) return null;
     return (
-      <div className="rounded-md border bg-popover p-2 text-caption text-muted-foreground shadow-md">
+      <div className="rounded-md border bg-popover p-2 text-caption text-muted-foreground shadow-menu">
         {t(($) =>
           query.trim()
             ? $.slash_command.no_results
@@ -134,40 +131,59 @@ export const SlashCommandList = forwardRef<
       ? t(($) => $.slash_command.commands.note)
       : item.description;
 
-  return (
-    // Height budget clamps to min(design max, viewport-aware
-    // `--suggestion-available-height` from suggestion-popup.tsx's size
-    // middleware), falling back to the design max when rendered standalone.
-    // Single height authority — mirrors MentionList.
-    <div
-      data-mc="editor-menu"
-      data-kind="slash"
-      className="rounded-md border bg-popover py-1 shadow-md w-72 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto"
-    >
-      {items.map((item, index) => {
-        const description = describe(item);
-        return (
-          <button
-            key={item.id}
-            ref={(el) => {
-              itemRefs.current[index] = el;
-            }}
-            className={`flex w-full flex-col gap-0.5 px-3 py-1.5 text-left text-caption transition-colors ${
-              selectedIndex === index ? "bg-accent" : "hover:bg-accent/50"
-            }`}
-            onClick={() => selectItem(index)}
-          >
-            <span className="font-medium">/{item.label}</span>
-            {description && (
-              <span className="truncate text-muted-foreground">
-                {description}
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </div>
-  );
+    return (
+      // Height budget clamps to min(design max, viewport-aware
+      // `--suggestion-available-height` from suggestion-popup.tsx's size
+      // middleware), falling back to the design max when rendered standalone.
+      // Single height authority — mirrors MentionList.
+      <div
+        data-mc="editor-menu"
+        data-kind="slash"
+        className="rounded-md border bg-popover py-1 shadow-menu w-72 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto"
+      >
+        {items.map((item, index) => {
+          const description = describe(item);
+          const isSelected = selectedIndex === index;
+          const prevItem = index > 0 ? items[index - 1] : undefined;
+          const itemIsQuickAction = isQuickActionItem(item);
+          const prevIsQuickAction = prevItem ? isQuickActionItem(prevItem) : undefined;
+          const showGroupHeader =
+            hideOnEmpty &&
+            (index === 0 || itemIsQuickAction !== prevIsQuickAction);
+          return (
+            <div key={item.id}>
+              {showGroupHeader && (
+                <div className="px-3 py-1 text-micro font-medium text-muted-foreground">
+                  {itemIsQuickAction
+                    ? t(($) => $.slash_command.group_quick_actions)
+                    : t(($) => $.slash_command.group_commands)}
+                </div>
+              )}
+              <button
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
+                type="button"
+                data-selected={isSelected || undefined}
+                className={`flex w-full flex-col gap-0.5 px-3 py-1.5 text-left text-caption transition-colors ${
+                  isSelected ? "bg-accent" : "hover:bg-accent/50"
+                }`}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setSelectedIndex(index)}
+                onClick={() => selectItem(index)}
+              >
+                <span className="font-medium">/{item.label}</span>
+                {description && (
+                  <span className="truncate text-muted-foreground">
+                    {description}
+                  </span>
+                )}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    );
 });
 
 const NO_MATCH = 4;
@@ -198,34 +214,8 @@ function rankSkillMatches<T extends { name: string; description?: string }>(
     .map((entry) => entry.skill);
 }
 
-function buildItems(qc: QueryClient, query: string): SlashCommandItem[] {
-  const wsId = getCurrentWsId();
-  if (!wsId) return [];
-
-  const agents: Agent[] = qc.getQueryData(workspaceKeys.agents(wsId)) ?? [];
-  const members: MemberWithUser[] =
-    qc.getQueryData(workspaceKeys.members(wsId)) ?? [];
-  // Tiptap calls suggestion items outside React render, so direct store reads
-  // are intentional here.
-  const { selectedAgentId } = useChatStore.getState();
-  const userId = useAuthStore.getState().user?.id ?? null;
-  const memberRole = members.find((m) => m.user_id === userId)?.role ?? null;
-
-  const availableAgents = agents.filter(
-    (a) =>
-      !a.archived_at &&
-      canAssignAgentToIssue(a, { userId, role: memberRole }).allowed,
-  );
-  const activeAgent =
-    availableAgents.find((a) => a.id === selectedAgentId) ??
-    availableAgents[0] ??
-    null;
-
-  const q = query.toLowerCase();
-  return rankSkillMatches(
-    (activeAgent?.skills ?? []).filter((skill) => skill.enabled !== false),
-    q,
-  )
+function buildItems(skills: AgentSkillSummary[], query: string): SlashCommandItem[] {
+  return rankSkillMatches(skills, query.toLowerCase())
     .slice(0, MAX_ITEMS)
     .map((s) => ({ id: s.id, label: s.name, description: s.description ?? "" }));
 }
@@ -261,7 +251,12 @@ function insertSlashSkill(
   window.getSelection()?.collapseToEnd();
 }
 
-export function createSlashCommandSuggestion(qc: QueryClient): Omit<
+/**
+ * The chat `/` picker. `getSkills` returns the enabled skills of the agent the
+ * composer talks to; the chat controller resolves that agent, so this menu
+ * never guesses it from the workspace's last selection.
+ */
+export function createSlashCommandSuggestion(getSkills: () => AgentSkillSummary[]): Omit<
   SuggestionOptions<SlashCommandItem>,
   "editor"
 > {
@@ -273,7 +268,7 @@ export function createSlashCommandSuggestion(qc: QueryClient): Omit<
     // Only open over a `/` the user actually typed, so a pasted path
     // (`/usr/local/bin`) never opens the skill picker (MUL-5429).
     shouldShow: ({ editor, range }) => isTriggerArmedAt(editor, range.from),
-    items: ({ query }) => buildItems(qc, query),
+    items: ({ query }) => buildItems(getSkills(), query),
     command: ({ editor, range, props }) => {
       insertSlashSkill(editor, range, props.id, props.label);
     },
@@ -316,33 +311,50 @@ export function quickActionIdFromItem(item: SlashCommandItem): string {
   return item.id.slice(QUICK_ACTION_ITEM_PREFIX.length);
 }
 
-// Quick actions and built-ins match on label prefix only. Skills use the
-// shared name/description ranking; unrelated path/date queries stay empty.
+function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
+  if (from < 0 || from > doc.content.size) return false;
+  const $pos = doc.resolve(from);
+  if ($pos.parent.type.spec.code) return false;
+  const hasCode = (marks: readonly { type: { name: string; spec: { code?: boolean } } }[]) =>
+    marks.some((m) => m.type.spec.code || m.type.name === "code");
+  if (
+    ($pos.nodeAfter && hasCode($pos.nodeAfter.marks)) ||
+    (from + 1 <= doc.content.size && hasCode(doc.resolve(from + 1).marks())) ||
+    hasCode($pos.marks())
+  ) {
+    return false;
+  }
+  const textBefore = $pos.parent.textBetween(0, $pos.parentOffset, "\uFFFC", "\uFFFC");
+  return isSlashTriggerBoundaryAfter(textBefore);
+}
+
+// Option A: `/` in comments is strictly for verbs — workspace Quick Actions
+// and built-in commands (`/note`). Skills moved cleanly to `$` so `/` never
+// collides with skills or hides them behind non-empty queries.
 export function buildBuiltinCommandItems(
   query: string,
   quickActions: { id: string; name: string; description?: string }[] = [],
-  skills: AgentSkillSummary[] = [],
+  _skills: AgentSkillSummary[] = [],
 ): SlashCommandItem[] {
-  const q = query.toLowerCase();
-  // Quick actions lead: on an issue they are the reason a user reaches for
-  // `/`, and `/note` is a rarely-used escape hatch.
+  const q = query.trim().toLowerCase();
   const actionItems: SlashCommandItem[] = quickActions
-    .filter((action) => action.name.toLowerCase().startsWith(q))
+    .filter(
+      (action) =>
+        !q ||
+        action.name.toLowerCase().includes(q) ||
+        matchesPinyin(action.name, q) ||
+        (action.description ?? "").toLowerCase().includes(q),
+    )
     .map((action) => ({
       id: `${QUICK_ACTION_ITEM_PREFIX}${action.id}`,
       label: action.name,
       description: action.description || undefined,
     }));
-  const skillItems: SlashCommandItem[] = q ? rankSkillMatches(skills, q).map((skill) => ({
-    id: `${SKILL_ITEM_PREFIX}${skill.id}`,
-    label: skill.name,
-    description: skill.description ?? "",
-  })) : [];
   const builtinItems = BUILTIN_COMMANDS.filter((command) =>
     command.label.toLowerCase().startsWith(q),
   );
   const cap = Math.max(0, MAX_ITEMS - builtinItems.length);
-  return [...actionItems, ...skillItems].slice(0, cap).concat(builtinItems);
+  return actionItems.slice(0, cap).concat(builtinItems);
 }
 
 export interface BuiltinCommandSuggestionOptions {
@@ -369,13 +381,15 @@ export function createBuiltinCommandSuggestion(
   return {
     char: "/",
     pluginKey,
-    // Only open over a `/` the user actually typed, so a pasted path
-    // (`/usr/local/bin`) never opens the command menu (MUL-5429).
-    shouldShow: ({ editor, range }) => isTriggerArmedAt(editor, range.from),
-    items: ({ editor, query }) => buildBuiltinCommandItems(
+    allowedPrefixes: null,
+    // Only open over a `/` the user actually typed at a valid command boundary.
+    shouldShow: ({ editor, range, transaction }) => {
+      const doc = transaction?.doc ?? editor.state.doc;
+      return isTriggerArmedAt(editor, range.from) && isSlashBoundary(doc, range.from);
+    },
+    items: ({ query }) => buildBuiltinCommandItems(
       query,
       options.getQuickActions?.() ?? [],
-      query ? (options.getSkills?.(editor) ?? []) : [],
     ),
     command: ({ editor, range, props }) => {
       if (isQuickActionItem(props)) {
@@ -428,7 +442,6 @@ export function createBuiltinCommandSuggestion(
         items: buildBuiltinCommandItems(
           props.query,
           options.getQuickActions?.() ?? [],
-          props.query ? (options.getSkills?.(props.editor) ?? []) : [],
         ),
         query: props.query,
         command: props.command,
