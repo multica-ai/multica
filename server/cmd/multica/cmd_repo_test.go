@@ -288,6 +288,20 @@ func TestRepoCheckoutSummary(t *testing.T) {
 			want:    []string{"nothing was reset, cleaned, or switched.\n", "Warning: fetching the remote failed", "Fetch error: git fetch: boom"},
 			notWant: []string{"only remote refs were fetched"},
 		},
+		{
+			name:   "cached commit, nothing fetched",
+			result: repoCheckoutResult{Path: "/work/repo", BranchName: "agent/test/task", RefreshSkipped: true},
+			want: []string{
+				"Checked out " + repoURL + " → /work/repo (branch: agent/test/task)",
+				"\nNote: the requested commit was already cached, so nothing was fetched and origin/* may be behind the remote.",
+			},
+		},
+		{
+			name:    "kept with a cached commit",
+			result:  repoCheckoutResult{Path: "/work/repo", BranchName: "agent/test/task", Kept: "task_branch", RefreshSkipped: true},
+			want:    []string{"nothing was reset, cleaned, or switched.\n", "nothing was fetched"},
+			notWant: []string{"only remote refs were fetched"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := repoCheckoutSummary(repoURL, tc.result)

@@ -3056,3 +3056,97 @@ func TestReconcileCoAuthoredByHookInCheckoutIgnoresLinkedWorktree(t *testing.T) 
 		t.Errorf("per-checkout reconcile disturbed the bare cache's hook: %v", err)
 	}
 }
+
+func TestCreateWorktreeReusedCheckoutRefreshesForCachedCommit(t *testing.T) {
+	t.Parallel()
+	repo := createTestRepo(t)
+	initial := gitHead(t, repo)
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws", []RepoInfo{{URL: repo}}); err != nil {
+		t.Fatal(err)
+	}
+
+	workDir := t.TempDir()
+	first, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws",
+		RepoURL:     repo,
+		WorkDir:     workDir,
+		AgentName:   "tester",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+	})
+	if err != nil {
+		t.Fatalf("initial checkout failed: %v", err)
+	}
+	// Make a commit on the task branch and push it directly to origin without
+	// updating refs/remotes/origin/* in the shared bare cache.
+	addEmptyCommit(t, first.Path, "pushed-work")
+	pushedSHA := gitHead(t, first.Path)
+	if err := runGitContext(t.Context(), "-C", first.Path, "push", repo, "HEAD:refs/heads/pushed-work"); err != nil {
+		t.Fatalf("push to origin failed: %v", err)
+	}
+	if gitRefExistsContext(t.Context(), cache.BarePath("ws", repo), "refs/remotes/origin/pushed-work") {
+		t.Fatal("expected bare cache remote-tracking refs to be stale before reused checkout")
+	}
+
+	// Reusing the workdir with a cached 40-char commit SHA must still refresh
+	// remote-tracking refs so countUnpushedCommits sees the pushed work and
+	// switches cleanly instead of falsely reporting KeptLocalWork.
+	second, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws",
+		RepoURL:     repo,
+		WorkDir:     workDir,
+		Ref:         initial,
+		AgentName:   "tester",
+		TaskID:      "22222222-2222-2222-2222-222222222222",
+	})
+	if err != nil {
+		t.Fatalf("reused checkout failed: %v", err)
+	}
+	if second.RefreshSkipped {
+		t.Fatal("RefreshSkipped = true on a reused checkout; must refresh remote-tracking refs")
+	}
+	if second.Kept != "" {
+		t.Fatalf("expected clean pushed checkout to switch to requested commit, got Kept=%q (unpushed=%d)", second.Kept, second.UnpushedCommits)
+	}
+	if got := gitHead(t, second.Path); got != initial {
+		t.Fatalf("HEAD = %s, want %s (prior pushed=%s)", got, initial, pushedSHA)
+	}
+}
+
+func BenchmarkRefreshForCheckoutCachedCommit(b *testing.B) {
+	repo := b.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main", repo},
+		{"-C", repo, "config", "user.email", "bench@test.local"},
+		{"-C", repo, "config", "user.name", "bench"},
+		{"-C", repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := runGitCombinedOutputContext(b.Context(), args...); err != nil {
+			b.Fatalf("git %v: %s: %v", args, out, err)
+		}
+	}
+	out, err := runGitOutputContext(b.Context(), "-C", repo, "rev-parse", "HEAD")
+	if err != nil {
+		b.Fatal(err)
+	}
+	head := strings.TrimSpace(string(out))
+	cache := New(b.TempDir(), testLogger())
+	if err := cache.Sync("ws", []RepoInfo{{URL: repo}}); err != nil {
+		b.Fatal(err)
+	}
+	bare := cache.BarePath("ws", repo)
+	b.Run("cached_sha_skip", func(b *testing.B) {
+		for range b.N {
+			if skipped, err := refreshForCheckoutContext(b.Context(), bare, head, true); err != nil || !skipped {
+				b.Fatalf("skipped=%v err=%v", skipped, err)
+			}
+		}
+	})
+	b.Run("full_fetch", func(b *testing.B) {
+		for range b.N {
+			if skipped, err := refreshForCheckoutContext(b.Context(), bare, head, false); err != nil || skipped {
+				b.Fatalf("skipped=%v err=%v", skipped, err)
+			}
+		}
+	})
+}
