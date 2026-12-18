@@ -3189,6 +3189,16 @@ FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = $1
   AND lock_task_owner_rows(p.agent_id, p.issue_id, COALESCE(a.runtime_id, p.runtime_id))
+  -- Claim requires the original wakeup rule to remain enabled at this revision.
+  AND (
+        p.context->>'wakeup_id' IS NULL
+        OR EXISTS (
+            SELECT 1 FROM issue_wakeup w
+            WHERE w.id = (p.context->>'wakeup_id')::uuid
+              AND w.disabled_at IS NULL
+              AND w.revision = (p.context->>'wakeup_revision')::bigint
+        )
+      )
 ON CONFLICT (issue_id, agent_id, (COALESCE(comment_thread_id, '00000000-0000-0000-0000-000000000000'::uuid))) WHERE status IN ('queued', 'dispatched')
        OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
 DO NOTHING
