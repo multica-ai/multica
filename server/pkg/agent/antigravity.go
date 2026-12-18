@@ -85,6 +85,12 @@ type antigravityToolState struct {
 	done bool
 }
 
+// antigravityStepTerminal reports whether a snapshot ends its step. agy ends
+// a failed tool step with ERROR and never follows it with DONE.
+func antigravityStepTerminal(state string) bool {
+	return strings.EqualFold(state, "done") || strings.EqualFold(state, "error")
+}
+
 // Normalize the shared transcript input without duplicating commands or file
 // bodies. Preserve collisions and unknown fields, and do not mutate the snapshot.
 func antigravityToolInput(parameters map[string]any) map[string]any {
@@ -113,14 +119,14 @@ func antigravityToolInput(parameters map[string]any) map[string]any {
 }
 
 // Each step has one tool lifecycle, even when agy repeats state snapshots or
-// only emits DONE. The existing daemon uploader handles these normal messages;
+// only emits DONE/ERROR. The existing daemon uploader handles these messages;
 // tool output must never be appended to the assistant's final answer.
 func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]antigravityToolState) []Message {
 	if step.StepType != "tool" || step.StepIndex == nil || *step.StepIndex < 0 {
 		return nil
 	}
 	active := strings.EqualFold(step.State, "active")
-	done := strings.EqualFold(step.State, "done")
+	done := antigravityStepTerminal(step.State)
 	if !active && !done {
 		return nil
 	}
@@ -170,6 +176,9 @@ func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]a
 				}
 				output = "Tool error: " + detail + output
 			}
+		}
+		if output == "" && strings.EqualFold(step.State, "error") {
+			output = "Tool error: tool failed"
 		}
 		messages = append(messages, Message{Type: MessageToolResult, Tool: state.name, CallID: callID, Output: output})
 		state.done = true
@@ -661,9 +670,9 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 						output.WriteString(event.StepUpdate.TextDelta)
 						trySend(msgCh, Message{Type: MessageText, Content: event.StepUpdate.TextDelta})
 					}
-					if strings.EqualFold(event.StepUpdate.State, "done") && event.StepUpdate.StepIndex != nil && event.StepUpdate.Usage != nil && event.StepUpdate.Usage.hasTokens() {
+					if antigravityStepTerminal(event.StepUpdate.State) && event.StepUpdate.StepIndex != nil && event.StepUpdate.Usage != nil && event.StepUpdate.Usage.hasTokens() {
 						// A step may be re-emitted as its state changes. Keying by
-						// index makes the final DONE snapshot replace, not duplicate,
+						// index makes the final DONE/ERROR snapshot replace, not duplicate,
 						// an earlier copy of the same step.
 						streamStepUsage[*event.StepUpdate.StepIndex] = event.StepUpdate.Usage.tokenUsage()
 					}
