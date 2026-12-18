@@ -140,6 +140,8 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"850_comment_delivery_obligation_due_idx":                   "idx_comment_delivery_obligation_due",
+	"849_comment_delivery_obligation_unique_idx":                "uq_comment_delivery_obligation_target",
 	"847_autopilot_run_triggered_at_idx":                        "idx_autopilot_run_triggered_at",
 	"840_comment_delegated_failure_unsettled_task_idx":          "idx_comment_delegated_failure_unsettled_task",
 	"838_task_usage_task_covering_idx":                          "idx_task_usage_task_covering",
@@ -205,8 +207,6 @@ var concurrentIndexCleanups = map[string]string{
 	"745_issue_blocker_reverse":                                 "issue_blocker_reverse",
 	"733_comment_idempotency_receipt_key":                       "uq_comment_idempotency_receipt_key",
 	"734_comment_idempotency_receipt_created":                   "idx_comment_idempotency_receipt_created",
-	"736_comment_delivery_obligation_unique_idx":                "uq_comment_delivery_obligation_target",
-	"737_comment_delivery_obligation_due_idx":                   "idx_comment_delivery_obligation_due",
 	"729_remote_app_connection_workspace_idx":                   "uq_remote_app_connection_owner_ws",
 	"720_remote_app_oauth_client_idx":                           "uq_remote_app_oauth_client_app_redirect",
 	"721_remote_app_connection_owner_idx":                       "uq_remote_app_connection_owner",
