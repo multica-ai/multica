@@ -255,7 +255,7 @@ describe("InboxSettledMoreMenu", () => {
     await pick("Unsubscribe from this issue", req.call);
     unmount();
     await req.resolve();
-    expect(toast.success).toHaveBeenCalledWith("Unsubscribed", expect.any(Object));
+    expect(toast.success).toHaveBeenCalledWith("Unsubscribed");
   });
 
   it("still reports a failed unsubscribe after moving on", async () => {

@@ -178,7 +178,7 @@ export function InboxSettledMenuItems({
   // menu before the request settles, and React Query skips per-call callbacks then.
   const unsubscribe = () =>
     void leave.mutateAsync({ userId, userType: "member", subscribed: true }).then(
-      () => toast.success(t(($) => $.kept.unsubscribed), { description: t(($) => $.toasts.unsubscribed_hint) }),
+      () => toast.success(t(($) => $.kept.unsubscribed)),
       () => toast.error(tIssues(($) => $.detail.subscription_update_failed)),
     );
   const unsubscribeSubtree = () =>

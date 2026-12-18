@@ -1682,7 +1682,7 @@
     "source_auto": "자동으로 연결됨",
     "unlink": "태스크에서 제거",
     "unlinked": "{{pr}}을(를) 제거했습니다",
-    "unlinked_moved": "{{pr}}을(를) 제거했습니다. 남은 PR이 모두 병합되어 태스크를 {{status}}(으)로 변경했습니다.",
+    "unlinked_moved": "{{pr}} 제거 · {{status}}(으)로 이동됨",
     "unlink_failed": "PR을 제거하지 못했습니다.",
     "undo": "실행 취소",
     "disable": "PR 병합 후에도 상태 유지",

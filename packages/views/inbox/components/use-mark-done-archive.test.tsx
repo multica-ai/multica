@@ -251,14 +251,12 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-a",
         issueId: "iss-a",
         prevStatus: "in_progress",
-        label: "MUL-A",
         returnHref: "/acme/inbox?issue=iss-a",
       });
       idB = result.current({
         id: "n-b",
         issueId: "iss-b",
         prevStatus: "in_review",
-        label: "MUL-B",
         returnHref: "/acme/inbox?issue=iss-b",
       });
     });
@@ -297,7 +295,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-b",
         issueId: "iss-b",
         prevStatus: "in_progress",
-        label: "MUL-B",
         returnHref: "/acme/inbox?issue=iss-b",
       });
     });
@@ -364,11 +361,18 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-a",
         issueId: "iss-a",
         prevStatus: "todo",
-        label: "MUL-A",
         returnHref: "/acme/inbox?issue=iss-a",
       });
       spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[0]!, makeIssue("iss-a", "done", 4));
     });
+
+    expect(toast.success).toHaveBeenCalledWith(
+      "Done and archived",
+      expect.objectContaining({
+        description: undefined,
+        action: expect.objectContaining({ label: "Undo" }),
+      }),
+    );
 
     await act(async () => {
       fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
@@ -391,7 +395,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-a",
         issueId: "iss-a",
         prevStatus: "in_progress",
-        label: "MUL-A",
         returnHref: "/acme/inbox?issue=iss-a",
       });
       useInboxSelectionStore.getState().recordLastCleared("ws", {
@@ -429,7 +432,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-a",
         issueId: "iss-a",
         prevStatus: "in_review",
-        label: "MUL-A",
         returnHref: "/acme/inbox?issue=iss-a",
       });
       spies.mutateCallbacks?.onPartialFailure?.(
@@ -438,6 +440,14 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         makeIssue("iss-a", "done", 8),
       );
     });
+
+    expect(toast.success).toHaveBeenCalledWith(
+      "Done, but couldn't archive",
+      expect.objectContaining({
+        description: undefined,
+        action: expect.objectContaining({ label: "Undo" }),
+      }),
+    );
 
     expect(hasInboxUndo()).toBe(true);
     await act(async () => {
@@ -490,7 +500,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-b",
         issueId: "iss-b",
         prevStatus: "in_progress",
-        label: "MUL-B",
         returnHref: "/acme/inbox?issue=iss-b",
       });
       spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[0]!, makeIssue("iss-b", "done", 14));
@@ -529,7 +538,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-a",
         issueId: "iss-a",
         prevStatus: "in_progress",
-        label: "MUL-A",
         returnHref: "/acme/inbox?issue=iss-a",
       });
       useInboxSelectionStore.getState().recordLastCleared("ws", {
@@ -628,7 +636,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-a",
         issueId: "iss-a",
         prevStatus: "todo",
-        label: "MUL-A",
       });
       spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[0]!, makeIssue("iss-a", "done", 3));
     });
@@ -652,7 +659,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-a2",
         issueId: "iss-a2",
         prevStatus: "todo",
-        label: "MUL-A2",
       });
       spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[1]!, makeIssue("iss-a2", "done", 4));
     });
@@ -681,7 +687,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-db",
         issueId: "iss-db",
         prevStatus: "in_progress",
-        label: "MUL-DB",
       });
       spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[2]!, makeIssue("iss-db", "done", 15));
     });
@@ -708,7 +713,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-db2",
         issueId: "iss-db2",
         prevStatus: "in_review",
-        label: "MUL-DB2",
       });
       spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[3]!, makeIssue("iss-db2", "done", 16));
       // A's delayed unsubscribe finishes after B
@@ -739,7 +743,6 @@ describe("useMarkDoneArchive & executeMarkDoneUndo coordinator", () => {
         id: "n-a",
         issueId: "iss-a",
         prevStatus: "in_progress",
-        label: "MUL-A",
         returnHref: "/acme/inbox?issue=iss-a",
       });
       spies.mutateCallbacks?.onSuccess?.(spies.mutateCalls[0]!, makeIssue("iss-a", "done", 21));
