@@ -14,6 +14,7 @@ import { renderWithI18n } from "../../test/i18n";
 // it is the only project context a run_only task has, so losing it drops the
 // run out of its project's worktree and into a bare workdir.
 
+const flushRunbook = vi.hoisted(() => vi.fn<() => string | null>(() => null));
 const mockCreateAutopilot = vi.hoisted(() => vi.fn());
 const mockUpdateAutopilot = vi.hoisted(() => vi.fn());
 
@@ -88,14 +89,17 @@ vi.mock("../../editor", () => ({
       />
     );
   },
-  ContentEditor: ({ defaultValue, placeholder, onUpdate }: any) => (
-    <textarea
-      aria-label="runbook"
-      defaultValue={defaultValue}
-      placeholder={placeholder}
-      onChange={(e) => onUpdate?.(e.target.value)}
-    />
-  ),
+  ContentEditor: function Runbook({ ref, defaultValue, placeholder, onUpdate }: any) {
+    useImperativeHandle(ref, () => ({ flushPendingUpdate: flushRunbook }));
+    return (
+      <textarea
+        aria-label="runbook"
+        defaultValue={defaultValue}
+        placeholder={placeholder}
+        onChange={(e) => onUpdate?.(e.target.value)}
+      />
+    );
+  },
 }));
 
 vi.mock("../../common/actor-avatar", () => ({
@@ -196,6 +200,39 @@ describe("AutopilotDialog project section", () => {
   beforeEach(() => {
     mockCreateAutopilot.mockReset().mockResolvedValue({ id: AUTOPILOT_ID });
     mockUpdateAutopilot.mockReset().mockResolvedValue({ id: AUTOPILOT_ID });
+  });
+
+  it.each(["Review only", ""])("saves a pending runbook edit (%j)", async (text) => {
+    renderEditDialog("run_only", null, { description: "Original" });
+    flushRunbook.mockReturnValueOnce(text);
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(mockUpdateAutopilot).toHaveBeenCalledWith({
+      id: AUTOPILOT_ID,
+      description: text || null,
+    }));
+  });
+
+  it("retains the flushed runbook when retrying a failed save", async () => {
+    renderEditDialog("run_only", null, { description: "Original" });
+    mockUpdateAutopilot.mockRejectedValueOnce(new Error("offline"));
+    flushRunbook.mockReturnValueOnce("Review only");
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(mockUpdateAutopilot).toHaveBeenNthCalledWith(2, {
+      id: AUTOPILOT_ID,
+      description: "Review only",
+    }));
+  });
+
+  it("includes a paste immediately before creating an autopilot", async () => {
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText("title"), "Review changes");
+    flushRunbook.mockReturnValueOnce("Review only");
+    await userEvent.click(screen.getByRole("button", { name: "Create autopilot" }));
+    await waitFor(() => expect(mockCreateAutopilot).toHaveBeenCalledWith(
+      expect.objectContaining({ description: "Review only" }),
+    ));
   });
 
   it("offers the project picker to a run_only autopilot", async () => {

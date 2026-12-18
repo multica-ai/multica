@@ -110,6 +110,8 @@ export function useBuilderDraftSync(options: {
     if (!sessionId || !restored) return;
     const next = toStoredAgentDraft(draft, appliedMessageId, dismissedMessageId);
     if (savedRef.current && storedAgentDraftsEqual(savedRef.current, next)) {
+      // Undo also cancels the snapshot the unmount handler would flush.
+      pendingRef.current = null;
       return;
     }
     pendingRef.current = next;

@@ -228,15 +228,17 @@ describe("IssueAgentHeaderChip", () => {
     expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
   });
 
-  it("wears the decorative border beam only while an agent is running", () => {
+  it("wears the monochrome brand border beam only while an agent is running", () => {
     mockState.tasks = [makeTask({})];
     const { unmount } = renderWithI18n(<IssueAgentHeaderChip issueId="issue-1" />);
 
     const running = screen.getByRole("button", { name: "Walt is working" });
     const ring = running.querySelector(".border-beam-ring");
-    expect(running).toHaveClass("relative");
+    expect(running).toHaveClass("relative", "bg-brand/4");
     expect(ring).toHaveAttribute("aria-hidden", "true");
+    expect(ring).toHaveAttribute("data-variant", "brand");
     expect(ring?.querySelector(".border-beam-light")).not.toBeNull();
+    expect(running.querySelector(".shimmer-text")).toBeNull();
     unmount();
 
     mockState.tasks = [makeTask({ status: "queued" })];

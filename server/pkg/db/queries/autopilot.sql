@@ -251,6 +251,11 @@ UPDATE autopilot_trigger
 SET published_by_type = $2, published_by_id = $3, updated_at = now()
 WHERE autopilot_id = $1;
 
+-- name: LockAutopilotTriggerForUpdate :one
+SELECT * FROM autopilot_trigger
+WHERE id = $1 AND autopilot_id = $2
+FOR NO KEY UPDATE;
+
 -- name: UpdateAutopilotTrigger :one
 UPDATE autopilot_trigger SET
     enabled = COALESCE(sqlc.narg('enabled')::boolean, enabled),
@@ -304,18 +309,6 @@ SET webhook_token = $2,
     updated_at = now()
 WHERE id = $1
   AND kind = 'webhook'
-RETURNING *;
-
--- name: SetAutopilotTriggerWebhookToken :one
--- Sets the webhook token at creation time. CreateAutopilotTrigger inserts the
--- row first (using its full 8-arg signature), then this query attaches the
--- token. Splitting the create + token-set keeps the existing CreateAutopilotTrigger
--- query usable by the schedule path without forcing every caller to think
--- about webhook_token.
-UPDATE autopilot_trigger
-SET webhook_token = $2,
-    updated_at = now()
-WHERE id = $1
 RETURNING *;
 
 -- name: SetAutopilotTriggerSigningSecret :one
@@ -482,6 +475,15 @@ SELECT count(*)::bigint FROM updated_run;
 -- name: GetAutopilotRun :one
 SELECT * FROM autopilot_run
 WHERE id = $1;
+
+-- name: ListAutopilotRunGCStatuses :many
+-- Daemon GC batch lookup. A run's workspace is its parent autopilot's, so a
+-- run whose autopilot is gone reads the same as a deleted run.
+SELECT ar.id, ar.status, ar.completed_at
+FROM autopilot_run ar
+JOIN autopilot a ON a.id = ar.autopilot_id
+WHERE a.workspace_id = sqlc.arg('workspace_id')
+  AND ar.id = ANY(sqlc.arg('run_ids')::uuid[]);
 
 -- name: ListAutopilotRuns :many
 SELECT * FROM autopilot_run
@@ -862,11 +864,6 @@ RETURNING *;
 -- name: DeleteAutopilotCollaborator :exec
 DELETE FROM autopilot_collaborator
 WHERE autopilot_id = $1 AND user_type = $2 AND user_id = $3;
-
--- name: DeleteAutopilotCollaboratorsForAutopilot :exec
--- Application-layer cleanup run inside the autopilot delete transaction.
-DELETE FROM autopilot_collaborator
-WHERE autopilot_id = $1;
 
 -- name: DeleteAutopilotCollaboratorsByMember :exec
 -- Collaborator grants carry no FK, so member removal must prune them in the

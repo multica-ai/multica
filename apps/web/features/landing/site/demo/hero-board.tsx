@@ -338,8 +338,8 @@ function WorkPanel({ workflow, focus, status, peeked }: { workflow: Workflow; fo
   const { app, hero } = useDemoCopy();
   const projects = [
     { name: hero.ship.project, open: 12 },
-    { name: hero.launch.project, open: 9 },
-    { name: hero.triage.project, open: 7 },
+    { name: hero.triage.project, open: 9 },
+    { name: hero.checks.project, open: 7 },
     { name: hero.otherProject, open: 5 },
   ];
   return (

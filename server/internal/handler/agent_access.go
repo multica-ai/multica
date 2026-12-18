@@ -261,8 +261,7 @@ func (h *Handler) invokeOriginatorFromRequest(r *http.Request, actorType, actorI
 // userID. Human credentials (JWT, mul_ PAT) carry no X-Actor-Source and always
 // do. A task token carries its runtime owner's user id whoever triggered the
 // run, so it qualifies only for a live task that this same user started, with
-// an agent they own, on a runtime they still own. A cloud-node PAT has no task
-// binding or human trigger and never qualifies.
+// an agent they own, on a runtime they still own.
 //
 // A missing task or runtime is a plain (false, nil); any other lookup error is
 // returned so the caller can tell an outage from a denial.

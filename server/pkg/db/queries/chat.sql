@@ -19,6 +19,14 @@ WHERE id = $1;
 SELECT * FROM chat_session
 WHERE id = $1 AND workspace_id = $2;
 
+-- name: ListChatSessionGCStatuses :many
+-- Daemon GC batch lookup. Scoped to the workspace so IDs owned by another
+-- workspace read the same as deleted rows.
+SELECT id, status, updated_at
+FROM chat_session
+WHERE workspace_id = sqlc.arg('workspace_id')
+  AND id = ANY(sqlc.arg('session_ids')::uuid[]);
+
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
@@ -671,11 +679,6 @@ WHERE id = sqlc.arg(id)
   AND role = 'user'
   AND channel_ingested;
 
--- name: LinkChatMessageToTask :exec
-UPDATE chat_message
-SET task_id = $2
-WHERE id = $1 AND role = 'user';
-
 -- name: LinkUnownedChannelChatMessagesToTask :exec
 -- Seals the trailing channel-message batch to its task. The task row and these
 -- links are committed together, so an older in-flight task cannot absorb a
@@ -956,9 +959,11 @@ WHERE message.chat_session_id = @chat_session_id
           )
       )
   )
-  AND (
-    sqlc.narg('before_created_at')::timestamptz IS NULL
-    OR (message.created_at, message.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE(sqlc.narg('before_created_at')::timestamptz, 'infinity'::timestamptz),
+    sqlc.narg('before_id')::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT @page_limit;
@@ -1128,9 +1133,11 @@ WHERE message.chat_session_id = $1
         )
     )
   )
-  AND (
-    sqlc.narg('before_created_at')::timestamptz IS NULL
-    OR (message.created_at, message.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE(sqlc.narg('before_created_at')::timestamptz, 'infinity'::timestamptz),
+    sqlc.narg('before_id')::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $2;
@@ -1304,8 +1311,15 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     status IN ('completed', 'cancelled')
     OR (
       status = 'failed'
-      AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'api_invalid_request', 'codex_semantic_inactivity', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew')
-      AND NOT (COALESCE(error, '') ILIKE '%400%' AND COALESCE(error, '') ILIKE '%invalid_request_error%')
+      AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'codex_semantic_inactivity', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew')
+      -- Older daemons also labeled an explicit provider filter api_invalid_request.
+      -- Only override the generic 400 guard; independent history failures still apply.
+      AND CASE WHEN error ILIKE '%400%' AND error ILIKE '%invalid_request_error%'
+               THEN error ~* $filter$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))$filter$
+                    AND NOT starts_with(lower(error), 'claude ended the turn with stop_reason=refusal')
+               ELSE COALESCE(failure_reason, '') <> 'api_invalid_request'
+          END
+      AND NOT (error ILIKE '%image dimensions exceed max allowed size%' AND error ILIKE '%image.source.base64.data%')
       -- Mirrors the GetLastTaskSession auth-resolution guard: a provider that
       -- cannot resolve its auth method fails deterministically on resume, and
       -- the classification is agent_error.unknown (resume-safe), so only this

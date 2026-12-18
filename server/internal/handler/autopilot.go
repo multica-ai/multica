@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -856,6 +857,9 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "execution_mode must be create_issue or run_only")
 		return
 	}
+	if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckAutopilotPrompt(*req.Description, "")) {
+		return
+	}
 	if req.IssueTitleTemplate != nil {
 		if err := service.ValidateIssueTitleTemplate(*req.IssueTitleTemplate); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -1127,6 +1131,9 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		params.ExecutionMode = pgtype.Text{String: *req.ExecutionMode, Valid: true}
 	}
 	if _, ok := rawFields["description"]; ok {
+		if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckAutopilotPrompt(*req.Description, prev.Description.String)) {
+			return
+		}
 		params.Description = ptrToText(req.Description)
 	}
 	if _, ok := rawFields["issue_title_template"]; ok {
@@ -1981,15 +1988,31 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	prev, err := h.Queries.GetAutopilotTrigger(r.Context(), triggerUUID)
-	if err != nil || uuidToString(prev.AutopilotID) != uuidToString(ap.ID) {
-		writeError(w, http.StatusNotFound, "trigger not found")
-		return
-	}
-
 	var req UpdateAutopilotTriggerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update trigger")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	// Merge omitted fields and decide whether to republish against the same
+	// locked row. A concurrent edit may have committed while we waited.
+	prev, err := qtx.LockAutopilotTriggerForUpdate(r.Context(), db.LockAutopilotTriggerForUpdateParams{
+		ID: triggerUUID, AutopilotID: ap.ID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "trigger not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update trigger")
 		return
 	}
 
@@ -2082,14 +2105,6 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	}
 
 	userID := uuidToString(actor.UserID)
-
-	tx, err := h.TxStarter.Begin(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update trigger")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	qtx := h.Queries.WithTx(tx)
 
 	trigger, err := qtx.UpdateAutopilotTrigger(r.Context(), params)
 	if err != nil {

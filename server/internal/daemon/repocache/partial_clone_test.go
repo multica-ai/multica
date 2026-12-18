@@ -209,3 +209,138 @@ func TestIsPartialClone(t *testing.T) {
 		t.Fatal("a missing repository must not be reported as a partial clone")
 	}
 }
+
+func TestSyncWithPartialCloneEnabled(t *testing.T) {
+	t.Parallel()
+	sourceRepo := createFilterableTestRepo(t)
+	cache := New(t.TempDir(), testLogger())
+	cache.SetPartialClone(true)
+
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("sync with partial clone enabled failed: %v", err)
+	}
+	barePath := cache.Lookup("ws-1", sourceRepo)
+	if barePath == "" {
+		t.Fatal("expected bare repo cache to exist")
+	}
+	if !isPartialClone(barePath) {
+		t.Fatal("expected bare cache cloned from filterable remote to be a partial clone")
+	}
+
+	// Both linked worktrees and isolated checkouts must resolve all file contents.
+	wt, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     sourceRepo,
+		WorkDir:     t.TempDir(),
+		AgentName:   "tester",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+	})
+	if err != nil {
+		t.Fatalf("linked CreateWorktree failed: %v", err)
+	}
+	assertCheckoutIsComplete(t, wt.Path)
+
+	isolated, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             sourceRepo,
+		WorkDir:             t.TempDir(),
+		AgentName:           "tester",
+		TaskID:              "22222222-2222-2222-2222-222222222222",
+		IsolatedGitMetadata: true,
+	})
+	if err != nil {
+		t.Fatalf("isolated CreateWorktree failed: %v", err)
+	}
+	assertCheckoutIsComplete(t, isolated.Path)
+}
+
+func TestSyncPartialCloneFallsBackWhenRemoteDisallowsFilter(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %s: %v", args, out, err)
+		}
+	}
+	run("init", dir)
+	run("-C", dir, "config", "uploadpack.allowFilter", "false")
+	for _, name := range partialCloneTestFiles {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("contents of "+name+"\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		run("-C", dir, "add", name)
+		run("-C", dir, "-c", "commit.gpgsign=false", "commit", "-m", "add "+name)
+	}
+	sourceRepo := "file://" + dir
+
+	cache := New(t.TempDir(), testLogger())
+	cache.SetPartialClone(true)
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("sync against non-filterable remote should succeed via fallback: %v", err)
+	}
+	barePath := cache.Lookup("ws-1", sourceRepo)
+	if barePath == "" {
+		t.Fatal("expected bare repo cache to exist after fallback")
+	}
+	if isPartialClone(barePath) {
+		t.Fatal("cache cloned from non-filterable remote must not remain marked as a partial clone")
+	}
+
+	wt, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     sourceRepo,
+		WorkDir:     t.TempDir(),
+		AgentName:   "tester",
+		TaskID:      "33333333-3333-3333-3333-333333333333",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree after fallback failed: %v", err)
+	}
+	assertCheckoutIsComplete(t, wt.Path)
+}
+
+func TestRunGitFetchPrunesDeletedRemoteBranches(t *testing.T) {
+	t.Parallel()
+	srcDir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %s: %v", args, out, err)
+		}
+	}
+	run("init", "-b", "main", srcDir)
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("-C", srcDir, "add", "a.txt")
+	run("-C", srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+	run("-C", srcDir, "branch", "feat/ephemeral")
+
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: srcDir}}); err != nil {
+		t.Fatalf("initial sync failed: %v", err)
+	}
+	barePath := cache.Lookup("ws-1", srcDir)
+	if err := runGit("-C", barePath, "rev-parse", "--verify", "refs/remotes/origin/feat/ephemeral"); err != nil {
+		t.Fatalf("expected remote tracking ref before delete: %v", err)
+	}
+
+	run("-C", srcDir, "branch", "-D", "feat/ephemeral")
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("fetch failed: %v", err)
+	}
+	if err := runGit("-C", barePath, "rev-parse", "--verify", "refs/remotes/origin/feat/ephemeral"); err == nil {
+		t.Fatal("expected deleted remote branch tracking ref to be pruned by git fetch --prune origin")
+	}
+}

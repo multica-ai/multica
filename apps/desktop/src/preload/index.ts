@@ -4,6 +4,7 @@ import type { RuntimeConfigResult } from "../shared/runtime-config";
 import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
 import type {
   ManualUpdateCheckResult,
+  UpdatePromptState,
   UpdaterDownloadState,
   UpdaterPreferences,
 } from "../shared/updater-types";
@@ -44,9 +45,20 @@ import {
   type ThemeFolderSnapshot,
   type ThemeFolderWriteResult,
 } from "../shared/theme-folder";
+import {
+  GITHUB_STAR_CHECK_CHANNEL,
+  GITHUB_STAR_STAR_CHANNEL,
+  type GithubStarActionResult,
+  type GithubStarCheckResult,
+} from "../shared/github-star";
 import type {
+  CodexHookSetting,
   DaemonStatus,
   LocalRuntimeProbe,
+  StorageCleanRequest,
+  StorageCleanResult,
+  StorageFetchResult,
+  StorageRevealResult,
 } from "../shared/daemon-types";
 import {
   VOICE_HISTORY_AUDIO_CHANNEL,
@@ -74,6 +86,10 @@ import {
   type VoiceTranscribeResult,
 } from "../shared/voice";
 import {
+  APP_CONNECT_CALLBACK_CHANNEL,
+  type AppConnectDeepLink,
+} from "../shared/app-connect-deep-link";
+import {
   MAIN_RENDERER_CHANNEL_STATE_CHANNEL,
   NEW_WINDOW_SHORTCUT_CHANNEL,
   parseTabSelectionShortcutKey,
@@ -90,6 +106,21 @@ import {
   type WorkspacePathOptions,
   type WorkspacePathRequest,
 } from "../shared/workspace-window";
+import {
+  APP_MENU_COMMAND_CHANNEL,
+  parseAppMenuCommand,
+  type AppMenuCommand,
+} from "../shared/app-menu";
+import {
+  TRAY_ACTIVE_TASKS_REPORT_CHANNEL,
+  type TrayActiveTaskSummary,
+} from "../shared/daemon-tray";
+import {
+  WINDOW_FULLSCREEN_CHANGED_CHANNEL,
+  WINDOW_FULLSCREEN_GET_CHANNEL,
+  WINDOW_THEME_SET_CHANNEL,
+  type ThemeMode,
+} from "../shared/window-chrome";
 
 // Synchronously fetch app metadata from main at preload time so the renderer
 // can pass it into CoreProvider during the initial render — the alternative
@@ -217,6 +248,21 @@ const desktopAPI = {
     subscribeToMainRendererChannel("invite:open", callback),
   onIssueOpen: (callback: (url: string) => void) =>
     subscribeToMainRendererChannel("issue:open", callback),
+  onAppConnectCallback: (callback: (payload: AppConnectDeepLink) => void) => {
+    if (windowContext.kind === "main") {
+      return subscribeToMainRendererChannel(
+        APP_CONNECT_CALLBACK_CHANNEL,
+        callback,
+      );
+    }
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: AppConnectDeepLink,
+    ) => callback(payload);
+    ipcRenderer.on(APP_CONNECT_CALLBACK_CHANNEL, handler);
+    return () =>
+      ipcRenderer.removeListener(APP_CONNECT_CALLBACK_CHANNEL, handler);
+  },
   /** Open a URL in the default browser */
   openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
   /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
@@ -251,6 +297,28 @@ const desktopAPI = {
     };
     ipcRenderer.on("window:foreground-changed", handler);
     return () => ipcRenderer.removeListener("window:foreground-changed", handler);
+  },
+  /** Whether this window is currently in native OS fullscreen (synchronous). */
+  isFullScreen: (): boolean => {
+    try {
+      return ipcRenderer.sendSync(WINDOW_FULLSCREEN_GET_CHANNEL) === true;
+    } catch {
+      return false;
+    }
+  },
+  /** Subscribe to native fullscreen transitions for this window. */
+  onFullScreenChanged: (callback: (fullScreen: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, fullScreen: unknown) => {
+      if (typeof fullScreen === "boolean") callback(fullScreen);
+    };
+    ipcRenderer.on(WINDOW_FULLSCREEN_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(WINDOW_FULLSCREEN_CHANGED_CHANNEL, handler);
+    };
+  },
+  /** Sync the active theme preference to main for native chrome & cold-start bg. */
+  setThemeMode: (mode: ThemeMode) => {
+    ipcRenderer.send(WINDOW_THEME_SET_CHANNEL, mode);
   },
   /**
    * Update the OS dock / taskbar unread badge. Pass 0 to clear. Values
@@ -302,6 +370,12 @@ const desktopAPI = {
   /** Validate that a path is an existing readable+writable directory. */
   validateLocalDirectory: (path: string) =>
     ipcRenderer.invoke("local-directory:validate", path),
+  /** Check whether the local gh CLI has already starred Multica. */
+  checkGithubStar: (): Promise<GithubStarCheckResult> =>
+    ipcRenderer.invoke(GITHUB_STAR_CHECK_CHANNEL),
+  /** Star Multica directly through the user's local gh CLI. */
+  starGithubRepo: (): Promise<GithubStarActionResult> =>
+    ipcRenderer.invoke(GITHUB_STAR_STAR_CHANNEL),
   /** Read every theme in the themes folder, and start watching it. */
   readThemeFolder: (): Promise<ThemeFolderSnapshot> =>
     ipcRenderer.invoke(THEME_FOLDER_READ_CHANNEL),
@@ -439,6 +513,16 @@ const desktopAPI = {
   /** Listen for Cmd/Ctrl+Shift+N new-window requests. */
   onNewWindowShortcut: (callback: () => void) =>
     subscribeToMainRendererChannel(NEW_WINDOW_SHORTCUT_CHANNEL, () => callback()),
+  /** Listen for native application menu commands routed from main. */
+  onAppMenuCommand: (callback: (command: AppMenuCommand) => void) =>
+    subscribeToMainRendererChannel(APP_MENU_COMMAND_CHANNEL, (raw: unknown) => {
+      const command = parseAppMenuCommand(raw);
+      if (command) callback(command);
+    }),
+  /** Report currently active local-daemon tasks shown in this window's workspace for the tray menu. */
+  reportTrayActiveTasks: (tasks: TrayActiveTaskSummary[]) => {
+    ipcRenderer.send(TRAY_ACTIVE_TASKS_REPORT_CHANNEL, tasks);
+  },
   /** Whether View → Show Dev Toolbar is checked. Always false unless the
    *  dev build was started with VITE_DEV_TOOLBAR. */
   getDevToolbarVisible: (): boolean => {
@@ -476,6 +560,8 @@ const daemonAPI = {
     ipcRenderer.invoke("daemon:stop"),
   restart: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("daemon:restart"),
+  codexHooks: (profile: string, enabled?: boolean): Promise<CodexHookSetting> =>
+    ipcRenderer.invoke("daemon:codex-hooks", profile, enabled),
   getStatus: (): Promise<DaemonStatus> =>
     ipcRenderer.invoke("daemon:get-status"),
   probeRuntimes: (): Promise<LocalRuntimeProbe> =>
@@ -519,10 +605,26 @@ const daemonAPI = {
   },
   openLogFile: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("daemon:open-log-file"),
+  getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }): Promise<StorageFetchResult> =>
+    ipcRenderer.invoke("daemon:get-storage", opts),
+  cleanStorage: (req: StorageCleanRequest): Promise<StorageCleanResult> =>
+    ipcRenderer.invoke("daemon:clean-storage", req),
+  revealStoragePath: (targetPath: string): Promise<StorageRevealResult> =>
+    ipcRenderer.invoke("daemon:reveal-storage-path", targetPath),
 };
 
 const updaterAPI = {
   getDownloadState: (): Promise<UpdaterDownloadState> => ipcRenderer.invoke("updater:get-download-state"),
+  getPromptState: (): Promise<UpdatePromptState> => ipcRenderer.invoke("updater:get-prompt-state"),
+  onPromptState: (callback: (state: UpdatePromptState) => void) => {
+    const handler = (_: unknown, state: UpdatePromptState) => callback(state);
+    ipcRenderer.on("updater:prompt-state", handler);
+    return () => ipcRenderer.removeListener("updater:prompt-state", handler);
+  },
+  markPromptShown: (version: string): Promise<void> =>
+    ipcRenderer.invoke("updater:mark-prompt-shown", version),
+  dismissPrompt: (version: string): Promise<void> =>
+    ipcRenderer.invoke("updater:dismiss-prompt", version),
   onDownloadState: (callback: (state: UpdaterDownloadState) => void) => {
     const handler = (_: unknown, state: UpdaterDownloadState) => callback(state);
     ipcRenderer.on("updater:download-state", handler);

@@ -45,7 +45,18 @@ func TestCredentialRoutesRejectTaskToken(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM personal_access_token WHERE user_id = $1 AND name IN ('mul-8154-target', 'mul-8154-escalation', 'mul-8154-human')`, testUserID)
+		testPool.Exec(context.Background(), `DELETE FROM cli_login_code WHERE user_id = $1`, testUserID)
 	})
+	countCLILoginCodes := func() int {
+		var n int
+		if err := testPool.QueryRow(ctx, `SELECT count(*) FROM cli_login_code WHERE user_id = $1`, testUserID).Scan(&n); err != nil {
+			t.Fatalf("count cli login codes: %v", err)
+		}
+		return n
+	}
+	// RFC 7636 Appendix B challenge: a well-formed request, so only the
+	// actor check can refuse it.
+	cliLoginCodeBody := map[string]any{"code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"}
 
 	countPATs := func() int {
 		var n int
@@ -78,6 +89,7 @@ func TestCredentialRoutesRejectTaskToken(t *testing.T) {
 	}
 
 	before := countPATs()
+	beforeCodes := countCLILoginCodes()
 	for _, tc := range []struct {
 		name   string
 		method string
@@ -85,6 +97,7 @@ func TestCredentialRoutesRejectTaskToken(t *testing.T) {
 		body   any
 	}{
 		{name: "cli-token", method: http.MethodPost, path: "/api/cli-token"},
+		{name: "cli-login-code", method: http.MethodPost, path: "/api/cli-login-code", body: cliLoginCodeBody},
 		{name: "create pat", method: http.MethodPost, path: "/api/tokens", body: map[string]any{"name": "mul-8154-escalation"}},
 		{name: "list pats", method: http.MethodGet, path: "/api/tokens"},
 		{name: "revoke pat", method: http.MethodDelete, path: "/api/tokens/" + patID},
@@ -101,10 +114,20 @@ func TestCredentialRoutesRejectTaskToken(t *testing.T) {
 	if after := countPATs(); after != before {
 		t.Fatalf("active PAT count changed %d -> %d; rejected requests must have no side effect", before, after)
 	}
+	if after := countCLILoginCodes(); after != beforeCodes {
+		t.Fatalf("cli login code count changed %d -> %d; rejected requests must have no side effect", beforeCodes, after)
+	}
 
 	// Human credentials keep working through the same chain.
 	t.Run("jwt cli-token", func(t *testing.T) {
 		resp := do(t, http.MethodPost, "/api/cli-token", testToken, nil)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+	})
+	t.Run("jwt cli-login-code", func(t *testing.T) {
+		resp := do(t, http.MethodPost, "/api/cli-login-code", testToken, cliLoginCodeBody)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", resp.StatusCode)

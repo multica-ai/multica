@@ -55,7 +55,9 @@ Todo agente tem um proprietário e uma configuração de **Acesso**. O **Acesso*
 | **Todo o espaço de trabalho** | Membros com a função `owner`, `admin` ou `member`. |
 | **Pessoas específicas** | O proprietário do agente e os membros selecionados. |
 
-Novos agentes começam como **Somente eu** por padrão. A demonstração abaixo inicia em Somente eu, alterna para as outras duas opções em sequência e mostra o que cada membro passa a ver no seletor de responsável e no menu de menção com `@`.
+Novos agentes começam como **Somente eu** por padrão. No Multica Cloud, **Pessoas específicas** exige o plano Business; sem ele, as listas existentes continuam funcionando e podem ser reduzidas, mas você não pode escolher **Pessoas específicas** nem adicionar pessoas a uma lista. Veja [Planos e faturamento](/billing#business-features).
+
+A demonstração abaixo inicia em Somente eu, alterna para as outras duas opções em sequência e mostra o que cada membro passa a ver no seletor de responsável e no menu de menção com `@`.
 
 <AgentAccessDemo />
 
@@ -72,7 +74,7 @@ Tudo que vai além de executar o agente é dividido assim:
 | Alterar o Acesso | Apenas o proprietário do agente |
 | Alterar **Restringir detalhes de ferramentas** | O proprietário do agente e `owner` e `admin` do espaço de trabalho (apenas membros humanos) |
 
-Para permitir que a equipe execute um agente sem expor as entradas e saídas de ferramentas nos logs de execução, ative **Restringir detalhes de ferramentas** em **Configurações → Acesso → Logs de execução**. Com a opção ativada, o servidor remove as entradas e saídas de ferramentas (`details_hidden: true`) para todos, exceto o proprietário do agente e `owner` e `admin` do espaço de trabalho — incluindo outros membros, agentes ou scripts que usam credenciais de máquina e plugins. Os demais continuam vendo quais ferramentas foram executadas, quanto tempo levaram, o raciocínio e as respostas do agente. Somente um membro humano com permissão para gerenciar o agente pode alterar essa configuração; agentes e credenciais de máquina não podem.
+Para permitir que a equipe execute um agente sem expor as entradas e saídas de ferramentas nos logs de execução, ative **Restringir detalhes de ferramentas** em **Configurações → Acesso → Logs de execução**. Com a opção ativada, apenas o proprietário do agente e os membros com as funções `owner` e `admin` do espaço de trabalho veem as entradas e saídas das ferramentas. O servidor oculta esses dados (`details_hidden: true`) dos demais, incluindo outros membros e agentes ou scripts que usam credenciais de máquina. Os demais continuam vendo quais ferramentas foram executadas, quanto tempo levaram, o raciocínio e as respostas do agente. Somente um membro humano com permissão para gerenciar o agente pode alterar essa configuração; agentes e credenciais de máquina não podem.
 
 Configurações que podem conter credenciais, como variáveis de ambiente e MCP, seguem regras de leitura mais restritas. Consulte [Criar e configurar um agente](/agents-create#environment-variables-and-credentials).
 
@@ -94,6 +96,8 @@ Arquivar cancela todas as execuções não concluídas do agente, incluindo as q
 </Callout>
 
 O proprietário do agente e os `owner` e `admin` do espaço de trabalho podem arquivar ou restaurar um agente.
+
+Arquivar libera o nome do agente, então um novo agente pode reutilizá-lo. Se um agente não arquivado estiver usando esse nome quando você restaurar, renomeie um dos dois primeiro.
 
 ## Próximos passos
 

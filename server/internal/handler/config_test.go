@@ -530,6 +530,9 @@ func TestGetConfigExposesFrontendFeatureFlags(t *testing.T) {
 	if !cfg.FeatureFlags["agents_agent_builder"] {
 		t.Fatalf("agents_agent_builder: want true for installed clients, got false")
 	}
+	if !cfg.FeatureFlags["docs_v1"] {
+		t.Fatal("docs_v1: want true for installed clients")
+	}
 	// MUL-5345: hang stack capture is gone from this build, but v0.4.13–v0.4.18 are
 	// installed and still hold a debugger channel open on every renderer whenever
 	// this key arrives as `true`. Those clients are fail-closed on absence, so NOT
@@ -593,6 +596,24 @@ func TestGetConfigKeepsProjectWorkflowsEnabledForInstalledClients(t *testing.T) 
 	}
 	if !cfg.FeatureFlags["project_workflows_v1"] {
 		t.Fatal("retired project_workflows_v1 overrides must not hide workflows in installed clients")
+	}
+}
+
+func TestGetConfigKeepsDocsEnabledForInstalledClients(t *testing.T) {
+	h := &Handler{}
+	withFeatureFlag(t, h, "docs_v1", false)
+
+	w := httptest.NewRecorder()
+	h.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var cfg AppConfig
+	if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if !cfg.FeatureFlags["docs_v1"] {
+		t.Fatal("a leftover FF_DOCS_V1=false must not hide Docs in installed clients")
 	}
 }
 
