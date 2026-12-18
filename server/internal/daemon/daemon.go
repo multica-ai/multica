@@ -7653,6 +7653,31 @@ func providerNeedsInlineSystemPrompt(provider string) bool {
 	}
 }
 
+// windowsFirstTurnArgvBudget bounds a turn that carries the server's
+// first-turn issue record on Windows. Several runtimes take the turn as one
+// command-line argument (openclaw with the runtime brief prepended), and
+// CreateProcess refuses a whole command line past 32,767 characters; the rest
+// of the budget is left for the executable path and the other arguments.
+const windowsFirstTurnArgvBudget = 24 << 10
+
+// firstTurnIssueFitsCommandLine reports whether a turn carrying the first-turn
+// issue record stays within windowsFirstTurnArgvBudget once quoted for the
+// Windows command line, which escapes every double quote and can double the
+// backslashes before one. Other platforms allow far longer arguments. Runtimes
+// that read the turn from stdin are measured the same way: a dropped record
+// only costs the agent the reads it made before the record existed.
+func firstTurnIssueFitsCommandLine(goos, provider, runtimeBrief, prompt string) bool {
+	if goos != "windows" {
+		return true
+	}
+	quoted := func(s string) int { return len(s) + strings.Count(s, `"`) + strings.Count(s, `\`) }
+	size := quoted(prompt)
+	if providerNeedsInlineSystemPrompt(provider) {
+		size += quoted(runtimeBrief)
+	}
+	return size <= windowsFirstTurnArgvBudget
+}
+
 // gateResumeToReachableSession clears the task's prior session unless this run
 // can actually reach the store the session lives in, and reports whether that
 // held. Most CLI backends key their session stores to the cwd (Claude Code
@@ -10040,8 +10065,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// is the one thing it cannot work out from its own context — tell it.
 	// Worktree mode is excluded: there the tree is this task's private checkout.
 	var promptOptions []PromptOption
-	if localAssignment != nil && !localAssignment.UsesWorktree() && localDirectoryLockExempt(task) {
-		promptOptions = append(promptOptions, WithSharedLocalDirectory())
+	if localAssignment == nil && env.WorkDir == filepath.Join(env.RootDir, "workdir") && task.PriorWorkDir == "" {
+		if draft := stageQuickCreateRequest(env.WorkDir, task); draft != "" {
+			defer os.Remove(filepath.Join(env.WorkDir, draft))
+			promptOptions = append(promptOptions, func(o *promptOpts) { o.requestDraft = draft })
+		}
+	}
+	if localAssignment != nil && !localAssignment.UsesWorktree() {
+		promptOptions = append(promptOptions, WithInPlaceLocalDirectory())
+		if localDirectoryLockExempt(task) {
+			promptOptions = append(promptOptions, WithSharedLocalDirectory())
+		}
 	}
 	// Worktree mode hands this turn a tree that is mid-merge when the user's
 	// edits since the previous turn collided with the branch's own work. The
@@ -10063,6 +10097,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+	if len(task.FirstTurnIssue) > 0 && !firstTurnIssueFitsCommandLine(runtime.GOOS, provider, runtimeBrief, prompt) {
+		// Too long for this runtime's command line: open with the reads instead.
+		taskLog.Info("first-turn issue record dropped: turn too long for the command line", "bytes", len(prompt))
+		task.FirstTurnIssue = nil
+		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+	}
 
 	// Pass task-scoped auth credentials and context so the spawned agent CLI
 	// can call the Multica API and the local daemon (e.g. `multica repo checkout`).

@@ -118,7 +118,13 @@ func buildParentIssueBlock(task Task) string {
 	b.WriteString("[Parent issue]\n")
 	fmt.Fprintf(&b, "This issue is a sub-issue of %s \"%s\" (status: %s).", name, p.Title, p.Status)
 	b.WriteString(" The discussion that produced this sub-issue — decisions, trade-offs, mockups — lives on the parent; this issue's description is only the part handed to you.\n")
-	fmt.Fprintf(&b, "Read the parent in the same turn as the reads above: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", getCmd, scanCmd, p.ID)
+	// A first-turn issue record replaces this issue's own reads, not the
+	// parent's (MUL-11514).
+	when := "in the same turn as the reads above"
+	if len(task.FirstTurnIssue) > 0 {
+		when = "in your first turn"
+	}
+	fmt.Fprintf(&b, "Read the parent %s: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", when, getCmd, scanCmd, p.ID)
 	b.WriteString("This issue's description defines your scope; the parent is context. If they conflict, ask on this issue instead of picking one.\n\n")
 	return b.String()
 }
@@ -155,6 +161,8 @@ func buildJoinedWakeupsBlock(notes string) string {
 // daemon's own execution context can answer. Kept behind PromptOption so the
 // common BuildPrompt(task, provider) call sites stay unchanged.
 type promptOpts struct {
+	requestDraft                string
+	inPlaceLocalDirectory       bool
 	sharedLocalDirectory        bool
 	skillDirectories            map[string]string
 	omitChatMessage             bool
@@ -169,6 +177,15 @@ type promptOpts struct {
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
 type PromptOption func(*promptOpts)
+
+// WithInPlaceLocalDirectory marks a turn running directly inside a user's
+// existing local repository directory (as opposed to an isolated checkout or
+// local worktree). Unlike WithSharedLocalDirectory, it applies to locked
+// turns (such as issues) too and suppresses isolated-checkout guidance without
+// altering shared-directory lock warnings.
+func WithInPlaceLocalDirectory() PromptOption {
+	return func(o *promptOpts) { o.inPlaceLocalDirectory = true }
+}
 
 // WithSharedLocalDirectory marks a turn that runs inside the user's own
 // directory WITHOUT holding its path mutex — today, a chat turn on an in_place
@@ -353,6 +370,14 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		apply(&opts)
 	}
 	body := buildPromptBodyWithOptions(task, provider, opts)
+	if isFreshOpeningGuidanceEligible(task, opts) {
+		if len(task.Repos) > 0 {
+			body += "\nFor repository work, use the listed checkout command directly with --ref for a requested revision. Check the returned path and revision before reading it. Batch independent source searches in the first available turn.\n"
+		}
+		if provider == "antigravity" {
+			body += "\nGroup related, independent file reads and searches in one bounded foreground run_command where permitted. Use targeted ranges and follow up on missing evidence.\n"
+		}
+	}
 	// Run-scoped context is appended, never prepended: everything ahead of it
 	// is stable across runs of a resumed session, and appending keeps it after
 	// the cached prefix (MUL-5377).
@@ -363,6 +388,25 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 		body += blocks
 	}
 	return body
+}
+
+// isFreshOpeningGuidanceEligible reports whether a turn starts a brand-new
+// task or chat session in an isolated checkout (not a resume, cross-runtime
+// PriorWorkDir continuation, wakeup, comment trigger, shared local directory,
+// or local worktree), so it can safely receive fresh-opening repo/search
+// batching guidance without altering resumed prompt prefixes.
+func isFreshOpeningGuidanceEligible(task Task, opts promptOpts) bool {
+	if task.PriorSessionID != "" || task.PriorSessionResumeUnavailable || task.PriorWorkDir != "" ||
+		task.WakeupID != "" || task.TriggerCommentID != "" {
+		return false
+	}
+	if opts.inPlaceLocalDirectory || opts.sharedLocalDirectory || opts.worktreeBranch != "" {
+		return false
+	}
+	if task.ChatSessionID != "" {
+		return true
+	}
+	return task.IssueID != "" && task.DocID == "" && task.AutopilotRunID == "" && task.QuickCreatePrompt == ""
 }
 
 func buildPromptBody(task Task, provider string) string {
@@ -401,7 +445,11 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		return buildAutopilotPrompt(task)
 	}
 	if task.QuickCreatePrompt != "" {
-		return buildQuickCreatePrompt(task)
+		body := buildQuickCreatePrompt(task)
+		if opts.requestDraft != "" {
+			body += fmt.Sprintf("A verified UTF-8 file already contains exactly the user input above. If it is a complete description as written, use `--description-file ./%s` directly in the single create call. No file read or rewrite is needed. If routing, filler, CC, or added context requires edits, write your own description per the field rules instead.\n", opts.requestDraft)
+		}
+		return body
 	}
 	var b strings.Builder
 	b.WriteString("You are running as a local coding agent for a Multica workspace.\n\n")
@@ -414,6 +462,17 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 			fmt.Fprintf(&b, "> %s\n", line)
 		}
 		b.WriteString("\n")
+	}
+	// The claim already answered both opening reads (MUL-11514): the server
+	// rendered the issue as this agent would read it and found no comments.
+	// Workflow steps 1 and 2 name this record as their answer. The compact
+	// record is one line of JSON, so nothing in it can close the fence.
+	if len(task.FirstTurnIssue) > 0 {
+		fmt.Fprintf(&b, "The server read this issue when it handed you this run, which answers workflow steps 1 and 2: the issue has no comments yet, and this is its record as `multica issue get %s --compact --output json` prints it:\n\n", task.IssueID)
+		b.WriteString("```json\n")
+		b.Write(task.FirstTurnIssue)
+		b.WriteString("\n```\n\nDo NOT run `multica issue get` or `multica issue comment list` for this issue unless new activity arrives; start directly at step 3 with the normal status, work and delivery rules.\n")
+		return b.String()
 	}
 	// The issue read and the comment scan are independent, so this line asks
 	// for them in one turn rather than ordering them (MUL-9919, MUL-10028).
