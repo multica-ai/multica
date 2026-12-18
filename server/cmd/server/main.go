@@ -83,17 +83,20 @@ const cacheRedisTimeout = 250 * time.Millisecond
 
 // newCacheRedisClient is the client for the request-path caches: the PAT,
 // daemon-token, membership and account-state checks every authenticated
-// request makes, and the empty-claim and reclaim-check caches on the daemon
-// claim path. Each treats a failed call as a miss and reads PostgreSQL
-// instead, so a slow Redis should cost a request a cache miss, not the
-// multi-second socket timeouts, dial retries and command retries the store
-// client inherits from go-redis.
+// request makes; the empty-claim, reclaim-check and task-supplement gates on
+// the daemon claim paths; the transcript watch on task message reports; and
+// the runtime model catalog. Each treats a failed call as a miss and falls
+// back (to PostgreSQL, the daemon, or the safe default), so a slow Redis
+// should cost a request a cache miss, not the multi-second socket timeouts,
+// dial retries and command retries the store client inherits from go-redis.
 //
 // It honours caller deadlines (see newClaimRedisClient): the claim caches
-// already bound every call to 250ms, which the store client ignored. Commands
-// are not retried: retrying a timeout only doubles the wait, and the
-// invalidations that matter most (PAT, membership, account state) already
-// follow a failed SET with a DEL of their own.
+// already bound every call to 250ms, which the store client ignored. A caller
+// that allows more (the supplement gate and transcript watch give writes 1s)
+// is still capped at cacheRedisTimeout. Commands are not retried: retrying a
+// timeout only doubles the wait, and the invalidations that matter most (PAT,
+// membership, account state) already follow a failed SET with a DEL of their
+// own.
 func newCacheRedisClient(base *redis.UniversalOptions) redis.UniversalClient {
 	opts := *base
 	opts.DialTimeout = cacheRedisTimeout

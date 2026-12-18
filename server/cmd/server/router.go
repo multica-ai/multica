@@ -317,10 +317,10 @@ type RouterOptions struct {
 	// requests instead of delaying them. Nil falls back to the store client.
 	APIRateLimitRedis redis.UniversalClient
 	// CacheRedis backs the request-path caches (PAT, daemon token,
-	// membership, empty claim, reclaim check). It must honor context
-	// deadlines and fail fast (newCacheRedisClient) so a slow Redis becomes a
-	// cache miss rather than a stalled request. Nil falls back to the store
-	// client.
+	// membership, empty claim, reclaim check, task supplement gate, task
+	// transcript watch, model catalog). It must honor context deadlines and
+	// fail fast (newCacheRedisClient) so a slow Redis becomes a cache miss
+	// rather than a stalled request. Nil falls back to the store client.
 	CacheRedis redis.UniversalClient
 }
 
@@ -615,12 +615,18 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Report interval for transcripts nobody is reading (MUL-11279). Setting it
 	// to the daemon default (150ms) turns the slow tier off without a release.
 	h.TaskMessageSlowFlushInterval = envDuration("MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL", handler.DefaultTaskMessageSlowFlushInterval)
+	cacheRedis := opts.CacheRedis
+	if cacheRedis == nil {
+		cacheRedis = rdb
+	}
+	if cacheRedis != nil {
+		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(cacheRedis)
+		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(cacheRedis)
+		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(cacheRedis)
+	}
 	if rdb != nil {
 		h.UpdateStore = handler.NewRedisUpdateStore(rdb)
 		h.ModelListStore = handler.NewRedisModelListStore(rdb)
-		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(rdb)
-		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(rdb)
-		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(rdb)
 		h.LocalSkillListStore = handler.NewRedisLocalSkillListStore(rdb)
 		h.LocalSkillImportStore = handler.NewRedisLocalSkillImportStore(rdb)
 		h.GithubStarRelayStore = handler.NewRedisGithubStarRelayStore(rdb)
@@ -1622,10 +1628,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 	if opts.HeartbeatScheduler != nil {
 		h.HeartbeatScheduler = opts.HeartbeatScheduler
-	}
-	cacheRedis := opts.CacheRedis
-	if cacheRedis == nil {
-		cacheRedis = rdb
 	}
 	// Auth caches: PAT cache is shared between the regular Auth middleware,
 	// the DaemonAuth fallback (mul_) path, and the revoke handler

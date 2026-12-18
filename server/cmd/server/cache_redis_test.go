@@ -147,6 +147,28 @@ func TestRequestPathCachesFallBackWhenRedisHangs(t *testing.T) {
 			h.TaskService.ReclaimCheck.DueRuntimeIDs(context.Background(), []string{runtimeID}, time.Now())
 		})
 	})
+
+	t.Run("task and runtime caches", func(t *testing.T) {
+		taskID := uuid.NewString()
+		within(t, "TaskSupplementClaimGate.Load", func() {
+			if _, _, err := h.TaskSupplementClaimGate.Load(context.Background(), taskID); err == nil {
+				t.Error("a hung Redis answered the supplement gate")
+			}
+		})
+		within(t, "TaskSupplementClaimGate.Signal", func() {
+			_ = h.TaskSupplementClaimGate.Signal(context.Background(), taskID)
+		})
+		within(t, "TaskTranscriptWatch.Watched", func() {
+			if _, err := h.TaskTranscriptWatch.Watched(context.Background(), taskID); err == nil {
+				t.Error("a hung Redis answered the transcript watch")
+			}
+		})
+		within(t, "ModelCatalogCache.Get", func() {
+			if _, err := h.ModelCatalogCache.Get(context.Background(), uuid.NewString()); err == nil {
+				t.Error("a hung Redis answered the model catalog")
+			}
+		})
+	})
 }
 
 // hungRedis returns options for a Redis that accepts connections and never
