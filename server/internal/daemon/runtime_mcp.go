@@ -432,9 +432,18 @@ func readClaudePluginMcpServers(installPath string) map[string]any {
 			if json.Unmarshal(raw, &cfg) != nil {
 				continue
 			}
-			if servers, ok := nestedRuntimeMcpMap(cfg, "mcpServers"); ok {
-				add(servers)
+			servers, ok := nestedRuntimeMcpMap(cfg, "mcpServers")
+			if !ok {
+				// Claude Code also accepts a file that maps server names
+				// directly, without the mcpServers wrapper.
+				servers = map[string]any{}
+				for name, entry := range cfg {
+					if _, isServer := entry.(map[string]any); isServer {
+						servers[name] = entry
+					}
+				}
 			}
+			add(servers)
 		}
 	}
 
