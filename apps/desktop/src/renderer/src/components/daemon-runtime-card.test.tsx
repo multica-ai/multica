@@ -87,7 +87,7 @@ describe("DaemonRuntimeActions — externally managed daemon (#3916)", () => {
 
 describe("DaemonRuntimeActions — recovery after external health loss", () => {
   it("identifies the external daemon and labels the start action as local", async () => {
-    stubDaemonAPI({ state: "stopped", externallyManaged: true });
+    stubDaemonAPI({ state: "stopped", externalDaemonObserved: true });
     render(<DaemonRuntimeActions />);
 
     expect(await screen.findByText("由应用外部管理")).toBeInTheDocument();

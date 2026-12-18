@@ -75,16 +75,24 @@ export interface DaemonStatus {
   /** Backend URL the daemon connects to. */
   serverUrl?: string;
   /**
-   * True when the last observed daemon ran in an environment the app can't control
+   * True when a daemon is running but in an environment the app can't control
    * — its reported OS differs from the desktop host's (e.g. a Linux daemon
    * inside WSL2 behind a Windows desktop, reachable only via localhost
    * forwarding). The app's start/stop CLI acts on the host process namespace,
    * so auto-start/auto-stop can't reach it; the UI disables those toggles
-   * instead of silently no-op'ing. Retained when health becomes unavailable
-   * after observing an external daemon, until a local start or profile change
-   * clears the remembered ownership. Native managed daemons do not set it.
+   * instead of silently no-op'ing. Only ever set on a running daemon, so it
+   * never disables the toggles for a normally-managed native daemon. See #3916.
    */
   externallyManaged?: boolean;
+  /**
+   * True on a non-running status when the last daemon seen for this profile
+   * was externally managed and has stopped answering /health. A display hint
+   * only: the runtime card keeps the managed-outside note and labels Start as
+   * starting the local daemon. Unlike `externallyManaged`, it does not lock
+   * lifecycle controls or settings. Cleared by a local start/restart or a
+   * profile change.
+   */
+  externalDaemonObserved?: boolean;
 }
 
 export interface DaemonPrefs {
