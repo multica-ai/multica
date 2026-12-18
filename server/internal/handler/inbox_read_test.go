@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -35,15 +36,20 @@ func (p *beginCountingPool) Begin(ctx context.Context) (pgx.Tx, error) {
 var replicaInboxReads = []struct {
 	name, path string
 	archived   bool
-	handler    func(*Handler, http.ResponseWriter, *http.Request)
+	// summary marks the cross-workspace unread summary, which answers with a
+	// count per workspace instead of the rows.
+	summary bool
+	handler func(*Handler, http.ResponseWriter, *http.Request)
 }{
 	{name: "list", path: "/api/inbox", handler: (*Handler).ListInbox},
 	{name: "archived page", path: "/api/inbox/archived/page", archived: true, handler: (*Handler).ListArchivedInboxPage},
+	{name: "unread summary", path: "/api/inbox/unread-summary", summary: true, handler: (*Handler).UnreadInboxSummary},
 }
 
 // eachReplicaInboxRead runs check for every replica inbox read, each against a
 // fresh workspace with two notifications that read returns, and passes it a
-// call that serves the read with the given replica and counts its rows.
+// call that serves the read with the given replica and counts the workspace's
+// rows.
 func eachReplicaInboxRead(t *testing.T, check func(t *testing.T, read func(replica dbreader.ReplicaPool) int)) {
 	for _, endpoint := range replicaInboxReads {
 		t.Run(endpoint.name, func(t *testing.T) {
@@ -58,6 +64,16 @@ func eachReplicaInboxRead(t *testing.T, check func(t *testing.T, read func(repli
 				h.ReadSelector = dbreader.New(h.Queries, replica, nil)
 				serve := func(w http.ResponseWriter, r *http.Request) { endpoint.handler(&h, w, r) }
 				res := testutil.Call(t, inboxWorkspaceHandler(serve), inboxRequest(http.MethodGet, endpoint.path, workspaceID)).Want(http.StatusOK)
+				if endpoint.summary {
+					var summary []InboxWorkspaceUnreadResponse
+					res.JSON(&summary)
+					for _, row := range summary {
+						if row.WorkspaceID == workspaceID {
+							return int(row.Count)
+						}
+					}
+					return 0
+				}
 				if endpoint.archived {
 					var page archivedInboxPageResponse
 					res.JSON(&page)
@@ -184,25 +200,31 @@ func TestAllInboxReadHandlersShareCapacity(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	for _, endpoint := range []struct {
-		path    string
-		handler http.HandlerFunc
-	}{
-		{"/api/inbox", h.ListInbox},
-		{"/api/inbox/unread-count", h.CountUnreadInbox},
-		{"/api/inbox/unread-summary", h.UnreadInboxSummary},
-		{"/api/inbox/snoozed", h.ListSnoozedInbox},
-		{"/api/inbox/archived", h.ListArchivedInbox},
-		{"/api/inbox/archived/page", h.ListArchivedInboxPage},
-		{"/api/inbox/archived/facets", h.GetArchivedInboxFacets},
-	} {
-		t.Run(endpoint.path, func(t *testing.T) {
-			rec := testutil.Call(t, inboxWorkspaceHandler(endpoint.handler), inboxRequest(http.MethodGet, endpoint.path, testWorkspaceID)).Want(http.StatusServiceUnavailable)
-			if rec.Header().Get("Retry-After") != "1" {
-				t.Fatal("missing Retry-After")
-			}
-		})
-	}
+	// Each refused read waits out the guard's queue; wait them out together.
+	// The group returns only after every endpoint has answered, before the
+	// deferred release of the held permit.
+	t.Run("endpoints", func(t *testing.T) {
+		for _, endpoint := range []struct {
+			path    string
+			handler http.HandlerFunc
+		}{
+			{"/api/inbox", h.ListInbox},
+			{"/api/inbox/unread-count", h.CountUnreadInbox},
+			{"/api/inbox/unread-summary", h.UnreadInboxSummary},
+			{"/api/inbox/snoozed", h.ListSnoozedInbox},
+			{"/api/inbox/archived", h.ListArchivedInbox},
+			{"/api/inbox/archived/page", h.ListArchivedInboxPage},
+			{"/api/inbox/archived/facets", h.GetArchivedInboxFacets},
+		} {
+			t.Run(endpoint.path, func(t *testing.T) {
+				t.Parallel()
+				rec := testutil.Call(t, inboxWorkspaceHandler(endpoint.handler), inboxRequest(http.MethodGet, endpoint.path, testWorkspaceID)).Want(http.StatusServiceUnavailable)
+				if rec.Header().Get("Retry-After") != "1" {
+					t.Fatal("missing Retry-After")
+				}
+			})
+		}
+	})
 }
 
 func TestInboxReadErrorContract(t *testing.T) {
@@ -254,6 +276,25 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 		pools[instance] = pool
 		guards[instance] = inboxread.New(inboxread.Config{Concurrency: 2})
 	}
+	// Slow reads wait on an advisory lock this test holds until the control
+	// reads finish, so they stay in flight for the whole control window
+	// however long a loaded runner takes.
+	lockKey := rand.Int64()
+	holder, err := testPool.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Exec(context.Background(), "SELECT pg_advisory_lock($1)", lockKey); err != nil {
+		holder.Release()
+		t.Fatal(err)
+	}
+	releaseSlowReads := sync.OnceFunc(func() {
+		if _, err := holder.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", lockKey); err != nil {
+			t.Errorf("release slow reads: %v", err)
+		}
+		holder.Release()
+	})
+	t.Cleanup(releaseSlowReads)
 	for instance := range instances {
 		for range requestsPerInstance {
 			go func() {
@@ -269,7 +310,7 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 					case started <- struct{}{}:
 					default:
 					}
-					_, err := tx.Exec(ctx, "SELECT pg_sleep(2)")
+					_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", lockKey)
 					return err
 				})
 				if err == nil {
@@ -311,6 +352,7 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 		})
 	}
 	controls.Wait()
+	releaseSlowReads()
 	for range instances {
 		if err := <-controlResults; err != nil {
 			t.Errorf("unrelated database read failed: %v", err)

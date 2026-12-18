@@ -692,37 +692,21 @@ func (q *Queries) LinkAttachmentsToIssue(ctx context.Context, arg LinkAttachment
 	return i, err
 }
 
-const listAttachmentURLsByCommentID = `-- name: ListAttachmentURLsByCommentID :many
-SELECT url FROM attachment
-WHERE comment_id = $1
-`
-
-func (q *Queries) ListAttachmentURLsByCommentID(ctx context.Context, commentID pgtype.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, listAttachmentURLsByCommentID, commentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var url string
-		if err := rows.Scan(&url); err != nil {
-			return nil, err
-		}
-		items = append(items, url)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listAttachmentURLsByIssueOrComments = `-- name: ListAttachmentURLsByIssueOrComments :many
 SELECT a.url FROM attachment a
 WHERE a.issue_id = $1
-   OR a.comment_id IN (SELECT c.id FROM comment c WHERE c.issue_id = $1)
+UNION ALL
+SELECT a.url FROM attachment a
+JOIN comment c ON c.id = a.comment_id
+WHERE c.issue_id = $1
+  AND a.issue_id IS DISTINCT FROM $1
 `
 
+// Runs once per deleted issue while the delete transaction holds the
+// workspace's issue-blocker graph lock. Written as two index lookups: an OR of
+// the issue and its comments' subquery made the planner scan the whole
+// attachment table (MUL-11359). The second branch skips rows the first already
+// returned, so each attachment appears once, as before.
 func (q *Queries) ListAttachmentURLsByIssueOrComments(ctx context.Context, issueID pgtype.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, listAttachmentURLsByIssueOrComments, issueID)
 	if err != nil {

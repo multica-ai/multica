@@ -178,7 +178,7 @@ export function InboxList({
 
   if (items.length === 0) {
     return (
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">
         {/* On the column title's edge, like Chat's empty list. The detail
             pane beside it carries the large empty state. */}
         {!onLoadMore && <div className="px-5 pt-2.5 pb-1.5 text-caption text-muted-foreground">
@@ -218,9 +218,9 @@ export function InboxList({
       // stops, so a tabbable container would just add a redundant one.
       tabIndex={-1}
       onKeyDown={handleKeyDown}
-      className="flex-1 min-h-0 overflow-y-auto outline-none"
+      className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel outline-none"
     >
-      <div className="px-2 py-1">
+      <div className="py-1">
         {scrollEl ? (
           <Virtuoso
             ref={virtuosoRef}

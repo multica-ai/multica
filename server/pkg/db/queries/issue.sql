@@ -58,12 +58,6 @@ WHERE workspace_id = sqlc.arg('workspace_id')
   AND id = ANY(sqlc.arg('issue_ids')::uuid[])
   AND triage_state IS NOT NULL;
 
--- name: GetIssueTriageState :one
--- Answers "is this issue in Triage" for the queue door, which runs immediately
--- before an INSERT and must see the status its own transaction wrote. NULL is
--- an ordinary issue.
-SELECT triage_state FROM issue WHERE id = $1;
-
 -- name: GetIssueGCStatus :one
 SELECT workspace_id, status, updated_at
 FROM issue
@@ -77,6 +71,19 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 
 -- name: GetIssueInWorkspace :one
 SELECT * FROM issue
+WHERE id = $1 AND workspace_id = $2;
+
+-- name: GetIssueInWorkspaceWithoutDescription :one
+-- GetIssueInWorkspace with the (up to 64k-char) description column replaced
+-- by NULL. Used by detail reads that project description out, so the large
+-- column is never read from storage.
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
 WHERE id = $1 AND workspace_id = $2;
 
 -- name: GetIssueMetadataInWorkspace :one
@@ -189,6 +196,18 @@ INSERT INTO issue (
 
 -- name: GetIssueByNumber :one
 SELECT * FROM issue
+WHERE workspace_id = $1 AND number = $2;
+
+-- name: GetIssueByNumberWithoutDescription :one
+-- GetIssueByNumber with the description column replaced by NULL (see
+-- GetIssueInWorkspaceWithoutDescription).
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
 WHERE workspace_id = $1 AND number = $2;
 
 -- name: UpdateIssue :one
@@ -488,8 +507,15 @@ cleared_wakeups AS (
 cleared_blockers AS (
  DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
 ),
-cleared_child_events AS (
- DELETE FROM issue_child_event WHERE parent_id IN (SELECT target.id FROM target) OR child_id IN (SELECT target.id FROM target)
+-- The deletes below run while the caller holds the workspace's issue-blocker
+-- graph lock, so each one must be an index lookup on issue_id (MUL-11359). The
+-- child events are cleared in two CTEs: an OR of the two subqueries cannot use
+-- either index and scans the whole table.
+cleared_child_events_as_parent AS (
+ DELETE FROM issue_child_event WHERE parent_id IN (SELECT target.id FROM target)
+),
+cleared_child_events_as_child AS (
+ DELETE FROM issue_child_event WHERE child_id IN (SELECT target.id FROM target)
 ),
 cleared_task_supplements AS (
  DELETE FROM task_supplement WHERE issue_id IN (SELECT target.id FROM target)
@@ -508,6 +534,9 @@ cleared_pr_exclusions AS (
 ),
 cleared_unread AS (
     DELETE FROM issue_unread WHERE issue_id IN (SELECT target.id FROM target)
+),
+cleared_notify_cursor AS (
+    DELETE FROM issue_notify_cursor WHERE issue_id IN (SELECT target.id FROM target)
 ),
 cleared_environments AS (
     DELETE FROM issue_environment WHERE issue_id IN (SELECT target.id FROM target)
@@ -755,3 +784,24 @@ WHERE t.id = sqlc.arg(origin_id)::uuid
   AND t.originator_source = 'direct_human'
   AND (sqlc.arg(origin_type)::text = 'quick_create'
        OR (sqlc.arg(origin_type)::text = 'agent_create' AND t.trigger_evidence_kind = 'chat'));
+
+-- name: LockIssueForAssigneeReassign :one
+-- Locks the issue row inside a queued-task reassignment transaction so we check
+-- the live assignee (not a stale pre-tx read) before updating ownership.
+SELECT * FROM issue
+WHERE id = @id::uuid
+  AND workspace_id = @workspace_id::uuid
+FOR UPDATE;
+
+-- name: UpdateIssueAssigneeToAgent :one
+-- Atomically switches an issue's assignee to an agent when a direct-assign
+-- queued run is reassigned to another agent. Workspace_id guards tenancy.
+UPDATE issue
+SET assignee_type = 'agent',
+    assignee_id = @agent_id::uuid,
+    revision = revision + CASE WHEN assignee_type IS DISTINCT FROM 'agent' OR assignee_id IS DISTINCT FROM @agent_id::uuid THEN 1 ELSE 0 END,
+    last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now()),
+    updated_at = now()
+WHERE id = @id::uuid
+  AND workspace_id = @workspace_id::uuid
+RETURNING *;

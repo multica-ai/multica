@@ -30,7 +30,7 @@ Click new and pick an agent you have permission to run.
 </Step>
 <Step>
 
-Type a message; you can also attach images or files.
+Type a message; you can also attach images or files. On web and desktop, type `$` and choose a [skill](/skills) to request it for this run.
 
 </Step>
 <Step>
@@ -96,11 +96,11 @@ If the agent hadn't produced anything yet, the message you just sent is taken ba
 
 ## Send messages while a reply is in progress
 
-You can keep typing while the agent is replying. **Send** adds a plain text message without a skill link to the current reply without stopping it, when the runtime supports steering. The agent reads it at its next safe boundary and continues the original task. Upgrade your daemon to enable this.
+You can keep typing while the agent is replying. **Send** adds a message without a skill link — attachments included — to the current reply without stopping it, when the runtime supports steering. The agent reads it at its next safe boundary and continues the original task. Upgrade your daemon to enable this.
 
-On web and desktop, **Add to current run** above your draft means your text will join the running reply. **Start after this run** means the message will be queued, for example when it has files or a skill link, or the current run doesn't support steering.
+On web and desktop, **Add to current run** above your draft means your message will join the running reply. **Start after this run** means the message will be queued, for example when it has a skill link, or the current run doesn't support steering.
 
-Messages with attachments or skill links, and messages sent before a reply starts or to a runtime without steering support, enter the queue. If guidance is not delivered before the reply ends, it automatically becomes a queued message; you do not need to resend it. If you stop while delivery is in progress, Chat waits for its result before queuing undelivered guidance. If the reply is retried automatically, guidance stays with the original request so both are processed together. When resuming the same session, guidance already delivered there is not sent again.
+Messages with skill links, and messages sent before a reply starts or to a runtime without steering support, enter the queue. If guidance is not delivered before the reply ends, it automatically becomes a queued message; you do not need to resend it. If you stop while delivery is in progress, Chat waits for its result before queuing undelivered guidance. If the reply is retried automatically, guidance stays with the original request so both are processed together. When resuming the same session, guidance already delivered there is not sent again.
 
 Queued messages appear above the input and run in order. You can remove them, use **⋯ → Edit queued message** to restore them to the input, or **⋯ → Clear all** to withdraw them. **Send now (stops current reply)** moves a queued message to the front and stops the current reply. It requires an active reply and permission to run the agent.
 
@@ -120,6 +120,7 @@ For ongoing schedules such as a daily report, use an [autopilot](/autopilots). A
 
 Conversations can be renamed, pinned, archived, and deleted:
 
+- **Rename chat** is available from the row menu for unarchived chats. On web and desktop, you can also double-click the title in the sidebar. Press `Enter` to save or `Esc` to cancel.
 - **Pin** keeps frequently used conversations at the top of the list;
 - **Archive** moves a conversation to Archived and makes it read-only;
 - **Unarchive** lets you send messages again;

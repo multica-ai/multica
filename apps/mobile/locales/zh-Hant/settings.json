@@ -13,7 +13,6 @@
     "title": "個人資料",
     "name": "姓名",
     "email": "信箱",
-    "save": "儲存個人資料",
     "saving": "儲存中…"
   },
   "appearance": {
@@ -37,8 +36,7 @@
     "chat": "聊天",
     "mentions": "提及",
     "assignments": "分配給我的",
-    "status_changes": "狀態變更",
-    "saved": "通知設定已儲存"
+    "status_changes": "狀態變更"
   },
   "workspace": {
     "switch": "切換工作區",

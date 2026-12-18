@@ -421,8 +421,11 @@ cleared_wakeups AS (
 cleared_blockers AS (
  DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
 ),
-cleared_child_events AS (
- DELETE FROM issue_child_event WHERE parent_id IN (SELECT target.id FROM target) OR child_id IN (SELECT target.id FROM target)
+cleared_child_events_as_parent AS (
+ DELETE FROM issue_child_event WHERE parent_id IN (SELECT target.id FROM target)
+),
+cleared_child_events_as_child AS (
+ DELETE FROM issue_child_event WHERE child_id IN (SELECT target.id FROM target)
 ),
 cleared_task_supplements AS (
  DELETE FROM task_supplement WHERE issue_id IN (SELECT target.id FROM target)
@@ -441,6 +444,9 @@ cleared_pr_exclusions AS (
 ),
 cleared_unread AS (
     DELETE FROM issue_unread WHERE issue_id IN (SELECT target.id FROM target)
+),
+cleared_notify_cursor AS (
+    DELETE FROM issue_notify_cursor WHERE issue_id IN (SELECT target.id FROM target)
 ),
 cleared_environments AS (
     DELETE FROM issue_environment WHERE issue_id IN (SELECT target.id FROM target)
@@ -484,6 +490,10 @@ type DeleteIssueParams struct {
 // when a caller passes a foreign issue_id with its own workspace_id (the issue
 // itself is correctly untouched, but the links are already gone) — the exact
 // cross-tenant leak the #1661 guard above exists to prevent.
+// The deletes below run while the caller holds the workspace's issue-blocker
+// graph lock, so each one must be an index lookup on issue_id (MUL-11359). The
+// child events are cleared in two CTEs: an OR of the two subqueries cannot use
+// either index and scans the whole table.
 // task_context_receipt has no FK; the issue's tasks go by the legacy cascade,
 // so their receipts are swept here by the issue_id copied onto each row.
 func (q *Queries) DeleteIssue(ctx context.Context, arg DeleteIssueParams) error {
@@ -847,6 +857,99 @@ func (q *Queries) GetIssueByNumber(ctx context.Context, arg GetIssueByNumberPara
 	return i, err
 }
 
+const getIssueByNumberWithoutDescription = `-- name: GetIssueByNumberWithoutDescription :one
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
+WHERE workspace_id = $1 AND number = $2
+`
+
+type GetIssueByNumberWithoutDescriptionParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Number      int32       `json:"number"`
+}
+
+type GetIssueByNumberWithoutDescriptionRow struct {
+	ID                  pgtype.UUID        `json:"id"`
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	Title               string             `json:"title"`
+	Description         pgtype.Text        `json:"description"`
+	Status              string             `json:"status"`
+	Priority            string             `json:"priority"`
+	AssigneeType        pgtype.Text        `json:"assignee_type"`
+	AssigneeID          pgtype.UUID        `json:"assignee_id"`
+	CreatorType         string             `json:"creator_type"`
+	CreatorID           pgtype.UUID        `json:"creator_id"`
+	ParentIssueID       pgtype.UUID        `json:"parent_issue_id"`
+	AcceptanceCriteria  []byte             `json:"acceptance_criteria"`
+	ContextRefs         []byte             `json:"context_refs"`
+	Position            float64            `json:"position"`
+	DueDate             pgtype.Date        `json:"due_date"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	Number              int32              `json:"number"`
+	ProjectID           pgtype.UUID        `json:"project_id"`
+	OriginType          pgtype.Text        `json:"origin_type"`
+	OriginID            pgtype.UUID        `json:"origin_id"`
+	FirstExecutedAt     pgtype.Timestamptz `json:"first_executed_at"`
+	StartDate           pgtype.Date        `json:"start_date"`
+	Metadata            []byte             `json:"metadata"`
+	Stage               pgtype.Int4        `json:"stage"`
+	Properties          []byte             `json:"properties"`
+	Revision            int64              `json:"revision"`
+	LastActivityAt      pgtype.Timestamptz `json:"last_activity_at"`
+	TriageState         pgtype.Text        `json:"triage_state"`
+	DuplicateOfIssueID  pgtype.UUID        `json:"duplicate_of_issue_id"`
+	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
+	DescriptionRevision int64              `json:"description_revision"`
+}
+
+// GetIssueByNumber with the description column replaced by NULL (see
+// GetIssueInWorkspaceWithoutDescription).
+func (q *Queries) GetIssueByNumberWithoutDescription(ctx context.Context, arg GetIssueByNumberWithoutDescriptionParams) (GetIssueByNumberWithoutDescriptionRow, error) {
+	row := q.db.QueryRow(ctx, getIssueByNumberWithoutDescription, arg.WorkspaceID, arg.Number)
+	var i GetIssueByNumberWithoutDescriptionRow
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
 const getIssueByOrigin = `-- name: GetIssueByOrigin :one
 SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
 WHERE workspace_id = $1
@@ -975,6 +1078,100 @@ func (q *Queries) GetIssueInWorkspace(ctx context.Context, arg GetIssueInWorkspa
 	return i, err
 }
 
+const getIssueInWorkspaceWithoutDescription = `-- name: GetIssueInWorkspaceWithoutDescription :one
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
+WHERE id = $1 AND workspace_id = $2
+`
+
+type GetIssueInWorkspaceWithoutDescriptionParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+type GetIssueInWorkspaceWithoutDescriptionRow struct {
+	ID                  pgtype.UUID        `json:"id"`
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	Title               string             `json:"title"`
+	Description         pgtype.Text        `json:"description"`
+	Status              string             `json:"status"`
+	Priority            string             `json:"priority"`
+	AssigneeType        pgtype.Text        `json:"assignee_type"`
+	AssigneeID          pgtype.UUID        `json:"assignee_id"`
+	CreatorType         string             `json:"creator_type"`
+	CreatorID           pgtype.UUID        `json:"creator_id"`
+	ParentIssueID       pgtype.UUID        `json:"parent_issue_id"`
+	AcceptanceCriteria  []byte             `json:"acceptance_criteria"`
+	ContextRefs         []byte             `json:"context_refs"`
+	Position            float64            `json:"position"`
+	DueDate             pgtype.Date        `json:"due_date"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	Number              int32              `json:"number"`
+	ProjectID           pgtype.UUID        `json:"project_id"`
+	OriginType          pgtype.Text        `json:"origin_type"`
+	OriginID            pgtype.UUID        `json:"origin_id"`
+	FirstExecutedAt     pgtype.Timestamptz `json:"first_executed_at"`
+	StartDate           pgtype.Date        `json:"start_date"`
+	Metadata            []byte             `json:"metadata"`
+	Stage               pgtype.Int4        `json:"stage"`
+	Properties          []byte             `json:"properties"`
+	Revision            int64              `json:"revision"`
+	LastActivityAt      pgtype.Timestamptz `json:"last_activity_at"`
+	TriageState         pgtype.Text        `json:"triage_state"`
+	DuplicateOfIssueID  pgtype.UUID        `json:"duplicate_of_issue_id"`
+	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
+	DescriptionRevision int64              `json:"description_revision"`
+}
+
+// GetIssueInWorkspace with the (up to 64k-char) description column replaced
+// by NULL. Used by detail reads that project description out, so the large
+// column is never read from storage.
+func (q *Queries) GetIssueInWorkspaceWithoutDescription(ctx context.Context, arg GetIssueInWorkspaceWithoutDescriptionParams) (GetIssueInWorkspaceWithoutDescriptionRow, error) {
+	row := q.db.QueryRow(ctx, getIssueInWorkspaceWithoutDescription, arg.ID, arg.WorkspaceID)
+	var i GetIssueInWorkspaceWithoutDescriptionRow
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
 const getIssueMetadataInWorkspace = `-- name: GetIssueMetadataInWorkspace :one
 SELECT metadata, revision FROM issue
 WHERE id = $1 AND workspace_id = $2
@@ -1027,20 +1224,6 @@ func (q *Queries) GetIssueRefInWorkspace(ctx context.Context, arg GetIssueRefInW
 		&i.Status,
 	)
 	return i, err
-}
-
-const getIssueTriageState = `-- name: GetIssueTriageState :one
-SELECT triage_state FROM issue WHERE id = $1
-`
-
-// Answers "is this issue in Triage" for the queue door, which runs immediately
-// before an INSERT and must see the status its own transaction wrote. NULL is
-// an ordinary issue.
-func (q *Queries) GetIssueTriageState(ctx context.Context, id pgtype.UUID) (pgtype.Text, error) {
-	row := q.db.QueryRow(ctx, getIssueTriageState, id)
-	var triage_state pgtype.Text
-	err := row.Scan(&triage_state)
-	return triage_state, err
 }
 
 const issueHasDuplicates = `-- name: IssueHasDuplicates :one
@@ -1722,6 +1905,60 @@ func (q *Queries) LockIssueDuplicateKey(ctx context.Context, dollar_1 string) er
 	return err
 }
 
+const lockIssueForAssigneeReassign = `-- name: LockIssueForAssigneeReassign :one
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
+WHERE id = $1::uuid
+  AND workspace_id = $2::uuid
+FOR UPDATE
+`
+
+type LockIssueForAssigneeReassignParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Locks the issue row inside a queued-task reassignment transaction so we check
+// the live assignee (not a stale pre-tx read) before updating ownership.
+func (q *Queries) LockIssueForAssigneeReassign(ctx context.Context, arg LockIssueForAssigneeReassignParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, lockIssueForAssigneeReassign, arg.ID, arg.WorkspaceID)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
 const lockIssueForChannelMediaBind = `-- name: LockIssueForChannelMediaBind :one
 SELECT id FROM issue
 WHERE id = $1 AND workspace_id = $2
@@ -2265,6 +2502,66 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		arg.Stage,
 		arg.DuplicateOfIssueID,
 	)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
+const updateIssueAssigneeToAgent = `-- name: UpdateIssueAssigneeToAgent :one
+UPDATE issue
+SET assignee_type = 'agent',
+    assignee_id = $1::uuid,
+    revision = revision + CASE WHEN assignee_type IS DISTINCT FROM 'agent' OR assignee_id IS DISTINCT FROM $1::uuid THEN 1 ELSE 0 END,
+    last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now()),
+    updated_at = now()
+WHERE id = $2::uuid
+  AND workspace_id = $3::uuid
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+`
+
+type UpdateIssueAssigneeToAgentParams struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Atomically switches an issue's assignee to an agent when a direct-assign
+// queued run is reassigned to another agent. Workspace_id guards tenancy.
+func (q *Queries) UpdateIssueAssigneeToAgent(ctx context.Context, arg UpdateIssueAssigneeToAgentParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, updateIssueAssigneeToAgent, arg.AgentID, arg.ID, arg.WorkspaceID)
 	var i Issue
 	err := row.Scan(
 		&i.ID,

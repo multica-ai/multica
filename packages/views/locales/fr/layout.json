@@ -41,6 +41,7 @@
     "changelog": "Journal des modifications",
     "discord": "Discord",
     "star_on_github": "Mettre une étoile sur GitHub",
+    "starred_on_github": "Étoile ajoutée sur GitHub",
     "feedback": "Faire un retour",
     "server_version": "Version du serveur {{version}}"
   },
@@ -72,7 +73,17 @@
     "star": "Star",
     "star_label": "Mettre une Star à Multica sur GitHub",
     "later": "Plus tard",
-    "close": "Fermer"
+    "close": "Fermer",
+    "title_agents_one": "Vos agents ont terminé {{count}} tâche",
+    "title_agents_other": "Vos agents ont terminé {{count}} tâches",
+    "body_direct": "Si Multica vous est utile, un clic suffit pour ajouter une étoile sur GitHub et aider d'autres équipes à le découvrir.",
+    "body_fallback": "Impossible d'ajouter l'étoile via gh local. Vous pouvez ouvrir GitHub directement.",
+    "starring": "Ajout...",
+    "open_github": "Ouvrir GitHub",
+    "dont_ask_again": "Ne plus demander",
+    "starred_title": "Merci pour votre étoile sur Multica",
+    "starred_body": "Étoile ajoutée sur GitHub via gh CLI local.",
+    "dismiss_failed": "Impossible d'enregistrer votre préférence. Veuillez réessayer."
   },
   "workspace_loader": {
     "loading_workspace": "Chargement de l'espace de travail…",

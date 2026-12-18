@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, CalendarX, FolderMinus, Lock, Network, UserMinus, Zap } from "@multica/ui/icons";
+import { CalendarClock, CalendarX, Clock, FolderMinus, Lock, Network, Undo2, UserMinus, X, Zap } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
@@ -17,6 +17,8 @@ import {
 import { issueLabelsOptions, labelListOptions } from "@multica/core/labels/queries";
 import { useAttachLabelToIssue, useDetachLabel } from "@multica/core/labels/mutations";
 import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
+import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
+import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
 import { useModalStore } from "@multica/core/modals";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { selectableProjects } from "@multica/core/projects";
@@ -27,7 +29,10 @@ import { PriorityIcon } from "../../issues/components/priority-icon";
 import { useQuickActionRunner } from "../../issues/hooks/use-quick-action-runner";
 import { useIssueStatusOptions } from "../../issues/utils/status-options";
 import { ProjectIcon } from "../../projects/components/project-icon";
-import { useT } from "../../i18n";
+import { useSnoozePresetLabel } from "../../inbox/components/inbox-snooze-menu";
+import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
+import { useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
+import { useLocale, useT } from "../../i18n";
 import { HighlightText } from "../highlight-text";
 import { noteInboxBarActionFromPalette, useIssueTargetWriter, targetIssues } from "../issue-target";
 import { scoreRow, scoreText } from "../matching";
@@ -577,6 +582,103 @@ export function IssueQuickActionPage({ issue, query }: { issue: Issue; query: st
           </CommandPrimitive.Item>
         );
       })}
+    </PaletteGroup>
+  );
+}
+
+const SNOOZE_PRESET_KEYWORDS: Record<InboxSnoozePreset, string[]> = {
+  hours_1: ["in 1 hour", "1 hour", "1h", "1小时", "1小时后"],
+  hours_3: ["in 3 hours", "3 hours", "3h", "3小时", "3小时后"],
+  today: ["today", "this morning", "morning", "今天", "今早", "今天上午"],
+  tomorrow: ["tomorrow", "tomorrow morning", "morning", "1 day", "明天", "明早", "明天上午", "1天"],
+  next_week: ["next week", "next monday", "monday", "1 week", "1w", "下周", "下周一", "1周"],
+};
+
+export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string }) {
+  const { t } = useT("inbox");
+  const locale = useLocale();
+  const wsId = useWorkspaceId();
+  const palette = usePalette();
+  const presetLabel = useSnoozePresetLabel();
+  const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
+  const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
+  const snoozed = findSnoozedInboxIssue(snoozedList, issue.id);
+  const now = useMemo(() => new Date(), []);
+
+  type SnoozeEntry = {
+    id: string;
+    label: string;
+    hint?: string;
+    keywords: string[];
+    icon: "cancel" | "unsnooze" | "preset";
+    run: () => void;
+  };
+
+  const entries: SnoozeEntry[] = [];
+  if (snoozed?.standalone) {
+    entries.push({
+      id: "cancel",
+      label: t(($) => $.snooze.cancel),
+      keywords: ["cancel", "clear", "remove", "取消"],
+      icon: "cancel",
+      run: () => unsnoozeIssue(issue.id, { discard: true }),
+    });
+  }
+  if (snoozed) {
+    entries.push({
+      id: "unsnooze",
+      label: t(($) => $.snooze.unsnooze),
+      keywords: ["unsnooze", "bring back", "inbox", "移回", "恢复"],
+      icon: "unsnooze",
+      run: () => unsnoozeIssue(issue.id),
+    });
+  }
+  for (const option of inboxSnoozeOptions(now)) {
+    const label = presetLabel(option.preset);
+    entries.push({
+      id: option.preset,
+      label,
+      hint: formatSnoozeTime(option.until, now, locale, { preferWeekday: true }),
+      keywords: [option.preset.replace(/_/g, " "), ...SNOOZE_PRESET_KEYWORDS[option.preset]],
+      icon: "preset",
+      run: () => snoozeIssue(issue, option.until),
+    });
+  }
+
+  const visible = filterByLabel(
+    entries,
+    query,
+    (entry) => entry.label,
+    (entry) => entry.keywords,
+  );
+
+  return (
+    <PaletteGroup heading={snoozed ? t(($) => $.snooze.change_time) : t(($) => $.snooze.menu_title)}>
+      {visible.map((entry) => (
+        <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
+          key={entry.id}
+          value={`snooze:${entry.id}`}
+          onSelect={() => {
+            palette.close();
+            entry.run();
+          }}
+          className={ROW_CLASS}
+        >
+          {entry.icon === "cancel" ? (
+            <X className={ROW_ICON_CLASS} />
+          ) : entry.icon === "unsnooze" ? (
+            <Undo2 className={ROW_ICON_CLASS} />
+          ) : (
+            <Clock className={ROW_ICON_CLASS} />
+          )}
+          <span className="min-w-0 flex-1 truncate">
+            <HighlightText text={entry.label} query={query} />
+          </span>
+          {entry.hint && <RowHint>{entry.hint}</RowHint>}
+        </CommandPrimitive.Item>
+      ))}
     </PaletteGroup>
   );
 }

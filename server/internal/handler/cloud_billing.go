@@ -67,6 +67,9 @@ type cloudSubscriptionCheckoutRequest struct {
 	// invitations, so an invitation the Free member limit held back fits
 	// right after checkout (MUL-9488).
 	AdditionalSeats int `json:"additional_seats,omitempty"`
+	// TriggerSource is optional client-supplied funnel attribution (not
+	// forwarded to Cloud).
+	TriggerSource string `json:"trigger_source,omitempty"`
 }
 
 // maxCheckoutAdditionalSeats bounds the extra seats one checkout may add. The
@@ -146,10 +149,10 @@ func (h *Handler) requireCloudSubscriptionWorkspace(w http.ResponseWriter, r *ht
 	return util.UUIDToString(workspaceUUID), userID, true
 }
 
-func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) {
+func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) *cloudclient.Response {
 	if h.CloudClient == nil || !h.CloudClient.Enabled() {
 		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
-		return
+		return nil
 	}
 	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
 		Method:    method,
@@ -162,9 +165,10 @@ func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request,
 	})
 	if err != nil {
 		writeCloudError(w, r, err)
-		return
+		return nil
 	}
-	writeCloudResponse(w, resp)
+	writeCloudUserResponse(w, r, resp)
+	return resp
 }
 
 func cloudSubscriptionIdempotencyHeaders(r *http.Request) http.Header {
@@ -204,7 +208,9 @@ func (h *Handler) GetCloudWorkspaceSubscriptionSummary(w http.ResponseWriter, r 
 	if !ok {
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodGet, "/api/v1/subscriptions/"+workspaceID+"/summary", userID, nil, nil)
+	if resp := h.proxyCloudSubscription(w, r, http.MethodGet, "/api/v1/subscriptions/"+workspaceID+"/summary", userID, nil, nil); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.maybeRecordAutoTrialStarted(r.Context(), r, workspaceID, userID, resp.Body)
+	}
 }
 
 // GetCloudWorkspaceSubscriptionPrices forwards cloud's validated per-seat price
@@ -283,7 +289,9 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 		writeError(w, http.StatusInternalServerError, "failed to build subscription request")
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/checkout-sessions", userID, upstreamBody, cloudSubscriptionIdempotencyHeaders(r))
+	if resp := h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/checkout-sessions", userID, upstreamBody, cloudSubscriptionIdempotencyHeaders(r)); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordSubscriptionCheckoutStarted(r.Context(), r, workspaceID, userID, in)
+	}
 }
 
 // ReconcileCloudWorkspaceSubscriptionSeats is a hint only: neither this
@@ -307,7 +315,9 @@ func (h *Handler) StartCloudWorkspaceSubscriptionTrial(w http.ResponseWriter, r 
 	if !ok {
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/trial", userID, nil, nil)
+	if resp := h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/trial", userID, nil, nil); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordManualTrialStarted(r.Context(), r, workspaceID, userID, resp.Body)
+	}
 }
 
 // PreviewCloudWorkspaceSubscriptionSeatPurchase accepts only an additive seat
@@ -632,12 +642,16 @@ func (h *Handler) CreateCloudBillingPortalSession(w http.ResponseWriter, r *http
 //
 // Two pre-checks happen BEFORE we read the body:
 //
-//   - Per-IP rate limit (mirrors HandleAutopilotWebhook). The
-//     endpoint is public; without rate limiting an attacker spraying
-//     bogus payloads forces an upstream round-trip per request and
-//     burns the cloud's webhook handling budget. A spray of bad
-//     signatures still counts toward this limit, so the fast-path
-//     429 stops the bleed.
+//   - Per-IP rate limits (mirrors HandleAutopilotWebhook). Every
+//     request consumes the high absolute ceiling. The low per-IP
+//     limiter only tracks bad-credential debt: a request is charged
+//     to it when the signature header is missing or the upstream
+//     rejects the signature (401), and the pre-check here never
+//     consumes it. Real Stripe deliveries share a handful of egress
+//     IPs — or, without MULTICA_TRUSTED_PROXIES, the load balancer's
+//     single IP — so charging every delivery would throttle real
+//     payments after a few checkouts a minute, while a spray of bad
+//     signatures still trips the fast-path 429.
 //
 //   - Mandatory `Stripe-Signature` header. Real Stripe deliveries
 //     always include it; absence ≡ not from Stripe. Returning 401
@@ -652,17 +666,22 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 		return
 	}
 
-	// Per-IP rate limit BEFORE reading the body or hitting upstream.
-	// We deliberately reuse the same limiter as the autopilot
-	// webhook: both are public unauthenticated ingress with the same
-	// abuse profile, and budgeting them together gives a single knob
-	// to tune.
-	if h.WebhookIPRateLimiter != nil {
-		if ip := h.clientIPForRateLimit(r); ip != "" {
-			if !h.WebhookIPRateLimiter.Allow(r.Context(), ip) {
-				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
-				return
-			}
+	// Per-IP rate limits BEFORE reading the body or hitting upstream.
+	// We deliberately reuse the autopilot webhook's limiters: both are
+	// public unauthenticated ingress with the same abuse profile, and
+	// budgeting them together gives a single knob to tune.
+	ip := h.clientIPForRateLimit(r)
+	if ip != "" && h.WebhookAbsoluteIPRateLimiter != nil && !h.WebhookAbsoluteIPRateLimiter.Allow(r.Context(), ip) {
+		writeWebhookRateLimit(w, r, h.WebhookAbsoluteIPRateLimiter, ip, "absolute_ip", h.Metrics)
+		return
+	}
+	if ip != "" && h.WebhookIPRateLimiter != nil && !slidingWindowLimiterCheck(r.Context(), h.WebhookIPRateLimiter, ip) {
+		writeWebhookRateLimit(w, r, h.WebhookIPRateLimiter, ip, "bad_credential_ip", h.Metrics)
+		return
+	}
+	chargeBadCredential := func() {
+		if ip != "" && h.WebhookIPRateLimiter != nil {
+			h.WebhookIPRateLimiter.Allow(r.Context(), ip)
 		}
 	}
 
@@ -672,6 +691,7 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 	// presence rather than Get, so a header explicitly set to "" still
 	// counts as missing (matches the upstream's interpretation).
 	if len(r.Header.Values(stripeSignatureHeader)) == 0 {
+		chargeBadCredential()
 		writeError(w, http.StatusUnauthorized, "missing Stripe-Signature header")
 		return
 	}
@@ -729,5 +749,12 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 		writeCloudError(w, r, err)
 		return
 	}
+	// Cloud answers 401 only when Stripe-Signature fails verification.
+	if resp.StatusCode == http.StatusUnauthorized {
+		chargeBadCredential()
+	}
 	writeCloudResponse(w, resp)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordStripeCheckoutCompleted(r.Context(), body)
+	}
 }

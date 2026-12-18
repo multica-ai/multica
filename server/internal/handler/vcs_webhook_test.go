@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,6 +92,24 @@ func newVCSIssue(t *testing.T, title string) IssueResponse {
 	var created IssueResponse
 	json.NewDecoder(w.Body).Decode(&created)
 	return created
+}
+
+// withVCSWebhookLookupBudget shortens the provider lookup budget for a test
+// whose provider stalls, so the lookup times out without the full wait.
+func withVCSWebhookLookupBudget(t *testing.T, budget time.Duration) {
+	t.Helper()
+	previous := vcsWebhookLookupBudget
+	vcsWebhookLookupBudget = budget
+	t.Cleanup(func() { vcsWebhookLookupBudget = previous })
+}
+
+// gitlabWithoutStats stands in for a GitLab instance that has no diff stats
+// for the merge request, so the stats lookup stays off the network.
+func gitlabWithoutStats(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 func vcsWebhookReq(connID string, headers map[string]string, raw []byte) *http.Request {
@@ -528,12 +547,19 @@ func TestVCSWebhook_SystemHookAuthorizationFailure(t *testing.T) {
 			ctx := context.Background()
 			box := withVCSBox(t)
 			var lookups atomic.Int32
+			// A stalled GitLab ends the webhook's request once the lookup has
+			// reached it, rather than waiting out the lookup budget: a short
+			// budget would also have to cover the workspace read before the
+			// lookup. The diff stats timeout case covers the budget itself.
+			lookupReached := make(chan struct{})
+			reachLookup := sync.OnceFunc(func() { close(lookupReached) })
 			gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				lookups.Add(1)
 				if r.URL.EscapedPath() != "/api/v4/projects/acme%2Fwidget" || r.Header.Get("PRIVATE-TOKEN") != "tok" {
 					t.Error("project lookup must use the connection token and exact repository")
 				}
 				if tc.status == 0 {
+					reachLookup()
 					<-r.Context().Done()
 					return
 				}
@@ -557,10 +583,20 @@ func TestVCSWebhook_SystemHookAuthorizationFailure(t *testing.T) {
 			h.Bus.SubscribeAll(func(events.Event) { broadcasts++ })
 			identifier := issueToResponse(issue, h.getIssuePrefix(ctx, issue.WorkspaceID)).Identifier
 			raw := gitlabSystemHookPayload(t, "Fix "+identifier, "acme/widget")
-			started := time.Now()
-			testutil.Call(t, h.HandleVCSWebhook, vcsWebhookReq(connID, map[string]string{
+			req := vcsWebhookReq(connID, map[string]string{
 				"X-Gitlab-Event": "System Hook", "X-Gitlab-Token": vcsTestSecret,
-			}, raw)).Want(tc.want)
+			}, raw)
+			webhookCtx, endWebhook := context.WithCancel(req.Context())
+			defer endWebhook()
+			go func() {
+				select {
+				case <-lookupReached:
+					endWebhook()
+				case <-webhookCtx.Done():
+				}
+			}()
+			started := time.Now()
+			testutil.Call(t, h.HandleVCSWebhook, req.WithContext(webhookCtx)).Want(tc.want)
 			if tc.status == 0 && time.Since(started) > 7*time.Second {
 				t.Fatalf("authorization lookup exceeded its five-second budget: %s", time.Since(started))
 			}
@@ -695,7 +731,7 @@ func TestVCSWebhook_SystemHookOnlyMirrorsConfiguredRepos(t *testing.T) {
 func TestVCSWebhook_GitlabMergeRequest(t *testing.T) {
 	ctx := context.Background()
 	box := withVCSBox(t)
-	connID := seedVCSConnection(t, ctx, box, "gitlab", "https://gitlab.test")
+	connID := seedVCSConnection(t, ctx, box, "gitlab", gitlabWithoutStats(t))
 	issue := newVCSIssue(t, "GitLab MR test")
 	t.Cleanup(func() { cleanupVCS(ctx, issue.ID) })
 
@@ -738,7 +774,7 @@ func TestVCSWebhook_GitlabMergeRequest(t *testing.T) {
 func TestVCSWebhook_GitlabPipelineWithSystemHook(t *testing.T) {
 	ctx := context.Background()
 	box := withVCSBox(t)
-	connID := seedVCSConnection(t, ctx, box, "gitlab", "https://gitlab.test")
+	connID := seedVCSConnection(t, ctx, box, "gitlab", gitlabWithoutStats(t))
 	issueID := dbfx.Issue(t, "GitLab pipeline coexistence")
 	t.Cleanup(func() { cleanupVCS(ctx, "") })
 	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))

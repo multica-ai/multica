@@ -8,6 +8,7 @@ const index = vi.hoisted(() => ({
   searchDocs: vi.fn(),
 }));
 vi.mock("@multica/core/search-index", () => index);
+vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ issue_prefix: "MUL" }) }));
 
 import { DOC_SEARCH_DEBOUNCE_MS, useDocSearch } from "./use-doc-search";
 import { useServerSearch } from "./use-server-search";

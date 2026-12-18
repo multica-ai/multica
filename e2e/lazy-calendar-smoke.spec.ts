@@ -42,6 +42,45 @@ test("calendar lazy loading in issue details, custom properties and date-range f
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Apply", exact: true })).toBeEnabled();
+    // Single-day range (first click) must not paint left/right range connectors.
+    const singleDayCell = page.locator("td.rdp-range_start.rdp-range_end");
+    await expect(singleDayCell).toHaveCount(1);
+    const singleDayConnectors = await singleDayCell.evaluate((cell) => ({
+      before: getComputedStyle(cell, "::before").content,
+      after: getComputedStyle(cell, "::after").content,
+    }));
+    expect(singleDayConnectors).toEqual({ before: "none", after: "none" });
+    // Multi-day range inside a full mid-month week must still connect seamlessly.
+    const midWeekCells = page.locator("tbody tr.rdp-week").nth(2).locator("td");
+    await midWeekCells.nth(1).locator("button").click();
+    // If the keyboard-picked date preceded this cell, the first click completed a range;
+    // click once more to anchor a fresh single-day range on this non-edge cell.
+    if ((await page.locator("td.rdp-range_start.rdp-range_end").count()) === 0) {
+      await midWeekCells.nth(1).locator("button").click();
+    }
+    await expect(page.locator("td.rdp-range_start.rdp-range_end")).toHaveCount(1);
+    const singleMidWeekConnectors = await midWeekCells.nth(1).evaluate((cell) => ({
+      before: getComputedStyle(cell, "::before").content,
+      after: getComputedStyle(cell, "::after").content,
+    }));
+    expect(singleMidWeekConnectors).toEqual({ before: "none", after: "none" });
+    await midWeekCells.nth(3).locator("button").click();
+    const multiDayConnectors = await page
+      .locator("tbody tr.rdp-week")
+      .nth(2)
+      .evaluate((row) => {
+        const cells = row.querySelectorAll("td");
+        return {
+          startBefore: getComputedStyle(cells[1]!, "::before").content,
+          startAfter: getComputedStyle(cells[1]!, "::after").content,
+          endBefore: getComputedStyle(cells[3]!, "::before").content,
+          endAfter: getComputedStyle(cells[3]!, "::after").content,
+        };
+      });
+    expect(multiDayConnectors.startBefore).toBe("none");
+    expect(multiDayConnectors.startAfter).not.toBe("none");
+    expect(multiDayConnectors.endBefore).not.toBe("none");
+    expect(multiDayConnectors.endAfter).toBe("none");
     if (process.env.SHOTS_DIR) {
       await page.screenshot({ path: `${process.env.SHOTS_DIR}/range-after.png`, animations: "disabled" });
     }

@@ -1,5 +1,6 @@
 import { keepPreviousData, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { defaultQueryRetry } from "../query-client";
 import type { DashboardRequestParams } from "../api/client";
 import {
   DashboardHistoryLimitTightenedError,
@@ -192,7 +193,7 @@ function dashboardOptions<T>(
     // The app default retries once; a tightened limit is not transient, and
     // the page re-queries under the stricter key on its own.
     retry: (failureCount: number, error: Error) =>
-      !isDashboardHistoryLimitTightened(error) && failureCount < 1,
+      !isDashboardHistoryLimitTightened(error) && defaultQueryRetry(failureCount, error),
     staleTime: STALE_TIME,
     refetchInterval: REFETCH_INTERVAL,
     placeholderData: (previousData: T[] | undefined, previousQuery) =>

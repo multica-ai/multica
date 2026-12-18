@@ -281,6 +281,25 @@ describe("MembersTab", () => {
     );
   });
 
+  it("tells a manager a removed member's paid seat stops being billed at the renewal", async () => {
+    configStore
+      .getState()
+      .setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+    data.summary = {
+      entitlement: { currentPeriodEnd: "2027-01-04T00:00:00Z" },
+      seatCapacity: { used: 3, reserved: 1, purchased: 5 },
+    };
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+
+    await user.click(screen.getByRole("button", { name: "Actions for Alan Turing" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Remove from workspace/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Their paid seat stays available to someone else until Jan 4, 2027 and is no longer billed after that.",
+    );
+  });
+
   describe("member limit", () => {
     const LIMIT_KEY = ["workspaces", "ws-1", "members", "limit"];
     const enableBilling = () =>
@@ -364,6 +383,32 @@ describe("MembersTab", () => {
       );
       expect(within(dialog).queryByRole("button", { name: "Upgrade and invite" })).toBeNull();
       expect(within(dialog).getByRole("button", { name: "Invite" })).toBeDisabled();
+    });
+
+    it("tells a workspace over its limit how many slots are taken, not to remove one member", async () => {
+      enableBilling();
+      data.memberLimit = { action: "enforce", limit: 2, members: 5, pendingInvitations: 1 };
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const dialog = await openInvite(user);
+      const alert = within(dialog).getByRole("alert");
+      expect(alert).toHaveTextContent("6 of 2 member slots are taken, pending invitations included.");
+      expect(alert).toHaveTextContent("until fewer than 2 are taken");
+      expect(alert).not.toHaveTextContent("remove a member first");
+      expect(within(dialog).getByRole("button", { name: "Upgrade and invite" })).toBeEnabled();
+    });
+
+    it("tells a workspace over its limit how many slots to free when Billing is off", async () => {
+      data.memberLimit = { action: "enforce", limit: 2, members: 4, pendingInvitations: 0 };
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const dialog = await openInvite(user);
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "4 of 2 member slots are taken, pending invitations included. Remove members or revoke invitations until fewer than 2 are taken.",
+      );
+      expect(within(dialog).queryByRole("button", { name: "Upgrade and invite" })).toBeNull();
     });
 
     it("stays out of the way while the limit is only observed", async () => {
@@ -518,11 +563,12 @@ describe("MembersTab", () => {
       await user.click(screen.getByRole("button", { name: "Invite member" }));
       const dialog = await screen.findByRole("dialog", { name: "Invite member" });
       const guest = within(dialog).getByRole("radio", { name: /^Guest/ });
-      expect(guest).toHaveAccessibleName(expect.stringContaining("Pro and Business"));
+      expect(guest).toHaveAccessibleName(expect.stringContaining("Business"));
+      expect(guest).not.toHaveAccessibleName(expect.stringContaining("Pro"));
       expect(within(dialog).queryByText("Free · no seat")).toBeNull();
     });
 
-    it("refuses a guest invitation once an enforced limit is full and points to Billing", async () => {
+    it("refuses a guest invitation once an enforced limit is full and explains how to free a slot", async () => {
       enableGuests();
       data.guestLimit = { action: "enforce", limit: 10, guests: 8, pendingInvitations: 2 };
       const user = userEvent.setup();
@@ -535,8 +581,9 @@ describe("MembersTab", () => {
       expect(within(dialog).getByText("10 / 10 guests")).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Invite guest" })).toBeDisabled();
 
-      await user.click(within(alert).getByRole("button", { name: "Open Billing" }));
-      expect(new URLSearchParams(url.get()).get("tab")).toBe("billing");
+      // Billing has nothing that raises the guest limit, so no button points there.
+      expect(alert).toHaveTextContent("Revoke a pending guest invitation or remove a guest to free a slot.");
+      expect(within(alert).queryByRole("button", { name: "Open Billing" })).toBeNull();
       expect(mockCreateMember).not.toHaveBeenCalled();
     });
 
@@ -620,7 +667,7 @@ describe("MembersTab", () => {
 
       await waitFor(() =>
         expect(toast.error).toHaveBeenCalledWith(
-          "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
+          "This workspace has reached its guest limit. Revoke a pending guest invitation or remove a guest first.",
         ),
       );
       expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: GUEST_LIMIT_KEY });
@@ -650,7 +697,7 @@ describe("MembersTab", () => {
       );
       await waitFor(() =>
         expect(toast.error).toHaveBeenCalledWith(
-          "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
+          "This workspace has reached its guest limit. Revoke a pending guest invitation or remove a guest first.",
         ),
       );
       expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: GUEST_LIMIT_KEY });
