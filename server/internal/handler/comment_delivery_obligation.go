@@ -289,23 +289,31 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 		return DispatchBlocked, ReasonInternalError
 	}
 	target, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: obligation.AgentID, WorkspaceID: obligation.WorkspaceID})
-	if err != nil || target.ArchivedAt.Valid {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return DispatchDeferred, ReasonDeferred
 	}
-	reader, reads := h.commentDeliveryReader()
-	allowed, err := reader.commentDeliveryActorAllowed(ctx, obligation, target)
-	if err != nil || reads.err != nil {
-		return DispatchDeferred, ReasonDeferred
-	}
-	status, reason := DispatchBlocked, ReasonInvocationNotAllowed
-	if allowed {
-		trigger.Agent = target
-		status, reason = h.resolveCommentTriggerEnqueueNow(ctx, issue, trigger, obligation)
+	status, reason, retry := DispatchBlocked, ReasonInvocationNotAllowed, false
+	switch {
+	case err != nil || target.ArchivedAt.Valid:
+		// A removed or archived target cannot run this input later either.
+		reason = ReasonTargetUnavailable
+	case !target.RuntimeID.Valid:
+		reason = ReasonAgentRuntimeRequired
+	default:
+		reader, reads := h.commentDeliveryReader()
+		allowed, err := reader.commentDeliveryActorAllowed(ctx, obligation, target)
+		if err != nil || reads.err != nil {
+			return DispatchDeferred, ReasonDeferred
+		}
+		if allowed {
+			trigger.Agent = target
+			status, reason, retry = h.resolveCommentTriggerEnqueueNow(ctx, issue, trigger, obligation)
+		}
 	}
 	if status != DispatchBlocked {
 		return status, reason
 	}
-	if reason == ReasonInternalError {
+	if retry {
 		// The accepted record remains available for retry after transient failure.
 		return DispatchDeferred, ReasonDeferred
 	}

@@ -2497,7 +2497,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 	return h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
 }
 
-func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, obligation db.CommentDeliveryObligation) (DispatchStatus, DispatchReasonCode) {
+func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, obligation db.CommentDeliveryObligation) (status DispatchStatus, reason DispatchReasonCode, retry bool) {
 	triggerCommentID := obligation.CommentID
 	pending := trigger.AlreadyPending
 	lostRace := false
@@ -2513,7 +2513,7 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 			if !headShaLoaded {
 				sha, err := h.Queries.GetIssueReviewHeadSha(ctx, issue.ID)
 				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return DispatchBlocked, ReasonInternalError
+					return DispatchBlocked, ReasonInternalError, true
 				}
 				headSha = pgtype.Text{String: sha, Valid: sha != ""}
 				headShaLoaded = true
@@ -2529,7 +2529,7 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 			if status, reason, terminal := commentMergeTerminalOutcome(
 				h.mergeCommentIntoPendingTask(ctx, issue, trigger, obligation, headSha),
 			); terminal {
-				return status, reason
+				return status, reason, reason == ReasonInternalError
 			}
 			// No same-head QUEUED row to fold into (merge missed). The two paths
 			// resolve differently.
@@ -2540,7 +2540,7 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 				// the active task, or enqueue fresh if it has since finished.
 				active, activeErr := h.hasActiveTaskForIssueAndAgent(ctx, issue.ID, trigger.Agent.ID, triggerCommentID)
 				if status, reason, enqueueFresh := decidePostMergeMiss(active, activeErr); !enqueueFresh {
-					return status, reason
+					return status, reason, reason == ReasonInternalError
 				}
 				// enqueueFresh → fall through to the enqueue below.
 			} else {
@@ -2557,10 +2557,10 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 				if err != nil {
 					slog.Warn("register planned comment failed",
 						"issue_id", uuidToString(issue.ID), "agent_id", uuidToString(trigger.Agent.ID), "error", err)
-					return DispatchBlocked, ReasonInternalError
+					return DispatchBlocked, ReasonInternalError, true
 				}
 				if registered {
-					return DispatchDeferred, ReasonDeferred
+					return DispatchDeferred, ReasonDeferred, false
 				}
 				// A different-head task cannot accept this input. Try a fresh
 				// enqueue; a duplicate rechecks the slot before durable deferral.
@@ -2576,13 +2576,14 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 				lostRace = true
 				continue
 			}
-			return DispatchBlocked, commentEnqueueFailureReason(err)
+			reason, retry := commentDeliveryEnqueueFailure(err)
+			return DispatchBlocked, reason, retry
 		}
-		return DispatchQueued, ReasonQueued
+		return DispatchQueued, ReasonQueued, false
 	}
 	// The caller persists deferred input before acknowledging it. This also
 	// covers a queued blocker at another head without folding into that run.
-	return DispatchDeferred, ReasonDeferred
+	return DispatchDeferred, ReasonDeferred, false
 }
 
 // commentTriggerOutcomes maps each explicit mention target to its final outcome
@@ -2651,6 +2652,28 @@ func commentEnqueueFailureReason(err error) DispatchReasonCode {
 		return ReasonProjectAccessBlocked
 	}
 	return ReasonInternalError
+}
+
+// commentDeliveryEnqueueFailure classifies an enqueue refusal of accepted
+// input. Only a transient failure keeps the record for replay. A deterministic
+// refusal (open blockers, Triage, an archived or unbound agent) is final, so the
+// comment is dropped as it was before durable delivery and never replays once
+// the refusal clears.
+func commentDeliveryEnqueueFailure(err error) (reason DispatchReasonCode, retry bool) {
+	switch {
+	case errors.Is(err, service.ErrIssueInTriage):
+		return ReasonIssueInTriage, false
+	case errors.Is(err, service.ErrIssueHasBlockers):
+		// No reason code names blockers; keep the code the request path has
+		// always reported for this refusal.
+		return ReasonInternalError, false
+	case errors.Is(err, service.ErrAgentArchived):
+		return ReasonTargetUnavailable, false
+	case errors.Is(err, service.ErrAgentNoRuntime):
+		return ReasonAgentRuntimeRequired, false
+	}
+	reason = commentEnqueueFailureReason(err)
+	return reason, reason == ReasonInternalError
 }
 
 // hasActiveTaskForIssueAndAgent reports whether the (issue, agent) pair has any
