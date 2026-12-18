@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -348,6 +349,123 @@ func TestStopProcessGroupStopsWhatLeftTheGroup(t *testing.T) {
 		t.Fatalf("stopped=%v err=%v", stopped, err)
 	}
 	waitRunScopeProcessesGone(t, []int{writer}, 0)
+}
+
+// TestHelperRunScopeProcess is a process the crash-cleanup tests start in
+// place of a runtime. It is this test binary, so unlike /bin/sh its
+// environment, and with it the scope's token, is readable on macOS too.
+func TestHelperRunScopeProcess(t *testing.T) {
+	pidFile := os.Getenv("MULTICA_TEST_RUN_SCOPE_PIDS")
+	start := func(setsid bool) {
+		exe, err := os.Executable()
+		if err != nil {
+			os.Exit(2)
+		}
+		child := exec.Command(exe, "-test.run=^TestHelperRunScopeProcess$")
+		child.Env = append(os.Environ(), "MULTICA_TEST_RUN_SCOPE_ROLE=hold")
+		child.SysProcAttr = &syscall.SysProcAttr{Setsid: setsid}
+		if err := child.Start(); err != nil {
+			os.Exit(3)
+		}
+		f, err := os.OpenFile(pidFile, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			os.Exit(4)
+		}
+		_, _ = f.WriteString(strconv.Itoa(child.Process.Pid) + "\n")
+		_ = f.Close()
+	}
+	switch os.Getenv("MULTICA_TEST_RUN_SCOPE_ROLE") {
+	case "hold":
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "detach-on-term":
+		// A runtime still running when the daemon restarts, which starts a
+		// detached tool while it handles SIGTERM.
+		term := make(chan os.Signal, 1)
+		signal.Notify(term, syscall.SIGTERM)
+		if err := os.WriteFile(pidFile+".ready", nil, 0o600); err != nil {
+			os.Exit(5)
+		}
+		<-term
+		start(true)
+		os.Exit(0)
+	case "leave-child":
+		// A runtime that exited while the daemon was down, leaving a child in
+		// its group.
+		start(false)
+		os.Exit(0)
+	}
+}
+
+// startRunScopeHelper starts TestHelperRunScopeProcess in role as the leader
+// of a process group with token in its environment.
+func startRunScopeHelper(t *testing.T, role, token string) (cmd *exec.Cmd, pidFile string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidFile = filepath.Join(t.TempDir(), "pids")
+	if err := os.WriteFile(pidFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command(exe, "-test.run=^TestHelperRunScopeProcess$")
+	cmd.Env = withRunScopeEnv(append(os.Environ(), "MULTICA_TEST_RUN_SCOPE_ROLE="+role, "MULTICA_TEST_RUN_SCOPE_PIDS="+pidFile), token)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// The test reaps it; this only covers a test that failed before then.
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	return cmd, pidFile
+}
+
+// A runtime still running when the daemon restarts can start a detached tool
+// while the restart stops its group. The token proves that tool too, so the
+// group is stopped before what left it is looked for.
+func TestStopProcessGroupStopsWhatTheLeaderStartsWhileStopping(t *testing.T) {
+	t.Parallel() // Waits out the SIGTERM grace.
+
+	token := newRunScopeToken()
+	cmd, pidFile := startRunScopeHelper(t, "detach-on-term", token)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(pidFile + ".ready"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the helper is not handling SIGTERM")
+		}
+	}
+	go func() { _ = cmd.Wait() }()
+	g := ProcessGroup{Owner: exitedProcess(t), Leader: identify(t, cmd.Process.Pid), Boot: bootID(), Scope: token}
+	if stopped, err := StopProcessGroup(t.Context(), g, ignoreSave); err != nil || !stopped {
+		t.Fatalf("stopped=%v err=%v", stopped, err)
+	}
+	pids := readRunScopePIDs(t, pidFile)
+	if len(pids) != 1 {
+		t.Fatalf("pids = %v, want the tool the leader started", pids)
+	}
+	waitRunScopeProcessesGone(t, pids, 0)
+}
+
+// A runtime that exited while the daemon was down leaves a group the record
+// cannot prove is still its own. The token proves what is in it.
+func TestStopProcessGroupStopsWhatTheLeaderLeftInItsGroup(t *testing.T) {
+	t.Parallel()
+
+	token := newRunScopeToken()
+	cmd, pidFile := startRunScopeHelper(t, "leave-child", token)
+	leader := identify(t, cmd.Process.Pid)
+	_ = cmd.Wait()
+	pids := readRunScopePIDs(t, pidFile)
+	if len(pids) != 1 || !runs(t, pids[0]) {
+		t.Fatalf("pids = %v, want the child the leader left running", pids)
+	}
+	g := ProcessGroup{Owner: exitedProcess(t), Leader: leader, Boot: bootID(), Scope: token}
+	if stopped, err := StopProcessGroup(t.Context(), g, ignoreSave); err != nil || !stopped {
+		t.Fatalf("stopped=%v err=%v", stopped, err)
+	}
+	waitRunScopeProcessesGone(t, pids, 0)
 }
 
 // startRunScopeOwner starts a fake runtime that runs setup and then stays up

@@ -282,10 +282,11 @@ func joinRunScope(owner, member *exec.Cmd) {
 	s.mu.Unlock()
 }
 
-// stopRunScopeLeftovers stops the processes that carry token, started no
-// earlier than since and left since's process group, for a scope whose daemon
-// died before it could. StopProcessGroup stops the group itself. It reports
-// whether it found any, and an error for those it could not stop.
+// stopRunScopeLeftovers stops the processes that carry token and started no
+// earlier than since, for a scope whose daemon died before it could, along
+// with the rest of their process groups. StopProcessGroup stops since's group
+// first. It reports whether it found any, and an error for those it could not
+// stop.
 func stopRunScopeLeftovers(ctx context.Context, token string, since ProcessIdentity) (found bool, err error) {
 	s := &runScope{logger: slog.Default(), leader: since, token: token, stopCtx: ctx}
 	if targets, err := s.scan(false); err != nil || len(targets) == 0 {
@@ -464,8 +465,8 @@ func (s *runScope) scan(orphans bool) ([]runScopeProcess, error) {
 	}
 	self := os.Getpid()
 	ownGroup := syscall.Getpgrp()
-	// A scope rebuilt from a crash record has no command; StopProcessGroup
-	// takes care of that group.
+	// A scope rebuilt from a crash record has no command, and nothing on
+	// record proves the leader's group is still its own: only the token does.
 	crashed := s.cmd == nil
 	leaderGroup := !crashed && s.leaderGroupIsOurs()
 	joined := s.joinedGroups()
@@ -475,7 +476,7 @@ func (s *runScope) scan(orphans bool) ([]runScopeProcess, error) {
 	for _, info := range all {
 		byPID[info.pid] = info
 		// A process older than the leader cannot be its descendant.
-		if info.zombie || info.pid == self || info.start < s.leader.Start || (crashed && info.pgid == s.leader.PID) {
+		if info.zombie || info.pid == self || info.start < s.leader.Start {
 			continue
 		}
 		candidates = append(candidates, info)
@@ -494,7 +495,7 @@ func (s *runScope) scan(orphans bool) ([]runScopeProcess, error) {
 	groups := make(map[int]bool)
 	for pid := range proven {
 		group := byPID[pid].pgid
-		if group <= 1 || group == ownGroup || group == s.leader.PID || joined[group] || groups[group] {
+		if group <= 1 || group == ownGroup || (group == s.leader.PID && !crashed) || joined[group] || groups[group] {
 			continue
 		}
 		if leader, ok := byPID[group]; ok && !leader.zombie && !proven[group] &&

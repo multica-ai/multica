@@ -129,20 +129,39 @@ func StopProcessGroup(ctx context.Context, g ProcessGroup, save func(ProcessGrou
 	if !ownerExited {
 		return false, fmt.Errorf("process %d, which started the group, is still running", g.Owner.PID)
 	}
-	// What left the group still carries the run's scope token.
-	var leftoverErr error
-	if g.Scope != "" && !runScopeGroupOnly() {
-		stopped, leftoverErr = stopRunScopeLeftovers(ctx, g.Scope, g.Leader)
-		if ctx.Err() != nil {
-			return stopped, ctx.Err()
+	stopped, err = stopRecordedGroup(ctx, &g, save)
+	if ctx.Err() != nil {
+		return stopped, ctx.Err()
+	}
+	if g.Scope == "" || runScopeGroupOnly() {
+		return stopped, err
+	}
+	// Then what carries the run's scope token: what left the group, and what
+	// is still in it when nothing on record proves the group is the run's.
+	// After the group, because a leader still running could start more of it
+	// until then.
+	found, leftoverErr := stopRunScopeLeftovers(ctx, g.Scope, g.Leader)
+	stopped = stopped || found
+	if ctx.Err() != nil {
+		return stopped, ctx.Err()
+	}
+	if err != nil && leftoverErr == nil {
+		if members, recheck := g.liveMembers(); recheck == nil && len(members) == 0 {
+			err = nil
 		}
 	}
+	return stopped, errors.Join(err, leftoverErr)
+}
+
+// stopRecordedGroup stops the members of the recorded group: SIGTERM, then
+// SIGKILL.
+func stopRecordedGroup(ctx context.Context, g *ProcessGroup, save func(ProcessGroup)) (stopped bool, err error) {
 	var signalErr error
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		if g.Members, err = g.liveMembers(); err != nil || len(g.Members) == 0 {
-			return stopped, errors.Join(err, leftoverErr)
+			return stopped, err
 		}
-		save(g)
+		save(*g)
 		// Darwin answers EPERM for a group whose last members just became
 		// zombies, so only the check below decides whether it is gone.
 		signalErr = syscall.Kill(-g.Leader.PID, sig)
@@ -154,11 +173,11 @@ func StopProcessGroup(ctx context.Context, g ProcessGroup, save func(ProcessGrou
 			case <-time.After(processGroupStopPoll):
 			}
 			if g.Members, err = g.liveMembers(); err != nil || len(g.Members) == 0 {
-				return stopped, errors.Join(err, leftoverErr)
+				return stopped, err
 			}
 		}
 	}
-	return stopped, errors.Join(fmt.Errorf("%d processes still running after SIGKILL", len(g.Members)), signalErr, leftoverErr)
+	return stopped, errors.Join(fmt.Errorf("%d processes still running after SIGKILL", len(g.Members)), signalErr)
 }
 
 // liveMembers lists the running processes of the recorded group. It returns an
