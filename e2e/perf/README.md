@@ -309,6 +309,23 @@ checkout's `apps/desktop/out`); `PERF_REPEATS`, `PERF_WARMUP` and
 writes a Chrome trace and CPU profile of the last round's last tab cycle.
 The renderer bundle is not minified, so profiles carry real function names.
 
+For a network comparison run both builds together twice, once with
+`PERF_LATENCY_MS=0` and once with `PERF_LATENCY_MS=150`. CDP applies the
+delay to renderer traffic before loading the benchmark workspace, including
+prefetch. The API is real. Bandwidth is unlimited. Each round reports median
+API header time. Each issue open also reports the timeline request start
+and end relative to navigation when observed in Resource Timing. A null
+entry alone cannot distinguish a warm cache from an unfinished request.
+
+Inbox and the long tab restore require the specific target comment to be
+visible, including opacity. Older reports accepting any body use a different
+endpoint. Use `PERF_TAB_PAIR=1` for just the issue list and the long issue.
+`PERF_DWELL_MS` sets the post-visibility observation window (default 1000).
+Keep it identical across builds. `PERF_SCREENSHOT_DIR` optionally captures
+the settled long-issue Inbox landing in the first measured round.
+The final renderer JS heap sample follows a forced GC after the last timed
+interaction in each round. Use the resource scenarios below for RSS growth.
+
 ## Core paths on Desktop, idle CPU and memory growth
 
 The same core paths run in the Electron app, plus two scenarios only Desktop

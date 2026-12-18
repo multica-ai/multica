@@ -42,12 +42,11 @@ import {
   formatWakeupActivity,
   wakeupActivityChip,
 } from "./wakeup-activity";
-import { useWakeupText } from "./wakeup-presentation";
+import type { useWakeupText } from "./wakeup-presentation";
 import { InlineCommentRun } from "./inline-comment-run";
 import { commentPreview } from "./thread-minimap";
 import {
   resolveProcessGroupDisplay,
-  sliceActivityStream,
   summarizeProcessGroup,
   type ActivityStreamRow,
   type ProcessEvent,
@@ -365,6 +364,7 @@ function ProcessEventRow({
           {(entry.coalesced_count ?? 1) > 1 &&
             entry.action !== "task_completed" &&
             entry.action !== "task_failed" &&
+            entry.action !== "wakeup_checkin" &&
             entry.action !== "label_added" &&
             entry.action !== "label_removed" && (
               <span className="shrink-0 rounded-xs bg-muted px-1.5 py-0.5 text-caption font-medium tabular-nums text-muted-foreground">
@@ -395,6 +395,7 @@ function ProcessEventRow({
 }
 
 export interface ProcessActivityBlockProps extends ProcessRowRenderContext {
+  wakeupText: ReturnType<typeof useWakeupText>;
   events: readonly ProcessEvent[];
   isTrailing: boolean;
   manuallyExpanded: boolean;
@@ -411,6 +412,7 @@ export interface ProcessActivityBlockProps extends ProcessRowRenderContext {
  * long trailing blocks to the 4 most recent events on a vertical timeline spine.
  */
 export function ProcessActivityBlock({
+  wakeupText,
   events,
   isTrailing,
   manuallyExpanded,
@@ -429,7 +431,6 @@ export function ProcessActivityBlock({
   locale,
   requesterName,
 }: ProcessActivityBlockProps) {
-  const wakeupText = useWakeupText();
   const display = resolveProcessGroupDisplay({
     events,
     isTrailing,
@@ -586,11 +587,12 @@ export function ProcessActivityBlock({
   );
 }
 
-export interface ActivityStreamBlockProps extends ProcessRowRenderContext {
-  rows: readonly ActivityStreamRow[];
-  showOlder: boolean;
-  onShowOlder: () => void;
-  expandedQuietStretches: ReadonlySet<string>;
+interface ActivityStreamItemProps extends ProcessRowRenderContext {
+  row: ActivityStreamRow;
+  first: boolean;
+  last: boolean;
+  expanded: boolean;
+  wakeupText: ReturnType<typeof useWakeupText>;
   onToggleQuietStretch: (id: string, currentlyExpanded: boolean) => void;
   onJumpToComment?: (commentId: string) => void;
 }
@@ -646,144 +648,103 @@ function CommentActivityRow({
   );
 }
 
-/**
- * Flattened continuous process timeline for the Activity-only filter
- * (MUL-10723): removes comment-driven secondary folds, projects comments and
- * replies as compact clickable timeline rows, keeps 2+ consecutive quiet-only
- * runs aggregated, and caps initial display to the 20 most recent rows with a
- * single top "Show N more" control.
- */
-export function ActivityStreamBlock({
-  rows,
-  showOlder,
-  onShowOlder,
-  expandedQuietStretches,
+/** One virtual row. Each segment of the spine meets the next at the row boundary. */
+export function ActivityStreamItem({
+  row,
+  first,
+  last,
+  expanded,
+  wakeupText,
   onToggleQuietStretch,
   onJumpToComment,
-  highlightedId,
-  getActorName,
-  resolveStatusLabel,
-  resolveStatusCategory,
-  resolveStatusColor,
-  resolveStatusIcon,
-  t,
-  timeAgo,
-  locale,
-  requesterName,
-}: ActivityStreamBlockProps) {
-  const wakeupText = useWakeupText();
-  const { hiddenOlderCount, visibleRows } = sliceActivityStream(rows, showOlder);
-  const rowCtx: ProcessRowRenderContext = {
-    highlightedId,
-    getActorName,
-    resolveStatusLabel,
-    resolveStatusCategory,
-    resolveStatusColor,
-    resolveStatusIcon,
-    t,
-    timeAgo,
-    locale,
-    requesterName,
-  };
-  const showSpine = visibleRows.length >= 2;
+  ...ctx
+}: ActivityStreamItemProps) {
+  return (
+    <div className={cn("px-4 max-md:px-3", last && "pb-3")} data-activity-stream-row={row.id}>
+      <div
+        className={cn(
+          "relative flex flex-col before:pointer-events-none before:absolute before:left-[7.5px] before:w-px before:bg-surface-border",
+          first ? "before:top-2.5" : "before:top-0",
+          last ? "before:bottom-2.5" : "pb-2.5 before:bottom-0",
+        )}
+      >
+        {row.kind === "event" ? (
+          <ProcessEventRow event={row.event} wakeupText={wakeupText} ctx={ctx} />
+        ) : row.kind === "comment" ? (
+          <CommentActivityRow entry={row.entry} ctx={ctx} onJumpToComment={onJumpToComment} />
+        ) : (
+          <QuietRunStretch
+            row={row}
+            ctx={ctx}
+            expanded={expanded}
+            onToggle={onToggleQuietStretch}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function QuietRunStretch({
+  row,
+  ctx: { timeAgo, getActorName, t, highlightedId },
+  expanded,
+  onToggle,
+}: {
+  row: Extract<ActivityStreamRow, { kind: "quiet-stretch" }>;
+  ctx: ProcessRowRenderContext;
+  expanded: boolean;
+  onToggle: ActivityStreamItemProps["onToggleQuietStretch"];
+}) {
+  const agentIds = [...new Set(row.runs.map((run) => run.task.agent_id))];
+  const single = agentIds.length === 1;
+  const actors: ProcessGroupActor[] = agentIds.map((id) => ({ type: "agent", id }));
+  const endedAt = (run: (typeof row.runs)[number]) => run.task.completed_at ?? run.task.created_at;
+  const from = timeAgo(endedAt(row.runs[0]!));
+  const to = timeAgo(endedAt(row.runs[row.runs.length - 1]!));
+  const timeSpan = from === to ? from : `${from} – ${to}`;
 
   return (
-    <div className="flex flex-col gap-2 pb-3 px-4 max-md:px-3" data-activity-stream>
-      {hiddenOlderCount > 0 && (
-        <button
-          type="button"
-          onClick={onShowOlder}
-          className="-mx-2 flex w-fit max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-md px-2 py-0.5 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ChevronRight className="h-3 w-3 shrink-0 text-faint-foreground" />
-          <span>{t(($) => $.activity.show_more_activities, { count: hiddenOlderCount })}</span>
-        </button>
-      )}
-      {visibleRows.length > 0 && (
-        <div
+    <div className="flex flex-col gap-2" data-quiet-run-fold>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => onToggle(row.id, expanded)}
+        className="relative z-10 -mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md bg-background px-2 py-0.5 text-left text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ChevronRight
           className={cn(
-            "relative flex flex-col gap-2.5",
-            showSpine &&
-              "before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border",
+            "h-3 w-3 shrink-0 text-faint-foreground transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
+            expanded && "rotate-90",
           )}
-        >
-          {visibleRows.map((row) => {
-            if (row.kind === "event") {
-              return (
-                <ProcessEventRow
-                  key={row.id}
-                  event={row.event}
-                  wakeupText={wakeupText}
-                  ctx={rowCtx}
-                />
-              );
-            }
-            if (row.kind === "comment") {
-              return (
-                <CommentActivityRow
-                  key={row.id}
-                  entry={row.entry}
-                  ctx={rowCtx}
-                  onJumpToComment={onJumpToComment}
-                />
-              );
-            }
-
-            const expanded = expandedQuietStretches.has(row.id);
-            const agentIds = [...new Set(row.runs.map((run) => run.task.agent_id))];
-            const single = agentIds.length === 1;
-            const actors: ProcessGroupActor[] = agentIds.map((id) => ({ type: "agent", id }));
-            const endedAt = (run: (typeof row.runs)[number]) => run.task.completed_at ?? run.task.created_at;
-            const from = timeAgo(endedAt(row.runs[0]!));
-            const to = timeAgo(endedAt(row.runs[row.runs.length - 1]!));
-            const timeSpan = from === to ? from : `${from} – ${to}`;
-
-            return (
-              <div key={row.id} className="flex flex-col gap-2" data-quiet-run-fold>
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => onToggleQuietStretch(row.id, expanded)}
-                  className="relative z-10 -mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md bg-background px-2 py-0.5 text-left text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <ChevronRight
-                    className={cn(
-                      "h-3 w-3 shrink-0 text-faint-foreground transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
-                      expanded && "rotate-90",
-                    )}
-                  />
-                  <SummaryActorStack actors={actors} />
-                  <span className="min-w-0 flex-1 truncate">
-                    {single && (
-                      <span className="font-medium text-foreground">
-                        {getActorName("agent", agentIds[0]!)}{" "}
-                      </span>
-                    )}
-                    {single
-                      ? t(($) => $.timeline.quiet_runs, { count: row.runs.length })
-                      : t(($) => $.timeline.quiet_runs_mixed, { count: row.runs.length })}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
-                    {timeSpan}
-                  </span>
-                </button>
-                <PanelDisclosure open={expanded}>
-                  <div className="relative ml-4 flex flex-col gap-2.5 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
-                    {row.runs.map((run) => (
-                      <InlineCommentRun
-                        key={run.task.id}
-                        run={run}
-                        presentation="quiet-row"
-                        highlighted={highlightedId === run.task.id}
-                      />
-                    ))}
-                  </div>
-                </PanelDisclosure>
-              </div>
-            );
-          })}
+        />
+        <SummaryActorStack actors={actors} />
+        <span className="min-w-0 flex-1 truncate">
+          {single && (
+            <span className="font-medium text-foreground">
+              {getActorName("agent", agentIds[0]!)}{" "}
+            </span>
+          )}
+          {single
+            ? t(($) => $.timeline.quiet_runs, { count: row.runs.length })
+            : t(($) => $.timeline.quiet_runs_mixed, { count: row.runs.length })}
+        </span>
+        <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
+          {timeSpan}
+        </span>
+      </button>
+      <PanelDisclosure open={expanded}>
+        <div className="relative ml-4 flex flex-col gap-2.5 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
+          {row.runs.map((run) => (
+            <InlineCommentRun
+              key={run.task.id}
+              run={run}
+              presentation="quiet-row"
+              highlighted={highlightedId === run.task.id}
+            />
+          ))}
         </div>
-      )}
+      </PanelDisclosure>
     </div>
   );
 }

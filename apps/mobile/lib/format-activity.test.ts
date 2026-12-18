@@ -87,4 +87,20 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
     expect(formatActivity(entry("task_cancelled", { agent_id: "a1" }), actor))
       .toBe("停止了 Lambda 的运行");
   });
+
+  it("formats single and coalesced wakeup_checkin activities", async () => {
+    await i18n.changeLanguage("en");
+    expect(formatActivity(entry("wakeup_checkin", { note: "CI running" }), noActor))
+      .toBe("silent check: CI running");
+    expect(
+      formatActivity({ ...entry("wakeup_checkin", { note: "Still green" }), coalesced_count: 3 }, noActor),
+    ).toBe("3 silent checks · latest: Still green");
+
+    await i18n.changeLanguage("zh-Hans");
+    expect(formatActivity(entry("wakeup_checkin", { note: "进度 72%" }), noActor))
+      .toBe("静默检查：进度 72%");
+    expect(
+      formatActivity({ ...entry("wakeup_checkin", { note: "进度 85%" }), coalesced_count: 3 }, noActor),
+    ).toBe("静默检查 3 次 · 最近一次：进度 85%");
+  });
 });

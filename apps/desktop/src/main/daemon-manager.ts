@@ -17,6 +17,7 @@ import {
 import { isAbsolute, join, relative, resolve } from "path";
 import { homedir, hostname } from "os";
 import type {
+  CodexHookSetting,
   DaemonStatus,
   DaemonPrefs,
   DaemonTaskKind,
@@ -28,6 +29,7 @@ import type {
   StorageCleanResult,
   StorageFetchResult,
   StorageReport,
+  StorageRevealResult,
 } from "../shared/daemon-types";
 import { daemonStatusAlive } from "../shared/daemon-types";
 import { ensureManagedCli, managedCliPath } from "./cli-bootstrap";
@@ -300,6 +302,8 @@ function parseHealthTaskSummaries(
 }
 
 interface HealthPayload {
+  codex_inherit_user_hooks?: boolean;
+  codex_hooks_env_override?: boolean;
   status?: string;
   pid?: number;
   profile?: string;
@@ -412,7 +416,11 @@ async function fetchStorageReport(opts?: {
   const active = await ensureActiveProfile();
   const bin = await resolveCliBinary();
   if (!active || !bin) {
-    return { ok: false, error: "Local daemon is not running and CLI is unavailable." };
+    return {
+      ok: false,
+      code: "daemon_unavailable",
+      error: "Local daemon is not running and CLI is unavailable.",
+    };
   }
   try {
     const stdout = await new Promise<string>((res, rej) => {
@@ -436,7 +444,11 @@ async function fetchStorageReport(opts?: {
 async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanResult> {
   const port = await resolveRunningDaemonPort();
   if (port === null) {
-    return { ok: false, error: "Start the local daemon to clean workspace directories." };
+    return {
+      ok: false,
+      code: "daemon_stopped",
+      error: "Start the local daemon to clean workspace directories.",
+    };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60_000);
@@ -459,18 +471,18 @@ async function runStorageClean(req: StorageCleanRequest): Promise<StorageCleanRe
   }
 }
 
-async function revealStoragePath(targetPath: unknown): Promise<{ ok: boolean; error?: string }> {
+async function revealStoragePath(targetPath: unknown): Promise<StorageRevealResult> {
   if (typeof targetPath !== "string" || targetPath.trim() === "") {
-    return { ok: false, error: "Invalid path" };
+    return { ok: false, code: "reveal_rejected", error: "Invalid path" };
   }
   if (!lastObservedWorkspacesRoot) {
-    return { ok: false, error: "Storage root not loaded yet" };
+    return { ok: false, code: "reveal_rejected", error: "Storage root not loaded yet" };
   }
   const resolvedRoot = resolve(lastObservedWorkspacesRoot);
   const resolvedTarget = resolve(targetPath);
   const rel = relative(resolvedRoot, resolvedTarget);
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
-    return { ok: false, error: "Path is outside managed workspaces root" };
+    return { ok: false, code: "reveal_rejected", error: "Path is outside managed workspaces root" };
   }
   shell.showItemInFolder(resolvedTarget);
   return { ok: true };
@@ -492,37 +504,53 @@ async function probeTokenValidity(profile: string): Promise<AuthProbeResult> {
   const cfg = await readProfileConfig(profile);
   const token = typeof cfg.token === "string" ? cfg.token : "";
   if (!token) return classifyAuthProbe({ noToken: true });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4_000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4_000);
     const res = await net.fetch(`${targetApiBaseUrl.replace(/\/+$/, "")}/api/me`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
     });
-    clearTimeout(timeout);
     return classifyAuthProbe({ status: res.status });
   } catch {
     return classifyAuthProbe({ networkError: true });
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 async function readProfileConfig(
   profile: string,
+  mode: "optional" | "auth" | "strict" = "optional",
 ): Promise<Record<string, unknown>> {
+  let raw: string;
   try {
-    const raw = await readFile(profileConfigPath(profile), "utf-8");
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
+    raw = await readFile(profileConfigPath(profile), "utf-8");
+  } catch (error) {
+    if (mode === "optional" || (error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error("Cannot read daemon profile");
   }
+  // Login can rebuild a malformed Desktop profile. A settings edit must
+  // never replace an unreadable profile and lose its authentication data.
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+  } catch {
+    // Invalid JSON follows the same recovery policy as a non-object root.
+  }
+  if (mode === "strict") throw new Error("Cannot read daemon profile");
+  return {};
 }
 
-async function writeProfileConfig(
+// Read inside the queue so token rotation and settings changes cannot
+// overwrite one another with an earlier snapshot of the profile.
+async function patchProfileConfig(
   profile: string,
-  cfg: Record<string, unknown>,
+  patch: Record<string, unknown>,
+  mode: "auth" | "strict",
 ): Promise<void> {
   const op = async () => {
+    const cfg = { ...await readProfileConfig(profile, mode), ...patch };
     await mkdir(profileDir(profile), { recursive: true });
     await writeFile(
       profileConfigPath(profile),
@@ -552,8 +580,7 @@ async function resolveActiveProfile(): Promise<ActiveProfile | null> {
   const cfg = await readProfileConfig(name);
 
   if (cfg.server_url !== target) {
-    cfg.server_url = target;
-    await writeProfileConfig(name, cfg);
+    await patchProfileConfig(name, { server_url: target }, "auth");
     console.log(`[daemon] initialized profile "${name}" → ${target}`);
   }
 
@@ -640,14 +667,23 @@ async function fetchHealth(): Promise<DaemonStatus> {
         profile: active.name,
       };
     }
+    // The CLI can return while the daemon is still in preflight. Once the
+    // launch operation has finished, a vanished process must reach the
+    // stopped state so normal recovery can take over.
+    if (
+      currentState === "starting" &&
+      (lifecycleOperations.inProgress ||
+        // Keep the startup auth grace window: reporting stopped before its
+        // probe would let recovery reset the window without detecting expiry.
+        (!authProbeDone && startingSince !== null) ||
+        !(await daemonProcessIsConfirmedAbsent(active.name)))
+    ) {
+      return { state: "starting", profile: active.name };
+    }
     return {
-      state:
-        currentState === "starting"
-          ? "starting"
-          : recoveryPolicy.isPaused
-            ? "recovery_paused"
-            : "stopped",
+      state: recoveryPolicy.isPaused ? "recovery_paused" : "stopped",
       profile: active.name,
+      externalDaemonObserved,
     };
   }
 
@@ -680,6 +716,8 @@ async function fetchHealth(): Promise<DaemonStatus> {
   return {
     state: "running",
     pid: data.pid,
+    codexInheritUserHooks: data.codex_inherit_user_hooks,
+    codexHooksEnvOverride: data.codex_hooks_env_override,
     uptime: data.uptime,
     daemonId: data.daemon_id,
     deviceName: data.device_name,
@@ -708,6 +746,35 @@ async function fetchHealth(): Promise<DaemonStatus> {
     profile: active.name,
     serverUrl: data.server_url,
     externallyManaged,
+  };
+}
+
+// Resolve the target in the main process. The renderer supplies only a
+// stale-view guard, never a path or an arbitrary daemon configuration key.
+async function codexHooks(profile: string, enabled?: boolean): Promise<CodexHookSetting> {
+  const status = await fetchHealth();
+  if (!profile || status.profile !== profile || status.externallyManaged ||
+      !targetApiBaseUrl || deriveProfileName(targetApiBaseUrl) !== profile) {
+    throw new Error("Daemon profile unavailable");
+  }
+  const env = desktopSpawnEnv().MULTICA_CODEX_INHERIT_USER_HOOKS?.trim().toLowerCase();
+  const override = env && ["1", "on", "yes", "true"].includes(env) ? true
+    : env && ["0", "off", "no", "false"].includes(env) ? false : undefined;
+  const managed = status.codexHooksEnvOverride || override !== undefined;
+  if (enabled !== undefined) {
+    if (typeof enabled !== "boolean" || managed ||
+        (status.state === "running" && status.codexInheritUserHooks === undefined)) {
+      throw new Error("Cannot update Codex hook setting");
+    }
+    await patchProfileConfig(profile, { codex_inherit_user_hooks: enabled }, "strict");
+    return { enabled, managed: false };
+  }
+  await configWriteChain;
+  const cfg = await readProfileConfig(profile, "strict");
+  const saved = cfg.codex_inherit_user_hooks === true;
+  return {
+    enabled: managed ? status.codexInheritUserHooks ?? override ?? saved : saved,
+    managed,
   };
 }
 
@@ -1032,9 +1099,10 @@ async function syncToken(
     }
   }
 
-  config.token = finalToken;
-  if (targetApiBaseUrl) config.server_url = targetApiBaseUrl;
-  await writeProfileConfig(active.name, config);
+  await patchProfileConfig(active.name, {
+    token: finalToken,
+    ...(targetApiBaseUrl ? { server_url: targetApiBaseUrl } : {}),
+  }, "auth");
   await writeProfileUserId(active.name, userId);
 
   return { active, userChanged };
@@ -1089,8 +1157,7 @@ async function clearToken(): Promise<void> {
   if (!active) return;
   const config = await readProfileConfig(active.name);
   if ("token" in config) {
-    delete config.token;
-    await writeProfileConfig(active.name, config);
+    await patchProfileConfig(active.name, { token: undefined }, "auth");
   }
   // Always drop the sidecar so a subsequent syncToken from any user is
   // treated as a fresh mint, not a reuse of a stale cached PAT.
@@ -1785,6 +1852,9 @@ export function setupDaemonManager(
   ipcMain.handle("daemon:stop", requestStop);
   ipcMain.handle("daemon:restart", requestRestart);
   ipcMain.handle("daemon:get-status", () => fetchHealth());
+  ipcMain.handle("daemon:codex-hooks", (_event, profile: string, enabled?: boolean) =>
+    codexHooks(profile, enabled),
+  );
   ipcMain.handle("daemon:probe-runtimes", () => probeLocalRuntimes());
   ipcMain.handle("daemon:focus-environment", (_e, key: unknown) => focusEnvironment(key));
   ipcMain.handle("daemon:get-storage", (_e, opts?: { includeGit?: boolean; refresh?: boolean }) =>

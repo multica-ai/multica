@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -251,7 +252,7 @@ func TestCreateIsRefusedAndLeavesNothingWhenTheMirrorCannotBeWritten(t *testing.
 	})
 	req.Header.Set("X-Workspace-ID", r.workspace)
 	testHandler.CreateIssue(rec, req)
-	if rec.Code != http.StatusInternalServerError {
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "failed to arm continuation review") {
 		t.Fatalf("a create whose mirror failed answered %d: %s", rec.Code, rec.Body.String())
 	}
 	if n := dbfx.Count(t, "SELECT count(*) FROM issue WHERE workspace_id=$1", r.workspace); n != 0 {
@@ -282,7 +283,7 @@ func TestReassignIsRefusedAndKeepsThePairWholeWhenTheMirrorCannotBeWritten(t *te
 
 	dropFault := installMirrorWriteFailure(t, ctx, r.workspace)
 	rec := r.reassign(t, issueID, r.other)
-	if rec.Code != http.StatusInternalServerError {
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "failed to arm continuation review") {
 		t.Fatalf("a re-assign whose mirror failed answered %d: %s", rec.Code, rec.Body.String())
 	}
 	if n := dbfx.Count(t, "SELECT count(*) FROM issue WHERE id=$1 AND assignee_id=$2", issueID, r.coder); n != 1 {

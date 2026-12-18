@@ -63,6 +63,12 @@ For example:
 
 Cron has no seconds field, and timezones use IANA names like `Asia/Shanghai`. Before saving, check the result against the "next runs" times shown on the page.
 
+The preview shows the scheduled times. If the server sets [`MULTICA_AUTOPILOT_SCHEDULE_JITTER`](/environment-variables) to a positive duration, each trigger whose minute field includes `0` or `30` gets a fixed delay. For example, with `4m`, each occurrence of `*/15 * * * *` gets the same delay of less than four minutes, including those at :15 and :45. The default is `0` (off).
+
+<Callout type="info">
+**Multica Cloud**: runs started by schedules and webhooks count toward the workspace's monthly autopilot runs, which reset at the start of each UTC month. **Run now** clicked by a member doesn't count. Over the limit, scheduled runs are skipped until runs are available again; the autopilot is not paused. See [Plans and billing](/billing#autopilot-runs).
+</Callout>
+
 ![The autopilot editor: Runbook, schedule settings, and a preview of the next few runs](/images/docs/autopilot-schedule.webp)
 
 ## Run from a webhook
@@ -150,7 +156,7 @@ When debugging a sender, check Multica's responses against this table:
 | 429 | Error message | Too many requests; retry later per the `Retry-After` response header. |
 | 500 | Error message | Multica internal error; the sender can retry later. |
 
-Business-level ignores — pausing, archiving, and event filtering — return 200 rather than 4xx, so senders don't retry endlessly.
+Business-level ignores — pausing, archiving, and event filtering — return 200 rather than 4xx, so senders don't retry endlessly. On Multica Cloud, a delivery received after the workspace has used its monthly autopilot runs also returns 200 `ignored`, with `reason_code` `quota_exceeded`, and creates no run.
 
 Event and action inference order:
 

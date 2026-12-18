@@ -265,7 +265,9 @@ function IssueSurfaceContent({
   const guest = useIsGuest(workspaceId);
   const canCreate = allowCreate && !guest;
   // One polling owner for the whole surface; individual cards only select cache data.
-  useQuery({ ...workspaceWakeupSummariesOptions(workspaceId), refetchInterval: 10_000 });
+  // Realtime refreshes the summary on wakeup activity, run ends and status
+  // changes; the slow poll only catches what changes without them.
+  useQuery({ ...workspaceWakeupSummariesOptions(workspaceId), refetchInterval: 60_000 });
   const { t } = useT("projects");
   const paths = useWorkspacePaths();
   const controller = useIssueSurfaceController({

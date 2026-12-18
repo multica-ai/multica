@@ -16,6 +16,7 @@ import {
   UI_SPRING_GENTLE,
 } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
+import { clientErrorMessage } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import {
   docTaskRunsOptions,
@@ -68,17 +69,23 @@ function Composer({
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
   const submit = () => {
-    const content = ref.current?.getMarkdown().trim() ?? "";
+    const submitted = ref.current?.getMarkdown() ?? "";
+    const content = submitted.trim();
     if (!content || pending) return;
     setPending(true);
     onSubmit(content).then(
       () => {
-        ref.current?.clearContent();
-        setEmpty(true);
+        // The editor stays writable while the request is in flight.
+        if (ref.current?.getMarkdown() === submitted) {
+          ref.current.clearContent();
+          setEmpty(true);
+        }
         setPending(false);
       },
-      () => {
-        toast.error(t(($) => $.comments.errors.save));
+      (err: unknown) => {
+        // A refused request carries the server's reason; say it.
+        const reason = clientErrorMessage(err);
+        toast.error(t(($) => $.comments.errors.save), reason ? { description: reason } : undefined);
         setPending(false);
       },
     );
@@ -530,7 +537,7 @@ export function DocCommentsPanel({
           <X />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel [--sb-pad:0.75rem] py-3">
         <AnimatePresence initial={false}>
           {draft && tab === "open" && (
             <ThreadPresenceSlot key="doc-comment-draft" reduceMotion={reduceMotion}>

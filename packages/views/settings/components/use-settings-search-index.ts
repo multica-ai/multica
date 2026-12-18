@@ -140,6 +140,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "appearance",
+        anchor: "content-width",
+        title: t(($) => $.appearance.content_width.title),
+        description: t(($) => $.appearance.content_width.description),
+      },
+      {
+        tab: "appearance",
         anchor: "density",
         title: t(($) => $.appearance.density.title),
         description: t(($) => $.appearance.density.description),
@@ -199,12 +205,6 @@ export function useSettingsSearchIndex(
         anchor: "issue-opening",
         title: t(($) => $.issue.opening.title),
         description: `${t(($) => $.issue.opening.page)} · ${t(($) => $.issue.opening.peek)}`,
-      },
-      {
-        tab: "preferences",
-        anchor: "inbox-bar",
-        title: t(($) => $.preferences.inbox_bar.title),
-        description: t(($) => $.preferences.inbox_bar.hint),
       },
       {
         tab: "preferences",

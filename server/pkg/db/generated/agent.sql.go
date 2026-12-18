@@ -417,11 +417,22 @@ SET status = 'cancelled',
     cancelled_by_type = $2,
     cancelled_by_id = $3,
     cancelled_by_name = $4,
+    context = CASE
+      WHEN task.trigger_comment_id IS NULL
+       AND COALESCE(cardinality(task.coalesced_comment_ids), 0) = 0 THEN task.context
+      ELSE COALESCE(task.context, '{}'::jsonb) || jsonb_build_object(
+        'cancelled_comment_revisions', COALESCE((
+          SELECT jsonb_object_agg(c.id::text, c.revision)
+          FROM comment c
+          JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
+          WHERE i.id = task.issue_id
+            AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
+        ), '{}'::jsonb))
+    END,
     delivered_comment_ids = CASE
       -- Chat and ordinary issue tasks almost never carry a delegated-failure
-      -- recovery signal. Keep their high-frequency user-cancel path to a
-      -- no-join update; only validate task lineage after the cheap comment
-      -- shape probe finds a possible recovery signal.
+      -- recovery signal. Only validate recovery lineage after the cheap
+      -- comment shape probe finds a possible recovery signal.
       WHEN task.trigger_comment_id IS NULL
        AND COALESCE(cardinality(task.coalesced_comment_ids), 0) = 0
         THEN task.delivered_comment_ids
@@ -1666,6 +1677,28 @@ WHERE id = (
             )
             AND r.status = 'online'
       )
+      -- An earlier run's daemon is still checking that run's leftover
+      -- processes: leave later automatic work queued, holding no capacity,
+      -- instead of starting it into the process-cleanup fence. Keep in sync
+      -- with TaskHeldByProcessCleanupCheck.
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue checking
+          WHERE checking.agent_id = atq.agent_id
+            AND checking.runtime_id = atq.runtime_id
+            AND checking.failure_reason = 'cleanup_unconfirmed'
+            AND checking.status = 'failed'
+            AND checking.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+            AND (checking.result->>'process_cleanup_check_until')::timestamptz > now()
+            AND NOT EXISTS (
+                SELECT 1 FROM agent_task_queue manual
+                WHERE manual.agent_id = atq.agent_id
+                  AND manual.runtime_id = atq.runtime_id
+                  AND manual.rerun_of_task_id IS NOT NULL
+                  AND manual.retry_of_task_id IS NULL
+                  AND manual.created_at > checking.completed_at
+                  AND (manual.id = atq.id OR manual.status = 'completed')
+            )
+      )
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue active
           WHERE active.agent_id = atq.agent_id
@@ -2216,6 +2249,38 @@ WHERE agent_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_direc
 // removing it here alone could exceed max_concurrent_tasks when it resumes.
 func (q *Queries) CountRunningTasks(ctx context.Context, agentID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countRunningTasks, agentID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countRunsTakingComment = `-- name: CountRunsTakingComment :one
+SELECT count(*) FROM agent_task_queue
+WHERE issue_id = $1
+  AND agent_id = $2
+  AND (
+      (
+          (trigger_comment_id = $3 OR $3 = ANY(coalesced_comment_ids))
+          AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+      OR $3 = ANY(delivered_comment_ids)
+  )
+`
+
+type CountRunsTakingCommentParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+// Whether a run of the agent on the issue has taken a comment: an active task
+// will act on it (as its trigger or a coalesced / planned input), or any task,
+// finished or not, has already received it (its delivery receipt). A task
+// that ended without ever receiving the comment does not count. The agent
+// question answer path checks it before taking an answer back, so an answer a
+// run already acted on is never withdrawn and asked again (MUL-7067).
+func (q *Queries) CountRunsTakingComment(ctx context.Context, arg CountRunsTakingCommentParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRunsTakingComment, arg.IssueID, arg.AgentID, arg.CommentID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -4255,8 +4320,8 @@ type GetAgentBySystemKeyParams struct {
 // nothing server-side may key off it.
 //
 // Archived rows are included (an active row wins): an archived Mika still holds
-// the workspace's slot and her name, so callers must see it to refuse a second
-// one rather than insert past it.
+// the workspace's slot, so callers must see it to refuse a second one rather
+// than insert past it.
 func (q *Queries) GetAgentBySystemKey(ctx context.Context, arg GetAgentBySystemKeyParams) (Agent, error) {
 	row := q.db.QueryRow(ctx, getAgentBySystemKey, arg.WorkspaceID, arg.SystemKey)
 	var i Agent
@@ -4764,8 +4829,9 @@ type GetAgentToolDetailsReadersRow struct {
 
 // Who may read the inputs and outputs of the agent's tool calls. Readers is
 // only filled when the agent restricts them: the agent's owner and the
-// workspace's owners and admins. Read on every message batch a run reports,
-// so it is one indexed lookup and costs nothing more for unrestricted agents.
+// workspace's owners and admins. One indexed lookup that costs nothing more
+// for unrestricted agents. GetTaskMessageReportTarget builds the same list
+// for a run's message batches; keep the two in step.
 func (q *Queries) GetAgentToolDetailsReaders(ctx context.Context, id pgtype.UUID) (GetAgentToolDetailsReadersRow, error) {
 	row := q.db.QueryRow(ctx, getAgentToolDetailsReaders, id)
 	var i GetAgentToolDetailsReadersRow
@@ -4789,13 +4855,13 @@ WITH retired_sessions AS (
     SELECT DISTINCT r.retired_session_id AS session_id
     FROM agent_task_queue r
     WHERE r.agent_id = $1 AND r.issue_id = $2
-      AND COALESCE(r.context->>'type', '') <> 'triage'
+      AND COALESCE(r.context->>'type', '') NOT IN ('triage', 'quick_create')
       AND r.retired_session_id IS NOT NULL
 ), resume_overflow_at AS (
     SELECT MAX(COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at)) AS at
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
-      AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND COALESCE(t.context->>'type', '') NOT IN ('triage', 'quick_create')
       AND t.status = 'failed'
       AND (
         COALESCE(t.failure_reason, '') = 'codex_resume_oversized'
@@ -4811,7 +4877,7 @@ WITH retired_sessions AS (
         COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) AS terminal_at
     FROM agent_task_queue t
     WHERE t.agent_id = $1 AND t.issue_id = $2
-      AND COALESCE(t.context->>'type', '') <> 'triage'
+      AND COALESCE(t.context->>'type', '') NOT IN ('triage', 'quick_create')
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
@@ -4849,6 +4915,12 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
       -- with "invalid conversation history received" on every prompt) replays
       -- the same failure on every resume. Mirrors taskfailure.UnresumableHistory.
       AND NOT (COALESCE(error, '') ILIKE '%invalid conversation history%')
+      -- A request over the model's input token limit ("~1234567 input tokens,
+      -- but <model> supports up to 1000000 tokens") is rebuilt from the same
+      -- transcript on resume. Per-minute quotas worded the same way are rate
+      -- limits, not a full window. Mirrors taskfailure.InputTokensOverModelLimit.
+      AND NOT (COALESCE(error, '') ~* '[0-9][0-9,]*\s+input tokens\y.{0,200}\ysupports up to\s+[0-9][0-9,]*\s+tokens\y'
+               AND COALESCE(error, '') !~* 'per minute|rate limit|rate_limit_error|(^|[^0-9a-z])(tpm|rpm)([^0-9a-z]|$)')
     )
   )
   -- MUL-5722: a resume that overflowed the reader names no session, so it can
@@ -4887,7 +4959,7 @@ type GetLastTaskSessionRow struct {
 // Reduce to the newest terminal row per session before applying safety filters;
 // otherwise an older healthy row could revive the same poisoned session.
 // Exclude explicitly retired sessions even when clean older rows still name them.
-// Triage sessions must never cross into execution or vice versa.
+// Triage and quick_create sessions must never cross into execution or vice versa.
 //
 // Keep failure-reason and text guards aligned with GetLastChatTaskSession and
 // resumeUnsafeFailureReason. Text guards protect legacy or unclassified rows.
@@ -4978,7 +5050,7 @@ func (q *Queries) GetLatestTaskRoleForIssueAndAgent(ctx context.Context, arg Get
 const getLatestTaskRolloutMissing = `-- name: GetLatestTaskRolloutMissing :one
 SELECT COALESCE(session_rollout_missing, FALSE) FROM agent_task_queue
 WHERE agent_id = $1 AND issue_id = $2
-  AND COALESCE(context->>'type', '') <> 'triage'
+  AND COALESCE(context->>'type', '') NOT IN ('triage', 'quick_create')
   AND status IN ('completed', 'failed')
   AND started_at IS NOT NULL
 ORDER BY COALESCE(completed_at, started_at, dispatched_at, created_at) DESC
@@ -4997,11 +5069,9 @@ type GetLatestTaskRolloutMissingParams struct {
 // later task that records a real session resets this to FALSE by being the new
 // most-recent row, so the disclosure fires once and then clears.
 //
-// Triage runs are excluded for the same reason GetLastTaskSession excludes them
-// (MUL-7189 §5.6), and the two must agree: this query only reports whether THAT
-// one fell back. A triage run is invisible to it, so a triage run reported here
-// would tell the first execution run after accept that the previous turn's
-// context could not be carried over — about a turn it was never entitled to.
+// Triage and quick_create runs are excluded for the same reason GetLastTaskSession
+// excludes them (MUL-7189 §5.6, MUL-11508), and the two must agree: this query
+// only reports whether THAT one fell back.
 func (q *Queries) GetLatestTaskRolloutMissing(ctx context.Context, arg GetLatestTaskRolloutMissingParams) (bool, error) {
 	row := q.db.QueryRow(ctx, getLatestTaskRolloutMissing, arg.AgentID, arg.IssueID)
 	var session_rollout_missing bool
@@ -5376,6 +5446,41 @@ func (q *Queries) HasTaskForIssue(ctx context.Context, issueID pgtype.UUID) (boo
 	return exists, err
 }
 
+const hasUnstartedTaskForIssueAndAgent = `-- name: HasUnstartedTaskForIssueAndAgent :one
+SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
+WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
+  AND (
+    status IN ('queued', 'dispatched', 'waiting_local_directory')
+    OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+  )
+  AND (
+    COALESCE($3::text, '') = ''
+    OR context->>'head_sha' = $3::text
+  )
+`
+
+type HasUnstartedTaskForIssueAndAgentParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+	HeadSha pgtype.Text `json:"head_sha"`
+}
+
+// Returns true when the agent already holds a run for the issue that has not
+// started executing: queued, dispatched, or parked in waiting_local_directory
+// behind a busy local directory (plus the explicitly-marked channel-media
+// deferred task). Status promotion (backlog -> active) uses this to reuse an
+// existing run instead of queueing a second one that would start as soon as the
+// first finishes (#12644). Unlike HasPendingTaskForIssueAndAgent it includes
+// waiting_local_directory, because that run is already claimed and will still
+// execute for this (issue, agent); it keeps the same TEN-356 head_sha keying and
+// ignores wakeup-owned rows.
+func (q *Queries) HasUnstartedTaskForIssueAndAgent(ctx context.Context, arg HasUnstartedTaskForIssueAndAgentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnstartedTaskForIssueAndAgent, arg.IssueID, arg.AgentID, arg.HeadSha)
+	var has_unstarted bool
+	err := row.Scan(&has_unstarted)
+	return has_unstarted, err
+}
+
 const isTaskSessionRetired = `-- name: IsTaskSessionRetired :one
 SELECT EXISTS (
     SELECT 1 FROM agent_task_queue r
@@ -5427,6 +5532,31 @@ type LinkTaskToIssueParams struct {
 func (q *Queries) LinkTaskToIssue(ctx context.Context, arg LinkTaskToIssueParams) error {
 	_, err := q.db.Exec(ctx, linkTaskToIssue, arg.ID, arg.IssueID)
 	return err
+}
+
+const listActiveAgentAvatars = `-- name: ListActiveAgentAvatars :many
+SELECT avatar_url FROM agent
+WHERE workspace_id = $1 AND archived_at IS NULL AND kind = 'user'
+`
+
+func (q *Queries) ListActiveAgentAvatars(ctx context.Context, workspaceID pgtype.UUID) ([]pgtype.Text, error) {
+	rows, err := q.db.Query(ctx, listActiveAgentAvatars, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.Text{}
+	for rows.Next() {
+		var avatar_url pgtype.Text
+		if err := rows.Scan(&avatar_url); err != nil {
+			return nil, err
+		}
+		items = append(items, avatar_url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listActiveAgentsByRuntime = `-- name: ListActiveAgentsByRuntime :many
@@ -6170,6 +6300,181 @@ func (q *Queries) ListChatFinalizeDeferredExpired(ctx context.Context, arg ListC
 	return items, nil
 }
 
+const listIssueTimelineTasks = `-- name: ListIssueTimelineTasks :many
+WITH RECURSIVE subtree(id) AS (
+    SELECT root.id FROM issue root
+    WHERE root.id = $2 AND root.workspace_id = $3
+    UNION
+    SELECT child.id FROM issue child
+    JOIN subtree parent ON child.parent_issue_id = parent.id
+    WHERE child.workspace_id = $3 AND $4::boolean
+)
+SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
+       atq.dispatched_at, atq.started_at, atq.completed_at,
+       CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
+            THEN jsonb_build_object('comment', atq.result->'comment')
+       END::jsonb AS result,
+       atq.error, atq.created_at, atq.context, atq.runtime_id, atq.work_dir,
+       atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
+       atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
+       atq.trigger_summary, atq.is_leader_task, atq.squad_id, atq.escalation_for_task_id,
+       atq.originator_user_id, atq.coalesced_comment_ids, atq.delivered_comment_ids,
+       atq.originator_source, atq.delegated_from_task_id, atq.retry_of_task_id,
+       atq.rerun_of_task_id, atq.rule_version_id, atq.trigger_evidence_kind,
+       atq.trigger_evidence_ref_id, atq.accountable_user_id, atq.branch_name,
+       atq.durable_work_dir, atq.cancelled_by_type, atq.cancelled_by_id,
+       atq.cancelled_by_name, atq.usage_squad_id, atq.doc_id, atq.doc_thread_id,
+       atq.doc_comment_id, atq.transcript_purged_at, atq.transcript_purged_by,
+       i.title AS issue_title, i.number AS issue_number, w.issue_prefix
+FROM agent_task_queue atq
+JOIN subtree ON subtree.id = atq.issue_id
+JOIN issue i ON i.id = atq.issue_id
+JOIN workspace w ON w.id = i.workspace_id
+WHERE NOT $1::boolean
+   OR atq.status IN ('queued', 'dispatched', 'waiting_local_directory', 'running')
+ORDER BY atq.created_at DESC, atq.id
+`
+
+type ListIssueTimelineTasksParams struct {
+	ActiveOnly         bool        `json:"active_only"`
+	RootIssueID        pgtype.UUID `json:"root_issue_id"`
+	WorkspaceID        pgtype.UUID `json:"workspace_id"`
+	IncludeDescendants bool        `json:"include_descendants"`
+}
+
+type ListIssueTimelineTasksRow struct {
+	ID                   pgtype.UUID        `json:"id"`
+	AgentID              pgtype.UUID        `json:"agent_id"`
+	IssueID              pgtype.UUID        `json:"issue_id"`
+	Status               string             `json:"status"`
+	Priority             int32              `json:"priority"`
+	DispatchedAt         pgtype.Timestamptz `json:"dispatched_at"`
+	StartedAt            pgtype.Timestamptz `json:"started_at"`
+	CompletedAt          pgtype.Timestamptz `json:"completed_at"`
+	Result               []byte             `json:"result"`
+	Error                pgtype.Text        `json:"error"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	Context              []byte             `json:"context"`
+	RuntimeID            pgtype.UUID        `json:"runtime_id"`
+	WorkDir              pgtype.Text        `json:"work_dir"`
+	TriggerCommentID     pgtype.UUID        `json:"trigger_comment_id"`
+	ChatSessionID        pgtype.UUID        `json:"chat_session_id"`
+	AutopilotRunID       pgtype.UUID        `json:"autopilot_run_id"`
+	Attempt              int32              `json:"attempt"`
+	MaxAttempts          int32              `json:"max_attempts"`
+	ParentTaskID         pgtype.UUID        `json:"parent_task_id"`
+	FailureReason        pgtype.Text        `json:"failure_reason"`
+	TriggerSummary       pgtype.Text        `json:"trigger_summary"`
+	IsLeaderTask         bool               `json:"is_leader_task"`
+	SquadID              pgtype.UUID        `json:"squad_id"`
+	EscalationForTaskID  pgtype.UUID        `json:"escalation_for_task_id"`
+	OriginatorUserID     pgtype.UUID        `json:"originator_user_id"`
+	CoalescedCommentIds  []pgtype.UUID      `json:"coalesced_comment_ids"`
+	DeliveredCommentIds  []pgtype.UUID      `json:"delivered_comment_ids"`
+	OriginatorSource     pgtype.Text        `json:"originator_source"`
+	DelegatedFromTaskID  pgtype.UUID        `json:"delegated_from_task_id"`
+	RetryOfTaskID        pgtype.UUID        `json:"retry_of_task_id"`
+	RerunOfTaskID        pgtype.UUID        `json:"rerun_of_task_id"`
+	RuleVersionID        pgtype.UUID        `json:"rule_version_id"`
+	TriggerEvidenceKind  pgtype.Text        `json:"trigger_evidence_kind"`
+	TriggerEvidenceRefID pgtype.UUID        `json:"trigger_evidence_ref_id"`
+	AccountableUserID    pgtype.UUID        `json:"accountable_user_id"`
+	BranchName           pgtype.Text        `json:"branch_name"`
+	DurableWorkDir       pgtype.Text        `json:"durable_work_dir"`
+	CancelledByType      pgtype.Text        `json:"cancelled_by_type"`
+	CancelledByID        pgtype.UUID        `json:"cancelled_by_id"`
+	CancelledByName      pgtype.Text        `json:"cancelled_by_name"`
+	UsageSquadID         pgtype.UUID        `json:"usage_squad_id"`
+	DocID                pgtype.UUID        `json:"doc_id"`
+	DocThreadID          pgtype.UUID        `json:"doc_thread_id"`
+	DocCommentID         pgtype.UUID        `json:"doc_comment_id"`
+	TranscriptPurgedAt   pgtype.Timestamptz `json:"transcript_purged_at"`
+	TranscriptPurgedBy   pgtype.UUID        `json:"transcript_purged_by"`
+	IssueTitle           string             `json:"issue_title"`
+	IssueNumber          int32              `json:"issue_number"`
+	IssuePrefix          string             `json:"issue_prefix"`
+}
+
+// The timeline only displays result.comment. Leave provider output and
+// handoff notes in the database until the caller opens full run history.
+// UNION deduplicates IDs, so even a corrupt parent cycle terminates.
+// Constrain every recursive step to the authorized root's workspace.
+func (q *Queries) ListIssueTimelineTasks(ctx context.Context, arg ListIssueTimelineTasksParams) ([]ListIssueTimelineTasksRow, error) {
+	rows, err := q.db.Query(ctx, listIssueTimelineTasks,
+		arg.ActiveOnly,
+		arg.RootIssueID,
+		arg.WorkspaceID,
+		arg.IncludeDescendants,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueTimelineTasksRow{}
+	for rows.Next() {
+		var i ListIssueTimelineTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.IssueID,
+			&i.Status,
+			&i.Priority,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Result,
+			&i.Error,
+			&i.CreatedAt,
+			&i.Context,
+			&i.RuntimeID,
+			&i.WorkDir,
+			&i.TriggerCommentID,
+			&i.ChatSessionID,
+			&i.AutopilotRunID,
+			&i.Attempt,
+			&i.MaxAttempts,
+			&i.ParentTaskID,
+			&i.FailureReason,
+			&i.TriggerSummary,
+			&i.IsLeaderTask,
+			&i.SquadID,
+			&i.EscalationForTaskID,
+			&i.OriginatorUserID,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.OriginatorSource,
+			&i.DelegatedFromTaskID,
+			&i.RetryOfTaskID,
+			&i.RerunOfTaskID,
+			&i.RuleVersionID,
+			&i.TriggerEvidenceKind,
+			&i.TriggerEvidenceRefID,
+			&i.AccountableUserID,
+			&i.BranchName,
+			&i.DurableWorkDir,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.UsageSquadID,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.DocCommentID,
+			&i.TranscriptPurgedAt,
+			&i.TranscriptPurgedBy,
+			&i.IssueTitle,
+			&i.IssueNumber,
+			&i.IssuePrefix,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNonOwnerAgentsByRuntime = `-- name: ListNonOwnerAgentsByRuntime :many
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
 WHERE runtime_id = $1
@@ -6313,7 +6618,7 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 }
 
 const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
-SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label
+SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
 JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
@@ -6356,9 +6661,13 @@ WHERE recovery.author_type = 'system'
   AND source.agent_id <> failed.agent_id
   AND source_agent.id <> failed.agent_id
   -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
-  -- for open work; parking belongs exclusively to the fixed Backlog status.
-  -- Built-ins resolve without catalog rows; unknown custom states stay pending.
-  AND source_issue.status <> 'backlog'
+  -- for open, non-parked work, and toggling parks_agent off must never
+  -- retroactively sweep pre-existing signals that were created while parked.
+  AND NOT COALESCE(source_status.parks_agent, source_issue.status = 'backlog')
+  AND (
+      source_status.parks_agent_disabled_at IS NULL
+      OR recovery.created_at > source_status.parks_agent_disabled_at
+  )
   -- A coordinator waiting in Triage is the entry's proposed owner, not its
   -- owner, so a worker failure must not wake it (MUL-7189 §2.3). Triage is not
   -- a status, so it is a predicate of its own rather than a CASE arm.
@@ -6458,6 +6767,10 @@ func (q *Queries) ListPendingDelegatedFailureRecoveries(ctx context.Context, max
 			&i.PinnedByID,
 			&i.ActorSource,
 			&i.ActorSourceLabel,
+			&i.Question,
+			&i.QuestionAnswer,
+			&i.QuestionAnsweredAt,
+			&i.QuestionAnswerCommentID,
 		); err != nil {
 			return nil, err
 		}
@@ -6786,6 +7099,57 @@ func (q *Queries) ListQueuedClaimCandidatesByRuntimes(ctx context.Context, runti
 			&i.TranscriptPurgedAt,
 			&i.TranscriptPurgedBy,
 			&i.FirstDispatchedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskGCStatuses = `-- name: ListTaskGCStatuses :many
+SELECT t.id, t.status, t.completed_at, rt.daemon_id, rt.owner_id
+FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+WHERE rt.workspace_id = $1
+  AND t.id = ANY($2::uuid[])
+`
+
+type ListTaskGCStatusesParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	TaskIds     []pgtype.UUID `json:"task_ids"`
+}
+
+type ListTaskGCStatusesRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Status      string             `json:"status"`
+	CompletedAt pgtype.Timestamptz `json:"completed_at"`
+	DaemonID    pgtype.Text        `json:"daemon_id"`
+	OwnerID     pgtype.UUID        `json:"owner_id"`
+}
+
+// Daemon GC batch lookup. Tasks are authorized through the runtime they ran
+// on (MUL-8154), so the runtime must belong to the workspace and the caller
+// checks its binding. A task with no runtime has no provable executor and
+// reads as not found, matching the single-task gc-check endpoint.
+func (q *Queries) ListTaskGCStatuses(ctx context.Context, arg ListTaskGCStatusesParams) ([]ListTaskGCStatusesRow, error) {
+	rows, err := q.db.Query(ctx, listTaskGCStatuses, arg.WorkspaceID, arg.TaskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskGCStatusesRow{}
+	for rows.Next() {
+		var i ListTaskGCStatusesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.CompletedAt,
+			&i.DaemonID,
+			&i.OwnerID,
 		); err != nil {
 			return nil, err
 		}
@@ -9920,13 +10284,15 @@ func (q *Queries) SetDeferredChannelIssueTaskRuntimeOverlay(ctx context.Context,
 
 const setTaskDeliveredCommentIDs = `-- name: SetTaskDeliveredCommentIDs :one
 UPDATE agent_task_queue
-SET delivered_comment_ids = $1::uuid[]
-WHERE id = $2
-  AND runtime_id = $3
+SET delivered_comment_ids = $1::uuid[],
+    context = COALESCE(context, '{}'::jsonb) ||
+        jsonb_build_object('delivered_comment_revisions', $2::jsonb)
+WHERE id = $3
+  AND runtime_id = $4
   AND status = 'dispatched'
   AND started_at IS NULL
-  AND dispatched_at = $4
-  AND trigger_comment_id IS NOT DISTINCT FROM $5::uuid
+  AND dispatched_at = $5
+  AND trigger_comment_id IS NOT DISTINCT FROM $6::uuid
   AND NOT EXISTS (
       SELECT 1
       FROM unnest($1::uuid[]) AS delivered(id)
@@ -9940,11 +10306,12 @@ RETURNING delivered_comment_ids
 `
 
 type SetTaskDeliveredCommentIDsParams struct {
-	DeliveredCommentIds      []pgtype.UUID      `json:"delivered_comment_ids"`
-	TaskID                   pgtype.UUID        `json:"task_id"`
-	RuntimeID                pgtype.UUID        `json:"runtime_id"`
-	DispatchedAt             pgtype.Timestamptz `json:"dispatched_at"`
-	ExpectedTriggerCommentID pgtype.UUID        `json:"expected_trigger_comment_id"`
+	DeliveredCommentIds       []pgtype.UUID      `json:"delivered_comment_ids"`
+	DeliveredCommentRevisions []byte             `json:"delivered_comment_revisions"`
+	TaskID                    pgtype.UUID        `json:"task_id"`
+	RuntimeID                 pgtype.UUID        `json:"runtime_id"`
+	DispatchedAt              pgtype.Timestamptz `json:"dispatched_at"`
+	ExpectedTriggerCommentID  pgtype.UUID        `json:"expected_trigger_comment_id"`
 }
 
 // Replace (rather than append to) the delivery receipt for this claim. A stale
@@ -9955,6 +10322,7 @@ type SetTaskDeliveredCommentIDsParams struct {
 func (q *Queries) SetTaskDeliveredCommentIDs(ctx context.Context, arg SetTaskDeliveredCommentIDsParams) ([]pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, setTaskDeliveredCommentIDs,
 		arg.DeliveredCommentIds,
+		arg.DeliveredCommentRevisions,
 		arg.TaskID,
 		arg.RuntimeID,
 		arg.DispatchedAt,
@@ -10150,6 +10518,44 @@ func (q *Queries) TransferProductAgentsOwner(ctx context.Context, arg TransferPr
 		return nil, err
 	}
 	return items, nil
+}
+
+const unbindAgentBuilderCarriersWithWorkByRuntime = `-- name: UnbindAgentBuilderCarriersWithWorkByRuntime :execrows
+UPDATE agent a
+SET runtime_id = NULL, updated_at = now()
+WHERE a.runtime_id = $1
+  AND a.kind = 'system'
+  AND a.system_key LIKE 'agent_builder:%'
+  AND EXISTS (
+    SELECT 1 FROM chat_session cs
+    WHERE cs.agent_id = a.id
+      AND cs.status = 'active'
+      AND (
+        EXISTS (SELECT 1 FROM chat_message m WHERE m.chat_session_id = cs.id)
+        OR EXISTS (SELECT 1 FROM agent_builder_draft d WHERE d.chat_session_id = cs.id)
+      )
+  )
+`
+
+// Retiring one custom runtime instance, and retention GC, keep every Builder
+// conversation its creator can still return to: an active session with a
+// message or a saved configuration. Its carrier becomes unbound (the same state
+// a runtime access revocation leaves) instead of being deleted with the
+// runtime's other system agents, so the session, its draft and its task history
+// survive and the creator picks a runtime they can use before the next message.
+// Archived and untouched sessions match nothing here and are still removed by
+// the system-agent cleanup that follows.
+//
+// Callers MUST lock the runtime's system-agent chat sessions first
+// (LockChatSessionsBySystemRuntimeAgents): a Builder send or runtime switch
+// locks the session before the carrier, and taking the carrier first could
+// deadlock with it.
+func (q *Queries) UnbindAgentBuilderCarriersWithWorkByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, unbindAgentBuilderCarriersWithWorkByRuntime, runtimeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateAgent = `-- name: UpdateAgent :one

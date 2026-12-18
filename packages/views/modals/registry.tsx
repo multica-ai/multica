@@ -17,6 +17,7 @@ import { RenameProjectModal } from "./rename-project";
 import { getProjectFoldersExtension } from "../extensions";
 import { DeleteIssueConfirmModal } from "./delete-issue-confirm";
 import { RunConfirmModal } from "./run-confirm";
+import { InboxSnoozeDialog } from "../inbox/components/inbox-snooze-dialog";
 import { WorkflowHandoffModal } from "./workflow-handoff";
 import { LimitRecoveryDialog } from "./limit-recovery-dialog";
 
@@ -250,6 +251,17 @@ export function ModalRegistry() {
             onClose={close}
             onOpenChangeComplete={handleOpenChangeComplete}
             data={currentData}
+          />
+        );
+        break;
+      case "inbox-snooze":
+        activeModal = (
+          <InboxSnoozeDialog
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            onSnooze={currentData?.onSnooze as (until: Date) => void}
           />
         );
         break;

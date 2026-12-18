@@ -13,11 +13,7 @@
     "history": "歷史",
     "more": "更多",
     "copy_link": "複製連結",
-    "open_folder": "開啟資料夾頁",
-    "new_workspace_doc": "新增工作區文件",
-    "new_workspace_folder": "新增工作區資料夾",
-    "new_private_doc": "新增個人文件",
-    "new_private_folder": "新增個人資料夾"
+    "open_folder": "開啟資料夾頁"
   },
   "errors": {
     "move": "無法移動項目",
@@ -62,8 +58,7 @@
     "section_workspace": "工作區",
     "section_private": "僅自己",
     "private_empty": "僅自己可見的私密文件",
-    "new_workspace_doc": "新增工作區文件",
-    "new_private_doc": "新增個人文件"
+    "new_in_section": "在「{{section}}」中新增"
   },
   "editor": {
     "placeholder": "開始寫，或輸入 / 叫出命令...",
@@ -73,6 +68,7 @@
     "save_failed": "儲存失敗 · 重試",
     "retry": "重試",
     "conflict": "{{name}} 已更新文件。草稿已保留，重新載入後繼續編輯。",
+    "solo_long": "文件超過 {{max}} 個字元，已暫停即時協作。你仍可編輯和儲存。",
     "too_long": "文件最多 {{max}} 個字元，目前 {{actual}} 個。縮短之前，修改不會儲存。",
     "too_long_uncounted": "文件最多 {{max}} 個字元。縮短之前，修改不會儲存。",
     "reload": "載入最新版本",
@@ -122,7 +118,8 @@
     "errors": {
       "save": "評論送出失敗",
       "delete": "評論刪除失敗",
-      "resolve": "無法更新評論"
+      "resolve": "無法更新評論",
+      "quote_limit": "每次最多選擇 {{count}} 個字元。"
     },
     "run_waiting_retry": "等待重試"
   },

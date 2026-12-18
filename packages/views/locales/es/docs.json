@@ -13,11 +13,7 @@
     "history": "Historial",
     "more": "Más",
     "copy_link": "Copiar enlace",
-    "open_folder": "Abrir carpeta",
-    "new_workspace_doc": "Nuevo documento del espacio",
-    "new_workspace_folder": "Nueva carpeta del espacio",
-    "new_private_doc": "Nuevo documento personal",
-    "new_private_folder": "Nueva carpeta personal"
+    "open_folder": "Abrir carpeta"
   },
   "errors": {
     "move": "No se pudo mover el elemento",
@@ -62,8 +58,7 @@
     "section_workspace": "Espacio de trabajo",
     "section_private": "Solo yo",
     "private_empty": "Documentos privados que solo tú puedes ver",
-    "new_workspace_doc": "Nuevo documento del espacio",
-    "new_private_doc": "Nuevo documento personal"
+    "new_in_section": "Nuevo en {{section}}"
   },
   "editor": {
     "placeholder": "Escribe o pulsa / para ver los comandos...",
@@ -73,6 +68,7 @@
     "save_failed": "Sin guardar · Reintentar",
     "retry": "Reintentar",
     "conflict": "{{name}} actualizó el documento. Tu borrador se conserva. Recarga para continuar.",
+    "solo_long": "La edición conjunta en tiempo real se desactiva al superar los {{max}} caracteres. Puedes seguir editando y guardando.",
     "too_long": "Un documento puede tener hasta {{max}} caracteres; este tiene {{actual}}. Los cambios no se guardan hasta que lo acortes.",
     "too_long_uncounted": "Un documento puede tener hasta {{max}} caracteres. Los cambios no se guardan hasta que acortes este.",
     "reload": "Cargar última versión",
@@ -123,7 +119,8 @@
     "errors": {
       "save": "No se pudo publicar el comentario",
       "delete": "No se pudo eliminar el comentario",
-      "resolve": "No se pudo actualizar el comentario"
+      "resolve": "No se pudo actualizar el comentario",
+      "quote_limit": "Selecciona como máximo {{count}} caracteres cada vez."
     },
     "run_waiting_retry": "Esperando para reintentar"
   },

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -26,7 +27,7 @@ func (h *Handler) armContinuationReviewForWrite(ctx context.Context, q *db.Queri
 		Issue:          issue,
 		PrevAssigneeID: prev.AssigneeID,
 	}); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", service.ErrContinuationReviewArm, err)
 	}
 	return nil
 }

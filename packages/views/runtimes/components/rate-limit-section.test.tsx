@@ -88,20 +88,20 @@ describe("RateLimitSection", () => {
     expect(screen.getByText("Pro")).toBeInTheDocument();
     expect(screen.getByText("Updated 2m ago")).toBeInTheDocument();
 
-    // 72% at 54.7% elapsed (reported 11:44): ahead of pace, out ~12:48.
-    expect(screen.getByText("72% used")).toBeInTheDocument();
+    // 72% used -> 28% left at 54.7% elapsed (reported 11:44): ahead of pace, out ~12:48.
+    expect(screen.getByText("28% left")).toBeInTheDocument();
     expect(screen.getByText("17% ahead of pace · runs out in about 1h 2m")).toBeInTheDocument();
     expect(screen.getByText("Resets in 2h 14m")).toBeInTheDocument();
 
     // The weekly window is behind pace and resets more than a day out.
     expect(screen.getByText("Weekly")).toBeInTheDocument();
-    expect(screen.getByText("41% used")).toBeInTheDocument();
+    expect(screen.getByText("59% left")).toBeInTheDocument();
     expect(screen.getByText("On pace to last until reset")).toBeInTheDocument();
     expect(screen.getByText("Resets Thu 09:00")).toBeInTheDocument();
 
     expect(screen.getByText("240 left")).toBeInTheDocument();
     const meters = screen.getAllByRole("meter");
-    expect(meters.map((m) => m.getAttribute("aria-valuenow"))).toEqual(["72", "41"]);
+    expect(meters.map((m) => m.getAttribute("aria-valuenow"))).toEqual(["28", "59"]);
   });
 
   it.each([
@@ -150,12 +150,28 @@ describe("RateLimitSection", () => {
     });
     render(<RateLimitSection runtime={RUNTIME} />, { wrapper: Wrapper });
     expect(await screen.findByText("Reset since last report")).toBeInTheDocument();
-    expect(screen.queryByText("95% used")).not.toBeInTheDocument();
+    expect(screen.queryByText("5% left")).not.toBeInTheDocument();
+  });
+
+  it("renders provider-supplied bucket labels and monthly windows", async () => {
+    getRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        plan_type: "individual_pro",
+        status: "allowed",
+        windows: [
+          { kind: "monthly", label: "Premium", used_percent: 25, window_minutes: 43200, resets_at: "2026-12-01T00:00:00Z", status: "allowed" },
+        ],
+        observed_at: "2026-11-16T11:44:00Z",
+      },
+    });
+    render(<RateLimitSection runtime={{ ...RUNTIME, provider: "copilot" }} />, { wrapper: Wrapper });
+    expect(await screen.findByText("Premium")).toBeInTheDocument();
+    expect(screen.getByText("75% left")).toBeInTheDocument();
   });
 });
 
 describe("RateLimitCell", () => {
-  it("summarizes the window closest to its limit", async () => {
+  it("summarizes the window closest to its limit using remaining %", async () => {
     getRuntimeRateLimits.mockResolvedValue({
       rate_limits: {
         ...SNAPSHOT.rate_limits!,
@@ -166,10 +182,10 @@ describe("RateLimitCell", () => {
       },
     });
     render(<RateLimitCell runtime={RUNTIME} enabled />, { wrapper: Wrapper });
-    expect(await screen.findByText("93%")).toBeInTheDocument();
+    expect(await screen.findByText("7%")).toBeInTheDocument();
   });
 
-  it("shows a rejected window as full even without a reported share", async () => {
+  it("shows a rejected window as 0% remaining even without a reported share", async () => {
     getRuntimeRateLimits.mockResolvedValue({
       rate_limits: {
         ...SNAPSHOT.rate_limits!,
@@ -177,7 +193,7 @@ describe("RateLimitCell", () => {
       },
     });
     render(<RateLimitCell runtime={RUNTIME} enabled />, { wrapper: Wrapper });
-    expect(await screen.findByText("100%")).toHaveClass("text-destructive");
+    expect(await screen.findByText("0%")).toHaveClass("text-destructive");
   });
 
   it("does not fetch for a runtime whose CLI reports no limits", () => {
@@ -188,5 +204,18 @@ describe("RateLimitCell", () => {
   it("does not fetch for a viewer who cannot read the runtime", () => {
     render(<RateLimitCell runtime={RUNTIME} enabled={false} />, { wrapper: Wrapper });
     expect(getRuntimeRateLimits).not.toHaveBeenCalled();
+  });
+
+  it("relies solely on batch results when rateLimits={null} is passed (no per-row fallback fetch)", () => {
+    render(<RateLimitCell runtime={RUNTIME} enabled rateLimits={null} />, { wrapper: Wrapper });
+    expect(getRuntimeRateLimits).not.toHaveBeenCalled();
+  });
+
+  it("hides prefetched quota when enabled={false}", () => {
+    render(<RateLimitCell runtime={RUNTIME} enabled={false} rateLimits={SNAPSHOT.rate_limits!} />, {
+      wrapper: Wrapper,
+    });
+    expect(getRuntimeRateLimits).not.toHaveBeenCalled();
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
   });
 });

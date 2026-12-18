@@ -193,7 +193,8 @@ export function DashboardPage() {
   const historyLimit = history.ready ? history.maxDays : undefined;
   const billingEnabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
   const workspacePaths = useWorkspacePaths();
-  const viewPlans = () => navigation.push(`${workspacePaths.settings()}?tab=billing`);
+  const viewPlans = () =>
+    navigation.push(`${workspacePaths.settings()}?tab=billing&from=dashboard_history_days`);
   // Plan labels on locked ranges come from the limits Cloud enforces; prices
   // are read only once a range is actually locked.
   const hasLockedRange = ranges.some((r) => !isRangeAllowed(r.days, history.maxDays));
@@ -710,7 +711,7 @@ export function DashboardPage() {
       <div
         ref={restoreScrollRef}
         data-tab-scroll-root="dashboard"
-        className="flex-1 overflow-y-auto"
+        className="flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
       >
         <div className="mx-auto max-w-6xl p-6">
           <TabsContent value="usage" className="space-y-5">

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isMentionBoundaryAfter } from "./mention-boundary";
+import {
+  isDollarSkillQueryValid,
+  isMentionBoundaryAfter,
+  isSlashTriggerBoundaryAfter,
+} from "./mention-boundary";
 
 // The character-level matrix for the shared mention boundary rule. The wiring —
 // that the editor and the mobile composer actually consult it — is covered
@@ -67,5 +71,46 @@ describe("isMentionBoundaryAfter", () => {
     const astral = "𐐀";
     expect(astral.length).toBe(2);
     expect(isMentionBoundaryAfter(astral)).toBe(false);
+  });
+});
+
+describe("isSlashTriggerBoundaryAfter", () => {
+  it.each([
+    ["start of block", ""],
+    ["a space", "hello "],
+    ["a full-width space", "你好　"],
+    ["a newline", "line1\n"],
+    ["an opening parenthesis", "see ("],
+    ["CJK without space", "请用"],
+    ["Japanese hiragana", "テストの"],
+  ])("opens after %s", (_name, before) => {
+    expect(isSlashTriggerBoundaryAfter(before)).toBe(true);
+  });
+
+  it.each([
+    ["an ASCII word (path)", "src"],
+    ["a digit (date)", "2026"],
+    ["a colon (URL scheme)", "https:"],
+    ["a slash (double slash)", "https:/"],
+    ["a dot (relative path)", "."],
+    ["a tilde (home path)", "~"],
+    ["a hyphen", "foo-bar"],
+  ])("stays shut after %s", (_name, before) => {
+    expect(isSlashTriggerBoundaryAfter(before)).toBe(false);
+  });
+});
+
+describe("isDollarSkillQueryValid", () => {
+  it("allows empty query and skill names", () => {
+    expect(isDollarSkillQueryValid("")).toBe(true);
+    expect(isDollarSkillQueryValid("pr-review")).toBe(true);
+    expect(isDollarSkillQueryValid("审查")).toBe(true);
+  });
+
+  it("blocks currency amounts and leading whitespace", () => {
+    expect(isDollarSkillQueryValid("100")).toBe(false);
+    expect(isDollarSkillQueryValid("50k")).toBe(false);
+    expect(isDollarSkillQueryValid("0.99")).toBe(false);
+    expect(isDollarSkillQueryValid(" 10")).toBe(false);
   });
 });

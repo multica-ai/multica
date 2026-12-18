@@ -73,6 +73,19 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 SELECT * FROM issue
 WHERE id = $1 AND workspace_id = $2;
 
+-- name: GetIssueInWorkspaceWithoutDescription :one
+-- GetIssueInWorkspace with the (up to 64k-char) description column replaced
+-- by NULL. Used by detail reads that project description out, so the large
+-- column is never read from storage.
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
+WHERE id = $1 AND workspace_id = $2;
+
 -- name: GetIssueMetadataInWorkspace :one
 -- Reloads the committed metadata snapshot after a conditional mutation
 -- returns no rows, without fetching the rest of the issue payload.
@@ -183,6 +196,18 @@ INSERT INTO issue (
 
 -- name: GetIssueByNumber :one
 SELECT * FROM issue
+WHERE workspace_id = $1 AND number = $2;
+
+-- name: GetIssueByNumberWithoutDescription :one
+-- GetIssueByNumber with the description column replaced by NULL (see
+-- GetIssueInWorkspaceWithoutDescription).
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
 WHERE workspace_id = $1 AND number = $2;
 
 -- name: UpdateIssue :one
@@ -482,8 +507,15 @@ cleared_wakeups AS (
 cleared_blockers AS (
  DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
 ),
-cleared_child_events AS (
- DELETE FROM issue_child_event WHERE parent_id IN (SELECT target.id FROM target) OR child_id IN (SELECT target.id FROM target)
+-- The deletes below run while the caller holds the workspace's issue-blocker
+-- graph lock, so each one must be an index lookup on issue_id (MUL-11359). The
+-- child events are cleared in two CTEs: an OR of the two subqueries cannot use
+-- either index and scans the whole table.
+cleared_child_events_as_parent AS (
+ DELETE FROM issue_child_event WHERE parent_id IN (SELECT target.id FROM target)
+),
+cleared_child_events_as_child AS (
+ DELETE FROM issue_child_event WHERE child_id IN (SELECT target.id FROM target)
 ),
 cleared_task_supplements AS (
  DELETE FROM task_supplement WHERE issue_id IN (SELECT target.id FROM target)

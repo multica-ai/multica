@@ -19,6 +19,14 @@ WHERE id = $1;
 SELECT * FROM chat_session
 WHERE id = $1 AND workspace_id = $2;
 
+-- name: ListChatSessionGCStatuses :many
+-- Daemon GC batch lookup. Scoped to the workspace so IDs owned by another
+-- workspace read the same as deleted rows.
+SELECT id, status, updated_at
+FROM chat_session
+WHERE workspace_id = sqlc.arg('workspace_id')
+  AND id = ANY(sqlc.arg('session_ids')::uuid[]);
+
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
@@ -951,9 +959,11 @@ WHERE message.chat_session_id = @chat_session_id
           )
       )
   )
-  AND (
-    sqlc.narg('before_created_at')::timestamptz IS NULL
-    OR (message.created_at, message.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE(sqlc.narg('before_created_at')::timestamptz, 'infinity'::timestamptz),
+    sqlc.narg('before_id')::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT @page_limit;
@@ -1123,9 +1133,11 @@ WHERE message.chat_session_id = $1
         )
     )
   )
-  AND (
-    sqlc.narg('before_created_at')::timestamptz IS NULL
-    OR (message.created_at, message.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid)
+  -- An open upper bound keeps the cursor in the index condition even
+  -- when PostgreSQL reuses a generic plan across pages.
+  AND (message.created_at, message.id) < (
+    COALESCE(sqlc.narg('before_created_at')::timestamptz, 'infinity'::timestamptz),
+    sqlc.narg('before_id')::uuid
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $2;
@@ -1324,6 +1336,12 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
       -- with "invalid conversation history received" on every prompt) replays
       -- the same failure on every resume. Mirrors taskfailure.UnresumableHistory.
       AND NOT (COALESCE(error, '') ILIKE '%invalid conversation history%')
+      -- A request over the model's input token limit ("~1234567 input tokens,
+      -- but <model> supports up to 1000000 tokens") is rebuilt from the same
+      -- transcript on resume. Per-minute quotas worded the same way are rate
+      -- limits, not a full window. Mirrors taskfailure.InputTokensOverModelLimit.
+      AND NOT (COALESCE(error, '') ~* '[0-9][0-9,]*\s+input tokens\y.{0,200}\ysupports up to\s+[0-9][0-9,]*\s+tokens\y'
+               AND COALESCE(error, '') !~* 'per minute|rate limit|rate_limit_error|(^|[^0-9a-z])(tpm|rpm)([^0-9a-z]|$)')
     )
   )
   -- MUL-5722, mirroring GetLastTaskSession: an overflowed resume records no

@@ -8,6 +8,9 @@ export default [
     files: ["**/*.tsx"],
     rules: {
       "no-restricted-syntax": ["error", NO_ROUND_CONTROLS],
+      // Design labs are not shipped and cannot import the shared guard from
+      // @multica/core.
+      "multica-ime/composition-guard": "off",
     },
   },
 ];
