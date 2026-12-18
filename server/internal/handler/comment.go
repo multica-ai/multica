@@ -4213,7 +4213,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.TaskService.BroadcastCancelledTasks(r.Context(), workspaceID, deleted.CancelledTasks)
+	h.TaskService.BroadcastCancelledTasks(opCtx, workspaceID, deleted.CancelledTasks)
 	h.deleteS3Objects(r.Context(), deleted.AttachmentURLs)
 	slog.Info("comment deleted", append(logger.RequestAttrs(r),
 		"comment_id", commentId,
