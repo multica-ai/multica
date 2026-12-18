@@ -305,15 +305,16 @@ func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRun
 const createAutopilotTask = `-- name: CreateAutopilotTask :one
 
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $12::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $14::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, $12::uuid))
+      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, $14::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, autopilot_run_id, trigger_summary,
     originator_user_id, accountable_user_id, rule_version_id,
+    runtime_mcp_overlay, runtime_connected_apps,
     originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
     id
 )
@@ -325,7 +326,9 @@ SELECT
     $8,
     $9,
     $10,
-    COALESCE($11::uuid, gen_random_uuid())
+    $11,
+    $12,
+    COALESCE($13::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -338,6 +341,8 @@ type CreateAutopilotTaskParams struct {
 	OriginatorUserID     pgtype.UUID `json:"originator_user_id"`
 	AccountableUserID    pgtype.UUID `json:"accountable_user_id"`
 	RuleVersionID        pgtype.UUID `json:"rule_version_id"`
+	RuntimeMcpOverlay    []byte      `json:"runtime_mcp_overlay"`
+	RuntimeConnectedApps []byte      `json:"runtime_connected_apps"`
 	OriginatorSource     pgtype.Text `json:"originator_source"`
 	TriggerEvidenceKind  pgtype.Text `json:"trigger_evidence_kind"`
 	TriggerEvidenceRefID pgtype.UUID `json:"trigger_evidence_ref_id"`
@@ -353,10 +358,10 @@ type CreateAutopilotTaskParams struct {
 // false once they are gone, so this statement writes no row instead of stranding
 // a task in a workspace that has just been deleted (MUL-5999).
 // run_only autopilot dispatch. Attribution depends on the trigger:
-//   - schedule / webhook / api: no human authorized the run, so originator_user_id
-//     stays NULL and accountable_user_id is the rule_owner (the publisher of the
-//     autopilot's active rule version), with rule_version_id recording the snapshot
-//     (MUL-4302 §3.4) — the accountable-diverges-from-originator case.
+//   - schedule / webhook / api: resolves the firing trigger's created_by
+//     principal (originator_source='trigger_owner', MUL-6951), degrading to the
+//     rule_owner (audit-only, NULL originator) or unattributed/owner_fallback
+//     when no trigger principal resolves (MUL-4302 §3.4-3.5).
 //   - manual: a member clicked "run now", a direct human action, so originator and
 //     accountable are BOTH that member (originator_source='direct_human'); no rule
 //     version is involved (MUL-4302 §4).
@@ -373,6 +378,8 @@ func (q *Queries) CreateAutopilotTask(ctx context.Context, arg CreateAutopilotTa
 		arg.OriginatorUserID,
 		arg.AccountableUserID,
 		arg.RuleVersionID,
+		arg.RuntimeMcpOverlay,
+		arg.RuntimeConnectedApps,
 		arg.OriginatorSource,
 		arg.TriggerEvidenceKind,
 		arg.TriggerEvidenceRefID,

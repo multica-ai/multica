@@ -654,10 +654,10 @@ ORDER BY t.id;
 -- false once they are gone, so this statement writes no row instead of stranding
 -- a task in a workspace that has just been deleted (MUL-5999).
 -- run_only autopilot dispatch. Attribution depends on the trigger:
---   * schedule / webhook / api: no human authorized the run, so originator_user_id
---     stays NULL and accountable_user_id is the rule_owner (the publisher of the
---     autopilot's active rule version), with rule_version_id recording the snapshot
---     (MUL-4302 §3.4) — the accountable-diverges-from-originator case.
+--   * schedule / webhook / api: resolves the firing trigger's created_by
+--     principal (originator_source='trigger_owner', MUL-6951), degrading to the
+--     rule_owner (audit-only, NULL originator) or unattributed/owner_fallback
+--     when no trigger principal resolves (MUL-4302 §3.4-3.5).
 --   * manual: a member clicked "run now", a direct human action, so originator and
 --     accountable are BOTH that member (originator_source='direct_human'); no rule
 --     version is involved (MUL-4302 §4).
@@ -674,6 +674,7 @@ WITH enqueue_agent AS MATERIALIZED (
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, autopilot_run_id, trigger_summary,
     originator_user_id, accountable_user_id, rule_version_id,
+    runtime_mcp_overlay, runtime_connected_apps,
     originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
     id
 )
@@ -682,6 +683,8 @@ SELECT
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     sqlc.narg(rule_version_id),
+    sqlc.narg(runtime_mcp_overlay),
+    sqlc.narg(runtime_connected_apps),
     sqlc.narg(originator_source),
     sqlc.narg(trigger_evidence_kind),
     sqlc.narg(trigger_evidence_ref_id),

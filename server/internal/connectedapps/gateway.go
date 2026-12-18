@@ -692,10 +692,19 @@ func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summ
 	if app.AccountScope == ScopeTeam {
 		who = "the workspace admins are"
 	}
+	resumable := rn.task.IssueID.Valid || rn.task.ChatSessionID.Valid
 	if isIncrementalScopes {
-		return textResult(fmt.Sprintf("requested: %s asked to grant additional %s permissions (%s) (request %s). End your turn now; you will be resumed after authorization.", who, slug, strings.Join(requestedScopes, ", "), util.UUIDToString(req.ID)), false)
+		followUp := "you will be resumed after authorization."
+		if !resumable {
+			followUp = "this run will not be resumed automatically; future runs will use the updated permissions once authorized."
+		}
+		return textResult(fmt.Sprintf("requested: %s asked to grant additional %s permissions (%s) (request %s). End your turn now; %s", who, slug, strings.Join(requestedScopes, ", "), util.UUIDToString(req.ID), followUp), false)
 	}
-	return textResult(fmt.Sprintf("requested: %s asked to connect %s (request %s). End your turn now; you will be resumed after it is connected.", who, slug, util.UUIDToString(req.ID)), false)
+	followUp := "you will be resumed after it is connected."
+	if !resumable {
+		followUp = "this run will not be resumed automatically; future runs will use the account once connected."
+	}
+	return textResult(fmt.Sprintf("requested: %s asked to connect %s (request %s). End your turn now; %s", who, slug, util.UUIDToString(req.ID), followUp), false)
 }
 
 // requestNewApp asks the person who triggered the run to add an app the agent
@@ -727,8 +736,12 @@ func (s *Service) requestNewApp(ctx context.Context, rn *run, slug, summary stri
 	if err != nil {
 		return textResult("could not send the request", true)
 	}
+	followUp := "you will be resumed after they do."
+	if !rn.task.IssueID.Valid && !rn.task.ChatSessionID.Valid {
+		followUp = "this run will not be resumed automatically; future runs will use the app once added and connected."
+	}
 	return textResult(fmt.Sprintf("requested: the person who triggered this run is asked to add %s to you and connect their account (request %s). "+
-		"End your turn now; you will be resumed after they do.", slug, util.UUIDToString(req.ID)), false)
+		"End your turn now; %s", slug, util.UUIDToString(req.ID), followUp), false)
 }
 
 // knownToolkit reports whether slug names a real app: a curated one, or one

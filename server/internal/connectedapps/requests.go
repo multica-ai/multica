@@ -911,6 +911,8 @@ func (s *Service) deliver(ctx context.Context, req db.AppActionRequest, notifTyp
 		}
 	} else if !req.TaskID.Valid {
 		title = appLabel(req.ToolkitSlug)
+	} else if task, err := s.q.GetAgentTask(ctx, req.TaskID); err == nil && task.TriggerSummary.Valid && strings.TrimSpace(task.TriggerSummary.String) != "" {
+		title = strings.TrimSpace(task.TriggerSummary.String)
 	}
 	var body string
 	severity := "action_required"
