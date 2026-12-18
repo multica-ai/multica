@@ -112,7 +112,7 @@ Contextos grandes demais não podem ser capturados: o limite é de até 256 come
 
 Use [Ações rápidas](/quick-actions) para salvar quem acionar e o que pedir. Clique em uma na barra lateral da tarefa para enviar imediatamente, ou digite `/` na caixa de comentários para inseri-la como rascunho editável antes de enviar.
 
-Para solicitar uma [skill](/skills) em um comentário ou resposta de tarefa, digite `/` seguido de parte do nome ou da descrição dela. O menu mostra skills correspondentes ativadas para os agentes que o seu rascunho alcançará. Escolha uma skill para inserir o link dela e envie o comentário quando estiver pronto.
+Para solicitar uma [skill](/skills) em um comentário ou resposta de tarefa, digite `$` seguido de parte do nome ou da descrição dela. O menu exibe primeiro as skills ativadas para os agentes que o seu rascunho alcançará, seguidas de outras skills do espaço de trabalho que você pode visualizar (montadas apenas para essa execução quando você e a execução tiverem acesso). Escolha uma skill para inserir o link `$skill` e envie o comentário quando estiver pronto.
 
 ## @-menções
 
@@ -120,7 +120,7 @@ Digite `@` e escolha um destino na lista:
 
 | Destino | Efeito |
 |---|---|
-| **Membro** | Recebe uma notificação de menção na caixa de entrada; um @ em um comentário não cria assinatura. |
+| **Membro** | Recebe uma notificação de menção na caixa de entrada e passa a acompanhar a tarefa automaticamente. |
 | **Agente** | Cria uma execução para esse agente; agentes não têm caixa de entrada. |
 | **Squad** | Aciona o líder do squad; os membros do squad não são notificados. |
 | **Documento** | Insere um link para um [documento do espaço de trabalho](/workspace-docs) (documentos privados **Somente eu** não aparecem nas sugestões de `@`) — sem notificação e sem acionar agentes. |

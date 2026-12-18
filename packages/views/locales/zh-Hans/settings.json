@@ -362,9 +362,17 @@
     "layout": {
       "title": "布局与辅助功能"
     },
+    "content_width": {
+      "title": "页面宽度",
+      "description": "任务、文档、对话与对象详情页的内容宽度；窄分屏下自动收紧留白。",
+      "standard": "标准",
+      "wide": "宽屏",
+      "full": "铺满",
+      "switched_toast": "页面宽度：{{width}}"
+    },
     "density": {
       "title": "信息密度",
-      "description": "任务列表、搜索结果和侧边栏的行高，以及看板的间距。",
+      "description": "列表、搜索结果和侧边栏的行高，以及看板与详情页的间距。",
       "compact": "紧凑",
       "default": "标准",
       "comfortable": "宽松"
@@ -429,6 +437,10 @@
       "toggleRightSidebar": {
         "label": "显示或隐藏右侧边栏",
         "description": "仅在有右侧边栏的页面可用。"
+      },
+      "cyclePageWidth": {
+        "label": "切换页面宽度",
+        "description": "在标准、宽屏和铺满之间循环切换阅读页面宽度。"
       },
       "toggleChat": {
         "label": "显示或隐藏聊天窗",

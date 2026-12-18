@@ -368,9 +368,17 @@
     "layout": {
       "title": "Diseño y accesibilidad"
     },
+    "content_width": {
+      "title": "Ancho de página",
+      "description": "Ancho de lectura en tareas, documentos, chat y páginas de detalle. Se ajusta automáticamente en paneles estrechos.",
+      "standard": "Estándar",
+      "wide": "Ancho",
+      "full": "Completo",
+      "switched_toast": "Ancho de página: {{width}}"
+    },
     "density": {
       "title": "Densidad",
-      "description": "Altura de las filas en listas de incidencias, búsqueda y la barra lateral, y espaciado en el tablero.",
+      "description": "Altura de filas en listas, búsqueda y barra lateral, además del espaciado en tableros y páginas de detalle.",
       "compact": "Compacta",
       "default": "Predeterminada",
       "comfortable": "Amplia"
@@ -435,6 +443,10 @@
       "toggleRightSidebar": {
         "label": "Mostrar u ocultar la barra lateral derecha",
         "description": "Disponible en páginas con barra lateral derecha."
+      },
+      "cyclePageWidth": {
+        "label": "Cambiar ancho de página",
+        "description": "Alterna el ancho de lectura entre Estándar, Ancho y Completo."
       },
       "toggleChat": {
         "label": "Mostrar u ocultar la ventana de chat",

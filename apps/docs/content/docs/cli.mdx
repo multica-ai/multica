@@ -231,7 +231,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` returns the N most recently active threads with every reply, which can be long.
 - Resolved threads are folded to their root and conclusion by default; add `--full` for the complete text.
 
-Lists can be trimmed to the fields you need, too: `multica issue list --output json --fields id,identifier,title,status`. The filtering happens in the CLI, so it shrinks output and context, not the request.
+Lists can be trimmed to the fields you need, too: `multica issue list --output json --fields id,identifier,title,status`. The server projects the page when it supports the `fields` parameter, and the CLI filters client-side otherwise — either way it shrinks output and context.
 
 To list issues by their last update time, pass both `--updated-since` and `--updated-until` as RFC3339 timestamps. The server returns issues whose current `updated_at` is at or after `since` and before `until`: `[since, until)`. These flags work with existing filters, sorting, and pagination. Keep the same bounds across pages; concurrent updates can change the result set because pagination does not provide a snapshot.
 

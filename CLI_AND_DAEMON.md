@@ -715,7 +715,7 @@ Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into 
 
 If the server cannot count the matching issues, the list request fails with `failed to count issues` instead of returning the page length as a fabricated total. Successful response fields are unchanged. This trades availability of a partial page for an explicit failure that callers can retry.
 
-`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, unchanged from before this flag existed. Filtering happens client-side after the CLI fetches the full response, so this shrinks CLI output size and agent context cost — not network transfer or server-side work. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
+`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, unchanged from before this flag existed. The server projects the page when it supports the `fields` parameter (and skips reading the description column when it is not requested), and the CLI still filters client-side for older servers. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
 
 Results come back in board order (`position`, ascending) by default. Pass `--sort` to change the column (`position`, `title`, `created_at`, `start_date`, `due_date`, `priority`, or `property:<name-or-id>` for a custom property — select properties order by option order, and issues without the property sort last) and `--direction asc|desc` to flip the order. `position` is always ascending (it is the manual drag order), so `--direction` is rejected when `--sort` is `position` or omitted — use it only with `title`, `created_at`, `start_date`, `due_date`, `priority`, or a `property:` sort.
 
@@ -760,7 +760,10 @@ multica issue list --output json --resolve-properties | jq '.issues[] | {identif
 multica issue get <id>
 multica issue get <id> --output json
 multica issue get <id> --resolve-properties   # property names beside the ids, as in issue list
+multica issue get <id> --fields id,title,status --compact   # server-side field projection
 ```
+
+`--fields` (JSON output only, comma-separated top-level issue keys) makes the server project the response; it also skips the description-column read and detail batch reads whose fields are excluded. `--compact` drops null-valued keys and empty arrays/objects. Field names are the real API keys (`assignee_type`/`assignee_id` rather than `assignee`); an unknown name is rejected up front. Neither flag affects `--output table`.
 
 ### Create Issue
 

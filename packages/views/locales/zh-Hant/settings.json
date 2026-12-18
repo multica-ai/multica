@@ -362,9 +362,17 @@
     "layout": {
       "title": "版面與輔助功能"
     },
+    "content_width": {
+      "title": "頁面寬度",
+      "description": "任務、文件、對話與詳細頁面的內容寬度；窄分欄下會自動收緊留白。",
+      "standard": "標準",
+      "wide": "寬螢幕",
+      "full": "鋪滿",
+      "switched_toast": "頁面寬度：{{width}}"
+    },
     "density": {
       "title": "資訊密度",
-      "description": "任務清單、搜尋結果和側邊欄的列高，以及看板的間距。",
+      "description": "清單、搜尋結果與側邊欄的行高，以及看板與詳細頁面的間距。",
       "compact": "緊湊",
       "default": "標準",
       "comfortable": "寬鬆"
@@ -429,6 +437,10 @@
       "toggleRightSidebar": {
         "label": "顯示或隱藏右側邊欄",
         "description": "僅在有右側欄的頁面可用。"
+      },
+      "cyclePageWidth": {
+        "label": "切換頁面寬度",
+        "description": "在標準、寬螢幕與鋪滿之間循環切換閱讀頁面寬度。"
       },
       "toggleChat": {
         "label": "顯示或隱藏聊天窗",

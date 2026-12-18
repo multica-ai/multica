@@ -72,6 +72,10 @@ const DEFAULT_TEXT: Record<string, string> = {
   ...Object.fromEntries(PALETTE_SLOTS.map((slot) => [`palette-${slot}`, "the colour as picked"])),
   "label-chip-color": "dark or light, whichever reads on the picked colour",
   backdrop: "`none`",
+  "reading-gutter-compact":
+    "`2.25rem` on issues (`@xl`), `2rem` on docs (`@xl`) and chat (`@2xl`), `var(--space-lg, 1.5rem)` on narrow docs and object pages",
+  "reading-gutter-desktop":
+    "`max(3.5rem, var(--space-xl, 2rem))` on issues, `4rem` on docs, `3rem` on chat",
 };
 
 function section(name: ThemeVariableSection, entries: readonly Entry[]): ThemeVariable[] {
@@ -284,8 +288,16 @@ const LAYOUT: Entry[] = [
   ["space-xl", "Spacing step: an object page's top padding, the issue page's padding.", "2rem"],
   ["page-padding-x", "Side padding of page headers, the toolbars under them and full-width lists.", "var(--space-md, 1rem)"],
   ["sidebar-panel-width", "Starting width of the navigation panel, kept between 200px and 320px. Once the person drags its edge, their width wins.", "280px"],
-  ["content-max-width", "Widest the reading column gets on an issue page and in chat.", "clamp(56rem, 70cqi, 70rem)"],
+  ["content-max-width", "Widest the reading column gets on an issue page, document, and in chat.", "clamp(56rem, 70cqi, 70rem)"],
   ["object-page-max-width", "Widest the body of a project, agent, squad, runtime or other object page gets.", "760px"],
+  ["reading-gutter-compact", "Side padding of reading columns on narrow/split panes (issue, document, chat, and object pages)."],
+  ["reading-gutter-desktop", "Side padding of reading columns on wide panes (`@4xl`: issue, document, and chat)."],
+  ["detail-page-padding-y", "Top and bottom padding of issue, document, and object detail pages.", "var(--space-xl, 2rem)"],
+  ["detail-section-gap", "Vertical gap between major sections on detail pages.", "2rem"],
+  ["chat-message-padding-y", "Top and bottom padding of each message row in chat.", "0.5rem"],
+  ["comment-card-padding-x", "Side padding inside comment cards.", "1rem"],
+  ["comment-card-padding-y", "Top and bottom padding inside comment cards.", "0.75rem"],
+  ["comment-body-indent", "Left indent of comment bodies under the author avatar on wide panes.", "2rem"],
 ];
 
 const ISSUES: Entry[] = [

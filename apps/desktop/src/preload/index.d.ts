@@ -33,6 +33,10 @@ import type {
   ThemeFolderWriteResult,
 } from "../shared/theme-folder";
 import type {
+  GithubStarActionResult,
+  GithubStarCheckResult,
+} from "../shared/github-star";
+import type {
   WorkspacePathOptions,
   WorkspacePathRequest,
 } from "../shared/workspace-window";
@@ -166,6 +170,10 @@ interface DesktopAPI {
      *  Drives the worktree execution-mode option in the resource UI. */
     is_git_repo?: boolean;
   }>;
+  /** Check whether the local gh CLI has already starred Multica. */
+  checkGithubStar: () => Promise<GithubStarCheckResult>;
+  /** Star Multica directly through the user's local gh CLI. */
+  starGithubRepo: () => Promise<GithubStarActionResult>;
   /** Read every theme in the themes folder in user data, and start watching it. */
   readThemeFolder: () => Promise<ThemeFolderSnapshot>;
   /** Called once a change in the themes folder settles. Returns an unsubscribe function. */
@@ -294,6 +302,7 @@ interface UpdaterAPI {
   getDownloadState: () => Promise<UpdaterDownloadState>;
   getPromptState: () => Promise<UpdatePromptState>;
   onPromptState: (callback: (state: UpdatePromptState) => void) => () => void;
+  markPromptShown: (version: string) => Promise<void>;
   dismissPrompt: (version: string) => Promise<void>;
   onDownloadState: (callback: (state: UpdaterDownloadState) => void) => () => void;
   onUpdateAvailable: (callback: (info: { version: string; releaseNotes?: string }) => void) => () => void;

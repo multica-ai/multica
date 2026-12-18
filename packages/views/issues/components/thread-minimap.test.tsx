@@ -700,4 +700,167 @@ describe("ThreadMinimap", () => {
     expect(within(nav).getByRole("button", { name: "First thread opener" }).firstElementChild)
       .toHaveClass("bg-brand");
   });
+
+  it("reveals top and bottom edge arrow caps on rail hover without hiding first or last ticks", () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+    });
+    try {
+      const onDescriptionJump = vi.fn();
+      const onJumpToBottom = vi.fn();
+      renderWithI18n(
+        <ThreadMinimap
+          description={{ ...description, onJump: onDescriptionJump }}
+          threads={threads.slice(0, 1)}
+          scrollContainerEl={null}
+          onJump={vi.fn()}
+          onJumpToBottom={onJumpToBottom}
+        />,
+      );
+
+      // At rest, only the minimalist ticks exist — no edge arrow buttons.
+      expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Jump to bottom" })).not.toBeInTheDocument();
+
+      const nav = screen.getByRole("navigation", { name: "Quick navigation" });
+      fireEvent.pointerMove(nav, { clientY: 0 });
+
+      const topBtn = screen.getByRole("button", { name: "Back to top" });
+      const bottomBtn = screen.getByRole("button", { name: "Jump to bottom" });
+      expect(topBtn).toBeEnabled();
+      expect(bottomBtn).toBeEnabled();
+      // Both original ticks stay intact inside the rail even on a 2-item issue.
+      expect(within(nav).getAllByRole("button").map((b) => b.getAttribute("aria-label")))
+        .toEqual(["Issue description", "First thread opener"]);
+
+      // Moving from the rail onto an edge cap cancels close and fires its jump handler.
+      fireEvent.pointerLeave(nav);
+      fireEvent.pointerEnter(topBtn.parentElement!);
+      act(() => vi.advanceTimersByTime(180));
+      expect(screen.getByRole("button", { name: "Back to top" })).toBeInTheDocument();
+
+      fireEvent.click(topBtn, { detail: 1 });
+      expect(onDescriptionJump).toHaveBeenCalledOnce();
+      fireEvent.click(bottomBtn, { detail: 1 });
+      expect(onJumpToBottom).toHaveBeenCalledOnce();
+
+      // Leaving the cap closes the edge caps after the grace period.
+      fireEvent.pointerLeave(topBtn.parentElement!);
+      act(() => vi.advanceTimersByTime(180));
+      expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Jump to bottom" })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("disables the top cap at the top edge and bottom cap at the bottom edge (unless tailPending)", () => {
+    const scrollContainer = document.createElement("div");
+    let scrollTop = 0;
+    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, get: () => 500 });
+    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, get: () => 2000 });
+    Object.defineProperty(scrollContainer, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => { scrollTop = v; },
+    });
+    document.body.append(scrollContainer);
+
+    try {
+      const { rerender } = renderWithI18n(
+        <ThreadMinimap
+          description={description}
+          threads={threads}
+          scrollContainerEl={scrollContainer}
+          onJump={vi.fn()}
+        />,
+      );
+      const nav = screen.getByRole("navigation", { name: "Quick navigation" });
+      fireEvent.pointerMove(nav, { clientY: 0 });
+
+      expect(screen.getByRole("button", { name: "Already at top" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Jump to bottom" })).toBeEnabled();
+
+      // Scroll to bottom: top enabled, bottom disabled.
+      scrollTop = 1500;
+      fireEvent.scroll(scrollContainer);
+      // Force rAF-free sync via rerender with tailPending toggled.
+      rerender(
+        <ThreadMinimap
+          description={description}
+          threads={threads}
+          scrollContainerEl={scrollContainer}
+          onJump={vi.fn()}
+          tailPending={false}
+        />,
+      );
+      // Re-open caps after rerender and check with tailPending=true vs false.
+      fireEvent.pointerMove(nav, { clientY: 0 });
+      rerender(
+        <ThreadMinimap
+          description={description}
+          threads={threads}
+          scrollContainerEl={scrollContainer}
+          onJump={vi.fn()}
+          tailPending
+        />,
+      );
+      expect(screen.getByRole("button", { name: "Back to top" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Jump to bottom" })).toBeEnabled();
+
+      rerender(
+        <ThreadMinimap
+          description={description}
+          threads={threads}
+          scrollContainerEl={scrollContainer}
+          onJump={vi.fn()}
+          tailPending={false}
+        />,
+      );
+      expect(screen.getByRole("button", { name: "Back to top" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Already at bottom" })).toBeDisabled();
+    } finally {
+      scrollContainer.remove();
+    }
+  });
+
+  it("disables both edge caps when a short issue fits without scrolling, unless tailPending", () => {
+    const scrollContainer = document.createElement("div");
+    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, get: () => 800 });
+    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, get: () => 800 });
+    Object.defineProperty(scrollContainer, "scrollTop", { configurable: true, get: () => 0 });
+    document.body.append(scrollContainer);
+
+    try {
+      const { rerender } = renderWithI18n(
+        <ThreadMinimap
+          description={description}
+          threads={threads.slice(0, 1)}
+          scrollContainerEl={scrollContainer}
+          onJump={vi.fn()}
+          tailPending={false}
+        />,
+      );
+      const nav = screen.getByRole("navigation", { name: "Quick navigation" });
+      fireEvent.pointerMove(nav, { clientY: 0 });
+
+      expect(screen.getByRole("button", { name: "Already at top" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Already at bottom" })).toBeDisabled();
+
+      // While virtualized tail rows are still unrendered, jumping down stays enabled.
+      rerender(
+        <ThreadMinimap
+          description={description}
+          threads={threads.slice(0, 1)}
+          scrollContainerEl={scrollContainer}
+          onJump={vi.fn()}
+          tailPending
+        />,
+      );
+      expect(screen.getByRole("button", { name: "Already at top" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Jump to bottom" })).toBeEnabled();
+    } finally {
+      scrollContainer.remove();
+    }
+  });
 });

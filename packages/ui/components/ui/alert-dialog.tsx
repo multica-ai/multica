@@ -62,6 +62,7 @@ function AlertDialogContent({
             className
           )}
           {...props}
+          data-modal-surface=""
         />
       </SafeAreaLayer>
     </AlertDialogPortal>
