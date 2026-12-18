@@ -11,5 +11,6 @@ describe("docsHrefForLocale", () => {
     expect(docsHrefForLocale("ja")).toBe("/docs/ja");
     expect(docsHrefForLocale("fr")).toBe("/docs/fr");
     expect(docsHrefForLocale("pt-BR")).toBe("/docs/pt-BR");
+    expect(docsHrefForLocale("id")).toBe("/docs/id");
   });
 });

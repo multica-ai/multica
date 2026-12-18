@@ -36,6 +36,7 @@ const providersCountPatterns: Record<Lang, RegExp> = {
   ja: /(\d+) 種類の AI コーディングツール/g,
   fr: /(\d+) outils de codage IA/g,
   "pt-BR": /(\d+) ferramentas de código com IA/g,
+  id: /(\d+) alat pengkodean AI/g,
 };
 
 // A count that links to the providers page: "[31 AI coding tools](/providers)".

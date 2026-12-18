@@ -417,6 +417,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Conecte suas ferramentas de IA ao Multica",
             body: "Abra Configurações → Multica MCP, copie a URL para o Claude Code, o Codex, o Cursor ou outro cliente MCP e autorize no navegador. Depois, o cliente pode ler e atualizar suas tarefas e documentos.",
           },
+          id: {
+            title: "Hubungkan alat AI Anda ke Multica",
+            body: "Buka Pengaturan → Multica MCP, salin URL ke Claude Code, Codex, Cursor, atau klien MCP lain, lalu setujui di browser Anda. Klien tersebut kemudian dapat membaca dan memperbarui issue dan dokumen Anda.",
+          },
         },
       },
       {
@@ -460,6 +464,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Documentos só para você",
             body: "Em Documentos, escolha Novo documento pessoal para escrever em Somente eu, onde só você e os agentes que você executa podem ver. Quando estiver pronto, escolha Publicar no espaço; o link e o histórico continuam os mesmos.",
           },
+          id: {
+            title: "Simpan dokumen untuk diri sendiri",
+            body: "Di Dok, pilih Dokumen pribadi baru untuk menulis di bawah Hanya saya, yang hanya dapat dilihat oleh Anda dan agent yang Anda jalankan. Setelah siap, pilih Terbitkan ke workspace; tautan dan riwayatnya tetap sama.",
+          },
         },
       },
       {
@@ -502,6 +510,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Transforme texto de documentos em tarefas",
             body: "Em um documento, selecione um trecho ou passe o mouse sobre um item de lista não marcado e clique em Criar tarefa. O link da nova tarefa aparece no mesmo lugar.",
+          },
+          id: {
+            title: "Ubah teks dokumen menjadi issue",
+            body: "Di dokumen, pilih teks atau arahkan kursor ke to-do yang belum dicentang, lalu klik Buat issue. Issue baru tertaut tepat di tempat Anda membuatnya.",
           },
         },
       },
@@ -552,6 +564,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Escreva em blocos em tarefas, projetos e documentos",
             body: "Digite / na descrição de uma tarefa, na visão geral de um projeto ou em um documento para adicionar um destaque, um bloco recolhível ou um bloco de código, e arraste a alça de um bloco para movê-lo. Digite # para vincular outra tarefa.",
           },
+          id: {
+            title: "Tulis dalam blok di issue, proyek, dan dokumen",
+            body: "Ketik / di deskripsi issue, ringkasan proyek, atau dokumen untuk menambahkan callout, toggle, atau blok kode, lalu seret gagang di samping blok untuk memindahkannya. Ketik # untuk menautkan issue lain.",
+          },
         },
       },
       {
@@ -594,6 +610,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Desfaça alterações em tarefas",
             body: "Depois de mudar o status, o responsável, a prioridade ou o projeto de uma tarefa, arrastá-la em um quadro ou editar várias de uma vez, clique em Desfazer no aviso, ou pressione Z enquanto ele aparece.",
           },
+          id: {
+            title: "Urungkan perubahan issue",
+            body: "Setelah Anda mengubah status, assignee, prioritas, atau proyek sebuah issue, menyeretnya di board, atau mengedit beberapa sekaligus, klik Urungkan pada notifikasi, atau tekan Z selagi notifikasi tampil.",
+          },
         },
       },
       {
@@ -635,6 +655,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Acompanhe execuções locais pela barra de menus",
             body: "No app desktop, clique no ícone do Multica na barra de menus do macOS ou na bandeja do sistema do Windows e do Linux para ver as execuções em andamento neste computador, abrir uma delas, ou iniciar, reiniciar ou parar o daemon local.",
+          },
+          id: {
+            title: "Pantau run lokal dari menu bar",
+            body: "Di aplikasi desktop, klik ikon Multica di menu bar macOS atau tray sistem Windows dan Linux untuk melihat run yang sedang berjalan di komputer ini, membukanya, atau memulai, memulai ulang, dan menghentikan daemon lokal.",
           },
         },
       },
@@ -685,6 +709,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Fixe os comentários importantes",
             body: "No menu ⋯ de um comentário ou com o botão direito, escolha Fixar no topo. Até três comentários ficam no topo de Atividade; clique em um para ir até ele. Os agentes os leem primeiro.",
           },
+          id: {
+            title: "Sematkan komentar yang penting",
+            body: "Buka menu ⋯ sebuah komentar atau klik kanan, lalu pilih Sematkan di atas. Hingga tiga komentar tersemat berada di bagian atas Aktivitas; klik salah satunya untuk melompat ke sana. Agent membacanya lebih dulu.",
+          },
         },
       },
       {
@@ -728,6 +756,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Pré-visualize tarefas sem sair do chat",
             body: "Passe o cursor sobre uma tarefa mencionada na conversa e escolha Pré-visualizar, ou use Shift+clique. Ela abre ao lado do chat, e J ou K levam às outras tarefas mencionadas.",
           },
+          id: {
+            title: "Pratinjau issue tanpa meninggalkan chat",
+            body: "Arahkan kursor ke issue yang disebut dalam percakapan lalu pilih Pratinjau, atau Shift+Klik. Issue terbuka di samping chat, dan J atau K berpindah ke issue lain yang disebut dalam percakapan.",
+          },
         },
       },
       {
@@ -770,6 +802,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Defina variáveis de ambiente em vários agentes",
             body: "Em Agentes, selecione os agentes e escolha Variáveis de ambiente para definir ou remover as mesmas variáveis em todos. Antes de aplicar, você vê o que muda em cada agente.",
+          },
+          id: {
+            title: "Atur variabel lingkungan untuk banyak agent",
+            body: "Di Agent, pilih beberapa agent lalu pilih Variabel lingkungan untuk mengatur atau menghapus variabel yang sama pada semuanya. Anda melihat perubahan untuk setiap agent sebelum menerapkannya.",
           },
         },
       },
@@ -821,6 +857,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Escreva documentos com sua equipe e seus agentes",
             body: "Clique em Documentos na barra lateral do app para registrar anotações, decisões e procedimentos. Selecione um trecho e escolha Comentar para iniciar uma discussão. No comentário, mencione um agente com @ para pedir que ele faça a edição.",
           },
+          id: {
+            title: "Tulis dokumen bersama tim dan agent",
+            body: "Klik Dok di app rail untuk menyimpan catatan, keputusan, dan runbook. Pilih teks lalu pilih Komentar untuk mendiskusikannya, dan @-mention agent di sana untuk menyerahkan penyuntingan kepadanya.",
+          },
         },
       },
     ],
@@ -870,6 +910,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Deixe uma tarefa aguardar outras",
             body: "No menu da tarefa, escolha Relações → Aguardar outra tarefa ou adicione uma relação em Relações na barra lateral. Quando essas tarefas terminarem, o agente responsável começa automaticamente e a pessoa atribuída é notificada.",
           },
+          id: {
+            title: "Biarkan tugas menunggu tugas lain",
+            body: "Di menu tugas, pilih Relasi → Tunggu tugas lain, atau tambahkan di Relasi pada sidebarnya. Saat tugas-tugas itu selesai, agent penerima tugas dimulai otomatis dan penerima tugas manusia diberi tahu.",
+          },
         },
       },
       {
@@ -913,6 +957,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Permita repasse direto entre membros do squad",
             body: "Se você gerencia um squad, abra-o e defina Colaboração como Membros fazem repasse direto. Os membros passam a tarefa entre si, e o líder só intervém quando um limite é atingido ou uma execução falha.",
           },
+          id: {
+            title: "Biarkan anggota squad serah terima langsung",
+            body: "Jika Anda mengelola squad, buka squad itu dan atur Kolaborasi ke Anggota serah terima langsung. Anggota lalu menyerahkan issue satu sama lain, dan leader baru turun tangan saat batas tercapai atau run gagal.",
+          },
         },
       },
       {
@@ -955,6 +1003,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Altere quando uma retomada verifica de volta",
             body: "Em um chat, abra Retomadas na faixa acima da caixa de mensagem ou no ícone de despertador no cabeçalho e clique no relógio ao lado de uma retomada para mudar o horário.",
+          },
+          id: {
+            title: "Ubah kapan wakeup memeriksa lagi",
+            body: "Di chat, buka Wakeup dari strip di atas kotak pesan atau ikon jam alarm di header, lalu klik jam di samping wakeup untuk mengubah waktunya.",
           },
         },
       },
@@ -1005,6 +1057,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Escolha seu agente habitual em uma tecla",
             body: "Ao criar uma tarefa com um agente, seus três agentes e squads mais usados aparecem ao lado de Criado por. Clique em um ou pressione Alt/Option+1–3 para alternar, ou clique na seta ao lado para pesquisar todos.",
           },
+          id: {
+            title: "Pilih agent favorit Anda dengan satu tombol",
+            body: "Saat membuat issue dengan agent, tiga agent dan squad yang paling sering Anda pakai muncul di samping Created by. Klik salah satunya atau tekan Alt/Option+1–3 untuk beralih, atau klik panah di sebelahnya untuk mencari semuanya.",
+          },
         },
       },
       {
@@ -1048,6 +1104,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Mantenha repasses de squad fora da Caixa de entrada",
             body: "Em Configurações → Notificações, desative Incluir repasses de squad em Comentários para silenciar os comentários que o líder e os agentes de um squad usam para passar trabalho. @menções a você e execuções que precisam de atenção continuam chegando.",
           },
+          id: {
+            title: "Jauhkan handoff squad dari Inbox Anda",
+            body: "Di Settings → Notifications, matikan Include squad handoffs di bagian Comments untuk berhenti menerima komentar yang dipakai leader dan agent squad untuk meneruskan pekerjaan. @mention untuk Anda dan run yang perlu perhatian tetap masuk.",
+          },
         },
       },
       {
@@ -1090,6 +1150,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Veja o uso por squad",
             body: "Em Análises, selecione um squad no filtro de Atribuição para escopar todos os gráficos, ou agrupe o ranking e os erros por squad. Expanda um squad para ver o consumo de cada membro.",
+          },
+          id: {
+            title: "Lihat penggunaan per squad",
+            body: "Di Analytics, pilih squad pada filter Attribution agar setiap grafik hanya menampilkan squad tersebut, atau kelompokkan leaderboard dan error per squad. Buka squad untuk melihat pengeluaran tiap anggota.",
           },
         },
       },
@@ -1141,6 +1205,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Faça triagem da Caixa de entrada pelo teclado",
             body: "Na página da Caixa de entrada, pressione J e K para avançar ou voltar entre notificações sem arquivar, e U para marcar a aberta como não lida. Clique com o botão direito em uma notificação no painel Trabalho para marcar como não lida, arquivar ou excluir.",
           },
+          id: {
+            title: "Triase Inbox dari keyboard",
+            body: "Di halaman Inbox, tekan J dan K untuk berpindah ke notifikasi berikutnya atau sebelumnya tanpa mengarsipkan, dan U untuk menandai notifikasi yang terbuka sebagai belum dibaca. Klik kanan notifikasi di Inbox pada panel Work untuk menandainya belum dibaca, mengarsipkan, atau menghapusnya.",
+          },
         },
       },
     ],
@@ -1191,6 +1259,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Resolva todas as notificações na Caixa de entrada",
             body: "Clique em uma notificação na Caixa de entrada do painel Trabalho para abri-la com todas as ações em uma única barra. Alterne entre as abas Caixa de entrada, Adiados e Arquivadas no topo; pressione E para arquivar e H para adiar.",
           },
+          id: {
+            title: "Tangani semua notifikasi di halaman Inbox",
+            body: "Klik notifikasi di Inbox pada panel Work dan notifikasi itu terbuka di halaman Inbox, dengan semua aksinya dalam satu bar. Beralih antara tab Inbox, Snoozed, dan Archived di bagian atas; tekan E untuk mengarsipkan dan H untuk snooze.",
+          },
         },
       },
       {
@@ -1235,6 +1307,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Acompanhe o andamento de um projeto",
             body: "Abra um projeto: a aba Visão geral exibe a descrição em largura total, ao lado do progresso, da tendência semanal e da previsão de término pelo ritmo recente. A aba Atividade lista o que mudou. Tarefas canceladas não entram no cálculo do progresso.",
           },
+          id: {
+            title: "Lihat perkembangan sebuah project",
+            body: "Buka project: tab Overview menampilkan deskripsinya selebar penuh, di samping progres, tren mingguan, dan tanggal selesai yang diperkirakan dari laju terbaru. Tab Activity mencantumkan apa saja yang berubah. Issue yang dibatalkan tidak dihitung dalam progres.",
+          },
         },
       },
       {
@@ -1276,6 +1352,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Visualize HTML e Mermaid enquanto edita",
             body: "Ao editar a descrição de uma tarefa, inicie um bloco de código com ```html ou ```mermaid para renderizar a prévia no local. Clique na barra de título para adicionar ou renomear o título e pressione Enter no bloco selecionado para editar o código-fonte.",
+          },
+          id: {
+            title: "Pratinjau HTML dan Mermaid saat mengedit",
+            body: "Di deskripsi issue yang sedang Anda edit, mulai blok kode dengan ```html atau ```mermaid dan pratinjau akan dirender langsung di tempat. Klik title bar-nya untuk menambah atau mengganti judul, dan tekan Enter pada blok yang dipilih untuk mengedit sumbernya.",
           },
         },
       },
@@ -1327,6 +1407,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Agentes voltam para avisar no chat",
             body: "Peça a um agente no chat para avisar quando uma tarefa terminar ou um PR for mesclado, e ele retorna na mesma conversa; ele também acompanha quando pergunta algo a outra pessoa por você. A faixa acima da caixa de mensagem mostra o que ele está aguardando.",
           },
+          id: {
+            title: "Agent kembali melapor di chat",
+            body: "Minta agent di chat untuk memberi tahu Anda saat issue selesai atau PR di-merge, dan agent akan melapor di percakapan yang sama; agent juga menindaklanjuti saat meminta sesuatu pada orang lain untuk Anda. Strip di atas kotak pesan menunjukkan apa yang sedang ditunggu.",
+          },
         },
       },
       {
@@ -1370,6 +1454,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Complemente uma resposta enquanto ela roda",
             body: "Enquanto um agente responde no chat, continue digitando e envie: quando a caixa mostrar Adicionar à execução atual, sua mensagem entra na resposta sem interrompê-la. Com anexos e outros casos, ela mostra Iniciar após esta execução e aguarda o próximo turno.",
+          },
+          id: {
+            title: "Tambahkan ke balasan yang sedang berjalan",
+            body: "Saat agent membalas di chat, Anda bisa terus mengetik dan mengirim: ketika kotak bertuliskan Add to current run, pesan Anda bergabung ke balasan itu tanpa menghentikannya. Dengan lampiran, di antara kasus lain, tertulis Start after this run dan pesan menunggu giliran berikutnya.",
           },
         },
       },
@@ -1415,6 +1503,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Converse com um agente pelo WeChat",
             body: "Abra um agente seu, clique em Adicionar canal de mensagens em Mensagens, escolha WeChat e escaneie o QR code com seu WeChat. Depois, envie mensagens privadas ao bot no WeChat; respostas e arquivos voltam por lá.",
           },
+          id: {
+            title: "Chat dengan agent dari WeChat",
+            body: "Buka agent milik Anda, pilih Add messaging channel di bawah Messaging, pilih WeChat, lalu pindai kode QR dengan WeChat Anda sendiri. Setelah itu kirim pesan pribadi ke bot di WeChat; balasan dan file akan kembali ke sana.",
+          },
         },
       },
       {
@@ -1458,6 +1550,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Organize projetos em pastas",
             body: "Na barra lateral, clique em + ao lado de Projetos e escolha Nova pasta; depois arraste projetos para dentro ou use Mover para pasta no menu do projeto. Em Projetos, abra Exibição para agrupar por pasta.",
+          },
+          id: {
+            title: "Atur project ke dalam folder",
+            body: "Di sidebar, klik + di samping Projects dan pilih New folder, lalu seret project ke dalamnya atau pilih Move to folder dari menu project. Di Projects, buka Display settings untuk mengelompokkan berdasarkan folder.",
           },
         },
       },
@@ -1509,6 +1605,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Adie uma notificação para depois",
             body: "Sua Caixa de entrada agora fica no topo do painel Trabalho. Passe o mouse sobre uma notificação e clique no relógio, ou pressione H em uma tarefa aberta, para escolher quando ela volta; até lá ela fica em Adiados.",
           },
+          id: {
+            title: "Tunda notifikasi sampai nanti",
+            body: "Inbox Anda kini berada di bagian atas panel Work. Arahkan kursor ke notifikasi lalu klik ikon jam, atau tekan H pada issue yang terbuka, untuk memilih kapan notifikasi muncul lagi; sampai saat itu notifikasi menunggu di tampilan Snoozed.",
+          },
         },
       },
       {
@@ -1551,6 +1651,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Dite em vez de digitar no app desktop",
             body: "No app desktop, ative Configurações → Entrada por voz e toque no microfone no chat, em um comentário ou em uma resposta para ditar, ou mantenha pressionado enquanto fala. Na primeira vez, baixe um modelo de fala; o áudio é transcrito no seu computador.",
+          },
+          id: {
+            title: "Dikte alih-alih mengetik di desktop",
+            body: "Di aplikasi desktop, aktifkan Settings → Voice input, lalu ketuk mikrofon di chat, komentar, atau balasan untuk mendikte, atau tahan saat Anda berbicara. Pertama kali, pilih model suara untuk diunduh; audio ditranskripsi di komputer Anda.",
           },
         },
       },
@@ -1595,6 +1699,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Planeje projetos em quadro e arquive os concluídos",
             body: "Em Projetos, abra Exibição para mudar para Quadro ou agrupar por status, prioridade ou responsável, e pesquise pelo cabeçalho. Arquive um projeto pelo menu para ocultá-lo e restaure quando quiser em Projetos arquivados.",
           },
+          id: {
+            title: "Rencanakan project di board, dan arsipkan yang sudah selesai",
+            body: "Di Projects, buka Display settings untuk beralih ke Board atau mengelompokkan berdasarkan status, prioritas, atau lead, dan cari dari header. Arsipkan project dari menunya untuk menyembunyikannya, dan pulihkan kapan saja dari Archived projects.",
+          },
         },
       },
       {
@@ -1637,6 +1745,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Receba menos ruído de tarefas de outras pessoas",
             body: "No topo da tarefa de outra pessoa, clique em Deixar de seguir e arquivar ou pressione Shift+E para parar as atualizações de uma vez. Essas tarefas agora enviam só atualizações principais; para receber tudo, defina Tarefas de outras pessoas como Toda a atividade em Configurações → Notificações.",
+          },
+          id: {
+            title: "Kurangi gangguan dari issue orang lain",
+            body: "Di bagian atas issue milik orang lain, klik Unsubscribe & archive atau tekan Shift+E untuk menghentikan pembaruannya sekaligus. Issue mereka kini hanya mengirim pembaruan penting; untuk menerima semuanya, atur Other people's issues ke All activity di Settings → Notifications.",
           },
         },
       },
@@ -1681,6 +1793,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Edite várias tarefas de uma vez",
             body: "Selecione tarefas em uma lista e use a barra inferior para alterar etiquetas, projeto ou prazo; Mais ações inclui data de início, tarefa pai e propriedades personalizadas. Se alguma for ignorada, clique em Selecionar apenas estas para corrigir e tentar novamente.",
           },
+          id: {
+            title: "Edit banyak issue sekaligus",
+            body: "Pilih issue di daftar, lalu gunakan bar di bagian bawah untuk mengubah label, project, atau tanggal jatuh tempo; More actions mencakup tanggal mulai, parent, dan custom property. Jika ada yang terlewat, klik Select only these untuk memperbaiki dan mencobanya lagi.",
+          },
         },
       },
       {
@@ -1723,6 +1839,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Peça a um agente para criar seu tema",
             body: "Em um chat ou tarefa, peça a qualquer agente um tema descrevendo cores, fundo ou efeito glass desejados. Ele gera, valida e entrega o tema para você; depois é só ativar em Configurações → Aparência.",
+          },
+          id: {
+            title: "Minta agent membuat tema Anda",
+            body: "Di chat atau issue, minta agent mana pun membuat tema dan jelaskan warna, latar belakang, atau tampilan glass yang Anda inginkan. Agent membuat dan memeriksa tema lalu menyerahkannya kepada Anda; setelah itu beralih ke tema tersebut di Settings → Appearance.",
           },
         },
       },
@@ -1774,6 +1894,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Instale, importe ou crie um tema",
             body: "Em Configurações → Aparência, clique em Gerenciar ao lado de Tema para explorar e instalar temas da comunidade, ou use Importar tema para um arquivo .zip ou pasta. Troque de tema a qualquer momento em Tema no menu da conta.",
           },
+          id: {
+            title: "Instal, impor, atau buat tema",
+            body: "Di Settings → Appearance, klik Manage di samping Theme untuk menjelajahi dan menginstal tema komunitas, atau gunakan Import theme untuk file .zip atau folder. Ganti tema kapan saja dari Theme di menu akun.",
+          },
         },
       },
       {
@@ -1816,6 +1940,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Gerencie serviços de uma tarefa pela barra lateral",
             body: "Abra uma tarefa e use Iniciar um ambiente em Ambientes na barra lateral. O menu de cada serviço permite ver logs, reiniciar ou parar, e apps desktop podem ser trazidos à frente com Alternar para janela.",
+          },
+          id: {
+            title: "Jalankan service sebuah issue dari sidebar-nya",
+            body: "Buka issue dan gunakan Start an environment di bawah Environments pada sidebar-nya. Menu tiap service dapat melihat log, me-restart, atau menghentikannya, dan aplikasi desktop dapat dibawa ke depan dengan Switch to window.",
           },
         },
       },
@@ -1860,6 +1988,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Anote trechos da resposta do agente no chat",
             body: "No Chat, selecione texto na resposta de um agente e adicione uma anotação. As anotações salvas ficam na caixa de mensagem e são enviadas com sua próxima mensagem, com ou sem texto adicional.",
+          },
+          id: {
+            title: "Beri catatan pada balasan chat agent",
+            body: "Di Chat, pilih teks pada balasan agent dan tambahkan catatan. Catatan yang tersimpan menunggu di kotak pesan dan dikirim bersama pesan Anda berikutnya, dengan atau tanpa teks tambahan.",
           },
         },
       },
@@ -1910,6 +2042,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Escolha tema e fontes em Aparência",
             body: "Acesse Configurações → Aparência para escolher um dos cinco temas integrados. Você também pode definir fontes e tamanhos para a interface e para o conteúdo, além de ajustar densidade e contraste. Suas escolhas ficam salvas neste dispositivo.",
           },
+          id: {
+            title: "Pilih tema dan font di Appearance",
+            body: "Buka Settings → Appearance untuk memilih salah satu dari lima tema bawaan. Anda juga dapat mengatur font dan ukuran untuk antarmuka dan konten, serta menyesuaikan kerapatan dan kontras. Pilihan Anda disimpan di perangkat ini.",
+          },
         },
       },
       {
@@ -1953,6 +2089,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Restrinja um projeto aos seus membros",
             body: "Ao criar um projeto, ou depois nas propriedades, defina Acesso como Apenas membros do projeto e adicione quem precisa. Suas tarefas, comentários e anexos ficam visíveis apenas para eles e para proprietários e administradores do espaço de trabalho.",
           },
+          id: {
+            title: "Batasi project hanya untuk anggotanya",
+            body: "Saat membuat project, atau nanti di propertinya, atur Access ke Project members only dan tambahkan orang yang membutuhkannya. Issue, komentar, dan lampirannya kemudian hanya terlihat oleh mereka serta owner dan admin workspace.",
+          },
         },
       },
       {
@@ -1994,6 +2134,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Veja os serviços iniciados por uma tarefa",
             body: "Abra uma tarefa e confira Ambientes na barra lateral para ver os serviços iniciados pelas execuções dos agentes, com status, link e tempo restante. No macOS e no Linux, agentes mantêm serviços ativos com multica env start.",
+          },
+          id: {
+            title: "Lihat service yang dimulai sebuah issue",
+            body: "Buka issue dan periksa Environments di sidebar-nya untuk melihat service yang dijalankan agent-nya, lengkap dengan status, tautan, dan sisa waktu. Di macOS dan Linux, agent dapat menjaga service tetap berjalan dengan multica env start.",
           },
         },
       },
@@ -2044,6 +2188,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Restaure uma versão anterior de uma skill",
             body: "Abra uma skill e acesse Histórico para ver o conteúdo de cada versão salva. Restaure qualquer uma para torná-la a versão mais recente nas próximas execuções dos seus agentes.",
           },
+          id: {
+            title: "Pulihkan versi skill sebelumnya",
+            body: "Buka skill dan masuk ke History untuk melihat isi tiap versi yang tersimpan. Pulihkan salah satunya, dan versi itu menjadi yang terbaru untuk run agent Anda berikutnya.",
+          },
         },
       },
       {
@@ -2087,6 +2235,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Veja apenas tarefas não lidas",
             body: "Em Visualizações, favorite a visualização integrada Não lidas para fixá-la na barra lateral. Você também pode filtrar qualquer visualização por Estado de leitura → Não lida.",
           },
+          id: {
+            title: "Lihat hanya issue yang belum dibaca",
+            body: "Di Views, beri bintang pada tampilan bawaan Unread untuk menambahkannya ke sidebar. Anda juga dapat memfilter tampilan mana pun dengan Read state → Unread.",
+          },
         },
       },
       {
@@ -2128,6 +2280,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Fixe seus principais espaços de trabalho",
             body: "Abra o seletor de espaços de trabalho e clique no alfinete ao lado de um espaço de trabalho para mantê-lo no topo. Os indicadores de não lidas continuam aparecendo nos fixados.",
+          },
+          id: {
+            title: "Sematkan workspace utama Anda",
+            body: "Buka workspace switcher dan klik pin di samping workspace untuk menjaganya tetap di atas. Titik belum dibaca tetap muncul pada workspace yang disematkan.",
           },
         },
       },
@@ -2177,6 +2333,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Novo layout do espaço de trabalho",
             body: "A barra à esquerda alterna entre Trabalho, Equipe, Chat, Caixa de entrada e Auto. Recolha ou redimensione o painel lateral ao lado para ganhar espaço.",
           },
+          id: {
+            title: "Tata letak workspace baru",
+            body: "Bar di sebelah kiri berpindah antara Work, Team, Chat, Inbox, dan Auto. Ciutkan atau ubah ukuran panel samping di sebelahnya untuk memberi ruang.",
+          },
         },
       },
       {
@@ -2220,6 +2380,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Visualizações reconstruídas",
             body: "Salve visualizações como favoritas, combine ou exclua filtros e filtre por status do agente ou “Eu e meus agentes”.",
           },
+          id: {
+            title: "View yang dibangun ulang",
+            body: "Simpan view sebagai favorit, gabungkan atau kecualikan filter, dan filter berdasarkan status agent atau “Me and my agents”.",
+          },
         },
       },
       {
@@ -2262,6 +2426,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Limite execuções simultâneas por runtime",
             body: "Abra um runtime e defina quantas execuções ele processa ao mesmo tempo. As execuções excedentes aguardam na fila.",
+          },
+          id: {
+            title: "Batasi run bersamaan per runtime",
+            body: "Buka runtime dan atur berapa banyak run yang ditangani sekaligus. Run tambahan menunggu di antrean.",
           },
         },
       },
@@ -2312,6 +2480,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Nova barra de comandos",
             body: "Selecione algumas tarefas e abra a barra de comandos para alterá-las em lote. Ela também pesquisa no espaço de trabalho e transforma uma frase em uma nova tarefa para um agente.",
           },
+          id: {
+            title: "Command bar baru",
+            body: "Pilih beberapa issue lalu buka command bar untuk mengubah semuanya sekaligus. Command bar juga mencari di workspace dan mengubah sebuah kalimat menjadi issue baru untuk agent.",
+          },
         },
       },
       {
@@ -2353,6 +2525,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Até 200 opções em propriedades",
             body: "Propriedades de seleção única e múltipla suportam até 200 opções, pesquisáveis por texto ou pinyin.",
+          },
+          id: {
+            title: "Hingga 200 opsi property",
+            body: "Property single-select dan multi-select dapat menampung hingga 200 opsi, yang dapat dicari dengan teks atau pinyin.",
           },
         },
       },
@@ -2403,6 +2579,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Execute tarefas no Devin CLI",
             body: "Agentes agora rodam no seu Devin CLI local, com retomada de sessão, skills de projeto e MCP.",
           },
+          id: {
+            title: "Jalankan task di Devin CLI",
+            body: "Agent dapat berjalan di Devin CLI lokal Anda, dengan session resume, project skill, dan MCP.",
+          },
         },
       },
       {
@@ -2445,6 +2625,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Multica em chinês tradicional",
             body: "Altere o idioma do aplicativo em Configurações → Preferências.",
+          },
+          id: {
+            title: "Multica dalam Bahasa Mandarin Tradisional",
+            body: "Ganti bahasa aplikasi di Settings → Preferences.",
           },
         },
       },
@@ -2495,6 +2679,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
             title: "Qualquer membro pode criar fluxos de trabalho",
             body: "Qualquer membro pode criar e duplicar fluxos de trabalho. Criadores e administradores podem editá-los e configurar repasses.",
           },
+          id: {
+            title: "Setiap anggota dapat membuat workflow",
+            body: "Anggota mana pun dapat membuat dan menggandakan workflow. Pembuat dan admin dapat mengeditnya serta mengatur handoff.",
+          },
         },
       },
       {
@@ -2537,6 +2725,10 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Compartilhe um runtime com membros específicos",
             body: "Escolha exatamente quem pode usar um runtime, em vez de apenas todos ou somente você. Ao restringir o acesso, os agentes afetados são exibidos antes.",
+          },
+          id: {
+            title: "Bagikan runtime ke anggota pilihan",
+            body: "Pilih persis siapa yang dapat memakai runtime, bukan hanya semua orang atau hanya Anda. Saat akses diperketat, agent yang terdampak ditampilkan lebih dulu.",
           },
         },
       },
