@@ -9,6 +9,7 @@ import { useTraceIssueLabels } from "./use-trace-issue-labels";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
 import {
   Bot,
+  MessageSquare,
   Brain,
   CircleAlert,
   CheckCircle2,
@@ -28,7 +29,27 @@ import {
   Info,
   Coins,
   GitBranch,
+  Trash2,
+  Lock,
 } from "@multica/ui/icons";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@multica/ui/components/ui/alert-dialog";
+import { canPurgeRunLog, useCurrentMember } from "@multica/core/permissions";
+import { useActorName } from "@multica/core/workspace/hooks";
+import { chatKeys } from "@multica/core/chat/queries";
+import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
+import { deliveredSteersForTask, type DeliveredSteer } from "@multica/core/issues/run-steering";
+import { agentTasksKeys, taskUsageOptions } from "@multica/core/agents/queries";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -56,6 +77,7 @@ import {
   type TranscriptFilterKey,
   type TranscriptSortDirection,
 } from "@multica/core/agents/stores";
+import type { TimelineEntry } from "@multica/core/types";
 import type { AgentTask, Agent, AgentRuntime } from "@multica/core/types/agent";
 import { resolveWorkdirCopyTarget } from "@multica/core/issues";
 import { runtimeDisplayName, providerDisplayName } from "@multica/core/runtimes";
@@ -70,7 +92,6 @@ import { isOutputTruncated, type TimelineItem } from "./build-timeline";
 import {
   buildLanes,
   buildSteps,
-  groupSteps,
   isCallStep,
   isGroupRow,
   rowCalls,
@@ -78,9 +99,16 @@ import {
   type TraceCallStep,
   type TraceGroupRow,
   type TraceMessageStep,
-  type TraceRow,
   type TraceStep,
 } from "./build-steps";
+import {
+  groupTranscriptSteps,
+  interleaveTranscriptSteers,
+  transcriptRowKey,
+  type TranscriptDisplayRow,
+  type TranscriptSteerStep,
+  type TranscriptStep,
+} from "./transcript-steers";
 import { buildRunOutcome } from "./run-outcome";
 import { RunTimeline } from "./run-timeline";
 import { ContextReceiptButton } from "./context-receipt";
@@ -103,6 +131,7 @@ import {
 } from "./detail-surfaces";
 import { languageForPath } from "./diff-highlight";
 import { useLocale, useT } from "../../i18n";
+import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "./tool-details-hidden";
 import {
   formatTokens,
   hasTokenFigure,
@@ -123,6 +152,8 @@ interface AgentTranscriptDialogProps {
   onOpenChange: (open: boolean) => void;
   task: AgentTask;
   items: TimelineItem[];
+  /** Delivered replies already collected by the issue timeline. */
+  steers?: readonly DeliveredSteer[];
   agentName: string;
   isLive?: boolean;
   /**
@@ -142,7 +173,14 @@ interface AgentTranscriptDialogProps {
    * The dialog stays generic — slot content is the caller's concern.
    */
   headerSlot?: React.ReactNode;
+  /** Called after an admin clears this run's log, so a caller holding its own
+   * copy of the timeline can drop it. */
+  onTranscriptPurged?: () => void;
 }
+
+const NO_STEERS: readonly DeliveredSteer[] = [];
+const NO_ITEMS: TimelineItem[] = [];
+const PURGEABLE_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -170,6 +208,9 @@ function formatStepDuration(ms: number): string {
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
+/** Characters in the narrowest offset, "+00:00". */
+const MIN_OFFSET_CHARS = 6;
+
 /** Offset from the run's start, which is what a step's position means. */
 function formatOffset(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -196,19 +237,21 @@ function timeMs(iso: string | undefined): number | undefined {
   return Number.isFinite(ms) ? ms : undefined;
 }
 
-function stepFilterKey(step: TraceStep): TranscriptFilterKey {
+function stepFilterKey(step: TranscriptStep): TranscriptFilterKey {
   return step.kind === "call" ? `tool:${step.tool}` : step.kind;
 }
 
 /** Lowercased haystack for the in-run search. Outputs are clipped: a match
  *  past 4KB of command output is not one anybody is scanning for. */
-function stepHaystack(step: TraceStep): string {
+function stepHaystack(step: TranscriptStep): string {
+  if (step.kind === "steer") return step.steer.content.toLowerCase();
   if (step.kind !== "call") return (step.item.content ?? "").toLowerCase();
   const input = step.call?.input ? JSON.stringify(step.call.input) : "";
   return `${step.tool} ${input} ${(step.result?.output ?? "").slice(0, 4000)}`.toLowerCase();
 }
 
-function StepIcon({ step, className }: { step: TraceStep; className?: string }) {
+function StepIcon({ step, className }: { step: TranscriptStep; className?: string }) {
+  if (step.kind === "steer") return <MessageSquare className={className} />;
   if (!isCallStep(step)) {
     if (step.kind === "thinking") return <Brain className={className} />;
     if (step.kind === "error") return <CircleAlert className={className} />;
@@ -287,7 +330,7 @@ const VirtuosoList = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElem
     return <div ref={ref} {...props} className="divide-y" />;
   },
 );
-const LIST_COMPONENTS: Components<TraceRow> = { List: VirtuosoList };
+const LIST_COMPONENTS: Components<TranscriptDisplayRow> = { List: VirtuosoList };
 const COPY_FEEDBACK_DURATION_MS = 2000;
 
 function useCopyFeedback() {
@@ -323,17 +366,35 @@ export function AgentTranscriptDialog({
   open,
   onOpenChange,
   task,
-  items,
+  items: itemsProp,
+  steers: steersProp,
   agentName,
   isLive = false,
   finalFocus = false,
   headerSlot,
   contentState,
+  onTranscriptPurged,
 }: AgentTranscriptDialogProps) {
   const { t } = useT("agents");
+  const { t: tIssues } = useT("issues");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
-  const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, open);
+  const wsId = useWorkspaceId();
+  const queryClient = useQueryClient();
+  const { userId, role } = useCurrentMember(wsId);
+  const { getActorName } = useActorName();
+  const [localPurge, setLocalPurge] = useState<{ taskId: string; at: string; by: string } | null>(null);
+  const purge = task.transcript_purged_at
+    ? { at: task.transcript_purged_at, by: task.transcript_purged_by ?? "" }
+    : localPurge?.taskId === task.id
+      ? localPurge
+      : null;
+  const [confirmPurge, setConfirmPurge] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const canPurge =
+    !purge && !isLive && PURGEABLE_STATUSES.has(task.status) && canPurgeRunLog({ userId, role }).allowed;
+  const items = purge ? NO_ITEMS : itemsProp;
+  const formatText = useTraceIssueLabels(wsId, task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
   const [query, setQuery] = useState("");
@@ -476,31 +537,43 @@ export function AgentTranscriptDialog({
     setExpandedGroups(new Set());
   }, [task.id]);
 
+  // Other log entry points do not own the issue timeline. Fetch only while
+  // open, and share its cache so delivery receipts update an open dialog.
+  const { data: fetchedSteers = NO_STEERS } = useQuery({
+    ...issueTimelineOptions(task.issue_id),
+    enabled: open && !!task.issue_id && steersProp === undefined && !purge,
+    select: useCallback((entries: TimelineEntry[]) => deliveredSteersForTask(entries, task.id), [task.id]),
+  });
+  const steers = purge ? NO_STEERS : steersProp ?? fetchedSteers;
+
   // ── Derived model ────────────────────────────────────────────────────────
 
   // One step per tool call, with its result folded in — see build-steps.ts for
   // why the pairing is positional.
   const steps = useMemo(() => buildSteps(items), [items]);
+  const transcriptSteps = useMemo(() => interleaveTranscriptSteers(steps, steers), [steps, steers]);
 
   // A facet reads as what its rows look like: the glyph the rows carry, and the
   // name the rows print. The first step of a kind stands in for the glyph. The
   // `tool:` prefix stays in the key (it is what gets persisted) but never
   // reaches the menu — the rows say `Bash`, so the facet says `Bash` too.
   const filterOptions = useMemo(() => {
-    const options = new Map<string, { label: string; step: TraceStep }>();
-    for (const step of steps) {
+    const options = new Map<string, { label: string; step: TranscriptStep }>();
+    for (const step of transcriptSteps) {
       const key = stepFilterKey(step);
       if (options.has(key)) continue;
       options.set(key, {
         label:
-          step.kind === "call"
-            ? step.tool || t(($) => $.transcript.kind_tool)
-            : traceEventLabel({ type: step.item.type, tool: step.item.tool }),
+          step.kind === "steer"
+            ? t(($) => $.transcript.kind_steer)
+            : step.kind === "call"
+              ? step.tool || t(($) => $.transcript.kind_tool)
+              : traceEventLabel({ type: step.item.type, tool: step.item.tool }),
         step,
       });
     }
     return Array.from(options.entries()).sort((a, b) => a[1].label.localeCompare(b[1].label));
-  }, [steps, t]);
+  }, [transcriptSteps, t]);
 
   const filterOptionKeys = useMemo(
     () => new Set(filterOptions.map(([value]) => value)),
@@ -517,20 +590,21 @@ export function AgentTranscriptDialog({
   const trimmedQuery = query.trim().toLowerCase();
 
   const filteredSteps = useMemo(() => {
-    if (activeFilterSet.size === 0 && trimmedQuery.length === 0) return steps;
-    return steps.filter((step) => {
+    if (activeFilterSet.size === 0 && trimmedQuery.length === 0) return transcriptSteps;
+    return transcriptSteps.filter((step) => {
       if (activeFilterSet.size > 0 && !activeFilterSet.has(stepFilterKey(step))) return false;
       if (trimmedQuery.length > 0) {
-        const raw = stepHaystack(step);
+        const author = step.kind === "steer" ? getActorName(step.steer.actorType, step.steer.actorId) : "";
+        const raw = `${stepHaystack(step)} ${author.toLowerCase()}`;
         if (!raw.includes(trimmedQuery) && !formatText(raw).toLowerCase().includes(trimmedQuery)) return false;
       }
       return true;
     });
-  }, [steps, activeFilterSet, trimmedQuery, formatText]);
+  }, [transcriptSteps, activeFilterSet, trimmedQuery, formatText, getActorName]);
 
   // Grouping runs on what the reader is looking at: filtering breaks adjacency,
   // and a group that spans a hidden step would be a lie about what ran.
-  const rows = useMemo(() => groupSteps(filteredSteps), [filteredSteps]);
+  const rows = useMemo(() => groupTranscriptSteps(filteredSteps), [filteredSteps]);
 
   // Apply user-chosen sort direction. Reverse is a pure presentation concern —
   // the underlying steps (and their seq numbers) are untouched.
@@ -550,10 +624,24 @@ export function AgentTranscriptDialog({
     return undefined;
   }, [steps]);
   const runEnd = task.completed_at ?? lastStamp;
+  // Offsets only grow, so the widest label the list shows is the run's last
+  // one. Sizing the column to it in `ch` keeps every rail in one line at any
+  // run length or font size. Take the later end: a step stamped past
+  // completed_at (clock skew) still shows its own offset.
+  const offsetChars = useMemo(() => {
+    const stamps = [task.completed_at, lastStamp, ...steers.map((steer) => steer.deliveredAt)];
+    const ends = stamps.flatMap((iso) => timeMs(iso ?? undefined) ?? []);
+    if (runStartMs === undefined || ends.length === 0) return MIN_OFFSET_CHARS;
+    return formatOffset(Math.max(...ends) - runStartMs).length;
+  }, [task.completed_at, lastStamp, runStartMs, steers]);
 
   const lanes = useMemo(() => buildLanes(steps, runStart, runEnd), [steps, runStart, runEnd]);
   const toolKinds = useMemo(() => toolKindTotals(steps), [steps]);
   const outcome = useMemo(() => buildRunOutcome(steps), [steps]);
+  // Hidden: the server withheld some of this run's tool details from the
+  // viewer. Restricted alone: the viewer is one of the people allowed them.
+  const toolDetailsHidden = useMemo(() => items.some((item) => item.detailsHidden), [items]);
+  const toolDetailsRestricted = agentInfo?.tool_details_visibility === "restricted";
 
   const selectedStep = useMemo(() => {
     if (selectedSeq === null) return null;
@@ -634,23 +722,24 @@ export function AgentTranscriptDialog({
   const isMobile = useIsMobile();
   // Track rows that arrive live while the transcript is open so only newly
   // streamed steps fade in (never historical rows mounted during Virtuoso scroll).
-  const knownSeqsRef = useRef<{ taskId: string; seqs: Set<number> } | null>(null);
-  const [enteringSeqs, setEnteringSeqs] = useState<ReadonlySet<number>>(() => new Set());
+  const knownRowsRef = useRef<{ taskId: string; keys: Set<string> } | null>(null);
+  const [enteringKeys, setEnteringKeys] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
-    if (!knownSeqsRef.current || knownSeqsRef.current.taskId !== task.id) {
-      knownSeqsRef.current = { taskId: task.id, seqs: new Set(displayRows.map((row) => row.seq)) };
-      setEnteringSeqs((prev) => (prev.size === 0 ? prev : new Set()));
+    if (!knownRowsRef.current || knownRowsRef.current.taskId !== task.id) {
+      knownRowsRef.current = { taskId: task.id, keys: new Set(displayRows.map(transcriptRowKey)) };
+      setEnteringKeys((prev) => (prev.size === 0 ? prev : new Set()));
       return;
     }
-    const added: number[] = [];
+    const added: string[] = [];
     for (const row of displayRows) {
-      if (!knownSeqsRef.current.seqs.has(row.seq)) {
-        knownSeqsRef.current.seqs.add(row.seq);
-        if (isLive) added.push(row.seq);
+      const key = transcriptRowKey(row);
+      if (!knownRowsRef.current.keys.has(key)) {
+        knownRowsRef.current.keys.add(key);
+        if (isLive) added.push(key);
       }
     }
     if (added.length > 0) {
-      setEnteringSeqs((prev) => new Set([...prev, ...added]));
+      setEnteringKeys((prev) => new Set([...prev, ...added]));
     }
   }, [task.id, displayRows, isLive]);
 
@@ -666,7 +755,7 @@ export function AgentTranscriptDialog({
 
   const scrollToStep = useCallback(
     (seq: number) => {
-      const index = displayRows.findIndex((row) => row.seq === seq || rowCalls(row).some((c) => c.seq === seq));
+      const index = displayRows.findIndex((row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)));
       if (index < 0) return;
       // Explicit navigation away from the live end unlatches the newest-first
       // follow — otherwise the scroll-event enforcement would pin the viewport
@@ -717,28 +806,60 @@ export function AgentTranscriptDialog({
     // Copy the full body of each event (not the truncated row summary), with
     // the same secret redaction the detail view applies. A step copies as its
     // call followed by its result, which is the order it happened in.
-    const events: TimelineItem[] = [];
+    const parts: string[] = [];
+    const appendEvent = (event: TimelineItem) => parts.push(redactSecrets(traceEventCopyText(event)));
     for (const row of displayRows) {
+      if (row.kind === "steer") {
+        const name = getActorName(row.steer.actorType, row.steer.actorId);
+        const label = tIssues(($) => $.inline_run.steer_step, { name });
+        const at = timeMs(row.startedAt);
+        const timestamp = at === undefined ? "" : `[${new Date(at).toISOString()}] `;
+        parts.push(redactSecrets(`${timestamp}[${label}] ${row.steer.content}`));
+        continue;
+      }
       if (row.kind === "group") {
         for (const call of row.steps) {
-          if (call.call) events.push(call.call);
-          if (call.result) events.push(call.result);
+          if (call.call) appendEvent(call.call);
+          if (call.result) appendEvent(call.result);
         }
         continue;
       }
       if (row.kind === "call") {
-        if (row.call) events.push(row.call);
-        if (row.result) events.push(row.result);
+        if (row.call) appendEvent(row.call);
+        if (row.result) appendEvent(row.result);
         continue;
       }
-      events.push(row.item);
+      appendEvent(row.item);
     }
-    const text = events.map((event) => redactSecrets(traceEventCopyText(event))).join("\n\n");
+    const text = parts.join("\n\n");
     void copyText(text).then((ok) => {
       if (!ok) return;
       showCopied();
     });
-  }, [displayRows, showCopied]);
+  }, [displayRows, showCopied, getActorName, tIssues]);
+
+  const handlePurge = useCallback(() => {
+    setPurging(true);
+    api
+      .purgeTaskTranscript(task.id)
+      .then(
+        (res) => {
+          setLocalPurge({
+            taskId: task.id,
+            at: res.transcript_purged_at ?? new Date().toISOString(),
+            by: res.transcript_purged_by || (userId ?? ""),
+          });
+          setConfirmPurge(false);
+          queryClient.setQueryData(chatKeys.taskMessages(task.id), []);
+          void queryClient.invalidateQueries({ queryKey: issueKeys.tasksAll() });
+          void queryClient.invalidateQueries({ queryKey: agentTasksKeys.all(wsId) });
+          onTranscriptPurged?.();
+          toast.success(t(($) => $.transcript.purge_done));
+        },
+        () => toast.error(t(($) => $.transcript.purge_failed)),
+      )
+      .finally(() => setPurging(false));
+  }, [task.id, userId, queryClient, wsId, onTranscriptPurged, t]);
 
   const handleToggleGroup = useCallback((seq: number) => {
     setExpandedGroups((prev) => {
@@ -771,7 +892,7 @@ export function AgentTranscriptDialog({
       case "running":
         return (
           <span className={cn(base, "bg-info/15 text-info")}>
-            <Loader2 className="h-3 w-3 animate-spin" />
+            <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
             {t(($) => $.transcript.status_running)}
           </span>
         );
@@ -865,15 +986,21 @@ export function AgentTranscriptDialog({
   const startedLabel = task.started_at ? formatRunTime(task.started_at, locale) : null;
   const completedLabel = task.completed_at ? formatRunTime(task.completed_at, locale) : null;
   const hasTriggeredBy = !!task.attribution?.initiator;
-  // This run's own spend. Present on transcripts opened from the issue
-  // execution log (the endpoint that hydrates usage); absent elsewhere, where
-  // the chip and the usage rows below simply don't render.
+  // This run's own spend. The issue execution log hydrates it on the task it
+  // passes in; every other entry point (Recent work, Now, Autopilot, Wakeups)
+  // lists tasks without usage, so the dialog fetches this one run's while
+  // open. A fetch that fails or finds no rows leaves the chip and the usage
+  // rows below unrendered, like a run that never reported usage.
   //
   // `summarizeTaskUsage` prices through the custom-rate store, which it reads
   // imperatively — subscribing here is what makes a saved rate change reach
   // this figure, same as on the other usage surfaces.
   useCustomPricingStore((s) => s.pricings);
-  const usage = summarizeTaskUsage(task.usage);
+  const { data: fetchedUsage } = useQuery({
+    ...taskUsageOptions(wsId, task.id),
+    enabled: open && !!wsId && !!task.id && task.usage === undefined,
+  });
+  const usage = summarizeTaskUsage(task.usage ?? fetchedUsage);
   // Two separate things, deliberately not one string (#7411):
   //   • `reasonLabel` — the localized reason, derived from the stable
   //     `failure_reason` enum. This is the user-facing explanation.
@@ -1132,7 +1259,9 @@ export function AgentTranscriptDialog({
         <RunTriggerRow task={task} />
 
         {/* ── What the run produced ──────────────────────────────────── */}
-        <RunOutcomeRow outcome={outcome} branch={task.branch_name} />
+        {/* Read off the tool inputs, so it has nothing true to say when those
+            were withheld. */}
+        {!toolDetailsHidden && <RunOutcomeRow outcome={outcome} branch={task.branch_name} />}
 
         {/* ── Where the time went ────────────────────────────────────── */}
         {lanes && (
@@ -1163,13 +1292,27 @@ export function AgentTranscriptDialog({
               className="min-w-0 flex-1 bg-transparent text-caption outline-none placeholder:text-faint-foreground"
             />
           </label>
-          <span className="ml-auto shrink-0 whitespace-nowrap text-caption text-muted-foreground">
+          {(toolDetailsHidden || toolDetailsRestricted) && (
+            <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground">
+              <Lock aria-hidden className="h-3 w-3" />
+              {toolDetailsHidden
+                ? t(($) => $.transcript.tool_details_hidden_toolbar)
+                : t(($) => $.transcript.tool_details_restricted_toolbar)}
+              <span aria-hidden className="text-faint-foreground">·</span>
+            </span>
+          )}
+          <span
+            className={cn(
+              "shrink-0 whitespace-nowrap text-caption text-muted-foreground",
+              !(toolDetailsHidden || toolDetailsRestricted) && "ml-auto",
+            )}
+          >
             {activeFilterKeys.length > 0 || trimmedQuery.length > 0
               ? t(($) => $.transcript.steps_filtered, {
                   shown: filteredSteps.length,
-                  total: steps.length,
+                  total: transcriptSteps.length,
                 })
-              : t(($) => $.transcript.steps_count, { count: steps.length })}
+              : t(($) => $.transcript.steps_count, { count: transcriptSteps.length })}
           </span>
           {filterOptions.length > 0 && (
             <DropdownMenu>
@@ -1255,6 +1398,15 @@ export function AgentTranscriptDialog({
                 <CopyCheckIcon copied={copied} />
                 {copyTranscriptLabel}
               </DropdownMenuItem>
+              {canPurge && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onClick={() => setConfirmPurge(true)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t(($) => $.transcript.purge_log)}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -1264,12 +1416,20 @@ export function AgentTranscriptDialog({
           <div className="flex min-w-0 flex-1 flex-col">
             {contentState ? <div className="flex h-full items-center justify-center p-4">{contentState}</div> : displayRows.length === 0 ? (
               <div className="flex h-full items-center justify-center text-body text-muted-foreground">
-                {isLive && steps.length === 0 ? (
+                {isLive && transcriptSteps.length === 0 ? (
                   <div className="flex items-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                     {t(($) => $.transcript.waiting_events)}
                   </div>
-                ) : steps.length === 0 ? (
+                ) : purge ? (
+                  <div className="flex items-center gap-2">
+                    <Trash2 aria-hidden className="h-4 w-4" />
+                    {t(($) => $.transcript.purged_by, {
+                      name: getActorName("member", purge.by),
+                      time: formatRunTime(purge.at, locale),
+                    })}
+                  </div>
+                ) : transcriptSteps.length === 0 ? (
                   t(($) => $.transcript.no_data)
                 ) : (
                   t(($) => $.transcript.no_matches)
@@ -1299,15 +1459,16 @@ export function AgentTranscriptDialog({
                 atTopThreshold={FOLLOW_EDGE_THRESHOLD}
                 atTopStateChange={(atTop) => followCtl.onAtEdgeChange(atTop)}
                 scrollerRef={handleScrollerRef}
-                computeItemKey={(_, row) => row.seq}
+                computeItemKey={(_, row) => transcriptRowKey(row)}
                 components={LIST_COMPONENTS}
                 itemContent={(_, row) => (
                   <TranscriptRow
                     row={row}
                     formatText={formatText}
                     runStartMs={runStartMs}
+                    offsetChars={offsetChars}
                     isLive={isLive}
-                    entering={isLive && enteringSeqs.has(row.seq)}
+                    entering={isLive && enteringKeys.has(transcriptRowKey(row))}
                     selectedSeq={selectedSeq}
                     expanded={row.kind === "group" && expandedGroups.has(row.seq)}
                     onToggleGroup={handleToggleGroup}
@@ -1333,6 +1494,21 @@ export function AgentTranscriptDialog({
             )}
           </AnimatePresence>
         </div>
+        <AlertDialog open={confirmPurge} onOpenChange={(next) => !purging && setConfirmPurge(next)}>
+          <AlertDialogContent className="sm:max-w-md">
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t(($) => $.transcript.purge_confirm_title)}</AlertDialogTitle>
+              <AlertDialogDescription>{t(($) => $.transcript.purge_confirm_body)}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={purging}>{t(($) => $.transcript.purge_cancel)}</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" disabled={purging} aria-busy={purging} onClick={handlePurge}>
+                {purging && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
+                {t(($) => $.transcript.purge_confirm_action)}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );
@@ -1490,8 +1666,9 @@ function RunOutcomeRow({
 
 interface TranscriptRowProps {
   formatText: (text: string) => string;
-  row: TraceRow;
+  row: TranscriptDisplayRow;
   runStartMs?: number;
+  offsetChars: number;
   isLive: boolean;
   entering?: boolean;
   selectedSeq: number | null;
@@ -1516,22 +1693,60 @@ function TranscriptRow(props: TranscriptRowProps) {
     return () => { anim.cancel(); };
   }, [entering]);
 
-  const content = isGroupRow(row)
-    ? <GroupRow {...props} row={row} />
-    : !isCallStep(row) && row.kind === "text"
-      ? <ProseRow {...props} row={row} />
-      : <StepRow {...props} row={row} />;
+  const content = row.kind === "steer"
+    ? <SteerRow {...props} row={row} />
+    : isGroupRow(row)
+      ? <GroupRow {...props} row={row} />
+      : !isCallStep(row) && row.kind === "text"
+        ? <ProseRow {...props} row={row} />
+        : <StepRow {...props} row={row} />;
   return entering ? <div ref={rowRef}>{content}</div> : content;
 }
 
-/** The offset column: where in the run this happened. */
-function OffsetCell({ startedAt, runStartMs }: { startedAt?: string; runStartMs?: number }) {
+function SteerRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: TranscriptSteerStep }) {
+  const { t } = useT("issues");
+  const locale = useLocale();
+  const { getActorName } = useActorName();
+  const name = getActorName(row.steer.actorType, row.steer.actorId);
+  return (
+    <div data-steer-comment={row.steer.id} className="flex items-start gap-2 px-4 py-2.5">
+      <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
+      <MessageSquare aria-hidden className="mt-1 h-3 w-3 shrink-0 text-muted-foreground" />
+      <div className="min-w-0 flex-1 pr-2">
+        <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
+          <span className="font-medium text-foreground">{t(($) => $.inline_run.steer_step, { name })}</span>
+          <span>{t(($) => $.inline_run.steer_step_read)}</span>
+          <time dateTime={row.startedAt}>{formatRunTime(row.startedAt, locale)}</time>
+        </div>
+        <RichContent content={row.steer.content} density="compact" className="transcript-prose max-w-[62rem]" />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The offset column: where in the run this happened. Every row gets the same
+ * `chars` so the rails beside it line up; without `startedAt` it is a blank
+ * spacer of the same width.
+ */
+function OffsetCell({
+  startedAt,
+  runStartMs,
+  chars,
+}: {
+  startedAt?: string;
+  runStartMs?: number;
+  chars: number;
+}) {
   const locale = useLocale();
   const at = timeMs(startedAt);
   const label = at !== undefined && runStartMs !== undefined ? formatOffset(at - runStartMs) : "";
   return (
     <span
-      className="w-11 shrink-0 pt-0.5 text-right font-mono text-micro tabular-nums text-faint-foreground"
+      // `ch` is this cell's own monospace glyph, so the width follows the font
+      // size; min-w-11 keeps the minutes-only column as it always was.
+      className="min-w-11 shrink-0 pt-0.5 text-right font-mono text-micro tabular-nums text-faint-foreground"
+      style={{ width: `${chars}ch` }}
       title={startedAt ? new Date(startedAt).toLocaleString(locale) : undefined}
     >
       {label}
@@ -1544,7 +1759,7 @@ function DurationCell({ ms, pending }: { ms?: number; pending?: boolean }) {
   if (pending) {
     return (
       <span className="shrink-0 pt-0.5 text-micro text-info" title={t(($) => $.transcript.step_running)}>
-        <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
+        <Loader2 aria-hidden className="h-3 w-3 animate-spin motion-reduce:animate-none" />
         <span className="sr-only">{t(($) => $.transcript.step_running)}</span>
       </span>
     );
@@ -1596,10 +1811,10 @@ function StepDuration({
  * identity — the glyph says "the agent's own words", which is what the facet
  * selects, and it says it in 12px without a repeated string.
  */
-function ProseRow({ row, runStartMs }: TranscriptRowProps & { row: TraceMessageStep }) {
+function ProseRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: TraceMessageStep }) {
   return (
     <div className="group flex items-start gap-2 px-4 py-2.5">
-      <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} />
+      <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
       <span aria-hidden className="mt-1 w-0.5 self-stretch rounded-full bg-success" />
       <StepIcon step={row} className="mt-1 h-3 w-3 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1 pr-2">
@@ -1619,6 +1834,7 @@ function StepRow({
   row,
   formatText,
   runStartMs,
+  offsetChars,
   isLive,
   selectedSeq,
   onSelect,
@@ -1656,7 +1872,7 @@ function StepRow({
         row.kind === "error" && "bg-destructive/5",
       )}
     >
-      <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} />
+      <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
       <span
         aria-hidden
         className={cn(
@@ -1686,7 +1902,7 @@ function StepRow({
             call && "font-mono",
           )}
         >
-          {summary}
+          {call && callDetailsHidden(call) ? <HiddenDetails /> : summary}
         </span>
       </span>
       <DurationCell ms={call?.durationMs} pending={pending} />
@@ -1699,6 +1915,7 @@ function GroupRow({
   row,
   formatText,
   runStartMs,
+  offsetChars,
   selectedSeq,
   expanded,
   onToggleGroup,
@@ -1722,12 +1939,12 @@ function GroupRow({
         aria-expanded={expanded}
         className="group flex w-full items-start gap-2 px-4 py-1.5 text-left transition-colors hover:bg-accent/40"
       >
-        <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} />
+        <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
         <span aria-hidden className="mt-0.5 w-0.5 self-stretch rounded-full bg-border" />
         <ChevronRight
           aria-hidden
           className={cn(
-            "mt-1 h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "mt-1 h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
             expanded && "rotate-90",
           )}
         />
@@ -1736,7 +1953,7 @@ function GroupRow({
           {/* Name the first thing it touched, not just how many: "Read · 4
               calls" hides the one detail that makes a folded group scannable. */}
           <span className="truncate font-mono text-micro text-muted-foreground">
-            {callSummary(row.steps[0]!, summaryLabels)}
+            {callDetailsHidden(row.steps[0]!) ? <HiddenDetails /> : callSummary(row.steps[0]!, summaryLabels)}
           </span>
           <span className="shrink-0 text-micro text-faint-foreground">
             {t(($) => $.transcript.group_calls, { count: row.steps.length })}
@@ -1745,31 +1962,36 @@ function GroupRow({
         <DurationCell ms={row.durationMs} />
       </button>
       {expanded && (
-        <div className="ml-[4.4rem] border-l pl-3">
-          {row.steps.map((step) => (
-            <button
-              key={step.seq}
-              type="button"
-              onClick={() => onSelect(step.seq)}
-              className={cn(
-                "flex w-full items-baseline gap-2 rounded-xs px-2 py-1 text-left text-micro transition-colors",
-                selectedSeq === step.seq ? "bg-brand/10" : "hover:bg-accent/40",
-              )}
-            >
-              <span className="truncate font-mono text-muted-foreground">
-                {callSummary(step, summaryLabels) || step.tool}
-              </span>
-              {step.durationMs === undefined ? (
-                <span className="ml-auto shrink-0" />
-              ) : (
-                <StepDuration
-                  ms={step.durationMs}
-                  unknownLabel={t(($) => $.transcript.step_duration_unknown)}
-                  className="ml-auto shrink-0 font-mono tabular-nums text-faint-foreground"
-                />
-              )}
-            </button>
-          ))}
+        // Laid out like a row, with a blank offset cell, so the border lands
+        // on the rail at whatever width the column has.
+        <div className="flex gap-2 pl-4">
+          <OffsetCell chars={offsetChars} />
+          <div className="min-w-0 flex-1 border-l pl-3">
+            {row.steps.map((step) => (
+              <button
+                key={step.seq}
+                type="button"
+                onClick={() => onSelect(step.seq)}
+                className={cn(
+                  "flex w-full items-baseline gap-2 rounded-xs px-2 py-1 text-left text-micro transition-colors",
+                  selectedSeq === step.seq ? "bg-brand/10" : "hover:bg-accent/40",
+                )}
+              >
+                <span className="truncate font-mono text-muted-foreground">
+                  {callDetailsHidden(step) ? <HiddenDetails /> : callSummary(step, summaryLabels) || step.tool}
+                </span>
+                {step.durationMs === undefined ? (
+                  <span className="ml-auto shrink-0" />
+                ) : (
+                  <StepDuration
+                    ms={step.durationMs}
+                    unknownLabel={t(($) => $.transcript.step_duration_unknown)}
+                    className="ml-auto shrink-0 font-mono tabular-nums text-faint-foreground"
+                  />
+                )}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -1823,6 +2045,7 @@ function StepInspector({
 
   const call = isCallStep(step) ? step : null;
   const message = call ? null : (step as TraceMessageStep);
+  const detailsHidden = call !== null && callDetailsHidden(call);
 
   const handleCopy = useCallback(() => {
     const parts: string[] = [];
@@ -1868,16 +2091,18 @@ function StepInspector({
             </>
           )}
         </span>
-        <IconButton
-          variant="ghost"
-          size="icon-sm"
-          onClick={handleCopy}
-          label={t(($) => $.transcript.copy_step)}
-          tooltipSide="bottom"
-          className="shrink-0 text-muted-foreground"
-        >
-          <CopyCheckIcon copied={copied} />
-        </IconButton>
+        {!detailsHidden && (
+          <IconButton
+            variant="ghost"
+            size="icon-sm"
+            onClick={handleCopy}
+            label={t(($) => $.transcript.copy_step)}
+            tooltipSide="bottom"
+            className="shrink-0 text-muted-foreground"
+          >
+            <CopyCheckIcon copied={copied} />
+          </IconButton>
+        )}
         <IconButton
           variant="ghost"
           size="icon-sm"
@@ -1896,7 +2121,12 @@ function StepInspector({
           animate={{ opacity: 1 }}
           transition={{ duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT }}
         >
-          {call ? (
+          {detailsHidden ? (
+            <div className="flex flex-col items-center gap-1.5 px-6 py-12 text-center">
+              <Lock aria-hidden className="mb-1 h-4 w-4 text-faint-foreground" />
+              <HiddenDetailsNotice className="contents" />
+            </div>
+          ) : call ? (
             <>
               {call.call && (
                 <InspectorSection label={t(($) => $.transcript.step_input)}>

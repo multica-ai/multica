@@ -19,6 +19,12 @@ DO UPDATE SET
     credits_micros = EXCLUDED.credits_micros,
     updated_at = now();
 
+-- name: InsertTaskQuotaRefusalUsage :execrows
+-- A replay of a refusal must preserve usage already reported for the model.
+INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd_ticks)
+VALUES ($1, $2, $3, 0, 0, 0, 0, 0)
+ON CONFLICT (task_id, provider, model) DO NOTHING;
+
 -- name: GetTaskUsage :many
 SELECT * FROM task_usage
 WHERE task_id = $1
@@ -35,8 +41,9 @@ ORDER BY model;
 -- panel shows them split.
 --
 -- Ordering is by task then model so the client can group by task_id in one
--- pass. Uses idx_agent_task_queue_issue_id (migration 035) + the task_usage
--- task_id index (migration 032).
+-- pass. Uses idx_agent_task_queue_issue_id (migration 035), then reads
+-- task_usage index-only through idx_task_usage_task_covering (migration 838),
+-- whose INCLUDE list must keep covering this select list.
 SELECT
     tu.task_id,
     tu.provider,
@@ -53,33 +60,15 @@ WHERE atq.issue_id = $1
 ORDER BY tu.task_id, tu.model;
 
 -- name: ListTaskUsageByIDs :many
--- Only called with task IDs selected through an authorized issue scope.
+-- Only called with task IDs the caller already selected through an authorized
+-- scope (an issue subtree, or one page of an agent's run history).
+-- An index-only scan of idx_task_usage_task_covering (migration 838), whose
+-- INCLUDE list must keep covering this select list.
 SELECT task_id, provider, model, input_tokens, output_tokens,
        cache_read_tokens, cache_write_tokens, cost_usd_ticks, credits_micros
 FROM task_usage
 WHERE task_id = ANY(sqlc.arg(task_ids)::uuid[])
 ORDER BY task_id, model;
-
--- name: ListAgentTaskUsage :many
--- Per-(task, provider, model) usage rows for one agent's explicitly requested
--- task history. ListAgentTasks is already access-gated before this query runs;
--- the agent predicate preserves that authorization boundary, while task_ids
--- keeps hydration aligned with the exact response without an N+1 query.
-SELECT
-    tu.task_id,
-    tu.provider,
-    tu.model,
-    tu.input_tokens,
-    tu.output_tokens,
-    tu.cache_read_tokens,
-    tu.cache_write_tokens,
-    tu.cost_usd_ticks,
-    tu.credits_micros
-FROM task_usage tu
-JOIN agent_task_queue atq ON atq.id = tu.task_id
-WHERE atq.agent_id = sqlc.arg('agent_id')
-  AND tu.task_id = ANY(sqlc.arg('task_ids')::uuid[])
-ORDER BY tu.task_id, tu.model;
 
 -- name: GetIssueUsageSummary :one
 -- Keep the legacy usage aggregates intact, then report coverage over finite

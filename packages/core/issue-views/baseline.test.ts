@@ -132,3 +132,27 @@ describe("baselineFromQuery unread", () => {
     expect(issueViewFilterCount({ unreadFilter: true, statusFilters: ["todo"] })).toBe(2);
   });
 });
+
+describe("baselineFromQuery date filter", () => {
+  it("keeps a representable date and counts it as a condition", () => {
+    const query = { dateFilter: { field: "updated_at", preset: "last_7_days" } };
+    expect(baselineFromQuery(query).raw.dateFilter).toEqual({ field: "updated_at", preset: "last_7_days" });
+    expect(issueViewFilterCount(query)).toBe(1);
+    expect(baselineFromQuery({ dateFilter: { field: "title", preset: "today" } }).date).toBeNull();
+  });
+});
+
+describe("baselineFromQuery assignee type (scope_variant)", () => {
+  it("maps workspace/project variants and counts them as one filter dimension", () => {
+    expect(baselineFromQuery({}, "agents").assigneeType).toBe("agents");
+    expect(baselineFromQuery({}, "agents").raw.assigneeTypeFilter).toBe("agents");
+    expect(baselineFromQuery({}, "members").assigneeType).toBe("members");
+    expect(baselineFromQuery({}, null).assigneeType).toBe("all");
+    expect(baselineFromQuery({}, "assigned").assigneeType).toBe("all");
+
+    expect(issueViewFilterCount({}, "agents")).toBe(1);
+    expect(issueViewFilterCount({ statusFilters: ["todo"] }, "members")).toBe(2);
+    expect(issueViewFilterCount({}, null)).toBe(0);
+    expect(issueViewFilterCount({}, "assigned")).toBe(0);
+  });
+});

@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -86,9 +87,10 @@ func validateAndNormalizeResourceRef(resourceType string, ref json.RawMessage) (
 }
 
 type githubRepoRef struct {
-	URL               string `json:"url"`
-	DefaultBranchHint string `json:"default_branch_hint,omitempty"`
-	Ref               string `json:"ref,omitempty"`
+	URL               string   `json:"url"`
+	DefaultBranchHint string   `json:"default_branch_hint,omitempty"`
+	Ref               string   `json:"ref,omitempty"`
+	SparsePaths       []string `json:"sparse_paths,omitempty"`
 }
 
 func validateGithubRepoRef(ref json.RawMessage) (json.RawMessage, error) {
@@ -108,6 +110,11 @@ func validateGithubRepoRef(ref json.RawMessage) (json.RawMessage, error) {
 	if err := validateGitRef(payload.Ref); err != nil {
 		return nil, fmt.Errorf("github_repo: %w", err)
 	}
+	sparsePaths, err := util.NormalizeSparsePaths(payload.SparsePaths)
+	if err != nil {
+		return nil, fmt.Errorf("github_repo: %w", err)
+	}
+	payload.SparsePaths = sparsePaths
 	out, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -241,10 +248,16 @@ func daemonAdvertisesWorktree(runtimes []db.AgentRuntime, daemonID string) bool 
 	return runtimeHasCapability(newest.Metadata, protocol.DaemonCapabilityLocalWorktreeV1)
 }
 
-// runtimeSeenAfter orders two rows of the same daemon by last_seen_at. A row
+// runtimeSeenAfter orders two rows of the same daemon: an online row wins over
+// an offline one, then the later last_seen_at wins. Status comes first because
+// last_seen_at is not a heartbeat clock for online rows (MUL-10946): an online
+// row is by definition served by the binary running on the machine now. A row
 // that never reported (NULL) sorts oldest, so a live row always wins over one
 // that never checked in.
 func runtimeSeenAfter(candidate, current *db.AgentRuntime) bool {
+	if candidateOnline, currentOnline := candidate.Status == "online", current.Status == "online"; candidateOnline != currentOnline {
+		return candidateOnline
+	}
 	if !candidate.LastSeenAt.Valid {
 		return false
 	}
@@ -261,8 +274,9 @@ func runtimeSeenAfter(candidate, current *db.AgentRuntime) bool {
 // row reflects the binary currently running there.
 func latestDaemonCLIVersion(runtimes []db.AgentRuntime, daemonID string) string {
 	current := ""
-	var currentSeen pgtype.Timestamptz
-	for _, rt := range runtimes {
+	var currentRow *db.AgentRuntime
+	for i := range runtimes {
+		rt := &runtimes[i]
 		if !rt.DaemonID.Valid || rt.DaemonID.String != daemonID {
 			continue
 		}
@@ -270,9 +284,9 @@ func latestDaemonCLIVersion(runtimes []db.AgentRuntime, daemonID string) string 
 		if v == "" {
 			continue
 		}
-		if current == "" || (rt.LastSeenAt.Valid && rt.LastSeenAt.Time.After(currentSeen.Time)) {
+		if currentRow == nil || runtimeSeenAfter(rt, currentRow) {
 			current = v
-			currentSeen = rt.LastSeenAt
+			currentRow = rt
 		}
 	}
 	return current
@@ -1089,11 +1103,17 @@ func projectResourcesForClaim(rows []db.ProjectResource) ([]ProjectResourceData,
 		})
 		if row.ResourceType == "github_repo" {
 			var payload struct {
-				URL string `json:"url"`
-				Ref string `json:"ref,omitempty"`
+				URL         string   `json:"url"`
+				Ref         string   `json:"ref,omitempty"`
+				SparsePaths []string `json:"sparse_paths,omitempty"`
 			}
 			if json.Unmarshal(row.ResourceRef, &payload) == nil && payload.URL != "" {
-				repos = append(repos, RepoData{URL: payload.URL, Ref: strings.TrimSpace(payload.Ref)})
+				sparsePaths, _ := util.NormalizeSparsePaths(payload.SparsePaths)
+				repos = append(repos, RepoData{
+					URL:         payload.URL,
+					Ref:         strings.TrimSpace(payload.Ref),
+					SparsePaths: sparsePaths,
+				})
 			}
 		}
 	}

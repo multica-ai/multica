@@ -11,6 +11,70 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bumpUnlistedDocFolderPositions = `-- name: BumpUnlistedDocFolderPositions :exec
+UPDATE doc_folder
+SET position = GREATEST(position, 0) + $1::double precision
+WHERE workspace_id = $2
+  AND parent_id IS NOT DISTINCT FROM $3
+  AND visibility = $4
+  AND owner_id IS NOT DISTINCT FROM $5
+  AND position IS NOT NULL
+  AND NOT (id = ANY($6::uuid[]))
+`
+
+type BumpUnlistedDocFolderPositionsParams struct {
+	PosOffset   float64       `json:"pos_offset"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	ParentID    pgtype.UUID   `json:"parent_id"`
+	Visibility  string        `json:"visibility"`
+	OwnerID     pgtype.UUID   `json:"owner_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+func (q *Queries) BumpUnlistedDocFolderPositions(ctx context.Context, arg BumpUnlistedDocFolderPositionsParams) error {
+	_, err := q.db.Exec(ctx, bumpUnlistedDocFolderPositions,
+		arg.PosOffset,
+		arg.WorkspaceID,
+		arg.ParentID,
+		arg.Visibility,
+		arg.OwnerID,
+		arg.Ids,
+	)
+	return err
+}
+
+const bumpUnlistedDocPositions = `-- name: BumpUnlistedDocPositions :exec
+UPDATE doc
+SET position = GREATEST(position, 0) + $1::double precision
+WHERE workspace_id = $2
+  AND folder_id IS NOT DISTINCT FROM $3
+  AND visibility = $4
+  AND owner_id IS NOT DISTINCT FROM $5
+  AND position IS NOT NULL
+  AND NOT (id = ANY($6::uuid[]))
+`
+
+type BumpUnlistedDocPositionsParams struct {
+	PosOffset   float64       `json:"pos_offset"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	FolderID    pgtype.UUID   `json:"folder_id"`
+	Visibility  string        `json:"visibility"`
+	OwnerID     pgtype.UUID   `json:"owner_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+func (q *Queries) BumpUnlistedDocPositions(ctx context.Context, arg BumpUnlistedDocPositionsParams) error {
+	_, err := q.db.Exec(ctx, bumpUnlistedDocPositions,
+		arg.PosOffset,
+		arg.WorkspaceID,
+		arg.FolderID,
+		arg.Visibility,
+		arg.OwnerID,
+		arg.Ids,
+	)
+	return err
+}
+
 const countDocFolderChildren = `-- name: CountDocFolderChildren :one
 SELECT (
     (SELECT count(*) FROM doc_folder f WHERE f.workspace_id = $1 AND f.parent_id = $2::uuid)
@@ -32,13 +96,13 @@ func (q *Queries) CountDocFolderChildren(ctx context.Context, arg CountDocFolder
 
 const createDoc = `-- name: CreateDoc :one
 INSERT INTO doc (
-    workspace_id, folder_id, title, content,
+    workspace_id, folder_id, title, content, visibility, owner_id,
     created_by_type, created_by_id, updated_by_type, updated_by_id
 ) VALUES (
-    $1, $2, $3, $4,
-    $5, $6, $5, $6
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $7, $8
 )
-RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
+RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position, visibility, owner_id
 `
 
 type CreateDocParams struct {
@@ -46,6 +110,8 @@ type CreateDocParams struct {
 	FolderID    pgtype.UUID `json:"folder_id"`
 	Title       string      `json:"title"`
 	Content     string      `json:"content"`
+	Visibility  string      `json:"visibility"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
 	AuthorType  string      `json:"author_type"`
 	AuthorID    pgtype.UUID `json:"author_id"`
 }
@@ -56,6 +122,8 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 		arg.FolderID,
 		arg.Title,
 		arg.Content,
+		arg.Visibility,
+		arg.OwnerID,
 		arg.AuthorType,
 		arg.AuthorID,
 	)
@@ -74,6 +142,9 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
 }
@@ -140,15 +211,17 @@ func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentPara
 }
 
 const createDocFolder = `-- name: CreateDocFolder :one
-INSERT INTO doc_folder (workspace_id, parent_id, title, created_by_type, created_by_id)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at
+INSERT INTO doc_folder (workspace_id, parent_id, title, visibility, owner_id, created_by_type, created_by_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position, visibility, owner_id
 `
 
 type CreateDocFolderParams struct {
 	WorkspaceID   pgtype.UUID `json:"workspace_id"`
 	ParentID      pgtype.UUID `json:"parent_id"`
 	Title         string      `json:"title"`
+	Visibility    string      `json:"visibility"`
+	OwnerID       pgtype.UUID `json:"owner_id"`
 	CreatedByType string      `json:"created_by_type"`
 	CreatedByID   pgtype.UUID `json:"created_by_id"`
 }
@@ -158,6 +231,8 @@ func (q *Queries) CreateDocFolder(ctx context.Context, arg CreateDocFolderParams
 		arg.WorkspaceID,
 		arg.ParentID,
 		arg.Title,
+		arg.Visibility,
+		arg.OwnerID,
 		arg.CreatedByType,
 		arg.CreatedByID,
 	)
@@ -171,6 +246,9 @@ func (q *Queries) CreateDocFolder(ctx context.Context, arg CreateDocFolderParams
 		&i.CreatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
 }
@@ -225,6 +303,48 @@ func (q *Queries) DeleteDocFolder(ctx context.Context, arg DeleteDocFolderParams
 	return err
 }
 
+const deletePrivateDocsByOwner = `-- name: DeletePrivateDocsByOwner :many
+WITH target_docs AS (
+    SELECT id FROM doc
+    WHERE doc.workspace_id = $1 AND doc.visibility = 'private' AND doc.owner_id = $2
+),
+v AS (DELETE FROM doc_version WHERE doc_version.workspace_id = $1 AND doc_version.doc_id IN (SELECT id FROM target_docs)),
+c AS (DELETE FROM doc_comment WHERE doc_comment.workspace_id = $1 AND doc_comment.doc_id IN (SELECT id FROM target_docs)),
+s AS (DELETE FROM doc_collab_state WHERE doc_collab_state.workspace_id = $1 AND doc_collab_state.doc_id IN (SELECT id FROM target_docs)),
+r AS (DELETE FROM doc_revision WHERE doc_revision.doc_id IN (SELECT id FROM target_docs)),
+f AS (DELETE FROM doc_folder WHERE doc_folder.workspace_id = $1 AND doc_folder.visibility = 'private' AND doc_folder.owner_id = $2)
+DELETE FROM doc
+WHERE doc.workspace_id = $1 AND doc.id IN (SELECT id FROM target_docs)
+RETURNING doc.id
+`
+
+type DeletePrivateDocsByOwnerParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+}
+
+// Member removal cleanup: drops the member's private docs and folders in this
+// workspace while leaving workspace-visible docs untouched.
+func (q *Queries) DeletePrivateDocsByOwner(ctx context.Context, arg DeletePrivateDocsByOwnerParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, deletePrivateDocsByOwner, arg.WorkspaceID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteWorkspaceDocs = `-- name: DeleteWorkspaceDocs :exec
 WITH v AS (DELETE FROM doc_version WHERE doc_version.workspace_id = $1),
 s AS (DELETE FROM doc_collab_state WHERE doc_collab_state.doc_id IN (SELECT id FROM doc WHERE doc.workspace_id = $1)),
@@ -240,7 +360,7 @@ func (q *Queries) DeleteWorkspaceDocs(ctx context.Context, workspaceID pgtype.UU
 }
 
 const getDoc = `-- name: GetDoc :one
-SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at FROM doc
+SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position, visibility, owner_id FROM doc
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -266,12 +386,15 @@ func (q *Queries) GetDoc(ctx context.Context, arg GetDocParams) (Doc, error) {
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
 }
 
 const getDocByIDForUpdate = `-- name: GetDocByIDForUpdate :one
-SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at FROM doc WHERE id = $1 FOR UPDATE
+SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position, visibility, owner_id FROM doc WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetDocByIDForUpdate(ctx context.Context, id pgtype.UUID) (Doc, error) {
@@ -291,6 +414,9 @@ func (q *Queries) GetDocByIDForUpdate(ctx context.Context, id pgtype.UUID) (Doc,
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
 }
@@ -331,7 +457,7 @@ func (q *Queries) GetDocComment(ctx context.Context, arg GetDocCommentParams) (D
 }
 
 const getDocFolder = `-- name: GetDocFolder :one
-SELECT id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at FROM doc_folder
+SELECT id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position, visibility, owner_id FROM doc_folder
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -352,6 +478,9 @@ func (q *Queries) GetDocFolder(ctx context.Context, arg GetDocFolderParams) (Doc
 		&i.CreatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
 }
@@ -390,7 +519,7 @@ func (q *Queries) GetDocForCollab(ctx context.Context, id pgtype.UUID) (GetDocFo
 }
 
 const getDocForUpdate = `-- name: GetDocForUpdate :one
-SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at FROM doc
+SELECT id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position, visibility, owner_id FROM doc
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE
 `
@@ -417,6 +546,9 @@ func (q *Queries) GetDocForUpdate(ctx context.Context, arg GetDocForUpdateParams
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
 }
@@ -601,10 +733,97 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 	return items, nil
 }
 
+const listDocFolderSubtreeDocs = `-- name: ListDocFolderSubtreeDocs :many
+WITH RECURSIVE subtree AS (
+    SELECT f0.id FROM doc_folder f0 WHERE f0.id = $2 AND f0.workspace_id = $1
+    UNION ALL
+    SELECT f.id FROM doc_folder f JOIN subtree s ON f.parent_id = s.id WHERE f.workspace_id = $1
+)
+SELECT d.id, d.created_by_type, d.created_by_id
+FROM doc d
+WHERE d.workspace_id = $1 AND d.folder_id IN (SELECT s.id FROM subtree s)
+`
+
+type ListDocFolderSubtreeDocsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	FolderID    pgtype.UUID `json:"folder_id"`
+}
+
+type ListDocFolderSubtreeDocsRow struct {
+	ID            pgtype.UUID `json:"id"`
+	CreatedByType string      `json:"created_by_type"`
+	CreatedByID   pgtype.UUID `json:"created_by_id"`
+}
+
+func (q *Queries) ListDocFolderSubtreeDocs(ctx context.Context, arg ListDocFolderSubtreeDocsParams) ([]ListDocFolderSubtreeDocsRow, error) {
+	rows, err := q.db.Query(ctx, listDocFolderSubtreeDocs, arg.WorkspaceID, arg.FolderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDocFolderSubtreeDocsRow{}
+	for rows.Next() {
+		var i ListDocFolderSubtreeDocsRow
+		if err := rows.Scan(&i.ID, &i.CreatedByType, &i.CreatedByID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDocFolderSubtreeFolders = `-- name: ListDocFolderSubtreeFolders :many
+WITH RECURSIVE subtree AS (
+    SELECT f0.id, f0.created_by_type, f0.created_by_id
+    FROM doc_folder f0
+    WHERE f0.id = $1 AND f0.workspace_id = $2
+    UNION ALL
+    SELECT f.id, f.created_by_type, f.created_by_id
+    FROM doc_folder f
+    JOIN subtree s ON f.parent_id = s.id
+    WHERE f.workspace_id = $2
+)
+SELECT s.id, s.created_by_type, s.created_by_id FROM subtree s
+`
+
+type ListDocFolderSubtreeFoldersParams struct {
+	FolderID    pgtype.UUID `json:"folder_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+type ListDocFolderSubtreeFoldersRow struct {
+	ID            pgtype.UUID `json:"id"`
+	CreatedByType string      `json:"created_by_type"`
+	CreatedByID   pgtype.UUID `json:"created_by_id"`
+}
+
+func (q *Queries) ListDocFolderSubtreeFolders(ctx context.Context, arg ListDocFolderSubtreeFoldersParams) ([]ListDocFolderSubtreeFoldersRow, error) {
+	rows, err := q.db.Query(ctx, listDocFolderSubtreeFolders, arg.FolderID, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDocFolderSubtreeFoldersRow{}
+	for rows.Next() {
+		var i ListDocFolderSubtreeFoldersRow
+		if err := rows.Scan(&i.ID, &i.CreatedByType, &i.CreatedByID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDocFolders = `-- name: ListDocFolders :many
-SELECT id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at FROM doc_folder
+SELECT id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position, visibility, owner_id FROM doc_folder
 WHERE workspace_id = $1
-ORDER BY lower(title), created_at
+ORDER BY position ASC NULLS LAST, lower(title), created_at
 `
 
 func (q *Queries) ListDocFolders(ctx context.Context, workspaceID pgtype.UUID) ([]DocFolder, error) {
@@ -625,6 +844,9 @@ func (q *Queries) ListDocFolders(ctx context.Context, workspaceID pgtype.UUID) (
 			&i.CreatedByID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Position,
+			&i.Visibility,
+			&i.OwnerID,
 		); err != nil {
 			return nil, err
 		}
@@ -746,19 +968,164 @@ func (q *Queries) ListDocVersions(ctx context.Context, arg ListDocVersionsParams
 	return items, nil
 }
 
-const listDocs = `-- name: ListDocs :many
-SELECT id, workspace_id, folder_id, title, revision, version_count,
-created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
-FROM doc WHERE workspace_id = $1 ORDER BY lower(title), created_at
+const listDocVisibilityByIDs = `-- name: ListDocVisibilityByIDs :many
+SELECT id, visibility, owner_id
+FROM doc
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
 `
 
-type ListDocsRow struct {
+type ListDocVisibilityByIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+type ListDocVisibilityByIDsRow struct {
+	ID         pgtype.UUID `json:"id"`
+	Visibility string      `json:"visibility"`
+	OwnerID    pgtype.UUID `json:"owner_id"`
+}
+
+func (q *Queries) ListDocVisibilityByIDs(ctx context.Context, arg ListDocVisibilityByIDsParams) ([]ListDocVisibilityByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listDocVisibilityByIDs, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDocVisibilityByIDsRow{}
+	for rows.Next() {
+		var i ListDocVisibilityByIDsRow
+		if err := rows.Scan(&i.ID, &i.Visibility, &i.OwnerID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDocsByIDs = `-- name: ListDocsByIDs :many
+SELECT id, folder_id, visibility, owner_id
+FROM doc
+WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListDocsByIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+type ListDocsByIDsRow struct {
+	ID         pgtype.UUID `json:"id"`
+	FolderID   pgtype.UUID `json:"folder_id"`
+	Visibility string      `json:"visibility"`
+	OwnerID    pgtype.UUID `json:"owner_id"`
+}
+
+func (q *Queries) ListDocsByIDs(ctx context.Context, arg ListDocsByIDsParams) ([]ListDocsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listDocsByIDs, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDocsByIDsRow{}
+	for rows.Next() {
+		var i ListDocsByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FolderID,
+			&i.Visibility,
+			&i.OwnerID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVisibleDocFolders = `-- name: ListVisibleDocFolders :many
+SELECT id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position, visibility, owner_id FROM doc_folder
+WHERE workspace_id = $1
+  AND (
+    ($2::text IN ('all', 'workspace') AND visibility = 'workspace')
+    OR ($2::text IN ('all', 'private') AND visibility = 'private' AND owner_id = $3::uuid)
+  )
+ORDER BY position ASC NULLS LAST, lower(title), created_at
+`
+
+type ListVisibleDocFoldersParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Scope       string      `json:"scope"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+}
+
+func (q *Queries) ListVisibleDocFolders(ctx context.Context, arg ListVisibleDocFoldersParams) ([]DocFolder, error) {
+	rows, err := q.db.Query(ctx, listVisibleDocFolders, arg.WorkspaceID, arg.Scope, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DocFolder{}
+	for rows.Next() {
+		var i DocFolder
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ParentID,
+			&i.Title,
+			&i.CreatedByType,
+			&i.CreatedByID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Position,
+			&i.Visibility,
+			&i.OwnerID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVisibleDocs = `-- name: ListVisibleDocs :many
+SELECT id, workspace_id, folder_id, title, position, revision, version_count,
+visibility, owner_id,
+created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
+FROM doc
+WHERE workspace_id = $1
+  AND (
+    ($2::text IN ('all', 'workspace') AND visibility = 'workspace')
+    OR ($2::text IN ('all', 'private') AND visibility = 'private' AND owner_id = $3::uuid)
+  )
+ORDER BY position ASC NULLS LAST, lower(title), created_at
+`
+
+type ListVisibleDocsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Scope       string      `json:"scope"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+}
+
+type ListVisibleDocsRow struct {
 	ID            pgtype.UUID        `json:"id"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
 	FolderID      pgtype.UUID        `json:"folder_id"`
 	Title         string             `json:"title"`
+	Position      pgtype.Float8      `json:"position"`
 	Revision      int64              `json:"revision"`
 	VersionCount  int32              `json:"version_count"`
+	Visibility    string             `json:"visibility"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
 	CreatedByType string             `json:"created_by_type"`
 	CreatedByID   pgtype.UUID        `json:"created_by_id"`
 	UpdatedByType string             `json:"updated_by_type"`
@@ -767,22 +1134,25 @@ type ListDocsRow struct {
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) ListDocs(ctx context.Context, workspaceID pgtype.UUID) ([]ListDocsRow, error) {
-	rows, err := q.db.Query(ctx, listDocs, workspaceID)
+func (q *Queries) ListVisibleDocs(ctx context.Context, arg ListVisibleDocsParams) ([]ListVisibleDocsRow, error) {
+	rows, err := q.db.Query(ctx, listVisibleDocs, arg.WorkspaceID, arg.Scope, arg.OwnerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListDocsRow{}
+	items := []ListVisibleDocsRow{}
 	for rows.Next() {
-		var i ListDocsRow
+		var i ListVisibleDocsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
 			&i.FolderID,
 			&i.Title,
+			&i.Position,
 			&i.Revision,
 			&i.VersionCount,
+			&i.Visibility,
+			&i.OwnerID,
 			&i.CreatedByType,
 			&i.CreatedByID,
 			&i.UpdatedByType,
@@ -901,13 +1271,19 @@ func (q *Queries) MergeDocEditIntoVersion(ctx context.Context, arg MergeDocEditI
 }
 
 const moveDoc = `-- name: MoveDoc :one
-UPDATE doc SET folder_id = $1
-WHERE id = $2 AND workspace_id = $3
-RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
+UPDATE doc
+SET folder_id = $1,
+    visibility = $2,
+    owner_id = $3,
+    position = NULL
+WHERE id = $4 AND workspace_id = $5
+RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position, visibility, owner_id
 `
 
 type MoveDocParams struct {
 	FolderID    pgtype.UUID `json:"folder_id"`
+	Visibility  string      `json:"visibility"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
 	ID          pgtype.UUID `json:"id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
@@ -915,7 +1291,13 @@ type MoveDocParams struct {
 // A move is not an edit: revision and updated_at stay put so an open editor
 // does not see a conflict and the doc does not jump in "recently edited".
 func (q *Queries) MoveDoc(ctx context.Context, arg MoveDocParams) (Doc, error) {
-	row := q.db.QueryRow(ctx, moveDoc, arg.FolderID, arg.ID, arg.WorkspaceID)
+	row := q.db.QueryRow(ctx, moveDoc,
+		arg.FolderID,
+		arg.Visibility,
+		arg.OwnerID,
+		arg.ID,
+		arg.WorkspaceID,
+	)
 	var i Doc
 	err := row.Scan(
 		&i.ID,
@@ -931,24 +1313,40 @@ func (q *Queries) MoveDoc(ctx context.Context, arg MoveDocParams) (Doc, error) {
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
 }
 
 const moveDocFolder = `-- name: MoveDocFolder :one
-UPDATE doc_folder SET parent_id = $1, updated_at = now()
-WHERE id = $2 AND workspace_id = $3
-RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at
+UPDATE doc_folder
+SET parent_id = $1,
+    visibility = $2,
+    owner_id = $3,
+    position = NULL,
+    updated_at = now()
+WHERE id = $4 AND workspace_id = $5
+RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position, visibility, owner_id
 `
 
 type MoveDocFolderParams struct {
 	ParentID    pgtype.UUID `json:"parent_id"`
+	Visibility  string      `json:"visibility"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
 	ID          pgtype.UUID `json:"id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
 func (q *Queries) MoveDocFolder(ctx context.Context, arg MoveDocFolderParams) (DocFolder, error) {
-	row := q.db.QueryRow(ctx, moveDocFolder, arg.ParentID, arg.ID, arg.WorkspaceID)
+	row := q.db.QueryRow(ctx, moveDocFolder,
+		arg.ParentID,
+		arg.Visibility,
+		arg.OwnerID,
+		arg.ID,
+		arg.WorkspaceID,
+	)
 	var i DocFolder
 	err := row.Scan(
 		&i.ID,
@@ -959,6 +1357,9 @@ func (q *Queries) MoveDocFolder(ctx context.Context, arg MoveDocFolderParams) (D
 		&i.CreatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
 }
@@ -981,7 +1382,7 @@ func (q *Queries) PruneDocRevisions(ctx context.Context, arg PruneDocRevisionsPa
 const renameDocFolder = `-- name: RenameDocFolder :one
 UPDATE doc_folder SET title = $1, updated_at = now()
 WHERE id = $2 AND workspace_id = $3
-RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at
+RETURNING id, workspace_id, parent_id, title, created_by_type, created_by_id, created_at, updated_at, position, visibility, owner_id
 `
 
 type RenameDocFolderParams struct {
@@ -1002,8 +1403,63 @@ func (q *Queries) RenameDocFolder(ctx context.Context, arg RenameDocFolderParams
 		&i.CreatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
+}
+
+const reorderDocFolders = `-- name: ReorderDocFolders :execrows
+UPDATE doc_folder f
+SET parent_id = $1,
+    position = u.pos,
+    updated_at = now()
+FROM (
+    SELECT id, (ord - 1)::double precision AS pos
+    FROM unnest($3::uuid[]) WITH ORDINALITY AS t(id, ord)
+) u
+WHERE f.id = u.id AND f.workspace_id = $2
+`
+
+type ReorderDocFoldersParams struct {
+	ParentID    pgtype.UUID   `json:"parent_id"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+func (q *Queries) ReorderDocFolders(ctx context.Context, arg ReorderDocFoldersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reorderDocFolders, arg.ParentID, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const reorderDocs = `-- name: ReorderDocs :execrows
+UPDATE doc d
+SET folder_id = $1,
+    position = u.pos
+FROM (
+    SELECT id, (ord - 1)::double precision AS pos
+    FROM unnest($3::uuid[]) WITH ORDINALITY AS t(id, ord)
+) u
+WHERE d.id = u.id AND d.workspace_id = $2
+`
+
+type ReorderDocsParams struct {
+	FolderID    pgtype.UUID   `json:"folder_id"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+// Reordering or moving a doc is not a content edit: revision and updated_at stay put.
+func (q *Queries) ReorderDocs(ctx context.Context, arg ReorderDocsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reorderDocs, arg.FolderID, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setDocCommentResolution = `-- name: SetDocCommentResolution :one
@@ -1067,7 +1523,7 @@ UPDATE doc SET
     updated_by_id = $5,
     updated_at = now()
 WHERE id = $6 AND workspace_id = $7
-RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
+RETURNING id, workspace_id, folder_id, title, content, revision, version_count, created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at, position, visibility, owner_id
 `
 
 type UpdateDocContentParams struct {
@@ -1105,8 +1561,83 @@ func (q *Queries) UpdateDocContent(ctx context.Context, arg UpdateDocContentPara
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Visibility,
+		&i.OwnerID,
 	)
 	return i, err
+}
+
+const updateDocFolderSubtreeDocsVisibility = `-- name: UpdateDocFolderSubtreeDocsVisibility :many
+WITH RECURSIVE subtree AS (
+    SELECT f0.id FROM doc_folder f0 WHERE f0.id = $4 AND f0.workspace_id = $3
+    UNION ALL
+    SELECT f.id FROM doc_folder f JOIN subtree s ON f.parent_id = s.id WHERE f.workspace_id = $3
+)
+UPDATE doc d
+SET visibility = $1, owner_id = $2
+WHERE d.workspace_id = $3 AND d.folder_id IN (SELECT s.id FROM subtree s)
+RETURNING d.id
+`
+
+type UpdateDocFolderSubtreeDocsVisibilityParams struct {
+	Visibility  string      `json:"visibility"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	FolderID    pgtype.UUID `json:"folder_id"`
+}
+
+func (q *Queries) UpdateDocFolderSubtreeDocsVisibility(ctx context.Context, arg UpdateDocFolderSubtreeDocsVisibilityParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, updateDocFolderSubtreeDocsVisibility,
+		arg.Visibility,
+		arg.OwnerID,
+		arg.WorkspaceID,
+		arg.FolderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateDocFolderSubtreeVisibility = `-- name: UpdateDocFolderSubtreeVisibility :exec
+WITH RECURSIVE subtree AS (
+    SELECT f0.id FROM doc_folder f0 WHERE f0.id = $4 AND f0.workspace_id = $3
+    UNION ALL
+    SELECT f.id FROM doc_folder f JOIN subtree s ON f.parent_id = s.id WHERE f.workspace_id = $3
+)
+UPDATE doc_folder df
+SET visibility = $1, owner_id = $2, updated_at = now()
+WHERE df.workspace_id = $3 AND df.id IN (SELECT s.id FROM subtree s)
+`
+
+type UpdateDocFolderSubtreeVisibilityParams struct {
+	Visibility  string      `json:"visibility"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	FolderID    pgtype.UUID `json:"folder_id"`
+}
+
+func (q *Queries) UpdateDocFolderSubtreeVisibility(ctx context.Context, arg UpdateDocFolderSubtreeVisibilityParams) error {
+	_, err := q.db.Exec(ctx, updateDocFolderSubtreeVisibility,
+		arg.Visibility,
+		arg.OwnerID,
+		arg.WorkspaceID,
+		arg.FolderID,
+	)
+	return err
 }
 
 const upsertDocCollabState = `-- name: UpsertDocCollabState :exec

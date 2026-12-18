@@ -14,7 +14,6 @@ import type {
   IssueTableGroupsRequest,
   IssueTableQuerySpec,
   IssueTableRowsRequest,
-  ListGroupedIssuesParams,
   ListIssuesParams,
   ListIssuesCache,
   ListIssuesResponse,
@@ -93,10 +92,6 @@ export const issueKeys = {
     groupKey,
     { hierarchy, parentId },
   ] as const,
-  assigneeGroupsAll: (wsId: string) =>
-    [...issueKeys.all(wsId), "assignee-groups"] as const,
-  assigneeGroups: (wsId: string, filter: AssigneeGroupedIssuesFilter) =>
-    [...issueKeys.assigneeGroupsAll(wsId), filter] as const,
   /** All "my issues" queries — use for bulk invalidation. */
   myAll: (wsId: string) => [...issueKeys.all(wsId), "my"] as const,
   /** PREFIX for per-scope invalidation — no sort. */
@@ -105,13 +100,6 @@ export const issueKeys = {
   /** FULL KEY for queryOptions — includes sort. */
   myListSorted: (wsId: string, scope: string, filter: MyIssuesFilter, sort?: IssueSortParam) =>
     [...issueKeys.myList(wsId, scope, filter), sort ?? {}] as const,
-  myAssigneeGroupsAll: (wsId: string) =>
-    [...issueKeys.myAll(wsId), "assignee-groups"] as const,
-  myAssigneeGroups: (
-    wsId: string,
-    scope: string,
-    filter: AssigneeGroupedIssuesFilter,
-  ) => [...issueKeys.myAssigneeGroupsAll(wsId), scope, filter] as const,
   /** All Project Gantt queries — prefix-match key for cross-project invalidation. */
   projectGanttAll: (wsId: string) =>
     [...issueKeys.all(wsId), "project-gantt"] as const,
@@ -254,11 +242,6 @@ export type IssueFlatFilter = MyIssuesFilter &
     | "top_level_only"
     | "ids"
   >;
-
-export type AssigneeGroupedIssuesFilter = Omit<
-  ListGroupedIssuesParams,
-  "group_by" | "limit" | "offset" | "group_assignee_type" | "group_assignee_id"
->;
 
 /** Size of the issue list's first page, all categories together. */
 export const ISSUE_PAGE_SIZE = 50;
@@ -585,7 +568,24 @@ export function childIssuesOptions(wsId: string, id: string) {
     // desktop tab is showing another workspace). The global Infinity
     // staleTime would otherwise reuse an incomplete children snapshot when
     // the parent is opened again, with no later event guaranteed to heal it.
-    refetchOnMount: "always",
+    // Force a refetch on the first active observer, and fall back to `true`
+    // (refetch only when invalidated/errored) when a secondary surface such as
+    // the Inbox header `⋯` menu mounts alongside a live observer — avoiding a
+    // redundant refetch and `isFetching` flash on fresh data while still
+    // recovering after a failed refresh or outdated mark (MUL-11438).
+    refetchOnMount: (query) => {
+      const activeObservers = query.observers.filter((observer) => {
+        const enabled = observer.options.enabled;
+        return typeof enabled === "function"
+          ? enabled(query) !== false
+          : enabled !== false;
+      }).length;
+      return activeObservers <= 1 ? "always" : true;
+    },
+    // Pinned rather than inherited: readers take `isStale` to mean a realtime
+    // event marked the list outdated (see outdated-child-lists.ts), which
+    // holds only while nothing goes stale by age.
+    staleTime: Infinity,
   });
 }
 
@@ -667,7 +667,12 @@ export function childrenByParentsOptions(
 export function issueTimelineOptions(issueId: string) {
   return queryOptions({
     queryKey: issueKeys.timeline(issueId),
-    queryFn: () => api.listTimeline(issueId),
+    queryFn: ({ signal }) => api.listTimeline(issueId, { signal }),
+    // Keep focus freshness aligned with issueTasksOptions so returning to a
+    // window after sleep or a missed WS event never shows a newly completed
+    // task card without its conclusion comment and activities.
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -708,6 +713,7 @@ export async function prefetchIssuePage(
     qc.prefetchQuery(issueTimelineOptions(issueId)),
     runs && qc.prefetchQuery(issueTasksOptions(issueId)),
     qc.prefetchQuery(childIssuesOptions(wsId, issueId)),
+    qc.prefetchQuery(issueAttachmentsOptions(issueId)),
   ]);
 }
 
@@ -731,9 +737,12 @@ export function issueSubscribersOptions(issueId: string) {
   });
 }
 
-// Reports arrive over realtime; the interval only re-derives "unreachable"
-// once a daemon goes quiet, and a command expiring when its machine never
-// answers, which no event announces.
+// Reports, commands and results arrive over realtime. The interval only covers
+// what the server derives from time, which no event announces: a pending start
+// or command expiring when its machine never answers, a live environment
+// turning "unreachable" once its daemon goes quiet, and a failed start leaving
+// the list when its window passes. An issue with none of these, which is most
+// issues, waits for the next event instead of polling (MUL-11105).
 export function issueEnvironmentsOptions(wsId: string, issueId: string) {
   return queryOptions({
     queryKey: issueKeys.environments(wsId, issueId),
@@ -741,19 +750,19 @@ export function issueEnvironmentsOptions(wsId: string, issueId: string) {
     enabled: !!wsId && !!issueId,
     refetchInterval: (query) => {
       const data = query.state.data;
-      const pending = !!data && (
+      // A first read that failed keeps retrying.
+      if (!data) return 60_000;
+      if (
         data.pending_starts.length > 0 ||
         data.environments.some((env) => env.pending_action?.status === "pending")
-      );
-      return pending ? 5_000 : 60_000;
+      ) {
+        return 5_000;
+      }
+      if (data.failed_starts.length > 0 || data.environments.some((env) => env.ended_at === null)) {
+        return 60_000;
+      }
+      return false;
     },
-  });
-}
-
-export function issueUsageOptions(issueId: string) {
-  return queryOptions({
-    queryKey: issueKeys.usage(issueId),
-    queryFn: () => api.getIssueUsage(issueId),
   });
 }
 

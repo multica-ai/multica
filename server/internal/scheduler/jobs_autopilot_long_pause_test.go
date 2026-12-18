@@ -10,15 +10,25 @@ import (
 // trigger whose last stored plan_time is lastPlan.
 func planAutopilotTrigger(t *testing.T, cron string, lastPlan, now time.Time) []time.Time {
 	t.Helper()
+	return planJitteredAutopilotTrigger(t, "trigger", cron, 0,
+		LatestPlanInfo{Found: true, PlanTime: lastPlan, Status: "SUCCESS"}, now)
+}
+
+// planJitteredAutopilotTrigger runs the PlansForScope hook for one trigger
+// with the given ID and schedule jitter.
+func planJitteredAutopilotTrigger(
+	t *testing.T, triggerID, cron string, jitter time.Duration, latest LatestPlanInfo, now time.Time,
+) []time.Time {
+	t.Helper()
 	cache := newAutopilotScheduleCache()
 	cache.replace(map[string]autopilotTriggerConfig{
-		"trigger": {TriggerID: "trigger", CronExpression: cron, Timezone: "UTC"},
+		triggerID: {TriggerID: triggerID, CronExpression: cron, Timezone: "UTC"},
 	})
-	plans, err := autopilotPlansForScope(cache)(
+	plans, err := autopilotPlansForScope(cache, jitter)(
 		context.Background(),
-		Scope{Kind: ScopeKindAutopilotTrigger, ID: "trigger"},
+		Scope{Kind: ScopeKindAutopilotTrigger, ID: triggerID},
 		now,
-		LatestPlanInfo{Found: true, PlanTime: lastPlan, Status: "SUCCESS"},
+		latest,
 	)
 	if err != nil {
 		t.Fatalf("plans hook: %v", err)

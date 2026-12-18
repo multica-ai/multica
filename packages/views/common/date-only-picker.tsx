@@ -157,7 +157,7 @@ function DateOnlyPickerImpl({
       ) : (
         <DeferredTooltip trigger={popoverTrigger} content={tooltip} />
       )}
-      <PopoverContent className="w-auto p-0" align={align}>
+      <PopoverContent className="w-auto gap-0 p-0" align={align}>
         {/* Empty value first, above the calendar — the same position every
             list-backed picker puts it in, so clearing a field is always the
             top row no matter which pill was opened. Unlike a footer button it
@@ -179,6 +179,7 @@ function DateOnlyPickerImpl({
         <LazyCalendar
           mode="single"
           selected={date}
+          defaultMonth={date}
           onSelect={(d: Date | undefined) => {
             onChange(d ? toDateOnly(d) : null);
             setOpen(false);

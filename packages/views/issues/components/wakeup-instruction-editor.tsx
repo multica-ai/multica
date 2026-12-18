@@ -8,6 +8,7 @@ import {
   useEditWakeupInstruction,
 } from "@multica/core/issues/wakeups";
 import type { IssueWakeup } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import {
@@ -190,7 +191,7 @@ function InstructionForm({
           setError("");
         }}
         onKeyDown={(event) => {
-          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !isImeComposing(event)) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }

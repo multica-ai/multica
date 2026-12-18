@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useModalStore } from "@multica/core/modals";
 import type { Issue } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
@@ -34,10 +35,12 @@ function I18nWrapper({ children }: { children: ReactNode }) {
 const mockParentIssue = vi.hoisted(() => ({ value: null as Issue | null }));
 const mockPush = vi.hoisted(() => vi.fn());
 const mockCreateIssue = vi.hoisted(() => vi.fn());
+const mockUpdateIssue = vi.hoisted(() => vi.fn());
 const mockRecordAssigneePick = vi.hoisted(() => vi.fn());
 const assigneePickerProps = vi.hoisted(() => ({ recordPicks: undefined as boolean | undefined }));
 type VoiceOptions = { insert: (text: string) => boolean; submit?: () => void };
 const voiceOptions = vi.hoisted(() => ({ last: null as VoiceOptions | null }));
+const contentEditorRenders = vi.hoisted(() => ({ count: 0 }));
 
 // Voice input has its own tests; here only its wiring to the editor matters.
 vi.mock("../voice", () => ({
@@ -51,6 +54,7 @@ vi.mock("../voice", () => ({
 const mockCreateCommentSubIssue = vi.hoisted(() => vi.fn());
 const mockAttachLabel = vi.hoisted(() => vi.fn());
 const mockListProperties = vi.hoisted(() => vi.fn());
+const mockListProjects = vi.hoisted(() => vi.fn());
 const mockSetIssueProperty = vi.hoisted(() => vi.fn());
 const mockSetShared = vi.hoisted(() => vi.fn());
 const mockSetManual = vi.hoisted(() => vi.fn());
@@ -226,6 +230,7 @@ let mockUploadIdSeq = 0;
 // real component and its click contract is what the test exercises.
 vi.mock("../navigation/context", () => ({
   useNavigation: () => ({ push: mockPush }),
+  useOptionalNavigation: () => ({ push: mockPush }),
 }));
 
 vi.mock("@multica/core/paths", () => ({
@@ -301,7 +306,7 @@ vi.mock("@multica/core/issues/mutations", () => ({
       data: unknown;
     }) => mockCreateCommentSubIssue(anchorCommentId, data),
   }),
-  useUpdateIssue: () => ({ mutate: vi.fn() }),
+  useUpdateIssue: () => ({ mutate: mockUpdateIssue }),
 }));
 
 vi.mock("@multica/core/labels", () => ({
@@ -359,6 +364,7 @@ vi.mock("@multica/core/api", async () => {
     api: {
       createCommentSubIssue: mockCreateCommentSubIssue,
       listProperties: mockListProperties,
+      listProjects: mockListProjects,
       setIssueProperty: mockSetIssueProperty,
       uploadFile: mockApiUploadFile,
     },
@@ -378,6 +384,7 @@ vi.mock("../editor", async () => {
     "../editor/use-composer-submit",
   );
   const ContentEditor = forwardRef(({ defaultValue, onUpdate, onSubmit, onUploadFile, onUploadingChange, placeholder, attachments }: any, ref: any) => {
+    contentEditorRenders.count += 1;
     const valueRef = useRef(defaultValue || "");
     const [value, setValue] = useState(defaultValue || "");
     // Mirrors the real editor's `uploading` node attrs: the placeholder is in
@@ -685,6 +692,7 @@ function renderModal(element: React.ReactElement) {
 describe("CreateIssueModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockListProjects.mockReset();
     mockParentIssue.value = null;
     mockQuickCreateStore.keepOpen = false;
     mockCreateSettingsStore.manualCreateFields = DEFAULT_MANUAL_FIELDS;
@@ -902,6 +910,23 @@ describe("CreateIssueModal", () => {
 
     expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/TES-123");
     expect(mockToastDismiss).toHaveBeenCalledWith("toast-1");
+  });
+
+  // MUL-10485: every title input event (IME composition updates included)
+  // used to re-render the whole form, which made typing lag on slower
+  // machines. Only the empty/non-empty flip may re-render it.
+  it("does not re-render the form on each title keystroke", async () => {
+    const user = userEvent.setup();
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    const title = screen.getByPlaceholderText("Issue title");
+
+    await user.type(title, "S");
+    const afterFirstKey = contentEditorRenders.count;
+    await user.type(title, "hip the fix");
+
+    expect(contentEditorRenders.count).toBe(afterFirstKey);
+    expect(mockSetManual).toHaveBeenLastCalledWith({ title: "Ship the fix" });
+    expect(screen.getByRole("button", { name: "Create issue" })).not.toHaveAttribute("aria-disabled");
   });
 
   it("records only the assignee picked by hand and finally submitted", async () => {
@@ -1829,6 +1854,43 @@ describe("CreateIssueModal", () => {
     expect(mockSetAgent).toHaveBeenCalledWith({ prompt: "Refactor auth" });
   });
 
+  // A project deleted or archived since it was picked (e.g. a failed Quick
+  // Create recovered from the inbox, #12639) takes no new issues. Once the
+  // project list loads it is cleared, from the draft too, so the picker and
+  // the create agree instead of the server rejecting the create.
+  it("clears a drafted project that no longer exists once the projects list loads", async () => {
+    mockDraftStore.draft.shared.projectId = "proj-gone";
+    mockListProjects.mockResolvedValue({ projects: [] });
+
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none"),
+    );
+    expect(mockSetShared).toHaveBeenCalledWith({ projectId: undefined });
+  });
+
+  it("clears an archived project passed in by the opener, and keeps a live one", async () => {
+    mockListProjects.mockResolvedValue({
+      projects: [
+        { id: "proj-archived", title: "Old", archived_at: "2026-12-01T00:00:00Z" },
+        { id: "proj-live", title: "Web", archived_at: null },
+      ],
+    });
+
+    const archived = renderModal(<CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-archived" }} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none"),
+    );
+    archived.unmount();
+
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-live" }} />);
+    await waitFor(() => expect(mockListProjects).toHaveBeenCalledTimes(2));
+    // Let the list settle and the sweep run before checking it kept the project.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-live");
+  });
+
   it("opens without a project when asked for none, over an unfinished draft's project", async () => {
     const user = userEvent.setup();
     const firstOpen = renderModal(<CreateIssueModal onClose={vi.fn()} />);
@@ -2467,6 +2529,124 @@ describe("CreateIssueModal", () => {
       expect(footer?.className).toContain("sm:flex");
       expect(create.parentElement).toBe(footer);
       expect(create.className).toContain("justify-self-end");
+    });
+  });
+
+  describe("parked creation & handoff-safe toast (MUL-11419)", () => {
+    it("passes suppress_run when creating in a parked status and routes toast quick-start through workflow handoff confirmation", async () => {
+      const user = userEvent.setup();
+      mockUpdateIssue.mockReset();
+      const openSpy = vi.spyOn(useModalStore.getState(), "open").mockImplementation(() => {});
+      mockDraftStore.draft.manual.status = "backlog";
+      mockDraftStore.draft.manual.assigneeType = "agent";
+      mockDraftStore.draft.manual.assigneeId = "bot";
+      mockCreateIssue.mockResolvedValueOnce({
+        id: "issue-parked-1",
+        identifier: "MUL-99",
+        title: "Parked task",
+        status: "backlog",
+        project_id: "proj-1",
+        assignee_type: "agent",
+        assignee_id: "bot",
+        run_outcome: {
+          target_type: "agent",
+          target_id: "bot",
+          status: "deferred",
+          reason_code: "deferred",
+        },
+      });
+
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+      await user.type(screen.getByPlaceholderText("Issue title"), "Parked task");
+      await user.click(screen.getByRole("button", { name: "Create & park" }));
+
+      await waitFor(() =>
+        expect(mockCreateIssue).toHaveBeenCalledWith(
+          expect.objectContaining({
+            status: "backlog",
+            assignee_type: "agent",
+            assignee_id: "bot",
+            suppress_run: true,
+          }),
+        ),
+      );
+
+      // Render the custom toast produced by onSubmit and click "Move to Todo & start".
+      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
+      expect(renderToast).toBeTypeOf("function");
+      const toastView = render(<I18nWrapper>{renderToast!("toast-1")}</I18nWrapper>);
+      expect(toastView.getByText("Issue created (paused in Backlog)")).toBeInTheDocument();
+      await user.click(toastView.getByRole("button", { name: "Move to Todo & start" }));
+
+      expect(openSpy).toHaveBeenCalledWith("issue-workflow-handoff", {
+        issueId: "issue-parked-1",
+        identifier: "MUL-99",
+        status: "todo",
+      });
+      expect(mockUpdateIssue).not.toHaveBeenCalled();
+      openSpy.mockRestore();
+    });
+
+    it("surfaces run_suppressed as not started without offering Move to Todo & start", async () => {
+      const user = userEvent.setup();
+      mockDraftStore.draft.manual.status = "backlog";
+      mockDraftStore.draft.manual.assigneeType = "agent";
+      mockDraftStore.draft.manual.assigneeId = "bot";
+      mockCreateIssue.mockResolvedValueOnce({
+        id: "issue-suppressed-1",
+        identifier: "MUL-101",
+        title: "Suppressed after concurrent toggle",
+        status: "backlog",
+        assignee_type: "agent",
+        assignee_id: "bot",
+        run_outcome: {
+          target_type: "agent",
+          target_id: "bot",
+          status: "deferred",
+          reason_code: "run_suppressed",
+        },
+      });
+
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+      await user.type(screen.getByPlaceholderText("Issue title"), "Suppressed after concurrent toggle");
+      await user.click(screen.getByRole("button", { name: "Create & park" }));
+
+      await waitFor(() => expect(mockToastCustom).toHaveBeenCalled());
+      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
+      const toastView = render(<I18nWrapper>{renderToast!("toast-suppressed")}</I18nWrapper>);
+      expect(toastView.getByText("Issue created (not started)")).toBeInTheDocument();
+      expect(toastView.queryByRole("button", { name: "Move to Todo & start" })).not.toBeInTheDocument();
+    });
+
+    it("trusts server run_outcome over a stale local parked cache in the post-create toast", async () => {
+      const user = userEvent.setup();
+      mockDraftStore.draft.manual.status = "backlog";
+      mockDraftStore.draft.manual.assigneeType = "agent";
+      mockDraftStore.draft.manual.assigneeId = "bot";
+      mockCreateIssue.mockResolvedValueOnce({
+        id: "issue-started-1",
+        identifier: "MUL-100",
+        title: "Already started",
+        status: "backlog",
+        assignee_type: "agent",
+        assignee_id: "bot",
+        run_outcome: {
+          target_type: "agent",
+          target_id: "bot",
+          status: "queued",
+          reason_code: "queued",
+        },
+      });
+
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+      await user.type(screen.getByPlaceholderText("Issue title"), "Already started");
+      await user.click(screen.getByRole("button", { name: "Create & park" }));
+
+      await waitFor(() => expect(mockToastCustom).toHaveBeenCalled());
+      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
+      const toastView = render(<I18nWrapper>{renderToast!("toast-2")}</I18nWrapper>);
+      expect(toastView.getByText("Issue created")).toBeInTheDocument();
+      expect(toastView.queryByRole("button", { name: "Move to Todo & start" })).not.toBeInTheDocument();
     });
   });
 });
