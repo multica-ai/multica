@@ -4,13 +4,29 @@ const NON_TYPING_MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 export const QUIET_TYPING_WINDOW_MS = 1500;
 
 /**
+ * Modal overlays that occupy the user's attention. Base UI's `Dialog.Popup`,
+ * `AlertDialog.Popup`, and `Sheet` do not set `aria-modal="true"`, and callers
+ * frequently pass custom `data-slot` names (e.g. `trial-ended`, `compact-nav-sheet`).
+ * Match the immutable `data-modal-surface` attribute stamped on `@multica/ui`
+ * dialog/alert-dialog/sheet popups, plus their backdrop slots and WAI-ARIA roles.
+ */
+const MODAL_OVERLAY_SELECTOR = [
+  "[role='dialog'][aria-modal='true']",
+  "[role='alertdialog']",
+  "[data-modal-surface]:not([data-closed])",
+  "[data-slot='dialog-overlay']:not([data-closed])",
+  "[data-slot='alert-dialog-overlay']:not([data-closed])",
+  "[data-slot='sheet-overlay']:not([data-closed])",
+].join(", ");
+
+/**
  * Nothing is open or being typed into. A card that appears mid-sentence or
  * over a dialog reads as an interruption, so callers wait for or skip such
  * moments rather than showing anyway.
  */
 export function isQuietMoment(): boolean {
   if (document.visibilityState !== "visible") return false;
-  if (document.querySelector("[role='dialog'][aria-modal='true'], [role='alertdialog']")) return false;
+  if (document.querySelector(MODAL_OVERLAY_SELECTOR)) return false;
   // Wait out bottom-right Sonner toasts (e.g. "Status updated · Undo") so a
   // corner card never slides underneath an active toast's action buttons.
   if (document.querySelector("[data-sonner-toast]")) return false;

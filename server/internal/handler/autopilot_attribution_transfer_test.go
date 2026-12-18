@@ -172,3 +172,83 @@ func TestUpdateAutopilotTrigger_NoOpEditDoesNotTransfer(t *testing.T) {
 		t.Errorf("trigger publisher = %s, want unchanged creator %s (no-op edit must not transfer)", got, creatorA)
 	}
 }
+
+// A label-only PATCH must merge with the schedule that won the row lock.
+// Comparing against the stale enabled flag would also republish the rule.
+func TestUpdateAutopilotTrigger_LabelPreservesConcurrentScheduleEdit(t *testing.T) {
+	ctx := t.Context()
+	editor := seedTransferMember(t, "schedule-editor")
+	apID := createWebhookTestAutopilot(t, createWebhookTestAgent(t, "Schedule Agent"), "active", "run_only")
+	id := seedScheduleTriggerPublishedBy(t, apID, editor)
+	versionCount := func() int {
+		t.Helper()
+		var count int
+		if err := testPool.QueryRow(ctx, "SELECT count(*) FROM autopilot_rule_version WHERE autopilot_id = $1", apID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	before := versionCount()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE autopilot_trigger
+		SET cron_expression = '15 * * * *', timezone = 'Asia/Tokyo', enabled = false
+		WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	req := newRequest("PATCH", "/api/autopilots/"+apID+"/triggers/"+id, map[string]any{"label": "Renamed"})
+	req = withURLParams(req, "id", apID, "triggerId", id)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		testHandler.UpdateAutopilotTrigger(w, req)
+	}()
+	// No wall-clock deadline: a loaded CI runner can stall, and go test -timeout
+	// bounds a real hang. Finishing before blocking means the PATCH skipped the lock.
+	holderPID := int(tx.Conn().PgConn().PID())
+	for blocked := false; !blocked; {
+		select {
+		case <-done:
+			t.Fatalf("label PATCH finished without waiting for the schedule edit: %d %s", w.Code, w.Body.String())
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+		var waiting int
+		if err := testPool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND state = 'active'
+			  AND wait_event_type = 'Lock'
+			  AND $1::int = ANY(pg_blocking_pids(pid))
+		`, holderPID).Scan(&waiting); err != nil {
+			t.Fatalf("probe waiters blocked by pid %d: %v", holderPID, err)
+		}
+		blocked = waiting > 0
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if w.Code != http.StatusOK {
+		t.Fatalf("PATCH returned %d: %s", w.Code, w.Body.String())
+	}
+	got, err := testHandler.Queries.GetAutopilotTrigger(ctx, parseUUID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Label.String != "Renamed" || got.CronExpression.String != "15 * * * *" || got.Timezone.String != "Asia/Tokyo" || got.Enabled {
+		t.Errorf("label=%q cron=%q timezone=%q enabled=%t", got.Label.String, got.CronExpression.String, got.Timezone.String, got.Enabled)
+	}
+	if publisher := triggerPublisherMember(t, id); publisher != editor {
+		t.Errorf("label edit changed publisher from %s to %s", editor, publisher)
+	}
+	if after := versionCount(); after != before {
+		t.Errorf("label edit changed rule version count from %d to %d", before, after)
+	}
+}

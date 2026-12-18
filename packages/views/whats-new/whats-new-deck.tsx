@@ -58,6 +58,7 @@ export function deckBlocker(): DeckBlocker | null {
   const session = useSessionPromptStore.getState();
   if (session.deckDealt) return "dealt";
   if (session.surveyPending) return "survey";
+  if (session.updatePending) return "corner";
   if (session.corner !== null && session.corner !== "whats-new") return "corner";
   if (useChatStore.getState().isOpen) return "chat";
   if (!isQuietMoment()) return "busy";

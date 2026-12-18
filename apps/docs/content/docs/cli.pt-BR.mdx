@@ -113,6 +113,7 @@ multica workspace member invite admin@example.com --role admin
 # Visualizar e buscar
 multica issue list
 multica issue get MUL-123
+multica issue get MUL-123 --fields id,title,status,due_date --compact
 multica issue search "login failure"
 
 # Criar e atualizar
@@ -530,9 +531,9 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | Comando | Subcomando | Finalidade | Principais flags |
 | --- | --- | --- | --- |
 | `issue` | `list` | Listar tarefas | `--status`, `--include-closed` (inclui também as tarefas canceladas, ocultas por padrão), `--priority`, `--assignee`, `--project`, `--blocked` (apenas tarefas aguardando bloqueios não concluídos ou etapas anteriores), `--updated-since` / `--updated-until` (limites RFC3339 em par), `--metadata` (repetível), `--property` (repetível, `"Name=Value"` ou comparação como `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`; `__none__` casa valores não definidos), `--limit`, `--offset`, `--sort` (incl. `property:<name-or-id>`), `--full-id`, `--fields` (somente JSON; campos separados por vírgula a manter), `--resolve-properties` (somente JSON; linhas com nomes de propriedade, opção e membro ao lado dos IDs armazenados) |
-| | `get <id>` | Exibir uma tarefa (`pinned_comments` apenas em JSON) | `--resolve-properties` (somente JSON; linhas com nomes de propriedade, opção e membro ao lado dos IDs armazenados) |
-| | `create` | Criar uma tarefa | `--title` (obrigatório), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` (repetível; chave da tarefa ou UUID para aguardar antes de iniciar), `--project`, `--start-date`, `--due-date`, `--attachment` (repetível), `--property` (repetível), `--allow-duplicate` (cria mesmo quando já existe tarefa aberta com o mesmo título) |
-| | `update <id>` | Atualizar campos da tarefa | Mesmos campos de `create`, mais `--remove-blocked-by` (repetível; remove bloqueio manual), `--description-base-revision` (de `issue get`; recusa sobrescritas desatualizadas da descrição), `--position`, `--no-start`, `--duplicate-of` |
+| | `get <id>` | Exibir uma tarefa (`pinned_comments` apenas em JSON) | Somente para JSON. `--fields` (campos separados por vírgula), `--compact` (omite valores `null`, arrays e objetos vazios), `--resolve-properties` (linhas com nomes de propriedade, opção e membro ao lado dos IDs armazenados) |
+| | `create` | Criar uma tarefa | `--title` (obrigatório), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--stage`, `--blocked-by` (repetível; chave da tarefa ou UUID para aguardar antes de iniciar), `--project`, `--start-date`, `--due-date`, `--attachment` (repetível), `--property` (repetível), `--no-start` (impede o início apenas na criação. Remover bloqueios ainda pode iniciar a execução), `--allow-duplicate` (cria mesmo quando já existe tarefa aberta com o mesmo título) |
+| | `update <id>` | Atualizar campos da tarefa | Opções de `create`, exceto `--allow-duplicate` e `--property`, mais `--remove-blocked-by` (repetível; remove bloqueio manual), `--description-base-revision` (de `issue get`; recusa sobrescritas desatualizadas da descrição), `--position`, `--duplicate-of` |
 | | `edit-description <id>` | Substituir texto exato na descrição de uma tarefa sem reescrever o corpo inteiro | `--old` / `--old-file` (obrigatório), `--new` / `--new-file` (obrigatório), `--replace-all` |
 | | `batch update <id>...` | Aplicar uma alteração a várias tarefas | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
 | | `delete <id>...` | Excluir permanentemente uma ou mais tarefas | `--yes` pula confirmação; aceita chaves de tarefa ou UUIDs completos; `--dry-run` |
@@ -620,7 +621,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | Comando | Subcomando | Finalidade | Principais flags |
 | --- | --- | --- | --- |
 | `daemon` | `start` | Iniciar o daemon local | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` significa sem limite), `--max-concurrent-tasks`, `--no-auto-update`; cada uma tem uma variável de ambiente `MULTICA_*` correspondente |
-| | `stop` / `status` / `restart` | Parar, verificar status, reiniciar (`restart` aceita as mesmas flags de `start`) | |
+| | `stop` / `status` / `restart` | Parar, verificar status, reiniciar (`restart` aceita as mesmas flags de `start`) | `stop --force` aguarda o encerramento normal antes de forçar a saída |
 | | `logs` | Ver logs do daemon | `--follow`, `--lines` |
 | | `disk-usage` | Ver uso de disco local | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | Liberar espaço em disco dos workspaces e caches do daemon (indisponível dentro de uma tarefa gerenciada pelo daemon) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` ou `json`) |
