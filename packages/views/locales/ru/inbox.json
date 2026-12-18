@@ -298,5 +298,14 @@
     "clear_and_continue": "Сбросить фильтры и продолжить",
     "undo_item": "Отменить {{label}}",
     "just_done_archived": "{{label}} отмечена как выполненная и архивирована"
+  },
+  "quick_create_toast": {
+    "created": "Создана задача {{identifier}}: {{title}}",
+    "failed": "Не удалось создать задачу",
+    "unconfirmed": "Проверьте, создана ли задача",
+    "open_issue": "Открыть задачу",
+    "view_reason": "Посмотреть причину",
+    "view_details": "Подробнее",
+    "dismiss": "Закрыть"
   }
 }

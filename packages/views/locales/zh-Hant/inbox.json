@@ -271,5 +271,14 @@
     "clear_and_continue": "清除篩選，繼續處理",
     "undo_item": "復原 {{label}}",
     "just_done_archived": "剛將 {{label}} 標為完成並封存"
+  },
+  "quick_create_toast": {
+    "created": "已建立 {{identifier}}：{{title}}",
+    "failed": "建立任務失敗",
+    "unconfirmed": "需要確認任務是否已建立",
+    "open_issue": "開啟任務",
+    "view_reason": "查看原因",
+    "view_details": "查看詳情",
+    "dismiss": "關閉"
   }
 }

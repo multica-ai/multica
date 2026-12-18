@@ -76,6 +76,11 @@ vi.mock("@multica/views/platform", () => ({
   useDesktopUnreadBadge: () => {},
 }));
 
+// The quick-create reminder listens on the realtime socket.
+vi.mock("@multica/views/inbox/quick-create-outcome-toast", () => ({
+  QuickCreateOutcomeToasts: () => null,
+}));
+
 // Each workspace-scoped component gets a marker so the assertions can tell
 // which of them the shell decided to mount.
 vi.mock("@multica/views/layout", () => ({

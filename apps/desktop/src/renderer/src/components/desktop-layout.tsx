@@ -21,6 +21,8 @@ import {
   useSidebar,
 } from "@multica/ui/components/ui/sidebar";
 import { ModalRegistry } from "@multica/views/modals/registry";
+// Its own entry, so the Inbox page stays a lazy route chunk.
+import { QuickCreateOutcomeToasts } from "@multica/views/inbox/quick-create-outcome-toast";
 import {
   AppBottomBar,
   AppRail,
@@ -584,6 +586,7 @@ export function DesktopShell() {
               <AppShellProvider renderedPathname={renderedPathname}>
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}
+                  {slug && <QuickCreateOutcomeToasts />}
                   {slug && (
                     <DesktopAppMenuBridge
                       slug={slug}

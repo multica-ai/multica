@@ -271,5 +271,14 @@
     "clear_and_continue": "フィルターを解除して続ける",
     "undo_item": "{{label}} を元に戻す",
     "just_done_archived": "{{label}} を完了にしてアーカイブしました"
+  },
+  "quick_create_toast": {
+    "created": "{{identifier}} を作成しました：{{title}}",
+    "failed": "タスクを作成できませんでした",
+    "unconfirmed": "タスクが作成されたか確認してください",
+    "open_issue": "タスクを開く",
+    "view_reason": "理由を見る",
+    "view_details": "詳細を見る",
+    "dismiss": "閉じる"
   }
 }

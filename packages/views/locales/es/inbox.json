@@ -280,5 +280,14 @@
     "clear_and_continue": "Limpiar filtros y continuar",
     "undo_item": "Deshacer {{label}}",
     "just_done_archived": "Se marcó {{label}} como completado y se archivó"
+  },
+  "quick_create_toast": {
+    "created": "Tarea {{identifier}} creada: {{title}}",
+    "failed": "No se pudo crear la tarea",
+    "unconfirmed": "Comprueba si se creó la tarea",
+    "open_issue": "Abrir tarea",
+    "view_reason": "Ver motivo",
+    "view_details": "Ver detalles",
+    "dismiss": "Cerrar"
   }
 }
