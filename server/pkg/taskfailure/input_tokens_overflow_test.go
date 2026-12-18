@@ -21,6 +21,9 @@ func TestInputTokensOverModelLimit(t *testing.T) {
 		{"provider json body", `API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"This request has 1234567 input tokens, but claude-opus-5-5 supports up to 1000000 tokens."}}`, true},
 		{"grouped digits", "This request has 1,623,976 input tokens, but the model supports up to 1,000,000 tokens", true},
 		{"upper case", "THIS REQUEST HAS ~1234567 INPUT TOKENS, BUT CLAUDE-OPUS-5-5 SUPPORTS UP TO 1000000 TOKENS.", true},
+		// The resume queries' `.` spans newlines in PostgreSQL, so the Go
+		// predicate must agree when the counts land on separate lines.
+		{"counts on separate lines", "This request has ~1234567 input tokens,\nbut claude-opus-5-5 supports up to 1000000 tokens.", true},
 
 		// A per-minute quota can carry the same two counts. Waiting it out
 		// works, so it must not retire the session.

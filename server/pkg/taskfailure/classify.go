@@ -518,10 +518,11 @@ var contextWindowExceededWitnesses = []string{
 // rejection.
 //
 // Both counts are required: the request's input tokens and the model's
-// maximum. Keep in sync with the GetLastTaskSession / GetLastChatTaskSession
-// resume queries (pkg/db/queries), which apply the same guard to rows an older
-// daemon left as agent_error.unknown.
-var inputTokensOverModelLimitRe = regexp.MustCompile(`(?i)[0-9][0-9,]*\s+input tokens\b.{0,200}?\bsupports up to\s+[0-9][0-9,]*\s+tokens\b`)
+// maximum. (?s) lets the gap span a newline, as `.` does in PostgreSQL. Keep in
+// sync with the GetLastTaskSession / GetLastChatTaskSession /
+// GetLastDocTaskSession resume queries (pkg/db/queries), which apply the same
+// guard to rows an older daemon left as agent_error.unknown.
+var inputTokensOverModelLimitRe = regexp.MustCompile(`(?is)[0-9][0-9,]*\s+input tokens\b.{0,200}?\bsupports up to\s+[0-9][0-9,]*\s+tokens\b`)
 
 // InputTokensOverModelLimit reports a request rejected because its input token
 // count exceeds the model's maximum. A per-minute quota can be worded with the
