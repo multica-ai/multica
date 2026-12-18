@@ -162,6 +162,9 @@ type ExecOptions struct {
 	// through Claude Code's --settings flag. It currently carries restrictive
 	// runtime-skill overrides only; other providers ignore it.
 	ClaudeSettingsPath string
+	// ClaudeMcpOverlayOnly means McpConfig adds Connected Apps to an
+	// otherwise unmanaged run. Claude should still load its native sources.
+	ClaudeMcpOverlayOnly bool
 	// SupplementHookCommand is the argv of the provider's multica hook relay
 	// (the daemon's own binary followed by CursorHookHelperArg or
 	// AntigravityHookHelperArg). The cursor and antigravity backends need it,

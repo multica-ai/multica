@@ -222,7 +222,7 @@ Anyone with access to the issue can read an environment's logs. Multica redacts 
 | Running | Ready, or listening (for a detected server). |
 | Exited | Its processes ended on their own, for example after a crash. The exit code and last lines of output are shown. |
 | Stopped | Stopped by an agent, a member, or its TTL ("Stopped when it expired"). |
-| Not responding | The machine running it has not reported it for three minutes: the daemon stopped, or the machine is asleep or offline. It shows its real state again once the daemon reports in. |
+| Not responding | The machine running it is offline, as its runtime shows: the daemon stopped, or the machine is asleep or lost its connection. It shows its real state again once the runtime is back online. |
 
 While the daemon is down, it does not supervise anything; environments whose processes are still alive are picked up again when it restarts. A run directory with a running environment is not removed by the daemon's workspace cleanup until the environment stops.
 

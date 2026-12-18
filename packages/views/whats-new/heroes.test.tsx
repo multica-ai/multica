@@ -39,6 +39,9 @@ describe("What's new hero art", () => {
     ["multica-mcp", ["Remote MCP Server URL", "OAuth 2.1 · No key", "Copy URL", "via MCP · Claude Code"]],
     ["workflow-routing", ["What this step does", "In Review", "# Reference a step", "or type #", "Next step", "By instructions"]],
     ["workspace-plans", ["Business", "Recommended", "Everything in Pro", "Private projects and member-level access", "Try Business free", "Start Business trial"]],
+    ["agent-questions", ["Recommended", "Other", "Builder continues once you answer", "Submit answer"]],
+    ["skill-trigger", ["$co", "Enabled on agent", "$code-review", "Workspace skills (for this run, if both sides have access)", "$copywriting"]],
+    ["mention-tabs", ["@", "All", "People", "Issues & Docs", "Issues", "MUL-12", "Docs", "Deploy"]],
   ])("draws %s from the product's own strings", (id, texts) => {
     const { container } = renderHero(id, "en");
     for (const text of texts) expect(container).toHaveTextContent(text);

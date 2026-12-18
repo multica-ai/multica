@@ -180,12 +180,17 @@ func TestEphemeralSkills_RestrictedSkillRequiresRunPrincipalAccess(t *testing.T)
 		t.Fatalf("attachClaimEphemeralSkills allowed slim: %v", err)
 	} else if n != 1 || len(respOKSlim.Agent.SkillRefs) != 1 {
 		t.Fatalf("expected 1 slim ephemeral skill, got n=%d refs=%+v", n, respOKSlim.Agent.SkillRefs)
+	} else if !respOKSlim.Agent.SkillRefs[0].Ephemeral {
+		// Unmarked, the daemon would list it in the cached brief (MUL-5377).
+		t.Fatal("slim ephemeral skill ref is not marked ephemeral")
 	}
 	respOKLegacy := AgentTaskResponse{Agent: &TaskAgentData{ID: agentID}}
 	if n, err := testHandler.attachClaimEphemeralSkills(ctx, &taskRow, mustTestUUID(t, testWorkspaceID), mustTestUUID(t, senderMember), &respOKLegacy, candidates, false); err != nil {
 		t.Fatalf("attachClaimEphemeralSkills allowed legacy: %v", err)
 	} else if n != 1 || len(respOKLegacy.Agent.Skills) != 1 {
 		t.Fatalf("expected 1 legacy ephemeral skill, got n=%d", n)
+	} else if !respOKLegacy.Agent.Skills[0].Ephemeral {
+		t.Fatal("legacy ephemeral skill bundle is not marked ephemeral")
 	}
 	resolveBundles(t, testHandler, runtimeID, taskID, workspaceRef(restrictedSkill)).Want(http.StatusOK)
 }

@@ -3763,6 +3763,10 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 				errMsg = "codex turn failed"
 			}
 			c.setTurnError(errMsg)
+		} else if !aborted && status != "completed" {
+			// The notification closes the turn, but only an explicit completed
+			// status confirms success. Preserve any earlier protocol error.
+			c.setTurnError("codex turn/completed missing a valid terminal status")
 		}
 
 		// Extract usage from turn/completed if present (e.g. params.turn.usage).

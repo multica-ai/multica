@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
@@ -276,8 +278,14 @@ func finishFailure(
 	if errorCode == "" {
 		errorCode = "handler_error"
 	}
+	// A partial rune would make Postgres reject the entire update.
+	errorMsg = util.SanitizeTextForPostgres(errorMsg)
 	if len(errorMsg) > 4000 {
-		errorMsg = errorMsg[:4000]
+		end := 4000
+		for !utf8.RuneStart(errorMsg[end]) {
+			end--
+		}
+		errorMsg = errorMsg[:end]
 	}
 
 	tag, err := pool.Exec(ctx, `

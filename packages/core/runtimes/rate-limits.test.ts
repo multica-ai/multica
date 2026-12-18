@@ -28,7 +28,9 @@ describe("describeRateLimitWindow", () => {
     const observed = new Date(RESET - 2 * HOUR - 14 * 60_000).toISOString();
     const view = describeRateLimitWindow(session(72), observed, Date.parse(observed));
     expect(view.tone).toBe("warning");
+    expect(view.remaining).toBe(28);
     expect(view.elapsedPercent).toBeCloseTo(55.3, 0);
+    expect(view.remainingTimePercent).toBeCloseTo(44.7, 0);
     expect(view.aheadOfPace).toBe(17);
     // 28% left at 72%/166min burns in ~65 minutes, before the 14:00 reset.
     expect(view.runsOutInMinutes).toBe(65);
@@ -65,6 +67,7 @@ describe("describeRateLimitWindow", () => {
     for (const window of [session(100), session(40, { status: "rejected" })]) {
       const view = describeRateLimitWindow(window, observed, Date.parse(observed));
       expect(view.limited).toBe(true);
+      expect(view.remaining).toBe(0);
       expect(view.tone).toBe("critical");
       expect(view.aheadOfPace).toBeUndefined();
     }
@@ -74,6 +77,7 @@ describe("describeRateLimitWindow", () => {
     const view = describeRateLimitWindow(session(95), new Date(RESET - HOUR).toISOString(), RESET + 60_000);
     expect(view.hasReset).toBe(true);
     expect(view.used).toBeUndefined();
+    expect(view.remaining).toBeUndefined();
     expect(view.tone).toBe("normal");
     expect(view.limited).toBe(false);
     expect(view.resetsInMinutes).toBeUndefined();
@@ -111,6 +115,10 @@ describe("runtimeReportsRateLimits", () => {
   it("covers the CLIs that report rate limits", () => {
     expect(runtimeReportsRateLimits("claude")).toBe(true);
     expect(runtimeReportsRateLimits("codex")).toBe(true);
+    expect(runtimeReportsRateLimits("antigravity")).toBe(true);
+    expect(runtimeReportsRateLimits("grok")).toBe(true);
+    expect(runtimeReportsRateLimits("copilot")).toBe(false);
+    expect(runtimeReportsRateLimits("kimi")).toBe(false);
     expect(runtimeReportsRateLimits("cursor")).toBe(false);
   });
 });

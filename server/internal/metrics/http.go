@@ -72,6 +72,7 @@ var daemonVersionRoutes = map[string]struct{}{
 	"/api/daemon/tasks/{taskId}/status":            {},
 	"/api/daemon/tasks/{taskId}/supplements/claim": {},
 	"/api/daemon/tasks/{taskId}/messages":          {},
+	"/api/daemon/tasks/{taskId}/environments":      {},
 }
 
 // DaemonVersionRoutes returns the routes split by daemon version on

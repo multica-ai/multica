@@ -801,15 +801,26 @@ type TaskEnvironmentReport struct {
 
 // ReportTaskEnvironments replaces the task's environment snapshot; whatever
 // it leaves out the server records as stopped. controllable tells the server
-// this daemon carries out environment commands.
-func (c *Client) ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) error {
+// this daemon carries out environment commands. changesOnly reports that the
+// server needs an unchanged snapshot only every environmentChangesOnlyResend;
+// older servers never say so and expect it every environmentHeartbeat.
+func (c *Client) ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) (changesOnly bool, err error) {
 	if envs == nil {
 		envs = []TaskEnvironmentReport{}
 	}
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/environments", taskID), map[string]any{
+	var resp struct {
+		ChangesOnly bool `json:"changes_only"`
+	}
+	err = c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/environments", taskID), map[string]any{
 		"environments": envs,
 		"controllable": true,
-	}, nil)
+	}, responseDecoder(func(r io.Reader) error {
+		// A 2xx means the snapshot is stored. An unreadable body only means
+		// the server did not opt out of heartbeats.
+		_ = json.NewDecoder(r).Decode(&resp)
+		return nil
+	}))
+	return err == nil && resp.ChangesOnly, err
 }
 
 // ReportTaskEnvironmentConfigs records what a finished task's repositories
@@ -837,6 +848,14 @@ func (c *Client) ReportTaskContextReceipt(ctx context.Context, taskID string, re
 // state of the task's runtime.
 func (c *Client) ReportTaskRateLimits(ctx context.Context, taskID string, snapshot agent.RateLimitSnapshot) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/rate-limits", taskID), map[string]any{
+		"rate_limits": snapshot,
+	}, nil)
+}
+
+// ReportRuntimeRateLimits posts a subscription rate-limit snapshot probed
+// directly by the daemon for runtimeID (including while idle).
+func (c *Client) ReportRuntimeRateLimits(ctx context.Context, runtimeID string, snapshot agent.RateLimitSnapshot) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/rate-limits", runtimeID), map[string]any{
 		"rate_limits": snapshot,
 	}, nil)
 }
