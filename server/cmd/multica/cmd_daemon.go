@@ -1438,6 +1438,7 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(os.Stderr, "Stopping daemon (pid %d)...\n", int(pid))
 			if err := requestDaemonShutdown(healthPort); err != nil {
 				if p, perr := os.FindProcess(int(pid)); perr == nil {
+					preventSupervisorRestart(profile)
 					_ = p.Kill()
 				}
 			}
@@ -1453,6 +1454,11 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 				}
 			}
 		}
+	} else {
+		// Nothing answers, but launchd may be between restart attempts of a
+		// job that keeps failing. Release it, or it would keep trying to
+		// start next to the daemon started below.
+		preventSupervisorRestart(profile)
 	}
 
 	// Start fresh.
@@ -1490,6 +1496,9 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	if !daemonAlive(health) {
+		// launchd may be between restart attempts of a job that keeps
+		// failing; release it so this stop holds.
+		preventSupervisorRestart(profile)
 		label := "Daemon"
 		if profile != "" {
 			label = fmt.Sprintf("Daemon [%s]", profile)
@@ -1522,7 +1531,8 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 	if err := requestDaemonShutdown(healthPort); err != nil {
 		fmt.Fprintf(os.Stderr, "Graceful shutdown request failed: %v — falling back to forced kill.\n", err)
 		preventSupervisorRestart(profile)
-		if kerr := process.Kill(); kerr != nil {
+		// bootout's SIGTERM may already have ended it.
+		if kerr := process.Kill(); kerr != nil && !errors.Is(kerr, os.ErrProcessDone) {
 			return fmt.Errorf("kill daemon (pid %d): %w", int(pid), kerr)
 		}
 	}
