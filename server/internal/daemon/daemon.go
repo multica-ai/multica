@@ -810,8 +810,15 @@ type Daemon struct {
 	// the server-triggered handleUpdate and the autoUpdateLoop — and
 	// trySelfReload reads RestartBinary() from the latter to avoid racing the
 	// former into a second handoff.
-	restartMu     sync.Mutex
-	restartBinary string // non-empty after a successful update; path to the new binary
+	restartMu             sync.Mutex
+	bootID                string
+	restartPreflight      func(context.Context, string) error
+	previousRestart       *RestartHandoff
+	restartHandoff        *RestartHandoff               // guarded by restartMu
+	restartRegistration   *protocol.RestartRegistration // guarded by mu
+	fallbackCounts        map[string]int                // guarded by mu
+	waitingRestartRuntime string                        // guarded by queuedUpdateMu
+	restartBinary         string                        // non-empty after a committed handoff
 	// brewTargetOnce caches the brew half of restartTargetBinary. The install
 	// method and brew prefix cannot change for the lifetime of the process, and
 	// trySelfReload now calls restartTargetBinary every check tick — without
@@ -2421,6 +2428,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// readiness wait blocks on, so success is reported only after startup
 	// actually completed, not merely because the health port came up.
 	d.ready.Store(true)
+	if d.previousRestart != nil {
+		go d.confirmRestart(ctx)
+	}
 	d.logger.Debug("background loops launched (workspace-sync, terminal-report-replay, task-wakeup, heartbeat, gc, auto-update, token-renewal); health now reporting ready")
 	err = d.pollLoop(ctx, taskWakeups)
 	d.logger.Debug("daemon main loop returning", "error", err)
@@ -3246,7 +3256,9 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 	// the effective profile set is already current (MUL-3332). An empty string
 	// means the fetch failed and the caller must keep whatever signature was
 	// previously cached on the workspaceState.
-	profileSig := d.appendProfileRuntimes(ctx, workspaceID, &runtimes, &failedProfiles)
+	registration := protocol.RestartRegistration{Incomplete: true}
+	defer func() { d.recordRestartRegistration(workspaceID, registration) }()
+	profileSig := d.appendProfileRuntimes(ctx, workspaceID, &runtimes, &failedProfiles, &registration)
 
 	if len(runtimes) == 0 && len(failedProfiles) == 0 {
 		// profileSig is still meaningful even when nothing resolves: the
@@ -3277,6 +3289,8 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		return nil, "", fmt.Errorf("register runtimes: empty response")
 	}
 	d.logger.Debug("register response", "workspace_id", workspaceID, "runtimes", len(resp.Runtimes), "repos", len(resp.Repos), "repos_version", resp.ReposVersion)
+	registration.Registered = len(resp.Runtimes)
+	registration.Incomplete = profileSig == "" || len(resp.Runtimes) < len(runtimes)
 	d.recordBuiltinVersionsSent(workspaceID, runtimes)
 	return resp, profileSig, nil
 }
@@ -3352,7 +3366,7 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 // that as "unknown, do not overwrite a previously-stored signature" (otherwise
 // a transient 5xx would silently flip the daemon into thinking the workspace
 // has zero profiles).
-func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string) string {
+func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string, registration *protocol.RestartRegistration) string {
 	resp, err := d.client.GetRuntimeProfiles(ctx, workspaceID, d.cfg.DaemonID)
 	if err != nil {
 		// Best-effort: never fail registration because profiles couldn't be
@@ -3370,6 +3384,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 	for _, profile := range resp.RuntimeProfiles {
 		runtimeType := agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
 		if profile.CommandName == "" || profile.ProtocolFamily == "" {
+			registration.Failed = append(registration.Failed, profile.DisplayName)
 			d.logger.Warn("skip custom runtime profile: missing command_name or protocol_family",
 				"workspace_id", workspaceID, "profile_id", profile.ID, "display_name", profile.DisplayName)
 			continue
@@ -3379,6 +3394,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 			d.logger.Warn("skip custom runtime profile: unsupported runtime_type",
 				"workspace_id", workspaceID, "profile_id", profile.ID,
 				"display_name", profile.DisplayName, "protocol_family", profile.ProtocolFamily)
+			registration.Failed = append(registration.Failed, profile.DisplayName)
 			*failedProfiles = append(*failedProfiles, map[string]string{
 				"profile_id":   profile.ID,
 				"command_name": profile.CommandName,
@@ -3430,6 +3446,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 						failureReason += "; "
 					}
 					failureReason += "command not found on PATH or provider discovery: " + profile.CommandName
+					registration.Failed = append(registration.Failed, profile.DisplayName)
 					*failedProfiles = append(*failedProfiles, map[string]string{
 						"profile_id":   profile.ID,
 						"command_name": profile.CommandName,
@@ -3440,6 +3457,9 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 			} else {
 				resolved = r
 			}
+		}
+		if failureReason != "" {
+			registration.Fallback = append(registration.Fallback, profile.DisplayName)
 		}
 		// Best-effort version detection; an empty version is acceptable. The
 		// probe carries the profile's fixed_args so a wrapper reports the
@@ -5283,14 +5303,18 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	if resp == nil {
 		return
 	}
-	if resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
+	if resp.PendingRestart != nil || resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
 		d.logger.Debug("heartbeat: pending actions",
 			"runtime_id", runtimeID,
+			"restart", resp.PendingRestart != nil,
 			"update", resp.PendingUpdate != nil,
 			"model_list", resp.PendingModelList != nil,
 			"local_skills", resp.PendingLocalSkills != nil,
 			"local_skill_import", resp.PendingLocalSkillImport != nil,
 		)
+	}
+	if resp.PendingRestart != nil {
+		go d.handleRestart(runtimeID, *resp.PendingRestart)
 	}
 	if resp.PendingUpdate != nil {
 		go d.handleUpdate(ctx, runtimeID, resp.PendingUpdate)
@@ -6032,7 +6056,21 @@ func (d *Daemon) triggerRestart() bool {
 		return false
 	}
 
+	return d.scheduleRestartLocked(newBin, nil)
+}
+
+func (d *Daemon) scheduleRestart(target string, handoff *RestartHandoff) bool {
+	d.restartMu.Lock()
+	defer d.restartMu.Unlock()
+	if d.restartBinary != "" {
+		return false
+	}
+	return d.scheduleRestartLocked(target, handoff)
+}
+
+func (d *Daemon) scheduleRestartLocked(newBin string, handoff *RestartHandoff) bool {
 	d.logger.Info("scheduling daemon restart", "new_binary", newBin)
+	d.restartHandoff = handoff
 	d.restartBinary = newBin
 
 	// Cancel the main context to trigger graceful shutdown.
