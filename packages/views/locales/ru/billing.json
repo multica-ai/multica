@@ -132,7 +132,8 @@
         "business_autopilots": "3 000 запусков автоматизации на участника в месяц",
         "business_app_calls": "1 500 вызовов приложений на участника в месяц",
         "business_storage": "100 ГБ для вложений на участника",
-        "business_dashboard": "365 дней истории аналитики"
+        "business_dashboard": "365 дней истории аналитики",
+        "business_secret_scanning": "Поиск секретов в комментариях"
       }
     },
     "management": {

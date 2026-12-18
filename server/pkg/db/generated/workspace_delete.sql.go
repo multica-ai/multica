@@ -851,6 +851,12 @@ deleted_project_subscribers AS (
 ),
 deleted_project_folders AS (
     DELETE FROM project_folder WHERE project_folder.workspace_id = $1
+),
+deleted_secret_findings AS (
+    DELETE FROM secret_finding WHERE secret_finding.workspace_id = $1
+),
+deleted_secret_scan_settings AS (
+    DELETE FROM secret_scan_setting WHERE secret_scan_setting.workspace_id = $1
 )
 DELETE FROM project WHERE project.workspace_id = $1
 `
