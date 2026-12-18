@@ -301,6 +301,42 @@ func TestDownloadFile(t *testing.T) {
 	})
 }
 
+func TestDownloadFileRejectsUnexpectedStatus(t *testing.T) {
+	for _, status := range []int{http.StatusCreated, http.StatusNoContent, http.StatusPartialContent, http.StatusNotModified} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, "private body")
+			}))
+			defer srv.Close()
+
+			client := NewAPIClient(srv.URL, "", "")
+			data, err := client.DownloadFile(t.Context(), srv.URL+"/signed?sig=secret")
+			if err == nil || len(data) != 0 {
+				t.Fatalf("status %d returned data=%q err=%v", status, data, err)
+			}
+			if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "private body") {
+				t.Errorf("download error disclosed URL or body: %v", err)
+			}
+		})
+	}
+}
+
+func TestReadDownloadBodyLimit(t *testing.T) {
+	const limit = 4
+	for _, body := range []string{"", "abc", "abcd", "abcde", "abcdef"} {
+		r := strings.NewReader(body)
+		data, err := readDownloadBody(r, limit)
+		if len(body) <= limit {
+			if err != nil || string(data) != body {
+				t.Errorf("body %q: data=%q err=%v", body, data, err)
+			}
+		} else if err == nil || len(data) != 0 || r.Len() != len(body)-limit-1 {
+			t.Errorf("oversized body %q: data=%q err=%v remaining=%d", body, data, err, r.Len())
+		}
+	}
+}
+
 func TestUploadFileWithURL(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

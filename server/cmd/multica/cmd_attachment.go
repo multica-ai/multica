@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,6 +133,22 @@ func escapeMarkdownLabel(s string) string {
 	).Replace(s)
 }
 
+// Treat missing, zero, or invalid sizes as unknown. JSON numbers decode
+// to float64, and some responses encode the byte count as a string.
+func attachmentSizeBytes(value any) int64 {
+	switch v := value.(type) {
+	case float64:
+		if n := int64(v); n > 0 && float64(n) == v {
+			return n
+		}
+	case string:
+		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
 func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -161,6 +178,9 @@ func runAttachmentDownload(cmd *cobra.Command, args []string) error {
 	data, err := client.DownloadFile(ctx, downloadURL)
 	if err != nil {
 		return fmt.Errorf("download file: %w", err)
+	}
+	if size := attachmentSizeBytes(att["size_bytes"]); size > 0 && int64(len(data)) != size {
+		return fmt.Errorf("download file: expected %d bytes, got %d", size, len(data))
 	}
 
 	// Write to the output directory, creating it if needed so `-o` works

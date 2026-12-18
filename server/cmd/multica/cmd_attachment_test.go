@@ -55,6 +55,87 @@ func TestRunAttachmentDownloadInterruptedBodyPreservesTarget(t *testing.T) {
 	}
 }
 
+func TestRunAttachmentDownloadIntegrity(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		size    any
+		status  int
+		body    string
+		wantErr bool
+	}{
+		{"short", 10, http.StatusOK, "abcd", true},
+		{"long", "3", http.StatusOK, "abcd", true},
+		{"large numeric size", 1000000, http.StatusOK, "abcd", true},
+		{"missing body", 4, http.StatusOK, "", true},
+		{"partial without size", nil, http.StatusPartialContent, "abcd", true},
+		{"no content", nil, http.StatusNoContent, "", true},
+		{"complete", 4, http.StatusOK, "abcd", false},
+		{"empty file", 0, http.StatusOK, "", false},
+		{"missing size", nil, http.StatusOK, "abcd", false},
+		{"unknown size", "unknown", http.StatusOK, "abcd", false},
+		{"zero size hint", 0, http.StatusOK, "abcd", false},
+		{"negative size", -1, http.StatusOK, "abcd", false},
+		{"fractional size", 2.5, http.StatusOK, "abcd", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/attachments/att":
+					att := map[string]any{"filename": "report.txt", "download_url": "/download?sig=secret"}
+					if tc.size != nil {
+						att["size_bytes"] = tc.size
+					}
+					_ = json.NewEncoder(w).Encode(att)
+				case "/download":
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.body)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			setCLITestServerEnv(t, srv.URL)
+			t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+			dir := t.TempDir()
+			dest := filepath.Join(dir, "report.txt")
+			if err := os.WriteFile(dest, []byte("original"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			download := func(dir string) {
+				t.Helper()
+				cmd := newAttachmentDownloadTestCmd()
+				_ = cmd.Flags().Set("output-dir", dir)
+				stderr := captureStderr(t)
+				out, err := captureStdout(t, func() error { return runAttachmentDownload(cmd, []string{"att"}) })
+				errOut := stderr.read()
+				if tc.wantErr {
+					if err == nil || out != "" || strings.Contains(errOut, "Downloaded:") {
+						t.Errorf("expected failure without success output, got err=%v stdout=%q stderr=%q", err, out, errOut)
+					} else if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "abcd") {
+						t.Errorf("download error disclosed URL or body: %v", err)
+					}
+				} else if err != nil {
+					t.Fatalf("download failed: %v", err)
+				}
+			}
+			download(dir)
+			want := tc.body
+			if tc.wantErr {
+				want = "original"
+				missing := filepath.Join(dir, "missing")
+				download(missing)
+				if _, err := os.Stat(missing); !os.IsNotExist(err) {
+					t.Errorf("expected no output directory, stat error = %v", err)
+				}
+			}
+			if data, err := os.ReadFile(dest); err != nil || string(data) != want {
+				t.Errorf("target = %q, err=%v, want %q", data, err, want)
+			}
+		})
+	}
+}
+
 func newAttachmentDownloadTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "download"}
 	cmd.Flags().StringP("output-dir", "o", ".", "")

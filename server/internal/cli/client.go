@@ -870,7 +870,7 @@ func (c *APIClient) UploadPrivatePlugin(ctx context.Context, path string, archiv
 
 // DownloadFile downloads a file from the given URL and returns the response body.
 // This is used for downloading attachments via their signed download_url.
-// Downloads are limited to 100 MB to match the upload size limit.
+// Downloads are limited to 100 MiB to match the upload size limit.
 //
 // The URL may be absolute (a signed CloudFront/S3 URL) or relative
 // (a server-relative path like "/api/attachments/{id}/download" or
@@ -918,7 +918,24 @@ func (c *APIClient) DownloadFile(ctx context.Context, downloadURL string) ([]byt
 		return nil, newHTTPError(http.MethodGet, downloadURL, resp)
 	}
 
-	const maxDownloadSize = 100 << 20 // 100 MB
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadSize))
+	// We never request a range, so even a successful 206 is not a full download.
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("expected HTTP 200 for file download, got HTTP %d", resp.StatusCode)
+	}
+
+	const maxDownloadSize = 100 << 20
+	data, err := readDownloadBody(resp.Body, maxDownloadSize)
 	return data, wrapBodyRead(req, err)
+}
+
+func readDownloadBody(r io.Reader, limit int64) ([]byte, error) {
+	// Read one extra byte to distinguish an exact fit from LimitReader's EOF.
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return data, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("download exceeds the %d-byte limit", limit)
+	}
+	return data, nil
 }
