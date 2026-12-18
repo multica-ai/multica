@@ -8204,6 +8204,11 @@ type AgentSkillData struct {
 	SizeBytes   int64                `json:"size_bytes,omitempty"`
 	Content     string               `json:"content"`
 	Files       []AgentSkillFileData `json:"files,omitempty"`
+	// Ephemeral marks a workspace skill mounted for this run only because a
+	// member selected it with $skill (MUL-11460). The daemon installs it but
+	// keeps it out of the runtime brief, whose bytes are the prompt-cache
+	// prefix (MUL-5377); the per-turn prompt names it instead.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // AgentSkillFileData represents a supporting file within a skill.
@@ -8223,6 +8228,8 @@ type AgentSkillRefData struct {
 	SizeBytes   int64                   `json:"size_bytes"`
 	FileCount   int                     `json:"file_count"`
 	Files       []AgentSkillFileRefData `json:"files,omitempty"`
+	// Ephemeral has the same meaning as AgentSkillData.Ephemeral.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 type AgentSkillFileRefData struct {
