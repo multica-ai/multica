@@ -3,6 +3,9 @@
 package agent
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -21,6 +24,8 @@ type runScope struct {
 	// leader is the runtime process itself. Its PID is also the ID of the
 	// process group every descendant starts in.
 	leader ProcessIdentity
+	// token is this scope's runScopeEnv entry; empty in group-only mode.
+	token string
 
 	// cancelled records that the run's context ended before the leader was
 	// reaped, so whatever is left gets SIGKILL straight away.
@@ -36,7 +41,23 @@ type runScope struct {
 	waited bool
 	// remaining is what the stop before cmd.Wait could not end.
 	remaining []runScopeProcess
+	// stopCtx ends a stop early; only a scope rebuilt from a crash record,
+	// which a daemon shutdown must be able to interrupt, has one.
+	stopCtx context.Context
+
+	markersMu sync.Mutex
+	// markers caches what a process's environment says about the scope. It
+	// cannot change after the process starts.
+	markers map[ProcessIdentity]runScopeMarker
 }
+
+type runScopeMarker uint8
+
+const (
+	markerAbsent  runScopeMarker = iota // the environment is readable and does not name the scope
+	markerPresent                       // the environment names the scope
+	markerUnknown                       // the environment cannot be read
+)
 
 var runScopes sync.Map // *exec.Cmd → *runScope
 
@@ -62,6 +83,10 @@ func prepareRunScope(cmd *exec.Cmd, logger *slog.Logger) *runScope {
 		logger = slog.Default()
 	}
 	s := &runScope{cmd: cmd, logger: logger}
+	if !runScopeGroupOnly() {
+		s.token = newRunScopeToken()
+		cmd.Env = withRunScopeEnv(cmd.Environ(), s.token)
+	}
 	if cancel := cmd.Cancel; cancel != nil {
 		cmd.Cancel = func() error {
 			s.cancelled.Store(true)
@@ -207,6 +232,25 @@ func killOwnedProcessTree(cmd *exec.Cmd) {
 	releaseProcessGroup(cmd)
 }
 
+// stopRunScopeLeftovers stops the processes that carry token, started no
+// earlier than since and left since's process group, for a scope whose daemon
+// died before it could. StopProcessGroup stops the group itself. It reports
+// whether it found any, and an error for those it could not stop.
+func stopRunScopeLeftovers(ctx context.Context, token string, since ProcessIdentity) (found bool, err error) {
+	s := &runScope{logger: slog.Default(), leader: since, token: token, stopCtx: ctx}
+	if targets, err := s.scan(); err != nil || len(targets) == 0 {
+		return false, err
+	}
+	remaining := s.stop(true)
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	if len(remaining) > 0 {
+		return true, fmt.Errorf("%d processes of the run are still running after SIGKILL", len(remaining))
+	}
+	return true, nil
+}
+
 // finish drops the scope. A stop that did not converge keeps the record of
 // the leader group, with its remaining members, so the next daemon start
 // tries again.
@@ -264,14 +308,15 @@ type runScopeProcess struct {
 // stop signals what the scope left behind until a scan finds nothing:
 // SIGTERM once, SIGKILL after the grace (or at once unless gentle), and
 // SIGKILL again for anything forked in the meantime. Rescanning rather than
-// signalling once is what catches a process that forked while the first
-// signal was on its way (actions/runner#4601).
+// signalling a fixed list is what catches a process that forked while the
+// first signal was on its way (actions/runner#4601).
 //
 // It returns what is still running when the budget runs out.
 func (s *runScope) stop(gentle bool) []runScopeProcess {
 	deadline := time.Now().Add(runScopeStopBudget)
 	var termUntil time.Time
-	termed := false
+	termed := make(map[ProcessIdentity]bool)
+	groupTermed := false
 	reported := false
 	for {
 		targets, err := s.scan()
@@ -292,7 +337,7 @@ func (s *runScope) stop(gentle bool) []runScopeProcess {
 			s.logger.Info("stopping processes left behind by the runtime", "runtime_pid", s.leader.PID, "pids", pids)
 		}
 		now := time.Now()
-		if !now.Before(deadline) {
+		if !now.Before(deadline) || (s.stopCtx != nil && s.stopCtx.Err() != nil) {
 			return targets
 		}
 		if gentle && s.cancelled.Load() {
@@ -302,12 +347,32 @@ func (s *runScope) stop(gentle bool) []runScopeProcess {
 			termUntil = now.Add(runScopeTermGrace)
 		}
 		kill := !gentle || !now.Before(termUntil)
-		switch {
-		case kill:
-			s.signalLeaderGroup(syscall.SIGKILL)
-		case !termed:
-			termed = true
-			s.signalLeaderGroup(syscall.SIGTERM)
+		groupSignalled := false
+		for _, p := range targets {
+			// A scope rebuilt from a crash record has no leader to hold the
+			// group ID, so it signals each process by identity instead.
+			if p.pgid == s.leader.PID && s.cmd != nil {
+				if groupSignalled {
+					continue
+				}
+				groupSignalled = true
+				switch {
+				case kill:
+					s.signalLeaderGroup(syscall.SIGKILL)
+				case !groupTermed:
+					groupTermed = true
+					s.signalLeaderGroup(syscall.SIGTERM)
+				}
+				continue
+			}
+			id := ProcessIdentity{PID: p.pid, Start: p.start}
+			switch {
+			case kill:
+				s.signalProcess(p, syscall.SIGKILL)
+			case !termed[id]:
+				termed[id] = true
+				s.signalProcess(p, syscall.SIGTERM)
+			}
 		}
 		pause := 50 * time.Millisecond
 		if kill {
@@ -317,22 +382,103 @@ func (s *runScope) stop(gentle bool) []runScopeProcess {
 	}
 }
 
-// scan lists the running members of the leader's process group.
-func (s *runScope) scan() ([]runScopeProcess, error) {
-	if !s.leaderGroupIsOurs() {
-		return nil, nil
+var runScopeIdentityWarning sync.Once
+
+// signalProcess signals one process by identity, never by a bare PID that
+// may have been reused since the scan.
+func (s *runScope) signalProcess(p runScopeProcess, sig syscall.Signal) {
+	id, err := capturePiProcessIdentity(cursorUnixProcessInfo{pid: p.pid, ppid: p.ppid, pgid: p.pgid, start: p.start})
+	if err != nil {
+		if !errors.Is(err, syscall.ESRCH) {
+			runScopeIdentityWarning.Do(func() {
+				s.logger.Warn("this kernel cannot signal a process by identity; processes a runtime moves out of its process group will not be stopped",
+					"error", err)
+			})
+		}
+		return
 	}
+	defer id.close()
+	_ = id.signal(sig)
+}
+
+// scan lists the running processes the scope can prove are its own; see
+// run_scope.go for the proofs.
+func (s *runScope) scan() ([]runScopeProcess, error) {
 	all, err := listCursorUnixProcessInfos()
 	if err != nil {
 		return nil, err
 	}
 	self := os.Getpid()
-	var targets []runScopeProcess
+	ownGroup := syscall.Getpgrp()
+	// A scope rebuilt from a crash record has no command; StopProcessGroup
+	// takes care of that group.
+	crashed := s.cmd == nil
+	leaderGroup := !crashed && s.leaderGroupIsOurs()
+	byPID := make(map[int]cursorUnixProcessInfo, len(all))
+	proven := make(map[int]bool)
+	var candidates []cursorUnixProcessInfo
 	for _, info := range all {
-		if info.zombie || info.pid == self || info.pgid != s.leader.PID || info.start < s.leader.Start {
+		byPID[info.pid] = info
+		// A process older than the leader cannot be its descendant.
+		if info.zombie || info.pid == self || info.start < s.leader.Start || (crashed && info.pgid == s.leader.PID) {
 			continue
 		}
-		targets = append(targets, runScopeProcess{pid: info.pid, ppid: info.ppid, pgid: info.pgid, start: info.start})
+		candidates = append(candidates, info)
+		if (leaderGroup && info.pgid == s.leader.PID) || s.marker(info) == markerPresent {
+			proven[info.pid] = true
+		}
+	}
+	// The rest of a proven process's group goes too, unless the group is led
+	// by a live process that is provably someone else's.
+	groups := make(map[int]bool)
+	for pid := range proven {
+		group := byPID[pid].pgid
+		if group <= 1 || group == ownGroup || group == s.leader.PID || groups[group] {
+			continue
+		}
+		if leader, ok := byPID[group]; ok && !leader.zombie && !proven[group] &&
+			(leader.start < s.leader.Start || s.marker(leader) == markerAbsent) {
+			continue
+		}
+		groups[group] = true
+	}
+	var targets []runScopeProcess
+	for _, info := range candidates {
+		if proven[info.pid] || groups[info.pgid] {
+			targets = append(targets, runScopeProcess{pid: info.pid, ppid: info.ppid, pgid: info.pgid, start: info.start})
+		}
 	}
 	return targets, nil
+}
+
+func (s *runScope) marker(info cursorUnixProcessInfo) runScopeMarker {
+	if s.token == "" {
+		return markerAbsent
+	}
+	id := ProcessIdentity{PID: info.pid, Start: info.start}
+	s.markersMu.Lock()
+	cached, ok := s.markers[id]
+	s.markersMu.Unlock()
+	if ok {
+		return cached
+	}
+	value, known, err := readRunScopeEnv(info.pid)
+	marker := markerUnknown
+	switch {
+	case err != nil:
+		// Gone, or not ours to read. Not cached: a process that vanished
+		// between the listing and this read is not worth remembering.
+		return markerUnknown
+	case runScopeValueHas(value, s.token):
+		marker = markerPresent
+	case known:
+		marker = markerAbsent
+	}
+	s.markersMu.Lock()
+	if s.markers == nil {
+		s.markers = make(map[ProcessIdentity]runScopeMarker)
+	}
+	s.markers[id] = marker
+	s.markersMu.Unlock()
+	return marker
 }

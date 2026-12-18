@@ -2,7 +2,12 @@
 
 package agent
 
-import "golang.org/x/sys/unix"
+import (
+	"os"
+	"strconv"
+
+	"golang.org/x/sys/unix"
+)
 
 // waitLeaderExit blocks until the process exits, without reaping it.
 // WNOWAIT leaves it waitable, so its PID cannot be reused until cmd.Wait.
@@ -15,4 +20,15 @@ func waitLeaderExit(pid int) error {
 			return err
 		}
 	}
+}
+
+// readRunScopeEnv returns the runScopeEnv value the process started with.
+// The kernel only lets the same user read it, and not a setuid program's.
+func readRunScopeEnv(pid int) (value string, known bool, err error) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	if err != nil {
+		return "", false, err
+	}
+	value, known = environValue(raw, runScopeEnv)
+	return value, known, nil
 }

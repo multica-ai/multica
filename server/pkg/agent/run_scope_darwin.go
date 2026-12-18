@@ -3,6 +3,8 @@
 package agent
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"syscall"
 
@@ -48,4 +50,35 @@ func waitLeaderExit(pid int) error {
 			return nil
 		}
 	}
+}
+
+// readRunScopeEnv returns the runScopeEnv value the process started with,
+// from KERN_PROCARGS2: argc, the executable path, argv, then the environment.
+// The kernel returns no environment for a platform binary such as /bin/sh or
+// /usr/bin/tail, even to the same user, so those are proven by process group
+// instead.
+func readRunScopeEnv(pid int) (value string, known bool, err error) {
+	buf, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil {
+		return "", false, err
+	}
+	if len(buf) < 4 {
+		return "", false, nil
+	}
+	argc := int(binary.LittleEndian.Uint32(buf))
+	rest := buf[4:]
+	end := bytes.IndexByte(rest, 0)
+	if end < 0 {
+		return "", false, nil
+	}
+	rest = bytes.TrimLeft(rest[end:], "\x00")
+	for ; argc > 0; argc-- {
+		end := bytes.IndexByte(rest, 0)
+		if end < 0 {
+			return "", false, nil
+		}
+		rest = rest[end+1:]
+	}
+	value, known = environValue(rest, runScopeEnv)
+	return value, known, nil
 }

@@ -71,6 +71,9 @@ func observeProcessGroupStart(cmd *exec.Cmd, logger *slog.Logger) {
 		return
 	}
 	group := ProcessGroup{Owner: observer.owner, Boot: observer.boot, Leader: ProcessIdentity{PID: info.pid, Start: info.start}}
+	if scope := lookupRunScope(cmd); scope != nil {
+		group.Scope = scope.token
+	}
 	observedProcessGroups.Store(cmd, observedProcessGroup{observer, group})
 	observer.started(group, logger)
 }
@@ -126,10 +129,18 @@ func StopProcessGroup(ctx context.Context, g ProcessGroup, save func(ProcessGrou
 	if !ownerExited {
 		return false, fmt.Errorf("process %d, which started the group, is still running", g.Owner.PID)
 	}
+	// What left the group still carries the run's scope token.
+	var leftoverErr error
+	if g.Scope != "" && !runScopeGroupOnly() {
+		stopped, leftoverErr = stopRunScopeLeftovers(ctx, g.Scope, g.Leader)
+		if ctx.Err() != nil {
+			return stopped, ctx.Err()
+		}
+	}
 	var signalErr error
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		if g.Members, err = g.liveMembers(); err != nil || len(g.Members) == 0 {
-			return stopped, err
+			return stopped, errors.Join(err, leftoverErr)
 		}
 		save(g)
 		// Darwin answers EPERM for a group whose last members just became
@@ -143,11 +154,11 @@ func StopProcessGroup(ctx context.Context, g ProcessGroup, save func(ProcessGrou
 			case <-time.After(processGroupStopPoll):
 			}
 			if g.Members, err = g.liveMembers(); err != nil || len(g.Members) == 0 {
-				return stopped, err
+				return stopped, errors.Join(err, leftoverErr)
 			}
 		}
 	}
-	return stopped, errors.Join(fmt.Errorf("%d processes still running after SIGKILL", len(g.Members)), signalErr)
+	return stopped, errors.Join(fmt.Errorf("%d processes still running after SIGKILL", len(g.Members)), signalErr, leftoverErr)
 }
 
 // liveMembers lists the running processes of the recorded group. It returns an

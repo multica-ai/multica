@@ -54,3 +54,21 @@ func TestRuntimeProcessesAreReapedThroughTheRunScope(t *testing.T) {
 		}
 	}
 }
+
+// A run inside a run (an agent running a daemon, or these tests under one)
+// extends the outer value, so both scopes recognise the inner processes.
+func TestRunScopeEnvNestsInsteadOfReplacing(t *testing.T) {
+	env := withRunScopeEnv([]string{"A=1", runScopeEnv + "=outer", "B=2"}, "inner")
+	if got, want := strings.Join(env, " "), "A=1 B=2 "+runScopeEnv+"=outer:inner"; got != want {
+		t.Fatalf("env = %q, want %q", got, want)
+	}
+	block := []byte(strings.Join(env, "\x00") + "\x00\x00" + runScopeEnv + "=after-the-end\x00")
+	value, known := environValue(block, runScopeEnv)
+	if !known || !runScopeValueHas(value, "outer") || !runScopeValueHas(value, "inner") || runScopeValueHas(value, "out") {
+		t.Fatalf("environValue = %q known=%v", value, known)
+	}
+	// Darwin reveals no environment at all for its platform binaries.
+	if _, known := environValue([]byte("\x00\x00"), runScopeEnv); known {
+		t.Fatal("an empty environment block counted as readable")
+	}
+}

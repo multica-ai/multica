@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -15,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // runScopeLeftoverScript is a fake runtime body that leaves one process
@@ -280,4 +283,69 @@ func TestWaitLeaderExitIgnoresAStoppedLeader(t *testing.T) {
 	if err := waitOwnedProcessTree(cmd); err == nil {
 		t.Fatal("Wait lost the leader's exit status")
 	}
+}
+
+// sessionLeaderFixture is a runtime that starts a writer in a session of its
+// own, out of every process group signal's reach, and exits. It returns the
+// writer's PID.
+func sessionLeaderFixture(t *testing.T) (cmd *exec.Cmd, writerPID func() int) {
+	t.Helper()
+	fake, dir, env := testutil.PiCleanupExecutable(t, "success")
+	cmd = NewCommand(fake, nil).exec(context.Background())
+	cmd.Env = os.Environ()
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	return cmd, func() int {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, "pids.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pids []int
+		if err := json.Unmarshal(data, &pids); err != nil || len(pids) != 2 {
+			t.Fatalf("pids.json = %s (%v), want the runtime and its writer", data, err)
+		}
+		return pids[1]
+	}
+}
+
+// A descendant that moved into a session of its own (setsid, nohup in a new
+// session, a tool's detached spawn) inherited the scope's marker, which proves
+// it after the group no longer can.
+func TestWaitOwnedProcessTreeStopsADescendantInItsOwnSession(t *testing.T) {
+	t.Parallel()
+
+	cmd, writerPID := sessionLeaderFixture(t)
+	if err := startOwnedProcessTree(cmd, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := waitOwnedProcessTree(cmd); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	waitRunScopeProcessesGone(t, []int{writerPID()}, 0)
+}
+
+// A daemon that crashed never ran the stop. The next start finds what left
+// the recorded group through the scope token in the record.
+func TestStopProcessGroupStopsWhatLeftTheGroup(t *testing.T) {
+	t.Parallel() // Waits out the SIGTERM grace.
+
+	cmd, writerPID := sessionLeaderFixture(t)
+	token := newRunScopeToken()
+	cmd.Env = withRunScopeEnv(cmd.Env, token)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	leader := identify(t, cmd.Process.Pid)
+	_ = cmd.Wait() // The runtime exits on its own; nothing stopped its writer.
+	writer := writerPID()
+	if !runs(t, writer) {
+		t.Fatal("the writer exited by itself")
+	}
+	g := ProcessGroup{Owner: exitedProcess(t), Leader: leader, Boot: bootID(), Scope: token}
+	if stopped, err := StopProcessGroup(t.Context(), g, ignoreSave); err != nil || !stopped {
+		t.Fatalf("stopped=%v err=%v", stopped, err)
+	}
+	waitRunScopeProcessesGone(t, []int{writer}, 0)
 }
