@@ -160,6 +160,7 @@ export function TimelineList({
         status: task.status,
         created_at: task.created_at,
         trigger_comment_id: task.trigger_comment_id ?? null,
+        coalesced_comment_ids: task.coalesced_comment_ids ?? null,
         delivered_comment_ids: task.delivered_comment_ids ?? null,
       })),
     [issueTasks],

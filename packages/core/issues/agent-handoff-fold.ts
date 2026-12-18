@@ -247,6 +247,7 @@ export interface HandoffTaskRef {
   status: string;
   created_at: string;
   trigger_comment_id?: string | null;
+  coalesced_comment_ids?: readonly string[] | null;
   delivered_comment_ids?: readonly string[] | null;
 }
 
@@ -420,47 +421,104 @@ function getEntrySteerReceipts(entry: TimelineEntry): SteerReceiptRef[] {
   return [];
 }
 
+type ClientTaskLinkKind = "delivered" | "trigger" | "coalesced" | "excluded";
+
+interface ClientTaskLink {
+  task: HandoffTaskRef;
+  kind: ClientTaskLinkKind;
+}
+
+function taskUsesPlannedCoverage(task: HandoffTaskRef): boolean {
+  if (task.status === "queued") return true;
+  return (
+    (task.status === "dispatched" || task.status === "waiting_local_directory") &&
+    !(task.delivered_comment_ids && task.delivered_comment_ids.length > 0)
+  );
+}
+
+/**
+ * Called only after `evaluateClientDownstreamPickup` found no delivery, trigger,
+ * planned-coverage, or valid steer link for `entry` on `task`. Returns true when
+ * `task` carries concrete provenance showing it did NOT run for `entry` (an
+ * explicit delivery receipt, a different trigger/planned set, or a task created
+ * strictly before `entry`).
+ */
+function knownTaskCannotCarryEntry(task: HandoffTaskRef, entry: TimelineEntry): boolean {
+  if (task.delivered_comment_ids && task.delivered_comment_ids.length > 0) return true;
+  if (task.trigger_comment_id) return true;
+  if (task.coalesced_comment_ids && task.coalesced_comment_ids.length > 0) return true;
+  if (task.created_at && entry.created_at && task.created_at < entry.created_at) return true;
+  return false;
+}
+
 function buildDownstreamTaskIndex(
   tasks: readonly HandoffTaskRef[] | undefined,
   taskLatestReply: ReadonlyMap<string, CommentStamp>,
 ): {
   byId: Map<string, HandoffTaskRef>;
-  byTriggerComment: Map<string, HandoffTaskRef[]>;
+  linksByComment: Map<string, ClientTaskLink[]>;
   latestReply: ReadonlyMap<string, CommentStamp>;
 } {
   const byId = new Map<string, HandoffTaskRef>();
-  const byTriggerComment = new Map<string, HandoffTaskRef[]>();
+  const linksByComment = new Map<string, ClientTaskLink[]>();
   if (!tasks || tasks.length === 0) {
-    return { byId, byTriggerComment, latestReply: taskLatestReply };
+    return { byId, linksByComment, latestReply: taskLatestReply };
   }
-  const add = (commentId: string | null | undefined, task: HandoffTaskRef) => {
+  const add = (
+    commentId: string | null | undefined,
+    task: HandoffTaskRef,
+    kind: ClientTaskLinkKind,
+  ) => {
     if (!commentId) return;
-    let list = byTriggerComment.get(commentId);
+    let list = linksByComment.get(commentId);
     if (!list) {
       list = [];
-      byTriggerComment.set(commentId, list);
+      linksByComment.set(commentId, list);
     }
-    if (!list.some((t) => t.id === task.id)) list.push(task);
+    if (!list.some((l) => l.task.id === task.id && l.kind === kind)) {
+      list.push({ task, kind });
+    }
   };
   for (const task of tasks) {
     byId.set(task.id, task);
-    if (task.delivered_comment_ids && task.delivered_comment_ids.length > 0) {
-      for (const cid of task.delivered_comment_ids) add(cid, task);
+    const delivered = task.delivered_comment_ids;
+    if (delivered && delivered.length > 0) {
+      const deliveredSet = new Set(delivered);
+      for (const cid of delivered) add(cid, task, "delivered");
+      if (task.trigger_comment_id && !deliveredSet.has(task.trigger_comment_id)) {
+        add(task.trigger_comment_id, task, "excluded");
+      }
+      if (task.coalesced_comment_ids) {
+        for (const cid of task.coalesced_comment_ids) {
+          if (!deliveredSet.has(cid)) add(cid, task, "excluded");
+        }
+      }
+    } else if (taskUsesPlannedCoverage(task)) {
+      add(task.trigger_comment_id, task, "trigger");
+      if (task.coalesced_comment_ids) {
+        for (const cid of task.coalesced_comment_ids) add(cid, task, "coalesced");
+      }
     } else {
-      add(task.trigger_comment_id, task);
+      const triggerCid = task.trigger_comment_id ?? null;
+      add(triggerCid, task, "trigger");
+      if (task.coalesced_comment_ids) {
+        for (const cid of task.coalesced_comment_ids) {
+          if (cid !== triggerCid) add(cid, task, "excluded");
+        }
+      }
     }
   }
-  return { byId, byTriggerComment, latestReply: taskLatestReply };
+  return { byId, linksByComment, latestReply: taskLatestReply };
 }
 
 /**
- * Evaluates downstream task triggers, coalesced `delivered_comment_ids`, and
+ * Evaluates downstream task triggers, delivered/excluded planned inputs, and
  * steering receipts on `entry` in client-fallback mode (when server
  * `handoff_foldable` is absent). Returns:
  *   - `"picked-up"`: confirmed handoff carried forward by another agent
- *   - `"not-picked-up"`: downstream link existed (e.g. failed steer, silent
- *     target after delivery, or silent leader) and was NOT carried forward —
- *     caller must NOT fall back to heuristic mention matching
+ *   - `"not-picked-up"`: downstream link existed (e.g. excluded planned input,
+ *     failed steer, silent target after delivery, or silent leader) and was NOT
+ *     carried forward — caller must NOT fall back to heuristic mention matching
  *   - `"none"`: no task/steer link recorded for this comment
  */
 function evaluateClientDownstreamPickup(
@@ -470,13 +528,14 @@ function evaluateClientDownstreamPickup(
   const eStamp = makeCommentStamp(entry.created_at, entry.id);
   let hadLink = false;
 
-  const downstream = (taskIndex.byTriggerComment.get(entry.id) ?? []).filter(
-    (t) => t.agent_id !== entry.actor_id,
+  const downstream = (taskIndex.linksByComment.get(entry.id) ?? []).filter(
+    (l) => l.task.agent_id !== entry.actor_id,
   );
-  for (const t of downstream) {
+  for (const link of downstream) {
     hadLink = true;
-    if (isActiveTaskStatus(t.status)) return "picked-up";
-    const latest = taskIndex.latestReply.get(t.id);
+    if (link.kind === "excluded") continue;
+    if (isActiveTaskStatus(link.task.status)) return "picked-up";
+    const latest = taskIndex.latestReply.get(link.task.id);
     if (latest && isStampStrictlyAfter(latest, eStamp)) return "picked-up";
   }
 
@@ -550,6 +609,7 @@ export function partitionThreadHandoffRows<TRow>(
         status: d.task.status,
         created_at: d.task.created_at,
         trigger_comment_id: d.task.trigger_comment_id ?? null,
+        coalesced_comment_ids: d.task.coalesced_comment_ids ?? null,
         delivered_comment_ids: d.task.delivered_comment_ids ?? null,
       });
     }
@@ -568,19 +628,29 @@ export function partitionThreadHandoffRows<TRow>(
     if (entry.handoff_foldable === false) continue;
 
     // Never fold the settled tail (must have subsequent live agent comment or
-    // active agent run before any human comment).
+    // active agent run before any human comment). For heuristic fallback
+    // (`squad_handoff` / `@agent`), ignore comments authored by a known task
+    // and active task slots — if those tasks had received `entry`,
+    // `evaluateClientDownstreamPickup` would already have returned "picked-up".
     let hasSubsequentAgentWork = false;
-    const subsequentAgentIds = new Set<string>();
+    const fallbackCarrierAgentIds = new Set<string>();
     for (let j = i + 1; j < rows.length; j++) {
       const next = descriptors[j]!;
       if (next.entry && isDeletedComment(next.entry)) continue;
       if (next.entry && next.entry.actor_type === "member") break;
       if (next.entry && next.entry.actor_type === "agent" && next.entry.comment_type !== "system") {
         hasSubsequentAgentWork = true;
-        subsequentAgentIds.add(next.entry.actor_id);
+        const nextTask = next.entry.source_task_id
+          ? taskIndex.byId.get(next.entry.source_task_id)
+          : undefined;
+        if (!nextTask || !knownTaskCannotCarryEntry(nextTask, entry)) {
+          fallbackCarrierAgentIds.add(next.entry.actor_id);
+        }
       } else if (next.task && isActiveTaskStatus(next.task.status)) {
         hasSubsequentAgentWork = true;
-        subsequentAgentIds.add(next.task.agent_id);
+        if (!knownTaskCannotCarryEntry(next.task, entry)) {
+          fallbackCarrierAgentIds.add(next.task.agent_id);
+        }
       }
     }
     if (!hasSubsequentAgentWork) continue;
@@ -608,8 +678,8 @@ export function partitionThreadHandoffRows<TRow>(
     if (hasAgentHandoffMeta) {
       const targetOk =
         meta.toId
-          ? subsequentAgentIds.has(meta.toId)
-          : Array.from(subsequentAgentIds).some((aid) => aid !== entry.actor_id);
+          ? fallbackCarrierAgentIds.has(meta.toId)
+          : Array.from(fallbackCarrierAgentIds).some((aid) => aid !== entry.actor_id);
       if (targetOk) {
         foldable[i] = true;
         continue;
@@ -622,8 +692,8 @@ export function partitionThreadHandoffRows<TRow>(
     if (agentMentions.length > 0) {
       const hasSquadMention = agentMentions.some((m) => m.type === "squad");
       const targetReplied = hasSquadMention
-        ? Array.from(subsequentAgentIds).some((aid) => aid !== entry.actor_id)
-        : agentMentions.some((m) => subsequentAgentIds.has(m.id));
+        ? Array.from(fallbackCarrierAgentIds).some((aid) => aid !== entry.actor_id)
+        : agentMentions.some((m) => fallbackCarrierAgentIds.has(m.id));
       if (targetReplied) {
         foldable[i] = true;
       }
@@ -734,6 +804,7 @@ export function partitionTopLevelHandoffs<TItem>(
         status: d.task.status,
         created_at: d.task.created_at,
         trigger_comment_id: d.task.trigger_comment_id ?? null,
+        coalesced_comment_ids: d.task.coalesced_comment_ids ?? null,
         delivered_comment_ids: d.task.delivered_comment_ids ?? null,
       });
     }
@@ -759,7 +830,7 @@ export function partitionTopLevelHandoffs<TItem>(
     if (entry.handoff_foldable === false) continue;
 
     let hasSubsequentAgentWork = false;
-    const subsequentAgentIds = new Set<string>();
+    const fallbackCarrierAgentIds = new Set<string>();
     for (let j = i + 1; j < items.length; j++) {
       const next = descriptors[j]!;
       if (!next.isDiscussion) continue;
@@ -767,10 +838,17 @@ export function partitionTopLevelHandoffs<TItem>(
       if (next.entry && next.entry.actor_type === "member") break;
       if (next.entry && next.entry.actor_type === "agent" && next.entry.comment_type !== "system") {
         hasSubsequentAgentWork = true;
-        subsequentAgentIds.add(next.entry.actor_id);
+        const nextTask = next.entry.source_task_id
+          ? taskIndex.byId.get(next.entry.source_task_id)
+          : undefined;
+        if (!nextTask || !knownTaskCannotCarryEntry(nextTask, entry)) {
+          fallbackCarrierAgentIds.add(next.entry.actor_id);
+        }
       } else if (next.task && isActiveTaskStatus(next.task.status)) {
         hasSubsequentAgentWork = true;
-        subsequentAgentIds.add(next.task.agent_id);
+        if (!knownTaskCannotCarryEntry(next.task, entry)) {
+          fallbackCarrierAgentIds.add(next.task.agent_id);
+        }
       }
     }
     if (!hasSubsequentAgentWork) continue;
@@ -795,8 +873,8 @@ export function partitionTopLevelHandoffs<TItem>(
     if (hasAgentHandoffMeta) {
       const targetOk =
         meta.toId
-          ? subsequentAgentIds.has(meta.toId)
-          : Array.from(subsequentAgentIds).some((aid) => aid !== entry.actor_id);
+          ? fallbackCarrierAgentIds.has(meta.toId)
+          : Array.from(fallbackCarrierAgentIds).some((aid) => aid !== entry.actor_id);
       if (targetOk) {
         foldable[i] = true;
         continue;
@@ -809,8 +887,8 @@ export function partitionTopLevelHandoffs<TItem>(
     if (agentMentions.length > 0) {
       const hasSquadMention = agentMentions.some((m) => m.type === "squad");
       const targetReplied = hasSquadMention
-        ? Array.from(subsequentAgentIds).some((aid) => aid !== entry.actor_id)
-        : agentMentions.some((m) => subsequentAgentIds.has(m.id));
+        ? Array.from(fallbackCarrierAgentIds).some((aid) => aid !== entry.actor_id)
+        : agentMentions.some((m) => fallbackCarrierAgentIds.has(m.id));
       if (targetReplied) {
         foldable[i] = true;
       }

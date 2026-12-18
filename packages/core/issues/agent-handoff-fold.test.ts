@@ -430,6 +430,99 @@ describe("partitionThreadHandoffRows", () => {
       expect(units[0].commentIds).toEqual(["c1", "c2"]);
     }
   });
+
+  it("direct-mode client fallback: never folds member report excluded from claimed leader run (running or cancelled), and folds once follow-up task is enqueued", () => {
+    const cMember = comment({
+      id: "c-member",
+      actor_id: BUILDER_ID,
+      source_task_id: "t-member",
+      content: "Work done, handing back",
+      created_at: "2026-01-01T00:01:00Z",
+    });
+    const cLeader1 = comment({
+      id: "c-leader-1",
+      actor_id: LEADER_ID,
+      source_task_id: "t-leader-1",
+      content: "Answering original request",
+      created_at: "2026-01-01T00:02:00Z",
+    });
+    const handoffsByComment = indexSquadHandoffs([
+      {
+        type: "activity",
+        id: "act-direct-leader",
+        actor_type: "agent",
+        actor_id: BUILDER_ID,
+        action: "squad_handoff",
+        details: {
+          comment_id: "c-member",
+          kind: "leader",
+          to_type: "agent",
+          to_id: LEADER_ID,
+        },
+        created_at: "2026-01-01T00:01:01Z",
+      },
+    ]);
+
+    // 1. Claimed leader run excludes c-member (only in coalesced_comment_ids).
+    const runningTasks: HandoffTaskRef[] = [
+      { id: "t-member", agent_id: BUILDER_ID, status: "completed", created_at: "2026-01-01T00:00:10Z", trigger_comment_id: "c-root" },
+      {
+        id: "t-leader-1",
+        agent_id: LEADER_ID,
+        status: "running",
+        created_at: "2026-01-01T00:00:05Z",
+        trigger_comment_id: "c-root",
+        delivered_comment_ids: ["c-root"],
+        coalesced_comment_ids: ["c-root", "c-member"],
+      },
+    ];
+    const whileRunning = partitionThreadHandoffRows([cMember, cLeader1], (e) => ({ entry: e }), {
+      enabled: true,
+      handoffsByComment,
+      tasks: runningTasks,
+    });
+    expect(whileRunning.map((u) => u.kind)).toEqual(["row", "row"]);
+
+    // 2. Leader run is cancelled and its planned coalesced_comment_ids are cleared.
+    const cancelledTasks: HandoffTaskRef[] = [
+      runningTasks[0]!,
+      {
+        id: "t-leader-1",
+        agent_id: LEADER_ID,
+        status: "cancelled",
+        created_at: "2026-01-01T00:00:05Z",
+        trigger_comment_id: "c-root",
+        delivered_comment_ids: ["c-root"],
+        coalesced_comment_ids: [],
+      },
+    ];
+    const afterCancel = partitionThreadHandoffRows([cMember, cLeader1], (e) => ({ entry: e }), {
+      enabled: true,
+      handoffsByComment,
+      tasks: cancelledTasks,
+    });
+    expect(afterCancel.map((u) => u.kind)).toEqual(["row", "row"]);
+
+    // 3. Control: real follow-up task t-leader-2 is queued for c-member -> folds.
+    const queuedFollowUpTasks: HandoffTaskRef[] = [
+      runningTasks[0]!,
+      { ...runningTasks[1]!, status: "completed" },
+      {
+        id: "t-leader-2",
+        agent_id: LEADER_ID,
+        status: "queued",
+        created_at: "2026-01-01T00:02:10Z",
+        trigger_comment_id: "c-member",
+        coalesced_comment_ids: ["c-member"],
+      },
+    ];
+    const withFollowUp = partitionThreadHandoffRows([cMember, cLeader1], (e) => ({ entry: e }), {
+      enabled: true,
+      handoffsByComment,
+      tasks: queuedFollowUpTasks,
+    });
+    expect(withFollowUp.map((u) => u.kind)).toEqual(["handoff-fold", "row"]);
+  });
 });
 
 describe("resolveHandoffDisplayUnits", () => {
@@ -511,5 +604,51 @@ describe("partitionTopLevelHandoffs", () => {
       { enabled: true },
     );
     expect(units.every((u) => u.kind === "row")).toBe(true);
+  });
+
+  it("direct-mode top-level client fallback: stays unfolded after leader cancel without follow-up, folds once follow-up task is enqueued", () => {
+    const root = comment({ id: "c-root", actor_type: "member", actor_id: MEMBER_ID, content: "Start", created_at: "2026-01-01T00:00:00Z" });
+    const cMember = comment({ id: "c-member", actor_id: BUILDER_ID, source_task_id: "t-member", content: "Report", created_at: "2026-01-01T00:01:00Z" });
+    const cLeader1 = comment({ id: "c-leader-1", actor_id: LEADER_ID, source_task_id: "t-leader-1", content: "Original reply", created_at: "2026-01-01T00:02:00Z" });
+    const handoffsByComment = indexSquadHandoffs([
+      {
+        type: "activity",
+        id: "act-top-leader",
+        actor_type: "agent",
+        actor_id: BUILDER_ID,
+        action: "squad_handoff",
+        details: { comment_id: "c-member", kind: "leader", to_type: "agent", to_id: LEADER_ID },
+        created_at: "2026-01-01T00:01:01Z",
+      },
+    ]);
+
+    const cancelledUnits = partitionTopLevelHandoffs(
+      [root, cMember, cLeader1],
+      (entry) => ({ isDiscussion: true, entry, liveReplyCount: 0 }),
+      {
+        enabled: true,
+        handoffsByComment,
+        tasks: [
+          { id: "t-member", agent_id: BUILDER_ID, status: "completed", created_at: "2026-01-01T00:00:10Z", trigger_comment_id: "c-root" },
+          { id: "t-leader-1", agent_id: LEADER_ID, status: "cancelled", created_at: "2026-01-01T00:00:05Z", trigger_comment_id: "c-root", delivered_comment_ids: ["c-root"], coalesced_comment_ids: [] },
+        ],
+      },
+    );
+    expect(cancelledUnits.map((u) => u.kind)).toEqual(["row", "row", "row"]);
+
+    const enqueuedUnits = partitionTopLevelHandoffs(
+      [root, cMember, cLeader1],
+      (entry) => ({ isDiscussion: true, entry, liveReplyCount: 0 }),
+      {
+        enabled: true,
+        handoffsByComment,
+        tasks: [
+          { id: "t-member", agent_id: BUILDER_ID, status: "completed", created_at: "2026-01-01T00:00:10Z", trigger_comment_id: "c-root" },
+          { id: "t-leader-1", agent_id: LEADER_ID, status: "completed", created_at: "2026-01-01T00:00:05Z", trigger_comment_id: "c-root", delivered_comment_ids: ["c-root"] },
+          { id: "t-leader-2", agent_id: LEADER_ID, status: "queued", created_at: "2026-01-01T00:02:10Z", trigger_comment_id: "c-member", coalesced_comment_ids: ["c-member"] },
+        ],
+      },
+    );
+    expect(enqueuedUnits.map((u) => u.kind)).toEqual(["row", "handoff-fold", "row"]);
   });
 });

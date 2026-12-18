@@ -21,6 +21,19 @@ func isFailedOrCancelledTaskStatus(status string) bool {
 	return status == "failed" || status == "cancelled"
 }
 
+// taskUsesPlannedCoverage matches the claim-boundary rule used by comment-runs:
+// before claim finishes (queued, or dispatched/waiting_local_directory with no
+// recorded delivery receipt yet), planned CoalescedCommentIds are still going to
+// be delivered to this task. Once a task is running/terminal (or already has a
+// DeliveredCommentIds receipt), any planned input missing from
+// DeliveredCommentIds was NOT delivered to this task.
+func taskUsesPlannedCoverage(t db.AgentTaskQueue) bool {
+	if t.Status == "queued" {
+		return true
+	}
+	return (t.Status == "dispatched" || t.Status == "waiting_local_directory") && len(t.DeliveredCommentIds) == 0
+}
+
 func hasHumanMentionInContent(content *string) bool {
 	if content == nil || *content == "" {
 		return false
@@ -80,7 +93,7 @@ func (s commentStamp) isAtOrAfterTime(ts string) bool {
 
 type handoffTaskLink struct {
 	task        db.AgentTaskQueue
-	kind        string // "trigger" | "delivered" | "coalesced" | "steer"
+	kind        string // "trigger" | "delivered" | "coalesced" | "excluded" | "steer"
 	status      string // for "steer": "pending" | "delivering" | "delivered" | "failed"
 	deliveredAt string // for "steer" with status=="delivered"
 }
@@ -133,16 +146,36 @@ func annotateTimelineHandoffFoldable(
 		tid := uuidToString(t.ID)
 		taskByID[tid] = t
 		if len(t.DeliveredCommentIds) > 0 {
-			// Authoritative delivery receipt recorded at task claim: only comments
-			// actually delivered to this run count for this task.
+			// Authoritative delivery receipt recorded at task claim: comments in
+			// DeliveredCommentIds were actually delivered to this run, whereas
+			// planned inputs (TriggerCommentID / CoalescedCommentIds) excluded
+			// from the receipt were NOT delivered and must remain recorded as
+			// `excluded` so they block fallback inference from this run's replies.
+			deliveredSet := make(map[string]struct{}, len(t.DeliveredCommentIds))
 			for _, id := range t.DeliveredCommentIds {
 				if !id.Valid {
 					continue
 				}
 				cid := uuidToString(id)
+				deliveredSet[cid] = struct{}{}
 				linksByComment[cid] = append(linksByComment[cid], handoffTaskLink{task: t, kind: "delivered"})
 			}
-		} else {
+			if t.TriggerCommentID.Valid {
+				cid := uuidToString(t.TriggerCommentID)
+				if _, ok := deliveredSet[cid]; !ok {
+					linksByComment[cid] = append(linksByComment[cid], handoffTaskLink{task: t, kind: "excluded"})
+				}
+			}
+			for _, id := range t.CoalescedCommentIds {
+				if !id.Valid {
+					continue
+				}
+				cid := uuidToString(id)
+				if _, ok := deliveredSet[cid]; !ok {
+					linksByComment[cid] = append(linksByComment[cid], handoffTaskLink{task: t, kind: "excluded"})
+				}
+			}
+		} else if taskUsesPlannedCoverage(t) {
 			if t.TriggerCommentID.Valid {
 				cid := uuidToString(t.TriggerCommentID)
 				linksByComment[cid] = append(linksByComment[cid], handoffTaskLink{task: t, kind: "trigger"})
@@ -153,6 +186,26 @@ func annotateTimelineHandoffFoldable(
 				}
 				cid := uuidToString(id)
 				linksByComment[cid] = append(linksByComment[cid], handoffTaskLink{task: t, kind: "coalesced"})
+			}
+		} else {
+			// Running or terminal task with no delivery receipt (e.g. an already-
+			// running assignment task or legacy task): keep TriggerCommentID for
+			// legacy compat, but any additional CoalescedCommentIds registered
+			// post-claim were NOT delivered to this run.
+			triggerCID := ""
+			if t.TriggerCommentID.Valid {
+				triggerCID = uuidToString(t.TriggerCommentID)
+				linksByComment[triggerCID] = append(linksByComment[triggerCID], handoffTaskLink{task: t, kind: "trigger"})
+			}
+			for _, id := range t.CoalescedCommentIds {
+				if !id.Valid {
+					continue
+				}
+				cid := uuidToString(id)
+				if cid == triggerCID {
+					continue
+				}
+				linksByComment[cid] = append(linksByComment[cid], handoffTaskLink{task: t, kind: "excluded"})
 			}
 		}
 	}
@@ -383,6 +436,11 @@ func annotateTimelineHandoffFoldable(
 			active := isActiveTaskStatus(link.task.Status)
 
 			switch link.kind {
+			case "excluded":
+				// Planned input explicitly excluded from the claimed run's delivery
+				// receipt: never counts as picked up by this run, while keeping
+				// hadDownstreamLink=true so fallback inference cannot mis-fold it.
+				continue
 			case "steer":
 				switch link.status {
 				case "failed":
@@ -443,10 +501,22 @@ func annotateTimelineHandoffFoldable(
 			if next.CommentType != nil && *next.CommentType == "system" {
 				continue
 			}
-			if next.ActorID != e.ActorID && (targetAgent == "" || next.ActorID == targetAgent) {
-				carriedForward = true
-				break
+			if next.ActorID == e.ActorID || (targetAgent != "" && next.ActorID != targetAgent) {
+				continue
 			}
+			// If `next` was authored by a known task, that task's delivery,
+			// trigger, planned, and steering links were already evaluated above.
+			// Reaching this fallback means that task did NOT receive `e` (for
+			// example, a leader run that claimed the original request before `e`
+			// arrived and was later cancelled with its planned queue cleared), so
+			// `next` cannot prove pickup of `e`.
+			if next.SourceTaskID != nil && *next.SourceTaskID != "" {
+				if _, knownTask := taskByID[*next.SourceTaskID]; knownTask {
+					continue
+				}
+			}
+			carriedForward = true
+			break
 		}
 		if carriedForward {
 			e.HandoffFoldable = boolPtr(true)

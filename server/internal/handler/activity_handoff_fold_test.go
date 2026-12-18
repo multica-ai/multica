@@ -292,6 +292,136 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			t.Fatalf("expected undelivered c2 (excluded from DeliveredCommentIds) to stay unfolded")
 		}
 	})
+
+	t.Run("direct mode: never folds member report excluded from already-claimed leader run (running or cancelled with cleared planned inputs)", func(t *testing.T) {
+		cRoot := uuid.New().String()
+		cMember := uuid.New().String()
+		cLeader := uuid.New().String()
+		tMember := uuid.New().String()
+		tLeader1 := uuid.New().String()
+
+		handoffDetails, _ := json.Marshal(map[string]any{
+			"comment_id": cMember,
+			"kind":       "leader",
+			"to_type":    "agent",
+			"to_id":      leaderID,
+		})
+
+		makeEntries := func() []TimelineEntry {
+			return []TimelineEntry{
+				{Type: "comment", ID: cRoot, ActorType: "member", ActorID: humanID, Content: strPtr("Kick off"), CreatedAt: "2026-01-01T00:00:00Z"},
+				{Type: "comment", ID: cMember, ActorType: "agent", ActorID: agentA, ParentID: &cRoot, SourceTaskID: &tMember, Content: strPtr("Work done, handing back"), CreatedAt: "2026-01-01T00:01:00Z"},
+				{Type: "activity", ID: "act-direct-leader", ActorType: "agent", ActorID: agentA, Action: strPtr("squad_handoff"), Details: handoffDetails, CreatedAt: "2026-01-01T00:01:01Z"},
+				{Type: "comment", ID: cLeader, ActorType: "agent", ActorID: leaderID, ParentID: &cRoot, SourceTaskID: &tLeader1, Content: strPtr("Answering original request"), CreatedAt: "2026-01-01T00:02:00Z"},
+			}
+		}
+
+		// Phase A: Leader run already claimed cRoot (DeliveredCommentIds=[cRoot]),
+		// cMember was only registered as planned follow-up (CoalescedCommentIds),
+		// and Leader replied cLeader to cRoot.
+		entriesRunning := makeEntries()
+		tasksRunning := []db.AgentTaskQueue{
+			{ID: testPGUUID(tMember), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cRoot)},
+			{
+				ID:                  testPGUUID(tLeader1),
+				AgentID:             testPGUUID(leaderID),
+				Status:              "running",
+				TriggerCommentID:    testPGUUID(cRoot),
+				DeliveredCommentIds: []pgtype.UUID{testPGUUID(cRoot)},
+				CoalescedCommentIds: []pgtype.UUID{testPGUUID(cRoot), testPGUUID(cMember)},
+			},
+		}
+		annotateTimelineHandoffFoldable(entriesRunning, tasksRunning, "")
+		if *entriesRunning[1].HandoffFoldable {
+			t.Fatalf("expected member report excluded from claimed leader receipt to stay unfolded while leader replies to original request")
+		}
+
+		// Phase B: User cancels leader run and clears its planned queue (0 deliveries
+		// of cMember, 0 follow-up tasks), while squad_handoff and cLeader remain.
+		entriesCancelled := makeEntries()
+		tasksCancelled := []db.AgentTaskQueue{
+			{ID: testPGUUID(tMember), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cRoot)},
+			{
+				ID:                  testPGUUID(tLeader1),
+				AgentID:             testPGUUID(leaderID),
+				Status:              "cancelled",
+				TriggerCommentID:    testPGUUID(cRoot),
+				DeliveredCommentIds: []pgtype.UUID{testPGUUID(cRoot)},
+				CoalescedCommentIds: nil,
+			},
+		}
+		annotateTimelineHandoffFoldable(entriesCancelled, tasksCancelled, "")
+		if *entriesCancelled[1].HandoffFoldable {
+			t.Fatalf("expected member report to stay unfolded after leader run is cancelled with cleared planned inputs and no follow-up task")
+		}
+	})
+
+	t.Run("direct mode control: folds member report once a real follow-up leader task is enqueued or replies", func(t *testing.T) {
+		cRoot := uuid.New().String()
+		cMember := uuid.New().String()
+		cLeader1 := uuid.New().String()
+		cLeader2 := uuid.New().String()
+		tMember := uuid.New().String()
+		tLeader1 := uuid.New().String()
+		tLeader2 := uuid.New().String()
+
+		handoffDetails, _ := json.Marshal(map[string]any{
+			"comment_id": cMember,
+			"kind":       "leader",
+			"to_type":    "agent",
+			"to_id":      leaderID,
+		})
+
+		// Control A: Follow-up task tLeader2 is queued for cMember.
+		entriesQueued := []TimelineEntry{
+			{Type: "comment", ID: cRoot, ActorType: "member", ActorID: humanID, Content: strPtr("Kick off"), CreatedAt: "2026-01-01T00:00:00Z"},
+			{Type: "comment", ID: cMember, ActorType: "agent", ActorID: agentA, ParentID: &cRoot, SourceTaskID: &tMember, Content: strPtr("Work done, handing back"), CreatedAt: "2026-01-01T00:01:00Z"},
+			{Type: "activity", ID: "act-direct-leader-q", ActorType: "agent", ActorID: agentA, Action: strPtr("squad_handoff"), Details: handoffDetails, CreatedAt: "2026-01-01T00:01:01Z"},
+			{Type: "comment", ID: cLeader1, ActorType: "agent", ActorID: leaderID, ParentID: &cRoot, SourceTaskID: &tLeader1, Content: strPtr("Answering original request"), CreatedAt: "2026-01-01T00:02:00Z"},
+		}
+		tasksQueued := []db.AgentTaskQueue{
+			{ID: testPGUUID(tMember), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cRoot)},
+			{
+				ID:                  testPGUUID(tLeader1),
+				AgentID:             testPGUUID(leaderID),
+				Status:              "completed",
+				TriggerCommentID:    testPGUUID(cRoot),
+				DeliveredCommentIds: []pgtype.UUID{testPGUUID(cRoot)},
+				CoalescedCommentIds: []pgtype.UUID{testPGUUID(cRoot), testPGUUID(cMember)},
+			},
+			{
+				ID:                  testPGUUID(tLeader2),
+				AgentID:             testPGUUID(leaderID),
+				Status:              "queued",
+				TriggerCommentID:    testPGUUID(cMember),
+				CoalescedCommentIds: []pgtype.UUID{testPGUUID(cMember)},
+			},
+		}
+		annotateTimelineHandoffFoldable(entriesQueued, tasksQueued, "")
+		if !*entriesQueued[1].HandoffFoldable {
+			t.Fatalf("expected member report to fold once follow-up leader task tLeader2 is queued")
+		}
+
+		// Control B: Follow-up task tLeader2 delivered cMember and replied cLeader2.
+		entriesDone := append(entriesQueued, TimelineEntry{
+			Type: "comment", ID: cLeader2, ActorType: "agent", ActorID: leaderID, ParentID: &cRoot, SourceTaskID: &tLeader2, Content: strPtr("Reviewed member report"), CreatedAt: "2026-01-01T00:03:00Z",
+		})
+		tasksDone := []db.AgentTaskQueue{
+			tasksQueued[0],
+			tasksQueued[1],
+			{
+				ID:                  testPGUUID(tLeader2),
+				AgentID:             testPGUUID(leaderID),
+				Status:              "completed",
+				TriggerCommentID:    testPGUUID(cMember),
+				DeliveredCommentIds: []pgtype.UUID{testPGUUID(cMember)},
+			},
+		}
+		annotateTimelineHandoffFoldable(entriesDone, tasksDone, "")
+		if !*entriesDone[1].HandoffFoldable {
+			t.Fatalf("expected member report to fold once follow-up leader task tLeader2 delivered it and replied")
+		}
+	})
 }
 
 func BenchmarkAnnotateTimelineHandoffFoldable_2000HumanChain(b *testing.B) {
