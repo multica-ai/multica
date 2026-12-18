@@ -359,6 +359,136 @@ describe("SubIssueRow regressions (MUL-11127)", () => {
     expect(screen.queryByText("Start work now?")).toBeNull();
   });
 
+  it("supports 'Don't start yet' in the same handoff dialog for a same-handler parked promotion", async () => {
+    activeWorkflow = {
+      id: "wf-1",
+      workspace_id: WS_ID,
+      name: "Delivery",
+      description: "",
+      is_default: false,
+      owner_id: null,
+      project_ids: ["proj-1"],
+      steps: [
+        { status_key: "backlog", handler: { type: "none" }, instructions: "" },
+        { status_key: "todo", handler: { type: "agent", id: "agent-a" }, instructions: "Start work" },
+      ],
+      created_at: "",
+      updated_at: "",
+    };
+    mockApi.previewWorkflowHandoff.mockResolvedValue({
+      handoff: true,
+      workflow_name: "Delivery",
+      from_status: "backlog",
+      to_status: "todo",
+      handler_type: "agent",
+      handler_id: "agent-a",
+      previous_assignee_type: "agent",
+      previous_assignee_id: "agent-a",
+      previous_runs: [],
+      brief: "Start work",
+    } satisfies WorkflowHandoffPreview);
+
+    const child = makeChild({ status: "backlog", assignee_type: "agent", assignee_id: "agent-a" });
+    renderSubIssueRow(child);
+
+    const row = screen.getByText("Child task").closest<HTMLElement>('[class~="group/row"]')!;
+    fireEvent.click(within(row).getAllByRole("button")[0]!);
+    fireEvent.click(await screen.findByText("Todo"));
+
+    const dontStart = await screen.findByRole("button", { name: "Don't start yet" });
+    expect(screen.getAllByText(/Agent A/).length).toBeGreaterThan(0);
+    fireEvent.click(dontStart);
+
+    await waitFor(() =>
+      expect(mockApi.updateIssue).toHaveBeenCalledWith("child-1", {
+        status: "todo",
+        suppress_run: true,
+      }),
+    );
+    expect(useModalStore.getState().modal).toBeNull();
+    await waitFor(() => expect(workspaceUndoStack.hasUndo(WS_ID)).toBe(true));
+  });
+
+  it("supports 'Don't start yet' in the handoff dialog when reassigning A -> B, keeping stop_previous_assignee_runs independent, and writes nothing on cancel", async () => {
+    activeWorkflow = {
+      id: "wf-1",
+      workspace_id: WS_ID,
+      name: "Delivery",
+      description: "",
+      is_default: false,
+      owner_id: null,
+      project_ids: ["proj-1"],
+      steps: [
+        { status_key: "backlog", handler: { type: "none" }, instructions: "" },
+        { status_key: "todo", handler: { type: "agent", id: "agent-b" }, instructions: "Take over" },
+      ],
+      created_at: "",
+      updated_at: "",
+    };
+    mockApi.previewWorkflowHandoff.mockResolvedValue({
+      handoff: true,
+      workflow_name: "Delivery",
+      from_status: "backlog",
+      to_status: "todo",
+      handler_type: "agent",
+      handler_id: "agent-b",
+      previous_assignee_type: "agent",
+      previous_assignee_id: "agent-a",
+      previous_runs: [
+        {
+          task_id: "task-a",
+          agent_id: "agent-a",
+          status: "running",
+          started_at: new Date(Date.now() - 2 * 60_000).toISOString(),
+        },
+      ],
+      brief: "Hand off to Agent B",
+    } satisfies WorkflowHandoffPreview);
+
+    const child = makeChild({ status: "backlog", assignee_type: "agent", assignee_id: "agent-a" });
+    renderSubIssueRow(child);
+
+    const openTodoHandoff = async () => {
+      const row = screen.getByText("Child task").closest<HTMLElement>('[class~="group/row"]')!;
+      fireEvent.click(within(row).getAllByRole("button")[0]!);
+      fireEvent.click(await screen.findByText("Todo"));
+      return screen.findByRole("button", { name: "Don't start yet" });
+    };
+
+    // Cancel writes nothing and registers no undo.
+    await openTodoHandoff();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(mockApi.updateIssue).not.toHaveBeenCalled();
+    expect(useModalStore.getState().modal).toBeNull();
+    expect(workspaceUndoStack.hasUndo(WS_ID)).toBe(false);
+
+    // Don't start yet with "Stop Agent A" checked (default) sends both flags.
+    const dontStartStop = await openTodoHandoff();
+    fireEvent.click(dontStartStop);
+    await waitFor(() =>
+      expect(mockApi.updateIssue).toHaveBeenCalledWith("child-1", {
+        status: "todo",
+        stop_previous_assignee_runs: true,
+        suppress_run: true,
+      }),
+    );
+    expect(useModalStore.getState().modal).toBeNull();
+
+    // Don't start yet with "Stop Agent A" unchecked sends only suppress_run.
+    mockApi.updateIssue.mockClear();
+    const dontStartKeep = await openTodoHandoff();
+    const dialog = dontStartKeep.closest<HTMLElement>('[role="dialog"]')!;
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    fireEvent.click(dontStartKeep);
+    await waitFor(() =>
+      expect(mockApi.updateIssue).toHaveBeenCalledWith("child-1", {
+        status: "todo",
+        suppress_run: true,
+      }),
+    );
+    expect(useModalStore.getState().modal).toBeNull();
+  });
+
   it("falls back to normal run-confirm when workflow handoff preview reports no handoff", async () => {
     activeWorkflow = {
       id: "wf-1",

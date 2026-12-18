@@ -214,18 +214,23 @@ export function StatusPicker({
       <WorkflowHandoffConfirmDialog
         issue={pendingStatus ? issue : null}
         toStatus={pendingStatus ?? ""}
+        allowSuppressRun
         onCancel={() => setPendingStatus(null)}
         onNoHandoff={() => {
           const next = pendingStatus;
           setPendingStatus(null);
           if (next) onUpdate({ status: next });
         }}
-        onConfirm={({ stopPreviousRuns }) => {
+        onConfirm={({ stopPreviousRuns, suppressRun }) => {
           const next = pendingStatus;
           setPendingStatus(null);
           if (next) {
             onUpdate(
-              { status: next, ...(stopPreviousRuns ? { stop_previous_assignee_runs: true } : {}) },
+              {
+                status: next,
+                ...(stopPreviousRuns ? { stop_previous_assignee_runs: true } : {}),
+                ...(suppressRun ? { suppress_run: true } : {}),
+              },
               { skipRunConfirm: true },
             );
           }
