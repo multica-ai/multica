@@ -1217,6 +1217,8 @@
     "slug_label": "Slug",
     "issue_prefix_label": "Prefijo de tarea",
     "issue_prefix_hint": "Se usa en números de tarea como {{example}}.",
+    "require_issue_project_label": "Exigir un proyecto en las tareas nuevas",
+    "require_issue_project_hint": "Las tareas nuevas deben crearse dentro de un proyecto. Las que ya están fuera de un proyecto no cambian.",
     "save": "Guardar",
     "saving": "Guardando...",
     "toast_save_failed": "Error al guardar la configuración del espacio de trabajo",

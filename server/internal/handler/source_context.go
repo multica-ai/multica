@@ -569,6 +569,27 @@ func (h *Handler) CreateCommentSubIssue(w http.ResponseWriter, r *http.Request) 
 			}
 			return
 		}
+		// The sub-issue inherits the source issue's project when it names
+		// none; refuse before queueing a run whose create would be refused.
+		// The source issue is only read when the workspace asks for this.
+		if !preparedAgent.projectID.Valid {
+			required, err := service.IssueProjectRequired(r.Context(), h.Queries, wsUUID)
+			if err != nil {
+				h.writeSourceContextError(w, err, service.SourceContextLimitUsage{})
+				return
+			}
+			if required {
+				sourceProject, err := h.Queries.GetIssueProjectID(r.Context(), tokenIssueID)
+				if err != nil {
+					h.writeSourceContextError(w, err, service.SourceContextLimitUsage{})
+					return
+				}
+				if !sourceProject.Valid {
+					writeProjectRequired(w)
+					return
+				}
+			}
+		}
 	default:
 		writeError(w, http.StatusBadRequest, "mode must be manual or agent")
 		return
@@ -986,6 +1007,9 @@ func (h *Handler) writeSourceContextError(w http.ResponseWriter, err error, limi
 		message = err.Error()
 	case errors.Is(err, service.ErrProjectArchived):
 		status, code = http.StatusConflict, projectArchivedCode
+		message = err.Error()
+	case errors.Is(err, service.ErrProjectRequired):
+		status, code = http.StatusBadRequest, projectRequiredCode
 		message = err.Error()
 	case errors.As(err, &propertyErr):
 		status, code = http.StatusBadRequest, "invalid_issue_property"

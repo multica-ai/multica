@@ -1217,6 +1217,8 @@
     "slug_label": "Slug",
     "issue_prefix_label": "Issue prefix",
     "issue_prefix_hint": "Used in issue numbers like {{example}}.",
+    "require_issue_project_label": "Require a project on new issues",
+    "require_issue_project_hint": "New issues must be filed into a project. Issues already outside a project are left as they are.",
     "save": "Save",
     "saving": "Saving...",
     "toast_save_failed": "Failed to save workspace settings",

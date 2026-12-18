@@ -1207,6 +1207,8 @@
     "slug_label": "슬러그",
     "issue_prefix_label": "태스크 접두사",
     "issue_prefix_hint": "{{example}} 같은 태스크 번호에 사용됩니다.",
+    "require_issue_project_label": "새 태스크에 프로젝트 필수",
+    "require_issue_project_hint": "새 태스크는 반드시 프로젝트 안에 만들어야 합니다. 이미 프로젝트 밖에 있는 태스크는 그대로 유지됩니다.",
     "save": "저장",
     "saving": "저장하는 중...",
     "toast_save_failed": "워크스페이스 설정을 저장하지 못했습니다",

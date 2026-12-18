@@ -33,6 +33,7 @@ function I18nWrapper({ children }: { children: ReactNode }) {
 }
 
 const mockParentIssue = vi.hoisted(() => ({ value: null as Issue | null }));
+const mockWorkspaceSettings = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 const mockPush = vi.hoisted(() => vi.fn());
 const mockCreateIssue = vi.hoisted(() => vi.fn());
 const mockUpdateIssue = vi.hoisted(() => vi.fn());
@@ -235,7 +236,7 @@ vi.mock("../navigation/context", () => ({
 
 vi.mock("@multica/core/paths", () => ({
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
-  useCurrentWorkspace: () => ({ name: "Test Workspace" }),
+  useCurrentWorkspace: () => ({ name: "Test Workspace", settings: mockWorkspaceSettings.value }),
   useWorkspacePaths: () => ({
     issueDetail: (id: string) => `/ws-test/issues/${id}`,
     settings: () => "/ws-test/settings",
@@ -694,6 +695,7 @@ describe("CreateIssueModal", () => {
     vi.clearAllMocks();
     mockListProjects.mockReset();
     mockParentIssue.value = null;
+    mockWorkspaceSettings.value = {};
     mockQuickCreateStore.keepOpen = false;
     mockCreateSettingsStore.manualCreateFields = DEFAULT_MANUAL_FIELDS;
     mockSetKeepOpen.mockImplementation((v: boolean) => {
@@ -910,6 +912,50 @@ describe("CreateIssueModal", () => {
 
     expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/TES-123");
     expect(mockToastDismiss).toHaveBeenCalledWith("toast-1");
+  });
+
+  it("holds a create without a project when the workspace requires one", async () => {
+    const user = userEvent.setup();
+    mockWorkspaceSettings.value = { require_issue_project: true };
+    mockListProjects.mockResolvedValue({ projects: [{ id: "proj-1", title: "Web", archived_at: null }] });
+    mockCreateSettingsStore.manualCreateFields = DEFAULT_MANUAL_FIELDS.filter((f) => f !== "project");
+
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    fireEvent.change(screen.getByPlaceholderText("Issue title"), {
+      target: { value: "Needs a project" },
+    });
+    const create = screen.getByRole("button", { name: "Create issue" });
+    // The project field shows even when hidden in preferences.
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
+    expect(create).toHaveAttribute("aria-disabled", "true");
+    await user.click(create);
+    expect(mockCreateIssue).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId("project-picker"));
+    // The button leaves its tooltip once ready, so query it again.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create issue" })).not.toHaveAttribute("aria-disabled"),
+    );
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() =>
+      expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({ project_id: "proj-1" })),
+    );
+  });
+
+  it("lets a sub-issue through without its own project, since it takes the parent's", async () => {
+    const user = userEvent.setup();
+    mockWorkspaceSettings.value = { require_issue_project: true };
+
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ parent_issue_id: "parent-1" }} />);
+    fireEvent.change(screen.getByPlaceholderText("Issue title"), {
+      target: { value: "Child without its own project" },
+    });
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() =>
+      expect(mockCreateIssue).toHaveBeenCalledWith(
+        expect.objectContaining({ parent_issue_id: "parent-1", project_id: undefined }),
+      ),
+    );
   });
 
   // MUL-10485: every title input event (IME composition updates included)

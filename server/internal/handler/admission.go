@@ -70,6 +70,7 @@ const (
 	ReasonSelfTriggerSuppressed = dispatch.ReasonSelfTriggerSuppressed
 	ReasonIssueInTriage         = dispatch.ReasonIssueInTriage
 	ReasonProjectAccessBlocked  = dispatch.ReasonProjectAccessBlocked
+	ReasonProjectRequired       = dispatch.ReasonProjectRequired
 	ReasonHandedToLeader        = dispatch.ReasonHandedToLeader
 	ReasonInternalError         = dispatch.ReasonInternalError
 )

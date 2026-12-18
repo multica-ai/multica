@@ -1217,6 +1217,8 @@
     "slug_label": "Slug",
     "issue_prefix_label": "Prefixo de tarefa",
     "issue_prefix_hint": "Usado em números de tarefa como {{example}}.",
+    "require_issue_project_label": "Exigir um projeto em novas tarefas",
+    "require_issue_project_hint": "Novas tarefas precisam ser criadas em um projeto. As que já estão fora de um projeto continuam como estão.",
     "save": "Salvar",
     "saving": "Salvando...",
     "toast_save_failed": "Falha ao salvar as configurações do espaço de trabalho",

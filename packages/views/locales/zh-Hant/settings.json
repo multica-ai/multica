@@ -1207,6 +1207,8 @@
     "slug_label": "Slug",
     "issue_prefix_label": "任務字首",
     "issue_prefix_hint": "用於任務編號，例如 {{example}}。",
+    "require_issue_project_label": "新建任務必須選擇專案",
+    "require_issue_project_hint": "新任務必須建在某個專案裡。已經不屬於任何專案的任務維持不變。",
     "save": "儲存",
     "saving": "儲存中...",
     "toast_save_failed": "儲存工作區設定失敗",
