@@ -658,16 +658,18 @@ func (q *Queries) PruneSearchIndexChanges(ctx context.Context, arg PruneSearchIn
 
 const resetSearchIndexPruneMarkAhead = `-- name: ResetSearchIndexPruneMarkAhead :execrows
 UPDATE search_index_prune_mark
-SET pruned_through_xid = pg_current_xact_id()
+SET pruned_through_xid = (pg_snapshot_xmin(pg_current_snapshot())::text::numeric - 1)::text::xid8
 WHERE singleton
   AND pruned_through_xid >= pg_snapshot_xmax(pg_current_snapshot())
 `
 
 // Resets a prune mark at or above the current snapshot's xmax, which came
-// over in a logical dump (see SearchIndexCursorExpired), to this
-// transaction's xid. While it stood, GREATEST kept it over every xid this
-// database pruned, so which cursors missed a pruned change is unknown: every
-// cursor issued before now rebuilds once, and pruning is recorded again.
+// over in a logical dump (see SearchIndexCursorExpired). While it stood,
+// GREATEST kept it over every xid this database pruned, so which ones is
+// unknown. They all committed before the oldest transaction still running,
+// so the mark becomes the xid just below the current snapshot's xmin: every
+// cursor issued before that transaction began rebuilds once, a cursor issued
+// now does not, and pruning is recorded again.
 func (q *Queries) ResetSearchIndexPruneMarkAhead(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, resetSearchIndexPruneMarkAhead)
 	if err != nil {

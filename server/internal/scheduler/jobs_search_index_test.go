@@ -130,14 +130,18 @@ func TestSearchIndexChangePruneJobResetsMarkAheadOfDatabase(t *testing.T) {
 	if restoredLeft {
 		t.Fatalf("the expired restored change was not pruned")
 	}
-	var mark, own string
+	// Reset below the oldest running transaction, and not raised again by the
+	// restored row: a cursor issued now is not expired by it.
+	var mark, xmin string
+	var reset bool
 	if err := tx.QueryRow(ctx, `
-		SELECT pruned_through_xid::text, pg_current_xact_id()::text FROM search_index_prune_mark WHERE singleton
-	`).Scan(&mark, &own); err != nil {
+		SELECT pruned_through_xid::text, pg_snapshot_xmin(pg_current_snapshot())::text,
+		       pruned_through_xid < pg_snapshot_xmin(pg_current_snapshot())
+		FROM search_index_prune_mark WHERE singleton
+	`).Scan(&mark, &xmin, &reset); err != nil {
 		t.Fatalf("read prune mark: %v", err)
 	}
-	// Reset to the job's own xid, which no pruned row raised.
-	if mark != own {
-		t.Fatalf("prune mark = %s, want it reset to the job's xid %s (was %s)", mark, own, ahead)
+	if !reset {
+		t.Fatalf("prune mark = %s, want it reset below the current xmin %s (was %s)", mark, xmin, ahead)
 	}
 }

@@ -598,23 +598,28 @@ func TestSearchIndexChangesIgnorePruneMarkAheadOfDatabase(t *testing.T) {
 	ctx := context.Background()
 	wsID := searchIndexWorkspace(t, "SIM")
 
-	var previous *string
-	_ = testPool.QueryRow(ctx, `SELECT pruned_through_xid::text FROM search_index_prune_mark`).Scan(&previous)
-	t.Cleanup(func() {
-		if previous == nil {
-			testPool.Exec(context.Background(), `DELETE FROM search_index_prune_mark`)
-			return
-		}
-		testPool.Exec(context.Background(), `UPDATE search_index_prune_mark SET pruned_through_xid = $1::xid8`, *previous)
-	})
-	dbfx.Exec(t, `
-		INSERT INTO search_index_prune_mark (singleton, pruned_through_xid)
-		VALUES (TRUE, $1::text::xid8)
-		ON CONFLICT (singleton) DO UPDATE SET pruned_through_xid = EXCLUDED.pruned_through_xid
-	`, strconv.FormatUint(xidAheadOfDatabase(t), 10))
+	// The mark is one row shared by every package's tests, and the prune job
+	// resets a mark like this one. Shadow it on a connection of this test's
+	// own instead: a temporary table comes first on the search path.
+	conn, err := pgx.ConnectConfig(ctx, testPool.Config().ConnConfig.Copy())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { conn.Close(context.Background()) })
+	if _, err := conn.Exec(ctx, `CREATE TEMP TABLE search_index_prune_mark (LIKE public.search_index_prune_mark)`); err != nil {
+		t.Fatalf("shadow prune mark: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO search_index_prune_mark (singleton, pruned_through_xid) VALUES (TRUE, $1::text::xid8)`,
+		strconv.FormatUint(xidAheadOfDatabase(t), 10)); err != nil {
+		t.Fatalf("set mark ahead: %v", err)
+	}
+	h := *testHandler
+	h.TxStarter = conn
 
 	cursor := searchIndexManifest(t, wsID).Cursor
-	searchIndexChanges(t, wsID, cursor, 0)
+	testutil.Call(t, h.ListSearchIndexChanges,
+		searchIndexRequest(http.MethodPost, "/api/search-index/changes", wsID, map[string]any{"cursor": cursor})).
+		Want(http.StatusOK)
 }
 
 // The same restore carries member_search_access markers above every snapshot
