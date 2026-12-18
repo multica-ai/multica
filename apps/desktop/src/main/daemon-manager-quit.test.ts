@@ -87,7 +87,7 @@ function addWindow(initiallyVisible = true) {
 
 describe("desktop daemon lifecycle", () => {
   beforeEach(() => {
-    vi.resetModules(); vi.clearAllMocks(); vi.useFakeTimers(); context.handlers.clear();
+    vi.resetModules(); vi.clearAllMocks(); context.fetch.mockReset(); vi.useFakeTimers(); context.handlers.clear();
     context.autoStart = false; context.autoStop = true; context.locale = "en"; context.holdStart = false;
     context.windows = [];
     context.profileConfig = null;
@@ -344,6 +344,7 @@ describe("desktop daemon lifecycle", () => {
 
   it("clears the auth probe timeout when the network fails during startup", async () => {
     await setup();
+    context.pid = process.pid;
     context.health.mockResolvedValue(null);
     context.fetch.mockRejectedValueOnce(new Error("offline"));
     await context.handlers.get("daemon:start")!({});
@@ -431,6 +432,39 @@ describe("desktop daemon lifecycle", () => {
     expect(context.exec).not.toHaveBeenCalled();
     expect(context.quit).not.toHaveBeenCalled();
   });
+  it("detects expired authentication before recovering a daemon that exits immediately", async () => {
+    context.health.mockResolvedValue(null);
+    context.fetch.mockResolvedValue(new Response(null, { status: 401 }));
+    await setup();
+    await expect(context.handlers.get("daemon:start")!({})).resolves.toEqual({ success: true });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(context.handlers.get("daemon:get-status")!({})).resolves.toMatchObject({ state: "auth_expired" });
+    expect(context.fetch).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(context.exec.mock.calls.filter(([, args]) => args[1] === "start")).toHaveLength(1);
+  });
+
+  it.each(["PID file", "port record"])("recovers a daemon that disappears after the CLI returns during startup (%s)", async (evidence) => {
+    context.fetch.mockResolvedValue(new Response(null, { status: 200 }));
+    context.health.mockResolvedValue(null);
+    await setup();
+    await expect(context.handlers.get("daemon:start")!({})).resolves.toEqual({ success: true });
+    context.health.mockResolvedValue({ status: "starting" });
+    if (evidence === "PID file") context.pid = process.pid;
+    else context.readPort.mockResolvedValue({ port: 19515, pid: process.pid });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    context.health.mockResolvedValue(null);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(context.exec.mock.calls.filter(([, args]) => args[1] === "start")).toHaveLength(1);
+
+    context.pid = null; context.readPort.mockResolvedValue(null);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const starts = context.exec.mock.calls.filter(([, args]) => args[1] === "start");
+    expect(starts).toHaveLength(2);
+    expect(starts[1][1]).toEqual(starts[0][1]);
+  });
+
   it("keeps auto-start suppressed when cancelling a failed quit recreates the renderer", async () => {
     context.autoStart = true;
     context.dialog.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
