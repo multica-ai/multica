@@ -912,6 +912,26 @@ describe("McpConfigTab effective set", () => {
     expect(screen.queryByText("Overridden by Multica")).toBeNull();
   });
 
+  // Antigravity keeps its own server on a name clash and the daemon fails
+  // the run, so the badge must not promise that Multica's server wins.
+  it("marks a same-named Antigravity runtime server as a conflict", async () => {
+    mockRuntimeCapabilities.mockResolvedValue({
+      mcpSupported: true,
+      mcpServers: [{ name: "fetch", transport: "stdio", enabled: true, source: "User config" }],
+    });
+    renderTab(
+      { mcp_config: { mcpServers: { fetch: { command: "uvx" } } } },
+      vi.fn(),
+      { ...onlineRuntime, provider: "antigravity" },
+    );
+
+    expect(await screen.findByText("Name conflict")).toBeInTheDocument();
+    expect(screen.queryByText("Overridden by Multica")).toBeNull();
+    expect(
+      screen.getByText(/Antigravity loads these servers on every run/),
+    ).toBeInTheDocument();
+  });
+
   // Same transport hazard as before, reached through the SAVED config: the
   // form emits `type: "http"`, so neither entry may be editable through it.
   // `websocket` is the one that catches using mcpTransport() for this.

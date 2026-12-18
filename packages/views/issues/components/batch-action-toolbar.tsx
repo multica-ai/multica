@@ -31,6 +31,7 @@ import {
   type UpdateIssueRequest,
 } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIssueStatuses } from "@multica/core/issue-statuses";
 import { commonIssueFields } from "@multica/core/issues/batch";
 import { sharedWorkflowStatusKeys, useIssueWorkflows } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -43,6 +44,7 @@ import { BatchMenuItems, sharedPropertyValue, useCopyIssueLinks, type BatchEdito
 import { useBatchResultToast } from "./batch-result-toast";
 import { contextPrimitives, dropdownPrimitives } from "../../common/menu-primitives";
 import { useRegisterIssueBatchMenu } from "../actions/issue-actions-context-menu";
+import { resolveStatusCategory, runConfirmIntent } from "../actions/run-confirm-gate";
 import {
   captureBatchIssueUndoSnapshot,
   pushBatchIssueUndo,
@@ -125,6 +127,7 @@ export function BatchActionToolbar({
     return first && selectedIssues.every((i) => i.project_id === first) ? first : null;
   }, [selectedIssues]);
   const wsId = useWorkspaceId();
+  const { entryOf, isParked } = useIssueStatuses(wsId);
   const qc = useOptionalQueryClient();
   const { canDelete, offersDelete } = useIssueDeletion(wsId);
   // A guest (MUL-9420) edits no issue; its selection only copies links.
@@ -260,23 +263,36 @@ export function BatchActionToolbar({
 
   const handleBatchAssignee = (updates: Partial<UpdateIssueRequest>) => {
     if ((updates.assignee_type === "agent" || updates.assignee_type === "squad") && updates.assignee_id) {
-      // Backlog never starts a run on assign (parking lot), so if every selected
-      // issue is in backlog the confirm modal would only render an empty "won't
-      // start" box — apply directly, matching handleBatchStatus's backlog short-
-      // circuit. A mixed selection still routes through the modal: the non-backlog
-      // issues will trigger and need confirmation.
-      // Only the fixed Backlog key parks work; custom Unstarted does not.
-      const allBacklog = selectedIssues.every((i) => i.status === "backlog");
-      if (!allBacklog) {
-        openModal("issue-run-confirm", {
-          issueIds: ids,
-          mode: "assign",
-          assigneeType: updates.assignee_type,
-          assigneeId: updates.assignee_id,
-          onApplied: clearSelectionOnApply ? clear : undefined,
-        });
+      if (selectedIssues.length === 1) {
+        const intent = runConfirmIntent(selectedIssues[0]!, updates, { entryOf });
+        if (intent) {
+          openModal("issue-run-confirm", {
+            ...intent,
+            onApplied: clearSelectionOnApply ? clear : undefined,
+          });
+          return;
+        }
+        void handleBatchUpdate(updates);
         return;
       }
+      const allTerminal = selectedIssues.every((i) => {
+        const cat = resolveStatusCategory(i.status, i.status_category, { entryOf });
+        return cat === "done" || cat === "closed";
+      });
+      if (allTerminal) {
+        void handleBatchUpdate(updates);
+        return;
+      }
+      const parkedIssueIds = selectedIssues.filter((i) => isParked(i.status)).map((i) => i.id);
+      openModal("issue-run-confirm", {
+        issueIds: ids,
+        ...(parkedIssueIds.length > 0 ? { parkedIssueIds } : {}),
+        mode: "assign",
+        assigneeType: updates.assignee_type,
+        assigneeId: updates.assignee_id,
+        onApplied: clearSelectionOnApply ? clear : undefined,
+      });
+      return;
     }
     void handleBatchUpdate(updates);
   };

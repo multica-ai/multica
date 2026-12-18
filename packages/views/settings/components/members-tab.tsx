@@ -635,8 +635,8 @@ export function MembersTab() {
   const shareableProjects = useShareableProjects(wsId);
   const projectTitles = new Map(shareableProjects.map((project) => [project.id, project.title]));
   const guestCount = members.filter((m) => m.role === "guest").length;
-  // Each paid seat includes a number of guests (MUL-10513). Like the member
-  // limit, only an enforced limit is shown.
+  // Business allows a flat number of guests, whatever its seat count
+  // (MUL-10513). Like the member limit, only an enforced limit is shown.
   const guestLimit = useQuery({
     ...guestLimitOptions(wsId),
     enabled: canManageWorkspace && guestsEnabled,
@@ -1569,7 +1569,16 @@ export function MembersTab() {
                   {t(($) => $.members.member_limit_full_title, { limit: enforcedMemberLimit.limit })}
                 </AlertTitle>
                 <AlertDescription>
-                  {!billingEnabled
+                  {/* Over the limit (a workspace that predates it, or a trial
+                      that ended), removing one member frees nothing: say how
+                      many slots are taken instead. */}
+                  {enforcedMemberLimit.used > enforcedMemberLimit.limit
+                    ? !billingEnabled
+                      ? t(($) => $.members.member_limit_over_description_no_upgrade, enforcedMemberLimit)
+                      : subscriptionNeedsAttention
+                        ? t(($) => $.members.member_limit_over_description_billing, enforcedMemberLimit)
+                        : t(($) => $.members.member_limit_over_description, enforcedMemberLimit)
+                    : !billingEnabled
                     ? t(($) => $.members.member_limit_full_description_no_upgrade)
                     : subscriptionNeedsAttention
                       ? t(($) => $.members.member_limit_full_description_billing)
@@ -1586,26 +1595,7 @@ export function MembersTab() {
                 <Users aria-hidden="true" />
                 <AlertTitle>{t(($) => $.members.guest_limit_full_title)}</AlertTitle>
                 <AlertDescription>
-                  {billingEnabled
-                    ? t(($) => $.members.guest_limit_full_description, { limit: enforcedGuestLimit.limit })
-                    : t(($) => $.members.guest_limit_full_description_no_billing, {
-                        limit: enforcedGuestLimit.limit,
-                      })}
-                  {billingEnabled && navigation ? (
-                    <div className="mt-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => {
-                          setInviteOpen(false);
-                          navigation.push(settingsHref(navigation.pathname, navigation.searchParams, "billing"));
-                        }}
-                      >
-                        {t(($) => $.members.open_billing)}
-                      </Button>
-                    </div>
-                  ) : null}
+                  {t(($) => $.members.guest_limit_full_description, { limit: enforcedGuestLimit.limit })}
                 </AlertDescription>
               </Alert>
             ) : null}

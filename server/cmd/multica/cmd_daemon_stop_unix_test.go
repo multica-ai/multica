@@ -14,9 +14,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 func TestDaemonStopWithTaskProcess(t *testing.T) {
@@ -95,5 +98,106 @@ func TestDaemonStopForceDoesNotReportOrphanedTaskAsStopped(t *testing.T) {
 	}
 	if stopped, err := daemonStopComplete(profile); err != nil || !stopped {
 		t.Fatalf("daemon lock should be released: stopped=%v, err=%v", stopped, err)
+	}
+}
+
+// A supervisor that restarts a daemon killed by a signal (the LaunchAgent's
+// KeepAlive) would undo a forced stop, so it has to be told to let go while
+// the daemon is still alive — before the kill, not after launchd already
+// started a replacement.
+func TestDaemonStopForceReleasesSupervisorBeforeKill(t *testing.T) {
+	clearDaemonTaskEnv(t)
+	const profile = "stop-supervisor-test"
+	mkProfiles(t, profile)
+	lock, err := acquireDaemonProfileLock(profile, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	pid := startBlockingChild(t)
+	health := map[string]any{"status": "running", "profile": profile, "pid": float64(pid)}
+	_, port := stopTestServer(t, health, func() {})
+
+	var released []string
+	aliveAtRelease := false
+	original := preventSupervisorRestart
+	preventSupervisorRestart = func(p string) {
+		released = append(released, p)
+		aliveAtRelease = syscall.Kill(pid, 0) == nil
+	}
+	t.Cleanup(func() { preventSupervisorRestart = original })
+
+	// The test keeps the profile lock, so the stop reports it still locked;
+	// what matters here is the order around the kill.
+	_ = stopDaemonAndWait(profile, port, health, 0, 50*time.Millisecond)
+	if len(released) != 1 || released[0] != profile {
+		t.Fatalf("supervisor released for %q, want exactly [%q]", released, profile)
+	}
+	if !aliveAtRelease {
+		t.Fatal("supervisor was released after the daemon was already killed")
+	}
+}
+
+// `daemon restart` falls back to killing the daemon when the graceful
+// shutdown request fails. KeepAlive would restart the killed job right away
+// and race the daemon restart is about to start, so the job has to be
+// released before the kill, like the forced stop does.
+func TestDaemonRestartReleasesSupervisorBeforeKill(t *testing.T) {
+	clearDaemonTaskEnv(t)
+	t.Setenv("MULTICA_SERVER_URL", "")
+	const profile = "restart-supervisor-test"
+	mkProfiles(t, profile)
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "{}")
+	}))
+	t.Cleanup(api.Close)
+	if err := cli.SaveCLIConfigForProfile(cli.CLIConfig{Token: "mul_fake", ServerURL: api.URL}, profile); err != nil {
+		t.Fatal(err)
+	}
+
+	pid := startBlockingChild(t)
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", healthPortForProfile(profile)))
+	if err != nil {
+		t.Skipf("health port for profile %s unavailable: %v", profile, err)
+	}
+	var shutdownFailed atomic.Bool
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/shutdown":
+			shutdownFailed.Store(true)
+			w.WriteHeader(http.StatusInternalServerError)
+		case shutdownFailed.Load():
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "stopped"})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "running", "profile": profile, "pid": pid})
+		}
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+
+	var released []string
+	aliveAtRelease := false
+	originalRelease := preventSupervisorRestart
+	preventSupervisorRestart = func(p string) {
+		released = append(released, p)
+		aliveAtRelease = syscall.Kill(pid, 0) == nil
+	}
+	t.Cleanup(func() { preventSupervisorRestart = originalRelease })
+	// The start phase must not launch a real daemon or touch autostart.
+	originalExe, originalSync := daemonExecutable, syncDaemonAutostart
+	daemonExecutable = func() (string, error) { return "/usr/bin/false", nil }
+	syncDaemonAutostart = func(string, bool) {}
+	t.Cleanup(func() { daemonExecutable, syncDaemonAutostart = originalExe, originalSync })
+
+	_ = runDaemonRestart(newRestartTestCmd(t, profile), nil)
+	if !shutdownFailed.Load() {
+		t.Fatal("restart never reached the graceful shutdown request")
+	}
+	if len(released) != 1 || released[0] != profile {
+		t.Fatalf("supervisor released for %q, want exactly [%q]", released, profile)
+	}
+	if !aliveAtRelease {
+		t.Fatal("supervisor was released after the daemon was already killed")
 	}
 }

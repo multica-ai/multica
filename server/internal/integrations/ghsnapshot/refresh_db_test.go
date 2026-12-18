@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -757,11 +758,11 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	m := &Manager{queries: q, pool: pool, now: func() time.Time { return now }}
 
 	// 1. A response for head "A" while the row is at "B" → discarded, nothing written.
-	applied, err := m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "A", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
+	outcome, err := m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "A", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied {
+	if outcome != applyDiscarded {
 		t.Fatal("mismatched-head snapshot must be discarded")
 	}
 	got, _ := q.GetGitHubPullRequestByID(ctx, pr.ID)
@@ -770,7 +771,7 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	}
 
 	// 2. Matching head "B" → applied; snapshot columns + per-check rows written.
-	applied, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{
+	outcome, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{
 		HeadSHA: "B", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "FAILURE",
 		Contexts: []CheckContext{
 			{Name: "backend", Status: "completed", Conclusion: "failure"},
@@ -780,7 +781,7 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !applied {
+	if outcome != applyChanged {
 		t.Fatal("matching-head snapshot must apply")
 	}
 	got, _ = q.GetGitHubPullRequestByID(ctx, pr.ID)
@@ -797,11 +798,11 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET head_sha='C' WHERE id=$1`, pr.ID); err != nil {
 		t.Fatal(err)
 	}
-	applied, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "B", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
+	outcome, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "B", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied {
+	if outcome != applyDiscarded {
 		t.Fatal("late response for the old head must be discarded once head advanced")
 	}
 	got, _ = q.GetGitHubPullRequestByID(ctx, pr.ID)
@@ -988,4 +989,142 @@ func TestRESTSnapshotRefreshStoresResultsAndPreservesThemOnPermissionFailure(t *
 	if applied != 2 || len(m.rateUntil) != 0 {
 		t.Fatalf("permission failure must preserve snapshot without notification or installation pause: applied=%d limits=%v", applied, m.rateUntil)
 	}
+}
+
+type resultRecorder struct{ results []string }
+
+func (r *resultRecorder) RecordGitHubPRSnapshotRefresh(result string) {
+	r.results = append(r.results, result)
+}
+
+// checkRunVersions returns each stored check row's inserting transaction id in
+// ordinal order. A delete + insert rewrite changes them; leaving rows alone
+// keeps them.
+func checkRunVersions(t *testing.T, pool *pgxpool.Pool, prID pgtype.UUID) string {
+	t.Helper()
+	var v string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COALESCE(string_agg(xmin::text, ',' ORDER BY ordinal), '') FROM github_pull_request_check_run WHERE pr_id=$1`,
+		prID).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// TestProcessNotifiesOnlyWhenTheCardChanges is the MUL-11316 regression: a
+// refresh that fetches the snapshot a row already holds must not rewrite its
+// check rows or broadcast, since every broadcast makes each open client re-read
+// the PR list. It still broadcasts for a first snapshot, a changed snapshot,
+// and a fresh fetch after the stored one went stale. Each row sharing the
+// address is compared and notified on its own.
+func TestProcessNotifiesOnlyWhenTheCardChanges(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := context.Background()
+
+	repo := "unchanged-" + randHex(t)
+	pr := seedPRAt(t, pool, q, 7_313_000_011, repo, 1, "H")
+	other := seedPRAt(t, pool, q, 7_313_000_011, repo, 1, "H") // same PR bound to a second workspace
+	t.Cleanup(func() {
+		for _, id := range []pgtype.UUID{pr.ID, other.ID} {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, id)
+			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, id)
+		}
+	})
+
+	var notified []pgtype.UUID
+	rec := &resultRecorder{}
+	m := NewManager(enabledClient(t), q, pool, func(_ context.Context, id pgtype.UUID) {
+		notified = append(notified, id)
+	})
+	m.SetRecorder(rec)
+	m.jitter = func() time.Duration { return 0 }
+	now := time.Unix(1_700_100_000, 0)
+	m.now = func() time.Time { return now }
+	var snap *PRSnapshot
+	m.fetch = func(context.Context, *Client, int64, string, string, int32) (*PRSnapshot, error) {
+		return snap, nil
+	}
+	addr := address{InstallationID: pr.InstallationID, Owner: pr.RepoOwner, Repo: pr.RepoName, Number: pr.PrNumber}
+	refresh := func(step string, wantNotified []pgtype.UUID, wantResults ...string) {
+		t.Helper()
+		notified, rec.results = nil, nil
+		m.process(ctx, addr)
+		if len(notified) != len(wantNotified) {
+			t.Fatalf("%s: notified %d rows, want %d", step, len(notified), len(wantNotified))
+		}
+		for _, id := range wantNotified {
+			if !slices.Contains(notified, id) {
+				t.Fatalf("%s: row %v was not notified", step, id)
+			}
+		}
+		slices.Sort(rec.results)
+		slices.Sort(wantResults)
+		if !slices.Equal(rec.results, wantResults) {
+			t.Fatalf("%s: results = %v, want %v", step, rec.results, wantResults)
+		}
+	}
+	fetchedAt := func(id pgtype.UUID) time.Time {
+		t.Helper()
+		got, err := q.GetGitHubPullRequestByID(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.SnapshotFetchedAt.Time
+	}
+
+	checks := func(backend string) []CheckContext {
+		return []CheckContext{
+			{Name: "backend", Status: "completed", Conclusion: backend, DetailsURL: "https://ci/backend"},
+			{Name: "frontend", Status: "completed", Conclusion: "success"},
+			{Name: "vercel", Status: "completed", Conclusion: "success", IsStatusContext: true},
+		}
+	}
+	snap = &PRSnapshot{HeadSHA: "H", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "SUCCESS", Contexts: checks("success")}
+
+	// First snapshot for the current head: the card goes from "no snapshot" to
+	// showing one.
+	refresh("first snapshot", []pgtype.UUID{pr.ID, other.ID}, RefreshChanged, RefreshChanged)
+	versions := checkRunVersions(t, pool, pr.ID)
+
+	// Same snapshot, checks listed in another order: only the fetch time moves.
+	now = now.Add(time.Minute)
+	reordered := checks("success")
+	slices.Reverse(reordered)
+	snap = &PRSnapshot{HeadSHA: "H", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "SUCCESS", Contexts: reordered}
+	refresh("unchanged", nil, RefreshUnchanged, RefreshUnchanged)
+	if got := fetchedAt(pr.ID); !got.Equal(now) {
+		t.Fatalf("snapshot_fetched_at = %v, want %v", got, now)
+	}
+	if got := checkRunVersions(t, pool, pr.ID); got != versions {
+		t.Fatalf("unchanged snapshot rewrote check rows: %s -> %s", versions, got)
+	}
+
+	// A check result changed.
+	now = now.Add(time.Minute)
+	snap = &PRSnapshot{HeadSHA: "H", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "FAILURE", Contexts: checks("failure")}
+	refresh("check changed", []pgtype.UUID{pr.ID, other.ID}, RefreshChanged, RefreshChanged)
+
+	// Only one row differs from the fetch: only that row is rewritten and
+	// notified.
+	now = now.Add(time.Minute)
+	if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET api_merge_state_status='BLOCKED' WHERE id=$1`, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	refresh("one row differs", []pgtype.UUID{other.ID}, RefreshUnchanged, RefreshChanged)
+
+	// Nothing changed, but the previous fetch is past the stale threshold, so a
+	// card may be greyed out as stale and must learn the data is current.
+	now = now.Add(StaleThreshold + time.Second)
+	refresh("stale recovered", []pgtype.UUID{pr.ID, other.ID}, RefreshUnchanged, RefreshUnchanged)
+	if got := fetchedAt(other.ID); !got.Equal(now) {
+		t.Fatalf("snapshot_fetched_at after stale refresh = %v, want %v", got, now)
+	}
+
+	// A response for an old head is still discarded per row.
+	if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET head_sha='H2' WHERE id=$1`, pr.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	refresh("head moved on one row", nil, RefreshHeadMismatch, RefreshUnchanged)
 }

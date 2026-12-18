@@ -54,11 +54,8 @@ func (s *Service) dispatchRemote(ctx context.Context, rn *run, app RemoteApp, re
 	case "tools/list":
 		resp.Result = map[string]any{"tools": s.remoteToolList(ctx, rn, app)}
 	case "tools/call":
-		var p struct {
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
-		}
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		p, err := decodeToolCall(req.Params)
+		if err != nil {
 			resp.Error = &rpcError{Code: -32602, Message: "invalid params"}
 			break
 		}

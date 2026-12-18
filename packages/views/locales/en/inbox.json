@@ -42,7 +42,8 @@
     "unarchive": "Unarchive",
     "open_in_new_tab": "Open in new tab",
     "delete": "Delete",
-    "unsubscribe_archive": "Unsubscribe & archive"
+    "unsubscribe_archive": "Unsubscribe & archive",
+    "mark_done_archive": "Mark as done & archive"
   },
   "list": {
     "loading_selection": "Loading notification...",
@@ -89,7 +90,8 @@
     "autopilot_quota_portal_action": "Manage billing",
     "autopilot_quota_contact_upgrade": "Ask a workspace owner or admin to upgrade the plan.",
     "autopilot_quota_contact_addon": "Ask a workspace owner or admin to buy more runs.",
-    "autopilot_quota_contact_addon_or_upgrade": "Ask a workspace owner or admin to buy more runs or upgrade the plan."
+    "autopilot_quota_contact_addon_or_upgrade": "Ask a workspace owner or admin to buy more runs or upgrade the plan.",
+    "mark_done": "Done"
   },
   "types": {
     "issue_assigned": "Assigned",
@@ -118,6 +120,7 @@
     "autopilot_quota_exceeded": "Autopilot run limit reached",
     "app_tool_calls_quota_exceeded": "App call limit reached",
     "app_action_requested": "Needs your confirmation",
+    "agent_question": "Waiting for your answer",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
     "app_action_result": "App action result",
@@ -152,7 +155,10 @@
     "unsubscribed_archived": "Unsubscribed and archived",
     "unsubscribed_archived_subtree": "Unsubscribed from this issue and its sub-issues",
     "unsubscribed_hint": "Its updates won't reach your inbox. @mentions still will.",
-    "undo": "Undo"
+    "undo": "Undo",
+    "done_archived": "Marked {{label}} as done and archived",
+    "done_archived_undo_hint": "Undo restores status to {{status}} and returns it to Inbox",
+    "done_archived_partial_undo_hint": "Undo restores status to {{status}}"
   },
   "kept": {
     "archived": "Archived",
@@ -186,7 +192,12 @@
     "filters_load_failed": "Could not load filters",
     "delete_failed": "Failed to delete notification. Try again.",
     "unsubscribe_archive_failed": "Failed to unsubscribe",
-    "undo_unsubscribe_failed": "Failed to undo"
+    "undo_unsubscribe_failed": "Failed to undo",
+    "quick_create_recovery_failed": "Could not restore the original attachments. Try again.",
+    "done_archive_failed": "Failed to mark as done",
+    "undo_done_archive_failed": "Failed to undo",
+    "undo_done_conflict": "This issue changed elsewhere — refreshed to the latest state",
+    "done_archived_partial": "Marked {{label}} as done, but archiving failed"
   },
   "delete_dialog": {
     "title": "Delete notification?",
@@ -215,11 +226,11 @@
     "menu_title": "Snooze until...",
     "unsnooze": "Bring back now",
     "change_time": "Change time",
-    "hours_1": "1 hour",
-    "hours_3": "3 hours",
-    "days_1": "1 day",
-    "days_3": "3 days",
-    "weeks_1": "1 week",
+    "hours_1": "In 1 hour",
+    "hours_3": "In 3 hours",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "next_week": "Next week",
     "pick_time": "Pick a date and time...",
     "picker_title": "Pick a date and time",
     "picker_back": "Back",
@@ -267,6 +278,7 @@
     "filtered_remaining_one": "{{count}} other notification in your inbox",
     "filtered_remaining_other": "{{count}} other notifications in your inbox",
     "clear_and_continue": "Clear filters and continue",
-    "undo_item": "Undo {{label}}"
+    "undo_item": "Undo {{label}}",
+    "just_done_archived": "Marked {{label}} as done and archived"
   }
 }

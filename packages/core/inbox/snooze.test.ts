@@ -12,32 +12,84 @@ import {
 const at = (y: number, m: number, d: number, h: number, min = 0) => new Date(y, m - 1, d, h, min);
 
 describe("inboxSnoozeOptions", () => {
-  it("offers one and three hours, then one day, three days and a week at the same time", () => {
-    // A Monday.
+  it("offers two relative hour options and two 9:00 calendar anchors", () => {
+    // Monday afternoon.
     expect(inboxSnoozeOptions(at(2026, 11, 16, 14, 20))).toEqual([
-      { preset: "hours_1", until: at(2026, 11, 16, 15, 20) },
-      { preset: "hours_3", until: at(2026, 11, 16, 17, 20) },
-      { preset: "days_1", until: at(2026, 11, 17, 14, 20) },
-      { preset: "days_3", until: at(2026, 11, 19, 14, 20) },
-      { preset: "weeks_1", until: at(2026, 11, 23, 14, 20) },
+      { preset: "hours_1", group: "relative", until: at(2026, 11, 16, 15, 20) },
+      { preset: "hours_3", group: "relative", until: at(2026, 11, 16, 17, 20) },
+      { preset: "tomorrow", group: "calendar", until: at(2026, 11, 17, 9) },
+      { preset: "next_week", group: "calendar", until: at(2026, 11, 23, 9) },
+    ]);
+
+    // Tuesday evening: tomorrow is Wed 9:00, next week is Mon 9:00.
+    expect(inboxSnoozeOptions(at(2026, 12, 15, 19, 15))).toEqual([
+      { preset: "hours_1", group: "relative", until: at(2026, 12, 15, 20, 15) },
+      { preset: "hours_3", group: "relative", until: at(2026, 12, 15, 22, 15) },
+      { preset: "tomorrow", group: "calendar", until: at(2026, 12, 16, 9) },
+      { preset: "next_week", group: "calendar", until: at(2026, 12, 21, 9) },
     ]);
   });
 
-  it("brings days back in the morning when snoozed at night", () => {
+  it("maps late-night hours (00:00-05:59) to today at 9:00 and switches at 06:00", () => {
+    // Monday 23:40 -> tomorrow is Tue 9:00, next week is Mon 9:00.
     expect(inboxSnoozeOptions(at(2026, 11, 16, 23, 40))).toEqual([
-      { preset: "hours_1", until: at(2026, 11, 17, 0, 40) },
-      { preset: "hours_3", until: at(2026, 11, 17, 2, 40) },
-      { preset: "days_1", until: at(2026, 11, 17, 9) },
-      { preset: "days_3", until: at(2026, 11, 19, 9) },
-      { preset: "weeks_1", until: at(2026, 11, 23, 9) },
+      { preset: "hours_1", group: "relative", until: at(2026, 11, 17, 0, 40) },
+      { preset: "hours_3", group: "relative", until: at(2026, 11, 17, 2, 40) },
+      { preset: "tomorrow", group: "calendar", until: at(2026, 11, 17, 9) },
+      { preset: "next_week", group: "calendar", until: at(2026, 11, 23, 9) },
     ]);
-    // After midnight a day is still counted from today.
-    expect(inboxSnoozeOptions(at(2026, 11, 17, 1, 30))[2]?.until).toEqual(at(2026, 11, 18, 9));
+
+    // Tuesday 01:30 -> today is Tue 9:00, next week is Mon 9:00.
+    expect(inboxSnoozeOptions(at(2026, 11, 17, 1, 30))).toEqual([
+      { preset: "hours_1", group: "relative", until: at(2026, 11, 17, 2, 30) },
+      { preset: "hours_3", group: "relative", until: at(2026, 11, 17, 4, 30) },
+      { preset: "today", group: "calendar", until: at(2026, 11, 17, 9) },
+      { preset: "next_week", group: "calendar", until: at(2026, 11, 23, 9) },
+    ]);
+
+    // Boundary: 05:59 targets today 9:00; 06:00 targets tomorrow 9:00.
+    expect(inboxSnoozeOptions(at(2026, 11, 17, 5, 59))[2]).toEqual({
+      preset: "today",
+      group: "calendar",
+      until: at(2026, 11, 17, 9),
+    });
+    expect(inboxSnoozeOptions(at(2026, 11, 17, 6, 0))[2]).toEqual({
+      preset: "tomorrow",
+      group: "calendar",
+      until: at(2026, 11, 18, 9),
+    });
   });
 
-  it("keeps the clock time across the end of daylight saving", () => {
-    // Calendar days, not 24-hour steps: 9:30 stays 9:30 whatever the zone does.
-    expect(inboxSnoozeOptions(at(2026, 10, 31, 9, 30))[4]?.until).toEqual(at(2026, 11, 7, 9, 30));
+  it("shifts next_week to the following Monday on Sundays so it never collides with tomorrow", () => {
+    // Sunday Dec 20, 14:00: tomorrow is Mon Dec 21, next_week is Mon Dec 28.
+    expect(inboxSnoozeOptions(at(2026, 12, 20, 14, 0)).slice(2)).toEqual([
+      { preset: "tomorrow", group: "calendar", until: at(2026, 12, 21, 9) },
+      { preset: "next_week", group: "calendar", until: at(2026, 12, 28, 9) },
+    ]);
+
+    // Sunday Dec 20, 01:30: today is Sun Dec 20 9:00, next_week is Mon Dec 21 9:00.
+    expect(inboxSnoozeOptions(at(2026, 12, 20, 1, 30)).slice(2)).toEqual([
+      { preset: "today", group: "calendar", until: at(2026, 12, 20, 9) },
+      { preset: "next_week", group: "calendar", until: at(2026, 12, 21, 9) },
+    ]);
+  });
+
+  it("returns 4 strictly increasing options across all 168 hours of the week", () => {
+    for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
+      for (let h = 0; h < 24; h++) {
+        const options = inboxSnoozeOptions(at(2026, 12, 14 + dayOffset, h, 30));
+        expect(options).toHaveLength(4);
+        expect(options.map((o) => o.group)).toEqual(["relative", "relative", "calendar", "calendar"]);
+        for (let i = 1; i < options.length; i++) {
+          expect(options[i]!.until.getTime()).toBeGreaterThan(options[i - 1]!.until.getTime());
+        }
+      }
+    }
+  });
+
+  it("keeps 9:00 local time across the end of daylight saving", () => {
+    // Saturday Oct 31, 2026 -> next Monday is Nov 2, 2026 at 9:00 local.
+    expect(inboxSnoozeOptions(at(2026, 10, 31, 9, 30))[3]?.until).toEqual(at(2026, 11, 2, 9, 0));
   });
 });
 

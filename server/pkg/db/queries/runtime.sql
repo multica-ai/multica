@@ -59,6 +59,55 @@ SELECT * FROM agent_runtime
 WHERE id = $1
 FOR UPDATE;
 
+-- name: LockProfileForInstanceRetirement :one
+-- Freeze the profile's legacy binding and the caller's role through commit.
+-- Other paths can hold either row before they acquire the runtime lock.
+SELECT p.* FROM runtime_profile p
+JOIN member m ON m.workspace_id = p.workspace_id
+WHERE p.id = @profile_id AND p.workspace_id = @workspace_id
+  AND m.user_id = @user_id AND m.role IN ('owner', 'admin')
+FOR SHARE OF p, m NOWAIT;
+
+-- name: LockRuntimeRetirementAgents :exec
+-- The runtime FOR UPDATE already fences new references. Never wait on an
+-- existing agent: an enqueue can hold it while waiting for the runtime.
+SELECT id FROM agent WHERE runtime_id = $1 ORDER BY id FOR UPDATE NOWAIT;
+
+-- name: LockRuntimeRetirementSessions :exec
+-- Direct chat may hold a session before it locks its agent. Teardown deletes
+-- system-agent sessions and the runtime FK detaches other sessions.
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = @runtime_id OR cs.agent_id IN (
+    SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
+)
+ORDER BY cs.id FOR UPDATE NOWAIT;
+
+-- name: LockRuntimeRetirementTasks :one
+-- Teardown detaches the target's history and deletes its system agents.
+-- An unfinished run pinned elsewhere could cascade through its system agent
+-- without appearing in GC's runtime-or-user-agent drain count.
+WITH locked_tasks AS (
+    SELECT (t.runtime_id IS DISTINCT FROM @runtime_id AND t.completed_at IS NULL) AS pending_elsewhere
+    FROM agent_task_queue t
+    WHERE t.runtime_id = @runtime_id OR t.agent_id IN (
+        SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
+    )
+    ORDER BY t.id FOR UPDATE NOWAIT
+)
+SELECT count(*) FILTER (WHERE pending_elsewhere)
+FROM locked_tasks;
+
+-- name: CountUnfinishedSystemAgentTasksElsewhere :one
+-- Read-only companion to LockRuntimeRetirementTasks for refusal guidance: an
+-- unfinished run of one of this runtime's system agents that is pinned to a
+-- different runtime blocks retirement, yet GC's drain count cannot see it.
+SELECT count(*) FROM agent_task_queue t
+WHERE t.agent_id IN (
+    SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
+)
+  AND t.runtime_id IS DISTINCT FROM @runtime_id
+  AND t.completed_at IS NULL;
+
 -- name: LockAgentRuntimeForClaimDelivery :one
 -- The claim delivery gate's lock on the runtime it re-reads owner_id and
 -- visibility from. FOR NO KEY UPDATE still blocks every UPDATE and DELETE of
@@ -683,7 +732,8 @@ SELECT EXISTS (
   SELECT 1 FROM agent_runtime
   WHERE agent_runtime.id = @id
     AND status = 'offline'
-    AND last_seen_at < now() - make_interval(secs => @stale_seconds::double precision)
+    AND (@skip_retention_period::boolean
+         OR last_seen_at < now() - make_interval(secs => @stale_seconds::double precision))
     AND NOT EXISTS (
       SELECT 1 FROM runtime_profile p
       WHERE p.id = agent_runtime.profile_id AND p.workspace_id = agent_runtime.workspace_id
@@ -797,3 +847,17 @@ SET metadata = jsonb_set(
     updated_at = now()
 WHERE id = @id
   AND workspace_id = @workspace_id;
+
+-- name: ListOnlinePersonalLocalRuntimes :many
+-- Online local runtimes owned by a specific user in workspaces they still
+-- belong to. Strictly excludes cloud/sandbox runtimes and runtimes owned by
+-- any other member (even public/shared ones or workspace admin access).
+-- Liveness is read from agent_runtime.status (the liveness authority);
+-- last_seen_at only breaks ties.
+SELECT ar.id, ar.workspace_id, ar.daemon_id, ar.owner_id, ar.runtime_mode, ar.status, ar.metadata, ar.last_seen_at
+FROM agent_runtime ar
+INNER JOIN member m ON m.workspace_id = ar.workspace_id AND m.user_id = ar.owner_id
+WHERE ar.owner_id = @user_id
+  AND ar.runtime_mode = 'local'
+  AND ar.status = 'online'
+ORDER BY ar.last_seen_at DESC NULLS LAST, ar.updated_at DESC;

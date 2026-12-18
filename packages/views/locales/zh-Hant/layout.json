@@ -41,6 +41,7 @@
     "changelog": "更新日誌",
     "discord": "Discord",
     "star_on_github": "在 GitHub 上 Star",
+    "starred_on_github": "已在 GitHub 上 Star",
     "feedback": "反饋",
     "server_version": "伺服器版本 {{version}}"
   },
@@ -71,7 +72,16 @@
     "star": "Star",
     "star_label": "在 GitHub 上給 Multica 按 Star",
     "later": "以後再說",
-    "close": "關閉"
+    "close": "關閉",
+    "title_agents_other": "你的智能體已完成 {{count}} 個任務",
+    "body_direct": "如果 Multica 幫上了忙，點一下即可在 GitHub 上為專案按 Star，讓更多團隊發現它。",
+    "body_fallback": "本機 gh 無法完成按 Star，可前往 GitHub 手動操作。",
+    "starring": "處理中...",
+    "open_github": "前往 GitHub",
+    "dont_ask_again": "不再提示",
+    "starred_title": "感謝支持，已為 Multica 按 Star",
+    "starred_body": "已透過本機 gh CLI 完成按 Star，無須跳轉瀏覽器。",
+    "dismiss_failed": "儲存設定失敗，請再試一次。"
   },
   "workspace_loader": {
     "loading_workspace": "正在載入工作區...",

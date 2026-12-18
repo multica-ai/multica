@@ -171,6 +171,105 @@ test.describe("HTML preview fullscreen", () => {
     });
   }
 
+  test("a narrow reply keeps the title, view switch and fullscreen action accessible", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 930 });
+    const issue = await api.createIssue("Narrow preview");
+    const title = "Release verification checklist";
+    const comment = await api.createComment(issue.id, [
+      '```html title="' + title + '"',
+      '<style>body{margin:0}</style><main style="height:160px">Ready</main>',
+      "```",
+    ].join("\n"));
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const block = page.locator(`[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`);
+    await expect(block.locator("iframe")).toHaveCSS("height", "160px");
+    const actions = block.locator("[data-dynamic-block-actions]");
+    await expect(actions).toHaveCSS("opacity", "1");
+    expect((await block.getByText(title).boundingBox())!.width).toBeGreaterThan(100);
+    const bounds = (await block.boundingBox())!;
+    const controls = (await actions.boundingBox())!;
+    expect(controls.x + controls.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+    const sourceTab = block.getByRole("tab", { name: "Source" });
+    await sourceTab.hover();
+    const tooltip = page.locator('[data-slot="tooltip-content"]');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveText("Source");
+    await sourceTab.click();
+    await expect(block.locator("pre")).toBeVisible();
+    await block.getByRole("tab", { name: "Preview" }).click();
+    await block.getByRole("button", { name: "Fullscreen" }).click();
+    await expect(page.getByRole("dialog").locator("iframe")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(block.locator("iframe")).toHaveCSS("height", "160px");
+  });
+
+  test("hover keeps the reply in place before, during and after expansion", async ({ page }) => {
+    const issue = await api.createIssue("Hovering a collapsible preview");
+    const source = `<style>
+      body { margin: 0 }
+      main { height: 440px }
+      footer { height: 72px }
+      html:hover footer { display: none }
+    </style>
+    <main><button onclick="this.parentNode.style.height='160px';document.querySelector('footer').hidden=true">Filter</button></main>
+    <footer>Summary</footer>`;
+    const comment = await api.createComment(issue.id, ["```html", source, "```", "", "Next"].join("\n"));
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const reply = page.locator(`[data-comment-content="${comment.id}"]`);
+    const block = reply.locator('[data-dynamic-block="html"]');
+    const iframe = block.locator("iframe");
+    const footer = iframe.contentFrame().locator("footer");
+    const next = reply.getByText("Next", { exact: true });
+    const expand = block.locator("[data-collapsed] button");
+    await expect(expand).toBeVisible();
+    await block.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const start = (await next.boundingBox())!.y;
+    const hover = async () => {
+      await iframe.hover({ position: { x: 60, y: 110 } });
+      await expect(footer).toBeHidden();
+      // Let the sandbox's ResizeObserver and its postMessage reach the host.
+      await page.evaluate(() => new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ));
+    };
+    await hover();
+    await expect(expand).toBeVisible();
+    expect((await next.boundingBox())!.y).toBe(start);
+
+    await expand.click();
+    await hover();
+    await expect.poll(async () => (await next.boundingBox())!.y).toBe(start + 32);
+    await page.mouse.move(1, 1);
+    await expect(footer).toBeVisible();
+    await hover();
+    expect((await next.boundingBox())!.y).toBe(start + 32);
+
+    await iframe.contentFrame().getByRole("button", { name: "Filter" }).click();
+    await expect(iframe).toHaveCSS("height", "160px");
+  });
+
+  test("a panel finishes growing when the pointer crosses a child after clicking", async ({ page }) => {
+    const issue = await api.createIssue("Expanding a checklist");
+    const source = `<style>
+      body { margin: 0 }
+      header, section { height: 48px }
+      main { height: 96px; transition: height 240ms linear }
+      main.open { height: 240px }
+    </style>
+    <header><button onclick="document.querySelector('main').className='open'">Details</button></header>
+    <main><section>Summary</section></main>
+    <footer style="height:48px">Completed</footer>`;
+    const comment = await api.createComment(issue.id, ["```html", source, "```"].join("\n"));
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const iframe = page.locator(`[data-comment-content="${comment.id}"] iframe`);
+    await expect(iframe).toHaveCSS("height", "192px");
+    const preview = iframe.contentFrame();
+    await preview.getByRole("button", { name: "Details" }).click();
+    await preview.locator("section").hover();
+    await expect(preview.locator("body")).toHaveCSS("height", "336px");
+    await expect(iframe).toHaveCSS("height", "336px");
+  });
+
   // Regression: enlarging a collapsed tall block used to drop the inline clip
   // and reserve the document's full height in place, so the page re-expanded
   // for as long as the dialog was open (518px block growing to 3038px and
@@ -328,6 +427,10 @@ test.describe("HTML preview fullscreen", () => {
     await block.getByRole("tab", { name: "Source" }).click();
     await block.getByRole("button", { name: "Show all" }).click();
     const source = block.locator("pre");
+    // The click starts a max-height transition. Snapshot the fully open
+    // source so the animation itself cannot be mistaken for a dialog resize.
+    await expect(block.getByRole("tabpanel", { name: "Source" }).locator(":scope > div"))
+      .toHaveCSS("max-height", "none");
     const originalSource = await source.elementHandle();
     const beforeHeight = (await block.boundingBox())!.height;
     expect(beforeHeight).toBeGreaterThan(480);
