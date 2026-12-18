@@ -22,7 +22,7 @@
  * when expanded the resolved indicator stays at the top of the body so the
  * user keeps the "this thread is resolved" signal even while reading.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -181,11 +181,18 @@ export function CommentCard({
     [partitionedUnits, expandedHandoffs, handoffsByComment],
   );
 
-  // Auto-expand any folded handoff group containing an inbox deep-link target.
+  // Auto-expand any folded handoff group containing an inbox deep-link target
+  // once per highlight value so manual collapse isn't overridden mid-flash.
+  const lastExpandedHighlightRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!highlightedCommentId) return;
+    if (!highlightedCommentId) {
+      lastExpandedHighlightRef.current = null;
+      return;
+    }
+    if (lastExpandedHighlightRef.current === highlightedCommentId) return;
     for (const unit of partitionedUnits) {
       if (unit.kind === "handoff-fold" && unit.commentIds.includes(highlightedCommentId)) {
+        lastExpandedHighlightRef.current = highlightedCommentId;
         setHandoffsExpanded(issueId, unit.commentIds, true);
         break;
       }

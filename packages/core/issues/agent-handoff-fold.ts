@@ -366,16 +366,72 @@ function summarizeHandoffEntries(
   };
 }
 
+interface CommentStamp {
+  createdAt: string;
+  ms: number;
+  id: string;
+}
+
+function makeCommentStamp(createdAt: string, id: string): CommentStamp {
+  const ms = Date.parse(createdAt);
+  return { createdAt, ms, id };
+}
+
+function isStampStrictlyAfter(a: CommentStamp, b: CommentStamp): boolean {
+  if (!Number.isNaN(a.ms) && !Number.isNaN(b.ms) && a.ms !== b.ms) {
+    return a.ms > b.ms;
+  }
+  if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt;
+  return a.id > b.id;
+}
+
+function isStampAtOrAfterTime(a: CommentStamp, ts: string | null | undefined): boolean {
+  if (!ts) return true;
+  const targetMs = Date.parse(ts);
+  if (!Number.isNaN(a.ms) && !Number.isNaN(targetMs)) {
+    return a.ms >= targetMs;
+  }
+  return a.createdAt >= ts;
+}
+
+interface SteerReceiptRef {
+  taskId: string;
+  status?: string;
+  deliveredAt?: string | null;
+}
+
+function getEntrySteerReceipts(entry: TimelineEntry): SteerReceiptRef[] {
+  if (entry.supplements && entry.supplements.length > 0) {
+    return entry.supplements.map((rec) => ({
+      taskId: rec.task_id,
+      status: rec.status,
+      deliveredAt: rec.delivered_at ?? null,
+    }));
+  }
+  if (entry.supplement_task_id || entry.supplement_status) {
+    return [
+      {
+        taskId: entry.supplement_task_id ?? "",
+        status: entry.supplement_status,
+        deliveredAt: entry.supplement_delivered_at ?? null,
+      },
+    ];
+  }
+  return [];
+}
+
 function buildDownstreamTaskIndex(
   tasks: readonly HandoffTaskRef[] | undefined,
-  visibleCommentTasks: ReadonlySet<string>,
+  taskLatestReply: ReadonlyMap<string, CommentStamp>,
 ): {
+  byId: Map<string, HandoffTaskRef>;
   byTriggerComment: Map<string, HandoffTaskRef[]>;
-  producedComment: ReadonlySet<string>;
+  latestReply: ReadonlyMap<string, CommentStamp>;
 } {
+  const byId = new Map<string, HandoffTaskRef>();
   const byTriggerComment = new Map<string, HandoffTaskRef[]>();
   if (!tasks || tasks.length === 0) {
-    return { byTriggerComment, producedComment: visibleCommentTasks };
+    return { byId, byTriggerComment, latestReply: taskLatestReply };
   }
   const add = (commentId: string | null | undefined, task: HandoffTaskRef) => {
     if (!commentId) return;
@@ -387,12 +443,66 @@ function buildDownstreamTaskIndex(
     if (!list.some((t) => t.id === task.id)) list.push(task);
   };
   for (const task of tasks) {
-    add(task.trigger_comment_id, task);
-    if (task.delivered_comment_ids) {
+    byId.set(task.id, task);
+    if (task.delivered_comment_ids && task.delivered_comment_ids.length > 0) {
       for (const cid of task.delivered_comment_ids) add(cid, task);
+    } else {
+      add(task.trigger_comment_id, task);
     }
   }
-  return { byTriggerComment, producedComment: visibleCommentTasks };
+  return { byId, byTriggerComment, latestReply: taskLatestReply };
+}
+
+/**
+ * Evaluates downstream task triggers, coalesced `delivered_comment_ids`, and
+ * steering receipts on `entry` in client-fallback mode (when server
+ * `handoff_foldable` is absent). Returns:
+ *   - `"picked-up"`: confirmed handoff carried forward by another agent
+ *   - `"not-picked-up"`: downstream link existed (e.g. failed steer, silent
+ *     target after delivery, or silent leader) and was NOT carried forward —
+ *     caller must NOT fall back to heuristic mention matching
+ *   - `"none"`: no task/steer link recorded for this comment
+ */
+function evaluateClientDownstreamPickup(
+  entry: TimelineEntry,
+  taskIndex: ReturnType<typeof buildDownstreamTaskIndex>,
+): "picked-up" | "not-picked-up" | "none" {
+  const eStamp = makeCommentStamp(entry.created_at, entry.id);
+  let hadLink = false;
+
+  const downstream = (taskIndex.byTriggerComment.get(entry.id) ?? []).filter(
+    (t) => t.agent_id !== entry.actor_id,
+  );
+  for (const t of downstream) {
+    hadLink = true;
+    if (isActiveTaskStatus(t.status)) return "picked-up";
+    const latest = taskIndex.latestReply.get(t.id);
+    if (latest && isStampStrictlyAfter(latest, eStamp)) return "picked-up";
+  }
+
+  for (const rec of getEntrySteerReceipts(entry)) {
+    const task = rec.taskId ? taskIndex.byId.get(rec.taskId) : undefined;
+    if (task && task.agent_id === entry.actor_id) continue;
+    hadLink = true;
+    if (rec.status === "failed") continue;
+    if (rec.status === "pending" || rec.status === "delivering") {
+      if (task && isActiveTaskStatus(task.status)) return "picked-up";
+      continue;
+    }
+    if (rec.status === "delivered") {
+      if (task && isActiveTaskStatus(task.status)) return "picked-up";
+      const latest = rec.taskId ? taskIndex.latestReply.get(rec.taskId) : undefined;
+      if (
+        latest &&
+        isStampStrictlyAfter(latest, eStamp) &&
+        isStampAtOrAfterTime(latest, rec.deliveredAt)
+      ) {
+        return "picked-up";
+      }
+    }
+  }
+
+  return hadLink ? "not-picked-up" : "none";
 }
 
 /**
@@ -421,12 +531,16 @@ export function partitionThreadHandoffRows<TRow>(
   const handoffs = options.handoffsByComment ?? EMPTY_HANDOFF_MAP;
   const descriptors = rows.map(describe);
 
-  const visibleCommentTasks = new Set<string>();
+  const taskLatestReply = new Map<string, CommentStamp>();
   const combinedTasks: HandoffTaskRef[] = options.tasks ? [...options.tasks] : [];
   const seenTaskIds = new Set(combinedTasks.map((t) => t.id));
   for (const d of descriptors) {
     if (d.entry && !isDeletedComment(d.entry) && d.entry.comment_type !== "system" && d.entry.source_task_id) {
-      visibleCommentTasks.add(d.entry.source_task_id);
+      const stamp = makeCommentStamp(d.entry.created_at, d.entry.id);
+      const prev = taskLatestReply.get(d.entry.source_task_id);
+      if (!prev || isStampStrictlyAfter(stamp, prev)) {
+        taskLatestReply.set(d.entry.source_task_id, stamp);
+      }
     }
     if (d.task && !seenTaskIds.has(d.task.id)) {
       seenTaskIds.add(d.task.id);
@@ -440,7 +554,7 @@ export function partitionThreadHandoffRows<TRow>(
       });
     }
   }
-  const taskIndex = buildDownstreamTaskIndex(combinedTasks, visibleCommentTasks);
+  const taskIndex = buildDownstreamTaskIndex(combinedTasks, taskLatestReply);
 
   const foldable: boolean[] = new Array(rows.length).fill(false);
 
@@ -477,20 +591,14 @@ export function partitionThreadHandoffRows<TRow>(
     }
 
     // Strict client fallback (legacy server / realtime WS comment before refetch):
-    // require concrete proof of agent-to-agent handoff, never folding solely
-    // because another agent happened to reply to the same human message.
-    const downstream = (taskIndex.byTriggerComment.get(entry.id) ?? []).filter(
-      (t) => t.agent_id !== entry.actor_id,
-    );
-    if (downstream.length > 0) {
-      const pickedUp = downstream.some(
-        (t) => isActiveTaskStatus(t.status) || taskIndex.producedComment.has(t.id),
-      );
-      if (pickedUp) {
-        foldable[i] = true;
-      }
-      // If downstream tasks existed and NONE are active or produced a comment
-      // (e.g. silent leader completion or failed run with no reply), keep visible.
+    // require concrete proof of agent-to-agent handoff, respecting failed steer
+    // receipts and chronological reply ordering.
+    const pickup = evaluateClientDownstreamPickup(entry, taskIndex);
+    if (pickup === "picked-up") {
+      foldable[i] = true;
+      continue;
+    }
+    if (pickup === "not-picked-up") {
       continue;
     }
 
@@ -607,12 +715,16 @@ export function partitionTopLevelHandoffs<TItem>(
   const handoffs = options.handoffsByComment ?? EMPTY_HANDOFF_MAP;
   const descriptors = items.map(describe);
 
-  const visibleCommentTasks = new Set<string>();
+  const taskLatestReply = new Map<string, CommentStamp>();
   const combinedTasks: HandoffTaskRef[] = options.tasks ? [...options.tasks] : [];
   const seenTaskIds = new Set(combinedTasks.map((t) => t.id));
   for (const d of descriptors) {
     if (d.entry && !isDeletedComment(d.entry) && d.entry.comment_type !== "system" && d.entry.source_task_id) {
-      visibleCommentTasks.add(d.entry.source_task_id);
+      const stamp = makeCommentStamp(d.entry.created_at, d.entry.id);
+      const prev = taskLatestReply.get(d.entry.source_task_id);
+      if (!prev || isStampStrictlyAfter(stamp, prev)) {
+        taskLatestReply.set(d.entry.source_task_id, stamp);
+      }
     }
     if (d.task && !seenTaskIds.has(d.task.id)) {
       seenTaskIds.add(d.task.id);
@@ -626,7 +738,7 @@ export function partitionTopLevelHandoffs<TItem>(
       });
     }
   }
-  const taskIndex = buildDownstreamTaskIndex(combinedTasks, visibleCommentTasks);
+  const taskIndex = buildDownstreamTaskIndex(combinedTasks, taskLatestReply);
 
   // Always keep the first discussion item on the issue visible
   // ("keep first visible, fold only middle").
@@ -668,16 +780,12 @@ export function partitionTopLevelHandoffs<TItem>(
       continue;
     }
 
-    const downstream = (taskIndex.byTriggerComment.get(entry.id) ?? []).filter(
-      (t) => t.agent_id !== entry.actor_id,
-    );
-    if (downstream.length > 0) {
-      const pickedUp = downstream.some(
-        (t) => isActiveTaskStatus(t.status) || taskIndex.producedComment.has(t.id),
-      );
-      if (pickedUp) {
-        foldable[i] = true;
-      }
+    const pickup = evaluateClientDownstreamPickup(entry, taskIndex);
+    if (pickup === "picked-up") {
+      foldable[i] = true;
+      continue;
+    }
+    if (pickup === "not-picked-up") {
       continue;
     }
 

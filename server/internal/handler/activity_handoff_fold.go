@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -36,6 +37,54 @@ func boolPtr(v bool) *bool {
 	return &v
 }
 
+type commentStamp struct {
+	createdAt string
+	parsed    time.Time
+	hasParsed bool
+	id        string
+}
+
+func makeCommentStamp(createdAt, id string) commentStamp {
+	parsed, err := time.Parse(time.RFC3339Nano, createdAt)
+	return commentStamp{
+		createdAt: createdAt,
+		parsed:    parsed,
+		hasParsed: err == nil,
+		id:        id,
+	}
+}
+
+func (s commentStamp) isStrictlyAfter(other commentStamp) bool {
+	if s.hasParsed && other.hasParsed {
+		if !s.parsed.Equal(other.parsed) {
+			return s.parsed.After(other.parsed)
+		}
+		return s.id > other.id
+	}
+	if s.createdAt != other.createdAt {
+		return s.createdAt > other.createdAt
+	}
+	return s.id > other.id
+}
+
+func (s commentStamp) isAtOrAfterTime(ts string) bool {
+	if ts == "" {
+		return true
+	}
+	target, err := time.Parse(time.RFC3339Nano, ts)
+	if s.hasParsed && err == nil {
+		return !s.parsed.Before(target)
+	}
+	return s.createdAt >= ts
+}
+
+type handoffTaskLink struct {
+	task        db.AgentTaskQueue
+	kind        string // "trigger" | "delivered" | "coalesced" | "steer"
+	status      string // for "steer": "pending" | "delivering" | "delivered" | "failed"
+	deliveredAt string // for "steer" with status=="delivered"
+}
+
 // annotateTimelineHandoffFoldable computes the server-authoritative
 // `HandoffFoldable` flag on every comment row in `entries` (MUL-11552).
 //
@@ -48,17 +97,20 @@ func boolPtr(v bool) *bool {
 //     comment, and its own authoring task is not active/failed/cancelled).
 //  2. It was genuinely handed off to another agent and carried forward —
 //     proven by either:
-//     - a downstream task for a DIFFERENT agent triggered by or steered with
-//       this comment that is currently active OR produced a visible comment; OR
+//     - a downstream task for a DIFFERENT agent triggered by, coalesced/delivered
+//       with (`TriggerCommentID`, `DeliveredCommentIds`, `CoalescedCommentIds`),
+//       or successfully steered (`Supplements` status != "failed") by this
+//       comment that is currently active OR produced a visible comment AFTER
+//       this comment (and at/after `delivered_at` for steering); OR
 //     - a non-human `squad_handoff` activity (`dispatch`/`member`/`leader`)
-//       whose handoff was carried forward by a subsequent different-agent
-//       comment in the same thread/round before any human comment (and NOT a
-//       silent-leader completion where all triggered downstream tasks finished
-//       with zero comments).
+//       when no downstream task/steer link exists, carried forward by a
+//       subsequent different-agent comment in the same thread/round before any
+//       human comment.
 //
-// Independent parallel answers to the same human request, standalone reports
-// with no downstream pickup, and final reports where the Leader stayed silent
-// all receive `handoff_foldable: false`.
+// Failed steers, steers delivered after the target's only reply, independent
+// parallel replies to the same human request, standalone reports without pickup,
+// and final reports where the Leader stayed silent all receive
+// `handoff_foldable: false`.
 func annotateTimelineHandoffFoldable(
 	entries []TimelineEntry,
 	tasks []db.AgentTaskQueue,
@@ -76,35 +128,84 @@ func annotateTimelineHandoffFoldable(
 	}
 
 	taskByID := make(map[string]db.AgentTaskQueue, len(tasks))
-	tasksByTriggerComment := make(map[string][]db.AgentTaskQueue)
+	linksByComment := make(map[string][]handoffTaskLink)
 	for _, t := range tasks {
 		tid := uuidToString(t.ID)
 		taskByID[tid] = t
-		if t.TriggerCommentID.Valid {
-			cid := uuidToString(t.TriggerCommentID)
-			tasksByTriggerComment[cid] = append(tasksByTriggerComment[cid], t)
+		if len(t.DeliveredCommentIds) > 0 {
+			// Authoritative delivery receipt recorded at task claim: only comments
+			// actually delivered to this run count for this task.
+			for _, id := range t.DeliveredCommentIds {
+				if !id.Valid {
+					continue
+				}
+				cid := uuidToString(id)
+				linksByComment[cid] = append(linksByComment[cid], handoffTaskLink{task: t, kind: "delivered"})
+			}
+		} else {
+			if t.TriggerCommentID.Valid {
+				cid := uuidToString(t.TriggerCommentID)
+				linksByComment[cid] = append(linksByComment[cid], handoffTaskLink{task: t, kind: "trigger"})
+			}
+			for _, id := range t.CoalescedCommentIds {
+				if !id.Valid {
+					continue
+				}
+				cid := uuidToString(id)
+				linksByComment[cid] = append(linksByComment[cid], handoffTaskLink{task: t, kind: "coalesced"})
+			}
 		}
 	}
 
-	// Track which tasks produced a live, non-system comment, and collect steered
-	// downstream tasks from comment supplement receipts.
-	taskProducedComment := make(map[string]bool)
-	commentByID := make(map[string]*TimelineEntry)
+	// Track each task's latest visible, non-system comment timestamp/id, and
+	// record steering receipts with their exact delivery status and timestamp.
+	taskLatestReply := make(map[string]commentStamp)
+	unmatchedSteerComment := make(map[string]bool)
 	for _, idx := range indices {
 		e := &entries[idx]
 		if e.Type != "comment" {
 			continue
 		}
-		commentByID[e.ID] = e
 		if e.DeletedAt == nil && (e.CommentType == nil || *e.CommentType != "system") && e.SourceTaskID != nil && *e.SourceTaskID != "" {
-			taskProducedComment[*e.SourceTaskID] = true
-		}
-		for _, rec := range e.Supplements {
-			if rec.TaskID == "" {
-				continue
+			stamp := makeCommentStamp(e.CreatedAt, e.ID)
+			if existing, ok := taskLatestReply[*e.SourceTaskID]; !ok || stamp.isStrictlyAfter(existing) {
+				taskLatestReply[*e.SourceTaskID] = stamp
 			}
-			if t, ok := taskByID[rec.TaskID]; ok {
-				tasksByTriggerComment[e.ID] = append(tasksByTriggerComment[e.ID], t)
+		}
+		if len(e.Supplements) > 0 {
+			for _, rec := range e.Supplements {
+				if rec.TaskID == "" {
+					continue
+				}
+				if t, ok := taskByID[rec.TaskID]; ok {
+					deliveredAt := ""
+					if rec.DeliveredAt != nil {
+						deliveredAt = *rec.DeliveredAt
+					}
+					linksByComment[e.ID] = append(linksByComment[e.ID], handoffTaskLink{
+						task:        t,
+						kind:        "steer",
+						status:      rec.Status,
+						deliveredAt: deliveredAt,
+					})
+				} else {
+					unmatchedSteerComment[e.ID] = true
+				}
+			}
+		} else if e.SupplementTaskID != "" {
+			if t, ok := taskByID[e.SupplementTaskID]; ok {
+				deliveredAt := ""
+				if e.SupplementDeliveredAt != nil {
+					deliveredAt = *e.SupplementDeliveredAt
+				}
+				linksByComment[e.ID] = append(linksByComment[e.ID], handoffTaskLink{
+					task:        t,
+					kind:        "steer",
+					status:      e.SupplementStatus,
+					deliveredAt: deliveredAt,
+				})
+			} else {
+				unmatchedSteerComment[e.ID] = true
 			}
 		}
 	}
@@ -138,44 +239,101 @@ func annotateTimelineHandoffFoldable(
 		}
 	}
 
-	// Group live comments into thread buckets (thread root id, or "" for top-level
-	// standalone comments) in chronological order so fallback continuation checks
-	// respect thread and human-reply boundaries.
-	rootOf := func(e *TimelineEntry) string {
-		if e.ParentID == nil || *e.ParentID == "" {
-			return ""
+	// Lazy O(N) memoized thread buckets — built ONLY if an agent comment needs
+	// the `squad_handoff` fallback with no downstream task/steer link. Pure
+	// human timelines or task-linked handoffs pay zero root-walk overhead.
+	var (
+		bucketsBuilt  bool
+		bucketIndices map[string][]int
+		posInBucket   map[int]int
+		bucketOf      map[int]string
+	)
+	ensureBuckets := func() {
+		if bucketsBuilt {
+			return
 		}
-		cur := *e.ParentID
-		seen := make(map[string]bool, 4)
-		for cur != "" {
-			if seen[cur] {
+		bucketsBuilt = true
+		commentByID := make(map[string]*TimelineEntry, len(indices))
+		for _, idx := range indices {
+			e := &entries[idx]
+			if e.Type == "comment" {
+				commentByID[e.ID] = e
+			}
+		}
+		// Memoized root lookup with iterative path compression: O(N) total even on
+		// arbitrarily deep or out-of-order reply chains.
+		rootMemo := make(map[string]string, len(commentByID))
+		var path []string
+		var visiting map[string]struct{}
+		resolveRoot := func(e *TimelineEntry) string {
+			if e.ParentID == nil || *e.ParentID == "" {
 				return ""
 			}
-			seen[cur] = true
-			parent, ok := commentByID[cur]
-			if !ok {
-				return ""
+			path = path[:0]
+			if len(visiting) > 0 {
+				clear(visiting)
 			}
-			if parent.ParentID == nil || *parent.ParentID == "" {
-				return parent.ID
+			cur := *e.ParentID
+			var root string
+			for cur != "" {
+				if cached, ok := rootMemo[cur]; ok {
+					root = cached
+					break
+				}
+				cycle := false
+				if visiting != nil {
+					_, cycle = visiting[cur]
+				} else {
+					for _, visited := range path {
+						if visited == cur {
+							cycle = true
+							break
+						}
+					}
+				}
+				if cycle {
+					root = ""
+					break
+				}
+				parent, ok := commentByID[cur]
+				if !ok {
+					root = ""
+					break
+				}
+				path = append(path, cur)
+				if visiting != nil {
+					visiting[cur] = struct{}{}
+				} else if len(path) == 16 {
+					visiting = make(map[string]struct{}, 32)
+					for _, id := range path {
+						visiting[id] = struct{}{}
+					}
+				}
+				if parent.ParentID == nil || *parent.ParentID == "" {
+					root = parent.ID
+					break
+				}
+				cur = *parent.ParentID
 			}
-			cur = *parent.ParentID
+			for _, id := range path {
+				rootMemo[id] = root
+			}
+			return root
 		}
-		return ""
-	}
 
-	bucketIndices := make(map[string][]int)
-	posInBucket := make(map[int]int)
-	bucketOf := make(map[int]string)
-	for _, idx := range indices {
-		e := &entries[idx]
-		if e.Type != "comment" || e.DeletedAt != nil {
-			continue
+		bucketIndices = make(map[string][]int)
+		posInBucket = make(map[int]int, len(commentByID))
+		bucketOf = make(map[int]string, len(commentByID))
+		for _, idx := range indices {
+			e := &entries[idx]
+			if e.Type != "comment" || e.DeletedAt != nil {
+				continue
+			}
+			bucket := resolveRoot(e)
+			posInBucket[idx] = len(bucketIndices[bucket])
+			bucketOf[idx] = bucket
+			bucketIndices[bucket] = append(bucketIndices[bucket], idx)
 		}
-		bucket := rootOf(e)
-		posInBucket[idx] = len(bucketIndices[bucket])
-		bucketOf[idx] = bucket
-		bucketIndices[bucket] = append(bucketIndices[bucket], idx)
 	}
 
 	for _, idx := range indices {
@@ -212,54 +370,74 @@ func annotateTimelineHandoffFoldable(
 			}
 		}
 
-		// Collect distinct downstream tasks belonging to a different agent.
-		seenTask := make(map[string]bool)
-		var downstream []db.AgentTaskQueue
-		for _, t := range tasksByTriggerComment[e.ID] {
-			tid := uuidToString(t.ID)
-			if seenTask[tid] {
+		eStamp := makeCommentStamp(e.CreatedAt, e.ID)
+		hadDownstreamLink := unmatchedSteerComment[e.ID]
+		pickedUpByTask := false
+
+		for _, link := range linksByComment[e.ID] {
+			if uuidToString(link.task.AgentID) == e.ActorID {
 				continue
 			}
-			seenTask[tid] = true
-			if uuidToString(t.AgentID) != e.ActorID {
-				downstream = append(downstream, t)
-			}
-		}
+			hadDownstreamLink = true
+			tid := uuidToString(link.task.ID)
+			active := isActiveTaskStatus(link.task.Status)
 
-		pickedUpByTask := false
-		for _, t := range downstream {
-			tid := uuidToString(t.ID)
-			if isActiveTaskStatus(t.Status) || taskProducedComment[tid] {
-				pickedUpByTask = true
+			switch link.kind {
+			case "steer":
+				switch link.status {
+				case "failed":
+					// A failed steer never reached the target run.
+					continue
+				case "pending", "delivering":
+					if active {
+						pickedUpByTask = true
+					}
+				case "delivered":
+					if active {
+						pickedUpByTask = true
+					} else if latest, ok := taskLatestReply[tid]; ok &&
+						latest.isStrictlyAfter(eStamp) &&
+						latest.isAtOrAfterTime(link.deliveredAt) {
+						pickedUpByTask = true
+					}
+				}
+			default: // "trigger", "delivered", "coalesced"
+				if active {
+					pickedUpByTask = true
+				} else if latest, ok := taskLatestReply[tid]; ok && latest.isStrictlyAfter(eStamp) {
+					pickedUpByTask = true
+				}
+			}
+			if pickedUpByTask {
 				break
 			}
 		}
+
 		if pickedUpByTask {
 			e.HandoffFoldable = boolPtr(true)
 			continue
 		}
 
-		// If downstream tasks were created for this comment and NONE of them are
-		// active or produced a comment (e.g. silent leader completion or failed
-		// run with no reply), keep this comment visible as the round's conclusion.
-		if len(downstream) > 0 {
+		// If downstream task/steer links existed and NONE are active or replied
+		// after this comment / delivery (e.g. failed steer, target finished
+		// silently after steer arrived, or silent leader completion), keep this
+		// comment visible.
+		if hadDownstreamLink {
 			continue
 		}
 
 		// Fallback for explicit squad_handoff records when no separate downstream
-		// task row points back at this comment (e.g. deferred pickup into an
-		// already-running target agent): require a subsequent different-agent
-		// comment in the same bucket before any human comment.
+		// task row points back at this comment.
 		if !hasAgentHandoff[e.ID] {
 			continue
 		}
+		ensureBuckets()
 		bucket := bucketIndices[bucketOf[idx]]
 		targetAgent := agentHandoffTarget[e.ID]
 		carriedForward := false
 		for j := posInBucket[idx] + 1; j < len(bucket); j++ {
 			next := &entries[bucket[j]]
 			if next.ActorType != "agent" {
-				// Hit a human comment before any agent carried the handoff forward.
 				break
 			}
 			if next.CommentType != nil && *next.CommentType == "system" {

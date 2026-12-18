@@ -332,6 +332,104 @@ describe("partitionThreadHandoffRows", () => {
     const units = partitionThreadHandoffRows([c1, c2, c3], (e) => ({ entry: e }), { enabled: true });
     expect(units.every((u) => u.kind === "row")).toBe(true);
   });
+
+  it("never folds a failed steer in client-fallback mode even with @agent mention and later agent replies", () => {
+    const cSteer = comment({
+      id: "cSteer",
+      actor_id: BUILDER_ID,
+      content: `Hey [@Reviewer](mention://agent/${REVIEWER_ID}) check this too`,
+      created_at: "2026-12-18T10:01:00Z",
+      supplements: [{ task_id: "tB", status: "failed" }],
+    });
+    const cB = comment({
+      id: "cB",
+      actor_id: REVIEWER_ID,
+      source_task_id: "tB",
+      content: "Original review answer",
+      created_at: "2026-12-18T10:02:00Z",
+    });
+    const tasks: HandoffTaskRef[] = [
+      { id: "tB", agent_id: REVIEWER_ID, status: "completed", created_at: "2026-12-18T10:00:00Z", trigger_comment_id: "human-root" },
+    ];
+    const units = partitionThreadHandoffRows([cSteer, cB], (e) => ({ entry: e }), {
+      enabled: true,
+      tasks,
+    });
+    expect(units.every((u) => u.kind === "row")).toBe(true);
+  });
+
+  it("never folds a steer delivered after target's only reply when target stayed silent afterwards", () => {
+    const cB = comment({
+      id: "cB",
+      actor_id: REVIEWER_ID,
+      source_task_id: "tB",
+      content: "Early review comment",
+      created_at: "2026-12-18T10:01:00Z",
+    });
+    const cSteer = comment({
+      id: "cSteer",
+      actor_id: BUILDER_ID,
+      content: `Follow up [@Reviewer](mention://agent/${REVIEWER_ID})`,
+      created_at: "2026-12-18T10:02:00Z",
+      supplements: [{ task_id: "tB", status: "delivered", delivered_at: "2026-12-18T10:02:05Z" }],
+    });
+    const cParallel = comment({
+      id: "cParallel",
+      actor_id: ANALYST_ID,
+      source_task_id: "tC",
+      content: "Parallel analyst note",
+      created_at: "2026-12-18T10:03:00Z",
+    });
+    const tasks: HandoffTaskRef[] = [
+      { id: "tB", agent_id: REVIEWER_ID, status: "completed", created_at: "2026-12-18T10:00:00Z", trigger_comment_id: "human-root" },
+      { id: "tC", agent_id: ANALYST_ID, status: "completed", created_at: "2026-12-18T10:00:00Z", trigger_comment_id: "human-root" },
+    ];
+    const units = partitionThreadHandoffRows([cB, cSteer, cParallel], (e) => ({ entry: e }), {
+      enabled: true,
+      tasks,
+    });
+    expect(units.every((u) => u.kind === "row")).toBe(true);
+  });
+
+  it("folds both coalesced ad-hoc dispatches in delivered_comment_ids once target replies", () => {
+    const c1 = comment({
+      id: "c1",
+      actor_id: BUILDER_ID,
+      content: "Coalesced part 1",
+      created_at: "2026-12-18T10:01:00Z",
+    });
+    const c2 = comment({
+      id: "c2",
+      actor_id: BUILDER_ID,
+      content: "Coalesced part 2",
+      created_at: "2026-12-18T10:01:30Z",
+    });
+    const cReply = comment({
+      id: "cReply",
+      actor_id: REVIEWER_ID,
+      source_task_id: "tB",
+      content: "Handled both",
+      created_at: "2026-12-18T10:03:00Z",
+    });
+    const tasks: HandoffTaskRef[] = [
+      {
+        id: "tB",
+        agent_id: REVIEWER_ID,
+        status: "completed",
+        created_at: "2026-12-18T10:01:31Z",
+        trigger_comment_id: "c2",
+        delivered_comment_ids: ["c1", "c2"],
+      },
+    ];
+    const units = partitionThreadHandoffRows([c1, c2, cReply], (e) => ({ entry: e }), {
+      enabled: true,
+      tasks,
+    });
+    expect(units.map((u) => u.kind)).toEqual(["handoff-fold", "row"]);
+    if (units[0]?.kind === "handoff-fold") {
+      expect(units[0].commentIds).toEqual(["c1", "c2"]);
+    }
+  });
 });
 
 describe("resolveHandoffDisplayUnits", () => {

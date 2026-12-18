@@ -221,12 +221,12 @@ export function TimelineList({
     [data, autoFoldAgentHandoffs, handoffsByComment, handoffTasks, taskById, protectedRunCommentIds],
   );
 
-  const handoffSummary = useMemo(() => {
+  const handoffPartitions = useMemo(() => {
     const allFoldableIds: string[] = [];
     const groupIdsByCommentId = new Map<string, string[]>();
-    let foldedNowCount = 0;
+    const unresolvedThreadUnits: ReturnType<typeof partitionThreadHandoffRows<TimelineEntry>>[] = [];
     if (!autoFoldAgentHandoffs) {
-      return { allFoldableIds, groupIdsByCommentId, foldedNowCount };
+      return { allFoldableIds, groupIdsByCommentId, unresolvedThreadUnits };
     }
 
     for (const unit of topLevelPartitioned) {
@@ -236,13 +236,9 @@ export function TimelineList({
         groupIdsByCommentId.set(cid, unit.commentIds);
       }
     }
-    const topResolved = resolveHandoffDisplayUnits(topLevelPartitioned, expandedHandoffs, handoffsByComment);
-    for (const unit of topResolved) {
-      if (unit.kind === "handoff-folded") foldedNowCount += unit.commentIds.length;
-    }
 
     for (const row of data) {
-      if (row.entry.type !== "comment" || row.entry.resolved_at) continue;
+      if (row.entry.type !== "comment") continue;
       const visibleReplies = row.replies.filter((r) => !isDeletedComment(r));
       if (visibleReplies.length === 0) continue;
       const units = partitionThreadHandoffRows(
@@ -253,28 +249,55 @@ export function TimelineList({
         }),
         { enabled: true, handoffsByComment, tasks: handoffTasks },
       );
+      if (!row.entry.resolved_at) {
+        unresolvedThreadUnits.push(units);
+      }
       for (const unit of units) {
         if (unit.kind !== "handoff-fold") continue;
         for (const cid of unit.commentIds) {
-          allFoldableIds.push(cid);
+          if (!row.entry.resolved_at) {
+            allFoldableIds.push(cid);
+          }
           groupIdsByCommentId.set(cid, unit.commentIds);
         }
       }
-      const resolved = resolveHandoffDisplayUnits(units, expandedHandoffs, handoffsByComment);
-      for (const unit of resolved) {
-        if (unit.kind === "handoff-folded") foldedNowCount += unit.commentIds.length;
-      }
     }
 
-    return { allFoldableIds, groupIdsByCommentId, foldedNowCount };
+    return { allFoldableIds, groupIdsByCommentId, unresolvedThreadUnits };
   }, [
     autoFoldAgentHandoffs,
     topLevelPartitioned,
-    expandedHandoffs,
     handoffsByComment,
     data,
     taskById,
     handoffTasks,
+  ]);
+
+  const handoffSummary = useMemo(() => {
+    let foldedNowCount = 0;
+    if (autoFoldAgentHandoffs) {
+      const topResolved = resolveHandoffDisplayUnits(topLevelPartitioned, expandedHandoffs, handoffsByComment);
+      for (const unit of topResolved) {
+        if (unit.kind === "handoff-folded") foldedNowCount += unit.commentIds.length;
+      }
+      for (const units of handoffPartitions.unresolvedThreadUnits) {
+        const resolved = resolveHandoffDisplayUnits(units, expandedHandoffs, handoffsByComment);
+        for (const unit of resolved) {
+          if (unit.kind === "handoff-folded") foldedNowCount += unit.commentIds.length;
+        }
+      }
+    }
+    return {
+      allFoldableIds: handoffPartitions.allFoldableIds,
+      groupIdsByCommentId: handoffPartitions.groupIdsByCommentId,
+      foldedNowCount,
+    };
+  }, [
+    autoFoldAgentHandoffs,
+    topLevelPartitioned,
+    handoffPartitions,
+    expandedHandoffs,
+    handoffsByComment,
   ]);
   const imageBlocks = useMemo<ImageSequenceBlock[]>(() => {
     const blocks: ImageSequenceBlock[] = [
@@ -331,15 +354,15 @@ export function TimelineList({
 
   useEffect(() => {
     if (!highlightCommentId || !highlightTarget) return;
-    const groupIds = handoffSummary.groupIdsByCommentId.get(highlightTarget);
-    if (groupIds) {
-      setHandoffsExpanded(issue.id, groupIds, true);
-    }
     const stamp = `${highlightCommentId}:${highlightNonce ?? ""}`;
     if (lastStampRef.current === stamp) return;
     lastStampRef.current = stamp;
+    const groupIds = handoffPartitions.groupIdsByCommentId.get(highlightTarget);
+    if (groupIds) {
+      setHandoffsExpanded(issue.id, groupIds, true);
+    }
     setHighlight({ id: highlightTarget, stamp });
-  }, [highlightCommentId, highlightNonce, highlightTarget, handoffSummary.groupIdsByCommentId, issue.id, setHandoffsExpanded]);
+  }, [highlightCommentId, highlightNonce, highlightTarget, handoffPartitions.groupIdsByCommentId, issue.id, setHandoffsExpanded]);
 
   useEffect(() => {
     if (!highlight) return;

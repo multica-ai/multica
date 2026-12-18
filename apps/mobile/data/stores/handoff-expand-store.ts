@@ -49,6 +49,7 @@ export const useMobileHandoffExpandStore = create<MobileHandoffExpandState>((set
       });
   },
   setAutoFoldAgentHandoffs: (enabled) => {
+    if (get().autoFoldAgentHandoffs === enabled && get().prefHydrated) return;
     set({ autoFoldAgentHandoffs: enabled, prefHydrated: true });
     void loadSecureStore()
       .then((SecureStore) =>
@@ -60,6 +61,8 @@ export const useMobileHandoffExpandStore = create<MobileHandoffExpandState>((set
     if (commentIds.length === 0) return;
     set((state) => {
       const current = state.expandedByIssue[issueId] ?? EMPTY_SET;
+      const changed = commentIds.some((cid) => current.has(cid) !== expand);
+      if (!changed) return state;
       const next = new Set(current);
       for (const cid of commentIds) {
         if (expand) next.add(cid);

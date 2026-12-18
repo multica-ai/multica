@@ -148,4 +148,175 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			t.Fatalf("expected settled cursor comment to stay unfolded")
 		}
 	})
+
+	t.Run("never folds when steering delivery to B failed even if B answered original request and C replied in parallel", func(t *testing.T) {
+		const cD = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5"
+		const tC = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4"
+		entries := []TimelineEntry{
+			{Type: "comment", ID: cHuman, ActorType: "member", ActorID: humanID, Content: strPtr("Check both"), CreatedAt: "2026-01-01T00:00:00Z"},
+			{
+				Type: "comment", ID: cA, ActorType: "agent", ActorID: agentA, ParentID: strPtr(cHuman),
+				SourceTaskID: strPtr(tA), Content: strPtr("Note for B"), CreatedAt: "2026-01-01T00:01:00Z",
+				Supplements: []CommentSupplementResponse{{TaskID: tB, Status: "failed"}},
+			},
+			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tB), Content: strPtr("B answers human"), CreatedAt: "2026-01-01T00:02:00Z"},
+			{Type: "comment", ID: cD, ActorType: "agent", ActorID: leaderID, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tC), Content: strPtr("C parallel reply"), CreatedAt: "2026-01-01T00:03:00Z"},
+		}
+		tasks := []db.AgentTaskQueue{
+			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
+			{ID: testPGUUID(tB), AgentID: testPGUUID(agentB), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
+			{ID: testPGUUID(tC), AgentID: testPGUUID(leaderID), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
+		}
+
+		annotateTimelineHandoffFoldable(entries, tasks, "")
+
+		if *entries[1].HandoffFoldable {
+			t.Fatalf("expected failed steer comment cA to stay unfolded")
+		}
+	})
+
+	t.Run("never folds when steering arrived after B's only comment and B stayed silent afterwards", func(t *testing.T) {
+		const cD = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5"
+		const tC = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4"
+		entries := []TimelineEntry{
+			{Type: "comment", ID: cHuman, ActorType: "member", ActorID: humanID, Content: strPtr("Check both"), CreatedAt: "2026-01-01T00:00:00Z"},
+			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tB), Content: strPtr("B early reply"), CreatedAt: "2026-01-01T00:01:00Z"},
+			{
+				Type: "comment", ID: cA, ActorType: "agent", ActorID: agentA, ParentID: strPtr(cHuman),
+				SourceTaskID: strPtr(tA), Content: strPtr("Late steer for B"), CreatedAt: "2026-01-01T00:02:00Z",
+				Supplements: []CommentSupplementResponse{{TaskID: tB, Status: "delivered", DeliveredAt: strPtr("2026-01-01T00:02:05Z")}},
+			},
+			{Type: "comment", ID: cD, ActorType: "agent", ActorID: leaderID, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tC), Content: strPtr("C parallel reply"), CreatedAt: "2026-01-01T00:03:00Z"},
+		}
+		tasks := []db.AgentTaskQueue{
+			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
+			{ID: testPGUUID(tB), AgentID: testPGUUID(agentB), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
+			{ID: testPGUUID(tC), AgentID: testPGUUID(leaderID), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
+		}
+
+		annotateTimelineHandoffFoldable(entries, tasks, "")
+
+		if *entries[2].HandoffFoldable {
+			t.Fatalf("expected steer delivered after B's only comment to stay unfolded")
+		}
+	})
+
+	t.Run("folds both coalesced ad-hoc dispatches delivered to B once B replies", func(t *testing.T) {
+		const cA2 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5"
+		entries := []TimelineEntry{
+			{Type: "comment", ID: cHuman, ActorType: "member", ActorID: humanID, Content: strPtr("Start"), CreatedAt: "2026-01-01T00:00:00Z"},
+			{Type: "comment", ID: cA, ActorType: "agent", ActorID: agentA, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tA), Content: strPtr("Dispatch part 1"), CreatedAt: "2026-01-01T00:01:00Z"},
+			{Type: "comment", ID: cA2, ActorType: "agent", ActorID: agentA, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tA), Content: strPtr("Dispatch part 2"), CreatedAt: "2026-01-01T00:01:30Z"},
+			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tB), Content: strPtr("Handled both! [@Alice](mention://member/" + humanID + ")"), CreatedAt: "2026-01-01T00:03:00Z"},
+		}
+		tasks := []db.AgentTaskQueue{
+			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
+			{
+				ID:                  testPGUUID(tB),
+				AgentID:             testPGUUID(agentB),
+				Status:              "completed",
+				TriggerCommentID:    testPGUUID(cA2),
+				DeliveredCommentIds: []pgtype.UUID{testPGUUID(cA), testPGUUID(cA2)},
+			},
+		}
+
+		annotateTimelineHandoffFoldable(entries, tasks, "")
+
+		if !*entries[1].HandoffFoldable {
+			t.Fatalf("expected earlier coalesced dispatch cA to be handoff_foldable=true")
+		}
+		if !*entries[2].HandoffFoldable {
+			t.Fatalf("expected second coalesced dispatch cA2 to be handoff_foldable=true")
+		}
+		if *entries[3].HandoffFoldable {
+			t.Fatalf("expected final human mention cB to stay unfolded")
+		}
+	})
+
+	t.Run("handles 2000-deep human reply chain in linear time without eager bucket walk", func(t *testing.T) {
+		entries := make([]TimelineEntry, 2000)
+		for i := range entries {
+			id := uuid.New().String()
+			var parent *string
+			if i > 0 {
+				p := entries[i-1].ID
+				parent = &p
+			}
+			entries[i] = TimelineEntry{
+				Type:      "comment",
+				ID:        id,
+				ActorType: "member",
+				ActorID:   humanID,
+				ParentID:  parent,
+				Content:   strPtr("human reply"),
+				CreatedAt: "2026-01-01T00:00:00Z",
+			}
+		}
+		annotateTimelineHandoffFoldable(entries, nil, "")
+		for i := range entries {
+			if entries[i].HandoffFoldable == nil || *entries[i].HandoffFoldable {
+				t.Fatalf("entry %d should be handoff_foldable=false", i)
+			}
+		}
+	})
+
+	t.Run("does not fold undelivered coalesced comment when DeliveredCommentIds excludes it", func(t *testing.T) {
+		cRoot := uuid.New().String()
+		c1 := uuid.New().String()
+		c2 := uuid.New().String()
+		cB := uuid.New().String()
+		tB := uuid.New().String()
+
+		entries := []TimelineEntry{
+			{Type: "comment", ID: cRoot, ActorType: "member", ActorID: humanID, Content: strPtr("go"), CreatedAt: "2026-01-01T00:00:00Z"},
+			{Type: "comment", ID: c1, ActorType: "agent", ActorID: agentA, ParentID: &cRoot, Content: strPtr("batch 1"), CreatedAt: "2026-01-01T00:01:00Z"},
+			{Type: "comment", ID: c2, ActorType: "agent", ActorID: agentA, ParentID: &cRoot, Content: strPtr("batch 2 dropped"), CreatedAt: "2026-01-01T00:01:10Z"},
+			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: &cRoot, SourceTaskID: &tB, Content: strPtr("handled batch 1"), CreatedAt: "2026-01-01T00:02:00Z"},
+		}
+		tasks := []db.AgentTaskQueue{
+			{
+				ID:                  testPGUUID(tB),
+				AgentID:             testPGUUID(agentB),
+				Status:              "completed",
+				TriggerCommentID:    testPGUUID(c1),
+				CoalescedCommentIds: []pgtype.UUID{testPGUUID(c1), testPGUUID(c2)},
+				DeliveredCommentIds: []pgtype.UUID{testPGUUID(c1)},
+			},
+		}
+
+		annotateTimelineHandoffFoldable(entries, tasks, "")
+		if !*entries[1].HandoffFoldable {
+			t.Fatalf("expected delivered c1 to fold")
+		}
+		if *entries[2].HandoffFoldable {
+			t.Fatalf("expected undelivered c2 (excluded from DeliveredCommentIds) to stay unfolded")
+		}
+	})
+}
+
+func BenchmarkAnnotateTimelineHandoffFoldable_2000HumanChain(b *testing.B) {
+	humanID := uuid.New().String()
+	entries := make([]TimelineEntry, 2000)
+	for i := range entries {
+		id := uuid.New().String()
+		var parent *string
+		if i > 0 {
+			p := entries[i-1].ID
+			parent = &p
+		}
+		entries[i] = TimelineEntry{
+			Type:      "comment",
+			ID:        id,
+			ActorType: "member",
+			ActorID:   humanID,
+			ParentID:  parent,
+			Content:   strPtr("human reply"),
+			CreatedAt: "2026-01-01T00:00:00Z",
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		annotateTimelineHandoffFoldable(entries, nil, "")
+	}
 }
