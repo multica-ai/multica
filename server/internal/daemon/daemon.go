@@ -9237,6 +9237,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// local_directory still fails closed.
 	var agentMcpConfig json.RawMessage
 	var effectiveMcpConfig json.RawMessage
+	var claudeMcpOverlayOnly bool
 	var cursorMcpAuthSource string
 	var cursorMcpAuthStore string
 	var cursorUserDataDir string
@@ -9315,7 +9316,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			taskLog.Info("mcp_config: left out the Connected Apps servers; the runtime cannot load them", "provider", provider)
 		}
 		effectiveMcpConfig = agentMcpConfig
-		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {
+		if provider == "claude" && task.Agent.AppsOverlayMerged &&
+			inheritsRuntimeMcpConfig(task.Agent.McpConfigWithoutApps) && len(remoteMCPConfig) == 0 {
+			// Let Claude load its own servers and account connectors alongside
+			// Apps. Workspace bindings are already in the pre-Apps config, and
+			// remote servers and plugin hooks still require the managed path.
+			claudeMcpOverlayOnly = true
+		} else if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {
 			taskLog.Warn("mcp_config: runtime merge failed; using agent configuration only",
 				"provider", provider,
 				"error", mergeErr,
@@ -10345,6 +10352,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ExtraArgs:              extraArgs,
 		CustomArgs:             customArgs,
 		McpConfig:              mcpConfig,
+		ClaudeMcpOverlayOnly:   claudeMcpOverlayOnly,
 		ThinkingLevel:          thinkingLevel,
 		ServiceTier:            serviceTier,
 		OpenclawMode:           openclawMode,

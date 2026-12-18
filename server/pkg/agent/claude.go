@@ -1829,10 +1829,8 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		// clarification belongs in an issue comment instead.
 		"--disallowedTools", "AskUserQuestion",
 	}
-	if hasManagedMcpConfig(opts.McpConfig) {
-		// A saved agent-level config is authoritative, including an explicitly
-		// empty object. With no managed config, omit strict mode so Claude can
-		// inherit the user's local runtime MCP servers.
+	if hasManagedMcpConfig(opts.McpConfig) && !opts.ClaudeMcpOverlayOnly {
+		// A saved config is authoritative, including an explicitly empty object.
 		args = append(args, "--strict-mcp-config")
 	}
 	if opts.Model != "" {
