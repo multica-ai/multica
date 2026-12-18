@@ -403,14 +403,19 @@ cat >"$stub_dir/docker" <<'STUB'
 set -uo pipefail
 args=("$@")
 # Container / volume lookups from scripts/selfhost-project.sh. STUB_PROJECT_OWNERS
-# is "project=working_dir" lines, STUB_PROJECT_VOLUMES is project names.
+# is "project=working_dir" lines (all containers), STUB_PROJECT_RUNNING the same
+# for running ones, STUB_PROJECT_VOLUMES is project names.
 if [ "${1:-}" = "ps" ] || [ "${1:-}" = "volume" ]; then
   project=""
+  owners=${STUB_PROJECT_OWNERS:-}
   for arg in "$@"; do
-    case "$arg" in label=com.docker.compose.project=*) project=${arg#label=com.docker.compose.project=} ;; esac
+    case "$arg" in
+    label=com.docker.compose.project=*) project=${arg#label=com.docker.compose.project=} ;;
+    status=running) owners=${STUB_PROJECT_RUNNING:-} ;;
+    esac
   done
   if [ "$1" = "ps" ]; then
-    printf '%s\n' "${STUB_PROJECT_OWNERS:-}" | sed -n "s#^${project}=##p"
+    printf '%s\n' "$owners" | sed -n "s#^${project}=##p"
   else
     printf '%s\n' "${STUB_PROJECT_VOLUMES:-}" | grep -Fx "$project" | sed 's/$/_pgdata/'
   fi
@@ -847,6 +852,28 @@ if [ "$(docker compose --env-file "$project_env" -f docker-compose.selfhost.yml 
   exit 1
 fi
 
+# The env file is parsed like Compose does: CR, inline comment, blanks, quotes.
+printf 'COMPOSE_PROJECT_NAME="multica-x"  # note\r\n' >"$tmp_dir/name.env"
+if [ "$(env -u COMPOSE_PROJECT_NAME SELFHOST_ENV_FILE="$tmp_dir/name.env" bash scripts/selfhost-project.sh name)" != "multica-x" ]; then
+  echo "selfhost-project.sh name must read COMPOSE_PROJECT_NAME the way Compose does"
+  exit 1
+fi
+
+# Runs `make <target>` against the stubs without touching the current .env.
+rerun_recipe() {
+  : >"$record"
+  : >"$curl_log"
+  (
+    cd "$recipe_dir" || exit 1
+    env PATH="$stub_dir:$PATH" \
+      REAL_DOCKER="$real_docker" \
+      STUB_PUBLISHED_RECORD="$record" \
+      STUB_CURL_LOG="$curl_log" \
+      make "$1"
+  )
+}
+
+first_name=""
 for first_run_target in selfhost selfhost-build; do
   # Nothing else on the machine: keep the default and leave .env alone.
   run_first_recipe "$first_run_target" >/dev/null
@@ -855,14 +882,16 @@ for first_run_target in selfhost selfhost-build; do
     exit 1
   fi
 
-  # Another checkout's containers, or a leftover volume, own `multica`.
+  # Another checkout's stopped containers, or a leftover volume, own `multica`.
   for taken in owners volumes; do
     if [ "$taken" = "owners" ]; then
       export STUB_PROJECT_OWNERS="multica=$other_checkout"
+      expected_mention="$other_checkout"
     else
       export STUB_PROJECT_VOLUMES="multica"
+      expected_mention="multica_pgdata"
     fi
-    run_first_recipe "$first_run_target" >/dev/null
+    output="$(run_first_recipe "$first_run_target")"
     unset STUB_PROJECT_OWNERS STUB_PROJECT_VOLUMES
     written="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$recipe_dir/.env")"
     case "$written" in
@@ -872,19 +901,50 @@ for first_run_target in selfhost selfhost-build; do
       exit 1
       ;;
     esac
+    # Derived from the checkout path, so every run and selfhost-stop agree.
+    if [ -n "$first_name" ] && [ "$written" != "$first_name" ]; then
+      echo "derived project names must be stable for one checkout: '$written' vs '$first_name'"
+      exit 1
+    fi
+    first_name="$written"
     if [ "$(project_record)" != "$written" ]; then
       echo "[$first_run_target, multica taken by $taken] Compose ran as '$(project_record)', not '$written'"
       exit 1
     fi
+    # Say who holds `multica` and that the new project starts empty; a
+    # leftover volume is not "another checkout".
+    if ! grep -Fq "$expected_mention" <<<"$output" || ! grep -Fq "empty database" <<<"$output" ||
+      { [ "$taken" = "volumes" ] && grep -Fq "Another checkout" <<<"$output"; }; then
+      echo "[$first_run_target, multica taken by $taken] message must name $expected_mention and say the new project starts empty"
+      echo "$output"
+      exit 1
+    fi
   done
-done
 
-# The per-checkout name is stable, so later runs and selfhost-stop reuse it.
-first_name="$written"
-if [ "$(cd "$recipe_dir" && STUB_PROJECT_OWNERS="multica=$other_checkout" PATH="$stub_dir:$PATH" bash scripts/selfhost-project.sh pick-name)" != "$first_name" ]; then
-  echo "derived project names must be stable for one checkout"
-  exit 1
-fi
+  # The other checkout's stack is running and would hold the same host ports:
+  # save the new project, but start nothing until the ports are changed.
+  if output="$(STUB_PROJECT_OWNERS="multica=$other_checkout" STUB_PROJECT_RUNNING="multica=$other_checkout" \
+    run_first_recipe "$first_run_target" 2>&1)"; then
+    echo "[$first_run_target, multica running] must stop before starting on the same ports"
+    exit 1
+  fi
+  if [ "$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$recipe_dir/.env")" != "$first_name" ] || grep -q '^project=' "$record"; then
+    echo "[$first_run_target, multica running] must save its own project in .env and start nothing"
+    exit 1
+  fi
+  if ! grep -Fq "PORT (default 8080)" <<<"$output" || ! grep -Fq "FRONTEND_PORT (default 3000)" <<<"$output"; then
+    echo "[$first_run_target, multica running] must say to set PORT and FRONTEND_PORT"
+    echo "$output"
+    exit 1
+  fi
+  # Running it again (now with an .env) starts the checkout's own project.
+  STUB_PROJECT_OWNERS="multica=$other_checkout" STUB_PROJECT_RUNNING="multica=$other_checkout" \
+    rerun_recipe "$first_run_target" >/dev/null
+  if [ "$(project_record)" != "$first_name" ]; then
+    echo "[$first_run_target, multica running] the second run must start '$first_name', got '$(project_record)'"
+    exit 1
+  fi
+done
 
 # An existing .env without COMPOSE_PROJECT_NAME keeps `multica`, its volume and
 # its data, even when the volume is there (that is the install's own volume).
@@ -901,8 +961,10 @@ if [ "$(project_record)" != "multica" ]; then
   exit 1
 fi
 
-# Starting or stopping a project another checkout owns is refused before
-# Compose runs, with the fix in the message.
+# Starting or stopping a project another directory owns is refused before
+# Compose runs. The message must not push a moved checkout onto an empty
+# project: it offers the takeover that keeps the volumes, and says a new
+# project starts empty.
 for guarded_target in selfhost selfhost-build selfhost-stop; do
   if output="$(STUB_PROJECT_OWNERS="multica=$other_checkout" run_recipe "$guarded_target" '' '' '' 2>&1)"; then
     echo "[$guarded_target] must refuse a project owned by $other_checkout"
@@ -912,20 +974,38 @@ for guarded_target in selfhost selfhost-build selfhost-stop; do
     echo "[$guarded_target] Compose ran even though the project belongs to another checkout"
     exit 1
   fi
-  if ! grep -Fq "$other_checkout" <<<"$output" || ! grep -Fq "COMPOSE_PROJECT_NAME=multica-recipe-" <<<"$output"; then
-    echo "[$guarded_target] refusal must name the owner and suggest COMPOSE_PROJECT_NAME"
+  for expected in "$other_checkout (no longer exists)" \
+    "COMPOSE_PROJECT_NAME=multica-recipe-" \
+    "docker compose -p multica -f docker-compose.selfhost.yml down" \
+    "empty database"; do
+    if ! grep -Fq "$expected" <<<"$output"; then
+      echo "[$guarded_target] refusal must contain: $expected"
+      echo "$output"
+      exit 1
+    fi
+  done
+  if grep -Fq "recreate" <<<"$output"; then
+    echo "[$guarded_target] refusal must read right for both start and stop"
     echo "$output"
     exit 1
   fi
 done
+# An owner directory that still exists is not reported as gone.
+output="$(STUB_PROJECT_OWNERS="multica=$tmp_dir" run_recipe selfhost-stop '' '' '' 2>&1)" || true
+if ! grep -Fq "$tmp_dir" <<<"$output" || grep -Fq "no longer exists" <<<"$output"; then
+  echo "refusal must not call an existing owner directory gone"
+  echo "$output"
+  exit 1
+fi
 
 # A checkout with its own project is not blocked by the other one.
-STUB_PROJECT_OWNERS="multica=$other_checkout" run_recipe selfhost "\$a COMPOSE_PROJECT_NAME=$first_name" '' '' >/dev/null
+own_project="s/^# COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=$first_name/"
+STUB_PROJECT_OWNERS="multica=$other_checkout" run_recipe selfhost "$own_project" '' '' >/dev/null
 if [ "$(project_record)" != "$first_name" ]; then
   echo "a checkout with its own COMPOSE_PROJECT_NAME must start next to another checkout's stack"
   exit 1
 fi
-STUB_PROJECT_OWNERS="multica=$other_checkout" run_recipe selfhost-stop "\$a COMPOSE_PROJECT_NAME=$first_name" '' '' >/dev/null
+STUB_PROJECT_OWNERS="multica=$other_checkout" run_recipe selfhost-stop "$own_project" '' '' >/dev/null
 if ! grep -qx 'down' "$record"; then
   echo "selfhost-stop must stop a checkout's own project"
   exit 1

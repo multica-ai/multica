@@ -35,8 +35,8 @@
 # `multica` is only the default project name. COMPOSE_PROJECT_NAME (shell or
 # .env) outranks it, which is how a second checkout on the same machine gets
 # its own containers and volumes instead of recreating the first one's
-# postgres. `make selfhost` and scripts/install.sh set it when needed; see
-# scripts/selfhost-project.sh.
+# postgres. `make selfhost` and both installers set it when needed; see
+# scripts/selfhost-project.sh (install.ps1 has a PowerShell counterpart).
 
 name: multica
 

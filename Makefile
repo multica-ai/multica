@@ -111,11 +111,7 @@ selfhost: ## Create .env if needed, then pull and start the official self-hosted
 			sed -i "s#^MULTICA_VCS_SECRET_KEY=.*#MULTICA_VCS_SECRET_KEY=$$VCSKEY#" .env; \
 		fi; \
 		echo "==> Generated random JWT_SECRET, POSTGRES_PASSWORD, and MULTICA_VCS_SECRET_KEY"; \
-		PROJECT=$$(bash scripts/selfhost-project.sh pick-name); \
-		if [ "$$PROJECT" != "multica" ]; then \
-			printf '\n# Set by make: another checkout already uses the "multica" Compose project.\nCOMPOSE_PROJECT_NAME=%s\n' "$$PROJECT" >> .env; \
-			echo "==> Another checkout already uses the 'multica' Compose project; this one uses '$$PROJECT'"; \
-		fi; \
+		bash scripts/selfhost-project.sh assign make || exit 1; \
 	fi
 	@$(MAKE) --no-print-directory selfhost-start ENV_FILE=.env
 
@@ -157,11 +153,7 @@ selfhost-build: ## Build backend/web from the current checkout and start the sel
 			sed -i "s#^MULTICA_VCS_SECRET_KEY=.*#MULTICA_VCS_SECRET_KEY=$$VCSKEY#" .env; \
 		fi; \
 		echo "==> Generated random JWT_SECRET, POSTGRES_PASSWORD, and MULTICA_VCS_SECRET_KEY"; \
-		PROJECT=$$(bash scripts/selfhost-project.sh pick-name); \
-		if [ "$$PROJECT" != "multica" ]; then \
-			printf '\n# Set by make: another checkout already uses the "multica" Compose project.\nCOMPOSE_PROJECT_NAME=%s\n' "$$PROJECT" >> .env; \
-			echo "==> Another checkout already uses the 'multica' Compose project; this one uses '$$PROJECT'"; \
-		fi; \
+		bash scripts/selfhost-project.sh assign make || exit 1; \
 	fi
 	@$(MAKE) --no-print-directory selfhost-build-start ENV_FILE=.env
 
