@@ -38,6 +38,7 @@ func (h *Handler) DrainCommentDeliveryObligations(ctx context.Context, maxPerTic
 	if maxPerTick <= 0 {
 		return nil
 	}
+	// ClaimCommentDeliveryObligations caps its locking scan at the same 50.
 	if maxPerTick > 50 {
 		maxPerTick = 50
 	}
