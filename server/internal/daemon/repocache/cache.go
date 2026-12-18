@@ -1005,6 +1005,11 @@ type WorktreeResult struct {
 	// the checkout was based on what the cache already held, so it may be
 	// behind the remote. It carries the redacted git error for the caller.
 	FetchError string `json:"fetch_error,omitempty"`
+	// RefreshSkipped is set when the requested ref was a full commit ID the
+	// cache already held, so the cache was not fetched from the remote. The
+	// checkout is exactly that commit, but its remote-tracking refs (origin/*)
+	// are as of the cache's last fetch.
+	RefreshSkipped bool `json:"refresh_skipped,omitempty"`
 	// SparsePaths lists the active cone-mode sparse-checkout directories when
 	// the resulting checkout is sparse. Omitted for full checkouts.
 	SparsePaths []string `json:"sparse_paths,omitempty"`
@@ -1082,8 +1087,13 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// to the modern remote-tracking layout on first run, so subsequent fetches
 	// never collide with the refs/heads/agent/* branches that worktree creation
 	// locks in this same bare repo.
+	//
+	// A full commit ID the cache already holds is the one request the fetch
+	// cannot change, so its checkout skips the fetch and does not hold the
+	// lock across a network round trip (MUL-11514).
 	var fetchErr string
-	if err := gitFetchContext(ctx, barePath); err != nil {
+	refreshSkipped, err := refreshForCheckoutContext(ctx, barePath, params.Ref)
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
 		}
@@ -1201,6 +1211,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		}
 
 		result.FetchError = fetchErr
+		result.RefreshSkipped = refreshSkipped
 		c.logCheckoutReady("repo checkout: isolated checkout ready", params.RepoURL, baseRef, result)
 		return result, nil
 	}
@@ -1232,6 +1243,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		}
 
 		result.FetchError = fetchErr
+		result.RefreshSkipped = refreshSkipped
 		c.logCheckoutReady("repo checkout: existing worktree updated", params.RepoURL, baseRef, result)
 		return result, nil
 	}
@@ -1271,10 +1283,11 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	)
 
 	return &WorktreeResult{
-		Path:        worktreePath,
-		BranchName:  actualBranch,
-		FetchError:  fetchErr,
-		SparsePaths: sparsePaths,
+		Path:           worktreePath,
+		BranchName:     actualBranch,
+		FetchError:     fetchErr,
+		RefreshSkipped: refreshSkipped,
+		SparsePaths:    sparsePaths,
 	}, nil
 }
 
@@ -1784,6 +1797,30 @@ func checkoutNewBranchContext(ctx context.Context, repoPath, branchName, baseRef
 		return "", fmt.Errorf("git checkout -b (retry): %s: %w", strings.TrimSpace(string(out2)), err2)
 	}
 	return branchName, nil
+}
+
+// fullObjectID matches a full SHA-1 or SHA-256 object name.
+var fullObjectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// refreshForCheckoutContext fetches the cache before a checkout of ref, unless
+// ref is a full commit ID the cache already holds (MUL-11514); skipped reports
+// that. No fetch can change what such a ref checks out, as long as the cache
+// holds no branch or tag spelled the same way, which resolveBaseRefContext
+// would prefer: those still fetch. A same-named ref that only appears on the
+// remote after the last fetch is not looked for — Git itself resolves a full
+// object name to the object and calls such a ref a mistake. A cache still on
+// the legacy refspec is always fetched, since that fetch is what migrates it.
+func refreshForCheckoutContext(ctx context.Context, barePath, ref string) (skipped bool, err error) {
+	ref = strings.TrimSpace(ref)
+	if fullObjectID.MatchString(ref) {
+		resolved, resolveErr := resolveBaseRefContext(ctx, barePath, ref)
+		spec, specErr := readFetchRefspecContext(ctx, barePath)
+		if resolveErr == nil && resolved == ref && specErr == nil &&
+			(spec == modernFetchRefspec || spec == strings.TrimPrefix(modernFetchRefspec, "+")) {
+			return true, nil
+		}
+	}
+	return false, gitFetchContext(ctx, barePath)
 }
 
 func resolveBaseRefContext(ctx context.Context, barePath, requestedRef string) (string, error) {

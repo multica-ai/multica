@@ -524,6 +524,7 @@ type repoCheckoutResult struct {
 	UncommittedFiles int      `json:"uncommitted_files"`
 	UnpushedCommits  int      `json:"unpushed_commits"`
 	FetchError       string   `json:"fetch_error"`
+	RefreshSkipped   bool     `json:"refresh_skipped"`
 	SparsePaths      []string `json:"sparse_paths,omitempty"`
 }
 
@@ -537,7 +538,19 @@ func repoCheckoutSummary(repoURL string, result repoCheckoutResult) string {
 func repoCheckoutSummaryWithOptions(repoURL string, result repoCheckoutResult, requestedSparse []string, noSparse bool) string {
 	return repoCheckoutOutcome(repoURL, result) +
 		repoCheckoutSparseNotice(result, requestedSparse, noSparse) +
-		repoCheckoutFetchWarning(result)
+		repoCheckoutFetchWarning(result) +
+		repoCheckoutRefreshNotice(result)
+}
+
+// repoCheckoutRefreshNotice flags a checkout of a commit the daemon already
+// had cached, for which it fetched nothing (MUL-11514). The commit is exact,
+// but origin/* is as of the cache's last fetch.
+func repoCheckoutRefreshNotice(result repoCheckoutResult) string {
+	if !result.RefreshSkipped {
+		return ""
+	}
+	return "\nNote: the requested commit was already cached, so nothing was fetched and origin/* may be behind the remote. " +
+		"Run `git fetch origin` before comparing against a remote branch."
 }
 
 func repoCheckoutSparseNotice(result repoCheckoutResult, requestedSparse []string, noSparse bool) string {
@@ -570,8 +583,9 @@ func repoCheckoutOutcome(repoURL string, result repoCheckoutResult) string {
 		branch += ", this task's branch"
 	}
 	untouched := "nothing was reset, cleaned, or switched; only remote refs were fetched."
-	if result.FetchError != "" {
-		// The fetch warning that follows says the remote refs were not updated.
+	if result.FetchError != "" || result.RefreshSkipped {
+		// The fetch warning or refresh notice that follows says the remote
+		// refs were not updated.
 		untouched = "nothing was reset, cleaned, or switched."
 	}
 	return fmt.Sprintf("Kept the existing checkout of %s at %s (branch: %s; %d uncommitted file%s, %d unpushed commit%s): %s\n"+
