@@ -114,6 +114,7 @@ import {
   removePendingChatTask,
 } from "../chat/pending";
 import { resolvePostAuthDestination, useHasOnboarded } from "../paths";
+import { mergeWorkspaceUpdate, workspaceSettingsDiffer } from "../workspace/workspace-settings-cache";
 import type {
   IssueTableFacetsRequest,
   IssueTableQuerySpec,
@@ -574,8 +575,12 @@ export function applyWorkspaceUpdatedToCache(
     if (cached && list) {
       qc.setQueryData<Workspace[]>(
         workspaceKeys.list(),
-        list.map((workspace) => (workspace.id === next.id ? next : workspace)),
+        // Keep list-only fields; settings come from the refetch.
+        list.map((workspace) => (workspace.id === next.id ? mergeWorkspaceUpdate(workspace, next) : workspace)),
       );
+      if (workspaceSettingsDiffer(cached.settings, next.settings)) {
+        qc.invalidateQueries({ queryKey: workspaceKeys.list() });
+      }
       return;
     }
     // Do not seed an absent list with one workspace: staleTime is Infinity,

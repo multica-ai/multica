@@ -202,7 +202,11 @@ mention is refused, in which case it wakes the leader instead (see
 
 Each routed handoff is recorded as a `squad_handoff` activity on the issue
 (`kind` dispatch / member / human / leader, the target, `round` when above 1,
-and `reason` when a guard sent it back). These limits are fixed.
+and `reason` when a guard sent it back, with the `limit` it hit). 3 and 20 are
+defaults: `multica workspace update --squad-handoff-round-limit N
+--squad-handoff-daily-limit N` sets them for the workspace, and `multica squad
+update <squad> --handoff-round-limit N --handoff-daily-limit N` overrides them
+for one squad (`default` inherits again).
 
 ## Issue assignment behavior
 

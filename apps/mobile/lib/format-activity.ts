@@ -8,7 +8,7 @@
  * mobile clients in the wild must render them as a generic fallback, not
  * crash).
  */
-import { SQUAD_HANDOFF_ROUND_LIMIT, type IssuePriority, type TimelineEntry } from "@multica/core/types";
+import { recordedSquadHandoffRoundLimit, type IssuePriority, type TimelineEntry } from "@multica/core/types";
 import { formatDateOnly } from "@multica/core/issues/date";
 import { i18n } from "@/lib/i18n/singleton";
 import { STATUS_LABEL, isBuiltInIssueStatus } from "@/lib/issue-status";
@@ -274,7 +274,9 @@ const SQUAD_HANDOFF_REASON: Record<string, string> = {
 function squadHandoffNote(details: Record<string, string>): string | null {
   if (details.kind === "leader") {
     const key = details.reason ? SQUAD_HANDOFF_REASON[details.reason] : undefined;
-    return key ? i18n.t(key, { limit: SQUAD_HANDOFF_ROUND_LIMIT }) : null;
+    // The round limit is configurable; the row records
+    // the value it hit (older rows fall back to 3), as on web/desktop.
+    return key ? i18n.t(key, { limit: recordedSquadHandoffRoundLimit(details) }) : null;
   }
   const round = Number(details.round);
   return round >= 2 ? i18n.t("issues:activity.squad_handoff_round", { round }) : null;

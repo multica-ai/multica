@@ -583,8 +583,13 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(body) == 0 {
-		return fmt.Errorf("no fields to update; use --name, --description, --context, or --issue-prefix")
+	// Workspace-wide squad handoff guards.
+	limitChanges, err := workspaceHandoffLimitFlags(cmd)
+	if err != nil {
+		return err
+	}
+	if len(body) == 0 && len(limitChanges) == 0 {
+		return fmt.Errorf("no fields to update; use --name, --description, --context, --issue-prefix, or --squad-handoff-round-limit / --squad-handoff-daily-limit")
 	}
 
 	client, err := newAPIClient(cmd)
@@ -595,9 +600,15 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
+	if len(limitChanges) > 0 { // Saved in the same request
+		body["squad_handoff_limits"] = limitChanges
+	}
 	var ws map[string]any
 	if err := client.PatchJSON(ctx, "/api/workspaces/"+wsID, body, &ws); err != nil {
 		return fmt.Errorf("update workspace: %w", err)
+	}
+	if err := checkWorkspaceHandoffLimitsSaved(ws, limitChanges, len(body) > 1); err != nil {
+		return err
 	}
 
 	return printWorkspace(cmd, ws)

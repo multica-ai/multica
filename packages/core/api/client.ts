@@ -346,6 +346,7 @@ import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
+import { WorkspaceWriteResponseSchema } from "./workspace-write-schema";
 import { getApiRequestObserver } from "./request-observer";
 import { ApiError, errorCode } from "./errors";
 import {
@@ -4204,6 +4205,22 @@ export class ApiClient {
     });
   }
 
+  // Merges only the squad handoff limit keys into the workspace settings
+  // server-side; absent keeps, null clears (default).
+  // Returns null when the response is malformed; refetch the workspace then.
+  async updateWorkspaceSquadHandoffLimits(
+    id: string,
+    data: { round_limit?: number | null; daily_limit?: number | null },
+  ): Promise<Workspace | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}/squad-handoff-limits`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback<Workspace | null>(raw, WorkspaceWriteResponseSchema, null, {
+      endpoint: "PATCH /api/workspaces/{id}/squad-handoff-limits",
+    });
+  }
+
   async listPluginInstallations(workspaceId: string): Promise<PluginInstallationListResponse> {
     let raw: unknown;
     try {
@@ -6117,7 +6134,7 @@ export class ApiClient {
     }) as Squad;
   }
 
-  async updateSquad(id: string, data: { name?: string; description?: string; instructions?: string; leader_id?: string; avatar_url?: string; handoff_mode?: SquadHandoffMode }): Promise<Squad> {
+  async updateSquad(id: string, data: { name?: string; description?: string; instructions?: string; leader_id?: string; avatar_url?: string; handoff_mode?: SquadHandoffMode; handoff_round_limit?: number | null; handoff_daily_limit?: number | null }): Promise<Squad> {
     const raw = await this.fetch<unknown>(`/api/squads/${id}`, { method: "PUT", body: JSON.stringify(data) });
     return parseWithFallback(raw, SquadSchema, EMPTY_SQUAD, {
       endpoint: "PUT /api/squads/:id",

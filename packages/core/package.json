@@ -34,6 +34,7 @@
     "./workspace/hooks": "./workspace/hooks.ts",
     "./workspace/workspace-url": "./workspace/workspace-url.ts",
     "./workspace/avatar-url": "./workspace/avatar-url.ts",
+    "./workspace/workspace-settings-cache": "./workspace/workspace-settings-cache.ts",
     "./issue-statuses": "./issue-statuses/index.ts",
     "./issue-statuses/queries": "./issue-statuses/queries.ts",
     "./issue-statuses/hooks": "./issue-statuses/hooks.ts",

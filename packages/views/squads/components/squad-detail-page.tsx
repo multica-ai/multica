@@ -184,7 +184,7 @@ export function SquadDetailPage() {
     queryClient.invalidateQueries({ queryKey: workspaceKeys.squadBriefs(wsId, squadId) });
 
   const updateSquadMut = useMutation({
-    mutationFn: (data: { name?: string; description?: string; instructions?: string; avatar_url?: string; leader_id?: string; handoff_mode?: SquadHandoffMode }) => api.updateSquad(squadId, data),
+    mutationFn: (data: { name?: string; description?: string; instructions?: string; avatar_url?: string; leader_id?: string; handoff_mode?: SquadHandoffMode; handoff_round_limit?: number | null; handoff_daily_limit?: number | null }) => api.updateSquad(squadId, data),
     onSuccess: (updated) => {
       queryClient.setQueryData([...workspaceKeys.squads(wsId), squadId], updated);
       refetchSquad();
@@ -469,6 +469,7 @@ export function SquadDetailPage() {
           canManage={canManage && !archived}
           pending={updateSquadMut.isPending}
           onChange={(mode) => updateSquadMut.mutate({ handoff_mode: mode }, { onSuccess: () => toast.success(t(($) => $.handoff.saved)) })}
+          onLimitsChange={(patch) => updateSquadMut.mutateAsync(patch).then(() => { refreshBriefs(); toast.success(t(($) => $.handoff.limits_saved)); })}
         />
 
         <SquadInstructionsSection

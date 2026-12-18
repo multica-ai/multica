@@ -60,6 +60,7 @@ import {
 } from "./settings-layout";
 import { useAutoSave } from "./use-auto-save";
 import { useEditedValue } from "./use-edited-value";
+import { WorkspaceSquadHandoffLimitsSection } from "../../squads/components/squad-handoff-limits";
 
 interface WorkspaceDetailsDraft {
   name: string;
@@ -489,6 +490,9 @@ export function WorkspaceTab() {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      {/* Workspace-wide squad handoff limits. */}
+      <WorkspaceSquadHandoffLimitsSection canManage={canManageWorkspace} />
 
       {membersFetched && isOwner ? <PrivateProjectsSection /> : null}
 

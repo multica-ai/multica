@@ -1,6 +1,6 @@
 import { isBuiltInIssueStatus } from "@multica/core/issue-statuses";
 import { formatDateOnly } from "@multica/core/issues/date";
-import { SQUAD_HANDOFF_ROUND_LIMIT, type TimelineEntry } from "@multica/core/types";
+import { recordedSquadHandoffRoundLimit, type TimelineEntry } from "@multica/core/types";
 import type { useT } from "../../i18n";
 import { priorityLabel } from "../utils/priority-label";
 
@@ -327,7 +327,10 @@ export function squadHandoffNote(entry: ActivityTextEntry, t: ActivityT): string
   if (details.kind === "leader") {
     switch (details.reason) {
       case "round_limit":
-        return t(($) => $.activity.squad_handoff_reason_round_limit, { limit: SQUAD_HANDOFF_ROUND_LIMIT });
+        // The limit is configurable; newer rows record it.
+        return t(($) => $.activity.squad_handoff_reason_round_limit, {
+          limit: recordedSquadHandoffRoundLimit(details),
+        });
       case "daily_limit":
         return t(($) => $.activity.squad_handoff_reason_daily_limit);
       case "run_failed":

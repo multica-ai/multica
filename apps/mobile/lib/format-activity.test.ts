@@ -104,3 +104,21 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
     ).toBe("静默检查 3 次 · 最近一次：进度 85%");
   });
 });
+
+// The round limit a redirect hit is configurable and
+// recorded on the row; rows from before that fall back to 3, as on web.
+describe("formatActivity squad handoff round limit", () => {
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it("shows the recorded limit and falls back to 3", async () => {
+    await i18n.changeLanguage("en");
+    const f = (details: Record<string, unknown>) =>
+      formatActivity(entry("squad_handoff", { kind: "leader", reason: "round_limit", to_type: "agent", to_id: "a1", ...details }), noActor);
+    const expected = (limit: number) => i18n.t("issues:activity.squad_handoff_reason_round_limit", { limit });
+    expect(f({ limit: "30" })).toContain(expected(30));
+    expect(f({})).toContain(expected(3));
+    expect(expected(30)).not.toBe(expected(3));
+  });
+});

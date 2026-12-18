@@ -13,6 +13,51 @@ export type SquadHandoffMode = "leader" | "direct";
 export const SQUAD_HANDOFF_ROUND_LIMIT = 3;
 export const SQUAD_HANDOFF_DAILY_LIMIT = 20;
 
+// The two guards are configurable — a squad's own
+// value overrides the workspace setting, which overrides the defaults above.
+export const WORKSPACE_SQUAD_HANDOFF_ROUND_LIMIT_KEY = "squad_handoff_round_limit";
+export const WORKSPACE_SQUAD_HANDOFF_DAILY_LIMIT_KEY = "squad_handoff_daily_limit";
+
+export interface SquadHandoffLimits {
+  round: number;
+  daily: number;
+}
+
+function validHandoffLimit(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1;
+}
+
+/**
+ * The round limit a recorded redirect hit: newer squad_handoff rows carry the
+ * configured value in `limit`; older ones predate configuration and hit 3.
+ */
+export function recordedSquadHandoffRoundLimit(details: Record<string, unknown> | null | undefined): number {
+  const n = Number(details?.limit);
+  return Number.isInteger(n) && n >= 1 ? n : SQUAD_HANDOFF_ROUND_LIMIT;
+}
+
+/** The workspace-wide guard values (settings, else defaults). */
+export function workspaceSquadHandoffLimits(settings: Record<string, unknown> | null | undefined): SquadHandoffLimits {
+  const round = settings?.[WORKSPACE_SQUAD_HANDOFF_ROUND_LIMIT_KEY];
+  const daily = settings?.[WORKSPACE_SQUAD_HANDOFF_DAILY_LIMIT_KEY];
+  return {
+    round: validHandoffLimit(round) ? round : SQUAD_HANDOFF_ROUND_LIMIT,
+    daily: validHandoffLimit(daily) ? daily : SQUAD_HANDOFF_DAILY_LIMIT,
+  };
+}
+
+/** A squad's effective guard values: squad override, else workspace, else default. */
+export function resolveSquadHandoffLimits(
+  squad: Pick<Squad, "handoff_round_limit" | "handoff_daily_limit">,
+  settings: Record<string, unknown> | null | undefined,
+): SquadHandoffLimits {
+  const inherited = workspaceSquadHandoffLimits(settings);
+  return {
+    round: validHandoffLimit(squad.handoff_round_limit) ? squad.handoff_round_limit : inherited.round,
+    daily: validHandoffLimit(squad.handoff_daily_limit) ? squad.handoff_daily_limit : inherited.daily,
+  };
+}
+
 export interface SquadMemberPreview {
   member_type: SquadMemberType;
   member_id: string;
@@ -35,6 +80,9 @@ export interface Squad {
   member_count?: number;
   member_preview?: SquadMemberPreview[];
   handoff_mode?: SquadHandoffMode;
+  /** This squad's guard overrides; null inherits. */
+  handoff_round_limit?: number | null;
+  handoff_daily_limit?: number | null;
 }
 
 export interface SquadMember {
@@ -71,6 +119,9 @@ export interface UpdateSquadRequest {
   leader_id?: string;
   avatar_url?: string;
   handoff_mode?: SquadHandoffMode;
+  /** A whole number >= 1 sets, null inherits. */
+  handoff_round_limit?: number | null;
+  handoff_daily_limit?: number | null;
 }
 
 export interface AddSquadMemberRequest {

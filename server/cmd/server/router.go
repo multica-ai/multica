@@ -2163,6 +2163,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// steered by the content it works on.
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
+					// Atomic merge of the squad handoff limits.
+					r.With(handler.RequireHumanActor).Patch("/squad-handoff-limits", h.UpdateWorkspaceSquadHandoffLimits)
 					// Who belongs to the workspace, and with what role, is decided by a
 					// human: an agent run would otherwise manage members with its
 					// runtime owner's authority.

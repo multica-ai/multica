@@ -192,6 +192,10 @@ var squadUpdateCmd = &cobra.Command{
           member run, or a reply that names no person and no agent or squad
           that can start)
 
+--handoff-round-limit / --handoff-daily-limit override the two numeric guards
+for this squad; 'default' inherits the workspace setting (workspace update
+--squad-handoff-*-limit), which defaults to 3 and 20.
+
 Changing the handoff mode requires permission to manage the squad.`,
 	Args: exactArgs(1),
 	RunE: runSquadUpdate,
@@ -205,6 +209,9 @@ func runSquadUpdate(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("--handoff-mode must be 'leader' or 'direct'")
 		}
 		body["handoff_mode"] = v
+	}
+	if err := addSquadHandoffLimitFlags(cmd, body); err != nil {
+		return err
 	}
 
 	client, err := newAPIClient(cmd)

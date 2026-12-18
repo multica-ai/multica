@@ -5,11 +5,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { squadBriefsOptions } from "@multica/core/workspace/queries";
 import {
-  SQUAD_HANDOFF_DAILY_LIMIT,
-  SQUAD_HANDOFF_ROUND_LIMIT,
+  resolveSquadHandoffLimits,
   type Squad,
   type SquadHandoffMode,
 } from "@multica/core/types";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { Bot } from "@multica/ui/icons";
@@ -20,11 +20,12 @@ import {
   ObjectSectionEmpty,
 } from "../../layout/object-page";
 import { useT } from "../../i18n";
+import { SquadHandoffLimitsFields } from "./squad-handoff-limits";
 
 /**
  * How work moves between the squad's members. Read-only for people who cannot
- * edit the squad; the guardrails of the direct mode are fixed, so they are
- * stated rather than offered as settings.
+ * edit the squad. The two numeric guardrails of the direct mode can be set per
+ * squad; the others are fixed and only stated.
  */
 export function SquadHandoffSection({
   squad,
@@ -32,15 +33,20 @@ export function SquadHandoffSection({
   canManage,
   pending,
   onChange,
+  onLimitsChange,
 }: {
   squad: Squad;
   leaderName: string;
   canManage: boolean;
   pending: boolean;
   onChange: (mode: SquadHandoffMode) => void;
+  /** Saves the squad's guard overrides. */
+  onLimitsChange?: (patch: { handoff_round_limit?: number | null; handoff_daily_limit?: number | null }) => Promise<unknown>;
 }) {
   const { t } = useT("squads");
   const mode = squad.handoff_mode ?? "leader";
+  const workspace = useCurrentWorkspace();
+  const limits = resolveSquadHandoffLimits(squad, workspace?.settings);
   const select = (next: SquadHandoffMode) => {
     if (next !== mode) onChange(next);
   };
@@ -66,8 +72,8 @@ export function SquadHandoffSection({
             {mode === "direct" && (
               <span className="mt-2 flex flex-wrap gap-1.5">
                 {[
-                  t(($) => $.handoff.guard_rounds, { limit: SQUAD_HANDOFF_ROUND_LIMIT }),
-                  t(($) => $.handoff.guard_daily, { limit: SQUAD_HANDOFF_DAILY_LIMIT }),
+                  t(($) => $.handoff.guard_rounds, { limit: limits.round }),
+                  t(($) => $.handoff.guard_daily, { limit: limits.daily }),
                   t(($) => $.handoff.guard_failed),
                   t(($) => $.handoff.guard_no_next),
                 ].map((guard) => (
@@ -82,6 +88,9 @@ export function SquadHandoffSection({
             )}
           </HandoffModeOption>
         </div>
+        {mode === "direct" && onLimitsChange && (
+          <SquadHandoffLimitsFields squad={squad} canManage={canManage} onSave={onLimitsChange} />
+        )}
       </ObjectSectionCard>
     </ObjectSection>
   );

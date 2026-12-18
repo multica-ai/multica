@@ -2180,19 +2180,21 @@ type SkillVersion struct {
 }
 
 type Squad struct {
-	ID           pgtype.UUID        `json:"id"`
-	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
-	Name         string             `json:"name"`
-	Description  string             `json:"description"`
-	LeaderID     pgtype.UUID        `json:"leader_id"`
-	CreatorID    pgtype.UUID        `json:"creator_id"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
-	ArchivedAt   pgtype.Timestamptz `json:"archived_at"`
-	ArchivedBy   pgtype.UUID        `json:"archived_by"`
-	AvatarUrl    pgtype.Text        `json:"avatar_url"`
-	Instructions string             `json:"instructions"`
-	HandoffMode  string             `json:"handoff_mode"`
+	ID                pgtype.UUID        `json:"id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	Name              string             `json:"name"`
+	Description       string             `json:"description"`
+	LeaderID          pgtype.UUID        `json:"leader_id"`
+	CreatorID         pgtype.UUID        `json:"creator_id"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	ArchivedAt        pgtype.Timestamptz `json:"archived_at"`
+	ArchivedBy        pgtype.UUID        `json:"archived_by"`
+	AvatarUrl         pgtype.Text        `json:"avatar_url"`
+	Instructions      string             `json:"instructions"`
+	HandoffMode       string             `json:"handoff_mode"`
+	HandoffRoundLimit pgtype.Int4        `json:"handoff_round_limit"`
+	HandoffDailyLimit pgtype.Int4        `json:"handoff_daily_limit"`
 }
 
 type SquadMember struct {
