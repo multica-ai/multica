@@ -91,8 +91,9 @@ func sanitizeCopiedCodexConfig(configPath string) error {
 	return nil
 }
 
-type byteSpan struct {
-	start, end int
+type byteEdit struct {
+	start, end  int
+	replacement []byte
 }
 
 func lineStartOffset(data []byte, offset int) int {
@@ -113,7 +114,10 @@ func lineEndOffset(data []byte, offset int) int {
 }
 
 func isMcpServersKeyPath(path []string) bool {
-	return len(path) > 0 && path[0] == "mcp_servers"
+	if len(path) > 0 && path[0] == "mcp_servers" {
+		return true
+	}
+	return len(path) >= 3 && path[0] == "profiles" && path[2] == "mcp_servers"
 }
 
 func isCodexPersonalInstructionKey(key string) bool {
@@ -135,6 +139,211 @@ func isCodexPersonalInstructionPath(path []string) bool {
 		return true
 	}
 	return len(path) == 3 && path[0] == "profiles" && isCodexPersonalInstructionKey(path[2])
+}
+
+func keyBounds(keyOwner *unstable.Node) (int, int, bool) {
+	found := false
+	var minOff, maxEnd int
+	for it := keyOwner.Key(); it.Next(); {
+		raw := it.Node().Raw
+		if raw.Length == 0 {
+			continue
+		}
+		start := int(raw.Offset)
+		end := int(raw.Offset + raw.Length)
+		if !found {
+			minOff, maxEnd, found = start, end, true
+			continue
+		}
+		if start < minOff {
+			minOff = start
+		}
+		if end > maxEnd {
+			maxEnd = end
+		}
+	}
+	return minOff, maxEnd, found
+}
+
+// advanceTomlString advances past a TOML string literal starting at data[i]
+// (basic `"..."`, multiline basic `"""..."""`, literal `'...'`, or multiline
+// literal `”'...”'`) and returns the index immediately after its closing
+// delimiter.
+func advanceTomlString(data []byte, i int) (int, bool) {
+	n := len(data)
+	if i >= n {
+		return i, false
+	}
+	q := data[i]
+	if q != '"' && q != '\'' {
+		return i, false
+	}
+	if i+2 < n && data[i+1] == q && data[i+2] == q {
+		delim := []byte{q, q, q}
+		j := i + 3
+		for j < n {
+			if q == '"' && data[j] == '\\' {
+				j += 2
+				continue
+			}
+			if bytes.HasPrefix(data[j:], delim) {
+				// TOML allows up to 2 extra quotes at the end of a multiline string.
+				end := j + 3
+				for end < n && data[end] == q && end-j < 5 {
+					end++
+				}
+				return end, true
+			}
+			j++
+		}
+		return n, false
+	}
+	j := i + 1
+	for j < n {
+		if q == '"' && data[j] == '\\' {
+			j += 2
+			continue
+		}
+		if data[j] == q {
+			return j + 1, true
+		}
+		j++
+	}
+	return n, false
+}
+
+// findInlineTableBraces locates the `{` and matching `}` of a KeyValue whose
+// value is an InlineTable, starting right after keyEnd.
+func findInlineTableBraces(data []byte, keyEnd int) (int, int, bool) {
+	i := keyEnd
+	n := len(data)
+	for i < n && (data[i] == ' ' || data[i] == '\t' || data[i] == '=') {
+		i++
+	}
+	if i >= n || data[i] != '{' {
+		return 0, 0, false
+	}
+	openIdx := i
+	depth := 0
+	for i < n {
+		switch data[i] {
+		case '"', '\'':
+			next, ok := advanceTomlString(data, i)
+			if !ok {
+				return 0, 0, false
+			}
+			i = next
+			continue
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return openIdx, i, true
+			}
+		}
+		i++
+	}
+	return 0, 0, false
+}
+
+// findInlineEntryEnd scans from keyEnd inside an inline table bounded by
+// closeBrace until the top-level comma or closeBrace that ends this entry.
+func findInlineEntryEnd(data []byte, keyEnd, closeBrace int) int {
+	braceDepth := 0
+	bracketDepth := 0
+	for i := keyEnd; i < closeBrace; {
+		switch data[i] {
+		case '"', '\'':
+			next, ok := advanceTomlString(data, i)
+			if !ok || next > closeBrace {
+				return closeBrace
+			}
+			i = next
+			continue
+		case '{':
+			braceDepth++
+		case '}':
+			if braceDepth > 0 {
+				braceDepth--
+			}
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+		case ',':
+			if braceDepth == 0 && bracketDepth == 0 {
+				return i
+			}
+		}
+		i++
+	}
+	return closeBrace
+}
+
+// rewriteCodexInlineTable recursively strips personal instruction keys and
+// mcp_servers entries from an inline TOML table while keeping every other
+// entry byte-for-byte intact.
+func rewriteCodexInlineTable(data []byte, tbl *unstable.Node, openBrace, closeBrace int, path []string) ([]byte, bool, bool) {
+	var kept [][]byte
+	changed := false
+	for child := tbl.Child(); child.Valid(); child = child.Next() {
+		if child.Kind != unstable.KeyValue {
+			continue
+		}
+		childKeys := unstableKeyPath(child)
+		childPath := append(append([]string{}, path...), childKeys...)
+		if isMcpServersKeyPath(childPath) || isCodexPersonalInstructionPath(childPath) {
+			changed = true
+			continue
+		}
+		keyStart, keyEnd, ok := keyBounds(child)
+		if !ok {
+			return nil, false, false
+		}
+		val := child.Child()
+		if val.Valid() && val.Kind == unstable.InlineTable {
+			subOpen, subClose, ok := findInlineTableBraces(data, keyEnd)
+			if !ok || subClose > closeBrace {
+				return nil, false, false
+			}
+			subBytes, subChanged, subOk := rewriteCodexInlineTable(data, val, subOpen, subClose, childPath)
+			if !subOk {
+				return nil, false, false
+			}
+			if subChanged {
+				changed = true
+				entry := make([]byte, 0, (keyEnd-keyStart)+3+len(subBytes))
+				entry = append(entry, bytes.TrimSpace(data[keyStart:keyEnd])...)
+				entry = append(entry, " = "...)
+				entry = append(entry, subBytes...)
+				kept = append(kept, entry)
+			} else {
+				kept = append(kept, bytes.TrimSpace(data[keyStart:subClose+1]))
+			}
+			continue
+		}
+		entryEnd := findInlineEntryEnd(data, keyEnd, closeBrace)
+		kept = append(kept, bytes.TrimSpace(data[keyStart:entryEnd]))
+	}
+	if !changed {
+		return nil, false, true
+	}
+	if len(kept) == 0 {
+		return []byte("{}"), true, true
+	}
+	var out bytes.Buffer
+	out.WriteString("{ ")
+	for i, entry := range kept {
+		if i > 0 {
+			out.WriteString(", ")
+		}
+		out.Write(entry)
+	}
+	out.WriteString(" }")
+	return out.Bytes(), true, true
 }
 
 // nodeSpan returns the [start, end) byte range covered by a go-toml/v2/unstable
@@ -182,10 +391,10 @@ func nodeSpan(n *unstable.Node) (int, int, bool) {
 // array-of-tables, and top-level `mcp_servers` key assignment, as well as
 // personal instruction keys (`model_instructions_file`,
 // `experimental_instructions_file`, `developer_instructions`,
-// `base_instructions`, `instructions`, `experimental_instructions` — at root
-// and under `[profiles.*]`) from a Codex config.toml while preserving all
-// unrelated settings (model, providers, model_catalog_json, sandbox, etc.) and
-// comments outside removed tables.
+// `base_instructions`, `instructions`, `experimental_instructions` — at root,
+// under `[profiles.*]`, dotted keys, and single-line inline tables) from a
+// Codex config.toml while preserving all unrelated settings (model, providers,
+// model_catalog_json, sandbox, etc.) and comments outside removed tables.
 //
 // Uses go-toml/v2/unstable so quoted keys, multiline values/inline tables, and
 // string literals that merely look like headers inside unrelated tables are
@@ -201,7 +410,7 @@ func stripCodexMcpServerEntries(data []byte) []byte {
 
 	var (
 		currentPath []string
-		spans       []byteSpan
+		edits       []byteEdit
 		inMcpTable  bool
 		tableStart  int
 	)
@@ -217,7 +426,7 @@ func stripCodexMcpServerEntries(data []byte) []byte {
 			}
 			headerLineStart := lineStartOffset(data, start)
 			if inMcpTable && !isMcp {
-				spans = append(spans, byteSpan{start: tableStart, end: headerLineStart})
+				edits = append(edits, byteEdit{start: tableStart, end: headerLineStart})
 				inMcpTable = false
 			} else if !inMcpTable && isMcp {
 				tableStart = headerLineStart
@@ -230,15 +439,38 @@ func stripCodexMcpServerEntries(data []byte) []byte {
 			}
 			keys := unstableKeyPath(expr)
 			fullPath := append(append([]string{}, currentPath...), keys...)
-			if (len(currentPath) == 0 && isMcpServersKeyPath(keys)) || isCodexPersonalInstructionPath(fullPath) {
+			if isMcpServersKeyPath(fullPath) || isCodexPersonalInstructionPath(fullPath) {
 				start, end, ok := nodeSpan(expr)
 				if !ok {
 					return []byte(stripCodexMcpServerEntriesFallback(string(data)))
 				}
-				spans = append(spans, byteSpan{
+				edits = append(edits, byteEdit{
 					start: lineStartOffset(data, start),
 					end:   lineEndOffset(data, end),
 				})
+				continue
+			}
+			val := expr.Child()
+			if val.Valid() && val.Kind == unstable.InlineTable && len(fullPath) > 0 && fullPath[0] == "profiles" {
+				_, keyEnd, ok := keyBounds(expr)
+				if !ok {
+					return []byte(stripCodexMcpServerEntriesFallback(string(data)))
+				}
+				openBrace, closeBrace, ok := findInlineTableBraces(data, keyEnd)
+				if !ok {
+					return []byte(stripCodexMcpServerEntriesFallback(string(data)))
+				}
+				rewritten, changed, ok := rewriteCodexInlineTable(data, val, openBrace, closeBrace, fullPath)
+				if !ok {
+					return []byte(stripCodexMcpServerEntriesFallback(string(data)))
+				}
+				if changed {
+					edits = append(edits, byteEdit{
+						start:       openBrace,
+						end:         closeBrace + 1,
+						replacement: rewritten,
+					})
+				}
 			}
 		}
 	}
@@ -246,20 +478,23 @@ func stripCodexMcpServerEntries(data []byte) []byte {
 		return []byte(stripCodexMcpServerEntriesFallback(string(data)))
 	}
 	if inMcpTable {
-		spans = append(spans, byteSpan{start: tableStart, end: len(data)})
+		edits = append(edits, byteEdit{start: tableStart, end: len(data)})
 	}
-	if len(spans) == 0 {
+	if len(edits) == 0 {
 		return data
 	}
 
 	out := make([]byte, 0, len(data))
 	cursor := 0
-	for _, s := range spans {
-		if s.start < cursor {
+	for _, e := range edits {
+		if e.start < cursor {
 			continue
 		}
-		out = append(out, data[cursor:s.start]...)
-		cursor = s.end
+		out = append(out, data[cursor:e.start]...)
+		if len(e.replacement) > 0 {
+			out = append(out, e.replacement...)
+		}
+		cursor = e.end
 	}
 	out = append(out, data[cursor:]...)
 	trimmed := strings.TrimRight(string(out), "\n")

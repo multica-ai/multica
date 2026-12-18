@@ -309,3 +309,67 @@ developer_instructions = "Profile personal instructions"
 		}
 	}
 }
+
+func TestStripCodexPersonalInstructionsInlineTables(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "root profiles inline table",
+			in: `profile = "work"
+profiles = { work = { model = "o3", model_instructions_file = "personal.md", developer_instructions = "secret dev", base_instructions = "secret base", mcp_servers = { g = { command = "x" } } }, fast = { model = "gpt-5" } }
+`,
+		},
+		{
+			name: "section [profiles] with single-line inline table entry",
+			in: `profile = "work"
+
+[profiles]
+work = { model = "o3", experimental_instructions_file = "legacy.md", developer_instructions = "secret dev" }
+fast = { model = "gpt-5" }
+`,
+		},
+		{
+			name: "dotted profiles.work inline table",
+			in: `profile = "work"
+profiles.work = { model = "o3", model_instructions_file = "personal.md", instructions = "secret inline" }
+profiles.fast = { model = "gpt-5" }
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := string(stripCodexMcpServerEntries([]byte(tc.in)))
+			var parsed map[string]any
+			if err := toml.Unmarshal([]byte(got), &parsed); err != nil {
+				t.Fatalf("stripped config is not valid TOML: %v\n---\n%s", err, got)
+			}
+			profiles, _ := parsed["profiles"].(map[string]any)
+			work, _ := profiles["work"].(map[string]any)
+			fast, _ := profiles["fast"].(map[string]any)
+			if work["model"] != "o3" {
+				t.Errorf("profiles.work.model = %v, want o3\n---\n%s", work["model"], got)
+			}
+			if fast["model"] != "gpt-5" {
+				t.Errorf("profiles.fast.model = %v, want gpt-5\n---\n%s", fast["model"], got)
+			}
+			for _, banned := range []string{
+				"model_instructions_file",
+				"experimental_instructions_file",
+				"developer_instructions",
+				"base_instructions",
+				"instructions",
+				"mcp_servers",
+			} {
+				if _, found := work[banned]; found {
+					t.Errorf("profiles.work.%s leaked after strip:\n%s", banned, got)
+				}
+			}
+		})
+	}
+}

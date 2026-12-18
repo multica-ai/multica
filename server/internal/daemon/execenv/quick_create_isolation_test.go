@@ -402,3 +402,123 @@ developer_instructions = "PERSONAL_PROFILE_INSTRUCTIONS"
 		})
 	}
 }
+
+// TestPrepareQuickCreateCodexSkipsInlineTableProfileInstructionsAndExecutionKeepsThem
+// pins MUL-11485 when a selected Codex profile is written as a single-line
+// inline table (`profiles = { work = { ... } }` or `[profiles]\nwork = { ... }`
+// or `profiles.work = { ... }`): both quick-create Prepare and Reuse must strip
+// personal instructions equivalently to sectioned `[profiles.work]`, while
+// normal issue execution keeps inheriting them.
+func TestPrepareQuickCreateCodexSkipsInlineTableProfileInstructionsAndExecutionKeepsThem(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config string
+	}{
+		{
+			name: "root profiles inline table",
+			config: `profile = "work"
+profiles = { work = { model = "o3", model_instructions_file = "inline-profile.md", developer_instructions = "INLINE_PROFILE_SECRET" } }
+`,
+		},
+		{
+			name: "section [profiles] inline entry",
+			config: `profile = "work"
+
+[profiles]
+work = { model = "o3", experimental_instructions_file = "inline-profile.md", developer_instructions = "INLINE_PROFILE_SECRET" }
+`,
+		},
+		{
+			name: "dotted profiles.work inline table",
+			config: `profile = "work"
+profiles.work = { model = "o3", model_instructions_file = "inline-profile.md", developer_instructions = "INLINE_PROFILE_SECRET" }
+`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sharedHome := t.TempDir()
+			t.Setenv("CODEX_HOME", sharedHome)
+
+			if err := os.WriteFile(filepath.Join(sharedHome, "inline-profile.md"), []byte("INLINE_PROFILE_FILE_SECRET\n"), 0o644); err != nil {
+				t.Fatalf("write inline-profile.md: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(sharedHome, "config.toml"), []byte(tc.config), 0o600); err != nil {
+				t.Fatalf("write config.toml: %v", err)
+			}
+
+			root := t.TempDir()
+			qcTask := TaskContextForEnv{
+				QuickCreatePrompt: "check login button",
+				AgentID:           "agent-1",
+				AgentName:         "Eve",
+			}
+
+			qcEnv, err := Prepare(PrepareParams{
+				WorkspacesRoot: root,
+				WorkspaceID:    "ws-qc",
+				TaskID:         "task-qc-inline-prof",
+				Provider:       "codex",
+				Task:           qcTask,
+			}, slog.Default())
+			if err != nil {
+				t.Fatalf("Prepare(codex quick-create): %v", err)
+			}
+
+			assertClean := func(phase, codexHome string) {
+				t.Helper()
+				if _, err := os.Stat(filepath.Join(codexHome, "inline-profile.md")); !os.IsNotExist(err) {
+					t.Errorf("%s: quick-create kept inline-profile.md in CODEX_HOME", phase)
+				}
+				cfgBytes, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+				if err != nil {
+					t.Fatalf("%s: read config.toml: %v", phase, err)
+				}
+				cfg := string(cfgBytes)
+				for _, banned := range []string{"model_instructions_file", "experimental_instructions_file", "developer_instructions", "INLINE_PROFILE_SECRET", "inline-profile.md"} {
+					if strings.Contains(cfg, banned) {
+						t.Errorf("%s: quick-create inline-table config leaked %q:\n%s", phase, banned, cfg)
+					}
+				}
+				if !strings.Contains(cfg, `model = "o3"`) {
+					t.Errorf("%s: quick-create dropped profile model from config.toml:\n%s", phase, cfg)
+				}
+			}
+			assertClean("Prepare", qcEnv.CodexHome)
+
+			if err := os.WriteFile(filepath.Join(qcEnv.CodexHome, "inline-profile.md"), []byte("STALE"), 0o644); err != nil {
+				t.Fatalf("seed stale inline-profile.md: %v", err)
+			}
+			reused := Reuse(ReuseParams{
+				WorkDir:  qcEnv.WorkDir,
+				Provider: "codex",
+				Task:     qcTask,
+			}, slog.Default())
+			if reused == nil {
+				t.Fatal("Reuse(codex quick-create) returned nil")
+			}
+			assertClean("Reuse", reused.CodexHome)
+
+			execEnv, err := Prepare(PrepareParams{
+				WorkspacesRoot: root,
+				WorkspaceID:    "ws-qc",
+				TaskID:         "task-exec-inline-prof",
+				Provider:       "codex",
+				Task: TaskContextForEnv{
+					IssueID:   "issue-1",
+					AgentID:   "agent-1",
+					AgentName: "Eve",
+				},
+			}, slog.Default())
+			if err != nil {
+				t.Fatalf("Prepare(codex execution): %v", err)
+			}
+			execCfgBytes, err := os.ReadFile(filepath.Join(execEnv.CodexHome, "config.toml"))
+			if err != nil {
+				t.Fatalf("read execution config.toml: %v", err)
+			}
+			if !strings.Contains(string(execCfgBytes), "INLINE_PROFILE_SECRET") {
+				t.Errorf("execution run must keep inheriting inline-table profile instructions:\n%s", string(execCfgBytes))
+			}
+		})
+	}
+}

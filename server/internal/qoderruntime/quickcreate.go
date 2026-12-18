@@ -13,27 +13,38 @@ import (
 )
 
 // quickCreateMention records an assignee-eligible mention:// link that appeared
-// under an explicit assignment directive in the user's own quick-create prompt
-// (never in captured source context, topical prose, or CC clauses).
+// under an affirmative explicit assignment directive in the user's own
+// quick-create prompt (never in captured source context, topical prose,
+// negations, historical descriptions, or CC clauses).
 type quickCreateMention struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
+}
+
+// quickCreateCCMention records a CC/notification mention:// link from the
+// user's prompt so createQuickIssue can restore it if the model's draft drops
+// the CC line while handling an explicit reassignment.
+type quickCreateCCMention struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Raw  string `json:"raw"`
 }
 
 // quickCreate holds the modal selections for a quick-create run. The Qoder
 // agent only drafts the issue; the bridge creates it with the task credential,
 // because a managed session has no Multica CLI.
 type quickCreate struct {
-	Priority         string               `json:"priority,omitempty"`
-	DueDate          string               `json:"due_date,omitempty"`
-	AttachmentIDs    []string             `json:"attachment_ids,omitempty"`
-	ProjectID        string               `json:"project_id,omitempty"`
-	ParentIssueID    string               `json:"parent_issue_id,omitempty"`
-	AssigneeType     string               `json:"assignee_type,omitempty"`
-	AssigneeID       string               `json:"assignee_id,omitempty"`
-	Prompt           string               `json:"prompt,omitempty"`
-	HasSourceContext bool                 `json:"has_source_context,omitempty"`
-	AllowedAssignees []quickCreateMention `json:"allowed_assignees,omitempty"`
+	Priority         string                 `json:"priority,omitempty"`
+	DueDate          string                 `json:"due_date,omitempty"`
+	AttachmentIDs    []string               `json:"attachment_ids,omitempty"`
+	ProjectID        string                 `json:"project_id,omitempty"`
+	ParentIssueID    string                 `json:"parent_issue_id,omitempty"`
+	AssigneeType     string                 `json:"assignee_type,omitempty"`
+	AssigneeID       string                 `json:"assignee_id,omitempty"`
+	Prompt           string                 `json:"prompt,omitempty"`
+	HasSourceContext bool                   `json:"has_source_context,omitempty"`
+	AllowedAssignees []quickCreateMention   `json:"allowed_assignees,omitempty"`
+	CCMentions       []quickCreateCCMention `json:"cc_mentions,omitempty"`
 	// Submitted is saved before the create request so a retry after a lost
 	// response can recognize its own issue in the duplicate-title guard.
 	Submitted bool `json:"submitted,omitempty"`
@@ -48,13 +59,46 @@ var quickCreatePriorities = map[string]bool{"urgent": true, "high": true, "mediu
 var (
 	// Hard exclusions: CC / notification prefixes immediately preceding a mention.
 	quickCreateCCPrefixRe = regexp.MustCompile(`(?i)(?:\b(?:cc|fyi|notify)\s*[:：]?|(?:抄送(?:给|給)?|通知|同步(?:给|給)?)\s*[:：]?)\s*$`)
+	// Conjunctions between consecutive CC mentions in the same CC clause (e.g. "cc @Y1 和 @Y2").
+	quickCreateCCJoinRe = regexp.MustCompile(`^(?:\s*(?:[,，、&/]|\band\b|和|与|與|以及)\s*|\s+)$`)
 
-	// Explicit assignment/delegation prefixes immediately preceding a mention.
+	// Contrastive pivots inside a single clause (e.g. "不要给 A 而是交给 X"):
+	// anything before the pivot belongs to the contrasted half, not this directive.
+	quickCreateContrastPivotRe = regexp.MustCompile(`(?i)(?:而是|改(?:为|為)?|换成|換成|\binstead\b|\brather\s+than\b)`)
+
+	// Negations in the same clause before an assignment verb ("不要分配给 X",
+	// "别交给 X", "不用指派给 X", "do not assign to X", "don't have X handle").
+	quickCreateNegationRe = regexp.MustCompile(
+		`(?i)(?:` +
+			`(?:不要再?|别|別|不用|不必|无须|無須|无需|無需|请勿|請勿|切勿|勿|禁止|不得|不是|并非|並非|没有|沒有|没|沒|未|不)` +
+			`|\b(?:do\s+not|don['’]?t|never|not|avoid|stop|no\s+longer|without)\b` +
+			`)`,
+	)
+
+	// Historical / retrospective / interrogative cues in the same clause that
+	// indicate the prompt is describing a past assignment rather than directing
+	// a new one (e.g. "复盘昨天交给 X 处理的故障", "排查上次分配给 X 的任务").
+	quickCreateHistoricalClauseRe = regexp.MustCompile(
+		`(?i)(?:` +
+			`(?:昨天|昨日|前天|上周|上週|上个月|上個月|上次|之前|此前|以前|曾经|曾經|原本|原来|原來|历史|歷史|复盘|復盤|回顾|回顧|排查|查一下|看看为什么|看看為什麼|为什么|為什麼)` +
+			`|\b(?:yesterday|last\s+(?:week|month|time|deploy|release)|previously|formerly|earlier|postmortem|retro(?:spective)?|why|was|were|had\s+been)\b` +
+			`)`,
+	)
+
+	// Chinese relative-clause marker right after the mention/verb turning the
+	// phrase into an attributive modifier ("交给 X 的任务", "交给 X 处理的故障"),
+	// without false-matching imperative objects like "交给 X 处理登录页的问题".
+	quickCreateRelativeClauseZHRe = regexp.MustCompile(`^\s*(?:(?:来|來|去)?(?:处理|處理|负责|負責|跟进|跟進|做|修|修复|修復|改|接手|接管|解决|解決|排查|主导|主導|承接|落实|落實|搞定))?的`)
+
+	// Explicit imperative assignment/delegation prefixes immediately preceding
+	// a mention. Deliberately excludes past-participle "assigned to" / "delegated
+	// to" / "handed to" so descriptive references ("bug assigned to X") do not
+	// hijack assignment.
 	quickCreateAssignPrefixRe = regexp.MustCompile(
 		`(?i)(?:` +
 			`(?:交给|交給|分配给|分配給|指派给|指派給|派给|派給|分给|分給|转给|轉給|委派给|委派給)\s*$` +
 			`|(?:负责人|負責人|指派|经办人|經辦人|处理人|處理人|归属|歸屬)\s*(?:[:：]|为|為|是|设为|設為|改为|改為)\s*$` +
-			`|\b(?:assign(?:ed)?|re-?assign|delegate|route)\s+(?:(?:this|it|the\s+(?:issue|task|bug|ticket|work))\s+)?to\s*$` +
+			`|\b(?:assign|re-?assign|delegate|route)\s+(?:(?:this|it|the\s+(?:issue|task|bug|ticket|work))\s+)?to\s*$` +
 			`|\b(?:hand\s+(?:(?:this|it)\s+)?(?:off|over)|hand\s+(?:this|it)|give\s+(?:this|it)|pass\s+(?:this|it))\s+to\s*$` +
 			`|\b(?:assignee|owner)\s*(?::|=|\bis\b)\s*$` +
 			`)`,
@@ -65,17 +109,7 @@ var (
 	quickCreatePairedSuffixZHRe = regexp.MustCompile(`^\s*(?:来|來|去)?(?:处理|處理|负责|負責|跟进|跟進|做|修|修复|修復|改|接手|接管|解决|解決|排查|主导|主導|承接|落实|落實|搞定)`)
 	quickCreatePairedPrefixENRe = regexp.MustCompile(`(?i)\b(?:have|let)\s+$`)
 	quickCreatePairedSuffixENRe = regexp.MustCompile(`(?i)^\s+(?:handle|take|own|fix|work\s+on|do|investigate|tackle|resolve)\b`)
-
-	quickCreateFencedCodeRe = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~")
-	quickCreateInlineCodeRe = regexp.MustCompile("`[^`\n]+`")
 )
-
-func maskMarkdownCode(s string) string {
-	blank := func(m string) string { return strings.Repeat(" ", len(m)) }
-	s = quickCreateFencedCodeRe.ReplaceAllStringFunc(s, blank)
-	s = quickCreateInlineCodeRe.ReplaceAllStringFunc(s, blank)
-	return s
-}
 
 func isClauseBoundary(r rune) bool {
 	switch r {
@@ -102,17 +136,34 @@ func clauseAfter(s string, idx int) string {
 	return seg
 }
 
+func activeDirectivePrefix(before string) string {
+	if loc := quickCreateContrastPivotRe.FindAllStringIndex(before, -1); len(loc) > 0 {
+		return before[loc[len(loc)-1][1]:]
+	}
+	return before
+}
+
 func hasExplicitAssignmentDirective(before, after string) bool {
 	if quickCreateCCPrefixRe.MatchString(before) {
 		return false
 	}
-	if quickCreateAssignPrefixRe.MatchString(before) {
+	activeBefore := activeDirectivePrefix(before)
+	if quickCreateNegationRe.MatchString(activeBefore) {
+		return false
+	}
+	if quickCreateHistoricalClauseRe.MatchString(activeBefore) || quickCreateHistoricalClauseRe.MatchString(after) {
+		return false
+	}
+	if quickCreateRelativeClauseZHRe.MatchString(after) {
+		return false
+	}
+	if quickCreateAssignPrefixRe.MatchString(activeBefore) {
 		return true
 	}
-	if quickCreatePairedPrefixZHRe.MatchString(before) && quickCreatePairedSuffixZHRe.MatchString(after) {
+	if quickCreatePairedPrefixZHRe.MatchString(activeBefore) && quickCreatePairedSuffixZHRe.MatchString(after) {
 		return true
 	}
-	if quickCreatePairedPrefixENRe.MatchString(before) && quickCreatePairedSuffixENRe.MatchString(after) {
+	if quickCreatePairedPrefixENRe.MatchString(activeBefore) && quickCreatePairedSuffixENRe.MatchString(after) {
 		return true
 	}
 	return false
@@ -120,45 +171,108 @@ func hasExplicitAssignmentDirective(before, after string) bool {
 
 // extractQuickCreateAssigneeMentions returns only those canonical
 // mention://(agent|member|squad)/<uuid> targets in prompt that are governed by
-// an explicit assignment/delegation directive pointing to that mention.
-// Topical mentions ("check why @X failed"), CC mentions ("cc @Y"), and code
-// spans/blocks are excluded so a mistaken model draft cannot hijack ownership.
+// an affirmative, present-tense explicit assignment/delegation directive
+// pointing to that mention at its exact CommonMark AST byte range. Topical
+// mentions, negations, historical descriptions, CC clauses, and code spans are
+// excluded so a mistaken model draft cannot hijack ownership.
 func extractQuickCreateAssigneeMentions(prompt string) []quickCreateMention {
-	parsed := util.ParseMentions(prompt)
-	if len(parsed) == 0 {
+	occurrences := util.ParseMentionOccurrences(prompt)
+	if len(occurrences) == 0 {
 		return nil
 	}
-	valid := make(map[string]bool, len(parsed))
-	for _, m := range parsed {
-		switch m.Type {
-		case "agent", "member", "squad":
-			valid[m.Type+":"+strings.ToLower(m.ID)] = true
-		}
-	}
-	if len(valid) == 0 {
-		return nil
-	}
-
-	masked := maskMarkdownCode(prompt)
-	matches := util.MentionRe.FindAllStringSubmatchIndex(masked, -1)
 	seen := make(map[string]bool)
 	var out []quickCreateMention
-	for _, idx := range matches {
-		mType := prompt[idx[4]:idx[5]]
-		mID := prompt[idx[6]:idx[7]]
-		key := mType + ":" + strings.ToLower(mID)
-		if !valid[key] || seen[key] {
+	for _, occ := range occurrences {
+		switch occ.Type {
+		case "agent", "member", "squad":
+		default:
 			continue
 		}
-		before := clauseBefore(masked, idx[0])
-		after := clauseAfter(masked, idx[1])
+		key := occ.Type + ":" + strings.ToLower(occ.ID)
+		if seen[key] {
+			continue
+		}
+		before := clauseBefore(prompt, occ.Start)
+		after := clauseAfter(prompt, occ.End)
 		if !hasExplicitAssignmentDirective(before, after) {
 			continue
 		}
 		seen[key] = true
-		out = append(out, quickCreateMention{Type: mType, ID: mID})
+		out = append(out, quickCreateMention{Type: occ.Type, ID: occ.ID})
 	}
 	return out
+}
+
+// extractQuickCreateCCMentions returns canonical mentions governed by a CC /
+// notification clause in prompt (including chained targets like "cc @Y1 和 @Y2")
+// so createQuickIssue can preserve them even if a model draft omits the CC line.
+func extractQuickCreateCCMentions(prompt string) []quickCreateCCMention {
+	occurrences := util.ParseMentionOccurrences(prompt)
+	if len(occurrences) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []quickCreateCCMention
+	prevCCEnd := -1
+	for _, occ := range occurrences {
+		switch occ.Type {
+		case "member", "agent", "squad":
+		default:
+			prevCCEnd = -1
+			continue
+		}
+		before := clauseBefore(prompt, occ.Start)
+		isCC := quickCreateCCPrefixRe.MatchString(before)
+		if !isCC && prevCCEnd >= 0 && prevCCEnd <= occ.Start {
+			between := prompt[prevCCEnd:occ.Start]
+			if !strings.ContainsAny(between, "\r\n") && quickCreateCCJoinRe.MatchString(between) {
+				isCC = true
+			}
+		}
+		if !isCC {
+			prevCCEnd = -1
+			continue
+		}
+		prevCCEnd = occ.End
+		key := occ.Type + ":" + strings.ToLower(occ.ID)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, quickCreateCCMention{Type: occ.Type, ID: occ.ID, Raw: occ.Raw})
+	}
+	return out
+}
+
+func ensureCCMentionsPreserved(description, assigneeType, assigneeID string, ccMentions []quickCreateCCMention) string {
+	if len(ccMentions) == 0 {
+		return description
+	}
+	present := make(map[string]bool)
+	for _, m := range util.ParseMentions(description) {
+		present[m.Type+":"+strings.ToLower(m.ID)] = true
+	}
+	var missing []string
+	for _, cc := range ccMentions {
+		if cc.Type == assigneeType && strings.EqualFold(cc.ID, assigneeID) {
+			continue
+		}
+		key := cc.Type + ":" + strings.ToLower(cc.ID)
+		if present[key] {
+			continue
+		}
+		present[key] = true
+		missing = append(missing, cc.Raw)
+	}
+	if len(missing) == 0 {
+		return description
+	}
+	ccLine := "CC: " + strings.Join(missing, " ")
+	trimmed := strings.TrimRight(description, "\r\n ")
+	if trimmed == "" {
+		return ccLine
+	}
+	return trimmed + "\n\n" + ccLine
 }
 
 func missingPromptMention(prompt, description string) bool {
@@ -202,6 +316,7 @@ func prepareQuickCreate(t *claimedTask, r *run) *run {
 		Prompt:           t.QuickCreatePrompt,
 		HasSourceContext: len(t.QuickCreateSourceContext) > 0,
 		AllowedAssignees: extractQuickCreateAssigneeMentions(t.QuickCreatePrompt),
+		CCMentions:       extractQuickCreateCCMentions(t.QuickCreatePrompt),
 		token:            t.AuthToken,
 	}
 	switch {
@@ -268,15 +383,16 @@ func (b *Bridge) createQuickIssue(ctx context.Context, r *run) error {
 		} else if trimmedPrompt := strings.TrimSpace(qc.Prompt); trimmedPrompt != "" {
 			// The model attempted an assignee override without explicit
 			// assignment evidence in the user's prompt (e.g. hijacking a
-			// topical mention or CC target). Keep the modal assignee and
-			// restore the original prompt when it has no source_context (or
-			// when any prompt mention was stripped) so neither original text
-			// nor CC links are lost.
+			// topical mention, negation, historical description, or CC target).
+			// Keep the modal assignee and restore the original prompt when it
+			// has no source_context (or when any prompt mention was stripped)
+			// so neither original text nor CC links are lost.
 			if !qc.HasSourceContext || missingPromptMention(qc.Prompt, description) {
 				description = trimmedPrompt
 			}
 		}
 	}
+	description = ensureCCMentionsPreserved(description, assigneeType, assigneeID, qc.CCMentions)
 	body := map[string]any{
 		"title":       draft.Title,
 		"description": description,
