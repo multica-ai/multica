@@ -16,24 +16,31 @@ test("an issue keeps its draft, preview and saved sidebar layout independent", a
   try {
     const slug = await loginAsDefault(page);
     const issue = await api.createIssue("Read the attached notes while replying");
-    const form = new FormData();
-    form.append("file", new Blob(["# Observations\n\n", "A long paragraph of findings.\n\n".repeat(80)], {
-      type: "text/markdown",
-    }), "notes.md");
-    form.append("issue_id", issue.id);
-    const uploaded = await fetch(`${apiBase}/api/upload-file`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${api.getToken()}`, "X-Workspace-Slug": slug },
-      body: form,
-    });
-    expect(uploaded.ok).toBeTruthy();
-    const attachment = await uploaded.json();
+    const headers = { Authorization: `Bearer ${api.getToken()}`, "X-Workspace-Slug": slug };
+    async function upload(filename: string, text: string) {
+      const form = new FormData();
+      form.append("file", new Blob([text], { type: "text/markdown" }), filename);
+      form.append("issue_id", issue.id);
+      const response = await fetch(`${apiBase}/api/upload-file`, { method: "POST", headers, body: form });
+      expect(response.ok).toBe(true);
+      return response.json();
+    }
+    const attachment = await upload("notes.md", "# Observations\n\n" + "A long paragraph of findings.\n\n".repeat(80));
+    const report = await upload("report.md", "# Results from the queue");
     await api.updateIssue(issue.id, { description: `!file[notes.md](${attachment.markdown_url})` });
     await page.route("**/issue-chart.png", (route) => route.fulfill({
       contentType: "image/png",
       body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPmQAAAAASUVORK5CYII=", "base64"),
     }));
-    await api.createComment(issue.id, `![Queue chart](${baseURL}/issue-chart.png)`);
+    const comment = await fetch(`${apiBase}/api/issues/${issue.id}/comments`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: `![Queue chart](${baseURL}/issue-chart.png)\n\n!file[report.md](${report.markdown_url})`,
+        attachment_ids: [report.id],
+      }),
+    });
+    expect(comment.ok).toBe(true);
     await page.goto(`/${slug}/issues/${issue.identifier}`);
     const preview = page.getByRole("button", { name: "Preview", exact: true }).first();
     const toggle = page.getByRole("button", { name: "Toggle right sidebar" });
@@ -119,15 +126,19 @@ test("an issue keeps its draft, preview and saved sidebar layout independent", a
     // A short viewport makes the actual properties list scrollable. Borrow
     // its space without resetting where the reader left that list.
     await page.setViewportSize({ width: 1480, height: 320 });
-    const scroller = properties.locator(".overflow-y-auto").first();
+    const deliverable = properties.getByRole("button", { name: "report.md", exact: true });
+    await expect(deliverable).toBeVisible();
+    const scroller = properties.locator(".overflow-y-auto").filter({ has: page.getByText("Properties", { exact: true }) }).first();
     await expect.poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
     const top = await scroller.evaluate((el) => {
       el.scrollTop = el.scrollHeight;
       return el.scrollTop;
     });
-    await preview.click();
+    await deliverable.click();
+    const reportViewer = page.getByRole("region", { name: "report.md" });
+    await expect(reportViewer.getByText("Results from the queue")).toBeVisible();
     await expect.poll(() => width(properties)).toBe(520);
-    await back.click();
+    await reportViewer.getByRole("button", { name: "Back to Details & files" }).click();
     await expect.poll(() => width(properties)).toBe(original);
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(top);
     await page.setViewportSize({ width: 1480, height: 900 });
