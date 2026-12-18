@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -2103,13 +2104,18 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if authorType == "member" {
 		suppressAgentIDs = suppressOpenQuestionAsker(parentComment, req.Content, false, suppressAgentIDs)
 	}
+	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:  req.Content,
+		Question: questionJSON,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
 	createParams := db.CreateCommentParams{
 		ID:               dbid.NewV7(),
 		IssueID:          issue.ID,
 		WorkspaceID:      issue.WorkspaceID,
 		AuthorType:       authorType,
 		AuthorID:         parseUUID(authorID),
-		Content:          req.Content,
+		Content:          scanned.Content,
 		Type:             req.Type,
 		ParentID:         parentID,
 		SourceTaskID:     sourceTaskID,
@@ -2118,7 +2124,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		// The author's "don't start" choices outlive this call: completion
 		// replay skips the agents it names.
 		SuppressedAgentIds: suppressAgentIDs,
-		Question:           questionJSON,
+		Question:           scanned.Question,
 	}
 	var created db.CreateCommentRow
 	var err error
@@ -2208,6 +2214,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	comment := created.Comment()
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
+	}
 
 	// Fetch linked attachments so the response includes them.
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
@@ -3900,6 +3909,12 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// NOTE: See CreateComment — Markdown is sanitized at render/edit time, not here.
+	maxEditRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
+	scannedEdit, commentSaved := h.scanCommentWrite(r.Context(), wsUUID, CommentWrite{
+		Content:  req.Content,
+		MaxRunes: maxEditRunes,
+	}, true)
+	req.Content = scannedEdit.Content
 
 	oldContent := existing.Content
 	// Preserve the existing authority lineage by default — this path is taken only
@@ -4089,6 +4104,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update comment")
 		return
 	}
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
+	}
 	retriggerEditedComment := func() []CommentTriggerOutcome {
 		if oldContent == comment.Content {
 			return nil
@@ -4126,6 +4144,95 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	resp.TriggerOutcomes = retriggerEditedComment()
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) scanCommentWrite(ctx context.Context, workspaceID pgtype.UUID, write CommentWrite, edit bool) (CommentWrite, func(context.Context, db.Comment)) {
+	if h.commentScanner == nil {
+		return write, nil
+	}
+	return h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
+}
+
+// RewriteComment replaces a comment's text and any structured question/answer
+// JSON using rewrite(text, maxRunes) on the actor's behalf and broadcasts the
+// edit. Unlike an edit through UpdateComment it neither cancels nor starts
+// agent runs: the text is being cleaned, not changed. It reports false when
+// rewrite left every field as is, and pgx.ErrNoRows when the comment is gone
+// or changed underneath it.
+func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.UUID, rewrite func(text string, maxRunes int) string, actorType, actorID string) (db.Comment, bool, error) {
+	existing, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{ID: commentID, WorkspaceID: workspaceID})
+	if err != nil {
+		return db.Comment{}, false, err
+	}
+	if existing.DeletedAt.Valid {
+		return db.Comment{}, false, pgx.ErrNoRows
+	}
+	maxRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
+	content := existing.Content
+	questionJSON := existing.Question
+	answerJSON := existing.QuestionAnswer
+	changed := false
+	switch {
+	case len(existing.Question) > 0:
+		var ok bool
+		content, questionJSON, changed, ok = agentquestion.RewriteQuestionComment(existing.Content, existing.Question, rewrite, maxRunes)
+		if !ok {
+			content = rewrite(existing.Content, maxRunes)
+			changed = content != existing.Content
+		}
+	case len(existing.QuestionAnswer) > 0:
+		var parentQuestion []byte
+		parentID := existing.ParentID
+		if !parentID.Valid {
+			var ap agentquestion.AnswerPayload
+			if json.Unmarshal(existing.QuestionAnswer, &ap) == nil && ap.QuestionCommentID != "" {
+				parentID = parseUUID(ap.QuestionCommentID)
+			}
+		}
+		if parentID.Valid {
+			if parent, getErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+				ID:          parentID,
+				WorkspaceID: workspaceID,
+			}); getErr == nil && !parent.DeletedAt.Valid {
+				parentQuestion = parent.Question
+			}
+		}
+		var renderedOK bool
+		content, answerJSON, changed, renderedOK = agentquestion.RewriteAnswerComment(existing.Content, parentQuestion, existing.QuestionAnswer, rewrite, maxRunes)
+		if !renderedOK {
+			content = rewrite(existing.Content, maxRunes)
+			changed = changed || content != existing.Content
+		}
+	default:
+		content = rewrite(existing.Content, maxRunes)
+		changed = content != existing.Content
+	}
+	if !changed {
+		return existing, false, nil
+	}
+	updated, err := wakeupWrite(h, r, func(q *db.Queries) (db.RewriteCommentRow, error) {
+		return q.RewriteComment(r.Context(), db.RewriteCommentParams{
+			ID:               commentID,
+			Content:          content,
+			Question:         questionJSON,
+			QuestionAnswer:   answerJSON,
+			ExpectedRevision: existing.Revision,
+		})
+	})
+	if err != nil {
+		return db.Comment{}, false, err
+	}
+	comment := updated.Comment()
+	cid := uuidToString(comment.ID)
+	resp := commentToResponse(comment, h.groupReactions(r, []pgtype.UUID{comment.ID})[cid], h.groupAttachments(r, []pgtype.UUID{comment.ID})[cid])
+	resp.IssueRevision = updated.IssueRevision
+	payload := map[string]any{"comment": resp}
+	if updated.IssueRevision > 0 {
+		payload["issue_revision"] = updated.IssueRevision
+		service.AddCommentIssueTouch(payload, updated.IssueUpdatedAt, updated.IssueLastActivityAt)
+	}
+	h.publish(protocol.EventCommentUpdated, uuidToString(workspaceID), actorType, actorID, payload)
+	return comment, true, nil
 }
 
 func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {

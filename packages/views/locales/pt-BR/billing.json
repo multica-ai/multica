@@ -130,7 +130,8 @@
         "business_autopilots": "3.000 execuções de automação por membro por mês",
         "business_app_calls": "1.500 chamadas de aplicativos por membro por mês",
         "business_storage": "100 GB de armazenamento de anexos por membro",
-        "business_dashboard": "365 dias de histórico de análises"
+        "business_dashboard": "365 dias de histórico de análises",
+        "business_secret_scanning": "Detecção de segredos em comentários"
       }
     },
     "management": {

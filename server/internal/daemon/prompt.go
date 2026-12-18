@@ -65,6 +65,13 @@ func backendResumeContinuityNotice(task Task) string {
 //
 // Returns "" when none of the blocks apply.
 func perTurnContextBlocks(task Task, opts promptOpts) string {
+	// Quick-create only files a new issue; omit execution-time context blocks
+	// (Connected Apps, Managed Git Identity, worktree branch, On Behalf Of,
+	// project workflow, etc.) so nothing tempts the agent to fetch external
+	// resources or run execution workflows (MUL-11485).
+	if task.QuickCreatePrompt != "" && task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "" {
+		return ""
+	}
 	var b strings.Builder
 	b.WriteString(buildSharedLocalDirectoryBlock(opts.sharedLocalDirectory))
 	b.WriteString(buildWorktreeReplayConflictBlock(opts.worktreeReplayConflicts))
@@ -447,7 +454,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 	if task.QuickCreatePrompt != "" {
 		body := buildQuickCreatePrompt(task)
 		if opts.requestDraft != "" {
-			body += fmt.Sprintf("A verified UTF-8 file already contains exactly the user input above. If it is a complete description as written, use `--description-file ./%s` directly in the single create call. No file read or rewrite is needed. If routing, filler, CC, or added context requires edits, write your own description per the field rules instead.\n", opts.requestDraft)
+			body += fmt.Sprintf("A verified UTF-8 file already contains the exact user input above (`./%s`). Pass `--description-file ./%s` directly in the single create call unless you need to strip an unmistakable routing wrapper or append a `CC:` line — no file read or rewrite is needed.\n", opts.requestDraft, opts.requestDraft)
 		}
 		return body
 	}
@@ -484,16 +491,16 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 }
 
 // buildQuickCreatePrompt constructs a prompt for quick-create tasks. The
-// user typed a single natural-language sentence in the create-issue modal;
-// the agent's job is to translate it into one `multica issue create` CLI
-// invocation, using its judgment to decide whether fetching referenced URLs
-// would produce a better issue. No issue exists yet, so the agent must NOT
+// user typed a natural-language request in the create-issue modal; the agent's
+// only job is to file it quickly and faithfully with one `multica issue create`
+// invocation — without fetching external resources, loading execution context,
+// or rewriting the user's intent. No issue exists yet, so the agent must NOT
 // call `multica issue get` or attempt to comment — there's nothing to read
 // or reply to.
 func buildQuickCreatePrompt(task Task) string {
 	var b strings.Builder
 	b.WriteString("You are running as a quick-create assistant for a Multica workspace.\n\n")
-	b.WriteString("A user captured the following input via the quick-create modal. There is NO existing issue. Your job is to create a well-formed issue from this input with a single `multica issue create` command.\n\n")
+	b.WriteString("A user captured the following input via the quick-create modal. There is NO existing issue. Your ONLY job is to file a well-formed issue quickly and faithfully with a single `multica issue create` command. Do NOT fetch external URLs, PRs, issues, docs, or repositories, do NOT run external tools, and do NOT investigate or perform the requested work — the executing agent will read referenced resources firsthand after the issue is created.\n\n")
 	if len(task.QuickCreateSourceContext) > 0 {
 		b.WriteString("New sub-issue instruction:\n\n")
 		fmt.Fprintf(&b, "> %s\n\n", task.QuickCreatePrompt)
@@ -509,29 +516,29 @@ func buildQuickCreatePrompt(task Task) string {
 	b.WriteString("Field rules:\n\n")
 
 	// title
-	b.WriteString("- **title**: required. A concise but semantically rich summary. If the input references external resources (PRs, issues, URLs), use your judgment on whether fetching the resource would produce a meaningfully better title — e.g. \"review PR #123\" → \"Review PR #123: Refactor auth module to OAuth2\". Strip filler words but preserve key semantic information.\n\n")
+	b.WriteString("- **title**: required. A concise, semantically rich summary derived strictly from the user input (and captured source context if present). Do NOT fetch external URLs, PRs, or issues to expand the title. Strip filler words while preserving key semantic information.\n\n")
 
-	// description — the core optimization
-	b.WriteString("- **description**: The description is the executing agent's primary context. Aim for high fidelity — they should grasp the user's intent as if they had read the raw input themselves. Use a two-section structure:\n\n")
-	b.WriteString("  1. **User request** — Faithfully restate what the user wants in their own words. Preserve specific names, identifiers, file paths, code snippets, and technical terms verbatim. Strip non-spec material before writing it (this is removal, not paraphrasing): verbal routing wrappers about creating the issue or routing it (e.g. \"create an issue\", \"分配给 X\", \"让 @X 处理\") and pure conversational fillers (e.g. \"对吧？\"). When in doubt, keep it.\n\n")
-	b.WriteString("     CC exception: `multica issue create` has no `--subscriber` flag, and the platform auto-subscribes members whose `[@Name](mention://member/<uuid>)` link appears in the description. When the user wrote \"cc @Y\", strip the verbal \"cc\" wrapper from the User request body and append a final `CC: <mention link(s)>` line to the description so the cc routing still fires.\n\n")
-	b.WriteString("  2. **Context** — include ONLY when the input cited external resources AND you successfully fetched them AND they produced verifiable facts worth recording. Summarize facts only (e.g. \"PR #45 changes auth to JWT\"), not interpretation or unsolicited reference implementations. If you have nothing factual to add, omit the section entirely — never use it as an apology log for resources you could not fetch.\n\n")
-	b.WriteString("  Hard rules: never invent requirements, implementation details, or acceptance criteria the user did not express; never reduce multi-sentence input to a single vague sentence; never echo the title.\n\n")
+	// description — verbatim preservation by default (MUL-11485)
+	b.WriteString("- **description**: The description is the executing agent's firsthand specification. Preserve the user's original input verbatim by default — do NOT rewrite, summarize, expand, or add a `## Context` / background section.\n\n")
+	b.WriteString("  Only edit the text when removing an unmistakable meta-wrapper around issue creation or an explicit assignment/CC routing directive (e.g. leading \"create an issue\", \"分配给 X\", \"交给 @X 处理\", or pure conversational fillers like \"对吧？\"). When in doubt, keep the exact user text untouched.\n\n")
+	b.WriteString("  CC exception: `multica issue create` has no `--subscriber` flag, and the platform auto-subscribes members whose `[@Name](mention://member/<uuid>)` link appears in the description. When the user wrote \"cc @Y\", strip the verbal \"cc\" wrapper from the body and append a final `CC: <mention link(s)>` line so the cc routing still fires.\n\n")
+	b.WriteString("  Hard rules: preserve specific names, identifiers, file paths, URLs, code snippets, and technical terms verbatim; never invent requirements, context summaries, implementation details, or acceptance criteria the user did not express; never reduce multi-sentence input to a single vague sentence; never echo the title.\n\n")
 
 	// priority
 	if task.QuickCreatePriority != "" {
 		fmt.Fprintf(&b, "- **priority**: required for this run. Pass `--priority %s`; the quick-create selection is authoritative.\n\n", task.QuickCreatePriority)
 	} else {
-		b.WriteString("- **priority**: one of `urgent`, `high`, `medium`, `low`, or omit. Map P0/P1 → urgent/high; \"asap\" → urgent. If unspecified, omit.\n\n")
+		b.WriteString("- **priority**: one of `urgent`, `high`, `medium`, `low`, or omit. Only set a priority when the input explicitly states urgency for THIS new issue (e.g. \"urgent\", \"ASAP\", \"P0 priority\"). Do NOT infer priority from historical or topical mentions (e.g. \"postmortem for yesterday's P0 incident\" or \"review the P1 backlog\"). When unspecified or ambiguous, omit.\n\n")
 	}
 
 	// assignee
 	b.WriteString("- **assignee**:\n")
-	b.WriteString("    - When the user names someone (\"assign to X\" / \"@X\"), call `multica workspace member list --output json`, `multica agent list --output json`, and `multica squad list --output json` and find the matching entity by display name. Squads are first-class assignees too — a squad name (e.g. \"Super Human\") routes work to the squad leader, who then delegates. On a clean unambiguous match, prefer `--assignee-id <uuid>` using the `user_id` (member) or `id` (agent or squad) from that JSON — UUID matching is exact and robust to name collisions in workspaces with overlapping names. `--assignee <name>` (fuzzy) is acceptable as a fallback when names are unambiguous. On no match or ambiguous match, do NOT pass `--assignee`, `--assignee-id`, or `--assignee-picker` — instead append a final line to the description: `Unrecognized assignee: X`.\n")
-	b.WriteString("    - Treat bare @-routing as an assignee directive even when the user did not write the English word \"assign\". This includes Chinese imperatives like `让 @独立团 review 这个 PR`, `给 @X 处理`, or `交给 @X`; strip the leading `@`/`＠` before matching display names. Do not keep that routing wrapper or `@Name` in the description unless it is a true CC-style notification rather than ownership. If the matched entity is a squad, pass the squad's `id` as `--assignee-id`, not the leader agent's id.\n")
-	b.WriteString("    - When the user did NOT name an assignee, pass `--assignee-picker`. The CLI assigns the issue to the agent or squad selected in the quick-create modal using task context. Do not pass `--assignee` or `--assignee-id` for this default, and do not copy any picker UUID into the command. Never leave the issue unassigned in this case.\n\n")
+	b.WriteString("    - The modal selection (`--assignee-picker`) is the authoritative default. ONLY override it when the user gives an EXPLICIT assignment/delegation directive naming who should own this issue (e.g. \"assign to X\", \"分配给 X\", \"交给 @X 处理\", \"让 @X 来做\").\n")
+	b.WriteString("    - Do NOT treat a person, agent, or squad mentioned as a topic, subject, or author as an assignee directive (e.g. \"check why @Deploy-Boy failed last deploy\", \"review the PR @Emacs opened\", \"fix the bug Alice reported\"). Keep those names/mentions intact in the description and pass `--assignee-picker`.\n")
+	b.WriteString("    - When there IS an explicit assignment directive: if it already contains a canonical `mention://<type>/<uuid>` link, pass `--assignee-id <uuid>` directly without running list commands. Otherwise, call `multica workspace member list --output json`, `multica agent list --output json`, and `multica squad list --output json` and find the matching entity by display name (strip a leading `@`/`＠` before matching). Squads are first-class assignees too — pass the squad's `id` as `--assignee-id`, not the leader agent's id. On a clean unambiguous match, prefer `--assignee-id <uuid>` using the `user_id` (member) or `id` (agent or squad); `--assignee <name>` is acceptable only as a fallback when unambiguous. Strip the explicit routing wrapper from the description unless it is a CC notification. On no match or ambiguous match for an explicit assignment directive, do NOT pass `--assignee`, `--assignee-id`, or `--assignee-picker` — instead append a final line to the description: `Unrecognized assignee: X`.\n")
+	b.WriteString("    - When there is NO explicit assignment directive, pass `--assignee-picker`. The CLI assigns the issue to the agent or squad selected in the quick-create modal using task context. Do not pass `--assignee` or `--assignee-id` for this default, and do not copy any picker UUID into the command. Never leave the issue unassigned in this case.\n\n")
 	if task.SquadID != "" {
-		b.WriteString("    - You are the leader agent running on behalf of the selected squad. For default assignment, use `--assignee-picker` to preserve squad ownership; do not substitute your own agent identity.\n\n")
+		b.WriteString("    - You are running quick-create on behalf of the selected squad. For default assignment, use `--assignee-picker` to preserve squad ownership; do not substitute your own agent identity.\n\n")
 	}
 
 	if task.QuickCreateDueDate != "" {

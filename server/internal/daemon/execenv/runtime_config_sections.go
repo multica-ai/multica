@@ -1306,21 +1306,26 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 //
 //	Section               | comment | assign | autopilot | quick_create | chat | doc_comment
 //	----------------------+---------+--------+-----------+--------------+------+------------
+//	Background Task Safety|    ✓    |   ✓    |     ✓     |      —       |  ✓   |     ✓
+//	Agent Identity        |    △    |   △    |     △     |      —       |  △   |     △
+//	Requesting User       |    △    |   △    |     △     |      —       |  △   |     △
+//	Workspace Context     |    △    |   △    |     △     |      —       |  △   |     △
 //	Available Commands    |   full  |  full  |   full    |   minimal    | full |    full
 //	Issue Body Formatting |    ✓    |   ✓    |     ✓     |      ✓       |  ✓   |     ✓
 //	Comment Formatting    |    ✓    |   ✓    |     —     |      —       |  —   |     —
 //	Repositories          |    △    |   △    |     △     |      —       |  △   |     △
-//	Project Context       |    △    |   △    |     △     |      △       |  △   |     △
+//	Project Context       |    △    |   △    |     △     |      —       |  △   |     △
 //	Instruction Precedence|    —    |   ✓    |     —     |      —       |  —   |     —
 //	Sub-issue Creation    |    ✓    |   ✓    |     —     |      —       |  —   |     —
-//	Skills                |    ✓    |   ✓    |     ✓    |      ✓       |  ✓   |     ✓
+//	Skills                |    △    |   △    |     △     |      —       |  △   |     △
 //	Mentions              |    ✓    |   ✓    |     —     |      —       |  —   |     ✓
 //	Attachments           |    ✓    |   ✓    |     —     |      —       |  —   |     —
 //
-// Always-on rows — Header, Background Task Safety, Agent Identity,
-// Requesting User, Workspace Context, Connected Apps,
-// Workflow, Always Use CLI, Output — are shared by every kind and emitted
-// unconditionally (or gated by their own data preconditions).
+// Always-on rows — Header, Shell Safety, Workflow, Always Use CLI, Output —
+// are shared by every kind and emitted unconditionally. Quick-create strips
+// execution-time context (persona, squad briefing, skills, workspace/project
+// instructions, background-task CI rules) so filing stays fast and faithful
+// to the user's raw intent (MUL-11485).
 func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) string {
 	brief, _ := buildMetaSkillSegments(provider, ctx)
 	return brief
@@ -1368,21 +1373,26 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	// every resume; they now travel in the per-turn user message
 	// (daemon.BuildPrompt) instead. See MUL-5377.
 	writeHeader(&b)
-	writeBackgroundTaskSafetySlim(&b, provider)
-	mark(briefSegmentIdentity)
-	writeAgentIdentity(&b, ctx)
-	mark(briefSegmentContext)
-	writeRequestingUser(&b, ctx)
-	writeWorkspaceContext(&b, ctx)
-
-	mark(briefSegmentReference)
-	switch taskKind {
-	case kindQuickCreate:
-		writeAvailableCommandsQuickCreate(&b)
-	default:
-		writeAvailableCommands(&b, ctx)
+	if taskKind != kindQuickCreate {
+		writeBackgroundTaskSafetySlim(&b, provider)
+		mark(briefSegmentIdentity)
+		writeAgentIdentity(&b, ctx)
+		mark(briefSegmentContext)
+		writeRequestingUser(&b, ctx)
+		writeWorkspaceContext(&b, ctx)
 	}
-	mark(briefSegmentRules)
+
+	// Quick-create's command catalogue is a single `multica issue create`
+	// synopsis: keep it in briefSegmentRules (always_on) so split-rule
+	// runtimes like Antigravity don't spend an extra turn reading a
+	// model_decision reference file before filing the issue (MUL-11485).
+	if taskKind == kindQuickCreate {
+		writeAvailableCommandsQuickCreate(&b)
+	} else {
+		mark(briefSegmentReference)
+		writeAvailableCommands(&b, ctx)
+		mark(briefSegmentRules)
+	}
 	writeShellSafety(&b, taskKind)
 	writeIssueBodyFormatting(&b)
 
@@ -1390,14 +1400,13 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		writeCommentFormatting(&b)
 	}
 
-	mark(briefSegmentContext)
 	if taskKind != kindQuickCreate {
+		mark(briefSegmentContext)
 		writeRepositories(&b, ctx)
+		writeProjectContext(&b, ctx)
+		mark(briefSegmentRules)
 	}
 
-	writeProjectContext(&b, ctx)
-
-	mark(briefSegmentRules)
 	if taskKind == kindIssue {
 		writeInstructionPrecedence(&b)
 	}
@@ -1423,10 +1432,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		writeSubIssueCreation(&b, ctx)
 	}
 
-	// Every kind, quick-create included. Quick-create used to be skipped here
-	// and carried its own names-only index in the workdir sidecar instead;
-	// that sidecar is gone (MUL-6984) and the brief is the single index.
-	writeSkills(&b, provider, ctx)
+	if taskKind != kindQuickCreate {
+		writeSkills(&b, provider, ctx)
+	}
 
 	if taskKind == kindIssue || taskKind == kindDocComment {
 		writeMentions(&b, ctx.DocsEnabled, taskKind)

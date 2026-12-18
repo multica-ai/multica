@@ -1005,7 +1005,11 @@ type TableViewMeta = {
   setEditingCellKey: (key: string | null) => void;
   /** Takes the ISSUE, not its id: the run-confirm gate reads its status
    *  category and owner to decide whether the write needs confirming first. */
-  updateIssue: (issue: Issue, updates: Partial<UpdateIssueRequest>) => void;
+  updateIssue: (
+    issue: Issue,
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   openIssue: (issue: Issue, event?: React.MouseEvent) => void;
   createSubIssue: ((issue: Issue) => void) | undefined;
   toggleTableParentCollapsed: (issueId: string) => void;
@@ -1180,8 +1184,10 @@ function IssueTableBodyCell({
   const editorOpen = meta.editingCellKey === cellKey;
   const setEditorOpen = (open: boolean) =>
     meta.setEditingCellKey(open ? cellKey : null);
-  const onUpdate = (updates: Partial<UpdateIssueRequest>) =>
-    meta.updateIssue(issue, updates);
+  const onUpdate = (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => meta.updateIssue(issue, updates, options);
 
   const propertyId = propertyIdFromViewKey(key);
   if (propertyId) {
@@ -2220,8 +2226,14 @@ export function TableView({
   // change that promotes an agent-owned issue out of the backlog category
   // starts a run, and must confirm rather than fire from one click (MUL-6463).
   const updateIssue = useCallback(
-    (issue: Issue, updates: Partial<UpdateIssueRequest>) => {
-      const intent = runConfirmIntent(issue, updates, { entryOf });
+    (
+      issue: Issue,
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => {
+      const intent = options?.skipRunConfirm
+        ? null
+        : runConfirmIntent(issue, updates, { entryOf });
       if (intent) {
         openModal("issue-run-confirm", intent);
         return;

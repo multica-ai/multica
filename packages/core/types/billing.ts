@@ -566,7 +566,8 @@ export type PaidFeature =
   | "agent_invocation_members"
   | "runtime_member_sharing"
   | "team_app_accounts"
-  | "skill_access_members";
+  | "skill_access_members"
+  | "secret_scanning";
 
 export type WorkspaceFeatureState = "available" | "locked";
 
