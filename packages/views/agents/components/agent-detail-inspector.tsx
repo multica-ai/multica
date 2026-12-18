@@ -14,6 +14,7 @@ import {
   agentDescriptionLength,
   isAgentDescriptionWithinLimit,
 } from "@multica/core/agents";
+import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
 import { getCurrentWsId } from "@multica/core/platform";
 import { isImeComposing } from "@multica/core/utils";
@@ -62,11 +63,45 @@ function profileDraftsEqual(left: ProfileDraft, right: ProfileDraft) {
   return left.name === right.name && left.description === right.description;
 }
 
+// Names are saved trimmed.
+function nameMatchesSaved(value: string, saved: string) {
+  return value.trim() === saved;
+}
+
 function startersEqual(
   left: AgentConversationStarter[],
   right: AgentConversationStarter[],
 ) {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+// The server trims each starter.
+function startersMatchSaved(
+  left: AgentConversationStarter[],
+  right: AgentConversationStarter[],
+) {
+  return (
+    left.length === right.length &&
+    left.every(
+      (item, index) =>
+        item.label.trim() === right[index]!.label.trim() &&
+        item.prompt.trim() === right[index]!.prompt.trim(),
+    )
+  );
+}
+
+/** Whether a save started through `track` is still in flight. */
+function useSavesInFlight() {
+  const [count, setCount] = useState(0);
+  const track = useCallback(async (save: () => Promise<void>) => {
+    setCount((current) => current + 1);
+    try {
+      await save();
+    } finally {
+      setCount((current) => current - 1);
+    }
+  }, []);
+  return { saving: count > 0, track };
 }
 
 function combinedSaveStatus(
@@ -100,15 +135,45 @@ export function AgentDetailInspector({
     [agent.id, onUpdate],
   );
 
-  const nameField = useEditedValue(agent.name, agent.id);
-  const descriptionField = useEditedValue(agent.description ?? "", agent.id);
+  // Edits can still be sent after this form is gone: on leaving, and from the
+  // save queue. Send them only while the user who made them is still signed
+  // in to this agent's workspace.
+  const workspaceId = agent.workspace_id;
+  const saveEdit = useCallback(
+    async (data: Record<string, unknown>) => {
+      const sessionUserId = useAuthStore.getState().user?.id ?? null;
+      if (
+        sessionUserId === null ||
+        sessionUserId !== currentUserId ||
+        getCurrentWsId() !== workspaceId
+      ) {
+        throw new Error("The session that made this edit has ended");
+      }
+      await update(data);
+    },
+    [currentUserId, update, workspaceId],
+  );
+
+  const profileSaves = useSavesInFlight();
+  const startersSaves = useSavesInFlight();
+  const nameField = useEditedValue(agent.name, agent.id, {
+    matchesSaved: nameMatchesSaved,
+    saving: profileSaves.saving,
+  });
+  const descriptionField = useEditedValue(agent.description ?? "", agent.id, {
+    saving: profileSaves.saving,
+  });
   const name = nameField.value;
   const description = descriptionField.value;
   const savedStarters = useMemo(
     () => agent.conversation_starters ?? [],
     [agent.conversation_starters],
   );
-  const startersField = useEditedValue(savedStarters, agent.id, startersEqual);
+  const startersField = useEditedValue(savedStarters, agent.id, {
+    isEqual: startersEqual,
+    matchesSaved: startersMatchSaved,
+    saving: startersSaves.saving,
+  });
   const starters = startersField.value;
 
   const profileDraft = useMemo(
@@ -129,11 +194,11 @@ export function AgentDetailInspector({
       if (nameField.edited) changes.name = next.name;
       if (descriptionField.edited) changes.description = next.description;
       if (Object.keys(changes).length === 0) return;
-      await update(changes);
+      await profileSaves.track(() => saveEdit(changes));
       nameField.markSaved(next.name);
       descriptionField.markSaved(next.description);
     },
-    [descriptionField, nameField, update],
+    [descriptionField, nameField, profileSaves, saveEdit],
   );
   const profileAutoSave = useAutoSave({
     value: profileDraft,
@@ -162,35 +227,32 @@ export function AgentDetailInspector({
   );
   const saveStarters = useCallback(
     async (next: AgentConversationStarter[]) => {
-      await update({ conversation_starters: next });
+      await startersSaves.track(() => saveEdit({ conversation_starters: next }));
       startersField.markSaved(next);
     },
-    [startersField, update],
+    [saveEdit, startersField, startersSaves],
   );
   const startersAutoSave = useAutoSave({
     value: starters,
     savedValue: savedStarters,
     onSave: saveStarters,
     enabled: canEdit && showStarters && startersComplete,
-    isEqual: startersEqual,
+    isEqual: startersMatchSaved,
   });
 
   // Closing settings, switching sections, going back and leaving the page all
   // unmount this form, so leaving sends the edits still waiting on the
-  // debounce. Only the user's own edits can be sent: an untouched field follows
-  // the cache, so it equals what is saved and the flush has nothing to write.
+  // debounce. Only the user's own edits can be sent: an untouched or undone
+  // field follows the cache, so it equals what is saved and the flush has
+  // nothing to write.
   const flushProfile = profileAutoSave.flush;
   const flushStarters = startersAutoSave.flush;
-  const workspaceId = agent.workspace_id;
   useEffect(
     () => () => {
-      // Signed out, or already in another workspace: the request would no
-      // longer carry this agent's workspace, so the edit is dropped.
-      if (getCurrentWsId() !== workspaceId) return;
       flushProfile();
       flushStarters();
     },
-    [flushProfile, flushStarters, workspaceId],
+    [flushProfile, flushStarters],
   );
 
   const startersFocus = useConversationStartersFocus(agent.id, showStarters);

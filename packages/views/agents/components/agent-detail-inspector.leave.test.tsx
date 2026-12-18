@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { configStore } from "@multica/core/config";
-import { setCurrentWorkspace } from "@multica/core/platform";
+import { getCurrentWsId } from "@multica/core/platform";
 import type { Agent, AgentConversationStarter } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import { signInForTest, signOutForTest } from "../../test/session";
 import {
   AgentAdvancedSettings,
   type AdvancedSection,
@@ -124,12 +125,12 @@ const reviewStarter = {
 describe("AgentDetailInspector leaving General", () => {
   beforeEach(() => {
     configStore.getState().setAgentConversationStartersSupported(true);
-    setCurrentWorkspace("acme", "workspace-1");
+    signInForTest();
   });
 
   afterEach(() => {
     cleanup();
-    setCurrentWorkspace(null, null);
+    signOutForTest();
     act(() => {
       configStore.getState().setAgentConversationStartersSupported(false);
     });
@@ -272,14 +273,127 @@ describe("AgentDetailInspector leaving General", () => {
     expect(update).toHaveBeenCalledExactlyOnceWith("agent-1", reviewStarter);
   });
 
-  it("drops a pending starter once the user has signed out", async () => {
+  it("saves a starter when the page unmounts within the workspace", async () => {
     const user = userEvent.setup();
     const { update, unmount } = renderSettings();
 
     await startStarter(user, { complete: true });
-    // Logout clears the workspace before the shell unmounts the page.
-    setCurrentWorkspace(null, null);
     unmount();
+
+    expect(update).toHaveBeenCalledExactlyOnceWith("agent-1", reviewStarter);
+  });
+
+  it("drops a pending starter once the user has signed out", async () => {
+    const auth = signInForTest();
+    const user = userEvent.setup();
+    const { update, unmount } = renderSettings();
+
+    await startStarter(user, { complete: true });
+    // Logout ends the session before the shell unmounts the page.
+    auth.getState().logout();
+    unmount();
+
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("drops a pending starter once a cookie session has expired", async () => {
+    const auth = signInForTest({ cookieAuth: true });
+    const user = userEvent.setup();
+    const { update, unmount } = renderSettings();
+
+    await startStarter(user, { complete: true });
+    auth.getState().sessionExpired();
+    // Expiry clears the user but keeps the workspace.
+    expect(getCurrentWsId()).toBe("workspace-1");
+    unmount();
+
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("does not send a queued starter after logout", async () => {
+    const auth = signInForTest();
+    const user = userEvent.setup();
+    let finishFirstSave = () => {};
+    const { update } = renderSettings(
+      makeAgent("agent-1", [{ label: "Review", prompt: "Check" }]),
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirstSave = resolve;
+        }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit suggestion 1" }));
+    const prompt = screen.getByLabelText("Suggestion 1 prompt");
+    await user.type(prompt, " it");
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1), {
+      timeout: 2000,
+    });
+    // Queued behind the save in flight, then the user signs out.
+    await user.type(prompt, " again");
+    await user.keyboard("{Escape}");
+    await generalClosed();
+    auth.getState().logout();
+    await act(async () => finishFirstSave());
+
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows starters changed elsewhere after an empty row is removed", async () => {
+    const user = userEvent.setup();
+    const { update, rerender } = renderSettings();
+
+    await user.click(screen.getByRole("button", { name: "Customize" }));
+    await user.click(screen.getByRole("button", { name: "Remove suggestion 1" }));
+    rerender({ agent: makeAgent("agent-1", [{ label: "Theirs", prompt: "New" }]) });
+    expect(await screen.findAllByText("Theirs")).not.toHaveLength(0);
+    await user.keyboard("{Escape}");
+    await generalClosed();
+
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("follows starters changed elsewhere after the server trimmed a save", async () => {
+    const user = userEvent.setup();
+    let finishSave = () => {};
+    const { update, rerender } = renderSettings(makeAgent("agent-1"), () =>
+      new Promise<void>((resolve) => {
+        finishSave = resolve;
+      }),
+    );
+
+    await startStarter(user, { complete: true });
+    await user.type(screen.getByLabelText("Suggestion 1 prompt"), " ");
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1), {
+      timeout: 2000,
+    });
+    // The page applies the optimistic patch, then the trimmed response.
+    rerender({
+      agent: makeAgent("agent-1", [{ label: "Review", prompt: "Check it " }]),
+    });
+    await act(async () => {
+      rerender({ agent: makeAgent("agent-1", reviewStarter.conversation_starters) });
+      finishSave();
+    });
+    // The field keeps what was typed.
+    expect(screen.getByLabelText("Suggestion 1 prompt")).toHaveValue("Check it ");
+    rerender({ agent: makeAgent("agent-1", [{ label: "Theirs", prompt: "New" }]) });
+    expect(await screen.findAllByText("Theirs")).not.toHaveLength(0);
+    await user.keyboard("{Escape}");
+    await generalClosed();
+
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows a name changed elsewhere after an edit is undone", async () => {
+    const user = userEvent.setup();
+    const { update, rerender } = renderSettings();
+
+    const nameInput = screen.getByLabelText("Name");
+    await user.type(nameInput, "X{Backspace}");
+    rerender({ agent: { ...makeAgent("agent-1"), name: "Renamed" } });
+    await waitFor(() => expect(nameInput).toHaveValue("Renamed"));
+    await user.keyboard("{Escape}");
+    await generalClosed();
 
     expect(update).not.toHaveBeenCalled();
   });
