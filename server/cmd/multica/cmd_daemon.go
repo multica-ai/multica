@@ -1206,6 +1206,10 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		overrides.AutoUpdateCheckInterval = autoUpdateOverride
 	}
 
+	// Desktop needs a live daemon to configure its first custom runtime.
+	// Let preflight verify workspace access even with no installed CLIs.
+	launchedBy := os.Getenv("MULTICA_LAUNCHED_BY")
+	overrides.AllowNoAgents = launchedBy == "desktop"
 	cfg, err := daemon.LoadConfig(overrides)
 	if err != nil {
 		return err
@@ -1215,7 +1219,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	cfg.CLICommit = buildCommit
 	// Set by the Electron Desktop app when it spawns the CLI so the server
 	// can mark those runtimes as "managed" and hide CLI self-update UI.
-	cfg.LaunchedBy = os.Getenv("MULTICA_LAUNCHED_BY")
+	cfg.LaunchedBy = launchedBy
 	lock, err := acquireDaemonProfileLock(profile, os.Getenv("MULTICA_DAEMON_HANDOFF") == "1")
 	if err != nil {
 		return err
