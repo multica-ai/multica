@@ -193,7 +193,19 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 	}
 	defer resp.Body.Close()
 
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, mcpBridgeMaxLineBytes))
+	if resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent {
+		return nil
+	}
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && resp.ContentLength > mcpBridgeMaxLineBytes {
+		msg := fmt.Sprintf("Multica MCP response exceeds maximum message size (%d bytes)", mcpBridgeMaxLineBytes)
+		if hasID {
+			writeBridgeError(writer, reqID, -32000, msg)
+		}
+		return fmt.Errorf("%s", msg)
+	}
+
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, mcpBridgeMaxLineBytes+1))
 	if readErr != nil {
 		if hasID {
 			writeBridgeError(writer, reqID, -32000, fmt.Sprintf("failed to read MCP response: %v", readErr))
@@ -201,12 +213,16 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		return readErr
 	}
 
-	if resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent {
-		return nil
-	}
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := formatBridgeHTTPError(resp.StatusCode, body)
+		if hasID {
+			writeBridgeError(writer, reqID, -32000, msg)
+		}
+		return fmt.Errorf("%s", msg)
+	}
+
+	if len(body) > mcpBridgeMaxLineBytes {
+		msg := fmt.Sprintf("Multica MCP response exceeds maximum message size (%d bytes)", mcpBridgeMaxLineBytes)
 		if hasID {
 			writeBridgeError(writer, reqID, -32000, msg)
 		}
@@ -218,10 +234,14 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		return nil
 	}
 
-	// Ensure single-line JSON output on stdout for newline-delimited stdio MCP framing.
+	// Ensure single-line JSON-RPC output on stdout for newline-delimited stdio MCP framing.
 	var compact bytes.Buffer
-	if err := json.Compact(&compact, trimmed); err != nil {
-		compact.Write(trimmed)
+	if err := json.Compact(&compact, trimmed); err != nil || (compact.Bytes()[0] != '{' && compact.Bytes()[0] != '[') {
+		msg := "invalid JSON-RPC response from Multica MCP endpoint"
+		if hasID {
+			writeBridgeError(writer, reqID, -32000, msg)
+		}
+		return fmt.Errorf("%s", msg)
 	}
 	compact.WriteByte('\n')
 	if _, err := writer.Write(compact.Bytes()); err != nil {
