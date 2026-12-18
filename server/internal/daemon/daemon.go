@@ -8345,6 +8345,9 @@ func (d *Daemon) ensureTaskSkillBundles(ctx context.Context, task *Task) error {
 		if !ok {
 			return fmt.Errorf("skill bundle missing after resolve: skill_id=%s source=%s hash=%s", ref.ID, ref.Source, ref.Hash)
 		}
+		// The cached bundle is shared across tasks; whether it is mounted
+		// ephemerally is a fact of this claim's ref only.
+		bundle.Ephemeral = ref.Ephemeral
 		skills = append(skills, bundle)
 	}
 	task.Agent.Skills = skills
@@ -12425,6 +12428,7 @@ func convertSkillsForEnv(skills []SkillData) []execenv.SkillContextForEnv {
 			Name:        s.Name,
 			Description: s.Description,
 			Content:     s.Content,
+			Ephemeral:   s.Ephemeral,
 		}
 		// Legacy full-skill responses omit Source and give only workspace
 		// skills an ID, matching the server's bundle source classification.

@@ -91,13 +91,22 @@ WHERE workspace_id = @workspace_id AND comment_id = @comment_id
 -- name: ClaimCommentDeliveryObligations :many
 -- Retry backoff is independent of active ownership. Completed attempts release
 -- their lease; crashed attempts become eligible after the lease expires.
+-- The constant inner LIMIT (the drainer's per-tick cap) bounds the row
+-- estimate of a cached generic plan, where @batch_size is unknown and would
+-- otherwise be costed as a tenth of the due rows, turning the update into a hash
+-- join over every workspace's rows. The outer LIMIT pulls rows one at a time,
+-- so only the requested batch is locked and claimed, in due order.
 WITH due AS (
     SELECT workspace_id, comment_id, agent_id
-    FROM comment_delivery_obligation
-    WHERE next_attempt_at <= now() AND lease_until <= now()
-    ORDER BY next_attempt_at, comment_id, agent_id
+    FROM (
+        SELECT workspace_id, comment_id, agent_id
+        FROM comment_delivery_obligation
+        WHERE next_attempt_at <= now() AND lease_until <= now()
+        ORDER BY next_attempt_at, comment_id, agent_id
+        LIMIT 50
+        FOR UPDATE SKIP LOCKED
+    ) capped
     LIMIT @batch_size
-    FOR UPDATE SKIP LOCKED
 )
 UPDATE comment_delivery_obligation o
 SET next_attempt_at = now() + interval '30 seconds',
