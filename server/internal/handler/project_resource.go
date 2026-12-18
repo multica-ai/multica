@@ -1001,6 +1001,46 @@ func (c claimProjectContext) applyTo(resp *AgentTaskResponse) {
 	resp.Repos = c.Repos
 }
 
+// applyOwnershipTo copies ONLY project ownership metadata onto a claim
+// response, omitting execution-time context (project description/instructions,
+// project resources such as local_directory, and repositories). Used by
+// quick-create claims so issue creation preserves project ownership without
+// binding directories or tripping execution-only capability gates (MUL-11485).
+func (c claimProjectContext) applyOwnershipTo(resp *AgentTaskResponse) {
+	resp.ProjectID = c.ProjectID
+	resp.ProjectTitle = c.Title
+	resp.ProjectArchived = c.Archived
+}
+
+// resolveClaimProjectOwnership loads only project ownership metadata (ID,
+// title, archived state) within the claiming workspace. Unlike
+// resolveClaimProjectContext, it deliberately omits project description,
+// project resources (including local_directory), and repositories — used by
+// quick-create claims where only project ownership matters and execution-time
+// directory/worktree gating belongs on the subsequent issue run (MUL-11485).
+func (h *Handler) resolveClaimProjectOwnership(ctx context.Context, projectID, workspaceID pgtype.UUID) (claimProjectContext, error) {
+	if !projectID.Valid {
+		return claimProjectContext{}, nil
+	}
+	project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+		ID:          projectID,
+		WorkspaceID: workspaceID,
+	})
+	switch {
+	case err == nil:
+		return claimProjectContext{
+			ProjectID: uuidToString(project.ID),
+			Title:     project.Title,
+			Archived:  project.ArchivedAt.Valid,
+		}, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		// Stale/deleted/foreign reference: degrade to no project.
+		return claimProjectContext{}, nil
+	default:
+		return claimProjectContext{}, fmt.Errorf("get project: %w", err)
+	}
+}
+
 // resolveClaimProjectContext loads the project context for one daemon claim.
 //
 // Every claim path (issue, chat, autopilot, quick-create) resolves the same

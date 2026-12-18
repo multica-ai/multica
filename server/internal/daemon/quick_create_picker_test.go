@@ -20,7 +20,7 @@ func TestQuickCreatePickerPrompt(t *testing.T) {
 				SquadID:           squad,
 			})
 			for _, want := range []string{
-				"When the user did NOT name an assignee",
+				"When there is NO explicit assignment directive",
 				"pass `--assignee-picker`",
 				"On no match or ambiguous match",
 				"do NOT pass `--assignee`, `--assignee-id`, or `--assignee-picker`",

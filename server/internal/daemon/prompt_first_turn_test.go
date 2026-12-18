@@ -109,10 +109,18 @@ func TestQuickCreateDraftStaging(t *testing.T) {
 	}
 
 	for label, task := range map[string]Task{
+		"mention":   {QuickCreatePrompt: "Check why [@Deploy-Boy](mention://agent/1) failed"},
+		"sub-issue": {QuickCreatePrompt: text, ParentIssueID: "parent-1"},
+	} {
+		staged := stageQuickCreateRequest(dir, task)
+		if staged == "" {
+			t.Errorf("%s: expected staged draft filename, got empty", label)
+		}
+	}
+
+	for label, task := range map[string]Task{
 		"empty":          {QuickCreatePrompt: ""},
 		"whitespace":     {QuickCreatePrompt: "   \n\t  "},
-		"mention":        {QuickCreatePrompt: "Ask [@Jiayuan](mention://member/1) to review"},
-		"sub-issue":      {QuickCreatePrompt: text, ParentIssueID: "parent-1"},
 		"source-context": {QuickCreatePrompt: text, QuickCreateSourceContext: json.RawMessage(`{"x":1}`)},
 	} {
 		if got := stageQuickCreateRequest(dir, task); got != "" {
