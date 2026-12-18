@@ -209,6 +209,24 @@ func TestEnvironmentLogs_AreReadOnDemandAndRedacted(t *testing.T) {
 	}
 }
 
+func TestEnvironmentLogs_AcceptAFullLogThatEscapesHeavily(t *testing.T) {
+	f := newEnvironmentControlFixture(t)
+	f.report(t, true, webEnvironment("running"))
+	web := f.env(t, "web")
+
+	var queued IssueEnvironmentCommandResponse
+	f.commandAs(t, testUserID, "logs", web.ID).Want(http.StatusAccepted).JSON(&queued)
+	f.claim(t)
+	// Every byte of a full-size log encodes as \u003c, six times its size.
+	output := strings.Repeat("<", maxEnvironmentLogBytes)
+	f.result(t, queued.ID, EnvironmentCommandResultRequest{OK: true, Output: &output}).Want(http.StatusOK)
+
+	got := f.getCommand(t, queued.ID)
+	if got.Status != "succeeded" || got.Output == nil || *got.Output != output {
+		t.Fatalf("log read = status %q, output kept %v", got.Status, got.Output != nil && *got.Output == output)
+	}
+}
+
 func TestEnvironmentCrashExcerptIsRedacted(t *testing.T) {
 	f := newEnvironmentControlFixture(t)
 	crashed := webEnvironment("exited")
