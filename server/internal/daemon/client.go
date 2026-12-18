@@ -802,8 +802,8 @@ type TaskEnvironmentReport struct {
 // ReportTaskEnvironments replaces the task's environment snapshot; whatever
 // it leaves out the server records as stopped. controllable tells the server
 // this daemon carries out environment commands. changesOnly reports that the
-// server needs a snapshot only when it changes; older servers never say so
-// and expect it again every environmentHeartbeat.
+// server needs an unchanged snapshot only every environmentChangesOnlyResend;
+// older servers never say so and expect it every environmentHeartbeat.
 func (c *Client) ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) (changesOnly bool, err error) {
 	if envs == nil {
 		envs = []TaskEnvironmentReport{}
