@@ -96,7 +96,7 @@ import {
   type SystemNotificationPayload,
 } from "../platform/system-notification";
 import type { Workspace } from "../types/workspace";
-import type { AgentTask } from "../types/agent";
+import type { AgentRuntime, AgentTask } from "../types/agent";
 import { useStarPromptStore } from "../star-prompt";
 import {
   chatKeys,
@@ -1515,6 +1515,21 @@ export function useRealtimeSync(
       useGitHubConnectionStore.getState().complete(payload);
     });
 
+    const unsubRuntimeRateLimitsUpdated = ws.on("runtime:rate_limits_updated", (payload) => {
+      const wsId = getCurrentWsId();
+      if (!wsId) return;
+      const runtimeId = (payload as { runtime_id?: unknown } | null)?.runtime_id;
+      const filters: QueryFilters[] = [{ queryKey: runtimeKeys.rateLimitsAll(wsId) }];
+      if (typeof runtimeId === "string" && runtimeId) {
+        const cachedRuntimes = qc.getQueryData<AgentRuntime[]>(runtimeKeys.list(wsId));
+        if (cachedRuntimes && !cachedRuntimes.some((rt) => rt.id === runtimeId)) {
+          return;
+        }
+        filters.push({ queryKey: runtimeKeys.rateLimits(runtimeId) });
+      }
+      markForCoalescedRefresh(qc, wsId, filters);
+    });
+
     const unsubIssueUpdated = ws.on("issue:updated", (p) => {
       const payload = p as IssueUpdatedPayload;
       const { issue } = payload;
@@ -2529,6 +2544,7 @@ export function useRealtimeSync(
       unsubChatWakeupChanged();
       for (const unsub of unsubProjectResourceEvents) unsub();
       unsubGitHubInstallationCreated();
+      unsubRuntimeRateLimitsUpdated();
       unsubIssueUpdated();
       unsubIssueCreated();
       unsubIssueDeleted();

@@ -137,7 +137,7 @@ multica daemon autostart disable
 
 執行消耗的 token、費用和失敗情況在[統計](/analytics)頁按工作區彙總；單條執行時的 token 用量也可以用 `multica runtime usage <runtime-id>` 檢視。
 
-Claude Code 和 Codex 執行時的頁面上還有**額度**：CLI 帳號在方案的 5 小時工作階段和每週視窗裡已經用了多少、什麼時候重置，以及用量是否跑在時間前面。這些資料由 CLI 在執行任務時回報，反映的是這個執行時最近一次執行時的狀態。API Key 帳號沒有方案額度。
+對於 Claude Code、Codex、Antigravity 和 Grok CLI 執行時，Multica 以**剩餘額度（%）**統一顯示各方案視窗（如 5 小時工作階段、每週或每月）還剩多少、什麼時候重置，以及消耗是否跑在時間前面。你可以從底部狀態列的**額度**浮層（預設顯示「我的線上」，本人離線與團隊共用執行時在「其他」分頁中）、執行時列表和執行時詳情頁檢視。Claude Code 由執行任務期間 CLI 回報的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 還會由守護行程在閒置時透過各自官方唯讀 CLI 指令定期查詢（不直接讀取本機 OAuth 權杖），較舊版本的 `agy` 會略過背景額度查詢。API Key 帳號沒有方案額度。
 
 ## 本機 MCP 配置 [#local-mcp]
 

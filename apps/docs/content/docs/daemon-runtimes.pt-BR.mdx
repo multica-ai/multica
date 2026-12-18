@@ -136,7 +136,7 @@ Quando um limite é atingido, novas execuções continuam entrando na fila. Ajus
 
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 
-Para runtimes do Claude Code e do Codex, a página do runtime também mostra **Limites**: quanto das janelas de sessão de 5 horas e semanal do plano a conta da CLI já usou, quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido. A CLI reporta esses valores enquanto executa tarefas, portanto os números refletem a execução mais recente do runtime. Contas baseadas em chave de API não têm limites de plano para exibir.
+Para runtimes do Claude Code, Codex, Antigravity e Grok CLI, o Multica exibe **Limites** como **cota restante (%)** em cada janela do plano (como sessão de 5 horas, semanal ou mensal), quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido. Você pode conferir a cota restante na barra de status inferior (**Cota** — seus runtimes online por padrão, e os runtimes offline ou compartilhados em **Outros**), na lista de runtimes ou na página de detalhes do runtime. O Claude Code atualiza a partir dos eventos de limite emitidos durante a execução de tarefas; Codex, Antigravity (`agy` 1.5.22+) e Grok CLI também são consultados periodicamente quando ociosos por meio de seus próprios comandos oficiais de CLI somente leitura (sem ler tokens OAuth locais diretamente). Versões anteriores do `agy` pulam a verificação em segundo plano. Contas baseadas em chave de API não têm limites de plano para exibir.
 
 ## Configuração local de MCP [#local-mcp]
 

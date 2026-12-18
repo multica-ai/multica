@@ -626,10 +626,10 @@
   },
   "rate_limits": {
     "title": "利用上限",
-    "caption": "タスク実行中に CLI が報告",
+    "caption": "実行時および定期チェック時に CLI から収集",
     "updated": "{{ago}}に更新",
     "empty_title": "まだ上限のデータがありません",
-    "empty_hint": "このランタイムが次にタスクを実行したときに記録されます。API キーのアカウントにはプランの上限がありません。",
+    "empty_hint": "このランタイムがプラン上限を報告すると自動表示されます。API キーアカウントにはプラン上限がありません。",
     "window_session": "セッション",
     "window_session_hours": "{{hours}} 時間セッション",
     "window_weekly": "週間",
@@ -655,6 +655,21 @@
     "credits_none": "なし",
     "duration_minutes": "{{minutes}} 分",
     "duration_hours": "{{hours}} 時間 {{minutes}} 分",
-    "duration_days": "{{days}} 日 {{hours}} 時間"
+    "duration_days": "{{days}} 日 {{hours}} 時間",
+    "window_monthly": "月間",
+    "short_monthly": "月",
+    "remaining": "残り {{pct}}%",
+    "remaining_short": "残 {{pct}}%",
+    "reset_short": "リセット済み",
+    "bar_trigger": "残量",
+    "bar_aria": "ランタイム残量",
+    "bar_provider_remaining": "{{provider}} 残 {{pct}}%",
+    "bar_provider_limited": "{{provider}} 上限到達",
+    "tab_my_online": "自分のオンライン",
+    "tab_others": "その他",
+    "group_my_offline": "自分のオフライン",
+    "group_shared": "ワークスペース共有",
+    "empty_my_online": "オンラインの個人ランタイムはありません",
+    "manage_runtimes": "ランタイムを管理"
   }
 }

@@ -57,6 +57,7 @@ export type WSEventType =
   | "member:removed"
   | "daemon:heartbeat"
   | "daemon:register"
+  | "runtime:rate_limits_updated"
   | "skill:created"
   | "skill:updated"
   | "skill:deleted"
@@ -807,6 +808,7 @@ export interface WSEventPayloadMap {
   // currently consume as opaque triggers (refetch on receipt).
   "daemon:heartbeat": unknown;
   "daemon:register": unknown;
+  "runtime:rate_limits_updated": { runtime_id?: string };
   "skill:created": unknown;
   "skill:updated": unknown;
   "skill:deleted": unknown;
