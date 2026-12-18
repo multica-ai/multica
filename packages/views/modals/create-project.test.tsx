@@ -1,6 +1,6 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithI18n } from "../test/i18n";
 
@@ -26,33 +26,49 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 const createProjectMock = vi.hoisted(() => vi.fn().mockResolvedValue({ id: "p1" }));
+const clearProjectDraftMock = vi.hoisted(() => vi.fn());
 const setProjectDraftMock = vi.hoisted(() => vi.fn());
+const pushMock = vi.hoisted(() => vi.fn());
+// Workspace the route layout last published; the modal compares it with the
+// one it was opened in before writing the draft.
+const platformState = vi.hoisted(() => ({ wsId: "workspace-1" as string | null }));
+// A working draft store: setDraft replaces the draft object and clearDraft
+// resets it, like the real singleton, so tests can assert what survives.
+const draftStore = vi.hoisted(() => {
+  const empty = (): Record<string, unknown> => ({
+    title: "",
+    description: "",
+    status: "planned",
+    priority: "medium",
+    leadType: undefined,
+    leadId: undefined,
+    icon: undefined,
+  });
+  return { empty, state: { draft: empty() } as { draft: Record<string, unknown> } };
+});
 const contentEditorRenders = vi.hoisted(() => ({ count: 0 }));
 
-// The access picker needs the signed-in creator when deriving draft members.
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (selector: (state: { user: { id: string } }) => unknown) =>
-    selector({ user: { id: "user-1" } }),
-}));
 
 vi.mock("@multica/core/projects/mutations", () => ({
   useCreateProject: () => ({ mutateAsync: createProjectMock }),
 }));
 
+vi.mock("@multica/core/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/platform")>()),
+  getCurrentWsId: () => platformState.wsId,
+}));
+
 vi.mock("@multica/core/projects", () => {
-  const state = {
-    draft: {
-      title: "",
-      description: "",
-      status: "planned",
-      priority: "medium",
-      leadType: undefined,
-      leadId: undefined,
-      icon: undefined,
+  const state = Object.assign(draftStore.state, {
+    setDraft: (patch: Record<string, unknown>) => {
+      setProjectDraftMock(patch);
+      draftStore.state.draft = { ...draftStore.state.draft, ...patch };
     },
-    setDraft: setProjectDraftMock,
-    clearDraft: vi.fn(),
-  };
+    clearDraft: () => {
+      clearProjectDraftMock();
+      draftStore.state.draft = draftStore.empty();
+    },
+  });
   return {
     useProjectDraftStore: Object.assign(
       (selector: (s: typeof state) => unknown) => selector(state),
@@ -101,23 +117,48 @@ vi.mock("@multica/core/workspace/hooks", () => ({
 }));
 
 vi.mock("../navigation", () => ({
-  useNavigation: () => ({ push: vi.fn() }),
+  useNavigation: () => ({ push: pushMock }),
 }));
 
 vi.mock("../editor", () => {
   // Exposes the imperative handle the modal actually calls on submit
-  // (getMarkdown). A plain textarea ref makes every submit throw, which is
-  // invisible until a test clicks Create Project.
+  // (getMarkdown, flushPendingUpdate). A plain textarea ref makes every submit
+  // throw, which is invisible until a test clicks Create Project. Typing stays
+  // pending, as if still inside the real editor's debounce window, until it is
+  // flushed explicitly or on unmount.
   const ContentEditor = React.forwardRef<
-    { getMarkdown: () => string },
-    { placeholder?: string }
-  >(({ placeholder }, ref) => {
+    { getMarkdown: () => string; flushPendingUpdate: () => string | null },
+    {
+      placeholder?: string;
+      onUpdate?: (md: string) => void;
+      flushPendingOnUnmount?: boolean;
+    }
+  >(({ placeholder, onUpdate, flushPendingOnUnmount }, ref) => {
     contentEditorRenders.count += 1;
     const inner = React.useRef<HTMLTextAreaElement>(null);
+    const pending = React.useRef<string | null>(null);
+    const latest = React.useRef({ onUpdate, flushPendingOnUnmount });
+    latest.current = { onUpdate, flushPendingOnUnmount };
     React.useImperativeHandle(ref, () => ({
       getMarkdown: () => inner.current?.value ?? "",
+      flushPendingUpdate: () => {
+        const value = pending.current;
+        pending.current = null;
+        return value;
+      },
     }));
-    return <textarea ref={inner} placeholder={placeholder} />;
+    React.useEffect(() => () => {
+      if (latest.current.flushPendingOnUnmount && pending.current != null) {
+        latest.current.onUpdate?.(pending.current);
+      }
+    }, []);
+    return (
+      <textarea
+        ref={inner}
+        placeholder={placeholder}
+        onChange={(e) => { pending.current = e.target.value; }}
+      />
+    );
   });
   ContentEditor.displayName = "ContentEditor";
 
@@ -244,6 +285,152 @@ vi.mock("sonner", () => ({
 import { CreateProjectModal } from "./create-project";
 
 describe("CreateProjectModal", () => {
+  beforeEach(() => {
+    draftStore.state.draft = draftStore.empty();
+    platformState.wsId = "workspace-1";
+    clearProjectDraftMock.mockClear();
+    pushMock.mockClear();
+  });
+
+  // Holds the create request open until the returned `finish` is called.
+  const holdCreate = () => {
+    let finish!: () => Promise<void>;
+    createProjectMock.mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => act(async () => resolve({ id: "p1" }));
+    }));
+    return () => finish();
+  };
+  const titleInput = () => screen.getByPlaceholderText(/project title/i);
+  const descriptionInput = () => screen.getByPlaceholderText(/add description/i);
+  const submit = () =>
+    fireEvent.click(screen.getByRole("button", { name: /^create project$/i }));
+
+  it("clears an untouched draft after creating, including typing still in the debounce window", async () => {
+    const finish = holdCreate();
+    const close = vi.fn();
+    renderWithI18n(<CreateProjectModal onClose={close} />);
+    fireEvent.change(titleInput(), { target: { value: "Submitted" } });
+    fireEvent.change(descriptionInput(), { target: { value: "Body" } });
+    submit();
+    await finish();
+
+    expect(createProjectMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Submitted", description: "Body" }),
+    );
+    expect(clearProjectDraftMock).toHaveBeenCalledTimes(1);
+    expect(draftStore.state.draft).toEqual(draftStore.empty());
+    expect(close).toHaveBeenCalled();
+    expect(pushMock).toHaveBeenCalledWith("/test-workspace/projects/p1");
+  });
+
+  it.each([
+    ["title", () => fireEvent.change(titleInput(), { target: { value: "Next" } }), { title: "Next" }],
+    ["description", () => fireEvent.change(descriptionInput(), { target: { value: "Late" } }), { title: "Submitted", description: "Late" }],
+  ])("keeps a %s edited while the request is in flight", async (_field, edit, kept) => {
+    const finish = holdCreate();
+    const close = vi.fn();
+    renderWithI18n(<CreateProjectModal onClose={close} />);
+    fireEvent.change(titleInput(), { target: { value: "Submitted" } });
+    submit();
+    edit();
+    await finish();
+
+    expect(clearProjectDraftMock).not.toHaveBeenCalled();
+    expect(draftStore.state.draft).toMatchObject(kept);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("still clears and navigates when the dialog was closed during the request and not reopened", async () => {
+    const finish = holdCreate();
+    const close = vi.fn();
+    const { unmount } = renderWithI18n(<CreateProjectModal onClose={close} />);
+    fireEvent.change(titleInput(), { target: { value: "Submitted" } });
+    submit();
+    unmount();
+    await finish();
+
+    expect(clearProjectDraftMock).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    expect(pushMock).toHaveBeenCalledWith("/test-workspace/projects/p1");
+  });
+
+  it("leaves a reopened dialog and its whole draft alone when the earlier create succeeds", async () => {
+    const finish = holdCreate();
+    const closeFirst = vi.fn();
+    const first = renderWithI18n(<CreateProjectModal onClose={closeFirst} />);
+    fireEvent.change(titleInput(), { target: { value: "Submitted" } });
+    submit();
+    first.unmount();
+
+    const closeSecond = vi.fn();
+    const second = renderWithI18n(<CreateProjectModal onClose={closeSecond} />);
+    // Only the description changes, and it is still inside the debounce window.
+    fireEvent.change(descriptionInput(), { target: { value: "Reopened" } });
+    await finish();
+
+    expect(clearProjectDraftMock).not.toHaveBeenCalled();
+    expect(closeFirst).not.toHaveBeenCalled();
+    expect(closeSecond).not.toHaveBeenCalled();
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText(/add description/i)).toBeTruthy();
+
+    second.unmount();
+    expect(draftStore.state.draft).toMatchObject({ title: "Submitted", description: "Reopened" });
+  });
+
+  it("does not write a pending description into another workspace's draft on unmount", () => {
+    const { unmount } = renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    fireEvent.change(descriptionInput(), { target: { value: "Typed in workspace 1" } });
+    platformState.wsId = "workspace-2";
+    unmount();
+
+    expect(draftStore.state.draft.description).toBe("");
+  });
+
+  // Desktop can keep the dialog mounted while the window switches workspace;
+  // the store then holds the other workspace's draft.
+  const switchWorkspace = () => {
+    platformState.wsId = "workspace-2";
+    draftStore.state.draft = { ...draftStore.empty(), title: "Workspace 2 draft" };
+    return draftStore.state.draft;
+  };
+
+  it("drops a form submitted after a workspace switch without writing or sending it", () => {
+    createProjectMock.mockClear();
+    const close = vi.fn();
+    renderWithI18n(<CreateProjectModal onClose={close} />);
+    fireEvent.change(titleInput(), { target: { value: "Workspace 1 project" } });
+    fireEvent.change(descriptionInput(), { target: { value: "Pending" } });
+    const otherDraft = switchWorkspace();
+    fireEvent.change(titleInput(), { target: { value: "Typed after switch" } });
+    submit();
+
+    expect(createProjectMock).not.toHaveBeenCalled();
+    expect(draftStore.state.draft).toBe(otherDraft);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("leaves the new workspace alone when a create sent before the switch succeeds", async () => {
+    const finish = holdCreate();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    fireEvent.change(titleInput(), { target: { value: "Submitted" } });
+    submit();
+    const otherDraft = switchWorkspace();
+    await finish();
+
+    expect(clearProjectDraftMock).not.toHaveBeenCalled();
+    expect(draftStore.state.draft).toBe(otherDraft);
+    expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  it("saves a pending description when the dialog closes in its own workspace", () => {
+    const { unmount } = renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    fireEvent.change(descriptionInput(), { target: { value: "Unsaved" } });
+    unmount();
+
+    expect(draftStore.state.draft.description).toBe("Unsaved");
+  });
+
   it("exposes full repository URLs in the repository picker", () => {
     render(<CreateProjectModal onClose={vi.fn()} />);
 
