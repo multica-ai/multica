@@ -28,14 +28,45 @@ func StartHermesTaskGateway(ctx context.Context, cfg Config, home string) (func(
 }
 
 func startHermesTaskGateway(ctx context.Context, cfg Config, home string, reserved func(string) (bool, error)) (func(), error) {
-	// The gateway starts with HERMES_DISABLE_LAZY_INSTALLS=1 so it cannot
-	// initialize a cold home. First-use source profiles have no installs/ to
-	// reuse, and the ACP child that would run pm only starts after this
-	// reservation. Commit the environment first, with a longer budget than
-	// the gateway's 60s startup wait. See #11605.
-	if err := ensureHermesDependencyEnvironment(ctx, cfg, home); err != nil {
+	stop, err := runHermesTaskGateway(ctx, cfg, home, reserved)
+	if !errors.Is(err, errHermesNeedsRepair) {
+		return stop, err
+	}
+	// The gateway runs with lazy installs disabled, so a first-use home with no
+	// committed dependency environment exits before reserving it, and the ACP
+	// child that would commit one only starts after the reservation. Repair
+	// once without that flag and start again. See #11605.
+	if cfg.Logger != nil {
+		cfg.Logger.Info("hermes task gateway has no usable dependency environment; running pm repair", "hermes_home", home)
+	}
+	if err := repairHermesDependencyEnvironment(ctx, cfg); err != nil {
 		return nil, fmt.Errorf("start task Hermes gateway: %w", err)
 	}
+	return runHermesTaskGateway(ctx, cfg, home, reserved)
+}
+
+// errHermesNeedsRepair marks a gateway that exited because Hermes could not
+// activate its dependency environment. Hermes reports that on stderr as
+// "hermes: <reason>; run `hermes pm repair`".
+var errHermesNeedsRepair = errors.New("hermes dependency environment needs repair")
+
+// hermesDependencyRepairTimeout covers a first-use `hermes pm repair`, which
+// can spend a couple of minutes committing the managed Python environment.
+const hermesDependencyRepairTimeout = 5 * time.Minute
+
+func repairHermesDependencyEnvironment(ctx context.Context, cfg Config) error {
+	repairCtx, cancel := context.WithTimeout(ctx, hermesDependencyRepairTimeout)
+	defer cancel()
+	cmd := cfg.commandAt(cfg.ExecutablePath).exec(repairCtx, "--profile", "default", "pm", "repair")
+	hideAgentWindow(cmd)
+	cmd.Env = append(buildEnv(cfg.Env), "PYTHONIOENCODING=utf-8")
+	if err := runOwned(cmd, cfg.Logger); err != nil {
+		return fmt.Errorf("hermes pm repair: %w", err)
+	}
+	return nil
+}
+
+func runHermesTaskGateway(ctx context.Context, cfg Config, home string, reserved func(string) (bool, error)) (func(), error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	cmd := cfg.commandAt(cfg.ExecutablePath).exec(runCtx, "--profile", "default", "gateway", "run", "--quiet", "--external-supervisor")
 	hideAgentWindow(cmd)
@@ -47,7 +78,10 @@ func startHermesTaskGateway(ctx context.Context, cfg Config, home string, reserv
 		return nil
 	}
 	// Keep gateway output out of ACP's protocol and avoid retaining unredacted
-	// startup output in task errors. Hermes writes diagnostics in the task home.
+	// startup output in task errors. Hermes writes diagnostics in the task home;
+	// the stderr tail is only matched for the repair hint once the gateway exits.
+	stderr := &tailBuffer{max: 4096}
+	cmd.Stderr = stderr
 	if err := startOwnedProcessTree(cmd, cfg.Logger); err != nil {
 		cancel()
 		return nil, fmt.Errorf("start task Hermes gateway: %w", err)
@@ -77,6 +111,9 @@ func startHermesTaskGateway(ctx context.Context, cfg Config, home string, reserv
 		case <-done:
 			if waitErr == nil {
 				waitErr = errors.New("gateway exited before reserving its task home")
+			}
+			if strings.Contains(string(stderr.Bytes()), "hermes pm repair") {
+				waitErr = fmt.Errorf("%w: %w", errHermesNeedsRepair, waitErr)
 			}
 			return fail(waitErr)
 		case <-tick.C:
@@ -142,72 +179,6 @@ func StopHermesTaskGateway(cfg Config, home string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("stop task Hermes gateway: %w", err)
-	}
-	return nil
-}
-
-// hermesDependencyRepairTimeout covers a cold-home `hermes pm repair`.
-// A first-use profile can spend a couple of minutes committing the managed
-// Python environment; the gateway's own 60s reservation wait is too short.
-const hermesDependencyRepairTimeout = 5 * time.Minute
-
-func ensureHermesDependencyEnvironment(ctx context.Context, cfg Config, home string) error {
-	if hermesDependencyEnvironmentCommitted(home) {
-		return nil
-	}
-	return repairHermesDependencyEnvironment(ctx, cfg, home)
-}
-
-// hermesDependencyEnvironmentCommitted reports whether home already has a
-// Hermes package-manager environment that gateway run can activate with
-// HERMES_DISABLE_LAZY_INSTALLS=1. Hermes records that environment in
-// installs/<install_key>/facts.json, written last once the environment is
-// complete; without it the store interpreter refuses to start with "no
-// dependency environment is committed for this install". Other files under
-// installs/, such as pm-runtime/selected.json, belong to the package
-// manager's own runtime and can exist after a repair that failed before
-// committing the environment, so they do not count. prepareHermesInstalls
-// links a source profile's installs/ when one exists, including as a
-// directory symlink, so the root of the walk is resolved first.
-func hermesDependencyEnvironmentCommitted(home string) bool {
-	root := filepath.Join(home, "installs")
-	info, err := os.Stat(root)
-	if err != nil || !info.IsDir() {
-		return false
-	}
-	resolved, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		resolved = root
-	}
-	entries, err := os.ReadDir(resolved)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		facts := filepath.Join(resolved, entry.Name(), "facts.json")
-		if info, err := os.Stat(facts); err == nil && info.Mode().IsRegular() {
-			return true
-		}
-	}
-	return false
-}
-
-func repairHermesDependencyEnvironment(ctx context.Context, cfg Config, home string) error {
-	repairCtx, cancel := context.WithTimeout(ctx, hermesDependencyRepairTimeout)
-	defer cancel()
-	cmd := cfg.commandAt(cfg.ExecutablePath).exec(repairCtx, "--profile", "default", "pm", "repair")
-	hideAgentWindow(cmd)
-	cmd.Env = buildEnv(cfg.Env)
-	// Leave HERMES_DISABLE_LAZY_INSTALLS unset so repair can commit the
-	// environment. PYTHONIOENCODING matches the gateway child.
-	cmd.Env = append(cmd.Env, "PYTHONIOENCODING=utf-8")
-	if cfg.Logger != nil {
-		cfg.Logger.Info("hermes task home has no committed dependency environment; running pm repair before starting the Windows gateway",
-			"hermes_home", home)
-	}
-	_, err := combinedOutputOwned(cmd, cfg.Logger)
-	if err != nil {
-		return fmt.Errorf("hermes pm repair: %w", err)
 	}
 	return nil
 }
