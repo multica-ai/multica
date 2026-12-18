@@ -3,6 +3,8 @@ package publicmcp
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/auth"
 )
 
 // The tool list is sent on every MCP session setup, so its size is a fixed
@@ -18,10 +20,10 @@ func TestToolSchemaSizeBudget(t *testing.T) {
 		return len(payload)
 	}
 
-	if got, budget := measure(t, []string{"read"}), 6500; got > budget {
+	if got, budget := measure(t, []string{auth.PATScopeMCPRead}), 6500; got > budget {
 		t.Errorf("read-only tool schema is %d bytes, budget %d; trim descriptions or justify raising the budget", got, budget)
 	}
-	if got, budget := measure(t, []string{"mcp:write"}), 12500; got > budget {
+	if got, budget := measure(t, []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}), 12500; got > budget {
 		t.Errorf("write tool schema is %d bytes, budget %d; trim descriptions or justify raising the budget", got, budget)
 	}
 }
