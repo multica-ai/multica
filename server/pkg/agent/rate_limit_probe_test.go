@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestSupportsRateLimitProbe_OfficialCLIOnly(t *testing.T) {
@@ -283,4 +285,73 @@ exit 1
 			t.Fatalf("1.5.22+ must use `usage` subcommand, not `-p`")
 		}
 	})
+}
+
+func TestParseAntigravityUsageStdout_TruncatesLabelsOnUTF8Boundary(t *testing.T) {
+	now := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
+	// Case 1: 62 ASCII bytes + " · " (middle dot is 0xc2 0xb7) puts byte 63 on
+	// the first byte of "·". Raw byte slicing label[:64] leaves invalid UTF-8
+	// that encoding/json replaces with U+FFFD (3 bytes), expanding the decoded
+	// label to 66 bytes and causing the server's maxRateLimitString (64) check
+	// to reject the entire snapshot with 400.
+	group62 := strings.Repeat("a", 62)
+	// Case 2: 22 3-byte CJK characters (66 bytes) straddles byte 64.
+	groupCJK := strings.Repeat("模", 22)
+
+	payload, err := json.Marshal(map[string]any{
+		"status": "SUCCESS",
+		"command": map[string]any{
+			"name": "usage",
+			"data": map[string]any{
+				"groups": []map[string]any{
+					{
+						"name": group62,
+						"buckets": []map[string]any{
+							{"id": "b1", "name": "5h", "window": "5h", "remaining_fraction": 0.75},
+							{"id": "b2", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.50},
+						},
+					},
+					{
+						"name": groupCJK,
+						"buckets": []map[string]any{
+							{"id": "c1", "window": "5h", "remaining_fraction": 0.80},
+						},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal fixture: %v", err)
+	}
+
+	snap, ranTurn, err := parseAntigravityUsageStdout(payload, now)
+	if err != nil || ranTurn || snap == nil || len(snap.Windows) != 3 {
+		t.Fatalf("parseAntigravityUsageStdout = (%+v, ranTurn=%v, err=%v), want 3 windows", snap, ranTurn, err)
+	}
+
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	var roundTripped RateLimitSnapshot
+	if err := json.Unmarshal(raw, &roundTripped); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+
+	for i, w := range snap.Windows {
+		if !utf8.ValidString(w.Label) {
+			t.Errorf("window[%d] raw label is invalid UTF-8: %q", i, w.Label)
+		}
+		if len(w.Label) > 64 {
+			t.Errorf("window[%d] raw label exceeds 64 bytes: %d (%q)", i, len(w.Label), w.Label)
+		}
+		rtLabel := roundTripped.Windows[i].Label
+		if len(rtLabel) > 64 {
+			t.Errorf("window[%d] JSON round-tripped label exceeds 64 bytes: %d (%q)", i, len(rtLabel), rtLabel)
+		}
+		if strings.ContainsRune(rtLabel, utf8.RuneError) {
+			t.Errorf("window[%d] JSON round-tripped label contains replacement rune: %q", i, rtLabel)
+		}
+	}
 }

@@ -515,7 +515,7 @@ func parseAntigravityUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapsh
 					label = groupName + " · " + bucketName
 				}
 				if len(label) > 64 {
-					label = label[:64]
+					label = strings.TrimSpace(truncateUTF8(label, 64))
 				}
 				status := RateLimitStatusAllowed
 				if *used >= 100 {
