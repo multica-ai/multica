@@ -61,7 +61,7 @@ const (
 	RateLimitWindowWeeklySonnet = "weekly_sonnet"
 	RateLimitWindowOther        = "other"
 	// Antigravity meters two model pools separately, each with its own 5-hour
-	// and weekly window: agy's "Gemini Models" and "Claude and GPT Models"
+	// and weekly window: agy's "Gemini Models" and "Claude and GPT models"
 	// (its `3p-` buckets). RateLimitWindow.Pool carries agy's name for each.
 	RateLimitWindowSessionGemini     = "session_gemini"
 	RateLimitWindowWeeklyGemini      = "weekly_gemini"

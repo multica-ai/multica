@@ -19,8 +19,8 @@ export function runtimeReportsRateLimits(provider: string): boolean {
 const RATE_LIMIT_POOL_FALLBACKS: Partial<Record<RuntimeRateLimitWindow["kind"], string>> = {
   session_gemini: "Gemini Models",
   weekly_gemini: "Gemini Models",
-  session_third_party: "Claude and GPT Models",
-  weekly_third_party: "Claude and GPT Models",
+  session_third_party: "Claude and GPT models",
+  weekly_third_party: "Claude and GPT models",
 };
 
 /**
