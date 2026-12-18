@@ -71,20 +71,18 @@ func sendDirectChatJSON(t *testing.T, sessionID string, body map[string]any, wan
 	return resp
 }
 
-func claimDirectChatTask(t *testing.T, runtimeID, daemonID string) *struct {
+type claimedDirectChatTask struct {
 	ID             string `json:"id"`
 	ChatMessage    string `json:"chat_message"`
 	PriorSessionID string `json:"prior_session_id"`
-} {
+}
+
+func claimDirectChatTask(t *testing.T, runtimeID, daemonID string) *claimedDirectChatTask {
 	t.Helper()
 	req := newDaemonTokenRequest("POST", "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil, testWorkspaceID, daemonID)
 	req = withURLParam(req, "runtimeId", runtimeID)
 	var wire struct {
-		Task *struct {
-			ID             string `json:"id"`
-			ChatMessage    string `json:"chat_message"`
-			PriorSessionID string `json:"prior_session_id"`
-		} `json:"task"`
+		Task *claimedDirectChatTask `json:"task"`
 	}
 	testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&wire)
 	return wire.Task
@@ -1111,11 +1109,7 @@ func TestDirectChatCommands_ResetEpochAcrossRetriesAndQueueChanges(t *testing.T)
 		return sessionID, runtimeID, daemonID
 	}
 
-	failAndClaimRetry := func(t *testing.T, taskID, runtimeID, daemonID, partialSessionID string) *struct {
-		ID             string `json:"id"`
-		ChatMessage    string `json:"chat_message"`
-		PriorSessionID string `json:"prior_session_id"`
-	} {
+	failAndClaimRetry := func(t *testing.T, taskID, runtimeID, daemonID, partialSessionID string) *claimedDirectChatTask {
 		t.Helper()
 		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(taskID), service.TaskStartCapabilities{Supplement: true}); err != nil {
 			t.Fatalf("start task %s: %v", taskID, err)
@@ -1439,6 +1433,261 @@ func TestDirectChatCommands_ChannelResetRevisionIsolation(t *testing.T) {
 		}
 		if claimB.PriorSessionID != "prov-rev2-S" || strings.Contains(claimB.ChatMessage, "REV1_INFLIGHT_SUMMARY") {
 			t.Fatalf("rev2 B leaked rev1 summary or lost prov-rev2-S: %+v", claimB)
+		}
+	})
+}
+
+func TestDirectChatCommands_CrossSurfaceWebIMWakeupConsistency(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+
+	setupBoundSession := func(t *testing.T, label string) (sessionID, runtimeID, daemonID string, bindingID pgtype.UUID) {
+		t.Helper()
+		agentID, sID, rID, dID := setupDirectChatSession(t, context.Background(), label)
+		dbfx.Exec(t, `UPDATE agent_runtime SET provider = 'codex' WHERE id = $1`, rID)
+		installationID := dbfx.Insert(t, "channel_installation", testutil.Cols{
+			"workspace_id": testWorkspaceID, "agent_id": agentID,
+			"channel_type": "slack", "installer_user_id": testUserID,
+		})
+		bID := dbfx.Insert(t, "channel_chat_session_binding", testutil.Cols{
+			"chat_session_id": sID, "installation_id": installationID,
+			"channel_type": "slack", "channel_chat_id": "C-" + uuid.NewString()[:8], "chat_type": "p2p",
+		})
+		dbfx.InsertNoID(t, "channel_chat_context_generation", testutil.Cols{
+			"chat_session_id": sID, "revision": 1, "pending_fresh": false,
+		}, "chat_session_id=$1 AND revision=$2", sID, 1)
+		t.Cleanup(func() {
+			cleanCtx := context.Background()
+			_, _ = testPool.Exec(cleanCtx, `DELETE FROM channel_task_delivery WHERE binding_id = $1`, bID)
+			_, _ = testPool.Exec(cleanCtx, `DELETE FROM channel_chat_context_generation WHERE chat_session_id = $1`, sID)
+		})
+		return sID, rID, dID, parseUUID(bID)
+	}
+
+	enqueueIMTurn := func(t *testing.T, sessionID string, bindingID pgtype.UUID, rev int64, content, chatCmd string) string {
+		t.Helper()
+		sess, err := testHandler.Queries.GetChatSession(ctx, parseUUID(sessionID))
+		if err != nil {
+			t.Fatalf("get chat session: %v", err)
+		}
+		dbfx.Exec(t, `
+			INSERT INTO chat_message (chat_session_id, role, content, channel_ingested, channel_context_revision)
+			VALUES ($1, 'user', $2, true, $3)
+		`, sessionID, content, rev)
+		task, err := testHandler.TaskService.EnqueueChannelChatTaskWithCommand(
+			ctx, sess, parseUUID(testUserID), false, rev, bindingID, 1, chatCmd, "",
+		)
+		if err != nil {
+			t.Fatalf("EnqueueChannelChatTaskWithCommand(%q, rev=%d): %v", content, rev, err)
+		}
+		return uuidToString(task.ID)
+	}
+
+	completeTurn := func(t *testing.T, taskID, runtimeID, daemonID, output, provSessionID string) *claimedDirectChatTask {
+		t.Helper()
+		claimed := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimed == nil || claimed.ID != taskID {
+			t.Fatalf("claim %s = %+v", taskID, claimed)
+		}
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(taskID)); err != nil {
+			t.Fatalf("start %s: %v", taskID, err)
+		}
+		payload, _ := json.Marshal(map[string]string{"output": output})
+		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(taskID), payload, provSessionID, "/work", "", false, "", ""); err != nil {
+			t.Fatalf("complete %s: %v", taskID, err)
+		}
+		return claimed
+	}
+
+	assertNotChannelDelivered := func(t *testing.T, taskID string) {
+		t.Helper()
+		if n := dbfx.Count(t, `SELECT count(*) FROM channel_task_delivery WHERE task_id = $1`, taskID); n != 0 {
+			t.Fatalf("task %s unexpectedly wrote %d channel_task_delivery rows", taskID, n)
+		}
+		ingested, err := testHandler.Queries.TaskHasChannelIngestedMessages(ctx, parseUUID(taskID))
+		if err != nil {
+			t.Fatalf("TaskHasChannelIngestedMessages(%s): %v", taskID, err)
+		}
+		if ingested {
+			t.Fatalf("task %s unexpectedly marked channel_ingested=true", taskID)
+		}
+	}
+
+	triggerWebWakeupFromTask := func(t *testing.T, sourceTaskID, runtimeID, daemonID string) *claimedDirectChatTask {
+		t.Helper()
+		source, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(sourceTaskID))
+		if err != nil {
+			t.Fatalf("get wakeup source task %s: %v", sourceTaskID, err)
+		}
+		svc := &service.ChatWakeupService{Tasks: testHandler.TaskService}
+		wakeup, err := svc.Create(ctx, source, service.ChatWakeupInput{
+			Title: "Check status", Instruction: "Report current progress", AfterSeconds: 60,
+		})
+		if err != nil {
+			t.Fatalf("create chat wakeup: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_wakeup WHERE id = $1`, wakeup.ID)
+		})
+		dbfx.Exec(t, `
+			UPDATE chat_wakeup
+			SET fire_at = now() - interval '1 second',
+			    next_eval_at = now() - interval '1 second',
+			    expires_at = now() - interval '1 second'
+			WHERE id = $1
+		`, wakeup.ID)
+		if err := svc.Tick(ctx); err != nil {
+			t.Fatalf("chat wakeup tick: %v", err)
+		}
+		wakeup, err = testHandler.Queries.GetChatWakeup(ctx, wakeup.ID)
+		if err != nil || !wakeup.LastTaskID.Valid {
+			t.Fatalf("wakeup did not enqueue task: %+v, err=%v", wakeup, err)
+		}
+		wakeupTaskID := uuidToString(wakeup.LastTaskID)
+		assertNotChannelDelivered(t, wakeupTaskID)
+		claimed := claimDirectChatTask(t, runtimeID, daemonID)
+		if claimed == nil || claimed.ID != wakeupTaskID {
+			t.Fatalf("claim wakeup %s = %+v", wakeupTaskID, claimed)
+		}
+		return claimed
+	}
+
+	advanceIMClear := func(t *testing.T, sessionID string, currentRev int64) {
+		t.Helper()
+		if _, err := testHandler.Queries.AdvanceChannelChatContextGeneration(ctx, db.AdvanceChannelChatContextGenerationParams{
+			ChatSessionID:   parseUUID(sessionID),
+			CurrentRevision: currentRev,
+			HasMessageBody:  false,
+		}); err != nil {
+			t.Fatalf("AdvanceChannelChatContextGeneration(rev=%d): %v", currentRev, err)
+		}
+	}
+
+	t.Run("IM S0 then Web bare clear and A then IM B and Web wakeup all resume S1", func(t *testing.T) {
+		sessionID, runtimeID, daemonID, bindingID := setupBoundSession(t, "cross bare clear")
+		im0 := enqueueIMTurn(t, sessionID, bindingID, 1, "IM turn 0", "")
+		completeTurn(t, im0, runtimeID, daemonID, "IM reply 0", "prov-S0")
+
+		// Web bare /clear + Web A -> fresh S1, no IM delivery.
+		sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear"}, http.StatusCreated)
+		webA := sendDirectChatJSON(t, sessionID, map[string]any{"content": "Web topic A"}, http.StatusCreated)
+		assertNotChannelDelivered(t, webA.TaskID)
+		claimA := completeTurn(t, webA.TaskID, runtimeID, daemonID, "Web reply A", "prov-S1")
+		if claimA.PriorSessionID != "" {
+			t.Fatalf("Web A after bare /clear got prior_session_id=%q, want empty", claimA.PriorSessionID)
+		}
+
+		// IM B must resume S1 (never S0).
+		imB := enqueueIMTurn(t, sessionID, bindingID, 1, "IM follow-up B", "")
+		claimB := completeTurn(t, imB, runtimeID, daemonID, "IM reply B", "prov-S1")
+		if claimB.PriorSessionID != "prov-S1" {
+			t.Fatalf("IM B after Web /clear got prior_session_id=%q, want prov-S1", claimB.PriorSessionID)
+		}
+
+		// Web wakeup created from Web A must resume S1 (never S0) and stay off IM delivery.
+		claimW := triggerWebWakeupFromTask(t, webA.TaskID, runtimeID, daemonID)
+		if claimW.PriorSessionID != "prov-S1" {
+			t.Fatalf("Web wakeup after Web /clear got prior_session_id=%q, want prov-S1", claimW.PriorSessionID)
+		}
+	})
+
+	t.Run("IM S0 then Web inline clear A then IM B and Web wakeup all resume S1", func(t *testing.T) {
+		sessionID, runtimeID, daemonID, bindingID := setupBoundSession(t, "cross inline clear")
+		im0 := enqueueIMTurn(t, sessionID, bindingID, 1, "IM turn 0", "")
+		completeTurn(t, im0, runtimeID, daemonID, "IM reply 0", "prov-S0")
+
+		webA := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear Web inline A"}, http.StatusCreated)
+		assertNotChannelDelivered(t, webA.TaskID)
+		claimA := completeTurn(t, webA.TaskID, runtimeID, daemonID, "Web reply A", "prov-S1")
+		if claimA.PriorSessionID != "" {
+			t.Fatalf("Web /clear A got prior_session_id=%q, want empty", claimA.PriorSessionID)
+		}
+
+		imB := enqueueIMTurn(t, sessionID, bindingID, 1, "IM follow-up B", "")
+		claimB := completeTurn(t, imB, runtimeID, daemonID, "IM reply B", "prov-S1")
+		if claimB.PriorSessionID != "prov-S1" {
+			t.Fatalf("IM B after Web /clear A got prior_session_id=%q, want prov-S1", claimB.PriorSessionID)
+		}
+
+		claimW := triggerWebWakeupFromTask(t, webA.TaskID, runtimeID, daemonID)
+		if claimW.PriorSessionID != "prov-S1" {
+			t.Fatalf("Web wakeup after Web /clear A got prior_session_id=%q, want prov-S1", claimW.PriorSessionID)
+		}
+	})
+
+	t.Run("IM compact then Web clear and A keeps IM B and Web wakeup free of old summary", func(t *testing.T) {
+		sessionID, runtimeID, daemonID, bindingID := setupBoundSession(t, "cross im compact web clear")
+		imCompact := enqueueIMTurn(t, sessionID, bindingID, 1, "/compact", "compact")
+		completeTurn(t, imCompact, runtimeID, daemonID, "OLD_IM_COMPACT_SUMMARY", "prov-S0")
+
+		webA := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/clear fresh web A"}, http.StatusCreated)
+		assertNotChannelDelivered(t, webA.TaskID)
+		claimA := completeTurn(t, webA.TaskID, runtimeID, daemonID, "Web reply A", "prov-S1")
+		if claimA.PriorSessionID != "" || strings.Contains(claimA.ChatMessage, "OLD_IM_COMPACT_SUMMARY") {
+			t.Fatalf("Web A leaked old IM compact state: %+v", claimA)
+		}
+
+		imB := enqueueIMTurn(t, sessionID, bindingID, 1, "IM follow-up B", "")
+		claimB := completeTurn(t, imB, runtimeID, daemonID, "IM reply B", "prov-S1")
+		if claimB.PriorSessionID != "prov-S1" || strings.Contains(claimB.ChatMessage, "OLD_IM_COMPACT_SUMMARY") {
+			t.Fatalf("IM B after Web /clear leaked summary or lost S1: %+v", claimB)
+		}
+
+		claimW := triggerWebWakeupFromTask(t, webA.TaskID, runtimeID, daemonID)
+		if claimW.PriorSessionID != "prov-S1" || strings.Contains(claimW.ChatMessage, "OLD_IM_COMPACT_SUMMARY") {
+			t.Fatalf("Web wakeup after Web /clear leaked summary or lost S1: %+v", claimW)
+		}
+	})
+
+	t.Run("Web compact then IM clear and IM A keeps Web B and Web wakeup on S1 without old summary", func(t *testing.T) {
+		sessionID, runtimeID, daemonID, bindingID := setupBoundSession(t, "cross web compact im clear")
+		webCompact := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/compact"}, http.StatusCreated)
+		assertNotChannelDelivered(t, webCompact.TaskID)
+		completeTurn(t, webCompact.TaskID, runtimeID, daemonID, "OLD_WEB_COMPACT_SUMMARY", "prov-S0")
+
+		advanceIMClear(t, sessionID, 1)
+
+		imA := enqueueIMTurn(t, sessionID, bindingID, 2, "IM fresh A", "")
+		claimA := completeTurn(t, imA, runtimeID, daemonID, "IM reply A", "prov-S1")
+		if claimA.PriorSessionID != "" || strings.Contains(claimA.ChatMessage, "OLD_WEB_COMPACT_SUMMARY") {
+			t.Fatalf("IM A after IM /clear leaked Web compact state: %+v", claimA)
+		}
+
+		webB := sendDirectChatJSON(t, sessionID, map[string]any{"content": "Web follow-up B"}, http.StatusCreated)
+		assertNotChannelDelivered(t, webB.TaskID)
+		claimB := completeTurn(t, webB.TaskID, runtimeID, daemonID, "Web reply B", "prov-S1")
+		if claimB.PriorSessionID != "prov-S1" || strings.Contains(claimB.ChatMessage, "OLD_WEB_COMPACT_SUMMARY") {
+			t.Fatalf("Web B after IM /clear leaked summary or lost S1: %+v", claimB)
+		}
+
+		claimW := triggerWebWakeupFromTask(t, webB.TaskID, runtimeID, daemonID)
+		if claimW.PriorSessionID != "prov-S1" || strings.Contains(claimW.ChatMessage, "OLD_WEB_COMPACT_SUMMARY") {
+			t.Fatalf("Web wakeup after IM /clear leaked summary or lost S1: %+v", claimW)
+		}
+	})
+
+	t.Run("Web compact then IM clear then Web A first consumes pending_fresh so IM B resumes S1", func(t *testing.T) {
+		sessionID, runtimeID, daemonID, bindingID := setupBoundSession(t, "cross im clear web first")
+		webCompact := sendDirectChatJSON(t, sessionID, map[string]any{"content": "/compact"}, http.StatusCreated)
+		completeTurn(t, webCompact.TaskID, runtimeID, daemonID, "OLD_WEB_COMPACT_SUMMARY", "prov-S0")
+
+		advanceIMClear(t, sessionID, 1)
+
+		// Web A arrives BEFORE any IM message on rev 2: must start fresh, no old summary, and clear pending_fresh.
+		webA := sendDirectChatJSON(t, sessionID, map[string]any{"content": "Web first on rev 2"}, http.StatusCreated)
+		assertNotChannelDelivered(t, webA.TaskID)
+		claimA := completeTurn(t, webA.TaskID, runtimeID, daemonID, "Web reply A", "prov-S1")
+		if claimA.PriorSessionID != "" || strings.Contains(claimA.ChatMessage, "OLD_WEB_COMPACT_SUMMARY") {
+			t.Fatalf("Web A first on rev 2 leaked old state: %+v", claimA)
+		}
+
+		// IM B on rev 2 must resume Web A's S1 rather than starting a second fresh session.
+		imB := enqueueIMTurn(t, sessionID, bindingID, 2, "IM follow-up B on rev 2", "")
+		claimB := completeTurn(t, imB, runtimeID, daemonID, "IM reply B", "prov-S1")
+		if claimB.PriorSessionID != "prov-S1" || strings.Contains(claimB.ChatMessage, "OLD_WEB_COMPACT_SUMMARY") {
+			t.Fatalf("IM B after Web A on rev 2 = %+v, want prior_session_id=prov-S1 without old summary", claimB)
 		}
 	})
 }

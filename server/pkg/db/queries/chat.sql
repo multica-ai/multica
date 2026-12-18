@@ -1156,11 +1156,12 @@ LIMIT $2;
 
 -- name: GetLatestChatContextReset :one
 -- Returns the newest context_reset divider in a chat session within the same
--- channel_context_revision (NULL for direct chat; exact revision for IM
--- channels). Every logical turn created after this divider records
--- context->>'context_reset_id' = id so session resume, retries, queue
--- edits/reordering, wakeups, and live steering all enforce the exact same
--- epoch boundary without ever leaking across IM /clear revisions.
+-- channel_context_revision (NULL for unbound direct chat; exact revision for
+-- channel-bound chats, with revision 1 also matching pre-binding NULL rows to
+-- stay aligned with GetLastChatTaskSession). Every logical turn created after
+-- this divider records context->>'context_reset_id' = id so Web, IM, and
+-- wakeup turns all enforce the exact same epoch boundary without ever leaking
+-- across IM /clear revisions.
 SELECT id, task_id, created_at
 FROM chat_message
 WHERE chat_session_id = @chat_session_id
@@ -1168,6 +1169,7 @@ WHERE chat_session_id = @chat_session_id
   AND (
     (sqlc.narg('channel_context_revision')::bigint IS NULL AND channel_context_revision IS NULL)
     OR channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+    OR (sqlc.narg('channel_context_revision')::bigint = 1 AND channel_context_revision IS NULL)
   )
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
@@ -1187,6 +1189,7 @@ FROM (
     AND (
       (sqlc.narg('channel_context_revision')::bigint IS NULL AND m.channel_context_revision IS NULL)
       OR m.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+      OR (sqlc.narg('channel_context_revision')::bigint = 1 AND m.channel_context_revision IS NULL)
     )
     AND (m.created_at > @after_created_at OR (m.created_at = @after_created_at AND m.id > @after_id))
   UNION ALL
@@ -1200,6 +1203,7 @@ FROM (
     AND (
       (sqlc.narg('channel_context_revision')::bigint IS NULL AND q.channel_context_revision IS NULL)
       OR q.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+      OR (sqlc.narg('channel_context_revision')::bigint = 1 AND q.channel_context_revision IS NULL)
     )
     AND (q.created_at > @after_created_at OR (q.created_at = @after_created_at AND q.id > @after_id))
 ) clears
@@ -1230,6 +1234,7 @@ WHERE chat_session_id = @chat_session_id
   AND (
     (sqlc.narg('channel_context_revision')::bigint IS NULL AND channel_context_revision IS NULL)
     OR channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+    OR (sqlc.narg('channel_context_revision')::bigint = 1 AND channel_context_revision IS NULL)
   )
   AND (created_at > @after_created_at OR (created_at = @after_created_at AND id > @after_id))
   AND (
@@ -1255,6 +1260,7 @@ WHERE m.chat_session_id = @chat_session_id
   AND (
     (sqlc.narg('channel_context_revision')::bigint IS NULL AND t.channel_context_revision IS NULL)
     OR t.channel_context_revision = sqlc.narg('channel_context_revision')::bigint
+    OR (sqlc.narg('channel_context_revision')::bigint = 1 AND t.channel_context_revision IS NULL)
   )
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1;

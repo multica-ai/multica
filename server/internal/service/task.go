@@ -2821,6 +2821,64 @@ func (s *TaskService) ClearDirectChatContext(
 	return res.Message, nil
 }
 
+type chatContextRevisionState struct {
+	Revision     pgtype.Int8
+	PendingFresh bool
+}
+
+// resolveChatContextRevisionTx reads (and locks, in the canonical
+// chat_session -> (agent) -> channel_chat_session_binding ->
+// channel_chat_context_generation order) the active channel_context_revision
+// for a chat session when it is channel-bound. Pure direct chats return an
+// invalid (NULL) Revision and PendingFresh=false.
+//
+// Callers MUST already hold LockChatSessionForRuntimeBind or
+// LockChatSessionForEnqueue on sessionID.
+func resolveChatContextRevisionTx(ctx context.Context, qtx *db.Queries, sessionID pgtype.UUID) (chatContextRevisionState, error) {
+	binding, err := qtx.LockChannelChatSessionBindingForContext(ctx, sessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return chatContextRevisionState{}, nil
+	}
+	if err != nil {
+		return chatContextRevisionState{}, fmt.Errorf("lock channel chat binding: %w", err)
+	}
+	state := chatContextRevisionState{
+		Revision:     pgtype.Int8{Int64: binding.ContextRevision, Valid: binding.ContextRevision > 0},
+		PendingFresh: binding.PendingFresh,
+	}
+	if state.Revision.Valid {
+		generation, gerr := qtx.LockChannelChatContextGenerationByRevision(ctx, db.LockChannelChatContextGenerationByRevisionParams{
+			ChatSessionID: sessionID,
+			Revision:      binding.ContextRevision,
+		})
+		if gerr == nil {
+			state.PendingFresh = generation.PendingFresh
+		} else if !errors.Is(gerr, pgx.ErrNoRows) {
+			return chatContextRevisionState{}, fmt.Errorf("lock channel context generation: %w", gerr)
+		}
+	}
+	return state, nil
+}
+
+func clearChatContextPendingFreshTx(ctx context.Context, qtx *db.Queries, sessionID pgtype.UUID, revision pgtype.Int8) error {
+	if !revision.Valid {
+		return nil
+	}
+	if err := qtx.ClearChannelChatContextPendingFresh(ctx, db.ClearChannelChatContextPendingFreshParams{
+		ChatSessionID: sessionID,
+		Revision:      revision.Int64,
+	}); err != nil {
+		return fmt.Errorf("clear channel context pending fresh: %w", err)
+	}
+	if err := qtx.ClearChannelChatSessionPendingFreshForRevision(ctx, db.ClearChannelChatSessionPendingFreshForRevisionParams{
+		ChatSessionID: sessionID,
+		Revision:      revision.Int64,
+	}); err != nil {
+		return fmt.Errorf("clear channel pending fresh: %w", err)
+	}
+	return nil
+}
+
 // ClearDirectChatContextWithSubmission performs bare `/clear` under the
 // chat_session row lock and atomically checks + writes the submission receipt
 // in the same transaction so concurrent retries execute at most once.
@@ -2873,18 +2931,28 @@ func (s *TaskService) ClearDirectChatContextWithSubmission(
 		if currentSession.Status != "active" {
 			return ErrChatSessionArchived
 		}
+		revState, err := resolveChatContextRevisionTx(ctx, qtx, session.ID)
+		if err != nil {
+			return err
+		}
 		if err := qtx.ClearChatSessionResumePointer(ctx, session.ID); err != nil {
 			return fmt.Errorf("clear chat session resume pointer: %w", err)
 		}
 		msg, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
-			ID:            dbid.NewV7(),
-			ChatSessionID: session.ID,
-			Role:          "assistant",
-			Content:       "",
-			MessageKind:   pgtype.Text{String: protocol.ChatMessageKindContextReset, Valid: true},
+			ID:                     dbid.NewV7(),
+			ChatSessionID:          session.ID,
+			Role:                   "assistant",
+			Content:                "",
+			MessageKind:            pgtype.Text{String: protocol.ChatMessageKindContextReset, Valid: true},
+			ChannelContextRevision: revState.Revision,
 		})
 		if err != nil {
 			return fmt.Errorf("create context_reset message: %w", err)
+		}
+		if revState.PendingFresh {
+			if err := clearChatContextPendingFreshTx(ctx, qtx, session.ID, revState.Revision); err != nil {
+				return err
+			}
 		}
 		if err := qtx.TouchChatSession(ctx, session.ID); err != nil {
 			return fmt.Errorf("touch chat session after clear: %w", err)
@@ -3216,6 +3284,15 @@ func (s *TaskService) sendDirectChatMessage(
 			return ErrChatTaskAgentNoRuntime
 		}
 
+		// Resolve the active channel_context_revision (if this chat is also
+		// bound to an IM channel) under the session + agent lock so Web, IM,
+		// and wakeups all share one reset boundary per revision while keeping
+		// Web messages/tasks non-channel-ingested (no IM outbound delivery).
+		revState, err := resolveChatContextRevisionTx(ctx, qtx, session.ID)
+		if err != nil {
+			return err
+		}
+
 		// The database status of every newly-created task is "queued" until a
 		// daemon claims it. Product queue semantics are positional instead: this
 		// send is a follow-up only when another visible task in the same session
@@ -3235,11 +3312,12 @@ func (s *TaskService) sendDirectChatMessage(
 				return fmt.Errorf("clear chat session resume pointer: %w", err)
 			}
 			resetRow, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
-				ID:            dbid.NewV7(),
-				ChatSessionID: session.ID,
-				Role:          "assistant",
-				Content:       "",
-				MessageKind:   pgtype.Text{String: protocol.ChatMessageKindContextReset, Valid: true},
+				ID:                     dbid.NewV7(),
+				ChatSessionID:          session.ID,
+				Role:                   "assistant",
+				Content:                "",
+				MessageKind:            pgtype.Text{String: protocol.ChatMessageKindContextReset, Valid: true},
+				ChannelContextRevision: revState.Revision,
 			})
 			if err != nil {
 				return fmt.Errorf("create context_reset divider: %w", err)
@@ -3248,7 +3326,8 @@ func (s *TaskService) sendDirectChatMessage(
 			contextResetID = util.UUIDToString(resetRow.ID)
 		} else {
 			if latestReset, rerr := qtx.GetLatestChatContextReset(ctx, db.GetLatestChatContextResetParams{
-				ChatSessionID: session.ID,
+				ChatSessionID:          session.ID,
+				ChannelContextRevision: revState.Revision,
 			}); rerr == nil {
 				contextResetID = util.UUIDToString(latestReset.ID)
 			} else if !errors.Is(rerr, pgx.ErrNoRows) {
@@ -3300,13 +3379,16 @@ func (s *TaskService) sendDirectChatMessage(
 				// leaving ForceFreshSession=false lets whichever turn in this
 				// epoch runs first open the fresh session, and lets `/clear A`
 				// resume B if the user clicked "Send Now" on a sibling turn B in
-				// the same epoch before A ran.
-				ForceFreshSession:    pgtype.Bool{Bool: false, Valid: true},
-				RuntimeMcpOverlay:    overlay.Overlay,
-				RuntimeConnectedApps: overlay.ConnectedApps,
-				OriginatorSource:     attrSource,
-				TriggerEvidenceKind:  attrEvidenceKind,
-				TriggerEvidenceRefID: attrEvidenceRef,
+				// the same epoch before A ran. When consuming an IM `/clear`
+				// pending_fresh generation without a new divider, preserve
+				// ForceFreshSession=true matching IM and wakeup enqueue.
+				ForceFreshSession:      pgtype.Bool{Bool: revState.PendingFresh && !forceFresh, Valid: true},
+				RuntimeMcpOverlay:      overlay.Overlay,
+				RuntimeConnectedApps:   overlay.ConnectedApps,
+				OriginatorSource:       attrSource,
+				TriggerEvidenceKind:    attrEvidenceKind,
+				TriggerEvidenceRefID:   attrEvidenceRef,
+				ChannelContextRevision: revState.Revision,
 			})
 			if err != nil {
 				return fmt.Errorf("create direct chat task: %w", err)
@@ -3316,6 +3398,11 @@ func (s *TaskService) sendDirectChatMessage(
 			task, err = qtx.SetChatTaskInputOwnerSelf(ctx, task.ID)
 			if err != nil {
 				return fmt.Errorf("stamp direct chat input owner: %w", err)
+			}
+			if revState.PendingFresh {
+				if err := clearChatContextPendingFreshTx(ctx, qtx, session.ID, revState.Revision); err != nil {
+					return err
+				}
 			}
 		}
 		out.Task = task
@@ -3349,12 +3436,13 @@ func (s *TaskService) sendDirectChatMessage(
 		// Bind guidance to the root input batch, including when it joins a retry.
 		// The delivery receipt still names the exact running attempt.
 		msg, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
-			ID:            dbid.NewV7(),
-			ChatSessionID: session.ID,
-			Role:          "user",
-			Content:       content,
-			TaskID:        chatInputOwnerID(task),
-			MessageKind:   pgtype.Text{String: protocol.ChatMessageKindMessage, Valid: true},
+			ID:                     dbid.NewV7(),
+			ChatSessionID:          session.ID,
+			Role:                   "user",
+			Content:                content,
+			TaskID:                 chatInputOwnerID(task),
+			MessageKind:            pgtype.Text{String: protocol.ChatMessageKindMessage, Valid: true},
+			ChannelContextRevision: revState.Revision,
 		})
 		if err != nil {
 			return fmt.Errorf("create user chat message: %w", err)

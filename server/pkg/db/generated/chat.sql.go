@@ -883,6 +883,7 @@ WHERE m.chat_session_id = $1
   AND (
     ($3::bigint IS NULL AND t.channel_context_revision IS NULL)
     OR t.channel_context_revision = $3::bigint
+    OR ($3::bigint = 1 AND t.channel_context_revision IS NULL)
   )
 ORDER BY m.created_at DESC, m.id DESC
 LIMIT 1
@@ -1048,6 +1049,7 @@ FROM (
     AND (
       ($2::bigint IS NULL AND m.channel_context_revision IS NULL)
       OR m.channel_context_revision = $2::bigint
+      OR ($2::bigint = 1 AND m.channel_context_revision IS NULL)
     )
     AND (m.created_at > $3 OR (m.created_at = $3 AND m.id > $4))
   UNION ALL
@@ -1061,6 +1063,7 @@ FROM (
     AND (
       ($2::bigint IS NULL AND q.channel_context_revision IS NULL)
       OR q.channel_context_revision = $2::bigint
+      OR ($2::bigint = 1 AND q.channel_context_revision IS NULL)
     )
     AND (q.created_at > $3 OR (q.created_at = $3 AND q.id > $4))
 ) clears
@@ -1309,6 +1312,7 @@ WHERE chat_session_id = $1
   AND (
     ($2::bigint IS NULL AND channel_context_revision IS NULL)
     OR channel_context_revision = $2::bigint
+    OR ($2::bigint = 1 AND channel_context_revision IS NULL)
   )
 ORDER BY created_at DESC, id DESC
 LIMIT 1
@@ -1326,11 +1330,12 @@ type GetLatestChatContextResetRow struct {
 }
 
 // Returns the newest context_reset divider in a chat session within the same
-// channel_context_revision (NULL for direct chat; exact revision for IM
-// channels). Every logical turn created after this divider records
-// context->>'context_reset_id' = id so session resume, retries, queue
-// edits/reordering, wakeups, and live steering all enforce the exact same
-// epoch boundary without ever leaking across IM /clear revisions.
+// channel_context_revision (NULL for unbound direct chat; exact revision for
+// channel-bound chats, with revision 1 also matching pre-binding NULL rows to
+// stay aligned with GetLastChatTaskSession). Every logical turn created after
+// this divider records context->>'context_reset_id' = id so Web, IM, and
+// wakeup turns all enforce the exact same epoch boundary without ever leaking
+// across IM /clear revisions.
 func (q *Queries) GetLatestChatContextReset(ctx context.Context, arg GetLatestChatContextResetParams) (GetLatestChatContextResetRow, error) {
 	row := q.db.QueryRow(ctx, getLatestChatContextReset, arg.ChatSessionID, arg.ChannelContextRevision)
 	var i GetLatestChatContextResetRow
@@ -3393,6 +3398,7 @@ WHERE chat_session_id = $3
   AND (
     ($5::bigint IS NULL AND channel_context_revision IS NULL)
     OR channel_context_revision = $5::bigint
+    OR ($5::bigint = 1 AND channel_context_revision IS NULL)
   )
   AND (created_at > $6 OR (created_at = $6 AND id > $4))
   AND (

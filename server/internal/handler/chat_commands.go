@@ -615,7 +615,7 @@ func (h *Handler) applyChatCommandPromptContext(
 				if divider, err := h.Queries.GetChatMessage(ctx, resetID); err == nil &&
 					divider.ChatSessionID == chatSessionID &&
 					divider.MessageKind == protocol.ChatMessageKindContextReset &&
-					divider.ChannelContextRevision == task.ChannelContextRevision &&
+					matchesTaskChannelContextRevision(divider.ChannelContextRevision, task.ChannelContextRevision) &&
 					divider.TaskID.Valid {
 					srcTaskID = divider.TaskID
 				}
@@ -634,4 +634,14 @@ func (h *Handler) applyChatCommandPromptContext(
 		}
 	}
 	return out
+}
+
+func matchesTaskChannelContextRevision(rowRev, taskRev pgtype.Int8) bool {
+	if !taskRev.Valid {
+		return !rowRev.Valid
+	}
+	if rowRev.Valid {
+		return rowRev.Int64 == taskRev.Int64
+	}
+	return taskRev.Int64 == 1
 }
