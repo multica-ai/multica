@@ -366,7 +366,7 @@ func TestUnbindAgentsAndDeleteRuntime_DeletesSystemAgents(t *testing.T) {
 	}
 
 	// Only the user agent is part of the confirmed plan: system agents never
-	// appear in the dialog (ListActiveAgentsByRuntimeForUpdate filters to
+	// appear in the dialog (ListActiveAgentsByRuntime filters to
 	// kind='user').
 	unbindRuntime(t, ctx, runtimeID, userAgent)
 

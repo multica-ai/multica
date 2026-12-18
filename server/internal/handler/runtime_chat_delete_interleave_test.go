@@ -20,7 +20,8 @@ import (
 func TestRuntimeTeardownDoesNotDeadlockDeletingRuntimeBoundUserChat(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	agentID, sessionID, runtimeID, _ := setupDirectChatSession(t, ctx, "runtime-bound user chat")
+	// Fixture cleanup runs after ctx is cancelled, so it must not inherit it.
+	agentID, sessionID, runtimeID, _ := setupDirectChatSession(t, context.Background(), "runtime-bound user chat")
 	dbfx.Exec(t, `UPDATE chat_session SET runtime_id = $1 WHERE id = $2`, runtimeID, sessionID)
 
 	sessionLocked := make(chan struct{})

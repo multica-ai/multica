@@ -143,9 +143,9 @@ RETURNING *;
 -- the system-agent cleanup that follows.
 --
 -- Callers MUST lock the runtime's system-agent chat sessions first
--- (LockChatSessionsBySystemRuntimeAgents): a Builder send or runtime switch
--- locks the session before the carrier, and taking the carrier first could
--- deadlock with it.
+-- (LockRuntimeRetirementSessions or LockRuntimeTeardownChatSessions): a
+-- Builder send or runtime switch locks the session before the carrier, and
+-- taking the carrier first could deadlock with it.
 UPDATE agent a
 SET runtime_id = NULL, updated_at = now()
 WHERE a.runtime_id = @runtime_id

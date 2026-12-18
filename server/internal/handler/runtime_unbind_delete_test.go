@@ -274,7 +274,7 @@ func TestRuntimeTeardownLetsInFlightChatEnqueueFinish(t *testing.T) {
 
 	started, resume := make(chan struct{}), make(chan struct{})
 	h := *testHandler
-	h.TxStarter = runtimeTeardownTestStarter{testHandler.TxStarter, started, resume}
+	h.TxStarter = runtimeTeardownTestStarter{testHandler.TxStarter, "-- name: LockRuntimeTeardownAgents :exec\n", started, resume}
 	req := newRequest("POST", "/api/runtimes/"+runtimeID+"/unbind-agents-and-delete",
 		map[string]any{"expected_active_agent_ids": []string{agentID}})
 	req = withURLParam(req.WithContext(ctx), "runtimeId", runtimeID)
@@ -312,10 +312,77 @@ func TestRuntimeTeardownLetsInFlightChatEnqueueFinish(t *testing.T) {
 	}
 }
 
+// An agent bound after teardown locked the existing ones is re-read under the
+// exclusive runtime lock. When a writer already holds it, the delete must not
+// wait there: it answers a retryable 409 and rolls back without unbinding.
+func TestRuntimeTeardownRefusesBusyLateAgentWithoutWaiting(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	runtimeID := createCascadeFixtureRuntime(t, ctx, "Late Agent Runtime")
+	agentID := createCascadeFixtureAgent(t, ctx, runtimeID, "Late Agent Existing")
+
+	started, resume := make(chan struct{}), make(chan struct{})
+	h := *testHandler
+	h.TxStarter = runtimeTeardownTestStarter{testHandler.TxStarter, "-- name: LockAgentRuntime :one\n", started, resume}
+	req := newRequest("POST", "/api/runtimes/"+runtimeID+"/unbind-agents-and-delete",
+		map[string]any{"expected_active_agent_ids": []string{agentID}})
+	req = withURLParam(req.WithContext(ctx), "runtimeId", runtimeID)
+	deleted := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		h.UnbindAgentsAndDeleteRuntime(w, req)
+		deleted <- w
+	}()
+	select {
+	case <-started:
+	case w := <-deleted:
+		t.Fatalf("delete returned before upgrading the runtime lock: %d %s", w.Code, w.Body.String())
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	// The binding's FK KEY SHARE is compatible with the teardown's
+	// NO KEY UPDATE runtime lock, so it commits while teardown is paused.
+	lateID := createCascadeFixtureAgent(t, ctx, runtimeID, "Late Agent Bound")
+	holder, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(context.Background())
+	if _, err := holder.Exec(ctx, `SELECT id FROM agent WHERE id = $1 FOR UPDATE`, lateID); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	w := <-deleted
+
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if w.Code != http.StatusConflict || body.Code != "runtime_delete_busy" {
+		t.Fatalf("delete = %d %q, want 409 runtime_delete_busy", w.Code, body.Code)
+	}
+	var bound int
+	dbfx.QueryRow(t, `
+		SELECT count(*) FROM agent
+		WHERE runtime_id = $1 AND id = ANY($2::uuid[]) AND EXISTS (SELECT 1 FROM agent_runtime WHERE id = $1)
+	`, runtimeID, []string{agentID, lateID}).Scan(&bound)
+	if bound != 2 {
+		t.Fatalf("runtime with both agents bound after busy delete: got %d agents, want 2", bound)
+	}
+}
+
+// runtimeTeardownTestStarter pauses the delete transaction right before the
+// first statement whose sqlc header starts with pauseBefore.
 type runtimeTeardownTestStarter struct {
 	txStarter
-	started chan struct{}
-	resume  chan struct{}
+	pauseBefore string
+	started     chan struct{}
+	resume      chan struct{}
 }
 
 func (s runtimeTeardownTestStarter) Begin(ctx context.Context) (pgx.Tx, error) {
@@ -323,25 +390,33 @@ func (s runtimeTeardownTestStarter) Begin(ctx context.Context) (pgx.Tx, error) {
 	if err != nil {
 		return nil, err
 	}
-	return runtimeTeardownTestTx{Tx: tx, started: s.started, resume: s.resume}, nil
+	return runtimeTeardownTestTx{Tx: tx, controls: s}, nil
 }
 
 type runtimeTeardownTestTx struct {
 	pgx.Tx
-	started chan struct{}
-	resume  chan struct{}
+	controls runtimeTeardownTestStarter
+}
+
+func (tx runtimeTeardownTestTx) pause(ctx context.Context, sql string) {
+	if !strings.HasPrefix(sql, tx.controls.pauseBefore) {
+		return
+	}
+	close(tx.controls.started)
+	select {
+	case <-tx.controls.resume:
+	case <-ctx.Done():
+	}
 }
 
 func (tx runtimeTeardownTestTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if strings.HasPrefix(sql, "-- name: LockRuntimeTeardownAgents :exec\n") {
-		close(tx.started)
-		select {
-		case <-tx.resume:
-		case <-ctx.Done():
-			return pgconn.CommandTag{}, ctx.Err()
-		}
-	}
+	tx.pause(ctx, sql)
 	return tx.Tx.Exec(ctx, sql, args...)
+}
+
+func (tx runtimeTeardownTestTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	tx.pause(ctx, sql)
+	return tx.Tx.QueryRow(ctx, sql, args...)
 }
 
 func TestAutopilotAssignmentLockBlocksRuntimeTeardown(t *testing.T) {

@@ -10531,9 +10531,9 @@ WHERE a.runtime_id = $1
 // the system-agent cleanup that follows.
 //
 // Callers MUST lock the runtime's system-agent chat sessions first
-// (LockChatSessionsBySystemRuntimeAgents): a Builder send or runtime switch
-// locks the session before the carrier, and taking the carrier first could
-// deadlock with it.
+// (LockRuntimeRetirementSessions or LockRuntimeTeardownChatSessions): a
+// Builder send or runtime switch locks the session before the carrier, and
+// taking the carrier first could deadlock with it.
 func (q *Queries) UnbindAgentBuilderCarriersWithWorkByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, unbindAgentBuilderCarriersWithWorkByRuntime, runtimeID)
 	if err != nil {
