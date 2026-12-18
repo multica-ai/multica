@@ -652,6 +652,8 @@
     "window_weekly": "Hebdomadaire",
     "window_weekly_opus": "Hebdomadaire · Opus",
     "window_weekly_sonnet": "Hebdomadaire · Sonnet",
+    "window_five_hour_limit": "Limite de 5 heures",
+    "window_weekly_limit": "Limite hebdomadaire",
     "window_generic": "Autre limite",
     "short_session": "Session",
     "short_weekly": "Semaine",

@@ -635,6 +635,8 @@
     "window_weekly": "주간",
     "window_weekly_opus": "주간 · Opus",
     "window_weekly_sonnet": "주간 · Sonnet",
+    "window_five_hour_limit": "5시간 한도",
+    "window_weekly_limit": "주간 한도",
     "window_generic": "기타 한도",
     "short_session": "세션",
     "short_weekly": "주간",

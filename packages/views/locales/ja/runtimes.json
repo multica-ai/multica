@@ -635,6 +635,8 @@
     "window_weekly": "週間",
     "window_weekly_opus": "週間 · Opus",
     "window_weekly_sonnet": "週間 · Sonnet",
+    "window_five_hour_limit": "5 時間の上限",
+    "window_weekly_limit": "週間の上限",
     "window_generic": "その他の上限",
     "short_session": "セッション",
     "short_weekly": "週間",

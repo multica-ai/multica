@@ -28,6 +28,19 @@ describe("RuntimeRateLimitsResponseSchema", () => {
     expect(rl?.credits?.balance).toBe("240");
   });
 
+  it("keeps Antigravity's two model pools apart", () => {
+    const kinds = ["session_gemini", "weekly_gemini", "session_third_party", "weekly_third_party"];
+    const parsed = RuntimeRateLimitsResponseSchema.parse({
+      rate_limits: {
+        windows: kinds.map((kind, i) => ({ kind, window_minutes: 300, pool: i === 0 ? "Gemini Models" : 42 })),
+        observed_at: "2026-12-11T17:40:00Z",
+      },
+    });
+    expect(parsed.rate_limits?.windows.map((w) => w.kind)).toEqual(kinds);
+    // agy's pool name passes through; a malformed one is dropped, not the window.
+    expect(parsed.rate_limits?.windows.map((w) => w.pool)).toEqual(["Gemini Models", undefined, undefined, undefined]);
+  });
+
   it("falls back to null when the snapshot itself is unusable", () => {
     expect(RuntimeRateLimitsResponseSchema.parse({ rate_limits: { windows: [] } })).toEqual({ rate_limits: null });
     expect(RuntimeRateLimitsResponseSchema.parse({ rate_limits: "nope" })).toEqual({ rate_limits: null });
