@@ -557,13 +557,17 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
-	cfg        Config
-	client     *Client
-	repoCache  repoCacheBackend
-	skillCache *SkillBundleCache
-	warmPool         *agent.WarmSessionPool
-	larkCLIInstaller *larkCLIInstaller
-	logger           *slog.Logger
+	cfg                  Config
+	client               *Client
+	repoCache            repoCacheBackend
+	skillCache           *SkillBundleCache
+	warmPool             *agent.WarmSessionPool
+	larkCLIInstaller     *larkCLIInstaller
+	githubStarMu         sync.Mutex
+	githubStar           *githubStarService
+	githubStarClaiming   map[string]bool
+	githubStarClaimAgain map[string]bool
+	logger               *slog.Logger
 
 	// gitCALastErr is the last applyGitCACerts failure, so a persistent one
 	// (e.g. on Windows) is logged once rather than on every repo refresh.
@@ -5302,6 +5306,12 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 		}
 		return
 	}
+	if kind == protocol.PendingWorkKindGithubStar {
+		if ctx := d.recoveryContext(); ctx.Err() == nil {
+			go d.handleGithubStarPendingWork(ctx, runtimeID)
+		}
+		return
+	}
 
 	d.pendingWorkMu.Lock()
 	if d.pendingWorkInflight == nil {
@@ -9121,6 +9131,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		WorkspaceContext:                 task.WorkspaceContext,
 		IssueStatuses:                    convertIssueStatusesForEnv(task.IssueStatuses),
 		IssueStatusesOmitted:             task.IssueStatusesOmitted,
+		ParkedStatusKeys:                 task.ParkedStatusKeys,
 		HasProjectWorkflow:               taskHasProjectWorkflow(task),
 		ProjectWorkflowStatusMap:         taskHasProjectWorkflow(task) && task.ProjectWorkflow.StatusMap,
 		ConnectedApps:                    task.ConnectedApps,
@@ -12120,7 +12131,7 @@ func convertIssueStatusesForEnv(statuses []IssueStatusData) []execenv.IssueStatu
 	}
 	result := make([]execenv.IssueStatusForEnv, len(statuses))
 	for i, s := range statuses {
-		result[i] = execenv.IssueStatusForEnv{Key: s.Key, Name: s.Name, Category: s.Category, Description: s.Description}
+		result[i] = execenv.IssueStatusForEnv{Key: s.Key, Name: s.Name, Category: s.Category, Description: s.Description, ParksAgent: s.ParksAgent}
 	}
 	return result
 }

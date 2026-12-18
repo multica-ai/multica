@@ -110,7 +110,7 @@ Un contexte trop volumineux ne peut pas être capturé : au plus 256 commentaire
 
 Enregistrez qui appeler et quoi demander avec les [actions rapides](/quick-actions). Un clic dans la barre latérale de la tâche envoie la demande immédiatement. Saisissez `/` dans le commentaire pour l’insérer dans un brouillon modifiable avant l’envoi.
 
-Pour demander un [skill](/skills) dans un commentaire ou une réponse, saisissez `/` suivi d’une partie de son nom ou de sa description. Le menu propose les skills correspondants activés pour les agents auxquels s’adresse le brouillon. Sélectionnez un skill pour insérer son lien, puis envoyez le commentaire quand il est prêt.
+Pour demander un [skill](/skills) dans un commentaire ou une réponse, saisissez `$` suivi d’une partie de son nom ou de sa description. Le menu affiche d’abord les skills activés pour les agents auxquels s’adresse le brouillon, suivis des autres skills de l’espace de travail que vous pouvez consulter (montés temporairement pour cette exécution si vous et l’exécution y avez tous deux accès). Sélectionnez un skill pour insérer son lien `$skill`, puis envoyez le commentaire quand il est prêt.
 
 ## @mentions
 
@@ -118,7 +118,7 @@ Tapez `@` et choisissez une cible dans la liste :
 
 | Cible | Effet |
 |---|---|
-| **Membre** | Reçoit une notification de mention dans la boîte de réception ; une @mention dans un commentaire ne crée pas d'abonnement. |
+| **Membre** | Reçoit une notification de mention dans la boîte de réception et est automatiquement abonné à la tâche. |
 | **Agent** | Crée une exécution pour cet agent ; les agents n'ont pas de boîte de réception. |
 | **Squad** | Déclenche le chef du squad ; les membres du squad ne sont pas notifiés. |
 | **Document** | Insère un lien vers un [document d'espace de travail](/workspace-docs) (les documents privés **Moi uniquement** sont exclus des suggestions `@`) — aucune notification, aucun déclenchement d'agent. |

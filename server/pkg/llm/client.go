@@ -401,6 +401,9 @@ func (c *Client) GenerateText(ctx context.Context, model, systemPrompt, userProm
 	if len(completion.Choices) == 0 {
 		return "", errors.New("llm: upstream returned no choices")
 	}
+	if completion.Choices[0].FinishReason == "length" {
+		return "", errors.New("llm: upstream reached the token limit before completing the text")
+	}
 	return completion.Choices[0].Message.Content, nil
 }
 

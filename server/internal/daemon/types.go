@@ -65,6 +65,7 @@ type IssueStatusData struct {
 	Name        string `json:"name"`
 	Category    string `json:"category"`
 	Description string `json:"description,omitempty"`
+	ParksAgent  bool   `json:"parks_agent,omitempty"`
 }
 
 // ProjectWorkflowData mirrors the claim payload's project workflow (MUL-7420).
@@ -110,6 +111,7 @@ type Task struct {
 	// the built-in-only form. IssueStatusesOmitted is the cap overflow count.
 	IssueStatuses                 []IssueStatusData      `json:"issue_statuses,omitempty"`
 	IssueStatusesOmitted          int                    `json:"issue_statuses_omitted,omitempty"`
+	ParkedStatusKeys              *[]string              `json:"parked_status_keys,omitempty"`
 	ProjectWorkflow               *ProjectWorkflowData   `json:"project_workflow,omitempty"`
 	ThreadName                    string                 `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
 	Agent                         *AgentData             `json:"agent,omitempty"`

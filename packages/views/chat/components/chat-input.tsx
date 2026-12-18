@@ -29,6 +29,7 @@ import { useChatStore, DRAFT_NEW_SESSION } from "@multica/core/chat";
 import { getCurrentWsId } from "@multica/core/platform";
 import { attachmentToDraftUpload, type DraftUpload } from "@multica/core/drafts";
 import { createLogger } from "@multica/core/logger";
+import { hasActiveSkillRef } from "@multica/core/markdown";
 import { useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
@@ -813,8 +814,8 @@ export function ChatInput({
   const showRunHint = isRunning && allowSubmitWhileRunning && canSteerWhileRunning !== undefined
     && !hasNothingToSend && !disabled && !noAgent;
   // Attachments ride the running turn (the server inlines their references);
-  // a member's skill capsule still needs its own turn.
-  const willSteer = canSteerWhileRunning && !inputDraft.includes("](slash://skill/");
+  // only an active member skill capsule (outside quotes/code) needs its own turn.
+  const willSteer = canSteerWhileRunning && !hasActiveSkillRef(inputDraft);
   const voice = useComposerVoice({
     insert: (text) => editorRef.current?.insertText(text) ?? false,
     submit: canSubmitNow ? () => void submit() : undefined,
@@ -988,6 +989,9 @@ export function ChatInput({
             mentionMode={contextItems ? "context" : "default"}
             mentionContextItems={contextItems}
             enableSlashCommands={slashSkills !== undefined}
+            slashCommandMode="blocks"
+            disableSkills={slashSkills === undefined}
+            skillPickerMode="execute"
             slashSkills={slashSkills}
             // The bubble menu carries the only affordance that can strip
             // formatting — "Normal text" (setParagraph) plus the mark/list

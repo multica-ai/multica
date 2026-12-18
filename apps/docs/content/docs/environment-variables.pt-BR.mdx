@@ -47,7 +47,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `LOG_LEVEL` | padrão da aplicação | Nível de log |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Quanto tempo aguardar após um sinal de encerramento antes de iniciar o desligamento gracioso |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Por quanto tempo um runtime offline pode reconectar antes de suas execuções em andamento falharem; valores abaixo de `150s` são ajustados |
-| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (desativado) | Espalha as programações de automação cujo campo de minutos inclui 0 ou 30 (como `0 9 * * *` ou `*/30 * * * *`) para que não comecem todas ao mesmo tempo. Cada programação roda com um atraso fixo após o horário previsto, entre `0` e este valor, definido pelo ID do gatilho; programações em outros minutos rodam no horário. Aceita uma duração Go como `4m` |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (desativado) | Se o campo de minutos do cron incluir 0 ou 30, aplica a cada ocorrência um atraso fixo calculado a partir do ID do gatilho. O atraso é maior ou igual a zero e menor que a duração configurada no formato Go (por exemplo, `4m`). Os demais agendamentos não são afetados. |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web e Desktop mantêm um índice de busca local por espaço de trabalho. Uma tarefa cujos comentários somam mais de 16 MiB é indexada sem eles, então a busca local não encontra o texto desses comentários. Defina como `off` para os clientes buscarem pelo servidor |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Habilita o intervalo de 365 dias na página Análises; defina como `off` se consultas de painel de um ano forem lentas demais para o seu banco |
 | `FF_AGENT_QUESTIONS` | `on` | Inclui nas instruções de novas tarefas como publicar cartões de pergunta com `multica issue question ask`. Definir `off` remove apenas essa orientação. Os agentes ainda podem fazer perguntas e os membros podem responder. |
@@ -179,7 +179,7 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `CLOUDFRONT_PRIVATE_KEY` | Chave privada completa |
 | `CLOUDFRONT_PRIVATE_KEY_SECRET` | Use ao ler a chave privada do Secrets Manager |
 
-## Redis e limitação de taxa
+## Redis e limitação de taxa [#redis-and-rate-limiting]
 
 | Variável | Padrão | Descrição |
 |---|---|---|
@@ -302,7 +302,7 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo básico de heartbeat. No envio em lote por HTTP como alternativa, o servidor pode aumentar esse intervalo, mas não reduzi-lo |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Limite de execuções simultâneas por daemon |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Limite absoluto de tempo por execução; `0` significa sem limite |
-| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Limite de silêncio sem saída nem execução de ferramentas; `0` desativa completamente o watchdog; o silêncio durante um `clock.sleep` do Codex (no máximo `12h`) só conta depois que o sleep termina ou passa do fim anunciado |
+| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Limite de silêncio sem saída nem execução de ferramentas; `0` desativa completamente o watchdog; o silêncio durante um `clock.sleep` do Codex (no máximo `12h`) só conta depois que o sleep termina ou passa do fim anunciado. Quando o Claude Code informa o estado da sessão, a execução permanece aberta mesmo sem saída enquanto uma tarefa em segundo plano que ela iniciou e que o Claude Code não marcou como `ambient` (`run_in_background`, um agente em segundo plano ou Monitor) ainda estiver rodando ou seu resultado ainda não tiver sido processado. Essa espera conta como tempo de silêncio. Sem o estado da sessão, a execução termina no primeiro resultado e falha se uma dessas tarefas ainda estiver rodando |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | igual a `MULTICA_AGENT_IDLE_WATCHDOG` | Limite de silêncio para uma única chamada de ferramenta; defina apenas para dar mais margem às ferramentas do que ao modelo, e `0` nunca força a parada de uma chamada de ferramenta. Shells em segundo plano do Cursor permanecem em andamento até que seus processos próprios terminem; nesse limite, o daemon encerra esses processos e dá ao Cursor um novo orçamento de watchdog para produzir o resultado final. Se não for possível confirmar a posse ou a limpeza dos processos, aplica-se a política comum de cancelamento de execução |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | Limite de silêncio específico do OpenCode |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | maior entre os orçamentos idle e tool, ou `10m` quando o watchdog do daemon está desligado | Limite de silêncio semântico do Codex. O temporizador do Codex não consegue ver se uma ferramenta está rodando. Quando `MULTICA_AGENT_IDLE_WATCHDOG` é `0`, o Codex mantém seu padrão próprio de `10m`, a menos que esta variável seja definida. Durante um `clock.sleep` do Codex (no máximo `12h`), espera até o fim anunciado mais no máximo `1m`, e pelo menos este limite desde o início do sleep. |

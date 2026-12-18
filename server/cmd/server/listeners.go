@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/events"
@@ -92,6 +93,7 @@ var memberPrivateEvents = map[string]bool{
 	protocol.EventPinCreated:                 true,
 	protocol.EventPinDeleted:                 true,
 	protocol.EventPinReordered:               true,
+	protocol.EventTaskOwnerCompleted:         true,
 }
 
 // registerListeners wires up event bus listeners for WS broadcasting.
@@ -352,6 +354,21 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			if e.MemberPrivateUserID == "" || e.WorkspaceID == "" {
 				slog.Warn("realtime: dropping member-private event without recipient", "event_type", e.Type)
 				return
+			}
+			// Issue-scoped member-private events must also respect private-project
+			// read access so a creator/requester who lost project membership cannot
+			// receive completion signals for a private issue.
+			if e.Type == protocol.EventTaskOwnerCompleted && projectAudience != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
+				recipients, private, err := projectAudience.Audience(ctx, e)
+				cancel()
+				if err != nil {
+					logAudienceFailure(e, err)
+					return
+				}
+				if private && !slices.Contains(recipients, e.MemberPrivateUserID) {
+					return
+				}
 			}
 			realtime.M.RecordEvent(e.Type)
 			b.BroadcastToScope(realtime.ScopeWorkspaceMember, realtime.WorkspaceMemberScopeID(e.WorkspaceID, e.MemberPrivateUserID), data)

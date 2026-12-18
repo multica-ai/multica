@@ -19,6 +19,7 @@ import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AppLink, useBackOrReplace } from "../../navigation";
 import { IssueRelationsSection } from "./issue-blockers";
 import { IssueDuplicateBanner, isDuplicateIssue } from "./issue-duplicates";
+import { IssueStandbyBanner } from "./issue-standby-banner";
 import {
   AlertTriangle,
   CalendarClock,
@@ -221,7 +222,7 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PAGE_GUTTER, usePageHeaderTitleBar } from "../../layout/page-header";
-import { READING_COLUMN } from "../../layout/reading-column";
+import { ISSUE_READING_GUTTER, READING_COLUMN } from "../../layout/reading-column";
 import { useShowInSidebar } from "../../layout/panels/show-in-sidebar";
 
 import { ProgressRing } from "./progress-ring";
@@ -1184,7 +1185,7 @@ export function IssueDetailSkeleton({
           {/* Width and gutters match the loaded column exactly (see its
               comment), so the skeleton doesn't reflow sideways when real
               content mounts. */}
-          <div className={cn(READING_COLUMN, "px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] space-y-6 md:px-[max(3.5rem,var(--space-xl,2rem))] md:py-[var(--space-xl,2rem)]")}>
+          <div className={cn(READING_COLUMN, ISSUE_READING_GUTTER, "py-[var(--space-lg,1.5rem)] space-y-6 md:py-[var(--detail-page-padding-y,var(--space-xl,2rem))]")}>
             {inboxItem?.title ? (
               <div className={cn("w-full leading-snug text-foreground", ISSUE_PAGE_TITLE_CLASS)}>
                 {inboxItem.title}
@@ -2111,12 +2112,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const pending = range.endIndex < timelineItemCountRef.current - 1;
     setTimelineTail((prev) => (prev.issueId === id && prev.pending === pending ? prev : { issueId: id, pending }));
   }, [id]);
+  const timelineTailPending = timelineTail.issueId === id && timelineTail.pending;
   // Mobile shows it only near the top of the page, where it covers the text
   // column the least; desktop shows it whenever the latest entry is more than
   // a screen away.
   const jumpToLatest = useJumpToLatest(scrollContainerEl, {
     nearTopOnly: isMobile,
-    tailPending: timelineTail.issueId === id && timelineTail.pending,
+    tailPending: timelineTailPending,
   });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
@@ -2601,12 +2603,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     enabled: !!issue,
   });
   // Whether this issue has sub-issues, as opposed to "we have not looked yet".
-  // childIssuesOptions sets refetchOnMount: "always", so a cached snapshot is
-  // re-fetched on every mount and isSuccess alone still describes the previous
-  // visit. The unsubscribe control below picks a different server write from
-  // this answer, so a defaulted or stale empty array must not count as "no
-  // sub-issues" (MUL-5714). Nor may a list that a sub-issue created
-  // elsewhere marked stale while it waits for the coalesced refresh.
+  // childIssuesOptions refetches on its first active mount, so a cached
+  // snapshot is re-fetched when the issue is opened again and isSuccess alone
+  // still describes the previous visit. The unsubscribe control below picks a
+  // different server write from this answer, so a defaulted or stale empty
+  // array must not count as "no sub-issues" (MUL-5714). Nor may a list that a
+  // sub-issue created elsewhere marked stale while it waits for the coalesced
+  // refresh.
   const childCountKnown = childIssuesLoaded && !childIssuesFetching && !childIssuesOutdated;
   // Parent's children — used to render the "x/y" progress next to the
   // "Sub-issue of …" breadcrumb under the title.
@@ -4101,7 +4104,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             // and never reaches the chat launcher's corner (see IssuePeekHost).
             isPeek
               ? "mx-auto w-full px-6 py-5"
-              : cn(READING_COLUMN, "px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] max-md:pb-chat-launcher md:px-[max(3.5rem,var(--space-xl,2rem))] md:py-[var(--space-xl,2rem)]"),
+              : cn(READING_COLUMN, ISSUE_READING_GUTTER, "py-[var(--space-lg,1.5rem)] max-md:pb-chat-launcher md:py-[var(--detail-page-padding-y,var(--space-xl,2rem))]"),
             // A sticky box only pins once the content overflows; on a short
             // issue the column fills the viewport so the composer still sits
             // at its bottom (see the spacer above the composer).
@@ -4128,6 +4131,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               )
             }
           />
+          <IssueStandbyBanner issue={issue} guest={guest} />
           <div id={descriptionSectionId}>
           <div ref={titleContainerRef} data-mc="issue-title">
           {guest && <div className={cn("w-full leading-snug", titleSizeClass)}>{issue.title}</div>}
@@ -4523,7 +4527,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   />}
                   {!guest && !issueClosed && (
                     <span className="ml-1 flex min-w-0 items-center gap-0.5 empty:hidden">
-                      <SystemWakeupChips workspaceId={wsId} issueId={issue.id} />
+                      <SystemWakeupChips workspaceId={wsId} issueId={issue.id} issueStatus={issue.status} />
                     </span>
                   )}
                   <div className="ml-auto flex items-center gap-0.5">
@@ -4609,7 +4613,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             );
           })()}
 
-          <div className="my-8 border-t" />
+          <div className="my-[var(--detail-section-gap,2rem)] border-t" />
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
@@ -4902,7 +4906,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               stickyComposer &&
                 "sticky bottom-0 z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
               // Mirrors the column's bottom padding; the composer is never sticky below `md`.
-              stickyComposer && (isPeek ? "-mb-5" : "-mb-[var(--space-xl,2rem)]"),
+              stickyComposer && (isPeek ? "-mb-5" : "-mb-[var(--detail-page-padding-y,var(--space-xl,2rem))]"),
             )}
           >
             {/* key={id}: web's /issues/[id] route doesn't remount on
@@ -4949,6 +4953,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               targetId: descriptionSectionId,
               title: issue.title,
               onJump: () => {
+                jumpToLatest.cancel();
                 if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
               },
             }}
@@ -4956,10 +4961,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               targetId: subIssuesSectionId,
               done: doneChildCount,
               total: childIssues.length,
-              onJump: jumpToSubIssues,
+              onJump: () => {
+                jumpToLatest.cancel();
+                jumpToSubIssues();
+              },
             } : undefined}
             scrollContainerEl={scrollContainerEl}
-            onJump={jumpToMinimapTarget}
+            onJump={(commentId) => {
+              jumpToLatest.cancel();
+              jumpToMinimapTarget(commentId);
+            }}
+            onJumpToBottom={jumpToLatest.jump}
+            tailPending={timelineTailPending}
             className="absolute bottom-0 right-3 top-12"
           />
         )}

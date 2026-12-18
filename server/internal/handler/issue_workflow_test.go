@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -1137,7 +1138,30 @@ func TestWorkflowBriefOmitsMovesAtCustomTerminalStatuses(t *testing.T) {
 			draft := map[string]any{}
 			if tc.instructions != "" {
 				draft = handToAgent(agentID, tc.instructions)
-				setWorkflowHandoff(t, workflow.ID, status.Key, draft).Want(http.StatusOK)
+				// New handoffs on custom terminal statuses are rejected by PUT;
+				// seed the legacy step directly to verify claim/preview briefs
+				// for pre-existing workflows still omit move commands.
+				var rawSteps []byte
+				if err := testPool.QueryRow(context.Background(), `SELECT steps FROM issue_workflow WHERE id = $1`, parseUUID(workflow.ID)).Scan(&rawSteps); err != nil {
+					t.Fatalf("load workflow steps: %v", err)
+				}
+				var steps []map[string]any
+				if err := json.Unmarshal(rawSteps, &steps); err != nil {
+					t.Fatalf("decode workflow steps: %v", err)
+				}
+				for i, st := range steps {
+					if st["status_key"] == status.Key {
+						steps[i]["handler"] = draft["handler"]
+						steps[i]["instructions"] = tc.instructions
+					}
+				}
+				updatedSteps, err := json.Marshal(steps)
+				if err != nil {
+					t.Fatalf("encode workflow steps: %v", err)
+				}
+				if _, err := testPool.Exec(context.Background(), `UPDATE issue_workflow SET steps = $2 WHERE id = $1`, parseUUID(workflow.ID), updatedSteps); err != nil {
+					t.Fatalf("seed legacy terminal handoff: %v", err)
+				}
 			}
 			draft["status_key"] = status.Key
 			projectID := createWorkflowTestProject(t, "Custom terminal status project")

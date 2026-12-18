@@ -477,6 +477,7 @@ describe("SearchCommand", () => {
         "command:inbox-mark-all-read",
         "command:inbox-archive-all-read",
         "command:theme",
+        "command:cycle-page-width",
         "command:feedback",
       ]);
     });
@@ -1278,6 +1279,28 @@ describe("SearchCommand", () => {
 
       await waitFor(() => expect(renderedValues()[0]).toBe("best:member:user-1"));
       expect(renderedValues()).not.toContain("best-action:assign");
+    });
+
+    it("filters the Snooze subpage by tomorrow/morning keywords including legacy '1 day'", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 10, 16, 19, 15));
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "snooze");
+        await user.click(await rowText("Snooze"));
+
+        expect(renderedValues()).toEqual([
+          "snooze:hours_1",
+          "snooze:hours_3",
+          "snooze:tomorrow",
+          "snooze:next_week",
+        ]);
+        await user.type(screen.getByRole("combobox"), "1 day");
+        expect(renderedValues()).toEqual(["snooze:tomorrow"]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("hides issue commands once the page unregisters", () => {

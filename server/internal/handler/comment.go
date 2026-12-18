@@ -1970,7 +1970,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// structured metadata, so the running turn receives the references plus
 	// download instructions instead of silently losing files.
 	steer := commentSteerRequest{TaskIDs: steerTaskIDs, All: req.Steer}
-	if authorType == "member" && strings.Contains(req.Content, "](slash://skill/") {
+	if authorType == "member" && util.HasActiveSkillRef(req.Content) {
 		steer = commentSteerRequest{}
 	}
 

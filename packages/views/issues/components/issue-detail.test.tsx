@@ -4068,7 +4068,7 @@ describe("IssueDetail (shared)", () => {
       expect(within(nav).queryByRole("button", { name: /: Reply inside resolved thread$/ })).toBeNull();
       act(() => within(nav).getByRole("button", { name: "Resolved root (resolved)" }).focus());
       fireEvent.click(
-        within(nav.parentElement!).getByRole("button", { name: "Show 1 reply" }),
+        within(nav.closest("[data-thread-minimap]")!).getByRole("button", { name: "Show 1 reply" }),
         { detail: 0 },
       );
       fireEvent.click(within(nav).getByRole("button", { name: /: Reply inside resolved thread$/ }));

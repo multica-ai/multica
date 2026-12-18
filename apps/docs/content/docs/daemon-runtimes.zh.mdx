@@ -57,6 +57,8 @@ multica daemon start
 | `multica daemon stop` | 停止守护进程 |
 | `multica daemon start --foreground` | 在当前终端中运行，便于调试 |
 
+守护进程无响应时，`multica daemon stop --force` 会先等待正常退出，超时后再强制终止。在 macOS 和 Linux 上，强制终止后，CLI 会尝试停止该守护进程记录的智能体进程组，无法确认清理结果时会报错。守护进程崩溃后，下次启动时也会先检查残留进程组，再恢复运行。
+
 如需把执行工作目录放到其他磁盘，可用 `multica config set workspaces_root <path>` 为当前 profile 持久化根目录，也可在 `daemon start` 或 `daemon restart` 中传入 `--workspaces-root <path>`。flag 的优先级高于 `MULTICA_WORKSPACES_ROOT`，环境变量又高于 profile 配置。修改根目录不会迁移已有的执行目录。
 
 启动时，守护进程检测 `PATH` 中受支持的 AI 编程工具，为你有权连接的工作区注册运行时。工具刚安装或刚登录时，重启守护进程就会重新检测。

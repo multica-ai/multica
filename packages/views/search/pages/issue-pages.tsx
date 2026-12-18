@@ -18,7 +18,7 @@ import { issueLabelsOptions, labelListOptions } from "@multica/core/labels/queri
 import { useAttachLabelToIssue, useDetachLabel } from "@multica/core/labels/mutations";
 import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
-import { inboxSnoozeOptions } from "@multica/core/inbox/snooze";
+import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
 import { useModalStore } from "@multica/core/modals";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { selectableProjects } from "@multica/core/projects";
@@ -586,6 +586,14 @@ export function IssueQuickActionPage({ issue, query }: { issue: Issue; query: st
   );
 }
 
+const SNOOZE_PRESET_KEYWORDS: Record<InboxSnoozePreset, string[]> = {
+  hours_1: ["in 1 hour", "1 hour", "1h", "1小时", "1小时后"],
+  hours_3: ["in 3 hours", "3 hours", "3h", "3小时", "3小时后"],
+  today: ["today", "this morning", "morning", "今天", "今早", "今天上午"],
+  tomorrow: ["tomorrow", "tomorrow morning", "morning", "1 day", "明天", "明早", "明天上午", "1天"],
+  next_week: ["next week", "next monday", "monday", "1 week", "1w", "下周", "下周一", "1周"],
+};
+
 export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string }) {
   const { t } = useT("inbox");
   const locale = useLocale();
@@ -630,8 +638,8 @@ export function IssueSnoozePage({ issue, query }: { issue: Issue; query: string 
     entries.push({
       id: option.preset,
       label,
-      hint: formatSnoozeTime(option.until, now, locale),
-      keywords: [option.preset.replace(/_/g, " ")],
+      hint: formatSnoozeTime(option.until, now, locale, { preferWeekday: true }),
+      keywords: [option.preset.replace(/_/g, " "), ...SNOOZE_PRESET_KEYWORDS[option.preset]],
       icon: "preset",
       run: () => snoozeIssue(issue, option.until),
     });
