@@ -272,6 +272,9 @@ describe("SettingsPage scroll restoration", () => {
       .getByText("AccountTab")
       .closest<HTMLElement>("[data-tab-scroll-root]")!;
     expect(scrollRoot.className).toContain("[scrollbar-gutter:stable_both-edges]");
+
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    expect(nav).toHaveClass("overflow-x-hidden", "overflow-y-auto", "scrollbar-gutter-panel");
   });
 });
 

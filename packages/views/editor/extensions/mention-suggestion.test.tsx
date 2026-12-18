@@ -1755,7 +1755,7 @@ describe("MentionList cancelled demotion", () => {
       );
 
     const rowButtons = () =>
-      Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button:not([role='tab'])"));
 
     const rowLabels = () =>
       rowButtons()
@@ -2252,6 +2252,53 @@ describe("MentionList cancelled demotion", () => {
 
       expect(command).toHaveBeenCalledTimes(1);
       expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "p-0", label: "Phase 10" }));
+    });
+
+    it("keeps Issues & Docs category tab locked when typing a member-only query so Enter never inserts a member", () => {
+      const items: MentionItem[] = [
+        { id: "m-1", label: "Alice", type: "member" },
+        { id: "a-1", label: "Lambda", type: "agent" },
+        { id: "d-1", label: "Architecture Spec", type: "doc" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      // Select the "Issues & Docs" category tab.
+      const contextTab = screen.getByRole("tab", { name: /Issues & Docs/i });
+      act(() => {
+        contextTab.click();
+      });
+      expect(contextTab).toHaveAttribute("aria-selected", "true");
+      expect(rowLabels()).toEqual(["Architecture Spec"]);
+
+      // Now type a query that ONLY matches a member ("Alice") — zero docs/issues match.
+      // Only the matching member is passed in `items` (mirrors real suggestion filtering).
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[{ id: "m-1", label: "Alice", type: "member" }]}
+            query="Alice"
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+
+      // Category tab bar remains visible with "Issues & Docs" still selected, and member is NOT rendered.
+      expect(screen.getByRole("tab", { name: /Issues & Docs/i })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByText("Alice")).not.toBeInTheDocument();
+
+      // Pressing Enter must NOT insert the hidden member.
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).not.toHaveBeenCalled();
     });
   });
 });

@@ -565,11 +565,12 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// MUL-5442: the brief's Sub-issue Creation section is a
 				// one-line map pointing here. These anchors are the demoted
 				// playbook — if they leave, the brief pointer dangles.
-				"todo starts once unblocked, backlog parks it",
+				"auto-start statuses start once unblocked, parked or unassigned waits",
 				"--status backlog",
 				"`--stage <N>`",
 				"wakes the parent assignee when a stage",
-				"multica issue status <child-id> todo",
+				"multica issue status <parked-child-id> todo",
+				"multica issue assign <unassigned-child-id> --to <agent>",
 				// MUL-8441: the brief's split rule is the short form of this
 				// section; the child-side half depends on the [Parent issue]
 				// block the daemon renders.

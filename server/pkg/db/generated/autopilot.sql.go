@@ -1816,6 +1816,44 @@ func (q *Queries) LockAutopilotForUpdate(ctx context.Context, arg LockAutopilotF
 	return i, err
 }
 
+const lockAutopilotTriggerForUpdate = `-- name: LockAutopilotTriggerForUpdate :one
+SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id FROM autopilot_trigger
+WHERE id = $1 AND autopilot_id = $2
+FOR NO KEY UPDATE
+`
+
+type LockAutopilotTriggerForUpdateParams struct {
+	ID          pgtype.UUID `json:"id"`
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
+}
+
+func (q *Queries) LockAutopilotTriggerForUpdate(ctx context.Context, arg LockAutopilotTriggerForUpdateParams) (AutopilotTrigger, error) {
+	row := q.db.QueryRow(ctx, lockAutopilotTriggerForUpdate, arg.ID, arg.AutopilotID)
+	var i AutopilotTrigger
+	err := row.Scan(
+		&i.ID,
+		&i.AutopilotID,
+		&i.Kind,
+		&i.Enabled,
+		&i.CronExpression,
+		&i.Timezone,
+		&i.NextRunAt,
+		&i.WebhookToken,
+		&i.Label,
+		&i.LastFiredAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Provider,
+		&i.SigningSecret,
+		&i.EventFilters,
+		&i.PublishedByType,
+		&i.PublishedByID,
+		&i.CreatedByType,
+		&i.CreatedByID,
+	)
+	return i, err
+}
+
 const pauseAutopilotsByArchivedProject = `-- name: PauseAutopilotsByArchivedProject :many
 UPDATE autopilot
 SET status = 'paused',

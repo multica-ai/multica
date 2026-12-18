@@ -569,7 +569,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
         </div>
         <nav
           aria-label={t(($) => $.page.title)}
-          className="hidden min-h-0 overflow-y-auto px-2 pb-6 md:block"
+          className="hidden min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel pb-6 md:block"
         >
           {query ? (
             searchResults

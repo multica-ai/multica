@@ -96,7 +96,11 @@ multica mcp --workspace <workspace-slug>
 
 `list_members` 可依姓名或電子郵件（`query`）尋找可見的工作區成員，並傳回 `current_user_id`。建立或更新任務時，將成員的 `user_id` 用作 `assignee_id` 並設定 `assignee_type: member`；篩選任務時也使用同一個 `user_id`。成員關係記錄的 ID 不是負責人 ID。
 
+用 `list_docs` 分頁時，保持 `scope` 不變，把傳回的 `next_offset` 當作下次呼叫的 `offset`，直到回應中不再有 `next_offset`。這裡的偏移量按文件數計算。每頁都會傳回資料夾清單，翻頁期間增刪文件可能導致遺漏或重複。
+
 寫入工具（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
+
+`create_issue` 和 `update_issue` 可用 `YYYY-MM-DD` 格式設定 `start_date` 和 `due_date`。呼叫 `update_issue` 時，傳入 `null` 或 `""` 可清除對應日期，省略欄位則保留原值。同時提交 `description_edits` 和其他欄位時，會先套用描述修改。若第二次寫入失敗，請先重新讀取任務再試一次。
 
 所有呼叫均嚴格套用工作區成員權限、私人專案/文件 ACL 與機器憑證保護；唯讀授權會隱藏寫入工具並直接拒絕寫入呼叫。
 
@@ -108,7 +112,7 @@ multica mcp --workspace <workspace-slug>
 - 查看**討論**時，用 `issue` 呼叫 `get_issue` 取得討論串摘要。要展開討論串，將根評論 ID 傳給 `thread_id`。要讀取較早的討論串或回覆，把 `next_cursor` 當作 `cursor` 傳回，保持 `thread_id` 不變。較早的置頂評論需另外請求，把 `pinned_next_cursor` 傳給 `cursor`。
 - 要接著讀取**任務描述或評論**，呼叫 `get_issue` 時，將 `content_of` 設為 `"description"` 或評論 ID，分別用 `description_next_offset` 或 `content_next_offset` 作為 `offset`。讀取 `omitted_issue_fields` 列出的欄位時，將欄位名稱傳給 `content_of`，從位移量 0 開始，之後每次都帶上第一段傳回的 `digest`。依 `next_offset` 繼續讀取，直到它不再出現。
 
-位移量以位元組計算。如果版本號變更或摘要不符，請捨棄已讀的片段，從位移量 0 重新讀取。
+`get_doc` 和 `get_issue` 的文字位移量以位元組計算。如果版本號變更或摘要不符，請捨棄已讀的片段，從位移量 0 重新讀取。
 
 ### 唯讀 MCP Resources
 

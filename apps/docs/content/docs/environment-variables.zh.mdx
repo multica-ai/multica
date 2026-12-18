@@ -47,7 +47,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | 应用默认 | 日志级别 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 收到终止信号后，开始优雅退出前等待多久 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 运行时离线后可重新连接且不终止在途运行的宽限时间；低于 `150s` 时按 `150s` 处理 |
-| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0`（关闭） | 把分钟字段包含 0 或 30 的自动化时间表（如 `0 9 * * *`、`*/30 * * * *`）错开，避免同时开始。每个时间表在计划时间后固定延迟一段时间再运行，延迟由触发器 ID 决定，在 `0` 到此值之间；其他分钟的时间表照常准时运行。取值为 Go duration，例如 `4m` |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0`（关闭） | 如果 cron 的分钟字段包含 0 或 30，每次触发都会加上由触发器 ID 决定的固定延迟。延迟大于等于零且小于设置的 Go 时长（如 `4m`）。其他时间表不受影响。 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 为每个工作区维护本地搜索索引。评论总量超过 16 MiB 的任务只索引任务本身，本地搜索搜不到这些评论里的内容。设为 `off` 可切回由服务端搜索 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在数据统计页开启 365 天时间范围；如果整年统计查询对数据库压力过大可设为 `off` |
 | `FF_AGENT_QUESTIONS` | `on` | 在新任务简报中说明如何用 `multica issue question ask` 发送提问卡片。设为 `off` 只会隐藏这段说明，智能体仍可提问，成员仍可回答。 |

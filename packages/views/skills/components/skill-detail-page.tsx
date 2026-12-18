@@ -805,7 +805,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
         segments={[listSegment]}
         leaf={<Skeleton className="h-4 w-40" />}
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <div className="flex items-center gap-3">
             <Skeleton className="size-12 rounded-xl" />
             <div className="flex-1 space-y-2">
@@ -993,7 +993,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
   );
 
   const overview = (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8 pb-24")}>
+    <div className={cn(OBJECT_PAGE_BODY, "pb-24")}>
       <div className="space-y-4">
         <ObjectIdentity
           media={<ObjectIconMark icon={SkillIcon} />}
