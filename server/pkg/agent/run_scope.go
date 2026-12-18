@@ -35,6 +35,13 @@ import (
 //     reaches a pipeline whose other members cannot be read (macOS hides the
 //     environment of its own platform binaries such as /bin/sh and tail).
 //
+// A scope lasts as long as its runtime process. A warm Claude or Codex
+// process outlives its run, so parking it stops only the scope's orphans,
+// what no longer descends from the live process (reapRunScopeOrphans); its
+// MCP servers keep running until it exits. An ACP terminal is the daemon's
+// child but joins its runtime's scope (joinRunScope): the terminal's own exit
+// stops nothing, the runtime's does.
+//
 // Nothing started through `multica env start` carries the value: the daemon
 // starts those services itself, outside every run's tree, and they are the
 // supported way to keep a service running after a run.

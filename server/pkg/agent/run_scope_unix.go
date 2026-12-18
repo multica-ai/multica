@@ -41,6 +41,9 @@ type runScope struct {
 	waited bool
 	// remaining is what the stop before cmd.Wait could not end.
 	remaining []runScopeProcess
+	// joined are the scopes of processes the daemon started on the runtime's
+	// behalf (ACP terminals). Their process groups belong to this scope.
+	joined []*runScope
 	// stopCtx ends a stop early; only a scope rebuilt from a crash record,
 	// which a daemon shutdown must be able to interrupt, has one.
 	stopCtx context.Context
@@ -155,7 +158,7 @@ func reapOwnedLeader(cmd *exec.Cmd) error {
 	if s == nil {
 		return cmd.Wait()
 	}
-	remaining := s.stop(!s.cancelled.Load())
+	remaining := s.stop(!s.cancelled.Load(), false)
 	s.mu.Lock()
 	s.waited = true
 	s.remaining = remaining
@@ -200,7 +203,7 @@ func releaseOwnedProcessTree(cmd *exec.Cmd) {
 		releaseProcessGroup(cmd)
 		return
 	}
-	remaining := s.stop(false)
+	remaining := s.stop(false, false)
 	s.mu.Lock()
 	s.remaining = remaining
 	s.mu.Unlock()
@@ -223,7 +226,7 @@ func killOwnedProcessTree(cmd *exec.Cmd) {
 	s.cancelled.Store(true)
 	s.signalLeaderGroup(syscall.SIGKILL)
 	awaitLeaderExit(cmd)
-	remaining := s.stop(false)
+	remaining := s.stop(false, false)
 	s.mu.Lock()
 	s.waited = true
 	s.remaining = remaining
@@ -232,16 +235,48 @@ func killOwnedProcessTree(cmd *exec.Cmd) {
 	releaseProcessGroup(cmd)
 }
 
+// reapRunScopeOrphans stops what a warm runtime's finished run left behind
+// while the runtime itself, and every process still descending from it, keeps
+// running for the next run. The full stop happens when the process exits.
+// Whatever survives is left for that stop.
+func reapRunScopeOrphans(cmd *exec.Cmd) {
+	if s := lookupRunScope(cmd); s != nil {
+		s.stop(true, true)
+	}
+}
+
+// withOwnerRunScope adds owner's scope to env, for a process the daemon starts
+// on the runtime's behalf (an ACP terminal), so the runtime's exit stops
+// whatever that process leaves behind.
+func withOwnerRunScope(owner *exec.Cmd, env []string) []string {
+	if s := lookupRunScope(owner); s != nil && s.token != "" {
+		return withRunScopeEnv(env, s.token)
+	}
+	return env
+}
+
+// joinRunScope puts member's process group into owner's scope. member is
+// reaped on its own schedule; its group is stopped with the owner's.
+func joinRunScope(owner, member *exec.Cmd) {
+	s, m := lookupRunScope(owner), lookupRunScope(member)
+	if s == nil || m == nil {
+		return
+	}
+	s.mu.Lock()
+	s.joined = append(s.joined, m)
+	s.mu.Unlock()
+}
+
 // stopRunScopeLeftovers stops the processes that carry token, started no
 // earlier than since and left since's process group, for a scope whose daemon
 // died before it could. StopProcessGroup stops the group itself. It reports
 // whether it found any, and an error for those it could not stop.
 func stopRunScopeLeftovers(ctx context.Context, token string, since ProcessIdentity) (found bool, err error) {
 	s := &runScope{logger: slog.Default(), leader: since, token: token, stopCtx: ctx}
-	if targets, err := s.scan(); err != nil || len(targets) == 0 {
+	if targets, err := s.scan(false); err != nil || len(targets) == 0 {
 		return false, err
 	}
-	remaining := s.stop(true)
+	remaining := s.stop(true, false)
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
@@ -312,14 +347,16 @@ type runScopeProcess struct {
 // first signal was on its way (actions/runner#4601).
 //
 // It returns what is still running when the budget runs out.
-func (s *runScope) stop(gentle bool) []runScopeProcess {
+// With orphans set it stops only what scan(true) lists, by identity, and
+// leaves the leader's group alone.
+func (s *runScope) stop(gentle, orphans bool) []runScopeProcess {
 	deadline := time.Now().Add(runScopeStopBudget)
 	var termUntil time.Time
 	termed := make(map[ProcessIdentity]bool)
 	groupTermed := false
 	reported := false
 	for {
-		targets, err := s.scan()
+		targets, err := s.scan(orphans)
 		if err != nil {
 			s.logger.Warn("could not list processes left behind by the runtime", "runtime_pid", s.leader.PID, "error", err)
 		}
@@ -351,7 +388,7 @@ func (s *runScope) stop(gentle bool) []runScopeProcess {
 		for _, p := range targets {
 			// A scope rebuilt from a crash record has no leader to hold the
 			// group ID, so it signals each process by identity instead.
-			if p.pgid == s.leader.PID && s.cmd != nil {
+			if p.pgid == s.leader.PID && s.cmd != nil && !orphans {
 				if groupSignalled {
 					continue
 				}
@@ -402,8 +439,10 @@ func (s *runScope) signalProcess(p runScopeProcess, sig syscall.Signal) {
 }
 
 // scan lists the running processes the scope can prove are its own; see
-// run_scope.go for the proofs.
-func (s *runScope) scan() ([]runScopeProcess, error) {
+// run_scope.go for the proofs. With orphans set it lists only those that are
+// not descendants of the live leader: what a warm process's finished run left
+// behind, as opposed to its own children such as MCP servers.
+func (s *runScope) scan(orphans bool) ([]runScopeProcess, error) {
 	all, err := listCursorUnixProcessInfos()
 	if err != nil {
 		return nil, err
@@ -414,6 +453,7 @@ func (s *runScope) scan() ([]runScopeProcess, error) {
 	// takes care of that group.
 	crashed := s.cmd == nil
 	leaderGroup := !crashed && s.leaderGroupIsOurs()
+	joined := s.joinedGroups()
 	byPID := make(map[int]cursorUnixProcessInfo, len(all))
 	proven := make(map[int]bool)
 	var candidates []cursorUnixProcessInfo
@@ -424,7 +464,12 @@ func (s *runScope) scan() ([]runScopeProcess, error) {
 			continue
 		}
 		candidates = append(candidates, info)
-		if (leaderGroup && info.pgid == s.leader.PID) || s.marker(info) == markerPresent {
+		switch marker := s.marker(info); {
+		case leaderGroup && info.pgid == s.leader.PID, marker == markerPresent:
+			proven[info.pid] = true
+		case joined[info.pgid] && marker != markerAbsent:
+			// The group ID is only reused once the group is empty, so
+			// a member that is not visibly someone else's is ours.
 			proven[info.pid] = true
 		}
 	}
@@ -433,7 +478,7 @@ func (s *runScope) scan() ([]runScopeProcess, error) {
 	groups := make(map[int]bool)
 	for pid := range proven {
 		group := byPID[pid].pgid
-		if group <= 1 || group == ownGroup || group == s.leader.PID || groups[group] {
+		if group <= 1 || group == ownGroup || group == s.leader.PID || joined[group] || groups[group] {
 			continue
 		}
 		if leader, ok := byPID[group]; ok && !leader.zombie && !proven[group] &&
@@ -444,11 +489,52 @@ func (s *runScope) scan() ([]runScopeProcess, error) {
 	}
 	var targets []runScopeProcess
 	for _, info := range candidates {
-		if proven[info.pid] || groups[info.pgid] {
-			targets = append(targets, runScopeProcess{pid: info.pid, ppid: info.ppid, pgid: info.pgid, start: info.start})
+		if !proven[info.pid] && !groups[info.pgid] {
+			continue
 		}
+		if orphans && s.descendsFromLeader(info, byPID) {
+			continue
+		}
+		targets = append(targets, runScopeProcess{pid: info.pid, ppid: info.ppid, pgid: info.pgid, start: info.start})
 	}
 	return targets, nil
+}
+
+// joinedGroups returns the IDs of the groups the scope took in that can still
+// only be those groups: their leader still holds the ID, or nothing does.
+func (s *runScope) joinedGroups() map[int]bool {
+	s.mu.Lock()
+	members := append([]*runScope(nil), s.joined...)
+	s.mu.Unlock()
+	var ids []ProcessIdentity
+	for _, m := range members {
+		ids = append(ids, m.leader)
+	}
+	groups := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		info, err := readCursorUnixProcessInfo(id.PID)
+		if (err != nil && piProcessMissing(id.PID, err)) || (err == nil && info.start == id.Start) {
+			groups[id.PID] = true
+		}
+	}
+	return groups
+}
+
+// descendsFromLeader reports whether info is the live leader or one of its
+// descendants. Every link is checked against start times, so a parent PID that
+// was reused since cannot make a process look like a descendant.
+func (s *runScope) descendsFromLeader(info cursorUnixProcessInfo, byPID map[int]cursorUnixProcessInfo) bool {
+	for range len(byPID) {
+		if info.pid == s.leader.PID {
+			return info.start == s.leader.Start && !info.zombie
+		}
+		parent, ok := byPID[info.ppid]
+		if !ok || info.ppid <= 1 || parent.start > info.start {
+			return false
+		}
+		info = parent
+	}
+	return false
 }
 
 func (s *runScope) marker(info cursorUnixProcessInfo) runScopeMarker {

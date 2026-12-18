@@ -1292,9 +1292,13 @@ type hermesClient struct {
 	terminalCtx     context.Context
 	terminalCwd     string
 	terminalEnv     []string
-	terminalMu      sync.Mutex
-	terminals       map[string]*acpTerminal
-	nextTerminalID  int
+	// terminalOwner is the runtime the terminals run for. Its run scope
+	// covers them, so the session's end stops a terminal the agent never
+	// released, and whatever a terminal left behind.
+	terminalOwner  *exec.Cmd
+	terminalMu     sync.Mutex
+	terminals      map[string]*acpTerminal
+	nextTerminalID int
 }
 
 // pendingToolCall buffers state for a tool call while its arguments

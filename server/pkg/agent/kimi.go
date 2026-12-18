@@ -147,6 +147,7 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		terminalCtx:     runCtx,
 		terminalCwd:     opts.Cwd,
 		terminalEnv:     buildEnv(b.cfg.Env),
+		terminalOwner:   cmd,
 		terminals:       make(map[string]*acpTerminal),
 		acceptNotification: func(string) bool {
 			return streamingCurrentTurn.Load()

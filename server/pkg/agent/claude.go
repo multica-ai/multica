@@ -353,6 +353,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			if len(lastRawModelUsage) > 0 {
 				proc.lastCumulativeModelUsage = lastRawModelUsage
 			}
+			// The run is over even though its process stays warm: stop
+			// what it left behind, keeping the process's own children.
+			reapRunScopeOrphans(proc.cmd)
 			b.cfg.WarmPool.Park("claude", sessionID, proc)
 		} else {
 			// A pooled CLI still waiting for its next user frame exits on this

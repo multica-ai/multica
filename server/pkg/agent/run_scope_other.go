@@ -52,3 +52,9 @@ func killOwnedProcessTree(cmd *exec.Cmd) {
 	_, _ = cmd.Process.Wait()
 	releaseProcessGroup(cmd)
 }
+
+func reapRunScopeOrphans(*exec.Cmd) {}
+
+func withOwnerRunScope(_ *exec.Cmd, env []string) []string { return env }
+
+func joinRunScope(_, _ *exec.Cmd) {}

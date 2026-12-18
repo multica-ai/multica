@@ -349,3 +349,103 @@ func TestStopProcessGroupStopsWhatLeftTheGroup(t *testing.T) {
 	}
 	waitRunScopeProcessesGone(t, []int{writer}, 0)
 }
+
+// startRunScopeOwner starts a fake runtime that runs setup and then stays up
+// until its stdin closes, like a warm or ACP runtime between turns.
+func startRunScopeOwner(t *testing.T, setup string) (cmd *exec.Cmd, stdin io.WriteCloser, pidFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile = filepath.Join(dir, "pids")
+	fakePath := filepath.Join(dir, "runtime")
+	writeTestExecutable(t, fakePath, []byte("#!/bin/sh\n"+setup+"cat >/dev/null\n"))
+	cmd = NewCommand(fakePath, nil).exec(context.Background())
+	cmd.Env = append(os.Environ(), "SCOPE_PID_FILE="+pidFile)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := startOwnedProcessTree(cmd, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		signalProcessGroup(cmd, syscall.SIGKILL)
+	})
+	return cmd, stdin, pidFile
+}
+
+func waitRunScopePIDFile(t *testing.T, path string, n int) []int {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if raw, err := os.ReadFile(path); err == nil && len(strings.Fields(string(raw))) >= n {
+			return readRunScopePIDs(t, path)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the fixture did not record %d pids", n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A warm runtime outlives its run. Parking it stops what the run left behind
+// and keeps the runtime's own children (an MCP server); closing it stops the
+// rest.
+func TestReapRunScopeOrphansKeepsTheRuntimesOwnChildren(t *testing.T) {
+	t.Parallel()
+
+	cmd, stdin, pidFile := startRunScopeOwner(t, `sleep 60 </dev/null >/dev/null 2>&1 &
+child=$!
+( sleep 60 </dev/null >/dev/null 2>&1 & echo $! > "$SCOPE_PID_FILE.orphan" )
+printf '%s %s\n' "$child" "$(cat "$SCOPE_PID_FILE.orphan")" > "$SCOPE_PID_FILE"
+`)
+	pids := waitRunScopePIDFile(t, pidFile, 2)
+	child, orphan := pids[0], pids[1]
+
+	reapRunScopeOrphans(cmd)
+	waitRunScopeProcessesGone(t, []int{orphan}, 0)
+	if !runs(t, child) || !runs(t, cmd.Process.Pid) {
+		t.Fatal("parking stopped the runtime or its own child")
+	}
+
+	_ = stdin.Close()
+	if err := waitOwnedProcessTree(cmd); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	waitRunScopeProcessesGone(t, []int{child}, 0)
+}
+
+// An ACP terminal is the daemon's child, run for the agent. Its own exit stops
+// nothing, so the agent can read output from what it left; the session's end
+// stops what the agent never released.
+func TestACPTerminalLeftoversStopWhenTheSessionEnds(t *testing.T) {
+	t.Parallel()
+
+	owner, stdin, _ := startRunScopeOwner(t, "")
+	pidFile := filepath.Join(t.TempDir(), "terminal-pids")
+	c := &hermesClient{
+		terminalCtx:   context.Background(),
+		terminalCwd:   t.TempDir(),
+		terminalEnv:   append(os.Environ(), "SCOPE_PID_FILE="+pidFile),
+		terminalOwner: owner,
+		terminals:     make(map[string]*acpTerminal),
+	}
+	created, err := c.acpTerminalCreate(json.RawMessage(`{"command":` + jsonString(runScopeLeftoverScript) + `}`))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id, _ := created["terminalId"].(string)
+	if _, err := c.acpTerminalResponse("terminal/wait_for_exit", json.RawMessage(`{"terminalId":`+jsonString(id)+`}`)); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	leftover := readRunScopePIDs(t, pidFile)[1]
+	time.Sleep(100 * time.Millisecond)
+	if !runs(t, leftover) {
+		t.Fatal("the terminal's exit stopped what it left behind")
+	}
+
+	_ = stdin.Close()
+	if err := waitOwnedProcessTree(owner); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	waitRunScopeProcessesGone(t, []int{leftover}, 0)
+}
