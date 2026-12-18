@@ -41,7 +41,12 @@ func (h *Handler) RuntimeRestart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if isMachineCredentialActor(r) || member.UserID != rt.OwnerID || !h.requestIsUser(r, rt.OwnerID) || !restartableCLI(rt) {
+	// Check the actor after runtime visibility so out-of-scope IDs still return 404.
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return
+	}
+	if member.UserID != rt.OwnerID || !h.requestIsUser(r, rt.OwnerID) || !restartableCLI(rt) {
 		writeError(w, http.StatusForbidden, "only the owner of a local CLI daemon can restart it")
 		return
 	}
