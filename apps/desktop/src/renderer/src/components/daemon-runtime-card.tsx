@@ -193,7 +193,7 @@ export function DaemonRuntimeActions() {
         {isStopped && (
           <Button size="sm" onClick={handleStart} disabled={actionLoading}>
             {actionLoading ? (
-              <Activity className="size-3.5 mr-1.5 animate-pulse" />
+              <Activity className="size-3.5 mr-1.5 animate-pulse motion-reduce:animate-none" />
             ) : (
               <Play className="size-3.5 mr-1.5" />
             )}
@@ -221,7 +221,7 @@ export function DaemonRuntimeActions() {
             </span>
             <Button size="sm" onClick={handleReauth} disabled={actionLoading}>
               {actionLoading ? (
-                <Activity className="size-3.5 mr-1.5 animate-pulse" />
+                <Activity className="size-3.5 mr-1.5 animate-pulse motion-reduce:animate-none" />
               ) : (
                 <LogIn className="size-3.5 mr-1.5" />
               )}
@@ -232,7 +232,7 @@ export function DaemonRuntimeActions() {
 
         {(isTransitioning || isInstalling) && (
           <Button size="sm" variant="outline" disabled>
-            <Activity className="size-3.5 mr-1.5 animate-pulse" />
+            <Activity className="size-3.5 mr-1.5 animate-pulse motion-reduce:animate-none" />
             {daemonStateLabel(status.state, t)}
           </Button>
         )}

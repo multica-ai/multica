@@ -262,7 +262,8 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 		return
 	}
 	var rpcRequest remoteMCPRequest
-	if err := json.Unmarshal(raw, &rpcRequest); err != nil || rpcRequest.JSONRPC != "2.0" {
+	// A null id could match any response on a shared SSE stream; MCP forbids it.
+	if err := json.Unmarshal(raw, &rpcRequest); err != nil || rpcRequest.JSONRPC != "2.0" || bytes.Equal(bytes.TrimSpace(rpcRequest.ID), []byte("null")) {
 		writeRemoteMCPError(w, rpcRequest.ID, -32600, "Remote MCP request is invalid")
 		return
 	}
@@ -319,7 +320,9 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 		return
 	}
 	var responseBody []byte
-	if rpcRequest.Method == "tools/list" {
+	isSSE := strings.HasPrefix(strings.ToLower(strings.TrimSpace(response.Header.Get("Content-Type"))), "text/event-stream")
+	decodedSSE := len(bytes.TrimSpace(rpcRequest.ID)) > 0 && isSSE
+	if rpcRequest.Method == "tools/list" || decodedSSE {
 		// Decode while reading: an SSE stream may stay open after the response.
 		responseBody, err = remotemcp.ReadResponse(response, rpcRequest.ID)
 	} else {
@@ -345,6 +348,8 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 			writeRemoteMCPError(w, rpcRequest.ID, -32004, "Remote MCP tool schema changed and requires review")
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+	} else if decodedSSE {
 		w.Header().Set("Content-Type", "application/json")
 	} else if contentType := response.Header.Get("Content-Type"); contentType != "" {
 		w.Header().Set("Content-Type", contentType)
@@ -396,7 +401,7 @@ func (proxy *remoteMCPProxy) filterToolsListResponse(raw []byte) ([]byte, error)
 	}
 	byName := make(map[string]json.RawMessage, len(tools))
 	for _, tool := range tools {
-		canonical, err := canonicalRemoteMCPJSON(tool.InputSchema)
+		canonical, err := remotemcp.CanonicalInputSchema(tool.InputSchema)
 		if err != nil {
 			return nil, err
 		}
@@ -419,15 +424,6 @@ func (proxy *remoteMCPProxy) filterToolsListResponse(raw []byte) ([]byte, error)
 	return json.Marshal(response)
 }
 
-func canonicalRemoteMCPJSON(raw json.RawMessage) (json.RawMessage, error) {
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, err
-	}
-	canonical, err := json.Marshal(value)
-	return json.RawMessage(canonical), err
-}
-
 func writeRemoteMCPError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
 	if len(id) == 0 {
 		id = json.RawMessage("null")
@@ -440,6 +436,10 @@ func writeRemoteMCPError(w http.ResponseWriter, id json.RawMessage, code int, me
 	})
 }
 
+// mergeTaskRemoteMCPConfig adds the overlay's mcpServers to base. Every other
+// top-level key of base is kept as-is: an OpenCode agent may keep its own
+// servers in the provider-native `mcp` container, which the OpenCode adapter
+// reads alongside mcpServers.
 func mergeTaskRemoteMCPConfig(base, overlay json.RawMessage) (json.RawMessage, error) {
 	if len(overlay) == 0 {
 		return base, nil
@@ -450,20 +450,29 @@ func mergeTaskRemoteMCPConfig(base, overlay json.RawMessage) (json.RawMessage, e
 	if err := json.Unmarshal(overlay, &overlayDocument); err != nil {
 		return nil, err
 	}
-	baseDocument := struct {
-		MCPServers map[string]json.RawMessage `json:"mcpServers"`
-	}{MCPServers: map[string]json.RawMessage{}}
+	baseDocument := map[string]json.RawMessage{}
 	trimmed := bytes.TrimSpace(base)
 	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		if err := json.Unmarshal(trimmed, &baseDocument); err != nil {
 			return nil, err
 		}
-		if baseDocument.MCPServers == nil {
-			baseDocument.MCPServers = map[string]json.RawMessage{}
+		if baseDocument == nil {
+			baseDocument = map[string]json.RawMessage{}
+		}
+	}
+	servers := map[string]json.RawMessage{}
+	if raw, ok := baseDocument["mcpServers"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if err := json.Unmarshal(raw, &servers); err != nil {
+			return nil, err
 		}
 	}
 	for name, server := range overlayDocument.MCPServers {
-		baseDocument.MCPServers[name] = server
+		servers[name] = server
 	}
+	encoded, err := json.Marshal(servers)
+	if err != nil {
+		return nil, err
+	}
+	baseDocument["mcpServers"] = encoded
 	return json.Marshal(baseDocument)
 }

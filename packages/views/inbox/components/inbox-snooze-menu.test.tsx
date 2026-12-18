@@ -42,15 +42,27 @@ describe("InboxSnoozeMenu", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("offers five durations, each with the time it ends", async () => {
+  it("offers two relative hour options and two 9:00 calendar anchors", async () => {
     renderWithI18n(<Harness />);
     const items = await screen.findAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "1 hour3:20 PM",
-      "3 hours5:20 PM",
-      "1 daytomorrow 2:20 PM",
-      "3 daysThu 2:20 PM",
-      "1 weekNov 23, 2:20 PM",
+      "In 1 hour3:20 PM",
+      "In 3 hours5:20 PM",
+      "TomorrowTue 9:00 AM",
+      "Next weekNov 23, 9:00 AM",
+      "Pick a date and time...",
+    ]);
+  });
+
+  it("offers 'Today' after midnight until 06:00", async () => {
+    vi.setSystemTime(new Date(2026, 10, 17, 1, 30));
+    renderWithI18n(<Harness />);
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "In 1 hour2:30 AM",
+      "In 3 hours4:30 AM",
+      "Today9:00 AM",
+      "Next weekMon 9:00 AM",
       "Pick a date and time...",
     ]);
   });
@@ -84,14 +96,14 @@ describe("InboxSnoozeMenu", () => {
     renderWithI18n(<Harness />);
     fireEvent.click(await screen.findByRole("menuitem", { name: /Pick a date and time/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Back" }));
-    expect(await screen.findByRole("menuitem", { name: /^1 hour/ })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /^In 1 hour/ })).toBeInTheDocument();
   });
 
   it("reads the clock when the parent opens it, as H and the hover card do", async () => {
     renderWithI18n(<Harness initialOpen={false} />);
     vi.setSystemTime(new Date(2026, 10, 16, 16, 20));
     fireEvent.click(screen.getByText("Open from outside"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^In 1 hour/ }));
     expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 16, 17, 20));
   });
 
@@ -102,6 +114,6 @@ describe("InboxSnoozeMenu", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "Back" }), { key: "Escape" });
     await vi.waitUntil(() => !screen.queryByText("Pick a date and time"));
     fireEvent.click(screen.getByText("Open from outside"));
-    expect(await screen.findByRole("menuitem", { name: /^1 hour/ })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /^In 1 hour/ })).toBeInTheDocument();
   });
 });

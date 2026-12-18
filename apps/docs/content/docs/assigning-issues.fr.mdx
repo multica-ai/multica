@@ -60,13 +60,13 @@ Si le projet passe régulièrement le travail entre plusieurs personnes ou agent
 
 **Ne pas démarrer maintenant** dans la boîte de dialogue de confirmation enregistre l'assigné sans créer d'exécution cette fois-ci. Utilisez-le pour régler d'abord la question du responsable, puis démarrer une fois le contexte ou les dépendances prêts.
 
-`backlog` ne lance pas non plus d'exécution lors de l'assignation. L'exécution ne suit qu'une fois la tâche sortie de `backlog`, ou après une demande adressée à l'assigné dans un commentaire ultérieur.
+Dans un **statut en attente**, la création d’une tâche ou son assignation à un agent ou à un squad ne lance aucune exécution. Consultez la colonne **Démarrage auto** dans **Paramètres → Workflows → Bibliothèque d’états**. Si le démarrage automatique est désactivé pour À planifier, choisissez **Assigner dans À planifier** pour attendre ou **Passer à Faire et démarrer** pour commencer.
 
-Lorsque la tâche a déjà un agent ou un squad comme responsable, la sortir de `backlog` ouvre la même boîte de dialogue, car c'est ce changement de statut qui lance l'exécution. Elle propose le même bouton **Ne pas démarrer maintenant**, qui change le statut sans réveiller l'agent. La boîte de dialogue apparaît pour toute cible autre que `backlog` lui-même et que les statuts des catégories `done` ou `closed`.
+Lorsque la tâche a déjà un agent ou un squad comme responsable, la sortir d'un statut en attente ouvre la boîte de dialogue de confirmation, car c'est ce changement de statut qui lance l'exécution. Elle propose **Ne pas démarrer maintenant** pour changer le statut sans réveiller l'agent. La boîte de dialogue apparaît pour toute cible autre qu'un autre statut en attente ou un statut de catégorie `done` ou `closed`.
 
-Seul le statut fixe `backlog` fonctionne ainsi. Un [statut personnalisé](/issues#statuts-personnalisés) de la catégorie `unstarted` ne met **pas** le travail en attente : assigner un agent à une tâche dans ce statut lance immédiatement une exécution. Les tâches déjà en `done` ou `cancelled` lancent quand même une exécution immédiatement lorsqu'elles sont assignées ou réassignées à un agent.
+Les administrateurs peuvent activer ou désactiver **Démarrer les agents automatiquement** sur `backlog` et sur tout [statut personnalisé](/issues#statuts-personnalisés) non terminal (`todo` démarre toujours automatiquement, et les statuts terminaux `done` / `closed` ne lancent jamais d'exécution). Les nouveaux espaces de travail activent par défaut le démarrage automatique sur `backlog`. Les espaces existants conservent leur réglage. Changer ce réglage ne s'applique qu'aux créations, assignations et déplacements futurs, sans déclencher rétroactivement les tâches existantes.
 
-Une tâche qui attend des [bloqueurs](/issues#relations) non terminés (manuels ou d'étapes précédentes) ne lance pas non plus d'exécution lors de l'assignation ; elle démarre automatiquement dès que tous ses bloqueurs atteignent un statut de catégorie `done` ou `closed` (`cancelled` inclus) ou sont retirés, sauf si elle est en `backlog`.
+Une tâche qui attend des [bloqueurs](/issues#relations) non terminés (manuels ou d'étapes précédentes) ne lance pas non plus d'exécution lors de l'assignation ; elle démarre automatiquement dès que tous ses bloqueurs atteignent un statut de catégorie `done` ou `closed` (`cancelled` inclus) ou sont retirés, sauf si elle est dans un statut en attente.
 
 ## Droits d'assignation
 
@@ -83,7 +83,7 @@ Les propriétaires et administrateurs de l'espace de travail peuvent gérer les 
 Passer l'assignation à un autre agent lance une nouvelle exécution pour le nouvel assigné ; choisir un membre change seulement l'assigné et ne lance aucun outil de codage IA. Retirer l'assigné ne crée pas non plus d'exécution.
 
 <Callout type="warning">
-Changer ou retirer le responsable n’arrête généralement pas une exécution en cours. Arrêtez-la dans le journal d’exécution si nécessaire. Lors d’un [passage de relais de workflow](/workflows), la confirmation permet aussi d’arrêter ou d’annuler l’exécution de l’agent précédent en déplaçant la tâche.
+Changer ou retirer le responsable n’arrête généralement pas une exécution en cours. Arrêtez-la dans le journal d’exécution si nécessaire. Lors d’un [passage de relais de workflow](/workflows), la confirmation permet aussi d’arrêter ou d’annuler l’exécution de l’agent précédent en déplaçant la tâche. Une exécution encore en attente de démarrage est différente : quand la tâche passe à quelqu’un d’autre ou quitte `in_review`, l’exécution en attente de l’agent précédent est annulée, car elle attendait un travail dont la tâche n’a plus besoin. Lors d’un passage de relais de workflow, c’est le choix fait dans la confirmation qui s’applique. Sinon, une exécution en attente suit la tâche vers son nouveau statut. Les exécutions qui répondent à un commentaire sont toujours conservées.
 </Callout>
 
 ## Utiliser le CLI
@@ -97,9 +97,9 @@ multica issue assign MUL-42 --unassign
 
 Dans les scripts, utilisez `--to-id <uuid>` pour éviter de cibler un mauvais objet portant le même nom. Retrouvez les UUID avec `multica agent list --output json` ou `multica workspace member list --output json`.
 
-Utilisez `--no-start` lorsque l'assignation doit enregistrer le responsable sans créer de nouvelle exécution — par exemple lorsque le même agent traite déjà la tâche depuis une autre exécution. La même option est disponible sur `issue update` et `issue status`. Si un flux qui ne fait qu'enregistrer le responsable modifie à la fois l'assignation et le statut, passez-la aux deux commandes : neutraliser le déclenchement de l'assignation ne neutralise pas une exécution déclenchée ensuite par le changement de statut.
+Utilisez `--no-start` lorsque l'assignation doit enregistrer le responsable sans créer de nouvelle exécution — par exemple lorsque le même agent traite déjà la tâche depuis une autre exécution. La même option est disponible sur `issue create`, `issue update` et `issue status`. Si un flux qui ne fait qu'enregistrer le responsable modifie à la fois l'assignation et le statut, passez-la aux deux commandes : neutraliser le déclenchement de l'assignation ne neutralise pas une exécution déclenchée ensuite par le changement de statut.
 
-Si une assignation ou un changement de statut ne démarre aucune exécution — par exemple parce que la tâche est en `backlog` ou que l'agent n'a pas de runtime — la commande en indique la raison sur stderr. Avec `--no-start`, elle n'affiche une note sur stderr que si l'option a effectivement empêché une exécution que la modification aurait autrement déclenchée (comme un passage de relais de workflow vers un agent), en restant silencieuse pour les autres cas sans exécution. `issue batch update` affiche la même indication dans sa colonne de raison.
+Si une assignation ou un changement de statut ne démarre aucune exécution — par exemple parce que la tâche est dans un statut en attente ou que l'agent n'a pas de runtime — la commande en indique la raison sur stderr. Avec `--no-start`, elle n'affiche une note sur stderr que si l'option a effectivement empêché une exécution que la modification aurait autrement déclenchée (comme un passage de relais de workflow vers un agent), en restant silencieuse pour les autres cas sans exécution. `issue batch update` affiche la même indication dans sa colonne de raison.
 
 ## Étapes suivantes
 

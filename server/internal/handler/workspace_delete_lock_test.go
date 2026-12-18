@@ -17,20 +17,72 @@ func setWorkspaceDeleteLockTimeoutForTest(t *testing.T, v time.Duration) {
 	t.Cleanup(func() { workspaceDeleteLockTimeoutOverride = 0 })
 }
 
-// TestDeleteWorkspace_FailsFastWhenRollupLockHeld is the regression test for
-// MUL-5983: "clicking delete workspace does nothing".
-//
-// The teardown transaction takes global advisory lock 4246 so the
-// task_usage_hourly rollup cannot write aggregates for a workspace that is
-// being torn down. That lock is batch-held — a rollup tick, a backfill run, or
-// (before migration 272) a cancelled tick that leaked it — and nothing above
-// this handler has a deadline: the desktop client's fetch has no timeout, so
-// an unbounded wait leaves the delete dialog spinning on "Deleting…" until the
-// app is force quit, and the workspace is never deleted.
-//
-// With SET LOCAL lock_timeout in place the same contention has to surface as a
-// bounded, retryable 503 while the workspace stays intact.
-func TestDeleteWorkspace_FailsFastWhenRollupLockHeld(t *testing.T) {
+// createDeleteLockTestWorkspace creates a workspace owned by testUserID and
+// removes whatever is left of it when the test ends.
+func createDeleteLockTestWorkspace(t *testing.T, slug string) string {
+	t.Helper()
+	ctx := context.Background()
+	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+
+	var wsID string
+	if err := testPool.QueryRow(ctx, `
+INSERT INTO workspace (name, slug, description)
+VALUES ($1, $2, $3)
+RETURNING id
+`, "Handler Test "+slug, slug, "DeleteWorkspace lock test").Scan(&wsID); err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+	})
+
+	if _, err := testPool.Exec(ctx, `
+INSERT INTO member (workspace_id, user_id, role)
+VALUES ($1, $2, 'owner')
+`, wsID, testUserID); err != nil {
+		t.Fatalf("create owner member: %v", err)
+	}
+	return wsID
+}
+
+// deleteWorkspaceWithDeadline runs DeleteWorkspace on its own goroutine so a
+// handler stuck on a lock fails the test instead of hanging the test binary.
+// unblock is called on the deadline to let the handler return.
+func deleteWorkspaceWithDeadline(t *testing.T, wsID string, deadline time.Duration, unblock func()) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	req := newRequest("DELETE", "/api/workspaces/"+wsID, nil)
+	req = withURLParam(req, "id", wsID)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		testHandler.DeleteWorkspace(w, req)
+	}()
+	select {
+	case <-done:
+	case <-time.After(deadline):
+		unblock()
+		<-done
+		t.Fatal("DeleteWorkspace was still waiting at the deadline — this is the hang users see as 'delete workspace does nothing' (MUL-5983)")
+	}
+	return w
+}
+
+func workspaceExists(t *testing.T, wsID string) bool {
+	t.Helper()
+	var exists bool
+	if err := testPool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM workspace WHERE id = $1)`, wsID).Scan(&exists); err != nil {
+		t.Fatalf("verify workspace: %v", err)
+	}
+	return exists
+}
+
+// TestDeleteWorkspace_DoesNotWaitForRollupLock: a task_usage_hourly rollup tick
+// holds global advisory lock 4246 for the whole tick, which can be minutes.
+// Deleting an unrelated workspace during a tick must not wait for it — when the
+// teardown took 4246 itself, such a delete failed with "workspace deletion is
+// temporarily blocked by another operation" once its lock wait ran out.
+func TestDeleteWorkspace_DoesNotWaitForRollupLock(t *testing.T) {
 	if testPool == nil {
 		t.Skip("DATABASE_URL not set; skipping live-Postgres workspace delete lock test")
 	}
@@ -41,12 +93,11 @@ func TestDeleteWorkspace_FailsFastWhenRollupLockHeld(t *testing.T) {
 	// the same database, and its own 4246 tests read the lock's state (MUL-3980).
 	lockRollupSingleton(t)
 
-	// The request waits this budget out in full on 4246, which is never
-	// released, so it only has to be long enough to be a real wait.
-	setWorkspaceDeleteLockTimeoutForTest(t, 100*time.Millisecond)
+	// A real wait on 4246 would run out this budget and answer 503.
+	setWorkspaceDeleteLockTimeoutForTest(t, 2*time.Second)
 
 	// Hold 4246 on a pinned connection for the duration of the request, the
-	// way a running rollup tick (or a leaked one) holds it in production.
+	// way a running rollup tick holds it in production.
 	holder, err := testPool.Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire advisory lock holder: %v", err)
@@ -55,10 +106,9 @@ func TestDeleteWorkspace_FailsFastWhenRollupLockHeld(t *testing.T) {
 		holder.Release()
 		t.Fatalf("hold advisory lock 4246: %v", err)
 	}
-	// Idempotent: the deadline branch below releases the holder early to
-	// unblock the handler, and the defer still runs afterwards. A second
-	// Exec/Release on a returned pgxpool connection panics, which would
-	// replace the assertion failure with a stack trace.
+	// Idempotent: the deadline branch releases the holder early to unblock
+	// the handler, and the cleanup still runs afterwards. A second
+	// Exec/Release on a returned pgxpool connection panics.
 	var releaseOnce sync.Once
 	releaseHolder := func() {
 		releaseOnce.Do(func() {
@@ -66,114 +116,119 @@ func TestDeleteWorkspace_FailsFastWhenRollupLockHeld(t *testing.T) {
 			holder.Release()
 		})
 	}
-	defer releaseHolder()
+	t.Cleanup(releaseHolder)
 
-	const slug = "handler-tests-delete-lock"
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	wsID := createDeleteLockTestWorkspace(t, "handler-tests-delete-rollup-lock")
 
-	var wsID string
-	if err := testPool.QueryRow(ctx, `
-INSERT INTO workspace (name, slug, description)
-VALUES ($1, $2, $3)
-RETURNING id
-`, "Handler Test Delete Lock", slug, "DeleteWorkspace lock timeout test").Scan(&wsID); err != nil {
-		t.Fatalf("create workspace: %v", err)
+	w := deleteWorkspaceWithDeadline(t, wsID, 15*time.Second, releaseHolder)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 while a rollup holds advisory lock 4246, got %d: %s", w.Code, w.Body.String())
 	}
-	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
-	})
-
-	if _, err := testPool.Exec(ctx, `
-INSERT INTO member (workspace_id, user_id, role)
-VALUES ($1, $2, 'owner')
-`, wsID, testUserID); err != nil {
-		t.Fatalf("create owner member: %v", err)
-	}
-
-	// The handler runs on its own goroutine so a regression shows up as a
-	// failed deadline here instead of hanging the whole test binary.
-	w := httptest.NewRecorder()
-	req := newRequest("DELETE", "/api/workspaces/"+wsID, nil)
-	req = withURLParam(req, "id", wsID)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		testHandler.DeleteWorkspace(w, req)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(15 * time.Second):
-		// Unblock the handler so the test binary can still shut down cleanly.
-		releaseHolder()
-		<-done
-		t.Fatal("DeleteWorkspace blocked on advisory lock 4246 instead of timing out — this is the hang users see as 'delete workspace does nothing' (MUL-5983)")
-	}
-
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected 503 while advisory lock 4246 is held, got %d: %s", w.Code, w.Body.String())
-	}
-
-	var exists bool
-	if err := testPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace WHERE id = $1)`, wsID).Scan(&exists); err != nil {
-		t.Fatalf("verify workspace: %v", err)
-	}
-	if !exists {
-		t.Fatal("workspace must survive a teardown that never got its locks")
+	if workspaceExists(t, wsID) {
+		t.Fatal("workspace still exists after a successful delete")
 	}
 }
 
-// TestDeleteWorkspace_SucceedsWhenRollupLockIsFree is the counterpart: the
-// lock timeout must not make an uncontended delete flaky.
-func TestDeleteWorkspace_SucceedsWhenRollupLockIsFree(t *testing.T) {
+// TestDeleteWorkspace_SkipsUsageRollupRowsHeldByRollup: a tick recomputing
+// this workspace's usage holds row locks on its task_usage_hourly rows until
+// the tick commits. The teardown deletes the rows it can lock and leaves the
+// held ones to the final workspace object purge pass instead of waiting.
+func TestDeleteWorkspace_SkipsUsageRollupRowsHeldByRollup(t *testing.T) {
 	if testPool == nil {
 		t.Skip("DATABASE_URL not set; skipping live-Postgres workspace delete lock test")
 	}
 	ctx := context.Background()
 
-	// The teardown itself waits on 4246 under a 500 ms budget, so a rollup
-	// test holding that lock in the parallel internal/scheduler binary would
-	// turn this "uncontended" delete into a 503. Same guard, same reason.
+	// The fixture's dirty row is rollup input: keep rollup ticks from the
+	// parallel test binaries from consuming it mid-test.
 	lockRollupSingleton(t)
+	setWorkspaceDeleteLockTimeoutForTest(t, 2*time.Second)
 
-	setWorkspaceDeleteLockTimeoutForTest(t, 500*time.Millisecond)
-
-	const slug = "handler-tests-delete-lock-free"
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
-
-	var wsID string
-	if err := testPool.QueryRow(ctx, `
-INSERT INTO workspace (name, slug, description)
-VALUES ($1, $2, $3)
-RETURNING id
-`, "Handler Test Delete Lock Free", slug, "DeleteWorkspace lock timeout test").Scan(&wsID); err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	wsID := createDeleteLockTestWorkspace(t, "handler-tests-delete-rollup-rows")
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM task_usage_hourly WHERE workspace_id = $1`, wsID)
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM task_usage_hourly_dirty WHERE workspace_id = $1`, wsID)
 	})
 
 	if _, err := testPool.Exec(ctx, `
-INSERT INTO member (workspace_id, user_id, role)
-VALUES ($1, $2, 'owner')
-`, wsID, testUserID); err != nil {
-		t.Fatalf("create owner member: %v", err)
+INSERT INTO task_usage_hourly (bucket_hour, workspace_id, runtime_id, agent_id, provider, model)
+VALUES (date_trunc('hour', now()), $1, gen_random_uuid(), gen_random_uuid(), 'test', 'held'),
+       (date_trunc('hour', now()), $1, gen_random_uuid(), gen_random_uuid(), 'test', 'free')
+`, wsID); err != nil {
+		t.Fatalf("seed task_usage_hourly: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+INSERT INTO task_usage_hourly_dirty (bucket_hour, workspace_id, runtime_id, agent_id, provider, model)
+VALUES (date_trunc('hour', now()), $1, gen_random_uuid(), gen_random_uuid(), 'test', 'free')
+`, wsID); err != nil {
+		t.Fatalf("seed task_usage_hourly_dirty: %v", err)
 	}
 
-	w := httptest.NewRecorder()
-	req := newRequest("DELETE", "/api/workspaces/"+wsID, nil)
-	req = withURLParam(req, "id", wsID)
-	testHandler.DeleteWorkspace(w, req)
+	// Stand in for a tick that is upserting the 'held' row right now.
+	tick, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin rollup stand-in: %v", err)
+	}
+	var endTickOnce sync.Once
+	endTick := func() { endTickOnce.Do(func() { _ = tick.Rollback(context.Background()) }) }
+	t.Cleanup(endTick)
+	if _, err := tick.Exec(ctx, `
+SELECT 1 FROM task_usage_hourly WHERE workspace_id = $1 AND model = 'held' FOR UPDATE
+`, wsID); err != nil {
+		t.Fatalf("lock held rollup row: %v", err)
+	}
 
+	w := deleteWorkspaceWithDeadline(t, wsID, 15*time.Second, endTick)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 while a rollup holds one of the workspace's rows, got %d: %s", w.Code, w.Body.String())
+	}
+	endTick()
+
+	if workspaceExists(t, wsID) {
+		t.Fatal("workspace still exists after a successful delete")
+	}
+	var hourlyModels []string
+	rows, err := testPool.Query(ctx, `SELECT model FROM task_usage_hourly WHERE workspace_id = $1 ORDER BY model`, wsID)
+	if err != nil {
+		t.Fatalf("read task_usage_hourly: %v", err)
+	}
+	for rows.Next() {
+		var model string
+		if err := rows.Scan(&model); err != nil {
+			t.Fatalf("scan task_usage_hourly: %v", err)
+		}
+		hourlyModels = append(hourlyModels, model)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read task_usage_hourly: %v", err)
+	}
+	if len(hourlyModels) != 1 || hourlyModels[0] != "held" {
+		t.Fatalf("task_usage_hourly rows left = %v, want only the row the rollup held", hourlyModels)
+	}
+	var dirtyLeft int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM task_usage_hourly_dirty WHERE workspace_id = $1`, wsID).Scan(&dirtyLeft); err != nil {
+		t.Fatalf("count task_usage_hourly_dirty: %v", err)
+	}
+	if dirtyLeft != 0 {
+		t.Fatalf("%d task_usage_hourly_dirty rows left, want the unheld row deleted", dirtyLeft)
+	}
+}
+
+// TestDeleteWorkspace_SucceedsWithoutContention: the lock timeout must not make
+// an uncontended delete flaky.
+func TestDeleteWorkspace_SucceedsWithoutContention(t *testing.T) {
+	if testPool == nil {
+		t.Skip("DATABASE_URL not set; skipping live-Postgres workspace delete lock test")
+	}
+	setWorkspaceDeleteLockTimeoutForTest(t, 500*time.Millisecond)
+
+	wsID := createDeleteLockTestWorkspace(t, "handler-tests-delete-lock-free")
+
+	w := deleteWorkspaceWithDeadline(t, wsID, 15*time.Second, func() {})
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 from an uncontended delete, got %d: %s", w.Code, w.Body.String())
 	}
-
-	var exists bool
-	if err := testPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace WHERE id = $1)`, wsID).Scan(&exists); err != nil {
-		t.Fatalf("verify workspace: %v", err)
-	}
-	if exists {
+	if workspaceExists(t, wsID) {
 		t.Fatal("workspace still exists after a successful delete")
 	}
 }

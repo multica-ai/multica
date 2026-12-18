@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
@@ -19,7 +20,10 @@ const { apiMock, providers, sockets } = vi.hoisted(() => ({
   sockets: [] as Array<{ destroyed: boolean }>,
 }));
 
-vi.mock("@multica/core/api", () => ({ api: apiMock }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: apiMock,
+}));
 vi.mock("@hocuspocus/provider", () => {
   class HocuspocusProviderWebsocket {
     status = "disconnected";
@@ -201,6 +205,20 @@ describe("prefetchDocLive", () => {
     expect(apiMock.createDocCollabTicket).toHaveBeenCalledTimes(2);
   });
 
+  it("edits a doc too long for live editing solo, without turning other docs solo", async () => {
+    const { ApiError } = await import("@multica/core/api");
+    const { url, docId } = ids();
+    apiMock.createDocCollabTicket.mockRejectedValueOnce(
+      new ApiError("too long", 409, "Conflict", { code: "doc_too_large_for_live" }),
+    );
+    await expect(prefetchDocLive(url, docId, "u1")).resolves.toEqual({ enabled: false });
+    expect(peekDocLive(url, docId, "u1")).toEqual({ enabled: false });
+    expect(liveEditingOff.has(url)).toBe(false);
+    // The answer is kept like any other: opening the doc does not ask again.
+    await prefetchDocLive(url, docId, "u1");
+    expect(apiMock.createDocCollabTicket).toHaveBeenCalledTimes(1);
+  });
+
   it("forgets a failed request so the next one retries", async () => {
     const { url, docId } = ids();
     apiMock.createDocCollabTicket.mockRejectedValueOnce(new Error("offline"));
@@ -212,6 +230,23 @@ describe("prefetchDocLive", () => {
 });
 
 describe("doc sessions", () => {
+  it("ends a synced session when its replacement ticket requires solo editing", async () => {
+    vi.useFakeTimers();
+    const { ApiError } = await import("@multica/core/api");
+    const { url, docId } = ids();
+    const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    const provider = providers.at(-1)!;
+    provider.config.onSynced({ state: true });
+    apiMock.createDocCollabTicket.mockRejectedValueOnce(
+      new ApiError("too long", 409, "Conflict", { code: "doc_too_large_for_live" }),
+    );
+    provider.config.onClose({ event: { reason: "reauthenticate" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(session.getState()).toMatchObject({ synced: false, solo: true });
+    expect(findDocSession(url, docId, "u1")).toBeUndefined();
+    releaseDocSession(session, { discard: true });
+  });
+
   it("shows the saved state before syncing and joins with the prefetched ticket once", async () => {
     const { url, docId } = ids();
     apiMock.createDocCollabTicket.mockResolvedValueOnce(ticket(docId, { state: savedState("hello") }));
@@ -353,6 +388,25 @@ describe("doc sessions", () => {
     expect([provider.tokensSent, provider.syncs]).toEqual([1, 1]);
     expect(JSON.parse(await provider.config.token()).ticket).toBe("fresh");
     releaseDocSession(session, { discard: true });
+  });
+
+  it("does not carry flushed edits into solo mode after a reset", async () => {
+    const { ApiError } = await import("@multica/core/api");
+    const { url, docId } = ids();
+    const previous = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    previous.ydoc.getText("t").insert(0, "already saved");
+    expect(previous.edited).toBe(true);
+    providers.at(-1)!.config.onClose({ event: { reason: "document-reset" } });
+    releaseDocSession(previous);
+
+    const fresh = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    apiMock.createDocCollabTicket.mockRejectedValueOnce(
+      new ApiError("too long", 409, "Conflict", { code: "doc_too_large_for_live" }),
+    );
+    await expect(providers.at(-1)!.config.token()).rejects.toThrow("live editing is off");
+    expect(fresh.getState().solo).toBe(true);
+    expect(fresh.edited).toBe(false);
+    releaseDocSession(fresh, { discard: true });
   });
 
   it("ends a reset session once its page lets go, and starts the next one fresh", () => {

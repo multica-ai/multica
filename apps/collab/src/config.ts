@@ -17,7 +17,8 @@ export interface CollabConfig {
   /** Longest a continuously edited document goes unsaved. */
   storeMaxDebounceMs: number;
   /** Largest WebSocket message accepted, before authentication too. The API
-   *  stores at most 2 MB of Markdown; a sync of that is a few times larger. */
+   *  stores at most 65,536 characters of Markdown, but a sync carries the Yjs
+   *  state, which keeps the document's history and grows well past that. */
   maxMessageBytes: number;
   /** Live connections one person or agent may hold across all documents. */
   maxConnectionsPerActor: number;

@@ -39,6 +39,8 @@ multica skill import --file ./review-helper.skill
 
 匯入時如果工作區已經存在同名 skill，可以停止匯入、覆蓋原內容、使用新名稱儲存，或跳過。透過匯入覆蓋僅限該 skill 的建立者本人；工作區 `admin` 即使可以在應用內編輯它，也不能用匯入的方式覆蓋。要為已在工作區裡的 skill 拉取新版本，請改用[更新已匯入的 skill](#更新已匯入的-skill)。
 
+從 URL 匯入時，`HTTPS://` 與 `https://` 等效。儲存庫名稱、分支名稱和檔案路徑的大小寫會保留。
+
 ## 更新已匯入的 skill
 
 從 GitHub、ClawHub 或 Skills.sh 匯入的 skill 會記住它的來源。要拉取最新版本，在 skill 頁面點選**更新**（或在列表行選單裡選"從來源更新"），也可以用 CLI：
@@ -81,7 +83,9 @@ scripts/check.sh
 
 ## 新增到 AI 代理
 
-建立或匯入 skill 後，還要把它新增到具體的 AI 代理：在 skill 頁面選擇 **新增到 AI 代理**，或開啟 AI 代理的 **Skills** 標籤頁點 **新增 skill**。AI 代理按 skill 的描述判斷什麼時候載入它。
+建立或匯入 skill 後，可以把它新增到具體的 AI 代理以便常駐自動發現：在 skill 頁面選擇 **新增到 AI 代理**，或開啟 AI 代理的 **Skills** 標籤頁點 **新增 skill**。AI 代理按 skill 的描述判斷什麼時候載入它。也可以在私聊訊息或任務評論中輸入 `$` 選擇你有權檢視的工作區 skill，僅在本次執行臨時掛載，無需永久繫結（需同時滿足傳送者與本次執行的權限要求）。
+
+請從 `$` 選單選取 skill，讓訊息帶上連結。只輸入名稱不會暫時載入 skill。任務描述、文件和自動化 Runbook 中的 skill 連結僅供參考。
 
 <SkillDemo />
 

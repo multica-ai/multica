@@ -11,9 +11,28 @@ const h = vi.hoisted(() => ({
   workspace: { id: "ws-1", slug: "acme", name: "Acme Labs" } as { id: string; slug: string; name: string } | null,
   role: "owner" as "owner" | "admin" | "member",
   plan: "free" as string | undefined,
+  purchased: 0,
+  canAddSeats: false,
   push: vi.fn(),
   toastError: vi.fn(),
 }));
+
+function summary() {
+  return {
+    entitlement: {
+      plan: h.plan,
+      seats: 1,
+      limits: { storageBytes: { mode: "limited", limit: 50_000_000_000 } },
+    },
+    seatCapacity: h.purchased ? { purchased: h.purchased } : null,
+    availableActions: { purchaseSeats: h.canAddSeats },
+  };
+}
+
+beforeEach(() => {
+  h.purchased = 0;
+  h.canAddSeats = false;
+});
 
 vi.mock("@multica/core/paths", async () => {
   const actual = await vi.importActual<typeof import("@multica/core/paths")>("@multica/core/paths");
@@ -39,7 +58,7 @@ vi.mock("@tanstack/react-query", async () => {
         return { data: [{ user_id: "u1", role: h.role }] };
       }
       if (key[0] === "workspace-subscriptions" && key[2] === "summary") {
-        return { data: h.plan ? { entitlement: { plan: h.plan } } : undefined };
+        return { data: h.plan ? summary() : undefined };
       }
       return { data: undefined };
     },
@@ -85,13 +104,42 @@ describe("StorageLimitNotice", () => {
     expect(h.push).toHaveBeenCalledWith(href);
   });
 
+  it("uses purchased seats for the Business storage increment and links to a quote", () => {
+    h.role = "admin";
+    h.plan = "business";
+    h.purchased = 2;
+    h.canAddSeats = true;
+    renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, usedBytes: null }} onDismiss={() => {}} />);
+    expect(screen.getByText(/Each paid seat adds 25 GB.*extra storage ends at renewal/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add seats" }));
+    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=seats");
+  });
+
+  it("tells a Pro admin who can add seats what a seat adds, keeping Business as the action", () => {
+    h.plan = "pro";
+    h.purchased = 2;
+    h.canAddSeats = true;
+    renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, usedBytes: null }} onDismiss={() => {}} />);
+    expect(screen.getByText(/You can also add seats instead: each paid seat adds 25 GB/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Business" }));
+    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=business");
+  });
+
+  it("keeps the billing fallback when a Business subscription cannot add seats", () => {
+    h.plan = "business";
+    h.purchased = 2;
+    renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
+    expect(screen.queryByText(/Each paid seat/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Manage billing" })).toBeTruthy();
+  });
+
   it("tells a member to ask an admin, with no upgrade button", () => {
     h.role = "member";
     renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
 
     expect(
       screen.getByText(
-        "Attachment storage is full. Ask an admin to upgrade the plan, or delete attachments you no longer need.",
+        "Attachment storage is full. Ask an admin for more storage.",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Upgrade|Manage billing|View plans/ })).toBeNull();
@@ -133,7 +181,7 @@ describe("useStorageLimitToast", () => {
     const client = new QueryClient();
     client.setQueryData(["workspaces", "list"], [h.workspace]);
     client.setQueryData(["workspaces", "ws-1", "members"], [{ user_id: "u1", role: h.role }]);
-    client.setQueryData(["workspace-subscriptions", "ws-1", "summary"], { entitlement: { plan: h.plan } });
+    client.setQueryData(["workspace-subscriptions", "ws-1", "summary"], summary());
     return client;
   }
 
@@ -165,6 +213,21 @@ describe("useStorageLimitToast", () => {
     );
   });
 
+  it("offers the same Business storage guidance outside the editor", async () => {
+    h.plan = "business";
+    h.purchased = 2;
+    h.canAddSeats = true;
+    const { result } = renderHook(() => useStorageLimitToast(), { wrapper: wrap(seededClient()) });
+    result.current(storageError(), "a.png");
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith(
+      "a.png wasn't uploaded",
+      expect.objectContaining({
+        description: expect.stringContaining("Each paid seat adds 25 GB"),
+        action: expect.objectContaining({ label: "Add seats" }),
+      }),
+    ));
+  });
+
   it("gives a member the ask-an-admin copy without an action", async () => {
     h.role = "member";
     const { result } = renderHook(() => useStorageLimitToast(), { wrapper: wrap(seededClient()) });
@@ -174,7 +237,7 @@ describe("useStorageLimitToast", () => {
       "a.png wasn't uploaded",
       expect.objectContaining({
         description:
-          "Attachment storage is full. Ask an admin to upgrade the plan, or delete attachments you no longer need.",
+          "Attachment storage is full. Ask an admin for more storage.",
         action: undefined,
       }),
     );

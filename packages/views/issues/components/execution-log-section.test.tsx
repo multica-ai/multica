@@ -40,7 +40,6 @@ import {
   ActiveTaskRow,
   ExecutionLogSection,
   TaskCommentCoverage,
-  IssueRunsTotal,
 } from "./execution-log-section";
 import type { TaskUsage } from "@multica/core/types";
 import { act, within } from "@testing-library/react";
@@ -511,18 +510,28 @@ describe("per-run token usage", () => {
     ["en", "1.25 Qoder Cloud Agents credits"],
     ["zh-Hans", "1.25 Qoder Cloud Agents 积分"],
   ] as const)("names the provider's credits in %s", (locale, expected) => {
-    renderWithI18n(
-      <IssueRunsTotal alone onOpen={() => {}} tasks={[makeTask({
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const tasks = [
+      makeTask({
         status: "completed",
+        completed_at: "2026-06-08T08:04:00Z",
         usage: [usageSlice({
           provider: "qoder_cloud", model: "",
           input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0,
           credits_micros: 1_250_000,
         })],
-      })]} />,
+      }),
+    ];
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), tasks);
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection issueId="issue-1" identifier="MUL-1" />
+      </QueryClientProvider>,
       { locale },
     );
-    expect(screen.getByText(expected)).toBeInTheDocument();
+    expect(screen.getByTestId("execution-log-spend")).toHaveTextContent(expected);
     expect(screen.queryByText("1.25 credits")).not.toBeInTheDocument();
   });
 
@@ -780,7 +789,7 @@ describe("execution log past runs", () => {
 
 });
 
-describe("IssueRunsTotal pricing", () => {
+describe("ExecutionLogSection pricing", () => {
   afterEach(() => {
     useCustomPricingStore.setState({ pricings: {} });
   });
@@ -798,14 +807,24 @@ describe("IssueRunsTotal pricing", () => {
       cache_read_tokens: 0,
       cache_write_tokens: 0,
     };
-    const task = makeTask({ status: "completed", usage: [unpriced] });
+    const task = makeTask({
+      status: "completed",
+      completed_at: "2026-06-08T08:04:00Z",
+      usage: [unpriced],
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), [task]);
 
     renderWithI18n(
-      <IssueRunsTotal tasks={[task]} alone onOpen={() => {}} />,
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection issueId="issue-1" identifier="MUL-1" />
+      </QueryClientProvider>,
     );
 
     // No rate on file for this model yet.
-    expect(screen.getByText("$0.00")).toBeInTheDocument();
+    expect(screen.getByTestId("execution-log-spend")).toHaveTextContent("$0.00");
 
     act(() => {
       useCustomPricingStore.getState().setCustomPricing("acme/totally-made-up-model", {
@@ -817,6 +836,6 @@ describe("IssueRunsTotal pricing", () => {
     });
 
     // 1M input tokens at $7/M, without any refetch.
-    expect(screen.getByText("$7.00")).toBeInTheDocument();
+    expect(screen.getByTestId("execution-log-spend")).toHaveTextContent("$7.00");
   });
 });

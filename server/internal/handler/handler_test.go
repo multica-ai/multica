@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/analytics"
@@ -1942,6 +1943,37 @@ func TestBatchIssueGCCheckRejectsInvalidRequests(t *testing.T) {
 	}
 }
 
+func TestBatchWorkspaceGCCheckRejectsInvalidRequests(t *testing.T) {
+	h := &Handler{}
+	workspaceID := "00000000-0000-0000-0000-000000000001"
+	validID := "00000000-0000-0000-0000-000000000002"
+	tooMany := make([]string, maxWorkspaceGCBatchSize+1)
+	for i := range tooMany {
+		tooMany[i] = validID
+	}
+
+	tests := []struct {
+		name        string
+		workspaceID string
+		body        any
+	}{
+		{name: "malformed workspace", workspaceID: "not-a-uuid", body: map[string]any{}},
+		{name: "malformed chat session", workspaceID: workspaceID, body: map[string]any{"chat_session_ids": []string{validID, "not-a-uuid"}}},
+		{name: "malformed autopilot run", workspaceID: workspaceID, body: map[string]any{"autopilot_run_ids": []string{"not-a-uuid"}}},
+		{name: "malformed task", workspaceID: workspaceID, body: map[string]any{"task_ids": []string{"not-a-uuid"}}},
+		{name: "too many tasks", workspaceID: workspaceID, body: map[string]any{"task_ids": tooMany}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := newDaemonTokenRequest("POST", "/api/daemon/workspaces/"+tt.workspaceID+"/gc-check", tt.body,
+				tt.workspaceID, "test-daemon")
+			req = withURLParam(req, "workspaceId", tt.workspaceID)
+			testutil.Call(t, h.BatchWorkspaceGCCheck, req).Want(http.StatusBadRequest)
+		})
+	}
+}
+
 func TestSetAgentSkillsRejectsMalformedSkillID(t *testing.T) {
 	agentID := createHandlerTestAgent(t, "Handler Malformed Skill Assignment", nil)
 
@@ -1950,6 +1982,59 @@ func TestSetAgentSkillsRejectsMalformedSkillID(t *testing.T) {
 	})
 	req = withURLParam(req, "id", agentID)
 	testutil.Call(t, testHandler.SetAgentSkills, req).Want(http.StatusBadRequest)
+}
+
+// A full replace must not re-enable a skill that stays in the set (MUL-11421).
+func TestSetAgentSkillsKeepsDisabledStateOfRetainedSkills(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "Handler Set Skills Keeps Disabled", nil)
+	skillA := insertHandlerTestSkill(t, "set-keep-disabled-a", "a body")
+	skillB := insertHandlerTestSkill(t, "set-keep-disabled-b", "b body")
+	skillC := insertHandlerTestSkill(t, "set-keep-disabled-c", "c body")
+
+	dbfx.Exec(t,
+		`INSERT INTO agent_skill (agent_id, skill_id, enabled) VALUES ($1, $2, FALSE), ($1, $3, TRUE)`,
+		agentID, skillA, skillB,
+	)
+
+	req := newRequest("PUT", "/api/agents/"+agentID+"/skills", map[string]any{
+		"skill_ids": []string{skillA, skillC},
+	})
+	req = withURLParam(req, "id", agentID)
+	testutil.Call(t, testHandler.SetAgentSkills, req).Want(http.StatusOK)
+
+	rows, err := testHandler.Queries.ListAgentSkillSummaries(context.Background(), parseUUID(agentID))
+	if err != nil {
+		t.Fatalf("list agent skills: %v", err)
+	}
+	got := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		got[uuidToString(row.ID)] = row.Enabled
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected exactly skills A and C bound, got %+v", got)
+	}
+	if enabled, ok := got[skillA]; !ok || enabled {
+		t.Fatalf("skill A: want bound and disabled, got bound=%v enabled=%v", ok, enabled)
+	}
+	if _, ok := got[skillB]; ok {
+		t.Fatalf("skill B: want removed, still bound")
+	}
+	if enabled, ok := got[skillC]; !ok || !enabled {
+		t.Fatalf("skill C: want bound and enabled, got bound=%v enabled=%v", ok, enabled)
+	}
+}
+
+func TestSetAgentSkillsWithEmptyListRemovesAll(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "Handler Set Skills Empty", nil)
+	skillID := insertHandlerTestSkill(t, "set-empty", "body")
+	dbfx.Exec(t, `INSERT INTO agent_skill (agent_id, skill_id) VALUES ($1, $2)`, agentID, skillID)
+
+	req := newRequest("PUT", "/api/agents/"+agentID+"/skills", map[string]any{
+		"skill_ids": []string{},
+	})
+	req = withURLParam(req, "id", agentID)
+	testutil.Call(t, testHandler.SetAgentSkills, req).Want(http.StatusOK)
+	assertAgentSkillRowCount(t, agentID, 0)
 }
 
 func TestAddAgentSkillsPreservesExistingAssignments(t *testing.T) {
@@ -2367,7 +2452,9 @@ func TestVerifyCode(t *testing.T) {
 	}
 
 	// Verify DB never persisted the plaintext code
-	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, email)
+	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, db.GetLatestVerificationCodeParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	})
 	if err != nil {
 		t.Fatalf("GetLatestVerificationCode: %v", err)
 	}
@@ -2416,11 +2503,14 @@ func TestVerifyCodeRejectsDevCodeUnlessExplicitlyConfigured(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "")
 	t.Setenv("APP_ENV", "")
 
-	const email = "dev-code-disabled-test@multica.ai"
+	email := fmt.Sprintf("dev-code-disabled-test-%s@multica.ai", uuid.NewString())
 	ctx := context.Background()
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+			t.Errorf("cleanup verification code lockout: %v", err)
+		}
 	})
 
 	createVerificationCodeForTest(t, email, "123456")
@@ -2465,11 +2555,14 @@ func TestVerifyCodeRejectsConfiguredDevCodeInProduction(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "888888")
 	t.Setenv("APP_ENV", "production")
 
-	const email = "dev-code-production-test@multica.ai"
+	email := fmt.Sprintf("dev-code-production-test-%s@multica.ai", uuid.NewString())
 	ctx := context.Background()
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+			t.Errorf("cleanup verification code lockout: %v", err)
+		}
 	})
 
 	createVerificationCodeForTest(t, email, "123456")
@@ -2488,11 +2581,14 @@ func TestVerifyCodeRejectsConfiguredDevCodeInProduction(t *testing.T) {
 func TestVerifyCodeWrongCode(t *testing.T) {
 	t.Setenv(devVerificationCodeEnv, "")
 
-	const email = "wrong-code-test@multica.ai"
+	email := fmt.Sprintf("wrong-code-test-%s@multica.ai", uuid.NewString())
 	ctx := context.Background()
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+			t.Errorf("cleanup verification code lockout: %v", err)
+		}
 	})
 
 	// Send code

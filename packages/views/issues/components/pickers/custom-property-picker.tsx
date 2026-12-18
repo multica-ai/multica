@@ -321,7 +321,7 @@ export function CustomPropertyValueInput({
           >
             {valueTrigger}
           </PopoverTrigger>
-          <PopoverContent className="w-auto p-0" align="start">
+          <PopoverContent className="w-auto gap-0 p-0" align="start">
             {/* Empty value above the calendar — same position as DateOnlyPicker. */}
             <button
               type="button"

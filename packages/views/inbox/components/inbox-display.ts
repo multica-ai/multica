@@ -27,10 +27,21 @@ export function stripQuickCreatePrefix(title: string, identifier?: string): stri
   return normalized.replace(/^Created\s+[A-Z][A-Z0-9]*-\d+:\s*/i, "").trim();
 }
 
+// The issue's current title when the server sent one, else the snapshot the
+// notification was written with. Issue-backed notification titles are that
+// issue's title, so a rename must not wait for the next notification.
+function currentTitle(item: InboxItem): string {
+  return item.issue_title || item.title;
+}
+
 export function getInboxDisplayTitle(item: InboxItem): string {
   const details = item.details ?? {};
 
   if (item.type === "quick_create_done") {
+    // The live issue title never carries the "Created MUL-1:" wrapper; only
+    // the notification snapshot does, so clean just the fallback.
+    const issueTitle = singleLine(item.issue_title);
+    if (issueTitle) return issueTitle;
     const cleanedTitle = stripQuickCreatePrefix(item.title, details.identifier);
     if (cleanedTitle) return cleanedTitle;
 
@@ -39,11 +50,45 @@ export function getInboxDisplayTitle(item: InboxItem): string {
   }
 
   if (isQuickCreateOutcome(item.type)) {
-    const prompt = singleLine(details.original_prompt);
+    // The whole prompt can run to a thousand characters; a title
+    // (tab name, delete dialog, kept-row toast) only needs enough to tell
+    // which request it was. CSS truncation alone did not cover those surfaces.
+    const prompt = truncateTitle(singleLine(details.original_prompt));
     if (prompt) return prompt;
   }
 
-  return item.title;
+  return currentTitle(item);
+}
+
+/** Longest quick-create prompt shown as a notification title. */
+export const QUICK_CREATE_TITLE_MAX = 80;
+
+function truncateTitle(value: string): string {
+  const chars = Array.from(value);
+  if (chars.length <= QUICK_CREATE_TITLE_MAX) return value;
+  return `${chars.slice(0, QUICK_CREATE_TITLE_MAX).join("").trimEnd()}…`;
+}
+
+/** The raw runtime error of a failed quick-create. */
+export function getQuickCreateFailureTechnicalDetail(item: InboxItem): string {
+  const details = item.details ?? {};
+  return (details.error || item.body || "").trim();
+}
+
+/** Longest failure reason shown inline instead of under "Technical details". */
+export const QUICK_CREATE_REASON_MAX = 160;
+
+/**
+ * The failure reason when it is one short line a person can read, such as
+ * "an active issue already exists: JKY-30". Multi-line or long output (stack
+ * traces) returns "" and stays folded under "Technical details", as does any
+ * error carrying a stderr tail: the daemon joins one onto a single line
+ * ("…; codex stderr: …"), so length alone does not catch it.
+ */
+export function getQuickCreateFailureReason(item: InboxItem): string {
+  const detail = getQuickCreateFailureTechnicalDetail(item);
+  if (!detail || /[\r\n]/.test(detail) || /\bstderr:/i.test(detail)) return "";
+  return Array.from(detail).length <= QUICK_CREATE_REASON_MAX ? detail : "";
 }
 
 /**

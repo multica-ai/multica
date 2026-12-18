@@ -29,6 +29,10 @@ func assertValidTelegramHTML(t *testing.T, rendered string) {
 			}
 			switch name {
 			case "root":
+			case "blockquote":
+				if len(stack) != 1 {
+					t.Fatalf("<blockquote> inside <%s> in %q", parent, rendered)
+				}
 			case "b", "i", "s", "a", "code", "pre":
 				if parent == "code" {
 					t.Fatalf("nested tag <%s> inside <code> in %q", name, rendered)
@@ -211,6 +215,108 @@ func TestFormatHTMLStrictNestingAndEdgeCases(t *testing.T) {
 	}
 }
 
+func TestFormatHTMLUnderscoreItalics(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{"whole line", "_Posted by an agent._", "<i>Posted by an agent.</i>"},
+		{"one word and a full stop", "this is _very_ slow, _really_.", "this is <i>very</i> slow, <i>really</i>."},
+		{"in brackets and quotes", `(_a_) "_b_"`, "(<i>a</i>) &#34;<i>b</i>&#34;"},
+		{"beside Chinese punctuation", "说明：_重点_。", "说明：<i>重点</i>。"},
+		{"around a name with an underscore", "_see user_id first_", "<i>see user_id first</i>"},
+		{"around bold, code and a link", "_a **b** `c_d` [e_f](https://example.com/_g_)_",
+			`<i>a <b>b</b> <code>c_d</code> <a href="https://example.com/_g_">e_f</a></i>`},
+		{"inside bold", "**a _b_ c** *d*", "<b>a <i>b</i> c</b> <i>d</i>"},
+		{"inside a link label", "[_a_ b](https://example.com)", `<a href="https://example.com"><i>a</i> b</a>`},
+		{"nearest opener wins", "_id and _x_", "_id and <i>x</i>"},
+		{"crossing bold stays as text", "**a _b** c_", "<b>a _b</b> c_"},
+		{"heading and bullet", "# _a_\n- _b_", "<b><i>a</i></b>\n• <i>b</i>"},
+
+		{"snake case", "set user_id and max_run_count", "set user_id and max_run_count"},
+		{"leading underscores", "for _, x := range y and _private", "for _, x := range y and _private"},
+		{"dunder names", "__init__.py and src/__tests__/a.ts", "__init__.py and src/__tests__/a.ts"},
+		{"paths and URLs", "/_next_/a https://example.com/_a_/b?c=_d_", "/_next_/a https://example.com/_a_/b?c=_d_"},
+		{"file names", "_a_.py _b_/c", "_a_.py _b_/c"},
+		{"code", "`_a_`", "<code>_a_</code>"},
+		{"escaped", `\_a\_`, `\_a\_`},
+		{"spaces inside", "_ a _ and ____", "_ a _ and ____"},
+		{"brackets in a URL", "https://example.com/(_draft_)/a", "https://example.com/(_draft_)/a"},
+		{"brackets in a path", "app/(_auth_)/page.tsx and (_auth_)/page.tsx", "app/(_auth_)/page.tsx and (_auth_)/page.tsx"},
+		{"opener before a URL", "_id 对应 https://example.com/_id_", "_id 对应 https://example.com/_id_"},
+		{"after a path and Chinese punctuation", "见 src/a.ts，_注意_", "见 src/a.ts，<i>注意</i>"},
+		{"path opener with a later name", "_data/users.yml 中的字段 class_", "_data/users.yml 中的字段 class_"},
+		{"path closer with a later name", "(_auth_)/page.tsx 中的 class_", "(_auth_)/page.tsx 中的 class_"},
+		// Known limits: text right after a closing mark, or a word with a
+		// slash, stays as typed rather than risk changing a name or path.
+		{"text right after a closing mark", "(_a_)b (_重点_)请注意", "(_a_)b (_重点_)请注意"},
+		{"slash inside italics", "_CI/CD_ and _I/O_", "_CI/CD_ and _I/O_"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatHTML(tc.in)
+			assertValidTelegramHTML(t, got)
+			if got != tc.want {
+				t.Errorf("formatHTML(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// Telegram cannot place an image or a file card inside a text message, so both
+// snippets become a link named after the image or file.
+func TestFormatHTMLImageAndFileSnippets(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "image becomes a link without the mark",
+			in:   "See ![login page](https://x.com/a.png) first",
+			want: `See <a href="https://x.com/a.png">login page</a> first`,
+		},
+		{
+			name: "file card becomes a link without the mark",
+			in:   "!file[report.pdf](https://x.com/r.pdf)",
+			want: `<a href="https://x.com/r.pdf">report.pdf</a>`,
+		},
+		{
+			name: "escaped file name is shown as the file is called",
+			in:   `![shot \(1\) \[v2\] a\\b.png](https://x.com/a.png)`,
+			want: `<a href="https://x.com/a.png">shot (1) [v2] a\b.png</a>`,
+		},
+		{
+			name: "file name is plain text, not formatting",
+			in:   "![a *b* <c>.png](https://x.com/a.png)",
+			want: `<a href="https://x.com/a.png">a *b* &lt;c&gt;.png</a>`,
+		},
+		{
+			name: "image inside bold",
+			in:   "**![a](https://x.com/a.png)**",
+			want: `<b><a href="https://x.com/a.png">a</a></b>`,
+		},
+		{
+			name: "exclamation mark before other text stays",
+			in:   "Done! [docs](https://x.com) !important ![not a link]",
+			want: `Done! <a href="https://x.com">docs</a> !important ![not a link]`,
+		},
+		{
+			name: "snippet inside code stays as written",
+			in:   "`![a](https://x.com/a.png)`",
+			want: "<code>![a](https://x.com/a.png)</code>",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatHTML(tc.in)
+			if got != tc.want {
+				t.Fatalf("formatHTML(%q)\n got: %s\nwant: %s", tc.in, got, tc.want)
+			}
+			assertValidTelegramHTML(t, got)
+		})
+	}
+}
+
 func unfinishedMarkdownLine(targetLen int) string {
 	const pattern = "***a [b ~~c `d "
 	n := (targetLen + len(pattern) - 1) / len(pattern)
@@ -252,6 +358,11 @@ func TestFormatHTMLUnfinishedMarkdown(t *testing.T) {
 			name: "repeated unclosed strikethrough with links",
 			in:   strings.Repeat("~~a [b ", 500),
 			want: strings.Repeat("~~a [b ", 500),
+		},
+		{
+			name: "repeated unclosed underscores with links",
+			in:   strings.Repeat("_a [b ", 584),
+			want: strings.Repeat("_a [b ", 584),
 		},
 		{
 			name: "repeated unclosed distinct-length backtick runs",

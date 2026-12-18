@@ -4,12 +4,16 @@ import { paths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import {
   getInboxDisplayTitle,
+  getQuickCreateFailureReason,
+  getQuickCreateFailureTechnicalDetail,
   getQuickCreateOutcomeDetail,
   inboxRowHref,
   isAutopilotQuotaNotice,
   isQuickCreateOutcome,
   isQuotaNotice,
   resolveDetailItem,
+  QUICK_CREATE_REASON_MAX,
+  QUICK_CREATE_TITLE_MAX,
   stripQuickCreatePrefix,
 } from "./inbox-display";
 
@@ -36,6 +40,44 @@ function item(overrides: Partial<InboxItem>): InboxItem {
 }
 
 describe("inbox display helpers", () => {
+  it("shows the issue's current title once it has been renamed", () => {
+    // `title` is the snapshot written with the notification; `issue_title`
+    // follows the issue, so a rename shows without a new notification.
+    expect(
+      getInboxDisplayTitle(item({ title: "Before rename", issue_title: "After rename" })),
+    ).toBe("After rename");
+    expect(getInboxDisplayTitle(item({ title: "Before rename" }))).toBe("Before rename");
+    expect(
+      getInboxDisplayTitle(item({ title: "Before rename", issue_title: null })),
+    ).toBe("Before rename");
+  });
+
+  it("cleans a renamed quick-create issue title too", () => {
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_done",
+          title: "Created MUL-1: Old",
+          issue_title: "New name",
+          details: { identifier: "MUL-1" },
+        }),
+      ),
+    ).toBe("New name");
+  });
+
+  it("keeps a current issue title that itself looks like a created prefix", () => {
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_done",
+          title: "Created MUL-1: Old",
+          issue_title: "Created MUL-1: migration",
+          details: { identifier: "MUL-1" },
+        }),
+      ),
+    ).toBe("Created MUL-1: migration");
+  });
+
   it("removes legacy quick-create created prefixes from list titles", () => {
     expect(
       stripQuickCreatePrefix(
@@ -120,6 +162,54 @@ describe("inbox display helpers", () => {
     expect(isQuotaNotice("autopilot_quota_exceeded")).toBe(true);
     expect(isQuotaNotice("app_tool_calls_quota_exceeded")).toBe(true);
     expect(isQuotaNotice("autopilot_paused")).toBe(false);
+  });
+});
+
+describe("quick-create failure display", () => {
+  it("caps a long prompt used as a title", () => {
+    const prompt = "字".repeat(QUICK_CREATE_TITLE_MAX + 40);
+    const title = getInboxDisplayTitle(
+      item({ type: "quick_create_failed", issue_id: null, details: { original_prompt: prompt } }),
+    );
+    expect(Array.from(title)).toHaveLength(QUICK_CREATE_TITLE_MAX + 1);
+    expect(title.endsWith("…")).toBe(true);
+  });
+
+  it("leaves a short prompt title whole", () => {
+    expect(
+      getInboxDisplayTitle(
+        item({ type: "quick_create_unconfirmed", issue_id: null, details: { original_prompt: "Fix login" } }),
+      ),
+    ).toBe("Fix login");
+  });
+
+  it("reads the technical detail from details.error, then the body", () => {
+    expect(
+      getQuickCreateFailureTechnicalDetail(
+        item({ type: "quick_create_failed", body: "body", details: { error: " boom " } }),
+      ),
+    ).toBe("boom");
+    expect(
+      getQuickCreateFailureTechnicalDetail(item({ type: "quick_create_failed", body: "agent offline" })),
+    ).toBe("agent offline");
+  });
+
+  it("treats only one short line as a readable reason", () => {
+    const failed = (error: string) => item({ type: "quick_create_failed", details: { error } });
+    expect(getQuickCreateFailureReason(failed("an active issue already exists: JKY-30"))).toBe(
+      "an active issue already exists: JKY-30",
+    );
+    expect(getQuickCreateFailureReason(failed("timeout; stderr: line one\nline two"))).toBe("");
+    // The daemon joins a one-line stderr tail onto the message; still raw output.
+    expect(
+      getQuickCreateFailureReason(failed("codex app-server no progress timeout after 1m0s; codex stderr: ERROR boom")),
+    ).toBe("");
+    expect(getQuickCreateFailureReason(failed("openclaw exited (stderr: config lock held)"))).toBe("");
+    expect(getQuickCreateFailureReason(failed("x".repeat(QUICK_CREATE_REASON_MAX)))).toBe(
+      "x".repeat(QUICK_CREATE_REASON_MAX),
+    );
+    expect(getQuickCreateFailureReason(failed("x".repeat(QUICK_CREATE_REASON_MAX + 1)))).toBe("");
+    expect(getQuickCreateFailureReason(item({ type: "quick_create_failed", body: null }))).toBe("");
   });
 });
 

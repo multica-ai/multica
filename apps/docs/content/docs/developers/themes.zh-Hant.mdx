@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # zip，輸出 JSON 供 CI 使用
 pnpm theme:preview path/to/paper --out preview   # preview/light.png 和 preview/dark.png
 ```
 
-`theme:check` 報告 manifest 錯誤、被攔截的 CSS、非公開變數、通用字型族和兩種模式下的對比度，每條都帶 `theme.css` 中的行號；有錯誤時以狀態碼 1 退出。警告（比如無法解析的顏色）不會導致失敗。
+`theme:check` 報告 manifest 錯誤、被攔截的 CSS、非公開變數、通用字型族和兩種模式下的對比度，每條都帶 `theme.css` 中的行號；有錯誤時以狀態碼 1 退出。警告（比如無法解析的顏色，或 `--accent` 與 `--popover` 太接近、選擇器裡看不出選中的行）不會導致失敗。
 
 `theme:preview` 渲染主題商店展示的截圖：任務列表旁邊開啟一個任務，用應用自己的樣式搭建，主題選項取預設值。
 
