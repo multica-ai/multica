@@ -104,6 +104,8 @@ Some AI coding tools also read project-level skills directly from the code repos
 
 The agent’s **Skills** tab can show runtime-local skills installed on a connected computer. In Multica, per-agent disabling is available for Claude Code and Codex and requires permission to modify the agent.
 
+For Amp, the inherited list also includes personal skills hosted by Amp. These entries are read-only in Multica and are managed in Amp; they are not available for copying from the runtime. If Amp cannot return its skill inventory, refresh reports an error. Project skills and agent-specific configuration can differ from this runtime-level list.
+
 For Oh-My-Pi, the inherited list and runtime copies follow the runtime command's selected profile and effective skill filters. Discovery runs in an empty directory and covers user-level configuration; project settings and explicitly assigned Multica skills are separate. If OMP cannot return its skill roster, refresh reports an error.
 
 ### Check skill delivery and tool calls [#skill-execution]
