@@ -15,6 +15,7 @@ import {
   isAgentDescriptionWithinLimit,
 } from "@multica/core/agents";
 import { useConfigStore } from "@multica/core/config";
+import { getCurrentWsId } from "@multica/core/platform";
 import { isImeComposing } from "@multica/core/utils";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
@@ -103,16 +104,12 @@ export function AgentDetailInspector({
   const descriptionField = useEditedValue(agent.description ?? "", agent.id);
   const name = nameField.value;
   const description = descriptionField.value;
-  const [starters, setStarters] = useState<AgentConversationStarter[]>(
-    agent.conversation_starters ?? [],
+  const savedStarters = useMemo(
+    () => agent.conversation_starters ?? [],
+    [agent.conversation_starters],
   );
-
-  useEffect(() => {
-    setStarters(agent.conversation_starters ?? []);
-    // Reset only when moving to another agent. Cache updates from this form
-    // must not erase a newer local draft while an autosave is in flight.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agent.id]);
+  const startersField = useEditedValue(savedStarters, agent.id, startersEqual);
+  const starters = startersField.value;
 
   const profileDraft = useMemo(
     () => ({ name: name.trim(), description }),
@@ -163,15 +160,12 @@ export function AgentDetailInspector({
   const startersComplete = starters.every(
     (item) => item.label.trim() && item.prompt.trim(),
   );
-  const savedStarters = useMemo(
-    () => agent.conversation_starters ?? [],
-    [agent.conversation_starters],
-  );
   const saveStarters = useCallback(
     async (next: AgentConversationStarter[]) => {
       await update({ conversation_starters: next });
+      startersField.markSaved(next);
     },
-    [update],
+    [startersField, update],
   );
   const startersAutoSave = useAutoSave({
     value: starters,
@@ -180,6 +174,25 @@ export function AgentDetailInspector({
     enabled: canEdit && showStarters && startersComplete,
     isEqual: startersEqual,
   });
+
+  // Closing settings, switching sections, going back and leaving the page all
+  // unmount this form, so leaving sends the edits still waiting on the
+  // debounce. Only the user's own edits can be sent: an untouched field follows
+  // the cache, so it equals what is saved and the flush has nothing to write.
+  const flushProfile = profileAutoSave.flush;
+  const flushStarters = startersAutoSave.flush;
+  const workspaceId = agent.workspace_id;
+  useEffect(
+    () => () => {
+      // Signed out, or already in another workspace: the request would no
+      // longer carry this agent's workspace, so the edit is dropped.
+      if (getCurrentWsId() !== workspaceId) return;
+      flushProfile();
+      flushStarters();
+    },
+    [flushProfile, flushStarters, workspaceId],
+  );
+
   const startersFocus = useConversationStartersFocus(agent.id, showStarters);
   const nameInvalid = name.trim().length === 0;
 
@@ -287,7 +300,7 @@ export function AgentDetailInspector({
                   >
                     <ConversationStartersEditor
                       value={starters}
-                      onChange={setStarters}
+                      onChange={startersField.edit}
                       disabled={!canEdit}
                     />
                   </SettingsRow>
