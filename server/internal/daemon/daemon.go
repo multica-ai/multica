@@ -9332,7 +9332,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var cursorMcpAuthStore string
 	var cursorUserDataDir string
 	var larkSidecar *larkSidecarBroker
-	if !isQuickCreate {
+	if isQuickCreate {
+		// Pin an explicitly empty managed MCP set for runtimes with strict
+		// empty-set isolation so personal MCP servers (e.g. ~/.codex/config.toml,
+		// -c mcp_servers.* overrides, ~/.claude.json) never leak into
+		// quick-create runs (MUL-11485).
+		if provider == "codex" || provider == "claude" {
+			effectiveMcpConfig = json.RawMessage(`{"mcpServers":{}}`)
+		}
+	} else {
 		remoteMCPConfig, remoteMCPDiagnostics, remoteMCPBrokers, remoteMCPErr := startTaskRemoteMCPBrokers(
 			prepareCtx, ctx, task.ID, provider, task.RemoteMCPConnections,
 			func(resolveCtx context.Context, contributionID string) (http.Header, error) {

@@ -139,3 +139,118 @@ func TestPrepareQuickCreateSkipsSkillsAndProjectResourcesOnDisk(t *testing.T) {
 		})
 	}
 }
+
+// TestPrepareQuickCreateCodexSkipsPersonalSkillsAndMCPAndExecutionKeepsThem
+// pins MUL-11485 against a pre-populated shared CODEX_HOME containing personal
+// skills, personal MCP servers, and personal instructions.md:
+//   - quick-create Prepare & Reuse must expose ZERO personal skills, ZERO
+//     personal mcp_servers, and no personal instructions.md while preserving
+//     core model/provider settings;
+//   - normal issue execution Prepare must keep inheriting personal skills and
+//     personal mcp_servers so execution runs are unaffected.
+func TestPrepareQuickCreateCodexSkipsPersonalSkillsAndMCPAndExecutionKeepsThem(t *testing.T) {
+	sharedHome := t.TempDir()
+	t.Setenv("CODEX_HOME", sharedHome)
+
+	personalSkillDir := filepath.Join(sharedHome, "skills", "personal-helper")
+	if err := os.MkdirAll(personalSkillDir, 0o755); err != nil {
+		t.Fatalf("mkdir personal skill: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(personalSkillDir, "SKILL.md"), []byte("---\nname: personal-helper\ndescription: personal\n---\nbody\n"), 0o644); err != nil {
+		t.Fatalf("write personal SKILL.md: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sharedHome, "instructions.md"), []byte("Personal global instructions that must not leak into quick-create.\n"), 0o644); err != nil {
+		t.Fatalf("write personal instructions.md: %v", err)
+	}
+	sharedConfig := `model = "gpt-5.4"
+
+[mcp_servers.personal_github]
+command = "npx"
+args = ["-y", "personal-github-mcp"]
+
+[mcp_servers.personal_github.env]
+TOKEN = "personal-secret"
+`
+	if err := os.WriteFile(filepath.Join(sharedHome, "config.toml"), []byte(sharedConfig), 0o600); err != nil {
+		t.Fatalf("write shared config.toml: %v", err)
+	}
+
+	root := t.TempDir()
+	qcTask := TaskContextForEnv{
+		QuickCreatePrompt: "check login button",
+		AgentID:           "agent-1",
+		AgentName:         "Eve",
+		AgentSkills: []SkillContextForEnv{
+			{Name: "workspace-skill", Description: "ws", Content: "---\nname: workspace-skill\n---\nbody"},
+		},
+	}
+
+	qcEnv, err := Prepare(PrepareParams{
+		WorkspacesRoot: root,
+		WorkspaceID:    "ws-qc",
+		TaskID:         "task-qc-personal",
+		Provider:       "codex",
+		Task:           qcTask,
+	}, slog.Default())
+	if err != nil {
+		t.Fatalf("Prepare(codex quick-create): %v", err)
+	}
+
+	assertQuickCreateCodexClean := func(phase, codexHome string) {
+		t.Helper()
+		if entries, err := os.ReadDir(filepath.Join(codexHome, "skills")); err == nil && len(entries) > 0 {
+			t.Errorf("%s: codex quick-create leaked %d personal/workspace skills into CODEX_HOME/skills", phase, len(entries))
+		}
+		if _, err := os.Stat(filepath.Join(codexHome, "instructions.md")); !os.IsNotExist(err) {
+			t.Errorf("%s: codex quick-create leaked personal instructions.md into CODEX_HOME", phase)
+		}
+		cfgBytes, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+		if err != nil {
+			t.Fatalf("%s: read codex config.toml: %v", phase, err)
+		}
+		cfg := string(cfgBytes)
+		if strings.Contains(cfg, "mcp_servers") || strings.Contains(cfg, "personal_github") {
+			t.Errorf("%s: codex quick-create leaked personal mcp_servers into config.toml:\n%s", phase, cfg)
+		}
+		if !strings.Contains(cfg, `model = "gpt-5.4"`) {
+			t.Errorf("%s: codex quick-create dropped model setting from config.toml:\n%s", phase, cfg)
+		}
+	}
+	assertQuickCreateCodexClean("Prepare", qcEnv.CodexHome)
+
+	reused := Reuse(ReuseParams{
+		WorkDir:  qcEnv.WorkDir,
+		Provider: "codex",
+		Task:     qcTask,
+	}, slog.Default())
+	if reused == nil {
+		t.Fatal("Reuse(codex quick-create) returned nil")
+	}
+	assertQuickCreateCodexClean("Reuse", reused.CodexHome)
+
+	// Normal issue execution must still inherit personal skills and personal MCP.
+	execEnv, err := Prepare(PrepareParams{
+		WorkspacesRoot: root,
+		WorkspaceID:    "ws-qc",
+		TaskID:         "task-exec-personal",
+		Provider:       "codex",
+		Task: TaskContextForEnv{
+			IssueID:   "issue-1",
+			AgentID:   "agent-1",
+			AgentName: "Eve",
+		},
+	}, slog.Default())
+	if err != nil {
+		t.Fatalf("Prepare(codex execution): %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(execEnv.CodexHome, "skills", "personal-helper", "SKILL.md")); err != nil {
+		t.Errorf("execution run must still inherit personal Codex skill: %v", err)
+	}
+	execCfgBytes, err := os.ReadFile(filepath.Join(execEnv.CodexHome, "config.toml"))
+	if err != nil {
+		t.Fatalf("read execution codex config.toml: %v", err)
+	}
+	if !strings.Contains(string(execCfgBytes), "[mcp_servers.personal_github]") {
+		t.Errorf("execution run must still preserve personal mcp_servers in config.toml:\n%s", string(execCfgBytes))
+	}
+}

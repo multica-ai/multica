@@ -160,14 +160,14 @@ func TestBuildPromptQuickCreateSkipsPerTurnContextBlocks(t *testing.T) {
 	t.Parallel()
 	out := BuildPrompt(
 		Task{
-			QuickCreatePrompt:     "fix the login button color",
-			InitiatorName:         "Jiayuan",
-			InitiatorEmail:        "jiayuan@example.com",
-			AgentGitIdentityMode:  "bot",
-			Agent:                 &AgentData{ID: "a-1", Name: "Lambda"},
-			ConnectedApps:         []runtimeapps.ConnectedApp{{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "feishu", ToolkitName: "Feishu"}},
-			ProjectWorkflow:       &ProjectWorkflowData{Brief: "workflow brief"},
-			WakeupJoined:          "joined wakeup note",
+			QuickCreatePrompt:             "fix the login button color",
+			InitiatorName:                 "Jiayuan",
+			InitiatorEmail:                "jiayuan@example.com",
+			AgentGitIdentityMode:          "bot",
+			Agent:                         &AgentData{ID: "a-1", Name: "Lambda"},
+			ConnectedApps:                 []runtimeapps.ConnectedApp{{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "feishu", ToolkitName: "Feishu"}},
+			ProjectWorkflow:               &ProjectWorkflowData{Brief: "workflow brief"},
+			WakeupJoined:                  "joined wakeup note",
 			PriorSessionResumeUnavailable: true,
 		},
 		"antigravity",

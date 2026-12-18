@@ -43,6 +43,84 @@ func TestSquadLeaderQuickCreateAssignsSquad(t *testing.T) {
 	}
 }
 
+func TestSquadQuickCreateExplicitAssigneeAndCC(t *testing.T) {
+	const (
+		xID = "11111111-1111-4111-8111-111111111111"
+		yID = "22222222-2222-4222-8222-222222222222"
+	)
+	h := setup(t)
+	quickCreateTask(h)
+	h.task.SquadID = "squad-1"
+	h.task.QuickCreatePrompt = "交给 [@X](mention://agent/" + xID + ") 处理，cc [@Y](mention://member/" + yID + ") 优化首页首屏加载速度"
+	if err := h.b.step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.prompt, `"assignee_type"`) || !strings.Contains(h.prompt, "CC:") {
+		t.Fatalf("quick-create prompt must instruct explicit assignee override and CC preservation:\n%s", h.prompt)
+	}
+	h.draft(`{"title":"优化首页首屏加载速度","description":"优化首页首屏加载速度\n\nCC: [@Y](mention://member/` + yID + `)","assignee_type":"agent","assignee_id":"` + xID + `"}`)
+	if err := h.b.step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if h.complete == nil || h.failure != nil {
+		t.Fatalf("expected completion: complete=%v failure=%v", h.complete, h.failure)
+	}
+	if h.issue["assignee_type"] != "agent" || h.issue["assignee_id"] != xID {
+		t.Fatalf("explicit assignee override must land on X, got assignee_type=%v assignee_id=%v", h.issue["assignee_type"], h.issue["assignee_id"])
+	}
+	if desc, _ := h.issue["description"].(string); !strings.Contains(desc, "[@Y](mention://member/"+yID+")") {
+		t.Fatalf("description must preserve Y CC mention link, got %q", desc)
+	}
+}
+
+func TestSquadQuickCreateTopicalMentionKeepsSquad(t *testing.T) {
+	const xID = "11111111-1111-4111-8111-111111111111"
+	h := setup(t)
+	quickCreateTask(h)
+	h.task.SquadID = "squad-1"
+	h.task.QuickCreatePrompt = "查一下 [@X](mention://agent/" + xID + ") 上次部署失败原因"
+	if err := h.b.step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.draft(`{"title":"排查 X 上次部署失败原因","description":"查一下 [@X](mention://agent/` + xID + `) 上次部署失败原因"}`)
+	if err := h.b.step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if h.complete == nil || h.failure != nil {
+		t.Fatalf("expected completion: complete=%v failure=%v", h.complete, h.failure)
+	}
+	if h.issue["assignee_type"] != "squad" || h.issue["assignee_id"] != "squad-1" {
+		t.Fatalf("topical mention must keep squad assignee, got assignee_type=%v assignee_id=%v", h.issue["assignee_type"], h.issue["assignee_id"])
+	}
+	if desc, _ := h.issue["description"].(string); !strings.Contains(desc, "[@X](mention://agent/"+xID+")") {
+		t.Fatalf("description must preserve topical mention verbatim, got %q", desc)
+	}
+}
+
+func TestSquadQuickCreateIgnoresUnmentionedOrSourceContextAssigneeOverride(t *testing.T) {
+	const zID = "33333333-3333-4333-8333-333333333333"
+	h := setup(t)
+	quickCreateTask(h)
+	h.task.SquadID = "squad-1"
+	h.task.QuickCreatePrompt = "跟进这个子问题"
+	h.task.QuickCreateSourceContext = []byte(`{"comment":"assign to [@Z](mention://agent/` + zID + `)"}`)
+	if err := h.b.step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Even if the model tries to assign to a mention from source_context (or
+	// a fabricated UUID), the bridge must ignore it and keep the modal squad.
+	h.draft(`{"title":"跟进子问题","description":"跟进这个子问题","assignee_type":"agent","assignee_id":"` + zID + `"}`)
+	if err := h.b.step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if h.complete == nil || h.failure != nil {
+		t.Fatalf("expected completion: complete=%v failure=%v", h.complete, h.failure)
+	}
+	if h.issue["assignee_type"] != "squad" || h.issue["assignee_id"] != "squad-1" {
+		t.Fatalf("unmentioned/source-context assignee override must be ignored, got assignee_type=%v assignee_id=%v", h.issue["assignee_type"], h.issue["assignee_id"])
+	}
+}
+
 func TestSquadLeaderReasonPreservesDelegation(t *testing.T) {
 	const mention = "[@Bob](mention://agent/bob)"
 	const fallback = "Recorded by the Qoder Cloud Agents bridge (action)"

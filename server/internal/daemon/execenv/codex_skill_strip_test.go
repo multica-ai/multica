@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 func TestStripSkillsConfigEntries(t *testing.T) {
@@ -195,5 +197,58 @@ func TestSanitizeCopiedCodexConfigMissingFile(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist.toml")
 	if err := sanitizeCopiedCodexConfig(missing); err != nil {
 		t.Errorf("missing file should be a no-op, got error: %v", err)
+	}
+}
+
+func TestStripCodexMcpServerEntries(t *testing.T) {
+	t.Parallel()
+
+	in := `model = "gpt-5.4"
+mcp_servers = { inline_srv = { command = "inline" } }
+mcp_servers.dotted.command = "dotted"
+
+[model_providers.custom]
+name = "custom"
+note = '''
+[mcp_servers.fake_inside_string]
+command = "must-stay"
+'''
+
+[mcp_servers.github]
+command = "npx"
+args = ["-y", "github-mcp"]
+
+[mcp_servers.github.env]
+GITHUB_TOKEN = "secret"
+
+[mcp_servers."quoted.server"]
+url = "https://mcp.example.com"
+
+[profiles.default]
+model = "o3"
+
+[mcp_servers]
+bare = { command = "bare-cmd" }
+`
+
+	got := string(stripCodexMcpServerEntries([]byte(in)))
+	var parsed map[string]any
+	if err := toml.Unmarshal([]byte(got), &parsed); err != nil {
+		t.Fatalf("stripped config is not valid TOML: %v\n---\n%s", err, got)
+	}
+	if _, hasMcp := parsed["mcp_servers"]; hasMcp {
+		t.Fatalf("mcp_servers leaked after strip: %#v\n---\n%s", parsed["mcp_servers"], got)
+	}
+	if parsed["model"] != "gpt-5.4" {
+		t.Errorf("model = %v, want gpt-5.4", parsed["model"])
+	}
+	if _, ok := parsed["model_providers"]; !ok {
+		t.Errorf("model_providers table dropped unexpectedly\n---\n%s", got)
+	}
+	if _, ok := parsed["profiles"]; !ok {
+		t.Errorf("profiles table dropped unexpectedly\n---\n%s", got)
+	}
+	if !strings.Contains(got, "[mcp_servers.fake_inside_string]") {
+		t.Errorf("literal string inside unrelated table must be preserved\n---\n%s", got)
 	}
 }
