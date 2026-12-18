@@ -80,3 +80,64 @@ func TestSearchIndexChangePruneJobRemovesExpiredRowsAndRaisesMark(t *testing.T) 
 		t.Fatalf("prune mark must cover the pruned xid %s", expiredXid)
 	}
 }
+
+// After a logical dump is restored into a database with fewer xids used, the
+// prune mark and the expired change rows it carried are above every snapshot
+// the new database issues. The job resets the mark, and pruning those rows
+// leaves it alone, so cursors the new database issues are not expired forever.
+func TestSearchIndexChangePruneJobResetsMarkAheadOfDatabase(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	// The mark is shared by every package's tests: change it only inside a
+	// transaction that is rolled back.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	var ahead string
+	if err := tx.QueryRow(ctx, `
+		SELECT (pg_snapshot_xmax(pg_current_snapshot())::text::numeric + 1000000000)::text
+	`).Scan(&ahead); err != nil {
+		t.Fatalf("read xmax: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO search_index_prune_mark (singleton, pruned_through_xid)
+		VALUES (TRUE, $1::text::xid8)
+		ON CONFLICT (singleton) DO UPDATE SET pruned_through_xid = EXCLUDED.pruned_through_xid
+	`, ahead); err != nil {
+		t.Fatalf("set mark ahead: %v", err)
+	}
+	planTime := time.Now().UTC().Truncate(time.Hour)
+	restoredID := uuid.New()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO search_index_change (entity_type, entity_id, workspace_id, change_xid, changed_at)
+		VALUES ('comment', $1, $2, ($3::text::numeric + 5)::text::xid8, $4)
+	`, restoredID, uuid.New(), ahead, planTime.Add(-SearchIndexChangeRetention-time.Hour)); err != nil {
+		t.Fatalf("insert restored change: %v", err)
+	}
+
+	job := SearchIndexChangePruneJob(db.New(tx))
+	if _, err := job.Handler(ctx, HandlerInput{Job: &job, Scope: ScopeGlobal, PlanTime: planTime}); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+
+	var restoredLeft bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM search_index_change WHERE entity_id = $1)`, restoredID).Scan(&restoredLeft); err != nil {
+		t.Fatalf("read restored change: %v", err)
+	}
+	if restoredLeft {
+		t.Fatalf("the expired restored change was not pruned")
+	}
+	var mark, own string
+	if err := tx.QueryRow(ctx, `
+		SELECT pruned_through_xid::text, pg_current_xact_id()::text FROM search_index_prune_mark WHERE singleton
+	`).Scan(&mark, &own); err != nil {
+		t.Fatalf("read prune mark: %v", err)
+	}
+	// Reset to the job's own xid, which no pruned row raised.
+	if mark != own {
+		t.Fatalf("prune mark = %s, want it reset to the job's xid %s (was %s)", mark, own, ahead)
+	}
+}
