@@ -30,8 +30,10 @@ vi.mock("../api", () => ({
   },
 }));
 
+const wsId = "workspace";
 const sessionId = "chat-session";
 const taskId = "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc";
+const otherTaskId = "9b1d2e3f-4a5b-4c6d-8e7f-0123456789ab";
 const prompt: ChatMessage = {
   id: "prompt",
   chat_session_id: sessionId,
@@ -76,10 +78,11 @@ function openConversation(client: QueryClient, socket: WSContextValue) {
     const history = useInfiniteQuery(chatMessagesPageOptions(sessionId));
     const pending = useQuery(pendingChatTaskOptions(sessionId));
     const transcript = useQuery(taskMessagesOptions(taskId));
-    usePendingChatTurnPolling(sessionId, pending.data?.task_id);
+    usePendingChatTurnPolling(wsId, sessionId, pending.data?.task_id);
     return {
       messages: history.data?.pages.flatMap((p) => p.messages) ?? [],
       pendingTaskId: pending.data?.task_id,
+      pendingStatus: pending.data?.status,
       transcript: transcript.data ?? [],
     };
   }, { wrapper });
@@ -97,7 +100,7 @@ describe("usePendingChatTurnPolling", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    vi.mocked(api.getPendingChatTask).mockResolvedValue({ task_id: taskId, status: "running" });
+    vi.mocked(api.getPendingChatTask).mockResolvedValue({ task_id: taskId, status: "queued" });
     vi.mocked(api.listChatMessagesPage).mockResolvedValue(page([prompt]));
     vi.mocked(api.listTaskMessages).mockResolvedValue([step(1)]);
   });
@@ -110,15 +113,18 @@ describe("usePendingChatTurnPolling", () => {
   });
 
   it("shows the saved reply without Stop when the socket never connects", async () => {
+    client.setQueryData(chatKeys.sessions(wsId), []);
+    client.setQueryData(chatKeys.pendingTasksHasAny(wsId), { has_pending: true });
     const { result } = openConversation(client, fakeSocket("reconnecting").value);
     await advance(0);
-    expect(result.current).toMatchObject({ messages: [prompt], pendingTaskId: taskId });
+    expect(result.current).toMatchObject({ messages: [prompt], pendingTaskId: taskId, pendingStatus: "queued" });
 
-    // The run streams and finishes on the server; no event reaches this client.
+    // The run starts, streams and finishes on the server; no event reaches this client.
+    vi.mocked(api.getPendingChatTask).mockResolvedValue({ task_id: taskId, status: "running" });
     vi.mocked(api.listTaskMessages).mockResolvedValue([step(1), step(2)]);
     await advance(PENDING_TURN_POLL_MS);
     expect(result.current.transcript).toEqual([step(1), step(2)]);
-    expect(result.current.pendingTaskId).toBe(taskId);
+    expect(result.current).toMatchObject({ pendingTaskId: taskId, pendingStatus: "running" });
 
     // The running turn is dropped only after the reply is in the history.
     let historyHadReplyWhenTurnDropped = false;
@@ -128,11 +134,16 @@ describe("usePendingChatTurnPolling", () => {
       return {};
     });
     vi.mocked(api.listChatMessagesPage).mockResolvedValue(page([prompt, reply]));
+    vi.mocked(api.listTaskMessages).mockResolvedValue([step(1), step(2), step(3)]);
     await advance(PENDING_TURN_POLL_MS);
 
     expect(result.current.messages).toEqual([prompt, reply]);
     expect(result.current.pendingTaskId).toBeUndefined();
     expect(historyHadReplyWhenTurnDropped).toBe(true);
+    expect(result.current.transcript).toEqual([step(1), step(2), step(3)]);
+    // The session list and the running indicators refresh as on task:completed.
+    expect(client.getQueryState(chatKeys.sessions(wsId))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(chatKeys.pendingTasksHasAny(wsId))?.isInvalidated).toBe(true);
 
     // Nothing is running any more, so nothing polls.
     const calls = vi.mocked(api.getPendingChatTask).mock.calls.length;
@@ -153,6 +164,21 @@ describe("usePendingChatTurnPolling", () => {
     act(() => socket.set("connected"));
     await advance(PENDING_TURN_POLL_MS * 3);
     expect(api.getPendingChatTask).toHaveBeenCalledTimes(2);
+  });
+
+  it("follows the server's queue while the turn is still in flight", async () => {
+    const { result } = openConversation(client, fakeSocket("reconnecting").value);
+    await advance(0);
+    // Another tab moved a follow-up ahead of this turn.
+    vi.mocked(api.getPendingChatTask).mockResolvedValue({
+      task_id: otherTaskId,
+      status: "running",
+      queued_tasks: [{ task_id: taskId, status: "queued", created_at: "2026-11-26T00:00:00Z" }],
+    });
+    await advance(PENDING_TURN_POLL_MS);
+
+    expect(result.current).toMatchObject({ pendingTaskId: otherTaskId, pendingStatus: "running" });
+    expect(api.listChatMessagesPage).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the turn when the history cannot load, and recovers on the next poll", async () => {

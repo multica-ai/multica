@@ -13,6 +13,7 @@ import { useTaskMessageSubscription } from "../realtime/task-message-subscriptio
 import type { TaskMessagePayload } from "../types/events";
 import type {
   ChatMessagesPage,
+  ChatPendingTask,
   ChatQuickActionsFailureState,
   ChatQuickActionsPendingState,
   ChatSession,
@@ -186,23 +187,31 @@ const subscribeNone = () => () => {};
 const offline = (): WSStatus => "offline";
 
 /**
- * One poll of a running turn: refresh its transcript and, once the server no
- * longer has it in flight, load the saved reply before dropping the turn —
- * the order chat:done uses, so the live row hands over to the reply in place.
- * If the history fails to load the turn stays, and the next poll retries.
+ * One poll of a running turn. While the server still has it in flight, take
+ * the server's view of it (status, queue order) and refresh its transcript.
+ * Once it has left, load the saved reply before dropping the turn — the order
+ * chat:done uses, so the live row hands over to the reply in place — then
+ * refresh what task:completed would: the session list and the running
+ * indicators. If the history fails to load the turn stays, and the next poll
+ * retries.
  */
 async function pollPendingChatTurn(
   qc: QueryClient,
+  wsId: string | null | undefined,
   sessionId: string,
   taskId: string,
 ): Promise<void> {
-  void qc.invalidateQueries({ queryKey: chatKeys.taskMessages(taskId) });
+  const pendingKey = chatKeys.pendingTask(sessionId);
+  const before = qc.getQueryData<ChatPendingTask>(pendingKey);
   const pending = await api.getPendingChatTask(sessionId).catch(() => null);
+  if (!pending) return;
   if (
-    !pending ||
     pending.task_id === taskId ||
     pending.queued_tasks?.some((queued) => queued.task_id === taskId)
   ) {
+    // A send or another write during the request is newer than this snapshot.
+    if (qc.getQueryData(pendingKey) === before) qc.setQueryData(pendingKey, pending);
+    void qc.invalidateQueries({ queryKey: chatKeys.taskMessages(pending.task_id ?? taskId) });
     return;
   }
   try {
@@ -213,7 +222,12 @@ async function pollPendingChatTurn(
   } catch {
     return;
   }
-  await qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
+  void qc.invalidateQueries({ queryKey: chatKeys.taskMessages(taskId) });
+  await qc.invalidateQueries({ queryKey: pendingKey });
+  if (wsId) {
+    void qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    void qc.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });
+  }
 }
 
 /**
@@ -226,7 +240,11 @@ async function pollPendingChatTurn(
  * Poll the turn while the socket is not connected; a connected one costs
  * nothing.
  */
-export function usePendingChatTurnPolling(sessionId: string, taskId: string | null | undefined) {
+export function usePendingChatTurnPolling(
+  wsId: string | null | undefined,
+  sessionId: string,
+  taskId: string | null | undefined,
+) {
   const qc = useQueryClient();
   const ws = useOptionalWS();
   const status = useSyncExternalStore(
@@ -244,7 +262,7 @@ export function usePendingChatTurnPolling(sessionId: string, taskId: string | nu
     // Chained rather than an interval, so a slow server never has two polls
     // cancelling each other's refetch.
     const poll = async () => {
-      await pollPendingChatTurn(qc, sessionId, pollTaskId);
+      await pollPendingChatTurn(qc, wsId, sessionId, pollTaskId);
       if (!stopped) timer = setTimeout(poll, PENDING_TURN_POLL_MS);
     };
     timer = setTimeout(poll, PENDING_TURN_POLL_MS);
@@ -252,7 +270,7 @@ export function usePendingChatTurnPolling(sessionId: string, taskId: string | nu
       stopped = true;
       clearTimeout(timer);
     };
-  }, [qc, sessionId, pollTaskId]);
+  }, [qc, wsId, sessionId, pollTaskId]);
 }
 
 /**
