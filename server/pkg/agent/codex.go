@@ -316,6 +316,10 @@ const codexModelCatalogRefreshTimeoutSignal = "failed to refresh available model
 
 var errCodexProcessExited = errors.New("codex process exited")
 
+// errCodexTurnNotStarted is reported to the daemon as turn_not_started, which
+// leaves the sender a retry.
+var errCodexTurnNotStarted = errors.New("codex turn has not started")
+
 type codexTimeoutKind int
 
 const (
@@ -985,14 +989,45 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	resCh := make(chan Result, 1)
 	var sessionMu sync.RWMutex
 	currentSession := firstSession
+	// retryPending marks the gap between a discarded attempt and its
+	// replacement. attemptChanged is closed and replaced whenever the loop
+	// below schedules a retry, installs the replacement or finishes.
+	retryPending := false
+	attemptChanged := make(chan struct{})
+	signalAttemptChanged := func() {
+		close(attemptChanged)
+		attemptChanged = make(chan struct{})
+	}
 	supplement := func(supplementCtx context.Context, instruction string) error {
-		sessionMu.RLock()
-		session := currentSession
-		sessionMu.RUnlock()
-		if session == nil || session.Supplement == nil {
-			return errors.New("codex turn does not accept additional messages")
+		attemptEnded := false
+		for {
+			sessionMu.RLock()
+			session, pending, changed := currentSession, retryPending, attemptChanged
+			sessionMu.RUnlock()
+			if pending {
+				// The task is still running; only this attempt ended. Report a
+				// retryable failure instead of ending the whole run.
+				return errCodexTurnNotStarted
+			}
+			if session == nil && attemptEnded {
+				return ErrSupplementTurnEnded
+			}
+			if session == nil || session.Supplement == nil {
+				return errors.New("codex turn does not accept additional messages")
+			}
+			err := session.Supplement(supplementCtx, instruction)
+			if !errors.Is(err, ErrSupplementTurnEnded) {
+				return err
+			}
+			attemptEnded = true
+			// This attempt ended before the message was sent. Wait for the
+			// loop to decide whether a replacement follows or the run is over.
+			select {
+			case <-changed:
+			case <-supplementCtx.Done():
+				return supplementCtx.Err()
+			}
 		}
-		return session.Supplement(supplementCtx, instruction)
 	}
 	supplementReady := func() bool {
 		sessionMu.RLock()
@@ -1005,6 +1040,8 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		defer func() {
 			sessionMu.Lock()
 			currentSession = nil
+			retryPending = false
+			signalAttemptChanged()
 			sessionMu.Unlock()
 		}()
 		defer close(msgCh)
@@ -1021,6 +1058,8 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				}
 				sessionMu.Lock()
 				currentSession = session
+				retryPending = false
+				signalAttemptChanged()
 				sessionMu.Unlock()
 			}
 			// Hold back the leading session-pin status messages until this
@@ -1096,6 +1135,10 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 					attemptOpts.ResumeExpected = true
 				}
 			}
+			sessionMu.Lock()
+			retryPending = true
+			signalAttemptChanged()
+			sessionMu.Unlock()
 			b.cfg.Logger.Warn("codex retry scheduled", "reason", retryReason, "attempt", attempt, "next_attempt", attempt+1, "backoff", backoff.String())
 			select {
 			case <-ctx.Done():
@@ -1936,7 +1979,7 @@ func (s *codexTurnSteering) supplement(ctx context.Context, instruction string) 
 		return ErrSupplementTurnEnded
 	}
 	if threadID == "" || turnID == "" {
-		return errors.New("codex turn has not started")
+		return errCodexTurnNotStarted
 	}
 	_, err := c.request(ctx, "turn/steer", map[string]any{
 		"threadId":       threadID,

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -139,5 +140,109 @@ echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"replaceme
 			}
 			checkTurn(next, "Unrelated task.\n\n$review\n")
 		})
+	}
+}
+
+// A steer claimed after the stalled attempt closed but before the replacement
+// turn starts must stay retryable: the task is still running. Retrying it on
+// the replacement turn delivers it once, outside the replayed input.
+func TestCodexCatalogRetrySteerBetweenAttemptsStaysRetryable(t *testing.T) {
+	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", "")
+	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
+	// The replacement holds its turn/start reply until the test creates "go",
+	// so the first steer deterministically lands between the two turns.
+	const script = `
+dir="$(dirname "$0")"
+read line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read line
+read line
+if [ ! -f "$dir/started" ]; then
+  touch "$dir/started"
+  echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"original"}}}'
+  read line
+  echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+  echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"original","turn":{"id":"old"}}}'
+  echo 'failed to refresh available models: timeout waiting for child process to exit' >&2
+  cat >/dev/null
+  exit 0
+fi
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"replacement"}}}'
+IFS= read -r line
+printf '%s\n' "$line" > "$dir/turn"
+while [ ! -f "$dir/go" ]; do sleep 0.01; done
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"replacement","turn":{"id":"new"}}}'
+echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"replacement","item":{"type":"agentMessage","id":"m","text":"working"}}}'
+IFS= read -r line
+printf '%s\n' "$line" >> "$dir/steers"
+echo '{"jsonrpc":"2.0","id":4,"result":{}}'
+echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"replacement","turn":{"id":"new","status":"completed"}}}'
+`
+	path := writeFakeCodexAppServer(t, script)
+	dir := filepath.Dir(path)
+	backend := &codexBackend{cfg: Config{ExecutablePath: path, Logger: slog.Default()}}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "Original task.", ExecOptions{
+		Timeout:                    10 * time.Second,
+		EnableTaskSupplement:       true,
+		FirstTurnNoProgressTimeout: 100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for range session.Messages {
+		}
+	}()
+	waitReady := func(want bool) {
+		t.Helper()
+		for session.SupplementReady() != want {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("SupplementReady never became %v: %v", want, ctx.Err())
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	waitReady(true)
+	waitReady(false)
+
+	const steer = "Use the updated report."
+	err = session.Supplement(ctx, steer)
+	if !errors.Is(err, errCodexTurnNotStarted) {
+		t.Fatalf("steer between attempts: got %v, want %v", err, errCodexTurnNotStarted)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitReady(true)
+	if err := session.Supplement(ctx, steer); err != nil {
+		t.Fatalf("retried steer: %v", err)
+	}
+	if r := <-session.Result; r.Status != "completed" || r.SessionID != "replacement" {
+		t.Fatalf("unexpected result: %s %s %s", r.Status, r.SessionID, r.Error)
+	}
+	turn, err := os.ReadFile(filepath.Join(dir, "turn"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(turn), steer) {
+		t.Fatalf("failed steer was replayed into the replacement turn: %s", turn)
+	}
+	steers, err := os.ReadFile(filepath.Join(dir, "steers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSpace(string(steers)), "\n"); len(lines) != 1 ||
+		!strings.Contains(lines[0], `"turn/steer"`) || !strings.Contains(lines[0], steer) {
+		t.Fatalf("want one turn/steer carrying the message, got %q", steers)
 	}
 }
