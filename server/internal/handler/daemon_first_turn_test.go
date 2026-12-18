@@ -3,15 +3,18 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -406,11 +409,31 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 	})
 }
 
+type firstTurnCommentObserverDBTX struct {
+	db.DBTX
+	mu       sync.Mutex
+	calls    int
+	firstCtx context.Context
+}
+
+func (o *firstTurnCommentObserverDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, "-- name: ListCommentsForIssue") {
+		o.mu.Lock()
+		o.calls++
+		if o.firstCtx == nil {
+			o.firstCtx = ctx
+		}
+		o.mu.Unlock()
+	}
+	return o.DBTX.Query(ctx, sql, args...)
+}
+
 // TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput verifies that
-// a slow collab flush cannot starve subsequent tasks in a batch claim: all
-// tasks share one bounded optional budget (production default), the stalled
-// flush is canceled by that budget, subsequent tasks skip collab immediately,
-// and all 3/3 tasks deliver cleanly.
+// a slow optional first-turn path cannot starve subsequent tasks in a batch
+// claim: all tasks share one bounded optional budget (production default), the
+// first task's optional budget expires with context.DeadlineExceeded (whether
+// in DB reads under load or in collab flush), subsequent tasks skip without
+// re-opening a budget, and all 3/3 tasks deliver cleanly.
 func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -449,6 +472,10 @@ func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.
 	})
 	useCollab(t, service.URL)
 
+	observer := &firstTurnCommentObserverDBTX{DBTX: testPool}
+	h := *testHandler
+	h.Queries = db.New(observer)
+
 	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/claim", map[string]any{
 		"daemon_id":   daemonID,
 		"runtime_ids": runtimeIDs,
@@ -459,13 +486,27 @@ func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.
 	var resp struct {
 		Tasks []firstTurnClaim `json:"tasks"`
 	}
-	testutil.Call(t, testHandler.ClaimTasksByRuntime, req).Want(http.StatusOK).JSON(&resp)
+	testutil.Call(t, h.ClaimTasksByRuntime, req).Want(http.StatusOK).JSON(&resp)
 
 	if len(resp.Tasks) != 3 {
 		t.Fatalf("delivered %d/3 tasks; slow optional first-turn flush starved batch claim", len(resp.Tasks))
 	}
-	if got := collabCalls.Load(); got != 1 {
-		t.Fatalf("collab flush called %d times across 3-task batch after shared budget expired; want 1", got)
+	observer.mu.Lock()
+	commentCalls := observer.calls
+	firstBudgetCtx := observer.firstCtx
+	observer.mu.Unlock()
+	if commentCalls != 1 {
+		t.Fatalf("first-turn ListCommentsForIssue called %d times across 3-task batch; want 1 (shared budget must expire after first attempt)", commentCalls)
+	}
+	if firstBudgetCtx == nil || !errors.Is(firstBudgetCtx.Err(), context.DeadlineExceeded) {
+		var err error
+		if firstBudgetCtx != nil {
+			err = firstBudgetCtx.Err()
+		}
+		t.Fatalf("first-turn budget context err = %v, want context.DeadlineExceeded", err)
+	}
+	if got := collabCalls.Load(); got > 1 {
+		t.Fatalf("collab flush called %d times across 3-task batch after shared budget expired; want <= 1", got)
 	}
 	for i, tk := range resp.Tasks {
 		if len(tk.FirstTurnIssue) != 0 {
