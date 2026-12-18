@@ -191,39 +191,39 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
         copy: {
           en: {
             title: "Tabs in the @ menu",
-            body: "Type @, then switch between All, People, and Issues & Docs at the top of the menu. Before you type anything after @, ← and → switch tabs too.",
+            body: "Type @ and switch between All, People, and Issues & Docs at the top of the menu, or with ← and → before you type. To pick a skill, type $ instead.",
           },
           "zh-Hans": {
             title: "@ 菜单支持分类筛选",
-            body: "输入 @ 后，可以在菜单顶部切换「全部」「协作者」「任务/文档」。@ 后面还没输入内容时，也可以用 ← 和 → 切换。",
+            body: "输入 @ 后，可以在菜单顶部切换「全部」「协作者」「任务/文档」，还没输入内容时也能用 ← 和 → 切换。要指定 skill，请输入 $。",
           },
           "zh-Hant": {
             title: "@ 選單支援分類篩選",
-            body: "輸入 @ 後，可以在選單頂部切換「全部」「協作者」「任務/文件」。@ 後面還沒輸入內容時，也可以用 ← 和 → 切換。",
+            body: "輸入 @ 後，可以在選單頂部切換「全部」「協作者」「任務/文件」，還沒輸入內容時也能用 ← 和 → 切換。要指定 skill，請輸入 $。",
           },
           ja: {
             title: "@ メニューを種類で絞り込む",
-            body: "@ を入力したら、メニュー上部で「すべて」「メンバー」「タスク・ドキュメント」を切り替えられます。@ の後にまだ何も入力していなければ、← と → でも切り替えられます。",
+            body: "@ を入力すると、メニュー上部で「すべて」「メンバー」「タスク・ドキュメント」を切り替えられます（何も入力していなければ ← と → でも可）。skill を指定するときは $ を入力します。",
           },
           ko: {
             title: "@ 메뉴를 종류별로 거르기",
-            body: "@를 입력한 뒤 메뉴 위쪽에서 전체, 협업자, 이슈·문서를 전환하세요. @ 뒤에 아직 아무것도 입력하지 않았다면 ←와 →로도 전환할 수 있습니다.",
+            body: "@를 입력한 뒤 메뉴 위쪽에서 전체, 협업자, 이슈·문서를 전환하세요(입력 전이면 ←와 →로도 가능). skill은 $를 입력해 지정합니다.",
           },
           fr: {
             title: "Des onglets dans le menu @",
-            body: "Tapez @, puis passez de Tout à Membres ou à Tâches et docs en haut du menu. Tant que rien n'est tapé après @, ← et → changent aussi d'onglet.",
+            body: "Tapez @, puis passez de Tout à Membres ou à Tâches et docs en haut du menu, ou avec ← et → avant de taper. Pour choisir un skill, tapez $.",
           },
           es: {
             title: "Pestañas en el menú @",
-            body: "Escribe @ y cambia entre Todo, Personas y Tareas y docs en la parte superior del menú. Mientras no hayas escrito nada después de @, ← y → también cambian de pestaña.",
+            body: "Escribe @ y cambia entre Todo, Personas y Tareas y docs en la parte superior del menú, o con ← y → antes de escribir. Para elegir una skill, escribe $.",
           },
           ru: {
             title: "Вкладки в меню @",
-            body: "Введите @ и переключайтесь между вкладками «Все», «Участники» и «Задачи и доки» вверху меню. Пока после @ ничего не введено, вкладки переключаются и клавишами ← и →.",
+            body: "Введите @ и переключайтесь между вкладками «Все», «Участники» и «Задачи и доки» вверху меню или клавишами ← и →, пока ничего не введено. Чтобы выбрать навык, введите $.",
           },
           "pt-BR": {
             title: "Abas no menu @",
-            body: "Digite @ e alterne entre Tudo, Pessoas e Tarefas e docs no topo do menu. Enquanto nada for digitado depois do @, ← e → também trocam de aba.",
+            body: "Digite @ e alterne entre Tudo, Pessoas e Tarefas e docs no topo do menu, ou com ← e → antes de digitar. Para escolher uma skill, digite $.",
           },
         },
       },
