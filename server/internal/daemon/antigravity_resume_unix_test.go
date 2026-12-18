@@ -31,7 +31,7 @@ func TestRunTaskAntigravityMissingConversationRetriesFresh(t *testing.T) {
 	fakeBin := filepath.Join(dir, "agy")
 	script := `#!/bin/sh
 case " $* " in
-  *" -p "*) ;;
+  *" --input-format stream-json "*) cat > /dev/null ;;
   *) exit 0 ;;
 esac
 case "$*" in
