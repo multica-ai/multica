@@ -68,6 +68,8 @@ type runtimeRateLimitWindow struct {
 	WindowMinutes int64      `json:"window_minutes,omitempty"`
 	ResetsAt      *time.Time `json:"resets_at,omitempty"`
 	Status        string     `json:"status,omitempty"`
+	// Pool is the provider's name for the model group the window meters.
+	Pool string `json:"pool,omitempty"`
 }
 
 type runtimeRateLimitCredits struct {
@@ -106,6 +108,10 @@ func (s *runtimeRateLimitSnapshot) normalize(now time.Time) bool {
 			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxRateLimitPercent {
 				return false
 			}
+		}
+		if len(w.Pool) > maxRateLimitString {
+			// The UI names the pool from the window kind instead.
+			w.Pool = ""
 		}
 		if w.ResetsAt != nil {
 			reset := w.ResetsAt.UTC()

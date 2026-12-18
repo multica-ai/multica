@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -48,6 +49,9 @@ type antigravityUsageOutput struct {
 		Name string `json:"name"`
 		Data struct {
 			Groups []struct {
+				// Name is agy's name for the model group, such as
+				// "Gemini Models".
+				Name    string                   `json:"name"`
 				Buckets []antigravityUsageBucket `json:"buckets"`
 			} `json:"groups"`
 		} `json:"data"`
@@ -104,10 +108,15 @@ func parseAntigravityUsage(out []byte) ([]RateLimitWindow, error) {
 	if parsed.Status != "SUCCESS" || parsed.Command.Name != "usage" {
 		return nil, fmt.Errorf("agy usage returned status %q for command %q", parsed.Status, parsed.Command.Name)
 	}
-	buckets := map[string]antigravityUsageBucket{}
+	type groupedBucket struct {
+		antigravityUsageBucket
+		group string
+	}
+	buckets := map[string]groupedBucket{}
 	for _, group := range parsed.Command.Data.Groups {
+		name := strings.TrimSpace(group.Name)
 		for _, bucket := range group.Buckets {
-			buckets[bucket.ID] = bucket
+			buckets[bucket.ID] = groupedBucket{antigravityUsageBucket: bucket, group: name}
 		}
 	}
 	var windows []RateLimitWindow
@@ -117,7 +126,12 @@ func parseAntigravityUsage(out []byte) ([]RateLimitWindow, error) {
 		if !ok {
 			continue
 		}
-		window := RateLimitWindow{Kind: spec.kind, WindowMinutes: spec.minutes, ResetsAt: bucket.ResetTime}
+		window := RateLimitWindow{
+			Kind:          spec.kind,
+			WindowMinutes: spec.minutes,
+			ResetsAt:      bucket.ResetTime,
+			Pool:          bucket.group,
+		}
 		if left := bucket.RemainingFraction; left != nil && *left >= 0 && *left <= 1 {
 			used := (1 - *left) * 100
 			window.UsedPercent = &used

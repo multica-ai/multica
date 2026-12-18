@@ -12,6 +12,27 @@ export function runtimeReportsRateLimits(provider: string): boolean {
   return RATE_LIMIT_PROVIDERS.has(provider);
 }
 
+/**
+ * Antigravity's names for its two model pools, as `agy usage` shows them,
+ * for a report that does not carry the name. Product names: not translated.
+ */
+const RATE_LIMIT_POOL_FALLBACKS: Partial<Record<RuntimeRateLimitWindow["kind"], string>> = {
+  session_gemini: "Gemini Models",
+  weekly_gemini: "Gemini Models",
+  session_third_party: "Claude and GPT Models",
+  weekly_third_party: "Claude and GPT Models",
+};
+
+/**
+ * The model pool a window meters, in the provider's own words, or undefined
+ * for a window that covers the whole plan.
+ */
+export function rateLimitPoolName(window: RuntimeRateLimitWindow): string | undefined {
+  const fallback = RATE_LIMIT_POOL_FALLBACKS[window.kind];
+  if (!fallback) return undefined;
+  return window.pool?.trim() || fallback;
+}
+
 export const RATE_LIMIT_WARNING_PERCENT = 70;
 export const RATE_LIMIT_CRITICAL_PERCENT = 90;
 /** Usage this many points ahead of the elapsed time counts as over pace. */
