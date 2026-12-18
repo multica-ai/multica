@@ -27,9 +27,14 @@ const (
 	// A live snapshot is re-sent at least this often so a server that predates
 	// changes_only can tell a daemon that went away from one that has nothing
 	// new to say. Newer servers tell that from the runtime heartbeat.
-	environmentHeartbeat    = time.Minute
-	environmentReportedFile = "reported.json"
-	environmentStartTimeout = 10 * time.Minute
+	environmentHeartbeat = time.Minute
+	// A server that answers changes_only still gets each live snapshot this
+	// often. It corrects a row the server got wrong or lost, and it is how
+	// the daemon notices a server rolled back to one that wants the minute
+	// heartbeat again.
+	environmentChangesOnlyResend = 15 * time.Minute
+	environmentReportedFile      = "reported.json"
+	environmentStartTimeout      = 10 * time.Minute
 )
 
 type environmentReporter interface {
@@ -301,9 +306,9 @@ func (s *environmentService) resolve(cwd string) (localenv.Task, bool) {
 	return localenv.Task{TaskID: meta.TaskID, IssueID: meta.IssueID, WorkspaceID: meta.WorkspaceID, RootDir: envRoot}, true
 }
 
-// report sends each task's snapshot when it changed, as a heartbeat while it
-// is not empty and the server still asks for one, and once more as empty
-// after its last environment is gone.
+// report sends each task's snapshot when it changed, again after a while
+// while it is not empty (every minute for a server that still asks for a
+// heartbeat), and once more as empty after its last environment is gone.
 func (s *environmentService) report(ctx context.Context, now time.Time) {
 	groups := make(map[string][]localenv.Environment)
 	declared := s.manager.Snapshot()
@@ -364,7 +369,11 @@ func (s *environmentService) report(ctx context.Context, now time.Time) {
 		if !had && len(envs) == 0 {
 			continue
 		}
-		if had && prev.fingerprint == fingerprint && (len(envs) == 0 || s.changesOnly || now.Sub(prev.sentAt) < environmentHeartbeat) {
+		resend := environmentHeartbeat
+		if s.changesOnly {
+			resend = environmentChangesOnlyResend
+		}
+		if had && prev.fingerprint == fingerprint && (len(envs) == 0 || now.Sub(prev.sentAt) < resend) {
 			continue
 		}
 		changesOnly, err := s.client.ReportTaskEnvironments(ctx, taskID, toEnvironmentReports(envs))
