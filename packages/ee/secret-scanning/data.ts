@@ -1,4 +1,4 @@
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { z } from "zod";
 import { api } from "@multica/core/api";
@@ -9,6 +9,8 @@ import { useSecretScanT } from "./i18n";
 
 export type ScanMode = "notify" | "redact";
 export type FindingStatus = "open" | "redacted" | "dismissed" | "resolved";
+
+export const MAX_ACTION_TARGET = 200;
 
 export interface ScanSettings {
   mode: ScanMode;
@@ -35,6 +37,19 @@ export interface Finding {
   created_at: string;
 }
 
+/** Redaction marker shown in a comment's header once a secret was redacted. */
+export interface CommentRedaction {
+  comment_id: string;
+  resolved_by_type: string | null;
+  resolved_by_id: string | null;
+  resolved_at: string | null;
+}
+
+export interface IssueFindingsResult {
+  findings: Finding[];
+  redactions: CommentRedaction[];
+}
+
 export interface FindingCounts {
   open: number;
   redacted: number;
@@ -44,6 +59,7 @@ export interface FindingCounts {
 export interface FindingList {
   findings: Finding[];
   counts: FindingCounts;
+  next_cursor: string | null;
 }
 
 const DEFAULT_SETTINGS: ScanSettings = {
@@ -76,6 +92,15 @@ const FindingSchema = z
   })
   .loose();
 
+const RedactionSchema = z
+  .object({
+    comment_id: z.string(),
+    resolved_by_type: z.string().nullable().catch(null),
+    resolved_by_id: z.string().nullable().catch(null),
+    resolved_at: z.string().nullable().catch(null),
+  })
+  .loose();
+
 /** A row the client cannot read is dropped, not the whole list. */
 const findingArray = z
   .array(z.unknown())
@@ -88,6 +113,17 @@ const findingArray = z
     }),
   );
 
+const redactionArray = z
+  .array(z.unknown())
+  .default([])
+  .catch([])
+  .transform((rows) =>
+    rows.flatMap((row) => {
+      const parsed = RedactionSchema.safeParse(row);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  );
+
 const EMPTY_COUNTS: FindingCounts = { open: 0, redacted: 0, dismissed: 0 };
 
 const ListSchema = z
@@ -96,14 +132,29 @@ const ListSchema = z
     counts: z
       .object({ open: z.number().catch(0), redacted: z.number().catch(0), dismissed: z.number().catch(0) })
       .catch(EMPTY_COUNTS),
+    next_cursor: z.string().nullable().optional().catch(null).transform((v) => v ?? null),
   })
   .loose();
 
-const IssueListSchema = z.object({ findings: findingArray }).loose();
+const IssueListSchema = z
+  .object({
+    findings: findingArray,
+    redactions: redactionArray,
+  })
+  .loose();
 
-const EMPTY_LIST: FindingList = { findings: [], counts: EMPTY_COUNTS };
+const EMPTY_LIST: FindingList = { findings: [], counts: EMPTY_COUNTS, next_cursor: null };
+const EMPTY_ISSUE_RESULT: IssueFindingsResult = { findings: [], redactions: [] };
 
 const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
+
+async function postBatched(path: string, findingIds: string[]): Promise<void> {
+  const unique = [...new Set(findingIds)];
+  for (let i = 0; i < unique.length; i += MAX_ACTION_TARGET) {
+    const batch = unique.slice(i, i + MAX_ACTION_TARGET);
+    await api.request(path, json("POST", { finding_ids: batch }));
+  }
+}
 
 export const secretScanApi = {
   async settings(): Promise<ScanSettings> {
@@ -114,25 +165,26 @@ export const secretScanApi = {
   async setMode(mode: ScanMode): Promise<ScanSettings> {
     return SettingsSchema.parse(await api.request("/api/secret-scan/settings", json("PUT", { mode })));
   },
-  async findings(status: Exclude<FindingStatus, "resolved">): Promise<FindingList> {
-    return parseWithFallback(await api.request(`/api/secret-scan/findings?status=${status}`), ListSchema, EMPTY_LIST, {
+  async findings(status: Exclude<FindingStatus, "resolved">, cursor?: string): Promise<FindingList> {
+    const params = new URLSearchParams({ status });
+    if (cursor) params.set("cursor", cursor);
+    return parseWithFallback(await api.request(`/api/secret-scan/findings?${params.toString()}`), ListSchema, EMPTY_LIST, {
       endpoint: "GET /api/secret-scan/findings",
     });
   },
-  async issueFindings(issueId: string): Promise<Finding[]> {
-    const parsed = parseWithFallback(
+  async issueFindings(issueId: string): Promise<IssueFindingsResult> {
+    return parseWithFallback(
       await api.request(`/api/secret-scan/issues/${issueId}/findings`),
       IssueListSchema,
-      { findings: [] },
+      EMPTY_ISSUE_RESULT,
       { endpoint: "GET /api/secret-scan/issues/:id/findings" },
     );
-    return parsed.findings;
   },
   async redact(findingIds: string[]): Promise<void> {
-    await api.request("/api/secret-scan/findings/redact", json("POST", { finding_ids: findingIds }));
+    await postBatched("/api/secret-scan/findings/redact", findingIds);
   },
   async dismiss(findingIds: string[]): Promise<void> {
-    await api.request("/api/secret-scan/findings/dismiss", json("POST", { finding_ids: findingIds }));
+    await postBatched("/api/secret-scan/findings/dismiss", findingIds);
   },
 };
 
@@ -151,10 +203,12 @@ export function settingsOptions(wsId: string, enabled: boolean) {
   });
 }
 
-export function findingsOptions(wsId: string, status: Exclude<FindingStatus, "resolved">, enabled: boolean) {
-  return queryOptions({
+export function findingsInfiniteOptions(wsId: string, status: Exclude<FindingStatus, "resolved">, enabled: boolean) {
+  return infiniteQueryOptions({
     queryKey: secretScanKeys.findings(wsId, status),
-    queryFn: () => secretScanApi.findings(status),
+    queryFn: ({ pageParam }) => secretScanApi.findings(status, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled: enabled && wsId.length > 0,
   });
 }

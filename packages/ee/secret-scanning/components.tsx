@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, EyeOff, KeyRound, MoreHorizontal, Shield, TriangleAlert } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -33,7 +33,7 @@ import {
   SettingsViewTabs,
 } from "@multica/views/settings/layout";
 import {
-  findingsOptions,
+  findingsInfiniteOptions,
   issueFindingsOptions,
   secretScanKeys,
   settingsOptions,
@@ -180,6 +180,11 @@ function FindingsSection({
   findings,
   counts,
   isPending,
+  isError,
+  onRetry,
+  hasNextPage,
+  isFetchingNextPage,
+  onLoadMore,
 }: {
   wsId: string;
   status: ListStatus;
@@ -187,6 +192,11 @@ function FindingsSection({
   findings: Finding[];
   counts?: FindingCounts;
   isPending: boolean;
+  isError: boolean;
+  onRetry: () => void;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  onLoadMore: () => void;
 }) {
   const t = useSecretScanT();
   const groups = useMemo(() => groupFindings(findings), [findings]);
@@ -212,16 +222,34 @@ function FindingsSection({
         <div className="flex justify-center py-8">
           <Spinner />
         </div>
+      ) : isError ? (
+        <SettingsCard>
+          <SettingsRow label={t("load_failed")}>
+            <Button variant="outline" size="sm" onClick={onRetry}>
+              {t("retry")}
+            </Button>
+          </SettingsRow>
+        </SettingsCard>
       ) : groups.length === 0 ? (
         <p className="rounded-xl border border-dashed border-surface-border px-4 py-8 text-center text-caption text-muted-foreground">
           {empty}
         </p>
       ) : (
-        <SettingsCard>
-          {groups.map((group) => (
-            <FindingRow key={group.fingerprint} wsId={wsId} group={group} status={status} />
-          ))}
-        </SettingsCard>
+        <>
+          <SettingsCard>
+            {groups.map((group) => (
+              <FindingRow key={group.fingerprint} wsId={wsId} group={group} status={status} />
+            ))}
+          </SettingsCard>
+          {hasNextPage ? (
+            <div className="mt-3 flex justify-center">
+              <Button variant="outline" size="sm" disabled={isFetchingNextPage} onClick={onLoadMore}>
+                {isFetchingNextPage ? <Spinner className="size-3.5" /> : null}
+                {t("load_more")}
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
     </SettingsSection>
   );
@@ -232,10 +260,23 @@ function SettingsContent() {
   const wsId = useWorkspaceId();
   const isAdmin = useIsAdmin(wsId);
   const [status, setStatus] = useState<ListStatus>("open");
-  const { data: settingsData } = useQuery(settingsOptions(wsId, isAdmin));
-  const { data: listData, isPending: listPending } = useQuery(findingsOptions(wsId, status, isAdmin));
-  const mode = settingsData?.mode ?? "notify";
-  const counts = listData?.counts;
+  const settingsQuery = useQuery(settingsOptions(wsId, isAdmin));
+  const listQuery = useInfiniteQuery(findingsInfiniteOptions(wsId, status, isAdmin));
+  const mode = settingsQuery.data?.mode ?? "notify";
+  const counts = listQuery.data?.pages[0]?.counts;
+  const findings = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Finding[] = [];
+    for (const page of listQuery.data?.pages ?? []) {
+      for (const f of page.findings) {
+        if (!seen.has(f.id)) {
+          seen.add(f.id);
+          out.push(f);
+        }
+      }
+    }
+    return out;
+  }, [listQuery.data]);
   const totalFindings = (counts?.open ?? 0) + (counts?.redacted ?? 0) + (counts?.dismissed ?? 0);
   const featureAccess = usePaidFeatureAccess(wsId, "secret_scanning", {
     hasExistingConfig: totalFindings > 0 || mode === "redact",
@@ -246,15 +287,27 @@ function SettingsContent() {
         <>
           <SettingsSection title={t("section_scanning")}>
             <SettingsCard>
-              <ModeRow wsId={wsId} mode={mode} canAdd={featureAccess.canAdd} />
+              {settingsQuery.isError ? (
+                <SettingsRow label={t("load_failed")}>
+                  <Button variant="outline" size="sm" onClick={() => void settingsQuery.refetch()}>
+                    {t("retry")}
+                  </Button>
+                </SettingsRow>
+              ) : (
+                <ModeRow wsId={wsId} mode={mode} canAdd={featureAccess.canAdd} />
+              )}
             </SettingsCard>
             {featureAccess.state && featureAccess.state !== "available" ? (
-              <PaidFeatureNotice
-                state={featureAccess.state}
-                feature="secret_scanning"
-                workspaceId={wsId}
-                className="mt-2"
-              />
+              <div className="mt-2 space-y-1">
+                <PaidFeatureNotice
+                  state={featureAccess.state}
+                  feature="secret_scanning"
+                  workspaceId={wsId}
+                />
+                {featureAccess.state === "read_only" ? (
+                  <p className="pl-6 text-caption text-muted-foreground">{t("downgraded_paused_notice")}</p>
+                ) : null}
+              </div>
             ) : null}
           </SettingsSection>
           {featureAccess.state !== "unavailable" ? (
@@ -262,9 +315,14 @@ function SettingsContent() {
               wsId={wsId}
               status={status}
               onStatusChange={setStatus}
-              findings={listData?.findings ?? []}
+              findings={findings}
               counts={counts}
-              isPending={listPending}
+              isPending={listQuery.isPending}
+              isError={listQuery.isError}
+              onRetry={() => void listQuery.refetch()}
+              hasNextPage={listQuery.hasNextPage}
+              isFetchingNextPage={listQuery.isFetchingNextPage}
+              onLoadMore={() => void listQuery.fetchNextPage()}
             />
           ) : null}
         </>
@@ -283,7 +341,10 @@ function CommentNotice({ issueId, commentId }: { issueId: string; commentId: str
   const isGuest = useIsGuest(wsId);
   const { data } = useQuery({ ...issueFindingsOptions(wsId, issueId), enabled: !isGuest && wsId.length > 0 });
   const settle = useSettleFindings(wsId);
-  const findings = useMemo(() => (data ?? []).filter((f) => f.comment_id === commentId), [data, commentId]);
+  const findings = useMemo(
+    () => (data?.findings ?? []).filter((f) => f.comment_id === commentId),
+    [data, commentId],
+  );
   if (findings.length === 0) return null;
   const ids = findings.map((f) => f.id);
   const kinds = [...new Set(findings.map((f) => ruleLabel(f.rule)))].join(t("kinds_separator"));
@@ -319,6 +380,30 @@ function CommentNotice({ issueId, commentId }: { issueId: string; commentId: str
   );
 }
 
+/** In a comment's header once a secret in it has been redacted. */
+function CommentBadge({ issueId, commentId }: { issueId: string; commentId: string }) {
+  const t = useSecretScanT();
+  const wsId = useWorkspaceId();
+  const isGuest = useIsGuest(wsId);
+  const { getActorName } = useActorName();
+  const { data } = useQuery({ ...issueFindingsOptions(wsId, issueId), enabled: !isGuest && wsId.length > 0 });
+  const redaction = useMemo(
+    () => (data?.redactions ?? []).find((r) => r.comment_id === commentId),
+    [data, commentId],
+  );
+  if (!redaction) return null;
+  const label =
+    redaction.resolved_by_type && redaction.resolved_by_id
+      ? t("redacted_by", { name: getActorName(redaction.resolved_by_type, redaction.resolved_by_id) })
+      : t("redacted_automatically");
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground">
+      <Shield className="size-3 shrink-0" aria-hidden="true" />
+      <span>{label}</span>
+    </span>
+  );
+}
+
 const REFRESH_EVENTS = ["secret_scan:changed", "comment:deleted", "issue:deleted"] as WSEventType[];
 
 function RefreshOn({ event, refresh }: { event: WSEventType; refresh: () => void }) {
@@ -350,5 +435,6 @@ function useSettingsLabel(): string {
 export const secretScanningExtension: SecretScanningExtension = {
   settings: { value: "security", icon: Shield, useLabel: useSettingsLabel, Content: SettingsContent },
   CommentNotice,
+  CommentBadge,
   Host,
 };

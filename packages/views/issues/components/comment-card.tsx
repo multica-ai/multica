@@ -87,6 +87,12 @@ function SecretNotice({ issueId, commentId, className }: { issueId: string; comm
   );
 }
 
+function SecretBadge({ issueId, commentId }: { issueId: string; commentId: string }) {
+  const Badge = getSecretScanningExtension()?.CommentBadge;
+  if (!Badge) return null;
+  return <Badge issueId={issueId} commentId={commentId} />;
+}
+
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
 
@@ -1061,6 +1067,7 @@ function CommentRow({
           </Tooltip>
         )}
         <PinnedMarker entry={entry} />
+        <SecretBadge issueId={issueId} commentId={entry.id} />
 
         <SteerBadge issueId={issueId} entry={entry} />
         {runHeader}
@@ -1787,6 +1794,7 @@ function CommentCardImpl({
                     </Tooltip>
                   )}
                   <PinnedMarker entry={entry} />
+                  <SecretBadge issueId={issueId} commentId={entry.id} />
 
                   <SteerBadge issueId={issueId} entry={entry} />
                   {renderRunHeader(entry.id)}

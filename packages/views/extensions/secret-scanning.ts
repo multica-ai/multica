@@ -15,6 +15,8 @@ export interface SecretScanningExtension {
   };
   /** Under a comment's text: what was found in it, for the people who can act on it. */
   CommentNotice: ComponentType<{ issueId: string; commentId: string }>;
+  /** In a comment's header: who redacted a secret in it (or that it was redacted automatically). */
+  CommentBadge: ComponentType<{ issueId: string; commentId: string }>;
   /** Mounted once per workspace layout, for realtime sync. */
   Host: ComponentType;
 }

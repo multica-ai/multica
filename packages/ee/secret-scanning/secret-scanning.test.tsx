@@ -41,7 +41,7 @@ vi.mock("@multica/views/navigation", async (importOriginal) => ({
   ),
 }));
 
-const { CommentNotice, settings } = secretScanningExtension;
+const { CommentBadge, CommentNotice, settings } = secretScanningExtension;
 
 function finding(over: Record<string, unknown> = {}) {
   return {
@@ -77,13 +77,30 @@ beforeEach(() => {
   }));
   request = vi.fn().mockImplementation(async (path: string) => {
     if (path === "/api/secret-scan/issues/i1/findings") {
-      return { findings: [finding(), finding({ id: "f2", comment_id: "c2", rule: "openai_api_key" })] };
+      return {
+        findings: [finding(), finding({ id: "f2", comment_id: "c2", rule: "openai_api_key" })],
+        redactions: [
+          {
+            comment_id: "c3",
+            resolved_by_type: "member",
+            resolved_by_id: "u1",
+            resolved_at: new Date().toISOString(),
+          },
+          {
+            comment_id: "c4",
+            resolved_by_type: null,
+            resolved_by_id: null,
+            resolved_at: new Date().toISOString(),
+          },
+        ],
+      };
     }
     if (path === "/api/secret-scan/settings") return { mode: "notify" };
     if (path === "/api/secret-scan/findings?status=open") {
       return {
         findings: [finding(), finding({ id: "f3", comment_id: "c3", author_id: "u2" }), finding({ id: "f4", fingerprint: "fp2", rule: "aws_access_key", masked: "AKIA••••••••MPLE" })],
         counts: { open: 3, redacted: 12, dismissed: 2 },
+        next_cursor: null,
       };
     }
     return undefined;
@@ -102,8 +119,16 @@ it("registers with the app", () => {
 });
 
 it("drops findings it cannot read and keeps the rest", async () => {
-  request.mockResolvedValueOnce({ findings: [finding(), { id: 7 }, null] });
-  expect((await secretScanApi.issueFindings("i1")).map((f) => f.id)).toEqual(["f1"]);
+  request.mockResolvedValueOnce({
+    findings: [finding(), { id: 7 }, null],
+    redactions: [
+      { comment_id: "c3", resolved_by_type: "member", resolved_by_id: "u1", resolved_at: "2026-01-01T00:00:00Z" },
+      { comment_id: 99 },
+    ],
+  });
+  const res = await secretScanApi.issueFindings("i1");
+  expect(res.findings.map((f) => f.id)).toEqual(["f1"]);
+  expect(res.redactions.map((r) => r.comment_id)).toEqual(["c3"]);
 });
 
 it("falls back to the defaults for malformed settings", async () => {
@@ -182,13 +207,90 @@ it("locks secret scanning with an upgrade link when unavailable on the plan", as
   expect(screen.queryByText("Findings")).not.toBeInTheDocument();
 });
 
-it("keeps existing findings manageable after a plan downgrade", async () => {
+it("keeps existing findings manageable after a plan downgrade and states scanning is paused", async () => {
   member.role = "admin";
   featureState.state = "locked";
   wrap(<settings.Content />);
 
   const link = await screen.findByRole("link");
   expect(link).toHaveAttribute("href", "/acme/settings?tab=billing&from=secret_scanning");
+  expect(
+    await screen.findByText(/New comment scanning \(including automatic redaction\) is paused/),
+  ).toBeInTheDocument();
   expect(await screen.findByText("In 2 comments")).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "Redact" })[0]).toBeEnabled();
+});
+
+it("shows manual and automatic redaction badges in comment headers", async () => {
+  wrap(
+    <>
+      <CommentBadge issueId="i1" commentId="c3" />
+      <CommentBadge issueId="i1" commentId="c4" />
+      <CommentBadge issueId="i1" commentId="c9" />
+    </>,
+  );
+  expect(await screen.findByText("Redacted by Ada")).toBeInTheDocument();
+  expect(screen.getByText("Redacted automatically")).toBeInTheDocument();
+});
+
+it("shows an error and retry action instead of empty state when findings fail to load", async () => {
+  member.role = "admin";
+  let failedOnce = false;
+  request.mockImplementation(async (path: string) => {
+    if (path === "/api/secret-scan/settings") return { mode: "notify" };
+    if (path === "/api/secret-scan/findings?status=open") {
+      if (!failedOnce) {
+        failedOnce = true;
+        throw new Error("boom");
+      }
+      return { findings: [finding()], counts: { open: 1, redacted: 0, dismissed: 0 }, next_cursor: null };
+    }
+    return undefined;
+  });
+
+  wrap(<settings.Content />);
+  expect(await screen.findByText("Could not load secret scanning data.")).toBeInTheDocument();
+  expect(screen.queryByText("No open findings.")).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("ghp_••••••••0oQi")).toBeInTheDocument();
+});
+
+it("loads additional fingerprint pages via Load more", async () => {
+  member.role = "admin";
+  request.mockImplementation(async (path: string) => {
+    if (path === "/api/secret-scan/settings") return { mode: "notify" };
+    if (path === "/api/secret-scan/findings?status=open") {
+      return {
+        findings: [finding()],
+        counts: { open: 2, redacted: 0, dismissed: 0 },
+        next_cursor: "cursor-page-2",
+      };
+    }
+    if (path === "/api/secret-scan/findings?status=open&cursor=cursor-page-2") {
+      return {
+        findings: [finding({ id: "f9", fingerprint: "fp9", rule: "stripe_key", masked: "sk_l••••••••9999" })],
+        counts: { open: 2, redacted: 0, dismissed: 0 },
+        next_cursor: null,
+      };
+    }
+    return undefined;
+  });
+
+  wrap(<settings.Content />);
+  expect(await screen.findByText("ghp_••••••••0oQi")).toBeInTheDocument();
+  const loadMore = screen.getByRole("button", { name: "Load more" });
+  await userEvent.click(loadMore);
+  expect(await screen.findByText("sk_l••••••••9999")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+});
+
+it("chunks redact requests over 200 findings into batches", async () => {
+  const many = Array.from({ length: 205 }, (_, i) => `f-${i}`);
+  await secretScanApi.redact(many);
+
+  const calls = request.mock.calls.filter(([p]) => p === "/api/secret-scan/findings/redact");
+  expect(calls).toHaveLength(2);
+  expect(JSON.parse((calls[0]![1] as { body: string }).body).finding_ids).toHaveLength(200);
+  expect(JSON.parse((calls[1]![1] as { body: string }).body).finding_ids).toHaveLength(5);
 });
