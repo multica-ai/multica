@@ -18,10 +18,12 @@ interface EditedValueOptions<T> {
    */
   matchesSaved?: (value: T, saved: T) => boolean;
   /**
-   * Whether a save of this field is in flight. When given, an edit that
-   * matches the saved value while nothing is saving ends too, as if it had
-   * been saved. While a save is in flight it stays an edit: that save may
-   * land, and the value still has to be queued after it.
+   * Whether a save of this field is in flight. When given, typing the field
+   * back to the saved value while nothing is saving ends the edit, as if it
+   * had been saved. While a save is in flight it stays an edit: that save may
+   * land, and the value still has to be queued after it. This is decided only
+   * when the user edits: after a failed save the saved value can still be the
+   * optimistic one until the rollback arrives.
    */
   saving?: boolean;
 }
@@ -62,16 +64,24 @@ export function useEditedValue<T = string>(
       if (!matchesSaved(draft.value, savedValue)) setDraft(null);
       return;
     }
-    if (!draft.saved && saving !== false) return;
+    if (!draft.saved) return;
     if (isEqual(draft.value, savedValue)) setDraft(null);
     else if (matchesSaved(draft.value, savedValue)) {
       setDraft({ ...draft, inSync: true });
     }
-  }, [draft, isEqual, matchesSaved, savedValue, saving]);
+  }, [draft, isEqual, matchesSaved, savedValue]);
 
   const edit = useCallback(
-    (value: T) => setDraft({ value, saved: false, inSync: false }),
-    [],
+    (value: T) => {
+      const idle = saving === false;
+      if (idle && isEqual(value, savedValue)) {
+        setDraft(null);
+        return;
+      }
+      const inSync = idle && matchesSaved(value, savedValue);
+      setDraft({ value, saved: false, inSync });
+    },
+    [isEqual, matchesSaved, savedValue, saving],
   );
   const markSaved = useCallback(
     (value: T) => {

@@ -4,9 +4,10 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useAuthStore } from "@multica/core/auth";
 import { configStore } from "@multica/core/config";
 import { getCurrentWsId } from "@multica/core/platform";
-import type { Agent, AgentConversationStarter } from "@multica/core/types";
+import type { Agent, AgentConversationStarter, User } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { signInForTest, signOutForTest } from "../../test/session";
 import {
@@ -67,6 +68,7 @@ type Update = (id: string, data: Record<string, unknown>) => Promise<void>;
 interface HarnessProps {
   agent: Agent;
   onUpdate: Update;
+  currentUserId?: string | null;
   canEdit?: boolean;
   /** Set by the page itself, as on browser back/forward. */
   urlSection?: AdvancedSection | null;
@@ -74,7 +76,9 @@ interface HarnessProps {
 
 // Mirrors the agent page: the dialog asks to change section, the page owns it,
 // and a URL change can move it without asking the dialog.
-function Harness({ agent, onUpdate, canEdit = true, urlSection }: HarnessProps) {
+function Harness({
+  agent, onUpdate, currentUserId = "user-1", canEdit = true, urlSection,
+}: HarnessProps) {
   const [section, setSection] = useState<AdvancedSection | null>("general");
   const [lastUrlSection, setLastUrlSection] = useState(urlSection);
   if (urlSection !== lastUrlSection) {
@@ -88,7 +92,7 @@ function Harness({ agent, onUpdate, canEdit = true, urlSection }: HarnessProps) 
       runtimes={[]}
       members={[]}
       onUpdate={onUpdate}
-      currentUserId="user-1"
+      currentUserId={currentUserId}
       canEdit={canEdit}
       section={section}
       onSectionChange={setSection}
@@ -409,4 +413,67 @@ describe("AgentDetailInspector leaving General", () => {
 
     expect(update).not.toHaveBeenCalled();
   });
+
+  it("does not submit the previous user's draft when the mounted page changes users", async () => {
+    const update = vi.fn<Update>(async () => {});
+    const agent = makeAgent("agent-1");
+    function Page() {
+      const id = useAuthStore((state) => state.user?.id ?? null);
+      return <Harness agent={agent} currentUserId={id} onUpdate={update} />;
+    }
+    const user = userEvent.setup();
+    renderWithI18n(<Page />);
+    await startStarter(user, { complete: true });
+    act(() => useAuthStore.getState().setUser({ id: "user-2" } as User));
+    await user.keyboard("{Escape}");
+    await generalClosed();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each(["starters", "name"])(
+    "retains %s when the optimistic update rolls back",
+    async (field) => {
+      // Use a real query subscription for the page. The rollback is written
+      // before rejection but the form can receive the updated props later.
+      const { QueryClient, useQuery } = await vi.importActual<
+        typeof import("@tanstack/react-query")
+      >("@tanstack/react-query");
+      const qc = new QueryClient();
+      const key = ["agents"];
+      const initial = makeAgent("agent-1");
+      qc.setQueryData(key, [initial]);
+      let fail = () => {};
+      const onUpdate = vi.fn<Update>(async (_, data) => {
+        qc.setQueryData(key, [{ ...initial, ...data }]);
+        await new Promise<void>((resolve) => { fail = resolve; });
+        qc.setQueryData(key, [initial]);
+        void qc.invalidateQueries({ queryKey: key });
+        throw new Error("Rejected");
+      });
+      function Page() {
+        const { data } = useQuery<Agent[]>({
+          queryKey: key,
+          queryFn: async () => [initial],
+          staleTime: Infinity,
+        }, qc);
+        return (
+          <>
+            <output data-testid="cache">{JSON.stringify(data)}</output>
+            <Harness agent={data![0]!} onUpdate={onUpdate} />
+          </>
+        );
+      }
+      renderWithI18n(<Page />);
+      const user = userEvent.setup();
+      if (field === "starters") await startStarter(user, { complete: true });
+      else await user.type(screen.getByLabelText("Name"), "X");
+      const expected = field === "starters" ? "Check it" : "LambdaX";
+      const label = field === "starters" ? "Suggestion 1 prompt" : "Name";
+      const cache = screen.getByTestId("cache");
+      await waitFor(() => expect(cache).toHaveTextContent(expected), { timeout: 2500 });
+      await act(async () => fail());
+      await waitFor(() => expect(cache).not.toHaveTextContent(expected));
+      expect(screen.queryByLabelText(label)).toHaveValue(expected);
+    },
+  );
 });
