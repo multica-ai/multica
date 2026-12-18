@@ -121,6 +121,108 @@ func TestSquadQuickCreateIgnoresUnmentionedOrSourceContextAssigneeOverride(t *te
 	}
 }
 
+func TestSquadQuickCreateRejectsBadDraftHijackingTopicalOrCCMention(t *testing.T) {
+	const (
+		xID = "11111111-1111-4111-8111-111111111111"
+		yID = "22222222-2222-4222-8222-222222222222"
+	)
+
+	cases := []struct {
+		name      string
+		prompt    string
+		badDraft  string
+		wantInDes []string
+	}{
+		{
+			name:      "topical mention X hijacked by bad draft",
+			prompt:    "查一下 [@X](mention://agent/" + xID + ") 上次部署失败原因",
+			badDraft:  `{"title":"排查部署失败","description":"上次部署失败原因","assignee_type":"agent","assignee_id":"` + xID + `"}`,
+			wantInDes: []string{"查一下", "[@X](mention://agent/" + xID + ")", "上次部署失败原因"},
+		},
+		{
+			name:      "CC mention Y hijacked by bad draft",
+			prompt:    "优化首页，cc [@Y](mention://member/" + yID + ")",
+			badDraft:  `{"title":"优化首页","description":"优化首页","assignee_type":"member","assignee_id":"` + yID + `"}`,
+			wantInDes: []string{"优化首页", "cc", "[@Y](mention://member/" + yID + ")"},
+		},
+		{
+			name:      "bad draft assigns CC target Y despite explicit assign to X",
+			prompt:    "交给 [@X](mention://agent/" + xID + ") 处理，cc [@Y](mention://member/" + yID + ") 优化首页",
+			badDraft:  `{"title":"优化首页","description":"优化首页","assignee_type":"member","assignee_id":"` + yID + `"}`,
+			wantInDes: []string{"[@X](mention://agent/" + xID + ")", "[@Y](mention://member/" + yID + ")"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := setup(t)
+			quickCreateTask(h)
+			h.task.SquadID = "squad-1"
+			h.task.QuickCreatePrompt = tc.prompt
+			if err := h.b.step(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			h.draft(tc.badDraft)
+			if err := h.b.step(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if h.complete == nil || h.failure != nil {
+				t.Fatalf("expected completion: complete=%v failure=%v", h.complete, h.failure)
+			}
+			if h.issue["assignee_type"] != "squad" || h.issue["assignee_id"] != "squad-1" {
+				t.Fatalf("bad draft must keep squad assignee, got assignee_type=%v assignee_id=%v", h.issue["assignee_type"], h.issue["assignee_id"])
+			}
+			desc, _ := h.issue["description"].(string)
+			for _, want := range tc.wantInDes {
+				if !strings.Contains(desc, want) {
+					t.Errorf("rejected bad draft must preserve %q in description, got %q", want, desc)
+				}
+			}
+		})
+	}
+}
+
+func TestExtractQuickCreateAssigneeMentions(t *testing.T) {
+	const (
+		xID = "11111111-1111-4111-8111-111111111111"
+		yID = "22222222-2222-4222-8222-222222222222"
+	)
+	x := "[@X](mention://agent/" + xID + ")"
+	y := "[@Y](mention://member/" + yID + ")"
+
+	cases := []struct {
+		name    string
+		prompt  string
+		wantIDs []string
+	}{
+		{"zh explicit jiaogei + cc", "交给 " + x + " 处理，cc " + y + " 优化首页", []string{xID}},
+		{"zh explicit fenpei", "优化首页，分配给 " + x, []string{xID}},
+		{"zh explicit rang laizuo", "让 " + x + " 来做这个优化", []string{xID}},
+		{"zh explicit you fuze", "这个问题由 " + x + " 负责跟进", []string{xID}},
+		{"en assign this to + cc", "Fix login bug, assign this to " + x + ", cc " + y, []string{xID}},
+		{"en have handle", "Please have " + x + " handle the Safari callback", []string{xID}},
+		{"zh topical only", "查一下 " + x + " 上次部署失败原因", nil},
+		{"zh cc only", "优化首页，cc " + y, nil},
+		{"zh chaosong only", "优化首页，抄送 " + y, nil},
+		{"en topical review", "Review " + x + "'s PR and let " + y + " know", nil},
+		{"inline code excluded", "Document `assign to " + x + "` syntax", nil},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := extractQuickCreateAssigneeMentions(tc.prompt)
+			if len(got) != len(tc.wantIDs) {
+				t.Fatalf("extractQuickCreateAssigneeMentions(%q) = %+v, want %v", tc.prompt, got, tc.wantIDs)
+			}
+			for i, id := range tc.wantIDs {
+				if got[i].ID != id {
+					t.Errorf("got[%d].ID = %q, want %q", i, got[i].ID, id)
+				}
+			}
+		})
+	}
+}
+
 func TestSquadLeaderReasonPreservesDelegation(t *testing.T) {
 	const mention = "[@Bob](mention://agent/bob)"
 	const fallback = "Recorded by the Qoder Cloud Agents bridge (action)"

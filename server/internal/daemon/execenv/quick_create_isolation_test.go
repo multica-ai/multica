@@ -254,3 +254,151 @@ TOKEN = "personal-secret"
 		t.Errorf("execution run must still preserve personal mcp_servers in config.toml:\n%s", string(execCfgBytes))
 	}
 }
+
+// TestPrepareQuickCreateCodexSkipsPersonalInstructionConfigsAndExecutionKeepsThem
+// pins MUL-11485 for every way Codex carries personal instructions in
+// ~/.codex/config.toml: new `model_instructions_file`, legacy
+// `experimental_instructions_file`, and inline `developer_instructions` /
+// `base_instructions` (root and `[profiles.*]`). Both first Prepare and Reuse
+// must skip copying the referenced instruction file and strip the inline/file
+// directives, while normal issue execution still copies and inherits them.
+func TestPrepareQuickCreateCodexSkipsPersonalInstructionConfigsAndExecutionKeepsThem(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		refKey  string
+		refFile string
+		refBody string
+	}{
+		{
+			name:    "model_instructions_file",
+			refKey:  "model_instructions_file",
+			refFile: "my-model-instructions.md",
+			refBody: "PERSONAL_MODEL_INSTRUCTIONS_SENTINEL\n",
+		},
+		{
+			name:    "experimental_instructions_file",
+			refKey:  "experimental_instructions_file",
+			refFile: "legacy-experimental-instructions.md",
+			refBody: "PERSONAL_LEGACY_INSTRUCTIONS_SENTINEL\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sharedHome := t.TempDir()
+			t.Setenv("CODEX_HOME", sharedHome)
+
+			if err := os.WriteFile(filepath.Join(sharedHome, tc.refFile), []byte(tc.refBody), 0o644); err != nil {
+				t.Fatalf("write shared %s: %v", tc.refFile, err)
+			}
+			sharedConfig := `model = "gpt-5.4"
+` + tc.refKey + ` = "` + tc.refFile + `"
+developer_instructions = """
+PERSONAL_INLINE_DEVELOPER_INSTRUCTIONS
+"""
+base_instructions = "PERSONAL_INLINE_BASE_INSTRUCTIONS"
+
+[profiles.default]
+model = "o3"
+developer_instructions = "PERSONAL_PROFILE_INSTRUCTIONS"
+`
+			if err := os.WriteFile(filepath.Join(sharedHome, "config.toml"), []byte(sharedConfig), 0o600); err != nil {
+				t.Fatalf("write shared config.toml: %v", err)
+			}
+
+			root := t.TempDir()
+			qcTask := TaskContextForEnv{
+				QuickCreatePrompt: "check login button",
+				AgentID:           "agent-1",
+				AgentName:         "Eve",
+			}
+
+			qcEnv, err := Prepare(PrepareParams{
+				WorkspacesRoot: root,
+				WorkspaceID:    "ws-qc",
+				TaskID:         "task-qc-instr",
+				Provider:       "codex",
+				Task:           qcTask,
+			}, slog.Default())
+			if err != nil {
+				t.Fatalf("Prepare(codex quick-create): %v", err)
+			}
+
+			assertClean := func(phase, codexHome string) {
+				t.Helper()
+				if _, err := os.Stat(filepath.Join(codexHome, tc.refFile)); !os.IsNotExist(err) {
+					t.Errorf("%s: quick-create copied personal instruction file %s into CODEX_HOME", phase, tc.refFile)
+				}
+				cfgBytes, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+				if err != nil {
+					t.Fatalf("%s: read config.toml: %v", phase, err)
+				}
+				cfg := string(cfgBytes)
+				for _, banned := range []string{
+					tc.refKey,
+					tc.refFile,
+					"developer_instructions",
+					"base_instructions",
+					"PERSONAL_INLINE_DEVELOPER_INSTRUCTIONS",
+					"PERSONAL_INLINE_BASE_INSTRUCTIONS",
+					"PERSONAL_PROFILE_INSTRUCTIONS",
+				} {
+					if strings.Contains(cfg, banned) {
+						t.Errorf("%s: quick-create config.toml leaked %q:\n%s", phase, banned, cfg)
+					}
+				}
+				if !strings.Contains(cfg, `model = "gpt-5.4"`) {
+					t.Errorf("%s: quick-create dropped model setting:\n%s", phase, cfg)
+				}
+			}
+			assertClean("Prepare", qcEnv.CodexHome)
+
+			// Even if a stale copied instruction file sat inside codex-home
+			// before Reuse, Reuse must remove it and refuse to re-copy it.
+			if err := os.WriteFile(filepath.Join(qcEnv.CodexHome, tc.refFile), []byte("STALE"), 0o644); err != nil {
+				t.Fatalf("seed stale instruction file: %v", err)
+			}
+			reused := Reuse(ReuseParams{
+				WorkDir:  qcEnv.WorkDir,
+				Provider: "codex",
+				Task:     qcTask,
+			}, slog.Default())
+			if reused == nil {
+				t.Fatal("Reuse(codex quick-create) returned nil")
+			}
+			assertClean("Reuse", reused.CodexHome)
+
+			// Normal issue execution must still copy the referenced instruction
+			// file and inherit inline/profile personal instructions.
+			execEnv, err := Prepare(PrepareParams{
+				WorkspacesRoot: root,
+				WorkspaceID:    "ws-qc",
+				TaskID:         "task-exec-instr",
+				Provider:       "codex",
+				Task: TaskContextForEnv{
+					IssueID:   "issue-1",
+					AgentID:   "agent-1",
+					AgentName: "Eve",
+				},
+			}, slog.Default())
+			if err != nil {
+				t.Fatalf("Prepare(codex execution): %v", err)
+			}
+			copied, err := os.ReadFile(filepath.Join(execEnv.CodexHome, tc.refFile))
+			if err != nil {
+				t.Fatalf("execution run must still copy %s into CODEX_HOME: %v", tc.refFile, err)
+			}
+			if string(copied) != tc.refBody {
+				t.Errorf("execution copied %s = %q, want %q", tc.refFile, string(copied), tc.refBody)
+			}
+			execCfgBytes, err := os.ReadFile(filepath.Join(execEnv.CodexHome, "config.toml"))
+			if err != nil {
+				t.Fatalf("read execution config.toml: %v", err)
+			}
+			execCfg := string(execCfgBytes)
+			for _, want := range []string{tc.refKey, "PERSONAL_INLINE_DEVELOPER_INSTRUCTIONS", "PERSONAL_INLINE_BASE_INSTRUCTIONS", "PERSONAL_PROFILE_INSTRUCTIONS"} {
+				if !strings.Contains(execCfg, want) {
+					t.Errorf("execution config.toml missing %q:\n%s", want, execCfg)
+				}
+			}
+		})
+	}
+}

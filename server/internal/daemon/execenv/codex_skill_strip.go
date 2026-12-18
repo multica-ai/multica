@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
@@ -114,6 +116,27 @@ func isMcpServersKeyPath(path []string) bool {
 	return len(path) > 0 && path[0] == "mcp_servers"
 }
 
+func isCodexPersonalInstructionKey(key string) bool {
+	switch key {
+	case "model_instructions_file",
+		"experimental_instructions_file",
+		"developer_instructions",
+		"base_instructions",
+		"instructions",
+		"experimental_instructions":
+		return true
+	default:
+		return false
+	}
+}
+
+func isCodexPersonalInstructionPath(path []string) bool {
+	if len(path) == 1 && isCodexPersonalInstructionKey(path[0]) {
+		return true
+	}
+	return len(path) == 3 && path[0] == "profiles" && isCodexPersonalInstructionKey(path[2])
+}
+
 // nodeSpan returns the [start, end) byte range covered by a go-toml/v2/unstable
 // node and all of its descendants. Container nodes (Table, ArrayTable,
 // KeyValue, InlineTable, Array) leave Raw empty on the container itself, so
@@ -156,16 +179,20 @@ func nodeSpan(n *unstable.Node) (int, int, bool) {
 }
 
 // stripCodexMcpServerEntries removes every `mcp_servers` table, sub-table,
-// array-of-tables, and top-level `mcp_servers` key assignment from a Codex
-// config.toml while preserving all unrelated settings (model, providers,
-// sandbox, etc.) and comments outside removed tables.
+// array-of-tables, and top-level `mcp_servers` key assignment, as well as
+// personal instruction keys (`model_instructions_file`,
+// `experimental_instructions_file`, `developer_instructions`,
+// `base_instructions`, `instructions`, `experimental_instructions` — at root
+// and under `[profiles.*]`) from a Codex config.toml while preserving all
+// unrelated settings (model, providers, model_catalog_json, sandbox, etc.) and
+// comments outside removed tables.
 //
 // Uses go-toml/v2/unstable so quoted keys, multiline values/inline tables, and
-// string literals that merely look like `[mcp_servers.*]` headers inside
-// unrelated tables are handled accurately. Falls back to a conservative
-// line-based table stripper if the user's config.toml is not valid TOML.
+// string literals that merely look like headers inside unrelated tables are
+// handled accurately. Falls back to a conservative line-based stripper if the
+// user's config.toml is not valid TOML.
 func stripCodexMcpServerEntries(data []byte) []byte {
-	if !bytes.Contains(data, []byte("mcp_servers")) {
+	if !bytes.Contains(data, []byte("mcp_servers")) && !bytes.Contains(data, []byte("instructions")) {
 		return data
 	}
 
@@ -201,7 +228,9 @@ func stripCodexMcpServerEntries(data []byte) []byte {
 			if inMcpTable {
 				continue
 			}
-			if len(currentPath) == 0 && isMcpServersKeyPath(unstableKeyPath(expr)) {
+			keys := unstableKeyPath(expr)
+			fullPath := append(append([]string{}, currentPath...), keys...)
+			if (len(currentPath) == 0 && isMcpServersKeyPath(keys)) || isCodexPersonalInstructionPath(fullPath) {
 				start, end, ok := nodeSpan(expr)
 				if !ok {
 					return []byte(stripCodexMcpServerEntriesFallback(string(data)))
@@ -240,16 +269,37 @@ func stripCodexMcpServerEntries(data []byte) []byte {
 	return []byte(trimmed + "\n")
 }
 
+func isPersonalInstructionAssignmentLine(trimmed string) bool {
+	for _, key := range []string{
+		"model_instructions_file",
+		"experimental_instructions_file",
+		"developer_instructions",
+		"base_instructions",
+		"instructions",
+		"experimental_instructions",
+	} {
+		if strings.HasPrefix(trimmed, key) {
+			rest := strings.TrimSpace(trimmed[len(key):])
+			if strings.HasPrefix(rest, "=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func stripCodexMcpServerEntriesFallback(content string) string {
 	lines := strings.Split(content, "\n")
 	out := make([]string, 0, len(lines))
 	skipping := false
 	inRoot := true
+	inProfile := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "[") {
 			inRoot = false
 			header := strings.TrimSpace(strings.TrimLeft(trimmed, "["))
+			inProfile = strings.HasPrefix(header, "profiles.")
 			if strings.HasPrefix(header, "mcp_servers]") ||
 				strings.HasPrefix(header, "mcp_servers ") ||
 				strings.HasPrefix(header, "mcp_servers.") ||
@@ -270,6 +320,9 @@ func stripCodexMcpServerEntriesFallback(content string) string {
 			strings.HasPrefix(trimmed, "mcp_servers.")) {
 			continue
 		}
+		if (inRoot || inProfile) && isPersonalInstructionAssignmentLine(trimmed) {
+			continue
+		}
 		out = append(out, line)
 	}
 	stripped := strings.TrimRight(strings.Join(out, "\n"), "\n")
@@ -279,9 +332,54 @@ func stripCodexMcpServerEntriesFallback(content string) string {
 	return stripped + "\n"
 }
 
-// stripCopiedCodexUserMcp removes inherited `mcp_servers` definitions from the
-// per-task config.toml in place. Used by quick-create runs so personal Codex
-// MCP servers are never exposed during issue creation while normal execution
+// collectCodexInstructionFileRefs returns relative instruction file paths named
+// by `model_instructions_file` or `experimental_instructions_file` (root or
+// `[profiles.*]`) so quick-create reuse can remove stale task-local copies
+// without touching reserved Codex files or anything outside codexHome.
+func collectCodexInstructionFileRefs(data []byte) []string {
+	var cfg struct {
+		ModelInstructionsFile        string `toml:"model_instructions_file"`
+		ExperimentalInstructionsFile string `toml:"experimental_instructions_file"`
+		Profiles                     map[string]struct {
+			ModelInstructionsFile        string `toml:"model_instructions_file"`
+			ExperimentalInstructionsFile string `toml:"experimental_instructions_file"`
+		} `toml:"profiles"`
+	}
+	if err := toml.Unmarshal(data, &cfg); err != nil {
+		return nil
+	}
+	var refs []string
+	add := func(raw string) {
+		p := strings.TrimSpace(raw)
+		if p == "" || filepath.IsAbs(p) || strings.HasPrefix(p, "~") {
+			return
+		}
+		clean := filepath.Clean(p)
+		if !filepath.IsLocal(clean) {
+			return
+		}
+		switch strings.ToLower(clean) {
+		case ".", "config.toml", "config.json", "auth.json", "hooks.json", codexHooksMarker, codexModelsCacheFile, codexModelsCacheBindingFile:
+			return
+		}
+		refs = append(refs, clean)
+	}
+	add(cfg.ModelInstructionsFile)
+	add(cfg.ExperimentalInstructionsFile)
+	for _, prof := range cfg.Profiles {
+		add(prof.ModelInstructionsFile)
+		add(prof.ExperimentalInstructionsFile)
+	}
+	return refs
+}
+
+// stripCopiedCodexUserMcp removes inherited `mcp_servers` definitions and
+// personal instruction settings (`model_instructions_file`,
+// `experimental_instructions_file`, `developer_instructions`,
+// `base_instructions`, `instructions`) from the per-task config.toml in place,
+// and cleans any stale task-local relative copies of stripped instruction
+// files. Used by quick-create runs so personal Codex tools and personal
+// instructions are never exposed during issue creation while normal execution
 // runs keep inheriting them.
 func stripCopiedCodexUserMcp(configPath string) error {
 	data, err := os.ReadFile(configPath)
@@ -290,6 +388,18 @@ func stripCopiedCodexUserMcp(configPath string) error {
 			return nil
 		}
 		return fmt.Errorf("read config.toml: %w", err)
+	}
+	if refs := collectCodexInstructionFileRefs(data); len(refs) > 0 {
+		root, err := os.OpenRoot(filepath.Dir(configPath))
+		if err != nil {
+			return fmt.Errorf("open codex home root: %w", err)
+		}
+		defer root.Close()
+		for _, rel := range refs {
+			if err := root.Remove(rel); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove stale copied instruction file %s: %w", rel, err)
+			}
+		}
 	}
 	stripped := stripCodexMcpServerEntries(data)
 	if bytes.Equal(stripped, data) {
