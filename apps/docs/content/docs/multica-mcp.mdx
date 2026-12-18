@@ -96,16 +96,32 @@ Read tools (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `li
 
 `list_members` finds visible workspace members by name or email (`query`) and returns `current_user_id`. Use a member's `user_id` as `assignee_id` with `assignee_type: member` when creating or updating an issue, or when filtering issues. Membership row IDs are not assignee IDs.
 
+For a long `list_docs` result, keep `scope` unchanged and pass each `next_offset` back as `offset` until it disappears. This offset counts documents. Each page repeats the folders. Adding or removing documents between calls can skip or repeat entries.
+
 Write tools (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+
+`create_issue` and `update_issue` accept `start_date` and `due_date` in `YYYY-MM-DD` format. In `update_issue`, pass `null` or `""` to clear a date, or omit it to leave it unchanged. When you send `description_edits` with other fields, the edits are applied first. If the second write fails, read the issue again before retrying.
 
 All tool calls enforce your workspace membership, private project/doc access rules, and machine-credential guards. Read-only grants hide write tools from `tools/list` and deny them before touching backend handlers.
 
+Tool results contain up to 60,000 bytes of JSON in `content[0].text`. If a result is larger, the server shortens long text and lists, sets `truncated` to `true`, lists the affected top-level fields in `truncated_fields`, and suggests how to read more in `continuation`, for example by opening the issue in Multica. Some tools fit their own results instead: `list_docs`, `get_doc`, and `get_issue` return `next_offset` or `next_cursor` to read the rest, and `list_members` sets only `truncated`. If no useful data from a read fits, the tool sets `isError` to `true` and returns the code `result_too_large`. A successful write is never reported as an error: if even a short preview does not fit, the result keeps only the IDs and revisions of the written objects. Do not repeat a write because its result was shortened.
+
+### Reading long documents and discussions
+
+`resources/read` truncates Markdown over 60,000 bytes. To read the rest, use the corresponding tool with the same document or issue ID on each call.
+
+- To read a **document**, call `get_doc` with `doc_id`. Pass each `next_offset` back as `offset` until the response omits it.
+- To browse a **discussion**, call `get_issue` with `issue` for thread summaries. To expand one thread, set `thread_id` to its root comment ID. Pass `next_cursor` as `cursor` for older threads or replies, keeping `thread_id` unchanged. Use `pinned_next_cursor` as `cursor` in a separate call for older pins.
+- To resume a **description or comment**, call `get_issue` with `content_of` set to `"description"` or a comment ID and pass `description_next_offset` or `content_next_offset`, respectively, as `offset`. For a field listed in `omitted_issue_fields`, use its name as `content_of`, start at offset 0, and include the first part’s `digest` in each subsequent call. Follow `next_offset` until it disappears.
+
+Text offsets for `get_doc` and `get_issue` count bytes. If the revision changes or the digest no longer matches, discard the parts and start again at offset 0.
+
 ### Read-only MCP Resources
 
-Clients that support `@`-mentions or resource browsing can read Multica entities directly as Markdown via `resources/templates/list`, `resources/list` (top 20 active items), and `resources/read`:
+Clients that support `@`-mentions or resource browsing can read Multica entities directly as Markdown via `resources/templates/list`, `resources/list` (up to 10 issues, 5 docs, and 5 projects), and `resources/read`:
 
 - `multica://w/{slug}/issues/{identifier}` — issue metadata, description, pinned comments, and recent discussion summaries
-- `multica://w/{slug}/docs/{id}` — document metadata and full Markdown content
+- `multica://w/{slug}/docs/{id}` — document metadata and Markdown content
 - `multica://w/{slug}/projects/{id}` — project overview, linked docs, and active issues
 
 ## Connected clients and audit log

@@ -76,6 +76,46 @@ describe("InboxMoreMenu", () => {
     expect(onConfirm).toHaveBeenCalledWith("issue");
   });
 
+  it("does not refetch children or flash the scope group when opening the menu after initial load (MUL-11438)", async () => {
+    const listChildIssues = vi.fn(async () => ({ issues: [] }));
+    const { qc } = setup({ extra: { listChildIssues } });
+    await waitFor(() => expect(listChildIssues).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+
+    openMenu();
+    // Direct item is present synchronously on the first frame — no scope group flash.
+    expect(screen.getByRole("menuitem", { name: /^Unsubscribe & archive/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "This issue only" })).toBeNull();
+    expect(listChildIssues).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers the sub-issue count on menu reopen after a failed background refresh (MUL-11438)", async () => {
+    const child = { id: "c1", workspace_id: "ws-1", parent_issue_id: ISSUE_ID, status: "todo" } as Issue;
+    let phase: "initial" | "outage" | "recovered" = "initial";
+    const listChildIssues = vi.fn(async () => {
+      if (phase === "initial") return { issues: [] };
+      if (phase === "outage") throw new Error("503 Service Unavailable");
+      return { issues: [child] };
+    });
+    const { qc } = setup({ extra: { listChildIssues } });
+    await waitFor(() => expect(listChildIssues).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+
+    // A background refresh (and its automatic retries) all fail with 503.
+    phase = "outage";
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: issueKeys.children("ws-1", ISSUE_ID) });
+    });
+    await waitFor(() => expect(qc.getQueryState(issueKeys.children("ws-1", ISSUE_ID))?.status).toBe("error"));
+    const callsAfterOutage = listChildIssues.mock.calls.length;
+
+    // Once the service recovers, opening the menu triggers a retry and shows the updated sub-issue count.
+    phase = "recovered";
+    openMenu();
+    expect(await screen.findByText("This issue and its 1 sub-issue")).toBeInTheDocument();
+    expect(listChildIssues.mock.calls.length).toBeGreaterThan(callsAfterOutage);
+  });
+
   it("runs on Shift+E", async () => {
     const { onConfirm } = setup();
     await directItem();

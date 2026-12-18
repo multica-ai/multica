@@ -96,16 +96,32 @@ Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_c
 
 `list_members` encontra membros visíveis por nome ou e-mail (`query`) e retorna `current_user_id`. Use o `user_id` de um membro como `assignee_id` com `assignee_type: member` ao criar ou atualizar uma tarefa, ou ao filtrar tarefas. O ID do registro de associação não é o ID do responsável.
 
+Enquanto `list_docs` retornar `next_offset`, passe esse valor em `offset` na chamada seguinte e mantenha o mesmo `scope`. Aqui o deslocamento conta documentos. Cada página repete a lista de pastas. Adicionar ou remover documentos entre chamadas pode omitir ou repetir itens.
+
 Ferramentas de escrita (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+
+`create_issue` e `update_issue` aceitam `start_date` e `due_date` no formato `YYYY-MM-DD`. Em `update_issue`, passe `null` ou `""` para limpar uma data ou omita o campo para mantê-la. Ao enviar `description_edits` com outros campos, as edições da descrição são aplicadas primeiro. Se a segunda gravação falhar, leia a tarefa novamente antes de tentar de novo.
 
 Todas as chamadas respeitam sua associação ao workspace, ACLs de projetos e documentos privados e proteções de credenciais de máquina. Concessões somente leitura ocultam ferramentas de escrita e as bloqueiam no servidor.
 
+O JSON em `content[0].text` tem um limite de 60.000 bytes. Quando um resultado ultrapassa esse limite, o servidor encurta textos e listas longos, define `truncated` como `true`, lista os campos de primeiro nível afetados em `truncated_fields` e explica em `continuation` como ler o restante, por exemplo, abrindo a tarefa no Multica. Algumas ferramentas ajustam o próprio resultado: `list_docs`, `get_doc` e `get_issue` retornam `next_offset` ou `next_cursor` para ler o restante, e `list_members` define apenas `truncated`. Se uma leitura não puder retornar dados úteis dentro desse limite, a ferramenta define `isError` como `true` e retorna o código `result_too_large`. Uma escrita bem-sucedida nunca é informada como erro: se nem uma prévia curta couber, o resultado mantém apenas os IDs e as revisões dos objetos gravados. Não repita uma escrita só porque o resultado veio encurtado.
+
+### Ler documentos e discussões longos
+
+`resources/read` corta o Markdown que ultrapassa 60.000 bytes. Para ler o conteúdo completo, use a ferramenta correspondente com o mesmo ID de documento ou tarefa em cada chamada.
+
+- Para ler um **documento**, chame `get_doc` com `doc_id`. Passe o valor de `next_offset` em `offset` na chamada seguinte até que a resposta deixe de incluir `next_offset`.
+- Para acompanhar uma **discussão**, chame `get_issue` com `issue` para obter os resumos das conversas. Para expandir uma conversa, informe o ID do comentário inicial em `thread_id`. Para ler conversas ou respostas anteriores, passe `next_cursor` em `cursor` sem alterar `thread_id`. Para comentários fixados mais antigos, faça uma chamada separada com `pinned_next_cursor` em `cursor`.
+- Para continuar a leitura de uma **descrição ou de um comentário**, em `get_issue`, defina `content_of` como `"description"` ou o ID de um comentário e passe `description_next_offset` ou `content_next_offset`, respectivamente, em `offset`. Para um campo em `omitted_issue_fields`, informe o nome em `content_of`, comece no byte 0 e envie o `digest` do primeiro trecho em cada chamada seguinte. Siga `next_offset` até que ele deixe de aparecer.
+
+Em `get_doc` e `get_issue`, os deslocamentos de texto são em bytes. Se a revisão mudar ou se o resumo criptográfico não corresponder, descarte os trechos e recomece no byte 0.
+
 ### MCP Resources somente leitura
 
-Clientes com suporte a menções `@` ou listagem de recursos podem ler entidades do Multica diretamente em Markdown via `resources/templates/list`, `resources/list` (20 itens ativos recentes) e `resources/read`:
+Clientes com suporte a menções `@` ou listagem de recursos podem ler entidades do Multica diretamente em Markdown via `resources/templates/list`, `resources/list` (até 10 tarefas, 5 documentos e 5 projetos) e `resources/read`:
 
 - `multica://w/{slug}/issues/{identifier}` — metadados da issue, descrição, comentários fixados e resumos recentes
-- `multica://w/{slug}/docs/{id}` — metadados e conteúdo Markdown completo do documento
+- `multica://w/{slug}/docs/{id}` — metadados e conteúdo Markdown do documento
 - `multica://w/{slug}/projects/{id}` — visão geral do projeto, documentos vinculados e issues ativas
 
 ## Clientes conectados e logs

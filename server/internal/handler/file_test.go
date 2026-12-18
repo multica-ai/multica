@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -16,10 +17,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/attachmentpreview"
@@ -1621,6 +1624,80 @@ func TestGetAttachmentContent_AcceptsByExtensionWhenContentTypeIsGeneric(t *test
 	testHandler.GetAttachmentContent(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+}
+
+// Windows PowerShell 5.1 (`git diff > x.diff`) and Excel ("Unicode Text") save
+// UTF-16 with a byte order mark. The response is declared as UTF-8.
+func TestGetAttachmentContent_DecodesUTF16(t *testing.T) {
+	store := &mockStorage{}
+	origStorage := testHandler.Storage
+	testHandler.Storage = store
+	defer func() { testHandler.Storage = origStorage }()
+
+	want := "diff --git a/报告.txt b/报告.txt\r\n+done 🎉\r\n"
+	units := utf16.Encode([]rune(want))
+	le, be := []byte{0xff, 0xfe}, []byte{0xfe, 0xff}
+	for _, u := range units {
+		le = binary.LittleEndian.AppendUint16(le, u)
+		be = binary.BigEndian.AppendUint16(be, u)
+	}
+	gbk := []byte{0xb1, 0xa8, 0xb8, 0xe6}
+
+	for _, tc := range []struct {
+		name       string
+		body, want []byte
+	}{
+		{"little-endian", le, []byte(want)},
+		{"big-endian", be, []byte(want)},
+		{"utf-8", []byte(want), []byte(want)},
+		{"utf-8 with a byte order mark stays as it is", append([]byte{0xef, 0xbb, 0xbf}, want...), append([]byte{0xef, 0xbb, 0xbf}, want...)},
+		{"truncated utf-16 ends with a replacement character", append(append([]byte{}, le...), 0x41), []byte(want + "\ufffd")},
+		{"other encodings stay as they are", gbk, gbk},
+		{"empty", []byte{}, []byte{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := seedPreviewAttachment(t, store, "utf16-"+strings.ReplaceAll(tc.name, " ", "-"), "changes.diff", "text/plain", tc.body)
+			req, w := newPreviewRequest(t, id, testWorkspaceID)
+			testHandler.GetAttachmentContent(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+			}
+			if got := w.Body.Bytes(); !bytes.Equal(got, tc.want) {
+				t.Errorf("body = %q, want %q", got, tc.want)
+			}
+			if got, want := w.Header().Get("Content-Length"), strconv.Itoa(len(tc.want)); got != want {
+				t.Errorf("Content-Length = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// The preview limit applies to the stored file. UTF-16 text that is mostly
+// Chinese grows by about half when converted to UTF-8.
+func TestGetAttachmentContent_UTF16LimitAppliesToStoredFile(t *testing.T) {
+	store := &mockStorage{}
+	h := *testHandler
+	h.Storage = store
+	h.cfg.MaxPreviewSizeBytes = 1024
+
+	want := strings.Repeat("中", 511)
+	body := []byte{0xff, 0xfe}
+	for _, u := range utf16.Encode([]rune(want)) {
+		body = binary.LittleEndian.AppendUint16(body, u)
+	}
+	if len(body) != 1024 {
+		t.Fatalf("stored size = %d, want 1024", len(body))
+	}
+
+	id := seedPreviewAttachment(t, store, "utf16-limit", "build.log", "text/plain", body)
+	req, w := newPreviewRequest(t, id, testWorkspaceID)
+	h.GetAttachmentContent(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Body.String(); got != want {
+		t.Errorf("body has %d bytes, want %d bytes of decoded text", len(got), len(want))
 	}
 }
 

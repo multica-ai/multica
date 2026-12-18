@@ -120,6 +120,18 @@ vi.mock("@multica/views/star-prompt", () => ({
   StarPrompt: () => <div data-testid="star-prompt" />,
 }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
+vi.mock("./update-notification", () => ({
+  UpdatePromptProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  UpdatePromptCornerCard: () => null,
+  UpdateRailEntry: () => null,
+  useUpdatePromptSafe: () => ({
+    version: null,
+    shouldAutoOpen: false,
+    isDeferred: false,
+    dismiss: () => {},
+    install: () => {},
+  }),
+}));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
 
 vi.mock("./tab-bar", () => ({ TabBar: () => null }));

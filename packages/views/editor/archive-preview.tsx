@@ -70,6 +70,17 @@ function extOf(name: string): string {
   return dot <= 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
+// Windows PowerShell 5.1 and Excel save text as UTF-16 with a byte order mark.
+function decodeText(bytes: Uint8Array): string {
+  const encoding =
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? "utf-16le"
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? "utf-16be"
+        : "utf-8";
+  return new TextDecoder(encoding).decode(bytes);
+}
+
 function isEntryPreviewable(entry: ArchiveEntry): boolean {
   const kind = getPreviewKind("", entry.name);
   if (!kind) return false;
@@ -464,7 +475,7 @@ function ArchiveEntryPane({
           objectUrl = URL.createObjectURL(new Blob([copy], { type: rasterMime }));
           setLoadState({ status: "image", url: objectUrl, bytes });
         } else {
-          const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+          const text = decodeText(bytes);
           setLoadState({ status: "text", text, bytes });
         }
       },

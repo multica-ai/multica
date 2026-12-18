@@ -29,7 +29,7 @@ Creating a squad requires a name and a leader. The squad leader automatically be
 
 ## Execution flow after assignment
 
-When a non-Backlog issue is assigned to a squad, Multica immediately enqueues a run for the **leader agent** (not for every member). The flow then looks like this:
+Assigning an issue to a squad queues one run for the **leader agent** when the status allows auto-start and there are no unfinished [blockers](/issues#relations).
 
 1. **Leader claims the run.** The agent runtime picks up the run on its next poll, same as any other agent assignment.
 2. **Leader is briefed.** On claim, Multica appends three sections to the leader's system prompt — see [What the leader sees on every turn](#what-the-leader-sees-on-every-turn) below.
@@ -38,7 +38,7 @@ When a non-Backlog issue is assigned to a squad, Multica immediately enqueues a 
 5. **The dispatch turn leaves the parent `in_progress`.** Same agent-managed status contract as a direct agent assignment — coordinating the squad is working the parent's ask, so the parent moves from `todo` to `in_progress`, and dispatching members is not delivery, so it stays there while the squad works.
 6. **Leader stops.** The leader does not do the implementation itself. When the delegated member posts back — or when a sub-issue / stage barrier closes — the leader is re-triggered (unless the squad lets [members hand off directly](#collaboration-mode)) to read the update and either delegate the next step, escalate, move the parent to `in_review` once the overall goal is met, or stay silent. `done` is left to a human reviewer or existing integrations (for example a PR with close intent that merges).
 
-If the issue is in **Backlog**, the leader is not triggered: Backlog is a parking lot, same rule as for direct agent assignment.
+As with [direct assignment](/assigning-issues), assigning a squad in a parked or terminal status does not start a run. Backlog is parked only when auto-start is off for that status.
 
 The clip below opens **Platform Team** (leader: Engineer; members: Reviewer and Docs) and assigns an issue to the squad so the leader plans and coordinates the handoff.
 

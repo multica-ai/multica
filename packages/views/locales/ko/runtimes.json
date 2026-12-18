@@ -626,10 +626,10 @@
   },
   "rate_limits": {
     "title": "한도",
-    "caption": "작업 실행 중 CLI가 보고",
+    "caption": "실행 중 및 주기적 확인 시 CLI에서 수집",
     "updated": "{{ago}} 업데이트",
     "empty_title": "아직 한도 데이터가 없습니다",
-    "empty_hint": "이 런타임이 다음에 작업을 실행할 때 기록됩니다. API 키 계정에는 요금제 한도가 없습니다.",
+    "empty_hint": "이 런타임이 요금제 한도를 보고하면 자동으로 표시됩니다. API 키 계정에는 요금제 한도가 없습니다.",
     "window_session": "세션",
     "window_session_hours": "{{hours}}시간 세션",
     "window_weekly": "주간",
@@ -655,6 +655,21 @@
     "credits_none": "없음",
     "duration_minutes": "{{minutes}}분",
     "duration_hours": "{{hours}}시간 {{minutes}}분",
-    "duration_days": "{{days}}일 {{hours}}시간"
+    "duration_days": "{{days}}일 {{hours}}시간",
+    "window_monthly": "월간",
+    "short_monthly": "월",
+    "remaining": "{{pct}}% 남음",
+    "remaining_short": "{{pct}}% 남음",
+    "reset_short": "초기화됨",
+    "bar_trigger": "잔여량",
+    "bar_aria": "런타임 잔여 사용량",
+    "bar_provider_remaining": "{{provider}} {{pct}}% 남음",
+    "bar_provider_limited": "{{provider}} 한도 도달",
+    "tab_my_online": "내 온라인",
+    "tab_others": "기타",
+    "group_my_offline": "내 오프라인 런타임",
+    "group_shared": "워크스페이스 공유",
+    "empty_my_online": "온라인 개인 런타임이 없습니다",
+    "manage_runtimes": "런타임 관리"
   }
 }

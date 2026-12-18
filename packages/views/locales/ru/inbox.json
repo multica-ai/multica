@@ -46,7 +46,8 @@
     "unarchive": "Восстановить из архива",
     "open_in_new_tab": "Открыть в новой вкладке",
     "delete": "Удалить",
-    "unsubscribe_archive": "Отписаться и архивировать"
+    "unsubscribe_archive": "Отписаться и архивировать",
+    "mark_done_archive": "Отметить выполненной и архивировать"
   },
   "list": {
     "loading_selection": "Загрузка уведомления…",
@@ -93,7 +94,8 @@
     "autopilot_quota_portal_action": "Управление оплатой",
     "autopilot_quota_contact_upgrade": "Попросите владельца или администратора рабочего пространства сменить тариф.",
     "autopilot_quota_contact_addon": "Попросите владельца или администратора рабочего пространства купить дополнительные запуски.",
-    "autopilot_quota_contact_addon_or_upgrade": "Попросите владельца или администратора рабочего пространства купить дополнительные запуски или сменить тариф."
+    "autopilot_quota_contact_addon_or_upgrade": "Попросите владельца или администратора рабочего пространства купить дополнительные запуски или сменить тариф.",
+    "mark_done": "Выполнено"
   },
   "types": {
     "issue_assigned": "Назначено",
@@ -122,6 +124,7 @@
     "autopilot_quota_exceeded": "Достигнут лимит запусков Автопилота",
     "app_tool_calls_quota_exceeded": "Лимит вызовов приложений исчерпан",
     "app_action_requested": "Требуется ваше подтверждение",
+    "agent_question": "Ждёт вашего ответа",
     "app_action_reminder": "Срок подтверждения скоро истечёт",
     "app_connect_requested": "Подключить приложение",
     "app_action_result": "Результат действия приложения",
@@ -158,7 +161,10 @@
     "unsubscribed_archived": "Вы отписались, уведомление в архиве",
     "unsubscribed_archived_subtree": "Вы отписались от задачи и её подзадач",
     "unsubscribed_hint": "Обновления не попадут во входящие. @упоминания по-прежнему придут.",
-    "undo": "Отменить"
+    "undo": "Отменить",
+    "done_archived": "{{label}} отмечена как выполненная и архивирована",
+    "done_archived_undo_hint": "Отмена вернёт статус «{{status}}» и уведомление во входящие",
+    "done_archived_partial_undo_hint": "Отмена вернёт статус {{status}}"
   },
   "kept": {
     "archived": "В архиве",
@@ -193,7 +199,11 @@
     "delete_failed": "Не удалось удалить уведомление. Попробуйте снова.",
     "unsubscribe_archive_failed": "Не удалось отписаться",
     "undo_unsubscribe_failed": "Не удалось отменить",
-    "quick_create_recovery_failed": "Не удалось восстановить исходные вложения. Попробуйте ещё раз."
+    "quick_create_recovery_failed": "Не удалось восстановить исходные вложения. Попробуйте ещё раз.",
+    "done_archive_failed": "Не удалось отметить как выполненную",
+    "undo_done_archive_failed": "Не удалось отменить",
+    "undo_done_conflict": "Задача изменилась в другом месте — загружено актуальное состояние",
+    "done_archived_partial": "{{label}} отмечена выполненной, но архивировать не удалось"
   },
   "delete_dialog": {
     "title": "Удалить уведомление?",
@@ -226,11 +236,11 @@
     "menu_title": "Отложить до…",
     "unsnooze": "Вернуть сейчас",
     "change_time": "Изменить время",
-    "hours_1": "1 час",
-    "hours_3": "3 часа",
-    "days_1": "1 день",
-    "days_3": "3 дня",
-    "weeks_1": "1 неделя",
+    "hours_1": "Через 1 час",
+    "hours_3": "Через 3 часа",
+    "today": "Сегодня",
+    "tomorrow": "Завтра",
+    "next_week": "Следующая неделя",
     "pick_time": "Выбрать дату и время…",
     "picker_title": "Выбрать дату и время",
     "picker_back": "Назад",
@@ -286,6 +296,7 @@
     "filtered_remaining_many": "Во входящих осталось ещё {{count}} уведомлений",
     "filtered_remaining_other": "Во входящих осталось ещё {{count}} уведомлений",
     "clear_and_continue": "Сбросить фильтры и продолжить",
-    "undo_item": "Отменить {{label}}"
+    "undo_item": "Отменить {{label}}",
+    "just_done_archived": "{{label}} отмечена как выполненная и архивирована"
   }
 }

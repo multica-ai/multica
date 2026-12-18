@@ -113,6 +113,7 @@ multica workspace member invite admin@example.com --role admin
 # View and search
 multica issue list
 multica issue get MUL-123
+multica issue get MUL-123 --fields id,title,status,due_date --compact
 multica issue search "login failure"
 
 # Create and update
@@ -160,6 +161,12 @@ Bare `@Name` in comment prose is plain text. The CLI warns on stderr without res
 For work delegated by another agent, `issue comment add` can return `no_agent_route: true` on the worker’s issue. The CLI also reports on stderr that no mention or squad rule triggered an agent. Check the link and existing wakeups only if someone still needs to act. Direct replies to human requests and self-scheduled wakeups stay quiet. Older servers omit this field.
 
 If `issue comment add` times out or loses its connection, the comment may already be saved. Inside an agent run, rerunning the same command is safe: the CLI sends an idempotency key derived from the run, issue, parent, content and attachments, and the server returns the saved comment instead of posting it again. Elsewhere, pass the same `--idempotency-key <key>` on each attempt to get the same protection. Older servers ignore the key.
+
+When an agent needs a person's decision, it posts a question card with `issue question ask` instead of a plain comment. `--file` is a JSON file with the questions and their options (`multica issue question ask --help` shows the format), `--content-file` adds text above the card, and `--parent` works as in `issue comment add`. The question is the run's reply for that thread: the agent ends its turn, and the answer arrives as a reply that starts its next run. See [Answer an agent's question](/comments#answer-an-agents-question).
+
+```bash
+multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+```
 
 If an open issue with the same title (case-insensitive, extra spaces ignored) already exists under the same project and parent, `issue create` refuses and points to that issue. To create another one anyway, add `--allow-duplicate`. To mark an issue as a duplicate of another, run `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
 
@@ -225,7 +232,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` returns the N most recently active threads with every reply, which can be long.
 - Resolved threads are folded to their root and conclusion by default; add `--full` for the complete text.
 
-Lists can be trimmed to the fields you need, too: `multica issue list --output json --fields id,identifier,title,status`. The filtering happens in the CLI, so it shrinks output and context, not the request.
+Lists can be trimmed to the fields you need, too: `multica issue list --output json --fields id,identifier,title,status`. The server projects the page when it supports the `fields` parameter, and the CLI filters client-side otherwise — either way it shrinks output and context.
 
 To list issues by their last update time, pass both `--updated-since` and `--updated-until` as RFC3339 timestamps. The server returns issues whose current `updated_at` is at or after `since` and before `until`: `[since, until)`. These flags work with existing filters, sorting, and pagination. Keep the same bounds across pages; concurrent updates can change the result set because pagination does not provide a snapshot.
 
@@ -286,10 +293,13 @@ multica skill get <skill-id>
 multica skill import --url <skill-url>
 multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
+multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
 To detach several skills, pass comma-separated IDs to `remove`. It stops at the first error and keeps earlier removals. Check `multica agent skills list <agent-id>` before retrying.
+
+`set` replaces the agent's whole skill list with the IDs you pass, removing any skill not listed. A skill that stays in the list keeps its current enabled or disabled state; newly added skills start enabled.
 
 When an import hits a skill with the same name, the default is to stop without modifying existing content. Pick by intent:
 
@@ -358,7 +368,9 @@ multica runtime profile create --display-name "Internal Claude wrapper" \
 
 `daemon autostart` registers the current profile to start at login; see [Start at login](/daemon-runtimes#autostart) for platform details. `runtime usage` covers 90 days by default, and `--days` goes up to 365. `runtime update` asks the daemon on that computer to update its CLI to the given version. Unlike clicking **Update** on the **Runtimes** page (which [queues while busy](/daemon-runtimes#updating-cli)), this request is not queued: if the machine is running tasks, the update fails instead of waiting. `--wait` waits for completion and exits non-zero if the update fails or times out, or if the wait itself times out. `runtime profile create` takes the compatible tool through `--runtime-type` (the older `--protocol-family` still works). `--command-name` is the executable only; set fixed arguments with `--fixed-args`, a JSON array of strings like `--custom-args`. On `update`, each flag changes only its own field: changing `--command-name` keeps the existing fixed arguments, and `--fixed-args '[]'` clears them. `runtime profile create` binds the profile to this machine by default; use `--daemon-id <id>` to select another registered local machine. Bind an older, unscoped profile with `multica runtime profile update <profile-id> --daemon-id <id>`.
 
-Deleting a runtime that still has active agents bound to it is refused by default. `multica runtime delete <id> --cascade` unbinds those agents, preserves their configuration and history, and cancels their active runs. An instance of an existing custom runtime profile never cascades: once it is offline with no active agents or unfinished runs, a workspace owner or admin retires it with `multica runtime delete <id>` instead.
+Deleting a runtime that still has active agents bound to it is refused by default. `multica runtime delete <id> --cascade` unbinds those agents, preserves their configuration and history, and cancels their active runs.
+
+To retire one instance of an existing custom profile, stop its daemon and move or archive any active agents. Once the instance is offline and all runs have finished, a human workspace owner or admin can use `multica runtime delete <id>` without `--cascade`. This keeps unfinished Agent Builder conversations. An unbound legacy profile protects its creator’s instances from this command. Binding the profile to a machine removes the other instances and deletes their unfinished conversations, so have their creators move them first.
 
 See [Daemon and runtimes](/daemon-runtimes) for how it works and for custom profiles.
 
@@ -528,9 +540,9 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | Command | Subcommand | Purpose | Key flags |
 | --- | --- | --- | --- |
 | `issue` | `list` | List issues | `--status`, `--include-closed` (also list cancelled issues, which are hidden by default), `--priority`, `--assignee`, `--project`, `--blocked` (only issues waiting on unfinished blockers or earlier stages), `--updated-since` / `--updated-until` (paired RFC3339 bounds), `--metadata` (repeatable), `--property` (repeatable, `"Name=Value"` or a comparison such as `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`; `__none__` matches unset), `--limit`, `--offset`, `--sort` (incl. `property:<name-or-id>`), `--full-id`, `--fields` (JSON only; comma-separated fields to keep), `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
-| | `get <id>` | Show one issue (`pinned_comments` in JSON only) | `--resolve-properties` (JSON only; rows with property, option and member names beside the stored ids) |
-| | `create` | Create an issue | `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate` (create even when an open issue with the same title exists) |
-| | `update <id>` | Update issue fields | Same fields as `create`, plus `--remove-blocked-by` (repeatable; removes a manual blocker), `--description-base-revision` (from `issue get`; refuses stale description overwrites), `--position`, `--no-start`, `--duplicate-of` |
+| | `get <id>` | Show one issue (`pinned_comments` in JSON only) | JSON only. `--fields` (comma-separated keys), `--compact` (omit nulls and empty arrays or objects), `--resolve-properties` (rows with property, option and member names beside the stored ids) |
+| | `create` | Create an issue | `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--no-start` (skip the run on creation only. Clearing blockers later can still start it), `--allow-duplicate` (create even when an open issue with the same title exists) |
+| | `update <id>` | Update issue fields | Same fields as `create` except `--allow-duplicate` and `--property`, plus `--remove-blocked-by` (repeatable; removes a manual blocker), `--description-base-revision` (from `issue get`; refuses stale description overwrites), `--position`, `--duplicate-of` |
 | | `edit-description <id>` | Replace exact text in an issue's description without rewriting the whole body | `--old` / `--old-file` (required), `--new` / `--new-file` (required), `--replace-all` |
 | | `batch update <id>...` | Apply one change to several issues | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
 | | `delete <id>...` | Permanently delete one or more issues | `--yes` skips confirmation; accepts issue keys or full UUIDs; `--dry-run` |
@@ -543,6 +555,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `pull-requests link <id> <pr-url>` | Link a synced PR whose title and branch lack the issue key | Also restores a PR removed with `unlink` |
 | | `pull-requests unlink <id> <pr>` | Remove a linked PR and keep it removed | `<pr>` is the PR URL, its number, or its id |
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: pin or unpin comments on an issue |
+| | `question ask <issue-id>` | Post a question card an agent's next run is waiting on; see [Answer an agent's question](/comments#answer-an-agents-question) | `--file` (required; JSON questions), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
 | | `timeline <id>` | List activity records and comments in time order | `--action` (repeatable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Manage issue wakeups; see [Issue wakeups](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` conditions, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | Manage subscribers | `--user`, `--user-id` (defaults to the current user) |
@@ -617,14 +630,14 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | Command | Subcommand | Purpose | Key flags |
 | --- | --- | --- | --- |
 | `daemon` | `start` | Start the local daemon | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` means no limit), `--max-concurrent-tasks`, `--no-auto-update`; each has a matching `MULTICA_*` environment variable |
-| | `stop` / `status` / `restart` | Stop, check status, restart (`restart` takes the same flags as `start`) | |
+| | `stop` / `status` / `restart` | Stop, check status, restart (`restart` takes the same flags as `start`) | `stop --force` waits for graceful shutdown before forcing exit |
 | | `logs` | View daemon logs | `--follow`, `--lines` |
 | | `disk-usage` | View local disk usage | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | Reclaim disk space from daemon workspaces and repo caches (unavailable inside a daemon-managed task) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` or `json`) |
 | | `autostart enable/disable/status` | Register or remove start-at-login for the current profile | `status`: `--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `delete`: `--cascade` (unbinds bound agents, preserves their data, and cancels their runs) |
-| | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--description`, `--fixed-args` (JSON array); `update`: `--enabled`, `--fixed-args` (`'[]'` clears) |
-| | `profile set-path/unset-path <profile-id>` | Pin a local executable path (local only, never uploaded to the server) | |
+| `runtime` | `list/usage/activity/update/rename/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs. Unavailable for instances of an existing custom profile. |
+| | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (JSON array); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` clears) |
+| | `profile set-path/unset-path <profile-id>` | Pin a local executable path (local only, never uploaded to the server) | `set-path` requires `--path` with an absolute path |
 | `env` | `start <name>` / `stop <name>` / `list` | Start, stop, or list this issue's declared environments; only inside an agent run. See [Environments](/environments) | `start`: `--wait` (default `true`); all: `--output` (`table` or `json`) |
 | `mcp` | — | Run a local stdio MCP bridge forwarding JSON-RPC 2.0 messages to Multica's `/mcp` or `/w/<slug>/mcp` endpoint. See [Multica MCP](/multica-mcp) | `--workspace` (a slug locks the connection to one workspace and a UUID only sets the default), `--token` (`mul_...`; defaults to `MULTICA_TOKEN` or your logged-in profile) |
 

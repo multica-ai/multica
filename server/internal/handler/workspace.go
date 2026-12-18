@@ -422,8 +422,8 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 	// Seed the 7 built-in issue statuses inside the same transaction, so a
 	// workspace is never visible without its status catalog — an issue cannot
-	// be created before its status can be resolved. (MUL-6243)
-	if err := issuestatus.Ensure(r.Context(), qtx, ws.ID); err != nil {
+	// be created before its status can be resolved. (MUL-6243, MUL-11419)
+	if err := issuestatus.EnsureNewWorkspace(r.Context(), qtx, ws.ID); err != nil {
 		slog.Warn("seed issue statuses failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to seed issue statuses")
 		return

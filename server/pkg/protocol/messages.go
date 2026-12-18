@@ -113,6 +113,10 @@ const (
 	// PendingWorkKindLarkCLIEnsure notifications and reports companion lark-cli
 	// installation progress via POST /api/daemon/runtimes/{id}/cli-tools.
 	DaemonCapabilityLarkCLIAutoInstallV1 = "lark-cli-auto-install-v1"
+	// DaemonCapabilityGithubStarV1 advertises that this local daemon handles
+	// PendingWorkKindGithubStar requests for hardcoded multica-ai/multica
+	// 1-click GitHub star probe/write via the user's local gh CLI.
+	DaemonCapabilityGithubStarV1 = "github-star-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"
@@ -220,7 +224,40 @@ const (
 	// its queued environment commands instead of heartbeating. Older daemons
 	// heartbeat as for any kind, which claims nothing.
 	PendingWorkKindEnvironmentCommand = "environment_command"
+	// PendingWorkKindGithubStar asks a personal local daemon to claim and run a
+	// hardcoded multica-ai/multica check or star action via local gh CLI.
+	PendingWorkKindGithubStar = "github_star"
 )
+
+const (
+	GithubStarActionCheck = "check"
+	GithubStarActionStar  = "star"
+
+	GithubStarStatusStarred     = "starred"
+	GithubStarStatusNotStarred  = "not_starred"
+	GithubStarStatusUnavailable = "unavailable"
+)
+
+// DaemonGithubStarRequest is a server-queued check/star request claimed by the
+// user's own local daemon. It intentionally carries no repository, host, or CLI
+// arguments: the daemon hardcodes multica-ai/multica on github.com.
+type DaemonGithubStarRequest struct {
+	RequestID string `json:"request_id"`
+	Action    string `json:"action"`
+}
+
+// DaemonGithubStarClaimResponse is returned by
+// POST /api/daemon/runtimes/{runtimeId}/github-star/claim.
+type DaemonGithubStarClaimResponse struct {
+	Request *DaemonGithubStarRequest `json:"request"`
+}
+
+// DaemonGithubStarResultRequest is posted by the daemon to
+// POST /api/daemon/runtimes/{runtimeId}/github-star/{requestId}/complete.
+type DaemonGithubStarResultRequest struct {
+	Status string `json:"status,omitempty"`
+	OK     bool   `json:"ok,omitempty"`
+}
 
 // PendingWorkPayload is sent from server to daemon as a wakeup hint when a
 // heartbeat-carried request is enqueued for a runtime. The daemon responds by
@@ -267,6 +304,10 @@ type TaskFailRequest struct {
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
 	// Older daemons and incomplete transcripts leave this proof unset.
 	NoToolCallsStarted bool `json:"no_tool_calls_started,omitempty"`
+	// ProcessCleanupCheck accompanies a cleanup_unconfirmed failure when the
+	// daemon keeps checking whether the run's leftover processes exit and will
+	// confirm the exit. Later work of the agent waits for it instead of failing.
+	ProcessCleanupCheck bool `json:"process_cleanup_check,omitempty"`
 }
 
 // TaskCompletedPayload is sent from daemon to server when a task finishes.

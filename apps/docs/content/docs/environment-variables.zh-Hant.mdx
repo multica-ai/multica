@@ -47,6 +47,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | 應用預設 | 日誌級別 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 收到終止訊號後，開始優雅退出前等待多久 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 執行時離線後可重新連線且不終止在途執行的寬限時間；低於 `150s` 時按 `150s` 處理 |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0`（關閉） | 如果 cron 的分鐘欄位包含 0 或 30，每次觸發都會加上由觸發器 ID 決定的固定延遲。延遲大於等於零且小於設定的 Go 時長（如 `4m`）。其他排程不受影響。 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 為每個工作區維護本地搜尋索引。評論總量超過 16 MiB 的任務只索引任務本身，本地搜尋搜不到這些評論裡的內容。設為 `off` 可切回由服務端搜尋 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在資料統計頁開啟 365 天時間範圍；如果整年統計查詢對資料庫壓力過大可設為 `off` |
 
@@ -138,6 +139,12 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 沒有設定 `S3_BUCKET` 時，Multica 使用本地磁碟。
 
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | 文字和 HTML 線上預覽的大小上限，按儲存的原始檔案計算。帶有位元組順序標記（BOM）的 UTF-16 檔案會轉成 UTF-8，回應大小最多約為原檔的 1.5 倍。可填正整數位元組數或使用 `KB`/`KiB`、`MB`/`MiB`（二進位單位）。超過 `16MiB` 時以 `16MiB` 為限，無效值則使用預設值。提高上限可能拖慢瀏覽器的語法醒目提示和 Markdown 顯示。變更後請重新啟動 API。上傳與下載限制不受影響。 |
+
+Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、`.tar.gz`、`.tgz`）的預覽上限為 `16MiB`。只有當 `MULTICA_MAX_PREVIEW_SIZE` 小於 `2MiB` 時，這些檔案的預覽上限才會降到該值。
+
 ### S3 或相容儲存
 
 | 變數 | 預設值 | 說明 |
@@ -195,6 +202,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 反向代理後的部署需要填寫真實代理網段。不要直接信任所有來源，否則客戶端可以偽造轉發 IP。
 
 未配置 `REDIS_URL` 時，認證限流會回退到有界的單節點記憶體按 IP 限流器（IPv6 按 `/64` 聚合），邀請限流同樣使用程序記憶體。配置 `REDIS_URL` 後，兩者都在多個副本間共享額度；如果已配置的 Redis 不可用，認證介面與邀請建立都會快速失敗（fail closed）並返回可重試的 `503`，避免在失去防護時放行請求。
+
+每小時的 API 限流（`RATE_LIMIT_API_*`）需要 `REDIS_URL`。未設定時，這些限制不會生效。查詢 Redis 發生錯誤或逾時時，限流器會放行這次請求且不計數。
 
 ## 文件即時協同編輯 [#live-doc-co-editing]
 
@@ -292,15 +301,15 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 基本心跳間隔。改用 HTTP 批次傳送時，伺服器可以延長此間隔，但不能縮短 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 單個守護程序的併發執行上限 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 單次執行的絕對時限；`0` 表示不設定 |
-| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 沒有輸出且沒有工具執行時的靜默上限；`0` 表示整套 watchdog 關閉；Codex `clock.sleep`（最長 `12h`）期間的靜默不計入，等 sleep 結束或過了它宣告的結束時間才開始計時；Claude Code 執行中自己啟動的背景任務（`run_in_background`、背景 agent、Monitor）仍在執行或其結果尚未處理時，執行會保持進行中且沒有輸出，這段等待計入靜默 |
+| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 沒有輸出且沒有工具執行時的靜默上限；`0` 表示整套 watchdog 關閉；Codex `clock.sleep`（最長 `12h`）期間的靜默不計入，等 sleep 結束或過了它宣告的結束時間才開始計時；Claude Code 回報工作階段狀態時，執行中自己啟動的非 ambient 背景任務（`run_in_background`、背景 agent、Monitor）仍在執行或其結果尚未處理時，執行會保持進行中且沒有輸出，這段等待計入靜默；不回報工作階段狀態時，執行在第一個結果處結束，若這類任務仍在執行則執行失敗 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | 同 `MULTICA_AGENT_IDLE_WATCHDOG` | 單個工具呼叫持續靜默的上限；只有希望工具比模型有更多餘量時才單獨設定，`0` 表示工具執行期間永不強制停止。Cursor 的後臺 shell 在它啟動的程序退出前一直算作執行中；到達這個上限時，守護程序會停止這些程序，並給 Cursor 一段新的 watchdog 預算來產出終態結果。若程序歸屬或清理無法驗證，則回到普通的執行取消策略 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 專用靜默閾值 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle 與 tool 預算中較大的值；守護程序的 watchdog 關閉時為 `10m` | Codex 語義靜默閾值。Codex 的計時器無法判斷是否正在執行工具。`MULTICA_AGENT_IDLE_WATCHDOG` 為 `0` 且未設定此變數時，Codex 使用自己的預設值 `10m`。Codex `clock.sleep`（最長 `12h`）期間會等到宣告的結束時間再加最多 `1m`，且從 sleep 開始起至少等滿此閾值。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 顯式覆蓋 Codex 首輪無進展上限；`0` 保持預設值。實際首輪等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和總執行超時限制——需將 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 設為嚴格大於此值（並留出餘量），否則等待會被截斷至該值，且會跳過模型目錄啟動重試。設為相等還不夠：語義計時器先啟動，兩者相等時仍可能丟失該重試 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 啟動握手上限；顯式設定後會統一覆蓋兩類預算 |
 | `MULTICA_CODEX_MEMORY` | 關閉 | 設為 `1`、`true`、`yes` 或 `on` 時，在守護程序管理的 Codex 執行中保留 Codex 原生記憶；預設按執行關閉，見 [Codex 原生記憶與子 AI 代理](/daemon-runtimes#codex-memory) |
-| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 關閉 | 在常駐程式環境設為 `1` 即可[繼承使用者層級 Hooks](/daemon-runtimes#codex-hooks)。 |
 | `MULTICA_CODEX_MULTI_AGENT` | 關閉 | 取值同上，保留 Codex 原生子 AI 代理。父執行緒結束時執行即判為結束，子 AI 代理未交回的結果會丟失 |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 關閉 | 設為 `1`、`true`、`yes` 或 `on` 即可[繼承 Codex 使用者層級 Hooks](/daemon-runtimes#codex-hooks)。設為 `0` 可覆寫配置中的 `codex_inherit_user_hooks`，關閉繼承。變更後請重新啟動守護程序。`daemon start` 沒有對應參數。 |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 任務取消後等待 Codex app-server 確認 `turn/interrupt` 併發出 `turn/completed` 的寬限期，以便在強制清理程序前保留最終 token 用量。主機異常緩慢時，可根據 daemon 日誌記錄的中斷延遲調整 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`；自託管 `false` | 是否自動檢查並更新 CLI |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 檢查更新的間隔 |

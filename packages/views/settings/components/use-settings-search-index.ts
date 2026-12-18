@@ -140,6 +140,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "appearance",
+        anchor: "content-width",
+        title: t(($) => $.appearance.content_width.title),
+        description: t(($) => $.appearance.content_width.description),
+      },
+      {
+        tab: "appearance",
         anchor: "density",
         title: t(($) => $.appearance.density.title),
         description: t(($) => $.appearance.density.description),

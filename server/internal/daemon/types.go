@@ -65,6 +65,7 @@ type IssueStatusData struct {
 	Name        string `json:"name"`
 	Category    string `json:"category"`
 	Description string `json:"description,omitempty"`
+	ParksAgent  bool   `json:"parks_agent,omitempty"`
 }
 
 // ProjectWorkflowData mirrors the claim payload's project workflow (MUL-7420).
@@ -110,6 +111,7 @@ type Task struct {
 	// the built-in-only form. IssueStatusesOmitted is the cap overflow count.
 	IssueStatuses                 []IssueStatusData      `json:"issue_statuses,omitempty"`
 	IssueStatusesOmitted          int                    `json:"issue_statuses_omitted,omitempty"`
+	ParkedStatusKeys              *[]string              `json:"parked_status_keys,omitempty"`
 	ProjectWorkflow               *ProjectWorkflowData   `json:"project_workflow,omitempty"`
 	ThreadName                    string                 `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
 	Agent                         *AgentData             `json:"agent,omitempty"`
@@ -125,6 +127,7 @@ type Task struct {
 	IsLeaderTask                  bool                   `json:"is_leader_task,omitempty"`                   // true when executing in the squad-leader coordinator role
 	LeaderRoleResolved            bool                   `json:"leader_role_resolved,omitempty"`             // server capability: IsLeaderTask/SquadID authoritatively answer "is this a leader run". Absent on servers predating it — those before #4951 never sent is_leader_task at all, later ones send it without this guarantee — so taskIsSquadLeader falls back to the briefing marker for both (MUL-5811)
 	DocsEnabled                   bool                   `json:"docs_enabled,omitempty"`                     // whether the server serves Docs; current servers always send true. Absent on servers predating it, or false where an older server's docs_v1 flag was off: the brief leaves out the `multica doc` and mention://doc lines
+	AgentQuestionsEnabled         bool                   `json:"agent_questions_enabled,omitempty"`         // whether the server takes agent questions (MUL-7067); current servers always send true. Absent on older servers, or false where an older server's agent_questions flag was off: the brief leaves out `multica issue question ask`
 	PriorSessionID                string                 `json:"prior_session_id,omitempty"`                 // Claude session ID from a previous task on this issue
 	PriorWorkDir                  string                 `json:"prior_work_dir,omitempty"`                   // work_dir from a previous task on this issue
 	PriorSessionResumeUnavailable bool                   `json:"prior_session_resume_unavailable,omitempty"` // MUL-5305: server signals a more recent Codex session was withheld (rollout missing) and PriorSessionID (if any) is an older fallback; the run must disclose the continuity gap even if that older session resumes cleanly. Absent/false on old servers.
@@ -322,6 +325,10 @@ type SkillData struct {
 	SizeBytes   int64           `json:"size_bytes,omitempty"`
 	Content     string          `json:"content"`
 	Files       []SkillFileData `json:"files,omitempty"`
+	// Ephemeral marks a skill mounted for this run only by a member's $skill
+	// selection. It is installed like any other skill but never listed in the
+	// runtime brief (MUL-5377); the per-turn prompt names it instead.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // SkillFileData represents a supporting file within a skill.
@@ -341,6 +348,9 @@ type SkillRefData struct {
 	SizeBytes   int64              `json:"size_bytes"`
 	FileCount   int                `json:"file_count"`
 	Files       []SkillFileRefData `json:"files,omitempty"`
+	// Ephemeral has the same meaning as SkillData.Ephemeral. It belongs to
+	// this task's claim, never to the cached bundle, which other tasks share.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 type SkillFileRefData struct {
@@ -379,6 +389,9 @@ type TaskResult struct {
 	EnvRoot            string `json:"-"` // env root dir for writing GC metadata (not sent to server)
 	FailureReason      string `json:"-"` // classifier forwarded to FailTask on the blocked path; empty falls back to 'agent_error'
 	NoToolCallsStarted bool   `json:"-"` // positive evidence from the original prompt
+	// ProcessCleanupCheck is set when this daemon keeps checking the leftover
+	// processes of a cleanup_unconfirmed run (process_cleanup_watch.go).
+	ProcessCleanupCheck bool `json:"-"`
 	// SessionRolloutMissing is set when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). Forwarded to
 	// the terminal report so the server clears the resume pointer and flags the

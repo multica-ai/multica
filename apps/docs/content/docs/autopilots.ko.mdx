@@ -63,6 +63,8 @@ import { AutopilotDemo } from "@/components/demos/autopilot-demo";
 
 Cron에는 초가 없으며 시간대에는 `Asia/Shanghai` 같은 IANA 이름을 사용합니다. 저장하기 전에 페이지의 "다음 실행" 시간을 확인하세요.
 
+미리보기에는 예정 시각이 표시됩니다. 서버의 [`MULTICA_AUTOPILOT_SCHEDULE_JITTER`](/environment-variables)는 기본값이 `0`(꺼짐)입니다. 양의 시간으로 설정하면 분 필드에 `0` 또는 `30`이 포함된 트리거마다 고정 지연 시간이 적용됩니다. 예를 들어 `4m`으로 설정하면 `*/15 * * * *`는 매시 15분과 45분을 포함해 매번 동일하게 4분 미만의 지연이 적용됩니다.
+
 <Callout type="info">
 **Multica Cloud**: 일정과 Webhook으로 시작된 실행은 워크스페이스의 월간 오토파일럿 실행 횟수에 포함되며, 이 횟수는 매 UTC 월초에 초기화됩니다. 멤버가 직접 누른 **지금 실행**은 포함되지 않습니다. 한도를 넘으면 실행 횟수가 다시 생길 때까지 일정에 따른 실행을 건너뛰며, 오토파일럿은 일시 중지되지 않습니다. [요금제와 결제](/billing#autopilot-runs)를 참고하세요.
 </Callout>

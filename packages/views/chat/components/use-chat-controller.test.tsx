@@ -563,8 +563,10 @@ describe("useChatController slash skills", () => {
   const plannerSkill = { id: "plan", name: "plan", description: "" };
   const reviewSkill = { id: "review-patch", name: "review-patch", description: "" };
   const pausedSkill = { id: "paused", name: "paused", description: "", enabled: false };
+  // Still runs with the agent, but the viewer can't open it to pick it.
+  const restrictedSkill = { id: "pricing", name: "pricing", description: "", restricted: true };
   const planner = { ...agentA, skills: [plannerSkill] } as Agent;
-  const reviewer = { ...agentB, skills: [reviewSkill, pausedSkill] } as Agent;
+  const reviewer = { ...agentB, skills: [reviewSkill, pausedSkill, restrictedSkill] } as Agent;
   const reviewSession = makeSession({ id: "review-session", agent_id: reviewer.id });
 
   afterEach(() => {

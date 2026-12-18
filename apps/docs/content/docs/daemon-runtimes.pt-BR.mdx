@@ -31,7 +31,7 @@ Para que a equipe possa colaborar, o servidor armazena tarefas, comentários, co
 <Tabs items={["Desktop", "CLI"]}>
 <Tab value="Desktop">
 
-O Multica Desktop inicia o daemon automaticamente; nenhum comando extra é necessário.
+O Multica Desktop inicia o daemon automaticamente; nenhum comando extra é necessário. Se o daemon local parar antes de concluir a inicialização, o Desktop pode tentar novamente após confirmar que o processo terminou.
 
 </Tab>
 <Tab value="CLI">
@@ -56,6 +56,8 @@ O daemon é executado em segundo plano por padrão. Comandos comuns:
 | `multica daemon restart` | Reinicia o daemon e detecta novamente as ferramentas locais |
 | `multica daemon stop` | Para o daemon |
 | `multica daemon start --foreground` | Executa no terminal atual, para depuração |
+
+Se o daemon parar de responder, `multica daemon stop --force` aguarda o encerramento normal antes de forçar a saída. No macOS e no Linux, após a saída forçada, a CLI tenta interromper os grupos de processos de agentes registrados por esse daemon e informa um erro se não conseguir confirmar a limpeza. Ao reiniciar depois de uma falha, o daemon também verifica os grupos restantes antes de recuperar as execuções.
 
 Para colocar os diretórios de execução em outro disco, salve uma raiz para o perfil atual com `multica config set workspaces_root <path>`, ou passe `--workspaces-root <path>` para `daemon start` ou `daemon restart`. A flag sobrescreve `MULTICA_WORKSPACES_ROOT`, que sobrescreve a configuração do perfil. Diretórios de execuções existentes não são movidos quando a raiz é alterada.
 
@@ -95,6 +97,7 @@ O comando registrado é `multica daemon start --foreground` para aquele perfil, 
 - No Windows, o daemon herda o ambiente do usuário que faz login; adicione os diretórios das CLIs de agentes ao seu `PATH` de usuário do Windows para que o daemon possa encontrá-los ao iniciar a sessão. No macOS e no Linux, a sessão de login recebe apenas o `PATH` capturado do seu shell no momento do `enable` (e atualizado quando o Multica reescreve a entrada); outras variáveis exportadas (chaves de API, `HTTPS_PROXY` etc.) não são herdadas. Salve configurações do daemon com `multica config set` e coloque outras variáveis no ambiente do seu usuário.
 - Uma unit de usuário do systemd inicia no login. Para iniciar no boot sem fazer login, execute `loginctl enable-linger <username>` conforme sugerido pela saída de `enable`.
 - `multica daemon stop` para o daemon em execução, mas mantém o registro.
+- No macOS, e no Linux com uma unit de usuário do systemd, a entrada registrada reinicia o daemon depois de uma atualização da CLI e quando o daemon encerra inesperadamente. Um LaunchAgent registrado por uma CLI mais antiga só passa a fazer isso depois do seu próximo login.
 - Se um arquivo que o Multica não criou já estiver naquele local (sua própria unit do systemd, por exemplo), `enable` e `disable` se recusam a modificá-lo.
 - Um daemon iniciado pelo Desktop é gerenciado pelo Desktop; `daemon start` não exibe dica nem atualiza registro para ele.
 
@@ -133,7 +136,7 @@ Quando um limite é atingido, novas execuções continuam entrando na fila. Ajus
 
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 
-Para runtimes do Claude Code e do Codex, a página do runtime também mostra **Limites**: quanto das janelas de sessão de 5 horas e semanal do plano a conta da CLI já usou, quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido. A CLI reporta esses valores enquanto executa tarefas, portanto os números refletem a execução mais recente do runtime. Contas baseadas em chave de API não têm limites de plano para exibir.
+Para runtimes do Claude Code, Codex, Antigravity e Grok CLI, o Multica exibe **Limites** como **cota restante (%)** em cada janela do plano (como sessão de 5 horas, semanal ou mensal), quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido. Você pode conferir a cota restante na barra de status inferior (**Cota** — seus runtimes online por padrão, e os runtimes offline ou compartilhados em **Outros**), na lista de runtimes ou na página de detalhes do runtime. O Claude Code atualiza a partir dos eventos de limite emitidos durante a execução de tarefas; Codex, Antigravity (`agy` 1.5.22+) e Grok CLI também são consultados periodicamente quando ociosos por meio de seus próprios comandos oficiais de CLI somente leitura (sem ler tokens OAuth locais diretamente). Versões anteriores do `agy` pulam a verificação em segundo plano. Contas baseadas em chave de API não têm limites de plano para exibir.
 
 ## Configuração local de MCP [#local-mcp]
 
@@ -341,6 +344,8 @@ Um novo perfil pertence apenas ao computador selecionado ao criá-lo. Somente o 
 
 Para perfis mais antigos, **Máquina** em **Editar runtime personalizado** é opcional: deixe **Manter máquinas atuais** selecionado para alterar apenas nome, comando ou outras configurações. Selecionar uma máquina remove cópias não utilizadas em outras máquinas; agentes ativos ou execuções inacabadas ali bloqueiam a vinculação. Agentes arquivados e histórico de execuções são preservados. Até que o perfil seja vinculado, instâncias em máquinas pertencentes ao criador são mantidas para que o daemon possa reconectar. Cópias sem uso de outros membros seguem a limpeza automática normal de sete dias offline.
 
+Antes de vincular um perfil antigo a uma máquina, peça a quem iniciou conversas inacabadas do Agent Builder nas outras máquinas que mude essas conversas para um runtime que continuará disponível. Ao salvar o vínculo, as conversas das instâncias removidas são excluídas.
+
 O campo de comando aceita um executável e argumentos, não um script de shell. Argumentos simples, aspas e escapes com barra invertida funcionam; pipes, redirecionamentos, `&&`, `;`, crases e expansão de variáveis de ambiente não. Quando precisar desses recursos, coloque-os em um script wrapper e use esse script como o comando.
 
 Verificações de versão e descoberta de modelos do Pi rodam em um diretório temporário vazio para que wrappers de sandbox possam recusar execuções a partir do seu diretório home. Seu ambiente home e configurações em nível de usuário continuam disponíveis. Use caminhos absolutos para scripts ou arquivos de configuração em argumentos fixos; sondagens não descobrem configurações relativas ao diretório de inicialização do daemon. A execução de tarefas continua usando o diretório de trabalho da execução.
@@ -377,7 +382,7 @@ multica runtime profile unset-path <profile-id>
 Editar um perfil afeta apenas execuções assumidas depois da alteração.
 
 - **Desativar uma máquina.** Pare o daemon na máquina desativada. Quando a instância estiver offline, sem agentes de usuário ativos nem execuções inacabadas, um proprietário ou administrador do workspace poderá executar `multica runtime delete <runtime-id>` para remover essa instância imediatamente; `--cascade` não está disponível para ela. O perfil e as demais instâncias continuam disponíveis. As conversas inacabadas do Agent Builder nessa instância são preservadas, e quem as criou escolhe outro runtime antes de continuar. Se o daemon voltar, poderá registrar a instância novamente. Uma instância offline fica elegível para limpeza automática após 7 dias, assim que não tiver agentes ativos nem execuções inacabadas. Se um perfil legado ainda mantiver uma cópia na máquina do criador, essa cópia não pode ser removida assim: edite o perfil e selecione a máquina que deve mantê-lo.
-- **Desativar o perfil.** Excluir um perfil remove seus runtimes em todas as máquinas registradas. Primeiro mova agentes ativos para runtimes fora do perfil ou arquive agentes que possam ser desativados. Se você não puder gerenciar um agente que está bloqueando a exclusão, peça ao proprietário dele que o mova ou arquive.
+- **Desativar o perfil.** Excluir um perfil remove seus runtimes em todas as máquinas registradas. Primeiro mova agentes ativos para runtimes fora do perfil ou arquive agentes que possam ser desativados. Se você não puder gerenciar um agente que está bloqueando a exclusão, peça ao proprietário dele que o mova ou arquive. Excluir o perfil também apaga as conversas inacabadas do Agent Builder em suas instâncias. Peça a quem as iniciou que mude primeiro para um runtime fora desse perfil.
 
 ## Runtime remoto Qoder Cloud Agents
 
