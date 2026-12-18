@@ -39,7 +39,7 @@ import {
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { AppLink } from "../../navigation";
-import { ChatPreviewDockContext, usePreviewDock } from "../../editor/preview-dock";
+import { ChatPreviewDockContext, PreviewBack, usePreviewDock } from "../../editor/preview-dock";
 import { DockDivider, MIN_CONTENT_WIDTH } from "../../layout/dock-divider";
 import { PAGE_GUTTER } from "../../layout/page-header";
 import { WindowTitleBarProvider } from "../../platform/window-title-bar";
@@ -115,7 +115,10 @@ export function IssuePeekHost({
   // Where the next opening grows from; consumed by the panel as it mounts.
   const originRef = useRef<IssuePeekOrigin | null>(null);
 
-  const dock = usePreviewDock(!!peekId, layout === "dock");
+  const dock = usePreviewDock(!!peekId, {
+    observeHost: layout === "dock",
+    renderBack: peekId ? (close) => <BackToPeek issueId={peekId} onBack={close} /> : undefined,
+  });
   const peekHidden = dock.collapsed || (dock.active && !dock.details);
   const hiddenRef = useRef(peekHidden);
   hiddenRef.current = peekHidden;
@@ -154,7 +157,7 @@ export function IssuePeekHost({
   // neither the panel nor the issue inside it.
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const dockWidth = dragWidth ?? storedWidth;
-  const reserved = dock.active ? dock.width : openId ? DOCK_WIDTH : 0;
+  const reserved = dock.active && !dock.details ? dock.width : openId ? DOCK_WIDTH : 0;
   const position = useMemo(() => locateInColumns(columns, openId), [columns, openId]);
 
   // Keep the latest columns and last known neighbours for the open issue so
@@ -233,7 +236,7 @@ export function IssuePeekHost({
               docked
                 ? ({
                     "--issue-peek-dock-width": `${dockWidth}px`,
-                    "--issue-peek-dock-render-width": dock.active ? dock.width : DOCK_WIDTH,
+                    "--issue-peek-dock-render-width": DOCK_WIDTH,
                   } as CSSProperties)
                 : undefined
             }
@@ -276,7 +279,7 @@ export function IssuePeekHost({
                   onDelete={handleDelete}
                   takeOrigin={takeOrigin}
                   hidden={peekHidden}
-                  tabbed={dock.active}
+                  returnFile={dock.details ? dock.filename : null}
                   docked={docked}
                   onDockDrag={setDragWidth}
                   scopeLabel={scopeLabel}
@@ -300,7 +303,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
   takeOrigin,
   docked,
   hidden,
-  tabbed,
+  returnFile,
   onDockDrag,
   scopeLabel,
 }: {
@@ -310,7 +313,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
   /** Docks beside the content (see IssuePeekHost) instead of floating. */
   docked: boolean;
   hidden: boolean;
-  tabbed: boolean;
+  returnFile: string | null;
   onDockDrag: (width: number | null) => void;
   scopeLabel?: string;
 }) {
@@ -319,6 +322,8 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
   // False while the exit animation plays: the closing panel no longer takes
   // clicks or keys, so the board is usable the moment the peek is dismissed.
   const isPresent = useIsPresent();
+  const actions = useIssuePeekActions()!;
+  const back = returnFile ? <PreviewBack label={returnFile} onBack={actions.close} /> : null;
   const reduceMotion = useReducedMotion();
   const handleDelete = useCallback(() => onDelete(issueId), [onDelete, issueId]);
   const [growing] = useState(() => {
@@ -336,12 +341,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       className={cn(
         "absolute z-30 flex flex-col",
         docked
-          ? cn(
-              "right-0 bottom-0 w-(--issue-peek-dock-render-width) bg-background",
-              // The preview owns the tab strip and the full-height divider.
-              // A peek opened second mounts after its portal in the host.
-              tabbed ? "top-12 z-20" : "top-0 border-l border-border",
-            )
+          ? "inset-y-0 right-0 w-(--issue-peek-dock-render-width) border-l border-border bg-background"
           : cn(
               "right-2 top-2 w-[min(var(--issue-peek-width),calc(100%-1rem))] overflow-hidden",
               "rounded-xl bg-background shadow-floating ring-1 ring-floating-border",
@@ -377,7 +377,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       }}
     >
       {isPresent && !hidden && <IssuePeekFollow issueId={issueId} panelRef={panelRef} />}
-      {docked && !tabbed && isPresent && <PeekDivider panelRef={panelRef} onDrag={onDockDrag} />}
+      {docked && isPresent && <PeekDivider panelRef={panelRef} onDrag={onDockDrag} />}
       <WindowTitleBarProvider value={null}>
         <ErrorBoundary
           resetKeys={[issueId]}
@@ -386,7 +386,8 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
           fallback={({ error }) => (
             <div className="flex flex-1 min-h-0 flex-col">
               <div className={cn("flex h-12 shrink-0 items-center justify-end gap-1 border-b", PAGE_GUTTER)}>
-                <IssuePeekTrailingActions issueId={issueId} />
+                {back}
+                <IssuePeekTrailingActions issueId={issueId} hasBack={!!back} />
               </div>
               <div className="flex flex-1 min-h-0 items-center justify-center px-4 text-center text-body text-muted-foreground">
                 {error.message}
@@ -399,8 +400,8 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
             issueId={issueId}
             variant="peek"
             defaultSidebarOpen={false}
-            leadingAction={<IssuePeekNav scopeLabel={scopeLabel} />}
-            trailingActions={<IssuePeekTrailingActions issueId={issueId} />}
+            leadingAction={<>{back}<IssuePeekNav scopeLabel={back ? undefined : scopeLabel} /></>}
+            trailingActions={<IssuePeekTrailingActions issueId={issueId} hasBack={!!back} />}
             onDelete={handleDelete}
           />
         </ErrorBoundary>
@@ -585,6 +586,12 @@ function isControlTarget(target: EventTarget | null) {
   );
 }
 
+function BackToPeek({ issueId, onBack }: { issueId: string; onBack: () => void }) {
+  const ref = useIssueRouteRef(useWorkspaceId(), issueId);
+  const { t } = useT("issues");
+  return <PreviewBack label={ref === issueId ? t(($) => $.peek.panel_label) : ref} onBack={onBack} />;
+}
+
 /** Previous / next card in the peeked issue's board column. */
 function IssuePeekNav({ scopeLabel }: { scopeLabel?: string }) {
   const { t } = useT("issues");
@@ -635,7 +642,7 @@ function IssuePeekNav({ scopeLabel }: { scopeLabel?: string }) {
   );
 }
 
-function IssuePeekTrailingActions({ issueId }: { issueId: string }) {
+function IssuePeekTrailingActions({ issueId, hasBack }: { issueId: string; hasBack: boolean }) {
   const { t } = useT("issues");
   const actions = useIssuePeekActions()!;
   const paths = useWorkspacePaths();
@@ -657,7 +664,7 @@ function IssuePeekTrailingActions({ issueId }: { issueId: string }) {
         </TooltipTrigger>
         <TooltipContent side="bottom">{t(($) => $.peek.open_full_page)}</TooltipContent>
       </Tooltip>
-      <Tooltip>
+      {!hasBack && <Tooltip>
         <TooltipTrigger
           render={
             <Button
@@ -675,7 +682,7 @@ function IssuePeekTrailingActions({ issueId }: { issueId: string }) {
           {t(($) => $.peek.close)}
           <ShortcutKeycaps shortcut={CLOSE_KEY} decorative className="ml-1.5" />
         </TooltipContent>
-      </Tooltip>
+      </Tooltip>}
     </>
   );
 }

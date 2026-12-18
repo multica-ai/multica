@@ -29,12 +29,17 @@ test("an issue keeps its draft, preview and saved sidebar layout independent", a
     expect(uploaded.ok).toBeTruthy();
     const attachment = await uploaded.json();
     await api.updateIssue(issue.id, { description: `!file[notes.md](${attachment.markdown_url})` });
+    await page.route("**/issue-chart.png", (route) => route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPmQAAAAASUVORK5CYII=", "base64"),
+    }));
+    await api.createComment(issue.id, `![Queue chart](${baseURL}/issue-chart.png)`);
     await page.goto(`/${slug}/issues/${issue.identifier}`);
     const preview = page.getByRole("button", { name: "Preview", exact: true }).first();
     const toggle = page.getByRole("button", { name: "Toggle right sidebar" });
     const properties = page.locator("[data-right-sidebar-panel]");
     const viewer = page.getByRole("region", { name: "notes.md" });
-    const close = viewer.getByRole("button", { name: "Close", exact: true });
+    const back = viewer.getByRole("button", { name: "Back to Details & files" });
     await expect(preview).toBeVisible();
     await expect(properties).toBeVisible();
     const original = await width(properties);
@@ -49,17 +54,33 @@ test("an issue keeps its draft, preview and saved sidebar layout independent", a
     await page.keyboard.type("1");
     await expect(draft).toHaveText("Check sample 13");
 
+    // The image must leave the open document and live editor intact.
+    const editor = await draft.elementHandle();
+    const chart = page.getByRole("img", { name: "Queue chart" }).first();
+    await chart.click();
+    const image = page.getByRole("dialog", { name: "Queue chart" });
+    await image.getByRole("button", { name: "Write a reply" }).click();
+    await expect(image.getByText(`Comment on ${issue.identifier}`)).toBeVisible();
+    await expect(image.locator("[contenteditable=true]")).toHaveText("Check sample 13");
+    await draft.press("End");
+    await page.keyboard.type(" today");
+    await draft.press("Escape");
+    await expect(image).toBeHidden();
+    await expect(viewer).toBeVisible();
+    await expect(draft).toHaveText("Check sample 13 today");
+    expect(await draft.evaluate((node, previous) => node === previous, editor)).toBe(true);
+
     const divider = viewer.getByRole("separator", { name: "Resize preview" });
     await divider.press("ArrowLeft");
     await expect.poll(() => width(properties)).toBe(536);
-    await viewer.getByRole("tab", { name: "Issue details" }).click();
-    await expect(page.getByText("Properties", { exact: true })).toBeVisible();
+    await expect(back).toBeVisible();
+    await expect(viewer.getByRole("tab")).toHaveCount(0);
+    await expect(page.getByText("Properties", { exact: true })).toBeHidden();
     await toggle.click();
     await expect.poll(() => width(properties)).toBe(0);
     await toggle.press("ControlOrMeta+/");
-    await expect(viewer.getByRole("tab", { name: "Issue details" })).toHaveAttribute("aria-selected", "true");
+    await expect(back).toBeVisible();
     await expect.poll(() => width(properties)).toBe(536);
-    await viewer.getByRole("tab", { name: "notes.md" }).click();
     // A floating window is a later sibling of the page content. The expanded
     // viewer must cover it even on a theme that isolates the page.
     await page.keyboard.press("ControlOrMeta+j");
@@ -82,15 +103,50 @@ test("an issue keeps its draft, preview and saved sidebar layout independent", a
     await page.setViewportSize({ width: 780, height: 900 });
     await expect(dialog).toBeVisible();
     await expect.poll(topAtChat).toBe("notes.md");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(dialog).toBeVisible();
     await page.setViewportSize({ width: 1480, height: 900 });
     await expect(viewer).toBeVisible();
     await expect.poll(topAtChat).toBe("chat");
     await page.keyboard.press("ControlOrMeta+j");
     await expect(chat).toBeHidden();
     await page.evaluate(() => document.documentElement.removeAttribute("data-backdrop"));
-    await close.click();
+    await back.click();
+    await expect(page.getByText("Properties", { exact: true })).toBeVisible();
     await expect.poll(() => width(properties)).toBe(original);
-    await expect(draft).toHaveText("Check sample 13");
+    await expect(draft).toHaveText("Check sample 13 today");
+
+    // A short viewport makes the actual properties list scrollable. Borrow
+    // its space without resetting where the reader left that list.
+    await page.setViewportSize({ width: 1480, height: 320 });
+    const scroller = properties.locator(".overflow-y-auto").first();
+    await expect.poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    const top = await scroller.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    await preview.click();
+    await expect.poll(() => width(properties)).toBe(520);
+    await back.click();
+    await expect.poll(() => width(properties)).toBe(original);
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(top);
+    await page.setViewportSize({ width: 1480, height: 900 });
+
+    // Sending uses the current issue's regular comment endpoint without
+    // attaching the image being read or leaving a duplicate draft.
+    await chart.click();
+    await image.getByRole("button", { name: "Write a reply" }).click();
+    const sent = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/issues/${issue.id}/comments`) && response.request().method() === "POST",
+    );
+    await image.getByRole("button", { name: "Send", exact: true }).click();
+    const response = await sent;
+    expect(response.ok()).toBe(true);
+    const body = response.request().postDataJSON();
+    expect(body.content).toBe("Check sample 13 today");
+    expect(body.attachment_ids ?? []).toEqual([]);
+    await expect(image).toBeHidden();
+    await expect(page.getByText("Check sample 13 today", { exact: true })).toBeVisible();
 
     // A previously closed sidebar is not silently reopened by a preview.
     await toggle.click();
@@ -98,7 +154,8 @@ test("an issue keeps its draft, preview and saved sidebar layout independent", a
     await preview.click();
     await expect(viewer).toBeVisible();
     await expect(viewer.getByRole("tab")).toHaveCount(0);
-    await close.click();
+    await expect(back).toBeHidden();
+    await viewer.getByRole("button", { name: "Close", exact: true }).click();
     await expect(viewer).toBeHidden();
     await expect.poll(() => width(properties)).toBe(0);
     await page.setViewportSize({ width: 390, height: 844 });

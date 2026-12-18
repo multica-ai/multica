@@ -539,7 +539,7 @@ export function Attachment({
           onError={showThumbnail ? () => setFailedThumbnail(thumbnailPath) : undefined}
           onContextMenu={showThumbnail ? openImageMenu : undefined}
           scopeRef={scopeRef}
-          className={cn(layout === "card" && "image-standalone", previewed && "rounded-lg ring-2 ring-brand/60", className)}
+          className={cn(layout === "card" && "image-standalone", className)}
         />
         {showThumbnail && imageMenu.point && (
           <OriginalImageMenu

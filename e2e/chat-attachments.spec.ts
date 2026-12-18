@@ -124,7 +124,7 @@ test.describe("Chat attachments", () => {
     return { ws, pgc, sessionId: createdSessionId };
   }
 
-  test("opening an issue after a Chat attachment leaves both tabs and the divider clickable", async ({ page, baseURL }) => {
+  test("a Chat image shares the draft and a document returns to the linked issue in either order", async ({ page, baseURL }) => {
     const local = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
     test.skip(!local(baseURL!) || !local(API_BASE), "Isolated local fixtures only");
     const { ws, pgc, sessionId } = await seedSession();
@@ -134,29 +134,80 @@ test.describe("Chat attachments", () => {
       contentType: "image/svg+xml",
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300"><rect width="480" height="300" fill="silver"/></svg>',
     }));
-    await pgc.query(
-      "INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', $2)",
-      [sessionId, `${mention}\n\n![Queue chart](${baseURL}/queue-preview.svg)`],
+    const form = new FormData();
+    form.append("file", new Blob(["# Queue report"], { type: "text/markdown" }), "queue.md");
+    form.append("chat_session_id", sessionId);
+    const upload = await authedFetch(api, "/api/upload-file", {
+      method: "POST", body: form, headers: { "X-Workspace-Slug": ws.slug },
+    });
+    expect(upload.ok).toBeTruthy();
+    const report = await upload.json();
+    const message = await pgc.query(
+      "INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, 'user', $2) RETURNING id",
+      [sessionId, `${mention}\n\n![Queue chart](${baseURL}/queue-preview.svg)\n\n!file[queue.md](${report.markdown_url})`],
     );
+    await pgc.query("UPDATE attachment SET chat_message_id = $1 WHERE id = $2", [message.rows[0].id, report.id]);
     await page.addInitScript((token) => localStorage.setItem("multica_token", token), api.getToken()!);
     await page.setViewportSize({ width: 1480, height: 900 });
     await page.goto(`/${ws.slug}/chat?session=${sessionId}`);
-    await page.getByRole("img", { name: "Queue chart" }).click({ timeout: 30000 });
-    const viewer = page.getByRole("region", { name: "Queue chart" });
-    const divider = viewer.getByRole("separator", { name: "Resize preview" });
-    await expect(divider).toBeVisible();
-    await page.getByText(issue.identifier, { exact: true }).first().click({ modifiers: ["Shift"] });
-    const details = page.getByRole("tab", { name: "Issue details" });
-    await expect(details).toHaveAttribute("aria-selected", "true");
-    // A covered element can still be visible. Exercise pointer hit testing.
-    await divider.hover();
-    const file = viewer.getByRole("tab", { name: "Queue chart" });
-    await file.click();
-    await expect(file).toHaveAttribute("aria-selected", "true");
-    await details.click();
+    const chart = page.getByRole("img", { name: "Queue chart" });
+    const draft = page.locator("[data-mc=chat-input] .ProseMirror[contenteditable=true]").first();
+    await draft.fill("Check the peak");
+    await chart.click({ timeout: 30000 });
+    const image = page.getByRole("dialog", { name: "Queue chart" });
+    await image.getByRole("button", { name: "Write a reply" }).click();
+    await expect(image.locator(".ProseMirror[contenteditable=true]")).toHaveText("Check the peak");
+    await draft.press("End");
+    await page.keyboard.type(" again");
+    await draft.press("Escape");
+    await expect(image).toBeHidden();
+    await expect(draft).toHaveText("Check the peak again");
+
+    const viewer = page.getByRole("region", { name: "queue.md" });
+    const preview = page.getByRole("button", { name: "Preview", exact: true }).first();
+    const peek = page.locator("[data-issue-peek]");
+    const openIssue = () => page.getByText(issue.identifier, { exact: true }).first().click({ modifiers: ["Shift"] });
+    await preview.click();
+    await expect(viewer).toBeVisible();
+    await openIssue();
+    await peek.getByRole("button", { name: "Back to queue.md" }).click();
+    await expect(peek).toBeHidden();
+    await viewer.getByRole("separator", { name: "Resize preview" }).hover();
     await viewer.getByRole("button", { name: "Close", exact: true }).click();
     await expect(viewer).toBeHidden();
-    await expect(page.locator("[data-issue-peek]")).toBeVisible();
+    await openIssue();
+    await expect(peek).toBeVisible();
+    await preview.click();
+    const back = viewer.getByRole("button", { name: `Back to ${issue.identifier}` });
+    await expect(back).toBeVisible();
+    await page.getByRole("button", { name: "Toggle right sidebar" }).first().click();
+    await expect(page.locator('[role="region"][aria-label="queue.md"]')).toHaveAttribute("inert", "");
+    await page.keyboard.press("ControlOrMeta+/");
+    await back.click();
+    await expect(viewer).toBeHidden();
+    await expect(peek).toBeVisible();
+    await expect(draft).toHaveText("Check the peak again");
+
+    // A fullscreen image owns Escape even while the linked task is visible.
+    await chart.click();
+    await expect(image).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(image).toBeHidden();
+    await expect(peek).toBeVisible();
+
+    await chart.click();
+    await image.getByRole("button", { name: "Write a reply" }).click();
+    const sent = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/chat/sessions/${sessionId}/messages`) && response.request().method() === "POST",
+    );
+    await image.getByRole("button", { name: "Send", exact: true }).click();
+    const response = await sent;
+    expect(response.ok()).toBe(true);
+    const body = response.request().postDataJSON();
+    expect(body.content).toBe("Check the peak again");
+    expect(body.attachment_ids ?? []).toEqual([]);
+    await expect(image).toBeHidden();
+    await expect(peek).toBeVisible();
   });
 
   test("upload-file binds attachment to the chat_session; send back-fills chat_message_id", async () => {

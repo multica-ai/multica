@@ -96,7 +96,8 @@ import {
   UI_MOTION_DURATION,
 } from "@multica/ui/lib/motion";
 import { DockDivider } from "../layout/dock-divider";
-import { PreviewDockTitle, type PreviewDock } from "./preview-dock";
+import { ImageReply } from "./image-reply";
+import { PreviewDockTitle, type PreviewDock, type PreviewFiles } from "./preview-dock";
 import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { openExternal } from "../platform";
@@ -294,6 +295,9 @@ export interface PreviewInfoPanel {
 interface AttachmentPreviewModalProps {
   dock?: PreviewDock;
   dockHost?: HTMLElement | null;
+  covered?: boolean;
+  canReply?: boolean;
+  files?: PreviewFiles;
   source: PreviewSource;
   open: boolean;
   onClose: () => void;
@@ -527,6 +531,9 @@ function useBackdropClose(onClose: () => void) {
 export function AttachmentPreviewModal({
   dock,
   dockHost,
+  covered,
+  canReply,
+  files,
   source,
   open,
   onClose,
@@ -543,7 +550,7 @@ export function AttachmentPreviewModal({
   const { t } = useT("editor");
   const panelRef = useRef<HTMLDivElement>(null);
   const inline = !!dock && !dock.fullscreen;
-  const hidden = dock?.collapsed || dock?.details;
+  const hidden = covered || dock?.collapsed || dock?.details;
   const download = useDownloadAttachment();
   const cdnDomain = useConfigStore((s) => s.cdnDomain);
   const shouldReduceMotion = useReducedMotion();
@@ -702,7 +709,8 @@ export function AttachmentPreviewModal({
               ? "absolute inset-y-0 right-0 z-30 border-l border-border"
               : "fixed inset-0 z-50 bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl",
             dock?.fullscreen && "z-60",
-            inline && (dock.details ? "pointer-events-none" : "bg-background"),
+            inline && "bg-background",
+            dock?.details && "invisible",
             dock?.collapsed && "pointer-events-none",
           )}
           {...(!inline ? backdrop : {})}
@@ -710,7 +718,8 @@ export function AttachmentPreviewModal({
           aria-modal={inline ? undefined : true}
           aria-keyshortcuts={dockShortcuts || undefined}
           aria-label={state.filename}
-          inert={dock?.collapsed}
+          inert={hidden}
+          aria-hidden={hidden || undefined}
           style={inline ? { ...NO_DRAG, width: dock.width } : NO_DRAG}
           initial={{ opacity: shouldReduceMotion ? 1 : 0 }}
           animate={{
@@ -750,6 +759,7 @@ export function AttachmentPreviewModal({
           )}
           <PreviewPanel
             dock={dock}
+            files={files}
             surface="viewer"
             kind={kind}
             source={source}
@@ -769,11 +779,12 @@ export function AttachmentPreviewModal({
             onOpenOverview={onOpenOverview}
             onHtmlAddressChange={handleHtmlAddressChange}
           />
+          {canReply && kind === "image" && <ImageReply onClose={onClose} />}
         </motion.div>
       )}
     </AnimatePresence>,
     // Keep the same DOM (especially the PDF iframe) across full-window,
-    // tab and visibility changes. Only the positioning mode changes.
+    // peek and visibility changes. Only the positioning mode changes.
     dockHost ?? document.body,
   );
 }
@@ -866,6 +877,7 @@ function useNotebookParse(state: PreviewState, enabled: boolean) {
 // tab" page, which has no close, no sequence and no window drag region.
 function PreviewPanel({
   dock,
+  files,
   surface,
   kind,
   source,
@@ -891,6 +903,7 @@ function PreviewPanel({
 }: {
   currentImageMetadata?: Attachment;
   dock?: PreviewDock;
+  files?: PreviewFiles;
   surface: "viewer" | "page";
   kind: PreviewKind | null;
   source: PreviewSource;
@@ -1162,6 +1175,8 @@ function PreviewPanel({
             filename={state.filename}
             icon={<KindIcon className="size-4 shrink-0" />}
             accessory={titleAccessory}
+            onClose={onClose}
+            files={files}
           />
         ) : (
           <div className="flex min-w-0 items-center gap-2.5">
@@ -1199,7 +1214,6 @@ function PreviewPanel({
           className={cn(
             "flex items-center justify-self-end gap-0.5",
             inline && "[&_button]:size-8 [&_div.size-11]:size-8",
-            dock?.details && "[&>:not(:last-child)]:hidden",
           )}
           style={NO_DRAG}
         >
@@ -1608,7 +1622,7 @@ function PreviewPanel({
               {inline ? <Maximize2 className="size-4" /> : <Minimize2 className="size-4" />}
             </ChromeButton>
           )}
-          {onClose && (
+          {onClose && !(inline && dock.hasDetails) && (
             <>
               <ChromeDivider />
               <ChromeButton label={t(($) => $.attachment.close)} onClick={onClose}>
@@ -1618,15 +1632,10 @@ function PreviewPanel({
           )}
         </div>
       </header>
-      {inline && !dock.details && kind === "html" && !htmlSource && (
-        <div className="flex items-center border-b px-3 py-1">
-          <HtmlPreviewAddress filename={state.filename} address={htmlLocation.address} onNavigate={htmlLocation.navigate} style={NO_DRAG} />
-        </div>
-      )}
-      <div className={cn("relative flex min-h-0 flex-1", dock?.details && "invisible")} inert={dock?.details}>
+      <div className="relative flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <motion.div
-            className={cn("min-h-0 flex-1", !inline ? "px-4" : kind === "image" ? "bg-muted/40 px-4" : undefined)}
+            className={cn("min-h-0 flex-1", !inline && "px-4")}
             onClick={closeOnBackdrop}
             initial={{ transform: reduceMotion || inline ? "scale(1)" : "scale(0.97)" }}
             animate={{

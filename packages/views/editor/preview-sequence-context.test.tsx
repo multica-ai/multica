@@ -68,7 +68,11 @@ const STRINGS: Record<string, Record<string, string>> = {
   },
   code_block: { fullscreen: "Fullscreen" },
   attachment: {
-    issue_details: "Issue details",
+    properties_and_files: "Details & files",
+    back_to: "Back to {{name}}",
+    write_reply: "Write a reply",
+    message_to: "Message {{name}}",
+    hide_reply: "Hide reply",
     resize_preview: "Resize preview",
     back_to_split: "Back to split view",
     close: "Close",
@@ -191,7 +195,9 @@ beforeEach(() => {
   getAttachmentMock.mockImplementation(async (id: string) => imageAttachment(Number(id[0])));
 });
 
-function DockedSurface({ scope = "a", files = THREE, fullscreen = false, details = true }: {
+const DOCUMENTS = [1, 2, 3].map((n) => fileAttachment(n, `paper-${n}.pdf`, "application/pdf"));
+
+function DockedSurface({ scope = "a", files = DOCUMENTS, fullscreen = false, details = true }: {
   scope?: string;
   files?: Attachment[];
   fullscreen?: boolean;
@@ -227,36 +233,60 @@ describe("Attachment dock", () => {
     }
     function LinkedOpener() {
       const { openAt } = usePreviewSequence();
-      const file = imageAttachment(4);
+      const file = fileAttachment(4, "linked.pdf", "application/pdf");
       return <button onClick={() => openAt(file.id, { linkedAttachment: file, stayOnError: true })}>open</button>;
     }
     render(<LinkedSurface />);
     openDock();
-    expect(screen.getByRole("region", { name: "shot-4.png" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "linked.pdf" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
     expect(metadata).not.toHaveBeenCalled();
   });
 
-  it("keeps the viewer, file and tab when the entire sidebar is toggled", () => {
+  it("restores the document and its width when the whole sidebar is toggled", () => {
     render(<DockedSurface />);
     openDock();
-    const viewer = screen.getByRole("region", { name: "shot-1.png" });
+    const viewer = screen.getByRole("region", { name: "paper-1.pdf" });
     const toggle = screen.getByText("Toggle sidebar");
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByRole("button", { name: "Back to Details & files" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
     fireEvent.click(nextButton());
-    const file = screen.getByRole("tab", { name: "shot-2.png" });
-    const details = screen.getByRole("tab", { name: "Issue details" });
-    fireEvent.click(details);
+    fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
     fireEvent.click(toggle);
     expect(viewer).toHaveAttribute("inert");
-    fireEvent.click(toggle);
-    expect(viewer).not.toHaveAttribute("inert");
-    expect(details).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(file);
-    fireEvent.click(toggle);
     fireEvent.keyDown(document, { key: "ArrowRight" });
     fireEvent.click(toggle);
-    expect(file).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("region", { name: "shot-2.png" })).toBe(viewer);
+    expect(viewer).not.toHaveAttribute("inert");
+    expect(screen.getByRole("region", { name: "paper-2.pdf" })).toBe(viewer);
+    expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", "536");
+  });
+
+  it("keeps the same PDF under an image and gives Escape only to the image", async () => {
+    const files = [DOCUMENTS[0]!, imageAttachment(2), DOCUMENTS[2]!];
+    function Surface() {
+      const dock = usePreviewDock(false);
+      return (
+        <PreviewSequenceProvider dock={dock} items={sequenceOf(files)}>
+          <div ref={dock.hostRef} data-testid="surface">
+            {files.map((file) => <Opener key={file.id} openKey={file.id} />)}
+          </div>
+        </PreviewSequenceProvider>
+      );
+    }
+    render(<Surface />);
+    Object.defineProperty(screen.getByTestId("surface"), "clientWidth", { value: 1000 });
+    fireEvent.click(screen.getAllByText("open")[0]!);
+    const frame = await screen.findByTitle("paper-1.pdf");
+    fireEvent.click(screen.getAllByText("open")[1]!);
+    expect(screen.getByRole("dialog", { name: "shot-2.png" })).toBeInTheDocument();
+    expect(frame.closest("[role=region]")).toHaveAttribute("inert");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("region")).toContainElement(frame);
+    expectCounter("1 / 2");
+    fireEvent.click(nextButton());
+    expect(screen.getByRole("region")).toHaveAttribute("aria-label", "paper-3.pdf");
   });
 
   it("reserves G and I for the focused preview and leaves the page its shortcuts", () => {
@@ -265,12 +295,12 @@ describe("Attachment dock", () => {
       const dock = usePreviewDock(true);
       return (
         <PreviewSequenceProvider
-          items={sequenceOf(THREE)}
+          items={sequenceOf(DOCUMENTS)}
           dock={dock}
           onOpenOverview={overview}
           describeItem={() => ({ info: "Image details" })}
         >
-          <div ref={dock.hostRef} data-testid="surface"><Opener openKey={THREE[0]!.id} /></div>
+          <div ref={dock.hostRef} data-testid="surface"><Opener openKey={DOCUMENTS[0]!.id} /></div>
         </PreviewSequenceProvider>
       );
     }
@@ -306,21 +336,6 @@ describe("Attachment dock", () => {
     expect(screen.getAllByRole("button", { name: "Download" }).at(-1)?.closest(".dark")).toBeNull();
   });
 
-  it("keeps audio and parse warnings in the dock theme when paging across file types", async () => {
-    vi.mocked(api.getAttachmentTextContent).mockResolvedValueOnce({ text: "{", originalContentType: "application/json" });
-    render(<DockedSurface files={[
-      imageAttachment(1),
-      fileAttachment(2, "recording.mp3", "audio/mpeg"),
-      fileAttachment(3, "data.json", "application/json"),
-    ]} />);
-    openDock();
-    fireEvent.click(nextButton());
-    await waitFor(() => expect(document.querySelector("audio")).not.toBeNull());
-    expect(document.querySelector("audio")?.closest(".dark")).toBeNull();
-    fireEvent.click(nextButton());
-    expect((await screen.findByText("Could not parse this file")).closest(".dark")).toBeNull();
-  });
-
   it("keeps editing keys in the draft and lets the divider own its arrows", () => {
     render(<DockedSurface />);
     openDock();
@@ -346,20 +361,10 @@ describe("Attachment dock", () => {
     await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
   });
 
-  it("chooses the display mode on open, including when paging across kinds", () => {
-    const files = [
-      fileAttachment(1, "summary.md", "text/markdown"),
-      fileAttachment(2, "notes.txt", "text/plain"),
-    ];
-    render(<DockedSurface files={files} />);
-    openDock();
-    fireEvent.click(nextButton());
-    expect(screen.getByRole("region")).toHaveAttribute("aria-label", "notes.txt");
-  });
-
   it.each([
-    ["narrow", 739, THREE, false],
-    ["overview", 1000, THREE, true],
+    ["narrow", 739, DOCUMENTS, false],
+    ["wide image", 1200, THREE, false],
+    ["overview", 1000, DOCUMENTS, true],
     ["plain text", 1000, [fileAttachment(1, "notes.txt", "text/plain")], false],
   ] as const)("uses the ordinary modal for %s", (_, width, files, fullscreen) => {
     render(<DockedSurface files={[...files]} fullscreen={fullscreen} />);

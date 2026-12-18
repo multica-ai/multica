@@ -32,6 +32,7 @@
 
 import {
   forwardRef,
+  use,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -59,6 +60,7 @@ import {
 import type { MentionItem } from "./extensions/mention-suggestion";
 import type { IssueIdentifierResolver } from "./extensions/issue-identifier-autolink";
 import type { BuiltinCommandSuggestionOptions } from "./extensions/slash-command-suggestion";
+import { EditorEscapeContext } from "./extensions/blur-shortcut";
 import { createEditorExtensions, type EditorCollaboration } from "./extensions";
 import {
   uploadAndInsertFile,
@@ -480,6 +482,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     const pendingFlushRef = useRef<{ editor: Editor; doc: PMNode } | null>(null);
     const pendingBaseRef = useRef<string | null>(null);
     const onUpdateRef = useRef(onUpdate);
+    const onEscapeRef = use(EditorEscapeContext);
     const onSubmitRef = useRef(onSubmit);
     const onEnterRef = useRef(onEnter);
     const onBlurRef = useRef(onBlur);
@@ -690,6 +693,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         placeholder: () => placeholderRef.current,
         queryClient,
         onSubmitRef,
+        onEscapeRef,
         onEnterRef,
         onUploadFileRef,
         pasteAsFileThresholdRef,

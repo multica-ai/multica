@@ -1,35 +1,50 @@
 "use client";
 
 import { createContext, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
+import { ArrowLeft, ChevronDown } from "@multica/ui/icons";
+import { Button } from "@multica/ui/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@multica/ui/components/ui/dropdown-menu";
 import { DOCKED_PEEK_WIDTH } from "@multica/core/issues/stores/issue-opening-store";
 import { MIN_CONTENT_WIDTH, MIN_DOCK_WIDTH } from "../layout/dock-divider";
 import { useT } from "../i18n";
 
 /** Keep temporary file layout separate from the user's saved properties / peek layout. */
-export function usePreviewDock(hasDetails: boolean, observeHost = false) {
+export function usePreviewDock(hasDetails: boolean, {
+  observeHost = false,
+  compact = false,
+  renderBack,
+}: {
+  observeHost?: boolean;
+  compact?: boolean;
+  renderBack?: (onBack: () => void) => ReactNode;
+} = {}) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState<"file" | "details" | null>(null);
+  const [filename, setFilename] = useState<string | null>(null);
+  const [peekInFront, setPeekInFront] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [peekCollapsed, setPeekCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [narrow, setNarrow] = useState(false);
+  const [belowMinimum, setNarrow] = useState(false);
+  const narrow = compact || belowMinimum;
   const [width, setWidth] = useState<number>(DOCKED_PEEK_WIDTH.default);
-  const active = tab !== null;
+  const active = filename !== null;
+  const details = active && hasDetails && peekInFront;
 
-  // Capture the host on the initial click. Paging (including into other file
-  // types) never changes the open mode. A narrow launch stays a plain modal.
-  const start = useCallback(() => {
+  // A narrow launch stays a plain modal. A docked file keeps its DOM when
+  // covered by a peek or when the window shrinks.
+  const start = useCallback((name: string) => {
     const host = hostRef.current;
-    if (!host || host.clientWidth < MIN_DOCK_WIDTH) return null;
+    if (compact || !host || host.clientWidth < MIN_DOCK_WIDTH) return null;
     setNarrow(false);
-    setTab("file");
+    setFilename(name);
+    setPeekInFront(false);
     setCollapsed(false);
     setExpanded(false);
     return host;
-  }, []);
+  }, [compact]);
   const close = useCallback(() => {
-    setTab(null);
+    setFilename(null);
+    setPeekInFront(false);
     setCollapsed(false);
     setExpanded(false);
     setWidth(DOCKED_PEEK_WIDTH.default);
@@ -41,9 +56,8 @@ export function usePreviewDock(hasDetails: boolean, observeHost = false) {
   const showDetails = useCallback(() => {
     setCollapsed(false);
     setPeekCollapsed(false);
-    setTab((current) => current && "details");
+    setPeekInFront(true);
   }, []);
-  const showFile = useCallback(() => setTab("file"), []);
 
   const observing = active || observeHost;
   useLayoutEffect(() => {
@@ -61,10 +75,9 @@ export function usePreviewDock(hasDetails: boolean, observeHost = false) {
     return () => observer.disconnect();
   }, [observing]);
 
-  const fullscreen = active && !collapsed && (expanded || narrow);
-  const details = tab === "details" && hasDetails && !fullscreen;
+  const fullscreen = active && !details && !collapsed && (expanded || narrow);
   return {
-    hostRef, active, details, fullscreen, narrow,
+    hostRef, active, details, fullscreen, narrow, filename, setFilename, renderBack,
     hasDetails: hasDetails && (!active || !peekCollapsed),
     collapsed: active ? collapsed : peekCollapsed,
     width: `min(var(--drag-preview-width, ${width}px), calc(100% - ${MIN_CONTENT_WIDTH}px))`,
@@ -78,7 +91,7 @@ export function usePreviewDock(hasDetails: boolean, observeHost = false) {
       if (value === null) host.style.removeProperty("--drag-preview-width");
       else host.style.setProperty("--drag-preview-width", `${value}px`);
     },
-    setWidth, start, close, toggle, showDetails, showFile, setExpanded,
+    setWidth, start, close, toggle, showDetails, setExpanded,
   };
 }
 
@@ -88,35 +101,64 @@ export type PreviewDock = ReturnType<typeof usePreviewDock>;
 // Floating chats and the issue rendered inside a peek do not opt in.
 export const ChatPreviewDockContext = createContext<PreviewDock | undefined>(undefined);
 
-export function PreviewDockTitle({ dock, filename, icon, accessory }: {
+export function PreviewBack({ label, onBack }: { label: string; onBack: () => void }) {
+  const { t } = useT("editor");
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="min-w-0 max-w-[45%] gap-1 px-1.5 text-muted-foreground"
+      aria-label={t(($) => $.attachment.back_to, { name: label })}
+      title={label}
+      onClick={onBack}
+    >
+      <ArrowLeft className="size-4 shrink-0" />
+      <span className="truncate">{label}</span>
+    </Button>
+  );
+}
+
+export interface PreviewFiles {
+  names: string[];
+  select: (index: number) => void;
+}
+
+export function PreviewDockTitle({ dock, filename, icon, accessory, onClose, files }: {
   dock: PreviewDock;
   filename: string;
   icon: ReactNode;
   accessory?: ReactNode;
+  onClose?: () => void;
+  files?: PreviewFiles;
 }) {
   const { t } = useT("editor");
   const file = <>{icon}<span className="truncate">{filename}</span></>;
   return (
-    <div className="flex h-full min-w-0 items-center gap-1.5 text-body">
-      {dock.hasDetails ? (
-        <Tabs
-          className="h-full min-w-0"
-          value={dock.details ? "details" : "file"}
-          onValueChange={(value) => value === "details" ? dock.showDetails() : dock.showFile()}
-        >
-          <TabsList variant="line" className="max-w-full justify-start gap-0 p-0 group-data-horizontal/tabs:h-full">
-            <TabsTrigger value="details" className="h-full max-w-2/5 flex-none rounded-none px-2">
-              <span className="truncate">{t(($) => $.attachment.issue_details)}</span>
-            </TabsTrigger>
-            <TabsTrigger value="file" className="h-full min-w-0 rounded-none px-2" title={filename}>
-              {file}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-      ) : (
-        <div className="flex min-w-0 items-center gap-1.5 px-2 font-medium">{file}</div>
+    <div className="flex min-w-0 items-center gap-1 text-body">
+      {dock.hasDetails && onClose && (
+        <>
+          {dock.renderBack?.(onClose) ?? <PreviewBack label={t(($) => $.attachment.properties_and_files)} onBack={onClose} />}
+          <span className="mx-1 h-4 w-px shrink-0 bg-border" />
+        </>
       )}
-      {!dock.details && accessory}
+      {files ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            title={filename}
+            render={<Button variant="ghost" size="sm" className="min-w-0 shrink gap-1 px-1.5" />}
+          >
+            {file}<ChevronDown className="size-3.5 shrink-0" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-w-xs">
+            {files.names.map((name, index) => (
+              <DropdownMenuItem key={index} onClick={() => files.select(index)}>
+                <span className="truncate">{name}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : <div className="flex min-w-0 items-center gap-1.5 px-2 font-medium">{file}</div>}
+      {accessory}
     </div>
   );
 }
