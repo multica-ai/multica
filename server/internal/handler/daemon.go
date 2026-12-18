@@ -4354,6 +4354,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 		}
+
+		// A cold start on an issue nobody has commented on gets the issue
+		// record with the claim, in place of its opening reads (MUL-11514).
+		// Decided after the resume source, since only a run that resumes
+		// nothing opens with those reads.
+		if claimNeedsFirstTurnIssue(r, task, &resp) {
+			resp.FirstTurnIssue = h.firstTurnIssue(r, task, issue)
+		}
 	}
 
 	// Chat task: populate workspace/session info from the chat_session table.

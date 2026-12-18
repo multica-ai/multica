@@ -118,7 +118,13 @@ func buildParentIssueBlock(task Task) string {
 	b.WriteString("[Parent issue]\n")
 	fmt.Fprintf(&b, "This issue is a sub-issue of %s \"%s\" (status: %s).", name, p.Title, p.Status)
 	b.WriteString(" The discussion that produced this sub-issue — decisions, trade-offs, mockups — lives on the parent; this issue's description is only the part handed to you.\n")
-	fmt.Fprintf(&b, "Read the parent in the same turn as the reads above: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", getCmd, scanCmd, p.ID)
+	// A first-turn issue record replaces this issue's own reads, not the
+	// parent's (MUL-11514).
+	when := "in the same turn as the reads above"
+	if len(task.FirstTurnIssue) > 0 {
+		when = "in your first turn"
+	}
+	fmt.Fprintf(&b, "Read the parent %s: %s, %s, and `multica issue children %s --output json` (what your sibling sub-issues cover). Then expand the parent threads that shaped this sub-issue.\n", when, getCmd, scanCmd, p.ID)
 	b.WriteString("This issue's description defines your scope; the parent is context. If they conflict, ask on this issue instead of picking one.\n\n")
 	return b.String()
 }
@@ -414,6 +420,17 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 			fmt.Fprintf(&b, "> %s\n", line)
 		}
 		b.WriteString("\n")
+	}
+	// The claim already answered both opening reads (MUL-11514): the server
+	// rendered the issue as this agent would read it and found no comments.
+	// Workflow steps 1 and 2 name this record as their answer. The compact
+	// record is one line of JSON, so nothing in it can close the fence.
+	if len(task.FirstTurnIssue) > 0 {
+		fmt.Fprintf(&b, "The server read this issue when it handed you this run, which answers workflow steps 1 and 2: the issue has no comments yet, and this is its record as `multica issue get %s --compact --output json` prints it:\n\n", task.IssueID)
+		b.WriteString("```json\n")
+		b.Write(task.FirstTurnIssue)
+		b.WriteString("\n```\n\nWork from this record without reading the issue or its comments again, then complete the task.\n")
+		return b.String()
 	}
 	// The issue read and the comment scan are independent, so this line asks
 	// for them in one turn rather than ordering them (MUL-9919, MUL-10028).

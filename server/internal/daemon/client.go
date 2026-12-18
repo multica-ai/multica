@@ -232,6 +232,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityDocCommentV1,
 		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
 		protocol.DaemonCapabilityGithubStarV1,
+		protocol.DaemonCapabilityFirstTurnIssueV1,
 	}
 }
 

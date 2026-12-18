@@ -578,6 +578,14 @@ type AgentTaskResponse struct {
 	IssueStatus              string               `json:"issue_status,omitempty"`                // the issue's status key at claim time. Sent whether or not the delta is known: the agent needs it to decide workflow step 3 ("already in progress?") without a read
 	IssueAssigneeType        string               `json:"issue_assignee_type,omitempty"`         // "agent", "member" or "squad" at claim time; empty when unassigned. With IssueAssigneeID, lets the agent tell "mine" from "someone else's" without a read
 	IssueAssigneeID          string               `json:"issue_assignee_id,omitempty"`           // assignee UUID at claim time; empty when unassigned
+	// FirstTurnIssue answers workflow steps 1 and 2 for a run that starts
+	// cold on an issue (MUL-11514): it is the issue record as this run's agent
+	// would read it with `multica issue get <id> --compact --output json`, and
+	// it is sent only when the issue has no comments at all, so its presence
+	// is also the comment scan's (empty) answer. Absent whenever either could
+	// not be established; the daemon then hands over the reads as before.
+	// Claimed only by daemons advertising first-turn-issue-v1.
+	FirstTurnIssue           json.RawMessage      `json:"first_turn_issue,omitempty"`
 	ChatSessionID            string               `json:"chat_session_id,omitempty"`             // non-empty for chat tasks
 	ChatChannelType          string               `json:"chat_channel_type,omitempty"`           // "slack" when the chat session is backed by an IM channel; empty for a web-only chat. Makes the agent channel-aware (read history from the channel, not Multica)
 	ChatChannelDeliversFiles bool                 `json:"chat_channel_delivers_files,omitempty"` // server capability: THIS deployment can put a file the agent produced into THIS conversation — the adapter goes back for the bound attachment AND object storage exists to go back to. Absent/false on a server predating it, which is the safe reading: the agent is told to describe its file in words. Never inferred daemon-side from chat_channel_type; see handler.Handler.channelDeliversFiles
