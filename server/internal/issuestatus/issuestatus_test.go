@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -758,9 +759,9 @@ func TestIsParkedAndResolver(t *testing.T) {
 	}
 
 	// Seeded workspace with backlog auto-start=true (parks_agent=false) and custom icebox parked.
-	backlogRow := db.IssueStatus{WorkspaceID: testWorkspace, Key: Backlog, Category: CategoryUnstarted, IsSystem: true, ParksAgent: false}
-	iceboxRow := db.IssueStatus{WorkspaceID: testWorkspace, Key: "icebox", Category: CategoryUnstarted, IsSystem: false, ParksAgent: true}
-	doneCustom := db.IssueStatus{WorkspaceID: testWorkspace, Key: "shipped", Category: CategoryDone, IsSystem: false, ParksAgent: true}
+	backlogRow := db.IssueStatus{WorkspaceID: testWorkspace, Key: Backlog, Category: CategoryUnstarted, IsSystem: true, ParksAgent: pgtype.Bool{Bool: false, Valid: true}}
+	iceboxRow := db.IssueStatus{WorkspaceID: testWorkspace, Key: "icebox", Category: CategoryUnstarted, IsSystem: false, ParksAgent: pgtype.Bool{Bool: true, Valid: true}}
+	doneCustom := db.IssueStatus{WorkspaceID: testWorkspace, Key: "shipped", Category: CategoryDone, IsSystem: false, ParksAgent: pgtype.Bool{Bool: true, Valid: true}}
 	q := newFakeQuerier(backlogRow, iceboxRow, doneCustom)
 
 	if IsParked(ctx, q, testWorkspace, Backlog) {
@@ -785,5 +786,50 @@ func TestIsParkedAndResolver(t *testing.T) {
 	}
 	if q.lists != 1 {
 		t.Errorf("Resolver should load catalog once, got %d list(s)", q.lists)
+	}
+}
+
+// A NULL parks_agent is a status nobody configured: migration 842 adds the
+// column without a backfill, so every existing workspace starts here. It must
+// keep the legacy behavior where only backlog parks, or assigning an agent to
+// a backlog issue would start a run.
+func TestUnconfiguredParksAgentKeepsLegacyBacklogParking(t *testing.T) {
+	ctx := context.Background()
+	backlogRow := db.IssueStatus{WorkspaceID: testWorkspace, Key: Backlog, Category: CategoryUnstarted, IsSystem: true}
+	iceboxRow := db.IssueStatus{WorkspaceID: testWorkspace, Key: "icebox", Category: CategoryUnstarted}
+	q := newFakeQuerier(backlogRow, iceboxRow)
+
+	if !ParksAgent(backlogRow) {
+		t.Error("ParksAgent(unconfigured backlog) = false, want true")
+	}
+	if ParksAgent(iceboxRow) {
+		t.Error("ParksAgent(unconfigured custom status) = true, want false")
+	}
+	if !IsParked(ctx, q, testWorkspace, Backlog) {
+		t.Error("IsParked(unconfigured backlog) = false, want true")
+	}
+	if IsParked(ctx, q, testWorkspace, "icebox") {
+		t.Error("IsParked(unconfigured custom status) = true, want false")
+	}
+	r := NewResolver(testWorkspace)
+	if !r.IsParked(ctx, q, Backlog) {
+		t.Error("Resolver.IsParked(unconfigured backlog) = false, want true")
+	}
+	if r.IsParked(ctx, q, "icebox") {
+		t.Error("Resolver.IsParked(unconfigured custom status) = true, want false")
+	}
+	ok, err := CanDispatchRecoverySignal(ctx, q, testWorkspace, Backlog, time.Now())
+	if err != nil || ok {
+		t.Errorf("CanDispatchRecoverySignal(unconfigured backlog) = %v, %v; want false, nil", ok, err)
+	}
+
+	// An explicit value always wins over the legacy default.
+	for _, row := range []db.IssueStatus{
+		{Key: Backlog, ParksAgent: pgtype.Bool{Bool: false, Valid: true}},
+		{Key: "icebox", ParksAgent: pgtype.Bool{Bool: true, Valid: true}},
+	} {
+		if got, want := ParksAgent(row), row.ParksAgent.Bool; got != want {
+			t.Errorf("ParksAgent(%q explicit %v) = %v", row.Key, want, got)
+		}
 	}
 }
