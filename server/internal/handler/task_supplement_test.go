@@ -293,7 +293,12 @@ func TestPiTaskSupplementLifecycle(t *testing.T) {
 			t.Fatalf("acknowledged receipt = %+v, err %v", receipt, err)
 		}
 	}
-	completeTaskViaDaemon(t, f.taskID)
+	// The run answers through its final output, posted as the completion
+	// fallback comment. A run that posts nothing after the guidance arrives
+	// gets a follow-up instead (task_supplement_unanswered_test.go).
+	completeReq := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+f.taskID+"/complete",
+		map[string]any{"output": "Kept the original objective and applied both messages."})
+	testutil.Call(t, testHandler.CompleteTask, withURLParam(completeReq, "taskId", f.taskID)).Want(http.StatusOK)
 	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, f.issueID); n != 1 {
 		t.Fatalf("messages restarted the run: got %d runs", n)
 	}
