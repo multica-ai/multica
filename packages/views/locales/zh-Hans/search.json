@@ -41,6 +41,7 @@
     "new_autopilot": "新建自动化任务",
     "chat_with_agent": "和智能体对话",
     "change_theme": "切换主题...",
+    "cycle_page_width": "切换页面宽度",
     "send_feedback": "发送反馈",
     "copy_issue_link": "复制任务链接",
     "copy_identifier": "复制编号（{{identifier}}）",

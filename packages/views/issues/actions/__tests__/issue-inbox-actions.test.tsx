@@ -624,6 +624,13 @@ describe("IssueInboxBar", () => {
     expect(state.unsubscribeArchive).not.toHaveBeenCalled();
   });
 
+  it("opens the unified header menu directly on Unsubscribe & archive without flashing scope when no sub-issues exist (MUL-11438)", async () => {
+    await setupTheirs();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: /^Unsubscribe & archive/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "This issue only" })).toBeNull();
+  });
+
   it("still only archives with E there", async () => {
     await setupTheirs();
     fireEvent.keyDown(document, { key: "e", code: "KeyE" });

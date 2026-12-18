@@ -45,6 +45,12 @@ import {
   type ThemeFolderSnapshot,
   type ThemeFolderWriteResult,
 } from "../shared/theme-folder";
+import {
+  GITHUB_STAR_CHECK_CHANNEL,
+  GITHUB_STAR_STAR_CHANNEL,
+  type GithubStarActionResult,
+  type GithubStarCheckResult,
+} from "../shared/github-star";
 import type {
   CodexHookSetting,
   DaemonStatus,
@@ -364,6 +370,12 @@ const desktopAPI = {
   /** Validate that a path is an existing readable+writable directory. */
   validateLocalDirectory: (path: string) =>
     ipcRenderer.invoke("local-directory:validate", path),
+  /** Check whether the local gh CLI has already starred Multica. */
+  checkGithubStar: (): Promise<GithubStarCheckResult> =>
+    ipcRenderer.invoke(GITHUB_STAR_CHECK_CHANNEL),
+  /** Star Multica directly through the user's local gh CLI. */
+  starGithubRepo: (): Promise<GithubStarActionResult> =>
+    ipcRenderer.invoke(GITHUB_STAR_STAR_CHANNEL),
   /** Read every theme in the themes folder, and start watching it. */
   readThemeFolder: (): Promise<ThemeFolderSnapshot> =>
     ipcRenderer.invoke(THEME_FOLDER_READ_CHANNEL),
@@ -609,6 +621,8 @@ const updaterAPI = {
     ipcRenderer.on("updater:prompt-state", handler);
     return () => ipcRenderer.removeListener("updater:prompt-state", handler);
   },
+  markPromptShown: (version: string): Promise<void> =>
+    ipcRenderer.invoke("updater:mark-prompt-shown", version),
   dismissPrompt: (version: string): Promise<void> =>
     ipcRenderer.invoke("updater:dismiss-prompt", version),
   onDownloadState: (callback: (state: UpdaterDownloadState) => void) => {

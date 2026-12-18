@@ -665,12 +665,22 @@
   margin: 0 0.125rem;
 }
 
-/* Slash command pills */
+/* Skill pills ($skill) — restrained mono chip visually distinct from @mentions */
 .rich-text-editor .slash-command {
-  color: var(--primary);
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklch, var(--info) 30%, transparent);
+  background: color-mix(in oklch, var(--info) 10%, transparent);
+  color: var(--info);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  font-weight: 500;
+  line-height: 1.35;
+  padding: 0 0.375rem;
   text-decoration: none;
   margin: 0 0.125rem;
+  vertical-align: baseline;
 }
 
 /* Strong / emphasis */

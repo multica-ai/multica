@@ -115,7 +115,10 @@ export function InboxNotificationMenuItems({
     <>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
-        <DropdownMenuLabel>{t(($) => $.unsubscribe.title)}</DropdownMenuLabel>
+        {/* w-0 min-w-full keeps the explanatory sentence from stretching a w-auto menu; it wraps to the menu's own item width. */}
+        <DropdownMenuLabel className="w-0 min-w-full whitespace-normal font-normal leading-snug">
+          {t(($) => $.unsubscribe.title)}
+        </DropdownMenuLabel>
         <DropdownMenuItem onClick={() => onUnsubscribe("issue")}>
           <BellOff />
           {t(($) => $.unsubscribe.this_issue)}

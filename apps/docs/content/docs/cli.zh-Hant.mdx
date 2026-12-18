@@ -231,7 +231,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` 返回最近活躍的 N 個執行緒，每個執行緒帶上全部回覆，回覆多時輸出可能很長。
 - 已解決的執行緒預設摺疊成首條評論和結論，需要原文時加 `--full`。
 
-列表也可以只取需要的欄位：`multica issue list --output json --fields id,identifier,title,status`。篩選在 CLI 本地完成，減少的是輸出和上下文，不是請求量。
+列表也可以只取需要的欄位：`multica issue list --output json --fields id,identifier,title,status`。伺服端支援 `fields` 參數時直接在伺服端裁剪回應，舊伺服器則由 CLI 本地篩選；兩種方式都能減少輸出和上下文。
 
 ### 喚醒
 

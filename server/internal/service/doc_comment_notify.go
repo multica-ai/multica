@@ -30,9 +30,24 @@ const (
 func NotifyDocComment(ctx context.Context, q *db.Queries, bus *events.Bus, doc db.Doc, root, comment db.DocComment, actorType, actorID string) {
 	author := util.UUIDToString(comment.AuthorID)
 	mentioned := map[string]bool{}
+	mentionAll := false
 	for _, m := range util.ParseMentions(comment.Content) {
 		if m.Type == "member" && m.ID != author {
 			mentioned[m.ID] = true
+		} else if m.IsMentionAll() {
+			mentionAll = true
+		}
+	}
+	if mentionAll {
+		if members, err := q.ListMembers(ctx, doc.WorkspaceID); err == nil {
+			for _, member := range members {
+				if projectaccess.IsGuestRole(member.Role) {
+					continue
+				}
+				if id := util.UUIDToString(member.UserID); id != author {
+					mentioned[id] = true
+				}
+			}
 		}
 	}
 	participants := map[string]bool{}

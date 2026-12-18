@@ -224,3 +224,49 @@ func TestSquadLeaderCompletedDeliverySurvivesRestart(t *testing.T) {
 		t.Fatalf("restart must only retry completion: complete=%v failure=%v comments=%v evaluations=%v", h.complete, h.failure, h.comments, h.evaluations)
 	}
 }
+
+func TestBlankLeaderOutcomePreservesDelegation(t *testing.T) {
+	for _, output := range []string{
+		"OUTCOME:\nAction required: [@Bob](mention://agent/bob) check the logs.",
+		"**OUTCOME:** \t\r\nFailed build: [@Bob](mention://agent/bob) investigate.",
+		"OUTCOME:\n\nAction required: check the logs.\nno_action",
+		"**OUTCOME:**\r\n \t\r\nFailed build: please investigate.",
+	} {
+		outcome, reason, comment := parseLeaderOutput(output)
+		if outcome != "action" || reason != "" || comment != output {
+			t.Errorf("parseLeaderOutput(%q) = (%q, %q, %q), want action with the entire comment", output, outcome, reason, comment)
+		}
+	}
+}
+
+func TestSquadLeaderSplitOutcomeDelivery(t *testing.T) {
+	const delegation = "[@Bob](mention://agent/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb) check the logs."
+	for _, tc := range []struct {
+		name, reply, outcome, reason, comment string
+	}{
+		{"no_action", "OUTCOME:\nno_action\nREASON: progress only\n" + delegation, "no_action", "progress only", ""},
+		{"failed", "**OUTCOME:** \t\r\n **FAILED** \r\nREASON: Could not delegate", "failed", "Could not delegate", ""},
+		{"action", "OUTCOME:\naction\nREASON: API work\n" + delegation, "action", "API work", delegation},
+		{"blank LF", "OUTCOME:\n\nno_action\nREASON: progress only", "no_action", "progress only", ""},
+		{"blank CRLF", "**OUTCOME:**\r\n \t\r\n\r\n **FAILED** \r\nREASON: Could not delegate", "failed", "Could not delegate", ""},
+		{"whitespace before action", "OUTCOME:\n\t \naction\nREASON: API work\n" + delegation, "action", "API work", delegation},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := leaderRun(t, tc.reply)
+			if tc.comment == "" {
+				if len(h.comments) != 0 {
+					t.Errorf("unexpected delegation: %v", h.comments)
+				}
+			} else if len(h.comments) != 1 || h.comments[0]["content"] != tc.comment {
+				t.Errorf("want one comment %q, got %v", tc.comment, h.comments)
+			}
+			if len(h.evaluations) != 1 || h.evaluations[0]["outcome"] != tc.outcome || h.evaluations[0]["reason"] != tc.reason {
+				t.Errorf("unexpected evaluation: %v", h.evaluations)
+			}
+			wantFailure := tc.outcome == "failed"
+			if (h.failure != nil) != wantFailure || (h.complete != nil) == wantFailure {
+				t.Errorf("complete=%v failure=%v", h.complete, h.failure)
+			}
+		})
+	}
+}

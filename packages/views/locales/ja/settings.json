@@ -362,9 +362,17 @@
     "layout": {
       "title": "レイアウトとアクセシビリティ"
     },
+    "content_width": {
+      "title": "ページ幅",
+      "description": "タスク、ドキュメント、チャット、詳細ページの本文幅。狭いペインでは余白を自動で調整します。",
+      "standard": "標準",
+      "wide": "ワイド",
+      "full": "全幅",
+      "switched_toast": "ページ幅：{{width}}"
+    },
     "density": {
       "title": "表示密度",
-      "description": "課題リスト、検索結果、サイドバーの行の高さと、ボードの余白。",
+      "description": "リスト・検索・サイドバーの行の高さ、ボードと詳細ページの余白。",
       "compact": "コンパクト",
       "default": "標準",
       "comfortable": "ゆったり"
@@ -429,6 +437,10 @@
       "toggleRightSidebar": {
         "label": "右サイドバーを切り替え",
         "description": "右サイドバーのあるページで使用できます。"
+      },
+      "cyclePageWidth": {
+        "label": "ページ幅を切り替え",
+        "description": "詳細ページの本文幅を標準・ワイド・全幅の順に切り替えます。"
       },
       "toggleChat": {
         "label": "チャットウィンドウを切り替え",

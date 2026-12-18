@@ -776,6 +776,7 @@ export interface ListMcpCallLogsParams {
   client?: string;
   comment_id?: string;
   before?: string;
+  include_clients?: boolean;
   limit?: number;
 }
 

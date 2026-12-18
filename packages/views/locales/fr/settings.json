@@ -368,9 +368,17 @@
     "layout": {
       "title": "Mise en page et accessibilité"
     },
+    "content_width": {
+      "title": "Largeur de page",
+      "description": "Largeur de lecture pour les tâches, documents, discussions et pages de détail. Se resserre automatiquement dans les volets étroits.",
+      "standard": "Standard",
+      "wide": "Large",
+      "full": "Pleine",
+      "switched_toast": "Largeur de page : {{width}}"
+    },
     "density": {
       "title": "Densité",
-      "description": "Hauteur des lignes dans les listes de tickets, la recherche et la barre latérale, et espacement du tableau.",
+      "description": "Hauteur des lignes dans les listes, la recherche et la barre latérale, ainsi que l’espacement des tableaux et pages de détail.",
       "compact": "Compacte",
       "default": "Par défaut",
       "comfortable": "Aérée"
@@ -435,6 +443,10 @@
       "toggleRightSidebar": {
         "label": "Afficher ou masquer la barre latérale droite",
         "description": "Disponible sur les pages avec une barre latérale droite."
+      },
+      "cyclePageWidth": {
+        "label": "Changer la largeur de page",
+        "description": "Fait défiler la largeur de lecture entre Standard, Large et Pleine."
       },
       "toggleChat": {
         "label": "Afficher ou masquer la fenêtre de discussion",
