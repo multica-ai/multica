@@ -503,7 +503,6 @@ function SnoozedBar({
       <InboxSnoozeMenu
         open={open}
         onOpenChange={onOpenChange}
-        snoozed
         onSnooze={onSnooze}
         onUnsnooze={onUnsnooze}
         onCancel={onCancel}
