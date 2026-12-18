@@ -77,7 +77,7 @@ func resolveToken(cmd *cobra.Command) string {
 	// token: that silent fallback is how agent writes land as the wrong actor.
 	// inDaemonManagedExecutionContext already covers the MULTICA_DAEMON_PORT
 	// signal for subprocesses that lost MULTICA_AGENT_ID / MULTICA_TASK_ID.
-	if inDaemonManagedExecutionContext() {
+	if inDaemonManagedExecutionContext() || residentOwnerMode() {
 		return ""
 	}
 	profile := resolveProfile(cmd)
