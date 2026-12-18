@@ -82,7 +82,7 @@ As requisições à API são limitadas por chamador com um balde furado (leaky b
 - **Execuções de agentes**: o token temporário de cada execução tem seu próprio balde.
 - **Falhas de autenticação**, por endereço IP.
 
-No Multica Cloud, o limite dos tokens de acesso pessoal depende do plano do espaço de trabalho. Instâncias auto-hospedadas não têm limite, a menos que um administrador defina limites; veja [Variáveis de ambiente](/environment-variables).
+No Multica Cloud, o limite dos tokens de acesso pessoal depende do plano do espaço de trabalho. Instâncias auto-hospedadas não têm limite, a menos que um administrador defina limites; veja [Redis e limitação de taxa](/environment-variables#redis-and-rate-limiting).
 
 Toda resposta contada traz estes headers:
 
@@ -90,7 +90,7 @@ Toda resposta contada traz estes headers:
 |---|---|
 | `X-RateLimit-Requests-Limit` | Requisições permitidas por hora |
 | `X-RateLimit-Requests-Remaining` | Requisições que você pode fazer agora |
-| `X-RateLimit-Requests-Reset` | Quando o balde fica cheio de novo, em milissegundos epoch UTC |
+| `X-RateLimit-Requests-Reset` | Quando o balde fica cheio de novo, em milissegundos desde a época Unix (UTC) |
 
 Uma requisição além do limite recebe HTTP `429`, um header `Retry-After` em segundos e um corpo como:
 
@@ -98,7 +98,7 @@ Uma requisição além do limite recebe HTTP `429`, um header `Retry-After` em s
 { "error": "Rate limit exceeded: ...", "code": "RATELIMITED" }
 ```
 
-Aguarde o `Retry-After` antes da próxima requisição; a CLI mostra a espera e não tenta de novo por conta própria. Em vez de consultar mudanças em loop, use `multica issue wakeup` para retomar o trabalho quando uma issue mudar, ou ouça o fluxo de eventos `/ws`.
+Aguarde o `Retry-After` antes da próxima requisição; a CLI mostra a espera e não tenta de novo por conta própria. Em vez de consultar mudanças em loop, use `multica issue wakeup` para retomar o trabalho quando uma tarefa mudar, ou ouça o fluxo de eventos `/ws`.
 
 ## Sair da conta e revogação
 

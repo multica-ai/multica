@@ -31,7 +31,7 @@ Multica 记录和协调工作，连接上来的电脑负责执行：电脑上的
 <Tabs items={["Desktop", "CLI"]}>
 <Tab value="Desktop">
 
-Multica Desktop 会自动启动守护进程，不需要额外运行命令。
+Multica Desktop 会自动启动守护进程，不需要额外运行命令。 如果本地守护进程在启动完成前退出，桌面端可在确认进程已退出后重试启动。
 
 </Tab>
 <Tab value="CLI">
@@ -56,6 +56,8 @@ multica daemon start
 | `multica daemon restart` | 重启守护进程并重新检测本机工具 |
 | `multica daemon stop` | 停止守护进程 |
 | `multica daemon start --foreground` | 在当前终端中运行，便于调试 |
+
+守护进程无响应时，`multica daemon stop --force` 会先等待正常退出，超时后再强制终止。在 macOS 和 Linux 上，强制终止后，CLI 会尝试停止该守护进程记录的智能体进程组，无法确认清理结果时会报错。守护进程崩溃后，下次启动时也会先检查残留进程组，再恢复运行。
 
 如需把执行工作目录放到其他磁盘，可用 `multica config set workspaces_root <path>` 为当前 profile 持久化根目录，也可在 `daemon start` 或 `daemon restart` 中传入 `--workspaces-root <path>`。flag 的优先级高于 `MULTICA_WORKSPACES_ROOT`，环境变量又高于 profile 配置。修改根目录不会迁移已有的执行目录。
 
@@ -95,6 +97,7 @@ multica daemon autostart disable
 - 在 Windows 上，守护进程继承登录用户的环境，请将智能体 CLI 所在目录添加到 Windows 用户 `PATH`，以便登录时自动发现。在 macOS 和 Linux 上，登录会话只带上 `enable` 时 shell 里的 `PATH`（Multica 重写登记项时会同步刷新），shell 导出的其他变量（API key、`HTTPS_PROXY` 等）都不会带过去。守护进程配置用 `multica config set` 持久化，其他变量放进用户级环境。
 - Linux 的 systemd 用户单元在登录时启动。要在开机后不登录也启动，按 `enable` 输出的提示运行 `loginctl enable-linger <用户名>`。
 - `multica daemon stop` 只停止当前进程，不删除登记。
+- 在 macOS 上，以及 Linux 使用 systemd 用户单元时，CLI 更新后或守护进程意外退出时，登记项会把守护进程重新拉起。旧版 CLI 登记的 LaunchAgent 要在下次登录后才会这样做。
 - 同一位置已有不是 Multica 创建的文件（例如你自己写的 systemd 单元）时，`enable` 和 `disable` 都会拒绝修改它。
 - Desktop 拉起的守护进程由 Desktop 管理，`daemon start` 不会为它提示或更新登记。
 
@@ -134,7 +137,7 @@ multica daemon autostart disable
 
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 
-Claude Code 和 Codex 运行时的页面上还有**额度**：CLI 账号在套餐的 5 小时会话和每周窗口里已经用了多少、什么时候重置，以及用量是否跑在时间前面。这些数据由 CLI 在执行任务时上报，反映的是这个运行时最近一次运行时的状态。API Key 账号没有套餐额度。
+对于 Claude Code、Codex、Antigravity 和 Grok CLI 运行时，Multica 以**剩余额度（%）**统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。你可以在底部状态栏的**额度**浮层（默认显示「我的在线」，本人离线和团队共享运行时在「其他」标签页中）、运行时列表和运行时详情页查看。Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 还会由守护进程在空闲时通过各自官方只读 CLI 命令定期查询（不直接读取本机 OAuth 令牌），更早版本的 `agy` 会跳过后台额度查询。API Key 账号没有套餐额度。
 
 ## 本机 MCP 配置 [#local-mcp]
 
@@ -342,6 +345,8 @@ Multica 将守护进程用户的 `hooks.json`（最大 32 MiB）复制到任务�
 
 旧配置在**编辑自定义运行时**中的**归属机器（可选）**默认选中**保留现有机器**，可以只修改名称、命令或其他设置。选择归属机器后，保存时会移除其他机器上未使用的副本；如果仍有活跃智能体或未完成任务，绑定操作会被阻止。已归档智能体和任务历史会保留。配置完成绑定前，仅保留创建者本人机器上的实例，确保守护进程重新上线后仍能注册；其他成员的闲置副本照常在离线超过 7 天后自动清理。
 
+绑定旧配置前，先检查其他机器上有没有未完成的 Agent Builder 对话。请创建者将这些对话切换到要保留的运行时。保存绑定时，其他实例上的未完成对话会随实例一起删除。
+
 这里填写的是可执行文件和参数，不是 shell 脚本。可以使用普通参数、引号和反斜杠转义，但不能使用管道、重定向、`&&`、`;`、反引号或环境变量展开。需要这些行为时，把它们放进 wrapper script，再把该脚本作为命令填写。
 
 版本检查和 Pi 模型探测会在空临时目录中运行，以兼容禁止从主目录启动的沙箱包装器。主目录环境和用户级配置仍然可用。固定参数中的脚本或配置文件请使用绝对路径；探测不再读取相对于 daemon 启动目录的配置。任务执行仍使用任务的工作目录。
@@ -378,7 +383,7 @@ multica runtime profile unset-path <profile-id>
 修改配置只影响之后领取的运行。
 
 - **停用一台机器。** 先停止该机器上的守护进程。实例离线且没有活动用户智能体或未结束的运行后，工作区所有者或管理员可以运行 `multica runtime delete <runtime-id>` 立即移除该实例；该实例不支持 `--cascade`。配置和其他机器上的实例会保留。该实例上未完成的 Agent Builder 对话会保留，创建者选择其他运行时后即可继续。如果守护进程重新启动，它可以再次注册。实例离线满 7 天且没有活动智能体或未结束的运行后，即可自动清理。如果旧版配置仍在创建者的机器上保留实例，该实例无法用这种方式移除，请编辑配置并选择要保留实例的机器。
-- **停用整个配置。** 删除配置会移除所有已注册机器上的对应运行时。请先把活动智能体移到不属于该配置的运行时，或归档不再使用的智能体。如果你无法管理阻止删除的智能体，请让其所有者迁移或归档。
+- **停用整个配置。** 删除配置会移除所有已注册机器上的对应运行时。请先把活动智能体移到不属于该配置的运行时，或归档不再使用的智能体。如果你无法管理阻止删除的智能体，请让其所有者迁移或归档。删除配置也会删除其所有实例上未完成的 Agent Builder 对话。请先让对话创建者切换到该配置以外的运行时。
 
 ## Qoder Cloud Agents 远端运行时
 

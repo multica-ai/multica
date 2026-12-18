@@ -31,7 +31,7 @@ Multica 記錄和協調工作，連線上來的電腦負責執行：電腦上的
 <Tabs items={["Desktop", "CLI"]}>
 <Tab value="Desktop">
 
-Multica Desktop 會自動啟動守護程序，不需要額外執行命令。
+Multica Desktop 會自動啟動守護程序，不需要額外執行命令。 如果本機守護程序在啟動完成前結束，桌面版可在確認程序已結束後重試啟動。
 
 </Tab>
 <Tab value="CLI">
@@ -56,6 +56,8 @@ multica daemon start
 | `multica daemon restart` | 重啟守護程序並重新檢測本機工具 |
 | `multica daemon stop` | 停止守護程序 |
 | `multica daemon start --foreground` | 在當前終端中執行，便於除錯 |
+
+守護程序沒有回應時，`multica daemon stop --force` 會先等待正常結束，逾時後再強制終止。在 macOS 和 Linux 上，強制終止後，CLI 會嘗試停止該守護程序記錄的 AI 代理程序群組，無法確認清理結果時會回報錯誤。守護程序當機後，下次啟動時也會先檢查殘留的程序群組，再恢復執行。
 
 如需把執行工作目錄放到其他磁碟，可用 `multica config set workspaces_root <path>` 為當前 profile 持久化根目錄，也可在 `daemon start` 或 `daemon restart` 中傳入 `--workspaces-root <path>`。flag 的優先順序高於 `MULTICA_WORKSPACES_ROOT`，環境變數又高於 profile 配置。修改根目錄不會遷移已有的執行目錄。
 
@@ -95,6 +97,7 @@ multica daemon autostart disable
 - 在 Windows 上，守護程序繼承登入使用者的環境，請將 AI 代理 CLI 所在目錄加到 Windows 使用者 `PATH`，以便登入時自動發現。在 macOS 和 Linux 上，登入會話只帶上 `enable` 時 shell 裡的 `PATH`（Multica 重寫登記項時會同步重新整理），shell 匯出的其他變數（API key、`HTTPS_PROXY` 等）都不會帶過去。守護程序配置用 `multica config set` 持久化，其他變數放進使用者級環境。
 - Linux 的 systemd 使用者單元在登入時啟動。要在開機後不登入也啟動，按 `enable` 輸出的提示執行 `loginctl enable-linger <使用者名稱>`。
 - `multica daemon stop` 只停止當前程序，不刪除登記。
+- 在 macOS 上，以及 Linux 使用 systemd 使用者單元時，CLI 更新後或守護程序意外退出時，登記項會把守護程序重新拉起。舊版 CLI 登記的 LaunchAgent 要在下次登入後才會這樣做。
 - 同一位置已有不是 Multica 建立的檔案（例如你自己寫的 systemd 單元）時，`enable` 和 `disable` 都會拒絕修改它。
 - Desktop 拉起的守護程序由 Desktop 管理，`daemon start` 不會為它提示或更新登記。
 
@@ -134,7 +137,7 @@ multica daemon autostart disable
 
 執行消耗的 token、費用和失敗情況在[統計](/analytics)頁按工作區彙總；單條執行時的 token 用量也可以用 `multica runtime usage <runtime-id>` 檢視。
 
-Claude Code 和 Codex 執行時的頁面上還有**額度**：CLI 帳號在方案的 5 小時工作階段和每週視窗裡已經用了多少、什麼時候重置，以及用量是否跑在時間前面。這些資料由 CLI 在執行任務時回報，反映的是這個執行時最近一次執行時的狀態。API Key 帳號沒有方案額度。
+對於 Claude Code、Codex、Antigravity 和 Grok CLI 執行時，Multica 以**剩餘額度（%）**統一顯示各方案視窗（如 5 小時工作階段、每週或每月）還剩多少、什麼時候重置，以及消耗是否跑在時間前面。你可以從底部狀態列的**額度**浮層（預設顯示「我的線上」，本人離線與團隊共用執行時在「其他」分頁中）、執行時列表和執行時詳情頁檢視。Claude Code 由執行任務期間 CLI 回報的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 還會由守護行程在閒置時透過各自官方唯讀 CLI 指令定期查詢（不直接讀取本機 OAuth 權杖），較舊版本的 `agy` 會略過背景額度查詢。API Key 帳號沒有方案額度。
 
 ## 本機 MCP 配置 [#local-mcp]
 
@@ -342,6 +345,8 @@ Multica 將常駐程式使用者的 `hooks.json`（上限 32 MiB）複製到工�
 
 舊配置在**編輯自定義執行時**中的**所屬機器（選填）**預設選中**保留現有機器**，可以只修改名稱、命令或其他設定。選擇所屬機器後，儲存時會移除其他機器上未使用的副本；如果仍有活躍 AI 代理或未完成任務，綁定操作會被阻止。已歸檔 AI 代理和任務歷史會保留。配置完成綁定前，僅保留建立者本人機器上的實例，確保守護程序重新上線後仍能註冊；其他成員的閒置副本照常在離線超過 7 天後自動清理。
 
+綁定舊配置前，請先檢查其他電腦上是否有未完成的 Agent Builder 對話，並請建立者將這些對話切換到要保留的執行時。儲存綁定時，其他例項上的未完成對話會隨例項一起刪除。
+
 這裡填寫的是可執行檔案和引數，不是 shell 指令碼。可以使用普通引數、引號和反斜槓轉義，但不能使用管道、重定向、`&&`、`;`、反引號或環境變數展開。需要這些行為時，把它們放進 wrapper script，再把該指令碼作為命令填寫。
 
 ### 引數的排列順序
@@ -376,7 +381,7 @@ multica runtime profile unset-path <profile-id>
 修改配置只影響之後領取的執行。
 
 - **停用一臺電腦。** 先停止該電腦上的守護程序。例項離線且沒有活動中的使用者 AI 代理或未完成的執行後，工作區擁有者或管理員可以執行 `multica runtime delete <runtime-id>` 立即移除該例項；該例項不支援 `--cascade`。自訂配置和其他電腦上的例項會保留。該例項上未完成的 Agent Builder 對話會保留，建立者選擇其他執行時後即可繼續。如果守護程序重新啟動，便可再次註冊。例項離線滿 7 天，且沒有活動 AI 代理或未完成的執行後，即可自動清理。如果舊版配置仍在建立者的電腦上保留例項，該例項無法用這種方式移除，請編輯配置並選擇要保留例項的電腦。
-- **停用整個配置。** 刪除配置會移除所有已註冊電腦上的對應執行時。請先將活動 AI 代理移到不屬於該配置的執行時，或封存不再使用的代理。如果你無法管理阻止刪除的代理，請其擁有者協助移動或封存。
+- **停用整個配置。** 刪除配置會移除所有已註冊電腦上的對應執行時。請先將活動 AI 代理移到不屬於該配置的執行時，或封存不再使用的代理。如果你無法管理阻止刪除的代理，請其擁有者協助移動或封存。刪除配置也會刪除其所有例項上未完成的 Agent Builder 對話。請先讓對話建立者切換到該配置以外的執行時。
 
 ## Qoder Cloud Agents 遠端執行時
 

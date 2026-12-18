@@ -711,7 +711,7 @@ export function DashboardPage() {
       <div
         ref={restoreScrollRef}
         data-tab-scroll-root="dashboard"
-        className="flex-1 overflow-y-auto"
+        className="flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
       >
         <div className="mx-auto max-w-6xl p-6">
           <TabsContent value="usage" className="space-y-5">

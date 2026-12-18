@@ -607,6 +607,10 @@
     "agents_group": "에이전트",
     "archive_tooltip": "보관",
     "quick_jump_label": "빠른 탐색",
+    "scroll_to_top": "맨 위로",
+    "scroll_to_bottom": "맨 아래로",
+    "already_at_top": "이미 맨 위입니다",
+    "already_at_bottom": "이미 맨 아래입니다",
     "description_nav_label": "태스크 설명",
     "sub_issues_nav_progress": "{{done}}/{{total}} 완료",
     "thread_nav_label": "스레드로 이동",
@@ -790,6 +794,26 @@
     "replied_preview": "답글을 남겼습니다: {{preview}}"
   },
   "comment": {
+    "question": {
+      "multiple_hint": "여러 개를 고를 수 있습니다.",
+      "other": "기타",
+      "other_placeholder": "답변 입력",
+      "recommended": "추천",
+      "continues": "답변하면 {{name}}이(가) 이어서 작업합니다",
+      "previous": "이전",
+      "next": "다음",
+      "submit": "답변 보내기",
+      "submit_failed": "답변을 보내지 못했습니다. 다시 시도하세요.",
+      "already_answered": "이미 답변된 질문입니다.",
+      "saved_not_started": "답변은 저장됐지만 {{name}}이(가) 시작되지 않았습니다. 스레드에 답글을 달면 시작됩니다.",
+      "not_allowed": "{{name}}을(를) 시작할 권한이 없어 이 질문에 답할 수 없습니다. 권한이 있는 사람에게 요청하세요.",
+      "agent_unavailable": "{{name}}이(가) 지금은 작업을 이어갈 수 없어 답변이 저장되지 않았습니다.",
+      "answered": "답변됨",
+      "answered_by": "{{name}} 님이 답변함",
+      "answered_question_of": "{{name}}의 질문에 답변함",
+      "list_separator": ", ",
+      "header_chip": "답변 대기 {{count}}"
+    },
     "add_reaction": "반응 추가",
     "collapse_thread": "스레드 접기",
     "expand_thread": "스레드 펼치기",
@@ -1536,7 +1560,7 @@
       "progress": "{{done}}/{{total}} 완료",
       "waiting_on": "남은 항목 {{ids}}",
       "skip_title": "건너뛰는 경우",
-      "skip": "태스크가 백로그일 때. 백로그를 벗어나면 한 번 보충합니다",
+      "skip": "태스크가 보류 상태일 때는 건너뛰고, 벗어나면 한 번 보충합니다",
       "source": "시스템 규칙 · 하위 태스크가 있으면 적용",
       "enable": "이 태스크에서 사용",
       "toggle": "하위 태스크 완료 시 담당자 깨우기",
@@ -1554,7 +1578,7 @@
       "chip_notify": "모두 끝나면 {{name}}에게 알림",
       "chip_assignee": "모두 끝나면 담당자 깨우기",
       "chip_off": "완료 후 깨우기 꺼짐",
-      "blocked_backlog": "백로그 상태라 지금은 깨우지 않음",
+      "blocked_backlog": "{{status}} 상태라 지금은 깨우지 않음",
       "blocked_none": "에이전트 담당자가 없어 깨우지 않음"
     },
     "cond": {
@@ -2184,7 +2208,7 @@
     "count": "작업 {{count}}개 대기 중",
     "count_other": "작업 {{count}}개 대기 중",
     "hint": "모두 종료되면 담당자가 자동으로 시작하거나 알림을 받습니다.",
-    "hint_backlog": "백로그에 있어 자동으로 시작되지 않습니다.",
+    "hint_backlog": "{{status}} 상태에서는 자동으로 시작되지 않습니다.",
     "picker_hint": "이 작업보다 먼저 종료되어야 하는 작업을 선택하세요.",
     "restricted": "볼 수 없는 선행 작업 {{count}}개",
     "ended": "대기 중인 작업 종료",
@@ -2207,5 +2231,16 @@
     "project_updated": "프로젝트가 업데이트되었습니다",
     "issue_moved": "이슈가 이동되었습니다",
     "issue_updated": "이슈가 업데이트되었습니다"
+  },
+  "parked_status": {
+    "picker_hint": "자동 실행 안 함",
+    "heading_tooltip": "보류 상태: 할당된 에이전트는 활성 상태로 이동할 때까지 대기합니다.",
+    "paused_badge": "대기 중",
+    "paused_tooltip": "{{name}}이(가) {{status}}에서 대기 중 — 할 일로 이동하면 시작합니다",
+    "banner_agent": "{{name}} 대기 중 · {{status}} 상태의 이슈는 자동으로 시작되지 않습니다",
+    "banner_blocked": "{{name}} 대기 중 · 선행 차단을 해제하고 {{status}}에서 이동하면 시작합니다",
+    "banner_unavailable": "{{name}}이(가) {{status}}에서 대기 중입니다 (런타임 사용 불가)",
+    "banner_move_and_start": "할 일로 이동 후 시작",
+    "banner_move_to_todo": "할 일로 이동"
   }
 }

@@ -251,6 +251,13 @@ func setWorkspaceIssuePrefixForTest(t *testing.T, prefix string) {
 	})
 }
 
+// Refresh the fixture just before claiming. The suite-wide runtime's initial
+// heartbeat can expire before tests reach the claim path.
+func refreshClaimFixtureHeartbeat(t *testing.T, runtimeID string) {
+	t.Helper()
+	dbfx.Exec(t, `UPDATE agent_runtime SET last_seen_at = now() WHERE id = $1`, runtimeID)
+}
+
 func handlerTestRuntimeID(t *testing.T) string {
 	t.Helper()
 
@@ -1982,6 +1989,59 @@ func TestSetAgentSkillsRejectsMalformedSkillID(t *testing.T) {
 	})
 	req = withURLParam(req, "id", agentID)
 	testutil.Call(t, testHandler.SetAgentSkills, req).Want(http.StatusBadRequest)
+}
+
+// A full replace must not re-enable a skill that stays in the set (MUL-11421).
+func TestSetAgentSkillsKeepsDisabledStateOfRetainedSkills(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "Handler Set Skills Keeps Disabled", nil)
+	skillA := insertHandlerTestSkill(t, "set-keep-disabled-a", "a body")
+	skillB := insertHandlerTestSkill(t, "set-keep-disabled-b", "b body")
+	skillC := insertHandlerTestSkill(t, "set-keep-disabled-c", "c body")
+
+	dbfx.Exec(t,
+		`INSERT INTO agent_skill (agent_id, skill_id, enabled) VALUES ($1, $2, FALSE), ($1, $3, TRUE)`,
+		agentID, skillA, skillB,
+	)
+
+	req := newRequest("PUT", "/api/agents/"+agentID+"/skills", map[string]any{
+		"skill_ids": []string{skillA, skillC},
+	})
+	req = withURLParam(req, "id", agentID)
+	testutil.Call(t, testHandler.SetAgentSkills, req).Want(http.StatusOK)
+
+	rows, err := testHandler.Queries.ListAgentSkillSummaries(context.Background(), parseUUID(agentID))
+	if err != nil {
+		t.Fatalf("list agent skills: %v", err)
+	}
+	got := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		got[uuidToString(row.ID)] = row.Enabled
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected exactly skills A and C bound, got %+v", got)
+	}
+	if enabled, ok := got[skillA]; !ok || enabled {
+		t.Fatalf("skill A: want bound and disabled, got bound=%v enabled=%v", ok, enabled)
+	}
+	if _, ok := got[skillB]; ok {
+		t.Fatalf("skill B: want removed, still bound")
+	}
+	if enabled, ok := got[skillC]; !ok || !enabled {
+		t.Fatalf("skill C: want bound and enabled, got bound=%v enabled=%v", ok, enabled)
+	}
+}
+
+func TestSetAgentSkillsWithEmptyListRemovesAll(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "Handler Set Skills Empty", nil)
+	skillID := insertHandlerTestSkill(t, "set-empty", "body")
+	dbfx.Exec(t, `INSERT INTO agent_skill (agent_id, skill_id) VALUES ($1, $2)`, agentID, skillID)
+
+	req := newRequest("PUT", "/api/agents/"+agentID+"/skills", map[string]any{
+		"skill_ids": []string{},
+	})
+	req = withURLParam(req, "id", agentID)
+	testutil.Call(t, testHandler.SetAgentSkills, req).Want(http.StatusOK)
+	assertAgentSkillRowCount(t, agentID, 0)
 }
 
 func TestAddAgentSkillsPreservesExistingAssignments(t *testing.T) {

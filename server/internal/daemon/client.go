@@ -231,6 +231,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityCLICommentSteerV1,
 		protocol.DaemonCapabilityDocCommentV1,
 		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
+		protocol.DaemonCapabilityGithubStarV1,
 	}
 }
 
@@ -607,6 +608,9 @@ func (c *Client) MarkTaskWaitingLocalDirectory(ctx context.Context, taskID, reas
 type TaskCancelAck struct {
 	// Nil is an older daemon with no explicit cleanup acknowledgement.
 	ProcessCleanupConfirmed *bool
+	// ProcessCleanupCheck accompanies an unconfirmed cleanup this daemon keeps
+	// checking.
+	ProcessCleanupCheck bool
 	// BranchName: a cancelled worktree task has already finalized — its
 	// partial work is committed to a branch in the user's repo. The cancel
 	// path discards the rest of the result, so this ack is the only channel
@@ -643,6 +647,9 @@ func (c *Client) AckTaskCancelled(ctx context.Context, taskID string, ack TaskCa
 	if ack.ProcessCleanupConfirmed != nil {
 		body["process_cleanup_confirmed"] = *ack.ProcessCleanupConfirmed
 	}
+	if ack.ProcessCleanupCheck {
+		body["process_cleanup_check"] = true
+	}
 	if ack.BranchName != "" {
 		body["branch_name"] = ack.BranchName
 	}
@@ -659,6 +666,18 @@ func (c *Client) AckTaskCancelled(ctx context.Context, taskID string, ack TaskCa
 		body["retired_session_id"] = ack.RetiredSessionID
 	}
 	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/cancel-ack", taskID), body, nil, defaultTerminalRetrySchedule)
+}
+
+// ConfirmTaskProcessCleanup reports that every process a finished
+// cleanup_unconfirmed run left behind has exited. confirmed is false when the
+// server had nothing to confirm; a 409 means the run's terminal report has not
+// landed yet. The caller owns retries.
+func (c *Client) ConfirmTaskProcessCleanup(ctx context.Context, taskID string) (bool, error) {
+	var resp struct {
+		Confirmed bool `json:"confirmed"`
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/process-cleanup-confirmed", taskID), map[string]any{}, &resp)
+	return resp.Confirmed, err
 }
 
 func (c *Client) ReportProgress(ctx context.Context, taskID, summary string, step, total int) error {
@@ -782,15 +801,26 @@ type TaskEnvironmentReport struct {
 
 // ReportTaskEnvironments replaces the task's environment snapshot; whatever
 // it leaves out the server records as stopped. controllable tells the server
-// this daemon carries out environment commands.
-func (c *Client) ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) error {
+// this daemon carries out environment commands. changesOnly reports that the
+// server needs an unchanged snapshot only every environmentChangesOnlyResend;
+// older servers never say so and expect it every environmentHeartbeat.
+func (c *Client) ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) (changesOnly bool, err error) {
 	if envs == nil {
 		envs = []TaskEnvironmentReport{}
 	}
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/environments", taskID), map[string]any{
+	var resp struct {
+		ChangesOnly bool `json:"changes_only"`
+	}
+	err = c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/environments", taskID), map[string]any{
 		"environments": envs,
 		"controllable": true,
-	}, nil)
+	}, responseDecoder(func(r io.Reader) error {
+		// A 2xx means the snapshot is stored. An unreadable body only means
+		// the server did not opt out of heartbeats.
+		_ = json.NewDecoder(r).Decode(&resp)
+		return nil
+	}))
+	return err == nil && resp.ChangesOnly, err
 }
 
 // ReportTaskEnvironmentConfigs records what a finished task's repositories
@@ -818,6 +848,14 @@ func (c *Client) ReportTaskContextReceipt(ctx context.Context, taskID string, re
 // state of the task's runtime.
 func (c *Client) ReportTaskRateLimits(ctx context.Context, taskID string, snapshot agent.RateLimitSnapshot) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/rate-limits", taskID), map[string]any{
+		"rate_limits": snapshot,
+	}, nil)
+}
+
+// ReportRuntimeRateLimits posts a subscription rate-limit snapshot probed
+// directly by the daemon for runtimeID (including while idle).
+func (c *Client) ReportRuntimeRateLimits(ctx context.Context, runtimeID string, snapshot agent.RateLimitSnapshot) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/rate-limits", runtimeID), map[string]any{
 		"rate_limits": snapshot,
 	}, nil)
 }
@@ -885,6 +923,7 @@ func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalT
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
 		NoToolCallsStarted:    report.noToolCallsStarted,
+		ProcessCleanupCheck:   report.processCleanupCheck,
 	}
 	// Older servers automatically replay a provider_network failure. Keep the
 	// original server-error label on the wire when the turn cannot be verified.
@@ -1017,6 +1056,21 @@ func (c *Client) ReportLocalSkillListResult(ctx context.Context, runtimeID, requ
 // ReportLocalSkillImportResult sends a runtime-local-skill bundle back to the server.
 func (c *Client) ReportLocalSkillImportResult(ctx context.Context, runtimeID, requestID string, result map[string]any) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/local-skills/import/%s/result", runtimeID, requestID), result, nil)
+}
+
+// ClaimGithubStarRequest claims the next pending hardcoded multica-ai/multica
+// GitHub star check/write request queued for this personal local runtime.
+func (c *Client) ClaimGithubStarRequest(ctx context.Context, runtimeID string) (*protocol.DaemonGithubStarRequest, error) {
+	var resp protocol.DaemonGithubStarClaimResponse
+	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/github-star/claim", runtimeID), map[string]any{}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Request, nil
+}
+
+// ReportGithubStarResult completes a claimed GitHub star check/write request.
+func (c *Client) ReportGithubStarResult(ctx context.Context, runtimeID, requestID string, result protocol.DaemonGithubStarResultRequest) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/github-star/%s/complete", runtimeID, requestID), result, nil)
 }
 
 // WorkspaceInfo holds minimal workspace metadata returned by the API.

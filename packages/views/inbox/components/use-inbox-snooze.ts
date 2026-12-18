@@ -17,7 +17,7 @@ import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
 import { useLocale, useT } from "../../i18n";
 import { formatSnoozeTime } from "./inbox-snooze-time";
-import { dismissInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
+import { beginInboxUndoAction, dismissInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
 
 const snoozeUndoScope = (wsId: string, key: string) => `snooze:${wsId}:${key}`;
 
@@ -91,6 +91,7 @@ export function useInboxSnooze() {
       const key = resolvedIssueId ?? item.id;
       const scope = snoozeUndoScope(wsId, key);
       const seq = nextSnoozeActionSeq(scope);
+      const turn = beginInboxUndoAction();
       const undo = () => {
         nextSnoozeActionSeq(scope);
         returnRow(key);
@@ -107,6 +108,7 @@ export function useInboxSnooze() {
             label: t(($) => $.snooze.undo),
             undo,
             scope,
+            turn,
           });
         },
         (err: unknown) => {
@@ -199,6 +201,7 @@ export function useIssueSnooze() {
       const readItemId = wasRead ? activeItem?.id : undefined;
       const scope = snoozeUndoScope(wsId, issue.id);
       const seq = nextSnoozeActionSeq(scope);
+      const turn = beginInboxUndoAction();
       snoozeIssueAsync({
         issueId: issue.id,
         until,
@@ -211,6 +214,7 @@ export function useIssueSnooze() {
           toastInboxUndo(t(($) => $.snooze.toast_snoozed, { time: formatSnoozeTime(until, new Date(), locale) }), {
             label: t(($) => $.snooze.undo),
             scope,
+            turn,
             undo: () => {
               nextSnoozeActionSeq(scope);
               returnRow(issue.id);

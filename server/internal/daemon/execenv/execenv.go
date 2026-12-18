@@ -203,6 +203,12 @@ type TaskContextForEnv struct {
 	// lists `multica doc` and mention://doc only when it is true, so agents are
 	// not sent to an API that answers 403 docs_disabled.
 	DocsEnabled bool
+	// AgentQuestionsEnabled is whether the server takes agent questions
+	// (MUL-7067), from the claim. Current servers always say true; older ones
+	// gated it behind a flag or predate it. The brief teaches `multica issue
+	// question ask` only when it is true. Like DocsEnabled it is a server-wide
+	// fact, stable across a session's runs, so it may shape the brief.
+	AgentQuestionsEnabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
 	AutopilotID             string
@@ -230,6 +236,10 @@ type TaskContextForEnv struct {
 	// cap dropped from IssueStatuses, so the brief can disclose truncation
 	// instead of presenting a partial catalog as complete.
 	IssueStatusesOmitted int
+	// ParkedStatusKeys is the workspace's active statuses with parks_agent=true
+	// (MUL-11419). Nil means an older server (fall back to legacy backlog
+	// parking); non-nil empty slice means no status parks agents.
+	ParkedStatusKeys *[]string
 	// HasProjectWorkflow is true when the claim carried a project workflow
 	// brief for this issue (MUL-7420). The brief then swaps its built-in
 	// in_progress / in_review rules for a pointer at that per-turn block, whose
@@ -272,6 +282,7 @@ type IssueStatusForEnv struct {
 	Name        string
 	Category    string
 	Description string
+	ParksAgent  bool
 }
 
 type SkillContextForEnv struct {
@@ -281,6 +292,9 @@ type SkillContextForEnv struct {
 	Description string
 	Content     string
 	Files       []SkillFileContextForEnv
+	// Ephemeral marks a skill mounted for this run only by a member's $skill
+	// selection: installed on disk, but left out of the runtime brief.
+	Ephemeral bool
 }
 
 // SkillFileContextForEnv represents a supporting file within a skill.

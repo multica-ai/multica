@@ -83,9 +83,10 @@ LIMIT $4;
 -- discussion but also triage which thread to drill into (biggest / most
 -- recently active) before fetching any specific reply thread.
 --
--- `selected_roots` takes the newest @row_limit roots. The final SELECT restores
+-- `selected_roots` takes the newest @row_limit roots, older than the
+-- (created_at, id) cursor when @has_cursor is set. The final SELECT restores
 -- chronological order, so the defensive cap drops the oldest roots without
--- changing the wire order. The recursive `membership` walk only expands those
+-- changing the wire order, and the cursor reads past it. The recursive `membership` walk only expands those
 -- selected threads rather than every thread in the issue, and labels every
 -- descendant with its root so the stats stay correct at any reply depth.
 --
@@ -111,6 +112,10 @@ selected_roots AS (
     FROM issue_comments ic
     WHERE ic.in_workspace
       AND ic.parent_id IS NULL
+      AND (
+          @has_cursor::boolean = FALSE
+          OR (ic.created_at, ic.id) < (@before_at::timestamptz, @before_id::uuid)
+      )
     ORDER BY ic.created_at DESC, ic.id DESC
     LIMIT @row_limit
 ),
@@ -254,7 +259,9 @@ descendants AS (
            c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at
     FROM comment c
     JOIN thread_root tr ON c.id = tr.id
-    UNION
+    -- Each reply has one parent, so there is only one path from this
+    -- root to each descendant. UNION would also hash every reply body.
+    UNION ALL
     SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
            c.created_at, c.updated_at, c.parent_id, c.workspace_id,
            c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
@@ -539,8 +546,8 @@ WITH touched_issue AS (
     WHERE issue.id = sqlc.arg(issue_id) AND issue.workspace_id = sqlc.arg(workspace_id)
     RETURNING issue.id, issue.workspace_id, issue.revision, issue.updated_at, issue.last_activity_at
 ), inserted_comment AS (
-    INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, id)
-    SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type), sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id), sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[], COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+    INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, id)
+    SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type), sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id), sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[], sqlc.narg(question)::jsonb, sqlc.narg(question_answer)::jsonb, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
     FROM touched_issue ti
     RETURNING *
 )
@@ -631,7 +638,14 @@ WITH locked_issue AS MATERIALIZED (
               comment.resolved_by_type, comment.resolved_by_id, comment.pinned_at,
               comment.pinned_by_type, comment.pinned_by_id, comment.source_task_id,
               comment.quick_action_id, comment.via_plugin_id, comment.actor_source, comment.actor_source_label, comment.revision,
-              comment.deleted_at, target.did_change
+              comment.deleted_at, comment.question, comment.question_answer,
+              comment.question_answered_at, comment.question_answer_comment_id, target.did_change
+), withdrawn_inputs AS (
+    DELETE FROM comment_delivery_obligation obligation
+    USING updated_comment
+    WHERE updated_comment.did_change
+      AND obligation.comment_id = updated_comment.id
+      AND obligation.workspace_id = updated_comment.workspace_id
 ), touched_issue AS (
     UPDATE issue
     SET revision = issue.revision + 1,
@@ -650,11 +664,43 @@ SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type
        updated_comment.pinned_at, updated_comment.pinned_by_type, updated_comment.pinned_by_id,
        updated_comment.source_task_id, updated_comment.quick_action_id,
        updated_comment.via_plugin_id, updated_comment.actor_source, updated_comment.actor_source_label, updated_comment.revision,
-       updated_comment.deleted_at,
+       updated_comment.deleted_at, updated_comment.question, updated_comment.question_answer,
+       updated_comment.question_answered_at, updated_comment.question_answer_comment_id,
        COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision,
        (SELECT updated_at FROM touched_issue)::timestamptz AS issue_updated_at,
        (SELECT last_activity_at FROM touched_issue)::timestamptz AS issue_last_activity_at
 FROM updated_comment;
+
+-- name: MarkCommentQuestionAnswered :one
+-- Accepts the first answer to an agent question. The conditional update is
+-- the guard: a second submit, a deleted question, or a comment that is not a
+-- question matches no row and returns pgx.ErrNoRows, so exactly one answer is
+-- ever recorded and exactly one follow-up run is started.
+UPDATE comment
+SET question_answered_at = now(),
+    question_answer_comment_id = @answer_comment_id,
+    revision = revision + 1,
+    updated_at = now()
+WHERE id = @id
+  AND workspace_id = @workspace_id
+  AND question IS NOT NULL
+  AND question_answered_at IS NULL
+  AND deleted_at IS NULL
+RETURNING *;
+
+-- name: ReopenCommentQuestion :many
+-- Opens an agent question again after its accepted answer was deleted: the
+-- answer's follow-up run is cancelled with it, so the question must take a
+-- new answer instead of staying closed with nothing acting on it.
+UPDATE comment
+SET question_answered_at = NULL,
+    question_answer_comment_id = NULL,
+    revision = revision + 1,
+    updated_at = now()
+WHERE workspace_id = @workspace_id
+  AND question_answer_comment_id = @answer_comment_id
+  AND deleted_at IS NULL
+RETURNING *;
 
 -- name: BumpCommentRevision :one
 UPDATE comment
@@ -747,6 +793,11 @@ SELECT EXISTS (
 -- same transaction.
 UPDATE comment SET
     content = '',
+    -- A question's text lives in its structured payload too; it goes with
+    -- the body. The answered marker stays, so the thread still reads as
+    -- answered.
+    question = NULL,
+    question_answer = NULL,
     deleted_at = now(),
     resolved_at = NULL,
     resolved_by_type = NULL,
@@ -1005,3 +1056,14 @@ JOIN thread t ON t.id = c.id
 WHERE c.id <> @comment_id
   AND c.author_type = 'member'
   AND c.deleted_at IS NULL;
+
+-- name: ListClaimComments :many
+-- The delivery plan can span threads. Keep the source row for the claim's
+-- edit check and resolve names and roots in the same workspace-scoped read.
+SELECT sqlc.embed(c),
+       CASE WHEN c.parent_id IS NULL THEN c.id ELSE comment_thread_root_id(c.id) END::uuid AS thread_id,
+       COALESCE(u.name, a.name, '')::text AS author_name
+FROM comment c
+LEFT JOIN "user" u ON c.author_type = 'member' AND u.id = c.author_id
+LEFT JOIN agent a ON c.author_type = 'agent' AND a.id = c.author_id AND a.workspace_id = c.workspace_id
+WHERE c.workspace_id = @workspace_id AND c.id = ANY(@ids::uuid[]) AND c.deleted_at IS NULL;

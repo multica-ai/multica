@@ -42,7 +42,8 @@
     "unarchive": "Desarchivar",
     "open_in_new_tab": "Abrir en una pestaña nueva",
     "delete": "Eliminar",
-    "unsubscribe_archive": "Darse de baja y archivar"
+    "unsubscribe_archive": "Darse de baja y archivar",
+    "mark_done_archive": "Marcar como completado y archivar"
   },
   "list": {
     "loading_selection": "Cargando notificación…",
@@ -89,7 +90,8 @@
     "autopilot_quota_portal_action": "Gestionar facturación",
     "autopilot_quota_contact_upgrade": "Pide a un propietario o administrador del espacio de trabajo que mejore el plan.",
     "autopilot_quota_contact_addon": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones.",
-    "autopilot_quota_contact_addon_or_upgrade": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones o mejore el plan."
+    "autopilot_quota_contact_addon_or_upgrade": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones o mejore el plan.",
+    "mark_done": "Completar"
   },
   "types": {
     "issue_assigned": "Asignada",
@@ -118,6 +120,7 @@
     "autopilot_quota_exceeded": "Límite de ejecuciones de automatizaciones alcanzado",
     "app_tool_calls_quota_exceeded": "Límite de llamadas a aplicaciones alcanzado",
     "app_action_requested": "Necesita tu confirmación",
+    "agent_question": "Espera tu respuesta",
     "app_action_reminder": "La confirmación caduca pronto",
     "app_connect_requested": "Conectar una aplicación",
     "app_action_result": "Resultado de la acción de la aplicación",
@@ -152,7 +155,10 @@
     "unsubscribed_archived": "Baja y archivo hechos",
     "unsubscribed_archived_subtree": "Te diste de baja de esta tarea y sus subtareas",
     "unsubscribed_hint": "Sus actualizaciones no llegarán a tu bandeja. Las @menciones sí.",
-    "undo": "Deshacer"
+    "undo": "Deshacer",
+    "done_archived": "{{label}} marcado como completado y archivado",
+    "done_archived_undo_hint": "Deshacer restaura el estado a {{status}} y lo devuelve a la bandeja",
+    "done_archived_partial_undo_hint": "Deshacer restaura el estado a {{status}}"
   },
   "kept": {
     "archived": "Archivado",
@@ -187,7 +193,11 @@
     "delete_failed": "No se pudo eliminar la notificación. Inténtalo de nuevo.",
     "unsubscribe_archive_failed": "No se pudo dar de baja",
     "undo_unsubscribe_failed": "No se pudo deshacer",
-    "quick_create_recovery_failed": "No se pudieron restaurar los archivos adjuntos originales. Inténtalo de nuevo."
+    "quick_create_recovery_failed": "No se pudieron restaurar los archivos adjuntos originales. Inténtalo de nuevo.",
+    "done_archive_failed": "No se pudo marcar como completado",
+    "undo_done_archive_failed": "No se pudo deshacer",
+    "undo_done_conflict": "Este asunto cambió en otro lugar; se actualizó al estado más reciente",
+    "done_archived_partial": "{{label}} marcado como completado, pero falló el archivado"
   },
   "delete_dialog": {
     "title": "¿Eliminar notificación?",
@@ -216,11 +226,11 @@
     "menu_title": "Posponer hasta…",
     "unsnooze": "Recuperar ahora",
     "change_time": "Cambiar hora",
-    "hours_1": "1 hora",
-    "hours_3": "3 horas",
-    "days_1": "1 día",
-    "days_3": "3 días",
-    "weeks_1": "1 semana",
+    "hours_1": "En 1 hora",
+    "hours_3": "En 3 horas",
+    "today": "Hoy",
+    "tomorrow": "Mañana",
+    "next_week": "Próxima semana",
     "pick_time": "Elegir fecha y hora…",
     "picker_title": "Elegir fecha y hora",
     "picker_back": "Volver",
@@ -268,6 +278,7 @@
     "filtered_remaining_one": "Hay {{count}} otra notificación en tu bandeja",
     "filtered_remaining_other": "Hay {{count}} otras notificaciones en tu bandeja",
     "clear_and_continue": "Limpiar filtros y continuar",
-    "undo_item": "Deshacer {{label}}"
+    "undo_item": "Deshacer {{label}}",
+    "just_done_archived": "Se marcó {{label}} como completado y se archivó"
   }
 }

@@ -344,6 +344,27 @@ describe("useRealtimeSync — ws instance change", () => {
     }
   });
 
+  it("refreshes agent list/details after a remote skill update", async () => {
+    vi.useFakeTimers();
+    try {
+      const keys = [workspaceKeys.agents("ws-1"), workspaceKeys.agent("ws-1", "agent-1")];
+      for (const key of keys) qc.setQueryData(key, []);
+      qc.setQueryData(workspaceKeys.agents("ws-2"), []);
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+
+      // A visibility change rewrites the agent's embedded skill summaries.
+      onAny({ type: "skill:updated", payload: { skill_id: "skill-1" } } as never);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+
+      for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(workspaceKeys.agents("ws-2"))?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("invalidates agent projections when a daemon changes liveness", async () => {
     vi.useFakeTimers();
     try {

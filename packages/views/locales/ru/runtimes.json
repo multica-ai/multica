@@ -677,10 +677,10 @@
   },
   "rate_limits": {
     "title": "Лимиты",
-    "caption": "Сообщает CLI во время выполнения задач",
+    "caption": "Собирается из CLI во время запусков и периодических проверок",
     "updated": "Обновлено {{ago}}",
     "empty_title": "Данных о лимитах пока нет",
-    "empty_hint": "Появятся, когда эта среда выполнения в следующий раз выполнит задачу. У аккаунтов с API-ключом нет лимитов тарифа.",
+    "empty_hint": "Записывается автоматически, когда среда сообщает лимиты тарифа. У аккаунтов с API-ключом нет тарифных лимитов.",
     "window_session": "Сессия",
     "window_session_hours": "Сессия {{hours}} ч",
     "window_weekly": "Неделя",
@@ -706,6 +706,21 @@
     "credits_none": "Нет",
     "duration_minutes": "{{minutes}} мин",
     "duration_hours": "{{hours}} ч {{minutes}} мин",
-    "duration_days": "{{days}} д {{hours}} ч"
+    "duration_days": "{{days}} д {{hours}} ч",
+    "window_monthly": "Месяц",
+    "short_monthly": "Мес.",
+    "remaining": "Осталось {{pct}}%",
+    "remaining_short": "Ост. {{pct}}%",
+    "reset_short": "Сброшено",
+    "bar_trigger": "Лимиты",
+    "bar_aria": "Оставшаяся квота сред",
+    "bar_provider_remaining": "{{provider}} ост. {{pct}}%",
+    "bar_provider_limited": "{{provider}} исчерпан",
+    "tab_my_online": "Мои в сети",
+    "tab_others": "Другие",
+    "group_my_offline": "Мои не в сети",
+    "group_shared": "Доступные команде",
+    "empty_my_online": "Нет личных сред в сети",
+    "manage_runtimes": "Управление средами"
   }
 }

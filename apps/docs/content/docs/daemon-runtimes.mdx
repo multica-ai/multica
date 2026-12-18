@@ -31,7 +31,7 @@ So the team can collaborate, the server stores issues, comments, agent configura
 <Tabs items={["Desktop", "CLI"]}>
 <Tab value="Desktop">
 
-Multica Desktop starts the daemon automatically; no extra command is needed.
+Multica Desktop starts the daemon automatically; no extra command is needed. If the local daemon exits before it finishes starting, Desktop can retry once it confirms the process is gone.
 
 </Tab>
 <Tab value="CLI">
@@ -56,6 +56,8 @@ The daemon runs in the background by default. Common commands:
 | `multica daemon restart` | Restart the daemon and re-detect local tools |
 | `multica daemon stop` | Stop the daemon |
 | `multica daemon start --foreground` | Run in the current terminal, for debugging |
+
+If the daemon stops responding, `multica daemon stop --force` waits for a graceful shutdown before forcing it to exit. On macOS and Linux, after a forced exit the CLI tries to stop the agent process groups recorded for that daemon and reports an error if it cannot confirm cleanup. After a crash, the daemon checks for leftover groups on startup before recovering runs.
 
 To place run workspaces on another disk, persist a root for the current profile with `multica config set workspaces_root <path>`, or pass `--workspaces-root <path>` to `daemon start` or `daemon restart`. The flag overrides `MULTICA_WORKSPACES_ROOT`, which overrides the profile config. Existing run directories are not moved when the root changes.
 
@@ -95,6 +97,7 @@ The registered command is `multica daemon start --foreground` for that profile, 
 - On Windows, the daemon inherits the environment of the user signing in; add agent CLI directories to your Windows user `PATH` so the daemon can find them at login. On macOS and Linux, the login session receives only the `PATH` captured from your shell at `enable` time (and refreshed when Multica rewrites the entry); other exported variables (API keys, `HTTPS_PROXY`, and so on) do not carry over. Persist daemon settings with `multica config set` and put other variables in your user environment.
 - A systemd user unit starts at login. To start at boot without logging in, run `loginctl enable-linger <username>` as the `enable` output suggests.
 - `multica daemon stop` stops the running daemon but keeps the registration.
+- On macOS, and on Linux with a systemd user unit, the registered entry brings the daemon back after a CLI update and after the daemon exits unexpectedly. A LaunchAgent registered by an older CLI starts doing this after your next login.
 - If a file Multica did not create already sits at that location (your own systemd unit, for example), `enable` and `disable` refuse to modify it.
 - A daemon launched by Desktop is managed by Desktop; `daemon start` neither hints nor refreshes a registration for it.
 
@@ -133,7 +136,7 @@ Once a limit is reached, new runs keep queueing. Adjust a single agent's concurr
 
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
-For Claude Code and Codex runtimes, the runtime's page also shows **Limits**: how much of the plan's 5-hour session and weekly windows the CLI account has used, when each resets, and whether usage is running ahead of the time elapsed. The CLI reports these while it runs tasks, so the numbers are as of the runtime's latest run. API-key accounts have no plan limits to show.
+For Claude Code, Codex, Antigravity, and Grok CLI runtimes, Multica shows **Limits** as **remaining quota (%)** across each plan window (such as 5-hour session, weekly, or monthly), when each resets, and whether usage is running ahead of elapsed time. You can inspect remaining quota from the bottom status bar (**Quota** — showing your own online runtimes by default, with offline and workspace-shared runtimes in **Others**), the runtime list, or a runtime's detail page. Claude Code updates from rate-limit events emitted while running tasks; Codex, Antigravity (`agy` 1.5.22+), and Grok CLI are also checked periodically while idle through their own read-only CLI commands (without reading local OAuth tokens directly). Earlier `agy` builds skip background quota checks. API-key accounts have no plan limits to show.
 
 ## Local MCP configuration [#local-mcp]
 
@@ -341,6 +344,8 @@ A new profile belongs only to the computer selected when you create it. Only tha
 
 For older profiles, **Machine** in **Edit custom runtime** is optional: leave **Keep current machines** selected to change only the name, command, or other settings. Selecting a machine removes unused copies on other machines; active agents or unfinished tasks there block the binding. Archived agents and task history are preserved. Until the profile is bound, instances on machines owned by its creator are kept so the daemon can reconnect. Other members’ unused copies follow the normal seven-day offline cleanup.
 
+Before binding an older profile to one machine, ask the creators of unfinished Agent Builder conversations on the other machines to switch those conversations to a runtime that will remain available. Saving the binding deletes the conversations on the removed instances.
+
 The command field takes an executable and arguments, not a shell script. Plain arguments, quotes, and backslash escapes work; pipes, redirects, `&&`, `;`, backticks, and environment variable expansion do not. When you need those behaviors, put them in a wrapper script and use that script as the command.
 
 Version checks and Pi model discovery run in an empty temporary directory so sandbox wrappers can refuse launches from your home directory. Your home environment and user-level configuration remain available. Use absolute paths for scripts or configuration files in fixed arguments; probes do not discover configuration relative to the daemon's launch directory. Task execution still uses the task's working directory.
@@ -377,7 +382,7 @@ multica runtime profile unset-path <profile-id>
 Editing a profile only affects runs claimed afterwards.
 
 - **Retire one machine.** Stop the daemon on the retired machine. Once the instance is offline and has no active user agents or unfinished runs, a workspace owner or admin can run `multica runtime delete <runtime-id>` to remove that instance immediately; `--cascade` is not available for it. The profile and its other instances stay available. Unfinished Agent Builder conversations on that instance are kept, and their creators choose another runtime before continuing. A returning daemon can register again. An offline instance is eligible for automatic cleanup after 7 days, once it has no active agents or unfinished runs. If a legacy profile still keeps a copy on its creator’s machine, that copy cannot be retired this way: edit the profile and select the machine that should keep it.
-- **Retire the profile.** Deleting a profile removes its runtimes on every registered machine. First move active agents to runtimes outside the profile, or archive agents that can be retired. If you cannot manage a blocking agent, ask its owner to move or archive it.
+- **Retire the profile.** Deleting a profile removes its runtimes on every registered machine and deletes unfinished Agent Builder conversations on those runtimes. First move active agents to runtimes outside the profile, or archive agents that can be retired. If you cannot manage a blocking agent, ask its owner to move or archive it. Ask the creators of unfinished conversations to switch to a runtime outside the profile before you delete it.
 
 ## Qoder Cloud Agents remote runtime
 
