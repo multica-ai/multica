@@ -82,6 +82,20 @@ func observeProcessGroupEnd(cmd *exec.Cmd) {
 	}
 }
 
+// keepProcessGroupRecord ends the observation of a group whose members
+// outlived the stop without forgetting it: the record is rewritten with those
+// members, which let StopProcessGroup prove the group is still this one after
+// its leader is gone, and stays for the next daemon start.
+func keepProcessGroupRecord(cmd *exec.Cmd, members []ProcessIdentity) {
+	observed, ok := observedProcessGroups.LoadAndDelete(cmd)
+	if !ok {
+		return
+	}
+	o := observed.(observedProcessGroup)
+	o.group.Members = members
+	o.observer.started(o.group, slog.Default())
+}
+
 // bootID tells Linux boots apart: its process start times count from boot, so
 // they can repeat after one. Darwin's are wall-clock times and need no help.
 func bootID() string {

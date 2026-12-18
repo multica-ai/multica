@@ -1,0 +1,283 @@
+//go:build linux || darwin
+
+package agent
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// runScopeLeftoverScript is a fake runtime body that leaves one process
+// behind in the runtime's process group with its stdio detached, records that
+// process's PID in $SCOPE_PID_FILE, and continues with the rest of the script.
+// This is the GH #8153 shape: a headless browser or dev server that survives
+// an agent CLI which itself exits normally.
+const runScopeLeftoverScript = `( sleep 60 ) </dev/null >/dev/null 2>&1 &
+printf '%s %s\n' "$$" "$!" > "$SCOPE_PID_FILE"
+`
+
+// waitRunScopeProcessesGone fails the test unless every pid is gone within the
+// deadline, killing any survivor so a regression does not leak it.
+func waitRunScopeProcessesGone(t *testing.T, pids []int, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	var alive []int
+	for {
+		alive = alive[:0]
+		for _, pid := range pids {
+			if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+				alive = append(alive, pid)
+			}
+		}
+		if len(alive) == 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, pid := range alive {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	if len(alive) > 0 {
+		t.Fatalf("processes left behind by the runtime are still running: %v", alive)
+	}
+}
+
+func readRunScopePIDs(t *testing.T, path string) []int {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("the fake runtime did not record its leftover: %v", err)
+	}
+	var pids []int
+	for _, field := range strings.Fields(string(raw)) {
+		pid, err := strconv.Atoi(field)
+		if err != nil {
+			t.Fatalf("bad pid %q in %s", field, path)
+		}
+		pids = append(pids, pid)
+	}
+	return pids
+}
+
+// Every way a backend can end a normal run must stop what its CLI left in the
+// process group: the default group-SIGKILL Cancel (qwen), a backend that owns
+// cancellation itself (claude), and the ACP backends whose cleanup closes
+// stdin and waits. Before the run scope, claude and qwen returned a completed
+// result and left the sleep running under init (GH #8153); the ACP backends
+// stopped it only because their cleanup cancels the context before Wait.
+func TestRuntimeLeftoversStopWhenTheRunEndsNormally(t *testing.T) {
+	t.Parallel()
+
+	streamJSON := "#!/bin/sh\n" + runScopeLeftoverScript +
+		`printf '%s\n' '{"type":"system","subtype":"init","session_id":"sess-ok","model":"m"}'
+printf '%s\n' '{"type":"result","subtype":"success","session_id":"sess-ok","is_error":false,"result":"done"}'
+exit 0
+`
+	cases := map[string]string{
+		"claude": "#!/bin/sh\nIFS= read -r _\n" + strings.TrimPrefix(streamJSON, "#!/bin/sh\n"),
+		"qwen":   streamJSON,
+	}
+	acpScript := strings.Replace(fakeACPStopReasonScript(), "while IFS= read -r line; do",
+		runScopeLeftoverScript+"while IFS= read -r line; do", 1)
+	for _, name := range []string{"kimi", "hermes", "kiro", "devin", "dim", "qoder", "traecli", "zeroclaw", "qwenpaw", "grok", "mcode", "reasonix", "opencode"} {
+		cases[name] = acpScript
+	}
+
+	for name, script := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			pidFile := filepath.Join(dir, "pids")
+			fakePath := filepath.Join(dir, name)
+			writeTestExecutable(t, fakePath, []byte(script))
+			backend, err := New(name, Config{
+				ExecutablePath: fakePath,
+				BuiltinRuntime: true,
+				CLIVersion:     "1.15.0",
+				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+				Env: map[string]string{
+					"SCOPE_PID_FILE":     pidFile,
+					"ACP_STOP_REASON":    "end_turn",
+					"IS_SANDBOX":         "1",
+					"HOME":               t.TempDir(),
+					"KIMI_CODE_HOME":     t.TempDir(),
+					opencodeTransportEnv: "",
+				},
+			})
+			if err != nil {
+				t.Fatalf("new %s backend: %v", name, err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), testFallbackTimeout)
+			defer cancel()
+			session, err := backend.Execute(ctx, "summarize status", ExecOptions{Cwd: dir, Timeout: testFallbackTimeout})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			drained := make(chan struct{})
+			go func() {
+				defer close(drained)
+				for range session.Messages {
+				}
+			}()
+			result := <-session.Result
+			if result.Status != "completed" {
+				t.Fatalf("status=%q error=%q, want completed", result.Status, result.Error)
+			}
+			<-drained
+			pids := readRunScopePIDs(t, pidFile)
+			waitRunScopeProcessesGone(t, pids[len(pids)-1:], 10*time.Second)
+		})
+	}
+}
+
+func startRunScopeFixture(t *testing.T, ctx context.Context, script string) (*exec.Cmd, string) {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pids")
+	fakePath := filepath.Join(dir, "runtime")
+	writeTestExecutable(t, fakePath, []byte("#!/bin/sh\n"+script))
+	cmd := NewCommand(fakePath, nil).exec(ctx)
+	cmd.Env = append(os.Environ(), "SCOPE_PID_FILE="+pidFile)
+	if err := startOwnedProcessTree(cmd, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	return cmd, pidFile
+}
+
+// The stop happens before the leader is reaped and must not change what Wait
+// reports: an exit code stays the exit code.
+func TestWaitOwnedProcessTreeKeepsTheExitStatus(t *testing.T) {
+	t.Parallel()
+
+	cmd, pidFile := startRunScopeFixture(t, context.Background(), runScopeLeftoverScript+"exit 3\n")
+	err := waitOwnedProcessTree(cmd)
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
+		t.Fatalf("err = %v, want exit status 3", err)
+	}
+	pids := readRunScopePIDs(t, pidFile)
+	waitRunScopeProcessesGone(t, pids[1:], time.Second)
+}
+
+// A leftover that ignores SIGTERM is killed once the grace runs out, and a
+// cancellation that lands during that grace skips the rest of it without
+// turning the leader's clean exit into a context error.
+func TestWaitOwnedProcessTreeCancellationDuringStop(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd, pidFile := startRunScopeFixture(t, ctx, `( trap '' TERM; sleep 60 ) </dev/null >/dev/null 2>&1 &
+printf '%s %s\n' "$$" "$!" > "$SCOPE_PID_FILE"
+exit 0
+`)
+	time.AfterFunc(300*time.Millisecond, cancel)
+	started := time.Now()
+	if err := waitOwnedProcessTree(cmd); err != nil {
+		t.Fatalf("err = %v, want the leader's clean exit", err)
+	}
+	if elapsed := time.Since(started); elapsed >= runScopeTermGrace {
+		t.Fatalf("stop took %s; cancellation should have skipped the rest of the %s grace", elapsed, runScopeTermGrace)
+	}
+	pids := readRunScopePIDs(t, pidFile)
+	waitRunScopeProcessesGone(t, pids[1:], time.Second)
+}
+
+// A leftover that keeps forking: a single group signal can miss a child that
+// is mid-fork when it lands, so the stop rescans until nothing is left.
+func TestWaitOwnedProcessTreeStopsAForkingLeftover(t *testing.T) {
+	t.Parallel()
+
+	cmd, pidFile := startRunScopeFixture(t, context.Background(), `(
+  trap '' TERM
+  i=0
+  while [ "$i" -lt 400 ]; do
+    sleep 60 </dev/null >/dev/null 2>&1 &
+    printf '%s\n' "$!" >> "$SCOPE_PID_FILE"
+    i=$((i + 1))
+  done
+) </dev/null >/dev/null 2>&1 &
+sleep 0.3
+exit 0
+`)
+	if err := waitOwnedProcessTree(cmd); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	pids := readRunScopePIDs(t, pidFile)
+	if len(pids) < 2 {
+		t.Fatalf("the leftover forked only %d children", len(pids))
+	}
+	waitRunScopeProcessesGone(t, pids, time.Second)
+}
+
+// A leftover holding the runtime's stderr used to keep cmd.Wait blocked on
+// the pipe for as long as it lived. It is stopped before Wait now.
+func TestWaitOwnedProcessTreeDoesNotWaitForALeftoverHoldingStderr(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	fakePath := filepath.Join(dir, "runtime")
+	writeTestExecutable(t, fakePath, []byte("#!/bin/sh\n( sleep 60 ) </dev/null >/dev/null &\nexit 0\n"))
+	cmd := NewCommand(fakePath, nil).exec(context.Background())
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := startOwnedProcessTree(cmd, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- waitOwnedProcessTree(cmd) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(runScopeTermGrace + 5*time.Second):
+		signalProcessGroup(cmd, syscall.SIGKILL)
+		t.Fatal("waitOwnedProcessTree waited for the leftover holding stderr")
+	}
+}
+
+// A stopped leader has not exited. Treating it as exited would stop the tree
+// of a runtime that was only suspended.
+func TestWaitLeaderExitIgnoresAStoppedLeader(t *testing.T) {
+	t.Parallel()
+
+	cmd := NewCommand("/bin/sleep", nil).exec(context.Background(), "300")
+	if err := startOwnedProcessTree(cmd, slog.Default()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := syscall.Kill(cmd.Process.Pid, syscall.SIGSTOP); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- waitLeaderExit(cmd.Process.Pid) }()
+	select {
+	case err := <-exited:
+		t.Fatalf("waitLeaderExit returned for a stopped process: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	_ = syscall.Kill(cmd.Process.Pid, syscall.SIGKILL)
+	_ = syscall.Kill(cmd.Process.Pid, syscall.SIGCONT)
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatalf("waitLeaderExit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waitLeaderExit did not return after the leader exited")
+	}
+	// Still waitable: the exit was observed without reaping.
+	if err := waitOwnedProcessTree(cmd); err == nil {
+		t.Fatal("Wait lost the leader's exit status")
+	}
+}

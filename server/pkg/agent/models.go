@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
@@ -1292,7 +1291,7 @@ func discoverPiModelsRPC(ctx context.Context, runtimeCmd Command, lookedUp strin
 	for _, request := range requests {
 		if err := encoder.Encode(request); err != nil {
 			_ = stdin.Close()
-			_ = cmd.Wait()
+			_ = waitOwnedProcessLeader(cmd)
 			return nil, false
 		}
 	}
@@ -1336,7 +1335,7 @@ func discoverPiModelsRPC(ctx context.Context, runtimeCmd Command, lookedUp strin
 	// older/forked CLI that ignores EOF or never completes both responses.
 	_ = stdin.Close()
 	_, _ = io.Copy(io.Discard, stdout)
-	if err := cmd.Wait(); err != nil && ctx.Err() == nil {
+	if err := waitOwnedProcessLeader(cmd); err != nil && ctx.Err() == nil {
 		return nil, false
 	}
 	if !modelsDone || len(rawModels) == 0 {
@@ -2290,9 +2289,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 	// accumulates rather than showing up once.
 	defer func() {
 		_ = stdin.Close()
-		signalProcessGroup(cmd, syscall.SIGKILL)
-		_, _ = cmd.Process.Wait()
-		releaseProcessGroup(cmd)
+		killOwnedProcessTree(cmd)
 	}()
 
 	scanner := bufio.NewScanner(stdout)

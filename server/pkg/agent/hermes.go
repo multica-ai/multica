@@ -640,7 +640,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		waitOnce.Do(func() {
 			go func() {
 				defer close(waitDone)
-				_ = cmd.Wait()
+				_ = waitOwnedProcessLeader(cmd)
 			}()
 		})
 		<-waitDone
