@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatSessionsOptions, pendingChatTasksOptions } from "@multica/core/chat/queries";
 import type { ChatSession } from "@multica/core/types";
@@ -245,5 +245,23 @@ describe("ChatBar", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("ChatBar history focus", () => {
+  // A pick keeps focus off the trigger so the window's composer keeps it; that
+  // needs a real browser (e2e/perf/chat-compose-focus.spec.ts). Closing without
+  // a pick must still return focus to the trigger.
+  it("still hands focus back when the history closes without a pick", async () => {
+    renderBar([session("Planning", 1)]);
+    const trigger = screen.getByRole("button", { name: "Chat history" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    await screen.findByRole("button", { name: /Planning/ });
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Planning/ })).not.toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 });
