@@ -8,7 +8,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { createBrowserCookieLocaleAdapter } from "@multica/core/i18n/browser";
 import { HTML_LANG } from "@/lib/html-lang";
 import { landingPathLocale, localizeHref, splitLandingLocale, stripLandingLocale } from "@/lib/landing-locale-path";
@@ -39,7 +39,6 @@ export function LocaleProvider({
   initialLocale?: Locale;
 }) {
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
-  const router = useRouter();
   const pathname = usePathname();
   const localeAdapter = useMemo(() => createBrowserCookieLocaleAdapter(), []);
   const t = useMemo(() => createLandingDict(locale), [locale]);
@@ -58,12 +57,14 @@ export function LocaleProvider({
   const setLocale = useCallback(
     (l: Locale) => {
       if (l === locale) return;
-      setLocaleState(l);
-      localeAdapter.persist(l);
       const { pathname: current, search, hash } = window.location;
-      router.push(localizeHref(l, stripLandingLocale(current)) + search + hash);
+      const path = stripLandingLocale(current);
+      if (landingPathLocale(l, path) !== landingPathLocale(l)) return;
+      localeAdapter.persist(l);
+      // Read the new locale cookie and metadata on a fresh document request.
+      window.location.assign(localizeHref(l, path) + search + hash);
     },
-    [locale, localeAdapter, router],
+    [locale, localeAdapter],
   );
 
   return (
