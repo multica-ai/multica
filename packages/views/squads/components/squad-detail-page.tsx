@@ -6,6 +6,7 @@ import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { runtimeKeys } from "@multica/core/runtimes/queries";
 import { useModalStore } from "@multica/core/modals";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
@@ -82,6 +83,10 @@ import {
   AlertDialogTitle,
 } from "@multica/ui/components/ui/alert-dialog";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
+import {
+  SmartRuntimeAgentBadge,
+  SmartRuntimeAgentBadgeById,
+} from "../../agents/components/agent-runtime-hover";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -109,6 +114,7 @@ export function SquadDetailPage() {
   const { t: tCommon } = useT("common");
   const workspace = useCurrentWorkspace();
   const wsId = useWorkspaceId();
+  const currentUser = useAuthStore((s) => s.user);
   const p = useWorkspacePaths();
   const router = useNavigation();
   const { pathname, push } = router;
@@ -131,15 +137,30 @@ export function SquadDetailPage() {
   // daemon events invalidate this via use-realtime-sync; the staleTime is a
   // tab-focus safety net. Indexed by member_id so each member row can look up
   // its status in O(1).
-  const { data: memberStatusResp } = useQuery({
-    ...squadMemberStatusOptions(wsId, squadId),
-    enabled: !!workspace?.id && !!squadId,
+  const {
+    data: memberStatusResp,
+    dataUpdatedAt: memberStatusUpdatedAt,
+    isPending: memberStatusPending,
+    isError: memberStatusError,
+    refetch: refetchMemberStatus,
+  } = useQuery({
+    ...squadMemberStatusOptions(wsId, squadId, currentUser?.id ?? ""),
+    enabled: !!workspace?.id && !!squadId && !!currentUser,
   });
+  useEffect(() => {
+    if (!wsId || !memberStatusUpdatedAt) return;
+    // Another client can change the viewer's personal runtime without a WS
+    // event. Refresh avatar/hover inputs on every status fetch, even when all
+    // cached agents are offline or the status response itself is unchanged.
+    void queryClient.invalidateQueries({ queryKey: workspaceKeys.agents(wsId), exact: true });
+    void queryClient.invalidateQueries({ queryKey: runtimeKeys.list(wsId), exact: true });
+  }, [queryClient, wsId, memberStatusUpdatedAt]);
   const memberStatusById = useMemo(() => {
     const map = new Map<string, SquadMemberStatus>();
+    if (memberStatusError) return map;
     for (const s of memberStatusResp?.members ?? []) map.set(s.member_id, s);
     return map;
-  }, [memberStatusResp]);
+  }, [memberStatusResp, memberStatusError]);
 
   const { data: recentWork, isPending: recentWorkPending } = useQuery({
     queryKey: [...workspaceKeys.squads(wsId), squadId, "recent-issues"],
@@ -156,7 +177,6 @@ export function SquadDetailPage() {
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: wsMembers = [] } = useQuery(memberListOptions(wsId));
 
-  const currentUser = useAuthStore((s) => s.user);
   const myRole = useMemo(() => {
     if (!currentUser) return null;
     return wsMembers.find((m) => m.user_id === currentUser.id)?.role ?? null;
@@ -452,6 +472,9 @@ export function SquadDetailPage() {
         <SquadMembersSection
           members={members}
           memberStatusById={memberStatusById}
+          statusPending={memberStatusPending}
+          statusError={memberStatusError}
+          onRetryStatus={() => { void refetchMemberStatus(); }}
           canManage={canManage && !archived}
           isLeader={isLeader}
           isArchived={isArchived}
@@ -593,6 +616,9 @@ const SQUAD_STATUS_LABEL_KEYS = {
 function SquadMembersSection({
   members,
   memberStatusById,
+  statusPending,
+  statusError,
+  onRetryStatus,
   canManage,
   isLeader,
   isArchived,
@@ -605,6 +631,9 @@ function SquadMembersSection({
 }: {
   members: SquadMember[];
   memberStatusById: Map<string, SquadMemberStatus>;
+  statusPending: boolean;
+  statusError: boolean;
+  onRetryStatus: () => void;
   // When false, add/leader/remove controls and role editing are hidden; the
   // roster stays visible and read-only. See canManageSquad in
   // server/internal/handler/squad.go.
@@ -619,6 +648,7 @@ function SquadMembersSection({
   setLeaderPending: boolean;
 }) {
   const { t } = useT("squads");
+  const { t: tUI } = useT("ui");
   const timeAgo = useTimeAgo();
   const p = useWorkspacePaths();
   const { push } = useNavigation();
@@ -635,6 +665,14 @@ function SquadMembersSection({
         ) : null
       }
     >
+      {statusError && (
+        <div role="alert" className="flex items-center gap-2 text-caption text-muted-foreground">
+          <span>{tUI(($) => $.error_boundary.title)}</span>
+          <Button variant="ghost" size="xs" onClick={onRetryStatus}>
+            {tUI(($) => $.error_boundary.try_again)}
+          </Button>
+        </div>
+      )}
       {members.length > 0 ? (
         <ObjectSectionCard>
           {members.map((m) => {
@@ -664,6 +702,9 @@ function SquadMembersSection({
                 />
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="truncate font-medium">{name}</span>
+                  {m.member_type === "agent" && (
+                    <SmartRuntimeAgentBadgeById agentId={m.member_id} />
+                  )}
                   {leader && (
                     <span className="inline-flex shrink-0 items-center gap-0.5 rounded-sm border px-1 text-caption text-muted-foreground">
                       <Crown className="size-3" />
@@ -684,7 +725,7 @@ function SquadMembersSection({
                 </div>
                 {m.member_type === "agent" && (
                   <div className="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 text-caption text-muted-foreground">
-                    {statusValue === "working" && primaryIssue ? (
+                    {statusPending ? <Skeleton className="h-3 w-16" /> : statusValue === "working" && primaryIssue ? (
                       <>
                         <span className="shrink-0">{t(($) => $.detail.working_on)}</span>
                         <AppLink
@@ -951,6 +992,7 @@ function SquadProperties({
     <>
       <ActorAvatar actorType="agent" actorId={squad.leader_id} size="xs" />
       <span className="truncate">{leaderName}</span>
+      <SmartRuntimeAgentBadgeById agentId={squad.leader_id} />
     </>
   );
 
@@ -981,6 +1023,7 @@ function SquadProperties({
                   <DropdownMenuRadioItem key={m.member_id} value={m.member_id}>
                     <ActorAvatar actorType="agent" actorId={m.member_id} size="xs" />
                     <span className="truncate">{getEntityName("agent", m.member_id)}</span>
+                    <SmartRuntimeAgentBadgeById agentId={m.member_id} />
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
@@ -1143,6 +1186,7 @@ function AddMemberDialog({
                         >
                           <ActorAvatar actorType="agent" actorId={a.id} size="sm" showStatusDot />
                           <span>{a.name}</span>
+                          <SmartRuntimeAgentBadge shareRuntime={a.share_runtime} />
                         </PickerItem>
                       ))}
                     </PickerSection>

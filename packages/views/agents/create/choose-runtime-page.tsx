@@ -8,7 +8,11 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
-import { runtimeKeys, runtimeListOptions } from "@multica/core/runtimes/queries";
+import {
+  runtimeKeys,
+  runtimeListOptions,
+  userRuntimePreferenceOptions,
+} from "@multica/core/runtimes/queries";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
@@ -24,6 +28,7 @@ import { CreateFlowFooter } from "./create-agent-footer";
 import { AgentCreateShell } from "./create-shell";
 import { buildRuntimeChoiceGroups, type HarnessOption } from "./runtime-choice";
 import { RuntimeChoiceList, qoderChoiceState } from "./runtime-choice-list";
+import { resolvePreferredCreateRuntime } from "./runtime-preference-seed";
 import { createPathWithParams } from "./squad-param";
 import { UnfinishedDraftsBanner } from "./unfinished-drafts";
 
@@ -69,6 +74,10 @@ export function ChooseRuntimePage({
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: qoderConnection } = useQuery(qoderOptions(wsId));
   const { data: sessions = [] } = useQuery(agentBuilderSessionListOptions(wsId));
+  const { data: runtimePreference, isLoading: prefLoading } = useQuery({
+    ...userRuntimePreferenceOptions(wsId),
+    enabled: !!wsId,
+  });
 
   const groups = useMemo(() => {
     const machines = buildRuntimeMachines(runtimes, {
@@ -115,16 +124,36 @@ export function ChooseRuntimePage({
 
   // `?runtime=` comes back from step 2's "change runtime" and from the Qoder
   // card on the runtimes page; it preselects once the list can resolve it.
+  // Otherwise, preselect the user's persisted preferred runtime when usable.
   const seeded = useRef(false);
   useEffect(() => {
-    if (seeded.current || runtimesLoading) return;
+    if (seeded.current || runtimesLoading || prefLoading) return;
     seeded.current = true;
-    if (!runtimeParam) return;
-    if (qoderRuntime?.id === runtimeParam) setSelection({ kind: "qoder" });
-    else if (options.has(runtimeParam)) {
-      setSelection({ kind: "runtime", runtimeId: runtimeParam });
+    if (runtimeParam) {
+      if (qoderRuntime?.id === runtimeParam) setSelection({ kind: "qoder" });
+      else if (options.has(runtimeParam)) {
+        setSelection({ kind: "runtime", runtimeId: runtimeParam });
+      }
+      return;
     }
-  }, [runtimeParam, runtimesLoading, options, qoderRuntime]);
+    const preferred = resolvePreferredCreateRuntime(
+      runtimePreference,
+      runtimes,
+      currentUserId,
+    );
+    if (preferred && options.has(preferred.id)) {
+      setSelection({ kind: "runtime", runtimeId: preferred.id });
+    }
+  }, [
+    runtimeParam,
+    runtimesLoading,
+    prefLoading,
+    runtimePreference,
+    runtimes,
+    options,
+    qoderRuntime,
+    currentUserId,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -168,6 +197,16 @@ export function ChooseRuntimePage({
       : selected && selected.option.runtime.status === "online"
         ? selected.option.runtime.id
         : null;
+  // A member with no usable machine cannot pick step 1's answer, but a smart
+  // runtime agent needs no machine: step 2 asks for a recommended CLI instead.
+  const anyOnlineOption = useMemo(
+    () => [...options.values()].some(({ option }) => option.runtime.status === "online"),
+    [options],
+  );
+  const goSmart = () =>
+    navigation.push(
+      createPathWithParams(paths.newAgentManual(), { squad: squadId, strategy: "smart" }),
+    );
 
   const goNext = (runtimeId: string) =>
     navigation.push(
@@ -285,6 +324,11 @@ export function ChooseRuntimePage({
         <Button variant="ghost" onClick={() => backOrReplace(paths.agents())}>
           {t(($) => $.creation_studio.runtime_step.cancel)}
         </Button>
+        {!anyOnlineOption ? (
+          <Button variant="outline" onClick={goSmart}>
+            {t(($) => $.creation_studio.runtime_step.continue_smart)}
+          </Button>
+        ) : null}
         <Button disabled={!nextRuntimeId} onClick={() => nextRuntimeId && goNext(nextRuntimeId)}>
           {t(($) => $.creation_studio.runtime_step.next)}
           <ChevronRight aria-hidden="true" className="size-3.5" />

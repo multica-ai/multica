@@ -222,6 +222,27 @@ beforeEach(() => {
 });
 
 describe("SquadDetailPage", () => {
+  it("does not show stale runtime status after a failed refresh", () => {
+    seed(SQUAD, {
+      "member-status": {
+        isError: true,
+        data: { members: [{ ...STATUSES[0], status: "offline", active_issues: [] }] },
+      },
+    });
+    renderPage();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("Offline")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("does not claim a runtime is offline before status loads", () => {
+    seed(SQUAD, { "member-status": { isPending: true } });
+    renderPage();
+    expect(screen.queryByText("Offline")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Kappa").length).toBeGreaterThan(0);
+  });
+
   it("puts the squads list in the breadcrumb and the squad in the leaf", () => {
     renderPage();
     const header = screen.getByRole("banner");

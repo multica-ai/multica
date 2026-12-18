@@ -34,6 +34,7 @@ vi.mock("@multica/core/auth", () => ({
 vi.mock("@multica/core/agents", () => ({
   agentTaskSnapshotOptions: () => ({ queryKey: ["agent-tasks"] }),
   isAgentRuntimeBound: () => true,
+  useRecentAgents: () => ({ recentAgents: [], recentIds: new Set(), recordRecentAgent: vi.fn() }),
   useAgentPresenceDetail: () => ({ availability: "offline", workload: null }),
 }));
 

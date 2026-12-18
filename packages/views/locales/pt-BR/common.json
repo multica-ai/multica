@@ -144,5 +144,13 @@
   },
   "navigation": {
     "open_in_new_tab": "Abrir em nova aba"
-  }
+  },
+  "agents": {
+    "recent": {
+      "load_failed": "Não foi possível carregar os agentes usados recentemente.",
+      "retry": "Tentar novamente",
+      "sync_failed": "Agente selecionado, mas não foi possível sincronizar os usados recentemente entre dispositivos."
+    }
+  },
+  "recently_used": "Usados recentemente"
 }

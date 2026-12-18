@@ -78,6 +78,18 @@ export function useSettingsSearchIndex(
         title: t(($) => $.preferences.timezone.title),
         description: t(($) => $.preferences.timezone.hint),
       },
+      {
+        tab: "preferences",
+        anchor: "runtime-preference",
+        title: t(($) => $.preferences.runtime_title),
+        description: t(($) => $.preferences.runtime.description),
+      },
+      {
+        tab: "preferences",
+        anchor: "runtime-preference-priority",
+        title: t(($) => $.preferences.runtime.prioritize_over_recommended),
+        description: t(($) => $.preferences.runtime.prioritize_over_recommended_hint),
+      },
       { tab: "appearance", anchor: "mode", title: t(($) => $.appearance.mode.title) },
       {
         tab: "appearance",
