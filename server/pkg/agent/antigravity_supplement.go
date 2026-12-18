@@ -475,7 +475,7 @@ type antigravityStopRecord struct {
 	ToolCalls []struct {
 		Name string `json:"name"`
 		Args struct {
-			CommandLine string `json:"CommandLine"`
+			CommandLine *string `json:"CommandLine"`
 		} `json:"args"`
 	} `json:"tool_calls"`
 }
@@ -486,14 +486,17 @@ type antigravityStopRecord struct {
 // names merely contain the words is no upload; the chat prompt itself names
 // the command, so only a tool call counts. agy stores CommandLine as a JSON
 // string literal of its own and truncates a long one. known is false when the
-// command cannot be read with certainty: a truncated or unbalanced command
-// that still names `attachment`.
-func antigravityCommandUploads(commandLine string) (upload, known bool) {
-	command := commandLine
-	if strings.HasPrefix(command, `"`) {
-		if json.Unmarshal([]byte(command), &command) != nil {
-			return false, !strings.Contains(commandLine, "attachment")
-		}
+// command cannot be read with certainty: a missing or empty command, a
+// truncated one, or one that names `attachment` where the words cannot be
+// split reliably (an unbalanced quote, a command substitution inside double
+// quotes).
+func antigravityCommandUploads(commandLine *string) (upload, known bool) {
+	if commandLine == nil || strings.TrimSpace(*commandLine) == "" {
+		return false, false
+	}
+	command := *commandLine
+	if strings.HasPrefix(command, `"`) && json.Unmarshal([]byte(*commandLine), &command) != nil {
+		return false, false
 	}
 	words, ok := antigravityShellWords(command)
 	if !ok {
@@ -509,7 +512,8 @@ func antigravityCommandUploads(commandLine string) (upload, known bool) {
 
 // antigravityShellWords splits a command line into shell words, with quotes
 // and escapes removed and operators, redirections and substitutions breaking
-// words. ok is false for an unterminated quote or a trailing escape.
+// words. ok is false for an unterminated quote, a trailing escape, or a
+// command substitution inside double quotes, whose words it does not split.
 func antigravityShellWords(command string) (words []string, ok bool) {
 	var word strings.Builder
 	inWord := false
@@ -548,6 +552,9 @@ func antigravityShellWords(command string) (words []string, ok bool) {
 				}
 				if command[i] == '"' {
 					break
+				}
+				if command[i] == '`' || command[i] == '$' && i+1 < len(command) && command[i+1] == '(' {
+					return nil, false
 				}
 				if command[i] == '\\' && i+1 < len(command) && strings.IndexByte("\"\\$`\n", command[i+1]) >= 0 {
 					i++
